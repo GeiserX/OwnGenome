@@ -34,6 +34,27 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
+/// Lowercase hex SHA-256 digest of the raw bytes of `path`.
+pub fn sha256_file(path: impl AsRef<Path>) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut f = File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    let mut hex = String::with_capacity(64);
+    for b in h.finalize() {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
 /// Opens `path` for reading (`-` is stdin), decompressing gzip and BGZF.
 pub fn open(path: impl AsRef<Path>) -> io::Result<Box<dyn BufRead>> {
     let path = path.as_ref();
