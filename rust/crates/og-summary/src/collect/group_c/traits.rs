@@ -483,11 +483,12 @@ pub mod apol1 {
         let marker = format!("{path}{}", og_io::owned_index::MARKER);
         let mut out = Vec::new();
         // Both sidecars the marker check opens must be ones the folder's
-        // policy allows; otherwise the VCF is streamed. Their type is not
-        // checked on the path here: a path can turn into a pipe after the
-        // check, so `owned_index::open` checks it on the descriptor.
+        // policy allows; otherwise the VCF is streamed. Neither type nor
+        // place is trusted from the path here: a path can turn into a pipe
+        // or a link out of the folder after the check, so `open_owned`
+        // checks both on the descriptor it reads.
         let owned = (index.allows(&tbi) && index.allows(&marker))
-            .then(|| og_io::owned_index::open(std::path::Path::new(path)))
+            .then(|| index.open_owned(std::path::Path::new(path)))
             .flatten();
         if let Some(mut rd) = owned {
             for line in rd.query(CHROM, (SPAN.0 - 1) as u64, SPAN.1 as u64) {
@@ -729,6 +730,109 @@ pub mod apol1 {
                     .unwrap_or_else(|_| panic!("inside {inside}: still reading the marker"));
                 assert_eq!(got.unwrap(), vec![call.clone()], "inside {inside}");
             }
+        }
+
+        /// The marker turns into a link out of the sample folder after the
+        /// folder check, again and again, while the window is read: the
+        /// marker out of the folder is never trusted. It vouches for an
+        /// index without the call, so a window read through it would miss
+        /// the call; the marker in the folder vouches for nothing, so the
+        /// VCF is streamed and the call is read.
+        #[test]
+        fn a_marker_swapped_for_a_link_out_of_the_folder_is_never_read() {
+            use sha2::Digest;
+            use std::io::Write;
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let d = crate::testutil::Dir::new("g2-window-swap");
+            let out = crate::testutil::Dir::new("g2-window-swap-out");
+            let path = d.put("S/vcf/S.g.vcf.gz", "");
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let head =
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+            let bgzip = |p: &str, text: &str| {
+                let mut w = og_io::bgzf::Writer::new(
+                    std::fs::File::create(p).unwrap(),
+                    std::num::NonZero::<usize>::MIN,
+                )
+                .unwrap();
+                w.write_all(text.as_bytes()).unwrap();
+                w.finish().unwrap();
+            };
+            bgzip(&path, &format!("{head}{}\n", call.join("\t")));
+            og_io::owned_index::own(std::path::Path::new(&path)).unwrap();
+            let marker = format!("{path}{}", og_io::owned_index::MARKER);
+            let real = std::fs::read_to_string(&marker).unwrap();
+            // An index of a VCF with no chr22 record, under the VCF's name.
+            let other = out.0.join("other.vcf.gz").display().to_string();
+            bgzip(
+                &other,
+                &format!("{head}chr1\t1\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n"),
+            );
+            let [tbi, _] = og_io::owned_index::sidecars(std::path::Path::new(&path));
+            og_io::tabix_write::build(std::fs::File::open(&other).unwrap())
+                .unwrap()
+                .write_tbi(&tbi, true)
+                .unwrap();
+            let hex: String = sha2::Sha256::digest(std::fs::read(&tbi).unwrap())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let id: String = real.lines().skip(3).map(|l| format!("{l}\n")).collect();
+            let away = out.0.join("away.og-index");
+            std::fs::write(
+                &away,
+                format!("og-index 1\nindex S.g.vcf.gz.tbi\nsha256 {hex}\n{id}"),
+            )
+            .unwrap();
+            // The marker og wrote vouches for the index it built, not this one.
+            assert_eq!(
+                og_io::owned_index::open(std::path::Path::new(&path)).map(|_| ()),
+                None
+            );
+            std::fs::copy(&away, &marker).unwrap();
+            assert_eq!(
+                window(&path, &crate::collect::scan::FolderIndex::default()).unwrap(),
+                Vec::<Vec<String>>::new(),
+                "the marker out of the folder vouches for an index without the call"
+            );
+            std::fs::write(&marker, "inside, vouches for nothing\n").unwrap();
+            let (file, tmp) = (d.0.join("file"), d.0.join("tmp"));
+            std::fs::rename(&marker, &file).unwrap();
+            let folder = crate::collect::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+            // From the start, a link out of the folder is never read.
+            std::os::unix::fs::symlink(&away, &marker).unwrap();
+            assert_eq!(window(&path, &folder).unwrap(), vec![call.clone()]);
+            let stop = Arc::new(AtomicBool::new(false));
+            let swapper = {
+                let (stop, marker) = (Arc::clone(&stop), marker.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        // Each rename replaces the marker at once: it is never
+                        // missing, only a file in one moment and a link the next.
+                        std::fs::hard_link(&file, &tmp).unwrap();
+                        std::fs::rename(&tmp, &marker).unwrap();
+                        std::os::unix::fs::symlink(&away, &tmp).unwrap();
+                        std::fs::rename(&tmp, &marker).unwrap();
+                    }
+                })
+            };
+            let start = std::time::Instant::now();
+            let mut reads = 0usize;
+            let mut wrong = None;
+            while wrong.is_none() && start.elapsed() < std::time::Duration::from_secs(3) {
+                let got = window(&path, &folder);
+                reads += 1;
+                if got.as_ref() != Ok(&vec![call.clone()]) {
+                    wrong = Some(got);
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+            swapper.join().unwrap();
+            assert_eq!(
+                wrong, None,
+                "after {reads} reads: the marker out of the folder was read"
+            );
         }
 
         #[test]

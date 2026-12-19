@@ -140,30 +140,87 @@ fn open_regular(path: &Path) -> io::Result<(File, fs::Metadata)> {
     Ok((file, m))
 }
 
-/// The bytes of `path` when it is a regular file, or `None`, read up to
-/// its size: a device can be endless.
-fn read_regular(path: &Path) -> Option<Vec<u8>> {
-    let (file, m) = open_regular(path).ok()?;
+/// A caller's folder policy: it gets the real path of each file opened,
+/// read from the descriptor, and says whether that file may be read.
+type Allow<'a> = Option<&'a dyn Fn(&Path) -> bool>;
+
+/// Where the open `file` lies, read from its descriptor: the path it was
+/// opened by may have changed since.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn real_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+}
+
+#[cfg(target_vendor = "apple")]
+fn real_path(file: &File) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let path = rustix::fs::getpath(file).ok()?;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(
+        path.into_bytes(),
+    )))
+}
+
+/// No way to read it: no confined file is read.
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn real_path(_: &File) -> Option<PathBuf> {
+    None
+}
+
+/// [`open_regular`], and then, under a folder policy, the file the
+/// descriptor names must be one `allow` accepts. A path checked and then
+/// opened can be swapped in between for a link out of the folder; the
+/// file actually opened cannot.
+fn open_allowed(path: &Path, allow: Allow<'_>) -> io::Result<(File, fs::Metadata)> {
+    let (file, m) = open_regular(path)?;
+    if let Some(allow) = allow
+        && !real_path(&file).is_some_and(|real| allow(&real))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} lies out of the folder", path.display()),
+        ));
+    }
+    Ok((file, m))
+}
+
+/// The bytes of `path` when it is a regular file `allow` accepts, or
+/// `None`, read up to its size: a device can be endless.
+fn read_regular(path: &Path, allow: Allow<'_>) -> Option<Vec<u8>> {
+    let (file, m) = open_allowed(path, allow).ok()?;
     let mut bytes = Vec::new();
     file.take(m.len()).read_to_end(&mut bytes).ok()?;
     Some(bytes)
 }
 
 /// The data file, opened, and the bytes and path of its index, when the
-/// marker beside `vcf` vouches for both.
-fn checked(vcf: &Path) -> Option<(File, Vec<u8>, PathBuf)> {
-    let written = read_regular(&plus(vcf, MARKER))?;
-    let (file, m) = open_regular(vcf).ok()?;
+/// marker beside `vcf` vouches for both. Each of the three is opened once,
+/// and the policy is checked on that descriptor.
+fn checked(vcf: &Path, allow: Allow<'_>) -> Option<(File, Vec<u8>, PathBuf)> {
+    let written = read_regular(&plus(vcf, MARKER), allow)?;
+    let (file, m) = open_allowed(vcf, allow).ok()?;
     let id = identity(&m)?;
     let tbi = plus(vcf, ".tbi");
-    let bytes = read_regular(&tbi)?;
+    let bytes = read_regular(&tbi, allow)?;
     (written == marker(&id, &tbi, &bytes).as_bytes()).then_some((file, bytes, tbi))
 }
 
 /// `vcf` opened for region queries through the index og built for it, or
 /// `None`: then read the whole file.
 pub fn open(vcf: &Path) -> Option<tabix::Reader> {
-    let (file, bytes, _) = checked(vcf)?;
+    reader(checked(vcf, None)?)
+}
+
+/// [`open`] for a caller that confines reads to a folder: the VCF, its
+/// index and the marker are each read only when `allow` accepts the real
+/// path of the file opened, taken from its descriptor. A file that lies
+/// out of the folder, even one a link swapped in after the caller's own
+/// check points to, gives `None`.
+pub fn open_within(vcf: &Path, allow: &dyn Fn(&Path) -> bool) -> Option<tabix::Reader> {
+    reader(checked(vcf, Some(allow))?)
+}
+
+fn reader((file, bytes, _): (File, Vec<u8>, PathBuf)) -> Option<tabix::Reader> {
     let mut raw = Vec::new();
     crate::reader(io::Cursor::new(bytes))
         .ok()?
@@ -201,7 +258,8 @@ pub fn open_or_build(vcf: &Path) -> io::Result<tabix::Reader> {
 }
 
 /// The files [`open`] and [`index_path`] read beside `vcf`: its index and
-/// its marker. A caller that confines reads to a folder checks these first.
+/// its marker. A caller that confines reads to a folder checks these
+/// first, and reads through [`open_within`] or [`index_path_within`].
 pub fn sidecars(vcf: &Path) -> [PathBuf; 2] {
     [plus(vcf, ".tbi"), plus(vcf, MARKER)]
 }
@@ -209,7 +267,12 @@ pub fn sidecars(vcf: &Path) -> [PathBuf; 2] {
 /// The path of the index og built for `vcf`, for a reader outside og (the
 /// genome viewer), or `None`.
 pub fn index_path(vcf: &Path) -> Option<PathBuf> {
-    checked(vcf).map(|(_, _, tbi)| tbi)
+    checked(vcf, None).map(|(_, _, tbi)| tbi)
+}
+
+/// [`index_path`] under a folder policy, as [`open_within`] checks it.
+pub fn index_path_within(vcf: &Path, allow: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    checked(vcf, Some(allow)).map(|(_, _, tbi)| tbi)
 }
 
 #[cfg(test)]
@@ -421,6 +484,47 @@ mod tests {
         );
         assert_eq!(chr2(&vcf), Some(1));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Under a folder policy, a marker, an index or a VCF that is a link
+    /// out of the folder is never read, whatever it holds; a link that
+    /// stays in the folder is. Without a policy the link is followed.
+    #[test]
+    fn a_link_out_of_the_folder_is_never_read_within_it() {
+        let base = dir("within");
+        let (d, out) = (base.join("in"), base.join("out"));
+        fs::create_dir_all(&d).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let vcf = d.join("x.vcf.gz");
+        bgzip(&vcf, &format!("{HEAD}{CHR1}{CHR2}"));
+        own(&vcf).unwrap();
+        let root = d.canonicalize().unwrap();
+        let allow = |real: &Path| real.starts_with(&root);
+        let count = |r: Option<tabix::Reader>| r.map(|mut r| r.query("chr2", 199, 200).count());
+        assert_eq!(count(open_within(&vcf, &allow)), Some(1));
+        for side in [plus(&vcf, MARKER), plus(&vcf, ".tbi"), vcf.clone()] {
+            let name = side.display().to_string();
+            for (place, inside) in [(out.join("away"), false), (d.join("near"), true)] {
+                fs::rename(&side, &place).unwrap();
+                std::os::unix::fs::symlink(&place, &side).unwrap();
+                // A moved file has a new change time: index it again.
+                if side == vcf {
+                    own(&vcf).unwrap();
+                }
+                let want = inside.then_some(1);
+                assert_eq!(count(open_within(&vcf, &allow)), want, "{name} {inside}");
+                let got = index_path_within(&vcf, &allow);
+                assert_eq!(got.is_some(), inside, "{name} {inside}");
+                assert_eq!(chr2(&vcf), Some(1), "{name} {inside}: no policy");
+                fs::remove_file(&side).unwrap();
+                fs::rename(&place, &side).unwrap();
+                if side == vcf {
+                    own(&vcf).unwrap();
+                }
+            }
+        }
+        assert_eq!(count(open_within(&vcf, &|_: &Path| false)), None);
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
