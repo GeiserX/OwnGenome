@@ -50,7 +50,7 @@ HPA-32	not determined	.	not determined	ITGB3 c.521A>G: covered (no VCF genotype;
 HPA-33	not determined	.	not determined	ITGB3 c.1373A>G: covered (no VCF genotype; BAM depth alone gives no allele call)
 HPA-34	not determined	.	not determined	ITGB3 c.349C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 HPA-35	not determined	.	not determined	ITGB3 c.1514G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
-HNA-1	HNA-1(a+b+c+)	FCGR3B*01/FCGR3B*03	low	FCGR3B c.194A>G (x2) does not match the other FCGR3B markers; HNA-1c with no HNA-1b allele left for it: often an extra FCGR3B copy carrying FCGR3B*03; FCGR3B and FCGR3A are near copies and the FCGR3B copy number varies (none to four or more): short reads can misplace these calls, the copies are not counted, and HNA-1null (no FCGR3B) is not assessed
+HNA-1	HNA-1(a+b+c+)	FCGR3B*01/FCGR3B*03 + FCGR3B*03 (extra copy?)	low	FCGR3B c.194A>G (x2) does not match the other FCGR3B markers; HNA-1c with no HNA-1b allele left for it: often an extra FCGR3B copy carrying FCGR3B*03; FCGR3B and FCGR3A are near copies and the FCGR3B copy number varies (none to four or more): short reads can misplace these calls, the copies are not counted, and HNA-1null (no FCGR3B) is not assessed
 HNA-3	not determined	.	not determined	SLC44A2 c.461G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 HNA-4	not determined	.	not determined	ITGAM c.230G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 HNA-5	not determined	.	not determined	ITGAL c.2372G>C: covered (no VCF genotype; BAM depth alone gives no allele call)
