@@ -41,8 +41,16 @@ if [ "$1" = bash ] && [[ "$*" == *"bcftools norm"* ]]; then
   : > "${out}.tbi"
   exit 0
 fi
+if [ "$1 $2 $3" = "bcftools view -H" ]; then
+  awk -F'\t' '{ print $1 }' "$(host_path "$4")"
+  exit 0
+fi
 if [ "$1 $2 $3" = "bcftools index -s" ]; then
-  awk -F'\t' '{ n[$1]++ } END { for (c in n) print c "\t.\t" n[c] }' "$(host_path "$4")"
+  if [ "${FAKE_INDEX_NO_COUNT:-}" = 1 ] && [[ "$4" == *vcf_freebayes* ]]; then
+    printf 'chr20\t.\nchr22\t.\n'
+  else
+    awk -F'\t' '{ n[$1]++ } END { for (c in n) print c "\t.\t" n[c] }' "$(host_path "$4")"
+  fi
   exit 0
 fi
 if [ "$1 $2" = "bcftools isec" ]; then
@@ -101,6 +109,11 @@ grep -qx 'Scope of DeepVariant vs FreeBayes: whole files' "${S}/benchmark/summar
   || fail "summary.txt does not name the scope of DeepVariant vs FreeBayes"
 n=$(grep -c 'regions=none' "${CASE_WORK}/isec-calls" || true)
 [ "$n" -eq 1 ] || fail "benchmark-variants.sh compared ${n} pairs over whole files, want 1 (DeepVariant vs FreeBayes)"
+
+# A readable index without count metadata makes index -s unusable. The scope
+# collection falls back to the original VCF and keeps the whole-file comparison.
+FAKE_INDEX_NO_COUNT=1 run_expect 0 scope-no-count "${SCRIPTS}/benchmark-variants.sh" sample1
+want_row DeepVariant FreeBayes "DeepVariant${T}FreeBayes${T}5${T}0${T}0${T}1.0000${T}5${T}1.0000${T}whole files"
 
 # --- INTERVALS given: every pair on that scope, no warning --------------------------------
 rm -f "${CASE_WORK}/isec-calls"

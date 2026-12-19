@@ -506,15 +506,25 @@ else
   declare -a NORM_CONTIGS=()
   for i in $(seq 0 $((NUM_CALLERS - 1))); do
     IN_VCF_C="${CALLER_VCFS[$i]/#$GENOME_DIR//genome}"
+    contigs=""
     if [ -f "${CALLER_VCFS[$i]}.tbi" ] || [ -f "${CALLER_VCFS[$i]}.csi" ]; then
-      NORM_CONTIGS+=("$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
-        bcftools index -s "$IN_VCF_C" \
-        | awk -F'\t' 'NF >= 3 && $NF > 0 { print $1 }' | LC_ALL=C sort -u | paste -sd, -)")
-    else
-      NORM_CONTIGS+=("$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
-        bcftools view -H "$IN_VCF_C" \
-        | awk -F'\t' '{ print $1 }' | LC_ALL=C sort -u | paste -sd, -)")
+      index_stats=""
+      if index_stats=$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
+        bcftools index -s "$IN_VCF_C"); then
+        contigs=$(printf '%s\n' "$index_stats" \
+          | awk -F'\t' 'NF >= 3 && $NF > 0 { print $1 }' \
+          | LC_ALL=C sort -u | paste -sd, -)
+      fi
     fi
+    if [ -z "$contigs" ]; then
+      # A readable .tbi may omit count metadata, and some indexes cannot
+      # answer index -s at all. Scan the original VCF when statistics are
+      # unavailable so a valid indexed query is still in scope.
+      contigs=$(run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" \
+        bcftools view -H "$IN_VCF_C" \
+        | awk -F'\t' '{ print $1 }' | LC_ALL=C sort -u | paste -sd, -)
+    fi
+    NORM_CONTIGS+=("$contigs")
   done
   if [ -n "$ISEC_REGIONS_FLAG" ]; then
     echo "Scope of every pair: ${REGIONS_SCOPE}" >> "$SUMMARY"
