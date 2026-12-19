@@ -521,3 +521,43 @@ fn only_a_reference_block_lends_its_depth_and_an_overlap_is_held() {
     let r = fill(&two, &expanded, MIN_GQ);
     assert_eq!(at_rs4244285(&r.out), None, "two blocks over the base: held");
 }
+
+#[test]
+fn an_explicit_refcall_with_the_block_mark_uses_its_own_dp() {
+    // A DP-only block and an explicit RefCall can have identical FORMAT
+    // values. The RefCall remains a single-site call and uses its own DP.
+    let refcall = format!("{RS4244285}\t.\tG\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:30:25\n");
+    let records =
+        format!("chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:DP\t0/0:30:25\n{refcall}");
+    let r = fill(&records, &refcall.replace("A,<*>", "."), MIN_GQ);
+    assert!(
+        at_rs4244285(&r.out).is_some(),
+        "the explicit RefCall was omitted"
+    );
+}
+
+#[test]
+fn overlapping_deep_blocks_do_not_generate_a_fill() {
+    let records = "chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:MIN_DP\t0/0:50:30\n\
+chr10\t94781859\t.\tG\t<*>\t0\t.\tEND=94781870\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    let r = fill(records, "", MIN_GQ);
+    assert!(
+        r.outcome.filled.is_empty(),
+        "overlapping blocks were filled: {:?}",
+        r.outcome.filled
+    );
+}
+
+#[test]
+fn overlapping_blocks_are_counted_separately_from_shallow_calls() {
+    let expanded = format!("{RS4244285}\t.\tG\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n");
+    let records = "chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\tGT:GQ:MIN_DP\t0/0:50:30\n\
+chr10\t94781857\t.\tT\t<*>\t0\t.\tEND=94781861\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    let r = fill(records, &expanded, MIN_GQ);
+    assert_eq!(r.outcome.ambiguous, 1);
+    assert_eq!(
+        r.outcome.ambiguous_at,
+        vec!["CYP2C19 chr10:94781859".to_owned()]
+    );
+    assert_eq!(r.outcome.shallow, 0);
+}
