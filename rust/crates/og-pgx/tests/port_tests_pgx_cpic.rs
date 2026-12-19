@@ -2839,3 +2839,23 @@ fn a_moderate_inhibitor_reads_a_lower_bound_activity_score() {
         section(&r.rec)
     );
 }
+
+/// Every boosted partner keeps the strong CYP3A4 and CYP3A5 rows of its
+/// regimen in the inhibitor table. The table is read at run time, so og
+/// compiles no extra asset in.
+#[test]
+fn every_boosted_partner_has_its_cyp3a_rows_in_the_table() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/pgx_inhibitors.tsv");
+    let table = std::fs::read_to_string(path).expect("read assets/pgx_inhibitors.tsv");
+    for drug in og_pgx::sections::BOOSTED_PARTNERS {
+        for gene in ["CYP3A4", "CYP3A5"] {
+            assert!(
+                table
+                    .lines()
+                    .any(|l| l.starts_with(&format!("{drug}\t{gene}\tstrong\t"))),
+                "{drug} {gene}"
+            );
+        }
+    }
+}
