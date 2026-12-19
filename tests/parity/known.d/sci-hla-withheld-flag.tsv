@@ -1,0 +1,6 @@
+summary-collect	c-bad1	bad1.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+summary-collect	all	all.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+summary-collect	all-bad	all-bad.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+summary-collect	all-history	all-history.json	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+report-render	all	all.txt	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
+report-render	all-history	all-history.txt	the HLA card follows step 36's per-gene decision (here HLA-A Outside_call no) and, without its table, withholds a single T1K allele, with the reason
