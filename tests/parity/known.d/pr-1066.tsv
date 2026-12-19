@@ -1,0 +1,6 @@
+report-render	c-nf	c-nf.txt	An rs10455872 call that was not read shows no genotype.
+report-render	c-nf	c-nf.html	An rs10455872 call that was not read shows no genotype.
+report-render	all-nf	all-nf.txt	An rs10455872 call that was not read shows no genotype.
+report-render	all-nf	all-nf.html	An rs10455872 call that was not read shows no genotype.
+report-render	m-genome-ok	m-genome-ok.txt	An rs10455872 call that was not read shows no genotype.
+report-render	m-genome-ok	m-genome-ok.html	An rs10455872 call that was not read shows no genotype.
