@@ -19,7 +19,7 @@ fi
 # FAKE_NEXTFLOW_PLUGIN_RC says the install failed.
 if [ "${1:-}" = plugin ] && [ "${2:-}" = install ]; then
   rc=${FAKE_NEXTFLOW_PLUGIN_RC:-0}
-  [ "$rc" -ne 0 ] || mkdir -p "${NXF_HOME:-${HOME}/.nextflow}/plugins/${3%@*}-${3#*@}"
+  [ "$rc" -ne 0 ] || mkdir -p "${NXF_PLUGINS_DIR:-${NXF_HOME:-${HOME}/.nextflow}/plugins}/${3%@*}-${3#*@}"
   exit "$rc"
 fi
 exit "${FAKE_NEXTFLOW_RC:-0}"
