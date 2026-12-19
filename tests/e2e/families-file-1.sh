@@ -132,7 +132,7 @@ check "explicit targeted preset reaches GLnexus" has 'glnexus_cli --config DeepV
 # --- 6. a supplied family gVCF from another caller stops before the joint call -------------
 # The same pair recorded as HaplotypeCaller's: GLnexus's DeepVariant preset
 # would read its fields on DeepVariant's scale.
-HC_DIR="${CASE_TMP}/hc"
+HC_DIR="${CASE_TMP}/hc-input"
 mkdir -p "$HC_DIR"
 cp "$GVCF" "${GVCF}.tbi" "$HC_DIR/"
 HC_GVCF="${HC_DIR}/stub_sample.g.vcf.gz"
