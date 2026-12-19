@@ -179,7 +179,7 @@ process PARASCOPY {
     else
         rm -f ${meta.id}_smn1_marker.tsv.tmp
         echo "WARNING: the SMN1 g.27134T>G check failed; ${meta.id}_smn1_marker.tsv says not assessed." >&2
-        printf 'metric\\tvalue\\nmarker\\tSMN1 g.27134T>G\\nrsid\\trs143838139\\nstatus\\tnot assessed\\nalt_reads\\t.\\ndepth\\t.\\nfraction\\t.\\ncopies\\t.\\nsmn1_pscn\\t.\\nagcn\\t.\\nmessage\\t%s\\n' \
+        printf 'metric\\tvalue\\nmarker\\tSMN1 g.27134T>G\\nrsid\\trs143838139\\nstatus\\tnot assessed\\nalt_reads\\t.\\ndepth\\t.\\nfraction\\t.\\ncopies\\t.\\nsmn1_pscn\\t.\\nagcn\\t.\\ncopy_table_sha256\\t.\\nmessage\\t%s\\n' \
             'SMN1 g.27134T>G (rs143838139): not assessed, the check failed; see the log of step 35. This marker does not prove 2+0, and its absence does not rule 2+0 out.' > ${meta.id}_smn1_marker.tsv
     fi
     rm -f smn1_marker_sites.txt smn1_marker_pileup.tsv

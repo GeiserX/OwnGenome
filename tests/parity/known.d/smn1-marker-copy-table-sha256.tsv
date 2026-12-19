@@ -1,0 +1,8 @@
+cn	smn-smn-present-smn2	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	smn-smn-notseen-smn2	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	smn-smn-present-smn1	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	smn-smn-present-smn-lowq	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	smn-smn-present-smn-two-rows	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	smn-bad-smn2	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	smn-no-table	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers
+cn	py311-smn-present	m.tsv	SMN1 marker table adds copy_table_sha256 binding it to its SMN copy-number table so step 39 can fail closed on stale markers

@@ -1140,9 +1140,16 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
 /// SMN1 copy number from step 35's table (the one rule, `og_cn::smn`):
 /// the findings, the text of what was read, and whether it read two copies
 /// (a result that can hide a silent 2+0 carrier).
-pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String, bool), Die> {
-    let p = og_cn::smn::read(Some(path), og_cn::smn::SMN1_EXON7.0, &[])
-        .map_err(|e| Die::one(format!("{path}: {e}")))?;
+pub fn smn(
+    path: &str,
+    list: &CarrierList,
+) -> Result<(Vec<Finding>, String, bool, og_cn::smn::SmnRead), Die> {
+    let p = og_cn::smn::read(
+        Some(path),
+        og_cn::smn::SMN1_EXON7.0,
+        og_cn::markers::SMN1_27134.copies,
+    )
+    .map_err(|e| Die::one(format!("{path}: {e}")))?;
     // Step 35 writes a row it could not assess with the filter "not
     // assessed: <reason>"; the reason is what the reader needs.
     if let Some(reason) = p
@@ -1151,18 +1158,18 @@ pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String, bool
         .and_then(|t| t.split_once("filter not assessed: "))
         .map(|(_, r)| r)
     {
-        return Ok((
-            Vec::new(),
-            format!("SMN1 not assessed: {reason}; copy number not resolved"),
-            false,
-        ));
+        let txt = format!("SMN1 not assessed: {reason}; copy number not resolved");
+        return Ok((Vec::new(), txt, false, p));
     }
     let cn = match p.pscn {
         Some(cn) if list.contains("SMN1") => cn,
-        _ => return Ok((Vec::new(), format!("SMN1 copy number {}", p.text), false)),
+        _ => {
+            let txt = format!("SMN1 copy number {}", p.text);
+            return Ok((Vec::new(), txt, false, p));
+        }
     };
     if cn >= 2 {
-        return Ok((Vec::new(), format!("SMN1 {cn} copies"), cn == 2));
+        return Ok((Vec::new(), format!("SMN1 {cn} copies"), cn == 2, p));
     }
     let word = if cn == 1 { "copy" } else { "copies" };
     let text = format!("SMN1 {cn} {word} (Parascopy: {})", p.text);
@@ -1170,28 +1177,87 @@ pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String, bool
         vec![Finding::new("SMN1", text, if cn == 1 { 1 } else { 2 })],
         format!("SMN1 {cn} {word}"),
         false,
+        p,
     ))
 }
 
-/// Step 35's SMN1 g.27134T>G table (`<id>_smn1_marker.tsv`, metric and
-/// value) in a few words: its status, with the reads when it has them. The
-/// reads pool the SMN1 and SMN2 copies of the site, so this is never a
-/// genotype of SMN1.
-pub fn smn1_marker(path: &str) -> Result<String, Die> {
-    let t = cyp21a2_table(path)?;
+/// Outcome of reading and verifying step 35's SMN1 g.27134T>G marker table
+/// (`<id>_smn1_marker.tsv`) against the partner's SMN copy-number table.
+pub enum Smn1Marker {
+    /// Verified against the copy-number table (or `not assessed` without a
+    /// conflicting hash). Contains the short summary text.
+    Ok(String),
+    /// The marker file could not be read (missing, permissions, I/O error).
+    /// Degrades only the marker section so the rest of step 39 completes.
+    Unreadable(String),
+    /// The marker table does not match the copy-number table (wrong or absent
+    /// `copy_table_sha256`, or disagreeing `smn1_pscn`/`agcn`). Step 39 fails
+    /// closed on SMN1 ("needs confirmation") and reports no copy number.
+    Mismatch(String),
+}
+
+/// Reads step 35's SMN1 g.27134T>G table and verifies it was produced from
+/// `smn_path` (`smn_read`).
+pub fn check_smn1_marker(
+    marker_path: &str,
+    smn_path: &str,
+    smn_read: &og_cn::smn::SmnRead,
+) -> Smn1Marker {
+    let t = match cyp21a2_table(marker_path) {
+        Ok(t) => t,
+        Err(e) => return Smn1Marker::Unreadable(e.lines.join("; ")),
+    };
     let get = |k: &str| {
         t.get(k)
             .map(|v| v.trim())
             .filter(|v| !v.is_empty() && *v != ".")
     };
-    Ok(match (get("status"), get("alt_reads"), get("depth")) {
+    let status = get("status");
+    let expected_hash = match og_io::sha256_file(smn_path) {
+        Ok(h) => h,
+        Err(e) => {
+            return Smn1Marker::Mismatch(format!(
+                "could not hash SMN copy-number table to verify marker: {e}"
+            ));
+        }
+    };
+    match get("copy_table_sha256") {
+        Some(h) if h != expected_hash => {
+            return Smn1Marker::Mismatch(
+                "marker table was built from a different SMN copy-number table".to_owned(),
+            );
+        }
+        None if status != Some("not assessed") => {
+            return Smn1Marker::Mismatch(
+                "marker table has no copy_table_sha256 binding it to the SMN copy-number table"
+                    .to_owned(),
+            );
+        }
+        _ => {}
+    }
+    if let Some(mk_pscn) = get("smn1_pscn")
+        && mk_pscn != smn_read.text
+    {
+        return Smn1Marker::Mismatch(
+            "marker table's smn1_pscn disagrees with the SMN copy-number table".to_owned(),
+        );
+    }
+    if let (Some(mk_agcn), Some(agcn)) = (get("agcn"), smn_read.agcn)
+        && mk_agcn != agcn.to_string()
+    {
+        return Smn1Marker::Mismatch(
+            "marker table's agcn disagrees with the SMN copy-number table".to_owned(),
+        );
+    }
+    let text = match (status, get("alt_reads"), get("depth")) {
         (None, ..) => "not assessed (the table has no status)".to_owned(),
         (Some("not assessed"), ..) => "not assessed".to_owned(),
         (Some(st), Some(alt), Some(depth)) => {
             format!("{st}, {alt} of {depth} reads carry G at SMN1 and SMN2 together")
         }
         (Some(st), ..) => st.to_owned(),
-    })
+    };
+    Smn1Marker::Ok(text)
 }
 
 /// Step 35's CYP21A2 table (metric, value), a later metric over an earlier.

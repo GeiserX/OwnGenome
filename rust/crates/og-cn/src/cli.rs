@@ -689,8 +689,13 @@ fn marker_read(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8,
                 }
             }
         };
-        let rows = markers::smn1_marker(counts, &read);
-        let line = rows[9].1.clone();
+        let copy_table_sha256 = copy_table.and_then(|p| og_io::sha256_file(p).ok());
+        let rows = markers::smn1_marker_bound(counts, &read, copy_table_sha256.as_deref());
+        let line = rows
+            .iter()
+            .find(|(k, _)| k == "message")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
         (rows, line)
     };
     write_table(path, &rows).map_err(|e| (2, Error(format!("cannot write: {e}"))))?;
