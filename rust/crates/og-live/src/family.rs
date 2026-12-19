@@ -482,7 +482,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ])
         })
         .collect();
-    let rel = read_tsv(&d.join("relationships.tsv"))?
+    let rel_rows = read_tsv(&d.join("relationships.tsv"))?;
+    let rel = rel_rows
         .iter()
         .map(|r| {
             obj([
@@ -511,9 +512,38 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
+        // The partners' relatedness as somalier measured it (step 38), and
+        // its degree when they are third degree or closer: related partners
+        // can share a variant from a common ancestor that the screen does
+        // not count, so the page says so beside the couple.
+        let measured = rel_rows
+            .iter()
+            .find(|r| {
+                let (x, y) = (cell(r, "sample_a"), cell(r, "sample_b"));
+                (x == Some(a.as_str()) && y == Some(b.as_str()))
+                    || (x == Some(b.as_str()) && y == Some(a.as_str()))
+            })
+            .filter(|r| cell(r, "verdict") != Some("not_checked"))
+            .and_then(|r| cell(r, "relatedness"))
+            .map(str::trim)
+            .and_then(|t| {
+                pycompat::num::parse_float(t)
+                    .ok()
+                    .filter(|x| x.is_finite())
+                    .map(|x| (t.to_owned(), x))
+            });
+        let related = measured
+            .as_ref()
+            .filter(|(_, x)| *x >= og_pedigree::BINS[og_pedigree::BINS.len() - 1].0)
+            .map(|(_, x)| og_pedigree::degree(*x));
         couples.push(obj([
             ("a", s(&a)),
             ("b", s(&b)),
+            (
+                "relatedness",
+                measured.as_ref().map_or(Value::Null, |(t, _)| s(t)),
+            ),
+            ("related_degree", related.map_or(Value::Null, s)),
             ("report", link(&md)),
             ("table", link(&format!("{base}.tsv"))),
             (

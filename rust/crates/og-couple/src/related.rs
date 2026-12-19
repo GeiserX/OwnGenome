@@ -42,6 +42,33 @@ impl Relationships {
         Ok(Relationships(pairs))
     }
 
+    /// The relatedness somalier measured for `a` and `b`: the line the report
+    /// prints under its shared-findings heading, and, when it is third
+    /// degree or closer, the words its heading adds. None when the pair was
+    /// not measured.
+    pub fn measured(&self, a: &str, b: &str) -> Option<(String, Option<String>)> {
+        let key: BTreeSet<String> = [a.to_owned(), b.to_owned()].into_iter().collect();
+        let p = self.0.get(&key).filter(|p| p.verdict != "not_checked")?;
+        let r = pycompat::num::parse_float(&p.relatedness)
+            .ok()
+            .filter(|r| r.is_finite())?;
+        let close = r >= RELATED_MIN;
+        let how = if close {
+            degree(r).to_owned()
+        } else {
+            "below third degree; somalier does not tell more distant relatives, such as second cousins, \
+             apart from unrelated partners"
+                .to_owned()
+        };
+        Some((
+            format!(
+                "Measured relatedness of {a} and {b} (somalier, step 38): {} ({how}).",
+                p.relatedness.trim()
+            ),
+            close.then(|| format!("relatedness {}, {how}", p.relatedness.trim())),
+        ))
+    }
+
     /// The report's note when `a` and `b` are related, and a gap line when
     /// their relatedness was not measured.
     pub fn couple(&self, a: &str, b: &str) -> (Option<String>, Option<String>) {
