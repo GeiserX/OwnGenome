@@ -12,6 +12,9 @@ pub const LABEL: &str =
 
 const PATH: &str = "sections.parascopy.data.cn_intervals";
 
+/// What a pooled-depth negative cannot exclude.
+const POOLED: &str = "a change that covers only part of a region, such as a terminal 1p36 deletion of 2 to 2.5 Mb, can be missed";
+
 /// `(iv.get(key) or default)` for a dict or a list.
 fn or_empty<'a>(iv: &'a Value, key: &str) -> Result<Option<&'a Value>, Malformed> {
     Ok(get(iv, key, PATH)?.filter(|v| truthy(v)))
@@ -63,8 +66,10 @@ pub fn summary(iv: Option<&Value>) -> Result<String, Malformed> {
     let end = if n > 0 {
         format!("{n} with a deletion or a duplication")
     } else if let Some(k) = called.filter(|k| truthy(k)) {
+        // Each row pools the depth of all its targets, so a change over part
+        // of a row is diluted and can round to the usual count.
         format!(
-            "no deletion or duplication among the {} called rows",
+            "no region-wide copy-number change at the screened targets of the {} called rows (pooled depth: {POOLED})",
             py(k)?
         )
     } else {
