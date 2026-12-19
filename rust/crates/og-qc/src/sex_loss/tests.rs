@@ -370,7 +370,13 @@ fn a_few_percent_more_x_depth_is_no_extra_copy_and_names_only_the_karyotype_of_t
     );
     assert_eq!(r.get("mosaic_call"), "not_detected", "{r:?}");
     let why = r.get("mosaic_reason");
-    assert!(why.contains("does not reach a whole extra copy"), "{why}");
+    // The range may still hold a whole extra copy; only its high end misses the
+    // gain threshold, so the reason must not rule one out.
+    assert!(
+        why.contains("does not establish a near-whole extra copy"),
+        "{why}"
+    );
+    assert!(!why.contains("does not reach"), "{why}");
     assert!(!why.contains("47,"), "{why}");
 
     // A whole extra X: 47,XXX, never 47,XYY.
