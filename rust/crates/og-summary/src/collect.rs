@@ -529,7 +529,7 @@ fn read_rest(
             format!("coverage/{s}.mosdepth.summary.txt"),
         ])
         .map(file),
-        |p| Coverage::read(p, exome).map(Data::Coverage),
+        |p| Coverage::read_with_index(p, index, exome).map(Data::Coverage),
     );
     // An exome by the manifest or by mosdepth's summary (Coverage::read).
     let exome = exome || matches!(&coverage, Ok(Some((_, _, Data::Coverage(c)))) if c.on_target);
