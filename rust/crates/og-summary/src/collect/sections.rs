@@ -154,6 +154,22 @@ impl Coverage {
     /// `--model_type WES`, a re-render with 24-html-report.sh, og live's
     /// re-read of a sample folder, and step 16b with `CAPTURE_BED`.
     pub fn read(path: &str, exome: bool) -> Result<Coverage, String> {
+        Self::read_inner(path, None, exome)
+    }
+
+    pub(super) fn read_with_index(
+        path: &str,
+        index: &super::scan::FolderIndex,
+        exome: bool,
+    ) -> Result<Coverage, String> {
+        Self::read_inner(path, Some(index), exome)
+    }
+
+    fn read_inner(
+        path: &str,
+        index: Option<&super::scan::FolderIndex>,
+        exome: bool,
+    ) -> Result<Coverage, String> {
         // The `length` and `mean` of the last `total` and `total_region` rows.
         let (mut total, mut region) = (None, None);
         for r in read_tsv(path)? {
@@ -182,7 +198,7 @@ impl Coverage {
         // `total_region`, though it writes the target to regions.bed.gz with
         // depth 0. Every target base belongs in the capture's mean.
         if let (Some(m), Some(summed)) = (mean_depth, summed)
-            && let Some(all) = capture_length(path)?
+            && let Some(all) = capture_length(path, index)?
             && all > summed
         {
             mean_depth = Some((m * summed as f64 / all as f64 * 100.0).round() / 100.0);
@@ -204,13 +220,20 @@ impl Coverage {
 
 /// The bases of every capture target in mosdepth's `<prefix>.regions.bed.gz`
 /// beside the summary `<prefix>.mosdepth.summary.txt`; `None` when there
-/// is no such file.
-fn capture_length(summary: &str) -> Result<Option<u64>, String> {
+/// is no such file (or the active `FolderIndex` refuses it).
+fn capture_length(
+    summary: &str,
+    index: Option<&super::scan::FolderIndex>,
+) -> Result<Option<u64>, String> {
     let Some(prefix) = summary.strip_suffix(".mosdepth.summary.txt") else {
         return Ok(None);
     };
     let regions = format!("{prefix}.regions.bed.gz");
-    if !std::path::Path::new(&regions).is_file() {
+    let exists = match index {
+        Some(index) => index.is_file(&regions),
+        None => std::path::Path::new(&regions).is_file(),
+    };
+    if !exists {
         return Ok(None);
     }
     let name = basename(&regions);

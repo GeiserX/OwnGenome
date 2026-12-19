@@ -247,3 +247,47 @@ fn nextflow_report_receives_the_mosdepth_regions_companion() {
         "HTML_REPORT report_layout must place regions.bed.gz under coverage/"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn collect_within_refuses_a_regions_companion_outside_the_sample_folder() {
+    use std::os::unix::fs::symlink;
+
+    let outside = Dir::new("wes-outside-regions");
+    outside.put(
+        "other.regions.bed.gz",
+        "chr20\t0\t1250000\t99.00\nchr21\t0\t1250000\t0.00\n",
+    );
+    let d = folder("wes-symlink-escape", SUMMARY, "run\tmodel_type\tWES\n");
+    symlink(
+        outside.0.join("other.regions.bed.gz"),
+        d.0.join("coverage/S.regions.bed.gz"),
+    )
+    .unwrap();
+
+    let input = Input {
+        sample: "S".into(),
+        sample_dir: d.0.to_str().unwrap().to_owned(),
+        declared_sex: None,
+        assets: format!("{REPO}/assets"),
+        group: Group::All,
+        tables: format!("{REPO}/bin"),
+    };
+    let read_mean = |v: &Value| {
+        ["sections", "coverage", "data", "mean_depth"]
+            .iter()
+            .fold(v, |v, k| match v {
+                Value::Object(m) => m.get(*k).unwrap_or(&Value::Null),
+                _ => &Value::Null,
+            })
+            .clone()
+    };
+
+    // Bounded collection refuses the external companion and keeps the summary mean.
+    let bounded = post::collect_within(&input).unwrap();
+    assert_eq!(read_mean(&bounded), Value::Float(99.0));
+
+    // Normal report collection still follows staged symlinks.
+    let staged = post::collect(&input).unwrap();
+    assert_eq!(read_mean(&staged), Value::Float(49.5));
+}
