@@ -1,0 +1,7 @@
+
+# Intentional pgx-parse expectations after the fallback drug table refresh.
+pgx-parse	pheno-strong	out/PHENO_STRONG_cpic_recommendations.txt	the fallback drug table holds every current CPIC level A or B pair (CPIC API, 2026-12-07): CYP2D6 adds metoprolol, venlafaxine and vortioxetine, CYP2C9 fosphenytoin and fluvastatin
+pgx-parse	pheno-separator	out/PHENO_SEPARATOR_cpic_recommendations.txt	the fallback drug table holds every current CPIC level A or B pair (CPIC API, 2026-12-07): CYP2D6 adds metoprolol, venlafaxine and vortioxetine, CYP2C9 fosphenytoin and fluvastatin
+pgx-parse	pheno-moderate	out/PHENO_MODERATE_cpic_recommendations.txt	the fallback drug table holds every current CPIC level A or B pair (CPIC API, 2026-12-07): CYP2D6 adds metoprolol, venlafaxine and vortioxetine, CYP2C9 fosphenytoin and fluvastatin
+pgx-parse	pheno-moderate-two	out/PHENO_MODERATE_TWO_cpic_recommendations.txt	the fallback drug table holds every current CPIC level A or B pair (CPIC API, 2026-12-07): CYP2D6 adds metoprolol, venlafaxine and vortioxetine, CYP2C9 fosphenytoin and fluvastatin
+pgx-parse	pheno-cyp2c9-cyp3a5	out/PHENO_CYP2C9_CYP3A5_cpic_recommendations.txt	the fallback drug table holds every current CPIC level A or B pair (CPIC API, 2026-12-07): CYP2D6 adds metoprolol, venlafaxine and vortioxetine, CYP2C9 fosphenytoin and fluvastatin
