@@ -157,6 +157,13 @@ rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t{gt}:{
 rust/crates/og-live/src/results/sv.rs          FMR1 has 9/400 repeats.
 rust/crates/og-live/src/results/sv.rs          "locus": "TBP", "repeat_count": "20/44"
 rust/crates/og-live/src/results/sv.rs          "locus": "HTT", "repeat_count": "17/19"
+rust/crates/og-live/src/results/sv.rs          "locus": "DMPK", "repeat_count": "5/80"
+rust/crates/og-live/src/results/sv.rs          "locus": "FMR1", "repeat_count": "30/95"
+rust/crates/og-render/tests/str_filtered_call.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:{counts}:{ci}:SPANNING/SPANNING:2/2:3/3:0/0
+rust/crates/og-render/tests/str_filtered_call.rs  starts_with("DMPK") && l.contains("5/80")
+rust/crates/og-render/tests/str_filtered_call.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/95:30-30/93-97:SPANNING/SPANNING:2/2:3/3:0/0
+rust/crates/og-render/tests/str_filtered_call.rs  starts_with("FMR1") && l.contains("30/95")
+rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:5/12:5-5/12-12:SPANNING/SPANNING:2/2:3/3:0/0
 rust/crates/og-render/tests/display_sv.rs     rs3798220: C/C
 rust/crates/og-render/tests/display_sv.rs     (["HTT", "17/20"], ["FMR1", "29/31"])
 rust/crates/og-summary/src/collect/group_c/tests.rs  REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8
