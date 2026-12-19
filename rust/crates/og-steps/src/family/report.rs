@@ -1131,8 +1131,8 @@ fn markdown(
                 String::new(),
                 if ch.n.trio == 0 {
                     format!(
-                        "No site could be screened for de novo alleles: at none of {}'s variants did each \
-                         parent who passes the site on have a call (`trio_sites.tsv`).",
+                        "No site could be screened for de novo alleles: none of {}'s variants was an \
+                         eligible site (`trio_sites.tsv`).",
                         ch.name
                     )
                 } else {

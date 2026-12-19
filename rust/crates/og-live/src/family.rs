@@ -882,8 +882,8 @@ fn trio_status(
             match screened.get(c) {
                 Some(0) => line(
                     Some(false),
-                    "both parents are sequenced, but at none of the child's variants did each parent \
-                     who passes the site on have a call (trio_sites.tsv)"
+                    "both parents are sequenced, but no eligible variant site of the child's could be \
+                     screened (trio_sites.tsv)"
                         .into(),
                 ),
                 Some(n) => line(
