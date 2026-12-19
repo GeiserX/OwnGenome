@@ -70,6 +70,7 @@ struct Case {
     somalier: Option<(&'static str, &'static str)>,
     /// indexcov's sex code and CNchrY.
     indexcov: Option<(&'static str, &'static str)>,
+    indexcov_rows: Option<&'static str>,
     declared: Option<&'static str>,
     /// A chrY gene that was read all the same.
     read_on_y: bool,
@@ -103,11 +104,14 @@ fn collect(c: &Case) -> Value {
         );
     }
     if let Some((code, cn)) = c.indexcov {
+        let rows = c
+            .indexcov_rows
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("S\tS\t-9\t-9\t{code}\t-9\t2.01\t{cn}\n"));
         d.put(
             "indexcov/S-indexcov.ped",
             format!(
-                "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n\
-                 S\tS\t-9\t-9\t{code}\t-9\t2.01\t{cn}\n"
+                "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n{rows}"
             )
             .as_bytes(),
         );
@@ -171,6 +175,7 @@ const BASE: Case = Case {
     tag: "",
     somalier: None,
     indexcov: None,
+    indexcov_rows: None,
     declared: None,
     read_on_y: false,
 };
@@ -269,5 +274,28 @@ fn a_male_unknown_or_conflicting_sample_keeps_them_counted() {
         assert_eq!(unread, expect, "{}", c.tag);
         assert_eq!(no_y, Vec::<String>::new(), "{}", c.tag);
         assert_eq!(n, all, "{}", c.tag);
+    }
+}
+
+#[test]
+fn indexcov_evidence_matches_the_requested_sample() {
+    let y = chr_y_genes();
+    let all = catalog_rows();
+    for (tag, rows) in [
+        (
+            "sample-first",
+            "S\tS\t-9\t-9\t1\t-9\t1.0\t0.90\nA\tA\t-9\t-9\t2\t-9\t2.01\t0.02\n",
+        ),
+        ("sample-missing", "A\tA\t-9\t-9\t2\t-9\t2.01\t0.02\n"),
+    ] {
+        let (unread, no_y, n) = callability(&collect(&Case {
+            tag,
+            indexcov: Some(("1", "0.90")),
+            indexcov_rows: Some(rows),
+            ..BASE
+        }));
+        assert_eq!(unread, y, "{tag}");
+        assert_eq!(no_y, Vec::<String>::new(), "{tag}");
+        assert_eq!(n, all, "{tag}");
     }
 }
