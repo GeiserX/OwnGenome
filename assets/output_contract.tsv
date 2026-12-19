@@ -48,6 +48,7 @@ file	{family}/relationships.tsv	38	FAMILY_CHECK	nextflow	tsv	experimental	-	-
 file	{family}/somalier/family.html	38	FAMILY_RELATE	nextflow	html	experimental	-	-
 file	{family}/somalier/family.pairs.tsv	38	FAMILY_RELATE	nextflow	tsv	experimental	-	-
 file	{family}/somalier/family.samples.tsv	38	FAMILY_RELATE	nextflow	tsv	experimental	-	-
+file	{family}/trio_sites.tsv	38	FAMILY_REPORT	nextflow	tsv	experimental	-	-
 file	{family}/trios.ped	38	FAMILY_PREPARE	nextflow	tsv	experimental	-	-
 file	{family}/{sample}_dnapainter.csv	38	FAMILY_REPORT	nextflow	csv	experimental	-	-
 file	{family}/{sample}_inheritance.tsv.gz	38	FAMILY_REPORT	nextflow	tsv	experimental	-	-
