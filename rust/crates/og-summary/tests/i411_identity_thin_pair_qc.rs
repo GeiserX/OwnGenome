@@ -134,3 +134,23 @@ fn one_site_below_the_floor_or_an_unknown_count_is_thin() {
     assert_eq!(value(&t, "possible_same_person_as"), None);
     assert_eq!(t.len(), 25);
 }
+
+#[test]
+fn a_pair_with_no_heterozygous_call_at_its_shared_sites_is_no_comparison() {
+    // V shares 1,000 sites with S, but neither has a heterozygous call
+    // there (hets_ab 0): somalier's relatedness of 0 measures nothing, so
+    // identity is not checked through V.
+    let head = "#sample_a\tsample_b\trelatedness\tibs0\tibs2\thets_ab\tn\n";
+    let t = rows("no-hets", &format!("{head}S\tV\t0.0\t0\t1000\t0\t1000\n"));
+    assert_eq!(value(&t, "identity"), Some("uncertain"));
+    assert_eq!(
+        value(&t, "identity_reason"),
+        Some(
+            "no other sample of the run is known to share 1,000 or more genotyped sites with \
+             this one with a heterozygous call among them"
+        )
+    );
+    // One heterozygous call is a comparison.
+    let t = rows("one-het", &format!("{head}S\tV\t0.0\t5\t900\t400\t1000\n"));
+    assert_eq!(value(&t, "identity"), Some("checked"));
+}
