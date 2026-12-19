@@ -27,7 +27,7 @@ const TABLE: &str = concat!(
     "/../../../assets/chip_genes.tsv"
 );
 const OUT_COLUMNS: &str = "gene\tchrom\tpos\tref\talt\tconsequence\tprotein_change\texon\tvaf\talt_reads\tdepth\tfilter\tstatus\tclass\tnote";
-const DEPTH_COLUMNS: [&str; 9] = [
+const DEPTH_COLUMNS: [&str; 10] = [
     "gene",
     "transcript",
     "chrom",
@@ -37,6 +37,7 @@ const DEPTH_COLUMNS: [&str; 9] = [
     "status",
     "callable_fraction",
     "assessable_fraction",
+    "hotspot_depth",
 ];
 
 /// A fresh folder of the test's own.
