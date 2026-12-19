@@ -56,6 +56,29 @@ fn inheritance(t: &str) -> Option<&'static str> {
     }
 }
 
+/// True when the sample is male by every source that names a sex (the
+/// declared sex, step 16's and step 33's inferred sex), at least one does,
+/// and neither names a sex-chromosome aneuploidy (`karyotype`, null for
+/// 46,XX and 46,XY). A disagreement or an XXY reading leaves calls as the
+/// caller wrote them.
+fn male_by_every_source(summary: &Value) -> bool {
+    let mut sexes = vec![text(summary, &["run", "declared_sex"])];
+    for name in ["sex_check", "sample_qc"] {
+        if let Some(d) = section(summary, name) {
+            if !matches!(get(d, &["karyotype"]), None | Some(Value::Null)) {
+                return false;
+            }
+            sexes.push(text(d, &["inferred_sex"]));
+        }
+    }
+    let known: Vec<&str> = sexes
+        .into_iter()
+        .flatten()
+        .filter(|s| matches!(*s, "male" | "female"))
+        .collect();
+    !known.is_empty() && known.iter().all(|s| *s == "male")
+}
+
 fn gt_of(zygosity: &str) -> Option<&'static str> {
     match zygosity {
         "het" => Some("0/1"),
@@ -234,6 +257,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         return;
     };
     let paralog = super::coverage::paralog_genes(summary);
+    let male = male_by_every_source(summary);
     // ClinVar VariationIDs, from the hits table (its clinvar_id column).
     let mut variation: BTreeMap<String, i128> = BTreeMap::new();
     let table = dir.join(format!("clinvar/{sample}_clinvar_hits.tsv"));
@@ -514,6 +538,20 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 conf = "medium";
             }
         }
+        // A male has one copy of chrX and chrY outside the PARs: DeepVariant's
+        // haploid call there is GT 1/1 (and og-clinvar reads it "hom"), but
+        // it is one copy. Exported as hemizygous only when the sample is
+        // male by every source that names a sex and no sex-chromosome
+        // aneuploidy is named; a het call is never recoded.
+        let zygosity = if !genotype_unclear
+            && male
+            && matches!(zygosity, "hom" | "1")
+            && ctx.panels.haploid_in_male(chrom, pos)
+        {
+            "hemi"
+        } else {
+            zygosity
+        };
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
