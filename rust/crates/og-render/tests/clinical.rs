@@ -1411,3 +1411,21 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+#[test]
+fn a_not_reported_mechanism_note_is_visible_in_apart_lines() {
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [{"gene": "DES", "variant": "chr2:100 C>T", "genotype": "het",
+            "source": "ClinVar", "reason": "ClinVar lists Myofibrillar myopathy 1",
+            "mechanism_note": "A truncating DES variant does not count for cardiomyopathy"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "DES chr2:100 C>T het (ClinVar): not reported, ClinVar lists Myofibrillar myopathy 1; A truncating DES variant does not count for cardiomyopathy"
+        ]
+    );
+}
