@@ -350,7 +350,7 @@ esac
 # The ##fileDate of the ClinVar file matched against goes into the hits VCF
 # (##PGP_CLINVAR_FILEDATE), so the reports name the release behind the hits,
 # not the one installed when they are built. awk reads to the end: no SIGPIPE.
-CLINVAR_FILEDATE=$(bcftools_run bcftools view -h "$(cpath "$CLINVAR_NORM")" \
+CLINVAR_FILEDATE=$(bcftools_run bcftools view --no-version -h "$(cpath "$CLINVAR_NORM")" \
   | awk -F= '/^##fileDate=/ && d == "" { d = $2 } END { print d }')
 SHARED="${OUTPUT_DIR}/${SAMPLE}_shared.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
