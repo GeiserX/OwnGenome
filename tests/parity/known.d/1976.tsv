@@ -1,0 +1,7 @@
+# #1976: og str catalog keeps STRchive's short-read detection sentence in the catalog's ShortReadLimit field.
+str-catalog	release-extra	catalog.json	ShortReadLimit holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	release-no-ranges	catalog.json	ShortReadLimit holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	release	catalog.json	ShortReadLimit holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	release	str_ranges.tsv	the header names og str catalog, missing benign maxima have an explanation, and the short_read_limit column holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	release-extra	str_ranges.tsv	the header names og str catalog, missing benign maxima have an explanation, and the short_read_limit column holds STRchive's sentence where short reads cannot detect the expansion
+str-catalog	mix	str_ranges.tsv	the header names og str catalog, missing benign maxima have an explanation, and the short_read_limit column holds STRchive's sentence where short reads cannot detect the expansion

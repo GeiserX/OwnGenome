@@ -38,7 +38,7 @@ const COLUMNS: [&str; 7] = [
     "label",
     "citation",
 ];
-const RANGE_COLUMNS: [&str; 7] = [
+const RANGE_COLUMNS: [&str; 8] = [
     "locus",
     "source_id",
     "normal_max",
@@ -46,6 +46,7 @@ const RANGE_COLUMNS: [&str; 7] = [
     "intermediate_max",
     "pathogenic_min",
     "no_thresholds",
+    "short_read_limit",
 ];
 
 fn repo() -> PathBuf {
@@ -306,6 +307,9 @@ fn range_problems(rows: &[Vec<String>], cat: &[Value]) -> Vec<String> {
         }
         if r[6] != s(f(e, "NoThresholds")) {
             bad.push(format!("{}: no_thresholds", r[0]));
+        }
+        if r[7] != s(f(e, "ShortReadLimit")) {
+            bad.push(format!("{}: short_read_limit", r[0]));
         }
     }
     bad

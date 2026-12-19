@@ -84,6 +84,8 @@ At ATN1 (dentatorubral-pallidoluysian atrophy, DRPLA), the STRchive catalog has 
 
 At PPP2R2B (spinocerebellar ataxia type 12), the STRchive catalog has Stranger read 33 to 50 CAG as `pre_mutation`. Counts of 43 to 50 have been reported in people with SCA12, with reduced penetrance and no agreed diagnostic cutoff ([Srivastava et al. 2017](https://academic.oup.com/brain/article/140/1/27/2670174)). `og summary collect` marks a sized PPP2R2B count of 43 to 50 with that range and a review note; 51 or more gets a note to confirm the expansion clinically.
 
+At some loci STRchive's `detection` field says short reads cannot detect the expansion: with the v2.28.0 catalog, ATXN7 (SCA7), CSTB (EPM1), PHOX2B (CCHS), TCF4 (FECD3), FGF14 (SCA27B), DAB1 (SCA37), EIF4A3 (RCPS), GIPC1 (OPDM2), LRP12 (OPDM1) and PLIN4. `og str catalog` keeps that sentence (the catalog's `ShortReadLimit` and the `short_read_limit` column of `str_ranges.tsv`), and the reports show a count Stranger calls `normal` there as "not reliably tested by short reads", with the sentence. A normal-looking count at these loci does not rule out an expansion; a targeted clinical test can.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:
