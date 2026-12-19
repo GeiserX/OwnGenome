@@ -91,8 +91,8 @@ process PRS_SCORE_SITES {
     path(reference_fai)  // staged beside the FASTA
 
     output:
-    tuple val(meta), path("${meta.id}_score_sites.vcf.gz"), val(input_kind), emit: vcf
-    path "versions.yml",                                                    emit: versions
+    tuple val(meta), path("${meta.id}_score_sites.vcf.gz"), val(input_kind), env('GENOTYPE_FIELD'), emit: vcf
+    path "versions.yml",                                                                            emit: versions
 
     when:
     task.ext.when == null || task.ext.when
@@ -120,6 +120,7 @@ process PRS_SCORE_SITES {
     cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
 ${reference_alleles}
 OG_PRS_REFERENCE_ALLELES
+    GENOTYPE_FIELD=GT
     if [ "${input_kind}" = vcf ]; then
         # A missing genotype (./.) adds nothing to the sum but would count
         # toward pgsc_calc's overlap: keep only fully called records.
@@ -138,7 +139,7 @@ OG_PRS_GENOTYPE_FIELD
 ${selected_genotype}
 OG_PRS_SELECTED_GENOTYPE
         bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} > ${meta.id}_score_sites.unfiltered.vcf
-        GENOTYPE_FIELD=\$(awk -f prs-genotype-field.awk ${meta.id}_score_sites.unfiltered.vcf)
+        GENOTYPE_FIELD=\$(awk -F '\\t' -f prs-genotype-field.awk ${meta.id}_score_sites.unfiltered.vcf)
         if [ "\$GENOTYPE_FIELD" = DS ]; then
             awk -v genotype_field="\$GENOTYPE_FIELD" -f prs-selected-genotype.awk ${meta.id}_score_sites.unfiltered.vcf
         else
@@ -184,6 +185,7 @@ OG_GVCF_PANEL_SITES
 
     stub:
     """
+    GENOTYPE_FIELD=GT
     touch ${meta.id}_score_sites.vcf.gz
     printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
@@ -205,8 +207,10 @@ process PRS {
 
     input:
     // input_kind: gvcf when vcf is PRS_SCORE_SITES' output, vcf for the
-    // sample's variants-only VCF. scores: PRS_PREPARE's, of the sample's set.
-    tuple val(meta), path(vcf, stageAs: 'target/*'), val(input_kind), path(scores, stageAs: 'pgs')
+    // sample's variants-only VCF. genotype_field: GT or DS, chosen once by
+    // PRS_SCORE_SITES before filtering so the GT filter cannot switch scoring
+    // to DS. scores: PRS_PREPARE's, of the sample's set.
+    tuple val(meta), path(vcf, stageAs: 'target/*'), val(input_kind), val(genotype_field), path(scores, stageAs: 'pgs')
     path(panel, stageAs: 'ancestry-panel.tar.zst')  // [] without an ancestry panel
 
     output:
@@ -269,19 +273,8 @@ process PRS {
         *.vcf.gz) PREFIX=\${VCF%.vcf.gz} ;;
         *) echo "ERROR: PRS needs a .vcf.gz, got \$VCF" >&2; exit 1 ;;
     esac
-    # >>> genotype field (tests/test_prs_genotype_field.sh runs this block)
-    # pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
-    # FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
-    # dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
-    # PLINK2 2.00a5.10 refuses dosage=DS on multiallelic records, so keep GT when
-    # any record in the target VCF has more than one ALT allele.
-    GENOTYPE_FIELD=GT
-    if [ "${input_kind}" = vcf ] &&
-        { gzip -dc "\$VCF" 2> /dev/null || true; } |
-        awk -F '\\t' '/^##FORMAT=<ID=DS,/ {ds = 1; next} /^#/ {next} !ds {exit 1} \$5 ~ /,/ {multi = 1; exit 1} END {exit !(ds && !multi)}'; then
-        GENOTYPE_FIELD=DS
-    fi
-    # <<< genotype field
+    # Chosen once by PRS_SCORE_SITES before filtering (GT or DS).
+    GENOTYPE_FIELD='${genotype_field}'
     printf 'sampleset,path_prefix,chrom,format,vcf_genotype_field\\nsample,%s,,vcf,%s\\n' "\$PREFIX" "\$GENOTYPE_FIELD" > samplesheet.csv
     SEX_LINE=''
     MOUNT=''
