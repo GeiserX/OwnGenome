@@ -2121,13 +2121,12 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
 
 // --- 9. disease-variant contraindications ------------------------------------------
 
-const HITS_HEADER: &str =
-    "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tgq\tdp\n";
+const HITS_HEADER: &str = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tgq\tdp\tlow_confidence\tconfirmation\n";
 
 /// One synthetic row of step 06's hits table (no one's variant).
 fn hit(gene: &str, clnsig: &str, gt: &str) -> String {
     format!(
-        "{HITS_HEADER}chr15\t89300000\tC\tT\t{gt}\t9900001\t{gene}:1\t{clnsig}\tcriteria_provided,_single_submitter\t60\t35\n"
+        "{HITS_HEADER}chr15\t89300000\tC\tT\t{gt}\t9900001\t{gene}:1\t{clnsig}\tcriteria_provided,_single_submitter\t60\t35\tno\t.\n"
     )
 }
 
@@ -2443,16 +2442,18 @@ fn contraindications_hold_calls_below_the_call_floor_or_failing_ft() {
             format!("{base}##PGP_CALL_FLOOR=GQ=0,DP=0\n{header}{row}\tGT:GQ:DP\t0/1:5:3\n"),
             true,
         ),
-        // The legacy table has no floor line; the default floor applies.
+        // A legacy table has no low_confidence column: it cannot say whether the
+        // call was an array probe or passed a custom floor, so even good metrics
+        // are held for confirmation, never warned on and never dropped.
         (
             "LEGACYLOW",
             format!("{legacy}\t5\t35\tPOLG:5428\tPathogenic\n"),
             false,
         ),
         (
-            "LEGACYOK",
+            "LEGACYHELD",
             format!("{legacy}\t60\t35\tPOLG:5428\tPathogenic\n"),
-            true,
+            false,
         ),
     ] {
         let got = run_report(
