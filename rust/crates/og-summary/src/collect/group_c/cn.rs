@@ -217,8 +217,8 @@ pub fn smn_reading(smn1: Option<i128>) -> String {
         }
         Some(0) => "no SMN1 copy: the pattern of spinal muscular atrophy (SMA) itself".into(),
         Some(1) => "one SMN1 copy: the pattern of an SMA carrier".into(),
-        Some(2) => "two SMN1 copies: not a carrier by copy number; a 2+0 carrier (both copies on one chromosome) cannot be ruled out".into(),
-        Some(n) => format!("{n} SMN1 copies: not a carrier by copy number"),
+        Some(2) => "two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and both copies on one chromosome (2+0, a silent carrier) are not assessed".into(),
+        Some(n) => format!("{n} SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and all copies on one chromosome ({n}+0) are not assessed"),
     }
 }
 
@@ -287,7 +287,54 @@ pub(super) fn read_marker_table(
             out.insert(k, v.clone());
         }
     }
+    // The SMN1 message is rebuilt from the stored counts and psCN, so a
+    // table from an older step 35, whose message read a risk direction
+    // from the pooled reads, reads with today's wording.
+    if key == "SMN1_27134" {
+        let field = |k: &str| kv.get(k).map_or("", String::as_str);
+        if let Some(msg) = smn1_marker_message(
+            field("status"),
+            field("alt_reads"),
+            field("depth"),
+            field("copies"),
+            field("agcn"),
+            field("smn1_pscn"),
+        ) {
+            out.insert("message", msg);
+        }
+    }
     done(out)
+}
+
+/// The message of a stored SMN1 marker reading, built as step 35 builds it
+/// today ([`og_cn::markers::smn1_message`]) from its status, counts, agCN
+/// and SMN1 psCN text; `None` for a status step 35 does not write. A reading
+/// stored by an older version, whose message gave a risk direction the
+/// pooled reads cannot give, reads with today's wording.
+pub fn smn1_marker_message(
+    status: &str,
+    alt_reads: &str,
+    depth: &str,
+    copies: &str,
+    agcn: &str,
+    smn1_pscn: &str,
+) -> Option<String> {
+    let status = Status::parse(status)?;
+    let or_dot = |v: &str| if v.is_empty() { "." } else { v }.to_owned();
+    let pscn_text = if smn1_pscn.is_empty() || smn1_pscn == "." {
+        "not recorded with the marker reading"
+    } else {
+        smn1_pscn
+    };
+    Some(og_cn::markers::smn1_message(
+        status,
+        &or_dot(alt_reads),
+        &or_dot(depth),
+        &or_dot(copies),
+        agcn.parse().ok(),
+        og_cn::smn::pscn_of_text(pscn_text),
+        pscn_text,
+    ))
 }
 
 /// `{table: path}` of step 35's catalog tables (`<s>_<table>_copy_number.tsv`).
@@ -781,4 +828,23 @@ pub fn paralogs(c: &Ctx<'_>) -> Out {
         );
     let _ = strs::<[&str; 0], &str>;
     Ok(Some((p, data.val())))
+}
+
+#[cfg(test)]
+mod smn_reading_tests {
+    use super::smn_reading;
+
+    /// Two or more SMN1 copies lower the carrier risk; they do not make a
+    /// non-carrier. Small variants inside SMN1 and the copies' phase stay
+    /// open, at two copies and at three.
+    #[test]
+    fn two_or_more_copies_read_as_reduced_risk_with_what_is_not_assessed() {
+        for (n, phase) in [(2, "2+0"), (3, "3+0"), (4, "4+0")] {
+            let r = smn_reading(Some(n));
+            assert!(!r.contains("not a carrier by copy number"), "{r}");
+            assert!(r.contains("reduced carrier risk by copy number"), "{r}");
+            assert!(r.contains("small variants inside SMN1"), "{r}");
+            assert!(r.contains(phase) && r.contains("not assessed"), "{r}");
+        }
+    }
 }
