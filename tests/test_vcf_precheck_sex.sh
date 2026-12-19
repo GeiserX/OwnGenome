@@ -34,7 +34,11 @@ mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/bcftools" <<'FAKE'
 #!/usr/bin/env bash
 for last in "$@"; do :; done
-awk -F'\t' '($7 == "PASS" || $7 == ".") && ($1 == "chrX" || $1 == "chrY") && length($4) == 1 && length($5) == 1' "$last"
+awk -F'\t' '($7 == "PASS" || $7 == ".") && ($1 == "chrX" || $1 == "chrY") && length($4) == 1 {
+  n = split($5, alt, ","); snp = 0
+  for (i = 1; i <= n; i++) if (length(alt[i]) == 1) snp = 1
+  if (snp) print
+}' "$last"
 FAKE
 chmod +x "${WORK}/bin/bcftools"
 
@@ -75,6 +79,8 @@ body "${WORK}/one_x_haploid.vcf" 0 300 1  # haploid calls: one X
 body "${WORK}/two_x.vcf" 140 160          # 47% het: two X
 body "${WORK}/unclear.vcf" 75 225         # 25% het: not decided
 body "${WORK}/sparse.vcf" 40 40           # 80 calls: too few
+body "${WORK}/mixed_alt.vcf" 0 99         # 99 SNV calls plus an indel-selected mixed record
+printf 'chrX\t70000000\t.\tA\tG,AT\t50\tPASS\t.\tGT:DP\t2/2:30\n' >> "${WORK}/mixed_alt.vcf"
 : > "${WORK}/no_gt.vcf"
 for ((i = 0; i < 150; i++)); do
   printf 'chrX\t%d\t.\tA\tG\t50\tPASS\t.\tDP:GQ\t30:50\n' $((10000000 + i * 1000)) >> "${WORK}/no_gt.vcf"
@@ -111,6 +117,8 @@ check "25% het: not decided, goes on" 0 "reads as undecided, declared male" \
   male fail "${WORK}/unclear.vcf"
 check "80 calls: not checked" 0 "sex not checked against the VCF: 80 ALT SNV calls" \
   female fail "${WORK}/sparse.vcf"
+check "mixed ALT counts only the selected SNV allele" 0 "sex not checked against the VCF: 99 ALT SNV calls" \
+  female fail "${WORK}/mixed_alt.vcf"
 check "no sex declared: not checked" 0 "no sex declared" \
   "" fail "${WORK}/one_x.vcf"
 check "records without GT are skipped" 0 "sex not checked against the VCF: 0 ALT SNV calls" \
