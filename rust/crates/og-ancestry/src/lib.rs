@@ -33,6 +33,7 @@
 pub mod ancient;
 pub mod archaic;
 mod chroms;
+pub use chroms::NO_MAP;
 pub mod compare;
 mod freqs;
 mod paint;

@@ -534,6 +534,7 @@
     "segments": 0,
     "total_mb": 0.0,
     "largest_mb": 0.0,
+    "largest_recent": false,
     "autosomal_over_5mb": [],
     "masked_mb": 0.0,
     "sex_chromosome_segments": 0,

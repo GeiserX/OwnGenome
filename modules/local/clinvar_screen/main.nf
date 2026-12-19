@@ -202,7 +202,7 @@ process CLINVAR_SCREEN {
     # -c w warns REF_MISMATCH for a record whose REF is not the reference's and
     # keeps it as written; such a record matches no ClinVar allele, so the log counts them.
     if ! bcftools view -f "\${FILTER}" -T sample_targets.tsv -Ou ${vcf} | \\
-        bcftools norm -m -any --multi-overlaps . -c w -f ${reference} -Oz -o ${meta.id}_pass.vcf.gz - 2> norm.log; then
+        bcftools norm -m -any --old-rec-tag PGP_SPLIT_FROM --multi-overlaps . -c w -f ${reference} -Oz -o ${meta.id}_pass.vcf.gz - 2> norm.log; then
         cat norm.log >&2
         exit 1
     fi
@@ -281,10 +281,10 @@ process CLINVAR_SCREEN {
         { print }
     ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 
-    # The same hits as a table, one row per hit
-    printf 'chrom\\tpos\\tref\\talt\\tgenotype\\tclinvar_id\\tgeneinfo\\tclnsig\\tclnrevstat\\n' > ${meta.id}_clinvar_hits.tsv
-    bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \\
-        ${meta.id}_clinvar_hits.vcf >> ${meta.id}_clinvar_hits.tsv
+    # The same hits as a table, one row per hit, as scripts/06 writes it
+    # (og clinvar hits --table): the record's nine columns, then the marks
+    # the reports show and CLNDN
+    og clinvar hits --table ${meta.id}_clinvar_hits.vcf > ${meta.id}_clinvar_hits.tsv
 
     # Step 3c: the conflicting records some labs call pathogenic, matched as
     # scripts/06 matches them (the same candidates, the subset split and

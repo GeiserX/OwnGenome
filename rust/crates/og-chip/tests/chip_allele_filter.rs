@@ -56,7 +56,14 @@ fn call(alt: &str, aa: &str, as_status: &str, split: &str) -> Vec<String> {
 }
 
 fn status(c: Vec<String>) -> (String, String, String) {
-    let r = classify(&[c], &table(), &genes(), "calls.tsv").unwrap();
+    let r = classify(
+        &[c],
+        &table(),
+        &genes(),
+        "calls.tsv",
+        og_chip::report::Sex::Unknown,
+    )
+    .unwrap();
     (r[0][12].clone(), r[0][11].clone(), r[0][14].clone())
 }
 

@@ -7,7 +7,7 @@ Third structural variant caller — combines paired-end, split-read, and read-de
 Using multiple SV callers and intersecting their results dramatically reduces false positives:
 - **Manta** (step 4): Fast, sensitive for smaller SVs and indels
 - **CNVpytor** (step 18): Best for large CNVs via read-depth only
-- **Delly**: Most balanced — uses all three signal types, especially strong for inversions and translocations
+- **Delly**: uses all three signal types (paired-end, split reads and depth) and calls inversions and translocations (BND) as well as deletions and duplications
 
 SVs called by 2+ callers have lower false-positive rates than single-caller calls. Multi-caller intersection is a common strategy in WGS pipelines, though dedicated tools like SURVIVOR or Jasmine provide more precise breakpoint-aware merging than simple position overlap.
 
@@ -98,6 +98,6 @@ bcftools view -i 'INFO/SVTYPE="INV"' ${SAMPLE}_sv.vcf.gz
 ## Notes
 - Delly outputs BCF by default (not VCF). Convert with `bcftools view` for compatibility.
 - Step 22 merges the Manta, Delly and CNVpytor calls with SURVIVOR and keeps only the calls two callers agree on ([step 22](22-survivor-merge.md)). That set favours calls with support from a second caller over sensitivity: a real SV that only Delly finds is left out. To miss less, review Delly's own VCF and AnnotSV's table from [step 5](05-annotsv.md) as well.
-- Delly is the most accurate caller for inversions and balanced translocations.
+- Delly finds inversions and translocations (BND) from paired-end and split-read evidence. It adds read depth to each call only after it has found the call, so depth is not a separate discovery signal. A default run uses it alongside Manta. TIDDIT and GRIDSS are opt-in: `TIDDIT=true` or `GRIDSS=true` runs their script after the pipeline, and a default run has no TIDDIT calls. No benchmark here ranks it as the most accurate caller for these types: in published comparisons the order depends on the metric, the truth set, the event sizes and the caller versions.
 - The `delly cnv` mode is optional if you already run CNVpytor — it provides similar depth-based CNV calls.
 - Can be run in parallel with Manta and CNVpytor (all independent after alignment).

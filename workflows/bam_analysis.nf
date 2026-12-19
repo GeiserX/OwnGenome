@@ -248,7 +248,7 @@ workflow BAM_ANALYSIS {
             ch_reference_fai,
             ch_reference_dict        )
         // Step 20's last stage: ClinVar and gnomAD for each call
-        MITO_VARIANTS_ANNOTATE(MITO_VARIANTS.out.mito_vcf, ch_mito_clinvar, ch_mito_clinvar_index, ch_gnomad_mito)
+        MITO_VARIANTS_ANNOTATE(MITO_VARIANTS.out.mito_vcf.join(MITO_VARIANTS.out.numt_depth, failOnMismatch: true), ch_mito_clinvar, ch_mito_clinvar_index, ch_gnomad_mito)
         ch_mito_vcf       = MITO_VARIANTS.out.mito_vcf
         ch_mito_annotated = MITO_VARIANTS_ANNOTATE.out.annotated
         ch_versions       = ch_versions.mix(MITO_VARIANTS.out.versions, MITO_VARIANTS_ANNOTATE.out.versions)

@@ -1,0 +1,1 @@
+- Step 06's log now prints each `og cdna scan` locus ("SPLICED READS ...") with the same limit as the report's cDNA scan caveat: the pattern suggests cDNA or plasmid contamination, or a processed copy of the gene, and the scan does not tie the junctions to one transcript, so a deletion or an alignment artifact can look the same.

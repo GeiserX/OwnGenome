@@ -6,7 +6,8 @@
 #   chrT 17 GCAG>G  the last CAG of a CAG repeat deleted, written right-shifted
 #                   -> VEP gets chrT 8 ACAG>A, the left-aligned form gnomAD uses
 #   chrT 30 G>A,C   a 1/2 call, AD 0,15,13 -> two records, one per ALT, each
-#                   AD with the other ALT's reads on REF (13,15 and 15,13)
+#                   AD with the other ALT's reads on REF (13,15 and 15,13),
+#                   GT 1/. and ./1: the other ALT is not written as REF
 #   chrT 40 C>A,G   a 0/1 call -> the A record only; the G half is 0/0 and
 #                   never reaches VEP
 #   chrT 41/42     partial genotypes with called ALT, preserving the missing copy
@@ -90,6 +91,8 @@ check_eq "the ALT of a partial call reaches VEP with its other copy unread" "$SE
 SEEN_AD=$(gzip -dc "$WRAP_SEEN" 2>/dev/null | awk -F'\t' '!/^#/ && $2 == 30 {split($9, f, ":"); split($10, v, ":"); for (i in f) if (f[i] == "AD") a = v[i]; print $5 "=" a}' | paste -sd';' -)
 echo "chrT 30 AD after the split: ${SEEN_AD:-nothing}"
 check_eq "the split 1/2 keeps the other ALT's reads on REF" "${SEEN_AD:-nothing}" "A=13,15;C=15,13"
+SPLIT_GT=$(gzip -dc "$WRAP_SEEN" 2>/dev/null | awk -F'\t' '!/^#/ && $2 == 30 {split($10, v, ":"); print $5 "=" v[1]}' | paste -sd';' -)
+check_eq "the split 1/2 writes the other ALT as missing, not as a REF copy" "${SPLIT_GT:-nothing}" "A=1/.;C=./1"
 check "step 13 wrote and indexed its output" test -s "${GD}/${S}/vep/${S}_vep.vcf.gz.tbi"
 check "step 13 removed its temporary files" \
   test -z "$(find "${GD}/${S}/vep" -name '*.tmp*' -print -quit)"

@@ -258,6 +258,89 @@ fn the_conflicting_counts_are_submissions_never_labs() {
     }
 }
 
+/// The stars of a conflicting record vary: 0 when its submissions gave no
+/// assertion criteria, 3 when expert panels reviewed it. Each row says what
+/// its stars mean.
+#[test]
+fn a_conflicting_record_is_worded_from_its_review_status() {
+    let rows = CONFLICTING
+        .replacen(r#""count": 1"#, r#""count": 6"#, 1)
+        .replacen(
+            "\"low_confidence\": true}]}",
+            &format!(
+                "\"low_confidence\": true}}, {}, {}, {}, {}, {}]}}",
+                conflicting_row("DEMOE", 0, "no assertion criteria provided"),
+                conflicting_row("DEMOF", 3, "reviewed by expert panel"),
+                conflicting_row("DEMOG", 4, "practice guideline"),
+                conflicting_row("DEMOH", 0, "."),
+                conflicting_row("DEMOI", 0, "no classification provided")
+            ),
+            1,
+        );
+    let [text, html] = reports(&clinvar(Some(&rows)));
+    assert!(
+        text.contains(
+            "    DEMOE chr5:31400200 G>A het: Pathogenic(1), Uncertain_significance(1); 0 stars \
+         (submissions without assertion criteria disagree)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "    DEMOF chr5:31400200 G>A het: Pathogenic(1), Uncertain_significance(1); 3 stars \
+         (expert-panel review: read each submission and its condition in ClinVar)"
+        ),
+        "{text}"
+    );
+    assert!(html.contains(
+        "<td>no assertion criteria provided; submissions without assertion criteria disagree</td>"
+    ));
+    assert!(text.contains(
+        "4 stars (practice guideline: read each submission and its condition in ClinVar)"
+    ));
+    assert!(html.contains("<td>practice guideline; practice guideline: read each submission and its condition in ClinVar</td>"));
+    assert!(text.contains("Uncertain_significance(1); 1 star; Demo condition D"));
+    assert!(html.contains(
+        "<td>reviewed by expert panel; expert-panel review: read each submission and its condition in ClinVar</td>"
+    ), "{html}");
+    // Missing or unrecognized 0-star statuses must not claim missing assertion criteria.
+    assert!(
+        text.contains(
+            "    DEMOH chr5:31400200 G>A het: Pathogenic(1), Uncertain_significance(1); 0 stars\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "    DEMOI chr5:31400200 G>A het: Pathogenic(1), Uncertain_significance(1); 0 stars\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        html.contains(
+            "<td>DEMOH</td><td>Pathogenic(1), Uncertain_significance(1)</td><td>.</td><td>0</td>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains("<td>DEMOI</td><td>Pathogenic(1), Uncertain_significance(1)</td><td>no classification provided</td><td>0</td>"), "{html}");
+    for report in [&text, &html] {
+        assert!(report.contains("at least one submission classed the variant"));
+        assert!(report.contains("read each submission and its condition in ClinVar"));
+        assert!(report.contains(
+            "0 when they did not or when the review status is missing or unrecognized, and 3 when expert panels reviewed it"
+        ));
+    }
+}
+
+/// One conflicting row of `gene` with `stars` and `status`.
+fn conflicting_row(gene: &str, stars: u8, status: &str) -> String {
+    format!(
+        r#"{{"chrom": "chr5", "pos": 31400200, "ref": "G", "alt": "A", "genotype": "het", "gene": "{gene}",
+     "clinvar_id": "90005", "stars": {stars}, "review_status": "{status}",
+     "submissions": "Pathogenic(1), Uncertain_significance(1)", "plp_submissions": 1,
+     "dp": 30, "gq": 50, "low_confidence": false}}"#
+    )
+}
 /// `report` without the lines that hold `marks`: what is left must be the
 /// report of the same summary without the list, so the list touches no count.
 fn without(report: &str, marks: &[&str]) -> String {

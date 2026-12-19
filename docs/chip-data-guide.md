@@ -14,7 +14,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 | **Typical file size** | 60-120 GB | 10-30 MB |
 | **Cost** | $200-1,000 | $79-229 |
 
-**Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. Common variants carry most of a polygenic risk score. Pharmacogenomics gets only the drug-response positions your chip version tests: rare no-function alleles and CYP2D6 copy-number changes are often missed.
+**Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. Common variants carry most of a polygenic risk score, but most scores need imputation first, and their results stay approximate. Pharmacogenomics gets only the drug-response positions your chip version tests: rare no-function alleles and CYP2D6 copy-number changes are often missed.
 
 ---
 
@@ -102,137 +102,20 @@ export GENOME_DIR=/path/to/your/data
 ./scripts/chip-to-vcf.sh your_name auto male  # read as XY: one copy of X outside the PARs
 ```
 
-You can also run the steps manually:
+Convert with `chip-to-vcf.sh`: it is the one way to convert. What it does, in order:
 
-```bash
-source versions.env   # from the repository root
-REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
-SAMPLE=your_name
-GENOME_DIR=/path/to/your/data
-mkdir -p "${GENOME_DIR}/${SAMPLE}/vcf"
+1. **Format.** It reads the vendor's file (23andMe, AncestryDNA or MyHeritage, found from the file, or the one you name) into one table of rsID, chromosome, position and genotype, sorted by chromosome and position. 23andMe numbers its MT sites on hg19's chrM, so the script moves each one to the rCRS through the chrM block of the hg19 to hg38 chain.
+2. **Build named in the header.** A header line that names build 36 or 38 (NCBI36, GRCh38, hg18, hg38) and not build 37 too stops the conversion before anything is converted.
+3. **Stage 1, GRCh37 VCF.** `bcftools convert --tsv2vcf` reads the REF base of each position from the GRCh37 FASTA and writes the genotypes against it. It reads the base at whatever position the file gives and does not check that the position belongs to GRCh37.
+4. **Build check on the data.** On GRCh37 a heterozygous call nearly always carries the reference base. When more than 10% of at least 200 heterozygous calls miss it, the conversion stops, whatever the header says. This check runs on stage 1's output, before the liftover.
+5. **Stage 2, GRCh38.** Picard LiftoverVcf moves the nuclear records to GRCh38 with `hg19ToHg38.over.chain.gz`. chrM is not lifted: GRCh37's MT and GRCh38's chrM are both the rCRS. The lifted records and chrM are joined, sorted and indexed as `vcf/<sample>.vcf.gz`.
 
-RAW="${GENOME_DIR}/${SAMPLE}/raw"
-TSV="${RAW}/${SAMPLE}_tsv2vcf.tsv"
+Steps 2 and 4 are what keep a file from build 36 or 38 out. Without them, stages 1 and 2 turn such a file into a normal-looking GRCh38 VCF with its genotypes at the wrong positions, and nothing warns you. So do not rebuild the stages by hand. If your file is on another build, lift it to GRCh37 first, or ask the vendor for a build 37 download.
 
-# --- Pre-step: one TSV of rsid, chromosome, position, genotype ---
-# 23andMe: drop the comment header. Its MT positions are on hg19's chrM, not
-# the rCRS: chip-to-vcf.sh moves them through the chain's chrM block; here,
-# simply drop them (the awk filter below).
-grep -v '^#' "${RAW}/${SAMPLE}_raw.txt" | awk -F'\t' '$2 != "MT"' > "$TSV"
-
-# MyHeritage instead: quoted CSV fields, its own header and often Windows
-# (CRLF) line endings; drop the carriage returns first.
-tr -d '\r' < "${RAW}/MyHeritage_raw_dna_data.csv" | sed 's/"//g' | \
-  awk -F',' -v OFS='\t' '/^#/ || NF == 0 || tolower($1) == "rsid" {next} {print $1, $2, $3, $4}' \
-  > "$TSV"
-
-# AncestryDNA instead: skip the header row, join the two allele columns,
-# map 23 and 25 to X, 24 to Y, 26 to MT, and a no-call (0) to "--".
-# A row without five columns or with an empty allele stops here with its line
-# number (a cut file); fix or re-download the file before you go on.
-tr -d '\r' < "${RAW}/${SAMPLE}_raw.txt" | awk -F'\t' -v OFS='\t' '/^#/ || NF == 0 || tolower($1) == "rsid" {next}
-  NF != 5 || $4 == "" || $5 == "" {printf "ERROR: line %d: want five columns with both alleles: %s\n", NR, $0 > "/dev/stderr"; exit 1}
-  {c = $2; if (c == "23" || c == "25") c = "X"; else if (c == "24") c = "Y"; else if (c == "26") c = "MT"
-   a = $4; b = $5; if (a == "0" || b == "0") {a = "-"; b = "-"}; print $1, c, $3, a b}' \
-  > "$TSV" || { echo "Stopped: fix the AncestryDNA file first."; rm -f "$TSV"; }
-
-# All formats: sort by chromosome, then position. bcftools writes rows in
-# input order, and the index needs each chromosome in one block (AncestryDNA
-# lists its X pseudoautosomal rows after Y).
-LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$TSV" -o "$TSV"
-
-# Autosomes only. bcftools convert --tsv2vcf writes two letters as a two-copy
-# GT, which is wrong for MT, Y and a male's X outside the PARs, and it does
-# not join a locus given on both X and Y. chip-to-vcf.sh applies those copy
-# number and PAR rules: run it for X, Y and MT.
-awk -F'\t' '$2 ~ /^([1-9]|1[0-9]|2[0-2])$/' "$TSV" > "${TSV}.autosomes" && mv "${TSV}.autosomes" "$TSV"
-
-# --- Stage 1: Import genotypes + fix ref/alt (single step) ---
-#
-# bcftools convert --tsv2vcf reads the TSV and looks up the REF allele
-# from the FASTA at each position. This correctly handles:
-#   - Homozygous reference (e.g., AA where REF=A → GT 0/0)
-#   - Heterozygous (e.g., AG where REF=A → GT 0/1)
-#   - Homozygous ALT (e.g., AA where REF=T → GT 1/1)
-# The -c flag maps columns: ID=rsid, CHROM=chromosome, POS=position, AA=genotype
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools convert --tsv2vcf "/genome/${SAMPLE}/raw/${SAMPLE}_tsv2vcf.tsv" \
-    -f /genome/reference_hg19/human_g1k_v37.fasta \
-    -s "${SAMPLE}" \
-    -c ID,CHROM,POS,AA \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_hg19.vcf.gz"
-
-# Add "chr" prefix (required by the liftover chain file)
-# Build chr-prefix rename map (MT -> chrM to match GRCh38)
-{
-  seq 1 22 | awk '{print $1" chr"$1}'
-  echo "X chrX"
-  echo "Y chrY"
-  echo "MT chrM"
-} > "${GENOME_DIR}/reference_hg19/chr_rename.txt"
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools annotate \
-    --rename-chrs /genome/reference_hg19/chr_rename.txt \
-    "/genome/${SAMPLE}/raw/${SAMPLE}_hg19.vcf.gz" \
-    -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz"
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools index -t "/genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz"
-
-# --- Stage 2: Liftover to GRCh38, chrM kept in place ---
-#
-# GRCh37's MT and GRCh38's chrM are the same sequence (the rCRS), so chrM is
-# not lifted: the UCSC chain maps hg19's chrM (the Yoruba sequence, two bases
-# longer) and would move rCRS positions, m.1555 to 1553. Split it off, give it
-# GRCh38's contig lines and merge it back after the liftover.
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  sh -c "bcftools view -t ^chrM /genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz -Oz -o /genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz &&
-    bcftools view -t chrM /genome/${SAMPLE}/raw/${SAMPLE}_hg19_chr.vcf.gz -Oz -o /genome/${SAMPLE}/raw/${SAMPLE}_chrM_unlifted.vcf.gz &&
-    bcftools reheader --fai /genome/${REF_FASTA}.fai -o /genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz /genome/${SAMPLE}/raw/${SAMPLE}_chrM_unlifted.vcf.gz"
-
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${PICARD_IMAGE}" \
-  java -jar /usr/picard/picard.jar LiftoverVcf \
-    I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
-    O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-    CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
-    R="/genome/${REF_FASTA}" \
-    REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-    WARN_ON_MISSING_CONTIG=true \
-    RECOVER_SWAPPED_REF_ALT=true
-
-# The lifted records and chrM in one file, in the GRCh38 contig order
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bash -eo pipefail -c "bcftools concat /genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz /genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz -Ou |
-    bcftools annotate -x FILTER --header-line '##source=OwnGenome-chip-to-vcf' -Ou - |
-    bcftools sort -Oz -o /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz -"
-
-# Index the final VCF
-docker run --rm --user root \
-  -v "${GENOME_DIR}:/genome" \
-  "${BCFTOOLS_IMAGE}" \
-  bcftools index -t -f "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-
-echo "Done. VCF at: ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-```
 
 **Expected output:** A bgzipped, tabix-indexed VCF on GRCh38 coordinates with ~600,000 SNPs. Some variants (~0.3%) are rejected during liftover. Some of them sit where GRCh38 has another reference base than GRCh37; how many depends on the chip and the reference pair.
 
-At those sites Picard rejects a record as a reference mismatch unless `RECOVER_SWAPPED_REF_ALT=true`. With it, a biallelic SNP whose ALT is the GRCh38 base is kept with REF and ALT swapped and its genotype recoded. Picard recovers biallelic SNPs only. A reference call of the GRCh37 base (homozygous, or haploid on X or Y) has no ALT to swap: on GRCh38 it is non-reference. `chip-to-vcf.sh` lifts each such record a second time with every other base as ALT; the copy whose ALT is the GRCh38 base lifts and is kept as 1/1, or 1 for a haploid call. The manual commands above leave these records in the reject file. A no-call at such a site has no genotype to keep and stays out. Every other reference mismatch stays rejected too, such as a multiallelic record (even when its call carries the GRCh38 base) or a call with no allele equal to the GRCh38 base. The script's summary counts each kind.
+At those sites Picard rejects a record as a reference mismatch unless `RECOVER_SWAPPED_REF_ALT=true`. With it, a biallelic SNP whose ALT is the GRCh38 base is kept with REF and ALT swapped and its genotype recoded. Picard recovers biallelic SNPs only. A reference call of the GRCh37 base (homozygous, or haploid on X or Y) has no ALT to swap: on GRCh38 it is non-reference. `chip-to-vcf.sh` lifts each such record a second time with every other base as ALT; the copy whose ALT is the GRCh38 base lifts and is kept as 1/1, or 1 for a haploid call. A no-call at such a site has no genotype to keep and stays out. Every other reference mismatch stays rejected too, such as a multiallelic record (even when its call carries the GRCh38 base) or a call with no allele equal to the GRCh38 base. The script's summary counts each kind.
 
 The VCF identifies the converter in its header and leaves both nuclear and mitochondrial probes unfiltered (FILTER `.`). The ClinVar screen can check both sets of probes. Confirm array findings with clinical testing before using them to make health decisions.
 
@@ -276,6 +159,8 @@ Imputation predicts untyped genotypes from a population reference panel, so far 
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |
 | **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Step 26 runs inside step 25's pgsc_calc run, so it also needs a PRS scoring file, and it gives a result only when at least one score passes the 75% match minimum. When every score falls under it, the run writes no ancestry table. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
+| **48** | Exomiser | Runs on the array genotypes like on sequenced calls: their FILTER `.` passes and they have no read depths to check. A rare variant called on a chip is often a false positive, so each ranked variant is marked "Genotyping array call. Confirm with clinical testing", and the card says so. |
+| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
 | **27** | CPIC lookup | Drug-gene recommendations, only as good as step 7. A gene called with unread defining positions gets `[incomplete: positions not read: ...]` after its phenotype. A non-normal call keeps its non-normal status and its drug list. Any other call, such as a normal-looking \*1/\*1, gets the status `incomplete` and no drug guidance. Confirm any result in a clinical lab before it changes a prescription. |
 
 ### Does Not Work
@@ -364,7 +249,7 @@ The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, th
 
 1. **A clean ClinVar screen does NOT mean you have no pathogenic variants.** The chip only tests ~600K positions out of 3 billion. The vast majority of known pathogenic variants are rare and not on the chip.
 
-2. **PRS from chip data is reasonable but less precise** than PRS from WGS. The scoring files may reference variants that aren't on your chip and can't be imputed.
+2. **PRS from chip data is limited.** Without imputation, large scores match too few of their variants to get a sum (see step 25 above), and only small scores can pass. A score that does run is approximate: the scoring files may reference variants that aren't on your chip and can't be imputed.
 
 3. **PharmCAT coverage depends on chip version.** With MyHeritage GSA chip data, PharmCAT called CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, and UGT1A1 — but **failed to call CYP2C19** (25 missing positions) and **VKORC1** (1 missing position), and can **miscall CYP3A5** as the reference diplotype (4 of its defining positions are missing from the chip). 23andMe v5 may cover more PGx positions. PharmCAT does not stop when positions are missing: it calls each gene from the positions it has. An allele defined only at a missing position cannot be called, so a gene can come out as a normal call such as \*1/\*1 when it is not. Step 27 adds `[incomplete: positions not read: ...]` to the phenotype of a gene called with unread defining positions. A non-normal call keeps its non-normal status and its drug list, though its true result can differ. Any other call, such as a normal-looking \*1/\*1, gets the status `incomplete` and no drug guidance. Step 7's `${SAMPLE}.missing_pgx_var.vcf` lists the positions it could not read. The bash step writes it to `${GENOME_DIR}/${SAMPLE}/vcf/`. The Nextflow pipeline does not publish it: the `PHARMCAT_PREPROCESS` task leaves it in its work directory (`<sample>/nextflow/work` with `run-all.sh`), so find it with `find <work directory> -name '<sample>.missing_pgx_var.vcf'` before you delete that directory. The published PharmCAT HTML report also lists the missing positions. CYP2D6 cannot be called from a chip at all.
 
@@ -380,9 +265,9 @@ These options are for broader personal exploration, not clinical confirmation: n
 
 | Approach | Cost | Variants | Best For |
 |---|---|---|---|
-| Chip alone | $0 (already have data) | ~600K | PharmCAT, basic PRS |
+| Chip alone | $0 (already have data) | ~600K | PharmCAT; PRS only for small scores |
 | Chip + imputation | $0 (free servers) | Millions imputed (depends on panel and R2 filter) | Better PRS |
 | Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
 | Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
 
-If you are serious about genomic analysis, WGS is worth the investment. But if you already have chip data and want to start exploring, the pharmacogenomics and PRS steps deliver real value today.
+If you are serious about genomic analysis, WGS is worth the investment. But if you already have chip data and want to start exploring, the pharmacogenomics step delivers real value today, and the PRS step gives approximate results for the scores it can match.

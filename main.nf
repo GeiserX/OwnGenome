@@ -573,6 +573,24 @@ workflow {
         }
     }
 
+    // --medications: the list and the person it belongs to, checked at launch,
+    // before the run publishes its start below (which marks every sample's
+    // published report as not ready yet), so a refused launch leaves them as
+    // they were.
+    if (params.medications) {
+        if (!file(params.medications).exists()) {
+            error "--medications ${params.medications} does not exist."
+        }
+        def medications_sample = params.medications_sample ?: (seen_samples.size() == 1 ? seen_samples.first() : null)
+        if (!medications_sample) {
+            error "--medications lists the drugs of one person and the samplesheet has ${seen_samples.size()} samples: name " +
+                  "that person with --medications_sample (${seen_samples.join(', ')})."
+        }
+        if (!seen_samples.contains(medications_sample)) {
+            error "--medications_sample ${medications_sample} is not a sample of ${params.input} (${seen_samples.join(', ')})."
+        }
+    }
+
     // Step 48 (--hpo): the proband and the family options, checked at launch,
     // before the run publishes its start below (which marks every sample's
     // published report as not ready yet), so a refused launch leaves them as
@@ -1076,7 +1094,12 @@ workflow {
     // ═══════════════════════════════════════════════════════════════════
     // Opt-in (--medications): the user's own list of the drugs taken, never a
     // default. CPIC_LOOKUP checks it for inhibitors of CYP2D6, CYP2C19, CYP2C9
-    // and CYP3A4/5.
+    // and CYP3A4/5. The list is one person's: with more than one sample,
+    // --medications_sample names that person, and CPIC_LOOKUP gives the list
+    // to that sample only, so no one else is phenoconverted by drugs they do
+    // not take.
+    // The list and the person it belongs to are checked at launch, before the
+    // run publishes its start (see the --medications check above).
     ch_medications = params.medications
         ? Channel.value(file(params.medications, checkIfExists: true))
         : Channel.value([])
@@ -1261,6 +1284,7 @@ workflow {
         }
         def ch_couple_outputs = couple_ids && tools_list.contains('clinvar') ? Channel.empty().mix(
             PGX.out.clinvar_dir, SV.out.delly_vcf, BAM_ANALYSIS.out.expansion_vcf, BAM_ANALYSIS.out.smn_copy_number,
+            BAM_ANALYSIS.out.smn1_marker,
             BAM_ANALYSIS.out.cn_intervals, SV.out.cnvpytor_vcf, BAM_ANALYSIS.out.cyp21a2
         ).filter { meta, f -> couple_ids.contains(meta.id) }.map { meta, f -> f } : Channel.empty()
         FAMILY(

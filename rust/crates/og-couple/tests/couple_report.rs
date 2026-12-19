@@ -410,6 +410,207 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+#[test]
+fn an_intermediate_fmr1_allele_is_shown_but_not_counted() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-mid");
+    // A (female): 30 and 50 CGG, the 50 with its interval 47-53: the
+    // intermediate range. B (male): 30 CGG, normal.
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[30, 50]).replace("50-50", "47-53")
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "mid", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        !rows.contains_key("FMR1"),
+        "an intermediate allele is no finding and enters no risk model: {rows:?}"
+    );
+    assert!(
+        md.contains(
+            "- A: FMR1 30 CGG (30–30, normal range) / 50 CGG (47–53, intermediate range) \
+             (ExpansionHunter estimate, FILTER PASS). An allele of 45–54 CGG is in the intermediate"
+        ),
+        "the report shows A's intermediate allele: {md}"
+    );
+    assert!(
+        md.contains("Passed on by a mother it can, rarely, grow into the premutation range"),
+        "{md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 0 expanded (0 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "the table gives the cutoff and the intermediate allele: {md}"
+    );
+    assert!(
+        !md.contains("- B: FMR1"),
+        "B's 30 CGG is normal and gets no line: {md}"
+    );
+}
+
+#[test]
+fn fmr1_mixed_expanded_and_intermediate_classifies_both() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-mixed");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[50, 85])
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "mixed", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        rows.contains_key("FMR1"),
+        "85 CGG is still a finding: {rows:?}"
+    );
+    assert!(
+        md.contains(
+            "- A: FMR1 50 CGG (50–50, intermediate range) (ExpansionHunter estimate, FILTER PASS). An allele of 45–54 CGG is in the intermediate"
+        ),
+        "mixed record must classify the 50-CGG allele: {md}"
+    );
+    assert!(
+        !md.contains("85 CGG (85–85, normal or intermediate range)"),
+        "expanded allele must not be mislabelled in intermediate list: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 1 expanded (1 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must name the intermediate allele alongside the expanded FMR1 count: {md}"
+    );
+}
+
+#[test]
+fn fmr1_intermediate_interval_conflict_is_unresolved() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-conflict");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[40]).replace("40-40", "48-52")
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "conflict", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!rows.contains_key("FMR1"), "{rows:?}");
+    assert!(
+        !md.contains("40 CGG (48–52, intermediate range)"),
+        "estimate outside interval must not be labelled intermediate range: {md}"
+    );
+    assert!(
+        md.contains(
+            "40 CGG (normal range, reported interval 48–52 conflicts with the estimate; unresolved)"
+        ),
+        "must preserve conflicting values and mark unresolved: {md}"
+    );
+    assert!(
+        md.contains(
+            "FMR1 repeats possibly in the intermediate range (45–54 CGG), not counted as findings:"
+        ),
+        "heading must stay uncertain: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 0 expanded (0 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 possibly in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must stay uncertain: {md}"
+    );
+}
+
+#[test]
+fn fmr1_straddling_intermediate_stays_uncertain() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-straddle");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[30, 44]).replace("44-44", "42-50")
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "straddle", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!rows.contains_key("FMR1"), "{rows:?}");
+    assert!(
+        md.contains("44 CGG (42–50, normal or intermediate range)"),
+        "{md}"
+    );
+    assert!(
+        md.contains(
+            "FMR1 repeats possibly in the intermediate range (45–54 CGG), not counted as findings:"
+        ),
+        "heading must preserve uncertainty: {md}"
+    );
+    assert!(
+        !md.contains(
+            "FMR1 repeats in the intermediate range (45–54 CGG), not counted as findings:"
+        ),
+        "heading must not state confirmed intermediate: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 0 expanded (0 FMR1 at 55 CGG or more, 0 FXN at 66 GAA or more); FMR1 possibly in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must preserve uncertainty: {md}"
+    );
+}
+
+#[test]
+fn fmr1_intermediate_with_fxn_expanded_separates_locus_counts() {
+    let f = Fixture::new();
+    let t = Dir::new("fmr1-mid-fxn-exp");
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh("FMR1", &[30, 50]).replace("50-50", "47-53"),
+            eh("FXN", &[9, 120])
+        ),
+    );
+    let b_eh = t.put("B_eh.vcf", &format!("{HEAD}{}", eh("FMR1", &[30])));
+    let (ea, eb) = (format!("A={a_eh}"), format!("B={b_eh}"));
+    let (rc, log, rows, md) = empty_screen(&f, &t, "fxn", &["--eh", &ea, "--eh", &eb]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(rows.contains_key("FXN"), "{rows:?}");
+    assert!(!rows.contains_key("FMR1"), "{rows:?}");
+    assert!(
+        !md.contains("1 expanded (FMR1 55 CGG or more)"),
+        "must not attach FMR1 cutoff to FXN expanded count: {md}"
+    );
+    assert!(
+        md.lines().any(|l| l.starts_with("| A |")
+            && l.ends_with(
+                "| 1 expanded (0 FMR1 at 55 CGG or more, 1 FXN at 66 GAA or more); FMR1 in the intermediate range (45–54 CGG), not counted |"
+            )),
+        "table must report locus counts separately: {md}"
+    );
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(
@@ -484,6 +685,76 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
     assert_eq!(rc, 0, "{log}");
     assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
     assert!(!report.contains("CYP21A2 carrier status unresolved"));
+}
+
+#[test]
+fn a_two_copy_partner_beside_a_one_copy_partner_is_not_cleared_of_2_plus_0() {
+    let f = Fixture::new();
+    let t = Dir::new("smn20");
+    let (sa, sb) = (
+        t.put("A_smn.tsv", &smn(1, "45")),
+        t.put("B_smn.tsv", &smn(2, "45")),
+    );
+    let mk = t.put(
+        "B_marker.tsv",
+        "metric\tvalue\nmarker\tSMN1_27134\nrsid\trs143838139\nstatus\tpresent\nalt_reads\t5\ndepth\t40\n\
+         fraction\t0.125\ncopies\t0.5\nmessage\tm\n",
+    );
+    let (a, b, m) = (format!("A={sa}"), format!("B={sb}"), format!("B={mk}"));
+    let silent = "B's two SMN1 copies were read by copy number only: a silent carrier (both copies on one \
+                  chromosome, 2+0) is not excluded.";
+    let pooled = "step 35 reads that site on SMN1 and SMN2 together, so the marker neither proves nor rules out \
+                  2+0, and what it means depends on ancestry.";
+
+    // With the marker table: its reading, pooled, beside the 2+0 caveat.
+    let (rc, log, r, md) = empty_screen(
+        &f,
+        &t,
+        "marker",
+        &["--smn", &a, "--smn", &b, "--smn1-marker", &m],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&r, "SMN1", "result"), "one_partner", "{r:?}");
+    let why = cell(&r, "SMN1", "explanation");
+    assert!(why.contains(silent) && why.contains(pooled), "{why}");
+    assert!(
+        why.contains(
+            "B's g.27134T>G marker present, 5 of 40 reads carry G at SMN1 and SMN2 together;"
+        ),
+        "{why}"
+    );
+    assert!(
+        !why.contains("1 in "),
+        "no point risk from the pooled marker: {why}"
+    );
+    assert!(md.contains(silent), "{md}");
+    assert!(
+        md.contains("| SMN1 2 copies; g.27134T>G marker present, 5 of 40 reads carry G at SMN1 and SMN2 together |"),
+        "{md}"
+    );
+
+    // Without it: the 2+0 caveat still, and the marker not assessed.
+    let (_, _, r, md) = empty_screen(&f, &t, "nomarker", &["--smn", &a, "--smn", &b]);
+    let why = cell(&r, "SMN1", "explanation");
+    assert!(why.contains(silent), "{why}");
+    assert!(
+        why.contains("B's g.27134T>G marker not assessed (step 35's marker table was not passed, --smn1-marker)"),
+        "{why}"
+    );
+    assert!(
+        md.contains("| SMN1 2 copies; g.27134T>G marker not assessed"),
+        "{md}"
+    );
+
+    // Control: two one-copy partners share the finding; no 2+0 sentence.
+    let (_, _, r, _) = empty_screen(
+        &f,
+        &t,
+        "shared",
+        &["--smn", &a, "--smn", &a.replace("A=", "B=")],
+    );
+    assert_eq!(cell(&r, "SMN1", "result"), "shared", "{r:?}");
+    assert!(!cell(&r, "SMN1", "explanation").contains("2+0"), "{r:?}");
 }
 
 #[test]
@@ -1511,6 +1782,411 @@ fn a_half_call_is_one_copy() {
     assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
 }
 
+/// A partner whose own genotype is that of the condition is not a
+/// carrier: a supported change on both copies of a recessive gene, the two
+/// halves of one split 1/2 call, or a man's change in an X-linked recessive
+/// gene. The explanation says so; a single het reads as before.
+#[test]
+fn a_partner_s_own_biallelic_or_hemizygous_genotype() {
+    let f = Fixture::new();
+    let t = Dir::new("own-genotype");
+    let ped = t.put("pedigree.tsv", PED);
+    let cf = |gt: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+    };
+    let screen = |name: &str, a: &str, b: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), &format!("{HEAD}{b}"));
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    // Homozygous in a recessive gene, the other partner without a finding.
+    let r = screen("hom", &cf("1/1"), "");
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains(
+            "A has it on both copies of CFTR. This is the genotype of Cystic fibrosis itself in A, \
+             not a carrier state; a genetics professional should assess A. Every child inherits a changed copy."
+        ),
+        "{why}"
+    );
+    // A single het reads as before.
+    let r = screen("het", &cf("0/1"), "");
+    assert_eq!(
+        cell(&r, "CFTR", "explanation"),
+        "A has a finding for Cystic fibrosis. A recessive assessment also depends on what the other \
+         partner carries and what this screen can detect."
+    );
+    // Homozygous beside the other partner's het: the model, then A's own genotype.
+    let r = screen("hom-het", &cf("1/1"), &cf("0/1"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("A has the change on both copies of CFTR. This is the genotype of Cystic fibrosis itself in A")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+    // The two halves step 06 makes of one 1/2 record: one change on each copy.
+    let (cf_chr, cf_pos) = f.mid("CFTR", 0);
+    let first = cf("1/.").replace(
+        ";CLNSIG=",
+        &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|1;CLNSIG="),
+    );
+    let second = cf("./1").replace("\tA\tG\t", "\tA\tT\t").replace(
+        ";CLNSIG=",
+        &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|2;CLNSIG="),
+    );
+    let r = screen("split", &format!("{first}{second}"), "");
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("A has two different changes at one site in CFTR, one on each copy")
+            && why.contains(
+                "This is the genotype of Cystic fibrosis itself in A, not a carrier state"
+            )
+            && why.contains("Every child inherits one of the two changes."),
+        "{why}"
+    );
+    // Halves at two sites prove no phase.
+    let apart = f
+        .hit("CFTR", "./1", 40)
+        .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let r = screen("apart", &format!("{first}{apart}"), "");
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("may require phasing") && !why.contains("not a carrier state"),
+        "{why}"
+    );
+    // A man's change in an X-linked recessive gene.
+    let r = screen("xl", "", &f.hit("DMD", "1", 0));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "B: every daughter inherits"
+    );
+    let why = cell(&r, "DMD", "explanation");
+    assert!(
+        why.contains("Every daughter inherits it.")
+            && why.contains(
+                "itself in B, not a carrier state; a genetics professional should assess B."
+            ),
+        "{why}"
+    );
+}
+
+/// Two complementary half-calls at one site prove separate copies only when
+/// step 06 recorded the same original multiallelic variant (`PGP_SPLIT_FROM`)
+/// on both halves; and the condition-genotype assessment also requires
+/// compatible condition evidence on both halves.
+#[test]
+fn split_pair_requires_matching_provenance_and_compatible_condition() {
+    let f = Fixture::new();
+    let t = Dir::new("split-provenance-condition");
+    let ped = t.put("pedigree.tsv", PED);
+    let screen = |name: &str, a: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), HEAD);
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    let cf_cond = |gt: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+    };
+    // 1. Complementary half-calls at one site without PGP_SPLIT_FROM: no phase proof.
+    let no_prov_a = cf_cond("1/.");
+    let no_prov_b = cf_cond("./1").replace("\tA\tG\t", "\tA\tT\t");
+    let r = screen("no-prov", &format!("{no_prov_a}{no_prov_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("may require phasing")
+            && !why.contains("one on each copy")
+            && !why.contains("not a carrier state"),
+        "missing provenance must keep phasing warning: {why}"
+    );
+    // 2. Complementary half-calls at one site from two different multiallelic records.
+    let diff_a = no_prov_a.replace(";CLNSIG=", ";PGP_SPLIT_FROM=chr7|117559593|A|G,C|1;CLNSIG=");
+    let diff_b = no_prov_b.replace(
+        ";CLNSIG=",
+        ";PGP_SPLIT_FROM=chr7|117559593|AT|A,AC|2;CLNSIG=",
+    );
+    let r = screen("diff-prov", &format!("{diff_a}{diff_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("may require phasing")
+            && !why.contains("one on each copy")
+            && !why.contains("not a carrier state"),
+        "mismatched provenance must keep phasing warning: {why}"
+    );
+    // 3. Genuine split pair with missing CLNDN/CLNDISDB: split-allele note, no own_genotype.
+    let (cf_chr, cf_pos) = f.mid("CFTR", 0);
+    let no_cond_a = f.hit("CFTR", "1/.", 0).replace(
+        ";CLNSIG=",
+        &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|1;CLNSIG="),
+    );
+    let no_cond_b = f
+        .hit("CFTR", "./1", 0)
+        .replace("\tA\tG\t", "\tA\tT\t")
+        .replace(
+            ";CLNSIG=",
+            &format!(";PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|2;CLNSIG="),
+        );
+    let r = screen("no-cond", &format!("{no_cond_a}{no_cond_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("one on each copy")
+            && !why.contains("not a carrier state")
+            && !why.contains("Every child inherits one of the two changes."),
+        "missing condition must omit own_genotype: {why}"
+    );
+    // 4. Genuine split pair with incompatible condition on one half: no own_genotype.
+    let compat_a = no_cond_a.replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let incompat_b = no_cond_b.replace(
+        ";CLNSIG=",
+        ";CLNDN=Congenital_bilateral_absence_of_vas_deferens;CLNSIG=",
+    );
+    let r = screen("incompat-cond", &format!("{compat_a}{incompat_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("one on each copy")
+            && !why.contains("not a carrier state"),
+        "incompatible condition must omit own_genotype: {why}"
+    );
+    // 5. Genuine split pair with matching provenance and compatible condition: full own_genotype.
+    let compat_b = no_cond_b.replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let r = screen("valid-split", &format!("{compat_a}{compat_b}"));
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        !why.contains("may require phasing")
+            && why.contains("one on each copy")
+            && why.contains(
+                "This is the genotype of Cystic fibrosis itself in A, not a carrier state"
+            )
+            && why.contains("Every child inherits one of the two changes."),
+        "valid split pair should assert own_genotype: {why}"
+    );
+}
+
+/// A matching split pair whose sample FT failed still explains split provenance
+/// without asserting the condition genotype or transmission.
+#[test]
+fn split_pair_with_failed_sample_ft_withholds_condition_genotype() {
+    let f = Fixture::new();
+    let t = Dir::new("split-failed-ft");
+    let ped = t.put("pedigree.tsv", PED);
+    let screen = |name: &str, a: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), HEAD);
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    let (cf_chr, cf_pos) = f.mid("CFTR", 0);
+    let half = |gt: &str, alt: &str, idx: u8, ft: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace("\tA\tG\t", &format!("\tA\t{alt}\t"))
+            .replace(
+                ";CLNSIG=",
+                &format!(
+                    ";CLNDN=Cystic_fibrosis;PGP_SPLIT_FROM={cf_chr}|{cf_pos}|A|G,T|{idx};CLNSIG="
+                ),
+            )
+            .replace("GT:GQ:DP", "GT:GQ:DP:FT")
+            .replace(&format!("{gt}:60:30"), &format!("{gt}:60:30:{ft}"))
+    };
+    // Control: PASS FT keeps both the split-provenance note and own_genotype.
+    let pass = screen(
+        "pass-ft",
+        &format!(
+            "{}{}",
+            half("1/.", "G", 1, "PASS"),
+            half("./1", "T", 2, "PASS")
+        ),
+    );
+    let pass_why = cell(&pass, "CFTR", "explanation");
+    assert!(
+        !pass_why.contains("may require phasing")
+            && pass_why.contains("one on each copy")
+            && pass_why.contains("not a carrier state")
+            && pass_why.contains("Every child inherits one of the two changes."),
+        "{pass_why}"
+    );
+    // Failed sample FT on one half: keep split-provenance note, withhold own_genotype.
+    let fail = screen(
+        "fail-ft",
+        &format!(
+            "{}{}",
+            half("1/.", "G", 1, "LowQual"),
+            half("./1", "T", 2, "PASS")
+        ),
+    );
+    let fail_why = cell(&fail, "CFTR", "explanation");
+    assert!(
+        !fail_why.contains("may require phasing")
+            && fail_why.contains("one on each copy")
+            && !fail_why.contains("not a carrier state")
+            && !fail_why.contains("Every child inherits one of the two changes."),
+        "failed sample FT must withhold condition genotype and transmission: {fail_why}"
+    );
+}
+
+/// Each partner's own supported genotype explanation is evaluated independently
+/// of whether the other partner's finding is low-confidence or for another condition.
+#[test]
+fn partner_own_genotype_survives_other_partner_unsupported_finding() {
+    let f = Fixture::new();
+    let t = Dir::new("partner-own-independent");
+    let ped = t.put("pedigree.tsv", PED);
+    let screen = |name: &str, a: &str, b: &str| {
+        let va = t.put(&format!("{name}_A.vcf"), &format!("{HEAD}{a}"));
+        let vb = t.put(&format!("{name}_B.vcf"), &format!("{HEAD}{b}"));
+        let out = t.path(name);
+        let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        by_gene(&format!("{out}/couple_A_B.tsv"))
+    };
+    let cf = |gt: &str| {
+        f.hit("CFTR", gt, 0)
+            .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+    };
+    // 1. AR: A has a supported homozygous CFTR call; B has a low-confidence heterozygous one.
+    let cf_low = cf("0/1").replace("0/1:60:30", "0/1:10:5");
+    let r = screen("ar-low", &cf("1/1"), &cf_low);
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("This is the genotype of Cystic fibrosis itself in A, not a carrier state; a genetics professional should assess A.")
+            && why.contains("Every child inherits a changed copy.")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+    // 2. AR: A has a supported homozygous CFTR call; B has a heterozygous one for another condition.
+    let cf_other = f.hit("CFTR", "0/1", 10).replace(
+        ";CLNSIG=",
+        ";CLNDN=Congenital_bilateral_absence_of_vas_deferens;CLNSIG=",
+    );
+    let r = screen("ar-other", &cf("1/1"), &cf_other);
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "CFTR", "explanation");
+    assert!(
+        why.contains("This is the genotype of Cystic fibrosis itself in A, not a carrier state; a genetics professional should assess A.")
+            && why.contains("Every child inherits a changed copy.")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+    // 3. XLR male: B (male) has supported DMD 1; A (female) has low-confidence DMD 0/1.
+    let dmd_low = f.hit("DMD", "0/1", 0).replace("0/1:60:30", "0/1:10:5");
+    let r = screen("xlr-male-low", &dmd_low, &f.hit("DMD", "1", 0));
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "DMD", "explanation");
+    assert!(
+        why.contains("itself in B, not a carrier state; a genetics professional should assess B.")
+            && why.contains("Every daughter inherits it.")
+            && !why.contains("itself in A"),
+        "{why}"
+    );
+    // 4. XLR homozygous female: A (female) has supported DMD 1/1; B (male) has DMD 1 for another condition.
+    let dmd_other = f.hit("DMD", "1", 10).replace(
+        ";CLNDN=Duchenne_and_Becker_muscular_dystrophy",
+        ";CLNDN=Dilated_cardiomyopathy",
+    );
+    let r = screen("xlr-fem-other", &f.hit("DMD", "1/1", 0), &dmd_other);
+    assert_eq!(
+        cell(&r, "DMD", "offspring_risk"),
+        "condition-specific review"
+    );
+    let why = cell(&r, "DMD", "explanation");
+    assert!(
+        why.contains("itself in A, not a carrier state; a genetics professional should assess A.")
+            && why.contains("Every child inherits a change.")
+            && !why.contains("itself in B"),
+        "{why}"
+    );
+}
+
 #[test]
 fn genes_rebuilds_the_list() {
     let t = Dir::new("genes");
@@ -1833,5 +2509,134 @@ fn a_short_deletion_matching_one_intron_is_flagged() {
     assert!(
         md.contains("| B | 0 / 0 | 1 over exons of listed genes |"),
         "{md}"
+    );
+}
+
+#[test]
+fn v281l_reads_as_a_non_classic_allele() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-v281l");
+    let conversion = |sites: &str| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nmodule_total\t4\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\t{sites}\n"
+        )
+    };
+    // Step 35: V281L in A, I172N in B.
+    let a = format!("A={}", t.put("a.tsv", &conversion("PSV_V281L")));
+    let b = format!("B={}", t.put("b.tsv", &conversion("PSV_I172N")));
+    let (rc, log, rows, _) = empty_screen(&f, &t, "step35", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(
+        fa.contains("V281L (p.Val282Leu) is a non-classic (mild) CYP21A2 allele"),
+        "{fa}"
+    );
+    assert!(!cell(&rows, "CYP21A2", "findings_b").contains("non-classic"));
+    assert!(!cell(&rows, "CYP21A2", "offspring_risk").contains("1 in 4"));
+    // Step 06: a ClinVar call of V281L (GRCh38 chr6:32,040,110 G>T) in A
+    // and of a classic allele in B, both named for the panel's disease, so
+    // only the allele's severity keeps the pair out of the 1 in 4 model.
+    let ped = t.put("pedigree.tsv", PED);
+    let cah = "CLNDN=Congenital_adrenal_hyperplasia_due_to_21-hydroxylase_deficiency";
+    let v281l = format!(
+        "chr6\t32040110\t12151\tG\tT\t.\tPASS\tGENEINFO=CYP21A2:1589;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};{cah}\tGT:GQ:DP\t0/1:60:30\n"
+    );
+    let classic = format!(
+        "chr6\t32039000\t9001\tA\tG\t.\tPASS\tGENEINFO=CYP21A2:1589;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED};{cah}\tGT:GQ:DP\t0/1:60:30\n"
+    );
+    let va = t.put("A.vcf", &format!("{HEAD}{v281l}"));
+    let vb = t.put("B.vcf", &format!("{HEAD}{classic}"));
+    let (ca, cb) = (format!("A={va}"), format!("B={vb}"));
+    let out = t.path("clinvar");
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &ca,
+            "--clinvar",
+            &cb,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&format!("{out}/couple_A_B.tsv"));
+    let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(fa.contains("a hypomorph allele"), "{fa}");
+    assert!(fa.contains("non-classic (mild) CYP21A2 allele"), "{fa}");
+    assert!(!cell(&rows, "CYP21A2", "findings_b").contains("non-classic"));
+    let risk = cell(&rows, "CYP21A2", "offspring_risk");
+    assert_eq!(risk, "condition-specific review");
+    let why = cell(&rows, "CYP21A2", "explanation");
+    assert!(
+        why.contains(
+            "A low-function allele needs condition- and haplotype-specific interpretation"
+        ),
+        "{why}"
+    );
+    // A carrier of V281L alone is not counted as a full carrier.
+    let md = std::fs::read_to_string(format!("{out}/couple_A_B.md")).unwrap();
+    assert!(md.contains("| A | 0 / 1 |"), "{md}");
+    // The control: the same classic allele in both gives the model.
+    let vc = t.put("C.vcf", &format!("{HEAD}{classic}"));
+    let (cc, out2) = (format!("A={vc}"), t.path("classic"));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &cc,
+            "--clinvar",
+            &cb,
+            "--out-dir",
+            &out2,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&format!("{out2}/couple_A_B.tsv"));
+    let risk = cell(&rows, "CYP21A2", "offspring_risk");
+    assert!(risk.contains("1 in 4"), "{risk}");
+}
+
+#[test]
+fn v281l_with_other_conversion_sites_qualifies_mild_note() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-v281l-mixed");
+    let conversion = |sites: &str| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nmodule_total\t4\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\t{sites}\n"
+        )
+    };
+    let a = format!("A={}", t.put("a.tsv", &conversion("PSV_In2G,PSV_V281L")));
+    let b = format!("B={}", t.put("b.tsv", &conversion("PSV_V281L")));
+    let (rc, log, rows, _) = empty_screen(&f, &t, "mixed", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    let fa = cell(&rows, "CYP21A2", "findings_a");
+    assert!(
+        !fa.contains("usually has non-classic (mild) CAH"),
+        "mixed conversion sites must not resolve as usually non-classic: {fa}"
+    );
+    assert!(
+        fa.contains("other conversion sites are also listed")
+            && fa.contains("the mild-form interpretation does not apply"),
+        "mixed conversion sites must qualify the V281L note: {fa}"
+    );
+    let fb = cell(&rows, "CYP21A2", "findings_b");
+    assert!(
+        fb.contains("usually has non-classic (mild) CAH"),
+        "isolated V281L still keeps the non-classic note: {fb}"
     );
 }

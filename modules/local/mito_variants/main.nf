@@ -67,6 +67,7 @@ process MITO_VARIANTS {
     tuple val(meta), path("*_chrM_filtered.vcf.gz"),     emit: mito_vcf
     tuple val(meta), path("*_chrM_filtered.vcf.gz.tbi"), emit: mito_vcf_index, optional: true
     tuple val(meta), path("*_chrM_mutect2.vcf.gz.stats"), emit: stats
+    tuple val(meta), path("*_chrM_numt_depth.txt"),       emit: numt_depth
     path "versions.yml",                                  emit: versions
 
     when:
@@ -206,6 +207,7 @@ process MITO_VARIANTS {
         -V ${prefix}_chrM_mutect2_filtered.vcf.gz \\
         --autosomal-coverage \${AUTOSOMAL_COVERAGE} \\
         -O ${prefix}_chrM_filtered.vcf.gz
+    printf '%s\\n' "\${AUTOSOMAL_COVERAGE}" > ${prefix}_chrM_numt_depth.txt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -223,6 +225,7 @@ process MITO_VARIANTS {
     """
     touch ${prefix}_chrM_filtered.vcf.gz
     touch ${prefix}_chrM_mutect2.vcf.gz.stats
+    printf '0\\n' > ${prefix}_chrM_numt_depth.txt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -252,7 +255,7 @@ process MITO_VARIANTS_ANNOTATE {
     publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode
 
     input:
-    tuple val(meta), path(vcf)
+    tuple val(meta), path(vcf), path(numt_depth)  // numt_depth is [] when called standalone
     path(clinvar)        // [] without --mito_clinvar
     path(clinvar_index)  // staged beside it
     path(gnomad)         // [] without --gnomad_mito
@@ -269,8 +272,13 @@ process MITO_VARIANTS_ANNOTATE {
     def gn = gnomad ? "--gnomad ${gnomad}" : ''
     // MITO_VARIANTS gets mosdepth's output exactly when mosdepth is in --tools.
     def numt = (params.tools ?: '').toString().split(',').collect { it.trim() }.contains('mosdepth') ? '' : '--numt-default'
+    def depth_file = numt_depth ? "${numt_depth}" : ''
     """
-    og mito annotate --vcf ${vcf} ${cv} ${gn} ${numt} --out ${meta.id}_chrM_annotated.tsv
+    NUMT_ARGS="${numt}"
+    if [ -z "\${NUMT_ARGS}" ] && [ -n "${depth_file}" ] && [ -s "${depth_file}" ]; then
+        NUMT_ARGS="--numt-depth \$(tr -d '[:space:]' < "${depth_file}")"
+    fi
+    og mito annotate --vcf ${vcf} ${cv} ${gn} \${NUMT_ARGS} --out ${meta.id}_chrM_annotated.tsv
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

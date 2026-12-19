@@ -167,6 +167,7 @@ file	{sample}/mito/{sample}_chrM_deletions.tsv	20	MITO_DELETIONS	both	tsv	stable
 file	{sample}/mito/{sample}_chrM_filtered.vcf.gz	20	MITO_VARIANTS	both	vcf	stable	bash	-
 file	{sample}/mito/{sample}_chrM_filtered.vcf.gz.tbi	20	MITO_VARIANTS	both	index	stable	bash	-
 file	{sample}/mito/{sample}_chrM_mutect2.vcf.gz.stats	20	MITO_VARIANTS	both	bin	stable	bash	-
+file	{sample}/mito/{sample}_chrM_numt_depth.txt	20	MITO_VARIANTS	nextflow	text	internal	-	-
 file	{sample}/mito/{sample}_haplocheck.txt	12	HAPLOCHECK	both	text	stable	-	-
 file	{sample}/mito/{sample}_haplogroup.txt	12	MITO_HAPLOGROUP	both	text	stable	bash	-
 file	{sample}/mito/{sample}_mtdna_copies.tsv	20	MITO_DELETIONS	both	tsv	stable	bash	-
@@ -347,6 +348,7 @@ param	exomiser_family	-	-	-	-	experimental	-	-
 param	exomiser_affected	-	-	-	-	experimental	-	-
 param	exomiser_unaffected	-	-	-	-	experimental	-	-
 param	medications	-	-	-	-	experimental	-	-
+param	medications_sample	-	-	-	-	experimental	-	-
 param	archaic_data	-	-	-	-	experimental	-	-
 param	archaic_pop	-	-	-	-	experimental	-	-
 param	consumer_sites	-	-	-	-	experimental	-	-

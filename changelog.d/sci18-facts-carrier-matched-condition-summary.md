@@ -1,0 +1,1 @@
+- `og facts`: a carrier finding with a named condition now keeps the genotype, the ClinVar review stars and "Confirm the research result with clinical testing." in its summary, like every other ClinVar finding, so a 0-star carrier hit no longer reads as plainly as a 4-star one.

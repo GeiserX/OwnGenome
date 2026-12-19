@@ -3,7 +3,7 @@
 
 use crate::guidance::{GuidanceMap, gene_drugs};
 use crate::pyio::PyErr;
-use crate::report::{GeneCall, STEP36_GENES, position_read, text, truthy_field};
+use crate::report::{GeneCall, STEP36_GENES, Score, position_read, text, truthy_field};
 use crate::status::{Status, is_normal};
 use crate::tables::{
     ClinvarHit, ConsensusRow, Contraindication, Inhibitors, Medication, PypgxCall, ReportIf,
@@ -33,6 +33,8 @@ pub struct SinglePosition {
     pub rsid: &'static str,
     pub reference: &'static str,
     pub variant: &'static str,
+    /// The star allele PharmCAT names after the variant, if any.
+    pub star: Option<&'static str>,
     /// The genotype in words, from the number of variant alleles.
     pub spell: fn(usize) -> String,
     pub rule: &'static str,
@@ -48,6 +50,7 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
         rsid: "rs2108622",
         reference: "C",
         variant: "T",
+        star: Some("*3"),
         spell: |n| {
             let copies = ["no copy", "one copy", "two copies"][n];
             format!("{copies} of the *3 variant (T, p.V433M)")
@@ -60,6 +63,7 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
         rsid: "rs9923231",
         reference: "C",
         variant: "T",
+        star: None,
         spell: |n| format!("-1639 {}{}", "G".repeat(2 - n), "A".repeat(n)),
         rule: "the CPIC warfarin guideline doses by a pharmacogenetic algorithm that takes VKORC1 -1639G>A with CYP2C9; each A allele lowers the expected dose.",
         // GG is an input to the dosing algorithm, not a genotype it skips.
@@ -136,6 +140,61 @@ pub fn fallback_lines(calls: &[GeneCall], data: &Value) -> Vec<String> {
     lines
 }
 
+/// The CPIC warfarin rule for a [`SINGLE_POSITION`] gene PharmCAT did call
+/// but without a function phenotype (it gives CYP4F2 none), so the gene is
+/// unclassified or incomplete and gets no drug list. A carrier of the
+/// variant gets the WARNING the fallback gives when the gene has no call.
+/// The count comes from the genotype PharmCAT read at the position, else
+/// from the alleles of the called diplotype named after the variant (`*3`).
+/// Indented to sit under the gene's line.
+pub fn called_position_lines(c: &GeneCall, data: &Value) -> Vec<String> {
+    let Some(sp) = SINGLE_POSITION.iter().find(|s| s.gene == c.gene) else {
+        return Vec::new();
+    };
+    if c.outside || !matches!(c.status(), Status::Unclassified | Status::Incomplete) {
+        return Vec::new();
+    }
+    let read = position_read(data, &c.gene, sp.rsid)
+        .and_then(|v| truthy_field(v, "call"))
+        .map(text)
+        .and_then(|call| {
+            let alleles: Vec<&str> = call.split(['/', '|']).collect();
+            (alleles.len() == 2
+                && alleles
+                    .iter()
+                    .all(|a| *a == sp.reference || *a == sp.variant))
+            .then(|| {
+                let n = alleles.iter().filter(|a| **a == sp.variant).count();
+                (format!("{} reads {call}", sp.rsid), n)
+            })
+        });
+    let (how, n) = match (read, sp.star) {
+        (Some(r), _) => r,
+        (None, Some(star)) if c.labels.len() == 1 => {
+            let n = c.labels[0]
+                .split(['/', '|'])
+                .filter(|a| strip(a, None) == star)
+                .count();
+            (format!("the diplotype names {star}"), n)
+        }
+        _ => return Vec::new(),
+    };
+    if n == 0 {
+        return Vec::new();
+    }
+    vec![
+        format!(
+            "    WARNING: PharmCAT calls {} {} with no function phenotype, so no drug list is \
+             given for it; {how}, {}.",
+            c.gene,
+            c.diplotype,
+            (sp.spell)(n)
+        ),
+        format!("      Warfarin (CPIC): {}", sp.rule),
+        format!("      {WARFARIN_GUIDELINE}"),
+    ]
+}
+
 // --- pypgx ----------------------------------------------------------------
 
 /// One allele name in a form both tools share. PharmCAT names the alleles
@@ -172,6 +231,28 @@ pub fn norm_diplotype(diplotype: &str) -> Vec<String> {
     let mut alleles: Vec<String> = diplotype.split('/').map(norm_allele).collect();
     alleles.sort();
     alleles
+}
+
+/// pypgx 0.26.0 and PharmCAT 3.4.0 give one sequence two names in these
+/// genes: `(gene, pypgx name, PharmCAT name)`. pypgx names the NAT2
+/// haplotype of the GRCh38 reference `*12` (its GRCh38 default, with no core
+/// variant); PharmCAT names the same haplotype `*1`, its reference allele.
+const PYPGX_ALIASES: &[(&str, &str, &str)] = &[("NAT2", "*12", "*1")];
+
+/// pypgx's diplotype of `gene` with its allele names as PharmCAT gives the
+/// same sequences, for comparing the two; the report still shows pypgx's.
+fn pypgx_as_pharmcat(gene: &str, diplotype: &str) -> String {
+    diplotype
+        .split('/')
+        .map(|allele| {
+            let a = allele.trim();
+            PYPGX_ALIASES
+                .iter()
+                .find(|(g, from, _)| *g == gene && *from == a)
+                .map_or(allele, |(_, _, to)| to)
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// True when any of PharmCAT's diplotype labels for `c` (falling back to
@@ -286,7 +367,11 @@ pub(crate) fn compare_with_core_hold(
             (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
             (true, false) => ("PharmCAT only", "PharmCAT only"),
-            (true, true) if c.is_some_and(|c| matches_call(c, &pg_dip)) => ("Yes", "both"),
+            (true, true)
+                if c.is_some_and(|c| matches_call(c, &pypgx_as_pharmcat(gene, &pg_dip))) =>
+            {
+                ("Yes", "both")
+            }
             (true, true) => ("No", "both"),
         };
         rows.push(Comparison {
@@ -531,6 +616,14 @@ fn cpic_cyp2d6_rule(strength: &str) -> Option<&'static str> {
     }
 }
 
+/// CPIC's CYP2D6 phenotypes, lowest activity first.
+const CYP2D6_BANDS: [&str; 4] = [
+    "Poor Metabolizer",
+    "Intermediate Metabolizer",
+    "Normal Metabolizer",
+    "Ultrarapid Metabolizer",
+];
+
 /// CPIC's CYP2D6 phenotype for an activity score.
 pub fn cyp2d6_band(score: f64) -> &'static str {
     if score == 0.0 {
@@ -634,42 +727,78 @@ pub fn phenoconversion(
                 .iter()
                 .find(|h| h.2 == Some(factor))
                 .map_or("", |h| h.1);
-            let scores: Vec<Option<f64>> = c.scores.clone();
-            let all: Option<Vec<f64>> = scores.iter().copied().collect();
+            let scores: Vec<Option<Score>> = c.scores.clone();
+            let all: Option<Vec<Score>> = scores.iter().copied().collect();
+            // Every phenotype a score can convert to: one, or for a lower
+            // bound each band from the bound's up to ultrarapid.
+            let bands = |all: &[Score]| {
+                let mut out: Vec<&'static str> = Vec::new();
+                for s in all {
+                    let low = cyp2d6_band(s.value * factor);
+                    let from = CYP2D6_BANDS.iter().position(|b| *b == low).unwrap_or(0);
+                    let to = if s.at_least {
+                        CYP2D6_BANDS.len()
+                    } else {
+                        from + 1
+                    };
+                    for b in &CYP2D6_BANDS[from..to] {
+                        if !out.contains(b) {
+                            out.push(b);
+                        }
+                    }
+                }
+                out.sort_by_key(|b| CYP2D6_BANDS.iter().position(|x| x == b));
+                out
+            };
+            let shown = |s: &Score, x: f64| {
+                if s.at_least {
+                    format!("at least {}", general(x, 6))
+                } else {
+                    general(x, 6)
+                }
+            };
             let (converted, how) = if factor == 0.0 {
                 (
                     "Poor Metabolizer",
                     "activity score adjusted to 0".to_owned(),
                 )
-            } else if let Some(all) = all.filter(|a| {
-                !a.is_empty()
-                    && a.iter()
-                        .map(|s| cyp2d6_band(s * factor))
-                        .collect::<HashSet<_>>()
-                        .len()
-                        == 1
-            }) {
+            } else if let Some(all) = all.clone().filter(|a| !a.is_empty() && bands(a).len() == 1) {
                 let mut parts: Vec<String> = Vec::new();
                 for s in &all {
                     let p = format!(
                         "{} x {} = {}",
-                        general(*s, 6),
+                        shown(s, s.value),
                         general(factor, 6),
-                        general(s * factor, 6)
+                        shown(s, s.value * factor)
                     );
                     if !parts.contains(&p) {
                         parts.push(p);
                     }
                 }
                 (
-                    cyp2d6_band(all[0] * factor),
+                    bands(&all)[0],
                     format!("activity score {}", parts.join(", ")),
                 )
             } else {
-                let why = if scores.is_empty() || scores.contains(&None) {
-                    "the report gives no activity score"
-                } else {
-                    "the possible diplotypes convert to different phenotypes"
+                let why = match &all {
+                    None => "the report gives no activity score".to_owned(),
+                    Some(a) if a.is_empty() => "the report gives no activity score".to_owned(),
+                    Some(a) if a.iter().any(|s| s.at_least) => {
+                        let mut bounds: Vec<String> = Vec::new();
+                        for s in a {
+                            let b = shown(s, s.value);
+                            if !bounds.contains(&b) {
+                                bounds.push(b);
+                            }
+                        }
+                        format!(
+                            "the report gives only a lower bound for the activity score ({}), and multiplied by {} it allows {}",
+                            bounds.join(", "),
+                            general(factor, 6),
+                            bands(a).join(" or ")
+                        )
+                    }
+                    Some(_) => "the possible diplotypes convert to different phenotypes".to_owned(),
                 };
                 column.insert(gene, format!("not converted: {why}"));
                 lines.push(format!("  {gene} -- on {on}: not converted, {why}."));
@@ -878,7 +1007,7 @@ pub fn contraindication_lines(
                                 "  WARNING: {head}, {m} variants in {gene} (phase not known){on}."
                             ));
                             lines.push(format!(
-                                "    {m} pathogenic variants in {gene}: possible HGPRT deficiency if they sit on different X copies, none if they share one. Phase and X inactivation are not known here; confirm with a clinician before acting on it."
+                                "    {m} pathogenic variants in {gene} (X-linked recessive): possible HGPRT deficiency if they sit on different X copies, and genotype alone cannot settle it even if they share one because a heterozygous female can have symptoms through skewed X inactivation. Phase and X inactivation are not known here; confirm with a clinician before acting on it."
                             ));
                         } else {
                             lines.push(format!("  NOTE: {head}{on}."));
@@ -943,6 +1072,44 @@ mod tests {
         assert_eq!(norm_diplotype("*2/*1"), norm_diplotype("*1/*2"));
         assert_eq!(norm_allele(" reference "), "Reference");
         assert_eq!(norm_allele("rs1 variant (TN)"), "rs1 variant (TN)");
+    }
+
+    fn call(gene: &str, diplotype: &str) -> GeneCall {
+        GeneCall {
+            gene: gene.to_owned(),
+            outside: false,
+            diplotype: diplotype.to_owned(),
+            phenotype: "Intermediate Metabolizer".to_owned(),
+            called: true,
+            labels: Vec::new(),
+            phenotypes: vec!["Intermediate Metabolizer".to_owned()],
+            note: None,
+            scores: Vec::new(),
+            unread: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pypgx_nat2_star_12_is_pharmcats_star_1() {
+        let matched = |gene: &str, pharmcat: &str, pypgx: &str| {
+            let p = HashMap::from([(
+                gene.to_owned(),
+                PypgxCall {
+                    diplotype: pypgx.to_owned(),
+                    phenotype: String::new(),
+                },
+            )]);
+            let rows = compare(&[call(gene, pharmcat)], &p);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].pypgx, pypgx, "the report shows pypgx's own names");
+            rows[0].matched
+        };
+        assert_eq!(matched("NAT2", "*1/*4", "*4/*12"), "Yes");
+        assert_eq!(matched("NAT2", "*1/*1", "*12/*12"), "Yes");
+        assert_eq!(matched("NAT2", "*5/*6", "*4/*12"), "No");
+        assert_eq!(matched("NAT2", "*1/*4", "*4/*4"), "No");
+        assert_eq!(matched("CYP2C9", "*1/*1", "*12/*12"), "No");
+        assert_eq!(matched("CYP2C9", "*1/*12", "*1/*12"), "Yes");
     }
 
     #[test]

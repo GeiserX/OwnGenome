@@ -44,7 +44,7 @@ A count outside a range is not a finding by itself. Read the findings, not the c
 | Finding | Rough typical range | Why It Seems Scary |
 |---|---|---|
 | Total variants | about 4-5 million PASS calls (more in African ancestry; all VCF records, filtered calls included, run higher) | Sounds like millions of "mutations" — but >99.9% are normal human variation |
-| ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Most hits are recessive carriers — you need TWO copies to be affected |
+| ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Many hits are one copy in an autosomal recessive gene (carrier status). A hit in a dominant gene, an X-linked hit in a male (one copy is all he has) or in a female for some X-linked conditions, or two hits in one recessive gene can matter; how much depends on the inheritance, genotype, phase and penetrance of each hit |
 | HIGH impact variants (VEP) | from about 150 to a few hundred (a typical genome has 149-182 protein-truncating sites alone, [1000 Genomes 2015](https://doi.org/10.1038/nature15393); VEP's HIGH class also counts start and stop losses and takes the most severe effect on any transcript) | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
 | Structural variants | thousands | Most are in non-coding regions. Your parents had them too. The count depends strongly on the callers you ran. |
 | Low-level heteroplasmic mitochondrial variants | from none to dozens | The count depends on read depth on chrM and on the caller's allele-fraction floor. Low-level heteroplasmy is common and often age-related. |
@@ -122,6 +122,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 | VEP cache | Every 6 months | Step 13 (VEP annotation) | Download new release from Ensembl FTP |
 | PCGR/CPSR data | Every 6-12 months | Step 17 (CPSR) | Download new bundle from PCGR GitHub releases |
 | PharmCAT | Every few months | Step 7 (pharmacogenomics) | Bump `PHARMCAT_IMAGE` in `versions.env`, then pull it |
+| AnnotSV annotations (ClinGen dosage, OMIM morbid genes, known pathogenic and benign SVs) | With each AnnotSV release (about yearly) | Step 5 (AnnotSV), and the SV class 4 and 5 calls in the secondary findings and the reports | Bump `ANNOTSV_IMAGE` and `ANNOTSV_ANNOTATIONS_VERSION` together in `versions.env`. Move `$GENOME_DIR/annotsv_annotations` aside (setup keeps a bundle already in place), run `./scripts/setup.sh --annotsv-data $GENOME_DIR`, then rerun step 5 and the reports (`bin/og recheck --sample your_sample --rerun` does it) |
 
 ### Recommended Re-analysis Schedule
 
@@ -132,7 +133,7 @@ Genomic databases are updated continuously. Variants classified as VUS today may
 ### What You Do NOT Need to Re-run
 
 - Steps 2-3 (alignment + variant calling): Your variants don't change. Only re-run if a major DeepVariant version is released with improved accuracy.
-- Steps 4, 18, 19 (SV callers): Structural variant calling is compute-intensive and results don't change with database updates.
+- Steps 4, 18, 19 (SV callers): Structural variant calling is compute-intensive, and the SV calls do not change with database updates. Their AnnotSV class does: it comes from step 5 and its annotation bundle (see the table above).
 - Step 10 (telomere): Telomere content doesn't change with database updates.
 
 ---

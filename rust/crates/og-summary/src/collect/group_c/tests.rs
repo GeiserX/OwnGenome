@@ -867,13 +867,35 @@ fn roh_scope_sparse_all_autosomes_keep_the_whole_genome_band() {
     assert_eq!(at(&r, &["f_roh"]), &Value::Float(0.003));
     assert_eq!(
         at(&r, &["relationship"]),
-        &Value::Str("no sign of related parents".into())
+        &Value::Str(
+            "below the second-cousin range (F < 1/128); does not exclude distantly related parents"
+                .into()
+        )
     );
     assert_eq!(
         at(&r, &["scope", "unmasked_bp"]),
         &Value::Int(2_658_001_522)
     );
     assert_eq!(at(&r, &["scope", "partial"]), &Value::Bool(false));
+}
+
+#[test]
+fn roh_two_10mb_runs_under_1_128_do_not_read_as_unrelated_parents() {
+    // Two 10 Mb runs on different autosomes: F_ROH 0.0075, under 1/128,
+    // and no one-chromosome flag. A child of second cousins can read this.
+    let sites: Vec<u8> = (1..=22).collect();
+    let r = roh_scope_summary(
+        &sites,
+        "RG\tS\tchr2\t10000001\t20000000\t10000000\nRG\tS\tchr5\t10000001\t20000000\t10000000\n",
+    );
+    assert_eq!(at(&r, &["f_roh"]), &Value::Float(0.0075));
+    assert_eq!(at(&r, &["largest_mb"]), &Value::Float(10.0));
+    assert_eq!(at(&r, &["upd_flag"]), &Value::Null);
+    let band = at(&r, &["relationship"]);
+    assert!(
+        matches!(band, Value::Str(b) if !b.contains("no sign") && b.contains("does not exclude")),
+        "{band:?}"
+    );
 }
 
 #[test]
@@ -948,4 +970,96 @@ fn cnvpytor_ignores_nan_evalue_calls() {
     assert_eq!(at(data, &["total"]), &Value::Int(2));
     assert_eq!(at(data, &["significant"]), &Value::Int(1));
     assert_eq!(at(data, &["significant_filtered"]), &Value::Int(1));
+}
+
+/// One PABPN1 (GCN)11 allele beside a sized normal allele stays in `review`
+/// with cautious wording: GeneReviews NBK1126 (Table 3; Richard et al. 2017)
+/// lists affected 10/11 heterozygotes alongside the polymorphic, recessive,
+/// and modifier roles (Brais et al. 1998, doi:10.1038/ng0298-164).
+#[test]
+fn one_pabpn1_gcn11_allele_beside_a_normal_allele_stays_in_review() {
+    for (gt, counts, ci, support, wanted, single_note) in [
+        (
+            "0/1",
+            "10/11",
+            "10-10/11-11",
+            "SPANNING/SPANNING",
+            "review",
+            true,
+        ),
+        (
+            "0/1",
+            "11/10",
+            "11-11/10-10",
+            "SPANNING/SPANNING",
+            "review",
+            true,
+        ),
+        (
+            "1/1",
+            "11/11",
+            "11-11/11-11",
+            "SPANNING/SPANNING",
+            "review",
+            false,
+        ),
+        (
+            "1/2",
+            "11/13",
+            "11-11/13-13",
+            "SPANNING/SPANNING",
+            "action",
+            false,
+        ),
+        // The normal-looking allele must be sized with its whole interval
+        // at 10 or less to get the single-(GCN)11 note; otherwise the generic
+        // PABPN1 11-repeat review note applies.
+        (
+            "0/1",
+            "10/11",
+            "10-11/11-11",
+            "SPANNING/SPANNING",
+            "review",
+            false,
+        ),
+        (
+            "0/1",
+            "10/11",
+            "10-10/11-11",
+            "FLANKING/SPANNING",
+            "review",
+            false,
+        ),
+    ] {
+        let d = Dir::new("repeat-pabpn1-gcn11");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr14\t23321471\t.\tG\t<STR11>\t.\tPASS\tREPID=PABPN1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=10;STR_PATHOLOGIC_MIN=12\tGT:REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{support}:8/8\n"),
+        );
+        let v = summary(&d, None);
+        let card = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(card, &["loci", "0"]);
+        assert_eq!(
+            text(at(locus, &["clinical_status"])),
+            wanted,
+            "{counts} {ci} {support}"
+        );
+        let note = text(at(locus, &["clinical_note"]));
+        assert_eq!(
+            note.contains("reported in some affected people; confirm with clinical testing"),
+            single_note,
+            "{counts}: {note}"
+        );
+        assert!(
+            !note.contains("does not cause oculopharyngeal muscular dystrophy on its own"),
+            "{counts}: {note}"
+        );
+        let Value::Array(flagged) = at(card, &["flagged"]) else {
+            panic!("flagged is a list")
+        };
+        assert!(
+            !flagged.is_empty(),
+            "{counts} {ci} {support} must stay flagged"
+        );
+    }
 }

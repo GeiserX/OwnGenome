@@ -499,7 +499,8 @@ cp "${G}/HG002T/vcf/HG002T.vcf.gz.tbi" "${G}/HG002R/vcf/HG002R.vcf.gz.tbi"
 ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh HG002R
 check_step_exit "26b-ancestry-fine.sh HG002R (HG002T against the rotated labels)"
 check "HG002R: the all-sites VCF is sufficient without a companion" has 'No gVCF beside the VCF:' "$(cat "$STEP_LOG")"
-check "red: without the maps of ${LONG_CHR} and ${FLAT_CHR} the red run paints nothing" has 'No chromosome has 100 genotyped SNVs' "$(cat "$STEP_LOG")"
+check "red: without the maps of ${LONG_CHR} and ${FLAT_CHR} the red run names them and paints nothing" \
+  has "No chromosome to paint: the panel has no genetic map for (${FLAT_CHR} ${LONG_CHR}|${LONG_CHR} ${FLAT_CHR}), and no other has 100 genotyped SNVs" "$(cat "$STEP_LOG")"
 WEA_R=$(frac HG002R continent WEA)
 check "red: with rotated labels West Eurasia is no longer first" \
   test "$(awk -F'\t' '$1 == "continent" {print $2; exit}' "${G}/HG002R/ancestry_fine/HG002R_ancestry_fine.tsv" 2>/dev/null)" != WEA

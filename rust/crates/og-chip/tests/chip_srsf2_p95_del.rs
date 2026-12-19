@@ -40,7 +40,14 @@ fn call(missense: &str, pos: &str, r: &str, a: &str) -> (String, String, String)
     ]
     .map(str::to_owned)
     .to_vec();
-    let out = classify(&[line], &table, &genes, "calls.tsv").unwrap();
+    let out = classify(
+        &[line],
+        &table,
+        &genes,
+        "calls.tsv",
+        og_chip::report::Sex::Unknown,
+    )
+    .unwrap();
     (out[0][12].clone(), out[0][13].clone(), out[0][14].clone())
 }
 

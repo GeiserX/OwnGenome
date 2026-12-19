@@ -56,6 +56,7 @@ if [ -n "$REPEATS" ] && [ -f "$REPEATS" ] && grep -q '"PathogenicMotifs"' "$REPE
   CAT_ARGS=(--catalog "$(cpath "$REPEATS")")
 fi
 
+# Stranger 0.10.2 iterates a set of INFO keys. Drop the seed once upstream sorts them.
 stranger_run() {
   echo "Input:  ${EH_VCF}"
   # Stranger annotates each STR locus with clinical pathogenicity thresholds from a
@@ -77,7 +78,7 @@ stranger_run() {
     atomic_out "$OUT_VCF" run_in \
       --cpus 1 --memory 1g \
       "${STRANGER_IMAGE}" \
-      stranger \
+      env PYTHONHASHSEED=0 stranger \
         --repeats-file "$REPEATS_C" \
         "/genome/${SAMPLE}/expansion_hunter/${SAMPLE}_eh.vcf"
   else
@@ -92,7 +93,7 @@ stranger_run() {
       sh -c 'bin=$(command -v stranger) &&
         catalog=$(find "${bin%/bin/*}/lib" -path "*/site-packages/stranger/resources/variant_catalog_grch38.json") &&
         [ -f "$catalog" ] || { echo "ERROR: no GRCh38 catalog in the Stranger image (${catalog:-not found})" >&2; exit 1; }
-        exec stranger --repeats-file "$catalog" "$1"' \
+        exec env PYTHONHASHSEED=0 stranger --repeats-file "$catalog" "$1"' \
       stranger "/genome/${SAMPLE}/expansion_hunter/${SAMPLE}_eh.vcf"
   fi
 }

@@ -1,0 +1,1 @@
+- Step 9 repeat results now name the reduced-penetrance ranges of DRPLA (ATN1 36–47 CAG, GeneReviews) and SCA12 (PPP2R2B 43–50 CAG, Srivastava et al. 2017) with a review note, instead of showing only Stranger's bare `pre_mutation`. A count at or above the full range (ATN1 48, PPP2R2B 51) gets a note to confirm the expansion clinically.

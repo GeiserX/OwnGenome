@@ -1299,4 +1299,152 @@ fn a_b_without_c796_says_so_and_is_not_high() {
         reads(),
     );
     assert!(!t["ABO"][3].contains("B read from"), "{:?}", t["ABO"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Red first: ABCG2 c.421C>A (Q141K, rs2231142), the weak Jra allele
+/// ABCG2*01W.01, was named only as "another allele" at the c.420dup null
+/// row, and the Junior row read Jr(a+) with high confidence.
+#[test]
+fn the_weak_jra_allele_q141k_is_read_beside_the_nulls() {
+    let d = dir("jr-weak");
+    let q141k = |gt: &str| format!("chr4\t88131171\t.\tG\tT\t50\tPASS\t.\tGT\t{gt}\n");
+    // Reference calls everywhere but at the records given.
+    let junior = |recs: &[String]| {
+        let at = |r: &str| r.splitn(3, '\t').take(2).collect::<Vec<_>>().join(":");
+        let given: Vec<String> = recs.iter().map(|r| at(r)).collect();
+        let mut all: Vec<String> = reference_records()
+            .into_iter()
+            .filter(|r| !given.contains(&at(r)))
+            .collect();
+        all.extend(recs.iter().cloned());
+        run(&d, &all, Some(depth(&d, 2.0, &HashMap::new())))["Junior"].clone()
+    };
+
+    let both = junior(&[q141k("1/1")]);
+    assert_eq!(both[0], "Jr(a+w) possible", "{both:?}");
+    assert_eq!(both[2], "medium", "{both:?}");
+    assert!(both[3].contains("ABCG2 c.421C>A (p.Gln141Lys)"), "{both:?}");
+    assert!(!both[3].contains("another allele"), "{both:?}");
+
+    let with_null = junior(&[q141k("0/1"), rec("JR_01N01", "0/1")]);
+    assert_eq!(with_null[..3], ["Jr(a+w) possible", "Jra/null", "medium"]);
+    assert!(with_null[3].contains("phase not read"), "{with_null:?}");
+
+    let one = junior(&[q141k("0/1")]);
+    assert_eq!(one[..3], ["Jr(a+)", "Jra/Jra", "high"]);
+    assert!(
+        one[3].contains("on one copy; the other copy makes Jra"),
+        "{one:?}"
+    );
+
+    let none = junior(&[q141k("0/0")]);
+    assert_eq!(none[..3], ["Jr(a+)", "Jra/Jra", "high"]);
+    assert!(!none[3].contains("on one copy"), "{none:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Overlapping ALT alleles at the shared JR_01N15 / JR_421 position must be
+/// rejected by check_markers, while the shipped disjoint GT / T pair stays valid.
+#[test]
+fn check_markers_rejects_overlapping_alt_at_jr_weak_position() {
+    assert_eq!(
+        check_markers(&markers(), Some(&cn_loci())).unwrap(),
+        Vec::<String>::new()
+    );
+    let d = dir("jr-weak-alt-overlap");
+    let orig = std::fs::read_to_string(markers()).unwrap();
+    for bad_alt in ["T", "GT,T"] {
+        let mut replaced = false;
+        let mutated: String = orig
+            .lines()
+            .map(|line| {
+                let mut cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() > 7 && cols[5] == "JR_01N15" {
+                    cols[7] = bad_alt;
+                    replaced = true;
+                    cols.join("\t")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        assert!(replaced, "JR_01N15 row not found");
+        let path = d.join(format!("markers_{}.tsv", bad_alt.replace(',', "_")));
+        std::fs::write(&path, mutated).unwrap();
+        let issues = check_markers(path.to_str().unwrap(), Some(&cn_loci())).unwrap();
+        assert!(
+            issues.iter().any(|m| m.contains("sites at one position")
+                && m.contains("JR_01N15")
+                && m.contains("JR_421")),
+            "expected overlapping ALT ({bad_alt}) to be rejected, got {issues:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A `|` genotype without a phase set (PS) is a statistical phaser's or an
+/// imputation server's guess, not read-backed phase: it reads as unphased.
+/// Two rare nulls on "opposite" copies give no null phenotype, and the Duffy
+/// GATA box and the A2 marker are not placed. The same calls with one PS
+/// keep their phased reading.
+#[test]
+fn phase_without_a_phase_set_reads_as_unphased() {
+    let d = dir("phase-needs-ps");
+    let markers = read_markers(&markers()).unwrap();
+    let h = |gt1: &str, gt2: &str, fmt: &str| {
+        let records: Vec<_> = markers
+            .values()
+            .filter(|m| m.system == "H")
+            .map(|m| match m.name.as_str() {
+                "FUT1_01N01" => recf(&m.name, fmt, gt1),
+                "FUT1_01N02" => recf(&m.name, fmt, gt2),
+                _ => rec(&m.name, "0/0"),
+            })
+            .collect();
+        run(&d, &records, None)
+    };
+    for (gt1, gt2, fmt) in [("1|0:.", "0|1:.", "GT:PS"), ("1|0", "0|1", "GT")] {
+        let result = h(gt1, gt2, fmt);
+        assert_eq!(result["H"][0], "not determined", "{gt1} and {gt2}");
+        assert!(result["H"][3].contains("phase does not resolve"));
+        assert_ne!(result["ABO"][0], "Oh (Bombay)");
+    }
+    assert_eq!(h("1|0:50", "0|1:50", "GT:PS")["H"][0], "H-");
+
+    let duffy = |fy: &str, gata: &str| {
+        run(
+            &d,
+            &[recf("FY_GATA", "GT:PS", gata), recf("FY_125", "GT:PS", fy)],
+            Some(depth(&d, 2.0, &HashMap::new())),
+        )["Duffy"]
+            .clone()
+    };
+    let r = duffy("0|1:.", "1|0:.");
+    assert_eq!(r[..3], ["Fy(a+b-)", "FY*A/FY*B GATA", "medium"], "{r:?}");
+    assert!(r[3].contains("possible alternative: Fy(a-b+) (FY*A GATA/FY*B)"));
+    assert_eq!(
+        duffy("0|1:7", "1|0:7")[..3],
+        ["Fy(a-b+)", "FY*A GATA/FY*B", "high"]
+    );
+
+    let abo = |a261: &str, a1061: &str| {
+        run(
+            &d,
+            &[
+                recf("ABO_261", "GT:PS", a261),
+                rec("ABO_802", "0/0"),
+                rec("ABO_803", "0/0"),
+                recf("ABO_1061", "GT:PS", a1061),
+            ],
+            None,
+        )["ABO"]
+            .clone()
+    };
+    let unresolved = abo("0|1:.", "0|1:.");
+    assert_eq!(unresolved[..3], ["A", "A/O.01", "low"], "{unresolved:?}");
+    assert!(unresolved[3].contains("ABO*O.01.22"));
+    assert_eq!(abo("0|1:7", "0|1:7")[..3], ["A2", "A2/O.01", "low"]);
 }

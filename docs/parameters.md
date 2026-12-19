@@ -109,6 +109,7 @@ Paths to clinical and population genetics reference data.
 | `--exomiser_affected` | none | With --exomiser_family: the members, comma separated, who have the condition besides the proband. |
 | `--exomiser_unaffected` | none | With --exomiser_family: the members, comma separated, known not to have the condition. The proband cannot be one. |
 | `--medications` | none | Opt-in: a plain text list of the drugs taken, one per line (the generic name first; '#' starts a comment). With cpic, a strong or moderate CYP2D6 inhibitor on it gives CYP2D6 a phenoconverted phenotype by CPIC's activity-score rule beside the genotype one, and a CYP2C19 inhibitor gets a note (assets/pgx_inhibitors.tsv). Never set by default. |
+| `--medications_sample` | none | The sample who takes the drugs of --medications. Needed when the samplesheet has more than one sample: only this sample gets the list. |
 | `--archaic_data` | none | Step 43's table: the folder setup.sh --archaic builds (reference/archaic/&lt;ARCHAIC_DATA_VERSION&gt;): the Altai and Vindija Neanderthal and Altai Denisovan genotypes with 1000 Genomes frequencies, lifted to GRCh38. Required with archaic. |
 | `--archaic_pop` | `ALL` | archaic: the 1000 Genomes group whose allele frequencies IBDmix scores your genome against. One of: `ALL`, `AFR`, `AMR`, `EAS`, `EUR`, `SAS`. |
 | `--consumer_sites` | none | The 23andMe v5 site table (GRCh37 and GRCh38 positions), which `scripts/setup.sh --consumer-sites` builds as reference/consumer/23andme_v5_sites_dbsnp&lt;build&gt;.tsv.gz. Required with consumer_export. |

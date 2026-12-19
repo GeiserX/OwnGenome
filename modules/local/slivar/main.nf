@@ -283,8 +283,16 @@ process SLIVAR {
     # slivar writes the bgzipped VCF itself (the .gz name selects it), so its
     # own exit status fails the task: a crash must not read as "no compound
     # hets". Its stderr stays in the task log.
+    # --skip: slivar's default also skips intron, splice_region, UTR, NMD and
+    # non-coding consequences, which would drop a ClinVar pathogenic intronic
+    # or splice-region allele SLIVAR_PRIORITIZE kept. The tiers already chose
+    # what enters, so only consequences outside any gene are skipped.
+    # Limitation: slivar 0.3.4 deduplicates pairs by variant keys and sample,
+    # not by gene, so a pair in two overlapping genes (including an intronic
+    # overlap) keeps only the first gene's slivar_comphet annotation.
     slivar compound-hets \\
         --allow-non-trios \\
+        --skip intergenic_region,upstream_gene,downstream_gene \\
         --vcf ${vcf} \\
         --ped ${ped} \\
         --out-vcf ${meta.id}_compound_hets.vcf.gz

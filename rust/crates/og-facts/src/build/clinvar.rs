@@ -143,7 +143,7 @@ fn trans_fact(
     .flatten()
     .max()
     .unwrap_or("E3");
-    let phase_evidence = "The carrier assessment supports variants on separate copies.";
+    let phase_evidence = "The phase assessment supports variants on separate copies.";
     let review_stars = [left, right]
         .map(|fact| int(get(fact, &["evidence", "clinvar_stars"])).map(clinvar_review_stars));
     let native = match review_stars {
@@ -154,8 +154,13 @@ fn trans_fact(
     };
     let evidence = obj([("level", s(weaker_evidence)), ("native", s(&native))]);
     put(&mut combined, "variants", Value::Array(variants.into()));
+    // Two P/LP variants on separate copies of a recessive gene is the
+    // pattern of people who have the condition, not of a carrier.
+    let condition = text(&combined, &["condition", "name"])
+        .unwrap_or("the recessive condition")
+        .to_owned();
     let mut summary = format!(
-        "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
+        "Two pathogenic or likely pathogenic {gene} variants, which the phase assessment places on separate copies of the gene. In a recessive condition this is the pattern seen in people who have {condition}, so it can matter for your own health, not only for your children. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
     );
     if paralog_gene {
         summary.push_str(&format!(
@@ -165,7 +170,7 @@ fn trans_fact(
     put(&mut combined, "summary", s(&clean_text(&summary)));
     put(&mut combined, "evidence", evidence);
     let mut basis =
-        "The carrier assessment supports the phase. Confirm the research result clinically."
+        "The phase assessment supports the phase. Confirm the research result clinically."
             .to_owned();
     if paralog_gene {
         basis.push_str(&format!(
@@ -564,7 +569,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let mut summary_text = match category {
             "carrier" => match matched_condition {
                 Some(name) => format!(
-                    "ClinVar lists one {lower} {gene} variant for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
+                    "{confirmed} It is listed for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
                 ),
                 None => format!(
                     "{confirmed} This is a possible carrier finding from the recessive panel. The ClinVar condition is unspecified. Ask a genetic counsellor to confirm the condition and what the variant means."

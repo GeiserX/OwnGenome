@@ -1,0 +1,1 @@
+- `og family report` (step 38) no longer marks a de novo candidate `pass` at a site the joint VCF marks failed (a FILTER other than `PASS`, `.` or GLnexus's `MONOALLELIC`, such as `LowQual` in a VCF run by hand). Such a candidate is `low`, and `family_report.md` says how many there are. The pipeline's own GLnexus joint call writes `.`, so its results do not change.

@@ -63,7 +63,11 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 ### Conflicting records to review
 
-ClinVar calls a record conflicting when its submissions disagree about it. When at least one submission calls it pathogenic or likely pathogenic, step 6 lists the ones you carry in their own table ([step 6](../06-clinvar-screen.md#conflicting-records-some-labs-call-pathogenic)). Both reports and the live page show them under "Conflicting classifications with a P/LP submission: review, not counted": the gene, the variant, the genotype, how many ClinVar submissions gave each class (for example `Pathogenic(2), Uncertain_significance(1)`; one lab can submit more than once, for example for different conditions, so this is not a count of labs, and the ClinVar record names each submitter and its condition), the stars, the condition and the call quality. They are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
+ClinVar calls a record conflicting when its submissions disagree about it. When at least one submission calls it pathogenic or likely pathogenic, step 6 lists the ones you carry in their own table ([step 6](../06-clinvar-screen.md#conflicting-records-some-labs-call-pathogenic)). Both reports and the live page show them under "Conflicting classifications with a P/LP submission: review, not counted": the gene, the variant, the genotype, how many ClinVar submissions gave each class (one group can make several submissions for different conditions, for example `Pathogenic(2), Uncertain_significance(1)`), the stars, the condition and the call quality.
+
+One star indicates conflicting submissions with assertion criteria. Zero stars can mean that the submissions gave no assertion criteria. Three stars indicate expert-panel review and four indicate a practice guideline. Panels can assess the same variant for different conditions. Read each submission and its condition in ClinVar and seek clinical confirmation before acting on a result.
+
+These records are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
 
 
 ---
@@ -207,7 +211,11 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 | pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
 | mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
 
-**Combining scores:** A rare variant (gnomAD AF < 0.01%) with a high CADD rank, in a constrained gene (LOEUF above), with a ClinVar pathogenic classification, deserves the closest review. Even together they are not a diagnosis: take such a variant to a clinician or a genetic counsellor. Any one of these alone is insufficient.
+**Combining scores:** These scores do not add up to a classification, and no one of them is required. For a variant ClinVar lists as pathogenic or likely pathogenic, the ClinVar record is the main evidence. Check that its condition fits the gene and the inheritance, and check its review status in the star table above: a practice guideline (four stars) carries the most weight, then an expert panel (three stars), then several submitters with no conflict (two stars).
+
+Then check your own call (genotype, depth, allele balance) and whether the number of copies fits the inheritance. One detected pathogenic allele for an autosomal recessive condition is usually consistent with carrier status, but a screen can miss a second allele (another variant in the same gene, a deletion, or a region it does not read well), so the copy count alone cannot rule out the condition. The record cannot tell you that your call is real.
+
+In this report, the raw CADD, REVEL, AlphaMissense and SpliceAI scores are supporting information, useful mainly for variants ClinVar has not classified; they do not lower a well-reviewed P/LP record. ClinGen's calibrated thresholds can give some tools, REVEL among them, more than supporting weight, but this report does not apply them. Which constraint measure is relevant depends on the variant type and the disease mechanism. Loss-of-function constraint (LOEUF, pLI) helps only for a loss-of-function variant in a gene where losing one copy causes disease. Missense constraint (mis_Z) can help assess a missense variant. Many disease genes are not constrained for loss of function, among them BRCA1 and BRCA2 (adult-onset cancer) and genes of recessive conditions such as CFTR and HFE. Rarity is no requirement either: some pathogenic founder and recessive alleles are above 0.01% in gnomAD.
 
 ---
 

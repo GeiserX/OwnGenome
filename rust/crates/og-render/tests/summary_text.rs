@@ -304,7 +304,7 @@ fn the_second_y_placement_and_haplocheck_have_their_own_lines() {
         has(
             txt,
             &[
-                "Haplogroup: insufficient markers (3 markers",
+                "Haplogroup: no placement passed Yleaf's quality checks (3 markers",
                 "no branch has a derived call",
             ],
         );
@@ -1426,6 +1426,25 @@ fn roh_and_telomere_reports_explain_masking_and_the_read_floor() {
     });
 }
 
+/// No read in TelomereHunter's GC normalization bins: the content is
+/// undefined, so neither report may print it as 0 per million.
+#[test]
+fn telomere_report_says_not_assessed_without_gc_normalization_reads() {
+    let d = Sample::new("report-telomere-zero-gc", "S");
+    put_telomere(&d, 4000);
+    let tsv = fs::read_to_string(d.path(TELOMERE)).unwrap();
+    d.put(TELOMERE, tsv.replace("\t150000000\t1.5\n", "\t0\t0\n"));
+    let why =
+        "not assessed (no reads in the 48-52% GC normalization bins, so the ratio is undefined)";
+    with_reports(&d, |txt, html| {
+        has(txt, &[&format!("Telomere content: {why}")]);
+        has(html, &[why]);
+        for report in [txt, html] {
+            assert!(!report.contains("0 intratelomeric reads per million"));
+        }
+    });
+}
+
 #[test]
 fn roh_af_panel_report_and_chart_name_the_frequency_source() {
     let d = Sample::new("report-roh-panel-af", "S");
@@ -2111,4 +2130,100 @@ fn a_mistyped_sample_dir_exits_2_and_writes_no_report() {
 #[test]
 fn an_empty_sample_dir_exits_2_and_writes_no_report() {
     assert_bad_sample_dir_refused(|_| vec!["--sample-dir=".into()]);
+}
+
+/// Step 23's summary table of the MANE fixture with every call check
+/// replaced by `checks`; `None` leaves out the CALL_CHECK column.
+fn clinical_checks(d: &Sample, checks: Option<[&str; 3]>) {
+    let rows = [
+        (
+            "chr13\t200\tA\tAT\t0/1\tHIGH\tBRCA2",
+            "frameshift_variant\t0.0001",
+            "rare",
+        ),
+        (
+            "chr14\t500\tCTTT\tC\t0/1\tHIGH\tDSP",
+            "frameshift_variant\t.",
+            "unknown",
+        ),
+        (
+            "chr11\t400\tG\tA\t1/1\tHIGH\tMYBPC3",
+            "stop_gained\t0.0001",
+            "rare",
+        ),
+    ];
+    let mut table =
+        "CHROM\tPOS\tREF\tALT\tGT\tIMPACT\tGENE\tConsequence\tMAX_AF\tFREQ_TIER".to_owned();
+    if checks.is_some() {
+        table.push_str("\tCALL_CHECK");
+    }
+    table.push('\n');
+    for (i, (site, csq, tier)) in rows.iter().enumerate() {
+        table.push_str(&format!("{site}\t{csq}\t{tier}"));
+        if let Some(c) = checks {
+            table.push_str(&format!("\t{}", c[i]));
+        }
+        table.push('\n');
+    }
+    d.put("clinical/S_clinical_summary.tsv", &table);
+}
+
+#[test]
+fn calls_that_could_not_be_checked_are_not_reported_as_zero_weak_calls() {
+    let d = Sample::new("report-unverified-calls", "S");
+    put_clinical_mane(&d, false);
+    // An array or GT-only VCF: no call had a GQ, DP or AD to judge.
+    clinical_checks(&d, Some(["unknown", "unknown", "unknown"]));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &["Genotype quality not checked: no GQ, DP or AD, or a partial genotype"],
+        );
+        assert!(!txt.contains("Weak genotype calls"), "{txt}");
+        has(
+            html,
+            &[
+                "Genotype quality not checked",
+                "no GQ, DP or AD, or a partial genotype",
+            ],
+        );
+        assert!(!html.contains("Weak genotype calls"));
+    });
+    // Some calls checked, some not: both counts.
+    clinical_checks(&d, Some(["weak", "unknown", "unknown"]));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "Weak genotype calls (check the reads): 1",
+                "Unverified genotype calls (no GQ, DP or AD, or a partial genotype): 2",
+            ],
+        );
+        has(
+            html,
+            &[
+                "Weak genotype calls",
+                "Unverified genotype calls (no GQ, DP or AD, or a partial genotype)",
+            ],
+        );
+        assert!(!txt.contains("Genotype quality not checked"));
+    });
+    // Every call checked: the weak count alone, as before.
+    clinical_checks(&d, Some(["weak", "ok", "ok"]));
+    with_reports(&d, |txt, html| {
+        has(txt, &["Weak genotype calls (check the reads): 1"]);
+        for report in [txt, html] {
+            assert!(!report.contains("Unverified genotype calls"));
+            assert!(!report.contains("Genotype quality not checked"));
+        }
+    });
+    // A table from before the call check: neither line.
+    clinical_checks(&d, None);
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("Weak genotype calls"));
+            assert!(!report.contains("Unverified genotype calls"));
+            assert!(!report.contains("Genotype quality not checked"));
+        }
+    });
 }

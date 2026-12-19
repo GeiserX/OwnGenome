@@ -4,6 +4,14 @@
 //! SIGNIFICANCE REVIEW_STATUS COMBINED_ALLELE DP GQ LOW_CONFIDENCE.
 //! The optional 14th column gives the clinical confirmation reason, if any.
 //!
+//! With `--table`, the verb writes step 06's `<sample>_clinvar_hits.tsv`
+//! instead: a header, then per hit the [`TABLE_COLUMNS`]. The first nine are
+//! the record as `bcftools query` prints them (the raw GT, `.` for a missing
+//! tag); the rest are this verb's own: the genotype in words, the
+//! combined-allele note, DP, GQ, low confidence, the confirmation reason,
+//! ClinVar's condition (CLNDN), and machine-readable `PGP_PART_OF` (`part_of`). A hit the reports mark low confidence, as an
+//! array call or one in a combined allele, is marked the same way here.
+//!
 //! - STARS from [`ReviewStatus`]; GENOTYPE from [`zygosity`]; GENE the
 //!   GENEINFO symbols, comma-joined (`.` when none); SIGNIFICANCE and
 //!   REVIEW_STATUS are CLNSIG and CLNREVSTAT with `_` as spaces (`.` when
@@ -15,6 +23,7 @@
 
 use std::io::{self, BufRead, Write};
 
+use crate::hap::note_gt;
 use crate::text::{is_digits, nth, split, underscores_as_spaces};
 use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
 
@@ -77,7 +86,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         &gene,
         &underscores_as_spaces(clnsig),
         &underscores_as_spaces(rev),
-        &combined_note(joined, part_of, one, gt),
+        &combined_note(joined, part_of, one, &note_gt(nth(&f, 9), nth(&f, 10))),
         dp,
         gq,
         if low { b"yes" } else { b"no" },
@@ -90,6 +99,70 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     row
 }
 
+/// The header of step 06's hits table (`--table`).
+pub const TABLE_COLUMNS: [&str; 17] = [
+    "chrom",
+    "pos",
+    "ref",
+    "alt",
+    "genotype",
+    "clinvar_id",
+    "geneinfo",
+    "clnsig",
+    "clnrevstat",
+    "zygosity",
+    "combined_allele",
+    "dp",
+    "gq",
+    "low_confidence",
+    "confirmation",
+    "clndn",
+    "part_of",
+];
+
+/// One line of the hits table: the record's own nine columns, then the
+/// columns of its `--with-call-evidence` row and CLNDN.
+fn table_row(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
+    let f = split(line, b'\t');
+    let info = |key: &[u8]| -> &[u8] {
+        split(nth(&f, 8), b';')
+            .into_iter()
+            .find_map(|kv| {
+                let eq = kv.iter().position(|&c| c == b'=')?;
+                (&kv[..eq] == key).then(|| &kv[eq + 1..])
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or(b".")
+    };
+    let or_dot = |v: &'_ [u8]| -> Vec<u8> {
+        if v.is_empty() {
+            b".".to_vec()
+        } else {
+            v.to_vec()
+        }
+    };
+    let gt = nth(&split(nth(&f, 10), b':'), 1);
+    let evidence = row_with_source(line, floor, array, true);
+    let ev = split(&evidence, b'\t');
+    let mut cells: Vec<Vec<u8>> = vec![
+        or_dot(nth(&f, 1)),
+        or_dot(nth(&f, 2)),
+        or_dot(nth(&f, 4)),
+        or_dot(nth(&f, 5)),
+        or_dot(gt),
+        or_dot(nth(&f, 3)),
+        info(b"GENEINFO").to_vec(),
+        info(b"CLNSIG").to_vec(),
+        info(b"CLNREVSTAT").to_vec(),
+    ];
+    for i in [6, 10, 11, 12, 13, 14] {
+        cells.push(or_dot(nth(&ev, i)));
+    }
+    cells.push(info(b"CLNDN").to_vec());
+    cells.push(info(b"PGP_PART_OF").to_vec());
+    cells.join(&b'\t')
+}
+
 /// The rows of a hits VCF. A `##PGP_CALL_FLOOR=` line sets the floor for
 /// the records after it.
 pub fn hits(input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
@@ -97,9 +170,26 @@ pub fn hits(input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
 }
 
 pub(crate) fn write_hits(
-    mut input: impl BufRead,
+    input: impl BufRead,
     out: &mut impl Write,
     show_evidence: bool,
+) -> io::Result<()> {
+    write_rows(input, out, |line, floor, array| {
+        row_with_source(line, floor, array, show_evidence)
+    })
+}
+
+/// Step 06's hits table: [`TABLE_COLUMNS`], then a line per hit.
+pub fn write_table(input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
+    out.write_all(TABLE_COLUMNS.join("\t").as_bytes())?;
+    out.write_all(b"\n")?;
+    write_rows(input, out, table_row)
+}
+
+fn write_rows(
+    mut input: impl BufRead,
+    out: &mut impl Write,
+    row: impl Fn(&[u8], &CallFloor, bool) -> Vec<u8>,
 ) -> io::Result<()> {
     let mut floor = CallFloor::default();
     let mut array = false;
@@ -120,7 +210,7 @@ pub(crate) fn write_hits(
         } else if line.starts_with(b"#") {
             array |= std::str::from_utf8(&line).is_ok_and(array_source);
         } else {
-            out.write_all(&row_with_source(&line, &floor, array, show_evidence))?;
+            out.write_all(&row(&line, &floor, array))?;
             out.write_all(b"\n")?;
         }
     }
@@ -186,6 +276,81 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             let columns: Vec<_> = out.trim_end().split('\t').collect();
             assert_eq!(columns.len(), 14);
             assert_eq!(&columns[12..], &["yes", expected]);
+        }
+    }
+
+    #[test]
+    fn the_hits_table_keeps_the_reports_marks() {
+        let vcf = "##fileformat=VCFv4.2\n##PGP_CALL_FLOOR=GQ=30,DP=10\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Disease_A\tGT:GQ:DP\t0/1:12:35\n\
+chr1\t20\t6\tG\tA\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;CLNREVSTAT=no_assertion_criteria_provided;PGP_PART_OF=chr1:20:GA:AT\tGT:GQ:DP\t0/1:50:40\n\
+chr1\t30\t.\tC\tG\t.\tPASS\t.\tGT\t1/.\n";
+        let mut out = Vec::new();
+        write_table(vcf.as_bytes(), &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let lines: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(lines[0], TABLE_COLUMNS);
+        // The nine columns of the old table come first, as bcftools query wrote them.
+        assert_eq!(
+            lines[1][..9],
+            [
+                "chr1",
+                "10",
+                "C",
+                "T",
+                "0/1",
+                "5",
+                "A:1",
+                "Pathogenic",
+                "reviewed_by_expert_panel"
+            ]
+        );
+        // GQ 12 is under the call floor: low confidence, as in the reports.
+        assert_eq!(
+            lines[1][9..],
+            ["het", ".", "35", "12", "yes", ".", "Disease_A", "."]
+        );
+        assert_eq!(
+            lines[2][10],
+            "part of a combined allele: chr1:20 GA>AT; unphased, so the parts may sit on different haplotypes"
+        );
+        assert_eq!(lines[2][13], "no");
+        assert_eq!(lines[2][16], "chr1:20:GA:AT");
+        // No GQ or DP: low confidence with the reason; missing tags read '.'.
+        assert_eq!(
+            lines[3],
+            [
+                "chr1",
+                "30",
+                "C",
+                "G",
+                "1/.",
+                ".",
+                ".",
+                ".",
+                ".",
+                "one copy, other copy not called ref (1/.)",
+                ".",
+                ".",
+                ".",
+                "yes",
+                crate::MISSING_READ_QUALITY,
+                ".",
+                "."
+            ]
+        );
+        // A genotyping-array VCF marks every row for confirmation.
+        let chip = vcf.replace(
+            "##PGP_CALL_FLOOR=GQ=30,DP=10\n",
+            "##source=OwnGenome-chip-to-vcf\n",
+        );
+        let mut out = Vec::new();
+        write_table(chip.as_bytes(), &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        for line in out.lines().skip(1) {
+            let c: Vec<&str> = line.split('\t').collect();
+            assert_eq!((c[13], c[14]), ("yes", crate::ARRAY_REVIEW), "{line}");
         }
     }
 

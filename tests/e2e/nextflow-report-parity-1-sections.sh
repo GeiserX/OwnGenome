@@ -166,6 +166,8 @@ SPLIT=$(body "$NORM" | awk -F'\t' -v p="$PL" '$1 == "chr20" && $2 == p {split($9
 echo "the planted record after VEP_NORM: ${SPLIT:-nothing}"
 check "VEP_NORM split the planted 1/2 record in two, each AD with the other ALT on REF" \
   has '^[ACGT]=13,15;[ACGT]=15,13$' "${SPLIT:-}"
+SPLIT_GT=$(body "$NORM" | awk -F'\t' -v p="$PL" '$1 == "chr20" && $2 == p {split($10, v, ":"); print v[1]}' | paste -sd';' -)
+check_eq "VEP_NORM writes the other ALT of each half as missing, not as a REF copy" "${SPLIT_GT:-nothing}" "1/.;./1"
 check_eq "no multiallelic record reaches VEP" "$(body "$NORM" | awk -F'\t' '$5 ~ /,/' | wc -l | tr -d ' ')" 0
 check_eq "no 0/0 half reaches VEP" "$(body "$NORM" | awk -F'\t' '{split($10, v, ":")} v[1] ~ /^0[\/|]0$/' | wc -l | tr -d ' ')" 0
 
@@ -223,7 +225,7 @@ workflow {
     STRANGER(channel.of([[id: '${S}'], file('${SD}/expansion_hunter/${S}_eh.vcf')]), [])
     STRANGER_RFC1(STRANGER.out.vcf.map { meta, vcf ->
         [meta, vcf, file('${SD}/aligned/${S}_sorted.bam'), file('${SD}/aligned/${S}_sorted.bam.bai')] }, [])
-    MITO_VARIANTS_ANNOTATE(channel.of([[id: '${S}'], file('${MT_VCF}')]),
+    MITO_VARIANTS_ANNOTATE(channel.of([[id: '${S}'], file('${MT_VCF}'), []]),
         channel.value(file('${CV}')), channel.value(file('${CV}.tbi')), channel.value(file('${GN}')))
 }
 NF

@@ -80,6 +80,10 @@ Stranger's pre-mutation band is everything between the two thresholds; it is wid
 
 At AR (spinal and bulbar muscular atrophy, SBMA), the STRchive catalog's normal maximum is 34 and its pathogenic minimum 38, so Stranger reads 35 to 37 CAG as `pre_mutation`. GeneReviews calls 36 to 37 the reduced-penetrance range and 38 the start of full penetrance ([SBMA GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1333/)). `og summary collect` marks a sized AR count of 36 or 37 with that range and a review note. AR is on the X, so the note follows the number of copies ExpansionHunter sized: one copy (as in a male) may or may not cause SBMA; with two copies (as in a female) the allele is carried, and carrier females are usually not affected. A count of 35 keeps Stranger's grade alone.
 
+At ATN1 (dentatorubral-pallidoluysian atrophy, DRPLA), the STRchive catalog has Stranger read 36 to 47 CAG as `pre_mutation`. GeneReviews calls these counts reduced in penetrance and usually milder, and they can expand when passed on ([DRPLA GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1491/)). `og summary collect` marks a sized ATN1 count of 36 to 47 with that range and a review note; 48 or more gets a note to confirm the expansion clinically.
+
+At PPP2R2B (spinocerebellar ataxia type 12), the STRchive catalog has Stranger read 33 to 50 CAG as `pre_mutation`. Counts of 43 to 50 have been reported in people with SCA12, with reduced penetrance and no agreed diagnostic cutoff ([Srivastava et al. 2017](https://academic.oup.com/brain/article/140/1/27/2670174)). `og summary collect` marks a sized PPP2R2B count of 43 to 50 with that range and a review note; 51 or more gets a note to confirm the expansion clinically.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:
@@ -87,7 +91,7 @@ FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-
 | Zone | Repeats | Clinical Significance |
 |---|---|---|
 | Normal | <45 | In the normal CGG repeat size range. |
-| Intermediate (gray zone) | 45-54 | Not affected. The repeat can lengthen when a mother passes it on, but is not known to reach a full mutation in one generation. Genetic counseling recommended for carriers. |
+| Intermediate (gray zone) | 45-54 | Not affected. Expansion to a full mutation (>200 repeats) happens only on maternal transmission, and the chance from a gray-zone allele in one generation is very low. A gray-zone or premutation allele can also lengthen slightly when passed on by a father (who passes his X only to daughters). Genetic counseling recommended for carriers. |
 | Premutation | 55-200 | Risk of FXTAS (tremor/ataxia, males >50), FXPOI (premature ovarian insufficiency). Offspring at risk of full expansion. |
 | Full-mutation size range | >200 | Clinical testing can confirm the size and assess methylation, interruption patterns and mosaicism. |
 

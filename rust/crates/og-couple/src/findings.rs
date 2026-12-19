@@ -89,8 +89,18 @@ pub struct Finding {
     pub fmr1_repeat: Option<usize>,
     /// Expanded FMR1 alleles whose interval lies in the premutation band.
     pub fmr1_premutations: u8,
+    /// Sample call passed filter and quality eligibility (before the
+    /// complete-genotype check).
+    pub call_eligible: bool,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
+    /// Provenance of a half of a split 1/2 call (`1/.` or `./1`), from
+    /// step 06's `PGP_SPLIT_FROM` (`CHR|POS|REF|ALT|USED_ALT_IDX`):
+    /// `(origin_record, used_alt_idx, alt_is_first_in_gt)`. Two halves
+    /// prove separate copies only when they share the same multiallelic
+    /// `origin_record`, carry different `used_alt_idx` values, and place
+    /// the alt allele in opposite halves of the GT (`1/.` vs `./1`).
+    pub split_half: Option<(String, String, bool)>,
 }
 
 impl Finding {
@@ -104,7 +114,9 @@ impl Finding {
             condition: None,
             fmr1_repeat: None,
             fmr1_premutations: 0,
+            call_eligible: false,
             modelable_gt: false,
+            split_half: None,
         }
     }
 }
@@ -185,6 +197,33 @@ pub fn zygosity(gt: &str, chrom: &str, sex: Option<&str>, in_par: bool) -> Optio
 }
 
 /// One alt allele and one missing one: `1/.`, `./1`, `1|.`.
+/// Original multiallelic record provenance written by step 06's
+/// `bcftools norm --old-rec-tag PGP_SPLIT_FROM` (`CHR|POS|REF|ALT|USED_ALT_IDX`).
+/// Returns `(origin_record, used_alt_idx)` only when the original record was
+/// multiallelic (`ALT` contains `,`), `POS` and `USED_ALT_IDX` are positive
+/// whole numbers, and all five fields are non-empty.
+fn split_origin(info: &str) -> Option<(String, String)> {
+    let raw = info_get(info, "PGP_SPLIT_FROM")?;
+    let mut parts = raw.split('|');
+    let chrom = parts.next()?;
+    let pos = parts.next()?;
+    let ref_ = parts.next()?;
+    let alt = parts.next()?;
+    let idx = parts.next()?;
+    if parts.next().is_some()
+        || chrom.is_empty()
+        || ref_.is_empty()
+        || !is_digits(pos)
+        || pos.bytes().all(|b| b == b'0')
+        || !alt.contains(',')
+        || !is_digits(idx)
+        || idx.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+    Some((format!("{chrom}|{pos}|{ref_}|{alt}"), idx.to_owned()))
+}
+
 fn half_call(gt: &str) -> bool {
     let b = gt.as_bytes();
     if b.len() != 3 || !matches!(b[1], b'/' | b'|') {
@@ -231,30 +270,52 @@ fn stars_text(n: u8) -> String {
     format!("{n} star{}", if n == 1 { "" } else { "s" })
 }
 
-/// Q318X as defined by step 35's GRCh38 CYP21A2 PSV catalog.
-fn cyp21a2_q318x(hit: &Hit) -> bool {
-    static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> = LazyLock::new(|| {
-        let row = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../bin/cn_loci.tsv"
-        ))
-        .lines()
-        .find(|row| row.starts_with("CYP21A2\t"))
-        .expect("the bundled copy-number catalog contains CYP21A2");
-        let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
-            .expect("the bundled CYP21A2 catalog row is valid");
-        let site = locus
-            .psv
-            .into_iter()
-            .find(|site| site.name == "PSV_Q318X")
-            .expect("CYP21A2 defines the Q318X PSV");
-        (locus.chrom, site)
-    });
-    let (chrom, site) = &*SITE;
+/// V281L (p.Val282Leu) keeps part of the enzyme's activity. The milder of
+/// a child's two CYP21A2 alleles sets the form of the disease (Speiser et
+/// al. 2018, doi:10.1210/jc.2018-01865), so V281L points to non-classic CAH.
+const V281L_NOTE: &str = "V281L (p.Val282Leu) is a non-classic (mild) CYP21A2 allele: a child with V281L and another CYP21A2 disease allele usually has non-classic (mild) CAH, not classic CAH";
+
+/// Qualified note when V281L appears alongside other CYP21A2 conversion sites.
+const V281L_MIXED_NOTE: &str = "V281L (p.Val282Leu) alone is a non-classic (mild) CYP21A2 allele, but other conversion sites are also listed and short reads do not resolve whether they share one allele; if V281L sits on the same allele as a severe site, the mild-form interpretation does not apply";
+
+/// A ClinVar hit at step 35's V281L site with the pseudogene base.
+fn cyp21a2_v281l(hit: &Hit) -> bool {
+    static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> =
+        LazyLock::new(|| cyp21a2_site("PSV_V281L"));
+    at_site(hit, &SITE)
+}
+
+/// Step 35's CYP21A2 site `name`, with the gene's chromosome.
+fn cyp21a2_site(name: &str) -> (String, og_cn::catalog::PsvSite) {
+    let row = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bin/cn_loci.tsv"
+    ))
+    .lines()
+    .find(|row| row.starts_with("CYP21A2\t"))
+    .expect("the bundled copy-number catalog contains CYP21A2");
+    let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
+        .expect("the bundled CYP21A2 catalog row is valid");
+    let site = locus
+        .psv
+        .into_iter()
+        .find(|site| site.name == name)
+        .expect("CYP21A2 defines the PSV");
+    (locus.chrom, site)
+}
+
+fn at_site(hit: &Hit, (chrom, site): &(String, og_cn::catalog::PsvSite)) -> bool {
     plain_chrom(&hit.chrom) == plain_chrom(chrom)
         && i64::try_from(hit.pos).ok() == Some(site.gene_pos + 1)
         && hit.reference.as_bytes().eq_ignore_ascii_case(&site.gene)
         && hit.alt.as_bytes().eq_ignore_ascii_case(&site.pseudo)
+}
+
+/// Q318X as defined by step 35's GRCh38 CYP21A2 PSV catalog.
+fn cyp21a2_q318x(hit: &Hit) -> bool {
+    static SITE: LazyLock<(String, og_cn::catalog::PsvSite)> =
+        LazyLock::new(|| cyp21a2_site("PSV_Q318X"));
+    at_site(hit, &SITE)
 }
 
 /// Step 06's hits of one person.
@@ -389,15 +450,16 @@ pub fn clinvar(
                     sev.name
                 ));
                 if kind == "hypomorph" {
-                    let mut f = Finding::new(
-                        g,
-                        format!(
-                            "{variant} {}, {}, a hypomorph allele{low}",
-                            z.word(),
-                            sev.name
-                        ),
-                        z.copies(),
+                    let mut text = format!(
+                        "{variant} {}, {}, a hypomorph allele{low}",
+                        z.word(),
+                        sev.name
                     );
+                    if g == "CYP21A2" && cyp21a2_v281l(&h) {
+                        text.push_str("; ");
+                        text.push_str(V281L_NOTE);
+                    }
+                    let mut f = Finding::new(g, text, z.copies());
                     f.hypomorph = Some(sev.name.clone());
                     f.low = h.low_confidence;
                     out.findings.push(f);
@@ -430,15 +492,24 @@ pub fn clinvar(
             } else {
                 format!(", {names}")
             };
-            let text = format!(
+            let mut text = format!(
                 "{variant} {words}, {}, {}{ident}{cond}{low}",
                 h.significance,
                 stars_text(h.stars)
             );
+            if g == "CYP21A2" && cyp21a2_v281l(&h) {
+                text.push_str("; ");
+                text.push_str(V281L_NOTE);
+            }
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence;
-            f.modelable_gt = modelable_gt
-                && h.gq.is_some()
+            if z == Zygosity::Het
+                && half_call(gt)
+                && let Some((origin, alt_idx)) = split_origin(r[7])
+            {
+                f.split_half = Some((origin, alt_idx, !gt.starts_with('.')));
+            }
+            let call_eligible = h.gq.is_some()
                 && h.dp.is_some()
                 && matches!(r[6], "PASS" | ".")
                 && sample_field("FT").is_none_or(|ft| matches!(ft, "" | "PASS" | "."))
@@ -446,6 +517,8 @@ pub fn clinvar(
                 && info_get(r[7], "PGP_ONE_ALLELE").is_none()
                 // The joined row does not verify that its parts are in cis.
                 && info_get(r[7], "PGP_JOINED_FROM").is_none();
+            f.call_eligible = call_eligible;
+            f.modelable_gt = modelable_gt && call_eligible;
             // VCV 17011 includes both dominant and recessive assertions.
             // A projected recessive name alone cannot resolve p.Arg75Trp.
             let r75w = g == "GJB2"
@@ -468,6 +541,7 @@ pub fn clinvar(
     for finding in &mut out.findings {
         if held_genes.contains(finding.gene.as_str()) {
             finding.modelable_gt = false;
+            finding.call_eligible = false;
         }
     }
     Ok(out)
@@ -821,9 +895,16 @@ pub fn delly(
     Ok((out, skip))
 }
 
-/// FMR1 and FXN alleles in their expanded range (ExpansionHunter).
-pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Finding>, Die> {
+/// FMR1 and FXN alleles in their expanded range (ExpansionHunter), and the
+/// text of an FMR1 record that reaches only the intermediate range (45–54
+/// CGG): no finding, and no risk model, but shown to the couple.
+pub fn repeats(
+    path: &str,
+    sample: &str,
+    list: &CarrierList,
+) -> Result<(Vec<Finding>, Vec<Fmr1Intermediate>), Die> {
     let mut out = Vec::new();
+    let mut intermediate = Vec::new();
     let record = |r: &[&str], column: usize| {
         let locus = info_get(r[7], "VARID")
             .filter(|v| !v.is_empty())
@@ -846,8 +927,12 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
                 .iter()
                 .position(|k| *k == "REPCI")
                 .and_then(|i| vals.get(i));
-            if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6]) {
+            let cn = cn.copied().unwrap_or(".");
+            if let Some(finding) = fmr1(cn, ci.copied(), r[6]) {
                 out.push(finding);
+            }
+            if let Some(mid) = fmr1_intermediate(cn, ci.copied(), r[6]) {
+                intermediate.push(mid);
             }
             return Ok(());
         }
@@ -875,7 +960,97 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
-    Ok(out)
+    Ok((out, intermediate))
+}
+
+/// The FMR1 intermediate range (gray zone): not a premutation, so no
+/// finding, but ACMG has laboratories report it.
+const FMR1_INTERMEDIATE: std::ops::RangeInclusive<i64> = 45..=54;
+
+/// An FMR1 record with a non-expanded allele reaching the intermediate range
+/// (45–54 CGG), outside the expanded-finding risk model.
+pub struct Fmr1Intermediate {
+    pub text: String,
+    /// True when at least one non-expanded allele is confirmed inside 45–54 CGG
+    /// on a PASS (or `.`) record with the estimate inside its interval.
+    pub confirmed: bool,
+}
+
+/// Non-expanded FMR1 alleles in a record where at least one reaches 45–54 CGG.
+/// Expanded alleles (55 CGG or more by estimate or interval) are handled by
+/// [`fmr1`] and skipped here.
+fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<Fmr1Intermediate> {
+    let estimates: Vec<_> = cn.split('/').collect();
+    let intervals: Vec<_> = ci
+        .unwrap_or("")
+        .split('/')
+        .map(|r| {
+            let (lo, hi) = r.split_once('-')?;
+            let (lo, hi) = (lo.parse::<i64>().ok()?, hi.parse::<i64>().ok()?);
+            (0 <= lo && lo <= hi).then_some((lo, hi))
+        })
+        .collect();
+    let pass = matches!(filter, "PASS" | ".") && intervals.len() == estimates.len();
+    let mut reached = false;
+    let mut confirmed = false;
+    let mut alleles = Vec::new();
+    for (i, estimate) in estimates.iter().enumerate() {
+        let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);
+        let reported_interval = intervals.get(i).copied().flatten();
+        if size.is_some_and(|n| n >= 55) || reported_interval.is_some_and(|(_, hi)| hi >= 55) {
+            continue;
+        }
+        let hi = reported_interval.map_or(-1, |(_, hi)| hi);
+        reached |= size.is_some_and(|n| n >= 45) || hi >= 45;
+        let Some(n) = size else {
+            let label = reported_interval.map_or_else(
+                || "unresolved repeat estimate".to_owned(),
+                |(lo, hi)| format!("unresolved repeat estimate ({lo}–{hi} interval)"),
+            );
+            alleles.push(label);
+            continue;
+        };
+        let interval = reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi);
+        let label = if let Some((lo, hi)) = interval {
+            if FMR1_INTERMEDIATE.contains(&lo) && hi <= 54 {
+                confirmed |= pass;
+                format!("{n} CGG ({lo}–{hi}, intermediate range)")
+            } else if hi >= 45 {
+                format!("{n} CGG ({lo}–{hi}, normal or intermediate range)")
+            } else {
+                format!("{n} CGG ({lo}–{hi}, normal range)")
+            }
+        } else if let Some((lo, hi)) = reported_interval {
+            let band = if n >= 45 {
+                "intermediate range"
+            } else {
+                "normal range"
+            };
+            format!(
+                "{n} CGG ({band}, reported interval {lo}–{hi} conflicts with the estimate; unresolved)"
+            )
+        } else if n >= 45 {
+            format!("{n} CGG (intermediate range, no usable interval)")
+        } else {
+            format!("{n} CGG (normal range, no usable interval)")
+        };
+        alleles.push(label);
+    }
+    for (lo, hi) in intervals.into_iter().skip(estimates.len()).flatten() {
+        if (45..55).contains(&hi) {
+            reached = true;
+            alleles.push(format!(
+                "unresolved repeat interval without an estimate ({lo}–{hi})"
+            ));
+        }
+    }
+    reached.then(|| Fmr1Intermediate {
+        text: format!(
+            "FMR1 {} (ExpansionHunter estimate, FILTER {filter})",
+            alleles.join(" / ")
+        ),
+        confirmed,
+    })
 }
 
 /// Each FMR1 repeat estimate and its own interval, including a repeat
@@ -963,8 +1138,9 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
 }
 
 /// SMN1 copy number from step 35's table (the one rule, `og_cn::smn`):
-/// the findings, and the text of what was read.
-pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String), Die> {
+/// the findings, the text of what was read, and whether it read two copies
+/// (a result that can hide a silent 2+0 carrier).
+pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String, bool), Die> {
     let p = og_cn::smn::read(Some(path), og_cn::smn::SMN1_EXON7.0, &[])
         .map_err(|e| Die::one(format!("{path}: {e}")))?;
     // Step 35 writes a row it could not assess with the filter "not
@@ -978,21 +1154,44 @@ pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String), Die
         return Ok((
             Vec::new(),
             format!("SMN1 not assessed: {reason}; copy number not resolved"),
+            false,
         ));
     }
     let cn = match p.pscn {
         Some(cn) if list.contains("SMN1") => cn,
-        _ => return Ok((Vec::new(), format!("SMN1 copy number {}", p.text))),
+        _ => return Ok((Vec::new(), format!("SMN1 copy number {}", p.text), false)),
     };
     if cn >= 2 {
-        return Ok((Vec::new(), format!("SMN1 {cn} copies")));
+        return Ok((Vec::new(), format!("SMN1 {cn} copies"), cn == 2));
     }
     let word = if cn == 1 { "copy" } else { "copies" };
     let text = format!("SMN1 {cn} {word} (Parascopy: {})", p.text);
     Ok((
         vec![Finding::new("SMN1", text, if cn == 1 { 1 } else { 2 })],
         format!("SMN1 {cn} {word}"),
+        false,
     ))
+}
+
+/// Step 35's SMN1 g.27134T>G table (`<id>_smn1_marker.tsv`, metric and
+/// value) in a few words: its status, with the reads when it has them. The
+/// reads pool the SMN1 and SMN2 copies of the site, so this is never a
+/// genotype of SMN1.
+pub fn smn1_marker(path: &str) -> Result<String, Die> {
+    let t = cyp21a2_table(path)?;
+    let get = |k: &str| {
+        t.get(k)
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty() && *v != ".")
+    };
+    Ok(match (get("status"), get("alt_reads"), get("depth")) {
+        (None, ..) => "not assessed (the table has no status)".to_owned(),
+        (Some("not assessed"), ..) => "not assessed".to_owned(),
+        (Some(st), Some(alt), Some(depth)) => {
+            format!("{st}, {alt} of {depth} reads carry G at SMN1 and SMN2 together")
+        }
+        (Some(st), ..) => st.to_owned(),
+    })
 }
 
 /// Step 35's CYP21A2 table (metric, value), a later metric over an earlier.
@@ -1108,9 +1307,28 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             )
         };
         let two = t.get("cyp21a2_copies").map(String::as_str) == Some("0");
+        let site_list: Vec<&str> = sites
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect();
+        let has_v281l = site_list
+            .iter()
+            .any(|s| matches!(*s, "PSV_V281L" | "V281L"));
+        let only_v281l = has_v281l
+            && site_list
+                .iter()
+                .all(|s| matches!(*s, "PSV_V281L" | "V281L"));
+        let mild = if kind == Some("conversion") && only_v281l {
+            format!("; {V281L_NOTE}")
+        } else if kind == Some("conversion") && has_v281l {
+            format!("; {V281L_MIXED_NOTE}")
+        } else {
+            String::new()
+        };
         findings.push(Finding::new(
             "CYP21A2",
-            format!("{text}; unconfirmed, short reads"),
+            format!("{text}; unconfirmed, short reads{mild}"),
             if two { 2 } else { 1 },
         ));
     }
