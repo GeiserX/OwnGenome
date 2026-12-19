@@ -248,6 +248,7 @@ SITES="${WORK}/sites.tsv"
 cut -f1,2 "$ALLELES" | uniq > "$SITES"
 if [ -n "$GVCF" ]; then
   INPUT_KIND=gvcf
+  GENOTYPE_FIELD=GT
   echo "[3/5] Genotyping the score positions$($USE_PANEL && echo " and the panel's") from the gVCF (${GVCF})..."
   # Probe the reference span of each potentially unoriented insertion.
   # A match to the longer allele leaves the pair ambiguous, so the
@@ -294,7 +295,7 @@ else
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c 'bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' \
     _ "$(cpath "$SITES")" "$(cpath "$VCF")" > "${TARGET}.unfiltered.vcf"
-  GENOTYPE_FIELD=$(awk -f "${PGP_ROOT}/scripts/lib/prs-genotype-field.awk" "${TARGET}.unfiltered.vcf")
+  GENOTYPE_FIELD=$(awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-genotype-field.awk" "${TARGET}.unfiltered.vcf")
   if [ "$GENOTYPE_FIELD" = DS ]; then
     awk -v genotype_field="$GENOTYPE_FIELD" -f "${PGP_ROOT}/scripts/lib/prs-selected-genotype.awk" "${TARGET}.unfiltered.vcf"
   else
@@ -313,19 +314,6 @@ rm -f "$ALLELES" "$SITES"
 # "no line" (exit 1) means zero records (tests/test_prs_zero_matches.sh).
 N_TARGET=$(gzip -dc "$TARGET" | { grep -vc '^#' || { grc=$?; [ "$grc" -eq 1 ] || exit "$grc"; }; })
 echo "  ${N_TARGET} genotype records for pgsc_calc"
-# >>> genotype field (tests/test_prs_genotype_field.sh runs this block)
-# pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
-# FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
-# dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
-# PLINK2 2.00a5.10 refuses dosage=DS on multiallelic records, so keep GT when
-# any record in the target VCF has more than one ALT allele.
-GENOTYPE_FIELD=GT
-if [ "$INPUT_KIND" = vcf ] &&
-  { gzip -dc "$TARGET" 2> /dev/null || true; } |
-  awk -F '\t' '/^##FORMAT=<ID=DS,/ {ds = 1; next} /^#/ {next} !ds {exit 1} $5 ~ /,/ {multi = 1; exit 1} END {exit !(ds && !multi)}'; then
-  GENOTYPE_FIELD=DS
-fi
-# <<< genotype field
 INPUT_LABEL=$INPUT_KIND
 if [ "$GENOTYPE_FIELD" = DS ]; then
   INPUT_LABEL="${INPUT_KIND} (DS dosages)"

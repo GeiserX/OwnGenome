@@ -705,7 +705,7 @@ jobs:
           cat > "$t/main.nf" <<EOF
           include { PRS } from '${GITHUB_WORKSPACE}/modules/local/prs/main.nf'
           workflow {
-              PRS(channel.of('sigkill', 'pool').map { s -> [[id: s], file("$t/\${s}.vcf.gz"), 'gvcf', file('$t/pgs')] }, [])
+              PRS(channel.of('sigkill', 'pool').map { s -> [[id: s], file("$t/\${s}.vcf.gz"), 'gvcf', 'GT', file('$t/pgs')] }, [])
           }
           EOF
           # 32 CPUs and 256 GB: more than the four attempts added together
