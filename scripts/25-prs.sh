@@ -301,10 +301,12 @@ echo "  ${N_TARGET} genotype records for pgsc_calc"
 # pgsc_calc reads GT unless told otherwise. An imputed VCF that declares
 # FORMAT/DS (the Michigan and TOPMed servers write it) is scored on its
 # dosages, as pgsc_calc's samplesheet guide says (vcf_genotype_field).
+# PLINK2 2.00a5.10 refuses dosage=DS on multiallelic records, so keep GT when
+# any record in the target VCF has more than one ALT allele.
 GENOTYPE_FIELD=GT
 if [ "$INPUT_KIND" = vcf ] &&
   { gzip -dc "$TARGET" 2> /dev/null || true; } |
-  awk '/^##FORMAT=<ID=DS,/ {ds = 1} /^#CHROM/ {exit} END {exit !ds}'; then
+  awk -F '\t' '/^##FORMAT=<ID=DS,/ {ds = 1; next} /^#/ {next} !ds {exit 1} $5 ~ /,/ {multi = 1; exit 1} END {exit !(ds && !multi)}'; then
   GENOTYPE_FIELD=DS
 fi
 # <<< genotype field

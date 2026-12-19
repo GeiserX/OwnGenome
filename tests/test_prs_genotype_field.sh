@@ -44,14 +44,16 @@ block() {
 block "$STEP" 0 > "${WORK}/step.sh"
 block "$MODULE" 1 > "${WORK}/module.sh"
 
-vcf() { # vcf NAME FORMAT_LINES: a bgzip-free gzip VCF with one record
+vcf() { # vcf NAME FORMAT_LINES [EXTRA_RECORD]: a bgzip-free gzip VCF
   {
     printf '##fileformat=VCFv4.2\n%b' "$2"
     printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n'
     printf 'chr1\t100\t.\tA\tG\t.\tPASS\t.\tGT:DS\t0/1:0.65\n'
+    if [ -n "${3:-}" ]; then printf '%b' "$3"; fi
   } | gzip -c > "${WORK}/$1.vcf.gz"
 }
 vcf imputed '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DS,Number=1,Type=Float,Description="Estimated Alternate Allele Dosage">\n'
+vcf imputed_multi '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DS,Number=1,Type=Float,Description="Estimated Alternate Allele Dosage">\n' 'chr1\t200\t.\tA\tG,T\t.\tPASS\t.\tGT:DS\t0/1:0.5,0.2\n'
 vcf called '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DSX,Number=1,Type=Float,Description="Not a dosage">\n'
 
 field() { # field step|module KIND VCF
@@ -69,6 +71,7 @@ check() { # check NAME WANT GOT
 
 for side in step module; do
   check "$side: an imputed VCF with FORMAT/DS is scored on DS" DS "$(field "$side" vcf imputed)"
+  check "$side: an imputed VCF with a multiallelic record stays on GT" GT "$(field "$side" vcf imputed_multi)"
   check "$side: a VCF without FORMAT/DS is scored on GT" GT "$(field "$side" vcf called)"
   check "$side: genotypes from the gVCF are scored on GT" GT "$(field "$side" gvcf imputed)"
 done
