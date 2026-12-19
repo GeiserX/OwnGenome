@@ -570,6 +570,12 @@ const CALIBRATED: &str = "about 29 KIV-2 repeats in total over both copies (95% 
     35.8, read sampling plus the error measured against assembled genomes): within or overlapping \
     the range most people have";
 
+const CALIBRATED_BWA: &str = "about 29 KIV-2 repeats in total over both copies (95% interval 23.8 \
+    to 35.8, read sampling plus the error measured against assembled genomes, measured on BWA-MEM \
+    alignments of 30x PCR-free reads, not on this pipeline's minimap2 alignments; on those genomes \
+    the estimate ran high by about 11% (4.6 repeats) on average, uncorrected): within or \
+    overlapping the range most people have";
+
 #[test]
 fn the_kiv2_headline_says_the_interval_is_read_sampling() {
     let head = "KIV-2 repeats (both chromosomes): 29.4 (95% interval for read sampling only, 23.8 \
@@ -582,6 +588,15 @@ fn the_kiv2_headline_says_the_interval_is_read_sampling() {
     );
 
     let (txt, _) = reports(&lpa_summary(CALIBRATED));
+    assert!(
+        txt.contains(
+            "KIV-2 repeats (both chromosomes): 29.4 (95% interval for read sampling and the error \
+             measured against assembled genomes, 23.8 to 35.8), typical"
+        ),
+        "{txt}"
+    );
+
+    let (txt, _) = reports(&lpa_summary(CALIBRATED_BWA));
     assert!(
         txt.contains(
             "KIV-2 repeats (both chromosomes): 29.4 (95% interval for read sampling and the error \

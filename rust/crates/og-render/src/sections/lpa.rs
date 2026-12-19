@@ -27,11 +27,15 @@ pub const LPA_NULL_CAVEAT: &str = "A null allele lowers the Lp(a) made from the 
 pub fn interval_label(message: &str) -> Option<&'static str> {
     if message.contains("(95% interval for read sampling,") {
         Some("95% interval for read sampling only")
-    } else if message.contains("read sampling plus the error measured against assembled genomes") {
+    } else if message.contains(
+        "read sampling plus the error measured against assembled genomes, measured on BWA-MEM alignments of 30x PCR-free reads",
+    ) {
         Some(
             "95% interval for read sampling and the error measured against assembled genomes \
              on BWA-MEM alignments of 30x PCR-free reads, not on minimap2 alignments",
         )
+    } else if message.contains("read sampling plus the error measured against assembled genomes") {
+        Some("95% interval for read sampling and the error measured against assembled genomes")
     } else {
         None
     }
