@@ -814,8 +814,8 @@ pub fn estimate(
             why.insert(
                 0,
                 format!(
-                    "more chr{chrom} depth than {copies}, but the 95% range does not reach a whole \
-                     extra copy: a depth bias of this library or a gain in a share of the cells; not a \
+                    "more chr{chrom} depth than {copies}, but the 95% range does not establish a \
+                     near-whole extra copy: a depth bias of this library or a gain in a share of the cells; not a \
                      loss"
                 ),
             );
