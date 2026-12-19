@@ -40,6 +40,12 @@ if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
   fake_input_check "$@"
   exit
 fi
+# A bcftools view that writes a file (step 25 copies the input before its
+# check) gets that file from the shared output hook; only a view to stdout
+# returns the chip's records below.
+case " $* " in
+  *" bcftools view "*" -o "*) exec "${CASE_WORK}/hook-outputs" "$@" ;;
+esac
 shift   # the image
 args=("$@")
 val() { local i; for ((i = 0; i < ${#args[@]} - 1; i++)); do [ "${args[i]}" = "$1" ] && { host_path "${args[i + 1]}"; return; }; done; return 1; }
