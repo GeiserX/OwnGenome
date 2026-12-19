@@ -320,9 +320,11 @@ fn the_traits_section_and_both_reports() {
     let not_read = "Not read (no genotype in the gVCF): ";
     assert!(txt.contains(not_read) && txt.split_once(not_read).unwrap().1.contains("rs671"));
     let apoe_at = txt.find(APOE_WARNING).expect("the APOE warning");
-    assert!(
-        txt[apoe_at..].contains("(rs429358+rs7412): e3/e3.") && !txt[..apoe_at].contains("e3/e3")
-    );
+    let apoe_text = &txt[apoe_at..];
+    assert!(apoe_text.contains("(rs429358+rs7412): e3/e3 [ancestry]."));
+    assert!(apoe_text.contains("(PMID 8346443,9343467)"));
+    assert!(apoe_text.contains("not a lifetime risk"));
+    assert!(!txt[..apoe_at].contains("rs429358+rs7412"));
     let c = card(&html);
     assert!(
         c.contains(&format!(
