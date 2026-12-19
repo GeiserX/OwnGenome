@@ -1502,6 +1502,50 @@ fn a_called_cyp4f2_star3_carrier_gets_the_warfarin_rule() {
     );
 }
 
+fn cyp4f2_candidates(pairs: &[(&str, &str)]) -> Value {
+    let d = pairs
+        .iter()
+        .map(|(a1, a2)| {
+            o(vec![
+                ("allele1", o(vec![("name", s(a1))])),
+                ("allele2", o(vec![("name", s(a2))])),
+                ("label", s(&format!("{a1}/{a2}"))),
+                ("phenotypes", a(vec![])),
+            ])
+        })
+        .collect();
+    genes(vec![("CYP4F2", o(vec![("sourceDiplotypes", a(d))]))])
+}
+
+#[test]
+fn a_cyp4f2_star3_shared_by_every_candidate_diplotype_counts() {
+    let work = Scratch::new("cyp4f2candidates");
+    // Every candidate carries *3: one copy is certain.
+    let r = plain(
+        &work,
+        "C4F2BOTH",
+        &cyp4f2_candidates(&[("*1", "*3"), ("*2", "*3")]),
+    );
+    assert!(
+        r.rc == 0
+            && r.rec
+                .contains("every candidate diplotype names *3, one copy of the *3 variant"),
+        "candidates *1/*3 and *2/*3: the shared *3 counts once\n{}",
+        block(&r.rec, "CYP4F2")
+    );
+    // One candidate without *3: no warning.
+    let r = plain(
+        &work,
+        "C4F2SOME",
+        &cyp4f2_candidates(&[("*1", "*3"), ("*1", "*2")]),
+    );
+    assert!(
+        !r.rec.contains("WARNING: PharmCAT calls CYP4F2"),
+        "candidates *1/*3 and *1/*2: no warning\n{}",
+        block(&r.rec, "CYP4F2")
+    );
+}
+
 // --- 7. MT-RNR1 from step 20's chrM calls next to step 36's consensus ---------------
 
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
