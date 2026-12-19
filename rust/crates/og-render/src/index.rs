@@ -16,8 +16,8 @@
 //! - the gene column of step 23 (clinical filter) and step 31 (slivar),
 //!   whose sections keep counts only: from the summary table on the bash
 //!   path (`GENE`; `SYMBOL` and `Existing_variation`), else from the VCF the
-//!   Nextflow report stages (INFO/PGP_GENE, else the genes of the CSQ
-//!   entries `csq_rank` picks; the rsIDs of every CSQ entry).
+//!   Nextflow report stages (INFO/PGP_GENE, else the genes of the most
+//!   severe CSQ entries `csq_rank` picks; the rsIDs of every CSQ entry).
 //!
 //! A section that is missing, failed or unreadable gives no entry, and a
 //! table that cannot be read gives none either: one warning line on stderr,
@@ -229,8 +229,10 @@ fn table_records(
 }
 
 /// The variants of step 23 or 31's VCF: the gene of `gene_tag` when the
-/// record has one, else the genes of the CSQ entries `csq_rank` picks; with
-/// `with_rsids`, the rsIDs of every CSQ entry's Existing_variation.
+/// record has one, else the genes of the most severe CSQ entries `csq_rank`
+/// picks (one per gene), as the summary table names the ranked gene and not
+/// a neighbour's milder entry; with `with_rsids`, the rsIDs of every CSQ
+/// entry's Existing_variation.
 fn vcf_records(
     path: &str,
     gene_tag: Option<&str>,
@@ -265,12 +267,21 @@ fn vcf_records(
             .filter(|g| !g.is_empty() && **g != ".");
         let genes = match (tagged, &fmt) {
             (Some(g), _) => BTreeSet::from([text::upper(g)]),
-            (None, Some(f)) => csq_rank(f, csq)
-                .1
-                .iter()
-                .filter(|e| !e.gene.is_empty())
-                .map(|e| text::upper(&e.gene))
-                .collect(),
+            (None, Some(f)) => {
+                let picks = csq_rank(f, csq).1;
+                let severity = |impact: &str| match impact {
+                    "HIGH" => 3,
+                    "MODERATE" => 2,
+                    "LOW" => 1,
+                    _ => 0,
+                };
+                let top = picks.iter().map(|e| severity(&e.impact)).max();
+                picks
+                    .iter()
+                    .filter(|e| !e.gene.is_empty() && Some(severity(&e.impact)) == top)
+                    .map(|e| text::upper(&e.gene))
+                    .collect()
+            }
             (None, None) => BTreeSet::new(),
         };
         let mut rsids = BTreeSet::new();
