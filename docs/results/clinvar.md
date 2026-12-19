@@ -67,7 +67,7 @@ ClinVar calls a record conflicting when its submissions disagree about it. When 
 
 One star indicates conflicting submissions with assertion criteria. Zero stars can mean that the submissions gave no assertion criteria. Three stars indicate expert-panel review and four indicate a practice guideline. Panels can assess the same variant for different conditions. Read each submission and its condition in ClinVar and seek clinical confirmation before acting on a result.
 
-These records are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
+These records are not in the P/LP count, the stars, the secondary findings, the carrier list or the couple screen, and the live page makes no finding of them. The list puts calls not flagged low-confidence first, then records with a larger share of P/LP submissions, then more of them. Each view shows the first 50 rows and says how many more are in `clinvar/<sample>_clinvar_conflicting.tsv`, which keeps every row in genome order. The order only decides which rows come first. It is not a clinical ranking. Take each one to a clinician or a genetic counsellor. When setup did not build the subset, the list reads `not checked: run setup.sh --refresh clinvar`, never 0.
 
 
 ---
