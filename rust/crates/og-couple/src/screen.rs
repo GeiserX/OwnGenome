@@ -208,7 +208,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     "--{what} {k}: '{k}' is not in the pedigree"
                 )));
             }
-            if !Path::new(p).is_file() {
+            if what != "smn1-marker" && !Path::new(p).is_file() {
                 return Err(Die::one(format!("--{what} {k}: no file {p}")));
             }
         }
@@ -371,26 +371,61 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 }
             }
             if let Some(p) = of("smn", s) {
-                let (m, txt, two) = findings::smn(p, &list)?;
-                if m.is_empty()
-                    && (txt.contains("not resolved")
-                        || txt.contains("not assessed")
-                        || txt.contains("no row"))
-                {
-                    gaps.push(format!("SMN1 copy number of {s}: {txt}."));
+                let (m, txt, two, smn_read) = findings::smn(p, &list)?;
+                let marker_state =
+                    of("smn1-marker", s).map(|mp| findings::check_smn1_marker(mp, p, &smn_read));
+                match marker_state {
+                    Some(findings::Smn1Marker::Mismatch(reason)) => {
+                        let note = format!("SMN1 needs confirmation ({reason}; rerun step 35)");
+                        gaps.push(format!(
+                            "SMN1 copy number of {s}: needs confirmation ({reason}; rerun step 35)."
+                        ));
+                        info.smn = note;
+                    }
+                    Some(findings::Smn1Marker::Unreadable(reason)) => {
+                        if m.is_empty()
+                            && (txt.contains("not resolved")
+                                || txt.contains("not assessed")
+                                || txt.contains("no row"))
+                        {
+                            gaps.push(format!("SMN1 copy number of {s}: {txt}."));
+                        }
+                        let marker = format!(
+                            "g.27134T>G marker not assessed (marker table could not be read: {reason})"
+                        );
+                        gaps.push(format!(
+                            "SMN1 g.27134T>G marker of {s}: marker table could not be read ({reason})."
+                        ));
+                        info.smn = format!("{txt}; {marker}");
+                        if two {
+                            two_smn1.insert(s.clone(), marker);
+                        }
+                        f.extend(m);
+                    }
+                    other => {
+                        if m.is_empty()
+                            && (txt.contains("not resolved")
+                                || txt.contains("not assessed")
+                                || txt.contains("no row"))
+                        {
+                            gaps.push(format!("SMN1 copy number of {s}: {txt}."));
+                        }
+                        info.smn = txt;
+                        if two {
+                            let marker = match other {
+                                Some(findings::Smn1Marker::Ok(mk)) => {
+                                    format!("g.27134T>G marker {mk}")
+                                }
+                                _ => "g.27134T>G marker not assessed (step 35's marker table was not passed, \
+                                      --smn1-marker)"
+                                    .to_owned(),
+                            };
+                            info.smn = format!("{}; {marker}", info.smn);
+                            two_smn1.insert(s.clone(), marker);
+                        }
+                        f.extend(m);
+                    }
                 }
-                info.smn = txt;
-                if two {
-                    let marker = match of("smn1-marker", s) {
-                        Some(mp) => format!("g.27134T>G marker {}", findings::smn1_marker(mp)?),
-                        None => "g.27134T>G marker not assessed (step 35's marker table was not passed, \
-                                 --smn1-marker)"
-                            .to_owned(),
-                    };
-                    info.smn = format!("{}; {marker}", info.smn);
-                    two_smn1.insert(s.clone(), marker);
-                }
-                f.extend(m);
             } else {
                 info.smn = "not assessed (no Parascopy, step 35)".to_owned();
                 gaps.push(format!("SMN1 copy number of {s}: no Parascopy (step 35)."));
