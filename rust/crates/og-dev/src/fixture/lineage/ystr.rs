@@ -170,6 +170,11 @@ struct Region {
     end: i64,
     period: i64,
     ref_copies: i64,
+    /// The reference's repeat bases (each part's copies times its period,
+    /// rounded), the count of a marker with no offset.
+    ref_bp: i64,
+    /// The panel gives an offset to FamilyTreeDNA's scale ('.' or no column: none).
+    calibrated: bool,
     kind: String,
 }
 
@@ -212,18 +217,22 @@ pub fn readcount(args: &[String], out: &mut dyn Write, _err: &mut dyn Write) -> 
                 .get(1)
                 .ok_or_else(|| bad("a part without a period"))?,
         )?;
-        let mut ref_copies = 0;
+        let (mut ref_copies, mut ref_bp) = (0, 0);
         for x in &parts {
             let copies = x.get(2).ok_or_else(|| bad("a part without copies"))?;
             let v = pycompat::num::parse_float(copies)
                 .map_err(|_| bad(format!("copies '{copies}'")))?;
             ref_copies += (v + 0.5).trunc() as i64;
+            let part_period = x.get(1).map_or(Ok(period), |p| cell_int(p))?;
+            ref_bp += (v * part_period as f64).round() as i64;
         }
         let r = Region {
             start,
             end,
             period,
             ref_copies,
+            ref_bp,
+            calibrated: c.get(6).is_some_and(|o| *o != "."),
             kind: c[3].to_string(),
         };
         match regions.iter_mut().find(|(m, _)| m == c[2]) {
@@ -285,7 +294,14 @@ pub fn readcount(args: &[String], out: &mut dyn Write, _err: &mut dyn Write) -> 
         }) else {
             return Ok(());
         };
-        let (whole, rest) = (diff.div_euclid(g.period), diff.rem_euclid(g.period));
+        // As the step: a calibrated marker counts whole reference copies plus
+        // the change; one with no offset counts the allele's own bases.
+        let (base, len) = if g.calibrated {
+            (g.ref_copies, diff)
+        } else {
+            (0, g.ref_bp + diff)
+        };
+        let (whole, rest) = (len.div_euclid(g.period), len.rem_euclid(g.period));
         let frac = if rest != 0 {
             format!(".{rest}")
         } else {
@@ -296,7 +312,7 @@ pub fn readcount(args: &[String], out: &mut dyn Write, _err: &mut dyn Write) -> 
             "{}\t{}\t{}{frac}\t{n}\t{}",
             c[2],
             c[3],
-            g.ref_copies + whole,
+            base + whole,
             g.kind
         )?;
         Ok(())
@@ -409,6 +425,40 @@ mod tests {
         );
         assert_eq!(code, 0, "{err}");
         assert_eq!(out, "DYS1\t9\t9\t2\tsingle\nDYS2\t12\t10\t1\tspan\n");
+    }
+
+    #[test]
+    fn readcount_keeps_the_reference_scale_where_a_marker_has_no_offset() {
+        // DYS510-like: 24.5 reference copies of a 4 bp motif are 98 bp, and a
+        // read with one more unit has 102 bp: 25.2 on the reference's scale,
+        // as the step counts it. A calibrated marker keeps whole reference
+        // copies (24.5 rounds half up to 25); the e2e test adds its offset.
+        let d = dir("readcount-scale");
+        std::fs::write(
+            d.join("panel.tsv"),
+            "order\tpanel\tmarker\tkind\tparts\tmotif\toffset\tnote\n\
+             1\tY\tDYS510\tsingle\tchrY:100-197/4/24.5\tGATA\t.\t.\n\
+             2\tY\tDYS9\tsingle\tchrY:400-497/4/24.5\tGATA\t1\t.\n",
+        )
+        .expect("panel");
+        std::fs::write(
+            d.join("calls.tsv"),
+            "order\tpanel\tmarker\tcount\tconfidence\n1\tY\tDYS510\t25.2\thigh\n2\tY\tDYS9\t27\thigh\n",
+        )
+        .expect("calls");
+        let sam = "a\t0\tchrY\t60\t60\t60M4I100M\t*\t0\t0\t*\t*\n\
+                   b\t0\tchrY\t360\t60\t60M4I100M\t*\t0\t0\t*\t*\n";
+        std::fs::write(d.join("reads.sam"), sam).expect("sam");
+        let p = |n: &str| d.join(n).to_str().expect("utf8").to_string();
+        let (code, out, err) = run(
+            "ystr-readcount",
+            &[&p("panel.tsv"), &p("calls.tsv"), &p("reads.sam")],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            out,
+            "DYS510\t25.2\t25.2\t1\tsingle\nDYS9\t27\t26\t1\tsingle\n"
+        );
     }
 
     #[test]
