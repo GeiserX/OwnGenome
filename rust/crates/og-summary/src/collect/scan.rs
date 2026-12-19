@@ -105,6 +105,18 @@ impl FolderIndex {
         }
     }
 
+    /// The index og built for `vcf` ([`og_io::owned_index`]), read under
+    /// the same policy: in a contained walk, the VCF, its index and the
+    /// marker are each read only when the file opened lies in the folder,
+    /// checked on its descriptor. A path checked first can still turn into
+    /// a link out of the folder before it is opened.
+    pub(super) fn open_owned(&self, vcf: &Path) -> Option<og_io::tabix::Reader> {
+        match self.canonical_root.as_deref() {
+            Some(root) => og_io::owned_index::open_within(vcf, &|real| real.starts_with(root)),
+            None => og_io::owned_index::open(vcf),
+        }
+    }
+
     pub(super) fn is_file(&self, path: impl AsRef<Path>) -> bool {
         self.allows(&path) && path.as_ref().is_file()
     }
