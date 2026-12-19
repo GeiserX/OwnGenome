@@ -8,7 +8,7 @@
   "declared_sex": "male"
  },
  "databases": {
-  "clinvar_release": "2021-03-01",
+  "clinvar_release": null,
   "cpsr_clinvar_release": null,
   "hla_database": null
  },
