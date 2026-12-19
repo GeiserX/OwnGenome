@@ -90,7 +90,7 @@ LINE=$(awk '/^process CLINVAR_SCREEN \{/ { on = 1 } on && /^ *clinvar_cols=/ { p
 LINE=$(sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g' <<<"$LINE")
 # shellcheck disable=SC2016  # the module's text, Groovy escape included
 awk '/^process CLINVAR_SCREEN \{/ { on = 1 } on && /bcftools annotate .*pair-logic exact/ { getline; print; exit }' "$MOD" \
-  | grep -qF -- '-c "\${clinvar_cols}"' || fail "the module's bcftools annotate does not take clinvar_cols"
+  | grep -F -- '-c "\${clinvar_cols}"' > /dev/null || fail "the module's bcftools annotate does not take clinvar_cols"
 # module_cols HEADER_FILE: the list the module's line builds from that header.
 module_cols() {
   # shellcheck disable=SC2034  # read by the module's line

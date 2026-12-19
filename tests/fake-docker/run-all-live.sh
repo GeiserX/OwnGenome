@@ -110,7 +110,7 @@ grep -qxF "    basicToken = \"og:\${env('OWNGENOME_LIVE_TOKEN')}\"" "$LC" || fai
 if grep -qF -- "$TOK" "$LC"; then fail "live.config holds the token"; fi
 case "$(ls -l "$LC")" in -rw-------*) ;; *) fail "live.config is not mode 600: $(ls -l "$LC")" ;; esac
 [ "$(meta_command | grep -cF "OWNGENOME_LIVE_URL=${URL} ")" -eq 1 ] || fail "meta command does not name the plain URL: $(meta_command)"
-if meta_command | grep -qF -- "$TOK"; then fail "meta command holds the token"; fi
+if meta_command | grep -F -- "$TOK" > /dev/null; then fail "meta command holds the token"; fi
 # The state folder that holds the token is recorded too, so a replay reads the token from the same place.
 [ "$(meta_command | grep -cF "OWNGENOME_LIVE_STATE_DIR=${STATE} ")" -eq 1 ] || fail "meta command does not name OWNGENOME_LIVE_STATE_DIR: $(meta_command)"
 # Every post is a message the site takes: each body, posted again with the real curl to og live serve.
@@ -142,7 +142,7 @@ run_rc off env PATH="$P" GRIDSS=true OWNGENOME_LIVE_PAGE_URL="http://127.0.0.1:$
 grep -q '^nextflow OWNGENOME_LIVE_RUN=unset OWNGENOME_LIVE_URL=unset OWNGENOME_LIVE_TOKEN=unset$' "$LOG" || fail "nextflow saw a live setting without OWNGENOME_LIVE_URL: $(cat "$LOG")"
 if grep -q '^post ' "$LOG"; then fail "run-all.sh posted without OWNGENOME_LIVE_URL: $(cat "$LOG")"; fi
 output_lacks off 'Live site'
-if grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -1 | grep -q 'live\.config'; then fail "nextflow was given live.config without OWNGENOME_LIVE_URL"; fi
+if grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -1 | grep 'live\.config' > /dev/null; then fail "nextflow was given live.config without OWNGENOME_LIVE_URL"; fi
 [ ! -e "${G}/sample1/nextflow/live.config" ] || fail "an earlier run's live.config was left in place"
 run_expect 2 badurl env PATH="$P" OWNGENOME_LIVE_URL="http://127.0.0.1:8788/x'y" "${SCRIPTS}/run-all.sh" sample1 male
 output_has badurl 'OWNGENOME_LIVE_URL must be a plain'
@@ -173,6 +173,6 @@ output_lacks down "this run's page"
 grep -qxF "auth ${URL}/ingest/sample1 ${AUTH}" "$LOG" || fail "the token of the URL did not go with the posts: $(grep '^auth ' "$LOG")"
 if grep -qF -- "$TOK" "${CASE_WORK}/argv.log"; then fail "curl was started with the token of the URL in its arguments"; fi
 [ "$(meta_command | grep -cF "OWNGENOME_LIVE_URL=${URL} ")" -eq 1 ] || fail "meta command does not name the plain URL: $(meta_command)"
-if meta_command | grep -qF -- "$TOK"; then fail "meta command holds the token of the URL"; fi
+if meta_command | grep -F -- "$TOK" > /dev/null; then fail "meta command holds the token of the URL"; fi
 if grep -qF -- "$TOK" "${G}/sample1/nextflow/live.config"; then fail "live.config holds the token of the URL"; fi
 echo "run-all.sh posts its steps when OWNGENOME_LIVE_URL is set, nothing without it, and a site that is down changes nothing."

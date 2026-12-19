@@ -56,7 +56,7 @@ docker_log_has '^curl [^ ]*/clinvar\.vcf\.gz\.md5 ' "the refresh did not read NC
 cmp -s "${SERVED}/clinvar.vcf.gz" "${C}/clinvar.vcf.gz" || fail "clinvar.vcf.gz is not the served release"
 cmp -s "${SERVED}/clinvar.vcf.gz.tbi" "${C}/clinvar.vcf.gz.tbi" || fail "clinvar.vcf.gz.tbi is not the served index"
 for f in clinvar_chr.vcf.gz clinvar_pathogenic_chr.vcf.gz; do
-  gzip -cd "${C}/${f}" 2>/dev/null | grep -q '^##fileformat=VCF' || fail "${f} was not rebuilt"
+  gzip -cd "${C}/${f}" 2>/dev/null | grep '^##fileformat=VCF' > /dev/null || fail "${f} was not rebuilt"
   [ -f "${C}/${f}.tbi" ] && ! grep -q placeholder "${C}/${f}.tbi" || fail "${f}.tbi was not rebuilt"
 done
 docker_log_has '^run .*--rename-chrs .*/clinvar/\.refresh/chr_rename\.txt /genome/clinvar/\.refresh/clinvar\.vcf\.gz ' \
