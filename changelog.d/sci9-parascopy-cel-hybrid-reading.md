@@ -1,0 +1,1 @@
+- Step 35: the CEL reading no longer ties a CEL-CELP hybrid to chronic pancreatitis from the count alone. A total under 4 can be a hybrid, but the count cannot tell which: CEL-HYB1 goes with chronic pancreatitis in the European cohorts studied, CEL-HYB2 has no such link.
