@@ -84,7 +84,10 @@ DATE=$(awk -F'\t' '$1 == "data" && $2 == "clinvar_file_date" {print $3}' "$MAN")
 echo "ClinVar file date: ${DATE:-none}"
 check "the manifest has the ClinVar file date" has '^[0-9]{8}|^[0-9]{4}-[0-9]{2}-[0-9]{2}' "${DATE:-none}"
 check "the HTML footer prints the manifest" grep -q 'Run manifest (run_manifest.tsv)' "$HTML"
-check "the text report shows the ClinVar file date" grep -qF "ClinVar file date: ${DATE:-none}" "$TXT"
+# The manifest value is "<date> (<file>)"; the text report names only the
+# date, taken from the ##PGP_CLINVAR_FILEDATE stamp of the hits VCF.
+DAY=${DATE%% (*}
+check "the text report shows the ClinVar file date" grep -qF "ClinVar file date: ${DAY:-none}" "$TXT"
 
 # 3. a Nextflow output folder
 NF="${GENOME_DIR}/nf-results"
