@@ -15137,6 +15137,7 @@
        "gnomad_af_hom": "0",
        "gnomad_af_het": "0",
        "gnomad_max_hl": "0",
+       "gnomad_filter": null,
        "polyc": false,
        "origin_edge": false,
        "low_af": false
@@ -15153,6 +15154,7 @@
        "gnomad_af_hom": ".",
        "gnomad_af_het": ".",
        "gnomad_max_hl": ".",
+       "gnomad_filter": null,
        "polyc": true,
        "origin_edge": true,
        "low_af": false
@@ -15169,6 +15171,7 @@
        "gnomad_af_hom": ".",
        "gnomad_af_het": ".",
        "gnomad_max_hl": ".",
+       "gnomad_filter": null,
        "polyc": false,
        "origin_edge": true,
        "low_af": false
