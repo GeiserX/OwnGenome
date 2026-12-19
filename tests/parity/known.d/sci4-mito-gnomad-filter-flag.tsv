@@ -3,3 +3,9 @@ mito-annotate	clinvar-mt	m.tsv	The table gains a gnomad_filter column: gnomAD's 
 mito-annotate	clinvar-no-chrm	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
 mito-annotate	none-given	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
 mito-annotate	files-missing	m.tsv	The table gains a gnomad_filter column: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+summary-collect	c-full	full.json	the mito variant gains a gnomad_filter key: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+summary-collect	c-float-nan	float-nan.json	the mito variant gains a gnomad_filter key: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+summary-collect	c-float-inf	float-inf.json	the mito variant gains a gnomad_filter key: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+summary-collect	c-float--inf	float--inf.json	the mito variant gains a gnomad_filter key: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+summary-collect	all	all.json	the mito variant gains a gnomad_filter key: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
+summary-collect	all-history	all-history.json	the mito variant gains a gnomad_filter key: gnomAD's own site FILTER, so a filtered gnomAD site is not read as a plain population frequency.
