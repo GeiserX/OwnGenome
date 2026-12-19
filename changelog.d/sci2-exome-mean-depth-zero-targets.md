@@ -1,0 +1,1 @@
+- An exome's mean depth now counts capture targets on a contig with no reads (chrY in a woman, a contig a partial BAM lacks) as depth 0. mosdepth leaves them out of its `total_region` mean, so a partial or sparse exome read as deeper than it was.
