@@ -24,7 +24,7 @@ Genes With More Than One Possible Result:
 Uncallable Genes:
 ------------------------------------------------------------------------
 
-  None in this category. The ambiguous, incomplete or unclassified genes above get no drug guidance either.
+  None in this category. The genes above with more than one possible result get no drug guidance either.
 
 PharmCAT and pypgx:
 ------------------------------------------------------------------------

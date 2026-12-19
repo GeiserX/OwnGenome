@@ -26,7 +26,7 @@ Called Genes Without a Function Phenotype:
 Uncallable Genes:
 ------------------------------------------------------------------------
 
-  None in this category. The ambiguous, incomplete or unclassified genes above get no drug guidance either.
+  None in this category. The genes above without a function phenotype get no drug guidance either.
 
 NOTE: Uncallable genes may lack coverage, have complex structural
 variants, or require data not present in your VCF. Their absence
