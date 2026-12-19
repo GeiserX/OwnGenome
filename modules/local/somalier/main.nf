@@ -346,7 +346,7 @@ process FAMILY_SOMALIER_GVCF {
     """
     set -o pipefail
     mkdir somalier
-    awk -f ${site_filter} <(gzip -dc ${sites}) <(gzip -dc ${gvcf}) | bcftools view -Oz -o somalier/${meta.id}.g.vcf.gz
+    awk -f ${site_filter} <(gzip -dcf ${sites}) <(gzip -dc ${gvcf}) | bcftools view -Oz -o somalier/${meta.id}.g.vcf.gz
     bcftools index -f -t somalier/${meta.id}.g.vcf.gz
 
     cat <<-END_VERSIONS > versions.yml

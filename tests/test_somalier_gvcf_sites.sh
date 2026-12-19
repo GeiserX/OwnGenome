@@ -34,4 +34,20 @@ ${want}"
 [ "$(grep -c '^#' "${tmp}/out.vcf")" -eq 2 ] || fail "the header was not kept"
 # From standard input too, as the steps pipe it.
 [ "$(awk -f "$AWK" "${tmp}/sites.vcf" - < "${tmp}/g.vcf" | grep -vc '^#')" -eq 2 ] || fail "reading the gVCF from standard input differs"
-echo "PASS: somalier-gvcf-sites.awk keeps reference blocks and site-allele records only"
+# Both steps read the sites VCF plain or gzipped (--somalier_sites,
+# SOMALIER_SITES): run each step's own decompression of the sites file on both.
+gzip -c "${tmp}/sites.vcf" > "${tmp}/sites.vcf.gz"
+gzip -c "${tmp}/g.vcf" > "${tmp}/g.vcf.gz"
+# shellcheck disable=SC2016  # literal ${sites} and $1 in the step sources
+nf_cmd=$(grep -o 'gzip -dc[a-z]* ${sites}' "${ROOT}/modules/local/somalier/main.nf" | cut -d' ' -f1,2)
+# shellcheck disable=SC2016
+sh_cmd=$(grep -o 'gzip -dc[a-z]* "$1"' "${ROOT}/scripts/38-family.sh" | cut -d' ' -f1,2)
+[ -n "$nf_cmd" ] && [ -n "$sh_cmd" ] || fail "the sites decompression was not found in the steps"
+for cmd in "$nf_cmd" "$sh_cmd"; do
+  for s in sites.vcf sites.vcf.gz; do
+    # shellcheck disable=SC2086  # the command and its flags
+    n=$(awk -f "$AWK" <($cmd "${tmp}/${s}") <(gzip -dc "${tmp}/g.vcf.gz") | grep -vc '^#' || true)
+    [ "$n" -eq 2 ] || fail "'${cmd}' on ${s} kept ${n} records, want 2"
+  done
+done
+echo "PASS: somalier-gvcf-sites.awk keeps reference blocks and site-allele records only, from plain or gzipped sites"
