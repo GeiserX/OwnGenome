@@ -1076,6 +1076,15 @@ fn clinvar_combined_allele_notes_are_exact_and_keep_star_order() {
             })
             .collect();
         let part = format!("part of a combined allele: chr22:30000038 GCCAT>CATGGG{suffix}");
+        let one = |other: &str| {
+            if gt == "0/1" {
+                format!(
+                    "unphased: may be one allele with {other} (check ClinVar for a combined record), or on the other copy of the gene (both copies hit); phasing from reads or parents settles it"
+                )
+            } else {
+                format!("possibly one allele with {other}: check ClinVar for a combined record")
+            }
+        };
         let want = BTreeMap::from([
             (30000037, part.clone()),
             (
@@ -1084,16 +1093,8 @@ fn clinvar_combined_allele_notes_are_exact_and_keep_star_order() {
             ),
             (30000042, part),
             (30000210, ".".into()),
-            (
-                30000300,
-                "possibly one allele with chr22:30000305 C>T: check ClinVar for a combined record"
-                    .into(),
-            ),
-            (
-                30000305,
-                "possibly one allele with chr22:30000300 A>G: check ClinVar for a combined record"
-                    .into(),
-            ),
+            (30000300, one("chr22:30000305 C>T")),
+            (30000305, one("chr22:30000300 A>G")),
         ]);
         assert_eq!(notes, want, "{gt}");
         assert_eq!(cli_notes, want, "{gt}");
