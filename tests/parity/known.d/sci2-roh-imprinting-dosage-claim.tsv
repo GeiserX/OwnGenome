@@ -1,0 +1,3 @@
+# The ROH imprinting line says the summary lists no imprinted region (the table names whole chromosomes) and that a one-copy deletion also reads homozygous.
+report-render	m-optin-partial	m-optin-partial.html	the ROH imprinting line claims no overlap test and names the deletion that reads homozygous
+report-render	m-optin-partial	m-optin-partial.txt	the ROH imprinting line claims no overlap test and names the deletion that reads homozygous
