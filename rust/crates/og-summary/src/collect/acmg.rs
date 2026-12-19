@@ -1695,7 +1695,14 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 "ClinVar names {named}. A truncating {gene} variant causes the recessive \
                  myopathy, not {listed}, so it is not counted for {listed}"
             )
-        } else if consequence.is_some() {
+        } else if consequence.is_some_and(|c| {
+            c.split([',', '&']).any(|term| {
+                matches!(
+                    term,
+                    "missense_variant" | "inframe_insertion" | "inframe_deletion"
+                )
+            })
+        }) {
             x.disease
                 .clear_mismatch(&x.gene, pheno.get(&x.gene).map(|p| p.name.as_str()));
             x.fields
@@ -2384,6 +2391,7 @@ mod tests {
         for (consequence, says) in [
             (Some("stop_gained"), "recessive myopathy"),
             (Some("frameshift_variant"), "recessive myopathy"),
+            (Some("transcript_ablation"), "check it"),
             (None, "check it"),
         ] {
             let summary = sf_case_with_consequence(

@@ -403,6 +403,10 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 Some(held) if held != reason => format!("{reason}; {held}"),
                 _ => reason,
             };
+            let reason = match x.opt("mechanism_note")? {
+                Some(note) => format!("{reason}; {}", note.text()?),
+                None => reason,
+            };
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {
                 String::new()
