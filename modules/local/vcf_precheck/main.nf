@@ -275,6 +275,7 @@ process VCF_PRECHECK {
         bcftools view -H -f 'PASS,.' -v snps -t chrX,chrY "checked/${vcf.name}" \\
             | awk -F'\\t' '
                 {
+                    if (NF < 10 || \$9 !~ /^GT(:|\$)/) next
                     split(\$10, f, ":")
                     n = split(f[1], a, /[\\/|]/)
                     alt = 0; het = 0
