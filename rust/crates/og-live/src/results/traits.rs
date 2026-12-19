@@ -165,7 +165,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 found,
                 &["virus", "reads", "breadth", "copies_per_cell", "call"],
             );
-            out.lines = viral::threshold_notes(found);
+            out.lines = viral::row_notes(found);
         }
         "consumer-export" => {
             let sec = summary.section("consumer_export");
@@ -322,5 +322,38 @@ mod tests {
     fn explains_why_viral_reads_are_below_threshold() {
         let viral = card("viral", &summary()).unwrap();
         assert_eq!(viral.lines, [format!("HHV-6B: {THRESHOLD_NOTE}")]);
+    }
+
+    #[test]
+    fn shows_the_floor_note_for_a_retained_ebv_call_in_the_viral_card() {
+        let note = "The BAM holds no unplaced unmapped read (cut to regions or filtered): these are only the reads it kept, so the counts are a floor.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections": {{"viral": {{"data": {{"hhv6": "not assessed (the BAM has no unplaced unmapped reads)", "genomes": 24, "found": [
+                {{"virus": "Human gammaherpesvirus 4", "accession": "NC_007605.1",
+                 "call": "viral DNA found", "reads": "30", "breadth": "0.5000",
+                 "copies_per_cell": "0.0200", "note": "{note}"}}
+            ]}}}}}}}}"#
+        ))
+        .unwrap();
+        let viral = card("viral", &summary).unwrap();
+        assert_eq!(viral.lines, [format!("Human gammaherpesvirus 4: {note}")]);
+    }
+
+    #[test]
+    fn shows_confirmation_and_floor_note_once_for_a_retained_blood_borne_call() {
+        let note = "HIV-1 DNA can come from an infection or from contamination in the lab, such as lab vectors built from HIV: not a diagnosis either way. Ask a doctor for an HIV antigen/antibody test. The BAM holds no unplaced unmapped read (cut to regions or filtered): these are only the reads it kept, so the counts are a floor.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections": {{"viral": {{"data": {{"hhv6": "not assessed (the BAM has no unplaced unmapped reads)", "genomes": 24, "found": [
+                {{"virus": "Human immunodeficiency virus 1", "accession": "NC_001802.1",
+                 "call": "viral DNA found", "reads": "30", "breadth": "0.5000",
+                 "copies_per_cell": "0.0200", "note": "{note}"}}
+            ]}}}}}}}}"#
+        ))
+        .unwrap();
+        let viral = card("viral", &summary).unwrap();
+        assert_eq!(
+            viral.lines,
+            [format!("Human immunodeficiency virus 1: {note}")]
+        );
     }
 }

@@ -85,10 +85,7 @@ pub fn confirm_notes(found: &[Value]) -> Vec<String> {
     let mut notes = Vec::new();
     for row in found {
         if let Value::Object(fields) = row
-            && (is_str(fields.get("call"), "viral DNA found")
-                || is_str(fields.get("call"), "a few reads"))
-            && let Some(Value::Str(acc)) = fields.get("accession")
-            && BLOOD_BORNE.contains(&acc.split('.').next().unwrap_or(acc))
+            && is_confirmation_row(fields)
             && let Some(Value::Str(virus)) = fields.get("virus")
             && let Some(Value::Str(note)) = fields.get("note")
             && !matches!(note.trim(), "" | ".")
@@ -96,6 +93,45 @@ pub fn confirm_notes(found: &[Value]) -> Vec<String> {
             notes.push(format!("{virus}: {note}"));
         }
     }
+    notes
+}
+
+fn is_confirmation_row(fields: &indexmap::IndexMap<String, Value>) -> bool {
+    (is_str(fields.get("call"), "viral DNA found") || is_str(fields.get("call"), "a few reads"))
+        && matches!(
+            fields.get("accession"),
+            Some(Value::Str(acc)) if BLOOD_BORNE.contains(&acc.split('.').next().unwrap_or(acc))
+        )
+}
+
+/// Notes from retained positive calls whose counts are only a floor because
+/// the BAM was cut or filtered. Blood-borne calls are already emitted by
+/// `confirm_notes` and below-threshold rows by `threshold_notes`, so both
+/// are excluded here to keep one note per row.
+pub fn floor_notes(found: &[Value]) -> Vec<String> {
+    let mut notes = Vec::new();
+    for row in found {
+        if let Value::Object(fields) = row
+            && !is_confirmation_row(fields)
+            && !is_str(fields.get("call"), BELOW_THRESHOLD)
+            && let Some(Value::Str(note)) = fields.get("note")
+            && note.contains("counts are a floor")
+            && let Some(Value::Str(virus)) = fields.get("virus")
+            && !matches!(note.trim(), "" | ".")
+        {
+            notes.push(format!("{virus}: {note}"));
+        }
+    }
+    notes
+}
+
+/// Every row note that belongs beside the viral table: blood-borne
+/// confirmation prompts, retained-read floor qualifications, and
+/// below-threshold explanations, each emitted once.
+pub fn row_notes(found: &[Value]) -> Vec<String> {
+    let mut notes = confirm_notes(found);
+    notes.extend(floor_notes(found));
+    notes.extend(threshold_notes(found));
     notes
 }
 
@@ -140,8 +176,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             format!("No read on any of the {n} viral genomes.")
         });
     }
-    out.extend(confirm_notes(found));
-    out.extend(threshold_notes(found));
+    out.extend(row_notes(found));
     out.push(VIRAL_NOTE.to_owned());
     Ok(out)
 }
@@ -226,9 +261,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             })
         });
         card.body
-            .extend(confirm_notes(found).into_iter().map(Line::Note));
-        card.body
-            .extend(threshold_notes(found).into_iter().map(Line::Note));
+            .extend(row_notes(found).into_iter().map(Line::Note));
     }
     Ok(HtmlPart {
         cards: vec![html::card(&d, card)?],

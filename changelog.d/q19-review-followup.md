@@ -1,0 +1,1 @@
+- Viral DNA (step 47) text, HTML, and live results now show the retained-read "counts are a floor" note for every kept positive call (such as EBV), without duplicating it on blood-borne rows. The live viral card also shows the clinical confirmation note for blood-borne calls.
