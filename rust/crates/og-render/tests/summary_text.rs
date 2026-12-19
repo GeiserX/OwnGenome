@@ -1105,7 +1105,7 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
                 "  Reading: two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and both copies on one chromosome (2+0, a silent carrier) are not assessed\n",
                 &format!("{after_cn}not assessed\n"),
                 "step 35 wrote no S_smn1_marker.tsv",
-                "SMN1 marker caveat: The marker raises the chance that two SMN1 copies sit on one",
+                "SMN1 marker caveat: Found on SMN1 by a test specific to SMN1, the marker raises",
                 "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count",
             ],
         );
@@ -1146,12 +1146,13 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
             );
         }
         let caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT;
+        let text_caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT_TEXT;
         has(
             txt,
             &[
                 &format!("{after_cn}present, 5 of 40 reads carry it, about 0.5 copies\n"),
                 "  SMN1 marker reading: SMN1 g.27134T>G (rs143838139): present",
-                &format!("\n  SMN1 marker caveat: {caveat}\n"),
+                &format!("\n  SMN1 marker caveat: {text_caveat}\n"),
                 "  HBA1 and HBA2 together (alpha-globin genes, from depth): 4 (four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded; estimate 4.02)\n",
             ],
         );
