@@ -171,7 +171,7 @@
 ## Mosaic loss of chromosome Y or X
 ---
   chrX: detected (allele fraction <off> & depth)
-  From chrX allele fractions at 40 heterozygous sites: 12.5% (95% range 10.0% to ?)
+  From chrX allele fractions at 40 heterozygous sites: 12.5% if one X was lost (95% range 10.0% to ?); 6.7% if one X was lost and the other copied, copy-neutral (95% range 5.3% to ?)
   Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes more common with age. Population studies link loss of Y with smoking and with higher rates of heart disease and some cancers; loss of X is less studied. That is a population-level association, not a diagnosis for one person. Below about 10% of the cells nothing can be told at 30x (docs/33-sample-qc.md).
 
 ## Mosaic Chromosomal Alterations (MoChA, step 51)
