@@ -5,10 +5,11 @@
 //!                                 body /runs/<run>/results.json sends}, the answer is og's
 //!                                 stdout (gzip)
 //! GET /map/genes/<chrom>.json     `og map genes --chrom <chrom>`: one chromosome's genes (gzip)
+//! POST /map/protein              local AlphaFold DB reference trace by versioned Ensembl ID
 //! GET /map/genes/names.json       `og map genes --names`: every gene's name and place (gzip)
 //! ```
 //!
-//! The site decides nothing about the map: og builds each file and caches it
+//! For the GET routes, og builds each file and caches it
 //! under `STATE_DIR/map`, and the site sends og's bytes unchanged, with its
 //! own headers. og writes a file only once it is complete and its exit code
 //! sets the status, so the site waits for og to end: 0 is 200; 3 (no map for
@@ -22,6 +23,8 @@
 //! closed results. With no configured results producer, it returns 503
 //! before calling `og map build`.
 
+pub(crate) mod consequences;
+pub(crate) mod mane;
 use crate::server::Req;
 use crate::state::dumps;
 use pycompat::json::Value;
@@ -279,6 +282,66 @@ pub fn genes(req: &mut Req<'_>, which: &str) -> io::Result<()> {
         args.push(which.into());
     }
     relay(req, &args, b"", "-", "genes")
+}
+
+/// Read a versioned reference trace installed by og map proteome. Open every
+/// component relative to the previous descriptor, without following links.
+fn local_trace(root: &Path, protein: &str) -> Option<Vec<u8>> {
+    use rustix::fs::{Mode, OFlags, openat};
+    use std::fs::File;
+
+    let (number, version) = protein.strip_prefix("ENSP")?.split_once('.')?;
+    if number.len() != 11
+        || !(1..=5).contains(&version.len())
+        || !number
+            .bytes()
+            .chain(version.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let mut dir = File::open(root).ok()?;
+    for component in ["reference", "proteome"] {
+        dir = File::from(openat(&dir, component, flags | OFlags::DIRECTORY, Mode::empty()).ok()?);
+    }
+    let file = File::from(openat(&dir, format!("{protein}.json"), flags, Mode::empty()).ok()?);
+    const LIMIT: u64 = 512 * 1024;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == meta.len()).then_some(bytes)
+}
+
+/// POST keeps the protein ID out of both the URL and the access log. This
+/// route serves reference data only. A miss never starts a download.
+pub fn protein(req: &mut Req<'_>) -> io::Result<()> {
+    let size = req
+        .header("content-length")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(0);
+    if !(17..=21).contains(&size) {
+        req.log("map", "-", "protein", 404);
+        return req.deny(404, None);
+    }
+    let body = req.read_body(size)?;
+    let doc = std::str::from_utf8(&body)
+        .ok()
+        .filter(|s| s.len() == size)
+        .and_then(|s| local_trace(&req.live.root, s));
+    match doc {
+        Some(bytes) => {
+            req.log("map", "-", "protein", 200);
+            req.send_body(200, "application/json", bytes)
+        }
+        None => {
+            req.log("map", "-", "protein", 404);
+            req.deny(404, None)
+        }
+    }
 }
 
 #[cfg(test)]

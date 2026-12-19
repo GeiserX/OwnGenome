@@ -4128,3 +4128,50 @@ fn map_reads_checks(
     ) && truthy(&e(&mut b, "!document.querySelector('.gm-reads iframe')"));
     r.ok("map: the static demo explains why it has no viewer", ok, "");
 }
+
+#[test]
+fn explorer_opens_filters_and_returns_to_the_map() {
+    let Some(mut d) = Demo::new("explorer") else {
+        return;
+    };
+    if std::env::var_os("OG_EXPLORER_CHECKS").is_some() {
+        let status = Command::new("node")
+            .arg(repo_root().join("tests/explorer/render.cjs"))
+            .arg(&d.site)
+            .env("CHROME", og_browser::find_chrome().expect("demo browser"))
+            .status()
+            .expect("start the explorer pixel checks");
+        assert!(status.success(), "explorer pixel checks failed");
+    }
+    d.map_page(S, "#genome");
+    assert!(d.wait("!!document.querySelector('.gx-launch:enabled')", 5));
+    d.ev("document.querySelector('.gx-launch').click()");
+    assert!(d.wait(
+        "!!document.querySelector('dialog.gx[open] canvas[data-renderer]')",
+        5
+    ));
+    assert!(d.wait("!!document.querySelector('.gx-rows button')", 5));
+    assert!(truthy(&d.ev(
+        r#"(() => {
+          const select = s => document.querySelector('.gx ' + s);
+          const canvas = select('canvas');
+          if (!canvas.width || !canvas.height || !select('.gx-detail h3')) return false;
+          const search = select('input');
+          search.value = '___absent___';
+          search.dispatchEvent(new Event('input'));
+          if (select('.gx-rows button') || select('.gx-detail h3') || !select('.gx-save').disabled) return false;
+          search.value = '';
+          search.dispatchEvent(new Event('input'));
+          select('.gx-rows button').click();
+          return !!select('.gx-detail a') && !select('.gx-save').disabled;
+        })()"#,
+    )));
+    d.ev("document.querySelector('.gx-chromosomes button').click()");
+    assert!(d.wait(
+        "!document.querySelector('dialog.gx[open]') && location.hash.startsWith('#chr1')",
+        5
+    ));
+    assert!(truthy(
+        &d.ev("document.activeElement.classList.contains('gm-canvas')")
+    ));
+}

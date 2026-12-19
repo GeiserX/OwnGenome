@@ -41,6 +41,20 @@ assets/genotype_rules.tsv	OwnGenome, curated from the primary papers in the pmid
 assets/hg002-accuracy-full-genome.tsv	OwnGenome, generated from the public HG002 whole-genome benchmark; see docs/accuracy.md	-	GPL-3.0-or-later	-
 assets/imprinted_regions.tsv	OwnGenome, curated from the papers it cites	-	GPL-3.0-or-later	Factual reference rows, curated by OwnGenome
 assets/licences/	the licensors each licence text names	as each text says	each text's own terms	-
+# Checked 2026-12-13. Local install only, no GEO model redistributed.
+# https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM3314363 (GSE117874, GSE117876)
+# https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html imposes no GEO restrictions on
+# use or distribution but cannot grant rights on behalf of submitters.
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC6360088/ (Tan et al., Data and materials availability)
+# identifies the deposition, with no separate grant for redistributing derived data.
+# Checked 2026-12-13. AlphaFold DB data, including PDB and mmCIF conversions:
+# https://alphafold.ebi.ac.uk/assets/License-Disclaimer.pdf and
+# https://creativecommons.org/licenses/by/4.0/ allow redistribution of adapted data
+# under CC-BY-4.0 with credit, licence link and changes identified in NOTICE.
+# HFE MANE Select exon coordinates checked 2026-12-13 against GENCODE v50.
+# https://www.gencodegenes.org/pages/data_access describes GENCODE project data as open access.
+assets/demo-hfe.json	AlphaFold DB, Google DeepMind and EMBL-EBI, AF-Q30201-F1-model_v6 PDB and mmCIF, C-alpha positions, confidence and secondary structure	v6	CC-BY-4.0	-
+assets/demo-protein.json	AlphaFold DB, Google DeepMind and EMBL-EBI, human proteome UP000005640, AF-A0A024RBG1-F1-model_v6 PDB and mmCIF, C-alpha trace, pLDDT and secondary structure	v6	CC-BY-4.0	-
 assets/live/	OwnGenome	-	GPL-3.0-or-later	-
 assets/locityper_loci.bed	Timofey Prodanov, Locityper loci database, https://doi.org/10.5281/zenodo.15879519	Zenodo 15879519	CC-BY-4.0	Source: Timofey Prodanov, Locityper loci database | licensed CC BY 4.0
 assets/mei_sites.tsv	OwnGenome, curated from ClinVar, PubMed and Ensembl	checked 2026-10-27	GPL-3.0-or-later	Checked 2026-10-27 against ClinVar, PubMed and Ensembl

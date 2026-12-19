@@ -658,6 +658,16 @@ pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
         }
         return auth::refuse(req);
     }
+    if req.method == "POST"
+        && let Some(name) = path
+            .strip_prefix("/runs/")
+            .and_then(|v| v.strip_suffix("/map-missense"))
+    {
+        return crate::map::consequences::serve(req, name);
+    }
+    if req.method == "POST" && path == "/map/protein" {
+        return crate::map::protein(req);
+    }
     if plugins::route(req, &path)? {
         return Ok(());
     }
@@ -696,7 +706,19 @@ pub fn handle(req: &mut Req<'_>) -> io::Result<()> {
 }
 
 fn asset(req: &mut Req<'_>, name: &str) -> io::Result<()> {
-    let top = realpath(&req.live.cfg.assets);
+    if name == "territories.json" {
+        let body = sf::asset(&req.live.cfg.repo_assets, name)
+            .map(|(_, body)| body)
+            .filter(|body| sf::valid_cell(body))
+            .unwrap_or_else(|| b"null".to_vec());
+        return req.send_body(200, "application/json", body);
+    }
+    // Public reference geometry lives beside the other attributed datasets.
+    let root = match name {
+        "demo-protein.json" => &req.live.cfg.repo_assets,
+        _ => &req.live.cfg.assets,
+    };
+    let top = realpath(root);
     match sf::asset(&top, name) {
         Some((ctype, body)) => req.send_body(200, ctype, body),
         None => req.deny(404, None),

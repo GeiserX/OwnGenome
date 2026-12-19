@@ -1,0 +1,1 @@
+- Follow a labelled public HFE missense change from its GRCh38 allele to residue 282 of the matching reference protein in the replay.

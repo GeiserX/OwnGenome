@@ -21,6 +21,8 @@ og-io.workspace = true
 # The family page: the pedigree and its drawing, the couple screen's caveat
 # and step 41's order of the blood group systems, each from its one source.
 og-pedigree.workspace = true
+# Reuse step 27's gene–drug reference list for the guided review.
+og-pgx.workspace = true
 og-render.workspace = true
 og-bloodtype.workspace = true
 # og live serve: the summary the step headlines read while summary.json is

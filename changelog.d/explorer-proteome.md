@@ -1,0 +1,1 @@
+- Prepare local AlphaFold reference structures with `og map proteome`. Only a unique full-length match to a versioned Ensembl peptide gets a trace.

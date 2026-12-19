@@ -14,7 +14,7 @@ pub const ALLOW: &str = "tests/python-allow.tsv";
 static MENTIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?-u:\b(?:python|pypy|pip)[0-9]*(?:\.[0-9]+)*\b)",
-        r"|(?-u:\b(?:pipx|uv|uvx|PYTHON_IMAGE|OG_PYTHON)\b)",
+        r"|(?-u:\b(?:pipx|(?P<coordinate>uv)|uvx|PYTHON_IMAGE|OG_PYTHON)\b)",
         // Raw spellings that the earlier gate recognized when reading literals.
         r"|(?-u:\B)\\(?:x70|u\{0*70\})(?:ython|ypy|ip)[0-9]*(?:\.[0-9]+)*(?-u:\b)",
         // Consume the full run before a heredoc can match its last two brackets.
@@ -107,6 +107,9 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
     if !covered(rel, text) {
         return Vec::new();
     }
+    let javascript = [".js", ".mjs", ".cjs"].iter().any(|ext| rel.ends_with(ext));
+    let mut shader = false;
+    let mut coordinate = false;
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let kind = if index == 0 && line.starts_with("#!") {
@@ -114,7 +117,29 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
         } else {
             "mention"
         };
-        for mention in MENTIONS.find_iter(line) {
+        // Recognise a declared GLSL coordinate in a literal WebGL shader.
+        // A template expression ends this special case. Continue checking
+        // every other mention, including commands in the same file.
+        if javascript && line.contains('`') {
+            shader = line.trim_end().ends_with("`#version 300 es");
+            coordinate = false;
+        }
+        if line.contains("${") {
+            shader = false;
+        }
+        for hit in MENTIONS.captures_iter(line) {
+            let mention = hit.get(0).expect("complete match");
+            if shader && hit.name("coordinate").is_some() {
+                let before = line[..mention.start()].trim();
+                let after = line[mention.end()..].trim_start();
+                if matches!(before, "in vec2" | "out vec2") && after == ";" {
+                    coordinate = true;
+                    continue;
+                }
+                if coordinate && after.starts_with(['.', '=', ')', ',']) {
+                    continue;
+                }
+            }
             if !mention.as_str().starts_with("<<<") {
                 findings.push(finding(rel, index + 1, kind, line));
             }
@@ -346,6 +371,15 @@ mod tests {
                 [finding(path, 1, "mention", "/*python3*/")]
             );
         }
+    }
+
+    #[test]
+    fn explorer_shader_coordinates_are_not_commands() {
+        let source = include_str!("../tests/data/shader.txt");
+        let hits = scan_text("viewer.js", source);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].line, 8);
+        assert_eq!(scan_text("script.sh", source).len(), 5);
     }
 
     #[test]

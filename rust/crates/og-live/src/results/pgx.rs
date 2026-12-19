@@ -40,7 +40,31 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     out.fact(pgx::CPIC_INCOMPLETE_LABEL, cell(incomplete));
                     out.attention = true;
                 }
-                let rows = array(d, "genes")?
+                // These are gene-level reference examples, never a dose or
+                // a recommendation. HLA needs allele-specific matching and
+                // cannot be represented by a gene-wide list.
+                let genes = array(d, "genes")?;
+                let mut reference = Obj::new();
+                let mut seen = std::collections::HashSet::new();
+                for g in genes {
+                    let gene = string(g, "gene");
+                    if !seen.insert(gene) {
+                        reference.shift_remove(gene);
+                        continue;
+                    }
+                    if !gene.starts_with("HLA-")
+                        && string(g, "status") == "non-normal"
+                        && !matches!(string(g, "diplotype"), "" | ".")
+                        && !matches!(string(g, "phenotype"), "" | ".")
+                        && let Some(names) = og_pgx::guidance::static_drugs(gene)
+                    {
+                        reference.insert(gene.to_owned(), strings(names.split(',')));
+                    }
+                }
+                if array(d, "warnings")?.is_empty() {
+                    out.extra("drug_reference", Value::Object(reference));
+                }
+                let rows = genes
                     .iter()
                     .map(|g| {
                         let phenotype = val(g, "phenotype");
@@ -383,6 +407,27 @@ mod tests {
              given for CYP2C19; a clinical test can settle it."
         );
         assert!(!found[0].text.contains("CPIC report"));
+    }
+
+    #[test]
+    fn reference_names_are_limited_to_an_unambiguous_reported_call() {
+        let summary = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"warnings":[],"genes":[
+            {"gene":"CYP2D6","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"},
+            {"gene":"CYP2C19","diplotype":"*1/*1","phenotype":"Normal","status":"incomplete"},
+            {"gene":"CYP2C9","diplotype":"*1/*3","phenotype":"Uncertain","status":"ambiguous"},
+            {"gene":"HLA-B","diplotype":"*57:01/*01:01","phenotype":"*57:01 positive","status":"non-normal"},
+            {"gene":"TPMT","diplotype":".","phenotype":"Low","status":"non-normal"},
+            {"gene":"DPYD","diplotype":"*1/*2","phenotype":"Low","status":"non-normal"},{"gene":"DPYD","status":"unclassified"}
+            ]}}}}"#,
+        )
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        let names = out.extra.get("drug_reference").expect("drug names");
+        assert!(array(names, "CYP2D6").unwrap().contains(&s("codeine")));
+        for gene in ["CYP2C19", "CYP2C9", "DPYD", "TPMT", "HLA-B"] {
+            assert!(get(names, gene).is_none());
+        }
     }
 
     #[test]

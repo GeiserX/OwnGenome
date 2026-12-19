@@ -359,6 +359,8 @@ impl Demo<'_> {
             .find(|p| p.extension() == Some(OsStr::new("gtf")))
             .ok_or("the demo GENCODE slice has no GTF")?;
         let mut text = read(&gtf)?;
+        let bed = gtf.with_file_name("gencode.v50.basic.exons.bed");
+        let mut exons = read(&bed)?;
         // The synthetic ClinVar rows supply their own invented gene names
         // and spans. Add only those names, leaving the real GENCODE slice intact.
         let hits = read(
@@ -387,12 +389,28 @@ impl Demo<'_> {
                 let begin = pos
                     .parse::<u64>()
                     .map_err(|_| "invalid invented finding position")?;
-                let end = begin + reference.len().saturating_sub(1) as u64;
+                // Synthetic teaching intervals for the invented genes only.
+                // Keep a central exon at the synthetic variant's exact base.
+                let first = begin.saturating_sub(5001);
+                let end = begin + reference.len() as u64 + 5000;
+                for (start, width) in [
+                    (0, 310),
+                    (1150, 510),
+                    (2700, 240),
+                    (4700, 660),
+                    (7010, 350),
+                    (9050, 950),
+                ] {
+                    let left = first + start;
+                    exons.push_str(&format!("{chrom}\t{left}\t{}\n", left + width));
+                }
+                let begin = first + 1;
                 text.push_str(&format!(
                     "{chrom}\tOwnGenome\tgene\t{begin}\t{end}\t.\t+\t.\tgene_id \"{gene}\"; gene_name \"{gene}\"; gene_type \"protein_coding\";\n"
                 ));
             }
         }
+        put(&bed, &exons)?;
         put(&gtf, &text)
     }
 
@@ -770,6 +788,12 @@ impl Demo<'_> {
         let assets = &self.live.cfg.assets;
         let dst = out.join("assets");
         copy_tree(assets, &dst)?;
+        for name in ["demo-protein.json", "demo-hfe.json"] {
+            let file = self.live.cfg.repo_assets.join(name);
+            io_at(&file, fs::copy(&file, dst.join(name)))?;
+        }
+        // Static sites can be published. Do not copy locally installed data.
+        put(&dst.join("territories.json"), "null")?;
         for template in pages::PAGES {
             let path = dst.join(template);
             io_at(&path, fs::remove_file(&path))?;

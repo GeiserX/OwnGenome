@@ -2,6 +2,28 @@
 
 The genome map is Figure 1 of each person's page on the live site (`docs/live-site.md`). It draws one person's genome from the whole set of chromosomes down to the exons of one gene, with the findings, the runs of homozygosity and the genes in place. It runs in the browser from one file the server builds for the run, and it needs no outside service: gene names and gene models come from the GENCODE files setup installs.
 
+## Review findings in the genome explorer
+
+On a person’s page choose **Open genome explorer**. Each column is one chromosome, with the short arm at the top. All columns use the same scale. The bands come from the reference genome. A gold dot marks a visible report finding. A gene span locates the gene as a whole and does not identify a changed base. Dots can overlap. Use the list below the chromosomes to reach each finding separately.
+
+Choose a dot or a list entry to read its explanation, evidence, limitations and discussion plan. **Previous** and **Next** step through your filtered list. Select a report level for a guided review, or search the visible findings by gene, rsID, change or text. The search covers the report fields, which may omit an identifier. For other genes and genomic coordinates, use the map's search box. Choose a chromosome number or **Inspect on map** to move to the detailed tracks. Escape closes the explorer.
+
+**Export JSON** saves the filtered findings and their caveats to your device. The file contains personal genetic information. Keep it in a private location. A missing entry does not establish that a variant is absent.
+
+The picture uses WebGL2 when available and falls back to Canvas. The list, keyboard controls and report links work in both modes.
+
+![The genome explorer with synthetic findings and their evidence](images/demo-genome-explorer.png)
+
+[Watch a finding open on the map](images/demo-genome-explorer.gif) · Synthetic demo data
+
+### Guided review
+
+Choose a path at the top of Genome explorer. **Discuss first**, **Carrier status**, **Medicines** and **Worth a look** appear only when the current report has visible findings at that level. Choosing a path clears the search. **Next** and **Previous** walk through the matching findings. **All findings** returns to the full visible set. The ancestry and traits links open the corresponding report sections when available. Missing paths say nothing about whether a condition was tested.
+
+The medicine panel carries the report’s own phenotype, diplotype, status and warnings. For an unambiguous result it can also show examples from [step 27’s gene–drug reference table](27-cpic-lookup.md). These are general associations. They can differ from the drugs matched by PharmCAT. The panel omits the table for HLA, missing or conflicting calls and reports with warnings. Review the full report with the prescriber before making any change.
+
+![The synthetic medicine review and its general reference list](images/demo-guided-medicines.png){ loading=lazy }
+
 ## What the map shows
 
 The map has five levels. The level follows how many bases one screen pixel covers, so each level shows the same detail at any window size; the reads level is any view under 50 kb.

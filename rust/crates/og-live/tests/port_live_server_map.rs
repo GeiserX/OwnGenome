@@ -15,7 +15,7 @@
 //!    line, any other exit 500 with none of og's bytes;
 //! 6. a family's run and an unknown run are 404 and og is not run;
 //! 7. one access-log row `map` per request, naming only the run or
-//!    `genes`; there is no POST route.
+//!    `genes`; these GET routes do not take POST.
 
 mod util;
 
@@ -443,4 +443,199 @@ fn the_map_only_uses_results_from_the_requested_snapshot() {
         panic!("invalid snapshot");
     };
     assert_eq!(sent.get("results"), want.get("results"));
+}
+
+#[test]
+fn protein_trace_uses_only_the_bulk_cache_and_keeps_the_identifier_out_of_logs() {
+    let m = Map::new("protein");
+    let id = "ENSP00000000001.2";
+    let dir = m.w.root().join("reference/proteome");
+    fs::create_dir_all(&dir).unwrap();
+    let srv = start(m.config(true));
+    let query = |protein: &str| {
+        raw(
+            srv.port(),
+            &format!(
+                "POST /map/protein HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                protein.len()
+            ),
+            protein.as_bytes(),
+        )
+    };
+    assert_eq!(query(id).status, 404);
+    let file = dir.join(format!("{id}.json"));
+    fs::write(&file, r#"{"v":1,"protein":"ENSP00000000001.2"}"#).unwrap();
+    let response = query(id);
+    assert_eq!(response.status, 200);
+    assert!(response.text().contains(id));
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert_eq!(query("ENSP00000000001").status, 404);
+    assert_eq!(query("ENSP00000000001./").status, 404);
+    assert_eq!(get(srv.port(), "/map/protein").status, 404);
+    #[cfg(unix)]
+    {
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(m.w.root().join(RUN).join("summary.json"), &file).unwrap();
+        assert_eq!(query(id).status, 404);
+    }
+    let log = fs::read_to_string(m.w.state().join("access.log")).unwrap();
+    assert!(!log.contains(id));
+    assert!(m.calls().is_empty());
+}
+
+#[test]
+fn a_local_mane_projection_is_bound_to_the_report_and_current_vcf() {
+    fn report(
+        _: &str,
+        _: &Value,
+        _: Option<&BTreeSet<String>>,
+        _: Option<&Value>,
+    ) -> Result<Value, String> {
+        loads(r#"{"schema_version":1,"chapters":[],"findings":[{"id":"variant-2-123-g-a","gene":"EXAMPLE","viewer":"chr2:123","level":"info"}]}"#).map_err(|e|e.to_string())
+    }
+    let m = Map::new("mane");
+    store(
+        &m.w,
+        RUN,
+        &[r#"{"event":"pgp_run_finished","exit":0,"utcTime":"2026-01-02T10:06:41Z"}"#],
+    );
+    let mut cfg = m.config(true);
+    cfg.ops.disk_warn_percent = Some("invalid".into());
+    cfg.results = Some(ResultsFns {
+        build: report,
+        overview,
+    });
+    let dir = m.w.root().join(RUN).join("vep");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{RUN}_vep.vcf.gz"));
+    let header = "##VEP=VEP assembly=GRCh38\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|SYMBOL|Feature|MANE_SELECT|HGVSc|HGVSp|ENSP|Protein_position|Amino_acids|Codons|STRAND\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let record = "chr2\t123\t.\tG\tA\t.\tPASS\tCSQ=A|missense_variant|EXAMPLE|ENST00000000001|NM_000001.2|ENST00000000001.3:c.5G>A|ENSP00000000001.4:p.Cys2Tyr|ENSP00000000001|2|C/Y|tGt/tAt|1\n";
+    let install = |row: &str| {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        write!(encoder, "{header}{row}").unwrap();
+        let tmp = file.with_extension("tmp");
+        fs::write(&tmp, encoder.finish().unwrap()).unwrap();
+        fs::rename(tmp, &file).unwrap();
+    };
+    install(record);
+    fs::write(file.with_extension("gz.tbi"), "untrusted").unwrap();
+    let model = m.w.root().join("reference/proteome/ENSP00000000001.4.json");
+    fs::create_dir_all(model.parent().unwrap()).unwrap();
+    fs::write(&model,r#"{"v":1,"source":"AlphaFold DB","license":"CC BY 4.0","release":6,"protein":"ENSP00000000001.4","accession":"Q00001","transcript":"ENST00000000001.3","sequence":"AC","points":[[0,0,0,96],[0,2,0,80]]}"#).unwrap();
+    let server = start(cfg);
+    let snapshot = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+    let hash = snapshot.header("etag").unwrap().trim_matches('"');
+    let query = |hash: &str, id: &str| {
+        let body = format!("{hash}\n{id}");
+        raw(
+            server.port(),
+            &format!(
+                "POST /runs/{RUN}/map-missense HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            ),
+            body.as_bytes(),
+        )
+    };
+    let id = "variant-2-123-g-a";
+    assert_eq!(query("stale", id).status, 409);
+    assert_eq!(query(hash, "variant-2-124-g-a").status, 404);
+    let project = || {
+        let first = query(hash, id);
+        assert_eq!(first.status, 200);
+        assert!(first.text().contains("preparing"));
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let response = query(hash, id);
+            if response.text().contains("ready") {
+                return response.text().to_string();
+            }
+        }
+        panic!("scan did not finish")
+    };
+    assert!(project().contains("Cys2Tyr"));
+    let original = fs::read_to_string(&model).unwrap();
+    fs::write(
+        &model,
+        original.replace(r#""transcript":"ENST00000000001.3","#, ""),
+    )
+    .unwrap();
+    assert!(query(hash, id).text().contains("rebuild"));
+    fs::write(&model, original).unwrap();
+    install(&record.replace("Cys2Tyr", "Cys2His"));
+    assert!(!project().contains("Cys2Tyr"));
+    let log = fs::read_to_string(m.w.state().join("access.log")).unwrap();
+    assert!(!log.contains(id) && !log.contains("Cys2Tyr"));
+}
+
+#[test]
+fn snapshot_omits_only_the_unseen_disk_capacity() {
+    let m = Map::new("map-telemetry");
+    let server = start(m.config(true));
+    let r = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+    assert_eq!(r.status, 200);
+    let snapshot = r.json();
+    let disks = ["state", "plugins", "ops", "disk"]
+        .into_iter()
+        .fold(&snapshot, |v, key| {
+            let Value::Object(fields) = v else {
+                panic!("missing {key}")
+            };
+            &fields[key]
+        });
+    let Value::Array(disks) = disks else {
+        panic!("missing disk telemetry")
+    };
+    assert!(!disks.is_empty());
+    for disk in disks {
+        let Value::Object(fields) = disk else {
+            panic!("invalid disk telemetry")
+        };
+        assert!(!fields.contains_key("size_bytes"));
+        assert!(fields.contains_key("free_bytes"));
+    }
+}
+
+#[test]
+fn snapshot_still_rejects_changes_to_steps_run_and_visibility() {
+    let m = Map::new("map-revisions");
+    let mut config = m.config(true);
+    // Keep actual changes in the runner's displayed free space out of the test.
+    config.ops.disk_warn_percent = Some("invalid".into());
+    let server = start(config);
+    let current = || {
+        let r = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+        assert_eq!(r.status, 200);
+        r.header("etag").unwrap().trim_matches('"').to_owned()
+    };
+    let map = |key: &str| {
+        get(
+            server.port(),
+            &format!("/runs/{RUN}/map.json?snapshot={key}"),
+        )
+        .status
+    };
+    let first = current();
+    assert_eq!(map(&first), 200);
+    let status = m.w.root().join(RUN).join("logs/run_status.tsv");
+    let planned = fs::read_to_string(&status).unwrap();
+    assert!(planned.contains("step\t07\tplanned"));
+    write(
+        &status,
+        &planned.replace("step\t07\tplanned", "step\t07\tok"),
+    );
+    assert_eq!(map(&first), 409);
+    let step = current();
+    store(
+        &m.w,
+        RUN,
+        &[r#"{"event":"pgp_run_finished","exit":0,"utcTime":"2026-01-02T10:06:40Z"}"#],
+    );
+    assert_eq!(map(&step), 409);
+    let finished = current();
+    write(
+        &m.w.root().join(RUN).join(".owngenome-secondary-findings"),
+        "false",
+    );
+    assert_eq!(map(&finished), 409);
+    assert_eq!(map(&current()), 200);
 }

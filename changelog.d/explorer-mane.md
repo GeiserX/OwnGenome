@@ -1,0 +1,1 @@
+- Check visible single-base findings against local VEP annotations. Genome explorer can follow a MANE Select missense change to the matching versioned reference protein when its coding and protein evidence agree.

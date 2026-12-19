@@ -167,7 +167,8 @@
       'aria-label': 'Find a gene, a band, a finding or a place on the map', placeholder: 'Find a gene, band or finding  /' });
     var findList = el('ul', { 'class': 'gm-find-list', id: 'gm-find-list', role: 'listbox', 'aria-label': 'Places found', hidden: 'hidden' });
     add(finder, findBox, findList);
-    add(head, kicker, add(el('div', { 'class': 'gm-titlerow' }), title, gauge, zoom), crumb, finder, chips);
+    var tools = add(el('div', { 'class': 'gm-tools' }), finder);
+    add(head, kicker, add(el('div', { 'class': 'gm-titlerow' }), title, gauge, zoom), crumb, tools, chips);
     var stage = el('div', { 'class': 'gm-stage' });
     var canvas = el('canvas', { 'class': 'gm-canvas', tabindex: '0', role: 'img', 'aria-describedby': 'gm-narration' });
     var tip = el('div', { 'class': 'gm-tip', role: 'tooltip', hidden: 'hidden' });
@@ -205,6 +206,46 @@
     add(more, el('summary', {}, 'Layers and key'), paintBox, layersBox, keyBox);
     add(margin, mkick, mline, card, narr, nearBtn, more);
     add(fig, main, margin);
+
+    var dismissExplorer = null, visibleKey = '';
+    var launch = button('Open genome explorer  ↗', launchExplorer, 'gx-launch');
+    launch.disabled = true;
+    if (opts.report && window.PGPExplorer && window.HTMLDialogElement) { add(tools, launch); }
+    function dismiss() {
+      if (!dismissExplorer) { return; }
+      dismissExplorer();
+      dismissExplorer = null;
+      if (fig.isConnected) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
+    }
+    function explorerKey() {
+      var report = opts.report();
+      return JSON.stringify([report.findings.map(function (f) { return f.id; }), report.sections,
+        drawn().map(function (r) { return r.id; })]);
+    }
+    function launchExplorer() {
+      if (!M || failure || launch.disabled) { return; }
+      dismiss();
+      visibleKey = explorerKey();
+      dismissExplorer = window.PGPExplorer(M, drawn(), opts.report(), function (target) {
+        if (target.id) {
+          var row = rowOf(target.id);
+          if (!row) { return; }
+          goTo(row);
+        } else {
+          openChrom(target.index, undefined, undefined, true);
+          pick(null);
+        }
+        canvas.focus();
+        canvas.scrollIntoView({ block: 'center' });
+      }, function () { dismissExplorer = null; }, function (chrom) {
+        if (!M.gencode) { return Promise.resolve(null); }
+        var source = genesOf(chrom);
+        return source.ready || Promise.resolve(source);
+      });
+    }
 
     var ctx = canvas.getContext('2d');
     var CW = 0, CH = 0, DPR = 1, phone = false;
@@ -747,12 +788,13 @@
       var gs = genes[ch.n];
       if (gs) { return gs; }
       gs = genes[ch.n] = { state: 'loading' };
-      fetchGz(genesUrl(ch.n)).then(function (d) {
+      gs.ready = fetchGz(genesUrl(ch.n)).then(function (d) {
         gs.g = columns(d.g || {});
         gs.x = columns(d.x || {});
         gs.state = 'ready';
         schedule();
         settle();
+        return gs;
       }, function (err) {
         gs.state = 'failed';
         gs.note = String((err && err.message) || err).replace(/\.$/, '');
@@ -2045,6 +2087,8 @@
 
     // --- loading ---
     function fail(why, words) {
+      dismiss();
+      launch.disabled = true;
       failure = why;
       closeReads();
       readsHint.hidden = true;
@@ -2083,13 +2127,16 @@
       hideTip();
     }
     function load(k) {
+      dismiss();
+      launch.disabled = true;
       key = k;
       if (typeof window.DecompressionStream === 'undefined' || !window.Response || !window.ReadableStream) {
         fail('nodecompress', 'This browser cannot open the map file. The findings with a place are listed here instead.');
         return;
       }
       fig.setAttribute('data-pgp-map', 'loading');
-      fetch(opts.url, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+      var url = DEMO || !opts.report ? opts.url : 'map.json?snapshot=' + encodeURIComponent(k);
+      fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
         if (r.status === 401) { window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname); return null; }
         if (!r.ok) {
           return r.text().then(function (t) { throw new Error((t || '').trim() || ('the server answered ' + r.status)); }, function () { throw new Error('the server answered ' + r.status); });
@@ -2128,6 +2175,7 @@
         drawChips();
         draw();
         describe();
+        launch.disabled = false;
         fig.setAttribute('data-pgp-map', 'drawn');
         if (fresh) { readHash(true); }
       }).catch(function (err) {
@@ -2139,10 +2187,12 @@
 
     return {
       node: fig,
+      dismiss: dismiss,
       // The page drew again: maybe new results (a new key fetches the document again), maybe a result
       // opened or closed (the veil is asked again).
       refresh: function (k) {
         if (k !== key) { load(k); }
+        if (dismissExplorer && visibleKey !== explorerKey()) { dismiss(); }
         if (failure) {
           fail(failure, fallback.firstChild ? fallback.firstChild.textContent : '');
           return;
