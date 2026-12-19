@@ -15,11 +15,11 @@ fn nullable(v: &Value) -> Value {
     number(v).map_or(Value::Null, Value::Float)
 }
 
-pub(crate) fn str_gauge(loci: impl IntoIterator<Item = (Value, String)>) -> Value {
+pub(crate) fn str_gauge(loci: impl IntoIterator<Item = (Value, String, Option<String>)>) -> Value {
     let loci = loci
         .into_iter()
-        .map(|(locus, status)| {
-            obj([
+        .map(|(locus, status, limit)| {
+            let mut row = obj([
                 ("locus", val(&locus, "locus").clone()),
                 ("repeat_count", val(&locus, "repeat_count").clone()),
                 ("normal_max", val(&locus, "normal_max").clone()),
@@ -27,7 +27,11 @@ pub(crate) fn str_gauge(loci: impl IntoIterator<Item = (Value, String)>) -> Valu
                 ("ci", val(&locus, "ci").clone()),
                 ("allele_sizing", val(&locus, "allele_sizing").clone()),
                 ("status", s(&status)),
-            ])
+            ]);
+            if let (Value::Object(fields), Some(note)) = (&mut row, limit) {
+                fields.insert("short_read_limit".into(), s(&note));
+            }
+            row
         })
         .collect();
     obj([("kind", s("str")), ("loci", Value::Array(loci))])

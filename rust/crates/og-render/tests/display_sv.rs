@@ -904,3 +904,40 @@ fn custom_hla_or_moved_region_is_not_counted_as_another_distance() {
     assert!(txt.contains(UNCALIBRATED_WHY), "{txt}");
     assert!(txt.contains(dist_why), "{txt}");
 }
+
+#[test]
+fn a_locus_short_reads_cannot_detect_is_not_shown_as_normal() {
+    let limit = "Short-read WGS cannot accurately detect repeat expansions at this locus.";
+    let (txt, page) = reports(&repeat_loci(&[
+        &format!(
+            concat!(
+                r#"{{"locus": "ATXN7", "sizing": "sized", "#,
+                r#""repeat_count": "12/12", "status": "normal", "short_read_limit": "{}"}}"#,
+            ),
+            limit,
+        ),
+        concat!(
+            r#"{"locus": "HTT", "sizing": "sized", "#,
+            r#""repeat_count": "17/19", "status": "normal"}"#,
+        ),
+    ]));
+    let card = frame(&page, "expansions");
+    let atxn7 = txt
+        .lines()
+        .find(|line| line.trim_start().starts_with("ATXN7"))
+        .unwrap_or_else(|| panic!("{txt}"));
+    assert!(
+        atxn7.contains("not reliably tested by short reads")
+            && atxn7.contains(&format!("(STRchive: {limit})"))
+            && !atxn7.contains(" normal "),
+        "{atxn7}"
+    );
+    assert!(
+        card.contains("<td>ATXN7</td><td>12/12</td><td>not reliably tested by short reads</td>"),
+        "{card}"
+    );
+    assert!(
+        card.contains("<td>HTT</td><td>17/19</td><td>normal</td>"),
+        "{card}"
+    );
+}

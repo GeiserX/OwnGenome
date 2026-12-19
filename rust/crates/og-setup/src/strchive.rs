@@ -18,7 +18,10 @@
 //! longer than [`SHORT_READ_LIMIT`] bases, a missing size bound, or a
 //! contraction), STRchive's `Evidence` when it is only Limited or
 //! Provisional, the disease fields Stranger copies, and for a locus where
-//! the motif decides, the motifs `og str motif` counts. At RFC1, AAAGG is
+//! the motif decides, the motifs `og str motif` counts. Where STRchive
+//! says short reads cannot detect the expansion, its sentence goes in
+//! `ShortReadLimit` (and a ranges column), so a normal size there is not
+//! read as a negative result. At RFC1, AAAGG is
 //! kept benign at the sizes short reads see (Cortese et al. 2019, PMID
 //! 30926972), though STRchive lists it pathogenic. `--extra` appends
 //! repeats STRchive leaves out, each checked first. `--ranges` writes the
@@ -26,7 +29,8 @@
 //!
 //! The catalog matches the archived `bin/strchive_convert.py` output
 //! (`tests/parity`, tool `str-catalog`), but for the `Evidence` field of
-//! a weak link and the omission of inferred benign bounds. The ranges
+//! a weak link, the omission of inferred benign bounds, and `ShortReadLimit`
+//! with its ranges column. The ranges
 //! header names `og str catalog`. Every input error exits 2 with
 //! `ERROR: ...` and writes nothing, where some (a `null` coordinate, a
 //! locus structure without a repeat, a value of the wrong type) were a
@@ -63,7 +67,20 @@ const EXTRA_FIELDS: [&str; 9] = [
     "SourceDisplay",
 ];
 
-const RANGE_COLUMNS: &str = "locus\tsource_id\tnormal_max\tintermediate_min\tintermediate_max\tpathogenic_min\tno_thresholds";
+const RANGE_COLUMNS: &str = "locus\tsource_id\tnormal_max\tintermediate_min\tintermediate_max\tpathogenic_min\tno_thresholds\tshort_read_limit";
+/// Words of a STRchive `detection` sentence about short reads that say
+/// they cannot show an expansion there, so a normal size is no negative
+/// result.
+const NOT_DETECTED: [&str; 8] = [
+    "cannot accurately detect",
+    "cannot detect",
+    "unable to detect",
+    "unable to accurately detect",
+    "not reliably detect",
+    "not accurately detect",
+    "inaccurate in detecting",
+    "unreliable at detecting",
+];
 
 /// An input the catalog cannot be built from; printed as `ERROR: <text>`.
 #[derive(Debug, Clone, PartialEq)]
@@ -449,6 +466,31 @@ fn motif_classes(
     Ok(Some((benign, pathogenic)))
 }
 
+/// STRchive's `detection` sentence when it says short reads cannot detect
+/// the expansion at this locus: its first sentence, without the citation
+/// keys, when it is about short reads and has one of [`NOT_DETECTED`].
+/// A sentence on exome sequencing alone, or on sizing, is not one.
+fn short_read_limit(rec: &IndexMap<String, Value>) -> R<Option<String>> {
+    let Some(d) = opt(rec, "detection") else {
+        return Ok(None);
+    };
+    let d = text(d, "detection")?;
+    let first = d.split(". ").next().unwrap_or(d);
+    let mut plain = String::new();
+    let mut rest = first;
+    while let Some(i) = rest.find(" [@") {
+        plain.push_str(&rest[..i]);
+        rest = rest[i..].find(']').map_or("", |j| &rest[i + j + 1..]);
+    }
+    plain.push_str(rest);
+    let plain = plain.trim().trim_end_matches('.').to_owned();
+    let lower = plain.to_lowercase();
+    Ok(
+        (lower.starts_with("short-read") && NOT_DETECTED.iter().any(|w| lower.contains(w)))
+            .then(|| format!("{plain}.")),
+    )
+}
+
 fn strs(v: &[String]) -> Value {
     Value::Array(v.iter().map(|s| Value::Str(s.clone())).collect())
 }
@@ -633,6 +675,9 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
             "SourceDisplay".to_owned(),
             Value::Str(format!("STRchive-{release}")),
         );
+        if let Some(limit) = short_read_limit(rec)? {
+            entry.insert("ShortReadLimit".to_owned(), Value::Str(limit));
+        }
         if let Some((b, p)) = motif_classes(sid, rec)? {
             entry.insert("BenignMotifs".to_owned(), strs(&b));
             entry.insert("PathogenicMotifs".to_owned(), strs(&p));
@@ -792,6 +837,10 @@ pub fn ranges(cat: &[IndexMap<String, Value>], loci: &Value, release: &str) -> R
             cell(e.get("PathologicMin")),
             match e.get("NoThresholds") {
                 Some(v) => text(v, "NoThresholds")?.to_owned(),
+                None => String::new(),
+            },
+            match e.get("ShortReadLimit") {
+                Some(v) => text(v, "ShortReadLimit")?.to_owned(),
                 None => String::new(),
             },
         ];
@@ -1067,6 +1116,48 @@ mod tests {
     }
 
     #[test]
+    fn a_locus_short_reads_cannot_detect_carries_strchive_s_sentence() {
+        let with = |detection: &str| {
+            let loci = RFC1_LOCI.replace(
+                "\"disease_id\"",
+                &format!("\"detection\": {detection}, \"disease_id\""),
+            );
+            let cat = convert(&v(RFC1_EH), &v(&loci), "v1").unwrap();
+            let rng = ranges(&cat, &v(&loci), "v1").unwrap();
+            let row = rng.lines().nth(2).unwrap().to_owned();
+            (cat[0].get("ShortReadLimit").cloned(), row)
+        };
+        let (limit, row) = with(
+            r#""Short-read WGS cannot accurately detect repeat expansions at this locus. PCR fragment analysis has detected expansions [@genereviews:NBK1256].""#,
+        );
+        let sentence = "Short-read WGS cannot accurately detect repeat expansions at this locus.";
+        assert_eq!(limit, Some(Value::Str(sentence.into())));
+        assert!(row.ends_with(&format!("\t{sentence}")), "{row}");
+        let (limit, _) = with(
+            r#""Short-read sequencing methods are reportedly unable to detect these expansions due to repeat size [@pmid:32735996]. Long reads can.""#,
+        );
+        assert_eq!(
+            limit,
+            Some(Value::Str(
+                "Short-read sequencing methods are reportedly unable to detect these expansions due to repeat size.".into()
+            ))
+        );
+        // Exome sequencing alone, a sizing limit, no text: no limit.
+        for other in [
+            r#""Exome sequencing does not reliably detect these expansions. Short-read sequencing has flagged expanded alleles.""#,
+            r#""Short-read sequencing is reported to detect expansions but cannot size alleles beyond 250 bp.""#,
+            "null",
+        ] {
+            let (limit, row) = with(other);
+            assert_eq!(limit, None, "{other}");
+            assert!(row.ends_with('\t'), "{other}: {row}");
+        }
+        let loci = RFC1_LOCI.replace("\"disease_id\"", "\"detection\": 3, \"disease_id\"");
+        let err = convert(&v(RFC1_EH), &v(&loci), "v1").unwrap_err();
+        assert_eq!(err, Bad("detection is not text: 3".into()));
+    }
+
+    #[test]
     fn missing_benign_bounds_leave_only_the_affected_loci_ungraded() {
         // FAME8 fields from STRchive v2.30.0. The 102 bp span would
         // give 20 units, above 9. The planted split repeat would give
@@ -1105,7 +1196,7 @@ mod tests {
             let reason = text(&e["NoThresholds"], "reason").unwrap();
             assert!(reason.contains("no benign maximum"));
             assert!(table.contains(&format!(
-                "{}\t{}\t\t\t\t\t{reason}\n",
+                "{}\t{}\t\t\t\t\t{reason}\t\n",
                 py_str(&e["LocusId"]),
                 py_str(&e["SourceId"])
             )));
@@ -1113,7 +1204,7 @@ mod tests {
         assert_eq!(cat[2]["NormalMax"], Value::Int(26));
         assert_eq!(cat[2]["PathologicMin"], Value::Int(36));
         assert!(!cat[2].contains_key("NoThresholds"));
-        assert!(table.ends_with("HTT\tHD_HTT\t26\t27\t35\t36\t\n"));
+        assert!(table.ends_with("HTT\tHD_HTT\t26\t27\t35\t36\t\t\n"));
     }
 
     #[test]
