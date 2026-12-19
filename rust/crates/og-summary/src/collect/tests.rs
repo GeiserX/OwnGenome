@@ -640,3 +640,21 @@ fn run_all_steps_are_the_recorded_rows_of_steps_tsv() {
     got.sort_unstable();
     assert_eq!(got, want);
 }
+
+#[test]
+fn stale_sample_qc_does_not_supply_declared_sex() {
+    let mut rows = indexmap::IndexMap::new();
+    rows.insert("declared_sex".to_owned(), Some("female".to_owned()));
+    let section = Section {
+        spec: GROUP_A[3],
+        state: State::Stale,
+        source: None,
+        file_date: None,
+        note: None,
+        data: Some(Data::SampleQc(SampleQc {
+            rows,
+            karyotype: None,
+        })),
+    };
+    assert_eq!(qc_declared(&[section]), None);
+}

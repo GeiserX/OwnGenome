@@ -360,7 +360,13 @@ pub fn read_a(input: &Input, folder: &Folder) -> Vec<Section> {
 /// Leaves the chrY genes out of the callability count when the sample's
 /// sex chromosomes show no Y ([`sections::no_y_chromosome`]).
 fn without_y(sections: &mut [Section], declared: Option<&str>) {
-    let data = |key: &str| sections.iter().find(|s| s.spec.key == key)?.data.as_ref();
+    let data = |key: &str| {
+        sections
+            .iter()
+            .find(|s| s.state == model::State::Ok && s.spec.key == key)?
+            .data
+            .as_ref()
+    };
     let qc = match data("sample_qc") {
         Some(Data::SampleQc(q)) => Some(q),
         _ => None,
@@ -396,7 +402,7 @@ fn exome(folder: &Folder) -> bool {
 pub fn qc_declared(sections: &[Section]) -> Option<&str> {
     sections
         .iter()
-        .find(|s| s.spec.key == "sample_qc")
+        .find(|s| s.state == model::State::Ok && s.spec.key == "sample_qc")
         .and_then(|s| match &s.data {
             Some(Data::SampleQc(q)) => q.declared_sex(),
             _ => None,
@@ -519,7 +525,10 @@ fn read_rest(
             "indexcov/*-indexcov.ped".to_owned(),
         ])
         .map(file),
-        |p| SexCheck::read(p).map(Data::SexCheck),
+        |p| {
+            SexCheck::read_sample(p, Some(&input.sample), &mut text::EvidenceRows::default())
+                .map(Data::SexCheck)
+        },
     );
     // Step 33's table feeds two sections; it is read once.
     let qc_at = find(&[format!("qc/{s}_sample_qc.tsv")]).map(file);
