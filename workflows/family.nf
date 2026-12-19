@@ -38,7 +38,7 @@
 */
 
 include { FAMILY_PREPARE; GLNEXUS; GLNEXUS_VCF } from '../modules/local/glnexus/main'
-include { FAMILY_RELATE; FAMILY_CHECK         } from '../modules/local/somalier/main'
+include { FAMILY_SOMALIER_GVCF; FAMILY_RELATE; FAMILY_CHECK } from '../modules/local/somalier/main'
 include { WHATSHAP_PED; FAMILY_REPORT         } from '../modules/local/whatshap_ped/main'
 include { COUPLE_CARRIER                      } from '../modules/local/couple/main'
 include { FAMILY_IBD_SITES; FAMILY_IBD_PHASE; FAMILY_IBD_SEGMENTS; FAMILY_IBD_REPORT } from '../modules/local/ibd/main'
@@ -77,7 +77,20 @@ workflow FAMILY {
     ch_family_ped = FAMILY_PREPARE.out.pedigree
     GLNEXUS(ch_ids, ch_files, FAMILY_PREPARE.out.members, ch_glnexus_preset)
     GLNEXUS_VCF(GLNEXUS.out.bcf)
-    FAMILY_RELATE(ch_ids, ch_files, ch_indexes, ch_sites, ch_reference, ch_reference_fai, FAMILY_PREPARE.out.ped)
+    // somalier reads each member's gVCF without the records that would give
+    // it reads of another ALT, in the same sorted order as ch_ids
+    FAMILY_SOMALIER_GVCF(
+        ch_gvcf,
+        ch_sites,
+        Channel.value(file("${projectDir}/scripts/lib/somalier-gvcf-sites.awk", checkIfExists: true))
+    )
+    ch_site_members = FAMILY_SOMALIER_GVCF.out.gvcf.toSortedList { a, b -> a[0].id <=> b[0].id }
+    FAMILY_RELATE(
+        ch_site_members.map { rows -> rows.collect { r -> r[0].id } },
+        ch_site_members.map { rows -> rows.collect { r -> r[1] } },
+        ch_site_members.map { rows -> rows.collect { r -> r[2] } },
+        ch_sites, ch_reference, ch_reference_fai, FAMILY_PREPARE.out.ped
+    )
     FAMILY_CHECK(FAMILY_PREPARE.out.members, FAMILY_RELATE.out.pairs)
     WHATSHAP_PED(GLNEXUS_VCF.out.vcf, FAMILY_PREPARE.out.trios, FAMILY_CHECK.out.relationships)
 
@@ -115,7 +128,7 @@ workflow FAMILY {
 
     ch_versions = Channel.empty().mix(
         FAMILY_PREPARE.out.versions, GLNEXUS.out.versions, GLNEXUS_VCF.out.versions,
-        FAMILY_RELATE.out.versions, FAMILY_CHECK.out.versions, WHATSHAP_PED.out.versions,
+        FAMILY_SOMALIER_GVCF.out.versions, FAMILY_RELATE.out.versions, FAMILY_CHECK.out.versions, WHATSHAP_PED.out.versions,
         FAMILY_REPORT.out.versions, COUPLE_CARRIER.out.versions,
         FAMILY_IBD_SITES.out.versions, FAMILY_IBD_PHASE.out.versions, FAMILY_IBD_SEGMENTS.out.versions,
         FAMILY_IBD_REPORT.out.versions
