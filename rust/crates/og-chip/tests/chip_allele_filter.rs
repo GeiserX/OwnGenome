@@ -16,6 +16,7 @@ fn genes() -> IndexMap<String, GeneModel> {
     g.insert(
         "G".to_owned(),
         GeneModel {
+            cds: Vec::new(),
             tx: "T".into(),
             chrom: "chr2".into(),
             strand: "-".into(),
