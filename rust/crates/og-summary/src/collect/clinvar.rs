@@ -642,10 +642,13 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
         .map(str::to_owned)
         .or_else(|| {
             let valid = header.map(String::as_str).is_some_and(|h| {
+                let base = og_clinvar::conflicting::COLUMNS
+                    .strip_suffix("\tcall_evidence\tcombined_allele")
+                    .unwrap_or(og_clinvar::conflicting::COLUMNS);
                 h == og_clinvar::conflicting::COLUMNS
-                    || h == og_clinvar::conflicting::COLUMNS
-                        .strip_suffix("\tcall_evidence")
-                        .unwrap_or(og_clinvar::conflicting::COLUMNS)
+                    || h == format!("{base}\tcall_evidence")
+                    || h == format!("{base}\tcombined_allele")
+                    || h == base
             });
             (!valid).then(|| "not checked: the table is empty or has no header line".to_owned())
         });
@@ -696,6 +699,12 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             // Tables written before the column have none.
             if let (Value::Object(m), Some(why)) = (&mut row, dot("call_evidence")) {
                 m.insert("call_evidence".to_owned(), Value::Str(why.to_owned()));
+            }
+            // A combined allele of two neighbouring calls keeps its note (an
+            // unphased pair may sit on two haplotypes); a table written before
+            // the column has none.
+            if let (Value::Object(m), Some(note)) = (&mut row, dot("combined_allele")) {
+                m.insert("combined_allele".into(), Value::Str(note.to_owned()));
             }
             rows.push(row);
         }
@@ -1268,6 +1277,32 @@ mod tests {
             ])
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
+        assert!(
+            !r.contains_key("combined_allele"),
+            "a table without the column"
+        );
+        let note = "combined allele of chr22:100 C>T + chr22:105 G>A; unphased, so the parts may sit on different haplotypes";
+        let p = d.put(
+            "combined.tsv",
+            format!(
+                "{}\tcombined_allele\nchr22\t100\tCAAAAG\tTAAAAA\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(1), Uncertain_significance(1)\t1\t.\t.\t30\t40\tno\t{note}\nchr22\t200\tC\tT\thet\tNF2\t9900102\t1\tcriteria provided, conflicting classifications\tPathogenic(1), Uncertain_significance(1)\t1\t.\t.\t30\t40\tno\t.\n",
+                HEAD.trim_end()
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let (Value::Object(a), Value::Object(b)) = (&h[0], &h[1]) else {
+            panic!("no rows")
+        };
+        assert_eq!(a["combined_allele"], Value::Str(note.into()));
+        assert!(
+            !b.contains_key("combined_allele"),
+            "a plain record has no note"
+        );
         let p = d.put("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
