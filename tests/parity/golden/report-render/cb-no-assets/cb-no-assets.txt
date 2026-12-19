@@ -150,7 +150,7 @@
 ## Carrier List (this sample)
 ---
   Carrier list: not made, carrier_genes.tsv is not in nowhere: the report needs the repository's assets/ folder (og report render --assets)
-  Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. A carrier of one recessive change is usually healthy; the result matters for a child when a partner carries a change in the same gene (step 39). A hypomorph or pseudodeficiency allele is set aside.
+  Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. In an autosomal recessive gene, a carrier of one change is usually healthy; a child is at risk when both partners carry a disease-causing change for the same condition (step 39). In an X-linked gene, a woman with one changed copy passes it to each child with a 1 in 2 chance: a son who inherits it can be affected whatever her partner carries, and the risk for a daughter also depends on the X she gets from her father. Some women with one changed copy have signs themselves, so a clinician should review it. A hypomorph or pseudodeficiency allele is set aside.
 
 ## SMN1/SMN2 Copy Number (Parascopy, short reads)
 ---

@@ -74,6 +74,8 @@ fn dmd_x_linked_finding_has_a_clinical_follow_up_instead_of_a_carrier_plan() {
         lede.contains("can have signs") && lede.contains("cardiac assessment"),
         "{dmd:?}"
     );
+    // X-linked transmission does not depend on a partner.
+    assert!(lede.contains("each son a 1 in 2 chance"), "{lede}");
     let plan = format!("{:?}", field(dmd, "plan"));
     assert!(
         !plan.contains("not affected") && !plan.contains("partner"),
