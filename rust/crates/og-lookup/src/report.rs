@@ -1326,6 +1326,7 @@ mod tests {
         let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
         let region = |line: &str| Region {
             csq: Csq::default(),
+            chrom_line: String::new(),
             records: vec![rec(line)],
         };
         // DeepVariant calls chrM diploid, so a block reads 0/0 and a call 0/1 or 1/1.
