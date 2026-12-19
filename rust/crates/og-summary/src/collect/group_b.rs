@@ -92,6 +92,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     let qc_declared = super::qc_table_declared(input, &folder);
     let declared_sex = super::declared(input, &folder, qc_declared.as_deref());
     let now = super::now();
+    let hits_clinvar_date = super::hits_clinvar_date(input, &folder);
     Ok(Summary {
         sample: input.sample.clone(),
         generated_utc: super::time::utc_minute(now).unwrap_or_default(),
@@ -101,6 +102,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         declared_sex,
         sections,
         cyp2d6,
+        hits_clinvar_date,
     })
 }
 
