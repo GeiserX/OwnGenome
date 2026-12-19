@@ -1,0 +1,1 @@
+- `og lookup` now says, under a homozygous or homozygous-reference genotype, that copy number was not checked: the genotype comes from the small-variant calls with two copies assumed, so a deletion of one copy (such as CYP2D6 `*5`) would read the same. The lookup guide no longer says "you match the reference here" for such a line.
