@@ -395,7 +395,7 @@
                 "glnexus_preset": {
                     "type": "string",
                     "enum": ["DeepVariantWGS", "DeepVariantWES"],
-                    "description": "GLnexus preset for the family joint call. Required when any family member has a supplied gVCF or the run uses --intervals. Use DeepVariantWES for exome or targeted capture inputs and DeepVariantWGS for WGS inputs. Otherwise the preset follows --model_type.",
+                    "description": "GLnexus preset for the family joint call. Required when any family member has a supplied gVCF or the run uses --intervals. A supplied gVCF must be DeepVariant's: the run stops when its call-pair record names another caller. Use DeepVariantWES for exome or targeted capture inputs and DeepVariantWGS for WGS inputs. Otherwise the preset follows --model_type.",
                     "fa_icon": "fas fa-sliders-h"
                 },
                 "exomiser_proband": {
