@@ -278,6 +278,13 @@ process VCF_PRECHECK {
                     if (NF < 10 || \$9 !~ /^GT(:|\$)/) next
                     split(\$10, f, ":")
                     n = split(f[1], a, /[\\/|]/)
+                    n_alt = split(\$5, alt_values, ",")
+                    snv = 0
+                    for (i = 1; i <= n; i++) {
+                        if (a[i] != "." && a[i] > 0 && a[i] <= n_alt &&
+                            length(\$4) == 1 && length(alt_values[a[i]]) == 1) snv = 1
+                    }
+                    if (!snv) next
                     alt = 0; het = 0
                     if (n == 1 && a[1] != "." && a[1] > 0) alt = 1
                     if (n == 2 && a[1] != "." && a[2] != ".") {
