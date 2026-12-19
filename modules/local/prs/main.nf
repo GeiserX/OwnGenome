@@ -104,6 +104,8 @@ process PRS_SCORE_SITES {
     def panel_extract = file("${helpers}/gvcf-panel-sites.sh", checkIfExists: true).text
     def reference_alleles = file("${helpers}/prs-reference-alleles.awk", checkIfExists: true).text
     def called_gt = file("${helpers}/prs-called-gt.awk", checkIfExists: true).text
+    def genotype_field = file("${helpers}/prs-genotype-field.awk", checkIfExists: true).text
+    def selected_genotype = file("${helpers}/prs-selected-genotype.awk", checkIfExists: true).text
     """
     {
         ${panel}
@@ -121,7 +123,20 @@ process PRS_SCORE_SITES {
         cat > prs-called-gt.awk <<'OG_PRS_CALLED_GT'
 ${called_gt}
 OG_PRS_CALLED_GT
-        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | awk -F '\\t' -f prs-called-gt.awk | gzip -c > ${meta.id}_score_sites.vcf.gz
+        cat > prs-genotype-field.awk <<'OG_PRS_GENOTYPE_FIELD'
+${genotype_field}
+OG_PRS_GENOTYPE_FIELD
+        cat > prs-selected-genotype.awk <<'OG_PRS_SELECTED_GENOTYPE'
+${selected_genotype}
+OG_PRS_SELECTED_GENOTYPE
+        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} > ${meta.id}_score_sites.unfiltered.vcf
+        GENOTYPE_FIELD=\$(awk -f prs-genotype-field.awk ${meta.id}_score_sites.unfiltered.vcf)
+        if [ "\$GENOTYPE_FIELD" = DS ]; then
+            awk -v genotype_field="\$GENOTYPE_FIELD" -f prs-selected-genotype.awk ${meta.id}_score_sites.unfiltered.vcf
+        else
+            awk -F '\\t' -f prs-called-gt.awk ${meta.id}_score_sites.unfiltered.vcf
+        fi | gzip -c > ${meta.id}_score_sites.vcf.gz
+        rm -f ${meta.id}_score_sites.unfiltered.vcf
     else
         cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
 ${panel_extract}

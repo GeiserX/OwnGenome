@@ -55,6 +55,8 @@ vcf() { # vcf NAME FORMAT_LINES [EXTRA_RECORD]: a bgzip-free gzip VCF
 vcf imputed '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DS,Number=1,Type=Float,Description="Estimated Alternate Allele Dosage">\n'
 vcf imputed_multi '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DS,Number=1,Type=Float,Description="Estimated Alternate Allele Dosage">\n' 'chr1\t200\t.\tA\tG,T\t.\tPASS\t.\tGT:DS\t0/1:0.5,0.2\n'
 vcf called '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DSX,Number=1,Type=Float,Description="Not a dosage">\n'
+vcf dosage_values '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DS,Number=1,Type=Float,Description="Estimated Alternate Allele Dosage">\n' \
+  'chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DS\t./.:0.65\nchr1\t300\t.\tA\tG\t.\tPASS\t.\tGT:DS\t0/1:.\nchr1\t400\t.\tA\tG\t.\tPASS\t.\tDS\t0.65\n'
 
 field() { # field step|module KIND VCF
   local f=$2 v="${WORK}/$3.vcf.gz"
@@ -75,6 +77,15 @@ for side in step module; do
   check "$side: a VCF without FORMAT/DS is scored on GT" GT "$(field "$side" vcf called)"
   check "$side: genotypes from the gVCF are scored on GT" GT "$(field "$side" gvcf imputed)"
 done
+
+filter_count() { # field VCF: count records retained by the score-site filter
+  gzip -dc "${WORK}/$2.vcf.gz" |
+    awk -v genotype_field="$1" -f "$REPO/scripts/lib/prs-selected-genotype.awk" |
+    grep -vc '^#'
+}
+
+check "DS filtering keeps usable dosage without a called GT" 3 "$(filter_count DS dosage_values)"
+check "GT filtering keeps only fully called genotypes" 2 "$(filter_count GT dosage_values)"
 
 # Both write the field into pgsc_calc's samplesheet.
 check "step: the samplesheet has vcf_genotype_field" 1 \

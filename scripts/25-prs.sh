@@ -288,8 +288,14 @@ else
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c 'bcftools view --no-version -f PASS,. -T "$1" -Ov "$2"' \
-    _ "$(cpath "$SITES")" "$(cpath "$VCF")" \
-  | awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" | gzip -c > "${TARGET}.tmp"
+    _ "$(cpath "$SITES")" "$(cpath "$VCF")" > "${TARGET}.unfiltered.vcf"
+  GENOTYPE_FIELD=$(awk -f "${PGP_ROOT}/scripts/lib/prs-genotype-field.awk" "${TARGET}.unfiltered.vcf")
+  if [ "$GENOTYPE_FIELD" = DS ]; then
+    awk -v genotype_field="$GENOTYPE_FIELD" -f "${PGP_ROOT}/scripts/lib/prs-selected-genotype.awk" "${TARGET}.unfiltered.vcf"
+  else
+    awk -F '\t' -f "${PGP_ROOT}/scripts/lib/prs-called-gt.awk" "${TARGET}.unfiltered.vcf"
+  fi | gzip -c > "${TARGET}.tmp"
+  rm -f "${TARGET}.unfiltered.vcf"
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
