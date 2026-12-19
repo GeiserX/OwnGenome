@@ -2731,11 +2731,8 @@ fn stale_smn1_marker_fails_closed_as_needs_confirmation() {
     assert!(!md.contains("SMN1 1 copy"), "{md}");
 }
 
-#[cfg(unix)]
 #[test]
 fn unreadable_smn1_marker_degrades_only_that_section_and_completes_other_pairs() {
-    use std::os::unix::fs::PermissionsExt;
-
     let f = Fixture::new();
     let t = Dir::new("smn-unreadable-marker");
     // Two couples in one family: A+B has an unreadable SMN1 marker for B;
@@ -2759,11 +2756,10 @@ fn unreadable_smn1_marker_degrades_only_that_section_and_completes_other_pairs()
     let sb = t.put("B_smn.tsv", &smn(2, "45"));
     let sc = t.put("C_smn.tsv", &smn(1, "45"));
     let sd = t.put("D_smn.tsv", &smn(1, "45"));
-    let bad_mk = t.put(
-        "B_marker_unreadable.tsv",
-        "metric\tvalue\nstatus\tpresent\n",
-    );
-    std::fs::set_permissions(&bad_mk, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // A directory at the marker path fails to read under root too (mode 000
+    // does not stop root from reading a regular file).
+    let bad_mk = t.path("B_marker_unreadable.tsv");
+    std::fs::create_dir_all(&bad_mk).unwrap();
 
     let out_dir = std::path::PathBuf::from(t.path("out"));
     std::fs::create_dir_all(&out_dir).unwrap();
@@ -2796,8 +2792,6 @@ fn unreadable_smn1_marker_degrades_only_that_section_and_completes_other_pairs()
     let mut out = Vec::new();
     let mut err = Vec::new();
     let rc = og_couple::screen::cli(&args, &mut out, &mut err);
-    // Restore permissions so temp dir cleanup succeeds.
-    let _ = std::fs::set_permissions(&bad_mk, std::fs::Permissions::from_mode(0o600));
 
     let log = format!(
         "stdout:\n{}\nstderr:\n{}",
