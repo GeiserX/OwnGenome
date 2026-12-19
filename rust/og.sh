@@ -101,6 +101,7 @@ EMBEDDED_ASSETS=(
   assets/cpsr_acmg_primary.txt
   assets/ownhealth/sensitive_genes.tsv
   assets/clingen_region_dosage.tsv
+  assets/pgx_inhibitors.tsv
   bin/cn_loci.tsv
 )
 
