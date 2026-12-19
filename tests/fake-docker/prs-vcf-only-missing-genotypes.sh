@@ -67,7 +67,7 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-prs"
 
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vcf-only "${SCRIPTS}/25-prs.sh" sample1
-output_has vcf-only 'No gVCF beside the VCF: scoring the variant sites only'
+output_has vcf-only 'No gVCF beside the VCF: scoring the eligible calls the VCF holds'
 output_has vcf-only '^  2 genotype records for pgsc_calc$'
 output_lacks vcf-only '^  [345] genotype records for pgsc_calc$'
 # The Nextflow task (PRS_SCORE_SITES) runs the same helper on its VCF branch.
