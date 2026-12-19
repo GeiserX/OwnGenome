@@ -1,0 +1,68 @@
+report-render	m-optin-empty	m-optin-empty.html	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-empty	m-optin-empty.txt	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-odd	m-optin-odd.html	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-ok	m-optin-ok.txt	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-partial	m-optin-partial.txt	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-since	m-optin-since.txt	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-stale	m-optin-stale.txt	report MEI sites with too few reads as not assessed. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-ok	m-optin-ok.html	MEI catalog window evidence and allele confirmation wording. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-stale	m-optin-stale.html	MEI catalog window evidence and allele confirmation wording. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-since	m-optin-since.html	MEI catalog window evidence and allele confirmation wording. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	m-optin-partial	m-optin-partial.html	MEI catalog window evidence and allele confirmation wording. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	c-full	c-full.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-full	a-full.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-full	a-full.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-stale	a-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-stale	a-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-failed	a-failed.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-failed	a-failed.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-unreadable	a-unreadable.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-unreadable	a-unreadable.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-missing	a-missing.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-missing	a-missing.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-partial	a-partial.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-partial	a-partial.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-escape	a-escape.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-escape	a-escape.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-painting	a-painting.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-painting	a-painting.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-no-painting	a-no-painting.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-no-painting	a-no-painting.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-prs-raw	a-prs-raw.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-prs-raw	a-prs-raw.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-prs-sex	a-prs-sex.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-prs-sex	a-prs-sex.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-y-calls	a-y-calls.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-y-calls	a-y-calls.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-since	a-since.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-since	a-since.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	a-numbers	a-numbers.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-detected	s-sexloss-detected.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-odd	s-sexloss-odd.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-failed	s-sexloss-failed.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-consumer-reasons	s-consumer-reasons.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-consumer-stale	s-consumer-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-consumer-stale	s-consumer-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sv-stale	s-sv-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sv-stale	s-sv-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sv-mixed	s-sv-mixed.html	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	s-sv-mixed	s-sv-mixed.txt	Show no call for an unresolved repeat genotype in the Stranger status column. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	all-bad	all-bad.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	c-bad1	c-bad1.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	all-history	all-history.txt	ClinVar reports held calls separately from numeric GQ and DP failures and leaves both out of the confident count and star bins. The secondary-findings section lists unmeasured calls and hypomorphs with their review reasons. The carrier section retains the confirmation reason and the hypomorph caveat. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	all	all.txt	ClinVar reports held calls separately from numeric GQ and DP failures and leaves both out of the confident count and star bins. The secondary-findings section lists unmeasured calls and hypomorphs with their review reasons. The carrier section retains the confirmation reason and the hypomorph caveat. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-charts	all	all_charts.json	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures. The genome chart marks the held ClinVar calls as low confidence. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-charts	all-nf	all-nf_charts.json	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures. The genome chart marks the held ClinVar calls as low confidence. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-charts	all-history	all-history_charts.json	#730: The review-star chart gives confirmation holds their own count and reserves GQ/DP floor wording for numeric failures. The genome chart marks the held ClinVar calls as low confidence. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	c-nf	c-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved. Lengths of runs of homozygosity read Mb (megabases), not MB.
+report-render	c-nf	c-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved. Lengths of runs of homozygosity read Mb (megabases), not MB.

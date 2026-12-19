@@ -245,7 +245,7 @@ fn roh_long_runs_under_the_lowest_band_still_point_to_related_parents() {
         assert!(!out.contains("no sign of related parents"), "{out}");
         assert!(
             out.contains(
-                "Largest autosomal run 10.0 MB: a run of 10 MB or more points to recent shared \
+                "Largest autosomal run 10.0 Mb: a run of 10 Mb or more points to recent shared \
                  ancestry between the parents, whatever the band"
             ),
             "{out}"
