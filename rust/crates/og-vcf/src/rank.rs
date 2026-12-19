@@ -906,6 +906,16 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
     }
 
     #[test]
+    fn a_high_impact_gene_beats_a_neighbouring_mane_entry() {
+        let body = "chr13\t200\t.\tA\tT\t50\tPASS\tCSQ=T|upstream_gene_variant|MODIFIER|NEIGHBOUR|ENST0||NM_N|0.0001,T|frameshift_variant|HIGH|BRCA2|ENST1|||0.0001\tGT:GQ:DP\t0/1:50:30\n";
+        let out = rank(Keep::All, Floors::default(), &format!("{HEAD}{body}"));
+        assert!(
+            out.contains("PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=BRCA2;PGP_TX=ANY"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn noncommon_drops_only_the_common_record() {
         let out = rank(Keep::NonCommon, Floors::default(), &format!("{HEAD}{BODY}"));
         let pos: Vec<String> = tags(&out).into_iter().map(|(p, _)| p).collect();
