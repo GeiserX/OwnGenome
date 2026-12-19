@@ -6,7 +6,7 @@ use pycompat::json::Value;
 
 use crate::model::{Cell, Layout, Line, Malformed, Section, Table, get, is_str, need, py, truthy};
 use crate::notes::PARASCOPY_LOCI_NOTE;
-use crate::sections::smn1::{SMN1_MARKER_CAVEAT, SMN1_MARKER_CAVEAT_TEXT, marker_state};
+use crate::sections::smn1::{SMN1_MARKER_CAVEAT, marker_state};
 use crate::sections::{cn_intervals, cyp21a2::cyp21a2_line, dosage::dosage_lines, hba::hba_line};
 
 const PATH: &str = "sections.parascopy.data";
@@ -83,10 +83,6 @@ fn smn_reading(d: &Section<'_>, smn1: &Value) -> Result<String, Malformed> {
 /// Step 35's lines, the same in both reports (the HTML card splits each at
 /// its first `": "` into a label and a value).
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
-    lines_with_caveat(d, SMN1_MARKER_CAVEAT)
-}
-
-fn lines_with_caveat(d: &Section<'_>, caveat: &str) -> Result<Vec<String>, Malformed> {
     let empty = Value::Object(Default::default());
     let smn1 = dict_or_empty(d, "smn1", &empty)?;
     let smn2 = dict_or_empty(d, "smn2", &empty)?;
@@ -108,7 +104,7 @@ fn lines_with_caveat(d: &Section<'_>, caveat: &str) -> Result<Vec<String>, Malfo
             "SMN1 marker reading: {}",
             marker_message(mk, smn1, d, &path)?
         ));
-        out.push(format!("SMN1 marker caveat: {caveat}"));
+        out.push(format!("SMN1 marker caveat: {SMN1_MARKER_CAVEAT}"));
     }
     out.push(format!(
         "SMN2 copies: {}",
@@ -162,7 +158,7 @@ pub fn locus_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
 
 /// The text report's block, after its head.
 pub fn text_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
-    let mut out = lines_with_caveat(d, SMN1_MARKER_CAVEAT_TEXT)?;
+    let mut out = lines(d)?;
     out.extend(locus_lines(d)?);
     out.extend(cn_intervals::lines(d.get("cn_intervals")?)?);
     Ok(out)
