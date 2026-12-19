@@ -351,7 +351,7 @@ pub fn exomiser(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
             sc.join("\t")
         ));
         words.push(format!(
-            "{rank}. {g} (autosomal dominant): Exomiser score {} (symptom match {}, variant {}). {var} heterozygous, missense_variant {hgvs}, ACMG uncertain significance, linked disease {disease}, highest population frequency {freq}.",
+            "{rank}. {g} (autosomal dominant): Exomiser score {} (symptom match {}, variant {}). {var} heterozygous, missense_variant {hgvs}, ACMG uncertain significance, linked disease {disease}, highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) {freq}.",
             sc[0], sc[1], sc[2]
         ));
     }
