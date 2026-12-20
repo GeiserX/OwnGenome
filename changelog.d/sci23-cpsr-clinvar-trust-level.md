@@ -1,0 +1,1 @@
+- Step 17 and the Nextflow CPSR module run CPSR with `--clinvar_trust_level 1`. At CPSR's default level 0 a zero-star ClinVar record (no assertion criteria provided) replaced CPSR's own ACMG/AMP class, so an unreviewed "Pathogenic" submission counted as a CPSR finding. Rerun step 17 to refresh an existing CPSR table.

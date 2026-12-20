@@ -63,6 +63,8 @@ process CPSR {
     # Keep the sorter's temporary sibling inside the task's writable mount.
     cpsr_out=\$(mktemp -d "\$PWD/cpsr-output.XXXXXX")
     cpsr_id=\$(cpsr_sample_id '${meta.id}')
+    # Trust level 1: a zero-star ClinVar record (no assertion criteria) does
+    # not replace CPSR's own class, as in scripts/17-cpsr.sh.
     cpsr \\
         --input_vcf ${vcf} \\
         --vep_dir ${vep_cache_cpsr} \\
@@ -70,6 +72,7 @@ process CPSR {
         --output_dir "\$cpsr_out" \\
         --genome_assembly grch38 \\
         --sample_id "\$cpsr_id" \\
+        --clinvar_trust_level 1 \\
         --panel_id 0 \\
         ${sf_args} \\
         --force_overwrite
@@ -85,7 +88,7 @@ process CPSR {
     stub:
     def sf_args = cpsrSecondaryArgs(secondary_findings)
     """
-    echo "cpsr options: --panel_id 0 ${sf_args} --force_overwrite"
+    echo "cpsr options: --clinvar_trust_level 1 --panel_id 0 ${sf_args} --force_overwrite"
     cpsr_id=\$(cpsr_sample_id '${meta.id}')
     printf '%s\\n' '${sf_args}' > "\$cpsr_id".cpsr.grch38.html
     touch "\$cpsr_id".cpsr.grch38.classification.tsv.gz
