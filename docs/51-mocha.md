@@ -34,7 +34,7 @@ The 22 downloads come to about 30 GB (29.8 GB by the server's sizes on 2026-10-2
 
 ## Input
 
-- `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` with its `.tbi`, with GT, AD, DP and GQ (DeepVariant writes all four on every genotype; in a VCF from another caller, a genotype with a missing DP or GQ is kept, see step 1 below), from a whole genome only; an exome VCF is not supported. The step stops on an exome: with `MODEL_TYPE=WES`, with `CAPTURE_BED` set, or when the sample's `run_manifest.tsv` records `model_type` `WES`
+- `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` with its `.tbi`, with GT, AD, DP and GQ (DeepVariant writes all four on every genotype; in a VCF from another caller, a missing DP or GQ skips only the check on that field, see step 1 below), from a whole genome only; an exome VCF is not supported. The step stops on an exome: with `MODEL_TYPE=WES`, with `CAPTURE_BED` set, or when the sample's `run_manifest.tsv` records `model_type` `WES`
 - the panel above
 - `MOCHA_PHASED_VCF=<file inside GENOME_DIR>`: a VCF already phased (GT with `|`), read instead; no Beagle run, so of the panel folder only its `cnps.bed` is needed (`MOCHA_DATA` may name a folder that holds only that file). The bash step only (`scripts/51-mocha.sh`); the Nextflow processes always phase with Beagle. Without `cnps.bed` the step stops in both modes: with no `--cnp` list a short common inherited CNV can be reported as mosaic. A VCF with several samples (a trio phased together) must have a column named as the sample: only that column is read, and a file without one stops the step with its sample names. A single-sample VCF is read whatever its column is named
 
@@ -49,7 +49,7 @@ With `run-all.sh`: `TOOLS=...,mocha`; a run lists step 51 only when `TOOLS` name
 
 ## How it works
 
-1. The VCF's biallelic PASS SNVs on chr1 to chr22. A genotype under 10 reads or with GQ under 20 is set missing, as the MoChA README does for WGS. A genotype whose DP or GQ is missing (`.`) is kept, as in that recipe: bcftools never matches a missing value with `<`, so its genotype and allele depths go on to phasing with no depth or quality check. DeepVariant writes both on every genotype, so this happens only with a VCF from another caller or a `MOCHA_PHASED_VCF`. `mochatools` adds the GC content around each site from the reference.
+1. The VCF's biallelic PASS SNVs on chr1 to chr22. A genotype under 10 reads or with GQ under 20 is set missing, as the MoChA README does for WGS. A missing DP or GQ (`.`) skips only the check on that field, as in that recipe: bcftools never matches a missing value with `<`. A genotype with a missing DP and a GQ under 20 is still set missing, and only a genotype missing both goes on to phasing with no depth or quality check. DeepVariant writes both on every genotype, so this happens only with a VCF from another caller or a `MOCHA_PHASED_VCF`. `mochatools` adds the GC content around each site from the reference.
 2. Beagle phases the genotypes against the panel, one chromosome at a time (`impute=false`, `seed=1`). A chromosome the panel has no file for is not phased, and the step prints a warning that names it.
 3. The phased genotypes go back onto the sites of step 1, on every chromosome, and MoChA runs in its WGS mode (allele depths from AD) with `--genome GRCh38` and `cnps.bed` as `--cnp`. The MHC and KIR regions are left out of its model.
 4. `og mocha report` reads MoChA's tables and decides which calls are reported.
