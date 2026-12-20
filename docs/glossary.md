@@ -46,7 +46,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **FASTQ** — A text-based format for storing raw sequencing reads and their quality scores. Paired-end sequencing produces two files (R1 and R2).
 
-**gnomAD** — Genome Aggregation Database. Version 4.1, which the pipeline uses, holds allele frequencies from 807,162 people: 730,947 exomes and 76,215 genomes. The standard reference for how common a variant is in healthy populations.
+**gnomAD** — Genome Aggregation Database. Version 4.1, which the pipeline uses, holds allele frequencies from 807,162 people: 730,947 exomes and 76,215 genomes. The standard reference for how common a variant is in the general population. Its participants are not a screened healthy cohort: they were not checked for each condition, cohorts recruited for severe paediatric disease are left out, but people with adult-onset conditions (in biobanks and adult case-control studies) are in it, so a disease allele can be present.
 
 **GRCh37 / hg19** — The older human genome reference assembly (2009). Some vendors still deliver data aligned to this build. Their nuclear chromosomes match, but hg19's original chrM is a different mitochondrial sequence (16,571 bp), so its positions do not line up with the rCRS (16,569 bp) used by GRCh37's MT and GRCh38's chrM: the offset depends on the position, and some positions have no rCRS equivalent, so convert with a conversion table, not a fixed shift; see the [chip data guide](chip-data-guide.md#step-2-convert-raw-data-to-grch38-vcf).
 
