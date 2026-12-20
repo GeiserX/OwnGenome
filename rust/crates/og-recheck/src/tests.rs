@@ -1425,6 +1425,21 @@ fn the_switches_a_replay_may_set_are_the_ones_run_all_records() {
 }
 
 #[test]
+fn a_replay_of_an_older_run_drops_the_switches_it_could_not_name() {
+    // A log written before DV_GPU and INPUT existed names neither: an
+    // exported DV_GPU=1 or INPUT in the replaying shell must not reach
+    // run-all.sh, or a CPU run would replay on the GPU.
+    let old = crate::rerun::dropped_env("GENOME_DIR TOOLS NXF_VER");
+    for name in ["GENOME_DIR", "TOOLS", "NXF_VER", "INPUT", "DV_GPU"] {
+        assert!(old.contains(&name), "{name} not dropped: {old:?}");
+    }
+    // A newer log names them; each is dropped once, and names outside
+    // SWITCHES never are.
+    let new = crate::rerun::dropped_env("TOOLS DV_GPU INPUT PATH");
+    assert_eq!(new, ["TOOLS", "DV_GPU", "INPUT"]);
+}
+
+#[test]
 fn a_replay_of_an_academic_prs_run_keeps_the_opt_in() {
     // run-all.sh records PRS_ACADEMIC=true like any other switch. A replay
     // that refused or dropped it would leave out the four academic scores.

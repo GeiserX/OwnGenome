@@ -140,11 +140,11 @@ workflow {
                   "on a host with the NVIDIA Container Toolkit (the container engine here is " +
                   "${workflow.containerEngine ?: 'none'})."
         }
-        // Without it Nextflow cannot give each DeepVariant task a GPU of its own.
+        // accelerator = 1 takes a device of CUDA_VISIBLE_DEVICES: without the
+        // list, Nextflow's local executor fails each DeepVariant task, so stop now.
         if (!System.getenv('CUDA_VISIBLE_DEVICES')?.trim()) {
-            log.warn "--deepvariant_gpu: CUDA_VISIBLE_DEVICES is not set, so the DeepVariant tasks of several " +
-                     "samples can run at once on the same GPU. Set it to the GPUs to use (0, or 0,1 for two); " +
-                     "scripts/run-all.sh sets it for you."
+            error "--deepvariant_gpu needs CUDA_VISIBLE_DEVICES set to the GPUs to use (0, or 0,1 for two): " +
+                  "without it the DeepVariant tasks cannot get a GPU and fail. scripts/run-all.sh sets it for you."
         }
     }
     if (params.reference.endsWith('.gz')) {

@@ -362,7 +362,6 @@ mkdir -p "${S}/nextflow" "$LOG_DIR"
 write_run_manifest() {
   GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
 }
-write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 STATUS_STAGE=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$STATUS_STAGE/run_status.tsv"
 publish_progress() {
@@ -818,6 +817,10 @@ write_secondary_findings_opt_in() (
     return 1
   fi
 )
+# The manifest names the databases and images this run uses. It is written only now, after every check that can stop
+# the run (input, TOOLS, DV_GPU's GPU): a run stopped by one keeps the last run's manifest beside its results and status,
+# so og recheck still sees a newer installed release (ClinVar) as pending.
+write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 # Every step that will run, before it starts: 'planned' until its result row (og run state shows the run as it goes).
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
 OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
