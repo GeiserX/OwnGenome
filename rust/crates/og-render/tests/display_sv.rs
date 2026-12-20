@@ -293,14 +293,17 @@ fn each_class_4_5_sv_shows_its_genotype() {
     ] {
         assert!(txt.contains(want), "the text report lacks {want:?}:\n{txt}");
     }
-    // For a man, a diploid call on X outside the PARs is one copy; inside
-    // PAR1 it stays homozygous, and a haploid call on an autosome is not
-    // hemizygous.
+    // For a man, a diploid call on X wholly outside the PARs is one copy;
+    // inside PAR1, or ending inside PAR2, it stays homozygous; two different
+    // alt alleles keep the caller's distinction; and a haploid call on an
+    // autosome is not hemizygous.
     let (txt, _) = reports(&annotsv_as(
         "male",
         &[
             &gt_row("chrX:50000000-50010000", r#""1/1""#),
             &gt_row("chrX:1000000-1005000", r#""1/1""#),
+            &gt_row("chrX:155700000-155800000", r#""1/1""#),
+            &gt_row("chrX:60000000-60010000", r#""1/2""#),
             &gt_row("chr7:1000-5000", r#""1""#),
         ],
         &[],
@@ -308,6 +311,8 @@ fn each_class_4_5_sv_shows_its_genotype() {
     for want in [
         "chrX:50000000-50010000  class 4  genotype: hemizygous (1/1)  G1",
         "chrX:1000000-1005000  class 4  genotype: homozygous (1/1)  G1",
+        "chrX:155700000-155800000  class 4  genotype: homozygous (1/1)  G1",
+        "chrX:60000000-60010000  class 4  genotype: two different alt alleles (1/2)  G1",
         "chr7:1000-5000  class 4  genotype: one allele called (1)  G1",
     ] {
         assert!(txt.contains(want), "the text report lacks {want:?}:\n{txt}");
