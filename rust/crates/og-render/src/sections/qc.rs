@@ -100,10 +100,6 @@ pub fn read_count_text(d: &Section<'_>) -> Result<String, Malformed> {
 
 /// FREEMIX with its verdict, as both reports print it.
 pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
-    freemix_text_with_note(q, false)
-}
-
-fn freemix_text_with_note(q: &Section<'_>, note_relative: bool) -> Result<String, Malformed> {
     let freemix = q.get("freemix")?;
     let contamination = q.get("contamination")?;
     let warned = is_str(contamination, "warn");
@@ -137,12 +133,10 @@ fn freemix_text_with_note(q: &Section<'_>, note_relative: bool) -> Result<String
     };
     let mut result = if warned {
         format!("{freemix} (above {warn}: possible contamination, see docs/33-sample-qc.md{few})")
-    } else if note_relative {
+    } else {
         // VerifyBamID2 models the other person from population allele
         // frequencies, so DNA from a relative reads lower than it is.
         format!("{freemix} (warning above {warn}; a relative's DNA reads lower than it is{few})")
-    } else {
-        format!("{freemix} (warning above {warn}{few})")
     };
     if warned && let Some(reason) = uncertainty {
         result += ". The estimate is uncertain";
@@ -252,7 +246,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         }
         w.push(format!(
             "  Contamination (VerifyBamID2 FREEMIX): {}",
-            freemix_text_with_note(&sqc, true)?
+            freemix_text(&sqc)?
         ));
         if let Some(result) = identity_uncertainty(&sqc)? {
             w.push(format!("  Sample identity: {result}"));
