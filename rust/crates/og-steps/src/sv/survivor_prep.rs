@@ -24,7 +24,10 @@
 //! - for `--caller delly`, a DEL or DUP longer than [`DEPTH_MIN_SIZE`] bp
 //!   whose read depth (FORMAT `RDCN`) does not show the change, step 05's
 //!   rule ([`depth_contradicts`]), with the normal copies on chrX and chrY
-//!   set by `--sex` and `--par-bed` as there.
+//!   set by `--sex` and `--par-bed` as there. As in step 05, the RDCN is
+//!   first corrected for controls a contig end cut short or reference gaps
+//!   ([`Rdcn::from_format_corrected`]), with the contig lengths of the
+//!   input's `##contig` lines.
 //!
 //! An insertion has no orientation. Delly writes `CT=NtoN` on its
 //! insertions, which SURVIVOR 1.0.7 reads as `++` strands, while an
@@ -40,6 +43,7 @@
 //! through; a header without `GT` or without the CNVpytor tags is read the
 //! same as one with them. A summary line goes to stderr.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufRead, BufWriter, Write};
 
@@ -49,7 +53,8 @@ use og_pedigree::Par;
 
 use super::add_callers::{MAX_EVAL, MAX_Q0};
 use super::{
-    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, first_gt, info_value,
+    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, contig_length, delly_par, depth_contradicts, first_gt,
+    info_value,
 };
 
 const USAGE: &str =
@@ -101,9 +106,12 @@ impl Default for DellyDepth {
 
 /// Whether a Delly record is a DEL or DUP of more than [`DEPTH_MIN_SIZE`]
 /// bp whose RDCN does not show the change ([`depth_contradicts`], as step
-/// 05's `og sv add-callers` reads it). Another type, or a POS or END that
-/// is not a whole number, is not checked.
-pub fn delly_depth_contradicts(fields: &[&str], d: &DellyDepth) -> bool {
+/// 05's `og sv add-callers` reads it). The RDCN is the one corrected with
+/// `chrom_len`, the record's contig length from the header
+/// ([`Rdcn::from_format_corrected`]); without it, the value Delly wrote.
+/// Another type, or a POS or END that is not a whole number, is not
+/// checked.
+pub fn delly_depth_contradicts(fields: &[&str], d: &DellyDepth, chrom_len: Option<i64>) -> bool {
     let info = fields[7];
     let t = info_value(info, "SVTYPE");
     let kind = if t.starts_with("DUP") || fields[4].starts_with("<DUP") {
@@ -129,7 +137,7 @@ pub fn delly_depth_contradicts(fields: &[&str], d: &DellyDepth) -> bool {
     } else {
         (Vec::new(), Vec::new())
     };
-    let rdcn = Rdcn::from_format(&keys, &vals);
+    let rdcn = Rdcn::from_format_corrected(&keys, &vals, fields[0], s, e, chrom_len);
     let in_par = delly_par(fields[0], s, e, |chrom, pos| d.par.contains(chrom, pos));
     depth_contradicts(kind, fields[0], e - s, rdcn, d.sex, in_par)
 }
@@ -284,6 +292,8 @@ pub fn prep_with(
     let mut c = Counts::default();
     let mut sites = false;
     let mut has_gt = false;
+    // The header's contig lengths, for Delly's corrected RDCN.
+    let mut lens: HashMap<String, i64> = HashMap::new();
     for (i, line) in input.lines().enumerate() {
         let line = line.map_err(|e| Error::Read(path.to_owned(), e))?;
         let line = line.trim_end_matches('\r');
@@ -292,6 +302,9 @@ pub fn prep_with(
         }
         if line.starts_with("##") {
             has_gt |= line.starts_with("##FORMAT=<ID=GT,");
+            if let Some((id, len)) = contig_length(line) {
+                lens.insert(id.to_owned(), len);
+            }
             writeln!(out, "{line}").map_err(w)?;
             continue;
         }
@@ -309,8 +322,10 @@ pub fn prep_with(
             return Err(Error::Short(path.to_owned(), i + 1));
         }
         c.records += 1;
-        let why = verdict(&f, cnvpytor)
-            .or_else(|| (delly && delly_depth_contradicts(&f, depth)).then_some(NoVote::Depth));
+        let why = verdict(&f, cnvpytor).or_else(|| {
+            (delly && delly_depth_contradicts(&f, depth, lens.get(f[0]).copied()))
+                .then_some(NoVote::Depth)
+        });
         match why {
             Some(NoVote::Filter) => c.filter += 1,
             Some(NoVote::SampleFilter) => c.sample_filter += 1,

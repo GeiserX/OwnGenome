@@ -1581,6 +1581,36 @@ fn a_long_delly_deletion_at_normal_depth_does_not_vote_by_default() {
     assert_eq!(c.depth, 1);
 }
 
+/// Step 05 reads Delly's RDCN corrected for controls a contig end cut
+/// short (`Rdcn::from_format_corrected`), so prep must too: a 30 Mb
+/// deletion 1 Mb from the start of a 100 Mb contig is written RDCN 2 (no
+/// loss) but corrects to 1, and step 05 keeps it.
+#[test]
+fn a_delly_deletion_whose_clipped_controls_hid_the_loss_keeps_its_vote() {
+    let head = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100000000>\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n";
+    let rec = "chr1\t1000000\tCLIPPED_DEL\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=31000000\tGT:RCL:RC:RCR:RDCN\t0/1:100000:1500000:1500000:2\n";
+    assert_eq!(
+        corrected(
+            "chr1",
+            1_000_000,
+            31_000_000,
+            Some(100_000_000),
+            [100_000, 1_500_000, 1_500_000, 2]
+        ),
+        Rdcn::Copies(1),
+        "step 05 reads 1 copy"
+    );
+    let (out, c) = prep_text(&format!("{head}{rec}"), "delly");
+    assert_eq!(ids(&out), ["CLIPPED_DEL"], "{c}");
+    assert_eq!(c.depth, 0);
+    // Without the contig length nothing can be corrected: the written 2
+    // copies set it aside, as step 05 would.
+    let head = head.replace("##contig=<ID=chr1,length=100000000>\n", "");
+    let (out, c) = prep_text(&format!("{head}{rec}"), "delly");
+    assert!(ids(&out).is_empty(), "{out}");
+    assert_eq!(c.depth, 1);
+}
+
 #[test]
 fn survivor_prep_cli_writes_the_file_and_refuses_bad_input() {
     let d = scratch("svprep");
