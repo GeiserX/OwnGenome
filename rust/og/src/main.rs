@@ -85,7 +85,7 @@ Pipeline helpers (the steps run these):
   og sv consensus-check [args]
   og pgx cpic-report|step36-outside [args]
   og pgx refblock-fill|mito-merge [args]
-  og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]
+  og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check|pypgx-depth [args]
   og pgx outside-calls|hla-concordance|pypgx-summary [args]
   og paraphase check-bam|table [args]
   og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits|ref-check [args]
@@ -158,7 +158,7 @@ All the docs: https://geiserx.github.io/OwnGenome/
 /// the start of their line in [`USAGE`]. A build without the `bam` feature
 /// marks their lines with [`NO_BAM_MARK`] in its help.
 const BAM_ONLY: &[&str] = &[
-    "pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check",
+    "pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check|pypgx-depth",
     "str motif",
     "cdna check",
     "cdna scan",
@@ -518,6 +518,14 @@ fn main() -> ExitCode {
             Some("outside-calls") => io(og_steps::pgx_rules::outside_calls_cli, &rest[1..]),
             Some("hla-concordance") => io(og_steps::pgx_rules::hla_concordance_cli, &rest[1..]),
             Some("pypgx-summary") => io(og_steps::pypgx_summary::cli, &rest[1..]),
+            #[cfg(feature = "bam")]
+            Some("pypgx-depth") => ExitCode::from(og_bam::pypgx_depth::cli(
+                &rest[1..],
+                &mut std::io::stdout().lock(),
+                &mut std::io::stderr().lock(),
+            )),
+            #[cfg(not(feature = "bam"))]
+            Some("pypgx-depth") => no_bam("pgx pypgx-depth"),
             Some(other) => match other.strip_prefix("cyp2d6-") {
                 #[cfg(feature = "bam")]
                 Some(verb) => ExitCode::from(og_bam::cyp2d6::cli(

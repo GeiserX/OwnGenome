@@ -18,6 +18,8 @@
 #                       Mark a CYP2D6 call when the depth check fails. A
 #                       caller that stops after writing its result leaves no
 #                       call where step 36 reads it
+#   step 32             runs og pgx pypgx-depth on the other bam genes from
+#                       its output directory and gives the summary its table
 #   step 27             passes step 36's table, even a missing one, to the
 #                       parser when PharmCAT's report has outside calls, so
 #                       outside calls step 36 no longer confirms get no
@@ -187,6 +189,15 @@ grep -Fq -- "-v ${REPO_ROOT}/bin:/pgp-bin:ro -w /genome/sample1/pypgx/cyp2d6_dep
 [ "$(awk -F'\t' '$1 == "CYP2D6" {print $2 "|" $6}' "$SUMMARY" 2>/dev/null)" = "Indeterminate|no call (CYP2D6 depth check)" ] \
   || fail "step 32 did not mark CYP2D6 Indeterminate after a failed depth check: $(cat "$SUMMARY" 2>/dev/null)"
 [ ! -e "${SUMMARY}.partial" ] || fail "step 32 left its partial summary behind"
+DEPTH_TSV="${G}/sample1/pypgx/sample1_pypgx_depth_check.tsv"
+grep -Fq -- "-w /genome/sample1/pypgx ${OG_IMAGE} /pgp-bin/og pgx pypgx-depth --bam /genome/sample1/aligned/sample1_sorted.bam --genes " <<<"$RUNS" \
+  || fail "step 32 did not run og pgx pypgx-depth from its output directory in OG_IMAGE: ${RUNS}"
+output_lacks pypgx-unreliable 'depth check of the bam genes failed'
+[ "$(head -n 1 "$DEPTH_TSV" 2>/dev/null)" = "$(printf 'gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1')" ] \
+  && awk -F'\t' 'NR > 1 {n++; if ($2 != "ok" || $1 == "CYP2D6") bad = 1} END {exit bad || !n}' "$DEPTH_TSV" \
+  || fail "step 32 did not leave the depth check of its bam genes, every gene but CYP2D6 ok: $(cat "$DEPTH_TSV" 2>/dev/null)"
+grep -Fq -- "--depth-check /genome/sample1/pypgx/sample1_pypgx_depth_check.tsv" <<<"$RUNS" \
+  || fail "step 32 did not give its summary the depth check of the bam genes: ${RUNS}"
 touch "${CASE_WORK}/interrupt"
 run_rc pypgx-interrupted "${SCRIPTS}/32-pypgx.sh" sample1
 [ "$RC" -ne 0 ] || fail "step 32 exited 0 when its summary failed"
