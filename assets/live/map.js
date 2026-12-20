@@ -651,13 +651,20 @@
       var inView = fs.filter(function (r) { return r.e > v[0] && r.s < v[1] && drawsAt('findings', r, lvl); });
       if (!inView.length) {
         var nr = nearest(), words0 = emptyStretch(fs.length > 0, ch, v);
-        var lines = laneLines(words0, plotW() - 8);
-        lines.forEach(function (t, i) { laneWords(ctx, t, g + 4, L.fy + (lines.length > 1 ? 10 + 14 * i : 16)); });
+        // One line sits mid-lane and two keep their 14 px rows. Three or more share the lane's height with
+        // the Nearest offer's row below them, at least 12 px apart, so the last line and the offer stay
+        // inside the findings lane; words past the lines that fit end in an ellipsis (the text under the
+        // map has them all).
+        var room = L.fh - (nr ? 32 : 14), lines = laneLines(words0, plotW() - 8, Math.max(2, 1 + Math.floor(room / 12)));
+        var n = lines.length, step = n > 2 ? Math.min(14, room / (n - 1)) : 14;
+        var lineY = function (i) { return L.fy + (n === 1 ? 16 : (n > 2 ? 8 : 10) + step * i); };
+        lines.forEach(function (t, i) { laneWords(ctx, t, g + 4, lineY(i)); });
         if (nr) {
-          // The way to the nearest finding, on the side it lies: the same button as the margin's.
+          // The way to the nearest finding, on the side it lies: the same button as the margin's. It has its
+          // own row under the words, so on the right it only has to fit the lane, not to clear the words.
           var t = nr.words, font = '500 11.5px ' + SANS, tw = measure(font, t);
-          var ww = Math.max.apply(null, lines.map(function (x) { return measure('italic 11.5px ' + SANS, x); }));
-          var tx = nr.side < 0 ? g + 4 : Math.max(g + ww + 18, g + plotW() - tw - 4), ty = L.fy + (lines.length > 1 ? 40 : 34);
+          var tx = nr.side < 0 ? g + 4 : Math.max(g + 4, g + plotW() - tw - 4);
+          var ty = n === 1 ? L.fy + 34 : n === 2 ? L.fy + 40 : Math.min(lineY(n - 1) + 15, L.fy + L.fh - 9);
           ctx.textBaseline = 'middle';
           label(ctx, t, tx, ty, font, BRASS);
           hits.push({ kind: 'nearest', x0: tx - 4, x1: tx + tw + 4, y0: ty - 9, y1: ty + 9 });
@@ -876,13 +883,20 @@
       }
       return (onChrom ? 'No report marker in this stretch.' : noFindingHere()) + ' ' + unknown;
     }
-    // A lane's words on one line, or on two at a word break when the lane is too narrow for one.
-    function laneLines(text, maxW) {
-      var font = 'italic 11.5px ' + SANS;
-      if (measure(font, text) <= maxW) { return [text]; }
-      var w = text.split(' '), a = w.shift();
-      while (w.length && measure(font, a + ' ' + w[0]) <= maxW) { a += ' ' + w.shift(); }
-      return w.length ? [a, w.join(' ')] : [a];
+    // A lane's words on as many lines as the lane's width needs, at most `most`, broken between words.
+    // Every line is measured. When the words need more lines, the last one shown ends in an ellipsis.
+    function laneLines(text, maxW, most) {
+      var font = 'italic 11.5px ' + SANS, fits = function (t) { return measure(font, t) <= maxW; };
+      if (fits(text)) { return [text]; }
+      var w = text.split(' '), out = [], a = w.shift();
+      w.forEach(function (x) {
+        if (fits(a + ' ' + x)) { a += ' ' + x; } else { out.push(a); a = x; }
+      });
+      out.push(a);
+      if (out.length <= most) { return out; }
+      var last = out.slice(most - 1).join(' ').split(' ');
+      while (last.length > 1 && !fits(last.join(' ') + '…')) { last.pop(); }
+      return out.slice(0, most - 1).concat([last.join(' ') + '…']);
     }
     function closedAny() { return M.closable.some(function (id) { return stateOf(id) === 'closed'; }); }
     function layerWords(lay) {
