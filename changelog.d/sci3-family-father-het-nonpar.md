@@ -1,0 +1,1 @@
+- The family report no longer reads a father's call with two different alleles on chrX or chrY outside the pseudoautosomal regions (he has one X and one Y) as two alleles he can pass on: on a son's Y the site is left out, and on a daughter's X the father's allele is not filled in, so it no longer hides a de novo candidate or phases a compound-heterozygous pair.
