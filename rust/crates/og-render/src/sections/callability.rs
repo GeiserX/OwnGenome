@@ -161,7 +161,7 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         let status = OwnerStatus::from_row(g.v);
         let group = match status {
             OwnerStatus::Ran => &mut ran,
-            OwnerStatus::NotRun | OwnerStatus::Earlier => &mut not_ran,
+            OwnerStatus::NotRun | OwnerStatus::NoCall | OwnerStatus::Earlier => &mut not_ran,
             OwnerStatus::Unknown => &mut unknown,
         };
         group.push(owned_gene(&g, min, status)?);

@@ -474,6 +474,29 @@ fn owner_status(
     OwnerStatus::Ran
 }
 
+/// A KIR gene's owner status: a KIR table that ran but holds no allele for
+/// the gene (T1K found too few reads, or typed other genes) is no call for
+/// it, never "ran". `typed` keeps the table's typed genes, read once.
+fn kir_status(
+    gene: &str,
+    status: OwnerStatus,
+    file: Option<&std::path::Path>,
+    typed: &mut Option<std::collections::HashSet<String>>,
+) -> OwnerStatus {
+    if status != OwnerStatus::Ran {
+        return status;
+    }
+    let typed = typed.get_or_insert_with(|| {
+        file.and_then(|f| super::group_c::kir_typed_genes(&f.to_string_lossy()).ok())
+            .unwrap_or_default()
+    });
+    if typed.contains(gene) {
+        OwnerStatus::Ran
+    } else {
+        OwnerStatus::NoCall
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Callability {
     pub min_depth: i128,
@@ -808,6 +831,7 @@ impl Callability {
         };
         let on_exons = exome && exon_table.is_some();
         let mut genes = Vec::with_capacity(catalog.len());
+        let mut kir_typed = None;
         for r in catalog {
             let (reading, worst_exon) = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
                 (Reading::NotOnReference, None)
@@ -841,9 +865,12 @@ impl Callability {
             };
             let owner = (r.owner != ".").then(|| r.owner.clone());
             let owner_run = match (folder, sample) {
-                (Some(dir), Some(s)) => owner_file(r, dir, s, index).map(|(step, file)| OwnerRun {
-                    step,
-                    status: owner_status(step, file.as_deref(), run.as_ref(), index),
+                (Some(dir), Some(s)) => owner_file(r, dir, s, index).map(|(step, file)| {
+                    let mut status = owner_status(step, file.as_deref(), run.as_ref(), index);
+                    if r.owner == "kir" {
+                        status = kir_status(&r.gene, status, file.as_deref(), &mut kir_typed);
+                    }
+                    OwnerRun { step, status }
                 }),
                 _ => None,
             };

@@ -12360,7 +12360,7 @@
       "gene": "KIR2DL2",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12371,7 +12371,7 @@
       "gene": "KIR2DL5A",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12382,7 +12382,7 @@
       "gene": "KIR2DL5B",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12393,7 +12393,7 @@
       "gene": "KIR2DS1",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12404,7 +12404,7 @@
       "gene": "KIR2DS2",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12415,7 +12415,7 @@
       "gene": "KIR2DS3",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12426,7 +12426,7 @@
       "gene": "KIR2DS5",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -12437,7 +12437,7 @@
       "gene": "KIR3DS1",
       "owner": "kir",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],

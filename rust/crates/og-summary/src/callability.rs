@@ -59,6 +59,9 @@ pub enum OwnerStatus {
     Ran,
     /// The caller left no result.
     NotRun,
+    /// The caller ran and gave this gene no call (step 08's KIR pass typed
+    /// no allele for it).
+    NoCall,
     /// The saved result predates this run.
     Earlier,
     /// An older summary or an unrecognized status gives no run evidence.
@@ -75,6 +78,7 @@ impl OwnerStatus {
             Some(Value::Str(status)) => match status.as_str() {
                 "ran" => Self::Ran,
                 "not run" => Self::NotRun,
+                "gave no call" => Self::NoCall,
                 "from an earlier run" => Self::Earlier,
                 _ => Self::Unknown,
             },
@@ -86,6 +90,7 @@ impl OwnerStatus {
         match self {
             Self::Ran => "ran",
             Self::NotRun => "not run",
+            Self::NoCall => "gave no call",
             Self::Earlier => "from an earlier run",
             Self::Unknown => "unknown",
         }
@@ -105,7 +110,9 @@ impl OwnerCounts {
         for row in rows {
             match OwnerStatus::from_row(row) {
                 OwnerStatus::Ran => counts.ran += 1,
-                OwnerStatus::NotRun | OwnerStatus::Earlier => counts.no_result += 1,
+                OwnerStatus::NotRun | OwnerStatus::NoCall | OwnerStatus::Earlier => {
+                    counts.no_result += 1;
+                }
                 OwnerStatus::Unknown => counts.unknown += 1,
             }
         }
