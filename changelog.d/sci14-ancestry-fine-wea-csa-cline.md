@@ -1,0 +1,1 @@
+- Step 26b's report, the HTML and live caveat and the docs now say that West Eurasia and Central and South Asia lie on a cline, so a split between them is weak evidence (72% of bases painted right in the benchmark's 50/50 mix), instead of calling every continental group well apart.
