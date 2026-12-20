@@ -4154,3 +4154,79 @@ fn a_named_carrier_finding_keeps_its_call_stars_and_the_confirm_sentence() {
         assert!(summary.contains(words), "{words}: {summary}");
     }
 }
+
+#[test]
+fn a_contradicted_cyp2d6_call_withdraws_joint_guidance_from_cyp2c19() {
+    // The report's amitriptyline recommendation names CYP2C19 and CYP2D6
+    // (*1/*3) together. When step 36 contradicts PharmCAT's CYP2D6 call,
+    // that call is left out, and the CYP2C19 fact must not carry the
+    // guidance PharmCAT chose with it either.
+    let called = full_sections().replace(
+        r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+        r#"{"gene":"CYP2D6","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#,
+    );
+    let drugs = |b: &Built| -> Vec<String> {
+        let f = fact(b, "pgx", "CYP2C19")[0];
+        arr(f, "drug_guidance")
+            .iter()
+            .filter(|g| st(g, &["source"]) == "CPIC")
+            .map(|g| st(g, &["drug"]).to_owned())
+            .chain(arr(f, "limitations").iter().filter_map(|l| match l {
+                Value::Str(t) if t.starts_with("CPIC guidance for amitriptyline") => {
+                    Some("amitriptyline".to_owned())
+                }
+                _ => None,
+            }))
+            .collect()
+    };
+    let agreed = r#"{"calls":{"PharmCAT":"*1/*3","pypgx":"*1/*3","Cyrius":"*1/*3"},"agree":true,
+        "consensus":{"result":"*1/*3","passed_to_pharmcat":true,"reason":"x","source":null},"probable":null}"#;
+    let dir = folder_with("d6-joint-agreed", &called, agreed);
+    let ok = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(
+        drugs(&ok).iter().any(|d| d == "amitriptyline"),
+        "control: a confirmed CYP2D6 keeps the joint guidance: {:?}",
+        drugs(&ok)
+    );
+    for (name, block) in [
+        (
+            "d6-joint-disagree",
+            r#"{"calls":{"PharmCAT":"*1/*3","pypgx":"*1/*3","Cyrius":"*1/*1"},"agree":false,
+            "consensus":{"result":"indeterminate","passed_to_pharmcat":false,"reason":"x","source":null},"probable":null}"#,
+        ),
+        (
+            "d6-joint-other",
+            r#"{"calls":{"PharmCAT":"*1/*3","pypgx":"*1/*4","Cyrius":"*1/*4"},"agree":true,
+            "consensus":{"result":"*1/*4","passed_to_pharmcat":true,"reason":"x","source":null},"probable":null}"#,
+        ),
+    ] {
+        let dir = folder_with(name, &called, block);
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        assert!(fact(&b, "pgx", "CYP2D6").is_empty(), "{name}");
+        assert!(
+            !drugs(&b).iter().any(|d| d == "amitriptyline"),
+            "{name}: a contradicted CYP2D6 withdraws amitriptyline from CYP2C19: {:?}",
+            drugs(&b)
+        );
+        // Guidance that names CYP2C19 alone stays.
+        assert!(!fact(&b, "pgx", "CYP2C19").is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn the_consensus_confirms_a_cyp2d6_call_spelled_with_tandem_copies() {
+    // PharmCAT's row writes the tandem copies one by one, step 36 (pypgx)
+    // writes them with a count: the same call, so it is confirmed, not left
+    // out as a conflict.
+    let called = full_sections().replace(
+        r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+        r#"{"gene":"CYP2D6","diplotype":"*1/*36+*36+*10","phenotype":"Normal Metabolizer","status":"normal"}"#,
+    );
+    let same = r#"{"calls":{"PharmCAT":"*1/*36+*36+*10","pypgx":"*1/*36x2+*10","Cyrius":"*1/*36+*36+*10"},"agree":true,
+        "consensus":{"result":"*1/*36x2+*10","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
+    let dir = folder_with("d6-tandem", &called, same);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6 = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(d6.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
+    assert_eq!(st(d6[0], &["confidence", "level"]), "high", "{:?}", d6[0]);
+}
