@@ -633,10 +633,10 @@ fn read_stream(path: &str, shown: &str, span: Span, note: &mut dyn Write) -> Res
     let mut line = String::new();
     let mut checked = false;
     let mut check = |header: &[String]| -> Result<(), Error> {
-        if !check_build(path, header)? {
+        if !check_build(shown, header)? {
             let _ = writeln!(
                 note,
-                "NOTE: the header of {path} does not give GRCh38's chromosome lengths, so its build is not verified; lookup reads its positions as GRCh38."
+                "NOTE: the header of {shown} does not give GRCh38's chromosome lengths, so its build is not verified; lookup reads its positions as GRCh38."
             );
         }
         Ok(())
