@@ -1,0 +1,1 @@
+- The WES guide now names tools that lift a capture BED from GRCh37 to GRCh38: UCSC liftOver, or Picard LiftOverIntervalList with BedToIntervalList and IntervalListToBed around it. It named Picard LiftoverVcf, which reads only VCF. It also says to compare the lifted BED's target count and covered bases with the original and to review the targets that failed to map.
