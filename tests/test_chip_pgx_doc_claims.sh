@@ -8,12 +8,12 @@
 #     non-normal gets the status incomplete; a non-normal call keeps its
 #     status and its drug list;
 #   - the Nextflow PHARMCAT_PREPROCESS process (modules/local/pharmcat/main.nf)
-#     does not publish <sample>.missing_pgx_var.vcf, so the guide must say
-#     where a Nextflow user finds it.
+#     publishes <sample>.missing_pgx_var.vcf to <outdir>/<sample>/pharmcat/,
+#     so the guide must name that folder for a Nextflow user.
 #
 # Checks:
 #   1. the code still behaves as the guide says (mark string, status rule,
-#      file not among the process outputs);
+#      file published to the pharmcat folder);
 #   2. the guide says a non-normal call keeps its drug list, has no blanket
 #      "marked incomplete" claim, and names the Nextflow location;
 #   3. a planted blanket claim fails;
@@ -43,10 +43,10 @@ fi
 preprocess=$(awk '/^process PHARMCAT_PREPROCESS/,/^}/' "$MODULE")
 if [ -z "$preprocess" ]; then
   fail "modules/local/pharmcat/main.nf has no PHARMCAT_PREPROCESS process"
-elif printf '%s\n' "$preprocess" | grep 'missing_pgx_var' > /dev/null; then
-  fail "PHARMCAT_PREPROCESS now names missing_pgx_var: update the guide's Nextflow location"
+elif printf '%s\n' "$preprocess" | grep 'publishDir' | grep 'pharmcat' | grep 'missing_pgx_var' > /dev/null; then
+  pass "PHARMCAT_PREPROCESS publishes missing_pgx_var.vcf to <outdir>/<sample>/pharmcat/"
 else
-  pass "PHARMCAT_PREPROCESS does not publish missing_pgx_var.vcf"
+  fail "PHARMCAT_PREPROCESS no longer publishes missing_pgx_var.vcf to the pharmcat folder: update the guide's Nextflow location"
 fi
 
 # check_guide FILE: prints each problem; returns 1 when there is one.
@@ -63,7 +63,7 @@ check_guide() {
     echo "${f}: the step 27 row and limitation 3 must both say a non-normal call keeps its drug list"
     rc=1
   fi
-  if ! grep -qE 'PHARMCAT_PREPROCESS` task leaves it in its work directory' "$f"; then
+  if ! grep -qF 'PHARMCAT_PREPROCESS` task copies it to `<outdir>/<sample>/pharmcat/`' "$f"; then
     echo "${f}: no Nextflow location for missing_pgx_var.vcf"
     rc=1
   fi
@@ -84,7 +84,7 @@ else
   pass "control: a planted blanket incomplete claim fails: ${out}"
 fi
 
-sed 's/PHARMCAT_PREPROCESS` task leaves it in its work directory/PHARMCAT_PREPROCESS` task writes it/' "$GUIDE" > "${WORK}/guide.md"
+sed 's|PHARMCAT_PREPROCESS` task copies it to `<outdir>/<sample>/pharmcat/`|PHARMCAT_PREPROCESS` task leaves it in its work directory|' "$GUIDE" > "${WORK}/guide.md"
 if out=$(check_guide "${WORK}/guide.md"); then
   fail "control: a guide without the Nextflow location passed"
 else
