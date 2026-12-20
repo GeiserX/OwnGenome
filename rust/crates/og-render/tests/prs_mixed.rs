@@ -1,6 +1,6 @@
-//! A sample whose genetic ancestry sits between two groups (`mixed`, with
-//! `second_population`, from og summary collect) is ranked among the first
-//! group only. Both reports, and the live site (which reads the same note),
+//! A sample the ancestry classifier gave two groups 0.2 or more (`mixed`,
+//! with `second_population`, from og summary collect) is ranked among the
+//! first group only. Both reports, and the live site (which reads the same note),
 //! name the two groups, as step 25's own note does. A low-confidence match
 //! that is not between two groups keeps the short caveat.
 
@@ -11,7 +11,7 @@ use og_render::sections::prs;
 use og_render::{html, text};
 use pycompat::json::{Value, loads};
 
-const BETWEEN: &str = "the genetic ancestry sits between EUR and AFR, and the percentile ranks it among EUR samples only";
+const BETWEEN: &str = "the ancestry classifier gave both EUR and AFR a probability of 0.2 or more, which can mean the genetic ancestry lies between them or that no reference group matches it well, and the percentile ranks it among EUR samples only";
 const SHORT: &str = "The ancestry match is low-confidence: read the percentile with care.";
 
 /// The golden summary (population EUR, mixed True, second_population AFR)
@@ -39,6 +39,8 @@ fn a_sample_between_two_groups_is_named_between_them() {
     for r in [text::report(&s).unwrap(), html::report(&s).unwrap(), note] {
         assert!(r.contains(BETWEEN), "{r}");
         assert!(!r.contains(SHORT), "{r}");
+        // A split classifier vote is not a place between two groups.
+        assert!(!r.contains("sits between"), "{r}");
     }
 }
 
