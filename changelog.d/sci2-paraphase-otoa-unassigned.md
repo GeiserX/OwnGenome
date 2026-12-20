@@ -1,0 +1,1 @@
+- The HiFi report no longer gives an exact OTOA or GBA1 copy number when Paraphase left a haplotype it could not place on the gene or its pseudogene. The copy number now reads `at least N` with the status `lower bound`, and the detail says the count is not exact. A count with every haplotype placed is still called.
