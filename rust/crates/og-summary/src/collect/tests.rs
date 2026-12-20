@@ -686,6 +686,7 @@ fn stale_sample_qc_does_not_supply_declared_sex() {
         data: Some(Data::SampleQc(SampleQc {
             rows,
             karyotype: None,
+            sparse_y: false,
         })),
     };
     assert_eq!(qc_declared(&[section]), None);
