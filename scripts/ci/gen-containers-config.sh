@@ -275,7 +275,7 @@ render_gpu() {
       printf "    withName: %s%s%s { container = %s%s%s }\n", q, f[1], q, q, val[f[2]], q
     }
     END { exit bad }
-  ' <(printf '%s\n' "$values") <(awk 'NF == 2' <<<"$GPU_TABLE" | sort)
+  ' <(printf '%s\n' "$values") <(awk 'NF == 2' <<<"$GPU_TABLE" | sort) || return
   echo '}'
 }
 
@@ -384,6 +384,13 @@ self_test() {
   sed -i.bak -E 's|^(DEEPVARIANT_GPU_IMAGE="[^"]*:)[^"]*"|\19.99-gpu"|' "${tmp}/stale-gpu/versions.env"
   expect stale-gpu "^\+    withName: 'DEEPVARIANT' \{ container = '[^']*:9\.99-gpu' \}"
   expect stale-gpu '^FAIL: conf/gpu_containers.config does not match'
+
+  # The GPU image gone from versions.env with its selector: the rendered file
+  # then matches the committed one, so only the renderer's error can fail it.
+  copy gpu-unset
+  sed -i.bak '/^DEEPVARIANT_GPU_IMAGE=/d' "${tmp}/gpu-unset/versions.env"
+  sed -i.bak "/withName: 'DEEPVARIANT'/d" "${tmp}/gpu-unset/conf/gpu_containers.config"
+  expect gpu-unset '^ERROR: DEEPVARIANT_GPU_IMAGE \(process DEEPVARIANT\) is not set in versions\.env'
 
   # A GPU image for a process that is gone.
   copy gpu-stray

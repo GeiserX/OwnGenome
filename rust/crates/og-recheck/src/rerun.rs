@@ -184,6 +184,26 @@ fn known(switches: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Switches newer than some run logs, whose default an older run had
+/// without naming them in `meta switches`: `INPUT` (automatic input
+/// selection) and `DV_GPU` (DeepVariant on the CPU). A replay drops them
+/// whatever the log names, so the replaying shell cannot turn them on for a
+/// run that never had them.
+const NEWER_SWITCHES: &[&str] = &["INPUT", "DV_GPU"];
+
+/// The variables a replay drops from its environment before it sets the
+/// recorded command's own assignments: every switch the run read
+/// (`meta switches`), and [`NEWER_SWITCHES`].
+pub(crate) fn dropped_env(switches: &str) -> Vec<&str> {
+    let mut names = known(switches);
+    for name in NEWER_SWITCHES {
+        if !names.contains(name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 /// One shell word of a recorded command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -497,9 +517,7 @@ pub fn rerun(
     append_log(log, &[[&started, "rerun-start", "", "", &cmd]])?;
     let mut c = Command::new("bash");
     c.arg(&call.script).args(&call.args).current_dir(&call.dir);
-    // Run logs older than this switch use automatic input selection.
-    c.env_remove("INPUT");
-    for name in known(&switches) {
+    for name in dropped_env(&switches) {
         c.env_remove(name);
     }
     for (name, value) in &call.env {
