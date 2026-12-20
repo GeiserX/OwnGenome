@@ -1,0 +1,10 @@
+consumer	export-bgzf	out/S_consumer_export.tsv	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-bgzf	stderr	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-hole	out/S_consumer_export.tsv	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-hole	stderr	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-male	out/S_consumer_export.tsv	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-male	stderr	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-male-no-par	out/S_consumer_export.tsv	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-male-no-par	stderr	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-synthetic	out/S_consumer_export.tsv	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
+consumer	export-synthetic	stderr	#1952: sci8: --sex male counts the heterozygous non-PAR chrX calls it makes -- (male_chrx_het_dropped) and warns on stderr
