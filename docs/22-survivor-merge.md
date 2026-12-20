@@ -53,8 +53,10 @@ The Nextflow pipeline (`survivor_merge` in `--tools`, with at least two of `mant
 ## Command
 
 ```bash
-./scripts/22-survivor-merge.sh your_name
+./scripts/22-survivor-merge.sh your_name [male|female]
 ```
+
+The sex is optional. It sets the normal copy number of chrX and chrY outside the PARs for Delly's read-depth rule (below). Without it, one or two copies there both count as normal.
 
 ## What the Script Does Internally
 
@@ -78,6 +80,8 @@ SURVIVOR counts a caller as support for every record of its input. A record goes
 | sample filter `FT` other than `PASS` or `.` (Delly's per-sample `LowQual`) | no | the caller filtered it for this sample |
 | genotype with a called allele and no ALT (`0/0` phased or not, haploid `0`, `0/.`) | no | the caller tested the site and found the reference |
 | a CNVpytor call with e-value (`pytorP1`) 0.01 or more, `q0` (`pytorQ0`) 0.5 or more, or either value missing | no | CNVpytor's quality rule, the one step 5 applies when it adds CNVpytor's calls ([step 18](18-cnvpytor.md#filtering)) |
+| a Delly deletion or duplication longer than 1,000 bp whose read depth (`RDCN`) does not show the change | no | the read-depth rule step 5 applies when it adds Delly's calls, with the sex and `assets/par_grch38.bed` |
+| a Manta call that step 15's depth filter (duphold) removed | no | Manta votes with `duphold/<sample>_sv_filtered.vcf.gz`, the list step 5 annotates, when it exists and is not older than Manta's calls; in Nextflow, when `duphold` runs |
 
 Delly genotypes every site it reports, so a PASS Delly record with `0/0` is common. Before this rule, such a record next to a Manta call read as two callers.
 
