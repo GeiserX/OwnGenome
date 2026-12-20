@@ -1,0 +1,1 @@
+- The Exomiser guide now names all three inputs of the Exomiser score: the phenotype score, the variant score and the probability of pathogenicity from Exomiser's automatic ACMG class. A high rank and a pathogenic ACMG class share evidence, so they are not two independent checks.
