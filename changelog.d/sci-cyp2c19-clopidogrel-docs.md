@@ -1,0 +1,1 @@
+- The pharmacogenomics results page now says that CYP2C19 poor and intermediate metabolizers activate clopidogrel poorly, and no longer groups clopidogrel with the drugs rapid metabolizers clear too fast.
