@@ -133,7 +133,7 @@
 ## Structural Variants (Manta)
 ---
   Total SVs: 0  PASS: 0
-  Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease.
+  Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease. AnnotSV grades only copy-number losses and gains (deletions and duplications): insertions, inversions and breakends it does not read as a loss or gain, such as a balanced translocation, get no class and never reach that table.
 
 ## Copy Number Variants (CNVpytor)
 ---
