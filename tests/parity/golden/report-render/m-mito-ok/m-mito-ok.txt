@@ -44,8 +44,9 @@
     chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria <x>; MELAS & co)  gnomAD AF hom 0, het 0
     chrM:0 A>AC  AF .  not in ClinVar  not in gnomAD  poly-C tract
     chrM:0 C>T  AF .  not in ClinVar  not in gnomAD
-  Confirmed disease variants (assets/mito_confirmed.tsv): 1
+  Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 1
     m.3243A>G (MT-TL1)  AF 0.40  filter .  MELAS; ClinVar 9589; PMID 2102678, 123. Heteroplasmic.
+    Other disease-causing mtDNA variants show only in the ClinVar pathogenic or likely pathogenic count, when ClinVar is annotated.
   Large deletions (eKLIPse): 3, of them 1 named in assets/mito_confirmed.tsv; listed: named ones and any at 1.0% or more
     m.8470_13446del (4977 bp)  level 10.2%  The common deletion; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333
     m.16001 to m.499 across the origin (1068 bp)  level 2.0%
