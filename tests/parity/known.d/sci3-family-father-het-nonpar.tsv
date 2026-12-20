@@ -1,0 +1,4 @@
+family	report-bench	out/KID_inheritance.tsv.gz	A father’s two different alleles outside the pseudoautosomal regions give no paternal call and cannot support a de novo comparison.
+family	report-bench	out/family_report.md	A father’s two different alleles outside the pseudoautosomal regions give no paternal call and cannot support a de novo comparison.
+family	report-bench	stdout	A father’s two different alleles outside the pseudoautosomal regions give no paternal call and cannot support a de novo comparison.
+family	report-bench	out/trio_sites.tsv	A father’s two different alleles outside the pseudoautosomal regions give no paternal call and cannot support a de novo comparison.
