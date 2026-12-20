@@ -4002,6 +4002,40 @@ fn lpa_keeps_a_4925_splice_variant_read_without_the_count() {
 }
 
 #[test]
+fn ryr1_and_cacna1s_are_assessed_only_when_their_pgx_call_is_there() {
+    // Both genes are on the ACMG SF and CPIC lists and get one row. The
+    // ClinVar screen read them (step 16b ran, mean depth 30).
+    let pgx_missing = |row: &Value, why: &str| {
+        assert_eq!(
+            (st(row, &["state"]), st(row, &["reason"])),
+            ("partial", "other"),
+            "{row:?}"
+        );
+        let note = st(row, &["note"]);
+        assert!(
+            note.contains("ClinVar screen read this gene") && note.contains(why),
+            "{note}"
+        );
+    };
+    // PharmCAT's table holds CACNA1S but no RYR1 row.
+    let (b, _) = run("dual-panel", &full_sections());
+    assert_eq!(st(coverage(&b, "CACNA1S")[0], &["state"]), "assessed");
+    pgx_missing(coverage(&b, "RYR1")[0], "PharmCAT does not call this gene");
+    // PharmCAT made no call.
+    let sections = full_sections().replace(
+        r#"{"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}"#,
+        r#"{"gene":"CACNA1S","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+    );
+    let (b, _) = run("dual-panel-no-call", &sections);
+    pgx_missing(coverage(&b, "CACNA1S")[0], "PharmCAT made no call");
+    // The PGx steps did not run.
+    let (b, _) = run("dual-panel-no-pgx", &swap("cpic", ""));
+    for gene in ["RYR1", "CACNA1S"] {
+        pgx_missing(coverage(&b, gene)[0], "the PGx steps (07, 27) did not run");
+    }
+}
+
+#[test]
 fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
     // The report's phenytoin recommendation names CYP2C9 and its outside
     // HLA-B call together. When step 27 did not confirm that HLA-B call, the
