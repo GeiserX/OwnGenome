@@ -353,7 +353,7 @@ check "the Nextflow summary leaves a sized 40-repeat HTT allele in the full-muta
 
 # --- 4. main.nf passes every table on (stub run of every tool) ----------------------------
 # PAIRS: each new table and the step output that says the step ran for the sample
-PAIRS="cyp2d6_depth_check.tsv:pypgx_summary.tsv compound_het_pairs.tsv:prioritized.vcf.gz \
+PAIRS="cyp2d6_depth_check.tsv:pypgx_summary.tsv pypgx_depth_check.tsv:pypgx_summary.tsv compound_het_pairs.tsv:prioritized.vcf.gz \
 sv_class4_5_checked.tsv:sv_consensus.vcf.gz rfc1_motif.tsv:eh_stranger.vcf chrM_annotated.tsv:chrM_filtered.vcf.gz"
 # stub_staged DIR: one line per pair, "<new> <HTML_REPORT tasks with the step output> <of them with the table>",
 # then "VEP <VEP tasks> <of them reading VEP_NORM's file>"
@@ -394,8 +394,8 @@ for n in stub stub-control; do
   mkdir -p "${CASE_TMP}/${n}/tests/fixtures"  # test_all's consumer_sites
   cp -R "${REPO}/tests/fixtures/consumer_export" "${CASE_TMP}/${n}/tests/fixtures/"
 done
-JOINS='PGX.out.depth_check.map|ANNOTATION.out.comphet_pairs.map|SV.out.annotsv_class4_5.map|BAM_ANALYSIS.out.rfc1_motif.map|BAM_ANALYSIS.out.mito_annotated.map'
-check_eq "main.nf joins the five tables into the report inputs" "$(grep -cE "$JOINS" "${CASE_TMP}/stub/main.nf")" 5
+JOINS='PGX.out.depth_check.map|PGX.out.gene_depth_check.map|ANNOTATION.out.comphet_pairs.map|SV.out.annotsv_class4_5.map|BAM_ANALYSIS.out.rfc1_motif.map|BAM_ANALYSIS.out.mito_annotated.map'
+check_eq "main.nf joins the six tables into the report inputs" "$(grep -cE "$JOINS" "${CASE_TMP}/stub/main.nf")" 6
 sed -i -E "/${JOINS}/d" "${CASE_TMP}/stub-control/main.nf"
 sed -i 's/^            VEP_NORM\.out\.vcf,$/            ch_current_vcf,/' "${CASE_TMP}/stub-control/workflows/annotation.nf"
 check_eq "control copy: the joins are gone" "$(grep -cE "$JOINS" "${CASE_TMP}/stub-control/main.nf")" 0
