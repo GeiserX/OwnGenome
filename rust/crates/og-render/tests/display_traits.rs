@@ -195,12 +195,27 @@ fn chip_shows_the_reads_at_each_hotspot_codon() {
             "{report}"
         );
         assert!(!report.contains("TET2 ."));
+        // The shares name their denominator: hotspot bases for a gene
+        // counted only at its hotspots.
+        assert!(
+            report.replace("&#x27;", "'").contains(
+                "Share of each gene's assessed bases (its coding bases, or its hotspot codons' bases for a gene counted only at its hotspots) assessable at the stated VAF: DNMT3A 95%, TET2 95%, SRSF2 0%, U2AF1 0%."
+            ),
+            "{report}"
+        );
     }
-    // A summary from before the column has no hotspot line.
+    // A summary from before the column has no hotspot line, and its shares
+    // are over every gene's coding bases.
     let old = r#"{"median_depth": 30, "median_limit": 0.138,
     "genes": [{"gene": "SRSF2", "assessable_fraction": "0.950"}]}"#;
     for report in reports("chip", old) {
         assert!(!report.contains("hotspot codon"), "{report}");
+        assert!(
+            report.replace("&#x27;", "'").contains(
+                "Share of each gene's coding bases assessable at the stated VAF: SRSF2 95%."
+            ),
+            "{report}"
+        );
     }
 }
 
