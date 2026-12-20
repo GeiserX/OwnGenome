@@ -1,0 +1,1 @@
+- When step 08's KIR table is there but cannot be read, the callability section now gives each ALT-only KIR gene an unknown status from its own step, instead of saying the KIR pass gave no call for every one of them.
