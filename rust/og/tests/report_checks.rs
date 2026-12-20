@@ -1552,6 +1552,13 @@ fn the_blood_group_and_couple_cards() {
         !render(&empty).2.contains("Blood Groups"),
         "blood groups: no card without step 41"
     );
+    let caveat = "Not for transfusion, transplant, pregnancy or anti-D (RhIG) decisions";
+    assert!(
+        txt.contains(caveat) && html.contains(caveat),
+        "blood groups: both reports carry the not-for-transfusion caveat"
+    );
+    let txt_body = txt.replace(caveat, "");
+    let html_body = html.replace(caveat, "");
     let words = |t: &str| {
         let l = t.to_lowercase();
         ["transfus", "donat", "donor"].iter().any(|x| l.contains(x))
@@ -1568,8 +1575,8 @@ fn the_blood_group_and_couple_cards() {
         .map(|p| std::fs::read_to_string(p).unwrap())
         .collect();
     let said: Vec<&str> = [
-        ("text report", &txt),
-        ("HTML report", &html),
+        ("text report", &txt_body),
+        ("HTML report", &html_body),
         ("og bloodtype", &code),
     ]
     .iter()
