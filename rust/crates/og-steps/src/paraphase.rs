@@ -514,8 +514,8 @@ fn rccx_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
         let alleles: Vec<String> = alleles.iter().map(|a| cyp21a2_allele(a)).collect();
         detail.push(format!("CYP21A2 alleles: {}", alleles.join(" / ")));
         detail.push(
-            "Paraphase checks only RCCX copy number and 10 common pseudogene-derived \
-             CYP21A2 variants, not rare CYP21A2 variants"
+            "these allele annotations cover only RCCX copy number and 10 common \
+             pseudogene-derived CYP21A2 sites; WT does not exclude rare CYP21A2 variants"
                 .to_owned(),
         );
     }
