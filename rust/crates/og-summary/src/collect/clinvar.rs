@@ -1384,10 +1384,17 @@ mod tests {
         let Value::Array(h) = &v["hits"] else {
             panic!("no hits")
         };
-        let (Value::Object(held), Value::Object(sure)) = (&h[0], &h[1]) else {
+        // Conflicting records are ranked, so find the two rows by their mark.
+        let low = |want: bool| {
+            h.iter().find_map(|r| match r {
+                Value::Object(m) if m["low_confidence"] == Value::Bool(want) => Some(m),
+                _ => None,
+            })
+        };
+        let (Some(held), Some(sure)) = (low(true), low(false)) else {
             panic!("no rows")
         };
-        assert_eq!(held["low_confidence"], Value::Bool(true));
+        assert_eq!(h.len(), 2);
         assert_eq!(
             held["call_evidence"],
             Value::Str(og_clinvar::MISSING_READ_QUALITY.into())
