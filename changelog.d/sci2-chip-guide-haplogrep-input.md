@@ -1,0 +1,1 @@
+- The chip data guide no longer says HaploGrep reads raw 23andMe or AncestryDNA files. HaploGrep 3 reads VCF, FASTA or hsd, so the guide now points to the chrM records of the converted VCF with HaploGrep's `--chip` option.
