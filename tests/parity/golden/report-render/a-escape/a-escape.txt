@@ -306,6 +306,7 @@
 ## Mitochondrial Haplogroup
 ---
   Haplogroup: H<b>&"x' (unreliable: two mtDNA lineages in the reads)
+  Fit to the tree (HaploGrep quality): not recorded (tree phylotree-fu-rcrs@1.2)
   Contamination (haplocheck): YES, two mtDNA haplogroups in the reads (another person's DNA?) (level 0.4<)
 
 ## Y-Chromosome Haplogroup (Yleaf)
