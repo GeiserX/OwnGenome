@@ -682,14 +682,18 @@ pub(crate) struct ClinvarPlp {
 
 impl ClinvarPlp {
     /// The record of a ClinVar row (`significance`, `clinvar_condition`)
-    /// when its class is P/LP and its call needs no confirmation.
+    /// when its class is P/LP and its call needs no confirmation: not a
+    /// low-confidence call, no call evidence to weigh, and no read check
+    /// that flagged it (the ClinVar screen's `unconfirmed`).
     pub(crate) fn of(row: &Value) -> Option<Self> {
         let significance = str_val(val(row, "significance")).trim();
         let plp = !significance.is_empty()
             && significance
                 .split(['/', '|'])
                 .all(og_summary::collect::cpsr::is_pathogenic_class);
-        let held = truthy(val(row, "low_confidence")) || get(row, "call_evidence").is_some();
+        let held = truthy(val(row, "low_confidence"))
+            || get(row, "call_evidence").is_some()
+            || str_val(val(val(row, "cdna"), "check")) == "flagged";
         (plp && !held).then(|| Self {
             significance: significance.to_owned(),
             condition: Some(plain(str_val(val(row, "clinvar_condition")).trim()))

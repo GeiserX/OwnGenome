@@ -928,6 +928,33 @@ fn a_cpsr_call_without_a_condition_keeps_the_level_of_the_clinvar_record() {
     assert_eq!(ids(&held).len(), 1, "{:?}", ids(&held));
     assert_eq!(level(&held, "act"), 0, "{:?}", ids(&held));
 
+    // Control: a confident ClinVar call whose read check flagged it (possible
+    // cDNA or lab-construct contamination) needs confirmation too: it does
+    // not lift the CPSR row or name its condition.
+    let flagged = build_from(&format!(
+        r#"{{"sections": {{ {CPSR}, {} }}}}"#,
+        clinvar(false).replace(
+            r#""clinvar_condition": "Demo syndrome 1""#,
+            r#""clinvar_condition": "Demo syndrome 1",
+                "cdna": {"check": "flagged", "note": "possible cDNA/transgene contamination: check the reads",
+                  "alt_reads": "12", "alt_clipped": "9", "ref_reads": "30", "ref_clipped": "1", "construct": null}"#
+        )
+    ));
+    assert_eq!(ids(&flagged).len(), 1, "{:?}", ids(&flagged));
+    assert_eq!(level(&flagged, "act"), 0, "{:?}", ids(&flagged));
+    let f = &list(field(&flagged, "findings"))[0];
+    assert_eq!(text(field(f, "title")), "CPSR P/LP variant (DEMO)", "{f:?}");
+    // The same record with a read check that passed still lifts it.
+    let passed = build_from(&format!(
+        r#"{{"sections": {{ {CPSR}, {} }}}}"#,
+        clinvar(false).replace(
+            r#""clinvar_condition": "Demo syndrome 1""#,
+            r#""clinvar_condition": "Demo syndrome 1", "cdna": {"check": "clear", "note": "",
+                  "alt_reads": "12", "alt_clipped": "0", "ref_reads": "30", "ref_clipped": "0", "construct": null}"#
+        )
+    ));
+    assert_eq!(level(&passed, "act"), 1, "{:?}", ids(&passed));
+
     // Control: a ClinVar record of another allele does not lift it either.
     let other = build_from(&format!(
         r#"{{"sections": {{ {CPSR}, {} }}}}"#,
