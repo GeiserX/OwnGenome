@@ -679,7 +679,7 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
         Some("no_snps_called") => "no SNP called",
         Some("no_derived_call") => "no branch has a derived call",
         Some("no_supported_path") => {
-            "no supported placement: derived calls, but ancestral calls block every path"
+            "no supported placement: derived calls, but ancestral calls rule out every branch"
         }
         _ => "no supported placement",
     };
