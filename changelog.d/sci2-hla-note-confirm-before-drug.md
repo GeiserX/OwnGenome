@@ -1,0 +1,1 @@
+- The HLA note now says to confirm a drug-linked HLA allele, present or absent, with a clinical HLA test before starting the drug, and that transplant matching needs clinical HLA typing.
