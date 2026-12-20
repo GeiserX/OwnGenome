@@ -1,0 +1,1 @@
+- Blood groups: docs/41-bloodtype.md and the marker table's comment no longer read as if HPA-15b were a low-prevalence antigen. HPA-15 is a common two-allele system with both antigens near half of alleles, which is why neither gets a high-prevalence flag.
