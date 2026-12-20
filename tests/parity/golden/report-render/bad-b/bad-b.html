@@ -273,7 +273,7 @@
   <div class="card">
     <h2>Structural Variants</h2>
     <p class="sec-meta">Steps 04, 19, 18, 22, 05 &middot; <span class="badge badge-gray">Not run</span> &middot; <a class="anchor" href="#structural-variants">link to this section</a></p>
-    <p class="caveat">Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease.</p>
+    <p class="caveat">Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease. AnnotSV grades only copy-number losses and gains (deletions and duplications): insertions, inversions and breakends it does not read as a loss or gain, such as a balanced translocation, get no class and never reach that table.</p>
     <div class="stat"><span class="label">Manta SVs (total / PASS)</span><span class="value">N/A / N/A</span></div>
     <div class="stat"><span class="label">Delly SVs (total / PASS)</span><span class="value">N/A / N/A</span></div>
     <div class="stat"><span class="label">CNVpytor CNVs</span><span class="value">N/A</span></div>
