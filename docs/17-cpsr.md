@@ -63,6 +63,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
     --output_dir /mnt/outputs/report \
     --genome_assembly grch38 \
     --sample_id ${SAMPLE} \
+    --clinvar_trust_level 1 \
     --panel_id 0 \
     --secondary_findings \
     --force_overwrite
