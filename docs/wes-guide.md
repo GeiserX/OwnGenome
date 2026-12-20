@@ -80,7 +80,7 @@ These steps run as they are, but an exome does not cover every position they rea
 
 | Step | Name | What Is Missing |
 |---|---|---|
-| **7** | PharmCAT | Some defining variants of CYP2C19, CYP3A5, CYP3A4, UGT1A1, DPYD, CYP2B6, VKORC1, IFNL3, CFTR and F2 sit outside the coding exons, where a typical capture does not read |
+| **7** | PharmCAT | Some defining variants of CYP2C19, CYP3A5, CYP3A4, UGT1A1, DPYD, CYP2B6, VKORC1, IFNL3 and CFTR sit outside the coding exons, where a typical capture does not read |
 | **27** | CPIC Recommendations | Reads PharmCAT's calls, so it carries the same gaps |
 
 ### Needs Adjustment
@@ -252,15 +252,14 @@ These are the PharmCAT 3.4.0 positions that a capture of the coding exons with 5
 | CYP3A4 | rs35599367 | intron 6 | \*22 and \*37 (a \*37 then matches \*3) | decreased function reads as normal |
 | UGT1A1 | rs887829 (c.-364C>T) | promoter | \*80 and its combinations with \*28 and \*37 | decreased function reads as normal |
 | UGT1A1 | rs3064744, the TA repeat | promoter, about 55 bases before the start codon | \*28, \*36, \*37 | decreased function reads as normal, unless the kit pads more than 55 bases and the repeat has depth at the capture edge |
-| DPYD | rs75017182 (c.1129-5923C>G) | deep intron | HapB3 | HapB3 is called from c.1236G>A alone, the coding variant that travels with it; c.1129-5923C>G on its own is not seen |
+| DPYD | rs75017182 (c.1129-5923C>G) | deep intron | HapB3 | HapB3 is called from c.1236G>A alone, the coding variant that nearly always travels with it; c.1129-5923C>G on its own is not seen. The two are not always together, so confirm c.1129-5923C>G with a clinical test before a fluoropyrimidine dose rests on a HapB3 call |
 | CYP2B6 | rs34223104 (c.-82T>C) | promoter, 82 bases before the start codon | \*22 and four rarer alleles | increased function reads as normal, unless the kit pads more than 82 bases |
 | VKORC1 | rs9923231 (c.-1639G>A) | promoter | the warfarin-sensitive allele (T) | the gene has no call, and step 27's single-position fallback reports the position as not callable |
 | IFNL3 | rs12979860 | in IFNL4, about 3.2 kb from IFNL3's coding exons | the variant allele (T) | the gene has no call |
 | CFTR | rs75039782 (3849+10kbC>T) | deep intron | an ivacaftor-responsive variant | a carrier of this variant reads as having none |
-| F2 | rs1799963 (20210G>A) | 3' UTR, 97 bases after the stop codon | prothrombin 20210A | the gene has no call, unless the kit targets the UTRs |
 | none (CYP2C cluster) | rs12777823 (chr10:94645745) | between genes, about 290 kb from CYP2C9's coding exons | the A allele, which CPIC's warfarin guideline reads in African American patients whose CYP2C9 \*5, \*6, \*8 and \*11 genotypes are known | the warfarin recommendation loses this input: an A/G or A/A carrier, for whom CPIC advises a 10-25% lower calculated dose, is not seen |
 
-Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. rs12777823, the one PharmCAT position of no gene, is not among them: warfarin dosing for an African American reader is incomplete on an exome even when CYP2C9, CYP4F2 and VKORC1 are called. CPIC reads this position in African American patients only, and the data behind it come from African Americans, who are largely of West African descent; whether the same association holds in people from other parts of Africa is not known, and CPIC says not to use the position in people who are not African American. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
+Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. rs12777823, the one PharmCAT position of no gene, is not among them: warfarin dosing for an African American reader is incomplete on an exome even when CYP2C9, CYP4F2 and VKORC1 are called. CPIC reads this position in African American patients only, and the data behind it come from African Americans, who are largely of West African descent; whether the same association holds in people from other parts of Africa is not known, and CPIC says not to use the position in people who are not African American. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
 
 Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes or positions above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
 
