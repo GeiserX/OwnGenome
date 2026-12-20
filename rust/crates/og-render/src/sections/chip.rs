@@ -129,10 +129,28 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     let shares = assessable_shares(d)?;
     out.push(read_support_line(d, !shares.is_empty())?);
     if !shares.is_empty() {
-        out.push(format!(
-            "Share of each gene's coding bases assessable at the stated VAF: {}.",
-            shares.join(", ")
-        ));
+        // A summary with the hotspot column reads a gene counted only at its
+        // hotspots there; an older one reads every gene over its coding bases.
+        let by_hotspot = match d.get("genes")? {
+            Some(Value::Array(genes)) => genes.iter().any(|gene| {
+                matches!(
+                    get(gene, "hotspot_depth", "sections.chip.data.genes[]"),
+                    Ok(Some(_))
+                )
+            }),
+            _ => false,
+        };
+        out.push(if by_hotspot {
+            format!(
+                "Share of each gene's assessed bases (its coding bases, or its hotspot codons' bases for a gene counted only at its hotspots) assessable at the stated VAF: {}.",
+                shares.join(", ")
+            )
+        } else {
+            format!(
+                "Share of each gene's coding bases assessable at the stated VAF: {}.",
+                shares.join(", ")
+            )
+        });
     }
     let spots = hotspot_reads(d)?;
     if !spots.is_empty() {

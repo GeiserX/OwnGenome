@@ -1246,7 +1246,7 @@ pub fn summary_line(depth: &[DepthRow]) -> String {
         String::new()
     } else {
         format!(
-            " Too few reads for any limit in {} gene{}; the share of each one's coding bases read deep enough for that VAF: {}.",
+            " Too few reads for any limit in {} gene{}; the share of each one's assessed bases (its coding bases, or its hotspot codons' bases for a gene counted only at its hotspots) read deep enough for that VAF: {}.",
             short.len(),
             if short.len() == 1 { "" } else { "s" },
             short.join(", ")

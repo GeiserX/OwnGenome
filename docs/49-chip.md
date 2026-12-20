@@ -92,23 +92,27 @@ The step counts the depth of each coding base with bcftools mpileup: mapping qua
 
 Each gene then gets a read-support limit: the smallest VAF at which a clone shows at least 3 reads with the change 8 times in 10, averaged over the gene's coding bases, each at its own depth (a binomial count per base). A base the run did not read counts as a base where no clone can show. With every base at one depth, the limit is about 20% at 20x, 14% at 30x, 10% at 40x, 7% at 60x and 4% at 100x. Uneven depth raises it: half the bases at 20x and half at 40x give about 16%, where the mean of 30x would say 14%.
 
+A hotspot-only gene is the exception. Its counted changes can sit only at named codons (no truncating change counts, and every missense rule is a codon or an exact change: JAK2 V617F, SF3B1, SRSF2, U2AF1, GNB1, IDH1 and IDH2). So its assessed bases are the three bases of each hotspot codon, not its coding bases. Each hotspot codon gets its own limit and status over its three bases. The worst hotspot sets the gene's: the highest limit, none when one hotspot has none, and the worst status. A hotspot codon the coding sequence does not hold counts as three unread bases. So JAK2 read at 30x everywhere but shallow at V617F reads `too_shallow`.
+
 It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says.
 
-The status of each gene:
+The status of each gene, over its assessed bases (its coding bases, or its hotspot codons' bases for a hotspot-only gene):
 
 | Status | Rule |
 |---|---|
 | `covered` | some VAF reaches 8 in 10; `detection_limit_vaf` holds it |
-| `partly_covered` | some coding bases have 3 reads or more, but too few: no VAF reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough). No limit |
-| `too_shallow` | no coding base has 3 reads. No limit |
+| `partly_covered` | some assessed bases have 3 reads or more, but too few: no VAF reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough). No limit |
+| `too_shallow` | no assessed base has 3 reads. No limit |
 | `not_on_reference` | none of its coding bases is on the reference |
 
 `detection_limit_vaf` is rounded up at the third decimal, so a clone at the written VAF reaches 8 in 10 (0.138 at 30x, where the limit is 0.1373). The stated limit of the run is the median of the covered genes' written limits. The step's log line, the summary (`median_limit`) and both reports give that one figure, with the median of the covered genes' mean depths.
 
 Two more columns help to find a gene with a region the run did not read:
 
-- `callable_fraction`: the share of the gene's coding bases with 10 reads or more.
-- `assessable_fraction`: the share of its coding bases where a clone at the stated limit, as written, shows 3 reads 8 times in 10. The limit is an average over bases, so a gene read near the median depth has only part of its bases at full power, often under half. Compare genes by it: a gene far below the others has bases the run did not read. Empty when no gene is covered.
+- `callable_fraction`: the share of the gene's assessed bases with 10 reads or more.
+- `assessable_fraction`: the share of its assessed bases where a clone at the stated limit, as written, shows 3 reads 8 times in 10. The limit is an average over bases, so a gene read near the median depth has only part of its bases at full power, often under half. Compare genes by it: a gene far below the others has bases the run did not read. Empty when no gene is covered.
+
+For a hotspot-only gene both shares are over its hotspot codons' bases, not its coding bases. `coding_bases` stays the count of all its coding bases, so a full share there does not say the rest of the gene was read.
 
 A coding base that two genes of the BED share counts for the limit and both shares of each gene. Its depth counts in the mean depth of only the last of them in the BED, as before. The CHIP genes' exons do not overlap, so this matters only for a BED of your own with overlapping or padded rows.
 
