@@ -30,6 +30,7 @@ cat > "${CASE_WORK}/hook-step06" <<'HOOK'
 shift
 out="${CASE_WORK}/genome/sample1/clinvar"
 case "$*" in
+  *"query -f '%CHROM"*) echo chr1 ;;
   *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
   *"index -n "*) echo 3 ;;
   *"view -H -f PASS "*) echo 1 ;;
