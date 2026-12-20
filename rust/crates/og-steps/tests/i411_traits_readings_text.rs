@@ -593,7 +593,11 @@ fn one_r117h_copy_reads_as_recessive() {
     let note = &cftr["note"];
     assert!(!note.contains("not as a carrier result"), "{note}");
     assert!(
-        note.contains("disease needs a second CF-causing change on the other copy"),
+        note.contains("cystic fibrosis needs a second CF-causing change on the other copy"),
+        "{note}"
+    );
+    assert!(
+        note.contains("a CFTR-related disorder such as CBAVD a second disease-causing CFTR change"),
         "{note}"
     );
 }
