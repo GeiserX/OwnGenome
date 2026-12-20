@@ -1006,7 +1006,7 @@ fn mito_review_reports_unresolved_plp_separately_from_attributed_counts() {
             &[
                 "ClinVar pathogenic or likely pathogenic: 0",
                 "ClinVar P/LP observations with unresolved allele filters: 1",
-                "Confirmed disease variants (assets/mito_confirmed.tsv): 0",
+                "Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0",
             ],
         );
         let annotated = txt
@@ -1049,7 +1049,9 @@ fn mito_zero_confirmed_count_says_the_sampled_tissue_can_miss_heteroplasmy() {
         ];
         has(
             txt,
-            &["Confirmed disease variants (assets/mito_confirmed.tsv): 0"],
+            &[
+                "Listed mtDNA disease variants (a short list of common point variants, assets/mito_confirmed.tsv; not a full screen): 0",
+            ],
         );
         has(txt, &caveat);
         has(txt, &["The level of m.3243A>G in blood"]);
