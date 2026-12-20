@@ -646,8 +646,10 @@ fn the_klrc2_reading_counts_segments() {
 
 /// Both CEL-CELP hybrids lower the CEL agCN the same way, but only CEL-HYB1
 /// goes with chronic pancreatitis, in European cohorts (Fjeld 2015, PMID
-/// 25774637); CEL-HYB2 has no such link (Zou 2016, PMID 26946345). The
-/// reading must not tie any low count to the disease.
+/// 25774637); CEL-HYB2 showed no such link in the Chinese, Japanese and
+/// Indian cohorts studied (Zou 2016, PMID 26946345), which does not rule
+/// one out elsewhere. The reading must not tie any low count to the
+/// disease, nor claim more for CEL-HYB2 than those cohorts show.
 #[test]
 fn the_cel_reading_does_not_name_one_hybrid_from_the_count() {
     let rows = table_rows(&fix().catalog);
@@ -660,4 +662,11 @@ fn the_cel_reading_does_not_name_one_hybrid_from_the_count() {
     assert!(reading.contains("cannot tell which hybrid"), "{reading}");
     assert!(reading.contains("CEL-HYB1"), "{reading}");
     assert!(reading.contains("CEL-HYB2"), "{reading}");
+    assert!(
+        reading.contains(
+            "CEL-HYB2) showed no such link in the Chinese, Japanese and Indian cohorts studied"
+        ),
+        "{reading}"
+    );
+    assert!(!reading.contains("has no such link"), "{reading}");
 }
