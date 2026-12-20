@@ -175,10 +175,16 @@ fn an_owned_gene_whose_step_ran_says_ran() {
         "lpa/S_lpa_kiv2.tsv",
         "bloodtype/S_bloodtype.tsv",
         "hla/S_hla_genotype.tsv",
-        "kir/S_kir_genotype.tsv",
     ] {
         d.put(f, b"x\n");
     }
+    // A KIR gene ran only when T1K typed it.
+    let kir: String = catalog()
+        .iter()
+        .filter(|r| r[4] == "kir")
+        .map(|r| format!("{}\t1\t{}*001\t5\t30\t.\t0\t-1\n", r[0], r[0]))
+        .collect();
+    d.put("kir/S_kir_genotype.tsv", kir.as_bytes());
     let got = owned(&collect(&d));
     assert_eq!(got.len(), owned_in_catalog());
     for (gene, owner, step, status) in &got {
@@ -244,6 +250,40 @@ fn step_08_owns_the_alt_only_hla_and_kir_genes() {
     }
     // An ALT-only gene no step types stays there.
     assert!(unowned.contains(&"LILRA3"), "{unowned:?}");
+}
+
+/// Step 08's KIR pass can run and type no allele for a gene (too few
+/// reads, or none resolved): that gene got no call from its own step, so
+/// it is never "ran", which the report reads as "called by a step of their
+/// own".
+#[test]
+fn a_kir_gene_t1k_typed_no_allele_for_is_no_call() {
+    let d = folder("kir-none", "mosdepth", |_, _| 0);
+    d.put(
+        "kir_t1k/S_kir_genotype.tsv",
+        b"# KIR not typed: T1K found too few reads\n",
+    );
+    let got = owned(&collect(&d));
+    let kir: Vec<_> = got.iter().filter(|r| r.1 == "kir").collect();
+    assert_eq!(kir.len(), 8, "{got:?}");
+    for (gene, _, step, status) in kir {
+        assert_eq!(
+            (step.as_str(), status.as_str()),
+            ("08", "gave no call"),
+            "{gene}"
+        );
+    }
+    // One gene typed, one row with no allele, the rest absent.
+    let d = folder("kir-some", "mosdepth", |_, _| 0);
+    d.put(
+        "kir/S_kir_genotype.tsv",
+        b"KIR2DS1\t2\tKIR2DS1*001\t5\t30\t.\t0\t-1\nKIR2DS2\t0\t.\t0\t-1\t.\t0\t-1\n",
+    );
+    let got = owned(&collect(&d));
+    let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
+    assert_eq!(status("KIR2DS1"), "ran");
+    assert_eq!(status("KIR2DS2"), "gave no call");
+    assert_eq!(status("KIR3DS1"), "gave no call");
 }
 
 #[test]

@@ -53,6 +53,7 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
     let (prefix, suffix) = match OwnerStatus::from_row(e) {
         OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
+        OwnerStatus::NoCall => ("the dedicated caller (", ") gave no call for this gene"),
         OwnerStatus::Earlier => (
             "the dedicated caller (",
             ") has a result from an earlier run",
