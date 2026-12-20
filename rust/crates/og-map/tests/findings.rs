@@ -197,8 +197,8 @@ fn findings_land_on_their_place_and_the_rest_are_counted() {
 }
 
 /// The findings layer of DEMO-005's document with `scope` written to its
-/// summary.json (none when `scope` is `None`), and the request's stamp.
-fn layer_with_scope(name: &str, scope: Option<&str>) -> (Value, String) {
+/// summary.json (none when `scope` is `None`).
+fn layer_with_scope(name: &str, scope: Option<&str>) -> Value {
     let (root, assets) = (genome_dir(name, true), assets());
     if let Some(scope) = scope {
         fs::write(
@@ -212,9 +212,8 @@ fn layer_with_scope(name: &str, scope: Option<&str>) -> (Value, String) {
     let doc = js(&text(
         &og_map::doc::write(&og_map::build_person(&req).unwrap()).unwrap(),
     ));
-    let stamp = req.stamp();
     fs::remove_dir_all(&root).unwrap();
-    (get(&doc, &["layers", "findings"]).clone(), stamp)
+    get(&doc, &["layers", "findings"]).clone()
 }
 
 fn has(layer: &Value, key: &str) -> bool {
@@ -227,7 +226,7 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
     // on chr17 too, was never called. The layer carries the intervals, so
     // the page can say a stretch outside them was not assessed instead of
     // reading the absence of a marker as a negative.
-    let (layer, limited) = layer_with_scope(
+    let layer = layer_with_scope(
         "intervals",
         Some(r#"{"intervals":"chr17:7,661,779-7,687,538 chrM","partial":true}"#),
     );
@@ -240,7 +239,7 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
         &Value::Str("Outside this run's small-variant calling intervals: not assessed.".into())
     );
     // Whole chromosomes, with or without `chr`, in map order.
-    let (layer, _) = layer_with_scope("chroms", Some(r#"{"intervals":"22 chr20"}"#));
+    let layer = layer_with_scope("chroms", Some(r#"{"intervals":"22 chr20"}"#));
     assert_eq!(
         get(&layer, &["intervals"]),
         &js(r#"[["chr20",0,64444167],["chr22",0,50818468]]"#)
@@ -248,9 +247,9 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
     // A whole-genome run, a run with no summary, and intervals the map
     // cannot read (a BED file) give no intervals: the page then says only
     // that the map does not show which sites were assessed.
-    let (whole, whole_stamp) = layer_with_scope("whole", Some(r#"{"intervals":null}"#));
-    let (none, _) = layer_with_scope("none", None);
-    let (bed, _) = layer_with_scope("bed", Some(r#"{"intervals":"/data/panel.bed"}"#));
+    let whole = layer_with_scope("whole", Some(r#"{"intervals":null}"#));
+    let none = layer_with_scope("none", None);
+    let bed = layer_with_scope("bed", Some(r#"{"intervals":"/data/panel.bed"}"#));
     for (what, l) in [
         ("whole genome", &whole),
         ("no summary", &none),
@@ -262,8 +261,33 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
             json::dumps(l, &json::Dump::default()).unwrap()
         );
     }
-    // The summary is an input: its intervals changing changes the stamp.
-    assert_ne!(limited, whole_stamp);
+    // A span on the mitochondrion is left out like the whole contig, and
+    // the other intervals stay.
+    let mito = layer_with_scope("mito", Some(r#"{"intervals":"chr17:100-200 chrM:1-100"}"#));
+    assert_eq!(get(&mito, &["intervals"]), &js(r#"[["chr17",99,200]]"#));
+}
+
+#[test]
+fn the_summarys_intervals_are_part_of_the_stamp() {
+    // One root and one request: only scope.intervals in summary.json
+    // changes between the two stamps.
+    let (root, assets) = (genome_dir("stamp", true), assets());
+    let stdin = fs::read(data().join("DEMO-005.json")).unwrap();
+    let req = request(&root, &assets, &stdin);
+    let summary = root.join("DEMO-005/summary.json");
+    let stamp_with = |scope: &str| {
+        fs::write(
+            &summary,
+            format!(r#"{{"sample":"DEMO-005","scope":{scope}}}"#),
+        )
+        .unwrap();
+        req.stamp()
+    };
+    let limited = stamp_with(r#"{"intervals":"chr17:7,661,779-7,687,538"}"#);
+    assert_eq!(limited, req.stamp(), "an unchanged summary keeps the stamp");
+    let whole = stamp_with(r#"{"intervals":null}"#);
+    fs::remove_dir_all(&root).unwrap();
+    assert_ne!(limited, whole, "the intervals changing changes the stamp");
 }
 
 #[test]
