@@ -1,0 +1,16 @@
+report-render	all	all.txt	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	all-history	all-history.txt	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	all-nf	all-nf.html	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	all-nf	all-nf.txt	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	full	full.html	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	full	full.txt	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	nf	nf.html	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	nf	nf.txt	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	stale	stale.html	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+report-render	stale	stale.txt	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	all	all.json	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	all-history	all-history.json	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	all-nf	all-nf.json	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	full	full.json	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	nf	nf.json	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
+summary-collect	stale	stale.json	#1718: assets/callability_genes.tsv gives HLA-DRB3 and HLA-DRB4 the owner hla and the ALT-only KIR genes kir (step 08, T1K), so they leave not_read for not_read_owned
