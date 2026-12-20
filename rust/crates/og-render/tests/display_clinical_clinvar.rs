@@ -171,6 +171,30 @@ fn without_an_exon_table_the_caveat_says_no_exon_was_checked() {
     }
 }
 
+/// Step 08's KIR pass ran but typed no allele for KIR2DS1: the report
+/// counts it with the genes their own step gave no result for, never as
+/// called by a step of its own.
+#[test]
+fn an_owned_gene_its_step_gave_no_call_is_not_called() {
+    let owned = r#"
+        {"gene": "KIR2DS1", "owner": "kir", "owner_step": "08", "owner_status": "gave no call",
+         "reasons": ["ALT-only"], "share": null, "status": "not on this reference"}"#;
+    let [text, html] = reports(&callability(NEAR, owned, ""));
+    for report in [&text, &html] {
+        assert!(
+            report.contains(
+                "the step that calls them gave no result in this run (1): \
+                 KIR2DS1 (not on this reference) by kir, owner step 08 gave no call"
+            ),
+            "{report}"
+        );
+        assert!(
+            !report.contains("called by a step of their own"),
+            "{report}"
+        );
+    }
+}
+
 #[test]
 fn an_owned_gene_whose_step_did_not_run_says_so() {
     let owned = r#"

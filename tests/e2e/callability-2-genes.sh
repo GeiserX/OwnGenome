@@ -166,9 +166,20 @@ owner_ran() {
     cn_loci:HP | cn_loci:CCL3L1 | cn_loci:LCE3BC) f="paralogs/${s}_cn_dosage.tsv" ;;
     cn_loci:LPA_KIV2) f="lpa/${s}_lpa_kiv2.tsv" ;;
     cn_loci:RHD) f="bloodtype/${s}_bloodtype.tsv" ;;
+    hla | kir)
+      f="${3}_t1k/${s}_${3}_genotype.tsv"
+      [ -f "${d}/${f}" ] || f="${3}/${s}_${3}_genotype.tsv" ;;
     *) echo "unknown owner"; return ;;
   esac
-  if [ -f "${d}/${f}" ]; then echo ran; else echo "not run"; fi
+  # A KIR gene step 08's KIR table gives no allele got no call from it.
+  if [ ! -f "${d}/${f}" ]; then
+    echo "not run"
+  elif [ "$3" = kir ] && ! awk -F'\t' -v g="$4" '$1 == g && (($3 != "" && $3 != ".") || ($6 != "" && $6 != ".")) {f = 1}
+      END {exit !f}' "${d}/${f}"; then
+    echo "gave no call"
+  else
+    echo ran
+  fi
 }
 # owned SUMMARY_JSON: "gene<TAB>owner<TAB>owner_status" of each owned gene not read
 owned() { jq -r '.sections.callability.data.not_read_owned[] | [.gene, .owner, (.owner_status // "none")] | @tsv' "$1"; }
