@@ -19,8 +19,10 @@
 //!
 //! The depth is mosdepth's: the reads mosdepth skips by default (unmapped,
 //! secondary, QC-failed, duplicate) are left out, and the two mates of a
-//! pair count once where they overlap. Writes one row per gene; exit 0
-//! whatever the verdict, 2 on unreadable input.
+//! proper pair count once where they overlap. Like mosdepth, only a proper
+//! pair (flag 0x2) that is not supplementary is corrected: the mates of an
+//! improper pair, and a supplementary piece, count in full. Writes one row
+//! per gene; exit 0 whatever the verdict, 2 on unreadable input.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -62,6 +64,12 @@ pub const NOT_MEASURED: &str = "not measured";
 /// The reads mosdepth leaves out by default (its -F 1796).
 const SKIP_FLAGS: u16 = 0x4 | 0x100 | 0x200 | 0x400;
 
+/// A proper pair, the only pairs whose mate overlap mosdepth corrects.
+const PROPER_PAIR: u16 = 0x2;
+
+/// A supplementary alignment, which mosdepth never merges with its mate.
+const SUPPLEMENTARY: u16 = 0x800;
+
 /// The file's columns.
 pub const HEADER: &str =
     "gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1";
@@ -75,39 +83,52 @@ pub struct Read {
 }
 
 /// Mean depth over `[start, end)` of the reads at `min_mapq` or more, as
-/// mosdepth counts it: without the reads it skips, and the reads of one
-/// name (the two mates) once where they overlap.
+/// mosdepth counts it: without the reads it skips, and the two mates of a
+/// proper, non-supplementary pair (one name) once where they overlap. Every
+/// other read counts in full, as mosdepth leaves it uncorrected.
 pub fn mean_depth(reads: &[Read], start: i64, end: i64, min_mapq: u8) -> f64 {
+    let clip = |&(s, e): &(i64, i64)| (s.max(start), e.min(end));
     let mut by_name: HashMap<&[u8], Vec<(i64, i64)>> = HashMap::new();
+    let mut total = 0i64;
     for r in reads
         .iter()
         .filter(|r| r.flag & SKIP_FLAGS == 0 && r.mapq >= min_mapq)
     {
-        by_name
-            .entry(r.name.as_slice())
-            .or_default()
-            .extend(r.blocks.iter().map(|&(s, e)| (s.max(start), e.min(end))));
+        if r.flag & PROPER_PAIR != 0 && r.flag & SUPPLEMENTARY == 0 {
+            by_name
+                .entry(r.name.as_slice())
+                .or_default()
+                .extend(r.blocks.iter().map(clip));
+        } else {
+            total += covered(&mut r.blocks.iter().map(clip).collect());
+        }
     }
-    let mut total = 0i64;
     for blocks in by_name.values_mut() {
-        blocks.retain(|&(s, e)| e > s);
-        blocks.sort_unstable();
-        let mut cur: Option<(i64, i64)> = None;
-        for &(s, e) in blocks.iter() {
-            cur = match cur {
-                Some((cs, ce)) if s <= ce => Some((cs, ce.max(e))),
-                Some((cs, ce)) => {
-                    total += ce - cs;
-                    Some((s, e))
-                }
-                None => Some((s, e)),
-            };
-        }
-        if let Some((cs, ce)) = cur {
-            total += ce - cs;
-        }
+        total += covered(blocks);
     }
     total as f64 / (end - start) as f64
+}
+
+/// The bases the blocks cover, each once.
+fn covered(blocks: &mut Vec<(i64, i64)>) -> i64 {
+    blocks.retain(|&(s, e)| e > s);
+    blocks.sort_unstable();
+    let mut total = 0;
+    let mut cur: Option<(i64, i64)> = None;
+    for &(s, e) in blocks.iter() {
+        cur = match cur {
+            Some((cs, ce)) if s <= ce => Some((cs, ce.max(e))),
+            Some((cs, ce)) => {
+                total += ce - cs;
+                Some((s, e))
+            }
+            None => Some((s, e)),
+        };
+    }
+    if let Some((cs, ce)) = cur {
+        total += ce - cs;
+    }
+    total
 }
 
 /// The verdict and its message for one gene.
@@ -265,8 +286,8 @@ mod tests {
     #[test]
     fn overlapping_mates_count_once_and_skipped_reads_not_at_all() {
         let reads = [
-            read("a", 0x1, 60, &[(0, 10)]),
-            read("a", 0x1, 60, &[(5, 15)]),
+            read("a", 0x3, 60, &[(0, 10)]),
+            read("a", 0x3, 60, &[(5, 15)]),
             read("b", 0, 0, &[(0, 10)]),
             read("c", 0x400, 60, &[(0, 10)]),
             read("d", 0x100, 60, &[(0, 10)]),
@@ -276,6 +297,26 @@ mod tests {
         assert_eq!(mean_depth(&reads, 0, 20, 1), 15.0 / 20.0);
         // Clipped to the region.
         assert_eq!(mean_depth(&reads, 10, 20, 1), 5.0 / 10.0);
+    }
+
+    #[test]
+    fn improper_mates_and_supplementary_pieces_count_in_full() {
+        let reads = [
+            // An improper pair (no 0x2) whose mates overlap over [5, 10).
+            read("e", 0x41, 60, &[(0, 10)]),
+            read("e", 0x91, 60, &[(5, 15)]),
+            // A proper pair's primary and a supplementary piece of one mate.
+            read("f", 0x63, 60, &[(0, 10)]),
+            read("f", 0x803, 60, &[(5, 15)]),
+        ];
+        // Like mosdepth, neither is merged: 4 x 10 bases.
+        assert_eq!(mean_depth(&reads, 0, 20, 0), 40.0 / 20.0);
+        // A proper pair still counts once where its mates overlap.
+        let proper = [
+            read("g", 0x63, 60, &[(0, 10)]),
+            read("g", 0x93, 60, &[(5, 15)]),
+        ];
+        assert_eq!(mean_depth(&proper, 0, 20, 0), 15.0 / 20.0);
     }
 
     #[test]
@@ -352,6 +393,74 @@ mod tests {
         );
         // About 12.5x at VDR; no reads at CYP2B6 (a deletion) still passes.
         assert_eq!(rows(&bam_with_vdr(&dir, 8))[0], "CYP2B6 ok");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sorted, indexed BAM over VDR's region: a uniquely mapped 100 bp
+    /// read (MAPQ 60, unpaired) every 3 bases, about 33x, and an improper
+    /// pair at MAPQ 0 every 6 bases whose two mates lie on each other
+    /// (flags 0x41 and 0x91), about 33x more when each mate counts.
+    fn bam_with_improper_pairs(dir: &std::path::Path) -> String {
+        use rust_htslib::bam::record::{Cigar, CigarString};
+        use rust_htslib::bam::{Format, Header, Writer, header::HeaderRecord};
+        let mut h = Header::new();
+        for (sn, ln) in [("chr12", 133_275_309_i64), ("chr19", 58_617_616)] {
+            let mut sq = HeaderRecord::new(b"SQ");
+            sq.push_tag(b"SN", sn).push_tag(b"LN", ln);
+            h.push_record(&sq);
+        }
+        let path = dir.join("vdr-improper.bam");
+        {
+            let mut w = Writer::from_path(&path, &h, Format::Bam).unwrap();
+            let cigar = CigarString(vec![Cigar::Match(100)]);
+            let seq = vec![b'A'; 100];
+            let qual = vec![30u8; 100];
+            let mut put = |name: String, pos: i64, flag: u16, mapq: u8, mate: i64| {
+                let mut r = rust_htslib::bam::Record::new();
+                r.set(name.as_bytes(), Some(&cigar), &seq, &qual);
+                r.set_tid(0);
+                r.set_pos(pos);
+                r.set_mapq(mapq);
+                r.set_mtid(if mate < 0 { -1 } else { 0 });
+                r.set_mpos(mate);
+                r.set_flags(flag);
+                w.write(&r).unwrap();
+            };
+            for pos in CONTROL.2..CONTROL.3 - 100 {
+                let at = pos - CONTROL.2;
+                if at % 3 == 0 {
+                    put(format!("u{pos}"), pos, 0, 60, -1);
+                }
+                if at % 6 == 0 {
+                    put(format!("m{pos}"), pos, 0x41, 0, pos);
+                    put(format!("m{pos}"), pos, 0x91, 0, pos);
+                }
+            }
+        }
+        rust_htslib::bam::index::build(&path, None, rust_htslib::bam::index::Type::Bai, 1).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// Improper pairs at MAPQ 0 are what a multi-mapped region gives. Their
+    /// mates count in full in the all-reads depth, as in mosdepth: about 33x
+    /// of 67x at VDR is at MAPQ >= 1, a share under 0.6, so CYP2B6 is
+    /// unreliable. Merged as one read each, the all-reads depth would read
+    /// about 50x and the share 0.67, and the check would pass the gene.
+    #[test]
+    fn improper_multi_mapped_pairs_at_vdr_make_the_gene_unreliable() {
+        let dir = std::env::temp_dir().join(format!("og-pypgx-improper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bam = bam_with_improper_pairs(&dir);
+        let mut b = Bam::open(Path::new(&bam)).unwrap();
+        let (all, q1) = region_depth(&mut b, &bam, &CONTROL).unwrap().unwrap();
+        assert!((q1 - 33.3).abs() < 0.5, "MAPQ >= 1: {q1}");
+        assert!((all - 66.6).abs() < 1.0, "all reads: {all}");
+        let out = dir.join("check.tsv");
+        check(&bam, "CYP2B6", out.to_str().unwrap()).unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let row: Vec<&str> = text.lines().nth(1).unwrap().split('\t').collect();
+        assert_eq!(row[..2], ["CYP2B6", "unreliable"], "{text}");
+        assert!(row[2].contains("multi-mapped"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
