@@ -1,0 +1,1 @@
+- CPIC lookup (step 27): when it reads step 06's hits table because the hits VCF is missing, a table that marks its calls as genotyping-array calls still gives the "Input: genotyping array." line. An older table without that mark leaves the source unknown, and which hits need confirmation does not change.
