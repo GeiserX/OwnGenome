@@ -295,13 +295,14 @@ for i in "${!MEMBERS[@]}"; do
   # Only reference blocks and records with the site's own two alleles reach
   # somalier: it reads the first two AD values of any record with <*> at a
   # site, and DeepVariant writes <*> on its calls of another ALT too
-  # (scripts/lib/somalier-gvcf-sites.awk).
+  # (scripts/lib/somalier-gvcf-sites.awk). No process substitutions: their
+  # exit status is lost, so a truncated file would pass.
   SITE_GVCF="${OUT_C}/somalier/gvcf/${MEMBERS[i]}.g.vcf.gz"
   # shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
   run_in --rw "$OUT" --cpus 2 --memory 2g \
     -v "${PGP_ROOT}/scripts/lib/somalier-gvcf-sites.awk:/somalier-gvcf-sites.awk:ro" \
     "$BCFTOOLS_IMAGE" bash -euo pipefail -c \
-      'awk -f /somalier-gvcf-sites.awk <(gzip -dcf "$1") <(gzip -dc "$2") | bcftools view -Oz -o "$3" && bcftools index -f -t "$3"' \
+      'gzip -dcf "$1" > "$3.sites.vcf"; gzip -dc "$2" | awk -f /somalier-gvcf-sites.awk "$3.sites.vcf" - | bcftools view -Oz -o "$3"; bcftools index -f -t "$3"' \
       _ "$SITES_C" "${GVCFS_C[i]}" "$SITE_GVCF"
   run_in --rw "$OUT" --cpus 2 --memory 4g "$SOMALIER_IMAGE" \
     somalier extract -d "${OUT_C}/somalier/extract" --sites "$SITES_C" -f "$REF_FASTA_C" "$SITE_GVCF"
