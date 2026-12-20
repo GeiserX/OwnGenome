@@ -51,8 +51,8 @@
   Stranger's result is older than ExpansionHunter's. Stranger grades are omitted. Rerun step 9b.
   CFTR intron 9 (legacy IVS8) TG and poly-T tract: TG12-5T/TG12-5T
     5T: 2 copys with the 5T poly-T tract, TG12 on the 5T copies. 5T lowers the splicing of exon 10 and is a variable-penetrance allele: with TG12 or TG13 on the same copy it more often causes CBAVD or another CFTR-related disorder when the other copy carries a CF-causing variant. R117H was not read (no step 42 traits row for rs78655421 was called), so whether it sits on the 5T copy is not known. (Deignan et al. 2020, PMID 32404922)
-  UGT1A1 promoter TA repeat: *28/TA9
-    *28/TA9 (TA7/TA9, 8/10 TA units as ExpansionHunter counts them): a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7). (Gammal et al. 2016, PMID 26417955)
+  UGT1A1 promoter TA repeat: TA7/TA9
+    TA7/TA9 (8/10 TA units as ExpansionHunter counts them): a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7). (Gammal et al. 2016, PMID 26417955)
   SLC6A4 5-HTTLPR promoter length polymorphism: not tested
     not tested by any step. CPIC's 2023 SSRI guideline (Bousman et al. 2023, PMID 37032427) found that the data on SLC6A4 do not support its use in antidepressant prescribing, so a result would carry no recommendation. (Bousman et al. 2023, PMID 37032427)
   Every locus (key loci first): repeat count, interpretation, notes
