@@ -493,7 +493,7 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
                 ],
             );
         }
-        let site = "known lab-construct site (APP Swedish K670N/M671L): clear, no sign of construct DNA in the reads (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
+        let site = "known lab-construct site (APP Swedish K670N/M671L): clear at the exon-edge clipping test, which does not rule out construct DNA (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
         has(txt, &[&format!("reads: {site}")]);
         has(html, &[&format!("<td>{site}</td>")]);
         // A real carrier is the likelier cause: the mark asks for a look at
@@ -523,6 +523,18 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
     with_reports(&d, |txt, html| {
         for report in [txt, html] {
             assert!(!report.contains("Known deep intronic sites (always reported)"));
+        }
+    });
+    // Every alt and every ref read clipped: the ref reads push the check to
+    // clear, and the clipping test cannot tell this from construct DNA, so
+    // the reports say only what the test establishes.
+    d.put("clinvar/S_clinvar_cdna_check.tsv", "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\nchr21\t25897626\tTC\tGA\t9\t9\t6\t6\tclear\t\tAPP Swedish K670N/M671L\n");
+    with_reports(&d, |txt, html| {
+        let site = "known lab-construct site (APP Swedish K670N/M671L): clear at the exon-edge clipping test, which does not rule out construct DNA (9 of 9 alt reads and 6 of 6 ref reads clipped at an exon edge)";
+        has(txt, &[&format!("reads: {site}")]);
+        has(html, &[&format!("<td>{site}</td>")]);
+        for report in [txt, html] {
+            assert!(!report.contains("no sign of construct DNA"));
         }
     });
 }
@@ -1718,7 +1730,7 @@ fn construct_hits_past_the_first_fifty_still_get_a_report_line() {
         .chain([app])
         .collect();
     render_value(&d, &summary, |txt, html| {
-        let past = "APP chr21:25897626 TC>GA het: known lab-construct site (APP Swedish K670N/M671L): clear, no sign of construct DNA in the reads (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
+        let past = "APP chr21:25897626 TC>GA het: known lab-construct site (APP Swedish K670N/M671L): clear at the exon-edge clipping test, which does not rule out construct DNA (0 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)";
         has(
             txt,
             &[
