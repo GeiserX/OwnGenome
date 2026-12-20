@@ -6,7 +6,11 @@
                     column named after the caller (og sv survivor-prep): no
                     record whose FILTER or sample FT is not PASS, none whose
                     genotype is reference only (0/0, 0|0, 0, 0/.), and for
-                    CNVpytor none that fails step 05's e-value and q0 rule
+                    CNVpytor none that fails step 05's e-value and q0 rule.
+                    Manta votes with the duphold-filtered calls when duphold
+                    ran; a Delly DEL or DUP longer than 1,000 bp whose read
+                    depth (RDCN) does not show the change does not vote
+                    (step 05's rule, with meta.sex and assets/par_grch38.bed)
     SURVIVOR_MERGE  `SURVIVOR merge LIST 1000 2 1 1 0 50`: both breakpoints
                     within 1,000 bp, same type and strands, >= 50 bp, kept
                     when 2+ callers support it; SUPP and SUPP_VEC say which.
@@ -27,6 +31,7 @@ process SURVIVOR_PREP {
 
     input:
     tuple val(meta), val(caller), path(vcf)
+    path(par_bed)        // assets/par_grch38.bed
 
     output:
     tuple val(meta), val(caller), path("${caller}.vcf"), emit: vcf
@@ -41,7 +46,8 @@ process SURVIVOR_PREP {
     // og (bin/) reads the gzip input itself; scripts/22-survivor-merge.sh
     // runs the same verb.
     """
-    og sv survivor-prep --caller ${caller} ${vcf} ${caller}.vcf
+    og sv survivor-prep --caller ${caller} --sex '${meta.sex ?: ''}' --par-bed ${par_bed} \
+        ${vcf} ${caller}.vcf
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
