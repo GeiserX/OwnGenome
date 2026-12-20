@@ -378,6 +378,12 @@ fn a_few_percent_more_x_depth_is_no_extra_copy_and_names_only_the_karyotype_of_t
     );
     assert!(!why.contains("does not reach"), "{why}");
     assert!(!why.contains("47,"), "{why}");
+    // No VCF, so no allele fractions: depth alone cannot see a copy-neutral
+    // loss on this negative either.
+    assert!(
+        why.contains("from depth only: a copy-neutral loss (one X lost and the other copied)"),
+        "{why}"
+    );
 
     // A whole extra X: 47,XXX, never 47,XYY.
     let g = Genome {
