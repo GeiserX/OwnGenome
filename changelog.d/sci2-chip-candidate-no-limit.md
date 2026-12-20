@@ -1,0 +1,1 @@
+- CHIP (step 49): when a CHIP call is listed but no gene has the depth for a gene-wide read-support limit, the report and the `og chip report` output no longer say "no result either way" right under that call. They now say the listed call still stands for review and only the rest of the screen has no result.
