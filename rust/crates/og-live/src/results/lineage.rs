@@ -66,6 +66,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 },
             );
             out.fact(
+                "Fit to the tree (HaploGrep quality)",
+                haplogroups::quality_text(&sec)?,
+            );
+            out.fact(
                 "Two mtDNA haplogroups in the reads",
                 haplogroups::contamination_text(&sec)?,
             );
@@ -204,4 +208,32 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         _ => unreachable!(),
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The live card shows HaploGrep's fit beside the haplogroup, as both
+    /// reports do.
+    #[test]
+    fn the_mt_haplogroup_card_shows_the_fit_to_the_tree() {
+        let summary = Summary::parse(
+            r#"{"sections": {"haplogroup": {"state": "ok", "data":
+                {"haplogroup": "H1a", "quality": "0.8512", "explore": []}}}}"#,
+        )
+        .unwrap();
+        let out = card("mt-haplogroup", &summary).unwrap();
+        let facts = format!("{:?}", out.facts);
+        assert!(
+            facts.contains("Fit to the tree (HaploGrep quality)"),
+            "{facts}"
+        );
+        assert!(
+            facts.contains(
+                "0.8512 on phylotree-fu-rcrs@1.2: moderate, so the haplogroup is tentative"
+            ),
+            "{facts}"
+        );
+    }
 }
