@@ -1091,6 +1091,47 @@ fn adjacent_reference_blocks_together_cover_a_deletion_marker() {
 }
 
 #[test]
+fn a_reference_block_the_caller_failed_in_ft_does_not_call_vel() {
+    let d = dir("block-tiles-failed-ft");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let split = m.pos + 7;
+    let block = |from: i64, end: i64, ft: &str| {
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\tPASS\tEND={end}\tGT:GQ:MIN_DP:FT\t0/0:50:20:{ft}\n",
+            m.chrom
+        )
+    };
+    // One PASS block with depth covers the whole 18-base marker, but the
+    // caller failed its genotype: a no call, not a tiled reference call.
+    let whole = [block(m.pos, last, "LowQual")];
+    assert_eq!(
+        site_both_ways(&d, &whole, "VEL_01N01"),
+        ("no call".to_owned(), None, "FORMAT/FT LowQual".to_owned())
+    );
+    assert_eq!(run(&d, &whole, None)["Vel"][0], "not determined");
+    // A failed block that tiles part of the marker is excluded the same way.
+    let split_recs = [
+        block(m.pos - 10, split, "PASS"),
+        block(split + 1, last + 20, "LowQual"),
+    ];
+    let (status, n, note) = site_both_ways(&d, &split_recs, "VEL_01N01");
+    assert_eq!(
+        (status.as_str(), n, note.as_str()),
+        ("no call", None, "FORMAT/FT LowQual")
+    );
+    // Passing blocks still tile into a reference call.
+    let pass = [
+        block(m.pos - 10, split, "PASS"),
+        block(split + 1, last + 20, "PASS"),
+    ];
+    assert_eq!(
+        site_both_ways(&d, &pass, "VEL_01N01"),
+        ("called".to_owned(), Some(0), String::new())
+    );
+}
+
+#[test]
 fn zero_depth_reference_tile_does_not_call_vel_positive() {
     let d = dir("block-tiles-zero-depth");
     let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
