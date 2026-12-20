@@ -1,0 +1,2 @@
+- Live genome map: the findings lane now wraps its empty-stretch words onto as many lines as a narrow screen needs, measuring every line; when the lane has no room for every line, the last one shown ends in an ellipsis. The Nearest offer sits on its own row under the last line, inside the findings lane, and on the right it is placed against the lane edge, so long words no longer push it off the canvas.
+- `og map build`: a span on the mitochondrion in the run's intervals (`chrM:1-100`) is left out like the whole contig, so it no longer makes the map drop the other intervals.
