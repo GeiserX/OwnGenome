@@ -1165,25 +1165,6 @@
       }
      },
      {
-      "variant": "2:47403000 A>G",
-      "gene": "MSH2",
-      "final": "VUS",
-      "cpsr": "LP",
-      "clinvar": "B",
-      "authority": null,
-      "acmg_codes": null,
-      "dp": null,
-      "low_confidence": false,
-      "cdna": {
-       "check": "not_checked",
-       "note": "not in the read-check table",
-       "alt_reads": null,
-       "alt_clipped": null,
-       "ref_reads": null,
-       "ref_clipped": null
-      }
-     },
-     {
       "variant": "5:112839000 A>T",
       "gene": "APC",
       "final": ".",
