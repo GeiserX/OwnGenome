@@ -677,6 +677,25 @@ fn high_out_of_scope(
     }
 }
 
+/// Whether step 5 called a passing deletion that removes coding bases of
+/// `gene`. `sf_structural` lists a deletion only in a gene whose rule
+/// counts one on its own, so a recessive gene's deletion (ATP7B, MUTYH,
+/// ABCD1) is read here, from the rows, as a possible second hit. It only
+/// keeps a lone predicted loss-of-function call for review; it never makes
+/// the two a finding.
+fn called_deletion(inp: &DeletionInputs, gene: &str) -> bool {
+    let Ok(Some(rows)) = &inp.annotsv else {
+        return false;
+    };
+    rows.iter().any(|x| {
+        x.sv_type.as_deref() == Some("DEL")
+            && x.filter_passed == Some(true)
+            && x.gt.as_deref().is_some_and(phase::has_alt)
+            && x.genes.iter().any(|g| g == gene)
+            && x.disrupted_genes.iter().any(|g| g == gene)
+    })
+}
+
 /// The clinical VCF read once: its records count and its HIGH-impact
 /// records. An error is the note of a file that cannot be read.
 #[derive(Debug, Clone)]
@@ -2028,7 +2047,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 let others = alleles
                     .get(&x.gene)
                     .is_some_and(|ks| ks.iter().any(|k| !same_allele(k, key)));
-                let deletion = svs.iter().any(|sv| sv.gene == x.gene);
+                let deletion =
+                    svs.iter().any(|sv| sv.gene == x.gene) || called_deletion(i.deletions, &x.gene);
                 let why = high_out_of_scope(
                     &x.gene,
                     &rules[&x.gene],
@@ -3309,6 +3329,16 @@ mod tests {
         hits: Vec<Vec<String>>,
         x_copies: f64,
     ) -> Value {
+        high_case_sv(calls, hits, x_copies, None)
+    }
+
+    /// [`high_case`] with step 5's AnnotSV rows.
+    fn high_case_sv(
+        calls: &[(&str, &str, i128, &str)],
+        hits: Vec<Vec<String>>,
+        x_copies: f64,
+        annotsv: Option<Vec<super::super::two_hits::SvRow>>,
+    ) -> Value {
         let high: IndexMap<Key, HighRecord> = calls
             .iter()
             .map(|&(gene, chrom, pos, gt)| {
@@ -3336,7 +3366,7 @@ mod tests {
                 hits: Some(&hits),
                 clinical: Some(&clinical),
                 deletions: &DeletionInputs {
-                    annotsv: Ok(None),
+                    annotsv: Ok(annotsv),
                     step35: Ok(None),
                 },
             },
@@ -3441,6 +3471,54 @@ mod tests {
         // A dominant gene counts one copy.
         let (high, _, card) = review(&[("BRCA2", "chr13", 32_340_300, "0/1")], Vec::new(), 2.0);
         assert_eq!(high, ["BRCA2"], "{card:?}");
+    }
+
+    /// ATP7B's rule counts no deletion on its own (no `sv_cn`, no special
+    /// region), so `sf_structural` never lists one. A called deletion of
+    /// ATP7B may still be the other copy of a lone heterozygous predicted
+    /// loss-of-function call: the call stays for review, is not said to
+    /// lack a deletion, and the two are not made a finding.
+    #[test]
+    fn a_called_deletion_keeps_a_lone_recessive_prediction_for_review() {
+        let del = |gene: &str, gt: &str, filter: bool| super::super::two_hits::SvRow {
+            sv: "chr13:51900000-51960000".into(),
+            sv_type: Some("DEL".into()),
+            gt: Some(gt.into()),
+            ps: None,
+            acmg_class: Some("4".into()),
+            genes: vec![gene.into()],
+            filter_passed: Some(filter),
+            disrupted_genes: vec![gene.into()],
+            intragenic_genes: Some(Vec::new()),
+            caller: Some("manta".into()),
+            support: None,
+            common: false,
+            clinical_common: Some("no".into()),
+        };
+        let call = [("ATP7B", "chr13", 51_950_000, "0/1")];
+        let card = high_case_sv(
+            &call,
+            Vec::new(),
+            2.0,
+            Some(vec![del("ATP7B", "0/1", true)]),
+        );
+        assert_eq!(genes_in(&card, "high_impact"), ["ATP7B"], "{card:?}");
+        assert!(genes_in(&card, "not_reported").is_empty(), "{card:?}");
+        assert!(genes_in(&card, "structural").is_empty(), "{card:?}");
+        assert!(
+            !format!("{card:?}").contains("no other candidate allele or called deletion"),
+            "{card:?}"
+        );
+        // No called copy, a failed filter or another gene's deletion is no partner.
+        for sv in [
+            del("ATP7B", "0/0", true),
+            del("ATP7B", "0/1", false),
+            del("MUTYH", "0/1", true),
+        ] {
+            let card = high_case_sv(&call, Vec::new(), 2.0, Some(vec![sv]));
+            assert!(genes_in(&card, "high_impact").is_empty(), "{card:?}");
+            assert_eq!(genes_in(&card, "not_reported"), ["ATP7B"], "{card:?}");
+        }
     }
 
     /// An allele-depth count alone leaves a clinical call unverified.
