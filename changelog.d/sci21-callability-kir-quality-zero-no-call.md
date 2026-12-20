@@ -1,0 +1,1 @@
+- The Quality report no longer counts a KIR gene as "called by a step of their own" when step 08's KIR table holds only quality-0 candidates for it. The KIR section reads such a gene as low confidence, so the callability section now says its own step gave no call for it. A gene with at least one allele of quality above 0 still counts as called.
