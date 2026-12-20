@@ -1,0 +1,1 @@
+- The LPA KIV-2 4925G>A variant is now called a splice variant, not a null allele, in both reports and the live page: it lowers, but does not abolish, the Lp(a) made from the copies that carry it (Coassin 2017), and the Lp(a) blood test stays the measure.
