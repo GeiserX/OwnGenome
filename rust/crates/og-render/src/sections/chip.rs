@@ -31,7 +31,11 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
 
 /// The detection limit sentence: the VAF found 8 times in 10 at this depth,
 /// or that no gene has the depth to find a clone.
-fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Malformed> {
+fn read_support_line(
+    d: &Section<'_>,
+    shares_present: bool,
+    n_calls: usize,
+) -> Result<String, Malformed> {
     match d.get("median_limit")?.filter(|v| !matches!(v, Value::Null)) {
         Some(l) => {
             let pct = num(Some(l))
@@ -51,6 +55,13 @@ fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Ma
                 whole(d.need("median_depth")?, "median_depth")?
             ))
         }
+        // A call can have the reads at its own position while no gene has
+        // them across its coding bases: the call stands, the rest is open.
+        None if n_calls > 0 => Ok(format!(
+            "No CHIP gene has the depth for a gene-wide read-support limit. The call{} above still {} for review, but the rest of the screen has no result either way.",
+            if n_calls == 1 { "" } else { "s" },
+            if n_calls == 1 { "stands" } else { "stand" }
+        )),
         None => Ok("No CHIP gene has the depth to find a clone: no result either way.".to_owned()),
     }
 }
@@ -127,7 +138,7 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
         out.push("No CHIP call.".to_owned());
     }
     let shares = assessable_shares(d)?;
-    out.push(read_support_line(d, !shares.is_empty())?);
+    out.push(read_support_line(d, !shares.is_empty(), calls.len())?);
     if !shares.is_empty() {
         // A summary with the hotspot column reads a gene counted only at its
         // hotspots there; an older one reads every gene over its coding bases.
