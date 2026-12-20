@@ -214,6 +214,7 @@ process PYPGX {
     mkdir -p ${meta.id}_pypgx_results
     printf 'Gene\\tDiplotype\\tPhenotype\\tCNV_call\\tSource\\tStatus\\tDefining_variants\\tMin_GQ\\tWeakest_variant\\tDefining_filter\\tQuality\\n' > ${meta.id}_pypgx_summary.tsv
     printf 'metric\\tvalue\\nstatus\\tok\\nmessage\\tstub\\n' > ${meta.id}_cyp2d6_depth_check.tsv
+    printf 'gene\\tstatus\\tmessage\\tdepth_all\\tdepth_mapq1\\tcontrol_depth_all\\tcontrol_depth_mapq1\\n' > ${meta.id}_pypgx_depth_check.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

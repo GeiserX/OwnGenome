@@ -1,0 +1,1 @@
+- Nextflow: the HTML report now gets pypgx's depth check of the other BAM-based genes (`<id>_pypgx_depth_check.tsv`), so its reports say which genes passed the check, as the bash step's reports do.
