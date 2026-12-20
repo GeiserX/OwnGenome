@@ -1,7 +1,7 @@
 # Step 5: Structural Variant Annotation (AnnotSV)
 
 ## What This Does
-Classifies every structural variant from Manta that passes duphold's depth filter (step 15; when that file is missing or older than Manta's calls, the script annotates Manta's calls and says so), plus the Delly and CNVpytor deletions and duplications that no Manta call covers (a Manta record that is filtered or genotyped 0/0 covers nothing), adding gene overlap, population frequency, and clinical significance. It grades the copy-number losses and gains (deletions and duplications) by the ACMG/ClinGen CNV guidelines (class 1-5); insertions, inversions and the breakends it does not read as a loss or gain, such as a balanced translocation, get no class (`ACMG_class` is `NA`) and never reach the class 4 and 5 table.
+Annotates every structural variant from Manta that passes duphold's depth filter (step 15; when that file is missing or older than Manta's calls, the script annotates Manta's calls and says so), plus the Delly and CNVpytor deletions and duplications that no Manta call covers (a Manta record that is filtered or genotyped 0/0 covers nothing), adding gene overlap, population frequency, and clinical significance. It grades the copy-number losses and gains (deletions and duplications) by the ACMG/ClinGen CNV guidelines (class 1-5); insertions, inversions and the breakends it does not read as a loss or gain, such as a balanced translocation, get no class (`ACMG_class` is `NA`) and never reach the class 4 and 5 table.
 
 ## Why
 Raw Manta output contains thousands of SVs with no clinical interpretation. AnnotSV tells you which ones matter by cross-referencing known pathogenic SVs, gene databases, and population data.

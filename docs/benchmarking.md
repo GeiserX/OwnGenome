@@ -85,12 +85,12 @@ source versions.env   # from the repository root
 SAMPLE=your_sample
 GENOME_DIR=/path/to/your/data
 
-# Compare DeepVariant vs GATK (PASS variants only)
+# Compare DeepVariant vs GATK (PASS and unfiltered variants: GATK leaves FILTER . on its calls)
 mkdir -p "${GENOME_DIR}/${SAMPLE}/benchmark"
 
 docker run --rm -v "${GENOME_DIR}:/genome" "$BCFTOOLS_IMAGE" \
   bcftools isec -p /genome/${SAMPLE}/benchmark/dv_vs_gatk \
-    -f PASS \
+    -f .,PASS \
     /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz \
     /genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz
 ```
@@ -367,14 +367,14 @@ source versions.env   # from the repository root
 # DeepVariant vs GATK on chr22
 docker run --rm -v "${GENOME_DIR}:/genome" "$BCFTOOLS_IMAGE" \
   bcftools isec -p /genome/${SAMPLE}/benchmark/chr22_dv_vs_gatk \
-    -f PASS \
+    -f .,PASS \
     /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz \
     /genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz
 
 # DeepVariant vs FreeBayes on chr22
 docker run --rm -v "${GENOME_DIR}:/genome" "$BCFTOOLS_IMAGE" \
   bcftools isec -p /genome/${SAMPLE}/benchmark/chr22_dv_vs_fb \
-    -f PASS \
+    -f .,PASS \
     /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz \
     /genome/${SAMPLE}/vcf_freebayes/${SAMPLE}.vcf.gz
 ```
