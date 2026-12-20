@@ -1,0 +1,1 @@
+- The chip data guide tells you to remove the chrM no-calls before HaploGrep 3 --chip: that option counts the position of every record as tested, so a no-call counted as a match to the reference.
