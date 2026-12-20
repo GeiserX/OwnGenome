@@ -216,7 +216,7 @@
   LCE3B/LCE3C copies (from depth): 1 (estimate 1.0). Reading: one deleted
   CCL3L1/CCL3L3 copies (from depth): not assessed (low depth)
   GBA1, GBAP1 (agCN): 4 (2 region(s), quality 35.25 or more, filter PASS). Reading: agCN of GBA1 and its pseudogene GBAP1 together, usually 4; under 4 means a copy is missing, as a recombinant GBA1-GBAP1 allele (Gaucher disease) can leave; over 4, an extra copy
-  PMS2, PMS2CL (agCN): chr7:5970001-5980000 4 (quality 50, filter PASS); chr7:5980001-5990000 3 (quality 12, filter LowQual)
+  PMS2, PMS2CL (agCN): chr7:5970001-5980000 4 (quality 50, filter PASS); chr7:5980001-5990000 3 (quality 12, filter LowQual). Reading: agCN of PMS2 and PMS2CL together, usually 4; under 4 means a deletion in the region, which in PMS2 itself is a cause of Lynch syndrome; which copy lost it is not said
   STRC, STRCP1 (agCN): unreadable: S_strc_copy_number.tsv lacks the copy-number columns
   mytable (agCN): not assessed: no read over the locus
   Copy-number intervals (ClinGen recurrent regions, carrier deletions, AZF; from depth): 4 rows (3 called, 1 not assessed); 2 with a deletion or a duplication
