@@ -173,14 +173,14 @@ Imputation predicts untyped genotypes from a population reference panel, so far 
 | **8** | HLA typing (T1K) | Needs reads spanning HLA region |
 | **9** | ExpansionHunter | Needs reads spanning repeat regions |
 | **10** | TelomereHunter | Needs telomeric reads |
-| **12** | Mito haplogroup | Chip arrays cover very few mtDNA positions. For mt haplogroup from chip data, use [HaploGrep](https://haplogrep.i-med.ac.at/) directly with your raw file — it accepts raw 23andMe/AncestryDNA format. |
+| **12** | Mito haplogroup | Chip arrays cover very few mtDNA positions. For mt haplogroup from chip data, run [HaploGrep 3](https://haplogrep.i-med.ac.at/) with its `--chip` option on the chrM records of the VCF `chip-to-vcf.sh` writes. It reads VCF, FASTA or its own hsd format, not a raw 23andMe or AncestryDNA file (see the X/Y/MT note above). |
 | **16** | Coverage QC (indexcov) | No BAM to assess coverage |
 | **20** | Mito variant calling (Mutect2) | Needs BAM |
 | **21** | CYP2D6 (Cyrius) | Needs BAM |
 | **22** | SV consensus merge | No SV calls |
 | **23** | Clinical filter | Requires VEP-annotated VCF with gnomAD. As a bash step it reads only FILTER `PASS` records, and a chip VCF has none, so it finds nothing; under Nextflow it runs, see below. It sees only the chip's sites, so it misses most rare variants. |
 
-**Under Nextflow** (`run-all.sh` or `nextflow run`) the step numbers above are not the whole story. The precheck sees the `##source=OwnGenome-chip-to-vcf` line and sends the VCF to array review. The ClinVar screen runs on the original calls. Clinical filter and slivar, when selected (`run-all.sh` selects them when the VEP cache is there), run on a working copy in which FILTER `.` counts as PASS. PharmCAT and the CPIC lookup do **not** run unless you add `--allow_unfiltered true`, and the log says so. That opt-in accepts drug-response calls from an array that misses defining positions in some genes (step 7's row), so confirm any result in a clinical lab before it changes a prescription ([FILTER=PASS required](nextflow.md#filterpass-required)).
+**Under Nextflow** (`run-all.sh` or `nextflow run`) the step numbers above are not the whole story. The precheck sees the `##source=OwnGenome-chip-to-vcf` line and sends the VCF to array review. The ClinVar screen runs on the original calls. Clinical filter and slivar, when selected (`run-all.sh` selects them when the VEP cache is there), run on a working copy in which FILTER `.` counts as PASS. PharmCAT and the CPIC lookup do **not** run unless you add `--allow_unfiltered true`, and the log says so. With that opt-in every step reads the working copy, the ClinVar screen too. The opt-in accepts drug-response calls from an array that misses defining positions in some genes (step 7's row), so confirm any result in a clinical lab before it changes a prescription ([FILTER=PASS required](nextflow.md#filterpass-required)).
 
 ---
 
