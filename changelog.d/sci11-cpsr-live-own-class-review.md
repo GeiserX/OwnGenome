@@ -1,0 +1,1 @@
+- The live site again shows a classification review for a CPSR row that only CPSR's own rules call P/LP, where a trusted ClinVar record set a benign or uncertain final class. Since such rows moved from the P/LP list to the disagreements, the live findings had dropped them. They are still not counted as P/LP rows.
