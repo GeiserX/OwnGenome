@@ -118,8 +118,13 @@ if [ "$CNV_MAKE" = true ]; then
   rm -f "${IN_DIR}/cnvpytor_txt.vcf"
 fi
 
-# Step 15's depth-filtered Manta calls, unless Manta's calls are newer
+# Step 15's depth-filtered Manta calls, unless Manta's calls are newer.
+# Manta's calls are the ones step 15 read: manta/, or manta2/ when a second
+# Manta run left manta/ without them.
 MANTA_VCF="${S}/manta/results/variants/diploidSV.vcf.gz"
+if [ ! -f "$MANTA_VCF" ]; then
+  MANTA_VCF="${S}/manta2/results/variants/diploidSV.vcf.gz"
+fi
 FILTERED="${S}/duphold/${SAMPLE}_sv_filtered.vcf.gz"
 if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && ! [ "$MANTA_VCF" -nt "$FILTERED" ]; then
   MANTA_VCF="$FILTERED"
