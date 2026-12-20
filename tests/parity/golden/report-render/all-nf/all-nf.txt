@@ -199,7 +199,7 @@
     m.3243A>G (MT-TL1)  AF 0.40  filter PASS  MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness; ClinVar 9589; PMID 2102678. Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine. Call origin unresolved (possible contamination).
   Large deletions: not looked for (no deletion table (mito/<id>_chrM_deletions.tsv): step 20 ran before it looked for large deletions, eKLIPse wrote no table (see the step's log), or the Nextflow MITO_DELETIONS task failed (see the Nextflow log))
   mtDNA copy number: not counted (no copy-number table (mito/<id>_mtdna_copies.tsv): step 20 ran before it counted mtDNA copies, or the Nextflow MITO_DELETIONS task failed (see the Nextflow log))
-  ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.
+  ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests. Heteroplasmy levels are those of the sampled tissue and can be much higher in others. The level of m.3243A>G in blood falls with age and can drop below detection, so a low level or no call in blood or saliva does not rule out a mitochondrial disease; urine or muscle can be the sample to test.
 
 ## Lp(a): LPA KIV-2 Repeat Count and LPA Markers
 ---
