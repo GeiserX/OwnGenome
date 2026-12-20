@@ -1,0 +1,10 @@
+report-render	all-history	all-history.txt	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	all-nf	all-nf.html	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	all-nf	all-nf.txt	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	all	all.txt	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	full	full.html	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	full	full.txt	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	nf	nf.html	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	nf	nf.txt	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	stale	stale.html	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
+report-render	stale	stale.txt	#1381: the callability note says read means read depth and mapping quality only; base quality is not checked, so a read gene is not proof that every genotype in it was called.
