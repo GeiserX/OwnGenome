@@ -167,6 +167,11 @@ docker_log_has 'verifybamid2 --SVDPrefix /genome/reference/verifybamid2/1000g\.p
   "an exome without the exome panel did not keep the genome-wide panel"
 output_has qc-exome-no-panel 'NOTE: an exome with the genome-wide VerifyBamID2 panel'
 mkdir -p "${VB2_DIR}/exome"
+printf 'placeholder\n' > "${VB2_DIR}/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat.UD"
+: > "$FAKE_DOCKER_LOG"
+MODEL_TYPE=WES run_expect 0 qc-exome-cut-short "${SCRIPTS}/33-sample-qc.sh" sample1
+docker_log_has 'verifybamid2 --SVDPrefix /genome/reference/verifybamid2/1000g\.phase3\.100k\.b38\.vcf\.gz\.dat ' \
+  "an exome panel install cut short (.UD alone) replaced the genome-wide panel"
 for e in UD mu bed V; do
   printf 'placeholder\n' > "${VB2_DIR}/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat.${e}"
 done

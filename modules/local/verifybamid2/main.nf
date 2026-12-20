@@ -46,7 +46,8 @@ process VERIFYBAMID2 {
     // An exome reads few of the genome-wide panel's 100,000 markers, so the
     // marker check fails and the estimate is redone unfiltered. With
     // --model_type WES, VerifyBamID2's own exome panel (10,000 markers in
-    // exons) is used when the folder holds it in exome/, one panel per folder.
+    // exons) is used when the folder holds it in exome/, one panel per folder,
+    // with its .mu and .bed: an install cut short keeps the genome-wide panel.
     // The tasks run under bash -euo pipefail (conf/base.config): a glob, not
     // find | head, so a missing exome/ or many files cannot stop the task
     // (tests/test_verifybamid2_panel.sh runs these lines).
@@ -55,7 +56,7 @@ process VERIFYBAMID2 {
     UD=""
     if ${exome} && [ -d ${panel}/exome ]; then
         for f in ${panel}/exome/*.UD; do
-            if [ -e "\$f" ]; then UD=\$f; break; fi
+            if [ -e "\$f" ] && [ -e "\${f%.UD}.mu" ] && [ -e "\${f%.UD}.bed" ]; then UD=\$f; break; fi
         done
     fi
     if [ -z "\$UD" ]; then

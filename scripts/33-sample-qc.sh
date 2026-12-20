@@ -63,10 +63,11 @@ PANEL=${VERIFYBAMID2_PANEL:-${GENOME_DIR}/reference/verifybamid2/1000g.phase3.10
 # An exome reads few of the genome-wide panel's 100,000 markers, so
 # VerifyBamID2's marker check fails and the estimate is redone unfiltered.
 # VerifyBamID2's own exome panel (10,000 markers in exons) suits a capture:
-# use it when it is installed and no panel was named.
+# use it when it is installed and no panel was named. An install cut short
+# can leave the .UD alone; then the genome-wide panel stays.
 EXOME_PANEL="${GENOME_DIR}/reference/verifybamid2/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat"
 if [ -z "${VERIFYBAMID2_PANEL:-}" ] && { [ "${MODEL_TYPE:-}" = WES ] || [ -n "${CAPTURE_BED:-}" ]; }; then
-  if [ -s "${EXOME_PANEL}.UD" ]; then
+  if [ -s "${EXOME_PANEL}.UD" ] && [ -f "${EXOME_PANEL}.mu" ] && [ -f "${EXOME_PANEL}.bed" ]; then
     PANEL=$EXOME_PANEL
   else
     echo "NOTE: an exome with the genome-wide VerifyBamID2 panel: FREEMIX is likely to rest on few markers." \
