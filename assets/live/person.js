@@ -422,8 +422,11 @@
     }
     add(margin, U.caveat(c.caveat));
     var foot = el('p', { 'class': 'card-links' });
-    add(foot, U.reportLink({ href: 'report.html#' + encodeURIComponent(c.anchor), 'class': 'report' },
-      'Open in the report', state && state.report_pending));
+    // A section the report leaves out (a couple screen with no partner) has no anchor there, so no link.
+    if (c.anchor) {
+      add(foot, U.reportLink({ href: 'report.html#' + encodeURIComponent(c.anchor), 'class': 'report' },
+        'Open in the report', state && state.report_pending));
+    }
     var reads = c.viewer || [];
     if (g === 'show' && reads.length) {
       // The demo has no reads: say so here, not on the page the link would open.
