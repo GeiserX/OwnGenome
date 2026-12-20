@@ -1,0 +1,1 @@
+- The reports and the docs no longer call a variant with no population frequency "not rare". VEP gives no frequency to an allele gnomAD lacks, so such a variant can be very rare or private, or an artefact. The label now says "No population frequency (may be very rare; not counted as rare)", and which variants count is unchanged.
