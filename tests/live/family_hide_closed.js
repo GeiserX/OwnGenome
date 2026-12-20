@@ -68,6 +68,7 @@ function load(core, files, page) {
   const store = {};
   const win = {
     document: { documentElement: html, body, readyState: 'complete', hidden: false, title: '', addEventListener() {},
+      querySelector: () => null, // core.js reads the masthead and the demo band; this page has neither
       createElement: (t) => new Node(t), createElementNS: (ns, t) => new Node(t),
       createTextNode: (t) => { const n = new Node('#text'); n.text = String(t); return n; },
       getElementById: (id) => html.all().filter((n) => n.attrs.id === id)[0] || null },
