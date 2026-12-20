@@ -1,1 +1,1 @@
-- MoChA (step 51) docs: say that a genotype with a missing DP or GQ is kept by the depth and quality filter, as in MoChA's own WGS recipe. DeepVariant always writes both, so this only happens with a VCF from another caller or a `MOCHA_PHASED_VCF`.
+- MoChA (step 51) docs: say that a missing DP or GQ skips only the check on that field in the depth and quality filter, as in MoChA's own WGS recipe; the field that is present still gets its check. DeepVariant always writes both, so this only happens with a VCF from another caller or a `MOCHA_PHASED_VCF`.
