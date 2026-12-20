@@ -452,6 +452,41 @@ fn mutyh_needs_two_variants_and_hfe_only_c282y_homozygous() {
     );
 }
 
+/// A reported finding says that many people with it never develop the
+/// disease, and an HFE p.C282Y homozygote reads how rarely, by sex, it
+/// leads to iron-overload disease and that iron tests decide.
+#[test]
+fn a_secondary_finding_carries_its_penetrance_caveat() {
+    let t = Dir::new("sf-penetrance");
+    let d = sample(&t, "hfe-hom", &[hit(C282Y, "HFE", "1/1", None)], None);
+    let sfv = sf(&t, &d);
+    let hfe = reported(&sfv, "HFE");
+    assert_eq!(hfe.len(), 1, "{sfv:?}");
+    assert!(
+        s(at(hfe[0], &["rule_note"])).contains("28% of male and 1% of female p.C282Y homozygotes"),
+        "{sfv:?}"
+    );
+    let (text, html) = reports(&collect(&d));
+    for report in [&text, &html] {
+        assert!(report.contains("28% of male and 1% of female"), "{report}");
+        assert!(
+            report.contains("ferritin and transferrin saturation"),
+            "{report}"
+        );
+        assert!(
+            report.contains("many people with one never develop it"),
+            "{report}"
+        );
+    }
+    let lede = og_render::sections::acmg_sf::lede("HFE", Some("hereditary hemochromatosis"), true);
+    assert!(
+        lede.contains("many people who have one never develop it"),
+        "{lede}"
+    );
+    let review = og_render::sections::acmg_sf::lede("HFE", None, false);
+    assert!(!review.contains("never develop"), "{review}");
+}
+
 /// test_acmg_sf_rules.py check 4.
 #[test]
 fn x_linked_genes_follow_their_table_1_rule() {

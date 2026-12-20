@@ -151,7 +151,9 @@ pub const ACMG_NOTE: &str = "A list to review with a clinician, not a diagnosis.
     checked against ClinVar's other classes: the ClinVar screen reads only records with a \
     pathogenic or likely pathogenic class, so an uncertain or benign class for the same \
     allele, an expert panel's among them, is not shown. Look the allele up in ClinVar \
-    before acting on it. Structural variants are screened here only in BRCA1, BRCA2, MLH1, \
+    before acting on it. A reported finding raises the chance of the disease; many people \
+    with one never develop it, and how often they do depends on the gene, the variant and \
+    sometimes sex. Structural variants are screened here only in BRCA1, BRCA2, MLH1, \
     MSH2 (with a deletion of the 3' end of EPCAM) and LDLR; for the other genes, read the \
     AnnotSV structural-variant section.";
 /// The genes whose AnnotSV class 4 or 5 structural variants the ACMG SF card
