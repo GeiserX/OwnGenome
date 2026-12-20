@@ -44,6 +44,22 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         })
         .map(|c| c.gene.clone())
         .collect();
+    let mut withdrawn = withdrawn;
+    // A PharmCAT CYP2D6 call that step 36 contradicts is left out below, so
+    // the guidance PharmCAT chose with it for another gene (amitriptyline
+    // under CYP2C19 names CYP2D6 too) goes with it.
+    let cyp = get(summary, &["cyp2d6"]);
+    let consensus = cyp.and_then(|c| text(c, &["consensus", "result"]));
+    if list(cpic, &["genes"]).iter().any(|r| {
+        let status = text(r, &["status"]).unwrap_or_default();
+        let diplotype = text(r, &["diplotype"]).unwrap_or_default();
+        text(r, &["gene"]) == Some("CYP2D6")
+            && status != "not called"
+            && agreed_consensus(cyp, status, diplotype).is_none()
+            && cyp2d6_conflict(cyp, consensus, diplotype).is_some()
+    }) {
+        withdrawn.insert("CYP2D6".to_owned());
+    }
     og_pgx::guidance::withdraw_dependent(&mut guidance, &withdrawn);
     let pharmcat = section(summary, "pharmcat")
         .and_then(|d| text(d, &["version"]))
@@ -102,18 +118,10 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         if gene == "CYP2D6" {
             let cyp = get(summary, &["cyp2d6"]);
             let consensus = cyp.and_then(|c| text(c, &["consensus", "result"]));
-            let passed = cyp.and_then(|c| get(c, &["consensus", "passed_to_pharmcat"]))
-                == Some(&Value::Bool(true));
             let probable = cyp
                 .and_then(|c| get(c, &["probable"]))
                 .filter(|p| matches!(p, Value::Object(_)));
-            // Step 36 handed the agreed call to PharmCAT, or PharmCAT's own
-            // call is the one the two read-level callers agree on.
-            if let Some(c) = consensus
-                && cyp.and_then(|c| get(c, &["agree"])) == Some(&Value::Bool(true))
-                && ((passed && matches!(status, "not called" | "ambiguous"))
-                    || (status != "not called" && same_diplotype(&diplotype, c)))
-            {
+            if let Some(c) = agreed_consensus(cyp, status, &diplotype) {
                 let reason = cyp
                     .and_then(|c| text(c, &["consensus", "reason"]))
                     .unwrap_or("two callers agree");
@@ -493,7 +501,7 @@ fn cyp2d6_conflict(cyp: Option<&Value>, consensus: Option<&str>, called: &str) -
                 .to_owned(),
         ),
         Some(Value::Bool(true)) => consensus
-            .filter(|c| c.contains('/') && !same_diplotype(called, c))
+            .filter(|c| c.contains('/') && !same_cyp2d6(called, c))
             .map(|c| {
                 format!(
                     "Cyrius and PyPGx agree on {c} instead. Rerun step 07 with step 36's consensus, then regenerate the summary"
@@ -501,4 +509,23 @@ fn cyp2d6_conflict(cyp: Option<&Value>, consensus: Option<&str>, called: &str) -
             }),
         _ => None,
     }
+}
+
+/// Step 36's agreed CYP2D6 call when it stands for PharmCAT's row: step 36
+/// handed it to PharmCAT and PharmCAT made no single call, or PharmCAT's own
+/// call is the one the two read-level callers agree on.
+fn agreed_consensus<'a>(cyp: Option<&'a Value>, status: &str, diplotype: &str) -> Option<&'a str> {
+    let c = cyp.and_then(|c| text(c, &["consensus", "result"]))?;
+    let passed =
+        cyp.and_then(|c| get(c, &["consensus", "passed_to_pharmcat"])) == Some(&Value::Bool(true));
+    (cyp.and_then(|c| get(c, &["agree"])) == Some(&Value::Bool(true))
+        && ((passed && matches!(status, "not called" | "ambiguous"))
+            || (status != "not called" && same_cyp2d6(diplotype, c))))
+    .then_some(c)
+}
+
+/// Two CYP2D6 diplotypes are the same call, also when one spells a tandem
+/// copy as `*36x2+*10` and the other as `*36+*36+*10` (step 36's rule).
+fn same_cyp2d6(a: &str, b: &str) -> bool {
+    og_steps::pgx_rules::same_diplotype(a, b)
 }
