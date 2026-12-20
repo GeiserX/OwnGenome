@@ -1,0 +1,1 @@
+- `og summary`, when it reads one sample folder (`post::collect_within`), no longer follows a coverage `regions.bed.gz` that links outside that folder. Before, the exome capture length was read from such a file, so a link could pull a number from outside the sample into the coverage mean. Now that file counts as absent, the same as any other input outside the folder.
