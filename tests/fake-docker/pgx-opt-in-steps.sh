@@ -204,9 +204,11 @@ DEPTH_TSV="${G}/sample1/pypgx/sample1_pypgx_depth_check.tsv"
 grep -Fq -- "-w /genome/sample1/pypgx ${OG_IMAGE} /pgp-bin/og pgx pypgx-depth --bam /genome/sample1/aligned/sample1_sorted.bam --genes " <<<"$RUNS" \
   || fail "step 32 did not run og pgx pypgx-depth from its output directory in OG_IMAGE: ${RUNS}"
 output_lacks pypgx-unreliable 'depth check of the bam genes failed'
-[ "$(head -n 1 "$DEPTH_TSV" 2>/dev/null)" = "$(printf 'gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1')" ] \
-  && awk -F'\t' 'NR > 1 {n++; if ($2 != "ok" || $1 == "CYP2D6") bad = 1} END {exit bad || !n}' "$DEPTH_TSV" \
-  || fail "step 32 did not leave the depth check of its bam genes, every gene but CYP2D6 ok: $(cat "$DEPTH_TSV" 2>/dev/null)"
+if ! { [ "$(head -n 1 "$DEPTH_TSV" 2>/dev/null)" = "$(printf 'gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1')" ] \
+  && awk -F'\t' 'NR > 1 {n++; if ($2 != "ok" || $1 == "CYP2D6") bad = 1} END {exit bad || !n}' "$DEPTH_TSV"; }
+then
+  fail "step 32 did not leave the depth check of its bam genes, every gene but CYP2D6 ok: $(cat "$DEPTH_TSV" 2>/dev/null)"
+fi
 grep -Fq -- "--depth-check /genome/sample1/pypgx/sample1_pypgx_depth_check.tsv" <<<"$RUNS" \
   || fail "step 32 did not give its summary the depth check of the bam genes: ${RUNS}"
 touch "${CASE_WORK}/interrupt"
