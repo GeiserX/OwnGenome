@@ -1,0 +1,1 @@
+- A Parascopy locus of step 35 whose regions read different copy numbers (a partial deletion, say one PMS2 region at 3 and the rest at 4), or where one region fails its filter, now keeps the catalog's reading in the reports instead of `.`, and the text says when the regions' counts differ, so there is no one count for the locus.
