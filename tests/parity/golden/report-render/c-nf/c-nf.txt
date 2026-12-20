@@ -204,7 +204,7 @@
 ---
   Haplogroup: insufficient markers (. markers, QC-score .)
 
-## Y Placement on the Current Public Tree
+## Y Placement on the Pinned YFull Tree
 ---
   Branch: no supported placement (level ., .)
   Path SNPs: . derived, . ancestral, . no call; . SNPs called at depth . or more
