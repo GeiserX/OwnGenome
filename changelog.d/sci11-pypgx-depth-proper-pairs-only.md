@@ -1,0 +1,1 @@
+- The depth check of step 32's bam genes (`og pgx pypgx-depth`) now merges overlapping mates only for proper, non-supplementary pairs, as mosdepth does. Mates of an improper pair, typical of multi-mapped reads, used to count once where they overlapped, which lowered the all-reads depth at VDR and could pass a gene whose reads are multi-mapped.
