@@ -64,7 +64,8 @@ pub enum OwnerStatus {
     NoCall,
     /// The saved result predates this run.
     Earlier,
-    /// An older summary or an unrecognized status gives no run evidence.
+    /// An older summary, an unrecognized status, or a caller's table that
+    /// could not be read gives no run evidence.
     Unknown,
 }
 
