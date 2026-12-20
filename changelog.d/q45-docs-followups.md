@@ -1,0 +1,4 @@
+- The pharmacogenomics results page gives CPIC's clopidogrel scope as acute coronary syndrome or a percutaneous coronary intervention, with or without a stent.
+- The secondary findings page says that only HIGH and MODERATE variants of unknown frequency have their own tier; another variant of unknown frequency is in the clinical summary only through the ClinVar tier or a score tier.
+- The manual CPSR command in step 17 passes `--clinvar_trust_level 1`, as the script and the Nextflow module do.
+- Step 5 says that AnnotSV annotates every structural variant it reads; it grades only the losses and gains.
