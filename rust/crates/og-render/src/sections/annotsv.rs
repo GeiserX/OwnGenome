@@ -204,7 +204,8 @@ fn any_genotype(rows: &[D<'_>]) -> bool {
 
 /// A row's genotype in words, with the caller's GT: "not called" for none
 /// or `./.`, "hemizygous" for a haploid call on X or Y, or for a man's call
-/// on X or Y outside the PARs where both alleles are the alt.
+/// on X or Y with both breakpoints outside the PARs (as step 05's ploidy
+/// check reads them) where both alleles are the same alt.
 pub fn genotype_text(x: &D<'_>, male: bool) -> Result<String, Malformed> {
     let Some(gt) = x.opt("gt")? else {
         return Ok("not called".to_owned());
@@ -215,17 +216,19 @@ pub fn genotype_text(x: &D<'_>, male: bool) -> Result<String, Malformed> {
         return Ok("not called".to_owned());
     }
     let sv = x.s("sv")?;
-    let (chrom, start) = sv.split_once(':').map_or((sv.as_str(), ""), |(c, r)| {
-        (c, r.split('-').next().unwrap_or(""))
-    });
+    let (chrom, range) = sv.split_once(':').unwrap_or((sv.as_str(), ""));
+    let (start, end) = range.split_once('-').unwrap_or((range, range));
     let start = start.parse::<u64>().unwrap_or(0);
+    let end = end.parse::<u64>().unwrap_or(start);
     let sex_chrom = matches!(chrom.strip_prefix("chr").unwrap_or(chrom), "X" | "Y");
-    let one_copy = sex_chrom && og_io::one_copy(chrom.as_bytes(), start);
+    let one_copy = sex_chrom
+        && og_io::one_copy(chrom.as_bytes(), start)
+        && og_io::one_copy(chrom.as_bytes(), end);
     let alt = |a: &str| a != "0" && a != ".";
     let word = match alleles.as_slice() {
         [a] if alt(a) && sex_chrom => "hemizygous",
         [a] if alt(a) => "one allele called",
-        [a, b] if alt(a) && alt(b) && male && one_copy => "hemizygous",
+        [a, b] if alt(a) && a == b && male && one_copy => "hemizygous",
         [a, b] if alt(a) && a == b => "homozygous",
         [a, b] if alt(a) && alt(b) => "two different alt alleles",
         [a, b] if (alt(a) && *b == "0") || (*a == "0" && alt(b)) => "heterozygous",
