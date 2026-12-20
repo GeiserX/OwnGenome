@@ -444,7 +444,7 @@
   <div class="card">
     <h2>Pharmacogenomics</h2>
     <p class="sec-meta">Step 07 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#pharmcat">link to this section</a></p>
-    <p class="caveat">PharmCAT calls star alleles and phenotypes from the variants this genome holds in the genes it covers. A variant it cannot see (a deletion, a duplication, a hybrid gene outside CYP2D6) is not in its answer. Its drug guidance is for a prescriber to read with you: never change a medicine on this report alone.</p>
+    <p class="caveat">PharmCAT calls star alleles and phenotypes from the positions the VCF of this genome holds, in the genes it covers. It reads single-base changes and short insertions or deletions there, but sees no whole-gene deletion, duplication or hybrid gene, and an allele defined at a position the VCF does not hold is missing evidence, not absent. It does not call CYP2D6, HLA-A or HLA-B from the VCF: step 36 passes them on as outside calls when it can, CYP2D6 only when pypgx and Cyrius agree. Its drug guidance is for a prescriber to read with you: never change a medicine on this report alone.</p>
     <div class="stat"><span class="label">PharmCAT report</span><span class="value"><span class="badge badge-state">Complete</span></span></div>
     <div class="stat"><span class="label">PharmCAT version</span><span class="value">3.4.0</span></div>
     <div class="stat"><span class="label">PharmCAT vs pypgx conflicts</span><span class="value">1</span></div>
