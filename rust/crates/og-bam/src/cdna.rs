@@ -540,7 +540,7 @@ impl CheckRow {
             );
         }
         let check = if self.check == "clear" {
-            "clear, no sign of construct DNA in the reads"
+            "clear at the exon-edge clipping test, which does not rule out construct DNA"
         } else {
             &r[8]
         };
@@ -1514,8 +1514,17 @@ mod tests {
         };
         assert_eq!(
             row(Some(c(8, 0, 6, 0)), "clear", "").construct_line(),
-            "  KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: clear, no sign of construct DNA in the \
-             reads, 0 of 8 alt reads and 0 of 6 ref reads clipped at an exon edge"
+            "  KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: clear at the exon-edge clipping test, \
+             which does not rule out construct DNA, 0 of 8 alt reads and 0 of 6 ref reads clipped at an \
+             exon edge"
+        );
+        // Every ref read clipped too makes the check clear; that says nothing
+        // about construct DNA, so the line claims only the clipping test.
+        assert_eq!(
+            row(Some(c(9, 9, 6, 6)), "clear", "").construct_line(),
+            "  KNOWN CONSTRUCT SITE GENET X1Y at chrT:1151 A>C: clear at the exon-edge clipping test, \
+             which does not rule out construct DNA, 9 of 9 alt reads and 6 of 6 ref reads clipped at an \
+             exon edge"
         );
         assert_eq!(
             row(
