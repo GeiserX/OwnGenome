@@ -1,0 +1,32 @@
+
+# Intentional bloodtype expectations after the CLI header says the prediction is not for transfusion, transplant or pregnancy decisions.
+bloodtype	ref-reads	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	ref-no-bam	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-one	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-none	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-three	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-boundary	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-hybrid	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-low-flank	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-broken-flank	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	low-site-depth	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bam-without-chr1-chr9	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bam-without-marker-contigs	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-ab-duffy-gata-kell-null	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-ab-no-bam	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	pseudogene-one-copy	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-odd-fyx-kidd-two-nulls	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-bad-para-bombay-lan	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bombay-null-null	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	vcf-quirks	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	gvcf-hna-disagree	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	hna1c	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	ref-blocks-second-record	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-abo	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-blocks	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-gvcf	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-vcf-quirks	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-nochr	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-bombay	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bgzip-no-index-abo	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	plain-nochr	stdout	#1134: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
