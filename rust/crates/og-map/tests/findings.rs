@@ -196,6 +196,76 @@ fn findings_land_on_their_place_and_the_rest_are_counted() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// The findings layer of DEMO-005's document with `scope` written to its
+/// summary.json (none when `scope` is `None`), and the request's stamp.
+fn layer_with_scope(name: &str, scope: Option<&str>) -> (Value, String) {
+    let (root, assets) = (genome_dir(name, true), assets());
+    if let Some(scope) = scope {
+        fs::write(
+            root.join("DEMO-005/summary.json"),
+            format!(r#"{{"sample":"DEMO-005","scope":{scope}}}"#),
+        )
+        .unwrap();
+    }
+    let stdin = fs::read(data().join("DEMO-005.json")).unwrap();
+    let req = request(&root, &assets, &stdin);
+    let doc = js(&text(
+        &og_map::doc::write(&og_map::build_person(&req).unwrap()).unwrap(),
+    ));
+    let stamp = req.stamp();
+    fs::remove_dir_all(&root).unwrap();
+    (get(&doc, &["layers", "findings"]).clone(), stamp)
+}
+
+fn has(layer: &Value, key: &str) -> bool {
+    matches!(layer, Value::Object(m) if m.contains_key(key))
+}
+
+#[test]
+fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
+    // A run called on TP53 only: its TP53 finding is on chr17, and BRCA1,
+    // on chr17 too, was never called. The layer carries the intervals, so
+    // the page can say a stretch outside them was not assessed instead of
+    // reading the absence of a marker as a negative.
+    let (layer, limited) = layer_with_scope(
+        "intervals",
+        Some(r#"{"intervals":"chr17:7,661,779-7,687,538 chrM","partial":true}"#),
+    );
+    assert_eq!(
+        get(&layer, &["intervals"]),
+        &js(r#"[["chr17",7661778,7687538]]"#)
+    );
+    assert_eq!(
+        get(&layer, &["outside"]),
+        &Value::Str("Outside this run's small-variant calling intervals: not assessed.".into())
+    );
+    // Whole chromosomes, with or without `chr`, in map order.
+    let (layer, _) = layer_with_scope("chroms", Some(r#"{"intervals":"22 chr20"}"#));
+    assert_eq!(
+        get(&layer, &["intervals"]),
+        &js(r#"[["chr20",0,64444167],["chr22",0,50818468]]"#)
+    );
+    // A whole-genome run, a run with no summary, and intervals the map
+    // cannot read (a BED file) give no intervals: the page then says only
+    // that the map does not show which sites were assessed.
+    let (whole, whole_stamp) = layer_with_scope("whole", Some(r#"{"intervals":null}"#));
+    let (none, _) = layer_with_scope("none", None);
+    let (bed, _) = layer_with_scope("bed", Some(r#"{"intervals":"/data/panel.bed"}"#));
+    for (what, l) in [
+        ("whole genome", &whole),
+        ("no summary", &none),
+        ("a BED file", &bed),
+    ] {
+        assert!(
+            !has(l, "intervals") && !has(l, "outside"),
+            "{what}: {}",
+            json::dumps(l, &json::Dump::default()).unwrap()
+        );
+    }
+    // The summary is an input: its intervals changing changes the stamp.
+    assert_ne!(limited, whole_stamp);
+}
+
 #[test]
 fn without_genes_or_results() {
     let (root, assets) = (genome_dir("nogenes", false), assets());
