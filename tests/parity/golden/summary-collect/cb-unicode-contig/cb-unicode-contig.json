@@ -633,7 +633,7 @@
     "cnv_call": {
      "CYP2D6": "Normal",
      "CYP2A6": "not called: pypgx failed",
-     "CYP2B6": "not called: the CYP2D6 depth check failed",
+     "CYP2B6": "not called: its depth check failed",
      "SLCO1B1": "not called: pypgx gave no copy-number call"
     },
     "not_callable": [
