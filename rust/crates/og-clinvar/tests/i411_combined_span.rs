@@ -204,6 +204,27 @@ fn phase_decides_whether_a_call_between_counts() {
 }
 
 #[test]
+fn a_call_between_without_ps_shares_the_implicit_phase_set() {
+    // Parts phased with no PS share the implicit phase set `.`; so does a
+    // call between them with no PS and no ALT digit.
+    let pair = ("GT:GQ:DP", "1|0:60:40");
+    for (tag, m, joins) in [
+        ("implicit-missing-other", "0|.:60:40", true),
+        ("implicit-missing-ref", ".|0:60:40", false),
+    ] {
+        let got = joined(
+            tag,
+            &vcf(&[
+                (4, "T", "A", pair.0, pair.1),
+                (5, "G", "C", "GT:GQ:DP", m),
+                (6, "T", "G", pair.0, pair.1),
+            ]),
+        );
+        assert_eq!(got.contains(&OUTER.to_owned()), joins, "{tag}: {got:?}");
+    }
+}
+
+#[test]
 fn a_symbolic_deletion_reaching_into_the_gap_stops_the_pair() {
     // A <DEL> anchored at 3 (REF C) whose END reaches 6 deletes 4-6, the
     // first part and the bases after it: its REF is only the anchor, so
