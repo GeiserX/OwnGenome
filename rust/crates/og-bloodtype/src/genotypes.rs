@@ -616,14 +616,17 @@ fn apply_record(
     let alleles: Vec<&str> = gt.split(['/', '|']).collect();
     let quality = Quality::of(&fmt, &smp, gt);
     // A reference block or a 0/0 record reads the reference at every base
-    // it reaches, unless it gives an explicit depth of 0 (no read backs it).
+    // it reaches, unless it gives an explicit depth of 0 (no read backs it)
+    // or the caller failed its genotype in FORMAT/FT.
     if matches!(filt, "PASS" | "." | "RefCall")
         && alleles.len() == 2
         && alleles.iter().all(|a| *a == "0")
     {
-        if let Some(zero) = tile_zero_depth(&fmt, &smp) {
+        let unread = tile_zero_depth(&fmt, &smp)
+            .or_else(|| quality.failed_ft().map(|ft| format!("FORMAT/FT {ft}")));
+        if let Some(why) = unread {
             for &(_, i) in &partial {
-                ev[i].add(Reading::no_call(Weight::Other, zero.clone()));
+                ev[i].add(Reading::no_call(Weight::Other, why.clone()));
             }
         } else {
             for &(at, i) in &partial {
