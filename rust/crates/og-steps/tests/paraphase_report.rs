@@ -119,8 +119,8 @@ ncf1\tNCF1\t2\tcalled\t.\t6\t.\t.\n\
 pms2\tPMS2\t2\tcalled\t.\t4\t.\t.\n\
 rccx\tCYP21A2 (RCCX)\t4\tcalled\tRCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P); \
 CYP21A2 alleles: no copy-number change or common pseudogene-derived variant / \
-no copy-number change or common pseudogene-derived variant; Paraphase checks only RCCX copy number \
-and 10 common pseudogene-derived CYP21A2 variants, not rare CYP21A2 variants\t4\t.\t.\n\
+no copy-number change or common pseudogene-derived variant; these allele annotations cover only RCCX \
+copy number and 10 common pseudogene-derived CYP21A2 sites; WT does not exclude rare CYP21A2 variants\t4\t.\t.\n\
 smn1\tSMN1\t2\tcalled\t.\t4\t120\t31.5\n\
 smn1\tSMN2\t.\tno call\tone haplotype seen and the depth does not settle one copy or two\t4\t120\t31.5\n\
 smn1\tSMN exon 7-8 deletion\t0\tcalled\t.\t4\t120\t31.5\n\
@@ -687,8 +687,9 @@ fn the_region_catalog() {
     assert!(!rc_[4].contains("alleles:"), "{rc_:?}");
 }
 
-/// Paraphase's `WT` covers only RCCX copy number and its 10 common
-/// pseudogene-derived sites, and it names sites from the initiator Met,
+/// Paraphase's allele labels cover only RCCX copy number and its 10 common
+/// pseudogene-derived sites, so `WT` does not exclude a rare CYP21A2 variant;
+/// Paraphase names sites from the initiator Met,
 /// one higher than the traditional names step 35 prints.
 #[test]
 fn rccx_alleles_in_words() {
@@ -708,9 +709,9 @@ fn rccx_alleles_in_words() {
     assert!(
         wt.contains(
             "CYP21A2 alleles: no copy-number change or common pseudogene-derived variant / \
-             no copy-number change or common pseudogene-derived variant; Paraphase checks only \
-             RCCX copy number and 10 common pseudogene-derived CYP21A2 variants, not rare \
-             CYP21A2 variants"
+             no copy-number change or common pseudogene-derived variant; these allele \
+             annotations cover only RCCX copy number and 10 common pseudogene-derived \
+             CYP21A2 sites; WT does not exclude rare CYP21A2 variants"
         ),
         "{wt}"
     );
