@@ -1,0 +1,1 @@
+- `docs/33-sample-qc.md`, the HTML report, and Live no longer call a low FREEMIX clean and now note that a relative's DNA reads lower than it is (part 1 of 2; text report follows separately).
