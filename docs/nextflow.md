@@ -140,7 +140,7 @@ One exception, once: Nextflow 26.04 hashes a map input by its keys and values wh
 | `bam`, `bam_index` | One of three* | Aligned BAM and its index (`.bam.bai`): called when the row has no VCF. A short-read BAM or CRAM must be duplicate-marked: DeepVariant and the other tools skip only reads flagged as duplicates, and `ALIGNMENT_PRECHECK` writes a note to its task log for an input with no sign of marking ([Step 2](02-alignment.md)) |
 | `cram`, `crai` | Instead of a BAM | Aligned CRAM and its index, read with `--reference` (the FASTA it was written with). `CRAM_TO_BAM` writes it out as a BAM in the work directory, checked against it, and the row goes on as a BAM row |
 | `vcf`, `vcf_index` | One of three* | Bgzipped VCF (`.vcf.gz`) and its tabix index from any caller; a BAM on the same row is optional |
-| `gvcf`, `gvcf_index` | No | Single-sample companion gVCF and index from the VCF's call run. Both files must name the same sample and use compatible GRCh38 contigs. Requires `vcf` on the row. |
+| `gvcf`, `gvcf_index` | No | Single-sample companion gVCF and index from the VCF's call run. Both files must name the same sample and use compatible GRCh38 contigs. Requires `vcf` on the row. For a `--pedigree` family member it must be DeepVariant's: the run stops when its call-pair record names another caller. |
 | `gvcf_provenance` | No | Call-pair record for a supplied gVCF. The default is `<gvcf>.pair.tsv`. |
 | `sex` | On called rows** | `male` or `female` |
 
@@ -159,7 +159,7 @@ bash scripts/lib/input-validation.sh bind-pair ref.fa.fai DeepVariant RUN_ID \
   > sample.g.vcf.gz.pair.tsv
 ```
 
-Use the actual caller, run identifier and evidence for the files. Sample names and file timestamps do not prove that two files came from the same call run. Keep the inputs fixed while processing. If a file or index changes, review the evidence and generate a new record. For optional companion inputs, the Bash launcher uses the variant VCF alone when the adjacent call-pair record is missing. It checks any recorded pair before using the gVCF. For Nextflow, either leave the companion columns empty or provide a recorded pair. Steps that need reference blocks require the recorded companion.
+Use the actual caller, run identifier and evidence for the files. For a `--pedigree` family member write the caller as `DeepVariant` (any case): the family joint call stops on any other name, a version suffix included. Sample names and file timestamps do not prove that two files came from the same call run. Keep the inputs fixed while processing. If a file or index changes, review the evidence and generate a new record. For optional companion inputs, the Bash launcher uses the variant VCF alone when the adjacent call-pair record is missing. It checks any recorded pair before using the gVCF. For Nextflow, either leave the companion columns empty or provide a recorded pair. Steps that need reference blocks require the recorded companion.
 
 \*\* `sex` is required on every row the pipeline calls (FASTQ, or a BAM or CRAM without a VCF): for a male sample DeepVariant calls chrX and chrY haploid outside the pseudoautosomal regions. It is required on every row with a BAM or CRAM when `expansion_hunter` is in `--tools`, where it sets the chrX ploidy (ExpansionHunter's default is female). A row that needs it and lacks it stops the run at parse time.
 
