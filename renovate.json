@@ -23,8 +23,8 @@
     {
       "customType": "regex",
       "description": [
-        "Container images. The strings match the same image in three files:",
-        "versions.env (NAME_IMAGE=\"image:tag\"), conf/containers.config (container = 'image:tag')",
+        "Container images. The strings match the same image in four files:",
+        "versions.env (NAME_IMAGE=\"image:tag\"), conf/containers.config and conf/gpu_containers.config (container = 'image:tag')",
         "and docs/versions.md (the Variable, Image and Pinned version cells).",
         "Each file has a tag form (an optional @sha256 after the tag is kept) and a digest-only form (image@sha256:...).",
         "The image name stops at ':' and '@', so a digest line never becomes a package named '...@sha256'."
@@ -32,6 +32,7 @@
       "managerFilePatterns": [
         "/^versions\\.env$/",
         "/^conf/containers\\.config$/",
+        "/^conf/gpu_containers\\.config$/",
         "/^docs/versions\\.md$/"
       ],
       "matchStrings": [

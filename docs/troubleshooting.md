@@ -560,16 +560,33 @@ The `.mmi` index build is a one-time step (1-3 minutes in the measured runs, [ru
 
 ### Step 3: DeepVariant and a GPU
 
-**Symptom:** You want to use a GPU to speed DeepVariant up.
+**Symptom:** You want to use an NVIDIA GPU to speed DeepVariant up.
 
-**What the pipeline does.** Neither entry point has a GPU option. `run-all.sh` and `scripts/03-deepvariant.sh` both run the CPU image, `DEEPVARIANT_IMAGE`.
+**How to turn it on.** `DV_GPU=1` for `run-all.sh` and `scripts/03-deepvariant.sh`, or `--deepvariant_gpu` for `nextflow run main.nf -profile docker`, on the command line or in `-params-file`. A `-c` config is read too late to switch the image: a task that gets the switch that way stops and says so. DeepVariant then runs `DEEPVARIANT_GPU_IMAGE`, the `-gpu` build of the release `DEEPVARIANT_IMAGE` pins, with Docker's `--gpus all`. Without the switch nothing changes: the CPU image runs as before.
 
-**What a GPU could save:**
-1. Only `call_variants` can use a GPU; `make_examples` and `postprocess_variants` always run on the CPU. In the slowest measured run, 13.5 hours on 8 CPUs, `call_variants` took about 3 hours, so that is the most a GPU could save there.
-2. Upstream measured a 2.5x speed-up of `call_variants` with one P100 GPU and 8 CPUs, against its 96-core case study ([DeepVariant details](https://github.com/google/deepvariant/blob/r1.10/docs/deepvariant-details.md#call_variants)). On those 96 cores, `call_variants` is 16 of 69 minutes ([DeepVariant 1.10 metrics](https://github.com/google/deepvariant/blob/r1.10/docs/metrics.md)).
-3. We have not measured a GPU run.
+```bash
+DV_GPU=1 ./scripts/run-all.sh your_name male
+DV_GPU=1 THREADS=8 ./scripts/03-deepvariant.sh your_name male
+```
 
-**Running it yourself.** The GPU image is the same tag as `DEEPVARIANT_IMAGE` with `-gpu` appended. It needs the NVIDIA container runtime and a driver that supports the CUDA version that image was built against; check the release notes of the DeepVariant version you run.
+**What it needs:**
+1. An NVIDIA GPU on amd64 Linux, or WSL2 on Windows.
+2. An NVIDIA driver for CUDA 12.3 or newer, and the NVIDIA Container Toolkit set up for Docker. `docker run --rm --gpus all ubuntu nvidia-smi` must list the GPU.
+3. Docker. Podman and Apptainer are not supported on this path: the scripts stop with exit 2 before any container, and the Nextflow pipeline stops before any task.
+4. Disk for the image: about 9.8 GB to download and 17.8 GB unpacked, beside the 4.9 GB CPU image.
+
+**What the pipeline checks.** Before any work, both scripts run `nvidia-smi` in the GPU image with `--gpus all`, then ask TensorFlow in that image how many GPUs it sees. They stop with exit 2 and the reason when Docker cannot give the image a GPU (no NVIDIA runtime, or a driver too old for CUDA 12.3), or when TensorFlow sees none: `nvidia-smi` lists every GPU Docker hands over, while TensorFlow, which `call_variants` runs on, sees only the ones `CUDA_VISIBLE_DEVICES` names. The Nextflow task runs both checks inside its container and stops with exit 1; without the NVIDIA Container Toolkit, Docker refuses to start its container at all (exit 125). When `run-all.sh` reuses an existing VCF, DeepVariant does not run, so it checks nothing. The checks are needed because the `-gpu` image does not fail without a GPU: it prints a warning and runs `call_variants` on the CPU. We ran it on a machine with no GPU, on chr20:10-12 Mb of HG002: it finished, and its 4,512 records matched the CPU image's in site, genotype and QUAL.
+
+**What changes on the GPU path.** Only `call_variants` uses the GPU; `make_examples` and `postprocess_variants` run on the CPU as before, with the same shards. On a GPU, `call_variants` starts one writer process per host CPU, up to 16, and ignores the container's CPU limit; both entry points cap the writers at the step's CPUs (`writer_threads`). With Nextflow 26.10 or newer, each DeepVariant task gets one GPU of `CUDA_VISIBLE_DEVICES` (`accelerator = 1`), so two samples never share a GPU. `run-all.sh` sets `CUDA_VISIBLE_DEVICES` to the GPUs it found when it is not set; with a plain `nextflow run` and no `CUDA_VISIBLE_DEVICES`, Nextflow warns and runs the DeepVariant tasks of several samples at once on the same GPUs. `scripts/03-deepvariant.sh` passes `CUDA_VISIBLE_DEVICES` on when it is set, to pick the GPU.
+
+**What a GPU saves.** A user measured it on HG002 at 40x, with 16 CPU threads and a laptop RTX 4060 with 8 GB:
+1. On the CPU, the whole genome took 8 h 14 min in `make_examples`, about 3 h 20 min in `call_variants` and about 30 min in `postprocess_variants`.
+2. `call_variants` alone on about 90,000 examples took 393 s on the CPU and 101 s on the GPU, 3.7 times faster, with 5.7 of 8 GB of VRAM in use.
+3. On a 100 kb region, both gave the same genotype at all 287 variants; QUAL differed by 0.1 at 8 sites.
+
+So on that machine a GPU would cut about 2.5 hours from about 12 hours of DeepVariant. `make_examples` stays the long stage. Upstream measured a 2.5x speed-up of `call_variants` with one P100 GPU and 8 CPUs ([DeepVariant details](https://github.com/google/deepvariant/blob/r1.10/docs/deepvariant-details.md#call_variants)).
+
+**Not measured yet.** No whole-genome run of the GPU path, no benchmark of its calls against GIAB, and no other GPU than the one above. If you run it, open an issue with your GPU, the time per stage, the VRAM `nvidia-smi` shows, and, if you can, hap.py or `rtg vcfeval` numbers against GIAB HG002 v4.2.1 for a CPU and a GPU run.
 
 ---
 
