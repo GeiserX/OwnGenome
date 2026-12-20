@@ -1,0 +1,1 @@
+- The step 9b guide names the real source of Stranger's thresholds (the repeat catalog that ran: STRchive's by default, or Stranger's bundled GRCh38 catalog), not a ClinGen/OMIM database.
