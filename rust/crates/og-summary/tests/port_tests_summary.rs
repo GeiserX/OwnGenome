@@ -339,7 +339,6 @@ fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
         (0, "BRCA2", "clear"),
         (1, "BRCA1", "not_checked"),
         (2, "MSH2", "flagged"),
-        (3, "APC", "not_checked"),
     ] {
         expect(cpsr, &format!("plp.{i}.gene"), &format!("\"{gene}\""));
         expect(
@@ -348,6 +347,11 @@ fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
             &format!("\"{check}\""),
         );
     }
+    // APC's final class is ClinVar's Benign: only CPSR's own rules call it
+    // P/LP, so it is a disagreement and not a P/LP row.
+    assert_eq!(array(cpsr, "plp").len(), 3);
+    expect(cpsr, "disagreements.2.gene", r#""APC""#);
+    expect(cpsr, "disagreements.2.cdna.check", r#""not_checked""#);
     expect(cpsr, "plp.1.low_confidence", "true");
     expect(cpsr, "disagreements.0.acmg_codes", r#""BA1""#);
     expect(cpsr, "disagreements.1.acmg_codes", r#""BS1""#);
@@ -381,6 +385,28 @@ fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
     let summary = d.collect();
     expect(data(&summary, "cpsr"), "disagreements", "[]");
     expect(data(&summary, "cpsr"), "own_class_column", "null");
+}
+
+#[test]
+fn cpsr_counts_only_final_plp_rows_as_plp() {
+    let d = Sample::new("cpsr-final-class", "S");
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        "VAR_ID\tGENOMIC_CHANGE\tSYMBOL\tCLINVAR_CLASSIFICATION\tCPSR_CLASSIFICATION\tACMG_CODE\tASSERTION_AUTHORITY\tCLASSIFICATION\tDP_CONTROL\n\
+         5_112800000_T_C\t5:g.112800000T>C\tAPC\tBenign\tLikely Pathogenic\tPVS1\tClinVar\tBenign\t5\n",
+    );
+    d.put(
+        CLINVAR,
+        VCF.replacen("#CHROM", "##PGP_CALL_FLOOR=GQ=30,DP=10\n#CHROM", 1),
+    );
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    // Below the depth floor, but its final class is Benign: not a P/LP row.
+    expect(cpsr, "plp", "[]");
+    expect(cpsr, "low_confidence", "0");
+    expect(cpsr, "disagreements.0.gene", r#""APC""#);
+    expect(cpsr, "disagreements.0.final", r#""Benign""#);
+    expect(cpsr, "disagreements.0.low_confidence", "true");
 }
 
 #[test]
