@@ -159,6 +159,8 @@ rust/crates/og-live/src/results/sv.rs          "locus": "TBP", "repeat_count": "
 rust/crates/og-live/src/results/sv.rs          "locus": "HTT", "repeat_count": "17/19"
 rust/crates/og-live/src/results/sv.rs          "locus": "DMPK", "repeat_count": "5/80"
 rust/crates/og-live/src/results/sv.rs          "locus": "FMR1", "repeat_count": "30/95"
+rust/crates/og-live/src/results/sv.rs          "locus": "RFC1", "repeat_count": "9/400"
+rust/crates/og-mcp/tests/privacy.rs            "locus": "DMPK", "repeat_count": "5/80"
 rust/crates/og-render/tests/str_filtered_call.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:{counts}:{ci}:SPANNING/SPANNING:2/2:3/3:0/0
 rust/crates/og-render/tests/str_filtered_call.rs  starts_with("DMPK") && l.contains("5/80")
 rust/crates/og-render/tests/str_filtered_call.rs  REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/95:30-30/93-97:SPANNING/SPANNING:2/2:3/3:0/0
