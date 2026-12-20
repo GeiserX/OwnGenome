@@ -62,7 +62,7 @@ Both reports have a Traits section: every row with its genotype, reading, note a
 | Hair thickness | rs3827760 (EDAR) | 18065779 |
 | MTHFR enzyme note, not health advice ([why](not-reported.md#not-reported-on-purpose)) | rs1801133 (MTHFR C677T) | 7647779, 23288205 |
 | Secretor status | rs601338 (FUT2) | 7876235, 12692541 |
-| Vitamin D level | rs2282679 in GC, the vitamin D binding protein gene | 20541252 |
+| Vitamin D level | rs2282679 in GC, the vitamin D binding protein gene (a European-ancestry tag of Gc2, marked ancestry) | 20541252, 34014961 |
 | Bilirubin, a Gilbert syndrome marker | rs887829 (UGT1A1) | 19414484, 37456363 |
 | Nicotine breakdown | rs1801272 (CYP2A6*2) | 2322567, 9827545 |
 | Lp(a) level | rs10455872, rs3798220 (LPA); [step 46](46-lpa.md) adds the KIV-2 repeat count, and the report gives the rs3798220 genotype with its population-specific association caveat | 20032323, 27831500, 36036785 |
