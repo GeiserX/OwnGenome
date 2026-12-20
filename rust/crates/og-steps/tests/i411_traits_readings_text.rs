@@ -608,7 +608,9 @@ fn adh1b_slow_form_is_not_called_usual_and_names_its_associations() {
     let hom_alt = &adh["hom_alt"];
     assert!(!hom_alt.contains("usual"), "{hom_alt}");
     for want in [
-        "slower ADH1B*1 (Arg48)",
+        "both copies carry Arg48",
+        "most often the slower ADH1B*1",
+        "ADH1B*3 (rs2066702, not read here) also carries Arg48",
         "less common one in East Asia",
         "alcohol dependence",
         "oesophageal squamous cell carcinoma",
@@ -616,7 +618,25 @@ fn adh1b_slow_form_is_not_called_usual_and_names_its_associations() {
     ] {
         assert!(hom_alt.contains(want), "{want}: {hom_alt}");
     }
-    assert!(adh["het"].contains("slower ADH1B*1"), "{}", adh["het"]);
+    // rs1229984 C (Arg48) is shared by ADH1B*1 and ADH1B*3, so neither
+    // reading names ADH1B*1 as the measured allele.
+    for col in ["het", "hom_alt"] {
+        assert!(
+            adh[col].contains("ADH1B*3 (rs2066702, not read here) also carries Arg48"),
+            "{col}: {}",
+            adh[col]
+        );
+        assert!(
+            !adh[col].contains("copy of the slower ADH1B*1"),
+            "{col}: {}",
+            adh[col]
+        );
+        assert!(
+            !adh[col].contains("the slower ADH1B*1 (Arg48) form"),
+            "{col}: {}",
+            adh[col]
+        );
+    }
     for p in ["2014795", "19698717", "30482948"] {
         assert!(
             adh["pmids"].split(',').any(|x| x == p),
