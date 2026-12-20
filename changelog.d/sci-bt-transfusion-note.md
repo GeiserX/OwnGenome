@@ -1,0 +1,1 @@
+- The blood type note now says the prediction is not for transfusion, transplant, pregnancy or anti-D (RhIG) decisions, and that weak and partial D are not assessed.
