@@ -6,7 +6,7 @@
 # Sources and terms: GIAB CMRG v1.00 and genome stratifications v3.6, from NIST, not subject to
 # US copyright (notice and changes: assets/licences/NIST-GIAB-NOTICE.txt); GENCODE 50, open
 # access; HGNC ids and the NCBI GRCh38 assembly report, no restriction on use.
-# Genes: 1572 (CMRG 273, segdup 1276, false_duplication 22, collapsed 50, ALT-only 19); with an owner: 61.
+# Genes: 1572 (CMRG 273, segdup 1276, false_duplication 22, collapsed 50, ALT-only 19); with an owner: 71.
 gene	hgnc_id	chrom	start	end	reasons	owner
 OR4F5	HGNC:14825	chr1	65418	71585	segdup	.
 OR4F29	HGNC:31275	chr1	450739	451678	segdup	.
@@ -1565,16 +1565,16 @@ C4B_2	HGNC:42398	chr6_GL000256v2_alt	.	.	ALT-only	.
 GSTT1	HGNC:4641	chr22_KI270879v1_alt	.	.	ALT-only	.
 GSTTP2	HGNC:33606	chr22_KI270879v1_alt	.	.	ALT-only	.
 GTF2H2C_2	HGNC:35418	chr5_GL339449v2_alt	.	.	ALT-only	.
-HLA-DRB3	HGNC:4951	chr6_GL000250v2_alt	.	.	ALT-only	.
-HLA-DRB4	HGNC:4952	chr6_GL000253v2_alt	.	.	ALT-only	.
-KIR2DL2	HGNC:6330	chr19_KI270890v1_alt	.	.	ALT-only	.
-KIR2DL5A	HGNC:16345	chr19_KI270921v1_alt	.	.	ALT-only	.
-KIR2DL5B	HGNC:16346	chr19_KI270930v1_alt	.	.	ALT-only	.
-KIR2DS1	HGNC:6333	chr19_KI270921v1_alt	.	.	ALT-only	.
-KIR2DS2	HGNC:6334	chr19_KI270921v1_alt	.	.	ALT-only	.
-KIR2DS3	HGNC:6335	chr19_KI270921v1_alt	.	.	ALT-only	.
-KIR2DS5	HGNC:6337	chr19_KI270930v1_alt	.	.	ALT-only	.
-KIR3DS1	HGNC:6340	chr19_KI270921v1_alt	.	.	ALT-only	.
+HLA-DRB3	HGNC:4951	chr6_GL000250v2_alt	.	.	ALT-only	hla
+HLA-DRB4	HGNC:4952	chr6_GL000253v2_alt	.	.	ALT-only	hla
+KIR2DL2	HGNC:6330	chr19_KI270890v1_alt	.	.	ALT-only	kir
+KIR2DL5A	HGNC:16345	chr19_KI270921v1_alt	.	.	ALT-only	kir
+KIR2DL5B	HGNC:16346	chr19_KI270930v1_alt	.	.	ALT-only	kir
+KIR2DS1	HGNC:6333	chr19_KI270921v1_alt	.	.	ALT-only	kir
+KIR2DS2	HGNC:6334	chr19_KI270921v1_alt	.	.	ALT-only	kir
+KIR2DS3	HGNC:6335	chr19_KI270921v1_alt	.	.	ALT-only	kir
+KIR2DS5	HGNC:6337	chr19_KI270930v1_alt	.	.	ALT-only	kir
+KIR3DS1	HGNC:6340	chr19_KI270921v1_alt	.	.	ALT-only	kir
 LILRA3	HGNC:6604	chr19_GL949746v1_alt	.	.	ALT-only	.
 OR8U8	HGNC:27538	chr11_JH159136v1_alt	.	.	ALT-only	.
 OR8U9	HGNC:29166	chr11_JH159136v1_alt	.	.	ALT-only	.
