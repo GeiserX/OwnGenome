@@ -345,3 +345,35 @@ fn a_share_under_ninety_percent_keeps_four_decimals() {
     assert_eq!(get(smn1, "share"), &Value::Float(0.8988));
     assert_eq!(st(get(smn1, "status")), "not read");
 }
+
+/// A KIR table that is there but cannot be read (here a cut-off gzip
+/// stream) says nothing about the KIR genes: each is unknown, never "gave
+/// no call", which would read as T1K having typed none of them.
+#[test]
+fn an_unreadable_kir_table_leaves_each_kir_gene_unknown() {
+    let d = folder("kir-unreadable", "mosdepth", |_, _| 0);
+    d.put(
+        "kir_t1k/S_kir_genotype.tsv",
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03not a deflate stream",
+    );
+    let got = owned(&collect(&d));
+    let kir: Vec<_> = got.iter().filter(|r| r.1 == "kir").collect();
+    assert_eq!(kir.len(), 8, "{got:?}");
+    for (gene, _, step, status) in kir {
+        assert_eq!(
+            (step.as_str(), status.as_str()),
+            ("08", "unknown"),
+            "{gene}"
+        );
+    }
+    // A readable table with no allele for a gene is still no call.
+    let d = folder("kir-readable", "mosdepth", |_, _| 0);
+    d.put_gz(
+        "kir_t1k/S_kir_genotype.tsv",
+        "KIR2DS1\t2\tKIR2DS1*001\t5\t30\t.\t0\t-1\n",
+    );
+    let got = owned(&collect(&d));
+    let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
+    assert_eq!(status("KIR2DS1"), "ran");
+    assert_eq!(status("KIR2DS2"), "gave no call");
+}

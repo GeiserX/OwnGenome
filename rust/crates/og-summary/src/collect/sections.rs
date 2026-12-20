@@ -476,24 +476,25 @@ fn owner_status(
 
 /// A KIR gene's owner status: a KIR table that ran but holds no allele for
 /// the gene (T1K found too few reads, or typed other genes) is no call for
-/// it, never "ran". `typed` keeps the table's typed genes, read once.
+/// it, never "ran". A table that is there but cannot be read says nothing
+/// about any gene: unknown, never "gave no call". `typed` keeps the table's
+/// typed genes, read once, or `None` when the read failed.
 fn kir_status(
     gene: &str,
     status: OwnerStatus,
     file: Option<&std::path::Path>,
-    typed: &mut Option<std::collections::HashSet<String>>,
+    typed: &mut Option<Option<std::collections::HashSet<String>>>,
 ) -> OwnerStatus {
     if status != OwnerStatus::Ran {
         return status;
     }
     let typed = typed.get_or_insert_with(|| {
         file.and_then(|f| super::group_c::kir_typed_genes(&f.to_string_lossy()).ok())
-            .unwrap_or_default()
     });
-    if typed.contains(gene) {
-        OwnerStatus::Ran
-    } else {
-        OwnerStatus::NoCall
+    match typed {
+        None => OwnerStatus::Unknown,
+        Some(t) if t.contains(gene) => OwnerStatus::Ran,
+        Some(_) => OwnerStatus::NoCall,
     }
 }
 
