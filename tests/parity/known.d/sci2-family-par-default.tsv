@@ -1,0 +1,3 @@
+family	report-trio-gz-no-par	out/family_report.md	GRCh38's pseudoautosomal regions are the default when no --par-bed is given, so one more site of kid is screened for de novo alleles (14 to 15).
+family	report-trio-gz-no-par	out/trio_sites.tsv	GRCh38's pseudoautosomal regions are the default when no --par-bed is given, so one more site of kid is screened for de novo alleles (14 to 15).
+family	report-trio-gz-no-par	stdout	GRCh38's pseudoautosomal regions are the default when no --par-bed is given, so one more site of kid is screened for de novo alleles (14 to 15).
