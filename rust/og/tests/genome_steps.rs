@@ -1025,7 +1025,7 @@ fn the_lpa_section_in_both_reports() {
     assert!(!html.contains("Genetic findings associated with higher Lp(a)"));
     for want in [
         "KIV-2 repeats: too little depth",
-        &format!("{R1}: . (not read)"),
+        &format!("{R1}: not read"),
         &format!("{R2}: C/C. The association of rs3798220 C"),
     ] {
         assert!(txt.contains(want), "{want}");
