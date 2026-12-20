@@ -437,7 +437,7 @@ fn og_help_links_the_docs_site() {
 fn help_marks_bam_commands_on_a_build_without_bam() {
     const MARK: &str = "[Linux og only]";
     let bam_lines = [
-        "og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]",
+        "og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check|pypgx-depth [args]",
         "og str motif [args]",
         "og cdna check [args]",
         "og cdna scan [args]",
