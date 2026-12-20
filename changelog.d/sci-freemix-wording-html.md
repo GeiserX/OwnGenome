@@ -1,1 +1,1 @@
-- `docs/33-sample-qc.md`, the HTML report, and Live no longer call a low FREEMIX clean and now note that a relative's DNA reads lower than it is (part 1 of 2; text report follows separately).
+- `docs/33-sample-qc.md`, the HTML report, and Live no longer call a low FREEMIX clean and now note that a relative's DNA reads lower than it is, also beside an uncertain estimate and in Live's own line for a FREEMIX at or below the flag (part 1 of 2; text report follows separately).

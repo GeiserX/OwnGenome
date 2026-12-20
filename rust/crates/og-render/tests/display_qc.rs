@@ -51,10 +51,14 @@ fn contamination_uncertainty_qualifies_the_estimate() {
           "contamination_confidence": "uncertain",
           "contamination_confidence_reason": "FREEMIX rests on 300 markers & needs more"}}"#,
     );
-    assert!(text.contains("uncertain (FREEMIX 0.0020): FREEMIX rests on 300 markers & needs more"));
+    // The uncertain estimate keeps its reason and, being low, the caveat
+    // that a relative's DNA reads lower than it is.
+    assert!(text.contains(
+        "uncertain (FREEMIX 0.0020): FREEMIX rests on 300 markers & needs more; a relative's DNA reads lower than it is"
+    ), "{text}");
     assert!(html.contains(
-        r#"class="badge badge-yellow">uncertain (FREEMIX 0.0020): FREEMIX rests on 300 markers &amp; needs more<"#
-    ));
+        r#"class="badge badge-yellow">uncertain (FREEMIX 0.0020): FREEMIX rests on 300 markers &amp; needs more; a relative&#x27;s DNA reads lower than it is<"#
+    ), "{html}");
     for report in [text, html] {
         assert!(!report.contains("warning above 0.03"));
     }
