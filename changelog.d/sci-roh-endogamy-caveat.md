@@ -1,0 +1,1 @@
+- The F_ROH relationship band's caveat now says that in an endogamous or founder population distant shared ancestry also adds long runs, so F_ROH can be raised without closely related parents: the band compares F_ROH with a pedigree average and is not a statement about the parents. docs/11-roh-analysis.md says the same.
