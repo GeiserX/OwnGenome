@@ -1,0 +1,1 @@
+- Docs: the clinical-filter, slivar and secondary-findings guides no longer call a variant with no population frequency "not rare" or blame indel spelling as the usual cause. They say the frequency is unknown, the row stays in its own tier, and a missing value can mean a truly absent allele, a gap in the source or a failed match, so check gnomAD by position.
