@@ -641,7 +641,7 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
         ("no_derived_call", "no branch has a derived call"),
         (
             "no_supported_path",
-            "no supported placement: derived calls, but ancestral calls block every path",
+            "no supported placement: derived calls, but ancestral calls rule out every branch",
         ),
         ("no_snps_called", "no SNP called"),
     ] {

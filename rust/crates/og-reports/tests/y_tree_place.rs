@@ -347,7 +347,7 @@ fn tree_place_and_tree_positions() {
     assert!(
         r.stdout.contains("no supported placement: ")
             && r.stdout
-                .contains(" SNPs read derived, but ancestral calls above them block every path")
+                .contains(" SNPs read derived, but ancestral calls on their branch or above it rule out every branch")
             && !r.stdout.contains("no branch has a derived call"),
         "4. the step line names the blocked derived calls: {}",
         r.stdout
