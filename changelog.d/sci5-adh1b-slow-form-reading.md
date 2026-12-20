@@ -1,0 +1,1 @@
+- The ADH1B rs1229984 reading no longer calls two ADH1B*1 copies "the usual" form: it says this slower form is common in Europeans and Africans but less common in East Asia, names its study associations with alcohol dependence and oesophageal squamous cell carcinoma, and cites those studies.
