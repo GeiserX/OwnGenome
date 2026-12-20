@@ -85,7 +85,10 @@ for V in full thin; do
   done
   # Step 46's message names what its interval covers since the old tree, and
   # the interval adds the error measured against assembled genomes (bin/cn_loci.tsv
-  # interval cv:SYS, CHANGELOG). The count, the class and every other row
+  # interval cv:SYS, CHANGELOG). It then says where that error was measured
+  # (og-cn LPA_BENCHMARK, only with BWA-MEM provenance), and the typical class
+  # adds that a typical result does not rule out a low count (bin/cn_loci.tsv).
+  # The count, the class and every other row
   # stay the old tree's: both tables lose the interval's bounds (the rows
   # and the message's), are compared byte for byte, and this tree's interval
   # must hold the old one (the term only widens it).
@@ -93,7 +96,8 @@ for V in full thin; do
     -e '/^message\t/s/ in total \(95% interval [0-9.]+ to [0-9.]+\)/ in total over both copies (95% interval)/' \
     "${WANT}/lpa.tsv" > "${NEW}/lpa.golden.now.tsv"
   sed -E -e '/^ci95_(low|high)\t/d' \
-    -e '/^message\t/s/ \(95% interval [0-9.]+ to [0-9.]+, read sampling plus the error measured against assembled genomes\)/ (95% interval)/' \
+    -e '/^message\t/s/ \(95% interval [0-9.]+ to [0-9.]+, read sampling plus the error measured against assembled genomes(, measured on [^;]+; on those genomes the estimate ran high by about [0-9]+% \([0-9.]+ repeats\) on average, uncorrected)?\)/ (95% interval)/' \
+    -e '/^message\t/s/; an interval that reaches under 30 also reads typical, and the estimate ran high on the benchmark, so a typical result does not rule out a low count$//' \
     "${NEW}/lpa.tsv" > "${NEW}/lpa.now.tsv"
   lpa_ci() { awk -F'\t' '$1 == "ci95_low" {l = $2} $1 == "ci95_high" {h = $2} END {print l, h}' "$1"; }
   read -r ol oh <<< "$(lpa_ci "${WANT}/lpa.tsv")"
