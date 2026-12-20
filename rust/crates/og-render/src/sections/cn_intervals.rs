@@ -69,7 +69,7 @@ pub fn summary(iv: Option<&Value>) -> Result<String, Malformed> {
         // Each row pools the depth of all its targets, so a change over part
         // of a row is diluted and can round to the usual count.
         format!(
-            "no region-wide copy-number change at the screened targets of the {} called rows (pooled depth: {POOLED})",
+            "no region-wide copy-number change detected at the screened targets of the {} called rows (pooled depth: {POOLED})",
             py(k)?
         )
     } else {
