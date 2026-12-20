@@ -36,6 +36,7 @@ const html = new Node('html'), body = new Node('body');
 html.appendChild(body);
 const win = {
   document: { documentElement: html, body, readyState: 'complete', hidden: false, title: '', addEventListener() {},
+      querySelector: () => null, // core.js reads the masthead and the demo band; this page has neither
     createElement: (t) => new Node(t), createElementNS: (ns, t) => new Node(t), createTextNode: () => new Node('#text'),
     getElementById: () => null },
   location: { href: 'http://demo.invalid/', pathname: '/', hash: '', search: '', replace() {} },
