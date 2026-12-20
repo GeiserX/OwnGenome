@@ -144,7 +144,12 @@ pub const ACMG_NOTE: &str = "A list to review with a clinician, not a diagnosis.
     checked against ClinVar's other classes: the ClinVar screen reads only records with a \
     pathogenic or likely pathogenic class, so an uncertain or benign class for the same \
     allele, an expert panel's among them, is not shown. Look the allele up in ClinVar \
-    before acting on it.";
+    before acting on it. Structural variants are screened here only in BRCA1, BRCA2, MLH1, \
+    MSH2 (with a deletion of the 3' end of EPCAM) and LDLR; for the other genes, read the \
+    AnnotSV structural-variant section.";
+/// The genes whose AnnotSV class 4 or 5 structural variants the ACMG SF card
+/// screens (`sv_cn yes` in assets/acmg_sf.tsv).
+pub const ACMG_SV_GENES: &str = "BRCA1, BRCA2, MLH1, MSH2 (with EPCAM's 3' end) and LDLR";
 pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this sample in the genes of \
     assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no \
     partner needed. In an autosomal recessive gene, a carrier of one change is usually \
