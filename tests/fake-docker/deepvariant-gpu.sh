@@ -16,7 +16,8 @@
 #                same check, with CUDA_VISIBLE_DEVICES set to the GPU numbers
 #                only (not the image pull's layer ids); without it the flag is
 #                absent; with no GPU run-all.sh stops with exit 2 before
-#                nextflow starts; DV_GPU=yes stops with exit 2; a sample whose
+#                nextflow starts and leaves the last run's manifest as it was;
+#                DV_GPU=yes stops with exit 2; a sample whose
 #                BAM and VCF are reused needs no GPU and gets no check
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -147,9 +148,14 @@ output_has ra-gpu '^  CUDA_VISIBLE_DEVICES=0$'
 run_expect 0 ra-cpu env TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
 if grep -qF -- '--deepvariant_gpu' <<<"$(last)"; then fail "--deepvariant_gpu passed without DV_GPU: $(last)"; fi
 n=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
+# The last run's manifest stays: a run the GPU check stops must not record the releases it never used.
+M="${G}/sample1/run_manifest.tsv"
+[ -s "$M" ] || fail "the CPU run wrote no run manifest"
+printf 'run\tlast_run\tplanted\n' >> "$M"
 run_expect 2 ra-nogpu env DV_GPU=1 FAKE_GPU=none TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
 output_has ra-nogpu 'install the NVIDIA Container Toolkit'
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$n" ] || fail "no GPU: nextflow started anyway"
+grep -qx $'run\tlast_run\tplanted' "$M" || fail "no GPU: run-all.sh replaced the last run's manifest before it stopped"
 run_expect 2 ra-badvalue env DV_GPU=yes TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
 output_has ra-badvalue "DV_GPU must be 1 or true"
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$n" ] || fail "DV_GPU=yes: nextflow started anyway"
