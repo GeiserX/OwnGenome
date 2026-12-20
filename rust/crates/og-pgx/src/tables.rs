@@ -5,7 +5,7 @@
 //! exception Python would have raised, which the report quotes.
 
 use crate::pyio::{PyErr, csv_error, lines, read_text, repr, universal_newlines};
-use og_clinvar::{CallFloor, array_source, unverified_call};
+use og_clinvar::{ARRAY_REVIEW, CallFloor, array_source, unverified_call};
 use og_vcf::Gt;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::text::{lower, split, strip};
@@ -517,6 +517,15 @@ fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr>
         .collect())
 }
 
+/// Whether a hits table marks a row as a genotyping-array call
+/// (`confirmation` is [`ARRAY_REVIEW`]).
+fn tsv_array_source(text: &str) -> bool {
+    dict_rows(text).is_ok_and(|(_, rows)| {
+        rows.iter()
+            .any(|r| cell(r, "confirmation").is_some_and(|v| v.trim() == ARRAY_REVIEW))
+    })
+}
+
 /// The VCF retains the source and sample quality lost in the legacy
 /// nine-column TSV. The TSV remains readable for confirmation review.
 /// Returns the usable hits, the held ones, and whether the VCF came from a
@@ -624,9 +633,13 @@ pub(crate) fn clinical_clinvar_hits(
             })
             .partition(|(_, usable)| *usable)
     } else {
-        clinvar_tsv(path, &text)?
-            .into_iter()
-            .partition(|(_, usable)| *usable)
+        let rows = clinvar_tsv(path, &text)?;
+        // The table keeps no header line of the VCF, but step 06 writes
+        // ARRAY_REVIEW as the `confirmation` of every array call. A table
+        // without that mark (an older one, or one with no hit) leaves the
+        // source unknown, and no array notice is given.
+        array = tsv_array_source(&text);
+        rows.into_iter().partition(|(_, usable)| *usable)
     };
     Ok((
         hits.into_iter().map(|(hit, _)| hit).collect(),
@@ -920,6 +933,58 @@ mod tests {
                 .to_string(),
             format!("ValueError: {p}: no column alt, chrom, clnsig, geneinfo, genotype, pos, ref")
         );
+    }
+}
+
+#[cfg(test)]
+mod tsv_provenance_tests {
+    use super::*;
+
+    fn table(name: &str, confirmation: Option<&str>) -> String {
+        let dir = std::env::temp_dir().join(format!("og-pgx-provenance-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        let (head, cell) = match confirmation {
+            Some(c) => ("\tconfirmation", format!("\t{c}")),
+            None => ("", String::new()),
+        };
+        std::fs::write(
+            &p,
+            format!(
+                "chrom\tpos\tref\talt\tgenotype\tgeneinfo\tclnsig\tdp\tgq\tlow_confidence{head}\n\
+                 chr2\t47800000\tC\tT\theterozygous\tMSH2:4436\tPathogenic\t.\t.\tyes{cell}\n"
+            ),
+        )
+        .unwrap();
+        p.to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn the_tsv_fallback_keeps_the_array_source() {
+        let read = |p: &str| clinical_clinvar_hits(p, "S").unwrap();
+        // Step 06's table of an array VCF: the row is held, and the source is an array.
+        let (hits, held, array) = read(&table("array.tsv", Some(ARRAY_REVIEW)));
+        assert!(hits.is_empty() && held.len() == 1);
+        assert!(
+            array,
+            "an ARRAY_REVIEW confirmation marks the input as an array"
+        );
+        // A sequenced call held for another reason is not an array call.
+        let other = table(
+            "reads.tsv",
+            Some("No genotype quality or read depth. Confirm with clinical testing"),
+        );
+        assert!(
+            !read(&other).2,
+            "another confirmation reason is not an array"
+        );
+        // An older table without the column: the source is unknown, not an array.
+        assert!(
+            !read(&table("legacy.tsv", None)).2,
+            "a table without confirmation says nothing of the source"
+        );
+        // The rows held for confirmation do not change.
+        assert_eq!(read(&table("legacy2.tsv", None)).1.len(), 1);
     }
 }
 
