@@ -7,6 +7,7 @@
 .github/workflows/rust.yml	1
 conf/containers.config	1
 modules/local/cyrius/main.nf	4
+modules/local/deepvariant/main.nf	1
 modules/local/mito_variants/main.nf	1
 modules/local/pharmcat/main.nf	1
 rust/crates/og-dev/src/images.rs	6
@@ -40,6 +41,7 @@ scripts/ci/changed-images.sh	17
 scripts/ci/check-images.sh	4
 scripts/ci/gen-containers-config.sh	11
 scripts/ci/image-smoke.sh	4
+scripts/lib/common.sh	1
 scripts/owngenome-view.sh	1
 scripts/run-all.sh	2
 tests/e2e/cn-report-1-tables.sh	1
