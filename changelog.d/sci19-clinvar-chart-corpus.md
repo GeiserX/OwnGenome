@@ -1,0 +1,1 @@
+- The clinical report escaping test still checks escaping when all secondary findings are under review.
