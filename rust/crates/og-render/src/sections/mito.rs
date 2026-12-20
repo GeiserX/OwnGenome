@@ -407,8 +407,13 @@ pub fn same_deletion(r: &Value, k: &Value) -> bool {
             _ => start,
         },
     };
-    let (ds, de) = (b5 + 1, b3 - 1);
-    de - ds == end - start && (left..=start).contains(&ds)
+    let (Some(ds), Some(de)) = (b5.checked_add(1), b3.checked_sub(1)) else {
+        return false;
+    };
+    let (Some(len), Some(span)) = (de.checked_sub(ds), end.checked_sub(start)) else {
+        return false;
+    };
+    len == span && (left..=start).contains(&ds)
 }
 
 /// The listed deletions and how many of them the confirmed list names
@@ -752,6 +757,32 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn breakpoint_or_span_arithmetic_that_overflows_is_not_the_same_deletion() {
+        let row = |b5: i64, b3: i64| {
+            pycompat::json::loads(&format!(r#"{{"bkp5": {b5}, "bkp3": {b3}}}"#)).unwrap()
+        };
+        let known = |hgvs: &str, pos: i64| {
+            pycompat::json::loads(&format!(r#"{{"hgvs": "{hgvs}", "pos": {pos}}}"#)).unwrap()
+        };
+        // Wrapped b5 + 1 and b3 - 1 would give a 10 bp span at i64::MIN.
+        assert!(!same_deletion(
+            &row(i64::MAX, i64::MIN + 11),
+            &known("m.0_10del", i64::MIN)
+        ));
+        assert!(!same_deletion(&row(0, i64::MIN), &known("m.1_2del", 0)));
+        // end - start overflows.
+        assert!(!same_deletion(
+            &row(0, 2),
+            &known(&format!("m.{}_{}del", i64::MIN, i64::MAX), i64::MIN)
+        ));
+        // A real match still matches.
+        assert!(same_deletion(
+            &row(8469, 13447),
+            &known("m.8470_13446del", 8470)
+        ));
+    }
 
     fn confirmed(filter: &str) -> Value {
         pycompat::json::loads(&format!(
