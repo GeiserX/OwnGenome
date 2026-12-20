@@ -279,6 +279,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 let shown = match note {
                     Some(p) => format!("{shown}; {p}"),
+                    // A filtered call keeps its "not assessed" reading, the
+                    // filter and the raw grade; the motif note follows it.
+                    None if benign_rfc1(l) && shown.starts_with("not assessed") => {
+                        format!("{shown}; motif evidence does not support the RFC1 size flag")
+                    }
                     None if benign_rfc1(l) => {
                         "Motif evidence does not support the RFC1 size flag".to_owned()
                     }
@@ -730,10 +735,10 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // ExpansionHunter did not pass the call (LowDepth): the size, and
             // so Stranger's grade, rests on too few reads to act on.
             let filter = repeats::failed_filter(l)?;
-            let act = (clinical == "action"
+            let graded_act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
-                && !needs_second
-                && filter.is_none();
+                && !needs_second;
+            let act = graded_act && filter.is_none();
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -805,43 +810,46 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 }
             };
-            Ok(Some(
-                Finding::new(
-                    if act { Level::Act } else { Level::Review },
-                    "expansions",
-                    &["str", &text_or_null(locus)],
-                    title,
-                    said,
-                )
-                .gene(locus)
-                .detail(format!("{name} {count} repeats"))
-                .evidence("Repeats", &s(&count))
-                .evidence_fields(
-                    l,
-                    &[
-                        ("95% interval", "ci"),
-                        ("Stranger upper cutoff", "pathologic_min"),
-                        ("Reduced penetrance", "penetrance"),
-                    ],
-                )
-                .evidence(
-                    "Sizing",
-                    if truthy(sizing) {
-                        sizing
-                    } else {
-                        val(l, "sizing")
-                    },
-                )
-                .evidence("ExpansionHunter filter", val(l, "filter"))
-                .evidence(
-                    "Stranger grade",
-                    if filter.is_some() {
-                        val(l, "status")
-                    } else {
-                        &Value::Null
-                    },
-                ),
-            ))
+            let mut finding = Finding::new(
+                if act { Level::Act } else { Level::Review },
+                "expansions",
+                &["str", &text_or_null(locus)],
+                title,
+                said,
+            )
+            .gene(locus)
+            .detail(format!("{name} {count} repeats"))
+            .evidence("Repeats", &s(&count))
+            .evidence_fields(
+                l,
+                &[
+                    ("95% interval", "ci"),
+                    ("Stranger upper cutoff", "pathologic_min"),
+                    ("Reduced penetrance", "penetrance"),
+                ],
+            )
+            .evidence(
+                "Sizing",
+                if truthy(sizing) {
+                    sizing
+                } else {
+                    val(l, "sizing")
+                },
+            )
+            .evidence("ExpansionHunter filter", val(l, "filter"))
+            .evidence(
+                "Stranger grade",
+                if filter.is_some() {
+                    val(l, "status")
+                } else {
+                    &Value::Null
+                },
+            );
+            // The filter lowers how sure the call is, not how private it is:
+            // a flag that would be an act result stays closed until the
+            // reader opens act results.
+            finding.close_with_act = graded_act;
+            Ok(Some(finding))
         });
     }
     let vn = data(summary, "vntyper");
@@ -1720,6 +1728,9 @@ mod tests {
         let filtered = findings_of(&summary);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].level, Level::Review);
+        // Review clinically, but as private as the act result it would be.
+        assert!(passed[0].closes_with_act());
+        assert!(filtered[0].closes_with_act());
         assert_eq!(
             filtered[0].title,
             "DMPK repeat flag from a call that did not pass its filter"
@@ -1811,6 +1822,40 @@ mod tests {
             ),
             "{shown}"
         );
+    }
+
+    /// A filtered RFC1 call with a benign motif keeps "not assessed", the
+    /// filter and the raw grade, and adds the motif note; a passing call
+    /// keeps the motif sentence alone.
+    #[test]
+    fn a_filtered_benign_rfc1_call_keeps_its_filter_reading() {
+        let rfc1 = |filter: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "RFC1", "repeat_count": "9/400", "status": "full_mutation",
+                    "normal_max": "33", "pathologic_min": "66", "ci": "9-9/400-400",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                    "rfc1_motif": {{"verdict": "benign_motif"}}{filter}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let shown = |summary: &Summary| {
+            let table = card("expansions", summary).unwrap().table.unwrap();
+            let Value::Array(rows) = val(&table, "rows") else {
+                panic!("{table:?}")
+            };
+            text(&list(&rows[0])[2])
+        };
+        assert_eq!(
+            shown(&rfc1("")),
+            "Motif evidence does not support the RFC1 size flag"
+        );
+        let filtered = rfc1(r#", "filter": "LowDepth""#);
+        assert_eq!(
+            shown(&filtered),
+            "not assessed (ExpansionHunter filter LowDepth; Stranger: full_mutation); motif evidence does not support the RFC1 size flag"
+        );
+        assert!(card("expansions", &filtered).unwrap().attention);
     }
 
     #[test]
