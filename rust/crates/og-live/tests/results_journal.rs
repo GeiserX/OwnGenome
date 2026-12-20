@@ -911,7 +911,13 @@ fn a_freemix_on_the_cutoff_reads_at_or_below_the_flag() {
     let doc = results(&summary(&work, input), &[]);
     let rendered = dumps(field(card(&doc, "qc"), "facts"), &Default::default()).unwrap();
     assert!(
-        rendered.contains("At or below the contamination flag (FREEMIX 0.0300, flag above 0.03)"),
+        rendered.contains("At or below the contamination flag (FREEMIX 0.0300, flag above 0.03; "),
+        "{rendered}"
+    );
+    // VerifyBamID2 reads a relative's DNA as less than it is, so the low
+    // value carries that caveat in Live as in the reports.
+    assert!(
+        rendered.contains("; a relative's DNA reads lower than it is)"),
         "{rendered}"
     );
 }
