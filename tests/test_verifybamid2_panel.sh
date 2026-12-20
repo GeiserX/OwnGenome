@@ -6,7 +6,8 @@
 # made-up panel folder:
 #   - --model_type WES with no exome/ (the default install) keeps the
 #     genome-wide panel and does not stop the task;
-#   - --model_type WES with exome/ uses the exome panel;
+#   - --model_type WES with exome/ uses the exome panel, unless exome/ holds
+#     the .UD alone (an install cut short);
 #   - a whole genome keeps the genome-wide panel even with exome/;
 #   - a folder with no .UD file stops with the error.
 set -euo pipefail
@@ -45,6 +46,8 @@ for e in UD mu bed V; do : > "${P}/1000g.phase3.100k.b38.vcf.gz.dat.${e}"; done
 expect "WES with no exome/ keeps the genome-wide panel" true "$P" "${P}/1000g.phase3.100k.b38.vcf.gz.dat"
 
 mkdir -p "${P}/exome"
+: > "${P}/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat.UD"
+expect "WES with an exome/ install cut short (.UD alone) keeps the genome-wide panel" true "$P" "${P}/1000g.phase3.100k.b38.vcf.gz.dat"
 for e in UD mu bed V; do : > "${P}/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat.${e}"; done
 expect "WES with exome/ uses the exome panel" true "$P" "${P}/exome/1000g.phase3.10k.b38.exome.vcf.gz.dat"
 expect "a whole genome keeps the genome-wide panel" false "$P" "${P}/1000g.phase3.100k.b38.vcf.gz.dat"
