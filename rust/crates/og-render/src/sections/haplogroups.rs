@@ -60,6 +60,35 @@ pub fn contamination_text(sec: &Section<'_>) -> Result<String, Malformed> {
     Ok(format!("{word} (level {level})"))
 }
 
+/// What the haplogroup line adds when haplocheck found two mtDNA lineages
+/// in the reads: the haplogroup may then be neither person's, because the
+/// sample's own alleles can fall under haplogrep3's 0.9 threshold. `None`
+/// without a YES.
+pub fn two_lineages(sec: &Section<'_>) -> Result<Option<String>, Malformed> {
+    if !matches!(sec.get("contamination_status")?, Some(Value::Str(s)) if s == "YES") {
+        return Ok(None);
+    }
+    let p = path(sec);
+    let major = get_text(sec.data, "major_haplogroup", ".", &p)?;
+    let minor = get_text(sec.data, "minor_haplogroup", ".", &p)?;
+    let found = if major == "." && minor == "." {
+        String::new()
+    } else {
+        format!("; haplocheck: major lineage {major}, minor {minor}")
+    };
+    Ok(Some(format!(
+        "unreliable: two mtDNA lineages in the reads{found}"
+    )))
+}
+
+/// The haplogroup with the two-lineage warning after it, when there is one.
+fn with_warning(hg: String, sec: &Section<'_>) -> Result<String, Malformed> {
+    Ok(match two_lineages(sec)? {
+        Some(w) => format!("{hg} ({w})"),
+        None => hg,
+    })
+}
+
 /// The text report's mitochondrial block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "haplogroup", Some("Mitochondrial Haplogroup"))? else {
@@ -71,17 +100,20 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         let p = path(&sec);
         w.push(format!(
             "  Haplogroup: {}",
-            need_text(sec.data, "haplogroup", &p)?
+            with_warning(need_text(sec.data, "haplogroup", &p)?, &sec)?
         ));
         w.push(format!(
             "  Contamination (haplocheck): {}",
             contamination_text(&sec)?
         ));
-        w.extend(
-            explore_lines(sec.data, &p)?
-                .iter()
-                .map(|l| format!("  {l}")),
-        );
+        // The links would lead to a branch the reads may not support.
+        if two_lineages(&sec)?.is_none() {
+            w.extend(
+                explore_lines(sec.data, &p)?
+                    .iter()
+                    .map(|l| format!("  {l}")),
+            );
+        }
         w.push(String::new());
     }
     Ok(w)
@@ -101,17 +133,22 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Line::Stat("Status".to_owned(), done_badge(&sec)),
             Line::Stat(
                 "Haplogroup".to_owned(),
-                Inline::Text(get_text(sec.data, "haplogroup", ".", &p)?),
+                Inline::Text(with_warning(
+                    get_text(sec.data, "haplogroup", ".", &p)?,
+                    &sec,
+                )?),
             ),
             Line::Stat(
                 "Contamination (haplocheck)".to_owned(),
                 Inline::Text(contamination_text(&sec)?),
             ),
         ];
-        let (links, note) = explore_html(sec.data, &p)?;
-        c.body.extend(links);
-        if note {
-            c.caveats.push(EXPLORE_NOTE);
+        if two_lineages(&sec)?.is_none() {
+            let (links, note) = explore_html(sec.data, &p)?;
+            c.body.extend(links);
+            if note {
+                c.caveats.push(EXPLORE_NOTE);
+            }
         }
     }
     Ok(HtmlPart {

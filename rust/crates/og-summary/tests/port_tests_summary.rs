@@ -605,6 +605,17 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
         "contamination_level",
         r#""0.12""#,
     );
+    // The two lineages haplocheck found are kept beside its verdict.
+    expect(
+        data(&summary, "haplogroup"),
+        "major_haplogroup",
+        r#""H1a1""#,
+    );
+    expect(
+        data(&summary, "haplogroup"),
+        "minor_haplogroup",
+        r#""U5a1""#,
+    );
     expect(data(&summary, "y_haplogroup"), "haplogroup", r#""R-M269""#);
     let y = data(&summary, "y_tree");
     expect(y, "haplogroup", r#""R-FT12345""#);

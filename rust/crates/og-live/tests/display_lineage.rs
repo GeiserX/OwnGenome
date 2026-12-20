@@ -338,3 +338,31 @@ fn live_y_card_names_the_ancestral_snps_and_the_ancient_table_its_group_sizes() 
     );
     assert!(card.contains("\"24\""), "missing a group size in {card}");
 }
+
+/// With two mtDNA lineages in the reads the mitochondrial card marks the
+/// haplogroup unreliable, names haplocheck's two lineages and drops the
+/// explore links; with one lineage it reads as before.
+#[test]
+fn live_mt_card_marks_the_haplogroup_when_haplocheck_finds_two_lineages() {
+    let section = |status: &str| {
+        format!(
+            r#""haplogroup": {{"state": "ok", "source": "mito/TEST_haplogroup.txt", "data": {{
+            "haplogroup": "H1a",
+            "explore": [{{"name": "FamilyTreeDNA Discover (free, no upload)", "url": "https://discover.familytreedna.com/mtdna/H1a"}}],
+            "contamination_status": "{status}", "contamination_level": "0.12",
+            "major_haplogroup": "H1a1", "minor_haplogroup": "U5a1"
+        }}}}"#
+        )
+    };
+    let card = card_json(&section("YES"), "mt-haplogroup");
+    assert!(
+        card.contains(
+            "H1a (unreliable: two mtDNA lineages in the reads; haplocheck: major lineage H1a1, minor U5a1)"
+        ),
+        "{card}"
+    );
+    assert!(!card.contains("mtdna/H1a"), "{card}");
+    let card = card_json(&section("NO"), "mt-haplogroup");
+    assert!(!card.contains("unreliable"), "{card}");
+    assert!(card.contains("mtdna/H1a"), "{card}");
+}
