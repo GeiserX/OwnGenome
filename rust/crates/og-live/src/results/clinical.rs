@@ -528,8 +528,22 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             found.push(finding);
         }
     }
-    let cpsr_rows = rows(val(data(summary, "cpsr"), "plp"));
-    for x in cpsr_rows {
+    let cpsr = data(summary, "cpsr");
+    let cpsr_rows = rows(val(cpsr, "plp"));
+    // A row that only CPSR's own rules call P/LP, where the final class (a
+    // trusted ClinVar record's) is not P/LP, is a disagreement and not a
+    // P/LP row: it is not counted as one, but it keeps its classification
+    // review (`cpsr_finding` gives a row whose final class is not P/LP
+    // that review, never a P/LP finding).
+    let own_class_only = rows(val(cpsr, "disagreements")).iter().filter(|x| {
+        use og_summary::collect::cpsr::is_pathogenic_class;
+        is_pathogenic_class(str_val(val(x, "cpsr")))
+            && !is_pathogenic_class(str_val(val(x, "final")))
+            && !cpsr_rows
+                .iter()
+                .any(|p| val(p, "gene") == val(x, "gene") && val(p, "variant") == val(x, "variant"))
+    });
+    for x in cpsr_rows.iter().chain(own_class_only) {
         add_row(found, "cpsr", Level::Review, || {
             object_row(x)?;
             Ok(Some(cpsr_finding(x, cpsr_rows)))
@@ -1315,6 +1329,55 @@ mod tests {
                 .any(|line| line.contains("VUS"))
         );
         assert!(found[4].level == Level::Review);
+    }
+
+    /// A row that only CPSR's own rules call P/LP, whose final class is
+    /// ClinVar's Benign, is a disagreement in the summary, not a P/LP row
+    /// (`og_summary::collect::cpsr`). It still gets the classification
+    /// review it got when the summary listed it under `plp`, and it is not
+    /// shown as a P/LP variant.
+    #[test]
+    fn an_own_class_only_plp_disagreement_keeps_its_classification_review() {
+        let summary = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[],"disagreements":[
+              {"gene":"APC","variant":"5:112800000 T>C","final":"Benign","authority":"ClinVar",
+               "clinvar":"Benign","cpsr":"Likely Pathogenic","acmg_codes":"PVS1",
+               "low_confidence":true,"cdna":{"check":"not_checked"}}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        let apc: Vec<_> = found.iter().filter(|f| f.text.contains("APC")).collect();
+        let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
+        assert_eq!(apc.len(), 1, "{titles:?}");
+        assert!(apc[0].level == Level::Review);
+        assert!(
+            apc[0].text.contains("Compare the classifications"),
+            "{}",
+            apc[0].text
+        );
+        assert!(
+            !apc[0].text.contains("CPSR's exploratory panel"),
+            "{}",
+            apc[0].text
+        );
+        assert!(
+            evidence_of(apc[0])
+                .iter()
+                .any(|l| l == "CPSR's own class: Likely Pathogenic")
+        );
+
+        // A disagreement that no class calls P/LP stays out of the findings,
+        // as before.
+        let none = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[],"disagreements":[
+              {"gene":"MSH6","variant":"2:100 A>G","final":"Uncertain_significance",
+               "authority":"ClinVar","clinvar":"Uncertain_significance","cpsr":"Likely Benign"}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&none, &mut found);
+        assert!(found.iter().all(|f| !f.text.contains("MSH6")));
     }
 
     #[test]
