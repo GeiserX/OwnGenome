@@ -16,7 +16,7 @@
 //! combined allele takes the other part's copies.
 //! No intervening call may change the reference bases in the gap on a
 //! copy carrying the combined allele. A call phased onto other copies
-//! in the same phase set does not block the join ([`may_share`]).
+//! in the same phase set does not block the join (`may_share`).
 //!
 //! The combined record carries the GT (and PS) of the pair and, for each of
 //! GQ and DP, the weaker part's value ([`crate::hap::weakest`]): `0` when a
@@ -168,12 +168,12 @@ fn inserts_after(ref_: &[u8], alt: &[u8]) -> bool {
 
 /// The signature of a call between two parts. A phased call with no ALT
 /// digit (`.|0`) has none from [`Hap::of`]; it keeps its phase set here, so
-/// a missing allele on the other haplotype does not stop the pair. Without a
-/// whole-number PS it has none, and may share any copy.
+/// a missing allele on the other haplotype does not stop the pair. Without
+/// PS it takes the implicit phase set `.`, as `Hap::of` gives the parts.
 fn mid_hap(fmt: &[u8], smp: &[u8], gt: &[u8]) -> Option<Hap> {
     Hap::of(fmt, smp).or_else(|| {
         let alleles = split(gt, b'|');
-        let ps = metric(fmt, smp, b"PS")?;
+        let ps = metric(fmt, smp, b"PS").unwrap_or(b".");
         (alleles.len() > 1
             && alleles
                 .iter()
