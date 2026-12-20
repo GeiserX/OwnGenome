@@ -286,6 +286,29 @@ fn a_kir_gene_t1k_typed_no_allele_for_is_no_call() {
     assert_eq!(status("KIR3DS1"), "gave no call");
 }
 
+/// T1K can write only tied quality-0 candidates for one KIR gene next to a
+/// real call for another. The KIR section reads that gene as low
+/// confidence, so its own step gave it no call: it is never "ran".
+#[test]
+fn a_kir_gene_with_only_quality_zero_candidates_is_no_call() {
+    let d = folder("kir-q0", "mosdepth", |_, _| 0);
+    d.put(
+        "kir_t1k/S_kir_genotype.tsv",
+        concat!(
+            "KIR2DS1\t2\tKIR2DS1*001\t5\t30\t.\t0\t-1\n",
+            "KIR2DS2\t2\tKIR2DS2*001,KIR2DS2*002,KIR2DS2*003,KIR2DS2*004\t5\t0\tKIR2DS2*005\t5\t-1\n",
+            "KIR3DS1\t2\tKIR3DS1*013\t9\t12\tKIR3DS1*014,KIR3DS1*055\t3\t0\n",
+        )
+        .as_bytes(),
+    );
+    let got = owned(&collect(&d));
+    let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
+    assert_eq!(status("KIR2DS1"), "ran");
+    assert_eq!(status("KIR2DS2"), "gave no call");
+    // One allele above quality 0 is a call for the gene.
+    assert_eq!(status("KIR3DS1"), "ran");
+}
+
 #[test]
 fn a_parascopy_gene_is_judged_by_its_own_table() {
     // GBA1's table is there, SMN1's is not: step 35 answered GBA1 only.
