@@ -598,6 +598,19 @@ fn meta(policy: &str) -> String {
     )
 }
 
+/// What every page of the demo says of its data.
+const DEMO_NOTE: &str = "A demo: the people, the run and the results are invented.";
+
+/// A person's, a finding's or a family's page with the demo's note in a band
+/// under its masthead. The home page says it in its masthead.
+fn noted(html: String) -> String {
+    html.replacen(
+        "</div></header>",
+        &format!("</div></header>\n<p class=\"demo-band\" role=\"note\">{DEMO_NOTE}</p>"),
+        1,
+    )
+}
+
 fn page(html: String, prefix: &str) -> String {
     let theme = format!("{prefix}assets");
     html.replace("=\"/assets", &format!("=\"{theme}"))
@@ -672,7 +685,7 @@ impl Demo<'_> {
         }
         let html =
             pages::run_page(&self.live.cfg.assets, name, false).map_err(|e| e.to_string())?;
-        put(&dst.join("index.html"), &page(html, "../../"))?;
+        put(&dst.join("index.html"), &noted(page(html, "../../")))?;
         put_json(&dst.join("results.json"), &results)?;
         let mut extras = BTreeSet::new();
         for frame in &frames {
@@ -729,14 +742,15 @@ impl Demo<'_> {
                     .map_err(|e| e.to_string())?;
                 put(
                     &dst.join("finding").join(id).join("index.html"),
-                    &page(html, "../../../../"),
+                    &noted(page(html, "../../../../")),
                 )?;
             }
         }
         put(&dst.join("viewer/index.html"), &page(
             "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\"><head><meta charset=\"utf-8\">\
              <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-             <title>Genome viewer: not in the demo</title><link rel=\"stylesheet\" href=\"/assets/live.css\"></head>\
+             <title>Genome viewer: not in the demo</title><link rel=\"icon\" href=\"/assets/favicon.svg\" type=\"image/svg+xml\">\
+             <link rel=\"stylesheet\" href=\"/assets/live.css\"></head>\
              <body><header><h1>Genome viewer: not in the demo</h1></header><main>\
              <p>On your own live site this link opens the genome viewer on your own reads, on your own computer. \
              The demo has no reads to show.</p><p><a href=\"../\">Back to the run</a></p></main></body></html>\n".into(),
@@ -784,7 +798,7 @@ impl Demo<'_> {
             .replace("=\"/runs.json\"", "=\"runs.json\"")
             .replace(
                 "<form method=\"post\" action=\"/logout\" class=\"logout\"><button type=\"submit\">Log out</button></form>",
-                "<p class=\"demo-note\">A demo: the people, the run and the results are invented.</p>",
+                &format!("<p class=\"demo-note\">{DEMO_NOTE}</p>"),
             );
         put(&out.join("index.html"), &page(home, ""))?;
         let mut index = self.live.runs_index();
@@ -823,7 +837,7 @@ impl Demo<'_> {
             &frame_document(vec![frame(checked, state)]),
         )?;
         let html = pages::run_page(assets, FAMILY, true).map_err(|e| e.to_string())?;
-        put(&family_dst.join("index.html"), &page(html, "../../"))?;
+        put(&family_dst.join("index.html"), &noted(page(html, "../../")))?;
         let people = family::members_of(&family_src)?;
         let files = out.join("family").join(FAMILY);
         put(
