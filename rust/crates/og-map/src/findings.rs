@@ -140,8 +140,10 @@ pub fn intervals(root: &Path, run: &str, reference: &Reference) -> Option<Vec<(u
 pub fn parse_intervals(list: &str, reference: &Reference) -> Option<Vec<(usize, u64, u64)>> {
     let mut out = Vec::new();
     for region in list.split_whitespace() {
+        // The chromosome comes before any `:`, so a span on the
+        // mitochondrion (`chrM:1-100`) is left out like the whole contig.
         let bare = region.trim_start_matches("chr");
-        if matches!(bare, "M" | "MT") {
+        if matches!(bare.split(':').next(), Some("M" | "MT")) {
             continue;
         }
         let (c, s, e) = if region.contains(':') {
