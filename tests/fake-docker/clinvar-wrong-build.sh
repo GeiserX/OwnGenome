@@ -59,7 +59,10 @@ case "$sub" in
   view)
     if $h; then printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n'; exit 0; fi
     case " ${args} " in *" -H "*) printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'; exit 0 ;; esac ;;
-  query) [ -z "$out" ] || : > "$out"; exit 0 ;;
+  query)
+    # The sample's contigs, from its records.
+    if [ -z "$out" ]; then case "$args" in *%CHROM*) echo chr1 ;; esac; else : > "$out"; fi
+    exit 0 ;;
 esac
 ref=""
 if [ "$sub" = norm ]; then
