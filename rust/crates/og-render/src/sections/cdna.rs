@@ -34,7 +34,9 @@ pub fn cdna_text(h: &D<'_>) -> Result<String, Malformed> {
         return Ok(if site.is_empty() {
             "clear".to_owned()
         } else {
-            format!("{site}clear, no sign of construct DNA in the reads ({counts})")
+            format!(
+                "{site}clear at the exon-edge clipping test, which does not rule out construct DNA ({counts})"
+            )
         });
     }
     let note = c.at("note")?;
