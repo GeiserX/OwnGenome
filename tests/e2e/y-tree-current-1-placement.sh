@@ -32,7 +32,12 @@ check "the reinstalled tree names YFull YTree ${YTREE_VERSION}" \
 check_eq "a tree re-pin keeps the mask and position tables that match their pins" "$(inodes)" "$before"
 "${REPO}/bin/og" y tree-positions --tree-dir "$YT" "${CASE_TMP}/positions.txt" > "${CASE_TMP}/positions.log" 2>&1
 cat "${CASE_TMP}/positions.log"
-check_ge "tree SNP positions the tables place" "$(grep -c . "${CASE_TMP}/positions.txt" 2>/dev/null || true)" 300000
+# Since the callable-mask filter (b7bdedc2d) the count holds only positions
+# inside the chrY callable mask: 214916 of 369154 on the pinned tree. The log
+# line must say the mask was applied, so a missing mask cannot pass the floor.
+check_ge "tree SNP positions inside the callable mask" "$(grep -c . "${CASE_TMP}/positions.txt" 2>/dev/null || true)" 200000
+check "the position count left out the sites outside the chrY callable mask" \
+  grep -qE 'outside the chrY callable mask left out' "${CASE_TMP}/positions.log"
 
 # A male copy of the sample (the BAM hard-linked), as in the Yleaf case.
 M="${SAMPLE}yt"
