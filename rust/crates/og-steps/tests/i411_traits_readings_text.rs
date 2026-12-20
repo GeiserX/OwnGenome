@@ -248,6 +248,15 @@ fn readings_that_said_more_than_their_studies_are_gone() {
     for want in ["83.4", "74.7", "winter", "comparable", "discovery cohorts"] {
         assert!(vd.contains(want), "{want}: {vd}");
     }
+    // rs2282679 is a European-ancestry tag of Gc2 (rs4588): the reading does
+    // not carry to African ancestry, so the row is marked, cites the study
+    // that shows it, and sends the reader to a blood test.
+    let vdr = row(&rows, "rs2282679");
+    assert_eq!(vdr["ancestry"], "yes", "{vdr:?}");
+    assert!(vdr["pmids"].split(',').any(|p| p == "34014961"), "{vdr:?}");
+    for want in ["rs4588", "r2 0.11", "blood test"] {
+        assert!(vd.contains(want), "{want}: {vd}");
+    }
     // UGT1A1: the *80 tag of *28, European ancestry.
     let ugt = row(&rows, "rs887829");
     assert_eq!(ugt["ancestry"], "yes");
