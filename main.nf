@@ -1698,6 +1698,7 @@ workflow {
         .join(SV.out.annotsv_class4_5.map         { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.pypgx_summary.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.depth_check.map             { meta, f -> [meta.id, f] }, remainder: true)
+        .join(PGX.out.gene_depth_check.map        { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.cyrius_results.map          { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.pgx_consensus.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.cpic_comparison.map         { meta, f -> [meta.id, f] }, remainder: true)

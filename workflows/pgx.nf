@@ -119,6 +119,7 @@ workflow PGX {
     ch_pypgx_results  = Channel.empty()
     ch_pypgx_summary  = Channel.empty()
     ch_depth_check    = Channel.empty()
+    ch_gene_depth_check = Channel.empty()
     if (tools.contains('pypgx')) {
         // Join BAM, VCF and the depth by sample ID so pypgx gets all per sample
         ch_bam_vcf = ch_bam
@@ -136,6 +137,7 @@ workflow PGX {
         ch_pypgx_results = PYPGX.out.results
         ch_pypgx_summary = PYPGX.out.summary
         ch_depth_check   = PYPGX.out.depth_check
+        ch_gene_depth_check = PYPGX.out.gene_depth_check
         ch_versions      = ch_versions.mix(PYPGX.out.versions)
     }
 
@@ -273,5 +275,6 @@ workflow PGX {
     cpic_phenotypes      = ch_cpic_phenotypes
     cpic_comparison      = ch_cpic_comparison     // [meta, <id>_pharmcat_comparison.tsv]
     depth_check          = ch_depth_check         // [meta, <id>_cyp2d6_depth_check.tsv] (pypgx's, else Cyrius's)
+    gene_depth_check     = ch_gene_depth_check    // [meta, <id>_pypgx_depth_check.tsv] (the other bam genes; pypgx only)
     versions             = ch_versions
 }
