@@ -57,7 +57,7 @@ docker run --rm --network none -v "${GENOME_DIR}:/genome" "${HAPLOGREP3_IMAGE}" 
     --output ${M}/${SAMPLE}_haplogroup.txt --extend-report
 
 docker run --rm --network none -v "${GENOME_DIR}:/genome" "${HAPLOCHECK_IMAGE}" \
-  haplocheck --out ${M}/${SAMPLE}_haplocheck.txt ${M}/${SAMPLE}_chrM_for_haplogroup.vcf.gz
+  haplocheck --raw --out ${M}/${SAMPLE}_haplocheck.txt ${M}/${SAMPLE}_chrM_for_haplogroup.vcf.gz
 ```
 
 ## Output
@@ -65,7 +65,8 @@ docker run --rm --network none -v "${GENOME_DIR}:/genome" "${HAPLOCHECK_IMAGE}" 
 | File | Contents |
 |---|---|
 | `mito/${SAMPLE}_haplogroup.txt` | haplogrep3's haplogroup and quality |
-| `mito/${SAMPLE}_haplocheck.txt` | haplocheck's report (Mutect2 input only): `Contamination Status` (`YES`, `NO` or `ND`, not determined), `Contamination Level`, the major and minor haplogroups it found |
+| `mito/${SAMPLE}_haplocheck.txt` | haplocheck's report (Mutect2 input only): `Contamination Status` (`YES`, `NO` or `ND`, not determined), `Contamination Level` |
+| `mito/${SAMPLE}_haplocheck.raw.txt` | haplocheck's raw report (`--raw`, Mutect2 input only): the same columns, plus the `Major Haplogroup` and `Minor Haplogroup` it found. The standard report does not name them |
 | `mito/${SAMPLE}_chrM_for_haplogroup.vcf.gz` | the chrM calls both tools read |
 | `mito/${SAMPLE}_chrM.fasta` | the mtDNA sequence, the file the services below read (about 17 kB). The Nextflow pipeline publishes the same file there (`MITO_EXTRACT_CHRM`) |
 

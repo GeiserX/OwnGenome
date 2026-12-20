@@ -122,8 +122,10 @@ mito="${GENOME_DIR}/sample1/mito"
 mkdir -p "$mito"
 printf 'old contamination status\n' > "$mito/sample1_haplocheck.txt"
 printf 'old contamination report\n' > "$mito/sample1_haplocheck.html"
+printf 'old lineages\n' > "$mito/sample1_haplocheck.raw.txt"
 run_expect 0 mito-no-depth "${SCRIPTS}/20-mtoolbox.sh" sample1
 [ ! -e "$mito/sample1_haplocheck.txt" ] && [ ! -e "$mito/sample1_haplocheck.html" ] \
+  && [ ! -e "$mito/sample1_haplocheck.raw.txt" ] \
   || fail "step 20 kept Haplocheck evidence from the preceding callset"
 output_has mito-no-depth 'Run step 12.*Haplocheck'
 docker_log_has '^run image=[^ ]*gatk.* NuMTFilterTool .*--autosomal-coverage 0 ' "step 20 did not run NuMTFilterTool"

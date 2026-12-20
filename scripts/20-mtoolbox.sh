@@ -233,7 +233,7 @@ else
   echo "  the NuMT filter runs with the default depth 0 and marks nothing; the annotation table says so."
 fi
 # The preceding Haplocheck result belongs to the calls being replaced.
-rm -f -- "${HAPLOCHECK}.txt" "${HAPLOCHECK}.html"
+rm -f -- "${HAPLOCHECK}.txt" "${HAPLOCHECK}.raw.txt" "${HAPLOCHECK}.html"
 run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
   "$GATK_IMAGE" \
   gatk NuMTFilterTool \
