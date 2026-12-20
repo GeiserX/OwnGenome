@@ -4,7 +4,8 @@
 # Input: step 20's Mutect2 chrM calls (mito/<sample>_chrM_filtered.vcf.gz)
 #        when they exist, else the chrM records of the step 03 VCF
 # Output: mito/<sample>_haplogroup.txt (haplogrep3), and with the Mutect2
-#         calls mito/<sample>_haplocheck.txt (haplocheck); mito/<sample>_chrM.fasta,
+#         calls mito/<sample>_haplocheck.txt and _haplocheck.raw.txt
+#         (haplocheck); mito/<sample>_chrM.fasta,
 #         the sample's mtDNA sequence, the file YFull's mtDNA analysis reads
 #         (docs/12-mito-haplogroup.md lists the routes; nothing is uploaded)
 #
@@ -31,7 +32,7 @@ BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 
 echo "=== Mitochondrial Haplogroup: ${SAMPLE} ==="
 mkdir -p "$OUTPUT_DIR"
-rm -f "$CHECK" "${CHECK%.txt}.html" "$FASTA" "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
+rm -f "$CHECK" "${CHECK%.txt}.html" "${CHECK%.txt}.raw.txt" "$FASTA" "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
 
 # Step 1: the chrM calls haplogrep3 reads
 if [ -f "$MUTECT2" ]; then
@@ -90,7 +91,7 @@ run_in \
 if [ "$SOURCE" = Mutect2 ]; then
   echo "Checking for contamination (haplocheck)..."
   run_in --cpus 1 --memory 2g -e JAVA_TOOL_OPTIONS="$(jvm_opts 2g)" "${HAPLOCHECK_IMAGE}" \
-    haplocheck --out "$(cpath "$CHECK")" "$(cpath "$CHRM")"
+    haplocheck --raw --out "$(cpath "$CHECK")" "$(cpath "$CHRM")"
   [ -s "$CHECK" ] || { echo "ERROR: haplocheck wrote no report (${CHECK})" >&2; exit 1; }
 fi
 
