@@ -1,0 +1,2 @@
+pgx-parse	contra-none	out/CONTRA_NONE_cpic_recommendations.txt	An empty contraindication screen names its scope: not a test for these disorders.
+pgx-parse	contra-short-row	out/CONTRA_SHORT_ROW_cpic_recommendations.txt	An empty contraindication screen names its scope: not a test for these disorders.
