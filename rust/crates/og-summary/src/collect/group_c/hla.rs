@@ -488,7 +488,7 @@ fn optitype(c: &Ctx<'_>) -> Result<Option<Value>, String> {
 }
 
 /// The genes a KIR genotype table gives an allele, by the rule of the KIR
-/// section ([`kir`]): a gene row whose two allele cells are empty or `.`
+/// section (`kir`): a gene row whose two allele cells are empty or `.`
 /// is a gene T1K typed no allele for, and a `#` line is a note.
 pub fn kir_typed_genes(path: &str) -> Result<std::collections::HashSet<String>, String> {
     Ok(lines(path)?
