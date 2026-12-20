@@ -934,7 +934,7 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
                 "Current tree ({tree_label}): no branch has a derived call ({called} SNPs called at depth >= {min_depth})"
             ),
             _ => format!(
-                "Current tree ({tree_label}): no supported placement: {derived} SNPs read derived, but ancestral calls above them block every path ({called} SNPs called at depth >= {min_depth})"
+                "Current tree ({tree_label}): no supported placement: {derived} SNPs read derived, but ancestral calls on their branch or above it rule out every branch ({called} SNPs called at depth >= {min_depth})"
             ),
         }
     } else {

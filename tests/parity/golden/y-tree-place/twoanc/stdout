@@ -1,1 +1,1 @@
-Current tree (YFull YTree test): no supported placement: 5 SNPs read derived, but ancestral calls above them block every path (7 SNPs called at depth >= 10)
+Current tree (YFull YTree test): no supported placement: 5 SNPs read derived, but ancestral calls on their branch or above it rule out every branch (7 SNPs called at depth >= 10)
