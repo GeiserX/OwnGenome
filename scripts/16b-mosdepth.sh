@@ -123,6 +123,11 @@ callability_pass() {
   printf '%s\n' "$CALL_KEY" > "$CALL_RUN_FILE"
 }
 
+# The merged capture regions are a temporary file; the trap removes them on
+# any exit, so it goes in before mktemp.
+CAPTURE_MERGED=
+trap '[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"' EXIT
+
 # Use capture BED for WES on-target coverage, or 500bp bins for WGS
 if [ -n "${CAPTURE_BED:-}" ]; then
   if [ ! -f "${CAPTURE_BED}" ]; then
@@ -145,11 +150,11 @@ if [ -n "${CAPTURE_BED:-}" ]; then
 else
   BY_FLAG="500"
 fi
-trap '[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"' EXIT
 
 # The outputs are reused only when they were made the way this run would make
 # them. RUN_FILE, written after the genome-wide pass, holds the BAM's path,
-# the --by regions (500 or the capture BED) and the image, then the
+# the --by regions (500, or merged: and the capture BED, so coverage
+# measured on the unmerged BED is measured again) and the image, then the
 # input_stamp of the BAM and of the capture BED (size, modification time and
 # the sha256 of the first and last MiB). CALL_RUN_FILE, written last by the
 # gene pass, holds the same plus the two callability tables and their stamps.
@@ -159,7 +164,7 @@ trap '[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"' EXIT
 # folder from before these records existed is measured again once.
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
 CALL_RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_callability.run"
-RUN_DESC="bam=${BAM} by=${CAPTURE_BED:-500} image=${MOSDEPTH_IMAGE}"
+RUN_DESC="bam=${BAM} by=${CAPTURE_BED:+merged:}${CAPTURE_BED:-500} image=${MOSDEPTH_IMAGE}"
 RUN_KEY="${RUN_DESC}
 $(input_stamp "$BAM")"
 if [ -n "${CAPTURE_BED:-}" ]; then

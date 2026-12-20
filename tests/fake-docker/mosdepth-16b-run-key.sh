@@ -107,6 +107,18 @@ ALIGN_DIR=aligned_bwamem2 CALLABILITY_GENES=$TABLE CAPTURE_BED="${GENOME_DIR}/ca
 output_lacks capture 'skipping'
 grep -Eq 'by /genome/sample1/mosdepth/sample1\.capture_merged\.[^[:space:]]+$' "$SUMMARY" || fail "the summary is not the merged capture BED's"
 
+# --- capture coverage recorded before the regions were merged: measured again --------
+capture() {
+  ALIGN_DIR=aligned_bwamem2 CALLABILITY_GENES=$TABLE CAPTURE_BED="${GENOME_DIR}/captures/panel.bed" step16b "$1"
+}
+capture capture-again
+[ "$(passes)" = "0 0" ] || fail "an unchanged capture rerun made passes '$(passes)', want '0 0'"
+grep -q ' by=merged:' "${OUT}/sample1.mosdepth.run" || fail "the run record does not mark the merged capture regions"
+sed -i.bak '1s/ by=merged:/ by=/' "${OUT}/sample1.mosdepth.run" && rm -f "${OUT}/sample1.mosdepth.run.bak"
+capture premerge
+output_lacks premerge 'skipping'
+[ "$(passes)" = "1 1" ] || fail "coverage recorded before the capture regions were merged was reused: passes '$(passes)', want '1 1'"
+
 # --- a folder from before the records: measured again once ----------------------------
 rm -f "${OUT}/sample1.mosdepth.run" "${OUT}/sample1_callability.run"
 step16b old-folder
