@@ -702,6 +702,58 @@ fn sf_deletions_and_btd_severity() {
     assert!(!og_render::model::truthy(at(btd[0], &["severity"])));
 }
 
+/// The card screens structural variants in five genes only, so its SV count
+/// says so: a class 5 deletion of PTEN is not on the card beside one of
+/// BRCA1, and "1 class 4/5 SV(s)" must not read as a check of all 84 genes.
+#[test]
+fn the_sf_card_says_which_genes_its_sv_count_covers() {
+    let screened: Vec<String> = asset("acmg_sf.tsv")
+        .into_iter()
+        .filter(|row| row["sv_cn"] == "yes")
+        .map(|row| row["gene"].clone())
+        .collect();
+    assert_eq!(screened, ["BRCA1", "BRCA2", "MLH1", "MSH2", "LDLR"]);
+    let t = Dir::new("sf-sv-scope");
+    let rows = sf_sv(
+        ("10", 87_880_000, 87_900_000),
+        "PTEN",
+        "DEL",
+        "PASS",
+        "PTEN",
+        "0/1",
+    ) + &sf_sv(
+        ("17", 43_070_000, 43_080_000),
+        "BRCA1",
+        "DEL",
+        "PASS",
+        "BRCA1",
+        "0/1",
+    );
+    let d = sample(&t, "pten", &[], Some(&sf_sv_table(&rows)));
+    let sfv = sf(&t, &d);
+    let st = list(at(&sfv, &["structural"]));
+    assert_eq!(st.len(), 1, "{sfv:?}");
+    assert_eq!(s(at(&st[0], &["gene"])), "BRCA1", "{sfv:?}");
+    let (text, html) = reports(&collect(&d));
+    assert!(
+        text.contains(
+            "1 class 4/5 SV(s) (screened only in BRCA1, BRCA2, MLH1, MSH2 (with EPCAM's 3' end) and LDLR)"
+        ),
+        "{text}"
+    );
+    for report in [&text, &html] {
+        assert!(
+            report
+                .contains("Structural variants are screened here only in BRCA1, BRCA2, MLH1, MSH2"),
+            "{report}"
+        );
+        assert!(
+            report.contains("read the AnnotSV structural-variant section"),
+            "{report}"
+        );
+    }
+}
+
 /// test_acmg_sf_rules.py check 7 (the one-sample part).
 #[test]
 fn the_carrier_list_of_one_sample_sets_aside_a_pseudodeficiency_allele() {
