@@ -983,3 +983,58 @@ fn a_demoted_cpsr_finding_stays_closed_with_act() {
         "{open}"
     );
 }
+
+#[test]
+fn a_filtered_repeat_flag_stays_closed_with_act() {
+    // A DMPK full-mutation flag on a call ExpansionHunter did not pass
+    // (LowDepth) reads Review, but it is as private as the act result the
+    // same call passed would be: closed until act results are opened.
+    let with_dmpk = |filter: &str| {
+        let mut v = summary(&["CFTR"], &[]);
+        v["sections"]["expansions"] = json!({
+            "state": "ok",
+            "data": {
+                "records": 1, "stranger": true,
+                "loci": [{
+                    "locus": "DMPK", "repeat_count": "5/80", "status": "normal,full_mutation",
+                    "normal_max": "34", "pathologic_min": "50", "ci": "5-5/78-82",
+                    "sizing": "low_confidence", "allele_sizing": "sized/low_confidence",
+                    "zone": "", "filter": filter
+                }],
+                "unsized": [], "intermediate": []
+            }
+        });
+        v
+    };
+    let before = genome("repeat-without", &summary(&["CFTR"], &[]), SHOWN);
+    let sensitive = [Kind::Sensitive];
+    for filter in ["LowDepth", "."] {
+        let after = genome(
+            &format!(
+                "repeat-filtered-{}",
+                if filter == "." { "dot" } else { filter }
+            ),
+            &with_dmpk(filter),
+            SHOWN,
+        );
+        assert_eq!(
+            answers(&server(&before, &sensitive)),
+            answers(&server(&after, &sensitive)),
+            "{filter}"
+        );
+        // Control: with act open, the flag shows at the review level.
+        let open = structured(
+            &server(&after, &[Kind::Act, Kind::Sensitive]),
+            "og_findings",
+            json!({ "level": "review", "limit": 50 }),
+        );
+        assert!(
+            open["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["level"] == "review" && item["gene"] == "DMPK"),
+            "control {filter}: {open}"
+        );
+    }
+}
