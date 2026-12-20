@@ -24,7 +24,7 @@ rows() { awk '!/^[[:space:]]*(#|$)/' "$1"; }
 # Goldens are real files. A symlink makes two cases share one file, so a
 # regeneration of one case writes through the link into the other's golden.
 links=$(find "$GOLDEN" -type l 2>/dev/null | sed "s|^$ROOT/||" | sort)
-[ -z "$links" ] || die "symlinks under ${GOLDEN#"$ROOT"/}; store real copies instead: $(echo $links)"
+[ -z "$links" ] || die "symlinks under ${GOLDEN#"$ROOT"/}; store real copies instead: ${links//$'\n'/ }"
 
 # Count stored bytes across all files in each tool/case directory, including
 # absence markers and checksums.
