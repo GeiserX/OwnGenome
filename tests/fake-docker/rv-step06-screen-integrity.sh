@@ -19,7 +19,10 @@
 #     rebuilds, never an old VCF beside a new .tbi;
 #   - a .norm.lock the user can read but not write does not stop a rebuild,
 #     and one they cannot read stops it with an error that names the file;
-#   - a stale copy in a clinvar/ folder the user cannot write stops the step.
+#   - a stale copy in a clinvar/ folder the user cannot write stops the step;
+#   - the sample's contigs come from its records, not its index, so an index
+#     older than the VCF (one that misses chr17) does not drop chr17 from
+#     the screen.
 # The docker run hook runs each container command for real, with /genome
 # mapped to GENOME_DIR and a fake bcftools and og first on PATH. The fake
 # tools write plain text and stamp every write with an id, which an index
@@ -31,6 +34,8 @@ export GENOME_DIR="${CASE_WORK}/genome"
 C="${GENOME_DIR}/clinvar"
 NORM="${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 seed_reference "$GENOME_DIR"
+# chr17 too, the contig the stale-index case below hides.
+printf 'chr17\t83257441\t253105752\t60\t61\n' >> "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
 seed_clinvar "$GENOME_DIR"
 # The fake indexer copies the write ID from each VCF, including both staged inputs.
 for sample in sample1 sample2; do
@@ -51,6 +56,9 @@ export FAKE_TOOL_LOG="${CASE_WORK}/tools.log"
 # That norm also fails unless the run holds the build lock: the folder
 # clinvar/.norm.lock.d with its pid file, and, when flock is on PATH, the
 # flock on clinvar/.norm.lock (a second open of the file cannot take it).
+# ClinVar's index lists chr1 and chr17. A sample's index lists the contigs
+# of FAKE_SAMPLE_INDEX and its records are on those of FAKE_SAMPLE_CHROMS
+# (both chr1 by default), and a view with -T logs the target contigs.
 cat > "${TOOLS}/bcftools" <<'TOOL'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -63,11 +71,12 @@ if [ -n "${FAKE_FAIL:-}" ] && [[ "$args" =~ $FAKE_FAIL ]]; then
 fi
 sub=$1
 shift
-out="" last="" h=false n=false s=false windex=""
+out="" last="" h=false n=false s=false windex="" targets=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2; continue ;;
     --write-index=*) windex=${1#--write-index=}; shift; continue ;;
+    -T) targets=$2 ;;
     -h) h=true ;;
     -n) n=true ;;
     -s) s=true ;;
@@ -78,9 +87,13 @@ done
 # No file after the options (or -): bcftools reads stdin.
 case "$last" in -*|"") last=-; cat > /dev/null ;; esac
 if [ "$last" != - ] && [ ! -e "$last" ]; then echo "fake bcftools: ${last}: No such file" >&2; exit 1; fi
+if [ -n "$targets" ] && [ -f "$targets" ]; then
+  printf 'targets of %s: %s\n' "${last##*/}" "$(cut -f1 "$targets" | tr '\n' ' ')" >> "$FAKE_TOOL_LOG"
+fi
 case "$sub" in
   index)
-    if $s; then printf 'chr1\t248956422\t3\n'
+    if $s && [[ "${last##*/}" == clinvar* ]]; then printf 'chr1\t248956422\t3\nchr17\t83257441\t2\n'
+    elif $s; then for c in ${FAKE_SAMPLE_INDEX:-chr1}; do printf '%s\t.\t3\n' "$c"; done
     elif $n; then echo 3
     else grep -m1 '^##write=' "$last" > "${last}.tbi" || { echo "fake bcftools: ${last} has no write id" >&2; exit 1; }
     fi
@@ -88,7 +101,9 @@ case "$sub" in
   view)
     if $h; then printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n'; exit 0; fi
     case " ${args} " in *" -H "*) printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'; exit 0 ;; esac ;;
-  query) [ -z "$out" ] || : > "$out"; exit 0 ;;
+  query)
+    case "$args" in *%CHROM*) for c in ${FAKE_SAMPLE_CHROMS:-chr1}; do printf '%s\n' "$c"; done ;; esac
+    [ -z "$out" ] || : > "$out"; exit 0 ;;
 esac
 if [ "$sub" = norm ] && [[ "$out" == *clinvar_pathogenic_chr.norm* ]]; then
   lock="${GENOME_DIR}/clinvar/.norm.lock"
@@ -186,6 +201,17 @@ expect_rc clean 0
 [ ! -e "${C}/.norm.lock.d" ] || fail "a clean screen left the lock folder clinvar/.norm.lock.d behind"
 docker_log_has '--cpus 2 --memory 2g .*/pgp-bin/og clinvar hits --table' \
   "hits table generation did not cap docker at 2 CPUs and 2 GB"
+
+# --- An index older than the VCF does not hide a contig ------------------------------
+# The VCF holds records on chr1 and chr17, but its index was built before the
+# chr17 records were added. The sample's records go to the screen on both.
+rm -rf "${GENOME_DIR}/sample1/clinvar"
+: > "$FAKE_TOOL_LOG"
+FAKE_SAMPLE_INDEX=chr1 FAKE_SAMPLE_CHROMS='chr1 chr17' run_rc stale-index "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc stale-index 0
+grep -q '^targets of sample1\.vcf\.gz: chr1 chr17 $' "$FAKE_TOOL_LOG" ||
+  fail "with an index that misses chr17, step 06 left chr17 out of the sample's targets: $(grep '^targets of sample1' "$FAKE_TOOL_LOG")"
+echo "an index older than the VCF does not drop a contig from the screen: PASS"
 
 # The callset may be read-only even when the screen can write its output.
 if [ "$(id -u)" -ne 0 ]; then
