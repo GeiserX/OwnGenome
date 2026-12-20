@@ -35,6 +35,12 @@
 
 #   THREADS      CPUs and DeepVariant shards (default 8)
 #   DV_MEM       container memory (default 32g)
+#   DV_GPU       1 or true: run DEEPVARIANT_GPU_IMAGE, the GPU build of the
+#     same DeepVariant release, with Docker's --gpus all; call_variants then
+#     runs on the NVIDIA GPU. Needs the NVIDIA Container Toolkit and a driver
+#     for CUDA 12.3 or newer; the step checks both before it starts and stops
+#     (exit 2) when Docker cannot give the image a GPU. Unset: the CPU image.
+#     CUDA_VISIBLE_DEVICES, when set, is passed on and picks the GPUs.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
@@ -51,6 +57,14 @@ if [[ ! "$VCF_OUT_DIR" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$VCF_OUT_DIR" = . ] || [ "$
 fi
 INTERVALS=${INTERVALS:-}
 DV_MEM=${DV_MEM:-32g}
+case "${DV_GPU:-}" in
+  ''|0|false) DV_GPU=false ;;
+  1|true) DV_GPU=true ;;
+  *) echo "ERROR: DV_GPU must be 1 or true (or unset), got '${DV_GPU}'." >&2; exit 2 ;;
+esac
+if $DV_GPU; then require_docker_for_gpu; fi
+DV_IMAGE=$DEEPVARIANT_IMAGE
+GPU_ARGS=()
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 REF="$REF_FASTA"
@@ -109,6 +123,9 @@ echo "Input BAM: ${BAM}"
 echo "Model type: ${MODEL_TYPE}"
 echo "Reference: ${REF}"
 echo "Threads: ${THREADS}, memory: ${DV_MEM}"
+if $DV_GPU; then
+  echo "GPU: DeepVariant's GPU image, call_variants on the GPU (DV_GPU=1)"
+fi
 if [ -n "$INTERVALS" ]; then
   echo "Regions: ${INTERVALS}"
 fi
@@ -183,6 +200,15 @@ if [ "$MODEL_TYPE" = ONT_R104 ]; then
   fi
 fi
 
+# The GPU check pulls the GPU image and runs nvidia-smi in it, before any work.
+# CUDA_VISIBLE_DEVICES, when set, picks the GPUs DeepVariant uses.
+if $DV_GPU; then
+  require_nvidia_gpu "$DEEPVARIANT_GPU_IMAGE"
+  DV_IMAGE=$DEEPVARIANT_GPU_IMAGE
+  GPU_ARGS=(--gpus all)
+  [ -z "${CUDA_VISIBLE_DEVICES+set}" ] || GPU_ARGS+=(-e "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}")
+fi
+
 mkdir -p "$OUTPUT_DIR"
 cleanup() { rm -rf "$TMP_DIR" "${PART}".*; }
 cleanup
@@ -208,11 +234,16 @@ if [ -n "$CAPTURE_C" ]; then
 elif [ -n "$INTERVALS" ]; then
   DV_ARGS+=(--regions "$INTERVALS")
 fi
+# With a GPU, call_variants starts one writer process per host CPU (up to 16)
+# and ignores --cpus; the cap keeps them to the CPUs this step was given.
+if $DV_GPU; then
+  DV_ARGS+=(--call_variants_extra_args="writer_threads=${THREADS}")
+fi
 
 run_in \
-  --cpus "${THREADS}" --memory "${DV_MEM}" \
+  --cpus "${THREADS}" --memory "${DV_MEM}" ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} \
   -v "${PAR_BED}:/pgp/par_grch38.bed:ro" ${CAPTURE_MOUNT[@]+"${CAPTURE_MOUNT[@]}"} \
-  "${DEEPVARIANT_IMAGE}" \
+  "${DV_IMAGE}" \
   /opt/deepvariant/bin/run_deepvariant "${DV_ARGS[@]}"
 
 for f in "${PART}.vcf.gz" "${PART}.g.vcf.gz"; do
