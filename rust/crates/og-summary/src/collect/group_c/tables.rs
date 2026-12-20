@@ -588,11 +588,16 @@ pub fn haplogroup(c: &Ctx<'_>) -> Out {
         out.put("contamination_level", s(&level));
         // The two lineages haplocheck found, when its report names them: with
         // two lineages in the reads the haplogroup above may be neither.
+        // haplocheck writes them only in its raw report (--raw); a run
+        // without one falls back to the standard report.
+        let lineages = c
+            .beside(&hc, &format!("{s_}_haplocheck.raw.txt"))
+            .map_or_else(|| hc.path.clone(), |r| r.path);
         for (key, col) in [
             ("major_haplogroup", "Major Haplogroup"),
             ("minor_haplogroup", "Minor Haplogroup"),
         ] {
-            if let Some(v) = haplocheck_column(&hc.path, col)? {
+            if let Some(v) = haplocheck_column(&lineages, col)? {
                 out.put(key, s(&v));
             }
         }

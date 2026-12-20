@@ -173,6 +173,8 @@ process HAPLOCHECK {
 
     output:
     tuple val(meta), path("${meta.id}_haplocheck.txt"), emit: report
+    // Only the raw report (--raw) names the major and minor haplogroups.
+    tuple val(meta), path("${meta.id}_haplocheck.raw.txt"), emit: raw
     path "versions.yml",                                emit: versions
 
     when:
@@ -182,7 +184,7 @@ process HAPLOCHECK {
     // The wrapper sets no heap: JAVA_TOOL_OPTIONS gives it one.
     def xmx = jvmXmx(task.memory)
     """
-    JAVA_TOOL_OPTIONS="${xmx}" haplocheck --out ${meta.id}_haplocheck.txt ${chrm_vcf}
+    JAVA_TOOL_OPTIONS="${xmx}" haplocheck --raw --out ${meta.id}_haplocheck.txt ${chrm_vcf}
     [ -s ${meta.id}_haplocheck.txt ] || { echo "ERROR: haplocheck wrote no report" >&2; exit 1; }
     awk -F'\\t' 'NR == 1 { for (i = 1; i <= NF; i++) { h = \$i; gsub(/"/, "", h); c[h] = i }; next }
         NR == 2 { s = \$c["Contamination Status"]; gsub(/"/, "", s)
@@ -196,7 +198,7 @@ process HAPLOCHECK {
 
     stub:
     """
-    touch ${meta.id}_haplocheck.txt
+    touch ${meta.id}_haplocheck.txt ${meta.id}_haplocheck.raw.txt
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
