@@ -78,9 +78,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let contam_uncertain = qc::contamination_is_uncertain(&sample)?;
                 let contamination = if contam == "ok" && !contam_uncertain {
                     format!(
-                        "At or below the contamination flag (FREEMIX {}, flag above {})",
+                        "At or below the contamination flag (FREEMIX {}, flag above {}; {})",
                         text(val(d, "freemix")),
-                        text(val(d, "freemix_warn_above"))
+                        text(val(d, "freemix_warn_above")),
+                        qc::RELATIVE_READS_LOW
                     )
                 } else {
                     qc::freemix_text(&sample)?
@@ -310,7 +311,7 @@ mod tests {
             [
                 strings([
                     "Contamination (VerifyBamID2)",
-                    "uncertain (FREEMIX 0.0010): FREEMIX rests on 300 markers",
+                    "uncertain (FREEMIX 0.0010): FREEMIX rests on 300 markers; a relative's DNA reads lower than it is",
                 ]),
                 strings(["Sample identity", "uncertain (only 300 shared sites)"]),
                 strings(["Possible match to", "S2 (0.99)"]),

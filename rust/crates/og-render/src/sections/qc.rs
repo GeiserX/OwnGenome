@@ -98,6 +98,11 @@ pub fn read_count_text(d: &Section<'_>) -> Result<String, Malformed> {
     Ok(txt)
 }
 
+/// The caveat on a FREEMIX under the warning threshold: VerifyBamID2 models
+/// the other person from population allele frequencies, so DNA from a
+/// relative reads lower than it is.
+pub const RELATIVE_READS_LOW: &str = "a relative's DNA reads lower than it is";
+
 /// FREEMIX with its verdict, as both reports print it.
 pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
     let freemix = q.get("freemix")?;
@@ -115,10 +120,14 @@ pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
         && let Some(reason) = &uncertainty
     {
         let mut result = "uncertain".to_owned();
-        if let Some(value) = freemix.filter(|v| truthy(v)) {
+        let low = freemix.filter(|v| truthy(v));
+        if let Some(value) = low {
             result += &format!(" (FREEMIX {})", py(value)?);
         }
         result += reason;
+        if low.is_some() {
+            result += &format!("; {RELATIVE_READS_LOW}");
+        }
         return Ok(result);
     }
     if is_str(contamination, "not_run") || !freemix.is_some_and(truthy) {
@@ -134,9 +143,7 @@ pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
     let mut result = if warned {
         format!("{freemix} (above {warn}: possible contamination, see docs/33-sample-qc.md{few})")
     } else {
-        // VerifyBamID2 models the other person from population allele
-        // frequencies, so DNA from a relative reads lower than it is.
-        format!("{freemix} (warning above {warn}; a relative's DNA reads lower than it is{few})")
+        format!("{freemix} (warning above {warn}; {RELATIVE_READS_LOW}{few})")
     };
     if warned && let Some(reason) = uncertainty {
         result += ". The estimate is uncertain";
