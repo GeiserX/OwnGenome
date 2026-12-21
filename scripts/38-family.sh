@@ -35,8 +35,10 @@
 #   ibd/                   Beagle's phased VCF and hap-ibd's output, per chromosome
 #
 # The step stops (exit 1) when a pair's measured relatedness disagrees with
-# the pedigree, before any phasing: a sample swap or a wrong pedigree line.
-# relationships.tsv says which pair and why. The rules are og family's
+# the pedigree, or a member's sex from the reads (somalier's chrX and chrY)
+# differs from the pedigree's, before any phasing: a sample swap or a wrong
+# pedigree line. relationships.tsv says which pair and why; the message names
+# the member and the likely swap. The rules are og family's
 # (rust/crates/og-steps/src/family), the code the Nextflow FAMILY workflow (--pedigree) runs too.
 #
 # Env: SOMALIER_SITES  sites VCF (default reference/somalier/sites.hg38.vcf.gz),
@@ -312,7 +314,7 @@ run_in --rw "$OUT" --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
   somalier relate --ped "${OUT_C}/family.ped" -o "${OUT_C}/somalier/family" "${EXTRACTED[@]}"
 rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf"
 "${OG[@]}" check --members "${OUT_C}/members.tsv" --pairs "${OUT_C}/somalier/family.pairs.tsv" \
-  --out "${OUT_C}/relationships.tsv"
+  --samples "${OUT_C}/somalier/family.samples.tsv" --out "${OUT_C}/relationships.tsv"
 
 # --- 4. Phasing by inheritance (WhatsHap), complete trios only -------------------------------
 echo ""
