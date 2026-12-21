@@ -262,12 +262,21 @@ fn mito_extended(
                 let level = py_float(col(r, "level_pct")?)?;
                 let (mut known, mut near) = (None, None);
                 for k in &dels {
+                    // The deleted bases, first and last. A breakpoint at the
+                    // i128 limit has none, so it matches no listed deletion.
+                    // The 3' end is read only when the 5' end is close.
                     let kp = py_int(col(k, "pos")?)?;
+                    let Some(ds) = bkp5.checked_add(1) else {
+                        continue;
+                    };
+                    if ds.abs_diff(kp) > MITO_DEL_TOLERANCE.unsigned_abs() {
+                        continue;
+                    }
                     let ke = py_int(col(k, "end")?)?;
-                    // The deleted bases, first and last.
-                    let (ds, de) = (bkp5 + 1, bkp3 - 1);
-                    if (ds - kp).abs() > MITO_DEL_TOLERANCE || (de - ke).abs() > MITO_DEL_TOLERANCE
-                    {
+                    let Some(de) = bkp3.checked_sub(1) else {
+                        continue;
+                    };
+                    if de.abs_diff(ke) > MITO_DEL_TOLERANCE.unsigned_abs() {
                         continue;
                     }
                     // Between direct repeats one deletion can be written at
@@ -281,9 +290,15 @@ fn mito_extended(
                         .and_then(|h| h.strip_prefix("m."))
                         .and_then(|h| h.split('_').next())
                         .and_then(|x| x.parse::<i128>().ok())
-                        .map_or(0, |right| (right - kp).max(0));
+                        .and_then(|right| right.checked_sub(kp))
+                        .map_or(0, |r| r.max(0));
+                    // Both ends are within the tolerance, so the shift fits.
                     let shift = ds - kp;
-                    if de - ds == ke - kp && (0..=repeat).contains(&shift) {
+                    let same_length = match (de.checked_sub(ds), ke.checked_sub(kp)) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => false,
+                    };
+                    if same_length && (0..=repeat).contains(&shift) {
                         known = Some(k);
                         break;
                     }
@@ -885,6 +900,80 @@ mod tests {
             secondary_findings: true,
         };
         mito(&c).unwrap().expect("a mito section").1
+    }
+
+    /// The deletion section for eKLIPse rows `rows` (bkp5, bkp3, length,
+    /// level_pct) with enough chrM reads to read them.
+    fn deletions_rows(rows: &[(&str, &str, &str, &str)]) -> Value {
+        let d = crate::testutil::Dir::new("chrm-deletion-rows");
+        d.put_gz("mito/S_chrM_filtered.vcf.gz", HEAD);
+        d.put("mito/S_haplocheck.txt", CHECK_NO);
+        d.put("mito/S_chrM_annotated.tsv", ANNOT_HEAD);
+        let mut table = format!("{}\n", crate::mito::DEL_COLS.join("\t"));
+        for (b5, b3, len, level) in rows {
+            table += &format!("{b5}\t{b3}\t{len}\t{level}\t.\t.\t.\t.\t.\t.\t.\n");
+        }
+        d.put("mito/S_chrM_deletions.tsv", table);
+        d.put(
+            "mito/S_mtdna_copies.tsv",
+            "metric\tvalue\nstatus\tcalled\nreason\t.\nchrm_reads\t250000\n",
+        );
+        let index = crate::collect::scan::FolderIndex::walk(&d.0);
+        let dir = d.0.display().to_string();
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let c = Ctx {
+            sample: "S",
+            dir: &dir,
+            assets,
+            tables: "",
+            index: &index,
+            secondary_findings: true,
+        };
+        mito(&c).unwrap().expect("a mito section").1
+    }
+
+    /// Breakpoints at the i128 limits leave no first or last deleted base
+    /// to compare: such a row matches no listed deletion and keeps the
+    /// listing decision its level gives it.
+    #[test]
+    fn breakpoints_at_the_integer_limits_match_no_listed_deletion() {
+        let (min, max) = (i128::MIN.to_string(), i128::MAX.to_string());
+        let v = deletions_rows(&[
+            // Under the list floor and far from the common deletion's 5'
+            // end: the 3' end is never read, as before.
+            ("0", &min, ".", "0.4"),
+            // The 5' end overflows.
+            (&max, "13447", ".", "5.0"),
+            // The 5' end is the common deletion's, the 3' end overflows.
+            ("8469", &min, ".", "5.0"),
+            // The same, under the list floor: not listed.
+            ("8469", &min, ".", "0.4"),
+            // Control: the common deletion is still named.
+            ("8469", "13447", "4977", "5.0"),
+        ]);
+        assert_eq!(at(&v, &["deletions", "total"]), &Value::Int(5));
+        let listed = items(at(&v, &["deletions", "listed"]));
+        let got: Vec<(&Value, &Value, bool, bool)> = listed
+            .iter()
+            .map(|r| {
+                let Value::Object(m) = r else { panic!("{r:?}") };
+                (
+                    at(r, &["bkp5"]),
+                    at(r, &["bkp3"]),
+                    m.contains_key("known"),
+                    m.contains_key("near_known"),
+                )
+            })
+            .collect();
+        let i = |x: i128| Value::Int(x);
+        assert_eq!(
+            got,
+            [
+                (&i(i128::MAX), &i(13447), false, false),
+                (&i(8469), &i(i128::MIN), false, false),
+                (&i(8469), &i(13447), true, false),
+            ]
+        );
     }
 
     #[test]

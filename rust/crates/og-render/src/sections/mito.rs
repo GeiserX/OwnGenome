@@ -260,12 +260,13 @@ pub fn mito_confirmed_text(v: &Value) -> Result<String, Malformed> {
     ))
 }
 
-/// `x + d` as Python adds a number to an int or a float.
-fn plus(x: &Value, d: i128) -> Result<String, Malformed> {
+/// `x + d` as Python adds a number to an int or a float, or `None` when
+/// an int breakpoint at the i128 limit has no base next to it.
+fn plus(x: &Value, d: i128) -> Result<Option<String>, Malformed> {
     match x {
-        Value::Int(i) => Ok((i + d).to_string()),
-        Value::Bool(b) => Ok((i128::from(*b) + d).to_string()),
-        Value::Float(f) => py(&Value::Float(f + d as f64)),
+        Value::Int(i) => Ok(i.checked_add(d).map(|n| n.to_string())),
+        Value::Bool(b) => Ok(Some((i128::from(*b) + d).to_string())),
+        Value::Float(f) => py(&Value::Float(f + d as f64)).map(Some),
         _ => Err(Malformed("a deletion breakpoint is not a number".into())),
     }
 }
@@ -279,20 +280,17 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
         (Some(a), Some(b)) => (a, b),
         _ => return Err(Malformed("a deletion breakpoint is not a number".into())),
     };
-    let span = if n3 > n5 {
-        format!(
-            "m.{}_{}del ({} bp)",
-            plus(b5, 1)?,
-            plus(b3, -1)?,
-            py(need(r, "length", p)?)?
-        )
-    } else {
-        format!(
-            "m.{} to m.{} across the origin ({} bp)",
-            plus(b5, 1)?,
-            plus(b3, -1)?,
+    let span = match (plus(b5, 1)?, plus(b3, -1)?) {
+        (Some(s5), Some(s3)) if n3 > n5 => {
+            format!("m.{s5}_{s3}del ({} bp)", py(need(r, "length", p)?)?)
+        }
+        (Some(s5), Some(s3)) => format!(
+            "m.{s5} to m.{s3} across the origin ({} bp)",
             or_none(get(r, "length", p)?)?
-        )
+        ),
+        // No deleted base next to a breakpoint at the i128 limit: show the
+        // breakpoints as written; same_deletion gives the row its mismatch text.
+        _ => format!("breakpoints {} and {}, span not computed", py(b5)?, py(b3)?),
     };
     let mut out = format!("{span}  level {}%", py(need(r, "level_pct", p)?)?);
     let known = get(r, "known", p)?.filter(|v| truthy(v));
@@ -782,6 +780,42 @@ mod tests {
             &row(8469, 13447),
             &known("m.8470_13446del", 8470)
         ));
+    }
+
+    /// A breakpoint at the i128 limit has no base next to it: the row
+    /// shows its raw breakpoints, keeps its mismatch text, and does not
+    /// fail the section.
+    #[test]
+    fn a_breakpoint_at_the_integer_limit_shows_the_raw_breakpoints() {
+        let row = |b5: i128, b3: i128| {
+            pycompat::json::loads(&format!(
+                r#"{{"bkp5": {b5}, "bkp3": {b3}, "length": 10, "level_pct": 5.0, "known": {{"hgvs": "m.8483_13459del", "pos": 8470}}}}"#
+            ))
+            .unwrap()
+        };
+        for (b5, b3) in [(0, i128::MIN), (i128::MAX, 0), (i128::MAX, i128::MIN)] {
+            let text = mito_deletion_text(&row(b5, b3)).expect("the row renders");
+            assert!(
+                text.starts_with(&format!(
+                    "breakpoints {b5} and {b3}, span not computed  level 5.0%"
+                )),
+                "{text}"
+            );
+            assert!(
+                text.contains("named m.8483_13459del by an older summary, but its reported breakpoints do not establish a match"),
+                "{text}"
+            );
+        }
+        // Control: ordinary breakpoints keep the span.
+        let plain = pycompat::json::loads(
+            r#"{"bkp5": 8469, "bkp3": 13447, "length": 10, "level_pct": 5.0}"#,
+        )
+        .unwrap();
+        let text = mito_deletion_text(&plain).unwrap();
+        assert!(
+            text.starts_with("m.8470_13446del (10 bp)  level 5.0%"),
+            "{text}"
+        );
     }
 
     fn confirmed(filter: &str) -> Value {
