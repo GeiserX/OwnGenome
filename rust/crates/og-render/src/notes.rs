@@ -364,10 +364,11 @@ pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with f
     no runs does not rule out a UPD. The parents' genotypes confirm a UPD. Where an imprinted region is listed, \
     a methylation test of that region tests for its imprinting disorder; on its own it does \
     not prove a UPD (docs/11-roh-analysis.md).";
-pub const ROH_UPD_SCOPE_NOTE: &str = "The UPD check flags only a chromosome with at least 20 MB in runs of 5 MB \
-    or more, over half of all such runs: whole-chromosome isodisomy. It does not assess shorter \
-    or terminal runs, so no flag does not rule out a segmental UPD, for example a terminal run \
-    on a chromosome with an imprinted region (docs/11-roh-analysis.md).";
+pub const ROH_UPD_SCOPE_NOTE: &str = "The UPD check flags a chromosome whose runs of 5 MB or more add up to at \
+    least 20 MB and to over half the length of all such runs: a pattern to investigate, not a \
+    diagnosis of whole-chromosome isodisomy. A run at the end of a chromosome counts like any \
+    other. Shorter runs do not count, so no flag does not rule out a segmental UPD, for example \
+    a short terminal run on a chromosome with an imprinted region (docs/11-roh-analysis.md).";
 pub const ROH_F_NOTE: &str =
     "F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.";
 pub const ROH_BAND_NOTE: &str = "The band is the row of docs/11-roh-analysis.md's table it is nearest to: an average, \
