@@ -394,7 +394,8 @@ fn site_genotype(
 fn strand_lines(gvcf: &Region, ann: Option<&Region>, chrom: &str, pos: u64) -> Vec<String> {
     let mut lines = vec![
         "strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test \
-         may name them on the gene's strand, where each base is the complement (A-T, C-G)"
+         may name them on the gene's strand; for a gene on the minus strand each base is then the \
+         complement (A-T, C-G)"
             .to_owned(),
     ];
     let comp = |b: &str| match b {

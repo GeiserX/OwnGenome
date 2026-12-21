@@ -1,0 +1,1 @@
+- `og lookup`'s `strand:` line now says only a gene on the minus strand names its alleles as complements; on a plus-strand gene the gene's strand and the forward strand give the same bases.
