@@ -3009,3 +3009,43 @@ fn every_boosted_partner_has_its_cyp3a_rows_in_the_table() {
         }
     }
 }
+
+/// DPYD from the fallback table: tegafur has no CPIC recommendation, so the
+/// fallback names DPWG for it; a normal DPYD gets no medications block.
+#[test]
+fn dpyd_fallback_names_dpwg_for_tegafur() {
+    let tegafur = "tegafur: CPIC gives no tegafur recommendation; see the DPWG DPYD guideline (https://pmc.ncbi.nlm.nih.gov/articles/PMC7080718/)";
+    let work = Scratch::new("dpyd-tegafur");
+    let data = genes(vec![
+        (
+            "DPYD",
+            dip("Reference", "c.1905+1G>A", "Intermediate Metabolizer"),
+        ),
+        ("CYP2C19", dip("*1", "*2", "Intermediate Metabolizer")),
+    ]);
+    let r = plain(&work, "TEGAFUR", &data);
+    assert_eq!(r.rc, 0, "tegafur: exits 0");
+    let b = block(&r.rec, "DPYD");
+    assert!(
+        b.contains("pipeline fallback table") && b.contains("tegafur"),
+        "DPYD: the static table when the report names no drug: {b}"
+    );
+    assert!(b.contains(tegafur), "DPYD: tegafur is sent to DPWG: {b}");
+    assert!(
+        !block(&r.rec, "CYP2C19").contains("DPWG"),
+        "CYP2C19 fallback: no tegafur line"
+    );
+
+    let work = Scratch::new("dpyd-normal");
+    let data = genes(vec![(
+        "DPYD",
+        dip("Reference", "Reference", "Normal Metabolizer"),
+    )]);
+    let r = plain(&work, "DPYDNORMAL", &data);
+    assert_eq!(r.rc, 0, "normal DPYD: exits 0");
+    assert!(
+        !r.rec.contains("PMC7080718"),
+        "normal DPYD: no tegafur line: {}",
+        r.rec
+    );
+}
