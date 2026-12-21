@@ -1097,3 +1097,54 @@ fn one_pabpn1_gcn11_allele_beside_a_normal_allele_stays_in_review() {
         );
     }
 }
+
+/// ATXN3 45-59 CAG is the intermediate range of reduced penetrance (GeneReviews
+/// NBK1196): a sized count there gets the locus note, like ATXN2, ATXN7 and TBP.
+#[test]
+fn atxn3_names_its_reduced_penetrance_range() {
+    for (n, ci, raw, expected, note) in [
+        (44, "44-44", "normal", "", ""),
+        (45, "45-45", "pre_mutation", "review", "reduced penetrance"),
+        (50, "50-50", "pre_mutation", "review", "reduced penetrance"),
+        (59, "59-59", "pre_mutation", "review", "reduced penetrance"),
+        (
+            59,
+            "58-61",
+            "pre_mutation",
+            "uncertain",
+            "does not resolve a clinical size range",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-atxn3");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!(
+                concat!(
+                    "chr14\t92071010\t.\tG\t<STR{n}>\t.\tPASS\t",
+                    "REPID=ATXN3;VARID=ATXN3;STR_STATUS={raw};STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=60\t",
+                    "GT:REPCN:REPCI:SO:ADSP\t",
+                    "0/1:20/{n}:20-20/{ci}:SPANNING/SPANNING:8/8\n"
+                ),
+                n = n,
+                raw = raw,
+                ci = ci,
+            ),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        let Value::Object(fields) = locus else {
+            panic!("expected locus object")
+        };
+        assert_eq!(text(at(locus, &["status"])), raw);
+        assert_eq!(
+            fields.get("clinical_status").map_or("", text),
+            expected,
+            "{n} {ci}: {locus:?}"
+        );
+        let got = fields.get("clinical_note").map_or("", text);
+        assert!(got.contains(note), "{n} {ci}: {got}");
+        if expected == "review" {
+            assert!(text(at(locus, &["clinical_citation"])).contains("NBK1196"));
+        }
+    }
+}
