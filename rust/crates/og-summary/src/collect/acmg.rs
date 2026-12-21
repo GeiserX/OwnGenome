@@ -635,7 +635,8 @@ fn gate(
 /// listed variant homozygous, and a recessive gene (or ABCD1 in a person
 /// with two X chromosomes) needs two hits, so one heterozygous call with
 /// no `partner` (another candidate allele or a called deletion of the
-/// gene) cannot be a finding on its own. `None` keeps the call for review.
+/// gene, or a step 5 table that was not checked) cannot be a finding on
+/// its own. `None` keeps the call for review.
 fn high_out_of_scope(
     gene: &str,
     rule: &Rule,
@@ -683,17 +684,27 @@ fn high_out_of_scope(
 /// ABCD1) is read here, from the rows, as a possible second hit. It only
 /// keeps a lone predicted loss-of-function call for review; it never makes
 /// the two a finding.
-fn called_deletion(inp: &DeletionInputs, gene: &str) -> bool {
+///
+/// `None` when step 5's table was not checked: it is missing, cannot be
+/// read, or predates the source filter and gene disruption columns (the
+/// `sf_structural` rule). Only `Some(false)` is a checked negative. Step
+/// 35's copy-number targets (`bin/cn_loci.tsv`) cover none of the
+/// recessive or hemizygous genes of `acmg_sf.tsv`, so they cannot show a
+/// deletion of one.
+fn called_deletion(inp: &DeletionInputs, gene: &str) -> Option<bool> {
     let Ok(Some(rows)) = &inp.annotsv else {
-        return false;
+        return None;
     };
-    rows.iter().any(|x| {
+    if rows.iter().any(|x| !x.common && x.filter_passed.is_none()) {
+        return None;
+    }
+    Some(rows.iter().any(|x| {
         x.sv_type.as_deref() == Some("DEL")
             && x.filter_passed == Some(true)
             && x.gt.as_deref().is_some_and(phase::has_alt)
             && x.genes.iter().any(|g| g == gene)
             && x.disrupted_genes.iter().any(|g| g == gene)
-    })
+    }))
 }
 
 /// The clinical VCF read once: its records count and its HIGH-impact
@@ -2047,8 +2058,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 let others = alleles
                     .get(&x.gene)
                     .is_some_and(|ks| ks.iter().any(|k| !same_allele(k, key)));
-                let deletion =
-                    svs.iter().any(|sv| sv.gene == x.gene) || called_deletion(i.deletions, &x.gene);
+                // A deletion step 5 was not checked for may be the other
+                // copy: only a checked negative lists the call apart.
+                let deletion = svs.iter().any(|sv| sv.gene == x.gene)
+                    || called_deletion(i.deletions, &x.gene) != Some(false);
                 let why = high_out_of_scope(
                     &x.gene,
                     &rules[&x.gene],
@@ -3329,7 +3342,8 @@ mod tests {
         hits: Vec<Vec<String>>,
         x_copies: f64,
     ) -> Value {
-        high_case_sv(calls, hits, x_copies, None)
+        // Step 5's table was read and called no deletion.
+        high_case_sv(calls, hits, x_copies, Ok(Some(Vec::new())))
     }
 
     /// [`high_case`] with step 5's AnnotSV rows.
@@ -3337,7 +3351,7 @@ mod tests {
         calls: &[(&str, &str, i128, &str)],
         hits: Vec<Vec<String>>,
         x_copies: f64,
-        annotsv: Option<Vec<super::super::two_hits::SvRow>>,
+        annotsv: Result<Option<Vec<super::super::two_hits::SvRow>>, String>,
     ) -> Value {
         let high: IndexMap<Key, HighRecord> = calls
             .iter()
@@ -3366,7 +3380,7 @@ mod tests {
                 hits: Some(&hits),
                 clinical: Some(&clinical),
                 deletions: &DeletionInputs {
-                    annotsv: Ok(annotsv),
+                    annotsv,
                     step35: Ok(None),
                 },
             },
@@ -3500,7 +3514,7 @@ mod tests {
             &call,
             Vec::new(),
             2.0,
-            Some(vec![del("ATP7B", "0/1", true)]),
+            Ok(Some(vec![del("ATP7B", "0/1", true)])),
         );
         assert_eq!(genes_in(&card, "high_impact"), ["ATP7B"], "{card:?}");
         assert!(genes_in(&card, "not_reported").is_empty(), "{card:?}");
@@ -3515,9 +3529,66 @@ mod tests {
             del("ATP7B", "0/1", false),
             del("MUTYH", "0/1", true),
         ] {
-            let card = high_case_sv(&call, Vec::new(), 2.0, Some(vec![sv]));
+            let card = high_case_sv(&call, Vec::new(), 2.0, Ok(Some(vec![sv])));
             assert!(genes_in(&card, "high_impact").is_empty(), "{card:?}");
             assert_eq!(genes_in(&card, "not_reported"), ["ATP7B"], "{card:?}");
+        }
+    }
+
+    /// The rule lists a lone recessive prediction apart only when step 5's
+    /// table was checked and called no deletion of the gene. A missing or
+    /// unreadable table, or one without the source filter column, says
+    /// nothing about a deletion: the call stays for review, and no reason
+    /// says no deletion was found.
+    #[test]
+    fn a_lone_recessive_prediction_stays_for_review_when_step_5_was_not_checked() {
+        let old = super::super::two_hits::SvRow {
+            sv: "chr13:51900000-51960000".into(),
+            sv_type: Some("DEL".into()),
+            gt: Some("0/1".into()),
+            ps: None,
+            acmg_class: Some("4".into()),
+            genes: vec!["ATP7B".into()],
+            filter_passed: None,
+            disrupted_genes: Vec::new(),
+            intragenic_genes: None,
+            caller: Some("manta".into()),
+            support: None,
+            common: false,
+            clinical_common: Some("no".into()),
+        };
+        for (gene, chrom, pos, x) in [
+            ("ATP7B", "chr13", 51_950_000, 2.0),
+            ("ABCD1", "chrX", 153_725_000, 2.0),
+        ] {
+            for (what, annotsv) in [
+                ("no table", Ok(None)),
+                ("unreadable", Err("[Errno 13] Permission denied".to_owned())),
+                ("no filter column", Ok(Some(vec![old.clone()]))),
+            ] {
+                let card = high_case_sv(&[(gene, chrom, pos, "0/1")], Vec::new(), x, annotsv);
+                assert_eq!(
+                    genes_in(&card, "high_impact"),
+                    [gene],
+                    "{gene} {what}: {card:?}"
+                );
+                assert!(
+                    genes_in(&card, "not_reported").is_empty(),
+                    "{gene} {what}: {card:?}"
+                );
+                assert!(
+                    !format!("{card:?}").contains("no other candidate allele or called deletion"),
+                    "{gene} {what}: {card:?}"
+                );
+            }
+            // A table that was read and called no deletion: listed apart.
+            let card = high_case_sv(
+                &[(gene, chrom, pos, "0/1")],
+                Vec::new(),
+                x,
+                Ok(Some(Vec::new())),
+            );
+            assert_eq!(genes_in(&card, "not_reported"), [gene], "{gene}: {card:?}");
         }
     }
 
