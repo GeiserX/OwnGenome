@@ -396,8 +396,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             continue;
         };
         if seen.insert(gene.to_owned()) {
+            // An HLA negative is low because it cannot clear a drug, not
+            // because the gene went unread: T1K typed it.
             rows.push(match text(f, &["confidence", "level"]) {
-                Some("low") => cov(
+                Some("low") if cat == "pgx" => cov(
                     gene,
                     "other",
                     "partial",
