@@ -669,3 +669,25 @@ fn the_cel_reading_does_not_name_one_hybrid_from_the_count() {
     );
     assert!(!reading.contains("has no such link"), "{reading}");
 }
+
+/// PMS2's model covers only the 3' exons PMS2CL copies: its reading must say
+/// so, or an agCN of 4 reads as no PMS2 deletion on an ACMG SF gene.
+#[test]
+fn the_pms2_reading_names_the_exons_it_covers() {
+    let f = fix();
+    let row = table_rows(&f.catalog)
+        .into_iter()
+        .find(|r| r["model"] == "PMS2.gz")
+        .expect("a PMS2.gz row");
+    let reading = &row["reading"];
+    for words in [
+        "only PMS2 exons 12 to 15",
+        "not exons 1 to 11",
+        "4 does not rule out a PMS2 deletion",
+    ] {
+        assert!(
+            reading.contains(words),
+            "PMS2 reading lacks '{words}': {reading}"
+        );
+    }
+}
