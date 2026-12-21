@@ -23,11 +23,10 @@
 
 ## Variant Calling (DeepVariant)
 ---
-  VCF records (PASS and filtered): 20000
-  PASS records: 14545
-  Variants (PASS, genotype with an ALT allele): 14545
-  SNP records: 11111  Indel records: 6667
-  The record counts hold every record of the caller's VCF, also RefCall records (a site that looks like the reference, 0/0) and other filtered ones, and SNP and indel records are counted by shape. The variants the sample has are the PASS records whose genotype carries an ALT allele: a whole genome usually holds 4 to 5 million, most of them common. A count says nothing about health on its own.
+  Total variants: 20000
+  PASS variants:  14545
+  SNPs: 11111  Indels: 6667
+  Counts of the calls DeepVariant made against the reference. A whole genome usually holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a count says nothing about health on its own.
 
 ################################################################################
 #  2. CLINICAL: Is there anything to take to a doctor?
@@ -66,7 +65,7 @@
 ---
   DNMT3A R882H: VAF 0.130 (6 of 46 reads), hotspot R882 <b>
   TET2 Q1200fs: VAF 0.2 (9 of 45 reads), truncating
-  Detection limit: a clone of VAF about 2% or more is found 8 times in 10 at this depth (median 30x over the genes' coding exons and their splice sites, CDS plus 10 bp). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
+  Detection limit: a clone of VAF about 2% or more is found 8 times in 10 at this depth (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
   Too shallow or not on the reference: JAK2, TP53.
   2 other protein changes listed, not counted: chip/S_chip.tsv.
   Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.
@@ -135,7 +134,7 @@
 ---
   Telomere content: 2 intratelomeric reads per million reads with 48-52% GC
   Intratelomeric reads: 40; not checked
-  Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not a telomere length: compare it only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough (docs/10-telomere-analysis.md).
+  Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not a telomere length: compare it only with samples of a similar age sequenced on the same platform (docs/10-telomere-analysis.md).
 
 ################################################################################
 #  7. OTHER AND EXPORTS: What else did the run find or write?
@@ -146,8 +145,7 @@
   HHV-6: not assessed (no human depth)
   HHV-6B: inherited integrated HHV-6 likely (400 reads, 100% of the genome, 1.0000 copies per cell)
   Human gammaherpesvirus 4: viral DNA found (30 reads, 100% of the genome)
-  Human gammaherpesvirus 4: x & y
-  From the reads that do not map to the human genome, realigned to a fixed set of human viral genomes. Not a test for an infection: most adults carry herpesviruses that stay in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. 2020 (depth over the viral genome at 0.30 of the human depth or more). Every genome: viral/<sample>_viral.tsv.
+  From the reads that do not map to the human genome, realigned to a fixed set of human viral genomes. Not a test for an infection: most adults carry herpesviruses that stay in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. 2020 (depth over the viral genome at 0.30 of the human depth or more). Every genome: viral/<sample>_viral.tsv. From saliva or a cheek swab, herpesvirus DNA can come from virus shed in the mouth, common in healthy adults; figures from blood studies do not apply to such a sample.
 
 ## Steps Not Run
 ---
@@ -196,7 +194,7 @@
   - Mosaic and low-fraction small variants (only chrM heteroplasmy is reported, and with step 49 the CHIP genes)
   - Methylation and imprinting
   - Repeat expansions outside the ExpansionHunter catalog
-  - Phase: step 31 places two variants in one gene in trans or cis only when at least 2 reads or read pairs cover both positions and 80% of them agree; other pairs stay unknown, and any pair needs a clinical test to confirm
+  - Phase: two variants in one gene are compound-het candidates, not confirmed
   - Variants of uncertain significance (not interpreted)
   - Polygenic score percentiles: no ancestry reference panel was used, so the scores are raw sums
   - HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count (short reads) nor step 35b (Paraphase, PacBio HiFi) made a call
