@@ -1,0 +1,1 @@
+- The report no longer marks a pypgx copy number "depth checked" from a gene depth check left by an earlier run. The check file is named per sample, not per run, so the summary collector now uses it only when its verdicts match the pypgx summary beside it: every BAM gene the check passed has a call, and every gene it did not pass reads "no call (depth check)".
