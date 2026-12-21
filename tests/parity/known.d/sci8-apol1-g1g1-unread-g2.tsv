@@ -1,0 +1,9 @@
+report-render	c-g2-novcf	c-g2-novcf.html	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+report-render	c-g2-novcf	c-g2-novcf.txt	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+report-render	c-g2-other	c-g2-other.html	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+report-render	c-g2-other	c-g2-other.txt	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+report-render	c-g2-two	c-g2-two.html	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+report-render	c-g2-two	c-g2-two.txt	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+summary-collect	c-g2-novcf	g2-novcf.json	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+summary-collect	c-g2-other	g2-other.json	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
+summary-collect	c-g2-two	g2-two.json	PR #1480: two APOL1 G1 copies read G1/G1 when G2 was not read
