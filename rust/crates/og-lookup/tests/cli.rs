@@ -503,6 +503,11 @@ fn a_site_names_its_strand_and_warns_at_an_a_t_site() {
             site.contains("strand: bases are on the GRCh38 forward (+) strand"),
             "{out}"
         );
+        // Only a minus-strand gene's alleles are complements on its strand.
+        assert!(
+            site.contains("for a gene on the minus strand each base is then the complement"),
+            "{out}"
+        );
     }
     // A>T is its own complement: the letters cannot orient a paper's alleles.
     assert!(at.contains("palindromic site (A/T or C/G)"), "{out}");
