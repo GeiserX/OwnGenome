@@ -3,7 +3,7 @@
 # calls reach the couple screen and the Nextflow report.
 #   1. step 39 on a made-up couple, FCN_A (male) and FCN_B (female), each
 #      with an empty ClinVar screen, an interval table and a CNVpytor VCF in
-#      their folders: the couple report lists FCN_A's del(GJB6-D13S1830) and
+#      their folders: the couple report lists FCN_A's GJB6-CRYL1 deletion and
 #      AZFc deletion as present, FCN_B's CFTRdele2,3 as absent with the
 #      CNVpytor call beside it, and FCN_B's AZF line as not applicable.
 #      Red control: with FCN_A's interval table gone the report has no line
@@ -65,7 +65,7 @@ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr
   | gzip -n > "${C}/${B}/cnvpytor/${B}_cnvs.vcf.gz"
 printf 'sample\tsex\tfather\tmother\tpartner\n%s\tmale\t.\t.\t%s\n%s\tfemale\t.\t.\t%s\n' "$A" "$B" "$B" "$A" > "${C}/pedigree.tsv"
 
-GJB6_A="- ${A}, del\(GJB6-D13S1830\): \*\*present\*\* \(read depth, step 35: 1 of 2 copies\); CNVpytor \(step 18\) calls no deletion here"
+GJB6_A="- ${A}, GJB6-CRYL1 deletion \(del\(GJB6-D13S1830\) or the nested del\(GJB6-D13S1854\); depth cannot tell them apart, a breakpoint test names the allele\): \*\*present\*\* \(read depth, step 35: 1 of 2 copies\); CNVpytor \(step 18\) calls no deletion here"
 AZFC_A="- ${A}, AZFc deletion \(DAZ copies; gr/gr and b2/b3 leave two of four\): \*\*present\*\* \(read depth, step 35: 2 of 4 copies\)"
 CFTR_B="- ${B}, CFTRdele2,3: \*\*absent\*\* \(read depth, step 35: 2 of 2 copies\); CNVpytor \(step 18\) calls a deletion here"
 AZF_B="- ${B}, AZF regions: not applicable \(no Y chromosome\)"
@@ -78,7 +78,7 @@ check "step 39 names both inputs of each partner" \
 MD="${C}/couple/couple_${A}_${B}.md"
 TXT=$(cat "$MD" 2>/dev/null)
 grep -E "^- (${A}|${B}), " <<< "$TXT"
-check "step 39: ${A}'s del(GJB6-D13S1830) present, CNVpytor disagreeing" has "$GJB6_A" "$TXT"
+check "step 39: ${A}'s GJB6-CRYL1 deletion present, CNVpytor disagreeing" has "$GJB6_A" "$TXT"
 check "step 39: ${A}'s AZFc deletion present" has "$AZFC_A" "$TXT"
 check "step 39: ${B}'s CFTRdele2,3 absent, the CNVpytor deletion beside it" has "$CFTR_B" "$TXT"
 check "step 39: ${B}'s AZF line not applicable" has "$AZF_B" "$TXT"
@@ -89,7 +89,7 @@ mv "${C}/${A}/paralogs/${A}_cn_intervals.tsv" "${CASE_TMP}/a_iv.tsv"
 run_step 39-couple.sh couple "${C}/pedigree.tsv"
 check_step_exit 39-couple.sh
 TXT0=$(cat "$MD" 2>/dev/null)
-check "red: without ${A}'s interval table no line of ${A}'s alleles" lacks "^- ${A}, (del\(GJB6|AZFc)" "$TXT0"
+check "red: without ${A}'s interval table no line of ${A}'s alleles" lacks "^- ${A}, (GJB6-CRYL1 deletion|AZFc)" "$TXT0"
 check "red: and the report names the missing table" has "Carrier deletion alleles of ${A}: no interval table \(step 35\)" "$TXT0"
 mv "${CASE_TMP}/a_iv.tsv" "${C}/${A}/paralogs/${A}_cn_intervals.tsv"
 
@@ -136,10 +136,10 @@ NMD="${CASE_TMP}/couple/couple/couple_${A}_${B}.md"
 check "COUPLE_CARRIER writes step 39's report, byte for byte" cmp -s "$NMD" "${CASE_TMP}/step.md"
 check "COUPLE_CARRIER writes step 39's table, byte for byte" \
   cmp -s "${CASE_TMP}/couple/couple/couple_${A}_${B}.tsv" "${CASE_TMP}/step.tsv"
-check "COUPLE_CARRIER: ${A}'s del(GJB6-D13S1830) present" has "$GJB6_A" "$(cat "$NMD" 2>/dev/null)"
+check "COUPLE_CARRIER: ${A}'s GJB6-CRYL1 deletion present" has "$GJB6_A" "$(cat "$NMD" 2>/dev/null)"
 couple_run couple-nokinds "${NP}/couple-nokinds/main"
 check "red: the module without the two kinds writes no allele line" \
-  lacks "^- ${A}, del\(GJB6" "$(cat "${CASE_TMP}/couple-nokinds/couple/couple_${A}_${B}.md" 2>/dev/null)"
+  lacks "^- ${A}, GJB6-CRYL1 deletion" "$(cat "${CASE_TMP}/couple-nokinds/couple/couple_${A}_${B}.md" 2>/dev/null)"
 
 # --- 3. HTML_REPORT -----------------------------------------------------------------
 T="${CASE_TMP}/tables"
