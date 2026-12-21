@@ -1187,11 +1187,16 @@ fn complement(b: u8) -> Option<u8> {
 
 /// The `--sex male` warning after the count of heterozygous non-PAR chrX
 /// calls made `--`. The CLI refuses a literal `empty`, so it names the ways
-/// to run without a sex.
+/// to export again without a sex. Those are exporter-only: the Nextflow
+/// samplesheet sex belongs to the whole run (it refuses a blank sex on rows
+/// it calls, and on imported calls a blank sex changes other steps too), so
+/// the warning does not offer it.
 const X_HET_WARNING: &str = "heterozygous non-PAR X calls dropped for --sex male; \
      for a known sex-chromosome aneuploidy (for example 47,XXY) rerun without a sex \
-     (step 40 without its sex argument, an empty sex column in the Nextflow samplesheet, \
-     or og consumer export --sex '') to keep the gVCF ploidy";
+     to keep the gVCF ploidy: step 40 without its sex argument, or og consumer export \
+     --sex '' on the same gVCF (after a Nextflow run, <outdir>/<sample>/vcf/<sample>.g.vcf.gz \
+     or the gVCF the samplesheet gave); a blank samplesheet sex is not such a rerun, \
+     because the whole Nextflow run uses that sex";
 
 /// `finalise`: the ploidy rules of the chip files and the GRCh37 strand;
 /// each call becomes the letters written, sorted. Returns how many
@@ -2398,7 +2403,10 @@ mod tests {
         assert!(
             X_HET_WARNING.contains("--sex ''")
                 && X_HET_WARNING.contains("without its sex argument")
-                && !X_HET_WARNING.contains("--sex empty"),
+                && !X_HET_WARNING.contains("--sex empty")
+                // The samplesheet sex is the whole run's, never an export retry.
+                && !X_HET_WARNING.contains("empty sex column")
+                && X_HET_WARNING.contains("a blank samplesheet sex is not such a rerun"),
             "{X_HET_WARNING}"
         );
         let p = Args::parse(&["--sex".to_owned(), String::new()], &["sex"]).unwrap();
