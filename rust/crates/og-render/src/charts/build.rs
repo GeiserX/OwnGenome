@@ -740,6 +740,9 @@ fn mito(s: &Summary) -> Result<Option<Spec>, Malformed> {
         if low_af {
             flags.push("low AF (<10%)");
         }
+        if get(x, "artifact_prone", &sp_at)?.is_some_and(truthy) {
+            flags.push("artifact-prone site");
+        }
         m.chrom = Some("chrM".into());
         m.pos = Some(py_int(pos, &format!("{sp_at}.pos"))?);
         m.tone = if flags.is_empty() {
