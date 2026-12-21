@@ -1,0 +1,1 @@
+- The caller comparison in `docs/tool-rationale.md` no longer says FreeBayes has no gVCF output and no parallel mode: FreeBayes writes a gVCF with `--gvcf` (step 03b writes a plain VCF), and one process uses one thread but regions run in parallel (`freebayes-parallel`; step 03b scatters by chromosome).
