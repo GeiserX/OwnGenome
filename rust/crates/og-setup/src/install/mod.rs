@@ -656,6 +656,7 @@ impl Run {
                 .to_owned();
             vars.set("GENOME_DIR", &genome);
             let dl = match vars.nonempty("OG_DOWNLOADS") {
+                Some(d) if d.starts_with('/') => d.to_owned(),
                 Some(d) => {
                     let p = PathBuf::from(d);
                     std::path::absolute(&p)
@@ -1043,4 +1044,40 @@ pub fn flags_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u
         );
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An absolute OG_DOWNLOADS stays as written, so a REF_FASTA spelled
+    /// under it still maps into the container; a relative one is resolved.
+    #[test]
+    fn an_absolute_downloads_folder_is_kept_as_written() {
+        let run = |dl: &str, reference: &str| {
+            let vars = Vars::from_map(BTreeMap::from([
+                ("OG_DOWNLOADS".to_owned(), dl.to_owned()),
+                ("REF_FASTA".to_owned(), reference.to_owned()),
+            ]));
+            let mut err = Vec::new();
+            let r = Run::new(
+                &std::env::temp_dir(),
+                vars,
+                "./scripts/setup.sh",
+                "/data/genome",
+                false,
+                &mut err,
+            );
+            (r, String::from_utf8(err).unwrap())
+        };
+        let (r, err) = run("/tmp/./og-dl/", "/tmp/./og-dl/ref.fa");
+        let r = r.unwrap_or_else(|c| panic!("exit {c}: {err}"));
+        assert_eq!(r.vars.get("OG_DOWNLOADS"), Some("/tmp/./og-dl"));
+        assert_eq!(r.vars.get("REF_FASTA"), Some("/tmp/./og-dl/ref.fa"));
+
+        let (r, err) = run("og-dl", "/data/genome/ref.fa");
+        let r = r.unwrap_or_else(|c| panic!("exit {c}: {err}"));
+        let want = std::env::current_dir().unwrap().join("og-dl");
+        assert_eq!(r.vars.get("OG_DOWNLOADS"), want.to_str());
+    }
 }
