@@ -73,11 +73,17 @@ fn decode_escapes(line: &str) -> String {
     out
 }
 
+/// Where the shebang's command ends: at an unquoted `#` that begins a word,
+/// as a shell reads a comment. A `#` inside a word (`env -S MARK=# cmd`) is
+/// part of the command.
 fn shebang_command_end(line: &str) -> usize {
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut word_start = false;
     for (idx, ch) in line.char_indices().skip(2) {
+        let at_word_start = word_start;
+        word_start = ch.is_whitespace() && !in_single && !in_double && !escaped;
         if escaped {
             escaped = false;
             continue;
@@ -86,7 +92,7 @@ fn shebang_command_end(line: &str) -> usize {
             '\\' if !in_single => escaped = true,
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            '#' if !in_single && !in_double => return idx,
+            '#' if !in_single && !in_double && at_word_start => return idx,
             _ => {}
         }
     }
@@ -593,6 +599,35 @@ mod tests {
         for path in ["Snakefile", "module.py.in", "app.pyz", "x.pyx"] {
             assert_eq!(scan_text(path, "").first().unwrap().kind, "file");
         }
+    }
+
+    #[test]
+    fn a_hash_inside_a_shebang_word_is_not_a_comment() {
+        // env -S splits MARK=# from the command after it: the shebang still
+        // runs the interpreter and cannot be listed.
+        let report = run(
+            "shebang-hash-word",
+            "launcher",
+            "#!/usr/bin/env -S MARK=# python3\n",
+            "launcher\t1\n",
+        );
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|f| f.starts_with("launcher:1: shebang:")),
+            "{:?}",
+            report.failures
+        );
+    }
+
+    #[test]
+    fn a_hash_that_begins_a_shebang_word_is_a_comment() {
+        let kinds: Vec<_> = scan_text("launcher", "#!/usr/bin/env bash # python3\n")
+            .iter()
+            .map(|f| f.kind)
+            .collect();
+        assert_eq!(kinds, ["mention"]);
     }
 
     #[test]
