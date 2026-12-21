@@ -1221,7 +1221,7 @@ fn the_clinvar_card_never_shows_green_and_carries_the_cdna_check() {
         !badge_line.contains("badge-green") && badge_line.contains("badge-yellow\">1<"),
         "a supported homozygous 3-star P/LP hit gets a yellow badge: {badge_line}"
     );
-    let freq = "a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD";
+    let freq = "A hit above 1% in gnomAD argues against a high-penetrance dominant condition";
     assert!(
         txt.contains(freq)
             && html.contains(freq)
