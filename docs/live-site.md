@@ -40,7 +40,7 @@ A bare `nextflow run main.nf` can report too. Write a config like this one, with
 
 ```groovy
 plugins {
-    id 'nf-weblog@1.2.0'
+    id 'nf-weblog@1.3.0'
 }
 weblog {
     enabled = true
