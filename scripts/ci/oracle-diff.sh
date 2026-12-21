@@ -323,6 +323,63 @@ regen_self_test() {
     printf 'WRONG   regen-goldens: ignored file at the start (exit %s)\n%s\n' "$rc" "$log"
     found=$((found + 1))
   fi
+
+  # Two cars edit one masked line in different characters, and the tip keeps
+  # one car's text. Parity passes, so no case is regenerated, yet the claimed
+  # text holds both edits: it must be offered, accepted, and committed.
+  local m="$st/regen-mask" g=tests/parity/golden/fake/copy
+  mkdir -p "$m/scripts/ci" "$m/tests/parity/inputs" "$m/$g"
+  cp "$ROOT/scripts/ci/oracle-diff.sh" "$ROOT/scripts/ci/regen-goldens.sh" "$m/scripts/ci/"
+  cp "$ROOT/tests/parity/.gitignore" "$m/tests/parity/.gitignore"
+  printf 'masked: ab\n' > "$m/tests/parity/inputs/in.tsv"
+  printf 'fake\tcopy\tin.tsv\t \tout.tsv\tmask:^masked:\tfake echo\n' > "$m/tests/parity/cases.tsv"
+  printf 'masked: ab\n' > "$m/$g/out.tsv"
+  printf '0\n' > "$m/$g/exit"
+  printf 'copied\n' > "$m/$g/stdout"
+  : > "$m/$g/stderr"
+  git -C "$m" init -q
+  git -C "$m" add -A
+  git "${id[@]}" -C "$m" commit -q -m main
+  git -C "$m" tag main-ref
+  printf 'masked: aB\n' > "$m/$g/out.tsv"
+  git "${id[@]}" -C "$m" commit -q -am 'car b'
+  git -C "$m" tag car-b
+  git -C "$m" checkout -q main-ref
+  printf 'masked: Ab\n' > "$m/$g/out.tsv"
+  git "${id[@]}" -C "$m" commit -q -am 'car a'
+  rc=0
+  log=$(cd "$m" && OG="$st/bin/og" OG_REAL="$real" PARITY_DIR='' PARITY_WORK='' \
+    bash scripts/ci/regen-goldens.sh main-ref HEAD a=HEAD b=car-b 2>&1) || rc=$?
+  n=$((n + 1))
+  if [ "$rc" -eq 0 ] && [ "$(git -C "$m" show "HEAD:$g/out.tsv")" = 'masked: AB' ]; then
+    echo "ok      regen-goldens: a passing case is offered the claimed text of two cars"
+  else
+    printf 'WRONG   regen-goldens: a passing case is offered the claimed text (exit %s)\n%s\n' "$rc" "$log"
+    found=$((found + 1))
+  fi
+  # The same on a line no mask hides: the harness refuses the claimed text,
+  # the tip's golden comes back, and the claim check reports the lost edit.
+  printf 'x: Ab\n' > "$m/tests/parity/inputs/in.tsv"
+  printf 'x: ab\n' > "$m/$g/out.tsv"
+  git "${id[@]}" -C "$m" commit -q -am 'main 2'
+  git -C "$m" tag main-ref2
+  printf 'x: aB\n' > "$m/$g/out.tsv"
+  git "${id[@]}" -C "$m" commit -q -am 'car b 2'
+  git -C "$m" tag car-b2
+  git -C "$m" checkout -q main-ref2
+  printf 'x: Ab\n' > "$m/$g/out.tsv"
+  git "${id[@]}" -C "$m" commit -q -am 'car a 2'
+  rc=0
+  log=$(cd "$m" && OG="$st/bin/og" OG_REAL="$real" PARITY_DIR='' PARITY_WORK='' \
+    bash scripts/ci/regen-goldens.sh main-ref2 HEAD a=HEAD b=car-b2 2>&1) || rc=$?
+  n=$((n + 1))
+  if [ "$rc" -eq 1 ] && grep -qF "1 goldens offered the claimed text, 1 cases refused it" <<< "$log" &&
+    grep -qF '"kind": "lost"' <<< "$log" && [ "$(cat "$m/$g/out.tsv")" = 'x: Ab' ]; then
+    echo "ok      regen-goldens: a passing case that refuses the claimed text keeps its golden"
+  else
+    printf 'WRONG   regen-goldens: a passing case that refuses the claimed text (exit %s)\n%s\n' "$rc" "$log"
+    found=$((found + 1))
+  fi
 }
 
 self_test() {
