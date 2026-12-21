@@ -348,8 +348,9 @@ pub const HAPLOCHECK_NOTE: &str = "haplocheck looks for a second mtDNA haplogrou
 pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with few elsewhere, are the sign of \
     isodisomy: both copies of that chromosome from one parent. They can also be chance in a \
     child of related parents. Which parent gave both copies cannot be told without the \
-    parents' samples, and a heterodisomy (two different copies from one parent) leaves no \
-    runs at all. The parents' genotypes confirm a UPD. Where an imprinted region is listed, \
+    parents' samples. A heterodisomy (two different copies from one parent) can leave no \
+    runs, and a UPD that mixes both kinds may leave runs only over its isodisomic parts, so \
+    no runs does not rule out a UPD. The parents' genotypes confirm a UPD. Where an imprinted region is listed, \
     a methylation test of that region tests for its imprinting disorder; on its own it does \
     not prove a UPD (docs/11-roh-analysis.md).";
 pub const ROH_UPD_SCOPE_NOTE: &str = "The UPD check flags only a chromosome with at least 20 MB in runs of 5 MB \
