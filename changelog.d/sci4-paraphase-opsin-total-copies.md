@@ -1,0 +1,1 @@
+- The OPN1LW and OPN1MW rows of step 35b now say that their counts are total copies, expressed or not. Only the first two copies on each X chromosome are expressed. When Paraphase resolved them (`phasing_success` true), the detail lists them per allele with their exon 3 amino acids (`annotated_alleles`). Otherwise it says which copies are expressed is not known.
