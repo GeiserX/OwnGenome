@@ -850,6 +850,31 @@ fn a_locityper_database_is_built_stamped_and_reused() {
     assert_eq!(tree_of(&og), built, "the rebuild differs from the build");
 }
 
+/// The database folder is writable and its parent is not: the build still
+/// runs, since its lock lives inside the folder.
+#[test]
+fn a_locityper_database_builds_when_only_its_folder_is_writable() {
+    let d = scratch("locityper-ro-parent");
+    let fixture = d.join("fixture");
+    let sr = standin_root(&d, &fixture);
+    let loci = d.join("loci.bed");
+    fs::write(&loci, "chr1\t0\t2\tL1\n").unwrap();
+    let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
+    let og = Side::new(&d, "og", false);
+    let dir = og.g.join(format!(
+        "reference/locityper-{}",
+        pin("LOCITYPER_PANEL_VERSION")
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let parent = dir.parent().unwrap().to_path_buf();
+    let mode = fs::metadata(&parent).unwrap().permissions().mode();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let (got, _) = run_on(&sr, "--locityper-data", &og, &extra);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(mode)).unwrap();
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(dir.join("DONE").is_file(), "{got:?}");
+}
+
 /// jellyfish that exits 0 and writes no counts: the install stops with
 /// mv's own message.
 #[test]
