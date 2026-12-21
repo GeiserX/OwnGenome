@@ -189,6 +189,25 @@ fn a_brca2_stop_gain_is_one() {
     assert_eq!(int(&v, "high_impact_unverified"), None);
 }
 
+/// Every row names the disease ACMG lists its gene for, whatever its source:
+/// a ClinVar hit with no named condition and a HIGH-impact prediction too.
+#[test]
+fn every_sf_row_names_the_condition_acmg_lists_its_gene_for() {
+    let v = tier(
+        vec![hit(BRCA2, "BRCA2")],
+        Some(&[stop(("chr13", 32_398_438), "BRCA2")]),
+    );
+    for k in ["clinvar_hits", "high_impact"] {
+        let r = of(&v, k, "BRCA2");
+        assert_eq!(r.len(), 1, "{k}: {v:?}");
+        assert_eq!(
+            s(r[0], "acmg_phenotype"),
+            "hereditary breast and ovarian cancer",
+            "{k}"
+        );
+    }
+}
+
 /// ClinVar VCV000052919 is an ENIGMA VUS despite its predicted stop gain.
 #[test]
 fn a_brca2_terminal_stop_with_a_clinvar_vus_is_review_only() {
