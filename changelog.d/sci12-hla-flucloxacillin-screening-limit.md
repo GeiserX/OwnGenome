@@ -1,0 +1,1 @@
+- HLA typing (step 08): the HLA-B*57:01 line now says that flucloxacillin liver injury is rare even in carriers and that routine testing before flucloxacillin is not recommended, so it no longer reads like the abacavir screen beside it.
