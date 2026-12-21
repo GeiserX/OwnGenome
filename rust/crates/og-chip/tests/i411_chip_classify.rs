@@ -655,3 +655,48 @@ fn red_first_a_hotspot_only_gene_is_read_at_its_hotspot_codons() {
     assert_eq!(t["SRSF2"]["status"], "not_on_reference");
     assert_eq!(t["SRSF2"]["hotspot_depth"], "");
 }
+
+/// A hotspot-only gene gets the 35% germline cut too: a call at a VAF of
+/// 35% or more reads `likely_germline` and is never counted, so a hotspot
+/// codon whose limit is at the cut or above gives no limit. Before, JAK2
+/// with codon 617 at 10x read "covered" at 0.381.
+#[test]
+fn red_first_a_hotspot_limit_at_the_germline_cut_is_no_limit() {
+    let at10 = og_chip::binom::detection_limit(10.0).unwrap().unwrap();
+    let at12 = og_chip::binom::detection_limit(12.0).unwrap().unwrap();
+    assert!(at10 >= 0.35 && at12 < 0.35, "{at10} {at12}");
+    let low = [
+        // JAK2 V617F at 10x: its limit is at the cut or above.
+        ("chr9", 2849, Some(10)),
+        ("chr9", 2850, Some(10)),
+        ("chr9", 2851, Some(10)),
+        // U2AF1 S34 and Q157 at 12x: under the cut, still a limit.
+        ("chr21", 6499, Some(12)),
+        ("chr21", 6500, Some(12)),
+        ("chr21", 6501, Some(12)),
+        ("chr21", 6130, Some(12)),
+        ("chr21", 6131, Some(12)),
+        ("chr21", 6132, Some(12)),
+    ];
+    let t = depth_table(&hotspot_gff(), HOTSPOT_BED, &depth_with(&low));
+    let jak2 = &t["JAK2"];
+    assert_eq!(
+        (
+            jak2["status"].as_str(),
+            jak2["detection_limit_vaf"].as_str(),
+            jak2["hotspot_depth"].as_str()
+        ),
+        ("partly_covered", "", "V617F:10"),
+        "{jak2:?}"
+    );
+    let u2af1 = &t["U2AF1"];
+    assert_eq!(
+        (
+            u2af1["status"].as_str(),
+            u2af1["detection_limit_vaf"].as_str(),
+            u2af1["hotspot_depth"].as_str()
+        ),
+        ("covered", "0.324", "S34:12,Q157:12"),
+        "{u2af1:?}"
+    );
+}

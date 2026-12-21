@@ -42,9 +42,10 @@
 //! SRSF2 P95...) can only show a counted change at those codons, so its
 //! limit, status and shares come from each hotspot codon's three bases
 //! instead, and the worst hotspot decides ([`hotspot_only`]):
-//! - `covered`: a limit exists;
+//! - `covered`: a limit exists, under [`GERMLINE_VAF`];
 //! - `partly_covered`: some bases have [`MIN_ALT_READS`] reads, too few
-//!   for any VAF to reach the power over the gene;
+//!   for any VAF under [`GERMLINE_VAF`] to reach the power over the gene
+//!   (a call at that VAF or more reads `likely_germline`, not counted);
 //! - `too_shallow`: no base has [`MIN_ALT_READS`] reads;
 //! - `not_on_reference`: no coding base on the reference.
 //!
@@ -930,6 +931,12 @@ impl GeneDepth {
 /// The status of bases with these depths and this limit: `covered` with a
 /// limit, `partly_covered` when some base has [`MIN_ALT_READS`] reads,
 /// else `too_shallow`.
+/// The limit over `depths`, or none when it is at the germline cut or
+/// above: a call at that VAF reads likely_germline and is never counted.
+fn countable_limit(depths: &[(u64, u64)]) -> Option<f64> {
+    detection_limit_over(depths).filter(|&l| written_limit(l) < GERMLINE_VAF)
+}
+
 fn status_of(depths: &[(u64, u64)], limit: Option<f64>) -> &'static str {
     if limit.is_some() {
         "covered"
@@ -1128,7 +1135,7 @@ pub fn depth_rows(
                 let d = spot_depths(chrom, *b);
                 all.extend(d);
                 let h = histogram(d);
-                let l = detection_limit_over(&h);
+                let l = countable_limit(&h);
                 limit = match (limit, l) {
                     (Some(a), Some(b)) => Some(a.max(b)),
                     _ => None,
@@ -1155,7 +1162,7 @@ pub fn depth_rows(
                 depths.push((0, n - read));
             }
             depths.sort_unstable();
-            let limit = detection_limit_over(&depths);
+            let limit = countable_limit(&depths);
             GeneDepth {
                 n,
                 mean,
@@ -1261,10 +1268,11 @@ pub fn summary_line(depth: &[DepthRow], calls: usize) -> String {
         )
     };
     format!(
-        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
+        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that, and a call at a VAF of {}% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
         fixed(med, 0),
         fixed(lim * 100.0, 0),
         (DETECT_POWER * 10.0) as i64,
+        fixed(GERMLINE_VAF * 100.0, 0),
         fixed(CHIP_MIN_VAF * 100.0, 0)
     )
 }
