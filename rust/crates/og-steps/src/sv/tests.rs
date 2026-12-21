@@ -765,7 +765,7 @@ fn without_benign_coordinates_the_match_column_is_left_out() {
 }
 
 #[test]
-fn duphold_thresholds_move_the_class() {
+fn duphold_thresholds_set_the_call_aside() {
     let d = scratch("duphold");
     let rows = postfilter_rows(
         &d,
@@ -779,21 +779,38 @@ fn duphold_thresholds_move_the_class() {
         None,
     );
     let get = |i: usize, c: &str| rows[i][c].clone();
-    // Red-first control: DHFFC 0.75 is not below 0.7.
+    // Red-first control: DHFFC 0.75 is not below 0.7. The call is set
+    // aside and keeps its class 4.
     assert_eq!(
-        (get(0, "Depth_support"), get(0, "ACMG_class")),
-        ("no".into(), "3".into())
+        (
+            get(0, "Depth_support"),
+            get(0, "ACMG_class"),
+            get(0, "Review_status")
+        ),
+        (
+            "no".into(),
+            "4".into(),
+            "set aside: no_depth_support".into()
+        )
     );
     assert_eq!(get(0, "Rule"), "no_depth_support");
     assert_eq!(
-        (get(1, "Depth_support"), get(1, "ACMG_class")),
-        ("yes".into(), "4".into())
+        (
+            get(1, "Depth_support"),
+            get(1, "ACMG_class"),
+            get(1, "Review_status")
+        ),
+        ("yes".into(), "4".into(), String::new())
     );
     assert_eq!(get(2, "Depth_support"), "no");
     // A fractional RDCN is no evidence, not "no".
     assert_eq!(
-        (get(3, "Depth_support"), get(3, "ACMG_class")),
-        ("not checked".into(), "4".into())
+        (
+            get(3, "Depth_support"),
+            get(3, "ACMG_class"),
+            get(3, "Review_status")
+        ),
+        ("not checked".into(), "4".into(), String::new())
     );
     std::fs::remove_dir_all(d).unwrap();
 }
@@ -805,7 +822,7 @@ fn dh_row(id: &str, end: i64, caller: &str, vals: &str) -> String {
 }
 
 #[test]
-fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
+fn a_large_manta_deletion_with_normal_depth_across_the_call_is_set_aside() {
     let d = scratch("duphold-whole");
     let big = 5_001_000;
     // (id, end, caller, "GT:DHFFC:DHBFC:DHFC" values, Depth_support)
@@ -854,9 +871,15 @@ fn a_large_manta_deletion_with_normal_depth_across_the_call_is_class_3() {
     for (id, _, _, vals, want) in cases {
         let r = rows.iter().find(|r| r["ID"] == id).unwrap();
         assert_eq!(r["Depth_support"], want, "{id} {vals}");
+        // A call depth does not support is set aside, with AnnotSV's class kept.
+        assert_eq!(r["ACMG_class"], "4", "{id} {vals}");
         assert_eq!(
-            r["ACMG_class"],
-            if want == "no" { "3" } else { "4" },
+            r["Review_status"],
+            if want == "no" {
+                "set aside: no_depth_support"
+            } else {
+                ""
+            },
             "{id} {vals}"
         );
     }
@@ -910,16 +933,21 @@ fn the_records_own_duphold_reading_keeps_inf_and_negative_values() {
     ]
     .concat();
     let rows = postfilter_rows(&d, &body, None);
-    for (id, depth, class) in [
-        ("DUP_INF", "yes", "4"),
-        ("DUP_NEG", "no", "3"),
-        ("DEL_INF", "no", "3"),
-        ("DELLY_INF", "no", "3"),
+    // A call depth does not support keeps AnnotSV's class and is set aside.
+    for (id, depth, status) in [
+        ("DUP_INF", "yes", ""),
+        ("DUP_NEG", "no", "set aside: no_depth_support"),
+        ("DEL_INF", "no", "set aside: no_depth_support"),
+        ("DELLY_INF", "no", "set aside: no_depth_support"),
     ] {
         let r = rows.iter().find(|r| r["ID"] == id).unwrap();
         assert_eq!(
-            (r["Depth_support"].as_str(), r["ACMG_class"].as_str()),
-            (depth, class),
+            (
+                r["Depth_support"].as_str(),
+                r["ACMG_class"].as_str(),
+                r["Review_status"].as_str()
+            ),
+            (depth, "4", status),
             "{id}"
         );
     }
