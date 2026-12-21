@@ -29,6 +29,11 @@
 #              stops the step; only reads with rq >= 0.99 or no rq reach
 #              minimap2, the kept and dropped counts are printed, and a BAM
 #              with no such read stops the step.
+#   02b, 03e   a BAM whose read groups name the other platform than PLATFORM
+#              (PL:ONT or basecall_model= against hifi, PL:PACBIO or READTYPE=
+#              against ont) stops the step before minimap2 or Clair3 runs,
+#              through og longread platform-check run for real; in 03e
+#              CLAIR3_MODEL skips the check.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -64,11 +69,12 @@ case "$args" in
     [ "${FAKE_DV:-ok}" = nogvcf ] || bgzf "$(host_path "$(eq output_gvcf)")" ;;
   *"/opt/bin/run_clair3.sh "*)
     bgzf "$(host_path "$(eq output)")/merge_output.vcf.gz" ;;
-  " /pgp-bin/og longread clair3-model "*)
+  " /pgp-bin/og longread clair3-model "*|" /pgp-bin/og longread platform-check "*)
     if [ "${FAKE_OLD_OG:-0}" = 1 ]; then
       echo "og longread clair3-model: error: unrecognized arguments: --all-basecallers" >&2
       exit 2
     fi
+
     # The real og, with the image's /opt/models played by CASE_WORK/models.
     run=()
     for a in "$@"; do
@@ -198,7 +204,24 @@ docker_log_has '/assets/par_grch38_clair3\.bed:/pgp/par_grch38_clair3\.bed:ro .*
 shifted=$(awk -F'\t' -v OFS='\t' '{ print $1, $2 + 1, $3 + 1 }' "${REPO_ROOT}/assets/par_grch38.bed")
 [ "$shifted" = "$(cat "${REPO_ROOT}/assets/par_grch38_clair3.bed" 2>/dev/null)" ] \
   || fail "assets/par_grch38_clair3.bed is not assets/par_grch38.bed plus one on every row"
+
+# --- 03e: the BAM's read groups must name PLATFORM's reads --------------------------
+# This BAM says PL:ONT: HiFi calling on it stops before Clair3 runs, unless
+# CLAIR3_MODEL names the model outright.
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 clair3-hifi-on-ont env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-hifi-on-ont 'PLATFORM is hifi, but read group sample1 says PL:ONT'
+! clair3_ran || fail "Clair3 ran its HiFi model on a BAM whose read group says PL:ONT"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-hifi-on-ont-override env PLATFORM=hifi CLAIR3_MODEL=/opt/models/hifi_revio "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-hifi-on-ont-override 'CLAIR3_MODEL is set, so the BAM.s read groups are not checked'
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:m84\tSM:sample1\tPL:PACBIO\tDS:READTYPE=CCS;BINDINGKIT=x\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 clair3-ont-on-pacbio env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-ont-on-pacbio 'PLATFORM is ont, but read group m84 says PL:PACBIO and READTYPE=CCS'
+! clair3_ran || fail "Clair3 ran an ONT model on a BAM whose read group says PL:PACBIO"
 mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:PACBIO\tPM:REVIO\n'
+
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 clair3-nosex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
 if awk '/run_clair3/ && /--gender/ { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
@@ -206,6 +229,12 @@ if awk '/run_clair3/ && /--gender/ { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_
 fi
 docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/hifi_revio ' "Clair3 HiFi model path changed"
 run_expect 2 clair3-badsex env PLATFORM=ont "${SCRIPTS}/03e-clair3.sh" sample1 M
+# A header that names no platform: the step goes on and says so.
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPM:REVIO\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-no-platform env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
+output_has clair3-no-platform 'no read group names its platform'
+mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:PACBIO\tPM:REVIO\n'
 
 status="${GENOME_DIR}/sample1/logs/run_status.tsv"
 mkdir -p "$(dirname "$status")"
@@ -379,7 +408,18 @@ run_expect 0 longread-ubam-link env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fa
 docker_log_has 'minimap2 .*LB:sample1[^ ]*tDS:basecall_model=dna_r10\.4\.1_e8\.2_400bps_sup@v5\.2\.0 ' \
   "step 02b did not read the basecaller model of an unaligned BAM reached through a link"
 : > "$FAKE_DOCKER_LOG"
-run_expect 0 longread-hifi env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+# PLATFORM=hifi on this Dorado BAM (PL:ONT, basecall_model=): no alignment.
+run_expect 1 longread-hifi-on-ont env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/sample1.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-hifi-on-ont 'PLATFORM is hifi, but read group run1 says PL:ONT and basecall_model=dna_r10\.4\.1_e8\.2_400bps_sup@v5\.2\.0'
+if grep -q 'minimap2' "$FAKE_DOCKER_LOG"; then fail "step 02b aligned a nanopore BAM with PLATFORM=hifi"; fi
+mkbam "${GENOME_DIR}/sample1/fastq/pacbio.bam" $'@HD\tVN:1.6\n@RG\tID:m84\tPL:PACBIO\tDS:READTYPE=CCS;BINDINGKIT=x\n'
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 longread-ont-on-pacbio env PLATFORM=ont INPUT="${GENOME_DIR}/sample1/fastq/pacbio.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+output_has longread-ont-on-pacbio 'PLATFORM is ont, but read group m84 says PL:PACBIO'
+if grep -q 'minimap2' "$FAKE_DOCKER_LOG"; then fail "step 02b aligned a PacBio BAM with PLATFORM=ont"; fi
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-hifi env PLATFORM=hifi INPUT="${GENOME_DIR}/sample1/fastq/pacbio.bam" BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 "${SCRIPTS}/02b-alignment-longread.sh" sample1
+docker_log_has 'minimap2 .*-x map-hifi ' "step 02b did not align the PacBio BAM with map-hifi"
 if grep -q 'DS:basecall_model' "$FAKE_DOCKER_LOG"; then fail "step 02b wrote a basecaller model for HiFi reads"; fi
 # A HiFi uBAM: only reads with rq >= 0.99, or no rq, reach minimap2, and the
 # step says how many it dropped.

@@ -146,6 +146,7 @@ Pipeline helpers (the steps run these):
   og exomiser report [args]
   og longread clair3-model [args]
   og longread platform BAM
+  og longread platform-check --platform hifi|ont --bam BAM
 
 This og:
   og version
@@ -713,6 +714,7 @@ fn main() -> ExitCode {
         "longread" => match rest.first().map(String::as_str) {
             Some("clair3-model") => io(og_steps::longread::clair3_model_cli, &rest[1..]),
             Some("platform") => io(og_steps::read_platform::platform_cli, &rest[1..]),
+            Some("platform-check") => io(og_steps::longread::platform_check_cli, &rest[1..]),
             Some(other) => usage_error(&format!("unknown longread tool '{other}'")),
             None => usage_error("the following arguments are required: longread tool"),
         },
