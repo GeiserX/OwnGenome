@@ -18,6 +18,9 @@
 //!    /favicon.ico; every page template links it.
 //! 7. No "Open in the report" link of an adult's page points at a card the
 //!    report leaves out (a couple screen with no partner).
+//! 8. An evidence link whose navigation is stopped leaves no opening behind:
+//!    a later visit to its page in the same tab finds the page closed, and so
+//!    does a reload of a finding page stopped before its script ran.
 //!
 //! Each check runs again with the fix taken out of the demo's copy of the
 //! asset and must fail ("[RED]"). Without Chrome or a built og the test
@@ -228,6 +231,109 @@ fn links_keep_open(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
         ok,
         Value::Array(vec![href, finding, back, Value::Bool(reloaded)]),
     )
+}
+
+/// Pause every request for `url` before it is sent (None lets requests
+/// through again). A paused request waits until the page stops loading.
+fn hold(b: &mut Browser, url: Option<&str>) {
+    match url {
+        Some(u) => {
+            let p = loads(&format!(
+                r#"{{"patterns":[{{"urlPattern":{},"requestStage":"Request"}}]}}"#,
+                js_str(u)
+            ))
+            .unwrap();
+            b.call("Fetch.enable", p).unwrap();
+        }
+        None => {
+            b.call("Fetch.disable", loads("{}").unwrap()).unwrap();
+        }
+    }
+}
+
+/// The child's report opened, and the absolute address of its first
+/// evidence link.
+fn opened_report(b: &mut Browser, srv: &StaticServer) -> String {
+    go(b, srv, CHILD);
+    wait(b, GATED);
+    open_all(b);
+    wait(b, "!!document.querySelector('[data-release]')");
+    click(b, "[data-release]");
+    wait(b, OPEN);
+    match eval(b, "document.querySelector('#results a.readmore').href") {
+        Value::Str(href) => href,
+        v => panic!("no evidence link: {v:?}"),
+    }
+}
+
+/// Whether a page that has settled is closed, and what it shows.
+fn settled(b: &mut Browser) -> (bool, Value) {
+    wait(
+        b,
+        "document.readyState === 'complete' && (document.documentElement.dataset.pgpGated === 'true' || document.documentElement.dataset.pgpStatus === 'ready')",
+    );
+    let seen = eval(
+        b,
+        "[location.pathname, document.documentElement.dataset.pgpGated || 'open']",
+    );
+    let closed = matches!(&seen, Value::Array(v) if v[1] == Value::Str("true".into()));
+    (closed, seen)
+}
+
+/// 8a: an evidence link stopped before its page answered, then the same
+/// page visited from the address bar.
+fn stopped_link(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
+    let target = opened_report(b, srv);
+    hold(b, Some(&target));
+    click(b, "#results a.readmore");
+    // The page answers no evaluation while its navigation is paused: wait,
+    // then stop it.
+    std::thread::sleep(Duration::from_millis(1500));
+    b.call("Page.stopLoading", loads("{}").unwrap()).unwrap();
+    hold(b, None);
+    std::thread::sleep(Duration::from_millis(300));
+    // The link handed out its ticket and the page stayed: the stop held.
+    let stopped = eval(
+        b,
+        "[location.pathname, !!sessionStorage.getItem('og-report-opening'), window.name.indexOf('og-report-opening:') === 0]",
+    );
+    b.go(&target).unwrap();
+    let (closed, later) = settled(b);
+    let held = matches!(&stopped, Value::Array(v) if v[0] == Value::Str(CHILD.into())
+        && v[1] == Value::Bool(true) && v[2] == Value::Bool(true));
+    (held && closed, Value::Array(vec![stopped, later]))
+}
+
+/// 8b: an evidence link whose page arrived but was stopped before its script
+/// ran, then that page reloaded.
+fn stopped_page_reload(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
+    let target = opened_report(b, srv);
+    let path = new_path(&target);
+    hold(b, Some(&srv.url("/assets/core.js")));
+    click(b, "#results a.readmore");
+    let arrived = b
+        .wait(&format!("location.pathname === {}", js_str(&path)), WAIT)
+        .is_some();
+    std::thread::sleep(Duration::from_millis(500));
+    b.call("Page.stopLoading", loads("{}").unwrap()).unwrap();
+    hold(b, None);
+    std::thread::sleep(Duration::from_millis(300));
+    // The page arrived without its gate: the ticket is still unread.
+    let stopped = eval(
+        b,
+        "[location.pathname, !!sessionStorage.getItem('og-report-opening'), !!(window.PGPUI && window.PGPUI.gateOwnsPage)]",
+    );
+    b.call("Page.reload", loads("{}").unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let (closed, later) = settled(b);
+    let held = arrived
+        && matches!(&stopped, Value::Array(v) if v[1] == Value::Bool(true) && v[2] == Value::Bool(false));
+    (held && closed, Value::Array(vec![stopped, later]))
+}
+
+fn new_path(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.find('/').map_or("/".into(), |i| rest[i..].to_owned())
 }
 
 /// 5: the home page's line for the child's closed results, and the headline.
@@ -504,6 +610,33 @@ fn a_closed_child_page_keeps_a_way_back_and_opens_in_place() {
         report_links(&mut b, &srv, &site),
     );
     fs::write(&person, &person_js).unwrap();
+
+    // 8. A stopped evidence link leaves no opening for a later visit.
+    check(
+        "a stopped evidence link leaves its page closed on a later visit",
+        stopped_link(&mut b, &srv),
+    );
+    plant(
+        &core,
+        &core_js,
+        "      if (!handed) { window.addEventListener('beforeunload', takeBack); }\n",
+        "",
+    );
+    red(
+        "a stopped link's ticket that stays for a later visit",
+        stopped_link(&mut b, &srv),
+    );
+    fs::write(&core, &core_js).unwrap();
+    check(
+        "a reload of a finding page stopped before its script ran finds it closed",
+        stopped_page_reload(&mut b, &srv),
+    );
+    plant(&core, &core_js, "t.kind === arrived && ", "");
+    red(
+        "a link's ticket that a reload takes",
+        stopped_page_reload(&mut b, &srv),
+    );
+    fs::write(&core, &core_js).unwrap();
     assert!(
         b.page_errors().is_empty(),
         "page errors: {:?}",
