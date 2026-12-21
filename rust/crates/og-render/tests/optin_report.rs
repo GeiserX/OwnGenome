@@ -139,12 +139,49 @@ fn red_first_a_chip_call_without_a_limit_still_stands() {
     let want = "No CHIP gene has the depth for a gene-wide read-support limit. The call above still stands for review, but the rest of the screen has no result either way.";
     let lines = chip::lines(&s.section("chip"), "S1").unwrap();
     assert!(lines[0].starts_with("JAK2 V617F: VAF 0.300"), "{lines:?}");
-    assert_eq!(lines[1], want, "{lines:?}");
+    // lines[1] says which Mutect2 filters the run had.
+    assert_eq!(lines[2], want, "{lines:?}");
     let (txt, page) = both(&chip_summary(data));
     for report in [txt.as_str(), frame_of(&page, "chip")] {
         assert!(report.contains("still stands for review"), "{report}");
         assert!(!report.contains("depth to find a clone"), "{report}");
     }
+}
+
+#[test]
+fn a_chip_call_says_which_filters_mutect2_ran_without() {
+    let with = |filters: &str| CHIP_CALL.replacen('{', &format!("{{{filters}"), 1);
+    // A run without a panel of normals names it, in both reports.
+    let (txt, page) = both(&chip_summary(&with(
+        r#""filters": "gnomad,contamination", "#,
+    )));
+    let want = "Mutect2 ran without a panel of normals (a recurring sequencing artefact is not removed). scripts/setup.sh --somatic-data installs it.";
+    assert!(txt.contains(want), "{txt}");
+    assert!(frame_of(&page, "chip").contains(&want.replace('\'', "&#x27;")));
+    let s = parse(&chip_summary(&with(r#""filters": "none", "#)));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    for want in [
+        "Mutect2 ran without gnomAD's germline resource (an inherited variant is told apart by its VAF alone); without a panel of normals",
+        "; without the contamination estimate (another person's DNA in the sample can pass as a small clone). scripts/setup.sh --somatic-data installs them.",
+    ] {
+        assert!(lines.contains(want), "{want} not in {lines}");
+    }
+    // All three: nothing to say.
+    let s = parse(&chip_summary(&with(
+        r#""filters": "gnomad,pon,contamination", "#,
+    )));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(!lines.contains("Mutect2 ran without") && !lines.contains("does not record"));
+    // A summary that does not say, beside a call.
+    let s = parse(&chip_summary(CHIP_CALL));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(lines.contains("This run does not record whether Mutect2 had gnomAD's germline resource, a panel of normals and the contamination estimate"), "{lines}");
+    // No call: a missing filter adds calls and never hides one.
+    let s = parse(&chip_summary(
+        r#"{"calls": [], "median_limit": null, "filters": "none"}"#,
+    ));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(!lines.contains("Mutect2 ran without"), "{lines}");
 }
 
 // --- step 47, viral -----------------------------------------------------------------

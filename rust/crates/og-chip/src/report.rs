@@ -233,6 +233,24 @@ pub const DEPTH_COLUMNS: [&str; 10] = [
     "assessable_fraction",
     "hotspot_depth",
 ];
+/// The depth table's last column when the runner says which filters
+/// Mutect2 had: the same on every row, `none` or a comma list of
+/// [`FILTERS`]. A table without it does not say.
+pub const FILTERS_COLUMN: &str = "filters";
+/// gnomAD's germline resource, a panel of normals, the contamination
+/// estimate.
+pub const FILTERS: [&str; 3] = ["gnomad", "pon", "contamination"];
+
+/// `--filters` checked: `none`, or a comma list of [`FILTERS`].
+fn checked_filters(value: &str) -> Result<&str, Error> {
+    if value == "none" || value.split(',').all(|f| FILTERS.contains(&f)) {
+        return Ok(value);
+    }
+    Err(Error(format!(
+        "--filters {value:?}: give none or a comma list of {}",
+        FILTERS.join(", ")
+    )))
+}
 
 const TRUNCATING: [&str; 4] = [
     "frameshift",
@@ -1297,6 +1315,8 @@ pub struct Files {
     pub depth: String,
     pub out: String,
     pub depth_out: String,
+    /// The filters Mutect2 had (`--filters`), when the runner says.
+    pub filters: Option<String>,
 }
 
 /// Lines with text, split on tabs, as the Python's `read_lines` read them.
@@ -1320,6 +1340,7 @@ fn read_calls(path: &str) -> Result<Vec<Vec<String>>, Error> {
 /// `og chip report`: writes both tables (each whole or not at all) and
 /// returns the two lines for stdout.
 pub fn report(files: &Files, sample: &str, sex: Sex) -> Result<String, Error> {
+    let filters = files.filters.as_deref().map(checked_filters).transpose()?;
     let table = read_table(&files.genes)?;
     let genes = read_gff(&files.gff)?;
     let rows = classify(
@@ -1333,7 +1354,15 @@ pub fn report(files: &Files, sample: &str, sex: Sex) -> Result<String, Error> {
     let n = rows.iter().filter(|r| r[12] == "chip").count();
     let summary = summary_line(&depth, n);
     write_atomic(&files.out, tsv(&OUT_COLUMNS, &rows).as_bytes())?;
-    write_atomic(&files.depth_out, tsv(&DEPTH_COLUMNS, &depth).as_bytes())?;
+    let mut depth_table = tsv(&DEPTH_COLUMNS, &depth);
+    if let Some(f) = filters {
+        depth_table = depth_table
+            .lines()
+            .enumerate()
+            .map(|(i, l)| format!("{l}\t{}\n", if i == 0 { FILTERS_COLUMN } else { f }))
+            .collect();
+    }
+    write_atomic(&files.depth_out, depth_table.as_bytes())?;
     let fit = rows
         .iter()
         .filter(|r| r[12] == "chip" && r[14].contains("also fit an inherited"))
