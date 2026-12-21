@@ -86,7 +86,7 @@ The cards, by chapter (cards not listed here are named in the chapter table abov
 
 **Quality**
 
-- **Quality Control** — mean depth (mosdepth), sex inferred from X/Y coverage (indexcov) against the declared sex, and from step 33: the sex somalier infers from the reads, FREEMIX (VerifyBamID2's estimate of reads from another person) against its warning threshold, and any other sample that is the same person
+- **Quality Control** — mean depth (mosdepth), sex inferred from X/Y coverage (indexcov) against the declared sex, and from step 33: the sex somalier infers from the reads, FREEMIX (VerifyBamID2's estimate of reads from another person) against its warning threshold, and any other sample with the same genome (a genetic match: a duplicate, a sample swap or an identical twin)
 - **Variant Calling** — total variants, PASS count, SNPs, indels (one pass over the VCF)
 
 **Clinical**

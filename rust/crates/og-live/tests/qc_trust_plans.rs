@@ -79,7 +79,7 @@ fn sex_mismatch_points_to_a_karyotype_and_same_person_does_not_ask_for_a_rerun()
     );
     assert!(!sex.iter().any(|s| s == LEVEL_RERUN), "{sex:?}");
 
-    let same = plan_of(&found, "The same person as");
+    let same = plan_of(&found, "Genetic match with");
     assert!(
         same.iter().any(|s| s.contains("identical twin")),
         "{same:?}"

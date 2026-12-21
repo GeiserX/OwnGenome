@@ -1,0 +1,1 @@
+- A firm sample-identity match now reads "Genetic match with" and names a duplicate, a sample swap or an identical twin, in both reports, Live and step 33's log, instead of "The same person as".
