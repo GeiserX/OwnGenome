@@ -98,7 +98,7 @@ change "printf '# Page\n\nSee https://example.org/space.\n' > 'docs/with space.m
 SPACE_BASE=$(g rev-parse HEAD)
 printf '~~~\n' >> "${T}/docs/with space.md"
 g add -A && g commit -qm fence
-if got=$(answer "$SPACE_BASE") && printf '%s\n' "$got" | grep -qx 'links=true'; then
+if got=$(answer "$SPACE_BASE") && printf '%s\n' "$got" | grep -x 'links=true' > /dev/null; then
   ok 'a fence added in a page whose name holds a space: links=true'
 else
   bad "a fence added in a page whose name holds a space: $(printf '%s' "${got:-}" | grep '^links=' || echo 'no answer'), want links=true"
@@ -143,7 +143,7 @@ mid=$(g rev-parse HEAD)
 printf 'See https://example.org/later.\n' >> "${T}/docs/plain.md"
 g add -A && g commit -qm later
 got=$(answer "$mid" "$BASE") || got="exit $?"
-if printf '%s\n' "$got" | grep -qx 'links=true'; then ok 'several bases give the union'; else bad "several bases: ${got}"; fi
+if printf '%s\n' "$got" | grep -x 'links=true' > /dev/null; then ok 'several bases give the union'; else bad "several bases: ${got}"; fi
 
 # Errors print no answer and exit 2.
 rc=0; out=$(FRESHNESS_REPO=$T "$S" 0000000000000000000000000000000000000000 2> /dev/null) || rc=$?

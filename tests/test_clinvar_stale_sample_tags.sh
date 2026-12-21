@@ -71,7 +71,7 @@ grep -Fq '| bcftools annotate --no-version -x "\${stale_tags}" -Oz -o candidates
 
 # --- 3. the effect, with a real bcftools ------------------------------------------------
 BCF=${BCFTOOLS:-$(command -v bcftools || true)}
-if [ -z "$BCF" ] || ! "$BCF" --version 2>/dev/null | grep -q '^bcftools 1\.'; then
+if [ -z "$BCF" ] || ! "$BCF" --version 2>/dev/null | grep '^bcftools 1\.' > /dev/null; then
   echo "OK: both entry points strip the sample's ClinVar tags (no bcftools here for the effect check)"
   exit 0
 fi

@@ -93,6 +93,6 @@ grep -Fq 'return capture_bed ? "mkdir -p og_capture && merge-bed ${capture_bed} 
   || fail "MOSDEPTH: the capture BED is not merged with merge-bed"
 # In the script, the merge comes right before the first mosdepth.
 awk '/^    script:/ { on = 1 } on && /mosdepth \\\\$/ { print prev; exit } on { prev = $0 }' "$MOD" \
-  | grep -Fq '${capture_merge(capture_bed)}' || fail "MOSDEPTH: the merge does not run before mosdepth"
+  | grep -F '${capture_merge(capture_bed)}' > /dev/null || fail "MOSDEPTH: the merge does not run before mosdepth"
 
 echo "OK: the on-target depth counts each capture base once (merge-bed in step 16b and MOSDEPTH)"

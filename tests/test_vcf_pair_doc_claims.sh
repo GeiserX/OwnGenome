@@ -142,7 +142,7 @@ else
   fi
   if [ "$(bcftools query -l "${D}/sample1.vcf.gz" 2>/dev/null)" = sample1 ] \
     && [ "$(bcftools query -l "${D}/sample1.g.vcf.gz" 2>/dev/null)" = sample1 ] \
-    && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep -q provider123; then
+    && ! bcftools view -h "${D}/sample1.g.vcf.gz" | grep provider123 > /dev/null; then
     pass "both files name only the label"
   else
     fail "the prepared files still name the provider's sample id"
