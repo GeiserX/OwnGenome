@@ -121,10 +121,10 @@ check_readme() {
     for word in Docker bash Java Nextflow RAM; do
       grep -q "$word" <<< "$before" || { echo "\"Before you begin\" does not name ${word}"; rc=1; }
     done
-    if ! grep 'RAM' <<< "$before" | grep -q 'swap'; then
+    if ! grep 'RAM' <<< "$before" | grep 'swap' > /dev/null; then
       echo "the RAM line does not say a 16 GB machine needs swap"; rc=1
     fi
-    if ! grep 'RAM' <<< "$before" | grep -q '25-prs/#memory'; then
+    if ! grep 'RAM' <<< "$before" | grep '25-prs/#memory' > /dev/null; then
       echo "the RAM line does not link step 25's memory section"; rc=1
     fi
   fi
@@ -136,10 +136,10 @@ check_readme() {
 # check_guide FILE: prints each problem; returns 1 when there is one.
 check_guide() {
   local f=$1 rc=0 t body block cmd brew_line hb_line env_line java_line nxf_line apt_line curl_line v
-  if ! grep -E '^\| \*\*RAM\*\*' "$f" | grep -q 'swap'; then
+  if ! grep -E '^\| \*\*RAM\*\*' "$f" | grep 'swap' > /dev/null; then
     echo "the RAM row does not say a 16 GB machine needs swap"; rc=1
   fi
-  if ! grep -E '^\| \*\*RAM\*\*' "$f" | grep -q '25-prs.md#memory'; then
+  if ! grep -E '^\| \*\*RAM\*\*' "$f" | grep '25-prs.md#memory' > /dev/null; then
     echo "the RAM row does not link 25-prs.md#memory"; rc=1
   fi
   body=$(section "$f" "Get the code")
