@@ -78,18 +78,23 @@ mod tests {
         p
     }
 
+    /// A gzip of `raw`.
+    fn gz(dir: &Path, name: &str, raw: &[u8]) -> String {
+        use flate2::{Compression, write::GzEncoder};
+        let p = dir.join(name);
+        let mut gz = GzEncoder::new(File::create(&p).unwrap(), Compression::fast());
+        gz.write_all(raw).unwrap();
+        gz.finish().unwrap();
+        p.display().to_string()
+    }
+
     /// A gzip of a BAM start: magic, `l_text`, the text.
     fn bam(dir: &Path, name: &str, text: &str) -> String {
-        use flate2::{Compression, write::GzEncoder};
         let mut raw = b"BAM\x01".to_vec();
         raw.extend(i32::try_from(text.len()).unwrap().to_le_bytes());
         raw.extend(text.as_bytes());
         raw.extend([0u8; 64]);
-        let p = dir.join(name);
-        let mut gz = GzEncoder::new(File::create(&p).unwrap(), Compression::fast());
-        gz.write_all(&raw).unwrap();
-        gz.finish().unwrap();
-        p.display().to_string()
+        gz(dir, name, &raw)
     }
 
     fn run(args: &[&str]) -> (u8, String, String) {
@@ -130,6 +135,32 @@ mod tests {
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.starts_with("ERROR: "), "{err}");
         assert_eq!(run(&[]).0, 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_truncated_header_is_unreadable_not_short_reads() {
+        // A copy cut off inside the header text: l_text announces 200 bytes,
+        // the file ends after the first @RG line, before its PL:PACBIO. Read
+        // as a whole header it would print nothing, as for short reads, and
+        // steps 09 and 10 would run on a long-read BAM.
+        let d = tmp("cut");
+        let mut raw = b"BAM\x01".to_vec();
+        raw.extend(200i32.to_le_bytes());
+        raw.extend(b"@HD\tVN:1.6\n@RG\tID:a\tSM:s");
+        let cut = gz(&d, "cut.bam", &raw);
+        let (code, out, err) = run(&[&cut]);
+        assert_eq!((code, out.as_str()), (2, ""), "{err}");
+        assert!(
+            err.starts_with("ERROR: ") && err.contains("truncated"),
+            "{err}"
+        );
+        // Magic only, no length: unreadable as well.
+        let (code, out, _) = run(&[&gz(&d, "magic.bam", b"BAM\x01")]);
+        assert_eq!((code, out.as_str()), (2, ""));
+        // Control: the same header whole reads as short reads, exit 0.
+        let whole = bam(&d, "whole.bam", "@HD\tVN:1.6\n@RG\tID:a\tSM:s");
+        assert_eq!(run(&[&whole]), (0, String::new(), String::new()));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -105,6 +105,14 @@ pub(crate) fn bam_header(path: &str) -> Result<String, Error> {
     r.take(u64::from(l_text.unsigned_abs()))
         .read_to_end(&mut text)
         .map_err(fail)?;
+    // A file cut off inside the text: what is there is part of a header,
+    // and a read group it lost could name the platform.
+    if text.len() != l_text.unsigned_abs() as usize {
+        return Err(Error(format!(
+            "{path}: the BAM header is truncated ({} of {l_text} bytes of text)",
+            text.len()
+        )));
+    }
     Ok(text
         .iter()
         .map(|&b| if b.is_ascii() { b as char } else { '\u{fffd}' })
