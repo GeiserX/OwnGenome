@@ -179,7 +179,14 @@ fn filter_flag(r: &Rec) -> String {
 /// The genotype and its label for a listed variant. A genotype that failed
 /// its own filter (FORMAT/FT) is no usable call: its raw VCF GT is shown with
 /// that label, never an allele pair and a zygosity.
-fn listed_call(r: &Rec, bases: &[Option<&str>], phased: bool) -> (String, String) {
+fn listed_call(
+    r: &Rec,
+    bases: &[Option<&str>],
+    phased: bool,
+    chrom: &str,
+    pos: u64,
+    summary: Option<&Summary>,
+) -> (String, String) {
     match sample_filter(r) {
         Some(ft) => (
             format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
@@ -187,7 +194,7 @@ fn listed_call(r: &Rec, bases: &[Option<&str>], phased: bool) -> (String, String
         ),
         None => (
             fmt_gt(bases, phased),
-            zygosity_on(&r.chrom, bases).to_owned(),
+            zygosity_at(bases, chrom, pos, summary).to_owned(),
         ),
     }
 }
@@ -230,9 +237,12 @@ fn call_problem(r: &Rec) -> Option<String> {
     }
 }
 
-/// True when a `GT=0` reference block at `chrom:pos` is biologically haploid:
-/// mitochondrial contigs always, and non-PAR chrX/chrY unless the sample is known
-/// to be female. Autosomes and PAR regions are diploid.
+/// True when one recorded allele (a `GT=0` reference block or a one-allele
+/// sequence row) at `chrom:pos` is the whole genotype, the locus haploid:
+/// mitochondrial contigs always, and non-PAR chrX/chrY only when the sex
+/// check says the sample is male. Without that result (no summary, or no
+/// sex inferred) one copy is not shown, so the ploidy stays unresolved.
+/// Autosomes and PAR regions are diploid.
 fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> bool {
     if !og_io::one_copy(chrom.as_bytes(), pos) {
         return false;
@@ -241,7 +251,41 @@ fn biologically_haploid(chrom: &str, pos: u64, summary: Option<&Summary>) -> boo
     if matches!(c, "M" | "MT") {
         return true;
     }
-    !matches!(summary::inferred_sex(summary), Some("female"))
+    matches!(summary::inferred_sex(summary), Some("male"))
+}
+
+/// The pieces of `first..=last` on `chrom` where one recorded allele is the
+/// whole genotype, as [`biologically_haploid`] reads each position.
+fn haploid_pieces(
+    chrom: &str,
+    first: u64,
+    last: u64,
+    summary: Option<&Summary>,
+) -> Vec<(u64, u64)> {
+    let pieces = og_io::one_copy_pieces(chrom.as_bytes(), first, last);
+    let mito = matches!(chrom.strip_prefix("chr").unwrap_or(chrom), "M" | "MT");
+    if mito || matches!(summary::inferred_sex(summary), Some("male")) {
+        pieces
+    } else {
+        Vec::new()
+    }
+}
+
+/// [`zygosity`] of a call at `chrom:pos`: one recorded allele is
+/// `hemizygous` only where the locus has one copy; elsewhere it says nothing
+/// about the other copy.
+fn zygosity_at<T: PartialEq>(
+    bases: &[Option<T>],
+    chrom: &str,
+    pos: u64,
+    summary: Option<&Summary>,
+) -> &'static str {
+    match zygosity_on(chrom, bases) {
+        "hemizygous" if !biologically_haploid(chrom, pos, summary) => {
+            "one allele recorded (ploidy not resolved)"
+        }
+        z => z,
+    }
 }
 
 /// Said under a homozygous or homozygous-reference genotype: the gVCF holds
@@ -335,11 +379,15 @@ fn site_genotype(
             let what = if idx.iter().all(is_ref) {
                 if is_mito(chrom) {
                     "mtDNA reference call"
-                } else if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
-                    "hemizygous reference"
-                } else {
+                } else if idx.len() != 1 {
                     two_copies_assumed = true;
                     "homozygous reference"
+                } else if biologically_haploid(chrom, pos, summary) {
+                    "hemizygous reference"
+                } else {
+                    // One recorded allele at a two-copy locus says nothing
+                    // about the other copy.
+                    "reference, one allele recorded (ploidy not resolved)"
                 }
             } else {
                 let marks: Vec<Option<u8>> = idx.iter().map(|i| is_ref(i).then_some(0)).collect();
@@ -358,7 +406,7 @@ fn site_genotype(
             r.ref_,
             r.real_alts().join(","),
             fmt_gt(&bases, phased),
-            zygosity_on(chrom, &bases)
+            zygosity_at(&bases, chrom, pos, summary)
         ));
     } else {
         two_copies_assumed = zygosity(&bases) == "homozygous";
@@ -366,7 +414,7 @@ fn site_genotype(
         lines.push(format!(
             "genotype: {} ({}; REF {}, ALT {})",
             fmt_gt(&bases, phased),
-            zygosity_on(chrom, &bases),
+            zygosity_at(&bases, chrom, pos, summary),
             r.ref_,
             if alts.is_empty() { "." } else { &alts }
         ));
@@ -693,7 +741,12 @@ fn same_gt(a: &[Option<i128>], a_phased: bool, b: &[Option<i128>], b_phased: boo
 ///   have moved onto this one, so no source is taken as proven. The text
 ///   names only the ALT the record carries, and says the other copy is not
 ///   known.
-fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String), Error> {
+fn ann_genotype(
+    r: &Rec,
+    gvcf: &Region,
+    ann: &Region,
+    summary: Option<&Summary>,
+) -> Result<(String, String), Error> {
     if let Some(ft) = sample_filter(r) {
         return Ok((
             format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
@@ -703,7 +756,7 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
     let (bases, phased) = r.bases()?;
     let own = (
         fmt_gt(&bases, phased),
-        zygosity_on(&r.chrom, &bases).to_owned(),
+        zygosity_at(&bases, &r.chrom, r.pos, summary).to_owned(),
     );
     let (idx, idx_phased) = r.gt()?;
     let [alt] = r.alts.as_slice() else {
@@ -793,7 +846,7 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
                     let what = if two_alts {
                         "two different ALT alleles, no REF copy"
                     } else {
-                        zygosity_on(&g.chrom, &gbases)
+                        zygosity_at(&gbases, &g.chrom, g.pos, summary)
                     };
                     return Ok((
                         fmt_gt(&gbases, gphased),
@@ -938,7 +991,7 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                 }
             }
             for r in recs {
-                let (gt, what) = ann_genotype(r, a.gvcf, ann)?;
+                let (gt, what) = ann_genotype(r, a.gvcf, ann, a.summary)?;
                 push(
                     out,
                     format!(
@@ -974,7 +1027,13 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
 }
 
 /// Count intervals covered by a usable variant or an uncontradicted reference block.
-fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Error> {
+fn covered(
+    gvcf: &Region,
+    chrom: &str,
+    start: u64,
+    end: u64,
+    summary: Option<&Summary>,
+) -> Result<u64, Error> {
     enum Evidence {
         Variant,
         Block,
@@ -988,15 +1047,25 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
         if r.chrom != chrom || first > last {
             continue;
         }
+        let mut spans = vec![(first, last)];
         let usable = if call_problem(r).is_none() {
             let (bases, _) = r.bases()?;
+            if bases.len() == 1 {
+                // One recorded allele, a block or a sequence row, covers
+                // only the part of its span with one copy.
+                spans = haploid_pieces(chrom, first, last, summary);
+            }
             !bases.is_empty()
+                && !spans.is_empty()
                 && bases
                     .iter()
                     .all(|base| !matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
         } else {
             false
         };
+        if !usable {
+            spans = vec![(first, last)];
+        }
         let evidence = match (usable, r.is_block()) {
             (true, true) => Evidence::Block,
             (true, false) => Evidence::Variant,
@@ -1005,10 +1074,11 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
             (false, false) if r.has_alt_call().unwrap_or(false) => Evidence::HeldAlt,
             _ => continue,
         };
-        let after_last = u128::from(last) + 1;
         let source = evidence as usize;
-        bounds.push((u128::from(first), source, 1));
-        bounds.push((after_last, source, -1));
+        for (first, last) in spans {
+            bounds.push((u128::from(first), source, 1));
+            bounds.push((u128::from(last) + 1, source, -1));
+        }
     }
     bounds.sort_unstable();
     let mut active = [0_i64; 3];
@@ -1047,7 +1117,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
         .checked_sub(start)
         .filter(|&s| s > 0)
         .ok_or_else(|| Error::other(format!("the gene span {start}-{end} is empty")))?;
-    let cov = covered(a.gvcf, &chrom, start, end)?;
+    let cov = covered(a.gvcf, &chrom, start, end, a.summary)?;
     push(
         out,
         format!(
@@ -1069,7 +1139,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let ids = r.ids(&ann.csq).join(",");
             let flag = filter_flag(r);
-            let (gt, what) = ann_genotype(r, a.gvcf, ann)?;
+            let (gt, what) = ann_genotype(r, a.gvcf, ann, a.summary)?;
             push(
                 out,
                 format!(
@@ -1139,7 +1209,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let (bases, phased) = r.bases()?;
             let flag = filter_flag(r);
-            let (gt, label) = listed_call(r, &bases, phased);
+            let (gt, label) = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
             push(
                 out,
                 format!(
@@ -1198,7 +1268,7 @@ mod tests {
             lines[0],
             "genotype: no usable call (sample genotype failed its filter (FT=FailAB); VCF GT 0/1)"
         );
-        assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 100, 100, None).unwrap(), 0);
         let r = &g.records[0];
         assert_eq!(filter_flag(r), "");
         // A passing, missing or empty FT changes nothing.
@@ -1212,7 +1282,7 @@ mod tests {
             };
             let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
             assert!(lines[0].starts_with("genotype: A/T"), "{ft}: {lines:?}");
-            assert_eq!(covered(&g, "7", 100, 100).unwrap(), 1);
+            assert_eq!(covered(&g, "7", 100, 100, None).unwrap(), 1);
             assert_eq!(filter_flag(&g.records[0]), "");
         }
     }
@@ -1366,7 +1436,118 @@ mod tests {
             chrom_line: String::new(),
         };
         // 100-104 by the deletion, 101-103 again by the block: 5 bases, not 8.
-        assert_eq!(covered(&g, "7", 100, 109).unwrap(), 5);
+        assert_eq!(covered(&g, "7", 100, 109, None).unwrap(), 5);
+    }
+
+    #[test]
+    fn one_reference_allele_covers_only_a_one_copy_locus() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let region = |chrom: &str, start: u64| Region {
+            csq: Csq::default(),
+            records: vec![rec(&format!(
+                "{chrom}\t{start}\t.\tA\t<*>\t0\t.\tEND={}\tGT:GQ:MIN_DP\t0:50:25",
+                start + 9
+            ))],
+            chrom_line: String::new(),
+        };
+        let sex = |sx: &str| -> Summary {
+            Ok(pycompat::json::loads(&format!(
+                r#"{{"sections":{{"sex_check":{{"state":"ok","data":{{"inferred_sex":"{sx}"}}}}}}}}"#
+            ))
+            .unwrap())
+        };
+        let (male, female) = (sex("male"), sex("female"));
+        let cov = |chrom: &str, start: u64, summary: &Summary| {
+            covered(
+                &region(chrom, start),
+                chrom.trim_start_matches("chr"),
+                start,
+                start + 9,
+                Some(summary),
+            )
+            .unwrap()
+        };
+        // An autosome, PAR1 and a female's X: one recorded copy of two.
+        assert_eq!(cov("chr1", 100, &male), 0);
+        assert_eq!(cov("chrX", 100_000, &male), 0);
+        assert_eq!(cov("chrX", 101_399_700, &female), 0);
+        // A male's X outside the PARs has one copy.
+        assert_eq!(cov("chrX", 101_399_700, &male), 10);
+        // Without a sex-check result one copy is not shown: X outside the
+        // PARs counts nothing; chrM has one copy whatever the sex.
+        let unknown = |chrom: &str, start: u64| {
+            covered(
+                &region(chrom, start),
+                &crate::query::norm_chrom(chrom),
+                start,
+                start + 9,
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(unknown("chrX", 101_399_700), 0);
+        assert_eq!(unknown("chrM", 1_500), 10);
+        // A block from PAR1 into chrX's one-copy part covers only the part
+        // after PAR1's end (2,781,479) in a male, not all or nothing.
+        let edge = Region {
+            csq: Csq::default(),
+            records: vec![rec(
+                "chrX\t2781470\t.\tA\t<*>\t0\t.\tEND=2781489\tGT:GQ:MIN_DP\t0:50:25",
+            )],
+            chrom_line: String::new(),
+        };
+        assert_eq!(
+            covered(&edge, "X", 2_781_470, 2_781_489, Some(&male)).unwrap(),
+            10
+        );
+        assert_eq!(
+            covered(&edge, "X", 2_781_470, 2_781_489, Some(&female)).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn one_reference_allele_on_a_sequence_row_follows_the_ploidy_rule() {
+        // A variant-only VCF (no blocks), as the lookup falls back to: a row
+        // with a real ALT whose GT records one reference allele.
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let row = |chrom: &str, pos: u64| Region {
+            csq: Csq::default(),
+            records: vec![rec(&format!(
+                "{chrom}\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0:30:50"
+            ))],
+            chrom_line: String::new(),
+        };
+        let male: Summary = Ok(pycompat::json::loads(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap());
+        // An autosome: two copies, one recorded.
+        let auto = row("chr7", 100);
+        assert_eq!(
+            site_genotype(&auto, "7", 100, "A", Some(&male)).unwrap()[0],
+            "genotype: A (one allele recorded (ploidy not resolved); REF A, ALT G)"
+        );
+        assert_eq!(covered(&auto, "7", 100, 100, Some(&male)).unwrap(), 0);
+        // A male's X outside the PARs: one copy.
+        let x = row("chrX", 101_399_747);
+        assert_eq!(
+            site_genotype(&x, "X", 101_399_747, "A", Some(&male)).unwrap()[0],
+            "genotype: A (hemizygous; REF A, ALT G)"
+        );
+        assert_eq!(
+            covered(&x, "X", 101_399_747, 101_399_747, Some(&male)).unwrap(),
+            1
+        );
+        // The same row with no sex-check result.
+        assert_eq!(covered(&x, "X", 101_399_747, 101_399_747, None).unwrap(), 0);
+        // Control: a two-allele call on the autosome covers it.
+        let two = Region {
+            csq: Csq::default(),
+            records: vec![rec("chr7\t100\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/0:30:50")],
+            chrom_line: String::new(),
+        };
+        assert_eq!(covered(&two, "7", 100, 100, None).unwrap(), 1);
     }
 
     #[test]
@@ -1380,10 +1561,10 @@ mod tests {
             ],
             chrom_line: String::new(),
         };
-        assert_eq!(covered(&g, "7", 101, 103).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 101, 103, None).unwrap(), 0);
         g.records
             .push(rec("chr7\t102\t.\tG\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"));
-        assert_eq!(covered(&g, "7", 101, 103).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 101, 103, None).unwrap(), 1);
     }
 
     #[test]
@@ -1397,7 +1578,7 @@ mod tests {
             ],
             chrom_line: String::new(),
         };
-        assert_eq!(covered(&g, "7", 100, 200).unwrap(), 101);
+        assert_eq!(covered(&g, "7", 100, 200, None).unwrap(), 101);
     }
 
     #[test]
@@ -1455,8 +1636,8 @@ mod tests {
         assert!(site(135)[0].contains("A/. (half call"));
         assert!(site(145)[0].contains("A/A (homozygous reference"));
         assert!(site(150)[0].contains("zero read depth"));
-        assert_eq!(covered(&g, "7", 100, 109).unwrap(), 0);
-        assert_eq!(covered(&g, "7", 100, 150).unwrap(), 10);
+        assert_eq!(covered(&g, "7", 100, 109, None).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 100, 150, None).unwrap(), 10);
     }
 
     #[test]
@@ -1480,10 +1661,10 @@ mod tests {
         assert!(site(115)[0].starts_with("genotype: no usable call (genotype quality below 20"));
         assert!(!site(120)[0].contains("no usable call"), "{:?}", site(120));
         assert!(!site(135)[0].contains("no usable call"), "{:?}", site(135));
-        assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
-        assert_eq!(covered(&g, "7", 110, 119).unwrap(), 0);
-        assert_eq!(covered(&g, "7", 120, 120).unwrap(), 1);
-        assert_eq!(covered(&g, "7", 130, 139).unwrap(), 10);
+        assert_eq!(covered(&g, "7", 100, 100, None).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 110, 119, None).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 120, 120, None).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 130, 139, None).unwrap(), 10);
         // A GQ that is no finite number is treated as missing, as before.
         assert!(!site(140)[0].contains("no usable call"), "{:?}", site(140));
     }
@@ -1503,7 +1684,7 @@ mod tests {
             site_genotype(&g, "7", 10, "C", None).unwrap()[0],
             "genotype: C/T (heterozygous; REF C, ALT T)"
         );
-        assert_eq!(covered(&g, "7", 1, 100).unwrap(), 1);
+        assert_eq!(covered(&g, "7", 1, 100, None).unwrap(), 1);
     }
 
     #[test]
@@ -1733,7 +1914,12 @@ mod tests {
             ],
             chrom_line: String::new(),
         };
-        let hap = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
+        // One copy of X outside the PARs needs the sex check's male call.
+        let male: Summary = Ok(pycompat::json::loads(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap());
+        let hap = site_genotype(&g, "X", 101_399_747, "C", Some(&male)).unwrap();
         assert_eq!(
             hap[0],
             "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
@@ -1773,7 +1959,12 @@ mod tests {
         let mt = site_genotype(&g, "M", 500, "A", None).unwrap();
         assert!(!mt.iter().any(|l| l.starts_with("copy number")), "{mt:?}");
         let hemi = site_genotype(&g, "X", 101_399_747, "C", None).unwrap();
-        assert!(hemi[0].contains("(hemizygous reference"), "{hemi:?}");
+        // Without a summary the sex is not known: one recorded allele on X
+        // reads as unresolved, still with no two-copy caveat.
+        assert!(
+            hemi[0].contains("(reference, one allele recorded (ploidy not resolved)"),
+            "{hemi:?}"
+        );
         assert!(
             !hemi.iter().any(|l| l.starts_with("copy number")),
             "{hemi:?}"
@@ -1835,10 +2026,10 @@ mod tests {
                 lines[0], "genotype: no usable call (genotype quality below 20; VCF GT 0/1)",
                 "{filter}"
             );
-            assert_eq!(covered(&held, "7", 100, 105).unwrap(), 0, "{filter}");
+            assert_eq!(covered(&held, "7", 100, 105, None).unwrap(), 0, "{filter}");
         }
-        assert_eq!(covered(&g_refcall, "7", 100, 105).unwrap(), 3);
-        assert_eq!(covered(&g_lowqual, "7", 100, 105).unwrap(), 3);
+        assert_eq!(covered(&g_refcall, "7", 100, 105, None).unwrap(), 3);
+        assert_eq!(covered(&g_lowqual, "7", 100, 105, None).unwrap(), 3);
 
         // Passing called variant wins over an earlier filtered called variant.
         let g_pass_over_filt = Region {
@@ -1855,7 +2046,7 @@ mod tests {
             lines[0],
             "genotype: this position lies inside the variant called at chr7:100 ACGTA>AC, genotype ACGTA/AC (heterozygous)"
         );
-        assert_eq!(covered(&g_pass_over_filt, "7", 100, 105).unwrap(), 5);
+        assert_eq!(covered(&g_pass_over_filt, "7", 100, 105, None).unwrap(), 5);
     }
 
     #[test]
@@ -1897,7 +2088,8 @@ mod tests {
             out.lines().nth(1).unwrap().trim().to_owned()
         };
 
-        // Probe 2a: autosome GT=0 caller oddity stays homozygous reference.
+        // Probe 2a: an autosome GT=0 records one reference copy; it does not
+        // show that the second copy is reference.
         assert_eq!(
             run_site(
                 "chr1",
@@ -1906,9 +2098,9 @@ mod tests {
                 "chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0:50:25",
                 Some("male"),
             ),
-            "genotype: A (homozygous reference, inside the reference block chr1:100-200)"
+            "genotype: A (reference, one allele recorded (ploidy not resolved), inside the reference block chr1:100-200)"
         );
-        // Probe 2b: chrX PAR1 GT=0 caller oddity stays homozygous reference even in a male.
+        // Probe 2b: chrX PAR1 is diploid in a male too.
         assert_eq!(
             run_site(
                 "chrX",
@@ -1917,9 +2109,9 @@ mod tests {
                 "chrX\t100000\t.\tA\t<*>\t0\t.\tEND=100200\tGT:GQ:MIN_DP\t0:50:25",
                 Some("male"),
             ),
-            "genotype: A (homozygous reference, inside the reference block chrX:100000-100200)"
+            "genotype: A (reference, one allele recorded (ploidy not resolved), inside the reference block chrX:100000-100200)"
         );
-        // Female sample on non-PAR chrX stays homozygous reference.
+        // A female has two X chromosomes outside the PARs too.
         assert_eq!(
             run_site(
                 "chrX",
@@ -1928,7 +2120,7 @@ mod tests {
                 "chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25",
                 Some("female"),
             ),
-            "genotype: C (homozygous reference, inside the reference block chrX:101399700-101399800)"
+            "genotype: C (reference, one allele recorded (ploidy not resolved), inside the reference block chrX:101399700-101399800)"
         );
         // Male sample on non-PAR chrX is hemizygous reference.
         assert_eq!(
@@ -1940,6 +2132,18 @@ mod tests {
                 Some("male"),
             ),
             "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
+        );
+        // Without a summary the sex is not known: one recorded allele on X
+        // outside the PARs is not called hemizygous.
+        assert_eq!(
+            run_site(
+                "chrX",
+                101_399_747,
+                "C",
+                "chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25",
+                None,
+            ),
+            "genotype: C (reference, one allele recorded (ploidy not resolved), inside the reference block chrX:101399700-101399800)"
         );
         // chrM is many copies, not one: a reference call, never hemizygous.
         assert_eq!(
@@ -2181,7 +2385,7 @@ mod tests {
             site(201)[0],
             "genotype: no call (no gVCF record covers this position)"
         );
-        assert_eq!(covered(&g, "7", 100, 300).unwrap(), 101);
+        assert_eq!(covered(&g, "7", 100, 300, None).unwrap(), 101);
     }
 
     #[test]
