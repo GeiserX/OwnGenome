@@ -17,7 +17,7 @@ SAMPLE=${SAMPLE_SRC}oc
 rm -rf "${GENOME_DIR:?}/${SAMPLE}"
 mkdir -p "${GENOME_DIR}/${SAMPLE}"
 for d in vcf hla_t1k pypgx; do
-  cp -r "${GENOME_DIR}/${SAMPLE_SRC}/${d}" "${GENOME_DIR}/${SAMPLE}/${d}"
+  cp -R "${GENOME_DIR}/${SAMPLE_SRC}/${d}" "${GENOME_DIR}/${SAMPLE}/${d}"
   for f in "${GENOME_DIR}/${SAMPLE}/${d}/${SAMPLE_SRC}"[._]*; do
     [ -e "$f" ] && mv "$f" "${f%/*}/${SAMPLE}${f##*/"${SAMPLE_SRC}"}"
   done
