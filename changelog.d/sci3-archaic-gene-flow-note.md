@@ -1,0 +1,1 @@
+- The archaic ancestry note (step 43) and `docs/43-archaic.md` no longer call the matches IBDmix finds in anyone "old shared ancestry, not gene flow". A match can also come from gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction. The share is described as a share of the analysed span that matches the archaic genomes.

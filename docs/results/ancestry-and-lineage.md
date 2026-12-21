@@ -102,7 +102,7 @@ The population is a placement among reference groups, not an origin, and the pro
 
 **Where to look:** `${SAMPLE}/archaic/${SAMPLE}_archaic.tsv`, the Neanderthal and Denisovan share of the analysed span with the segment count and the longest segments, and `${SAMPLE}/archaic/${SAMPLE}_archaic_segments.tsv`, every segment.
 
-The Neanderthal percentage is inflated relative to published totals: on public HG002 the Neanderthal total was 2.1 times the median of the published per-person calls, and for one person with released calls it was 3.0 to 3.2 times that person's released figure. The Denisovan share has not been measured against published calls. So compare either share only between runs of this step, not with a consumer test or a published percentage. Part of what any person gets is old shared ancestry, not gene flow. [Step 43](../43-archaic.md#runtime) gives the measurements.
+The Neanderthal percentage is inflated relative to published totals: on public HG002 the Neanderthal total was 2.1 times the median of the published per-person calls, and for one person with released calls it was 3.0 to 3.2 times that person's released figure. The Denisovan share has not been measured against published calls. So compare either share only between runs of this step, not with a consumer test or a published percentage. A match is not always DNA from the archaic genomes: part of what any person gets is sequence they share with modern humans for other reasons, including gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction. [Step 43](../43-archaic.md#runtime) gives the measurements.
 
 ## Fine-Grained Ancestry (Step 26b, opt-in)
 

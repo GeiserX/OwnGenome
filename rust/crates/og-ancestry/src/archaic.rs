@@ -78,9 +78,10 @@ const LOD_NOTE: &str = "# lod: the highest IBDmix LOD among the calls merged int
 pub const CAVEAT: &str = "IBDmix finds stretches where your genome matches a Neanderthal or the Denisovan genome more \
 closely than the allele frequencies of a modern population explain. A stretch counts when either \
 of your two copies carries it, and the share is of the analysed span of the autosomes. Some of what \
-it finds in anyone is old ancestry shared with the archaic genomes rather than gene flow from them: \
-Chen et al. 2020 find Neanderthal sequence in every population they studied, Africans included. \
-The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. It joins the \
+it finds in anyone is not DNA from them but sequence the archaic genomes share with modern humans \
+for other reasons, including gene flow from early modern humans into Neanderthals; IBDmix cannot \
+tell the direction. Chen et al. 2020 find such matches in every population they studied, Africans \
+included. The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequencies used. It joins the \
 Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is \
 larger than their per-person totals by design (2.1 times their median for the benchmark genome \
 HG002): compare it only with other runs of this step, not with the usual figure of about 2%. An \
