@@ -46,6 +46,7 @@ check_ge "mapped reads, percent of all" "$(( ${MAPPED:-0} * 100 / ${TOTAL:-1} ))
 check_ge "reads flagged as duplicates (samtools flagstat)" "${DUPS:-0}" 1
 HDR=$(sam view -H "$BAM" 2>/dev/null)
 check "the BAM header records samtools markdup" has '^@PG.*ID:samtools.*markdup' "$HDR"
+check "markdup flagged the supplementary records of duplicates (-S)" has '^@PG.*ID:samtools.*CL:samtools markdup .* -S ' "$HDR"
 check "the BAM header records bwa-mem2" has '^@PG.*ID:bwa-mem2' "$HDR"
 check_eq "supplementary records with a hard clip (H) in the CIGAR (bwa-mem2 -Y)" \
   "$(sam view -f 0x800 "$BAM" 2>/dev/null | awk '$6 ~ /H/' | wc -l | tr -d ' ')" 0
