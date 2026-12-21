@@ -876,6 +876,12 @@ fn telomere_and_roh_cards_show_without_their_steps() {
         frame_of(&page, "telomere").contains("badge-yellow\">too few telomeric reads"),
         "{page}"
     );
+    // The same lab is not an alternative to the same batch.
+    let note = frame_of(&page, "telomere");
+    assert!(
+        note.contains("the same sequencing batch;") && !note.contains("batch or lab"),
+        "{note}"
+    );
 }
 
 // --- the blocks other sections compose ----------------------------------------------

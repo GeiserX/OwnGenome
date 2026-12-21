@@ -61,7 +61,7 @@ const FOUND_BREADTH_DIV: i128 = 10;
 const ICI_RELATIVE_DEPTH: f64 = 0.30;
 /// The highest HHV-6 relative depth an inherited integration explains: one
 /// integrated copy per cell gives about 0.5 and two about 1.0. Above this
-/// (more than about 2.6 copies per cell) the DNA is more than inheritance
+/// (a depth ratio above about 2.6 copies per diploid genome) the DNA is more than inheritance
 /// gives, so the integration call is not made.
 const ICI_MAX_RELATIVE_DEPTH: f64 = 1.30;
 /// The lowest mapping quality a counted read has.

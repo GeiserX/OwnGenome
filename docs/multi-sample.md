@@ -350,10 +350,10 @@ The Y-chromosome haplogroup ([step 37](37-y-haplogroup.md), male samples) is the
 
 ## Relative Telomere Content Comparison
 
-Relative telomere content (step 10) can be compared only between samples of **similar age** from the **same specimen type** (saliva and blood differ), the **same library preparation** and the **same sequencing batch or lab**; a shared platform alone is not enough:
+Relative telomere content (step 10) can be compared only between samples of **similar age** from the **same specimen type** (saliva and blood differ), the **same library preparation** and the **same sequencing batch**; a shared platform alone is not enough:
 
 - **Partners of similar age:** Telomere length varies widely between healthy people of the same age, and this measure also moves with library preparation and sequencing run. A difference between two people does not tell you why it is there, and it cannot be put down to lifestyle or stress.
-- **Parent-child:** Parent will generally have shorter telomeres. The difference correlates loosely with age gap.
+- **Parent-child:** Not a similar-age comparison, so it falls outside the rule above. The parent will generally have shorter telomeres, and the difference follows the age gap only loosely, so it says nothing about either person.
 - **Siblings:** Often similar, but a difference between healthy siblings is common and is not a finding. Clinical telomere tests (such as flow-FISH, compared with age-adjusted ranges) are for a doctor who suspects a telomere biology disorder from symptoms. They measure something different from this relative WGS estimate.
 
 **Caution:** TelomereHunter's `tel_content` is a rough estimate. Only use it for relative comparisons between samples processed identically: the same specimen type, library preparation and sequencing batch. Do not compare with values from other labs, batches, papers, or sequencing platforms.

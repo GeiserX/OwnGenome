@@ -1,0 +1,1 @@
+- The telomere note of the report and the telomere docs now ask for the same sequencing batch; the same lab is no longer offered as an alternative. The multi-sample docs say a parent-child telomere comparison falls outside the similar-age rule, and the viral docs call HHV-6 above the inherited level a depth ratio, keeping "per cell" for an integration.

@@ -30,7 +30,7 @@ pub const EH_NOTE: &str = "Repeat-expansion calls from short reads can be wrong 
     cannot be sized. Disease thresholds: docs/results/structural-and-repeats.md.";
 pub const TELOMERE_NOTE: &str = "Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not \
     a telomere length: compare it only with samples of a similar age from the same specimen type \
-    (saliva and blood differ), the same library preparation and the same sequencing batch or lab; \
+    (saliva and blood differ), the same library preparation and the same sequencing batch; \
     a shared platform alone is not enough (docs/10-telomere-analysis.md).";
 pub const ANCESTRY_FINE_NOTE: &str = "Each name is a group of reference populations we put together and named, not a \
     nationality. Continental groups are well apart except West Eurasia and Central and South \
@@ -611,11 +611,13 @@ mod tests {
             "similar age",
             "same specimen type",
             "same library preparation",
-            "same sequencing batch or lab",
+            "same sequencing batch;",
             "a shared platform alone is not enough",
         ] {
             assert!(TELOMERE_NOTE.contains(want), "{want}: {TELOMERE_NOTE}");
         }
+        // The same lab is not an alternative to the same batch.
+        assert!(!TELOMERE_NOTE.contains("or lab"), "{TELOMERE_NOTE}");
     }
 
     #[test]
