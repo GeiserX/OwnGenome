@@ -22,6 +22,8 @@
       gene: GENEA
       consequence: stop_gained
       impact: HIGH
+  calls that failed the caller's filter (1; from the gVCF, listed without annotation: step 13 annotates passing calls only; read them as uncertain):
+  - chr7:600 G>A G/A (heterozygous; filter RefCall; depth 4, genotype quality 5, QUAL 3.1)
   in the reports:
   PharmCAT (step 07):
     - gene=GENEA, diplotype=*1/*2, phenotype=Intermediate, activity=1.0, alleles=*1,*2,3, calls=a: x; b: 2

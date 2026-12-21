@@ -79,7 +79,7 @@
 == GENEX: chrY:900-1100 (GRCh38; GENCODE 50 (GENEX))
   gVCF: 0 of 201 bases have a usable genotype call (0.0%)
   variants called in the gene (annotated VCF):
-  - no variants listed in this file
+  - no passing variants in the annotated VCF
   in the reports:
   none of the reports mentions GENEX in the sections that ran; not read: ClinVar screen (step 06, missing)
 
