@@ -184,8 +184,10 @@ fn condition(x: &D<'_>) -> Result<String, Malformed> {
 }
 
 /// The disease ACMG lists `gene` for, from the first row of the gene that
-/// carries it (`acmg_phenotype`, on a ClinVar hit whose condition step 6
-/// copied).
+/// carries it (`acmg_phenotype`, on every row the collector writes now),
+/// else from `assets/acmg_sf.tsv` (the copy built into og): a summary
+/// written before every row carried it, or a row without it, still names
+/// the disease.
 pub fn listed_condition(sf: &D<'_>, gene: &str) -> Result<Option<String>, Malformed> {
     for k in ["clinvar_hits", "high_impact", "structural"] {
         let Some(list) = sf.get(k)? else { continue };
@@ -200,7 +202,7 @@ pub fn listed_condition(sf: &D<'_>, gene: &str) -> Result<Option<String>, Malfor
             }
         }
     }
-    Ok(None)
+    Ok(og_summary::secondary_findings::listed_phenotype(gene).map(str::to_owned))
 }
 
 /// The disease each row of [`rows`] is shown under, in the same order: a
@@ -839,6 +841,41 @@ mod tests {
         let text = format!("{:?}", card.body);
         assert!(!text.contains("(not rare)"), "{text}");
         assert!(text.contains("may be very rare"), "{text}");
+    }
+
+    #[test]
+    fn a_row_without_acmg_phenotype_still_names_the_listed_disease() {
+        // A summary written before every row carried acmg_phenotype: a
+        // KCNH2 HIGH-impact row and a ClinVar hit with no condition.
+        let value = loads(
+            r#"{"high_impact":[{"gene":"KCNH2","consequence":"stop_gained"}],
+            "clinvar_hits":[{"gene":"KCNH2","genotype":"het"}],
+            "structural":[]}"#,
+        )
+        .unwrap();
+        let sf = D::new(&value, "test");
+        assert_eq!(
+            listed_condition(&sf, "KCNH2").unwrap().as_deref(),
+            Some("long QT syndrome type 2")
+        );
+        assert!(
+            lede(
+                "KCNH2",
+                listed_condition(&sf, "KCNH2").unwrap().as_deref(),
+                true
+            )
+            .contains("can matter for health (long QT syndrome type 2)")
+        );
+        // A row's own acmg_phenotype still comes first.
+        let value =
+            loads(r#"{"clinvar_hits":[{"gene":"KCNH2","acmg_phenotype":"as stored"}]}"#).unwrap();
+        let sf = D::new(&value, "test");
+        assert_eq!(
+            listed_condition(&sf, "KCNH2").unwrap().as_deref(),
+            Some("as stored")
+        );
+        // A gene off the list names none.
+        assert_eq!(listed_condition(&sf, "NOTAGENE").unwrap(), None);
     }
 
     #[test]
