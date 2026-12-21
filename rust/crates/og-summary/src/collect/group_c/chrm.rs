@@ -333,9 +333,17 @@ fn mito_extended(
                         row.put("near_known", opt_s(col(k, "hgvs")?));
                     }
                     // Whose deletion it is (the sample's, or contamination)
-                    // does not depend on whether its breakpoints match.
-                    if (known.is_some() || near.is_some()) && origin_unresolved {
-                        row.put("origin_unresolved", Value::Bool(true));
+                    // does not depend on whether its breakpoints match. A
+                    // near row carries it as `near_origin_unresolved`: a
+                    // reader older than `near_known` reads
+                    // `origin_unresolved` on a deletion as a catalog one's,
+                    // and would call this unnamed deletion disease-associated.
+                    if origin_unresolved {
+                        if known.is_some() {
+                            row.put("origin_unresolved", Value::Bool(true));
+                        } else if near.is_some() {
+                            row.put("near_origin_unresolved", Value::Bool(true));
+                        }
                     }
                     listed.push(row.val());
                 }

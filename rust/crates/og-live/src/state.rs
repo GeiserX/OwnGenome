@@ -383,6 +383,9 @@ fn mito_disease_origin_needs_review(data: &Value) -> bool {
 
 fn mito_origin_review(data: &Value, disease_only: bool) -> bool {
     let unresolved = |row| get(row, "origin_unresolved").is_some_and(truthy);
+    // A deletion near a listed one carries its flag apart, so a reader
+    // older than `near_known` never reads it as the catalog deletion's.
+    let near_unresolved = |row| get(row, "near_origin_unresolved").is_some_and(truthy);
     let annotated = get(data, "annotation").and_then(|a| get(a, "variants"));
     let deletions = get(data, "deletions").and_then(|d| get(d, "listed"));
     let named = |row: &Value| {
@@ -396,7 +399,7 @@ fn mito_origin_review(data: &Value, disease_only: bool) -> bool {
             unresolved(row) && get_str(row, "filter") == Some("PASS")
         }))
         || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(|row| {
-            unresolved(row) && named(row)
+            (unresolved(row) && named(row)) || (!disease_only && near_unresolved(row))
         }))
 }
 
