@@ -6,7 +6,7 @@ Aligns raw sequencing reads against the GRCh38 human reference genome and marks 
 ## Why
 Alignment maps each 150bp sequencing read to its position in the human genome. Required for all downstream variant calling.
 
-Duplicates are copies of one DNA fragment (PCR or optical copies). They are not independent evidence. DeepVariant, like GATK, FreeBayes, Octopus and the structural-variant and depth steps, does not find them: it skips only the reads already flagged as duplicates, and counts every other copy as another read. `samtools markdup` sets the duplicate flag (0x400) on all copies but one, and those tools then skip them. No read is removed. A short-read BAM or CRAM you supply (`INPUT=bam` or the samplesheet) must already be duplicate-marked. The input check prints a note (in a Nextflow run, to the log of the `ALIGNMENT_PRECHECK` task), and does not stop, when no `@PG` line of its header names a duplicate marker and none of its first 100,000 reads has the flag; long reads (PacBio, ONT) are left out of that check.
+Duplicates are copies of one DNA fragment (PCR or optical copies). They are not independent evidence. DeepVariant, like GATK, FreeBayes, Octopus and the structural-variant and depth steps, does not find them: it skips only the reads already flagged as duplicates, and counts every other copy as another read. `samtools markdup` sets the duplicate flag (0x400) on all copies but one, and those tools then skip them. With `-S` it also flags the supplementary records (the split-off parts of a read) of a duplicate, so a duplicated split read adds no depth to the callability counts. No read is removed. A short-read BAM or CRAM you supply (`INPUT=bam` or the samplesheet) must already be duplicate-marked. The input check prints a note (in a Nextflow run, to the log of the `ALIGNMENT_PRECHECK` task), and does not stop, when no `@PG` line of its header names a duplicate marker and none of its first 100,000 reads has the flag; long reads (PacBio, ONT) are left out of that check.
 
 ## Tools
 - **minimap2**: fast aligner (preferred for WGS)
@@ -56,7 +56,7 @@ minimap2 -a -x sr -Y -t 16 \
   ${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz \
 | samtools fixmate -@ 16 -u -m - - \
 | samtools sort -u -@ 16 -m 1G - \
-| samtools markdup -@ 16 --write-index - "${OUT%.bam}.tmp.bam##idx##${OUT%.bam}.tmp.bam.bai"
+| samtools markdup -@ 16 -S --write-index - "${OUT%.bam}.tmp.bam##idx##${OUT%.bam}.tmp.bam.bai"
 
 # Step 3: Check the BAM. test -s stops if markdup wrote no index.
 samtools quickcheck "${OUT%.bam}.tmp.bam"

@@ -123,6 +123,7 @@ check "@RG SM equals the sample name (${P})" has "^@RG.*${TAB}SM:${P}(${TAB}|\$)
 check "the BAM header records samtools markdup" has '^@PG.*ID:samtools.*markdup' "$HDR"
 check_eq "supplementary records with a hard clip (H) in the CIGAR (minimap2 -Y)" \
   "$(sam view -f 0x800 "$BAM" 2>/dev/null | awk '$6 ~ /H/' | wc -l | tr -d ' ')" 0
+check "markdup flagged the supplementary records of duplicates (-S)" has '^@PG.*ID:samtools.*CL:samtools markdup .* -S ' "$HDR"
 check_ge "reads flagged as duplicates" "$(sam flagstat "$BAM" 2>/dev/null | awk '/ duplicates$/ {print $1; exit}')" 1
 check "fastp's report is published" nonempty "${R}/fastq_trimmed/${P}_fastp.json"
 check_eq "trimmed reads published (they stay in the work directory)" \
