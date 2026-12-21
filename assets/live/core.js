@@ -191,13 +191,16 @@
   var frame = { home: new URL(brand ? brand.getAttribute('href') : '/', location.href).pathname,
     run: root.getAttribute('data-run') || '', note: band ? band.textContent : '' };
   // The opening ticket of the navigation that replaced the last document (transfer below): read and removed at
-  // once, before any network load, and valid only for this navigation (its one-use nonce in window.name).
+  // once, before any network load, and valid only for this navigation (its one-use nonce in window.name). A ticket
+  // names the kind of navigation it was handed out for, so a reload or Back to a page whose own load was stopped
+  // before this script ran cannot take a link's ticket.
   var ticket = null;
   try {
     var text = sessionStorage.getItem(TRANSFER), t = text ? JSON.parse(text) : null;
     sessionStorage.removeItem(TRANSFER);
     if (window.name.indexOf(NONCE) === 0) {
-      if (t && typeof t.nonce === 'string' && window.name === NONCE + t.nonce && t.path === location.pathname) { ticket = t; }
+      var arrived = (performance.getEntriesByType('navigation')[0] || {}).type;
+      if (t && typeof t.nonce === 'string' && window.name === NONCE + t.nonce && t.kind === arrived && t.path === location.pathname) { ticket = t; }
       window.name = t && typeof t.name === 'string' ? t.name : '';
     }
   } catch (e) { ticket = null; }
@@ -414,6 +417,19 @@
   // which acts are open crosses it, with a digest of their records and a nonce for the next navigation only.
   // TO, a URL of another page of the run, is a link the reader followed: that page gets the ticket, and the
   // navigation keeps its place in the history.
+  // The ticket this page handed out last, while the navigation it is for may still be on its way. That navigation
+  // starts with one beforeunload here. A second one means it never left this page (it was stopped or failed), so
+  // the page takes the ticket back before the next navigation: a later visit in the same tab cannot use it.
+  var handed = null;
+  function takeBack() {
+    if (!handed || ++handed.starts < 2) { return; }
+    try {
+      var left = JSON.parse(sessionStorage.getItem(TRANSFER) || 'null');
+      if (!left || left.nonce === handed.nonce) { sessionStorage.removeItem(TRANSFER); }
+    } catch (e) { sessionStorage.removeItem(TRANSFER); }
+    if (window.name === NONCE + handed.nonce) { window.name = handed.name; }
+    handed = null;
+  }
   function transfer(reload, allowReload, to) {
     return proof(current).then(function (stamp) {
       if (allowReload && !allowReload()) { return; }
@@ -425,9 +441,12 @@
       var id = null;
       try { id = findingPath ? decodeURIComponent(findingPath.split('/finding/')[1].replace(/\/$/, '')) : null; } catch (e) { id = null; }
       var target = to ? to.pathname : !findingPath ? location.pathname : (current.ids || []).indexOf(id) >= 0 ? findingPath : runPath();
-      sessionStorage.setItem(TRANSFER, JSON.stringify({ path: target, stamp: stamp, nonce: nonce,
-        name: window.name.indexOf(NONCE) === 0 ? '' : window.name, order: current.order.map(function (id) { return ids.indexOf(id); }) }));
+      var name = window.name.indexOf(NONCE) === 0 ? '' : window.name;
+      sessionStorage.setItem(TRANSFER, JSON.stringify({ path: target, kind: reload ? 'reload' : 'navigate', stamp: stamp, nonce: nonce,
+        name: name, order: current.order.map(function (id) { return ids.indexOf(id); }) }));
       window.name = NONCE + nonce;
+      if (!handed) { window.addEventListener('beforeunload', takeBack); }
+      handed = { nonce: nonce, name: name, starts: 0 };
       if (reload) { location.reload(); } else if (to) { location.assign(to.pathname + to.search + to.hash); } else { location.replace(target); }
     });
   }
