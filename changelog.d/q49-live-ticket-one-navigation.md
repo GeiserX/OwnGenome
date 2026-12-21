@@ -1,0 +1,1 @@
+- On the live site, the ticket that keeps a child's opened report open across an evidence link now counts only for that link's navigation. If the navigation is stopped before the page loads, a later visit to that page in the same tab, or a reload or Back to a page stopped before its script ran, finds the report closed.
