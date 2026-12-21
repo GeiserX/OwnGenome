@@ -52,7 +52,7 @@ fn decode_escapes(line: &str) -> String {
             } else if bytes[i + 1] == b'u'
                 && i + 3 < bytes.len()
                 && bytes[i + 2] == b'{'
-                && let Some(rel_end) = bytes[i + 3..].iter().position(|&b| b == b'}')
+                && let Some(rel_end) = bytes[i + 3..].iter().take(7).position(|&b| b == b'}')
                 && (1..=6).contains(&rel_end)
             {
                 let end = i + 3 + rel_end;
@@ -644,6 +644,14 @@ mod tests {
         assert!(
             matches!(crate::git_files::git_path(b"bin/x\xff.sh"), Err(err) if err.contains("not UTF-8"))
         );
+    }
+
+    #[test]
+    fn many_unclosed_unicode_escapes_still_classify_the_line() {
+        let line = format!("{}\"\\u{{000070}}ython3\"", r"\u{".repeat(40_000));
+        let findings = scan_text("rust/src/main.rs", &line);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].kind, "mention");
     }
 
     #[test]
