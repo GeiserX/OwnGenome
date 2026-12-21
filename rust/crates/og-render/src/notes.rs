@@ -161,7 +161,10 @@ pub const ACMG_NOTE: &str = "A list to review with a clinician, not a diagnosis.
     with one never develop it, and how often they do depends on the gene, the variant and \
     sometimes sex. Structural variants are screened here only in BRCA1, BRCA2, MLH1, \
     MSH2 (with a deletion of the 3' end of EPCAM) and LDLR; for the other genes, read the \
-    AnnotSV structural-variant section.";
+    AnnotSV structural-variant section. No finding here does not rule out a disease-causing \
+    variant in these genes: a variant not yet classified in ClinVar, a copy-number change \
+    outside the structural-variant screen, a repeat expansion or a change in a region short \
+    reads map poorly can be missed.";
 /// The genes whose AnnotSV class 4 or 5 structural variants the ACMG SF card
 /// screens (`sv_cn yes` in assets/acmg_sf.tsv).
 pub const ACMG_SV_GENES: &str = "BRCA1, BRCA2, MLH1, MSH2 (with EPCAM's 3' end) and LDLR";
@@ -173,7 +176,10 @@ pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this samp
     to each child with a 1 in 2 chance: a son who inherits it can be affected whatever her \
     partner carries, and the risk for a daughter also depends on the X she gets from her \
     father. Some women with one changed copy have signs themselves, so a clinician should \
-    review it. A hypomorph or pseudodeficiency allele is set aside.";
+    review it. A hypomorph or pseudodeficiency allele is set aside. No finding does not rule \
+    out being a carrier: a variant not classified P/LP in ClinVar is not listed, and \
+    copy-number or repeat changes (such as one SMN1 copy, an alpha-globin deletion or an \
+    FMR1 expansion) need their own sections or a clinical test.";
 pub const Y_TREE_NOTE: &str = "A second placement, on a public tree release newer than the one Yleaf carries, walked \
     from the reads by og y tree-place. The two can differ in depth and in name: branches \
     get renamed and split between releases, and the position tables differ. A branch is \
