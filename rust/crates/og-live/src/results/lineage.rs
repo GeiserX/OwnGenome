@@ -162,7 +162,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let nearest = array(d, "nearest")?;
             // A group of one or two people has a noisy mean: show how many.
             out.fields_table(
-                &["Rank", "Group", "Dates", "Country", "People", "Distance"],
+                &[
+                    "Rank",
+                    "Group",
+                    "Dates (range of sample estimates)",
+                    "Country",
+                    "People",
+                    "Distance",
+                ],
                 &nearest[..nearest.len().min(10)],
                 &["rank", "group", "dates", "country", "n", "distance"],
             );

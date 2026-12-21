@@ -145,9 +145,16 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             });
         }
         c.body.extend([Line::Table(Table {
-            head: ["#", "Ancient group", "Dates", "Country", "Place", "People"]
-                .map(str::to_owned)
-                .to_vec(),
+            head: [
+                "#",
+                "Ancient group",
+                "Dates (range of sample estimates)",
+                "Country",
+                "Place",
+                "People",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             rows,
             layout: Layout::RowLines,
             ..Table::default()
