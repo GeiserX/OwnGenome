@@ -16,7 +16,6 @@ scripts/22-survivor-merge.sh	SC2016	'bcftools sort "$1" -Oz -o "$2.tmp" && mv "$
 scripts/22-survivor-merge.sh	SC2016	'bcftools sort "$1" -Oz -o "$2.tmp" && mv "$2.tmp" "$2" && bcftools index -f -t "$2"' \
 scripts/30-vcfanno.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AM_pathogenicity\t%INFO/AM_class\n' -i 'INFO/AM_class=\"likely_pathogenic\"' ${OUTPUT_FILE} | head"
 scripts/30-vcfanno.sh	SC2028	echo " bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/SpliceAI\n' -i 'INFO/SpliceAI!=\".\"' ${OUTPUT_FILE} | head"
-scripts/32-pypgx.sh	SC2016	VCF_GENES="'"${VCF_GENES}"'"
 scripts/37-y-haplogroup.sh	SC2016	'samtools idxstats "$1" > "$2/idxstats.txt" && samtools mpileup -l "$2/positions.txt" -ABQ20q1 "$1" > "$2/pileup.txt"
 scripts/ci/e2e-run.sh	SC2001	sed "s|^|${dir} |" <<< "$out"
 scripts/ci/e2e-run.sh	SC2013	for id in $(sed -n 's/^NEW_IDS="\(.*\)"$/\1/p' "$PGS_CASE"); do
@@ -42,61 +41,41 @@ tests/e2e/alignment-markdup-gvcf-sex-1-align.sh	SC2016	W_FILE='[ -n "$(find "${G
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' '$1 == "continent" && ($6 == "." || $7 == "." || $6 > $4 + 1e-9 || $7 < $4 - 1e-9) {bad = 1} END {exit bad}' \
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' '$1 == "left_out" && $2 == "OCE" {n++} END {exit n != 2}' "${G}/HG002T/ancestry_fine/HG002T_ancestry_fine.tsv"
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	awk -F'\t' '$3 == "OCE" && ($5 == 1 || $6 == 1) {bad = 1} END {exit bad}' "${PANEL}/samples.tsv"
-tests/e2e/ancestry-fine-grained-1.sh	SC2016	bash -c 'grep -qF "Fine-Grained Ancestry" "$1" && grep -qF "data:image/png;base64," "$1"' _ "${NF_OUT}/HG002T/HG002T_report.html"
 tests/e2e/ancestry-fine-grained-1.sh	SC2016	check "its fractions are the bash step's (within 0.01 each)" awk -F'\t' '
 tests/e2e/ancestry-fine-grained-1.sh	SC2329	between() { awk -v x="${1:-}" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 >= lo && x + 0 <= hi)}'; }
 tests/e2e/archaic-ancestry-1.sh	SC2016	awk -F'\t' -v f="$W_FROM" -v t="$W_TO" '!/^#/ && $5 == "Neanderthal" && $2 < t && $3 > f && $6 ~ /Vindija/ {ok = 1} END {exit !ok}' \
 tests/e2e/archaic-ancestry-1.sh	SC2016	awk -F'\t' -v f="$W_FROM" -v t="$W_TO" '!/^#/ && $5 == "Neanderthal" && $2 < t && $3 > f && $8 ~ /[A-Z]/ {ok = 1} END {exit !ok}' \
-tests/e2e/archaic-ancestry-1.sh	SC2016	bash -c 'gzip -dc "$1" | awk -F"\t" "NR > 1 && \$1 != \"chr22\" {bad = 1} END {exit bad}"' _ "$TABLE"
-tests/e2e/archaic-ancestry-1.sh	SC2016	bash -c 'gzip -dc "$1" | awk -F"\t" "NR > 1 { for (i = 5; i <= 7; i++) if (\$i !~ /^(0|1|2|9|10|11|12)\$/) bad = 1 } END {exit bad}"' _ "$TABLE"
-tests/e2e/archaic-ancestry-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
-tests/e2e/archaic-ancestry-1.sh	SC2016	check "only chr22 was built" bash -c '[ "$(cd "$1" && ls chr*.tsv.gz)" = chr22.tsv.gz ]' _ "$DATA"
 tests/e2e/bash-step-08-hla.sh	SC2030	( HLA_DB_RELEASE=$1
 tests/e2e/bash-step-08-hla.sh	SC2031	"$(find "${GENOME_DIR}/t1k_idx" -maxdepth 1 -type d -name "t1k-*_imgt-${OTHER}_gencode-*" | wc -l | tr -d ' ')" 1
 tests/e2e/bash-step-08-hla.sh	SC2031	"$(find "${GENOME_DIR}/t1k_idx" -maxdepth 1 -type d -name "t1k-*_imgt-${PIN}_gencode-*" | wc -l | tr -d ' ')" 1
 tests/e2e/bash-step-08-hla.sh	SC2031	GT="${GENOME_DIR}/${SAMPLE}/hla_t1k/${SAMPLE}_hla_genotype.tsv"
 tests/e2e/bash-step-08-hla.sh	SC2031	REL="${GENOME_DIR}/${SAMPLE}/hla_t1k/database_release.txt"
 tests/e2e/bash-step-08-hla.sh	SC2329	install() {
-tests/e2e/bash-step-10-telomere.sh	SC2016	check "the GRCh38 bands install" bash -c '. "$1/scripts/lib/common.sh" && install_data_file cytoband' _ "$REPO"
-tests/e2e/bash-step-19-delly.sh	SC2016	check "Delly's exclude map installs" bash -c '. "$1/scripts/lib/common.sh" && install_data_file delly_exclude' _ "$REPO"
-tests/e2e/bloodtype-1.sh	SC2016	check "control: that VCF is plain gzip (no BGZF BC field)" bash -c '[ "$(head -c 14 "$1" | tail -c 2)" != BC ]' _ \
-tests/e2e/bloodtype-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/bloodtype-1.sh	SC2329	fetch_abo() {
 tests/e2e/bloodtype-1.sh	SC2329	fetch_reads() {
 tests/e2e/bloodtype-1.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
-tests/e2e/chip-clonal-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/chip-clonal-1.sh	SC2329	fetch_reads() {
 tests/e2e/chip-clonal-1.sh	SC2329	plant() {
 tests/e2e/chip-clonal-1.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
 tests/e2e/chip-clonal-1.sh	SC2329	sample() {
-tests/e2e/cn-engine-1-parity.sh	SC2016	check "control: the comparison sees a difference (full against thin)" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/cn-engine-1-parity.sh	SC2329	fetch_reads() {
 tests/e2e/cn-engine-1-parity.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
 tests/e2e/cn-guard-1-mapq0.sh	SC2016	sed -n '/^CYP21_OUT=/,/^rm -rf "\$CYP21_WORK"$/p' "${REPO}/scripts/35-paralogs.sh" > "${CASE_TMP}/step_body.sh"
 tests/e2e/cn-guard-1-mapq0.sh	SC2329	fetch_reads() {
 tests/e2e/cn-guard-1-mapq0.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
-tests/e2e/cn-intervals-2-hg002.sh	SC2016	check "control: the male and the female tables differ" bash -c '! cmp -s "$1" "$2"' _ "$T" "${CASE_TMP}/male.tsv"
 tests/e2e/cn-intervals-2-hg002.sh	SC2016	sed -n '/^INTERVAL_OUT=/,/^rm -rf "\$INTERVAL_WORK"$/p' "${REPO}/scripts/35-paralogs.sh" > "${CASE_TMP}/step_body.sh"
 tests/e2e/cn-intervals-2-hg002.sh	SC2329	fetch_reads() {
 tests/e2e/cn-intervals-2-hg002.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
-tests/e2e/cyp21a2-short-reads-1-hg002.sh	SC2016	check "control: the unmodified and the conversion tables differ" bash -c '! cmp -s "$1" "$2"' _ "$U" "$C"
 tests/e2e/cyp21a2-short-reads-1-hg002.sh	SC2016	sed -n '/^CYP21_OUT=/,/^rm -rf "\$CYP21_WORK"$/p' "${REPO}/scripts/35-paralogs.sh" > "${CASE_TMP}/step_body.sh"
 tests/e2e/cyp21a2-short-reads-1-hg002.sh	SC2329	fetch_reads() {
 tests/e2e/cyp21a2-short-reads-1-hg002.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
-tests/e2e/family-joint-1.sh	SC2016	bash -c '! diff -q "$1" <(awk "NR == FNR {keep[\$1]; next} \$1 in keep" "$1" "$2") > /dev/null' \
 tests/e2e/family-joint-1.sh	SC2016	check_eq "chrX outside the PARs: none from the father (HG002 is a son)" "$(icount '$1 == "chrX" && $8 != "."')" 0
 tests/e2e/family-joint-1.sh	SC2016	check_ge "HG002 sites with the father's allele known" "$(icount '$8 != "."')" 500
 tests/e2e/family-joint-1.sh	SC2016	check_ge "HG002 sites with the mother's allele known" "$(icount '$9 != "."')" 500
 tests/e2e/family-joint-1.sh	SC2016	check_ge "chrX outside the PARs: alleles from the mother" "$(icount '$1 == "chrX" && $10 == "genotype" && $9 != "."')" 20
 tests/e2e/family-joint-1.sh	SC2329	between() { [ -n "$1" ] && awk -v x="$1" -v lo="$2" -v hi="$3" 'BEGIN { exit !(x + 0 >= lo && x + 0 <= hi) }'; }
-tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	check "control: the planted and the reference tables differ" bash -c '! cmp -s "$1" "$2"' _ \
-tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	check "unmodified: the count's message is the count's alone" bash -c '! grep -q 4925G "$1"' _ "${G}/${U}/lpa/${U}_lpa_kiv2.tsv"
 tests/e2e/genotype-rules-2-lpa-null.sh	SC2329	fetch_reads() {
 tests/e2e/genotype-rules-2-lpa-null.sh	SC2329	rep_has() { grep -qF -- "$2" "${G}/$1/$1_report.$3"; }
-tests/e2e/genotype-rules-2-smn1-marker.sh	SC2016	bash -c 'grep -A1 "SMN1 copies: " "$1" | grep -qF "SMN1 g.27134T>G silent-carrier marker (rs143838139): present"' _ "${CASE_TMP}/planted.txt"
-tests/e2e/genotype-rules-2-smn1-marker.sh	SC2016	bash -c 'grep -qF "SMN1 g.27134T&gt;G silent-carrier marker (rs143838139)</span><span class=\"value\">not seen, 0 of" "$1" && grep -qF "SMN1 g.27134T>G silent-carrier marker (rs143838139): not seen, 0 of" "$2"' _ \
-tests/e2e/genotype-rules-2-smn1-marker.sh	SC2016	bash -c 'grep -qF "it does not prove 2+0, and a carrier test in a clinical laboratory confirms it" "$1" && grep -qF "it does not prove 2+0, and a carrier test in a clinical laboratory confirms it" "$2"' _ \
-tests/e2e/genotype-rules-2-smn1-marker.sh	SC2016	check "control: the planted and the reference tables differ" bash -c '! cmp -s "$1" "$2"' _ "$L" "$R"
 tests/e2e/genotype-rules-2-smn1-marker.sh	SC2016	sed -n '/^SMN1M_OUT=/,/^rm -rf "\$SMN1M_WORK"$/p' "${REPO}/scripts/35-paralogs.sh" > "${CASE_TMP}/step_body.sh"
 tests/e2e/genotype-rules-2-smn1-marker.sh	SC2329	fetch_reads() {
 tests/e2e/haplogroup-explore-1-files.sh	SC2016	check "control: the reference chrM does not" eval '! alt_at "${CASE_TMP}/ref_chrM.fa" "${CASE_TMP}/snvs_vcf.tsv"'
@@ -109,13 +88,10 @@ tests/e2e/hla-second-caller-1-bash.sh	SC2329	report_has() {
 tests/e2e/hla-second-caller-2-nextflow.sh	SC2329	nf_report_has() {
 tests/e2e/hla-second-caller-2-nextflow.sh	SC2329	not_nf_report_has() { ! nf_report_has "$@"; }
 tests/e2e/ibd-segments-1.sh	SC2016	check "segments rows add up to each pair's count, total and longest" awk -F'\t' '
-tests/e2e/ibd-segments-1.sh	SC2016	sh -c '[ "$1" -eq 1 ] && grep -q "FAMILY_IBD_ONLY=true reads .*family.vcf.gz" "$2"' _ "$STEP_RC" "$STEP_LOG"
-tests/e2e/ibd-segments-1.sh	SC2016	sh -c '[ "$1" -eq 1 ] && grep -q "setup.sh --ancestry-fine-panel" "$2"' _ "$STEP_RC" "$STEP_LOG"
 tests/e2e/ibd-segments-1.sh	SC2329	ge() { awk -v x="${1:-}" -v y="$2" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 >= y)}'; }
 tests/e2e/ibd-segments-1.sh	SC2329	lt() { awk -v x="${1:-}" -v y="$2" 'BEGIN {exit !(x ~ /^[0-9.]+$/ && x + 0 < y)}'; }
 tests/e2e/ibd-segments-1.sh	SC2329	not() { ! "$@"; }
 tests/e2e/ibd-segments-1.sh	SC2329	parent_child() { ge "$(pval "$1" "$2" "$3" shared_fraction)" 0.95; }
-tests/e2e/lpa-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/lpa-1.sh	SC2329	fetch_reads() {
 tests/e2e/lpa-1.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
 tests/e2e/mito-extended-1-deletions.sh	SC2329	fetch_clinvar() {
@@ -146,19 +122,14 @@ tests/e2e/paralogs-paraphase-1.sh	SC2329	sam_https() {
 tests/e2e/pgx-5-kir.sh	SC2329	kir_shown() {
 tests/e2e/pgx-5-kir.sh	SC2329	not_kir_shown() { ! kir_shown "$@"; }
 tests/e2e/prs-1-agreement.sh	SC2013	for id in $(awk -F'\t' '$1 ~ /^PGS[0-9]+$/ {print $1}' "${REPO}/assets/pgs_scores.tsv"); do
-tests/e2e/prs-1-agreement.sh	SC2016	bash -c '! awk -v a="$1" "BEGIN { exit !(a + 0 == 0) }"' _ "${X_PART:-0}"
-tests/e2e/prs-1-agreement.sh	SC2016	bash -c '! awk -v a="$1" -v b="$2" "BEGIN { d = a - b; exit !(d < 1e-6 && d > -1e-6) }"' _ "${CHANGED_SUM:-0}" "${PGSC_SUM:-0}"
 tests/e2e/prs-1-agreement.sh	SC2329	close() { awk -v a="$1" -v b="$2" 'BEGIN { if (a == "" || b == "" || a !~ /^-?[0-9.e+-]+$/ || b !~ /^-?[0-9.e+-]+$/) exit 1; d = a - b; exit !(d < 1e-6 && d > -1e-6) }'; }
 tests/e2e/prs-2-ancestry.sh	SC2013	for id in $(awk -F'\t' '$1 ~ /^PGS[0-9]+$/ {print $1}' "${REPO}/assets/pgs_scores.tsv"); do
 tests/e2e/prs-2-ancestry.sh	SC2016	awk -F'\t' 'NR > 1000 {exit} !($1 ~ /^chr([1-9]|1[0-9]|2[0-2])$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[ACGT]$/ && $4 ~ /^[ACGT]$/) {bad = 1} END {exit bad}' "$SITES"
-tests/e2e/prs-2-ancestry.sh	SC2016	bash -c '[ "$1" -ne 0 ] && grep -q "Could not download the ancestry panel" "$2"' _ "$BRC" "${CASE_TMP}/blocked.log"
-tests/e2e/prs-2-ancestry.sh	SC2016	check "neither report has the raw-score line" bash -c '! grep -q "Raw score only" "$1" "$2"' _ "${CASE_TMP}/report.txt" "${CASE_TMP}/report.html"
 tests/e2e/prs-runopts-and-trace-1.sh	SC2329	info_ok() {
 tests/e2e/prs-runopts-and-trace-1.sh	SC2329	refused() { ! "$@"; }
 tests/e2e/prs-runopts-and-trace-1.sh	SC2329	runopts_ok() {
 tests/e2e/prs-runopts-and-trace-1.sh	SC2329	trace_ok() {
 tests/e2e/prs-scores-and-run-options-1-strand-sex.sh	SC2013	for id in $(awk -F'\t' '$1 ~ /^PGS[0-9]+$/ {print $1}' "${REPO}/assets/pgs_scores.tsv"); do
-tests/e2e/prs-scores-and-run-options-1-strand-sex.sh	SC2016	check "control: the default run's pgsc_calc had no --keep_ambiguous" bash -c '! grep -q -- --keep_ambiguous "$1"' _ "${D}/prs/pgsc_calc.${STAMP1}/nextflow.log"
 tests/e2e/prs-scores-and-run-options-2-panel-chrx.sh	SC2013	for id in $(awk -F'\t' '$1 ~ /^PGS[0-9]+$/ {print $1}' "${REPO}/assets/pgs_scores.tsv"); do
 tests/e2e/qc-1-sample-qc.sh	SC2329	above() { [ -n "$1" ] && awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
 tests/e2e/reports-and-pgx-correctness-reports.sh	SC2329	cleanup() { rm -f "$PRS" "$STATUS"; rmdir "${D}/prs" 2>/dev/null || true; }
@@ -168,11 +139,8 @@ tests/e2e/run-all-launcher.sh	SC2329	not_all_cached() { ! all_cached "$1"; }
 tests/e2e/short-sample-id-stub.sh	SC2329	tasks_file_has() { awk -F'\t' -v p="$1" -v s="$2" '$1 ~ ("(^|:)" p "$") && $2 == s {f = 1} END {exit !f}' "${DIR}/failed_tasks.tsv" 2>/dev/null; }
 tests/e2e/vcf-precheck-ref-spotcheck-1.sh	SC2329	only_precheck() {
 tests/e2e/vendor-vcf-intake-3-nf-stops.sh	SC2329	only_precheck() {
-tests/e2e/viral-reads-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/viral-reads-1.sh	SC2329	between() { awk -v x="$1" -v lo="$2" -v hi="$3" 'BEGIN {exit !(x != "" && x + 0 >= lo && x + 0 <= hi)}'; }
-tests/e2e/vntyper-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/vntyper-1.sh	SC2329	retry() { local i; for i in 1 2 3; do "$@" && return 0; [ "$i" -lt 3 ] && { echo " try ${i} of 3 failed; again in $((i * 30)) s"; sleep $((i * 30)); }; done; return 1; }
-tests/e2e/y-str-1.sh	SC2016	check "control: the comparison sees a difference" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/y-str-1.sh	SC2329	fetch_reads() {
 tests/e2e/y-str-1.sh	SC2329	retry() { local i; for i in 1 2 3 4; do "$@" && return 0; [ "$i" -lt 4 ] && { echo " try ${i} of 4 failed; again in $((i * 15)) s"; sleep $((i * 15)); }; done; return 1; }
 tests/e2e/y-tree-current-1-placement.sh	SC2086	return $ok

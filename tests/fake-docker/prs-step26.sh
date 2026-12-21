@@ -83,6 +83,6 @@ cp "${CASE_WORK}/male-summary.tsv" "$S1"
 STUB_FAIL=1 run_expect 1 failed-rerun "${R}/scripts/26-ancestry.sh" sample1
 cmp -s "$S1" "${CASE_WORK}/male-summary.tsv" || fail "a failed step 25 lost the PRS summary step 26 found"
 output_has failed-rerun 'step 25 failed; the PRS summary it had is kept'
-if find "${G}/sample1/prs" -name '.prs_summary.kept.*' | grep -q .; then
+if find "${G}/sample1/prs" -name '.prs_summary.kept.*' | grep . > /dev/null; then
   fail "step 26 left its copy of the summary behind"
 fi

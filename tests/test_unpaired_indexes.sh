@@ -80,7 +80,7 @@ check() {
   hits=$(bcftools query -r chr2:200 -f '%CHROM:%POS %REF>%ALT\n' "$CHECKED_VCF")
   if [[ $contigs != $'chr1\nchr2' || $hits != 'chr2:200 A>G' ]]; then
     fail "$label: lost the chr2 call (targets: ${contigs//$'\n'/ })"
-  elif bcftools view --no-version -h "$CHECKED_VCF" | grep -q '^##bcftools_'; then
+  elif bcftools view --no-version -h "$CHECKED_VCF" | grep '^##bcftools_' > /dev/null; then
     fail "$label: the private copy records a bcftools command line"
   else
     pass "$label: targets chr1 chr2 and found the chr2 call"

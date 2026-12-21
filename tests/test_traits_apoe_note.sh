@@ -35,13 +35,13 @@ case "$out" in
   *"APOE: written to ${GOLDEN}, not shown here"*) ;;
   *) fail "missing APOE file notice in terminal output: ${out}" ;;
 esac
-if printf '%s\n' "$out" | grep -qE 'e2/e4|Alzheimer|not a lifetime risk|rs429358|rs7412'; then
+if printf '%s\n' "$out" | grep -E 'e2/e4|Alzheimer|not a lifetime risk|rs429358|rs7412' > /dev/null; then
   fail "APOE result or note leaked to terminal output: ${out}"
 fi
 
 awk -F'\t' 'NR == 1 || $2 != "APOE"' "$GOLDEN" > "${WORK}/no_apoe.tsv"
 out=$(show "${WORK}/no_apoe.tsv")
-if printf '%s\n' "$out" | grep -q "APOE:"; then
+if printf '%s\n' "$out" | grep "APOE:" > /dev/null; then
   fail "APOE notice printed when no APOE rows exist: ${out}"
 fi
 echo "PASS: step 42 keeps APOE off the terminal while the TSV keeps its note"

@@ -76,8 +76,8 @@ run_expect 0 trim-1 "${SCRIPTS}/01b-fastp-qc.sh" s1
 fastp_ran || fail "step 01b did not run fastp on the first run"
 # 5' quality trimming moves where a read starts, so copies of one fragment
 # can escape samtools markdup: fastp trims the 3' end and adapters only.
-grep ' fastp ' "$FAKE_DOCKER_LOG" | grep -q -- '--cut_tail' || fail "step 01b no longer trims 3' quality"
-if grep ' fastp ' "$FAKE_DOCKER_LOG" | grep -q -- '--cut_front'; then
+grep ' fastp ' "$FAKE_DOCKER_LOG" | grep -- '--cut_tail' > /dev/null || fail "step 01b no longer trims 3' quality"
+if grep ' fastp ' "$FAKE_DOCKER_LOG" | grep -- '--cut_front' > /dev/null; then
   fail "step 01b trims 5' quality (--cut_front), which hides duplicates from duplicate marking"
 fi
 grep -q -- '--cut_tail' "${REPO_ROOT}/modules/local/fastp/main.nf" || fail "the fastp module no longer trims 3' quality"
