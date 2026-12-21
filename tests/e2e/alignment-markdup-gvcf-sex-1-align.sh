@@ -15,6 +15,7 @@ check "the BAM header records samtools markdup" has '^@PG.*ID:samtools.*markdup'
 # soft clip (S) with the full SEQ, never a hard clip (H).
 check_eq "supplementary records with a hard clip (H) in the CIGAR" \
   "$(sam view -f 0x800 "$BAM" 2>/dev/null | awk '$6 ~ /H/' | wc -l | tr -d ' ')" 0
+check "markdup flagged the supplementary records of duplicates (-S)" has '^@PG.*ID:samtools.*CL:samtools markdup .* -S ' "$(sam view -H "$BAM" 2>/dev/null)"
 check "the minimap2 index is named after the reference (.sr.mmi)" \
   nonempty reference/GRCh38_no_alt_analysis_set.sr.mmi
 check_eq "temporary index files left in reference/" \
