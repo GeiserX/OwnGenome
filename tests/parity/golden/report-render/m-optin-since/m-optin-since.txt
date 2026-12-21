@@ -23,10 +23,11 @@
 
 ## Variant Calling (DeepVariant)
 ---
-  Total variants: 20000
-  PASS variants:  14545
-  SNPs: 11111  Indels: 6667
-  Counts of the calls DeepVariant made against the reference. A whole genome usually holds 4 to 5 million, most of them common. PASS calls passed the caller's filter; a count says nothing about health on its own.
+  VCF records (PASS and filtered): 20000
+  PASS records: 14545
+  Variants (PASS, genotype with an ALT allele): 14545
+  SNP records: 11111  Indel records: 6667
+  The record counts hold every record of the caller's VCF, also RefCall records (a site that looks like the reference, 0/0) and other filtered ones, and SNP and indel records are counted by shape. The variants the sample has are the PASS records whose genotype carries an ALT allele: a whole genome usually holds 4 to 5 million, most of them common. A count says nothing about health on its own.
 
 ################################################################################
 #  2. CLINICAL: Is there anything to take to a doctor?
@@ -65,7 +66,7 @@
 ---
   [New since 2026-01-01T00:00:00Z]
   DNMT3A R882H: VAF 0.130 (6 of 46 reads), hotspot R882 <b>
-  Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
+  Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth (median 30x over the genes' coding exons and their splice sites, CDS plus 10 bp). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
   Too shallow or not on the reference: JAK2, TP53.
   2 other protein changes listed, not counted: chip/S_chip.tsv.
   Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.
@@ -82,7 +83,7 @@
   Reported at a cell fraction of 0.050 or more at 30.0x (read-sampling floor 0.020, minimum 0.05; 2090000 heterozygous sites on chr1-chr22)
   CN-LOH on 20p, to the p telomere, chr20:60000-20000000 (19.94 Mb): about 0.150 of the cells
   loss on 1p, chr1:500-500 (0.00 Mb): about 0.2 of the cells
-  Large gains, losses and copy-neutral losses of heterozygosity (CN-LOH) carried by a share of the blood cells, from MoChA on the phased heterozygous sites of chr1 to chr22. In a UK Biobank study they became more common with age and went with a higher risk of a later blood cancer (Loh et al. 2018). That is a population-level association, not a diagnosis; an event is confirmed on a new blood sample. Below the floor nothing is reported, and an event above it can still be missed. Every MoChA call, with the reason it was or was not reported: mosaic/<sample>_mocha.tsv.
+  Large gains, losses and copy-neutral losses of heterozygosity (CN-LOH) carried by a share of the blood cells, from MoChA on the phased heterozygous sites of chr1 to chr22. In a UK Biobank study they became more common with age and went with a higher risk of a later blood cancer (Loh et al. 2018). That is a population-level association, not a diagnosis; an event is confirmed on a new blood sample. A mosaic event can also be constitutional, present since early development (a mosaic uniparental disomy or a mosaic trisomy, for example): MoChA's filter removes only part of these, and one blood sample cannot tell when an event arose or which tissues carry it. Below the floor nothing is reported, and an event above it can still be missed. Every MoChA call, with the reason it was or was not reported: mosaic/<sample>_mocha.tsv.
 
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
@@ -138,7 +139,7 @@
   Telomere content: 1.5 intratelomeric reads per million reads with 48-52% GC
   Intratelomeric reads: 1,234,567 (floor 2,000 at 30.0x)
   WARNING: too few telomeric reads for a stable estimate; do not compare this value.
-  Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not a telomere length: compare it only with samples of a similar age sequenced on the same platform (docs/10-telomere-analysis.md).
+  Relative telomere content (intratelomeric reads per million reads with 48-52% GC), not a telomere length: compare it only with samples of a similar age from the same specimen type (saliva and blood differ), the same library preparation and the same sequencing batch or lab; a shared platform alone is not enough (docs/10-telomere-analysis.md).
 
 ################################################################################
 #  7. OTHER AND EXPORTS: What else did the run find or write?
@@ -149,6 +150,7 @@
   HHV-6: inherited integrated HHV-6B likely
   HHV-6B: inherited integrated HHV-6 likely (400 reads, 100% of the genome, 1.0000 copies per cell)
   Human gammaherpesvirus 4: viral DNA found (30 reads, 100% of the genome)
+  Human gammaherpesvirus 4: x & y
   From the reads that do not map to the human genome, realigned to a fixed set of human viral genomes. Not a test for an infection: most adults carry herpesviruses that stay in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. 2020 (depth over the viral genome at 0.30 of the human depth or more). Every genome: viral/<sample>_viral.tsv. From saliva or a cheek swab, herpesvirus DNA can come from virus shed in the mouth, common in healthy adults; figures from blood studies do not apply to such a sample.
 
 ## Steps Not Run
@@ -198,7 +200,7 @@
   - Mosaic and low-fraction small variants (only chrM heteroplasmy is reported, and with step 49 the CHIP genes)
   - Methylation and imprinting
   - Repeat expansions outside the ExpansionHunter catalog
-  - Phase: two variants in one gene are compound-het candidates, not confirmed
+  - Phase: step 31 places two variants in one gene in trans or cis only when at least 2 reads or read pairs cover both positions and 80% of them agree; other pairs stay unknown, and any pair needs a clinical test to confirm
   - Variants of uncertain significance (not interpreted)
   - Polygenic score percentiles: no ancestry reference panel was used, so the scores are raw sums
   - HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count (short reads) nor step 35b (Paraphase, PacBio HiFi) made a call

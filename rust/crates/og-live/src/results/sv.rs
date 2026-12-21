@@ -972,7 +972,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     &["mca", &text_or_null(chrom), &text_or_null(start)],
                     format!("A {what} on {} in some blood cells", text(chrom)),
                     format!(
-                        "MoChA sees a {what} of {} Mb on {} in a share of the blood cells ({}){unknown}.",
+                        "MoChA sees a {what} of {} Mb on {} in a share of the blood cells ({}){unknown}. It can be an acquired blood clone or a constitutional mosaic event, present since early development; one blood sample cannot tell which.",
                         text(val(c, "length_mb")),
                         text(chrom),
                         text(fraction)
@@ -1261,6 +1261,31 @@ mod tests {
             no_depth[0].text
         );
         assert!(!no_depth[0].text.contains("more likely acquired"));
+    }
+
+    #[test]
+    fn a_mosaic_finding_can_be_constitutional() {
+        let summary = parse(
+            r#""mosaic":{"state":"ok","data":{"calls":[
+              {"chrom":"chr20","start":"60000","end":"20000000","length_mb":"19.94",
+               "type":"CN-LOH","cell_fraction":"0.150"}
+            ]}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found.len(), 1);
+        let row = &found[0];
+        assert_eq!(row.title, "A CN-LOH on chr20 in some blood cells");
+        assert!(
+            row.text
+                .contains("an acquired blood clone or a constitutional mosaic event"),
+            "{}",
+            row.text
+        );
+        assert!(
+            row.text.contains("one blood sample cannot tell which"),
+            "{}",
+            row.text
+        );
     }
 
     /// The live card and finding say "no frequency data", tell the
