@@ -10,7 +10,7 @@ use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
 use og_steps::pgx_rules::{CYP2D6_GT_OK, is_call, same_diplotype};
-use og_steps::pypgx_summary::{LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
+use og_steps::pypgx_summary::{DEPTH_STATUS, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use pycompat::text::{lower, strip, upper};
@@ -389,6 +389,26 @@ pub struct Pypgx {
     unresolved_comparisons: usize,
 }
 
+/// Whether the gene depth check is the one the summary was written from.
+/// `og pgx pypgx-summary` keeps a BAM gene's row (CYP2D6, failed and
+/// not-callable genes aside) only when the check says `ok`, and makes it
+/// `no call (depth check)` otherwise. The file name binds the check to the
+/// sample, not to the run, so a check whose verdicts disagree with the rows
+/// is left from another run and attests nothing.
+fn depth_check_matches(check: &IndexMap<String, String>, rows: &[DictRow]) -> bool {
+    rows.iter().all(|r| {
+        let (gene, status) = (stripped(r, "Gene"), stripped(r, "Status"));
+        if upper(stripped(r, "Source")) != "BAM"
+            || gene == "CYP2D6"
+            || status == NOT_CALLABLE
+            || lower(status) == "failed"
+        {
+            return true;
+        }
+        check.get(gene).is_some_and(|v| v == "ok") == (status != DEPTH_STATUS)
+    })
+}
+
 /// A JSON object key from a cell that may be `None` (`json.dumps` writes `null`).
 fn key_text(v: Option<&str>) -> String {
     v.unwrap_or("null").to_owned()
@@ -563,7 +583,8 @@ impl Pypgx {
                     m.insert(gene.to_owned(), status.to_owned());
                 }
             }
-            Some(m)
+            // Only the check this summary was written from attests a gene.
+            depth_check_matches(&m, rows).then_some(m)
         } else {
             None
         };
@@ -1159,5 +1180,41 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["CYP2B6=unreliable", "GSTM1=ok"]
         );
+    }
+
+    /// A depth check left from an earlier run sits beside the new summary
+    /// under the same name. Its verdicts disagree with the summary's rows,
+    /// so it attests no gene.
+    #[test]
+    fn a_depth_check_from_another_run_attests_nothing() {
+        let dir = std::env::temp_dir().join(format!(
+            "og-summary-pgx-stale-gene-depth-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let summary = dir.join("S_pypgx_summary.tsv");
+        std::fs::write(
+            &summary,
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+             CYP2B6\tIndeterminate\tIndeterminate (depth check)\tN/A (depth check)\tBAM\tno call (depth check)\n\
+             GSTM1\t*0/*0\tIndeterminate\tWholeDel2\tBAM\tcalled\n",
+        )
+        .unwrap();
+        // The old run's check passed CYP2B6, which this summary did not.
+        std::fs::write(
+            dir.join("S_pypgx_depth_check.tsv"),
+            "gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1\n\
+             CYP2B6\tok\tCYP2B6 depth is fit for a copy-number call\t30.00\t29.90\t30.10\t30.00\n\
+             GSTM1\tok\tGSTM1 depth is fit for a copy-number call\t0.10\t0.10\t30.00\t29.90\n",
+        )
+        .unwrap();
+        let pypgx = Pypgx::read(summary.to_str().unwrap(), "S");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let pypgx = pypgx.unwrap();
+        assert_eq!(
+            pypgx.cnv_call.get("CYP2B6").map(String::as_str),
+            Some("not called: its depth check failed")
+        );
+        assert_eq!(pypgx.gene_depth_check, None);
     }
 }
