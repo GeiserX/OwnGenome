@@ -1,0 +1,2 @@
+report-render	m-mito-ok	m-mito-ok.txt	#1250: The mtDNA copy-number note says the read-count estimate assumes comparable aligned read lengths and is not valid for a long-read BAM.
+report-render	m-mito-ok	m-mito-ok.html	#1250: The mtDNA copy-number note says the read-count estimate assumes comparable aligned read lengths and is not valid for a long-read BAM.
