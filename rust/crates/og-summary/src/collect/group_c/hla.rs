@@ -423,6 +423,12 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
                 row.put("subtype_note", s(&notes.join("; ")));
             }
         }
+        // A common allele of a rare condition: how common, so a present
+        // line does not read as a disease marker. An older table has no
+        // such column.
+        if let Some(context) = r.get("context").filter(|c| !c.trim().is_empty()) {
+            row = row.set("context", s(context));
+        }
         alleles.push(row.val());
     }
     Ok(Obj::new()

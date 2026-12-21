@@ -193,12 +193,18 @@ pub fn hla_derived_lines(d: Option<&Value>) -> Result<Vec<String>, Malformed> {
             Some(n) => format!("; {}", py(n)?),
             None => String::new(),
         };
-        out.push(format!(
+        let mut line = format!(
             "{} {state}{subs}: {} ({}){note}",
             py(need(a, "allele", ap)?)?,
             py(need(a, "association", ap)?)?,
             py(need(a, "citation", ap)?)?
-        ));
+        );
+        // How common the allele is, beside a line that says it may be there.
+        let maybe = matches!(rank(need(a, "state", ap)?), 0 | 1);
+        if let Some(c) = get(a, "context", ap)?.filter(|v| maybe && truthy(v)) {
+            line += &format!(". {}", py(c)?);
+        }
+        out.push(line);
     }
     Ok(out)
 }
