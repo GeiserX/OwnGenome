@@ -123,9 +123,12 @@ echo "[2/3] The VCF's records around the marker sites, left-aligned (bcftools no
 # the header does not declare (a hand-made VCF may lack even the GT line), so
 # the picked records go out as text and get a line for each such tag first.
 # Nextflow supplies the BLOODTYPE process with indexes rebuilt during intake.
+# The primary's phase is laid over the companion only: a bt_phased.tsv an
+# earlier run left behind (its normalization failed) is removed first.
 # shellcheck disable=SC2016  # the program's $ belong to the inner bash and awk
 NORM_PROG='
   MARKERS=$1 VCF=$2 REF=$3 W=$4 OUT=$5 DECLARE=$9 COMPANION=${10} INDEXED=${11} PHASE=${12}
+  rm -f "$W/bt_phased.tsv"
   grep -v "^#" "$MARKERS" | tail -n +2 \
     | awk -F "\t" -v OFS="\t" "$6" | sort -k1,1 -k2,2n | awk -F "\t" -v OFS="\t" "$7" > "$W/bt_windows.bed"
   cut -f1 "$REF.fai" > "$W/bt_ref_contigs.txt"
@@ -163,7 +166,7 @@ NORM_PROG='
     fi
   fi
   phase() {
-    if [ -s "$W/bt_phased.tsv" ]; then awk -F "\t" -v OFS="\t" "$PHASE" "$W/bt_phased.tsv" -; else cat; fi
+    if [ -n "$COMPANION" ] && [ -s "$W/bt_phased.tsv" ]; then awk -F "\t" -v OFS="\t" "$PHASE" "$W/bt_phased.tsv" -; else cat; fi
   }
   pick() {
     if [ ! -s "$1" ]; then bcftools view --no-version -h -Ov "$HDR"
