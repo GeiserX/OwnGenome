@@ -1319,7 +1319,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if !mkdir(&p(&dir), err) {
         return 1;
     }
-    let Some(_held) = hold(&p(&format!("{dir}.setup.lock")), out, err) else {
+    let Some(_held) = hold(&p(&dir).join(".setup.lock"), out, err) else {
         return 1;
     };
     let read =
