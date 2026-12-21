@@ -87,7 +87,7 @@ sed 's/^\([[:space:]]*def mem = \).*/\1Math.max(1, (task.memory.toGiga() as int)
   "${REPO}/modules/local/glnexus/main.nf" > "${WORK}/fifth.nf"
 if out=$(check "${REPO}/scripts/38-family.sh" "${WORK}/fifth.nf"); then
   echo "FAIL: a module out of step with the script was not reported"; FAILS=$((FAILS + 1))
-elif ! printf '%s\n' "$out" | grep -q 'differ'; then
+elif ! printf '%s\n' "$out" | grep 'differ' > /dev/null; then
   echo "FAIL: a module out of step was not reported as differing: $(echo "$out" | head -1)"; FAILS=$((FAILS + 1))
 else
   echo "ok:   module out of step reported: $(echo "$out" | head -1)"
