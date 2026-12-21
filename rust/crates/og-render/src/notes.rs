@@ -334,6 +334,10 @@ pub const MITO_NOTE: &str = "ClinVar and gnomAD v3.1 (chrM sites) annotate the c
     can be much higher in others. The level of m.3243A>G in blood falls with age and can drop \
     below detection, so a low level or no call in blood or saliva does not rule out a \
     mitochondrial disease; urine or muscle can be the sample to test.";
+pub const HAPLOCHECK_NOTE: &str = "haplocheck looks for a second mtDNA haplogroup in the reads. Another person of the \
+    same maternal lineage, or a mixture below its detection limit, can go undetected, so a \
+    no here does not rule out contamination; step 33 (VerifyBamID2 FREEMIX) checks nuclear \
+    DNA for it.";
 pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with few elsewhere, are the sign of \
     isodisomy: both copies of that chromosome from one parent. They can also be chance in a \
     child of related parents. Which parent gave both copies cannot be told without the \
@@ -377,7 +381,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 68] = [
+pub const NOTES: [(&str, &str); 69] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CLINVAR_SCOPE_NOTE", CLINVAR_SCOPE_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
@@ -436,6 +440,7 @@ pub const NOTES: [(&str, &str); 68] = [
     ("CNVPYTOR_NOTE", CNVPYTOR_NOTE),
     ("MITO_POLYC_NOTE", MITO_POLYC_NOTE),
     ("MITO_NOTE", MITO_NOTE),
+    ("HAPLOCHECK_NOTE", HAPLOCHECK_NOTE),
     ("ROH_UPD_NOTE", ROH_UPD_NOTE),
     ("ROH_F_NOTE", ROH_F_NOTE),
     ("ROH_UPD_SCOPE_NOTE", ROH_UPD_SCOPE_NOTE),
@@ -504,7 +509,7 @@ pub const SECTION_NOTES: [(&str, &[&str]); 37] = [
     ("hla", &["HLA_NOTE", "HLA_DERIVED_NOTE", "KIR_NOTE"]),
     ("locityper", &["LOCITYPER_NOTE"]),
     ("ancestry-fine", &["ANCESTRY_FINE_NOTE"]),
-    ("mt-haplogroup", &["EXPLORE_NOTE"]),
+    ("mt-haplogroup", &["HAPLOCHECK_NOTE", "EXPLORE_NOTE"]),
     (
         "y-chromosome",
         &["Y_TREE_NOTE", "YSTR_NOTE", "EXPLORE_NOTE"],

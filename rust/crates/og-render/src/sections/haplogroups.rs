@@ -8,7 +8,7 @@
 use pycompat::json::Value;
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, py};
-use crate::notes::EXPLORE_NOTE;
+use crate::notes::{EXPLORE_NOTE, HAPLOCHECK_NOTE};
 use crate::sections::ancestry::{explore_html, explore_lines, get_text, need_text};
 use crate::sections::{y_tree, ystr};
 use crate::{html, text};
@@ -114,6 +114,12 @@ pub fn quality_text(sec: &Section<'_>) -> Result<String, Malformed> {
     Ok(format!("{q} on {MT_TREE}{band}"))
 }
 
+/// Whether haplocheck found no second mtDNA haplogroup: the negative its
+/// caveat qualifies.
+fn negative(sec: &Section<'_>) -> Result<bool, Malformed> {
+    Ok(matches!(sec.get("contamination_status")?, Some(Value::Str(s)) if s == "NO"))
+}
+
 /// The text report's mitochondrial block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "haplogroup", Some("Mitochondrial Haplogroup"))? else {
@@ -135,6 +141,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             "  Contamination (haplocheck): {}",
             contamination_text(&sec)?
         ));
+        if negative(&sec)? {
+            w.push(format!("  {HAPLOCHECK_NOTE}"));
+        }
         // The links would lead to a branch the reads may not support.
         if two_lineages(&sec)?.is_none() {
             w.extend(
@@ -176,6 +185,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Inline::Text(contamination_text(&sec)?),
             ),
         ];
+        if negative(&sec)? {
+            c.caveats.push(HAPLOCHECK_NOTE);
+        }
         if two_lineages(&sec)?.is_none() {
             let (links, note) = explore_html(sec.data, &p)?;
             c.body.extend(links);
