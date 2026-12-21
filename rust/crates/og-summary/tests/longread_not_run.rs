@@ -146,3 +146,60 @@ fn a_bash_run_gives_the_reason_too() {
         "{not_run:?}"
     );
 }
+
+/// A folder whose last run (`logs/run_status.tsv`, started at `epoch`)
+/// failed steps 09 and 10, and that holds both not-run lines, written now.
+fn failed_then_skipped(tag: &str, epoch: &str) -> Dir {
+    let d = Dir::new(tag);
+    d.put(
+        "logs/run_status.tsv",
+        &format!(
+            "meta\tstarted_epoch\t{epoch}\nstep\t09\tfailed (exit 1)\nstep\t10\tfailed (exit 1)\n"
+        ),
+    );
+    d.put("expansion_hunter/S_eh_not_run.txt", &format!("{EH}\n"));
+    d.put("telomere/S/S_telomere_not_run.txt", &format!("{TEL}\n"));
+    d
+}
+
+#[test]
+fn a_skip_written_after_a_failed_run_wins_over_the_failure() {
+    // The run of 2020 failed steps 09 and 10; each step ran again since and
+    // skipped the long-read BAM. The skip is the current result.
+    let v = collect(&failed_then_skipped("failed-then-skipped", "1577836800"));
+    let not_run = texts(get(&v, "not_run"));
+    for (key, title, why) in [
+        ("expansions", "Repeat expansions (ExpansionHunter)", EH),
+        ("telomere", "Telomere content (TelomereHunter)", TEL),
+    ] {
+        let s = section(&v, key);
+        assert_eq!(st(get(s, "state")), Some("missing"), "{key}");
+        assert_eq!(st(get(s, "note")), Some(why), "{key}");
+        let line = format!("{title} ({why})");
+        assert!(not_run.contains(&line), "{line:?} not in {not_run:?}");
+    }
+}
+
+#[test]
+fn a_skip_older_than_the_failed_run_leaves_the_failure() {
+    // Control: the run started after the lines were written (2100), so they
+    // are left from before it, and the failure of that run stands.
+    let v = collect(&failed_then_skipped("skipped-then-failed", "4102444800"));
+    let not_run = texts(get(&v, "not_run"));
+    for (key, line) in [
+        (
+            "expansions",
+            "Repeat expansions (ExpansionHunter) (step 09 failed)",
+        ),
+        (
+            "telomere",
+            "Telomere content (TelomereHunter) (step 10 failed)",
+        ),
+    ] {
+        assert_eq!(st(get(section(&v, key), "state")), Some("failed"), "{key}");
+        assert!(
+            not_run.contains(&line.to_owned()),
+            "{line:?} not in {not_run:?}"
+        );
+    }
+}

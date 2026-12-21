@@ -199,7 +199,13 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         declared_sex.as_deref(),
     );
     let mut selected = selected;
-    long_read_skips(&mut sections, &folder.index, input, selected.as_mut());
+    long_read_skips(
+        &mut sections,
+        &folder.index,
+        input,
+        folder.run.as_ref(),
+        selected.as_mut(),
+    );
     let not_run = not_run(&sections, selected.as_deref().unwrap_or_default());
     let not_assessed = not_assessed(&sections);
     let now = std::time::SystemTime::now()
@@ -395,22 +401,39 @@ const LONG_READS: &str = "not run: long reads";
 /// 10 skip a BAM whose read groups say PL:PACBIO or PL:ONT and write why
 /// ([`LONG_READ_SKIPS`]). A section with no file and that line gets the
 /// line as its note, and is no longer "selected, no result": its `not_run`
-/// line gives the reason.
+/// line gives the reason. A step that failed in the last run (`run`) and
+/// ran again since, skipping, wrote the line after that run started: the
+/// skip is the current result, and the failure is no longer reported.
 fn long_read_skips(
     sections: &mut [Section],
     index: &scan::FolderIndex,
     input: &Input,
+    run: Option<&super::model::RunStatus>,
     mut selected: Option<&mut Vec<&'static str>>,
 ) {
     let sample = pycompat::mtime::escape(&input.sample);
-    for sec in sections.iter_mut().filter(|s| s.state == State::Missing) {
+    let started = run.and_then(|r| r.started_epoch);
+    for sec in sections
+        .iter_mut()
+        .filter(|s| matches!(s.state, State::Missing | State::Failed))
+    {
         let Some((_, pattern)) = LONG_READ_SKIPS.iter().find(|(k, _)| *k == sec.spec.key) else {
             continue;
         };
         let Some(rel) = index.first(&[pattern.replace("{s}", &sample)]) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(crate::join(&input.sample_dir, rel)) else {
+        let path = crate::join(&input.sample_dir, rel);
+        // A line older than the failed run, or of a run with no start time,
+        // is from before it: the failure stands.
+        if sec.state == State::Failed
+            && !started.is_some_and(|t| {
+                pycompat::mtime::mtime(&path).is_ok_and(|m| !super::model::is_stale(m, t))
+            })
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
         let Some(line) = text
@@ -421,6 +444,7 @@ fn long_read_skips(
         else {
             continue;
         };
+        sec.state = State::Missing;
         sec.note = Some(line.to_owned());
         if let Some(keys) = selected.as_deref_mut() {
             keys.retain(|k| *k != sec.spec.key);
