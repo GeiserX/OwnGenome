@@ -409,6 +409,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "28–33 repeats are mutable normal. They have not been associated with spinocerebellar ataxia type 7, but they can expand into the disease range when passed to a child.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
         ),
+        "ATXN3" if (45..=59).contains(&n) => (
+            "review",
+            "45–59 repeats are an intermediate range with reduced penetrance for spinocerebellar ataxia type 3. Not every allele in this range causes disease. A clinical test can confirm the size.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1196/",
+        ),
         "ATXN7" if (34..=36).contains(&n) => (
             "review",
             "34–36 repeats have reduced penetrance for spinocerebellar ataxia type 7. Clinical testing can confirm the size.",
@@ -1188,6 +1193,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             } else if matches!(
                 rep.as_str(),
                 "ATXN1"
+                    | "ATXN3"
                     | "PHOX2B"
                     | "PABPN1"
                     | "FMR1"
