@@ -1776,11 +1776,12 @@ fn roh_reports_without_an_upd_hint_state_what_the_check_does_not_assess() {
     with_reports(&d, |txt, html| {
         for report in [txt, html] {
             assert!(!report.contains("may come from one parent"));
+            assert!(!report.contains("It does not assess shorter or terminal runs"));
             has(
                 report,
                 &[
-                    "The UPD check flags only a chromosome with at least 20 MB",
-                    "It does not assess shorter or terminal runs",
+                    "add up to at least 20 MB and to over half the length of all such runs",
+                    "A run at the end of a chromosome counts like any other.",
                 ],
             );
         }
