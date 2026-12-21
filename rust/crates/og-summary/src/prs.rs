@@ -655,7 +655,7 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             ev.iter()
                 .find(|e| e.ancestry == g)
                 .map(|e| {
-                    let eff = format!("{} ({}, {})", e.effect, e.ancestry, e.ppm);
+                    let eff = e.shown();
                     if uncertain {
                         format!("{eff}; {EFFECT_PLACEMENT}")
                     } else {
