@@ -1,0 +1,1 @@
+- Step 41 no longer gives blood-group predictions from a genotyping array VCF, or from calls with neither GQ nor DP, the "high" confidence of a read-supported call. Such a row now reads "low", with a note to confirm it by serology or a clinical genotyping lab. Sequencing calls with GQ and DP keep their level.
