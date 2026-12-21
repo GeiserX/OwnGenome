@@ -1,0 +1,1 @@
+- `scripts/41-bloodtype.sh` lays the primary VCF's phase over the companion gVCF only in a run that has a companion, and clears an old `bt_phased.tsv` first. Before, a run whose normalization failed left that file in the output folder, and a later run with an explicit VCF and no companion phased its calls from it.
