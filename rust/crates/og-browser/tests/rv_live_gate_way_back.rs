@@ -20,7 +20,9 @@
 //!    report leaves out (a couple screen with no partner).
 //! 8. An evidence link whose navigation is stopped leaves no opening behind:
 //!    a later visit to its page in the same tab finds the page closed, and so
-//!    does a reload of a finding page stopped before its script ran.
+//!    does a reload of a finding page stopped before its script ran, or a
+//!    visit to its address typed again. A stopped reload of the open report
+//!    leaves no opening for the reader's own reload either.
 //!
 //! Each check runs again with the fix taken out of the demo's copy of the
 //! asset and must fail ("[RED]"). Without Chrome or a built og the test
@@ -284,7 +286,8 @@ fn settled(b: &mut Browser) -> (bool, Value) {
 /// page visited from the address bar.
 fn stopped_link(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
     let target = opened_report(b, srv);
-    hold(b, Some(&target));
+    // The link opens its address with the opening's nonce in the query.
+    hold(b, Some(&format!("{target}*")));
     click(b, "#results a.readmore");
     // The page answers no evaluation while its navigation is paused: wait,
     // then stop it.
@@ -304,9 +307,9 @@ fn stopped_link(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
     (held && closed, Value::Array(vec![stopped, later]))
 }
 
-/// 8b: an evidence link whose page arrived but was stopped before its script
-/// ran, then that page reloaded.
-fn stopped_page_reload(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
+/// 8b, 8c: an evidence link whose page arrived but was stopped before its
+/// script ran, then that page reloaded (8b) or its address typed again (8c).
+fn stopped_page(b: &mut Browser, srv: &StaticServer, typed: bool) -> (bool, Value) {
     let target = opened_report(b, srv);
     let path = new_path(&target);
     hold(b, Some(&srv.url("/assets/core.js")));
@@ -318,16 +321,44 @@ fn stopped_page_reload(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
     b.call("Page.stopLoading", loads("{}").unwrap()).unwrap();
     hold(b, None);
     std::thread::sleep(Duration::from_millis(300));
-    // The page arrived without its gate: the ticket is still unread.
+    // The page arrived without its gate: the ticket is still unread, and the
+    // link's nonce is still in the address.
     let stopped = eval(
         b,
-        "[location.pathname, !!sessionStorage.getItem('og-report-opening'), !!(window.PGPUI && window.PGPUI.gateOwnsPage)]",
+        "[location.pathname, !!sessionStorage.getItem('og-report-opening'), !!(window.PGPUI && window.PGPUI.gateOwnsPage), location.search.indexOf('og-opening=') >= 0]",
+    );
+    if typed {
+        b.go(&target).unwrap();
+    } else {
+        b.call("Page.reload", loads("{}").unwrap()).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let (closed, later) = settled(b);
+    let held = arrived
+        && matches!(&stopped, Value::Array(v) if v[1] == Value::Bool(true) && v[2] == Value::Bool(false)
+            && v[3] == Value::Bool(true));
+    (held && closed, Value::Array(vec![stopped, later]))
+}
+
+/// 8d: the open report's own reload (a changed snapshot) stopped before the
+/// page answered, then the reader's reload.
+fn stopped_reload(b: &mut Browser, srv: &StaticServer) -> (bool, Value) {
+    opened_report(b, srv);
+    hold(b, Some(&srv.url(CHILD)));
+    eval(b, "PGPUI.reloadSnapshot(); true");
+    std::thread::sleep(Duration::from_millis(1500));
+    b.call("Page.stopLoading", loads("{}").unwrap()).unwrap();
+    hold(b, None);
+    std::thread::sleep(Duration::from_millis(300));
+    let stopped = eval(
+        b,
+        "[location.pathname, !!sessionStorage.getItem('og-report-opening'), !!document.querySelector('#results .finding')]",
     );
     b.call("Page.reload", loads("{}").unwrap()).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let (closed, later) = settled(b);
-    let held = arrived
-        && matches!(&stopped, Value::Array(v) if v[1] == Value::Bool(true) && v[2] == Value::Bool(false));
+    let held = matches!(&stopped, Value::Array(v) if v[0] == Value::Str(CHILD.into())
+        && v[1] == Value::Bool(true) && v[2] == Value::Bool(true));
     (held && closed, Value::Array(vec![stopped, later]))
 }
 
@@ -616,12 +647,19 @@ fn a_closed_child_page_keeps_a_way_back_and_opens_in_place() {
         "a stopped evidence link leaves its page closed on a later visit",
         stopped_link(&mut b, &srv),
     );
-    plant(
-        &core,
-        &core_js,
-        "      if (!handed) { window.addEventListener('beforeunload', takeBack); }\n",
-        "",
+    let guard = "      if (!handed) { window.addEventListener('beforeunload', takeBack); }\n";
+    let carried = "(t.kind === 'reload' || carried === t.nonce) && ";
+    assert_eq!(core_js.matches(guard).count(), 1, "anchor moved: {guard}");
+    assert_eq!(
+        core_js.matches(carried).count(),
+        1,
+        "anchor moved: {carried}"
     );
+    fs::write(
+        &core,
+        core_js.replacen(guard, "", 1).replacen(carried, "", 1),
+    )
+    .unwrap();
     red(
         "a stopped link's ticket that stays for a later visit",
         stopped_link(&mut b, &srv),
@@ -629,12 +667,37 @@ fn a_closed_child_page_keeps_a_way_back_and_opens_in_place() {
     fs::write(&core, &core_js).unwrap();
     check(
         "a reload of a finding page stopped before its script ran finds it closed",
-        stopped_page_reload(&mut b, &srv),
+        stopped_page(&mut b, &srv, false),
     );
     plant(&core, &core_js, "t.kind === arrived && ", "");
     red(
         "a link's ticket that a reload takes",
-        stopped_page_reload(&mut b, &srv),
+        stopped_page(&mut b, &srv, false),
+    );
+    fs::write(&core, &core_js).unwrap();
+    check(
+        "the typed address of a finding page stopped before its script ran finds it closed",
+        stopped_page(&mut b, &srv, true),
+    );
+    plant(
+        &core,
+        &core_js,
+        "(t.kind === 'reload' || carried === t.nonce) && ",
+        "",
+    );
+    red(
+        "a link's ticket that a typed address takes",
+        stopped_page(&mut b, &srv, true),
+    );
+    fs::write(&core, &core_js).unwrap();
+    check(
+        "a stopped reload of the open report leaves the reader's reload closed",
+        stopped_reload(&mut b, &srv),
+    );
+    plant(&core, &core_js, guard, "");
+    red(
+        "a stopped reload's ticket that the reader's reload takes",
+        stopped_reload(&mut b, &srv),
     );
     fs::write(&core, &core_js).unwrap();
     assert!(
