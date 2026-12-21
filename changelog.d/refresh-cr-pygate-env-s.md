@@ -1,0 +1,1 @@
+- `og dev python-gate` now reads a `#` in a script's first line as a comment only when it begins a word, as the shell does. A shebang such as `#!/usr/bin/env -S MARK=# python3` is counted as a Python shebang, which no allow-list entry can permit, instead of a mention after a comment.
