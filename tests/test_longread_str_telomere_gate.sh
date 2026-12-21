@@ -100,6 +100,8 @@ check "og prints nothing for short reads" [ -z "$("$OG" longread platform "${GD}
 mkdir -p "${GD}/LR/expansion_hunter" "${GD}/LR/telomere/LR/LR"
 for f in LR_eh.vcf LR_eh.json LR_eh_stranger.vcf LR_eh_catalog.json; do echo old > "${GD}/LR/expansion_hunter/${f}"; done
 echo old > "${GD}/LR/telomere/LR/LR/LR_summary.tsv"
+# The summary the Nextflow module writes, one folder up; og summary reads it too.
+echo old > "${GD}/LR/telomere/LR/LR_summary.tsv"
 # A not-run line left by an earlier long-read run of the short-read sample.
 mkdir -p "${GD}/SR/expansion_hunter" "${GD}/SR/telomere/SR"
 echo "not run: long reads (PL:ONT); stale" > "${GD}/SR/expansion_hunter/SR_eh_not_run.txt"
@@ -136,6 +138,7 @@ check "10 on PL:PACBIO does not run TelomereHunter" not ran LR telomerehunter2
 check "10 on PL:PACBIO writes the not-run line" \
   [ "$(cat "${GD}/LR/telomere/LR/LR_telomere_not_run.txt" 2>/dev/null)" = "not run: long reads (PL:PACBIO); TelomereHunter measures telomere content on short reads" ]
 check "10 on PL:PACBIO removes the earlier summary" [ ! -e "${GD}/LR/telomere/LR/LR/LR_summary.tsv" ]
+check "10 on PL:PACBIO removes the earlier Nextflow summary" [ ! -e "${GD}/LR/telomere/LR/LR_summary.tsv" ]
 
 # --- control: short reads --------------------------------------------------------------
 check "09 on PL:ILLUMINA exits 0" step 09-expansion-hunter.sh SR female

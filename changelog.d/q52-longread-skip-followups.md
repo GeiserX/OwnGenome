@@ -1,0 +1,3 @@
+- Steps 09 and 10: a BAM cut off inside its header is now an error (`og longread platform` exits 2), not a short-read BAM, so ExpansionHunter and TelomereHunter no longer run on a truncated long-read copy whose lost read groups named the platform. `og paraphase check-bam` and the long-read model checks of steps 03 and 03e (`og longread clair3-model`) refuse such a header too.
+- Step 10: on a long-read BAM the step now also removes the summary an earlier Nextflow run wrote (`telomere/<sample>/<sample>_summary.tsv`), so the report no longer shows that old telomere content beside the not-run line.
+- Report: when steps 09 or 10 failed in the last run and were run again since on a long-read BAM, the report now gives the skip and its reason, not "step failed".
