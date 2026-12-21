@@ -21,6 +21,8 @@
 # CLAIR3_MODEL overrides the model path inside the image (e.g.
 #   /opt/models/r1041_e82_400bps_sup_v520, /opt/models/hifi_sequel2); it is
 #   still checked against the image.
+# Without CLAIR3_MODEL, a BAM whose read groups name the other platform than
+#   PLATFORM (og longread platform-check) stops the step before Clair3 runs.
 # Sex: `male` calls chrX and chrY haploid outside the pseudoautosomal regions
 #   (Clair3 --gender male with assets/par_grch38.bed), in Clair3's haploid
 #   precise mode: a 1/1 call becomes haploid 1 and a 0/1 call is dropped from
@@ -82,6 +84,19 @@ for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
 done
 
 mkdir -p "$OUTPUT_DIR"
+
+# The BAM's read groups name the reads' platform (PL:ONT or basecall_model=
+# for nanopore, PL:PACBIO or READTYPE= for PacBio). A HiFi model on nanopore
+# reads, or the other way round, still writes a VCF, with wrong calls and no
+# sign of it, so a mismatch stops the step. CLAIR3_MODEL names the model
+# outright, and then the platform is not checked.
+if [ -n "${CLAIR3_MODEL:-}" ]; then
+  echo "NOTE: CLAIR3_MODEL is set, so the BAM's read groups are not checked against PLATFORM=${PLATFORM}."
+else
+  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$CLAIR3_IMAGE" \
+    /pgp-bin/og longread platform-check --platform "$PLATFORM" --bam "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+    || { echo "ERROR: the reads' platform does not match PLATFORM=${PLATFORM} (see above); Clair3 did not run." >&2; exit 1; }
+fi
 
 # Inside the Clair3 image, so the check sees the image's /opt/models. ONT
 # follows the basecaller, HiFi the instrument (Revio or Sequel II).
