@@ -127,27 +127,31 @@ claims() {
 # case_of PATH: TOOL/CASE of a golden path.
 case_of() { printf '%s\n' "$1" | cut -d/ -f1-2; }
 
-# 4. A regenerated golden holds og's whole output, also what its compare
-# kind ignores, such as a timestamp a mask hides. Where the cars' claimed
-# text E differs from it, try E as the golden: the harness keeps it when it
-# accepts E for og's output. Then every regenerated case must agree.
-if [ "$n_regen" -gt 0 ]; then
-  rc=0
-  claims --write-expected "$WORK/expected" > /dev/null 2>&1 || rc=$?
-  [ "$rc" -le 1 ] || die "og dev golden-claims --write-expected failed (exit $rc)"
-  : > "$WORK/swapped"
-  : > "$WORK/refused"
-  while IFS= read -r p; do
-    grep -Fxq "$(case_of "$p")" "$WORK/regenerated" || continue
-    [ -f "$WORK/expected/$p" ] && [ -f "$GOLDEN/$p" ] || continue
-    cmp -s "$WORK/expected/$p" "$GOLDEN/$p" && continue
-    mkdir -p "$(dirname "$WORK/r/$p")"
-    cp "$GOLDEN/$p" "$WORK/r/$p"
-    cp "$WORK/expected/$p" "$GOLDEN/$p"
-    printf '%s\n' "$p" >> "$WORK/swapped"
-  done < "$WORK/paths"
+# 4. A golden may differ from the cars' claimed text E only in what its
+# compare kind ignores, such as a timestamp a mask hides: a regenerated golden
+# holds og's whole output, and a golden that passed may hold one car's side of
+# a conflict. Where E differs from it, try E as the golden: the harness keeps
+# it when it accepts E for og's output. Then every case run again must agree.
+awk -F'\t' '!/^[[:space:]]*(#|$)/ { print $1 "/" $2 }' tests/parity/cases.tsv | sort -u > "$WORK/cases"
+rc=0
+claims --write-expected "$WORK/expected" > /dev/null 2>&1 || rc=$?
+[ "$rc" -le 1 ] || die "og dev golden-claims --write-expected failed (exit $rc)"
+: > "$WORK/swapped"
+: > "$WORK/refused"
+while IFS= read -r p; do
+  grep -Fxq "$(case_of "$p")" "$WORK/cases" || continue
+  [ -f "$WORK/expected/$p" ] && [ -f "$GOLDEN/$p" ] || continue
+  cmp -s "$WORK/expected/$p" "$GOLDEN/$p" && continue
+  mkdir -p "$(dirname "$WORK/r/$p")"
+  cp "$GOLDEN/$p" "$WORK/r/$p"
+  cp "$WORK/expected/$p" "$GOLDEN/$p"
+  printf '%s\n' "$p" >> "$WORK/swapped"
+done < "$WORK/paths"
+# The cases to run again: each one regenerated or offered the claimed text.
+{ cat "$WORK/regenerated"; while IFS= read -r p; do case_of "$p"; done < "$WORK/swapped"; } | sort -u > "$WORK/again-cases"
+if [ -s "$WORK/again-cases" ]; then
   again=()
-  while IFS= read -r c; do again+=("$c"); done < "$WORK/regenerated"
+  while IFS= read -r c; do again+=("$c"); done < "$WORK/again-cases"
   rc=0
   PARITY_WORK="$WORK/again" scripts/ci/oracle-diff.sh "${again[@]}" > "$WORK/again.log" 2>&1 || rc=$?
   [ "$rc" -le 1 ] || { cat "$WORK/again.log" >&2; die "oracle-diff failed (exit $rc)"; }
