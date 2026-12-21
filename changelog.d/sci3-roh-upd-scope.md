@@ -1,0 +1,1 @@
+- The ROH report states what its UPD hint covers: only whole-chromosome isodisomy (at least 20 MB of long runs on one chromosome, over half of all such runs), not shorter or terminal runs, so the absence of a flag does not rule out a segmental UPD.
