@@ -9,7 +9,7 @@ Kidd	not determined	.	not determined	SLC14A1 c.838G>A: covered (no VCF genotype;
 MNS	not determined	.	not determined	GYPA c.59T>C: covered (no VCF genotype; BAM depth alone gives no allele call); GYPB c.143C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Lutheran	not determined	.	not determined	BCAM c.230G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
-Dombrock	not determined	.	not determined	ART4 c.793G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
+Dombrock	not determined	.	not determined	ART4 c.793G>A: covered (no VCF genotype; BAM depth alone gives no allele call); Hy not read; ART4 c.323G>T: no call (no VCF record and no depth row (the BAM has no such contig)); Joa not read; ART4 c.350C>T: no call (no VCF record and no depth row (the BAM has no such contig))
 Colton	not determined	.	not determined	AQP1 c.134C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Vel	Vel+	Vel/null	high	null allele: SMIM1 c.64_80delAGCCTAGGGGCTGTGTC x1; a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen
 Langereis	not determined	.	not determined	null alleles: ABCB6 c.717G>A x1, ABCB6 c.574C>T x1; possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both; 34 null rows not determined (ABCB6 c.2383_2385delCTC: covered; ABCB6 c.2351+1G>A: covered; ABCB6 c.2256+2T>G: covered; ...)
