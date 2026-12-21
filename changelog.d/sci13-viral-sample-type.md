@@ -1,0 +1,1 @@
+- The viral DNA step (47) now says, in its caveat and docs, that from saliva or a cheek swab herpesvirus DNA can come from virus shed in the mouth, common in healthy adults, and that figures from blood studies do not apply to such a sample.
