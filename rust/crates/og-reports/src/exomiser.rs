@@ -156,7 +156,7 @@ const OUTPUT_GENES: i128 = 50;
 
 pub const ARRAY_NOTE: &str = "These variants come from a genotyping array (a consumer chip), not from sequencing reads. Exomiser has no read evidence to check them against, and a rare variant called on a chip is often a false positive: confirm any variant here with clinical testing before acting on it.";
 
-pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.";
+pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means the gene ranks high on the symptoms given together with its variants' scores, not that its variant is damaging or causes them: read the variant score and Exomiser's ACMG class to judge the variant. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.";
 
 /// `re.split(r"[,\s]+", text)` without the empty items.
 fn split_list(text: &str) -> Vec<&str> {

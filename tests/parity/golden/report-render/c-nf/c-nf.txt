@@ -15,7 +15,7 @@
 ---
   Symptoms searched: .
   No gene passed Exomiser's filters with a variant that fits a mode of inheritance.
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the gene ranks high on these symptoms together with its variants' scores, not that its variant is damaging or causes them (read the variant score and ACMG class), and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
 
 ## Structural Variants (Manta)
 ---
