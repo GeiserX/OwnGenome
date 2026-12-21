@@ -325,7 +325,11 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
             py(n)?
         );
     }
-    if get(r, "origin_unresolved", p)?.is_some_and(truthy) {
+    // A near row carries the flag as `near_origin_unresolved`, which
+    // readers older than `near_known` ignore.
+    if get(r, "origin_unresolved", p)?.is_some_and(truthy)
+        || get(r, "near_origin_unresolved", p)?.is_some_and(truthy)
+    {
         out += &format!("  {UNRESOLVED}");
     }
     Ok(out)
