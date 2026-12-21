@@ -1,0 +1,1 @@
+- On the live site, an evidence link from a child's opened report now puts a one-use value into the address it opens, and the next page keeps the report open only when that value matches. A typed address or a bookmark of a finding page whose load was stopped can no longer take the opening the link left behind.

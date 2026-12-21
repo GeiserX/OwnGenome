@@ -180,7 +180,7 @@
   // A page whose run state could not be read stays closed too (it fails closed), and names no role. Its results
   // may still be readable and counted below, so the text speaks of the state only.
   var UNREAD_TEXT = "This page could not read this run's state, so it keeps its results closed.";
-  var TRANSFER = 'og-report-opening', NONCE = 'og-report-opening:';
+  var TRANSFER = 'og-report-opening', NONCE = 'og-report-opening:', CARRIED = 'og-opening';
   var livePerson = document.body.classList.contains('page-person') && root.getAttribute('data-mode') === 'live';
   var snapshot = null;
   var findingPath = /\/finding\//.test(location.pathname) ? location.pathname : null;
@@ -193,14 +193,25 @@
   // The opening ticket of the navigation that replaced the last document (transfer below): read and removed at
   // once, before any network load, and valid only for this navigation (its one-use nonce in window.name). A ticket
   // names the kind of navigation it was handed out for, so a reload or Back to a page whose own load was stopped
-  // before this script ran cannot take a link's ticket.
-  var ticket = null;
+  // before this script ran cannot take a link's ticket. A link's ticket also needs its nonce in the address the
+  // link opened (?og-opening=), so a typed address or a bookmark cannot take it either. That parameter leaves the
+  // address at once, whether or not a ticket takes it.
+  var ticket = null, carried = null;
+  try {
+    var params = new URLSearchParams(location.search);
+    carried = params.get(CARRIED);
+    if (carried !== null) {
+      params.delete(CARRIED);
+      var rest = params.toString();
+      history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    }
+  } catch (e) { carried = null; }
   try {
     var text = sessionStorage.getItem(TRANSFER), t = text ? JSON.parse(text) : null;
     sessionStorage.removeItem(TRANSFER);
     if (window.name.indexOf(NONCE) === 0) {
       var arrived = (performance.getEntriesByType('navigation')[0] || {}).type;
-      if (t && typeof t.nonce === 'string' && window.name === NONCE + t.nonce && t.kind === arrived && t.path === location.pathname) { ticket = t; }
+      if (t && typeof t.nonce === 'string' && window.name === NONCE + t.nonce && t.kind === arrived && (t.kind === 'reload' || carried === t.nonce) && t.path === location.pathname) { ticket = t; }
       window.name = t && typeof t.name === 'string' ? t.name : '';
     }
   } catch (e) { ticket = null; }
@@ -447,7 +458,10 @@
       window.name = NONCE + nonce;
       if (!handed) { window.addEventListener('beforeunload', takeBack); }
       handed = { nonce: nonce, name: name, starts: 0 };
-      if (reload) { location.reload(); } else if (to) { location.assign(to.pathname + to.search + to.hash); } else { location.replace(target); }
+      // A link or a replace carries the nonce in the address it opens; a reload keeps its own address.
+      var u = new URL(to ? to.pathname + to.search + to.hash : target, location.href);
+      u.searchParams.set(CARRIED, nonce);
+      if (reload) { location.reload(); } else if (to) { location.assign(u.pathname + u.search + u.hash); } else { location.replace(u.pathname + u.search); }
     });
   }
   function consume(rec) {
