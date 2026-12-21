@@ -47,6 +47,8 @@ const MAX_D: usize = 2000;
 const MAX_ALTS: usize = 24;
 /// The most choices the check orders against `R` in one file.
 const MAX_CHOICES: usize = 200;
+/// The most orderings of `E` one file keeps open across cars.
+const MAX_OPEN: usize = 64;
 /// The single line that stands for a file that does not exist.
 const ABSENT: &[u8] = b"\0og golden-claims: no such file\0";
 /// The most lines and bytes per line one report quotes.
@@ -345,16 +347,15 @@ struct Contest {
     car_text: Vec<Line>,
 }
 
-/// Replays car `car`'s change, `o` to `b`, on `e`; picks each free order to
-/// fit `r` best.
+/// Replays car `car`'s change, `o` to `b`, on `e`; leaves each free order
+/// open as a choice.
 fn apply_car(
     e: &Doc,
     o: &[Line],
     b: &[Line],
     car: usize,
-    r: &[Line],
     opaque: bool,
-) -> (Doc, Vec<Contest>) {
+) -> (Vec<Piece>, Vec<Contest>) {
     let bit = 1u64 << car;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut contests = Vec::new();
@@ -449,7 +450,42 @@ fn apply_car(
     }
     copy(&mut fixed, (pos_a, e.lines.len()));
     pieces.push(Piece::Fixed(fixed));
-    (choose(pieces, r), contests)
+    (pieces, contests)
+}
+
+/// Every ordering the pieces allow, or `None` when there are more than
+/// `MAX_OPEN`.
+fn expand(pieces: &[Piece]) -> Option<Vec<Doc>> {
+    let mut docs = vec![Doc::default()];
+    for p in pieces {
+        let alts = match p {
+            Piece::Fixed(f) => std::slice::from_ref(f),
+            Piece::Choice(alts) => alts.as_slice(),
+        };
+        if docs.len() * alts.len() > MAX_OPEN {
+            return None;
+        }
+        let mut next = Vec::new();
+        for d in &docs {
+            for part in alts {
+                let mut x = d.clone();
+                x.lines.extend(part.lines.iter().cloned());
+                x.by.extend(&part.by);
+                x.contested.extend(&part.contested);
+                next.push(x);
+            }
+        }
+        docs = next;
+    }
+    Some(docs)
+}
+
+/// How far `d` is from `r`: the lines a diff deletes and inserts.
+fn cost(d: &Doc, r: &[Line]) -> usize {
+    diff(&d.lines, r)
+        .iter()
+        .map(|e| (e.e - e.s) + (e.be - e.bs))
+        .sum()
 }
 
 fn mark_contested(doc: &mut Doc, n: usize) {
@@ -500,18 +536,12 @@ fn choose(pieces: Vec<Piece>, r: &[Line]) -> Doc {
         d
     };
     if n_choices > 0 && n_choices <= MAX_CHOICES {
-        let cost = |d: &Doc| {
-            diff(&d.lines, r)
-                .iter()
-                .map(|e| (e.e - e.s) + (e.be - e.bs))
-                .sum::<usize>()
-        };
         for (i, piece) in pieces.iter().enumerate() {
             let Piece::Choice(alts) = piece else { continue };
             let mut best = (usize::MAX, 0);
             for k in 0..alts.len() {
                 pick[i] = k;
-                let c = cost(&join(&pick));
+                let c = cost(&join(&pick), r);
                 if c < best.0 {
                     best = (c, k);
                 }
@@ -608,7 +638,10 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
     }
     let r = lines(read(regen, rel)?.as_deref());
     let mut res = FileResult::default();
-    let mut had_contest = false;
+    // Each ordering of `E` still open, with the contests met on the way to
+    // it. A free order is fixed only after every car has replayed, so a
+    // later car's edit cannot make an early pick wrong.
+    let mut open: Vec<(Doc, Vec<(usize, Contest)>)> = vec![(e, Vec::new())];
     for (i, car) in cars.iter().enumerate() {
         let o = lines(read(&car.base, rel)?.as_deref());
         let b = lines(read(&car.head, rel)?.as_deref());
@@ -616,14 +649,34 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
             continue;
         }
         res.cars |= 1 << i;
-        let (next, contests) = apply_car(&e, &o, &b, i, &r, rel.ends_with(".sha256"));
-        for c in contests {
-            had_contest = true;
-            let mut met = names(c.met, cars);
-            if c.met_main {
-                met.push("main".into());
+        let mut next = Vec::new();
+        for (e, met) in &open {
+            let (pieces, contests) = apply_car(e, &o, &b, i, rel.ends_with(".sha256"));
+            let mut met = met.clone();
+            met.extend(contests.into_iter().map(|c| (i, c)));
+            match expand(&pieces) {
+                Some(docs) => docs.into_iter().for_each(|d| next.push((d, met.clone()))),
+                None => next.push((choose(pieces, &r), met)),
             }
-            res.problems.push(json!({
+        }
+        if next.len() > MAX_OPEN {
+            next.sort_by_key(|(d, met)| (!met.is_empty(), cost(d, &r)));
+            next.truncate(MAX_OPEN);
+        }
+        open = next;
+    }
+    let (e, met) = open
+        .into_iter()
+        .min_by_key(|(d, met)| (!met.is_empty(), cost(d, &r)))
+        .unwrap_or_default();
+    let had_contest = !met.is_empty();
+    for (i, c) in met {
+        let car = &cars[i];
+        let mut met = names(c.met, cars);
+        if c.met_main {
+            met.push("main".into());
+        }
+        res.problems.push(json!({
                 "kind": "contested",
                 "why": "the car changes lines that main or an earlier car also changed, and the two changes cannot be combined line by line",
                 "car": car.name,
@@ -632,8 +685,6 @@ fn check_file(main: &Path, regen: &Path, cars: &[Car], rel: &str) -> Result<File
                 "theirs": quote(&c.theirs),
                 "car_text": quote(&c.car_text),
             }));
-        }
-        e = next;
     }
     if !had_contest && !e.contested.contains(&true) && e.lines != [ABSENT.to_vec()] {
         res.expected = Some(e.lines.concat());
@@ -1143,6 +1194,28 @@ mod self_test {
                 regen: Some("1a1c\n"),
                 want: &["contested"],
             },
+            p(
+                "two insertions at one point, then a later car edits the line: order fits R",
+                Some("pq\n"),
+                vec![
+                    (Some("pq\n"), Some("pXq\n")),
+                    (Some("pq\n"), Some("pYq\n")),
+                    (Some("pq\n"), Some("Pq\n")),
+                ],
+                Some("PYXq\n"),
+                &[],
+            ),
+            p(
+                "two inserted lines at one point, then a later car edits a line beside them",
+                Some("a\nb\n"),
+                vec![
+                    (Some("a\nb\n"), Some("a\nX\nb\n")),
+                    (Some("a\nb\n"), Some("a\nY\nb\n")),
+                    (Some("a\nb\n"), Some("A\nb\n")),
+                ],
+                Some("A\nY\nX\nb\n"),
+                &[],
+            ),
         ]
     }
 
