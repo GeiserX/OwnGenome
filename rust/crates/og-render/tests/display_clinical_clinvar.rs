@@ -668,3 +668,23 @@ fn a_hit_list_cut_at_50_says_how_many_more_and_where() {
         "{text}"
     );
 }
+
+/// The ClinVar card says what the screen covers: zero hits is not an
+/// all-clear, and a hit is not a diagnosis.
+#[test]
+fn the_clinvar_card_states_what_the_screen_covers() {
+    let none = r#""clinvar": {"title": "ClinVar screen", "state": "ok", "data": {
+        "count": 0, "by_stars": {"4": 0, "3": 0, "2": 0, "1": 0, "0": 0}, "hits": []}}"#;
+    for sections in [clinvar(None), none.to_owned()] {
+        for report in reports(&sections) {
+            for want in [
+                "No hit is not an all-clear",
+                "only the small variants (single bases and short insertions or deletions) that ClinVar lists",
+                "structural variants, repeat expansions, variants ClinVar does not list",
+                "A hit needs clinical confirmation",
+            ] {
+                assert!(report.contains(want), "{want} not in {report}");
+            }
+        }
+    }
+}
