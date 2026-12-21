@@ -615,12 +615,16 @@ pub fn mito(c: &Ctx<'_>) -> Out {
                 .map(|(a, _)| *a)
                 .collect::<Vec<_>>()
                 .join(",");
-            polyc.push(
-                Obj::new()
-                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
-                    .set("af", round(af, 3))
-                    .val(),
-            );
+            let mut entry = Obj::new()
+                .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
+                .set("af", round(af, 3));
+            // A base change inside the tract (m.16189T>C) is not a length
+            // variant: it is listed with the tract calls, as artefact-prone,
+            // and named for what it is.
+            if polyc_alts.iter().all(|(a, _)| n_chars(a) == n_chars(&r[3])) {
+                entry.put("substitution", Value::Bool(true));
+            }
+            polyc.push(entry.val());
         }
     }
     let contamination_note = contamination_note(c, &p)?;
