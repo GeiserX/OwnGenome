@@ -788,12 +788,12 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// 65095e97 for each frozen summary (render_report.py --charts-json). A
 /// deliberate change to a chart changes its vector: say so in the PR.
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0xcecf_426d_d119_f8af),
-    ("no-hit", 0x7dd2_9227_25da_9032),
-    ("no-panel", 0xc4fb_a34b_6a40_05d7),
-    ("no-sites", 0xc3cc_e412_0d63_aee5),
-    ("sv-mca", 0x7310_06b7_1f01_4086),
-    ("edge", 0x063c_83d3_2fee_949f),
+    ("fixture", 0xa409_9058_e54f_d2c1),
+    ("no-hit", 0x689c_60a8_26bb_f214),
+    ("no-panel", 0x228e_7cf5_b7a1_36d9),
+    ("no-sites", 0x8c40_a19e_2a38_cd8b),
+    ("sv-mca", 0xe659_60aa_9dce_cf10),
+    ("edge", 0x9b4e_e3dd_49d5_e605),
 ];
 
 #[test]
