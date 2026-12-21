@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-13 11:46 UTC",
+ "generated_utc": "2026-12-21 14:06 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -114,6 +114,7 @@
        "gq": 40,
        "dp": 30,
        "ad": "15,15",
+       "acmg_phenotype": "MUTYH-associated polyposis",
        "genotype": "het"
       },
       {
@@ -128,6 +129,7 @@
        "gq": 50,
        "dp": 30,
        "ad": "28,2",
+       "acmg_phenotype": "Lynch syndrome",
        "genotype": "het"
       }
      ],
@@ -154,6 +156,7 @@
        "gq": null,
        "dp": null,
        "ad": null,
+       "acmg_phenotype": "hypertrophic cardiomyopathy",
        "genotype": "het",
        "source": "HIGH impact",
        "reason": "No genotype quality or read depth. Confirm with clinical testing"
@@ -170,6 +173,7 @@
        "gq": 12,
        "dp": 5,
        "ad": "3,4",
+       "acmg_phenotype": "hereditary hemochromatosis",
        "genotype": "hom",
        "rule_condition": "HFE is reported only for \"HFE p.C282Y homozygotes only\" (ACMG SF v3.3 Table 1): this predicted loss-of-function call is not a homozygous p.Cys282Tyr (NM_000410.4 c.845G>A)",
        "source": "HIGH impact",
