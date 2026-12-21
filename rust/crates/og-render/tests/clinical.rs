@@ -1592,3 +1592,18 @@ fn a_not_reported_mechanism_note_is_visible_in_apart_lines() {
         ]
     );
 }
+
+#[test]
+fn a_last_exon_high_impact_row_says_it_may_escape_decay() {
+    let sfv = pycompat::json::loads(
+        r#"{"clinvar_hits": [], "high_impact": [{"gene": "BRCA2", "variant": "chr13:1 C>T",
+            "genotype": "het", "consequence": "stop_gained", "last_exon": true}]}"#,
+    )
+    .unwrap();
+    let rows = og_render::sections::acmg_sf::rows(&D::new(&sfv, "acmg_sf"), false).unwrap();
+    assert_eq!(
+        rows[0].3,
+        "VEP prediction for review: stop_gained; in the last exon: it may escape \
+         nonsense-mediated decay, so loss of function is not certain"
+    );
+}
