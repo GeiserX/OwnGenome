@@ -15,7 +15,9 @@
 #     commands from both launchers, on a phased variant-only VCF and a gVCF
 #     with reference blocks at two markers, keep the reference blocks and
 #     write the phased call with its PS; a primary '|' call without PS is not
-#     read-backed phase, so the companion's unphased call stays.
+#     read-backed phase, so the companion's unphased call stays;
+#   - a bt_phased.tsv that an earlier run left in the step's folder is not
+#     laid over the VCF of a run without a companion.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -160,6 +162,20 @@ else
     check "scripts/41-bloodtype.sh" "${D}/sh_norm.vcf.gz"
   else
     fail "scripts/41-bloodtype.sh: its bcftools commands failed: $(tail -3 "${D}/sh.log")"
+  fi
+
+  # A run without a companion, in a folder where an earlier run left
+  # bt_phased.tsv (its normalization failed before the cleanup): the stale
+  # phase must not reach this run's VCF, which is read as written.
+  mkdir -p "${D}/w2"
+  printf 'chrT\t520\t%s\t%s\t0|1\t520\n' "$R520" "$A520" > "${D}/w2/bt_phased.tsv"
+  if bash -euo pipefail -c "$NORM_PROG" _ "${D}/markers.tsv" "${D}/companion/c.g.vcf.gz" "${D}/ref.fa" "${D}/w2" "${D}/sh_stale.vcf.gz" \
+       "$WINDOWS_AWK" "$MERGE_AWK" "$CONTIG_AWK" "$DECLARE_AWK" "" no "$PHASE_AWK" > "${D}/stale.log" 2>&1; then
+    out=$(bcftools view -H -i 'POS == 520' "${D}/sh_stale.vcf.gz" 2>&1 | cut -f9,10 | tr '\t' ' ' || true)
+    if [ "$out" = "GT:DP 0/1:30" ]; then pass "scripts/41-bloodtype.sh: a stale bt_phased.tsv is not laid over a run without a companion"
+    else fail "scripts/41-bloodtype.sh: a stale bt_phased.tsv phased the call at 520 of a run without a companion: got '${out}', want 'GT:DP 0/1:30'"; fi
+  else
+    fail "scripts/41-bloodtype.sh: a run without a companion failed: $(tail -3 "${D}/stale.log")"
   fi
 
   # the BLOODTYPE process: its script block in a task folder, a fake og
