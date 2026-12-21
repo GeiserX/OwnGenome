@@ -357,8 +357,10 @@ pub const MITO_DELETION_NOTE: &str = "A single large mtDNA deletion is often fou
 pub const MITO_COPIES_NOTE: &str = "mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read \
     counts of the BAM index, for a whole-genome BAM. Step 20 run as an exome (MODEL_TYPE=WES) \
     gives none; an exome run without it can pass the read floor and still get a number, which \
-    means nothing for an exome. It depends on the tissue and the library, so it compares \
-    samples of one kind only.";
+    means nothing for an exome. Reads per base are a read-count proxy for depth: they hold only \
+    when the chrM and autosomal reads have about the same aligned length, as in a short-read \
+    library, and the number is not valid for a long-read BAM. It depends on the tissue and the \
+    library, so it compares samples of one kind only.";
 pub const VIEWER_NOTE: &str = "    <p class=\"viewer\">The Viewer column opens the reads at each row in the genome \
     viewer on this computer (start it first: scripts/owngenome-view.sh &lt;sample&gt;, \
     docs/viewer.md).</p>";
