@@ -103,7 +103,16 @@ pub struct Site {
     pub weak: String,
     /// The phase of the call, when the VCF gives one.
     pub phase: Option<Phase>,
+    /// Why a called genotype needs confirmation by another method
+    /// ([`ARRAY_CALL`] or [`NO_READ_QUALITY`]), `None` when it does not.
+    pub unverified: Option<&'static str>,
 }
+
+/// A call from a genotyping array VCF (`og_clinvar::array_source`): an
+/// array's rare-variant calls are often false positives.
+pub const ARRAY_CALL: &str = "genotyping array call";
+/// A call with neither GQ nor DP: nothing says how well reads support it.
+pub const NO_READ_QUALITY: &str = "no read quality (no GQ or DP)";
 
 impl Site {
     fn new(row: Marker) -> Site {
@@ -115,6 +124,7 @@ impl Site {
             note: String::new(),
             weak: String::new(),
             phase: None,
+            unverified: None,
         }
     }
 }
@@ -217,6 +227,8 @@ struct Reading {
     /// Why the call is weak, empty when it is not.
     weak: String,
     phase: Option<Phase>,
+    /// The call has neither GQ nor DP.
+    no_quality: bool,
 }
 
 impl Reading {
@@ -229,6 +241,7 @@ impl Reading {
             alts: BTreeMap::new(),
             weak: String::new(),
             phase: None,
+            no_quality: false,
         }
     }
 }
@@ -296,6 +309,11 @@ impl Quality {
     /// but `PASS`): read like a failed site FILTER.
     fn failed_ft(&self) -> Option<&str> {
         self.ft.as_deref().filter(|ft| *ft != "PASS")
+    }
+
+    /// Neither GQ nor DP: the call's support is not known.
+    fn no_quality(&self) -> bool {
+        self.gq.is_none() && self.dp.is_none()
     }
 
     /// Why a call with this quality is weak, empty when it is not.
@@ -411,6 +429,7 @@ impl Evidence {
             alts: BTreeMap::new(),
             weak: worst.weak(),
             phase: None,
+            no_quality: worst.no_quality(),
         })
     }
 
@@ -454,6 +473,8 @@ impl Evidence {
             } else {
                 None
             };
+            site.unverified =
+                (b.status == Status::Called && b.no_quality).then_some(NO_READ_QUALITY);
             site.note = if b.status == Status::Called {
                 let others = self.others.into_iter().filter(|o| *o != b.note);
                 std::iter::once(b.note.clone())
@@ -515,6 +536,7 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
         alts: BTreeMap::new(),
         weak: quality.weak(),
         phase: None,
+        no_quality: quality.no_quality(),
     }
 }
 
@@ -837,6 +859,7 @@ fn read_record(
         alts: called_alts,
         weak: quality.weak(),
         phase,
+        no_quality: quality.no_quality(),
     })
 }
 
@@ -853,6 +876,7 @@ pub fn read_vcf(path: &str, markers: Sites) -> Result<(Genotyped, Access), Error
             apply_record(line, &by_pos, &sites, &mut ev, Some(*pos));
         }
         settle(&mut sites, ev);
+        mark_array(&mut sites, path)?;
         return Ok((sites, Access::Index));
     }
     let mut lines = og_io::Lines::new(
@@ -860,6 +884,7 @@ pub fn read_vcf(path: &str, markers: Sites) -> Result<(Genotyped, Access), Error
         og_io::Utf8::Replace,
     );
     let mut header = false;
+    let mut array = false;
     let mut line = String::new();
     while lines
         .read_line(&mut line)
@@ -867,6 +892,7 @@ pub fn read_vcf(path: &str, markers: Sites) -> Result<(Genotyped, Access), Error
     {
         let l = line.strip_suffix('\n').unwrap_or(&line);
         if l.starts_with("##") {
+            array |= og_clinvar::array_source(l);
             continue;
         }
         if l.starts_with("#CHROM") {
@@ -877,12 +903,48 @@ pub fn read_vcf(path: &str, markers: Sites) -> Result<(Genotyped, Access), Error
         apply_record(l, &by_pos, &sites, &mut ev, None);
     }
     settle(&mut sites, ev);
+    if array {
+        array_calls(&mut sites);
+    }
     if !header {
         return Err(Error(format!(
             "{path} has no #CHROM header line: not a VCF"
         )));
     }
     Ok((sites, Access::Stream))
+}
+
+/// Marks every called site of a genotyping array VCF: its header lines up
+/// to `#CHROM` name the array source.
+fn mark_array(sites: &mut Genotyped, path: &str) -> Result<(), Error> {
+    let mut lines = og_io::Lines::new(
+        og_io::open(path).map_err(|e| Error::io(&e, path))?,
+        og_io::Utf8::Replace,
+    );
+    let mut line = String::new();
+    while lines
+        .read_line(&mut line)
+        .map_err(|e| Error::io(&e, path))?
+    {
+        let l = line.strip_suffix('\n').unwrap_or(&line);
+        if !l.starts_with("##") {
+            break;
+        }
+        if og_clinvar::array_source(l) {
+            array_calls(sites);
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Every called site of an array VCF needs confirmation.
+fn array_calls(sites: &mut Genotyped) {
+    for s in sites.values_mut() {
+        if s.status == Status::Called {
+            s.unverified = Some(ARRAY_CALL);
+        }
+    }
 }
 
 /// Each site takes what its records said.
