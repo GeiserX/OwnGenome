@@ -1,0 +1,1 @@
+- The telomere-content note of the report and the telomere docs now ask to compare only with samples of a similar age from the same specimen type, library preparation and sequencing batch or lab; a shared sequencing platform alone, which they asked for before, is not enough.
