@@ -21,7 +21,7 @@
 #       or (($f | test("-(cp315-cp315|cp3[0-9]+-abi3)-"))
 #         and ($f | test("manylinux[^-]*_(x86_64|aarch64)\\.whl$"))))
 #     | .digests.sha256' | sort
-# (replace cp315 with the new Python's tag). Resolved on 2026-12-15.
+# (replace cp315 with the new Python's tag). Resolved on 2026-12-21.
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
 jinja2==3.1.6 \
@@ -44,8 +44,8 @@ tomli==2.5.0 \
     --hash=sha256:32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b \
     --hash=sha256:752e8b1aa6a4367ef8bf6a1a1e005540f7ed055ba36d7193796812ca5404eb52 \
     --hash=sha256:c47300f9bf791808f77d82747691c4bb09cb14bdf3060cca99b42cdc4361d5a7
-zensical-ui==0.0.45 \
-    --hash=sha256:281ec055651e3cf47ea8a6fb6cbe5772823a03352d0956829bf677dd77760ca2
-zensical==0.1.6 \
-    --hash=sha256:dd08fdc77e537b7453af7f219f316d0f252adb566b911d3b344eb25348ce2a9c \
-    --hash=sha256:e1a4f3f0e8a62c05ac88d821f6646d8011721bb49f07b0ecad5fbbbefec65dc0
+zensical-ui==0.0.46 \
+    --hash=sha256:fcd32f439e61b19e4afcfc18ddc93824923dc1a7ee55257c6e29d21b8c08294d
+zensical==0.1.7 \
+    --hash=sha256:332bfc6915940a806b80c23082b6fadcecdbadcfc7b08d8f3626b07121969877 \
+    --hash=sha256:f8179a46f1ff18db1425f517bfa579948d7c17adbc7a89440c597f5415eb329f
