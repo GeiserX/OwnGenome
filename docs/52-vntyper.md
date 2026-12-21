@@ -62,11 +62,11 @@ These are repeated runs of 42 samples, not independent tests, and they are exome
 
 | File | Contents |
 |---|---|
-| `vntyper/${SAMPLE}_vntyper.tsv` | `metric`, `value`: `status`, `confidence`, `variant`, `flag`, `alt_depth`, `region_depth`, `depth_score`, `vntr_mean_depth`, `vntr_uncovered_pct`, `coverage_qc`, `sensitivity`, `message`, `advice` |
+| `vntyper/${SAMPLE}_vntyper.tsv` | `metric`, `value`: `status`, `confidence`, `variant`, `naming_tier`, `naming_flags`, `ambiguity_interval`, `flag`, `alt_depth`, `region_depth`, `depth_score`, `vntr_mean_depth`, `vntr_uncovered_pct`, `coverage_qc`, `sensitivity`, `message`, `advice` |
 | `vntyper/${SAMPLE}_vntyper.log` | VNtyper's console output |
 | `vntyper/run/` | VNtyper's own folder: `summary_report.html` (with an IGV view of the reads), `kestrel/`, `coverage/`, `pipeline.log`, `pipeline_summary.json` |
 
-Both reports have a MUC1 VNTR section with the result, the variant and its confidence, VNtyper's coverage check, the sensitivity line and the advice. Without a positive, possible or negative reading, the reports list MUC1 VNTR frameshifts under what the pipeline did not assess.
+Both reports have a MUC1 VNTR section with the result, the variant and its confidence, VNtyper's coverage check, the sensitivity line and the advice. Kestrel's confidence grades the detection of a frameshift, not its name. VNtyper 2.0.50 grades the name on its own (`Nomenclature_Tier`): tier A needs two callers, and this step runs Kestrel alone. So the reports show the name as a candidate, with VNtyper's naming tier, its flags and the ambiguity interval, and Kestrel's detection confidence on a separate line. A tier C call has no resolved name. A table from an older VNtyper has no naming tier, and the name is still shown as a candidate. Without a positive, possible or negative reading, the reports list MUC1 VNTR frameshifts under what the pipeline did not assess.
 
 ## Runtime
 
