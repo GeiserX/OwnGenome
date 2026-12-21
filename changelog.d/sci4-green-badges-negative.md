@@ -1,0 +1,1 @@
+- The HTML report no longer shows a green badge for a VNtyper (MUC1) negative, which does not rule out ADTKD-MUC1, or for a "Complete" status: the negative is gray and "Complete" uses the neutral state colour, as the report already does for its other step badges.
