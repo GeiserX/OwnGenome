@@ -125,7 +125,7 @@ if [ "$NOREC" -gt 0 ]; then
 fi
 check "the step prints the tally" has '^Y-STR markers: [0-9]+ high, [0-9]+ low, [0-9]+ no call, [0-9]+ not callable$' "$(cat "$STEP_LOG")"
 CSV="${G}/${H}/y_str/${H}_y_str.csv"
-check_eq "CSV: header and a row per marker" "$(head -n 1 "$CSV" 2>/dev/null)/$(awk 'END {print NR}' "$CSV" 2>/dev/null)" "marker,value,confidence/112"
+check_eq "CSV: header and a row per marker" "$(head -n 1 "$CSV" 2>/dev/null)/$(awk 'END {print NR}' "$CSV" 2>/dev/null)" "marker,value,confidence,scale/112"
 check_eq "CSV and table agree on DYS393" "$(awk -F, '$1 == "DYS393" {print $2}' "$CSV" 2>/dev/null)" "$(col "$H" DYS393 count)"
 check_eq "DYS393 is called high" "$(col "$H" DYS393 confidence)" high
 

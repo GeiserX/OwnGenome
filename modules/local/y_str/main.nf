@@ -10,7 +10,8 @@
     assets/ystr_panel.tsv, HipSTR genotypes those chrY regions, and og y
     str-report writes the table in
     FamilyTreeDNA's order and its CSV. Multi-copy markers and repeats
-    longer than the reads can span are listed as not callable.
+    longer than the reads can span (og bam read-length: the longest of
+    the BAM's first primary reads) are listed as not callable.
 
     Equivalent to: scripts/45-y-str.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -43,8 +44,9 @@ process Y_STR {
     HipSTR --bams ${bam} --fasta ${reference} --regions regions.bed --str-vcf ${meta.id}_y_str.vcf.gz \\
         --bam-samps ${meta.id} --bam-libs ${meta.id} --haploid-chrs chrY --def-stutter-model --min-reads 5 \\
         --max-str-len 150 --output-filters --log ${meta.id}_y_str.log
+    read_length=\$(og bam read-length ${bam})
     og y str-report --panel ${panel} --vcf ${meta.id}_y_str.vcf.gz --log ${meta.id}_y_str.log \\
-        --tsv ${meta.id}_y_str.tsv --csv ${meta.id}_y_str.csv
+        --tsv ${meta.id}_y_str.tsv --csv ${meta.id}_y_str.csv --read-length \$read_length
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -55,7 +57,7 @@ process Y_STR {
     stub:
     """
     printf 'order\\tpanel\\tmarker\\tcount\\tconfidence\\treads\\tstutter_reads\\tflank_indel_reads\\tq\\tnote\\n1\\tY-12\\tDYS393\\t\\tno call\\t\\t\\t\\t\\tstub\\n' > ${meta.id}_y_str.tsv
-    printf 'marker,value,confidence\\nDYS393,,no call\\n' > ${meta.id}_y_str.csv
+    printf 'marker,value,confidence,scale\\nDYS393,,no call,\\n' > ${meta.id}_y_str.csv
     touch ${meta.id}_y_str.vcf.gz ${meta.id}_y_str.log
 
     cat <<-END_VERSIONS > versions.yml

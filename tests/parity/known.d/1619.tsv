@@ -1,0 +1,5 @@
+y-str-report	calls	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	empty-log	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	log	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	plain-vcf	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	read-length-250	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
