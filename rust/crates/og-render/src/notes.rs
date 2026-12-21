@@ -45,8 +45,9 @@ pub const TRAITS_NOTE: &str = "Each reading is what the cited studies found on a
     says how.";
 pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the \
     gene ranks high on these symptoms together with its variants' scores, not that its \
-    variant is damaging or causes them (read the variant score and ACMG class), and an \
-    empty or low list does not rule a genetic cause out. Coding and splice variants only \
+    variant is damaging or causes them (judge the variant by its ACMG class: the \
+    variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its \
+    variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only \
     (docs/48-exomiser.md).";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group resembles it on these axes, which neither shows nor rules out that you descend from \

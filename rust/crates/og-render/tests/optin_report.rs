@@ -588,6 +588,11 @@ fn the_exomiser_section_in_both_reports() {
     let card = frame_of(&page, "exomiser");
     assert_eq!(card.matches("<tr>").count(), 1 + 4, "{card}");
     assert!(card.contains("Brachydactyly (HP:0001156)") && card.contains("not a diagnosis"));
+    // variant_score is Exomiser's gene-level score, not one variant's.
+    assert!(
+        card.contains("EXOMISER_GENE_VARIANT_SCORE, repeated on each of its variants"),
+        "{card}"
+    );
     // The Viewer cell opens every position of the first chromosome a
     // variant names.
     assert_eq!(

@@ -1,0 +1,1 @@
+- The Exomiser notes, docs and demo now say the variant score shown is the gene's (`variant_score` holds Exomiser's `EXOMISER_GENE_VARIANT_SCORE`, repeated on each of the gene's rows), not one variant's own score, and point to the ACMG class to judge a variant.
