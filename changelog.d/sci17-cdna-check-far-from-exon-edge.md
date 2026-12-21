@@ -1,0 +1,1 @@
+- The cDNA read check (`og cdna check`, step 06 and CPSR) no longer says `clear` for a hit inside an exon that lies further from every exon edge than a read through it can reach with a 10-base clip. No read there can show a junction, cDNA or not, so the hit is `not_checked` with the distance in the note.
