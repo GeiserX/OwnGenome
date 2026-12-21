@@ -358,7 +358,8 @@ fn the_vntyper_section_in_both_reports() {
         "{card}"
     );
     let (_, page) = both(&vntyper("negative"));
-    assert!(frame_of(&page, "vntyper").contains("badge-green\">negative<"));
+    // A negative does not rule out ADTKD-MUC1: gray, never green.
+    assert!(frame_of(&page, "vntyper").contains("badge-gray\">negative<"));
     // A candidate below VNtyper's reporting floor: still negative, never green.
     let sub = vntyper("negative").replace("\"Not flagged\"", "\"subthreshold candidate\"");
     let (_, page) = both(&sub);
