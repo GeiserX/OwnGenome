@@ -62,8 +62,8 @@ TXT=$(cat "${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.txt" 2>/dev/null)
 grep -A 12 '^## Mitochondrial Variants' <<< "$TXT" | head -n 20
 check "the report counts heteroplasmy outside the poly-C tracts" \
   has '^  Heteroplasmic \(AF 0\.05 to 0\.95, outside the D-loop poly-C tracts\): [0-9]+$' "$TXT"
-check "the report has the poly-C tract count" \
-  has '^  Length heteroplasmy in the D-loop poly-C tracts \(m\.303-315, m\.16184-16193; common, usually technical\): [0-9]+$' "$TXT"
+check "the report has the poly-C tract count (a substitution in a tract renames the line)" \
+  has '^  (Length heteroplasmy in the D-loop poly-C tracts \(m\.303-315, m\.16184-16193; common, usually technical\)|Calls in the D-loop poly-C tracts \(m\.303-315, m\.16184-16193; length variants and substitutions, common and artefact-prone\)): [0-9]+$' "$TXT"
 check "the report names the annotation and both sources" \
   has "^  Annotation \\(mito/${SAMPLE}_chrM_annotated\\.tsv\\): ClinVar clinvar_chr\\.vcf\\.gz \\([0-9]{4}-?[0-9]{2}-?[0-9]{2}\\); gnomAD gnomad\\.genomes\\.v3\\.1\\.sites\\.chrM\\.vcf\\.bgz\$" "$TXT"
 check "the report counts ClinVar P/LP chrM calls" has '^  ClinVar pathogenic or likely pathogenic: [0-9]+$' "$TXT"
