@@ -238,7 +238,7 @@ fn an_unknown_same_size_check_is_counted_as_not_assessed() {
 const GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short reads";
 
 /// An AnnotSV section with `rows` as its class 4-5 rows and `moved` as the
-/// rows step 05's rules moved to class 3, for a person of `sex`.
+/// rows step 05's rules set aside, for a person of `sex`.
 fn annotsv_as(sex: &str, rows: &[&str], moved: &[&str]) -> Summary {
     summary_as(
         sex,

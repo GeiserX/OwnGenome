@@ -180,7 +180,7 @@ fi
 # size or much larger (Benign_match), common status from the benign BEDs
 # (Clinical_common), and whether its read depth shows the
 # change (a Delly RDCN against the same sex- and PAR-aware normal copies as
-# above). The rule table moves to class 3 a call inside a coding tandem
+# above). The rule table sets aside (Review_status, AnnotSV's class kept) a call inside a coding tandem
 # repeat, the IG and TR loci or the MHC, one the depth contradicts, and one
 # whose gene symbol is a pseudogene's alias. How many callers saw it comes
 # from step 22's consensus, which the reports join when they are written.
@@ -203,4 +203,4 @@ echo "=== AnnotSV complete ==="
 echo "Input: ${INPUT_VCF}"
 echo "Results: ${TSV}"
 echo "Class 4-5 (pathogenic or likely pathogenic): ${N45} SVs in ${CLASS45}"
-echo "Their caller, exon-edge, population, depth and rule-table checks (ACMG_class after them): ${CHECKED}"
+echo "Their caller, exon-edge, population, depth and rule-table checks (Review_status: the calls they set aside): ${CHECKED}"

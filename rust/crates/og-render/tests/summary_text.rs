@@ -1778,7 +1778,7 @@ fn annotsv_reports_list_rule_downgrades_separately() {
             ],
         );
         for report in [txt, html] {
-            assert!(!report.contains("Moved to class 3"));
+            assert!(!report.contains("Set aside by step 05's rules"));
         }
     });
     put_annotsv_checked(&d, true);
@@ -1789,8 +1789,8 @@ fn annotsv_reports_list_rule_downgrades_separately() {
         has(
             html,
             &[
-                "<h3>Moved to class 3 by step 05's rules</h3>",
-                "<td>DEL 20:20000000-20450000</td><td>4</td><td>3</td><td>G9</td><td>ig_tr_locus</td>",
+                "<h3>Set aside by step 05's rules (not reclassified)</h3>",
+                "<td>DEL 20:20000000-20450000</td><td>4</td><td>G9</td><td>ig_tr_locus</td>",
                 "inside the IGFIX locus",
             ],
         );
