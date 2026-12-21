@@ -1,0 +1,1 @@
+- `og setup` again reuses a valid copy an older setup left behind when the downloads entry is a link to a wrong file outside the downloads folder and the server is down. The check of that entry removes it before it downloads again; the older copy now gets its own check in its place and moves back if it fails.

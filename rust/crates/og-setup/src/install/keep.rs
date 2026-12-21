@@ -269,6 +269,26 @@ pub fn adopt_with(
             );
             return;
         }
+        // The check can remove NEW: fetch deletes a wrong file outside the
+        // downloads folder before it downloads again, and that download can
+        // fail. OLD then gets its own check at NEW and goes back if it fails.
+        if has_url && std::fs::symlink_metadata(new).is_err() {
+            if mv(old, new, err) {
+                if verify(new) {
+                    let _ = writeln!(
+                        out,
+                        "  {new} failed its check and was removed; replaced it with {old}, left by an older setup, which passes."
+                    );
+                    return;
+                }
+                mv(new, old, err);
+            }
+            let _ = writeln!(
+                out,
+                "  [WARN] {new} failed its check and was removed, and {old}, left by an older setup, does not pass it there; {old} is not deleted."
+            );
+            return;
+        }
         let aside = format!("{new}.adopt");
         if has_url && mv(new, &aside, err) {
             if mv(old, new, err) {
