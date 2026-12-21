@@ -1,0 +1,1 @@
+- Step 49 no longer gives a CHIP gene a read-support limit of 35% VAF or more, as it did at about 11x and under: a call at that VAF reads `likely_germline` and is never counted, so the gene now reads `partly_covered` with no limit. The read-support line in the step log and the reports now says that the 35% cut also takes clones near the limit below about 25x.

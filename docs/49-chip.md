@@ -94,14 +94,14 @@ Each gene then gets a read-support limit: the smallest VAF at which a clone show
 
 A hotspot-only gene is the exception. Its counted changes can sit only at named codons (no truncating change counts, and every missense rule is a codon or an exact change: JAK2 V617F, SF3B1, SRSF2, U2AF1, GNB1, IDH1 and IDH2). So its assessed bases are the three bases of each hotspot codon, not its coding bases. Each hotspot codon gets its own limit and status over its three bases. The worst hotspot sets the gene's: the highest limit, none when one hotspot has none, and the worst status. A hotspot codon the coding sequence does not hold counts as three unread bases. So JAK2 read at 30x everywhere but shallow at V617F reads `too_shallow`.
 
-It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says.
+It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says. The 35% cut takes more: a call at a VAF of 35% or more reads `likely_germline` and is not counted, and a clone near the limit often shows that many reads with the change when the depth is low. With every base at one depth, a clone at the limit gives a counted call about 8 times in 10 at 25x and up, 7 in 10 at 20x, 6 in 10 at 15x and under 5 in 10 at 12x. At 11x and under, the limit itself is 35% or more, so the gene gets no limit.
 
 The status of each gene, over its assessed bases (its coding bases, or its hotspot codons' bases for a hotspot-only gene):
 
 | Status | Rule |
 |---|---|
-| `covered` | some VAF reaches 8 in 10; `detection_limit_vaf` holds it |
-| `partly_covered` | some assessed bases have 3 reads or more, but too few: no VAF reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough). No limit |
+| `covered` | some VAF under 35% reaches 8 in 10; `detection_limit_vaf` holds it |
+| `partly_covered` | some assessed bases have 3 reads or more, but too few: no VAF under 35% reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough, and so is every base at 10x). No limit |
 | `too_shallow` | no assessed base has 3 reads. No limit |
 | `not_on_reference` | none of its coding bases is on the reference |
 
