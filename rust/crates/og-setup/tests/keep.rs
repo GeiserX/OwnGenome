@@ -333,6 +333,126 @@ fn adopt_skips_when_old_and_new_share_dev_and_ino() {
     clear(&d);
 }
 
+/// The check of NEW is a real fetch. NEW is a downloads entry that links to
+/// a wrong file outside OG_DOWNLOADS, so fetch removes it before it
+/// downloads again, and the server is down. The valid copy an older setup
+/// left at OLD must still be adopted.
+#[test]
+fn adopt_tries_the_old_copy_when_the_check_removed_new() {
+    let d = scratch("adopt-removed-new");
+    let genome = d.join("genome");
+    let downloads = d.join("downloads");
+    let outside = d.join("outside");
+    for p in [&genome, &downloads, &outside] {
+        fs::create_dir_all(p).unwrap();
+    }
+    let old = genome.join("dbsnp.txt");
+    let new = downloads.join("dbsnp.txt");
+    let wrong = outside.join("dbsnp.txt");
+    fs::write(&old, "legacy dbsnp").unwrap();
+    fs::write(&wrong, "some other file").unwrap();
+    symlink(&wrong, &new).unwrap();
+    let sum = keep::sha256_of(b"legacy dbsnp");
+
+    let mut m = BTreeMap::new();
+    m.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
+    m.insert(
+        "OG_DOWNLOADS".to_owned(),
+        downloads.to_string_lossy().into_owned(),
+    );
+    m.insert("FETCH_TRIES".to_owned(), "1".to_owned());
+    m.insert("FETCH_WAIT".to_owned(), "0".to_owned());
+    let mut err = Vec::new();
+    let r = Run::new(
+        &root(),
+        Vars::from_map(m),
+        "./scripts/setup.sh",
+        &genome.to_string_lossy(),
+        false,
+        &mut err,
+    )
+    .unwrap_or_else(|c| panic!("Run::new exited {c}: {}", String::from_utf8_lossy(&err)));
+
+    let url = "http://127.0.0.1:1/dbsnp.txt";
+    let adopt = |out: &mut Vec<u8>, err: &mut Vec<u8>| {
+        keep::adopt(
+            &r,
+            &old.to_string_lossy(),
+            &new.to_string_lossy(),
+            Some(&keep::Check {
+                url,
+                sum: Some(("sha256", &sum)),
+            }),
+            out,
+            err,
+        );
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    adopt(&mut out, &mut err);
+    let out = String::from_utf8_lossy(&out);
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    let new_meta = fs::symlink_metadata(&new);
+    assert!(
+        new_meta.is_ok_and(|m| m.is_file()),
+        "NEW is not a plain file: {out}"
+    );
+    assert_eq!(fs::read_to_string(&new).unwrap(), "legacy dbsnp", "{out}");
+    assert!(!old.exists(), "OLD was not adopted: {out}");
+    assert_eq!(fs::read_to_string(&wrong).unwrap(), "some other file");
+    // Every caller fetches NEW next; the adopted copy passes with no server.
+    assert!(r.fetch(url, &new, "sha256", &sum, &mut io::sink()), "{out}");
+
+    // A wrong OLD goes back where it was, and NEW stays free for a download.
+    // The caller's fetch of NEW then fails: no unchecked file is used.
+    fs::write(&old, "a wrong legacy copy").unwrap();
+    fs::remove_file(&new).unwrap();
+    symlink(&wrong, &new).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    adopt(&mut out, &mut err);
+    let out = String::from_utf8_lossy(&out);
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        fs::read_to_string(&old).unwrap(),
+        "a wrong legacy copy",
+        "{out}"
+    );
+    assert!(fs::symlink_metadata(&new).is_err(), "{out}");
+    assert!(out.contains("[WARN]"), "{out}");
+    assert!(
+        !r.fetch(url, &new, "sha256", &sum, &mut io::sink()),
+        "{out}"
+    );
+    assert!(fs::symlink_metadata(&new).is_err(), "{out}");
+
+    // Both copies wrong, NEW a plain file in the downloads folder: neither
+    // moves or goes, and the caller's fetch refuses NEW.
+    fs::write(&new, "a wrong download").unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    adopt(&mut out, &mut err);
+    let out = String::from_utf8_lossy(&out);
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        fs::read_to_string(&old).unwrap(),
+        "a wrong legacy copy",
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&new).unwrap(),
+        "a wrong download",
+        "{out}"
+    );
+    assert!(
+        !r.fetch(url, &new, "sha256", &sum, &mut io::sink()),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&new).unwrap(),
+        "a wrong download",
+        "{out}"
+    );
+    clear(&d);
+}
+
 #[test]
 fn relative_og_downloads_resolves_against_cwd_not_stale_pwd() {
     let d = scratch("rel-dl");
