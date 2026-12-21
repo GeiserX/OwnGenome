@@ -1536,9 +1536,15 @@ fn a_near_or_renamed_deletion_keeps_its_unresolved_origin() {
         .find(|r| at(r, &["bkp5"]) == &Value::Int(8419))
         .cloned()
         .expect("the near row");
+    // Its own field: a reader older than `near_known` reads
+    // `origin_unresolved` on a deletion as the catalog deletion's.
     assert_eq!(
-        at(&near, &["origin_unresolved"]),
+        at(&near, &["near_origin_unresolved"]),
         &Value::Bool(true),
+        "{near:?}"
+    );
+    assert!(
+        matches!(&near, Value::Object(m) if !m.contains_key("origin_unresolved")),
         "{near:?}"
     );
     let span = "m.8420_13496del (5077 bp)";

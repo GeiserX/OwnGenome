@@ -1,0 +1,1 @@
+- A summary that marks an unnamed mtDNA deletion near a listed one as of unresolved origin now writes that flag as `near_origin_unresolved`. An older og-live reader no longer calls such a deletion a disease-associated observation; it ignores the new field. Current reports and og-live still show the unresolved-origin warning and the near-deletion review.
