@@ -2,7 +2,7 @@ system	phenotype	genotype	confidence	note
 ABO	not assessed	.	not assessed	no VCF record or BAM depth at any of its 5 sites on chr9
 RhD	not determined	.	not determined	needs the BAM: the common RhD-negative allele (RHD*01N.01) deletes the whole RHD gene, which a VCF does not show
 RhCE	not assessed	.	not assessed	no VCF record or BAM depth at any of its 2 sites on chr1
-Kell	not assessed	.	not assessed	no VCF record or BAM depth at any of its 60 sites on chr7
+Kell	not assessed	.	not assessed	no VCF record or BAM depth at any of its 61 sites on chr7
 Duffy	not assessed	.	not assessed	no VCF record or BAM depth at any of its 3 sites on chr1
 Kidd	not assessed	.	not assessed	no VCF record or BAM depth at any of its 41 sites on chr18
 MNS	not assessed	.	not assessed	no VCF record or BAM depth at any of its 2 sites on chr4
