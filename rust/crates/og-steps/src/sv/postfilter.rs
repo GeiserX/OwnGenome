@@ -27,8 +27,8 @@
 //!   with insufficient evidence reads `unknown`;
 //! - `Clinical_common_exact`: a common same-type copy loss or gain with
 //!   identical interval boundaries, used for secondary findings;
-//! - `AnnotSV_class`: AnnotSV's own class; `ACMG_class` is the class after
-//!   these checks;
+//! - `AnnotSV_class`: AnnotSV's own class; `ACMG_class` keeps it too, as
+//!   the checks never reclassify a call (see `Review_status`);
 //! - `Depth_support`: duphold's DHFFC (< 0.7 for a deletion) or DHBFC
 //!   (> 1.3 for a duplication), else for a Delly call over 1,000 bp its
 //!   RDCN by the same rule `og sv add-callers` applies
@@ -36,9 +36,14 @@
 //!   call it adds. A Delly call over 1,000 bp with no RDCN value (a VCF not
 //!   written by Delly 2.x) reads `unknown`. A Manta deletion of 1 Mb or
 //!   more whose DHFFC passes reads `no` when DHBFC and DHFC both read at
-//!   least 0.8 (`whole_call_depth_normal`). `no` moves the call to class 3;
+//!   least 0.8 (`whole_call_depth_normal`). `no` sets the call aside;
 //! - `Rule`, `Rule_detail`: the region rules of `--rules`
-//!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired.
+//!   (`assets/sv_rule_regions.tsv`) and the depth rule that fired;
+//! - `Review_status`: `set aside: <rules>` when a rule doubts the call or
+//!   its region, empty otherwise. A set-aside call keeps AnnotSV's class:
+//!   the rules question whether the call is real or its region readable,
+//!   they do not weigh its evidence, so they are no class 3 (Riggs et al.
+//!   2020, the ACMG/ClinGen CNV standards).
 //!
 //! With `--consensus` (step 22's VCF), `Support` and `Support_callers`
 //! follow, both empty when the consensus cannot tell ([`Membership`]);
@@ -106,7 +111,7 @@ pub const KEEP: [&str; 10] = [
     "AnnotSV_ranking_score",
 ];
 /// The columns the checks add.
-pub const ADDED: [&str; 10] = [
+pub const ADDED: [&str; 11] = [
     "Caller",
     "Exon_edge",
     "Exon_edge_detail",
@@ -117,7 +122,30 @@ pub const ADDED: [&str; 10] = [
     "Depth_support",
     "Rule",
     "Rule_detail",
+    REVIEW_STATUS,
 ];
+/// `set aside: <rules>` for a call a rule doubts, empty otherwise; the
+/// call keeps its class.
+pub const REVIEW_STATUS: &str = "Review_status";
+/// What a set-aside call's `Review_status` starts with.
+pub const SET_ASIDE: &str = "set aside: ";
+/// Whether step 05 set a row of its checked table aside: its
+/// `Review_status` cell when the table has that column (`None` when it has
+/// not), else, for a table an earlier version wrote with class 3 over the
+/// class, an `ACMG_class` other than `AnnotSV_class`.
+pub fn is_set_aside(
+    review_status: Option<&str>,
+    acmg_class: &str,
+    annotsv_class: Option<&str>,
+) -> bool {
+    match review_status {
+        Some(status) => !status.is_empty(),
+        None => annotsv_class.is_some_and(|a| !a.is_empty() && a != acmg_class),
+    }
+}
+/// The end of a `gene_alias` detail when the class may rest on other
+/// genes, so the alias does not set the call aside.
+const ALIAS_KEPT: &str = "; the class may rest on the other genes, so it stays";
 /// The columns `--consensus` adds.
 pub const SUPPORT: [&str; 2] = ["Support", "Support_callers"];
 /// Source VCF FILTER, before any AnnotSV classification.
@@ -1085,7 +1113,7 @@ fn region_rules(
         } else {
             for (rule, d) in &mut hits {
                 if *rule == "gene_alias" {
-                    d.push_str("; the class may rest on the other genes, so it stays");
+                    d.push_str(ALIAS_KEPT);
                 }
             }
         }
@@ -1457,9 +1485,17 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             o_row.insert("Gene_name".to_owned(), g);
         }
         let class = r.get("ACMG_class");
-        if downgrade && number(Some(class)).is_some_and(|c| c > 3.0) {
-            o_row.insert("ACMG_class".to_owned(), "3".to_owned());
-        }
+        // The rules that set the call aside; ACMG_class stays AnnotSV's.
+        let review = if downgrade && number(Some(class)).is_some_and(|c| c > 3.0) {
+            let why: Vec<&str> = hits
+                .iter()
+                .filter(|(rule, d)| *rule != "gene_alias" || !d.ends_with(ALIAS_KEPT))
+                .map(|h| h.0)
+                .collect();
+            format!("{SET_ASIDE}{}", why.join(";"))
+        } else {
+            String::new()
+        };
         let set = |row: &mut HashMap<String, String>, k: &str, v: String| {
             row.insert(k.to_owned(), v);
         };
@@ -1533,6 +1569,7 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
                 .collect::<Vec<_>>()
                 .join(" | "),
         );
+        set(&mut o_row, REVIEW_STATUS, review);
         checked.rows.push(o_row);
     }
 
@@ -1553,13 +1590,13 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
     write(&o.out, &checked)?;
 
     let count = |col: &str, v: &str| checked.rows.iter().filter(|r| r[col] == v).count();
-    let moved = checked
+    let set_aside = checked
         .rows
         .iter()
-        .filter(|r| r["ACMG_class"] != r["AnnotSV_class"])
+        .filter(|r| !r[REVIEW_STATUS].is_empty())
         .count();
     Ok(format!(
-        "Class 4-5 SVs checked: {}; deletions on exon edges: {}; common (benign-set AF >= 1%): {}; moved to class 3: {moved}{}; depth support no: {}, not checked: {}{}",
+        "Class 4-5 SVs checked: {}; deletions on exon edges: {}; common (benign-set AF >= 1%): {}; set aside: {set_aside}{}; depth support no: {}, not checked: {}{}",
         checked.rows.len(),
         if tx.is_some() {
             count("Exon_edge", "yes").to_string()

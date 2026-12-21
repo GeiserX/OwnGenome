@@ -29,9 +29,9 @@
     none), whether that benign record is about the call's size or much
     larger (Benign_match), its clinical common status from the benign BEDs,
     its read-depth support (a Delly RDCN
-    against the same sex- and PAR-aware normal copies) and the class
-    after the rule table assets/sv_rule_regions.tsv, which moves to class 3
-    a call inside a coding tandem repeat, the IG and TR loci or the MHC,
+    against the same sex- and PAR-aware normal copies) and the rules of
+    assets/sv_rule_regions.tsv, which set aside (Review_status, with
+    AnnotSV's class kept) a call inside a coding tandem repeat, the IG and TR loci or the MHC,
     one the depth contradicts, and one whose gene symbol is a pseudogene's
     alias (<id>_sv_class4_5_checked.tsv).
 
