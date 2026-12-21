@@ -102,7 +102,7 @@ cat "$SUM" 2>/dev/null
 check_eq "step 23: rare HIGH tier on the MANE Select transcript" "$(positions "${C}_high_impact.vcf.gz")" 2000,2500,2600,6000
 check_eq "step 23: rare MODERATE tier (5000 on its canonical transcript)" "$(positions "${C}_rare_moderate.vcf.gz")" 5000,6100,8100
 check_eq "step 23: the deletion with no frequency is in its own tier" "$(positions "${C}_freq_unknown.vcf.gz")" 3000
-check "step 23: the log counts it apart" has 'Frequency unknown \(not rare\): 1$' "$LOG23"
+check "step 23: the log counts it apart" has 'No population frequency \(may be very rare; not counted as rare\): 1$' "$LOG23"
 check_eq "step 23: 1000 (HIGH off MANE) keeps its MANE consequence in the summary" \
   "$(cell "$SUM" 1000 IMPACT) $(cell "$SUM" 1000 Consequence) $(cell "$SUM" 1000 TRANSCRIPT)" "MODIFIER intron_variant MANE"
 check_eq "step 23: and shows the worst one beside it" \
