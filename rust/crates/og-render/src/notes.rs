@@ -27,7 +27,8 @@ pub const TELOMERE_NOTE: &str = "Relative telomere content (intratelomeric reads
 pub const ANCESTRY_FINE_NOTE: &str = "Each name is a group of reference populations we put together and named, not a \
     nationality. Continental groups are well apart except West Eurasia and Central and South \
     Asia, which lie on a cline: a split between them, or a painted segment of one in the \
-    other, is weak evidence (72% of bases painted right in a 50/50 benchmark mix of the two). \
+    other, is weak evidence (in a 50/50 benchmark mix of the two, the painter gave 72% of bases \
+    the right pair of groups, in either order). \
     Neighbouring regions are not well apart either: splits within Iberia are weak for every \
     method, and Greek and Southern Italian ancestry overlap. Read a regional fraction with its bootstrap range. See \
     docs/26b-ancestry-fine.md.";
