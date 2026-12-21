@@ -1,0 +1,1 @@
+- Blood groups: Kell now reads Kp(c) (KEL c.842G>A, in the Kp codon), so a Kpc genome reads `Kp(a-b-c+)` and lacks Kpb instead of reading `Kp(a-b+)`.
