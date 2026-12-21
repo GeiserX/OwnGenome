@@ -124,6 +124,7 @@ file	{sample}/exomiser/{sample}_exomiser_terms.tsv	48	EXOMISER_REPORT	both	tsv	e
 file	{sample}/exomiser/{sample}_exomiser_top.tsv	48	EXOMISER_REPORT	both	tsv	experimental	-	-
 file	{sample}/expansion_hunter/{sample}.json	09	EXPANSION_HUNTER	nextflow	json	stable	-	-
 file	{sample}/expansion_hunter/{sample}.vcf	09	EXPANSION_HUNTER	nextflow	vcf	stable	-	-
+file	{sample}/expansion_hunter/{sample}_eh_not_run.txt	09	EXPANSION_HUNTER	both	text	stable	-	-
 file	{sample}/expansion_hunter/{sample}_eh_stranger.vcf	09b	STRANGER	both	vcf	stable	bash	-
 file	{sample}/expansion_hunter/{sample}_realigned.bam	09	EXPANSION_HUNTER	nextflow	bam	stable	-	-
 file	{sample}/expansion_hunter/{sample}_rfc1_motif.tsv	09b	STRANGER_RFC1	both	tsv	stable	-	-
