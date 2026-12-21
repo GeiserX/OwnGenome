@@ -17,6 +17,39 @@ a file lacks the header its row names, or when this file does not name a
 third-party row. The licence texts are in
 assets/licences/ and in the sections at the end of this notice.
 
+Optional local territories model (not redistributed)
+    Longzhi Tan et al., Three-dimensional genome structures of single
+    diploid human cells, Science 361, 924-928 (2018), doi:10.1126/science.aat5641.
+    NCBI GEO GSM3314363, GM12878 cell 5, hickit analysis, hg19.
+    https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM3314363
+    XYZ centroids per occupied 500 kb bin, rounded to 0.001 model units.
+    GEO imposes no use or distribution restrictions. Submitter rights may apply.
+    The paper identifies the deposition without a separate redistribution grant.
+    https://pmc.ncbi.nlm.nih.gov/articles/PMC6360088/
+    https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html
+
+assets/demo-hfe.json
+    AlphaFold Data Copyright (2021) DeepMind Technologies Limited.
+    Google DeepMind and EMBL-EBI. Jumper et al., Nature (2021),
+    doi:10.1038/s41586-021-03819-2. https://alphafold.ebi.ac.uk/entry/Q30201
+    AF-Q30201-F1-model_v6, converted from PDB and mmCIF to the reference
+    sequence, C-alpha positions, confidence, helix and strand assignments.
+    https://alphafold.ebi.ac.uk/assets/License-Disclaimer.pdf
+    CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+    The teaching case uses six exon intervals from GENCODE v50, open access.
+    https://www.gencodegenes.org/pages/data_access
+
+assets/demo-protein.json
+    AlphaFold Protein Structure Database, Google DeepMind and EMBL-EBI.
+    AlphaFold Data Copyright (2021) DeepMind Technologies Limited.
+    Jumper et al., Nature (2021), doi:10.1038/s41586-021-03819-2.
+    https://alphafold.ebi.ac.uk/assets/License-Disclaimer.pdf
+    https://alphafold.ebi.ac.uk/entry/A0A024RBG1
+    From the human proteome v6 archive, AF-A0A024RBG1-F1-model_v6.pdb.gz.
+    Converted to a sequence, C-alpha coordinates and pLDDT values.
+    Helix and strand assignments from AF-A0A024RBG1-F1-model_v6.cif.gz.
+    CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
 assets/acmg_sf_extra_spans.tsv
     GRCh38 gene spans from GENCODE release 50 basic annotation, open access.
 

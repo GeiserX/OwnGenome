@@ -559,3 +559,39 @@ for DB_PAIR in \
 done
 echo "Done."
 ```
+
+## Optional protein structures for the genome explorer
+
+Install the reference once for all runs. The importer uses the complete human [AlphaFold DB v6 archive](https://ftp.ebi.ac.uk/pub/databases/alphafold/v6/UP000005640_9606_HUMAN_v6.tar) and the [Ensembl 116 GRCh38 peptide FASTA](https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/pep/Homo_sapiens.GRCh38.pep.all.fa.gz). Use the peptide release that matches step 13. Both downloads are independent of the people and genes being studied. The live server never contacts either provider.
+
+From a scratch directory containing the two downloads, extract the PDB and mmCIF files and prepare a fresh cache. The command reads individual compressed PDB files directly. Use a fresh destination and install it only after the command succeeds.
+
+```sh
+mkdir models
+tar -xf UP000005640_9606_HUMAN_v6.tar -C models
+og map proteome --models models --peptides Homo_sapiens.GRCh38.pep.all.fa.gz --out proteome
+```
+
+Place the resulting directory at `GENOME_DIR/reference/proteome` or mount it read-only at that path. Each file contains a versioned Ensembl protein ID, the matching UniProt accession, sequence, C-alpha coordinates in ångströms and per-residue pLDDT confidence. For each matching v6 mmCIF file, the importer checks the accession, complete residue sequence, chain, numbering and all C-alpha coordinates before adding helix and strand assignments from `_struct_conf`. A missing or incompatible annotation leaves a plain backbone trace. The importer skips fragmented models, incomplete residue numbering and sequences that match multiple accessions. A cache miss leaves the finding available without a structure.
+
+The coordinates are derived from [AlphaFold DB](https://alphafold.ebi.ac.uk/download), by Google DeepMind and EMBL-EBI, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). OwnGenome keeps only C-alpha atoms, associates each trace with identical Ensembl peptides and converts the trace to JSON. See [Varadi et al.](https://doi.org/10.1093/nar/gkad1011) and [Jumper et al.](https://doi.org/10.1038/s41586-021-03819-2). The model is a prediction for the reference sequence. It cannot show what a substitution does to the protein or establish clinical significance.
+
+### Inspect a substitution
+
+Open **Genome explorer** on a person's live page and choose **Protein 3D**. Paste a versioned Ensembl protein change from VEP, in the form `ENSP00000000001.2:p.Ala10Gly` (an invented example). The server looks up only the versioned protein ID in the local cache. The browser checks the reference amino acid and position. When a visible finding supplies exactly one supported change, **Inspect reference protein** opens it directly. Manual entries stay separate from the report. The public replay opens the bundled NUDT4B example instead and accepts no query.
+
+Drag or use the arrow keys to rotate, and use plus and minus to zoom. **Focus site** (End) centres the gold marker and clips the foreground 2 Å in front of it. **Whole chain** (Home) restores the entire prediction. The list shows distances between reference C-alpha atoms within 8 Å of the selected residue, including adjacent residues along the chain. It also works without WebGL2. A nearby residue need not interact with the selected one. pLDDT measures local confidence, and high scores alone do not establish the relative placement of distant domains.
+
+## Optional Dip-C model for Explore 3D
+
+From the checkout run `bash scripts/install-territories.sh` with Node.js, curl, tar, gzip and either sha256sum or shasum available. This downloads the fixed [GEO GSM3314363 archive](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM3314363) over HTTPS. It checks SHA-256 before extraction, derives a chromosome-only model locally and checks the result before installation. The same digest is required when serving the file. Installation does not depend on the person or any search. In a container mount the resulting file read-only as `assets/territories.json` next to the reference assets.
+
+Without the model, Explore 3D starts on the chromosome. A missing or mismatched model leaves the other views available. The [GEO terms](https://www.ncbi.nlm.nih.gov/geo/info/disclaimer.html) reserve possible submitter rights. Keep this optional model local. The static demo generator omits it even if installed.
+
+### Check protein changes from a completed run
+
+**Check protein changes** in Genome explorer reads the local step 13 VEP VCF in the background. On a whole genome this can take several minutes. The map remains available. Only visible, placed single-base findings on nuclear chromosomes are eligible. The scan reads the compressed records sequentially without any sidecar index. Its in-memory result belongs to the report snapshot, the requested findings and the open file's identity.
+
+Rebuild the local reference cache with this version to retain the versioned transcript from each Ensembl peptide FASTA header. A match requires one MANE Select annotation on the same allele and gene. The header must identify GRCh38. The coding change, strand, codons, amino acids, protein position and versioned HGVS descriptions must agree. An annotation combining missense with a second consequence stays unmapped. The peptide and transcript must also match the local reference record. Ambiguity or missing evidence leaves the finding without a derived protein stop. A displayed site marks the reference residue and makes no prediction about effect.
+
+The parser uses the [Ensembl VEP CSQ format](https://www.ensembl.org/info/docs/tools/vep/vep_formats.html) and [NCBI standard nuclear genetic code](https://www.ncbi.nlm.nih.gov/Taxonomy/Utils/wprintgc.cgi#SG1).

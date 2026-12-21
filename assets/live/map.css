@@ -94,7 +94,8 @@
   .gm-reads-head b { font-size: 16px; }
 }
 /* Search (/): one box over gene names, band names, the findings drawn and a typed place. */
-.gm-find { position: relative; max-width: 420px; }
+.gm-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.gm-find { position: relative; max-width: 420px; flex: 1 1 200px; min-width: 0; }
 .gm-find-box { width: 100%; box-sizing: border-box; background: var(--paper); color: var(--ink); border: 1px solid var(--hair-2);
   border-radius: 6px; padding: 6px 10px; font: 13px var(--sans); }
 .gm-find-box::placeholder { color: var(--ink-3); }
@@ -125,7 +126,8 @@
 .gm-seg button[aria-disabled="true"] { color: var(--ink-3); opacity: .55; cursor: not-allowed; }
 .gm-paint-why { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); line-height: 1.45; }
 @media (max-width: 520px) {
-  .gm-find { max-width: none; }
+  .gm-tools { gap: 4px 8px; }
+  .gm-find { max-width: none; flex: 1 1 120px; }
   .gm-gauge button { padding: 6px 9px; }
 }
 /* The whole-genome strip over an open chromosome: where the view sits in the genome. */

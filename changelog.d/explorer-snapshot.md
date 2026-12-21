@@ -1,0 +1,1 @@
+- Keep the genome map open when a shared disk reports a different capacity. Report, progress and visibility changes still invalidate the previous snapshot.

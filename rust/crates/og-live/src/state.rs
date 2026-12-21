@@ -680,6 +680,7 @@ pub struct Live {
     pub streams: AtomicUsize,
     pub max_streams: AtomicUsize,
     pub stopping: AtomicBool,
+    pub(crate) mane: crate::map::consequences::Cache,
     pub(crate) sidecars: crate::search::Sidecars,
     /// Cached overview of a saved summary, keyed by its bytes.
     attention_cache: Mutex<HashMap<PathBuf, Stamped>>,
@@ -734,6 +735,7 @@ impl Live {
             allowed,
             streams: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
+            mane: crate::map::consequences::Cache::default(),
             sidecars: crate::search::Sidecars::default(),
             attention_cache: Mutex::new(HashMap::new()),
             cfg,

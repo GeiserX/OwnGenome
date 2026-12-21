@@ -1,0 +1,1 @@
+- The protein flight now centres on a labelled gold marker. In Expert mode, explore model confidence along the chain, measure distances on the reference backbone and see where visible findings carry ClinVar or gnomAD evidence.
