@@ -12,6 +12,40 @@ fn dot(d: &Section<'_>, key: &str) -> Result<String, Malformed> {
     d.get(key)?.map_or(Ok(".".to_owned()), py)
 }
 
+/// The variant name with VNtyper's naming tier, which grades the name and not
+/// the detection. Tier A needs two callers, so a Kestrel-only name is a
+/// candidate; VNtyper 2.0.47 wrote no tier.
+fn name_line(d: &Section<'_>) -> Result<String, Malformed> {
+    let name = dot(d, "variant")?;
+    let tier = dot(d, "naming_tier")?;
+    let flags = dot(d, "naming_flags")?;
+    let interval = dot(d, "ambiguity_interval")?;
+    if tier == "." {
+        return Ok(format!(
+            "Candidate name: {name} (this VNtyper version gives no naming tier). A confirmation test should not rely on the exact name."
+        ));
+    }
+    let mut detail = format!("VNtyper naming tier {tier}");
+    if flags != "." {
+        let flags: Vec<&str> = flags
+            .split(';')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .collect();
+        detail.push_str(&format!(": {}", flags.join("; ")));
+    }
+    if interval != "." {
+        detail.push_str(&format!("; interval {interval}"));
+    }
+    Ok(match tier.as_str() {
+        "A" => format!("Variant: {name} ({detail})"),
+        "C" => format!("Variant name not resolved: {name} ({detail})"),
+        _ => format!(
+            "Candidate name: {name} ({detail}). A confirmation test should not rely on the exact name."
+        ),
+    })
+}
+
 /// Step 52's reading, the lines of the text section and of the card.
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![format!("Result: {}", dot(d, "status")?), dot(d, "message")?];
@@ -23,9 +57,9 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             "." | "" | "None" => "unavailable".to_owned(),
             x => x.to_owned(),
         };
+        out.push(name_line(d)?);
         out.push(format!(
-            "Variant: {} (Kestrel confidence {}, estimated alternate-allele k-mer depth {depth})",
-            dot(d, "variant")?,
+            "Kestrel detection confidence: {} (estimated alternate-allele k-mer depth {depth})",
             dot(d, "confidence")?,
         ));
     }
@@ -107,8 +141,8 @@ mod tests {
         lines(&s.section("vntyper"))
             .unwrap()
             .into_iter()
-            .find(|l| l.starts_with("Variant: "))
-            .expect("a variant line")
+            .find(|l| l.starts_with("Kestrel detection confidence: "))
+            .expect("a confidence line")
     }
 
     /// VNtyper's Estimated_Depth_AlternateVariant is an estimated depth of
@@ -117,7 +151,7 @@ mod tests {
     fn the_alternate_depth_is_named_a_depth() {
         assert_eq!(
             variant_line(r#""alt_depth": "416""#),
-            "Variant: 59dupC (Kestrel confidence High_Precision, estimated alternate-allele k-mer depth 416)"
+            "Kestrel detection confidence: High_Precision (estimated alternate-allele k-mer depth 416)"
         );
         for absent in [
             r#""alt_depth": ".""#,
@@ -126,7 +160,7 @@ mod tests {
         ] {
             assert_eq!(
                 variant_line(absent),
-                "Variant: 59dupC (Kestrel confidence High_Precision, estimated alternate-allele k-mer depth unavailable)",
+                "Kestrel detection confidence: High_Precision (estimated alternate-allele k-mer depth unavailable)",
                 "{absent}"
             );
         }
