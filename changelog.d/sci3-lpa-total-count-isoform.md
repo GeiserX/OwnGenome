@@ -1,0 +1,1 @@
+- The LPA KIV-2 reading no longer says a high count means large apo(a) isoforms. A typical or high count, and the report's LPA note, now say that the count is a total over both chromosomes and cannot rule out one small isoform, the size that goes with a higher Lp(a).

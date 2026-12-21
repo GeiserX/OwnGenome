@@ -296,6 +296,21 @@ fn the_class_by_the_whole_interval() {
         g(&t, "message")
             .contains("a low count goes with small apo(a) isoforms and a higher Lp(a) level")
     );
+    // A total over both chromosomes cannot rule out one small isoform: 15 of
+    // LPA_TRUTH's 96 genomes carry an allele of 13 or fewer KIV-2 repeats
+    // with a total of 30 or more. A typical or high count says so, and a
+    // high one claims no large isoforms.
+    for (n, cls) in [(38.0, "typical"), (60.0, "high")] {
+        let t = plain(&format!("{cls}msg"), n, 30.0, 0.9);
+        let msg = g(&t, "message");
+        assert_eq!(g(&t, "class"), cls, "{t:?}");
+        assert!(
+            msg.contains("the total over both chromosomes, so one small apo(a) isoform")
+                && msg.contains("is not ruled out")
+                && !msg.contains("large apo(a) isoforms"),
+            "{msg}"
+        );
+    }
 }
 
 #[test]
