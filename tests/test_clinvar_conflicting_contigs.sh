@@ -120,7 +120,7 @@ nf_step0() {
   sed -e "s|\${reference_fai}|${WORK}/ref.fa.fai|g" -e "s|\${vcf}|${WORK}/$1|g" \
     -e "s|\${clinvar}|${WORK}/plp.vcf|g" -e "s|\${has_conflicting}|$2|g" "$NF0" > "${out}/step0.sh"
   # shellcheck disable=SC2016 # a literal ${ in the filled-in script
-  if grep -n '\${' "${out}/step0.sh" | grep -v '\${FILTER}' | grep -q .; then
+  if grep -n '\${' "${out}/step0.sh" | grep -v '\${FILTER}' | grep . > /dev/null; then
     fail "CLINVAR_SCREEN: step 0 uses an input this test does not fill in: $(grep -n '\${' "${out}/step0.sh" | head -1)"
   fi
   (cd "$out" && bash -c 'set -euo pipefail; . ./step0.sh') || return 1

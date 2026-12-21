@@ -131,12 +131,12 @@ check() {
   # Every leg (a job on OG_HEAVY_RUNNER) and og wait on e2e-plan or on the
   # scope's run output, so no leg can start when run is false.
   for job in e2e-plan og; do
-    yq -r ".jobs.\"${job}\".if" "$f" | grep -qF "needs.e2e-scope.outputs.run == 'true'" \
+    yq -r ".jobs.\"${job}\".if" "$f" | grep -F "needs.e2e-scope.outputs.run == 'true'" > /dev/null \
       || say "the job ${job} does not wait on needs.e2e-scope.outputs.run == 'true'"
   done
   while read -r job; do
     [ -n "$job" ] || continue
-    yq -r ".jobs.\"${job}\".if" "$f" | grep -qF "needs.e2e-plan.result == 'success'" \
+    yq -r ".jobs.\"${job}\".if" "$f" | grep -F "needs.e2e-plan.result == 'success'" > /dev/null \
       || say "the leg ${job} does not wait on needs.e2e-plan.result == 'success'"
   done < <(yq -r '.jobs | to_entries | .[] | select(.value."runs-on" | test("OG_HEAVY_RUNNER")) | .key' "$f")
   [ -n "$(yq -r '.jobs | to_entries | .[] | select(.value."runs-on" | test("OG_HEAVY_RUNNER")) | .key' "$f")" ] \

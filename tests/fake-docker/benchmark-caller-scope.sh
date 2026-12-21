@@ -99,7 +99,7 @@ want_row GATK FreeBayes "GATK${T}FreeBayes${T}2${T}0${T}0${T}1.0000${T}2${T}1.00
 # Control: two whole-genome calls on the same contigs are compared whole.
 want_row DeepVariant FreeBayes "DeepVariant${T}FreeBayes${T}5${T}0${T}0${T}1.0000${T}5${T}1.0000${T}whole files"
 want_row GATK Octopus "GATK${T}Octopus${T}N/A${T}N/A${T}N/A${T}N/A${T}N/A${T}N/A${T}no common contig"
-head -1 "${S}/benchmark/comparison.tsv" | grep -q "${T}Scope\$" || fail "comparison.tsv has no Scope column"
+head -1 "${S}/benchmark/comparison.tsv" | grep "${T}Scope\$" > /dev/null || fail "comparison.tsv has no Scope column"
 output_has scope 'WARNING: GATK has records on chr22$'
 output_has scope 'WARNING: comparing DeepVariant and GATK on the contigs both hold: chr22\.'
 output_has scope 'WARNING: GATK and Octopus share no contig; not compared'

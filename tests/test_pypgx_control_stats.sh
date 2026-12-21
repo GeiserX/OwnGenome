@@ -127,7 +127,7 @@ if grep -q 'compute-control-statistics failed: pypgx cannot call copy number wit
 else
   fail "the step's message on failed control statistics: ${OUT}"
 fi
-if grep '^run-ngs-pipeline' "$PLOG" | grep -q -- '--depth-of-coverage'; then
+if grep '^run-ngs-pipeline' "$PLOG" | grep -- '--depth-of-coverage' > /dev/null; then
   fail "a BAM gene was run without control statistics: $(grep '^run-ngs-pipeline' "$PLOG")"
 else
   pass "no BAM gene is run without control statistics"

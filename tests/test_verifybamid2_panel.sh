@@ -33,7 +33,7 @@ choose() {
 # expect NAME EXOME PANEL_DIR WANT: the lines exit 0 and pick prefix WANT.
 expect() {
   choose "$2" "$3"
-  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -qxF "VerifyBamID2 panel: $4"; then
+  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -xF "VerifyBamID2 panel: $4" > /dev/null; then
     echo "PASS: $1"
   else
     printf '%s\n' "$out"; echo "FAIL: $1 (exit ${rc}, want ${4})"; fails=$((fails + 1))
@@ -55,7 +55,7 @@ expect "a whole genome keeps the genome-wide panel" false "$P" "${P}/1000g.phase
 E="${WORK}/empty"
 mkdir -p "$E"
 choose true "$E"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'holds no .UD file'; then
+if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep 'holds no .UD file' > /dev/null; then
   echo "PASS: a folder with no .UD file stops with the error"
 else
   printf '%s\n' "$out"; echo "FAIL: a folder with no .UD file: exit ${rc}"; fails=$((fails + 1))

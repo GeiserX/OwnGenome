@@ -87,7 +87,7 @@ output_has bwamem2 '^Measuring again: '
 [ "$(passes)" = "1 1" ] || fail "a run on another BAM made passes '$(passes)', want '1 1'"
 grep -q '/genome/sample1/aligned_bwamem2/sample1_sorted.bam by 500$' "$SUMMARY" \
   || fail "the summary still holds the first BAM's coverage: $(tail -1 "$SUMMARY")"
-gzip -dc "$GENES" | grep -q 'from_aligned_bwamem2' || fail "the gene table is not the second BAM's"
+gzip -dc "$GENES" | grep 'from_aligned_bwamem2' > /dev/null || fail "the gene table is not the second BAM's"
 ALIGN_DIR=aligned_bwamem2 step16b bwamem2-again
 [ "$(passes)" = "0 0" ] || fail "an unchanged rerun on the second BAM made passes '$(passes)'"
 

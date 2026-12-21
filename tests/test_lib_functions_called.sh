@@ -77,7 +77,7 @@ uncalled() {
     case "${f##*/}" in
       *.sh|*.bash|*.nf|*.config|*.yml|*.yaml) printf '%s\n' "$f" ;;
       *.*) ;;
-      *) [ -f "${root}/${f}" ] && head -n 1 "${root}/${f}" | grep -qE '^#!.*[/ ](ba)?sh([[:space:]]|$)' && printf '%s\n' "$f" ;;
+      *) [ -f "${root}/${f}" ] && head -n 1 "${root}/${f}" | grep -E '^#!.*[/ ](ba)?sh([[:space:]]|$)' > /dev/null && printf '%s\n' "$f" ;;
     esac
   done > "$files"
   # Every line of that code naming any of the functions, in one pass. git
