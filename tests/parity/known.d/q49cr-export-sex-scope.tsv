@@ -1,0 +1,5 @@
+consumer	export-male	stderr	q49cr: the --sex male warning names only the export reruns (step 40 without a sex, og consumer export --sex '' on the kept gVCF) and says a blank samplesheet sex is not one
+consumer	export-male-no-par	stderr	q49cr: the --sex male warning names only the export reruns (step 40 without a sex, og consumer export --sex '' on the kept gVCF) and says a blank samplesheet sex is not one
+consumer	export-bgzf	stderr	q49cr: the --sex male warning names only the export reruns (step 40 without a sex, og consumer export --sex '' on the kept gVCF) and says a blank samplesheet sex is not one
+consumer	export-hole	stderr	q49cr: the --sex male warning names only the export reruns (step 40 without a sex, og consumer export --sex '' on the kept gVCF) and says a blank samplesheet sex is not one
+consumer	export-synthetic	stderr	q49cr: the --sex male warning names only the export reruns (step 40 without a sex, og consumer export --sex '' on the kept gVCF) and says a blank samplesheet sex is not one
