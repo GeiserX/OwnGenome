@@ -33,6 +33,15 @@ const SHIFTED_MARK: &str = "##og_shifted_pass=";
 /// The INFO flag (og-vcf's `shift::LINEAR_PASS`) on a linear-pass call that
 /// shift-back keeps in the control region: its edge caveat still holds.
 const LINEAR_PASS: &str = "OG_LINEAR_PASS";
+/// The rCRS positions where sequence context makes real variants hard to
+/// tell from technical artifacts. GATK's mitochondria pipeline and gnomAD
+/// filter every call that overlaps one (Laricchia et al. 2022). A call there
+/// stays counted and carries a flag.
+const ARTIFACT_PRONE: [i128; 6] = [301, 302, 310, 316, 3107, 16182];
+
+/// The FILTER step 20's mask (GATK VariantFiltration --mask) gives a call
+/// at one of [`ARTIFACT_PRONE`], GATK's own name for it.
+pub const ARTIFACT_PRONE_FILTER: &str = "artifact_prone_site";
 const CLINVAR_PLP: [&str; 3] = [
     "Pathogenic",
     "Likely_pathogenic",
@@ -91,6 +100,15 @@ pub fn in_polyc(pos: i128, r: &str, a: &str) -> bool {
 pub fn at_origin_edge(pos: i128, r: &str, a: &str) -> bool {
     let (pos, r, a) = min_allele(pos, r, a);
     overlaps(&ORIGIN_EDGE, pos, &r, &a)
+}
+
+/// Whether the record overlaps an artifact-prone site (`ARTIFACT_PRONE`),
+/// as GATK's site mask reads it: the trimmed reference bases, anchor
+/// included.
+pub fn artifact_prone(pos: i128, r: &str, a: &str) -> bool {
+    let (pos, r, _) = min_allele(pos, r, a);
+    let end = pos + n_chars(&r) - 1;
+    ARTIFACT_PRONE.iter().any(|x| (pos..=end).contains(x))
 }
 
 fn low_af(af: f64) -> bool {
@@ -533,18 +551,24 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             && at_origin_edge(pos, r, a)
     };
     let (mut passed, mut het, mut het_edge, mut het_low) = (0usize, 0usize, 0usize, 0usize);
+    let mut het_artifact = 0usize;
     let (mut polyc, mut sites) = (Vec::new(), Vec::new());
     let mut rejected = HashSet::new();
     let mut unresolved_filters = HashSet::new();
     for r in &records {
-        if r.len() < 8 || r[6] != "PASS" {
+        // A call that step 20's mask filtered at an artifact-prone site and
+        // no other filter rejected is still listed, flagged, so its evidence
+        // stays in view; it is never counted as ordinary heteroplasmy.
+        let masked = r.len() >= 8 && r[6] == ARTIFACT_PRONE_FILTER;
+        if r.len() < 8 || (r[6] != "PASS" && !masked) {
             continue;
         }
+        let site_filter = if masked { "PASS" } else { r[6].as_str() };
         let alts = r[4].split(',');
         let n_alt = alts.clone().count();
         let (passing_alts, nonpassing_alts): (Vec<_>, Vec<_>) = alts
             .enumerate()
-            .map(|(i, alt)| (i, alt, allele_filter(&r[6], &r[7], i, n_alt)))
+            .map(|(i, alt)| (i, alt, allele_filter(site_filter, &r[7], i, n_alt)))
             .partition(|(_, _, filter)| *filter == "PASS");
         if !nonpassing_alts.is_empty() {
             let pos = py_int(Some(&r[1]))?;
@@ -560,7 +584,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         if passing_alts.is_empty() || r.len() < 10 {
             continue;
         }
-        passed += 1;
+        passed += usize::from(!masked);
         let fmt: Vec<&str> = r[8].split(':').collect();
         let val: Vec<&str> = r[9].split(':').collect();
         let Some(i) = fmt
@@ -595,19 +619,26 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // reliable, they never hide it.
             let at_edge = edge(pos, &r[3], a);
             let low = low_af(af);
-            het += 1;
-            het_edge += usize::from(at_edge);
-            het_low += usize::from(low);
-            sites.push(
-                Obj::new()
-                    .set("pos", Value::Int(pos))
-                    .set("ref", s(&r[3]))
-                    .set("alt", s(a))
-                    .set("af", round(af, 3))
-                    .set("origin_edge", Value::Bool(at_edge))
-                    .set("low_af", Value::Bool(low))
-                    .val(),
-            );
+            let artifact = masked || artifact_prone(pos, &r[3], a);
+            if artifact {
+                het_artifact += 1;
+            } else {
+                het += 1;
+                het_edge += usize::from(at_edge);
+                het_low += usize::from(low);
+            }
+            let mut site = Obj::new()
+                .set("pos", Value::Int(pos))
+                .set("ref", s(&r[3]))
+                .set("alt", s(a))
+                .set("af", round(af, 3))
+                .set("origin_edge", Value::Bool(at_edge))
+                .set("low_af", Value::Bool(low));
+            // Only when set, so a summary without such a call reads as before.
+            if artifact {
+                site.put("artifact_prone", Value::Bool(true));
+            }
+            sites.push(site.val());
         }
         if let Some(af) = py_max(polyc_alts.iter().map(|(_, af)| *af)) {
             let alt = polyc_alts
@@ -685,6 +716,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // the heteroplasmy count is less reliable than one at 7%, not
             // more. A homoplasmic or absent AF is not a low-level call.
             o.put("low_af", Value::Bool(af.is_some_and(low_af)));
+            if artifact_prone(pos, rf, al) {
+                o.put("artifact_prone", Value::Bool(true));
+            }
             listed.push(o.val());
         }
     }
@@ -722,6 +756,16 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         strs(ORIGIN_EDGE.iter().map(|(a, b)| format!("m.{a}-{b}"))),
     );
     out.put("low_af_ceiling", Value::Float(LOW_AF));
+    if het_artifact > 0 {
+        out.put(
+            "heteroplasmic_artifact_prone",
+            super::util::count(het_artifact),
+        );
+        out.put(
+            "artifact_prone_sites",
+            strs(ARTIFACT_PRONE.iter().map(|x| format!("m.{x}"))),
+        );
+    }
     // Only when the pass ran, so a summary without it reads as before.
     if let Some(v) = shifted {
         out.put("shifted_pass", s(&v));
@@ -1293,6 +1337,89 @@ mod tests {
     }
 
     #[test]
+    fn artifact_prone_sites_are_flagged_and_counted_apart() {
+        let body = "chrM\t302\t.\tA\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n\
+             chrM\t8000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t16182\t.\tA\tC\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
+        let annot = "chrM\t16182\tA\tC\tPASS\t0.30\t.\t.\t.\t.\t.\t.\t.\n";
+        // After the shifted pass the origin flag is off, so this flag is
+        // the only one these calls carry.
+        let head = format!(
+            "##fileformat=VCFv4.2\n{SHIFTED_MARK}chrM:16025-16569 and chrM:1-575 from the rotated chrM\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        );
+        let d = section_with(&head, body, annot);
+        // Outside the ordinary heteroplasmic total, still listed and flagged.
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
+        assert_eq!(at(&d, &["heteroplasmic_artifact_prone"]), &Value::Int(2));
+        assert_eq!(
+            at(&d, &["artifact_prone_sites"]),
+            &strs(["m.301", "m.302", "m.310", "m.316", "m.3107", "m.16182"])
+        );
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        let flagged: Vec<bool> = sites
+            .iter()
+            .map(|x| matches!(x, Value::Object(m) if m.get("artifact_prone") == Some(&Value::Bool(true))))
+            .collect();
+        assert_eq!(flagged, [true, false, true]);
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["artifact_prone"]), &Value::Bool(true));
+        // Step 20's mask filters them (FILTER artifact_prone_site): the same
+        // reading, and a call another filter rejected stays out.
+        let masked =
+            body.replace(
+                "302\t.\tA\tC\t50\tPASS",
+                "302\t.\tA\tC\t50\tartifact_prone_site",
+            )
+            .replace(
+                "16182\t.\tA\tC\t50\tPASS",
+                "16182\t.\tA\tC\t50\tartifact_prone_site",
+            ) + "chrM\t3107\t.\tN\tC\t50\tartifact_prone_site;weak_evidence\t.\tGT:AF\t0/1:0.30\n";
+        let m = section_with(&head, &masked, annot);
+        assert_eq!(at(&m, &["heteroplasmic"]), &Value::Int(1));
+        assert_eq!(at(&m, &["heteroplasmic_artifact_prone"]), &Value::Int(2));
+        assert_eq!(at(&m, &["pass"]), &Value::Int(1));
+        assert_eq!(
+            items(at(&m, &["heteroplasmic_sites"])).len(),
+            3,
+            "{:?}",
+            at(&m, &["heteroplasmic_sites"])
+        );
+        // GATK's mask reads the reference bases, anchor included.
+        assert!(artifact_prone(302, "A", "AC"));
+        assert!(artifact_prone(3105, "ACN", "A"));
+        assert!(!artifact_prone(317, "C", "T"));
+        assert!(!artifact_prone(16181, "C", "T"));
+    }
+
+    #[test]
+    fn a_call_at_m310_stays_in_the_polyc_list_out_of_both_counts() {
+        // m.310 is artifact-prone and inside the m.303-315 poly-C tract. The
+        // tract rule runs first, so a substitution there and a masked length
+        // call are both tract calls: listed there, in neither count.
+        let body = "chrM\t310\t.\tT\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n\
+             chrM\t310\t.\tT\tTC\t50\tartifact_prone_site\t.\tGT:AF\t0/1:0.30\n";
+        let annot = "chrM\t310\tT\tC\tPASS\t0.20\t.\t.\t.\t.\t.\t.\t.\n";
+        let d = section(body, annot);
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(0));
+        assert!(
+            matches!(&d, Value::Object(m) if m.get("heteroplasmic_artifact_prone").is_none()),
+            "{d:?}"
+        );
+        assert!(items(at(&d, &["heteroplasmic_sites"])).is_empty());
+        // The mask keeps the masked call out of the PASS count.
+        assert_eq!(at(&d, &["pass"]), &Value::Int(1));
+        let polyc = items(at(&d, &["polyc_heteroplasmic"]));
+        assert_eq!(polyc.len(), 2, "{polyc:?}");
+        assert_eq!(at(&polyc[0], &["substitution"]), &Value::Bool(true));
+        assert!(matches!(&polyc[1], Value::Object(m) if m.get("substitution").is_none()));
+        // The annotation row carries both flags.
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["polyc"]), &Value::Bool(true));
+        assert_eq!(at(v, &["artifact_prone"]), &Value::Bool(true));
+    }
+
+    #[test]
     fn low_level_m3243_is_flagged_and_keeps_attention() {
         let d = section(
             "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.07\n\
@@ -1331,10 +1458,10 @@ mod tests {
         let r = format!("G{}C", "A".repeat(301));
         assert_eq!(mito_span(1, &r, "C"), (1, 302));
         assert!(!in_polyc(1, &r, "C"));
-        // m.303 is the padding base, so the call counts as heteroplasmic.
+        // m.303 is the padding base, so the call is not poly-C (it spans m.301-302, artifact-prone).
         let body = format!("chrM\t1\t.\t{r}\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n");
         let d = section(&body, "");
-        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
+        assert_eq!(at(&d, &["heteroplasmic_artifact_prone"]), &Value::Int(1));
         // Padded before the deleted bases, as everywhere else, it reaches m.303.
         let left = format!("G{}", "C".repeat(302));
         assert_eq!(mito_span(1, &left, "G"), (2, 303));

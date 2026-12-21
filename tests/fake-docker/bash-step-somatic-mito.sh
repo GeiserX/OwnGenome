@@ -218,8 +218,12 @@ grep -q -- '--autosomal-coverage 30 ' <<<"${NUMT} " || fail "MITO_VARIANTS did n
 [ "$(cat "${NFW}/sample1_chrM_numt_depth.txt")" = "30" ] || fail "MITO_VARIANTS did not record depth 30 in sample1_chrM_numt_depth.txt"
 grep -q -- '-V sample1_chrM_mutect2_filtered\.vcf\.gz ' <<<"${NUMT} " || fail "NuMTFilterTool does not read FilterMutectCalls' output: ${NUMT}"
 grep -q -- '-O sample1_chrM_filtered\.vcf\.gz$' <<<"$NUMT" || fail "NuMTFilterTool does not write the file MITO_HAPLOGROUP and the report read: ${NUMT}"
-grep -q ' FilterMutectCalls .*-O sample1_chrM_mutect2_filtered\.vcf\.gz' "${NFW}/gatk.log" \
-  || fail "FilterMutectCalls does not write the intermediate file NuMTFilterTool reads"
+grep -q ' FilterMutectCalls .*-O sample1_chrM_mutect2_fmc\.vcf\.gz' "${NFW}/gatk.log" \
+  || fail "FilterMutectCalls does not write the intermediate file VariantFiltration reads"
+# The artifact-prone sites are masked before the NuMT filter, as step 20 masks them.
+grep -q ' VariantFiltration .*-V sample1_chrM_mutect2_fmc\.vcf\.gz .*--mask artifact_prone_sites\.bed --mask-name artifact_prone_site -O sample1_chrM_mutect2_filtered\.vcf\.gz' "${NFW}/gatk.log" \
+  || fail "VariantFiltration does not mask the artifact-prone sites into the file NuMTFilterTool reads"
+grep -q '^chrM	300	301$' "${NFW}/artifact_prone_sites.bed" || fail "the artifact-prone BED does not start at chrM:301"
 printf 'chr1\t1\t0.02\nchr1\t0\t1.00\nchr2\t1\t0.02\nchr2\t0\t1.00\nchrM\t2000\t1.00\ntotal\t1\t0.02\n' \
   > "${NFW}/exome.mosdepth.global.dist.txt"
 run_mito_module "sample1.mosdepth.summary.txt exome.mosdepth.global.dist.txt"
