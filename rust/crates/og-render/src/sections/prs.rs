@@ -24,9 +24,12 @@ pub const NOT_APPLICABLE: &str = "not applicable to the declared sex";
 
 /// Part of the line under the scores, so not a caveat of its own.
 pub const EFFECT_TEXT: &str = "Effect: the odds ratio (OR) or hazard ratio (HR) a published \
-    evaluation of the score measured in people of the same reference group, in that \
-    evaluation's unit (its PGS Catalog PPM page says which). It describes the score in that \
-    group, not your own risk, and is shown only for a group the score was evaluated in.";
+    evaluation of the score measured in people of the same reference group. Beside it: what the \
+    ratio compares (per standard deviation of the score, or a top group of scores against a \
+    middle one) when the evaluating paper says so, its 95% confidence interval, and the outcome \
+    the evaluation measured, which can be narrower than the condition's name. An interval that \
+    reaches 1 is also compatible with no association. It describes the score in that group, not \
+    your own risk, and is shown only for a group the score was evaluated in.";
 
 /// The start of the line under the scores when every percentile was
 /// withheld for an input that lists variants only (og summary collect's

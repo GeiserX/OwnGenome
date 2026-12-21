@@ -81,6 +81,12 @@ A polygenic score is built and tested mostly in one ancestry, and its effect in 
 
 When the catalog holds more than one evaluation of a score in one group, the list keeps one with the same endpoint as the score's other entries (for PGS000014, prevalent type 2 diabetes from the same publication), else, among those whose samples all map to that group, the one with the most cases. `scripts/ci/check-pgs-labels.sh` also prints, as advice and never as a failure, the groups each score lists no evaluation for, so a person can look for one in the catalog.
 
+Three more columns, in the same order, say what each effect means. An empty column, or an empty entry, is left out of the reports:
+
+- `effect_ci`: the 95% confidence interval the evaluation gives for the effect: `1.46-1.60;1.13-1.43;1.23-1.90`. An interval that reaches 1 is also compatible with no association.
+- `effect_contrast`: what the ratio compares, as the evaluating paper says it: `per SD` (per standard deviation of the score), or `top 10% vs middle 20% of the score`. [Ritchie et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC11370520/) measured prevalent type 2 diabetes per SD of the score after adjustment for genetic principal components (PCs). For the AMR and EAS breast cancer evaluations, [Shang et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC11137525/) used the SD of their European ancestry sample. The same number means less for a top decile than per SD: the top 10% and the middle 20% lie about 1.75 SD apart, so a top-decile ratio read as a per-SD ratio looks much stronger than it is.
+- `outcome`: what the evaluation measured, which can be narrower than the condition's name: `incident coronary heart disease`, or `atrial fibrillation in patients with cardiovascular disease (four TIMI trials)`.
+
 The evaluations used today:
 
 | Score | Evaluations (ancestry, effect) | Publication |
@@ -211,7 +217,7 @@ That run scored PGS000018 alone and fits a 16 GB machine; the larger measured sc
 - **Applies_To**: `female` or `male` for a score built for one sex, empty for the rest.
 - **Sex_Check**: for those scores, `applies`, `not applicable to the declared sex` or `no sex declared`; empty for the rest.
 - **Evaluated_In**: the groups the score has an evaluation for in the score list (`EUR;AFR;AMR`), empty when it has none.
-- **Effect**: the OR or HR of the evaluation in `Ancestry_Group`, with the group and the PPM id (`HR 1.53 (EUR, PPM000591)`). Empty without the panel, when the score has no percentile or was not evaluated in your group, and for a score that does not apply to the declared sex.
+- **Effect**: the OR or HR of the evaluation in `Ancestry_Group`, with what it compares, its 95% CI, the outcome, the group and the PPM id (`HR 1.53 per SD (95% CI 1.46-1.60), incident coronary heart disease (EUR, PPM000591)`). Empty without the panel, when the score has no percentile or was not evaluated in your group, and for a score that does not apply to the declared sex.
 - **Percentile_Note**: `percentile withheld: the input lists variants only` when the panel gave a percentile and the genotypes pgsc_calc scored hold no reference calls (see [Hom-ref sites come from the gVCF](#hom-ref-sites-come-from-the-gvcf)); empty otherwise.
 - **Input**: `gvcf` when the positions were genotyped from the gVCF, `vcf` when only the VCF was there, `vcf (DS dosages)` when that VCF declares FORMAT/DS (an imputed VCF from the Michigan or TOPMed server): pgsc_calc then scores the dosages (its samplesheet's `vcf_genotype_field` is `DS`), not the GT hard calls. The percentile does not depend on it: a chip VCF is `vcf`, and keeps its percentile when it passes the reference-call rule of [Hom-ref sites come from the gVCF](#hom-ref-sites-come-from-the-gvcf).
 
