@@ -237,7 +237,7 @@ fn chip_shows_the_reads_at_each_hotspot_codon() {
         // counted only at its hotspots.
         assert!(
             report.replace("&#x27;", "'").contains(
-                "Share of each gene's assessed bases (its coding bases, or its hotspot codons' bases for a gene counted only at its hotspots) assessable at the stated VAF: DNMT3A 95%, TET2 95%, SRSF2 0%, U2AF1 0%."
+                "Share of each gene's assessed bases (its coding bases and splice sites, CDS plus 10 bp, or its hotspot codons' bases for a gene counted only at its hotspots) assessable at the stated VAF: DNMT3A 95%, TET2 95%, SRSF2 0%, U2AF1 0%."
             ),
             "{report}"
         );
@@ -250,7 +250,7 @@ fn chip_shows_the_reads_at_each_hotspot_codon() {
         assert!(!report.contains("hotspot codon"), "{report}");
         assert!(
             report.replace("&#x27;", "'").contains(
-                "Share of each gene's coding bases assessable at the stated VAF: SRSF2 95%."
+                "Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: SRSF2 95%."
             ),
             "{report}"
         );
