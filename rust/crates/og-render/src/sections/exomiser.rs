@@ -27,6 +27,34 @@ fn call_evidence(v: &Value, path: &str) -> Result<Option<String>, Malformed> {
         .transpose()
 }
 
+/// What a recessive rank on two or more heterozygous variants says: Exomiser
+/// counts any two as compound heterozygous and reads no phase (`og exomiser
+/// report` writes the same words).
+pub const PHASE_NOT_READ: &str = "Two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
+
+/// The card's caveat when a rank in its table is marked "phase not read".
+const PHASE_CAVEAT: &str = "\"Phase not read\" marks a recessive rank on two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
+
+/// Whether a gene's rank is a recessive mode (AR, XR) resting on two or more
+/// variants with a heterozygous genotype (any member's, in a family).
+fn unphased_pair(g: &Value, gp: &str, vp: &str) -> Result<bool, Malformed> {
+    let moi = py(need(g, "moi", gp)?)?;
+    if moi != "AR" && moi != "XR" {
+        return Ok(false);
+    }
+    let mut het = 0;
+    for v in list(Some(need(g, "variants", gp)?), vp)? {
+        let gt = py(need(v, "genotype", vp)?)?;
+        if gt
+            .split(':')
+            .any(|x| matches!(x.replace('|', "/").as_str(), "0/1" | "1/0"))
+        {
+            het += 1;
+        }
+    }
+    Ok(het >= 2)
+}
+
 /// The terms searched, each with its label when it has one; `.` for none.
 pub fn terms(d: &Section<'_>) -> Result<String, Malformed> {
     let p = format!("{PATH}.terms[]");
@@ -224,6 +252,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 f("exomiser_score")?,
                 f("phenotype_score")?
             ));
+            let unphased = unphased_pair(g, &gp, &vp)?;
             for v in list(Some(need(g, "variants", &gp)?), &vp)? {
                 let f = |k: &str| need(v, k, &vp).and_then(py);
                 let disease = need(v, "disease", &vp)?;
@@ -247,6 +276,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                     f("hgvs")?,
                     f("acmg")?
                 ));
+            }
+            if unphased {
+                w.push(format!("       {PHASE_NOT_READ}"));
             }
         }
         if array {
@@ -280,17 +312,25 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let members = members(&d)?;
         let mut rows = Vec::new();
         let mut array = false;
+        let mut any_unphased = false;
         for g in genes(&d)? {
+            let unphased = unphased_pair(g, &gp, &vp)?;
+            any_unphased |= unphased;
             for (i, v) in list(Some(need(g, "variants", &gp)?), &vp)?
                 .iter()
                 .enumerate()
             {
                 let f = |k: &str| need(v, k, &vp).and_then(py);
                 let mut row = if i == 0 {
-                    ["rank", "gene", "moi", "exomiser_score", "phenotype_score"]
+                    let mut r = ["rank", "gene", "moi", "exomiser_score", "phenotype_score"]
                         .iter()
                         .map(|k| need(g, k, &gp).and_then(py).map(Cell::Text))
-                        .collect::<Result<Vec<_>, _>>()?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if unphased {
+                        r[2] =
+                            Cell::Text(format!("{} (phase not read)", py(need(g, "moi", &gp)?)?));
+                    }
+                    r
                 } else {
                     vec![Cell::Text(String::new()); 5]
                 };
@@ -344,6 +384,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 layout: Layout::Indented,
             }));
             card.body.push(Line::ViewerNote);
+            if any_unphased {
+                card.caveats.push(PHASE_CAVEAT);
+            }
         }
         if array {
             card.caveats.push(ARRAY_NOTE);
