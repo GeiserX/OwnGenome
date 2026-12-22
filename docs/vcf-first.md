@@ -34,6 +34,20 @@ What the check cannot catch:
 - **The sex of a sparse VCF.** Fewer than 100 such chrX calls, as in some chip VCFs, is too few to read the sex, and the task log of `VCF_PRECHECK` says "sex not checked". A row with no `sex` is not checked either.
 - **Unplaced scaffolds.** Records on contigs outside the 25 main ones (`GL000195.1`, `KI270706.1`), other than PLINK's numeric codes above, keep their names after the rename. The ClinVar screen leaves out records on contigs that ClinVar or the reference lacks and says how many. Nothing else reads them.
 
+### Names that belong to OwnGenome
+
+OwnGenome's steps write INFO keys and header lines that start with `PGP_`, and later steps trust them. A VCF you supply can already carry such names, for example when it is one of OwnGenome's own result files. They are left out where the file enters, so they never read as results of this run: every INFO key that starts with `PGP_`, its `##INFO` line, and every `##PGP_` header line. One line stays: `##PGP_SOURCE=genotyping_array`, which marks a file from a genotyping array. Your file does not change; the steps read a private copy.
+
+| Who reads your VCF | How |
+|---|---|
+| Nextflow, every module | `VCF_PRECHECK` leaves the names out first |
+| Steps 06, 07, 12, 13, 14, 17, 25, 26b, 32, 38, 40 to 44, 48 and the genome lookup | each leaves the names out before it reads the file |
+| Steps 11, 33, 37 and 51 | use no INFO key |
+| Step 27 | compares the file's date only |
+| `benchmark-variants.sh` and the genome viewer | compare or show the calls; no step reads their output |
+
+A companion gVCF keeps its INFO, because no step takes a `PGP_` key from it. `tests/test_own_info_entry.sh` fails when a step reads a sample's VCF in another way.
+
 `run-all.sh` starts this pipeline, so it runs the check too. The chr-named variant-only file below works for standalone scripts that accept a VCF alone. Steps 40, 42, 43 and 44 require a [validated companion gVCF](nextflow.md#contig-names-and-gvcf-input).
 
 ## Setup

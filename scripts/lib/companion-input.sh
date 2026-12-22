@@ -96,10 +96,27 @@ prepare_region_vcf() {
   local input=$1 parent=$2 index work
   cpath "$input" > /dev/null || return
   CHECKED_VCF=$input
-  index=$(variant_input_index "$input") || return 0
+  if index=$(variant_input_index "$input"); then
+    work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
+    input_validation_dirs+=("$work")
+    canonical_vcf "$input" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work" || return
+  fi
+  own_names_copy "$CHECKED_VCF" "$parent"
+}
+
+# own_names_copy VCF PARENT: point CHECKED_VCF at VCF, or, when it carries
+# PGP_ names of its own (own_filter in input-validation.sh), at a private
+# indexed copy below PARENT without them. For a step that reads the user's VCF
+# and does not go through prepare_variant_inputs.
+own_names_copy() {
+  local input=$1 parent=$2 index kind=tbi work name=${1##*/}
+  CHECKED_VCF=$input
+  if index=$(variant_input_index "$input"); then kind=${index##*.}; fi
   work=$(mktemp -d "$parent/.input-check.XXXXXX") || return
   input_validation_dirs+=("$work")
-  canonical_vcf "$input" "$work" "$(cpath "$work")" "${index##*.}" --rw "$work"
+  run_in --rw "$work" --cpus 2 --memory 2g -v "${PGP_ROOT}/scripts/lib/input-validation.sh:/pgp-input-validation.sh:ro" \
+    "$BCFTOOLS_IMAGE" bash /pgp-input-validation.sh own-names "$(cpath "$input")" "$(cpath "$work")/$name" "$kind" || return
+  if [ -f "$work/$name" ]; then CHECKED_VCF="$work/$name"; fi
 }
 
 # own_vcf_index FILE RUN_IN_OPTION...: og builds the index of FILE, a private
@@ -127,9 +144,6 @@ prepare_variant_inputs() {
   CHECKED_INPUT_DIR=
   CHECKED_INPUT_CONTAINER=
   if vcf_index=$(variant_input_index "$vcf"); then vcf_index_kind=${vcf_index##*.}; fi
-  # Lookup can stream a variants-only VCF. A companion still requires
-  # provenance for both indexed inputs.
-  if [ "$mode" = lookup ] && [ -z "$vcf_index" ]; then return 0; fi
   work=$(mktemp -d "${4:-${vcf%/*}}/.input-check.XXXXXX") || return
   input_validation_dirs+=("$work")
   CHECKED_INPUT_DIR=$work
@@ -158,6 +172,13 @@ prepare_variant_inputs() {
   local -a checker=(run_in "${scratch_mount[@]}" "${ref_mount[@]+"${ref_mount[@]}"}"
                     -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
                     "$BCFTOOLS_IMAGE" bash "$validator")
+  # Lookup can stream a variants-only VCF. A companion still requires
+  # provenance for both indexed inputs.
+  if [ "$mode" = lookup ] && [ -z "$vcf_index" ]; then
+    "${checker[@]}" own-names "$vcf_c" "$dir_c/normalized/vcf/${vcf##*/}" tbi || return
+    if [ -f "$work/normalized/vcf/${vcf##*/}" ]; then CHECKED_VCF="$work/normalized/vcf/${vcf##*/}"; fi
+    return 0
+  fi
   if select_companion_gvcf "$gvcf" warn; then
     gvcf_index=$SELECTED_GVCF_INDEX
     proof=$SELECTED_GVCF_PAIR

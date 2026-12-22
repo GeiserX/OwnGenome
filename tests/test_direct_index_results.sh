@@ -44,6 +44,7 @@ for x in "$@"; do
   x=${x//\/genome/$GENOME_DIR}
   x=${x//\/pgp-bin\/og/$OG}
   x=${x//\/pgp-assets/$ROOT\/assets}
+  x=${x//\/pgp-input-validation.sh/$ROOT\/scripts\/lib\/input-validation.sh}
   args+=("$x")
 done
 # Use the actual CLI and summary for the phased pair below. Skip only

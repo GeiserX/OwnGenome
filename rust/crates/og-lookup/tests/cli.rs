@@ -811,6 +811,51 @@ fn a_position_finds_the_reports_through_the_rsid_a_table_gives_it() {
     );
 }
 
+/// A user's gVCF keeps its INFO, so a `PGP_` key it brought must not steer the
+/// lookup: with secondary findings off, only the annotated VCF, which step 13
+/// writes from the filtered calls, may name the hidden gene of a variant.
+#[test]
+fn a_gvcfs_own_pgp_keys_do_not_reach_the_lookup() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-gvcf-keys-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("vcf")).unwrap();
+    std::fs::create_dir_all(dir.join("vep")).unwrap();
+    std::fs::write(dir.join(".owngenome-secondary-findings"), "false\n").unwrap();
+    let (gvcf, annotated) = (dir.join("vcf/S.g.vcf"), dir.join("vep/S_vep.vcf"));
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let own = "PGP_GENE=MYH7;PGP_CSQ=missense_variant;PGP_FUTURE=1";
+    let lookup = |gvcf_info: &str, annotated_info: &str| {
+        let row = |info: &str| format!("chr1\t201\t.\tA\tT\t.\tPASS\t{info}\tGT\t0/1\n");
+        std::fs::write(&gvcf, format!("{header}{}", row(gvcf_info))).unwrap();
+        std::fs::write(
+            &annotated,
+            format!(
+                "##INFO=<ID=CSQ,Description=\"Format: Allele|Consequence|SYMBOL|IMPACT|ClinVar_CLNSIG|CLIN_SIG\">\n\
+                 {header}{}",
+                row(&format!(
+                    "CSQ=T|missense_variant|XPC|MODERATE|Pathogenic|pathogenic{annotated_info}"
+                ))
+            ),
+        )
+        .unwrap();
+        let (rc, out, err) = og(&[
+            "query",
+            "--gvcf",
+            gvcf.to_str().unwrap(),
+            "--annotated",
+            annotated.to_str().unwrap(),
+            "chr1:201",
+        ]);
+        assert_eq!(rc, 0, "{err}");
+        out
+    };
+    let plain = lookup(".", "");
+    assert!(!plain.contains("withheld"), "{plain}");
+    assert_eq!(lookup(own, ""), plain);
+    // Control: the same keys in the annotated VCF do steer it.
+    assert!(lookup(".", &format!(";{own}")).contains("withheld"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// With secondary findings off, a neighbouring ACMG SF gene that VEP lists
 /// only as upstream or downstream does not withhold the ClinVar lines of
 /// the gene the variant lies in, nor does an overlapping SF gene when
