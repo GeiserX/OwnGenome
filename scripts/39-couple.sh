@@ -123,13 +123,13 @@ for s in ${NAMED[@]+"${NAMED[@]}"}; do
     exit 2
   fi
   [ -d "${GENOME_DIR}/${s}" ] || continue
-  for kind in "clinvar:clinvar/${s}_clinvar_hits.vcf:06" "cdna:clinvar/${s}_clinvar_cdna_check.tsv:06" \
-              "delly:delly/${s}_sv.vcf.gz:19" \
-              "eh:expansion_hunter/${s}_eh.vcf:09" "smn:paralogs/${s}_smn_copy_number.tsv:35" \
-              "cn-intervals:paralogs/${s}_cn_intervals.tsv:35" "cyp21a2:paralogs/${s}_cyp21a2_psv.tsv:35" \
-              "cnvpytor:cnvpytor/${s}_cnvs.vcf.gz:18" "smn1-marker:paralogs/${s}_smn1_marker.tsv:35" \
-              "sample-qc:qc/${s}_sample_qc.tsv:33" "sex-check:indexcov/indexcov-indexcov.ped:16"; do
-    IFS=: read -r k rel step <<< "$kind"
+  for kind in "clinvar:06:clinvar/${s}_clinvar_hits.vcf" "cdna:06:clinvar/${s}_clinvar_cdna_check.tsv" \
+              "delly:19:delly/${s}_sv.vcf.gz" \
+              "eh:09:expansion_hunter/${s}_eh.vcf" "smn:35:paralogs/${s}_smn_copy_number.tsv" \
+              "cn-intervals:35:paralogs/${s}_cn_intervals.tsv" "cyp21a2:35:paralogs/${s}_cyp21a2_psv.tsv" \
+              "cnvpytor:18:cnvpytor/${s}_cnvs.vcf.gz" "smn1-marker:35:paralogs/${s}_smn1_marker.tsv" \
+              "sample-qc:33:qc/${s}_sample_qc.tsv" "sex-check:16:indexcov/indexcov-indexcov.ped"; do
+    IFS=: read -r k step rel <<< "$kind"
     if [ -f "${GENOME_DIR}/${s}/${rel}" ]; then
       ARGS+=("--${k}" "${s}=/genome/${s}/${rel}")
       echo "  ${s}: ${rel} (step ${step})"
