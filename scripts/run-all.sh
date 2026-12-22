@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # run-all.sh: the whole pipeline for one sample: validate-setup.sh, then main.nf with -resume (a rerun redoes only what changed).
 # Usage: GENOME_DIR=/data ./scripts/run-all.sh <sample> <male|female> [nextflow options]
-#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg, and -w or -work-dir, which become
-#   one absolute -w: the work directory validate-setup.sh checks (below). --max_cpus (THREADS) and --max_memory
+#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg, -ansi-log (always false: one line
+#   per task), and -w or -work-dir, which become one absolute -w: the work directory validate-setup.sh checks (below).
+#   --max_cpus (THREADS) and --max_memory
 #   cap each task (default: the host's); they do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM.
 #   When the container engine has less (Docker Desktop and colima run the containers in a VM), the defaults are the
 #   engine's, and <sample>/nextflow/executor.config makes Nextflow fill only that.
@@ -327,9 +328,11 @@ if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]
 WD=${NXF_WORK:-} NFO=() prev=""
 for a in "$@"; do
   case "$prev" in -w|-work-dir) [ -z "$a" ] || WD=$a; prev=""; continue ;; esac
-  case "$a" in -w|-work-dir) ;; *) NFO+=("$a") ;; esac
+  case "$prev $a" in "-ansi-log true"|"-ansi-log false") prev=""; continue ;; esac
+  case "$a" in -w|-work-dir|-ansi-log) ;; *) NFO+=("$a") ;; esac
   prev=$a
 done
+[[ " $* " != *" -ansi-log "* || " $* " == *" -ansi-log false "* ]] || echo "NOTE: run-all.sh turns Nextflow's live display off (-ansi-log): it would stop the run. Nextflow prints one line per task."
 case "${WD:=work}" in
   *://*|file:*) echo "ERROR: run-all.sh runs Nextflow's tasks on this computer: give -w or NXF_WORK a local folder, not ${WD}" >&2; exit 2 ;;
   /*) ;;
@@ -854,9 +857,11 @@ rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 # last run's log to .nextflow.log.1 and starts a new file, so a log whose identity changed is this run's. Comparing
 # mtimes instead ties when the log is written in the same clock tick as a marker.
 nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/dev/null || true; }
+# -ansi-log false: Nextflow is in the background of the terminal (run_nextflow gives it its own process group). Its
+# coloured display changes the terminal's settings, and the kernel stops a background process that does so: no task starts.
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
-OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
