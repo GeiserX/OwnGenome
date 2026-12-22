@@ -2273,4 +2273,131 @@ mod tests {
                 .any(|l| text(l).starts_with("Not assessed"))
         );
     }
+
+    /// An ATXN3 call read from its VCF: the live finding follows the most
+    /// severe allele, in either order, and names both sizes.
+    #[test]
+    fn an_atxn3_finding_follows_its_most_severe_allele() {
+        let found = |tag: &str, gt: &str, counts: &str, ci: &str, status: &str| {
+            let root = std::env::temp_dir().join(format!(
+                "og-live-atxn3-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let eh = root.join("S/expansion_hunter");
+            std::fs::create_dir_all(&eh).unwrap();
+            std::fs::create_dir_all(root.join("assets")).unwrap();
+            let n = counts.split('/').count();
+            let vcf = format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 chr14\t92071010\t.\tG\t<STR70>\t.\tPASS\tREPID=ATXN3;VARID=ATXN3;\
+                 STR_STATUS={status};STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=60\t\
+                 GT:REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{}:{}\n",
+                vec!["SPANNING"; n].join("/"),
+                vec!["8"; n].join("/"),
+            );
+            std::fs::write(eh.join("S_eh.vcf"), &vcf).unwrap();
+            std::fs::write(eh.join("S_eh_stranger.vcf"), &vcf).unwrap();
+            let json = og_summary::collect::collect(&og_summary::collect::Input {
+                sample: "S".into(),
+                sample_dir: root.join("S").display().to_string(),
+                declared_sex: None,
+                assets: root.join("assets").display().to_string(),
+                group: og_summary::collect::Group::C,
+                tables: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin").into(),
+            })
+            .unwrap()
+            .to_json();
+            std::fs::remove_dir_all(&root).unwrap();
+            let summary = super::super::parsed(&json).unwrap();
+            assert_eq!(rows(val(data(&summary, "expansions"), "loci")).len(), 1);
+            findings_of(&summary)
+        };
+        const FULL: &str = "full_mutation";
+        const PRE: &str = "pre_mutation";
+        for (tag, gt, counts, ci, status, level) in [
+            (
+                "mixed",
+                "1/2",
+                "50/70",
+                "50-50/70-70",
+                FULL,
+                Some(Level::Act),
+            ),
+            (
+                "swapped",
+                "1/2",
+                "70/50",
+                "70-70/50-50",
+                FULL,
+                Some(Level::Act),
+            ),
+            (
+                "two-full",
+                "1/1",
+                "70/70",
+                "70-70/70-70",
+                FULL,
+                Some(Level::Act),
+            ),
+            (
+                "one-full",
+                "0/1",
+                "23/70",
+                "23-23/70-70",
+                FULL,
+                Some(Level::Act),
+            ),
+            ("haploid", "1", "70", "70-70", FULL, Some(Level::Act)),
+            (
+                "band",
+                "0/1",
+                "23/50",
+                "23-23/50-50",
+                PRE,
+                Some(Level::Review),
+            ),
+            (
+                "wide",
+                "0/1",
+                "23/70",
+                "23-23/58-82",
+                FULL,
+                Some(Level::Review),
+            ),
+            (
+                "mixed-wide",
+                "1/2",
+                "50/70",
+                "50-50/58-82",
+                FULL,
+                Some(Level::Review),
+            ),
+            ("normal", "0/1", "23/27", "23-23/27-27", "normal", None),
+            ("missing", "./1", "./70", "./70-70", FULL, None),
+        ] {
+            let found = found(tag, gt, counts, ci, status);
+            assert_eq!(found.first().map(|f| f.level), level, "{tag}");
+            assert_eq!(found.len(), usize::from(level.is_some()), "{tag}");
+            let Some(f) = found.first() else { continue };
+            assert!(
+                f.text.contains(&format!("ATXN3 has {counts} repeats")),
+                "{tag}: {}",
+                f.text
+            );
+            assert_eq!(
+                f.text.contains("full-penetrance size range"),
+                level == Some(Level::Act),
+                "{tag}: {}",
+                f.text
+            );
+            assert_eq!(
+                f.text.contains("45–59 repeats are an intermediate range"),
+                counts.contains("50"),
+                "{tag}: {}",
+                f.text
+            );
+        }
+    }
 }
