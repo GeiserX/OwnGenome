@@ -239,6 +239,7 @@
 
 ## Recurrent copy-number regions (step 35, from depth)
 ---
+  [New since 2021-01-01 00:00 UTC]
   Deletion: AZFc (AZFc, chrY:23000001-26000000), 0 of 1 copies
     Reading: a change of this region can affect your own fertility (sperm production); it is a depth-based screen with unknown breakpoints: confirm with a clinical Y-chromosome microdeletion test and see a clinical geneticist
   Duplication: dup (X1, chr1:2-2), 3 of 2 copies

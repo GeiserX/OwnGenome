@@ -189,7 +189,7 @@ pub fn clinical_flags(d: &Section<'_>) -> Result<Vec<Flag>, Malformed> {
             line: format!(
                 "{chrom}: possible uniparental isodisomy (both copies may come from one parent){}",
                 if imprinted {
-                    ", over a listed imprinted region"
+                    "; this chromosome has a listed imprinted region"
                 } else {
                     ""
                 }

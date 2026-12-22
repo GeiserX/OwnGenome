@@ -1368,6 +1368,9 @@ fn system_abo(sites: &Genotyped) -> Row {
                     // the reference base an A1 or A2 allele has there.
                     a_label = a_of(None, &mut alleles);
                     extra.push(format!("A1 or A2 not determined ({})", stray_part(s804)));
+                    if o3.is_none() {
+                        extra.push("ABO*O.03 or ABO*AEL.01 not determined: without shared phase of c.804dupG and c.1061delC, c.1061delC could be on either allele".to_owned());
+                    }
                 } else {
                     a_label = a_of(a2, &mut alleles);
                     if n_dup == 0 && a2.is_some_and(|k| k > 0) {

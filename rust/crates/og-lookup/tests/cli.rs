@@ -598,6 +598,108 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The splice-site bases of a gene's first and last coding exon can lie past
+/// the gene's edge (DUX4, FAM90A15 in the shipped tables): the exon stays,
+/// its 2 bases are read, and the whole-span share does not change.
+#[test]
+fn an_exon_whose_splice_bases_pass_the_genes_edge_is_measured() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-edge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (exons, gvcf) = (dir.join("callability_exons.tsv"), dir.join("S.g.vcf"));
+    std::fs::write(
+        &exons,
+        "exon\tgene\ttranscript\tchrom\tstart\tend\n\
+         GENEE:exon1\tGENEE\tENST1\tchr7\t97\t120\n\
+         GENEE:exon2\tGENEE\tENST1\tchr7\t179\t202\n\
+         GENEE:exon3\tGENEE\tENST1\tchr7\t299\t320\n",
+    )
+    .unwrap();
+    // One block that ends with exon 2's last splice base, and an ALT call on
+    // the base before the gene.
+    std::fs::write(
+        &gvcf,
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+         chr7\t98\t.\tC\t<*>\t0\t.\tEND=98\tGT:GQ:MIN_DP\t0/0:50:30\n\
+         chr7\t99\t.\tA\tG,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n\
+         chr7\t100\t.\tC\t<*>\t0\t.\tEND=202\tGT:GQ:MIN_DP\t0/0:50:30\n",
+    )
+    .unwrap();
+    let (g, x) = (gvcf.to_str().unwrap(), exons.to_str().unwrap());
+    let (rc, out) = report(
+        "gene",
+        "GENEE",
+        "chr7",
+        100,
+        200,
+        &["--gvcf", g, "--exons", x],
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(rc, 0);
+    assert!(
+        out.contains("coding exons (2 of the MANE Select transcript, with 2 splice-site bases each side): 46 of 46 bases"),
+        "{out}"
+    );
+    assert!(out.contains("no coding exon is under 90% usable"), "{out}");
+    assert!(
+        out.contains("gVCF: 101 of 101 bases of the whole gene span"),
+        "{out}"
+    );
+    assert!(!out.contains("chr7:99 "), "a call outside the gene: {out}");
+}
+
+/// Two variants at one position have an rsID each. A table names one, the
+/// annotation the other: the reports are searched for both.
+#[test]
+fn a_position_is_looked_up_under_the_tables_and_the_annotations_rsid() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-two-ids-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = |n: &str, t: &str| {
+        let p = dir.join(n);
+        std::fs::write(&p, t).unwrap();
+        p.to_string_lossy().into_owned()
+    };
+    let call = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                chr4\t88131171\trs2231142\tG\tT\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n";
+    let (g, a) = (f("S.vcf", call), f("S_vep.vcf", call));
+    let table = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/bloodtype_markers.tsv");
+    let table = table.to_string_lossy().into_owned();
+    let ask = |known: &str| {
+        let s = f(
+            "summary.json",
+            &format!(
+                r#"{{"sections": {{"traits": {{"title": "Traits panel", "step": "42", "state": "ok",
+                    "data": {{"rows": [{{"rsid": "{known}", "note": "found"}}]}}}}}}}}"#
+            ),
+        );
+        let (rc, out, err) = og(&[
+            "query",
+            "--gvcf",
+            &g,
+            "--annotated",
+            &a,
+            "--summary",
+            &s,
+            "--table",
+            &table,
+            "--",
+            "chr4:88131171",
+        ]);
+        assert_eq!(rc, 0, "{err}");
+        out
+    };
+    // The table's first row at the position is rs1560695576.
+    for known in ["rs1560695576", "rs2231142"] {
+        let out = ask(known);
+        assert!(out.contains("Traits panel (step 42):"), "{known}: {out}");
+    }
+    let out = ask("rs1");
+    assert!(
+        out.contains("none of the reports mentions rs1560695576, rs2231142"),
+        "{out}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Red first: a gene's answer measures its coding exons, which the
 /// whole-span share hides. GENEA's exon 2 (chr7:340-360) has no call, and
 /// exon 3 is 96% read but its first splice-site pair has no call: both are

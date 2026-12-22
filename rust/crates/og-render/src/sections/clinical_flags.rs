@@ -12,7 +12,7 @@
 use crate::chapters::{CHAPTERS, Sec};
 use crate::escape::e;
 use crate::model::{Card, HtmlPart, Line, Malformed, Summary};
-use crate::notes::KARYOTYPE_NOTE;
+use crate::notes::{KARYOTYPE_NOTE, stale_note};
 use crate::sections::{qc, roh};
 
 /// The block's anchor and title. It shows no summary key of its own.
@@ -22,29 +22,44 @@ pub const SEC: Sec = Sec {
     keys: &[],
 };
 
-/// One line, and the anchor of the section that holds the full result.
+/// One line, the anchor of the section that holds the full result, and the
+/// notice of a result from an earlier run (`""` for this run's own).
 struct Pointer {
     line: String,
     sid: &'static str,
+    stale: String,
+}
+
+/// The stale notice of summary key `key`, as it ends a pointer's line.
+fn stale(s: &Summary, key: &str) -> Result<String, Malformed> {
+    let note = stale_note(&s.section(key))?;
+    Ok(if note.is_empty() {
+        note
+    } else {
+        format!(" [{note}]")
+    })
 }
 
 /// The lines, and whether one names a karyotype (then
 /// [`KARYOTYPE_NOTE`] goes with them).
 fn pointers(s: &Summary) -> Result<(Vec<Pointer>, bool), Malformed> {
-    let mut out: Vec<Pointer> = roh::clinical_flags(&s.section("roh"))?
-        .into_iter()
-        .map(|f| Pointer {
+    let mut out = Vec::new();
+    for f in roh::clinical_flags(&s.section("roh"))? {
+        out.push(Pointer {
             line: f.line,
             sid: "roh",
-        })
-        .collect();
-    let karyotype = qc::karyotype_lines(s)?;
+            stale: stale(s, "roh")?,
+        });
+    }
+    let karyotype = qc::karyotype_sources(s)?;
     let named = !karyotype.is_empty();
-    out.extend(
-        karyotype
-            .into_iter()
-            .map(|line| Pointer { line, sid: "qc" }),
-    );
+    for (key, line) in karyotype {
+        out.push(Pointer {
+            line,
+            sid: "qc",
+            stale: stale(s, key)?,
+        });
+    }
     Ok((out, named))
 }
 
@@ -71,8 +86,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     for p in &ps {
         let (sec, chapter) = place(p.sid);
         w.push(format!(
-            "  {}. See {sec}, in the {chapter} chapter.",
-            p.line
+            "  {}. See {sec}, in the {chapter} chapter.{}",
+            p.line, p.stale
         ));
     }
     if named {
@@ -93,11 +108,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         .map(|p| {
             let (sec, chapter) = place(p.sid);
             Line::Raw(format!(
-                "    <p class=\"note\">{}. See <a href=\"#{}\">{}</a>, in the {} chapter.</p>",
+                "    <p class=\"note\">{}. See <a href=\"#{}\">{}</a>, in the {} chapter.{}</p>",
                 e(&p.line),
                 p.sid,
                 e(sec),
-                e(chapter)
+                e(chapter),
+                e(&p.stale)
             ))
         })
         .collect();

@@ -1,0 +1,3 @@
+- Report: the chapter that summarises other sections keeps the stale notice of the karyotype, runs of homozygosity and recurrent copy-number results it points to. The runs of homozygosity section says that the chromosome has a listed imprinted region; it no longer says that the run lies over it.
+- Gene lookup: an exon whose splice bases pass the edge of the gene is measured in full. A position is searched under the rsID of the table and under the annotation's rsID.
+- Blood groups: when ABO c.804dupG meets another change at the same place and c.1061delC has no shared phase, the note now also says that ABO*O.03 or ABO*AEL.01 is not determined.

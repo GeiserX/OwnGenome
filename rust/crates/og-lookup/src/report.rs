@@ -1029,9 +1029,15 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
         push(out, format!("  {line}"));
     }
     let mut genes = BTreeSet::new();
-    let mut rsid = is_rsid(a.query)
-        .then(|| a.query.to_ascii_lowercase())
-        .or_else(|| a.row.rsid.clone());
+    // A position is looked up under the rsID a table gives it and under the
+    // annotation's: two variants at one position have an rsID each, and a
+    // report may know the site by either.
+    let mut rsids: Vec<String> = if is_rsid(a.query) {
+        vec![a.query.to_ascii_lowercase()]
+    } else {
+        a.row.rsid.iter().cloned().collect()
+    };
+    let mut annotated = is_rsid(a.query);
     match a.ann {
         None => push(
             out,
@@ -1094,12 +1100,17 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                     push(out, line);
                 }
                 genes.extend(r.symbols(&ann.csq));
-                if rsid.is_none() {
-                    rsid = r
+                if !annotated
+                    && let Some(id) = r
                         .ids(&ann.csq)
                         .iter()
                         .map(|i| text::lower(i))
-                        .find(|i| i.starts_with("rs"));
+                        .find(|i| i.starts_with("rs"))
+                {
+                    annotated = true;
+                    if !rsids.contains(&id) {
+                        rsids.push(id);
+                    }
                 }
             }
         }
@@ -1108,7 +1119,7 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
     // With no gene and no rsID there is no name to look for: the reports
     // index sites by rsID or gene, never by position alone, so finding
     // nothing would not mean that no report covers the site.
-    if genes.is_empty() && rsid.is_none() && matches!(a.summary, Some(Ok(_))) {
+    if genes.is_empty() && rsids.is_empty() && matches!(a.summary, Some(Ok(_))) {
         push(
             out,
             "  no report section is indexed by this position alone; ask by rsID or gene to find what the \
@@ -1116,7 +1127,7 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
         );
         return Ok(());
     }
-    for line in summary::lines(a.summary, &genes, rsid.as_deref())? {
+    for line in summary::lines(a.summary, &genes, &rsids)? {
         push(out, line);
     }
     Ok(())
@@ -1215,6 +1226,21 @@ fn covered(
 /// Below this share of usable bases a coding exon is listed by name.
 const EXON_FLOOR: f64 = 90.0;
 
+/// `gene`'s coding exons on `chrom` that touch its span `start`-`end`. Their
+/// 2 splice-site bases can lie past the span's edge.
+pub fn gene_exons<'a>(
+    rows: &'a [Exon],
+    gene: &str,
+    chrom: &str,
+    start: u64,
+    end: u64,
+) -> Vec<&'a Exon> {
+    let gene = text::upper(gene);
+    rows.iter()
+        .filter(|x| x.gene == gene && x.chrom == chrom && x.last >= start && x.first <= end)
+        .collect()
+}
+
 /// The coding-exon lines of a gene's answer: the usable share over its
 /// coding exons, which the whole-span share hides (an exon is a small part
 /// of a gene), and each exon under [`EXON_FLOOR`] or with a 2-base edge (the
@@ -1241,10 +1267,7 @@ fn coding_exons(a: &Ask, chrom: &str, start: u64, end: u64, out: &mut String) ->
             return Ok(());
         }
         Some((path, Ok(rows))) => {
-            let mine: Vec<&Exon> = rows
-                .iter()
-                .filter(|x| x.gene == gene && x.chrom == chrom && x.first >= start && x.last <= end)
-                .collect();
+            let mine = gene_exons(rows, &gene, chrom, start, end);
             if mine.is_empty() {
                 let base = path.rsplit('/').next().unwrap_or(path);
                 push(
@@ -1456,7 +1479,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     }
     push(out, "  in the reports:");
     let genes = BTreeSet::from([gene.to_owned()]);
-    for line in summary::lines(a.summary, &genes, None)? {
+    for line in summary::lines(a.summary, &genes, &[])? {
         push(out, line);
     }
     Ok(())
