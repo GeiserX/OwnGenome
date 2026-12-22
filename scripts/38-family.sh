@@ -252,16 +252,17 @@ if [ "$IBD_ONLY" = true ]; then
   [ "$PEDIGREE" -ef "${OUT}/pedigree.tsv" ] || cp -f "$PEDIGREE" "${OUT}/pedigree.tsv"
   # The run that made the joint call may have stopped at the relationship
   # check, or before it: check again, from the members and somalier's tables
-  # that run left (a new joint call removes the tables of the one before).
+  # that run left (none of them, when a later run did not finish its own).
   # Older versions left them too, whatever their own check compared.
-  if [ -s "${OUT}/somalier/family.pairs.tsv" ] && [ -s "${OUT}/somalier/family.samples.tsv" ] && [ -s "${OUT}/members.tsv" ]; then
+  if [ ! -e "${OUT}/somalier/extract" ] && [ -s "${OUT}/somalier/family.pairs.tsv" ] \
+     && [ -s "${OUT}/somalier/family.samples.tsv" ] && [ -s "${OUT}/members.tsv" ]; then
     echo ""
     echo "--- relationships (somalier's tables of the joint call)"
     relationship_check --pedigree "${OUT_C}/pedigree.tsv" \
       || { echo "ERROR: ${OUT}/family.vcf.gz did not pass the relationship check (above): no shared segments from it." >&2; exit 1; }
   elif [ -e "${OUT}/members.tsv" ]; then
     echo "ERROR: ${OUT}/family.vcf.gz was never checked against the pedigree: somalier's tables of it are not in" >&2
-    echo "  ${OUT}/somalier/ (the run that made it stopped before the check). Run the step again without FAMILY_IBD_ONLY." >&2
+    echo "  ${OUT}/somalier/ (a full run stopped before the check). Run the step again without FAMILY_IBD_ONLY." >&2
     exit 1
   else
     echo "WARNING: ${OUT}/family.vcf.gz is not a joint call of this step (no members.tsv): its samples were not checked against the pedigree." >&2
@@ -298,8 +299,29 @@ done
 # family_plan.tsv: the same decision run-all.sh's plan makes, from the members' ClinVar hits and the panel
 CLINVAR_HAVE=()
 for s in ${NAMED[@]+"${NAMED[@]}"}; do [ ! -f "${GENOME_DIR}/${s}/clinvar/${s}_clinvar_hits.vcf" ] || CLINVAR_HAVE+=("$s"); done
+# members.tsv, family.vcf.gz and somalier's tables belong to one run, and
+# FAMILY_IBD_ONLY checks the call by the other two. So before prepare replaces
+# the members, the tables of the run before are set aside with its members, in
+# somalier.earlier/: a run that stops anywhere before its own tables are whole
+# leaves a call that was never checked, not one that passes under other members.
+SET_ASIDE=false
+if [ -d "${OUT}/somalier" ]; then
+  rm -rf "${OUT}/somalier.earlier"
+  [ ! -f "${OUT}/members.tsv" ] || cp -f "${OUT}/members.tsv" "${OUT}/somalier/members.tsv"
+  mv "${OUT}/somalier" "${OUT}/somalier.earlier"
+  SET_ASIDE=true
+fi
+rc=0
 "${OG[@]}" prepare --pedigree "${OUT_C}/pedigree.tsv" --family "$FAMILY" "${GVCF_ARGS[@]}" \
-  --have-clinvar ${CLINVAR_HAVE[@]+"${CLINVAR_HAVE[@]}"} --ibd-panel "$(ibd_panel_ok && echo yes || echo no)" --out-dir "$OUT_C"
+  --have-clinvar ${CLINVAR_HAVE[@]+"${CLINVAR_HAVE[@]}"} --ibd-panel "$(ibd_panel_ok && echo yes || echo no)" --out-dir "$OUT_C" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  # The joint call is still the one before: its members and tables go back together.
+  if $SET_ASIDE && [ -f "${OUT}/somalier.earlier/members.tsv" ]; then
+    mv -f "${OUT}/somalier.earlier/members.tsv" "${OUT}/members.tsv"
+    mv "${OUT}/somalier.earlier" "${OUT}/somalier"
+  fi
+  exit "$rc"
+fi
 
 # --- 2. Joint call (GLnexus) --------------------------------------------------------------
 echo ""
@@ -313,9 +335,6 @@ run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE"
     --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"
-# somalier's tables belong to one joint call: those of the call before go
-# before the new one is written, so FAMILY_IBD_ONLY never checks it by them.
-rm -rf "${OUT}/somalier"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools index -f -t "${OUT_C}/family.vcf.gz"
 rm -f "${OUT}/family.bcf"
@@ -345,7 +364,8 @@ for i in "${!MEMBERS[@]}"; do
 done
 run_in --rw "$OUT" --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
   somalier relate --ped "${OUT_C}/family.ped" -o "${OUT_C}/somalier/family" "${EXTRACTED[@]}"
-rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf"
+# extract/ goes only now: while it is there, FAMILY_IBD_ONLY takes the tables as not finished.
+rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf" "${OUT}/somalier.earlier"
 relationship_check
 
 # --- 4. Phasing by inheritance (WhatsHap), complete trios only -------------------------------

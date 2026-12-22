@@ -22,7 +22,7 @@ use std::path::Path;
 
 use og_pedigree::{
     DISTANT, Die, Kinship, Members, build_members, cell, declared_relationship, degree,
-    family_rows, read_members, read_table,
+    read_members, read_pedigree, read_table,
 };
 use pycompat::fmt::fixed;
 
@@ -425,7 +425,11 @@ pub fn run(a: &Args) -> Result<()> {
     let pairs_path = a.one("--pairs").unwrap_or_default();
     let members = read_members(members_path)?;
     if let Some(p) = a.one("--pedigree") {
-        let (now, errors) = build_members(&family_rows(p, None, None)?.1, &HashMap::new(), p, "");
+        // The rows as they are: family_rows would refuse a person who has
+        // the default family name, though this family has another.
+        let (rows, mut errors) = read_pedigree(p)?;
+        let (now, bad) = build_members(&rows, &HashMap::new(), p, "");
+        errors.extend(bad);
         if !errors.is_empty() {
             return Err(Die::new(errors).into());
         }
