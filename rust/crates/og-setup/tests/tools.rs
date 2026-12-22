@@ -428,6 +428,37 @@ fn a_pypgx_tag_at_another_commit_is_refused_with_a_diagnostic() {
     assert!(leftovers(&g).is_empty(), "{:?}", leftovers(&g));
 }
 
+/// A server that asks for a login: git must fail, not wait for an answer.
+/// The two variables turn off its question on the terminal and in a window.
+#[test]
+fn a_pypgx_source_that_asks_for_a_login_is_an_error_that_names_it() {
+    let d = scratch("pypgx-login");
+    let path = fake_git(&d, "");
+    let seen = d.join("seen");
+    write_exe(
+        &d.join("bin/git"),
+        &format!(
+            "#!/usr/bin/env bash\nprintf '%s|%s' \"${{GIT_TERMINAL_PROMPT-unset}}\" \"${{GIT_ASKPASS-unset}}\" > '{}'\nexit 128\n",
+            seen.display()
+        ),
+    );
+    let g = d.join("og");
+    fs::create_dir_all(&g).unwrap();
+    let (code, _, err) = og_side("pypgx-data", &g, &base_env(&g, &[("PATH", path)]));
+    assert_eq!(code, 1);
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "0|");
+    assert!(
+        err.contains(&format!(
+            "ERROR: git could not clone the PyPGx bundle {} from {}.",
+            pin("PYPGX_BUNDLE_VERSION"),
+            pin("PYPGX_BUNDLE_URL")
+        )),
+        "{err}"
+    );
+    assert!(!g.join("reference/pypgx-bundle").exists());
+    assert!(leftovers(&g).is_empty(), "{:?}", leftovers(&g));
+}
+
 #[test]
 fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
     let commit = pin("PYPGX_BUNDLE_COMMIT");

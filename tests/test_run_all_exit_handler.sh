@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# run-all.sh's EXIT handler writes the end of the run status, deletes the
+# status folder (logs/.run-status.*) and releases the sample's run lock. Bash
+# 5.1 and 5.2 can run it in a child too: one that gets a signal right after the
+# fork, as run_nextflow's watchdog does when Nextflow ends at once. The handler
+# then deleted the folder and released the lock while the run went on.
+#
+# The race is rare, so the cases do not wait for it: a function put in front of
+# a command run-all.sh calls runs the handler bash has registered, in a child.
+# Cases:
+#   child-nextflow   a child runs it inside run_nextflow   -> the folder and the
+#                    lock stay, the run ends with exit 0 and its step ok
+#   child-reports    the same after the last step's result -> the same, and the
+#                    end is recorded only once, after the reports
+#   child-space      child-nextflow under a folder with a space in its name
+#                    -> no word of that path is run as a command
+#   ok, failed, interrupt, term   a normal end, a failed pipeline, Ctrl-C, and
+#                    TERM to the script alone -> exit 0, 3, 130 and 143, the end
+#                    recorded, the folder and the lock gone
+#   hangup, hangup-script   HUP to the process group and to the script alone
+#   terminal, terminal-tee  a real terminal closes, so every later write to it
+#                    fails; the second one with the output piped into tee
+#                    -> Nextflow and what it started are gone before the lock
+#                    is, exit 129, the outputs marked incomplete, the end
+#                    recorded, the folder and the lock gone
+#   nohup            the same closed terminal under nohup -> the run goes on
+#                    and keeps its lock, exit 0
+#   foreign, empty   the folder's variable holds another path, or none
+#                    -> nothing is deleted, and a message says so
+#   environment      the caller exports the script's own variable names, and
+#                    the run stops before it makes the folder -> not used
+#   killed           kill -9 of the script while Nextflow runs, then the same
+#                    command -> exit 1, a message names Nextflow's process
+#                    group, Nextflow and the lock stay
+#   killed-task      then Nextflow alone is killed and its task still runs
+#                    -> the same
+#   killed-ended     then nothing of it runs -> the run takes the lock, exit 0
+#   reused-nextflow, reused-owner   a process that started at another time has
+#                    the recorded process ID -> the run takes the lock, exit 0
+#
+#   bash tests/test_run_all_exit_handler.sh [CHECKOUT]
+#       No Docker, no Nextflow, no og: small stand-ins, in a temporary folder.
+#       script(1) gives the terminal: without it, or without a free terminal,
+#       the terminal cases fail.
+#       CHECKOUT defaults to this one. The scripts before the fix fail the
+#       child, hangup, foreign, empty, killed and reused cases.
+set -euo pipefail
+
+# A script started with "&" ignores Ctrl-C, and one under nohup ignores HUP. Bash cannot change that for
+# itself or for what it starts, so start again with both signals at their defaults.
+if [ "$(trap ':' INT HUP; trap -p INT HUP | wc -l | tr -d ' ')" != 2 ] || [ -n "$(trap -p INT HUP)" ]; then
+  exec perl -e '$SIG{INT} = $SIG{HUP} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!"' "$BASH" "$0" "$@"
+fi
+
+FROM=$(cd "${1:-$(dirname "$0")/..}" && pwd)
+WORK=$(mktemp -d)
+RUN_PID="" OTHER_PID=""
+# shellcheck disable=SC2329  # the EXIT handler
+cleanup() {
+  [ -z "$RUN_PID" ] || kill -KILL -- "-$RUN_PID" 2>/dev/null || true
+  [ -z "$OTHER_PID" ] || kill -KILL -- "-$OTHER_PID" 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+FAILS=0
+CO="${WORK}/checkout" BIN="${WORK}/bin"
+mkdir -p "${CO}/scripts/lib" "${CO}/bin" "$BIN"
+cp "${FROM}/scripts/run-all.sh" "${FROM}/scripts/cyrius-constraints.txt" "${CO}/scripts/"
+cp "${FROM}"/scripts/lib/* "${CO}/scripts/lib/"
+cp "${FROM}/versions.env" "$CO/"
+ln -s "${FROM}/assets" "${CO}/assets"
+: > "${CO}/bin/write_manifest.sh"
+
+# The publisher's stand-in: progress copies the status beside the results.
+cat > "${CO}/scripts/publish-run.sh" <<'SH'
+if [ "$1" = progress ]; then cat "$4" > "$2/logs/run_status.tsv"; fi
+SH
+# The first report notes whether the run still has its folder and its lock.
+cat > "${CO}/scripts/24-html-report.sh" <<'SH'
+S="$GENOME_DIR/$1"
+{ ls -d "$S"/logs/.run-status.*/run_status.tsv "$S/.run-all.lock"; grep finished_utc "$S/logs/run_status.tsv"; } > "$S/at-report" 2>/dev/null
+exit 0
+SH
+: > "${CO}/scripts/generate-report.sh"
+: > "${CO}/scripts/ownhealth-facts.sh"
+printf '#!/bin/sh\nexit 0\n' > "${BIN}/docker"
+cp "${FROM}/scripts/ci/fake-docker/java" "$BIN/"
+cat > "${BIN}/nextflow" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" != -version ] || { echo "nextflow version ${NXF_VER:-}"; exit 0; }
+printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nROH\t1\t0\t0\t0\t0\n' > process_status.tsv
+echo $$ > running
+if [ -n "${NF_WAIT:-}" ]; then
+  # Like Nextflow, end a moment after TERM. The sleep outlives it, as a task can.
+  trap 'sleep 1; ls -d ../.run-all.lock > at-end; exit 143' TERM
+  sleep "$NF_WAIT" &
+  wait "$!"
+fi
+exit "${NF_RC:-0}"
+SH
+chmod +x "${BIN}/docker" "${BIN}/nextflow"
+
+# Read by every bash through BASH_ENV. Only run-all.sh calls the commands the cases look for.
+cat > "${WORK}/hook.bash" <<'SH'
+# The handler as bash has it registered, run in a child of this shell.
+handler_in_child() {
+  local handler
+  handler=$(trap -p EXIT)
+  eval "set -- $handler"
+  : > "$GENOME_DIR/hook-ran"
+  (eval "$3") || true
+}
+kill() {
+  if [ "$HOOK" = nextflow ] && [ "${FUNCNAME[1]:-}" = run_nextflow ]; then handler_in_child; fi
+  builtin kill "$@"
+}
+before_report() {
+  case "$HOOK:$*" in
+    reports:*24-html-report.sh*) handler_in_child ;;
+    path:*ownhealth-facts.sh*) RUN_ALL_STATUS_DIR=$HOOK_PATH STATUS_STAGE=$HOOK_PATH; : > "$GENOME_DIR/hook-ran" ;;
+  esac
+}
+env() { before_report "$@"; command env "$@"; }
+bash() { before_report "$@"; command bash "$@"; }
+SH
+
+# terminal.sh FILE COMMAND...: run it in a terminal of its own, close that once FILE exists, end with its exit status
+cat > "${WORK}/terminal.sh" <<'SH'
+file=$1 status=${0%/*}/status.$$
+shift
+set -- "$BASH" "${0%/*}/inside.sh" "$status" "$@"
+# util-linux's script takes a command line, macOS's the words.
+version=$(script --version 2>/dev/null) || version=""
+case "$version" in
+  *util-linux*) script -q -c "$(printf '%q ' "$@")" /dev/null < /dev/null & ;;
+  *) script -q /dev/null "$@" < /dev/null & ;;
+esac
+terminal=$!
+for ((i = 0; i < 600; i++)); do [ ! -e "$file" ] && kill -0 "$terminal" 2>/dev/null || break; sleep 0.1; done
+sleep 0.5
+kill -KILL "$terminal"
+for ((i = 0; i < 600; i++)); do [ ! -s "$status" ] || exit "$(cat "$status")"; sleep 0.1; done
+echo "ERROR: the command did not end after its terminal closed"
+exit 99
+SH
+# inside.sh STATUS COMMAND...: the terminal's own process. It passes HUP on, as a shell does to its jobs.
+cat > "${WORK}/inside.sh" <<'SH'
+status=$1 rc=0
+shift
+(exec "$@") <&0 &
+job=$!
+trap 'kill -HUP "$job"' HUP
+# A signal ends wait early: wait again until the command is gone.
+while kill -0 "$job" 2>/dev/null; do rc=0; wait "$job" || rc=$?; done
+echo "$rc" > "$status"
+SH
+
+# start CASE [NAME=VALUE ...]: run-all.sh on one sample in its own process group; CASE.out has the output
+start() {
+  local name=$1
+  shift
+  G="${WORK}/${ROOT_NAME:-$name}/genome" S="${WORK}/${ROOT_NAME:-$name}/genome/s1" OUT="${WORK}/${name}.out"
+  mkdir -p "${G}/reference" "${S}/vcf"
+  : > "${G}/reference/GRCh38_no_alt_analysis_set.fasta"
+  printf 'placeholder\n' | tee "${S}/vcf/s1.vcf.gz" > "${S}/vcf/s1.vcf.gz.tbi"
+  set -m
+  env -i PATH="${BIN}:${PATH}" HOME="$WORK" TMPDIR="$WORK" BASH_ENV="${WORK}/hook.bash" HOOK="" GENOME_DIR="$G" \
+    SKIP_VALIDATION=true INPUT=vcf TOOLS=roh EH_CATALOG="${WORK}/no-catalog" "$@" \
+    "$BASH" "${CO}/scripts/run-all.sh" s1 female > "$OUT" 2>&1 &
+  RUN_PID=$!
+  set +m
+}
+finish() { RC=0; wait "$RUN_PID" 2>/dev/null || RC=$?; RUN_PID=""; }
+# within SECONDS: end a run that takes longer, as one that waits for a lock does
+within() {
+  local i
+  for ((i = 0; i < $1 * 10; i++)); do kill -0 "$RUN_PID" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$RUN_PID" 2>/dev/null; then kill -KILL -- "-$RUN_PID" || true; fi
+  finish
+}
+run() { start "$@"; finish; }
+# stop SIGNAL [script]: send it once Nextflow runs, to the run's process group as a terminal does, or to the script alone
+stop() {
+  local i
+  for ((i = 0; i < 600; i++)); do
+    if [ -e "${S}/nextflow/running" ] || ! kill -0 "$RUN_PID" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if [ "${2:-}" = script ]; then kill "-$1" "$RUN_PID" || true; else kill "-$1" -- "-$RUN_PID" || true; fi
+  finish
+}
+check() {  # check CASE WHAT COMMAND...
+  local name=$1 what=$2
+  shift 2
+  if "$@"; then echo "PASS ${name}: ${what}"
+  else FAILS=$((FAILS + 1)); echo "FAIL ${name}: ${what}"; tail -n 12 "$OUT" | sed 's/^/  | /'; fi
+}
+status_dirs() { find "${S}/logs" -maxdepth 1 -name '.run-status.*' | wc -l | tr -d ' '; }
+step() { [ "$(awk -F'\t' '$1 == "step" && $2 == 11 {print $3}' "${S}/logs/run_status.tsv")" = "$1" ]; }
+ended() { [ "$(grep -c '^meta.finished_utc' "${S}/logs/run_status.tsv")" -eq 1 ]; }
+released() { [ "$(status_dirs)" -eq 0 ] && [ ! -e "${S}/.run-all.lock" ]; }
+kept() { [ "$(wc -l < "${S}/at-report")" -eq 2 ] && ! grep -q finished_utc "${S}/at-report"; }
+quiet() { ! grep -qE 'Permission denied|No such file|command not found|WARNING: not deleting' "$OUT"; }
+nextflow_gone() { ! kill -0 -- "-$(cat "${S}/nextflow/running")" 2>/dev/null; }
+stopped() {  # stopped CASE [STATUS]: the run was cut short and cleaned up
+  [ -z "${2:-}" ] || check "$1" "exit $2" exits "$2"
+  check "$1" "Nextflow and what it started are gone" nextflow_gone
+  check "$1" "the lock was held until Nextflow had ended" test -s "${S}/nextflow/at-end"
+  check "$1" "the outputs are marked incomplete" test -e "${S}/.owngenome-incomplete"
+  check "$1" "step 11 is not finished" step "not finished"
+  check "$1" "the end is recorded" ended
+  check "$1" "the folder and the lock are gone" released
+  nextflow_gone || kill -KILL -- "-$(cat "${S}/nextflow/running")"
+}
+exits() { [ "$RC" -eq "$1" ]; }
+
+# The hook must have run, or a child case would pass without testing anything.
+for case in nextflow reports; do
+  run "child-$case" HOOK="$case"
+  check "child-$case" "the handler ran in a child" test -e "${G}/hook-ran"
+  check "child-$case" "the run kept its status folder and its lock" kept
+  check "child-$case" "exit 0" exits 0
+  check "child-$case" "step 11 is ok" step ok
+  check "child-$case" "the end is recorded once" ended
+  check "child-$case" "no error message" quiet
+  check "child-$case" "the folder and the lock are gone at the end" released
+done
+
+# "<WORK>/one two/genome/...": as separate words, the first is <WORK>/one
+printf '#!/bin/sh\n: > "%s/word-was-run"\n' "$WORK" > "${WORK}/one"
+chmod +x "${WORK}/one"
+ROOT_NAME="one two" run child-space HOOK=nextflow
+check child-space "the handler ran in a child" test -e "${G}/hook-ran"
+check child-space "no word of the path was run" test ! -e "${WORK}/word-was-run"
+check child-space "exit 0" exits 0
+check child-space "the folder and the lock are gone at the end" released
+
+for victim in foreign exported; do
+  mkdir -p "${WORK}/${victim}-dir/.run-status.AAAAAAAA"
+  : > "${WORK}/${victim}-dir/.run-status.AAAAAAAA/keep"
+done
+run foreign HOOK=path HOOK_PATH="${WORK}/foreign-dir/.run-status.AAAAAAAA"
+check foreign "the variable was changed" test -e "${G}/hook-ran"
+check foreign "another folder is not deleted" test -e "${WORK}/foreign-dir/.run-status.AAAAAAAA/keep"
+check foreign "a message names it" grep -qF "WARNING: not deleting '${WORK}/foreign-dir/.run-status.AAAAAAAA'" "$OUT"
+check foreign "the lock is gone" test ! -e "${S}/.run-all.lock"
+run empty HOOK=path HOOK_PATH=
+check empty "a message says so" grep -qF "WARNING: not deleting ''" "$OUT"
+check empty "the lock is gone" test ! -e "${S}/.run-all.lock"
+
+run environment INPUT=none RUN_ALL_STATUS_DIR="${WORK}/exported-dir/.run-status.AAAAAAAA" RUN_ALL_STARTED=true RUN_ALL_PID=1
+check environment "exit 2" exits 2
+check environment "an exported path is not deleted" test -e "${WORK}/exported-dir/.run-status.AAAAAAAA/keep"
+check environment "the lock is gone" test ! -e "${S}/.run-all.lock"
+check environment "no message" quiet
+
+run ok
+check ok "exit 0" exits 0
+check ok "step 11 is ok" step ok
+check ok "the end is recorded" ended
+check ok "the folder and the lock are gone" released
+run failed NF_RC=3
+check failed "exit 3" exits 3
+check failed "the end is recorded" ended
+check failed "the folder and the lock are gone" released
+start interrupt NF_WAIT=60
+stop INT
+stopped interrupt 130
+start term NF_WAIT=60
+stop TERM script
+stopped term 143
+start hangup NF_WAIT=60
+stop HUP
+stopped hangup 129
+start hangup-script NF_WAIT=60
+stop HUP script
+stopped hangup-script 129
+in_terminal() { local name=$1 wait=$2; shift 2; run "$name" NF_WAIT="$wait" "$BASH" "${WORK}/terminal.sh" "${WORK}/${name}/genome/s1/nextflow/running" "$@"; }
+in_terminal terminal 60
+stopped terminal 129
+# shellcheck disable=SC2016  # the inner bash expands them
+in_terminal terminal-tee 60 bash -c '"$@" 2>&1 | tee "$0"' "${WORK}/tee.log"
+# The shell that ran the pipe is gone at once: wait for the run itself.
+for ((i = 0; i < 300; i++)); do [ -e "${S}/.run-all.lock" ] || break; sleep 0.1; done
+stopped terminal-tee
+# shellcheck disable=SC2016
+in_terminal nohup 4 bash -c 'exec nohup "$@" > "$0" 2>&1' "${WORK}/nohup.log"
+check nohup "exit 0" exits 0
+check nohup "step 11 is ok" step ok
+check nohup "the run kept its status folder and its lock" kept
+check nohup "the outputs are not marked incomplete" test ! -e "${S}/.owngenome-incomplete"
+check nohup "the folder and the lock are gone" released
+
+# The three runs share one sample, so the second and third find the first one's lock.
+ROOT_NAME=killed start killed NF_WAIT=60
+stop KILL script
+group=$(cat "${S}/nextflow/running")
+refused() {  # refused CASE: the lock stays with the killed run's Nextflow
+  check "$1" "exit 1" exits 1
+  check "$1" "a message names Nextflow's process group" grep -qF "kill -- -${group}" "$OUT"
+  check "$1" "it still runs" kill -0 -- "-${group}"
+  check "$1" "the lock still names it" grep -q "^${group} " "${S}/.run-all.lock/nextflow"
+}
+ROOT_NAME=killed start killed
+within 30
+refused killed
+kill -KILL "$group"
+ROOT_NAME=killed start killed-task
+within 30
+refused killed-task
+kill -KILL -- "-${group}" 2>/dev/null || true
+ROOT_NAME=killed start killed-ended
+within 30
+check killed-ended "exit 0" exits 0
+check killed-ended "the folder and the lock are gone" test ! -e "${S}/.run-all.lock"
+
+set -m
+sleep 300 &
+OTHER_PID=$!
+set +m
+for case in nextflow owner; do
+  mkdir -p "${WORK}/reused-${case}/genome/s1/.run-all.lock"
+  # No process has the first ID: Linux and macOS stop below it.
+  owner=99999999
+  [ "$case" = nextflow ] || owner=$OTHER_PID
+  echo "$owner" > "${WORK}/reused-${case}/genome/s1/.run-all.lock/pid"
+  echo 1 > "${WORK}/reused-${case}/genome/s1/.run-all.lock/start"
+  [ "$case" = owner ] || echo "$OTHER_PID 1" > "${WORK}/reused-${case}/genome/s1/.run-all.lock/nextflow"
+  start "reused-$case"
+  within 30
+  check "reused-$case" "exit 0" exits 0
+  check "reused-$case" "the folder and the lock are gone" released
+  check "reused-$case" "the other process still runs" kill -0 "$OTHER_PID"
+done
+
+[ "$FAILS" -eq 0 ] || { echo "${FAILS} check(s) failed"; exit 1; }
+echo "run-all.sh's EXIT handler acts once, in the script itself, on its own status folder."

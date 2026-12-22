@@ -764,8 +764,12 @@ install_vep_cache() {
 # gone (a killed run), or when it has no PID a minute after it was made (a run
 # killed between mkdir and writing the PID). A stale lock is renamed before it
 # is removed, so of two waiters that judged it stale only one takes it over.
+# When the killed run's Nextflow still runs (run_nextflow records its process
+# group in the lock), the lock is not taken: the results would have two writers.
+# A PID counts only with the start time recorded beside it, since the system
+# gives the PID of an ended process to a new one.
 lock_acquire() {
-  local lock=$1 pid stale
+  local lock=$1 pid start stale group
   until mkdir "$lock" 2>/dev/null; do
     if [ ! -d "$lock" ]; then
       # A holder can release the directory between mkdir and this check.
@@ -781,8 +785,15 @@ lock_acquire() {
     stale=false
     if [ -n "$pid" ]; then
       kill -0 "$pid" 2>/dev/null || stale=true
+      start=$(cat "${lock}/start" 2>/dev/null || true)
+      [ -z "$start" ] || [ "$start" = "$(process_start "$pid")" ] || stale=true
     elif [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
       stale=true
+    fi
+    if $stale && group=$(lock_nextflow_group "$lock"); then
+      printf 'ERROR: An earlier run (process %s) was killed, but its Nextflow (process group %s) still runs and writes results.\n' "$pid" "$group" >&2
+      printf '  Wait until it ends, or stop it with: kill -- -%s\n  Then run the same command again. The lock is %s.\n' "$group" "$lock" >&2
+      return 1
     fi
     if $stale; then
       if mv "$lock" "${lock}.stale.$$" 2>/dev/null; then
@@ -798,7 +809,28 @@ lock_acquire() {
     echo "  Waiting for ${lock} (held by process ${pid:-starting})..."
     sleep 5
   done
+  process_start "$$" > "${lock}/start"
   echo "$$" > "${lock}/pid"
+}
+# process_start PID: when the process started, as one word; nothing when it is gone.
+process_start() {
+  local stat
+  if [ -d /proc/self ]; then
+    # Field 22, in ticks since the boot. The name in field 2 can hold spaces and brackets.
+    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return 0
+    awk '{print $20}' <<< "${stat##*) }"
+  else
+    LC_ALL=C ps -o lstart= -p "$1" | tr -d ' '
+  fi
+}
+# lock_nextflow_group LOCK: print the process group LOCK's owner recorded for Nextflow, while a process of it runs.
+lock_nextflow_group() {
+  local group start
+  read -r group start 2>/dev/null < "$1/nextflow" || return 1
+  [[ "$group" =~ ^[1-9][0-9]+$ ]] && kill -0 -- "-$group" 2>/dev/null || return 1
+  # With the first process gone, its tasks can still run in the group.
+  ! kill -0 "$group" 2>/dev/null || [ "$(process_start "$group")" = "$start" ] || return 1
+  echo "$group"
 }
 lock_release() {
   rm -rf "$1"

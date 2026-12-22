@@ -1605,10 +1605,18 @@ impl Check {
 
     /// The work directory when the run is a resume of an earlier one, ""
     /// otherwise: it holds tasks, SAMPLE's launch folder holds a cache of an
-    /// earlier session, and its newest log names this work directory.
+    /// earlier session, and its newest log names this work directory. After a
+    /// run that was stopped, run-all.sh starts from the beginning: the marker
+    /// is in SAMPLE's folder, and run-all.sh sets FRESH_RUN for one in another
+    /// --outdir.
     fn resume_work(&self, work: &str) -> String {
         let (g, sm) = (&self.genome, &self.sample);
         if sm.is_empty() || g.is_empty() || work.is_empty() || !is_dir(work) {
+            return String::new();
+        }
+        if exists(&format!("{g}/{sm}/.owngenome-incomplete"))
+            || self.vars.nonempty("FRESH_RUN").is_some()
+        {
             return String::new();
         }
         if std::fs::read_dir(work).map_or(true, |mut d| d.next().is_none()) {
@@ -1763,10 +1771,11 @@ fn check_free(r: &mut Report, kb: &str, mount: &[u8], what: &str, resume: &str, 
             "{what}: {gb} GB, under the {min} GB minimum, but {resume} exists: a resume of an earlier run."
         ));
         if !*told {
-            r.say("       -resume reuses every task that finished, so it writes only what the unfinished tasks");
-            r.say("       write. A task that must start over needs its full space again: a redone alignment");
-            r.say("       writes the BAM (80-120 GB) into work/ and a copy into aligned/. Deleting work/ frees");
-            r.say("       its space but makes the next run start from the beginning.");
+            r.say("       After a failed step, -resume reuses every task that finished, so this run writes only");
+            r.say("       what the unfinished tasks write. A task that must start over needs its full space");
+            r.say("       again: a redone alignment writes the BAM (80-120 GB) into work/ and a copy into");
+            r.say("       aligned/. Deleting work/ frees its space but makes the next run start from the");
+            r.say("       beginning.");
             *told = true;
         }
     } else {
