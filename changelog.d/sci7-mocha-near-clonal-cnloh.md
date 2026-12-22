@@ -1,0 +1,1 @@
+- The MoChA note and docs/51-mocha.md now say that a copy-neutral loss of heterozygosity (CN-LOH) carried by most of the blood cells can be missed: its heterozygous sites then look homozygous, and the phased-share check counts only the sites still called heterozygous.
