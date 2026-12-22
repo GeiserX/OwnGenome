@@ -354,7 +354,7 @@ impl Hit {
     }
 
     /// Read a standalone VCF hit using the original file's array provenance.
-    /// The record comes straight from a file, so a cDNA mark on it is not ours.
+    /// The record comes straight from a file, so a mark on it is not ours.
     pub fn parse_with_source(r: &[String], floor: Floor, array: bool) -> Result<Hit, String> {
         Self::parse_record(r, floor, array, false)
     }
@@ -390,7 +390,7 @@ impl Hit {
         } else {
             gt.to_string()
         };
-        let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
+        let array = array || marked && r[7].split(';').any(|item| item == ARRAY_ROW);
         let cdna_mark = r[7].split(';').find(|item| {
             marked && (*item == CDNA_ROW || item.starts_with(&format!("{CDNA_ROW}=")))
         });
