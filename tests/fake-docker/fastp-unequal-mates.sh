@@ -8,6 +8,10 @@
 #   - R2 cut by 10 records: exit 1, both counts named, no trimmed pair kept;
 #   - READ_COUNT_CHECK=warn (ext.read_count_check = 'warn'): a warning, and
 #     the trimmed pair is kept;
+#   - a trimmed pair kept that way is judged again by each later run: without
+#     READ_COUNT_CHECK=warn, step 01b does not reuse it and steps 02 and 02a do
+#     not align it, also when it has no record of its counts (then the raw
+#     files are counted once) and when the raw files are gone;
 #   - an equal pair: trimmed as before.
 # The FASTP process runs from its script block, rendered as Nextflow would
 # for a sample, with a fake fastp on PATH. The fake fastp behaves as 1.4.0
@@ -82,6 +86,42 @@ output_has trim-cut-warn 'READ_COUNT_CHECK=warn: going on'
 [ "$(records "${TRIM}/s1_R1.fastq.gz" 2>/dev/null)" = 3 ] || fail "READ_COUNT_CHECK=warn did not keep the trimmed pair"
 [ ! -e "${TRIM}/.R1.count" ] || fail "step 01b left its count files in ${TRIM}"
 
+# --- the pair kept under warn, read again -----------------------------------------------
+COUNTS="${TRIM}/s1_raw_records.tsv"
+ran() { grep -qE -- "$1" "$FAKE_DOCKER_LOG"; }
+kept=$(cat "${TRIM}/s1_R1.fastq.gz" "${TRIM}/s1_R2.fastq.gz" | cksum)
+# refused NAME SCRIPT: SCRIPT stops on the kept pair and runs no tool on it
+refused() {
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$1" "${SCRIPTS}/$2" s1
+  output_has "$1" 'ERROR: fastq/s1_R1.fastq.gz holds 13 records but fastq/s1_R2.fastq.gz holds 3'
+  output_has "$1" 'fastq_trimmed/ was trimmed from this pair'
+  if ran ' (fastp|minimap2|bwa-mem2) '; then fail "$1: a tool ran on the pair: $(cat "$FAKE_DOCKER_LOG")"; fi
+  [ "$(cat "${TRIM}/s1_R1.fastq.gz" "${TRIM}/s1_R2.fastq.gz" | cksum)" = "$kept" ] || fail "$1 changed the trimmed pair"
+}
+refused cached-default 01b-fastp-qc.sh
+refused align-default 02-alignment.sh
+refused align-default-bwamem2 02a-alignment-bwamem2.sh
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cached-warn env READ_COUNT_CHECK=warn "${SCRIPTS}/01b-fastp-qc.sh" s1
+output_has cached-warn 'WARNING: fastq/s1_R1.fastq.gz holds 13 records but fastq/s1_R2.fastq.gz holds 3'
+output_has cached-warn 'already exist'
+if ran ' fastp '; then fail "READ_COUNT_CHECK=warn trimmed the same pair again"; fi
+run_rc align-warn env READ_COUNT_CHECK=warn "${SCRIPTS}/02-alignment.sh" s1
+output_has align-warn 'WARNING: fastq/s1_R1.fastq.gz holds 13 records but fastq/s1_R2.fastq.gz holds 3'
+output_has align-warn 'Using trimmed FASTQs from fastp'
+# A pair trimmed before the counts were recorded: counted, and recorded, once
+for step in 01b-fastp-qc.sh 02-alignment.sh; do
+  rm -f "$COUNTS"
+  refused "unrecorded-${step%%-*}" "$step"
+  output_has "unrecorded-${step%%-*}" 'counting the raw R1 and R2 once'
+  [ "$(cut -f2 "$COUNTS" 2>/dev/null | paste -sd, -)" = 13,3 ] || fail "${step} did not record the counts: $(cat "$COUNTS" 2>/dev/null)"
+done
+# The raw files are gone: the record still says what the pair lacks
+mv "$RAW" "${RAW}.away"
+refused align-no-raw 02-alignment.sh
+mv "${RAW}.away" "$RAW"
+
 # --- step 01b: an equal pair ---------------------------------------------------------
 rm -rf "$TRIM"
 run_expect 1 trim-bad-mode env READ_COUNT_CHECK=maybe "${SCRIPTS}/01b-fastp-qc.sh" s1
@@ -92,6 +132,17 @@ run_expect 0 trim-equal "${SCRIPTS}/01b-fastp-qc.sh" s1
 output_has trim-equal 'Raw pair: R1 and R2 hold 13 records each'
 [ "$(records "${TRIM}/s1_R2.fastq.gz" 2>/dev/null)" = 13 ] || fail "step 01b did not keep the trimmed pair of an equal pair"
 [ -s "${TRIM}/s1_fastp_inputs.tsv" ] || fail "step 01b wrote no s1_fastp_inputs.tsv for an equal pair"
+# It is reused, from its record or, without one, after one count
+[ "$(cut -f2 "$COUNTS" 2>/dev/null | paste -sd, -)" = 13,13 ] || fail "step 01b did not record the counts: $(cat "$COUNTS" 2>/dev/null)"
+for n in recorded unrecorded recorded-again; do
+  [ "$n" != unrecorded ] || rm -f "$COUNTS"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 0 "equal-${n}" "${SCRIPTS}/01b-fastp-qc.sh" s1
+  output_has "equal-${n}" 'already exist'
+  if ran ' fastp '; then fail "step 01b trimmed an equal pair again (${n})"; fi
+  counted=no; ! grep -q 'counting the raw R1 and R2 once' "${CASE_WORK}/equal-${n}.out" || counted=yes
+  [ "$counted" = "$([ "$n" = unrecorded ] && echo yes || echo no)" ] || fail "equal pair, ${n}: counted=${counted}"
+done
 
 # --- the FASTP process, rendered ----------------------------------------------------
 MOD="${REPO_ROOT}/modules/local/fastp/main.nf"
@@ -168,4 +219,4 @@ task_has equal 'Raw pair: R1 and R2 hold 13 records each'
 [ "$(records "${TASK_DIR}/fastq_trimmed/s1_R2.fastq.gz" 2>/dev/null)" = 13 ] || fail "FASTP task on an equal pair: trimmed R2 is not 13 records"
 [ ! -e "${TASK_DIR}/r1.count" ] || fail "FASTP task left r1.count in its work directory"
 
-echo "a cut R2 stops step 01b and the FASTP task before alignment; warn goes on; an equal pair is trimmed: PASS"
+echo "a cut R2 stops step 01b and the FASTP task before alignment; warn goes on; a pair kept under warn is judged again; an equal pair is trimmed and reused: PASS"

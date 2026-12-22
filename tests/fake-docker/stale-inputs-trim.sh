@@ -173,9 +173,9 @@ rm -f "${RAW}/s1_R1.fastq.gz"
 ln -s "${SRC}/s1_R1.fastq.gz" "${RAW}/s1_R1.fastq.gz"
 # R1 is not the pair of R2 here (step 01b would stop on the record counts,
 # tests/fake-docker/fastp-unequal-mates.sh): only the stamp is tested, so
-# READ_COUNT_CHECK=warn lets the trimming go on.
+# READ_COUNT_CHECK=warn lets the trimming, and the reuse of the pair, go on.
 run_expect 0 trim-link env READ_COUNT_CHECK=warn "${SCRIPTS}/01b-fastp-qc.sh" s1
-run_expect 0 trim-link-same "${SCRIPTS}/01b-fastp-qc.sh" s1
+run_expect 0 trim-link-same env READ_COUNT_CHECK=warn "${SCRIPTS}/01b-fastp-qc.sh" s1
 output_has trim-link-same 'Trimmed FASTQs of these raw reads already exist'
 cat "${SRC}/head.gz" "${SRC}/mid-9.gz" "${SRC}/tail.gz" > "${SRC}/s1_R1.fastq.gz"
 : > "$FAKE_DOCKER_LOG"
