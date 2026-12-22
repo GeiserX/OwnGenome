@@ -98,7 +98,11 @@ fn veil_distinguishes_exact_loci_spans_and_unrelated_rows() {
         &text_list(&[sv])
     );
     assert_eq!(field(veil, &["rows", "exomiser"]), &text_list(&[sf, None]));
-    assert_eq!(field(veil, &["lines", "clinvar"]), &text_list(&[sf, None]));
+    // The first line says that no hit was checked: it names no variant.
+    assert_eq!(
+        field(veil, &["lines", "clinvar"]),
+        &text_list(&[None, sf, None])
+    );
     assert_eq!(
         field(veil, &["findings", "exomiser-gene1"]),
         &Value::Str("variant-2-110-a-g".into())

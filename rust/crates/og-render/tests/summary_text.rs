@@ -458,6 +458,53 @@ fn both_reports_render_cpsr_disagreements_and_database_versions() {
     });
 }
 
+/// The CPSR card counts the P/LP rows no one checked, and a table that cannot
+/// be read takes no row away.
+#[test]
+fn cpsr_counts_the_rows_that_were_not_checked_against_the_reads() {
+    let d = Sample::new("report-cpsr-unchecked", "S");
+    put_cpsr(&d);
+    let table = "cpsr/S_cpsr_cdna_check.tsv";
+    d.gzip("cpsr/S.cpsr.grch38.classification.tsv.gz", "VAR_ID\tSYMBOL\tCLASSIFICATION\n13_32340300_G_A\tBRCA2\tPathogenic\n17_43094464_G_A\tBRCA1\tPathogenic\n");
+    let head = "chrom\tpos\tref\talt\tcdna_check\tcdna_note\n";
+    let row = |place: &str, check: &str| format!("{place}\tG\tA\t{check}\t\n");
+    let (a, b) = ("13\t32340300", "17\t43094464");
+    let said = |n: usize| {
+        format!("{n} of 2 P/LP rows were not checked against the reads for spliced cDNA")
+    };
+    d.put(
+        table,
+        format!("{head}{}{}", row(a, "clear"), row(b, "clear")),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &["BRCA2", "0 flagged"]);
+            assert!(!report.contains("P/LP rows were not checked"));
+        }
+    });
+    d.put(
+        table,
+        format!("{head}{}{}", row(a, "clear"), row(b, "not_checked")),
+    );
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &[&said(1)]);
+        }
+    });
+    fs::write(d.path(table), [0x1f, 0x8b, 8, 0]).unwrap();
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &[&said(2)]);
+        }
+    });
+    fs::remove_file(d.path(table)).unwrap();
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &[&said(2)]);
+        }
+    });
+}
+
 #[test]
 fn cpsr_separates_confirmation_from_numeric_depth_failures() {
     use og_render::sections::{clinvar::D, cpsr};
@@ -621,7 +668,13 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
     fs::remove_file(&table).unwrap();
     with_reports(&d, |txt, html| {
         for report in [txt, html] {
-            has(report, &["25897626"]);
+            has(
+                report,
+                &[
+                    "25897626",
+                    "cDNA read check: no read-check table: the check failed, or an older step 06 made the hits. No hit was checked. Run step 06 again.",
+                ],
+            );
             assert!(!report.contains("the read-check table cannot be read"));
         }
     });

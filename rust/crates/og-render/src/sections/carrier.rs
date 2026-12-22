@@ -7,6 +7,7 @@
 
 use crate::model::{Card, HtmlPart, Line, Malformed, State, Summary};
 use crate::notes::CARRIER_NOTE;
+use crate::sections::cdna::unchecked_mark;
 use crate::sections::clinvar::D;
 use crate::sections::two_hits;
 use crate::{html, text};
@@ -142,7 +143,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     let row = |x: &D<'_>, affected: &str| -> Result<String, Malformed> {
         Ok(format!(
-            "{} ({}; {}): {} {}, ClinVar {}{}{}{affected}",
+            "{} ({}; {}): {} {}, ClinVar {}{}{}{}{affected}",
             x.s("gene")?,
             x.s("condition")?,
             x.s("inheritance")?,
@@ -150,6 +151,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
             x.s("genotype")?,
             x.s("significance")?,
             marks(x)?,
+            unchecked_mark(x)?,
             x_linked(x)?
         ))
     };
@@ -186,13 +188,14 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     for x in set_aside.items()? {
         out.push(format!(
-            "Set aside: {} {} {}: {} is a {} allele, shown separately{}",
+            "Set aside: {} {} {}: {} is a {} allele, shown separately{}{}",
             x.s("gene")?,
             x.s("variant")?,
             x.s("genotype")?,
             x.s("name")?,
             x.s("kind")?,
-            marks(&x)?
+            marks(&x)?,
+            unchecked_mark(&x)?
         ));
     }
     out.extend(two_hits::lines(c.get("two_hits")?.as_ref())?);

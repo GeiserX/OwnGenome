@@ -23,6 +23,7 @@ use crate::model::{
 };
 use crate::notes::{ACMG_NOTE, ACMG_SV_GENES};
 use crate::sections::annotsv::unknown_reason;
+use crate::sections::cdna::unchecked_mark;
 use crate::sections::clinvar::{D, viewer_of};
 use crate::{html, text};
 
@@ -348,8 +349,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "ClinVar {}{low}{}{}",
+                "ClinVar {}{low}{}{}{}",
                 x.at("significance")?.string()?,
+                unchecked_mark(&x)?,
                 condition(&x, listed().as_deref())?,
                 extra(&x, true, counted)?
             ),
