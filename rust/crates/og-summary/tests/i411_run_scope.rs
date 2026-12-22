@@ -251,6 +251,7 @@ fn assert_roh_withheld(v: &Value) {
     assert_eq!(at(roh, &["relationship"]), &Value::Null, "{roh:?}");
     assert_eq!(at(roh, &["upd_flag"]), &Value::Null, "{roh:?}");
     assert_eq!(at(roh, &["f_roh"]), &Value::Null, "{roh:?}");
+    assert_eq!(at(roh, &["largest_recent"]), &Value::Null, "{roh:?}");
     assert!(
         matches!(at(roh, &["autosomal_over_5mb"]), Value::Array(a) if a.len() == 1),
         "{roh:?}"
