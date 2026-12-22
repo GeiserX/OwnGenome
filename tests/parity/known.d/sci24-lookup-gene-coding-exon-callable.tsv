@@ -1,0 +1,10 @@
+lookup-query	indexed	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup-query	no-annotation	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup-query	plain	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-annotated	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-d1-probe	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-indexed	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-mt	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-no-annotation	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-overlapping	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.
+lookup	gene-x	stdout	#1785: og lookup: the gene line says the share is over the whole span, introns included, and a coding-exon line follows.

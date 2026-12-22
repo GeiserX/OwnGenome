@@ -93,11 +93,13 @@ pub struct Inputs {
     /// about (`--sample`) and its other ids, such as a provider's
     /// (`--sample-alias`). Empty, any one sample is read.
     pub samples: Vec<String>,
+    /// The coding exons a gene's answer measures (assets/callability_exons.tsv).
+    pub exons: Option<String>,
 }
 
-const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--sample NAME] [--sample-alias ID]... [--] QUERY...
+const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--exons TSV] [--sample NAME] [--sample-alias ID]... [--] QUERY...
        og lookup resolve --query Q [--sites TSV] [--table TSV]... [--genes GTF] [--annotated VCF]
-       og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON] [--sample NAME] [--sample-alias ID]...
+       og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON] [--exons TSV] [--sample NAME] [--sample-alias ID]...
 ";
 
 /// A command line read as `--name VALUE` / `--name=VALUE` options (the
@@ -198,6 +200,7 @@ impl Args {
                 .chain(self.all("--sample-alias"))
                 .filter(|s| !s.is_empty())
                 .collect(),
+            exons: self.path("--exons"),
         }
     }
 }
@@ -229,6 +232,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--genes",
                 "--sample",
                 "--sample-alias",
+                "--exons",
             ],
             true,
         )
@@ -260,6 +264,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--summary",
                 "--sample",
                 "--sample-alias",
+                "--exons",
             ],
             false,
         )
@@ -443,6 +448,11 @@ fn answer(
         None => None,
     };
     check_samples(&gvcf, gvcf_name, ann.as_ref(), inp).map_err(|e| (String::new(), e))?;
+    // A gene's answer measures its coding exons, read from the table here.
+    let exons = match (&inp.exons, row.kind) {
+        (Some(p), "gene") => Some((p.as_str(), report::read_exons(p))),
+        _ => None,
+    };
     let ask = report::Ask {
         query,
         row,
@@ -450,6 +460,7 @@ fn answer(
         ann: ann.as_ref(),
         summary: summary.data.as_ref(),
         hide_secondary: summary.hide_secondary,
+        exons: exons.as_ref().map(|(p, r)| (*p, r)),
     };
     let mut text = String::new();
     match report::write(&ask, &mut text) {
