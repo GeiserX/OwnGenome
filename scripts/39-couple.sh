@@ -115,6 +115,8 @@ mapfile -t NAMED < <(awk -F'\t' '
   !h { sub(/^#+/, ""); for (i = 1; i <= NF; i++) { f = tolower($i); gsub(/^[ \t]+|[ \t]+$/, "", f); if (f == "sample") c = i }; h = 1; next }
   /^#/ || !c { next }
   { s = $c; gsub(/^[ \t]+|[ \t]+$/, "", s); if (s != "") print s }' "$SCREEN_PEDIGREE")
+# mtime FILE: its modification time in seconds (GNU stat, else BSD stat).
+mtime() { stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null; }
 ARGS=()
 for s in ${NAMED[@]+"${NAMED[@]}"}; do
   validate_sample "$s"
@@ -135,6 +137,14 @@ for s in ${NAMED[@]+"${NAMED[@]}"}; do
       echo "  ${s}: ${rel} (step ${step})"
     fi
   done
+  # Step 06 writes the cDNA read check after the hits, so an older check can be
+  # another run's. The hour allows for a copy that sets new times (cp -r, a
+  # restore), where the order of the two files means nothing.
+  hits="${GENOME_DIR}/${s}/clinvar/${s}_clinvar_hits.vcf" check="${GENOME_DIR}/${s}/clinvar/${s}_clinvar_cdna_check.tsv"
+  if [ -f "$hits" ] && [ -f "$check" ] && hits_time=$(mtime "$hits") && check_time=$(mtime "$check") \
+    && [ $((hits_time - check_time)) -gt 3600 ]; then
+    echo "WARNING: ${s}: the cDNA read check is older than the ClinVar hits, so it may be from another run. Run step 06 again to check these hits." >&2
+  fi
 done
 if [ -f "$EXONS" ]; then
   EXONS_C=$(cpath "$EXONS") || exit 1

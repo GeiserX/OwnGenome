@@ -77,9 +77,10 @@ fn chip_summary(data: &str) -> String {
 fn the_chip_limit_sentence() {
     let s = parse(&chip_summary(CHIP_CALL));
     let lines = chip::lines(&s.section("chip"), "S").unwrap();
-    let want = "Read-support limit: a clone of VAF about 14% or more shows at least 3 reads with the \
-         change 8 times in 10 at this depth (median 30x over the genes' coding exons and their \
-         splice sites, CDS plus 10 bp); the caller and its filters find fewer. CHIP starts at a \
+    let want = "Read-support limit: in the median CHIP gene, a clone of VAF about 14% or more shows at \
+         least 3 reads with the change 8 times in 10, averaged over the gene's coding bases and \
+         splice sites (CDS plus 10 bp), each at its own depth (median gene depth 30x); the \
+         caller and its filters find fewer. CHIP starts at a \
          VAF of 2%: smaller clones are likely missed, so no call does not rule one out.";
     assert!(lines.iter().any(|l| l == want), "{lines:?}");
     let none = parse(&chip_summary(
@@ -568,7 +569,7 @@ fn a_mocha_call_can_be_a_constitutional_mosaic_event() {
 }
 
 /// An assessed sample with no event still names the near-clonal CN-LOH blind
-/// spot: in most of the cells a CN-LOH turns its heterozygous sites homozygous,
+/// spot: in nearly all of the cells a CN-LOH turns its heterozygous sites homozygous,
 /// and the phased share counts only the sites still called heterozygous.
 #[test]
 fn a_mocha_negative_names_the_near_clonal_cnloh_blind_spot() {
@@ -576,7 +577,7 @@ fn a_mocha_negative_names_the_near_clonal_cnloh_blind_spot() {
     let note = none.last().unwrap();
     assert_eq!(note, MCA_NOTE);
     assert!(
-        note.contains("a CN-LOH carried by most of the cells"),
+        note.contains("a CN-LOH carried by nearly all of the cells"),
         "{note}"
     );
     assert!(

@@ -16,10 +16,10 @@ No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeat
 
 - **CFTR** (Condition-specific review; ACMG,ACOG): condition-specific review; not checked by step 06's cDNA read check: B (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chr7:117501545 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of B, so what follows holds only if this variant is confirmed. Review the CFTR findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of B, so what follows from it holds only if this variant is confirmed. Review the CFTR findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 - **HEXA** (Condition-specific review; ACMG,ACOG): condition-specific review; not checked by step 06's cDNA read check: A (no read-check table: the check failed, or an older step 06 made the hits)
   - A: chr15:72358680 A>G het, Pathogenic, 2 stars, ClinVar 900011, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of A, so what follows holds only if this variant is confirmed. Review the HEXA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of A, so what follows from it holds only if this variant is confirmed. Review the HEXA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## What was assessed
 
