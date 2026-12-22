@@ -3367,3 +3367,168 @@ fn words(value: &Value) -> String {
         _ => String::new(),
     }
 }
+
+/// A 22q11.2 deletion of step 35 as the child's only result to act on, and as an
+/// adult's beside a positive MUC1 repeat.
+const REGION: &str = r#""parascopy": {"state": "ok", "step": "35", "data": {"cn_intervals": {"rows": 1, "by_status": {"called": 1}, "changes": [{"locus": "22q11.2_DGS_proximal_A-D", "name": "22q11.2 recurrent (DGS) region (proximal, A-D) (includes TBX1)", "chrom": "chr22", "start": "18924717", "end": "21111383", "copies": "1", "expected": "2", "change": "deletion"}]}}}"#;
+/// A CFTR 5T reading of the child, which is no result to act on by itself.
+const FIVE_T: &str = r#""expansions": {"state": "ok", "step": "09", "data": {"records": 1, "stranger": true, "loci": [{"locus": "HTT", "repeat_count": "17", "status": "normal", "sizing": "sized"}], "readings": [{"locus": "CFTR", "repeat": "intron 9 (legacy IVS8) TG and poly-T tract", "source": "Deignan et al. 2020, PMID 32404922", "status": "read", "genotype": "TG11/TG12 5T/7T", "five_t": true, "phase": "unknown", "reading": "5T: 1 copy with the 5T poly-T tract"}]}}"#;
+/// Every way the page could name the region or the reading.
+const REGION_NAMES: [&str; 8] = [
+    "22q11",
+    "18924718",
+    "21111383",
+    "chr22:",
+    "tbx1",
+    "tg11/tg12",
+    "poly-t",
+    "cftr",
+];
+
+/// The names of the region and the reading that `page` holds, its markup
+/// included.
+fn region_names(page: &str) -> Vec<&'static str> {
+    let page = page.to_lowercase();
+    REGION_NAMES
+        .into_iter()
+        .filter(|name| page.contains(name))
+        .collect()
+}
+
+/// A page as the browser holds it: its markup, title, address and fields.
+fn whole_page(b: &mut Browser) -> String {
+    text(&eval(
+        b,
+        "[document.documentElement.outerHTML, document.title, location.href, ...Array.from(document.querySelectorAll('input'), i => i.value)].join(' ')",
+    ))
+    .to_owned()
+}
+
+/// A changed copy-number region follows the rule of every other result to
+/// act on: on a child's page, on a page whose run state cannot be read and
+/// in the home page's tile and closed lead nothing names it while it is
+/// closed; an adult's page shows it beside the other results to act on.
+#[test]
+fn a_changed_region_is_closed_like_every_result_to_act_on() {
+    let Some(mut f) = Fixture::build("region-gate") else {
+        return;
+    };
+    let assets = f.scratch.path().join("assets/live");
+    copy_tree(&repo_root().join("assets/live"), &assets, str::to_owned);
+    std::os::unix::fs::symlink(
+        repo_root().join("assets/reference"),
+        assets.with_file_name("reference"),
+    )
+    .unwrap();
+    let alone = format!(r#"{{"sections": {{{REGION}, {FIVE_T}}}}}"#);
+    summary(&f.work, CHILD, &alone);
+    summary(
+        &f.work,
+        LIVE_ADULT,
+        &format!(
+            r#"{{"sections": {{"vntyper": {{"state": "ok", "data": {{"status": "positive"}}}}, {REGION}}}}}"#
+        ),
+    );
+    let server = LiveServe::start(
+        &f.og,
+        &f.work,
+        &f.scratch.path().join("server-state"),
+        &assets,
+    );
+    let base = server.base.clone();
+    let id = finding_ids(&base, CHILD)
+        .into_iter()
+        .next()
+        .expect("the child's result to act on");
+    assert!(id.contains("22q11"), "{id}");
+
+    let overview = og_results(&f.og, &alone, &["--overview"]);
+    let (lead, closed) = (
+        text(field(&overview, "lead")).to_owned(),
+        text(field(&overview, "lead_closed")).to_owned(),
+    );
+    assert!(!region_names(&lead).is_empty(), "the control lead: {lead}");
+    assert!(
+        region_names(&closed).is_empty() && closed.contains("closed until opened on purpose"),
+        "{closed}"
+    );
+
+    let b = &mut f.browser;
+    // The child's page by its own address, by the result's address and by
+    // the card's; then its own finding page.
+    for address in [
+        run_url(&base, CHILD),
+        format!("{}#f/{id}", run_url(&base, CHILD)),
+        format!("{}#s/paralogs", run_url(&base, CHILD)),
+        format!("{}finding/{id}/", run_url(&base, CHILD)),
+    ] {
+        go(b, &address);
+        wait(b, CLOSED);
+        wait(b, READY);
+        let page = whole_page(b);
+        assert_eq!(region_names(&page), [""; 0], "{address}: {page}");
+        assert_eq!(
+            eval(
+                b,
+                "[document.querySelectorAll('[data-opening^=closed]').length, document.querySelectorAll('input[type=search], #genome-map canvas, #genome-map svg').length]"
+            ),
+            loads("[1,0]").unwrap(),
+            "{address}: one closed control, no search and no map"
+        );
+    }
+    // The home page: the child's tile and the lists around it.
+    go(b, &format!("{base}/"));
+    wait(
+        b,
+        "[...document.querySelectorAll('.ptile[data-sample=DEMO-003]')].some(t => t.textContent.includes(PGPUI.closedText))",
+    );
+    let tile = "document.querySelector('.ptile[data-sample=DEMO-003]').outerHTML";
+    let tile = text(&eval(b, tile)).to_owned();
+    assert_eq!(region_names(&tile), [""; 0], "{tile}");
+
+    // The state cannot be read: the snapshot answers an error.
+    let broken = install(
+        b,
+        "(function () { var f = window.fetch; window.fetch = function (u) { return /snapshot\\.json$/.test(String(u && u.url || u)) ? Promise.resolve(new Response('', { status: 500 })) : f.apply(this, arguments); }; }());",
+    );
+    for run in [CHILD, LIVE_ADULT] {
+        go(b, &run_url(&base, run));
+        wait(b, CLOSED);
+        wait(
+            b,
+            "document.documentElement.dataset.pgpStatus === 'offline'",
+        );
+        let page = whole_page(b);
+        assert_eq!(region_names(&page), [""; 0], "{run}, unread: {page}");
+    }
+    uninstall(b, &broken);
+
+    // Opened on purpose, the child's page names it: the checks above can fail.
+    go(b, &run_url(&base, CHILD));
+    wait(b, CLOSED);
+    open_gate(b);
+    wait(b, OPEN);
+    let opened = whole_page(b);
+    let names = region_names(&opened);
+    assert!(
+        names.contains(&"22q11") && names.contains(&"tg11/tg12"),
+        "the opened page: {names:?}"
+    );
+
+    // An adult's page: beside the other result to act on, in one section.
+    go(b, &run_url(&base, LIVE_ADULT));
+    wait(b, OPEN);
+    let acts = eval(
+        b,
+        "[...document.querySelectorAll('#results .finding[data-level=act]')].map(f => [f.closest('section').id, f.textContent])",
+    );
+    let acts: Vec<(&str, &str)> = items(&acts)
+        .iter()
+        .map(|a| (text(&items(a)[0]), text(&items(a)[1])))
+        .collect();
+    assert_eq!(acts.len(), 2, "{acts:?}");
+    assert_eq!(acts[0].0, acts[1].0, "one section: {acts:?}");
+    for name in ["Deletion: 22q11.2 recurrent (DGS) region", "MUC1"] {
+        assert!(acts.iter().any(|a| a.1.contains(name)), "{name}: {acts:?}");
+    }
+}

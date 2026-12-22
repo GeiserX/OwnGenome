@@ -72,7 +72,7 @@ fn is_carrier(r: &Value) -> Result<bool, Malformed> {
 }
 
 /// The changed rows that are about the person's own health.
-fn health_rows(iv: Option<&Value>) -> Result<Vec<&Value>, Malformed> {
+pub fn health_rows(iv: Option<&Value>) -> Result<Vec<&Value>, Malformed> {
     let mut out = Vec::new();
     for r in changes(iv)? {
         if !is_carrier(r)? {
@@ -83,7 +83,7 @@ fn health_rows(iv: Option<&Value>) -> Result<Vec<&Value>, Malformed> {
 }
 
 /// The reading of a row about the person's own health.
-fn reading(r: &Value) -> Result<&'static str, Malformed> {
+pub fn reading(r: &Value) -> Result<&'static str, Malformed> {
     let locus = need(r, "locus", "an interval row").and_then(py)?;
     Ok(if locus.starts_with("AZF") {
         AZF_READING
@@ -289,6 +289,31 @@ pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     if n > 0 {
         out.push(format!("  {}", pointer(n)));
     }
+    Ok(out)
+}
+
+/// The live page's lines on step 35's card. The page has no chapter to point
+/// to, so the rows about the person's own health stand here in full, each on
+/// one line with its reading, where [`lines`] has the pointer.
+pub fn page_lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
+    let mut out = lines(iv)?;
+    let rows = health_rows(iv)?;
+    let points = format!("  {}", pointer(rows.len()));
+    let Some(at) = out.iter().position(|l| *l == points) else {
+        return Ok(out);
+    };
+    let mut here = Vec::new();
+    let mut scored = false;
+    for r in rows {
+        let (line, s) = row_line(r)?;
+        scored |= s;
+        here.push(format!("{line}. Reading: {}", reading(r)?));
+    }
+    let note = format!("  {}", clingen_note());
+    if scored && !out.contains(&note) {
+        here.push(note);
+    }
+    out.splice(at..=at, here);
     Ok(out)
 }
 
