@@ -598,7 +598,10 @@ fn a_same_gene_hold_blocks_the_model_without_hiding_supported_findings() {
     let t = Dir::new("same-gene-hold");
     let confirmed = hit("CFTR", "GT:GQ:DP", "0/1:60:35", "Cystic_fibrosis");
     let alternate = confirmed.replacen("\t9001\tA\tG\t", "\t9002\tA\tT\t", 1);
-    let array = alternate.replacen(";CLNSIG=", ";PGP_OWNGENOME_ARRAY;CLNSIG=", 1);
+    // Our in-memory array mark on a record of the user's own VCF is not ours:
+    // the pair reads as it does without the mark.
+    let marked = alternate.replacen(";CLNSIG=", ";PGP_OWNGENOME_ARRAY;CLNSIG=", 1);
+    assert_ne!(marked, alternate);
     let missing_quality = alternate.replace("GT:GQ:DP\t0/1:60:35", "GT\t0/1");
     let other_gene = hit("GJB2", "GT", "0/1", "");
     let b = plain(std::slice::from_ref(&confirmed));
@@ -609,13 +612,6 @@ fn a_same_gene_hold_blocks_the_model_without_hiding_supported_findings() {
             "ar_het_cross",
             "1 in 4 inherit both changes (conditional)",
             "in GJB2: No genotype quality or read depth. Confirm with clinical testing",
-        ),
-        (
-            "same-gene-array",
-            format!("{HEAD}{array}{confirmed}"),
-            ".",
-            "condition-specific review",
-            "A>T het in CFTR: Genotyping array call. Confirm with clinical testing",
         ),
         (
             "same-gene-missing-quality",
@@ -636,6 +632,10 @@ fn a_same_gene_hold_blocks_the_model_without_hiding_supported_findings() {
         assert_eq!(cell(&rows, "CFTR", "genotype_model"), model, "{label}");
         assert_eq!(cell(&rows, "CFTR", "offspring_risk"), odds, "{label}");
     }
+    let read = |a: &str| screen(&t, "array-mark", &format!("{HEAD}{a}{confirmed}"), &b, true);
+    let (rows, report) = read(&marked);
+    assert!(!report.contains("Genotyping array call"), "{report}");
+    assert_eq!((rows, report), read(&alternate));
 }
 
 #[test]

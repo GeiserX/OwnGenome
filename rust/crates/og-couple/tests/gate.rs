@@ -419,7 +419,10 @@ fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
     assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), ".");
     assert!(cell(&rows, "CYP21A2", "findings_a").contains("PSV sites"));
 
-    let held_q318x = q318x.replacen(";CLNSIG=", ";PGP_OWNGENOME_ARRAY;CLNSIG=", 1);
+    // Our in-memory array mark on a record of the user's own VCF is not ours.
+    let marked_q318x = q318x.replacen(";CLNSIG=", ";PGP_OWNGENOME_ARRAY;CLNSIG=", 1);
+    let held_q318x = q318x.replace("GT:GQ:DP\t0/1:60:40", "GT\t0/1");
+    assert!(marked_q318x != q318x && held_q318x != q318x);
     for (row, model, risk, hold) in [
         (
             &q318x,
@@ -428,10 +431,16 @@ fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
             "",
         ),
         (
+            &marked_q318x,
+            "ar_het_cross",
+            "1 in 4 inherit both changes (conditional)",
+            "",
+        ),
+        (
             &held_q318x,
             ".",
             "condition-specific review",
-            ". Genotyping array call. Confirm with clinical testing",
+            ". No genotype quality or read depth. Confirm with clinical testing",
         ),
     ] {
         let independently_positive = vcf("A", &format!("{row}{independent_a}"));
