@@ -1,0 +1,7 @@
+# The PharmCAT section says when nothing records which calls its report was made from.
+summary-collect	cb-nf	cb-nf.json	PharmCAT says when nothing records which calls its report was made from (new key pharmcat.data.origin)
+report-render	cb-nf	cb-nf.txt	PharmCAT says when nothing records which calls its report was made from (new key pharmcat.data.origin)
+report-render	cb-nf	cb-nf.html	PharmCAT says when nothing records which calls its report was made from (new key pharmcat.data.origin)
+summary-collect	all-nf	all-nf.json	PharmCAT says when nothing records which calls its report was made from (new key pharmcat.data.origin)
+report-render	all-nf	all-nf.txt	PharmCAT says when nothing records which calls its report was made from (new key pharmcat.data.origin)
+report-render	all-nf	all-nf.html	PharmCAT says when nothing records which calls its report was made from (new key pharmcat.data.origin)

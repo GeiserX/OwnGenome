@@ -52,6 +52,12 @@ if [ -n "$CHECKED_GVCF" ]; then
 else
   echo "Input: ${VCF} (no gVCF: only explicit genotypes are available)"
 fi
+# <sample>.pharmcat_run.tsv: the calls this report is made from. Step 27 and the
+# reports leave a report out when the VCF beside it is another one (og pgx origin).
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.pharmcat_run.tsv"
+calls_row() { local st; st=$(input_stamp "$2") && printf '%s\t%s\n' "$1" "$(cut -f1,2,4,5 <<< "$st")"; }
+MADE_FROM=$(calls_row vcf "$VCF")
+if [ -n "$CHECKED_GVCF" ]; then MADE_FROM+=$'\n'$(calls_row gvcf "$GVCF"); fi
 # shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
 run_in \
   --cpus 1 --memory 2g \
@@ -175,6 +181,11 @@ run_in \
 
 rm -f "${OUTPUT_DIR}/${SAMPLE}.pharmcat_input.vcf" "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz" \
   "${OUTPUT_DIR}/${SAMPLE}.pgx_regions.vcf.gz.tbi" "$MERGED"
+
+if [ -s "${OUTPUT_DIR}/${SAMPLE}.report.json" ]; then
+  REPORT_ROW=$(calls_row report "${OUTPUT_DIR}/${SAMPLE}.report.json")
+  printf '%s\n' "$MADE_FROM" "$REPORT_ROW" > "${RUN_FILE}.part" && mv -f "${RUN_FILE}.part" "$RUN_FILE"
+fi
 
 echo "=== PharmCAT complete ==="
 echo "Reports: ${OUTPUT_DIR}/${SAMPLE}.report.html and ${OUTPUT_DIR}/${SAMPLE}.report.json"

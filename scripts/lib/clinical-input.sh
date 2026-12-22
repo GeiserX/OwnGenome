@@ -19,12 +19,12 @@ select_clinical_input() {
       elif [[ -s $VEP_VCF_GZ ]]; then
         vep_src=$VEP_VCF_GZ
       fi
-      if [[ -s $ANNOTATED_VCF && ( -z $vep_src || $ANNOTATED_VCF -nt $vep_src ) ]]; then
+      if [[ -s $ANNOTATED_VCF ]] && { [[ -z $vep_src ]] || same_calls "$vep_src" "$ANNOTATED_VCF"; }; then
         INPUT=$ANNOTATED_VCF
       elif [[ -n $vep_src ]]; then
         INPUT=$vep_src
         if [[ -f $ANNOTATED_VCF ]]; then
-          echo "NOTICE: ${ANNOTATED_VCF} is older than ${vep_src}; ignoring it. Run step 30 again for the score ${scores}."
+          echo "NOTICE: ${ANNOTATED_VCF} does not hold the calls of ${vep_src}; ignoring it. Run step 30 again for the score ${scores}."
         fi
       else
         echo "ERROR: No annotated VCF found. Run step 13 (VEP) first."

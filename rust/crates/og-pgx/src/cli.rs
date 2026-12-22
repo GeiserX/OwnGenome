@@ -1,6 +1,7 @@
 //! `og pgx cpic-report` and `og pgx step36-outside`.
 
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
+use crate::origin::{Origin, origin};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
     CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, parse_genes,
@@ -30,6 +31,7 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
                           [--contraindications pgx_contraindications.tsv
                            [--clinvar-hits S_clinvar_hits.vcf|.tsv]]
        og pgx step36-outside --report R.json
+       og pgx origin --dir SAMPLE_DIR --sample S --report R.json [--pipeline P.json]
 ";
 
 /// What `--help` adds to the usage: each verb in one line.
@@ -39,6 +41,8 @@ const VERBS: &str = "
                   comparison; --medications, --consensus and --contraindications add sections
   step36-outside  prints the step 36 genes (CYP2D6, HLA-A, HLA-B) the report calls from an
                   outside call, one per line
+  origin          prints whether step 07's report in SAMPLE_DIR/vcf was made from the VCF
+                  there now: same, other or unknown (P.json: the pipeline's report)
   An optional option given as an empty string counts as not given.
 ";
 
@@ -171,6 +175,33 @@ pub fn main(args: &[String]) -> u8 {
             },
             Err(e) => usage_error(&e),
         },
+        Some("origin") => {
+            let v = match options(&args[1..], &["--dir", "--sample", "--report", "--pipeline"]) {
+                Ok(v) => v,
+                Err(e) => return usage_error(&e),
+            };
+            let [Some(dir), Some(sample), Some(report), pipeline] = v.as_slice() else {
+                return usage_error("--dir, --sample and --report are required");
+            };
+            let pipeline = pipeline.as_deref().filter(|p| !p.is_empty()).map(Path::new);
+            match origin(Path::new(dir), sample, Path::new(report), pipeline) {
+                Ok(o) => {
+                    println!(
+                        "{}",
+                        match o {
+                            Origin::Same => "same",
+                            Origin::Other => "other",
+                            Origin::Unknown => "unknown",
+                        }
+                    );
+                    0
+                }
+                Err(e) => {
+                    eprintln!("og pgx origin: {report}: {e}");
+                    1
+                }
+            }
+        }
         Some(other) => usage_error(&format!("unknown pgx tool '{other}'")),
         None => usage_error("the following arguments are required: pgx tool"),
     }

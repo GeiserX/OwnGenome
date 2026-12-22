@@ -27,6 +27,10 @@ V="${GENOME_DIR}/${S}/manta/results/variants"
 mkdir -p "${GENOME_DIR}/${S}/aligned" "$V"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${S}/aligned/${S}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${S}/aligned/${S}_sorted.bam.bai"
+# What step 04 writes when it configures Manta on this BAM; without it the step calls again.
+{ echo "bam=${GENOME_DIR}/${S}/aligned/${S}_sorted.bam reference=${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta regions=all image=${MANTA_IMAGE}"
+  bash -c '. "$1/scripts/lib/common.sh"; input_stamp "$2"' _ "$REPO" "${GENOME_DIR}/${S}/aligned/${S}_sorted.bam"
+} > "${GENOME_DIR}/${S}/manta/${S}.run"
 CHR20_LEN=$(awk '$1 == "chr20" {print $2}' "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai")
 REF137=$(printf 'A%.0s' $(seq 1 137))
 b() {  # b POS ID ALT MATE: one breakend record

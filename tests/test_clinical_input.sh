@@ -19,14 +19,17 @@ run_in() {
   exit 0
 }
 HOOK
+sed -n '/^_digest()/,/^}/p; /^_calls()/,/^)/p; /^same_calls()/,/^}/p' "$repo/scripts/lib/common.sh" >> "$work/lib/common.sh"
+vcf() { printf '##fileformat=VCFv4.2\nchr1\t%s\t.\tA\tG\t50\tPASS\t%sCSQ=G|HIGH\tGT\t0/1\n' "$1" "${2:-}"; }
 plain=$dir/synthetic_vep.vcf
 compressed=$plain.gz
 annotated=$dir/synthetic_annotated.vcf.gz
-printf 'plain\n' > "$plain"
-printf 'compressed\n' | gzip -c > "$work/compressed.saved"
+vcf 100 > "$plain"
+vcf 100 'X=1;' | gzip -c > "$work/compressed.saved"
 touch -t 202302010000 "$work/compressed.saved"
 for reader in "$work/"*.sh; do
-  printf 'derived\n' > "$annotated"
+  vcf 100 > "$plain"
+  vcf 100 'CADD_PHRED=30;' | gzip -c > "$annotated"
   touch -t 202303010000 "$annotated"
   for stamp in 202304010000 202301010000; do
     # Both readers remove the gzip before compressing a selected plain file.
@@ -44,7 +47,14 @@ for reader in "$work/"*.sh; do
   done
   OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
   cmp "$annotated" "$GENOME_DIR/output"
+  # The calls decide, not the times: a newer source with the same calls keeps the
+  # annotation, an older source with other calls does not.
   touch -t 202304010000 "$plain"
+  OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
+  cmp "$annotated" "$GENOME_DIR/output"
+  vcf 900 > "$plain"
+  touch -t 202304010000 "$plain"
+  touch -t 202305010000 "$annotated"
   OG_CLINICAL_INPUT=auto bash "$reader" synthetic > "$work/run.log" 2>&1
   cmp "$plain" "$GENOME_DIR/output"
   # An explicit VEP source never selects the competing annotation.

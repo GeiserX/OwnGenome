@@ -1146,6 +1146,7 @@ dependencies = [
  "og-steps",
  "og-vcf",
  "pycompat",
+ "sha2",
 ]
 
 [[package]]
@@ -1262,6 +1263,7 @@ dependencies = [
  "og-clinvar",
  "og-cn",
  "og-io",
+ "og-pgx",
  "og-runlog",
  "og-steps",
  "og-vcf",

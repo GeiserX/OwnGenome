@@ -127,7 +127,8 @@ printf '%s\nchr1\t10\t.\tA\tG\t50\tPASS\t.\tDP:GT\t30:1/1\nchr1\t20\t.\tC\tT\t50
 HOOK
 chmod +x "${CASE_WORK}/isec-hook"
 callers() {
-  rm -rf "${G}/sample1"/vcf_* "${G}/sample1/benchmark"
+  # without the sheet of the BAM runs above, a VCF put here is the input, not a file the run would write over
+  rm -rf "${G}/sample1"/vcf_* "${G}/sample1/benchmark" "${G}/sample1/nextflow/samplesheet.csv"
   local d
   for d in "$@"; do
     mkdir -p "${G}/sample1/${d}"

@@ -156,12 +156,14 @@ fi
 # the --by regions (500, or merged: and the capture BED, so coverage
 # measured on the unmerged BED is measured again) and the image, then the
 # input_stamp of the BAM and of the capture BED (size, modification time and
-# the sha256 of the first and last MiB). CALL_RUN_FILE, written last by the
+# the sha256 of the first and last MiB) and last the stamp of the summary
+# (record_made in lib/common.sh): the pipeline writes the same file. CALL_RUN_FILE, written last by the
 # gene pass, holds the same plus the two callability tables and their stamps.
 # So a run on another alignment (ALIGN_DIR), with another or edited
 # CAPTURE_BED, or on a BAM rewritten under the same name measures again, and
 # a run with another or edited gene or exon table redoes the gene pass. A
 # folder from before these records existed is measured again once.
+SUMMARY="${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
 CALL_RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_callability.run"
 RUN_DESC="bam=${BAM} by=${CAPTURE_BED:+merged:}${CAPTURE_BED:-500} image=${MOSDEPTH_IMAGE}"
@@ -184,8 +186,7 @@ fi
 # non-empty summary means the run finished. The gene pass runs on its own
 # when its tables are missing or were made from other gene or exon tables:
 # the gene table, or the exon table when the exon table names a gene of it.
-if have_output "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" && [ -f "$RUN_FILE" ] \
-  && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
+if have_output "$SUMMARY" && made_from "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; then
   echo "mosdepth output already exists in ${OUTPUT_DIR}/ (${RUN_DESC}, the same BAM), skipping."
   if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; } \
     || [ ! -f "$CALL_RUN_FILE" ] || [ "$(cat "$CALL_RUN_FILE")" != "$CALL_KEY" ]; then
@@ -194,10 +195,12 @@ if have_output "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" && [ -f "$RUN_FILE
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
 fi
-if [ -e "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" ]; then
+if [ -e "$SUMMARY" ]; then
   echo "Measuring again: the coverage in ${OUTPUT_DIR}/ is unfinished or was not made with ${RUN_DESC} from this BAM."
 fi
-rm -f "$RUN_FILE" "$CALL_RUN_FILE"
+# Every file of the earlier passes goes first, so no old number stays if mosdepth fails (step 28 reads the .dist.txt files).
+rm -f "$SUMMARY" "${OUTPUT_DIR}/${SAMPLE}.mosdepth."{global,region}.dist.txt "${OUTPUT_DIR}/${SAMPLE}."{regions,thresholds}.bed.gz{,.csi} \
+  "$RUN_FILE" "$CALL_RUN_FILE" "$CALLABLE" "$CALLABLE_EXONS"
 
 # mosdepth flags:
 #   --by 500        Window size for per-region coverage (500bp bins; WGS default)
@@ -219,9 +222,8 @@ run_in --cpus "${THREADS}" --memory 4g \
     --thresholds 1,5,10,15,20,30,50 \
     "/genome/${SAMPLE}/mosdepth/${SAMPLE}" \
     "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+if [ -s "$SUMMARY" ]; then record_made "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; fi
 
-rm -f "$CALLABLE" "$CALLABLE_EXONS"
 [ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"
 callability_pass
 

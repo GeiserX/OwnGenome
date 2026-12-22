@@ -23,8 +23,8 @@
 #   duphold (15): writes duphold/<sample>_sv_filtered.vcf.gz with the filter
 #     expression of the Nextflow DUPHOLD_FILTER, and its index.
 #   AnnotSV (05): builds its input from that file, the input of the Nextflow
-#     ANNOTSV, and annotates it; without it, or when Manta's calls are newer,
-#     from Manta's calls with a note.
+#     ANNOTSV, and annotates it; without it, or when it is not from Manta's
+#     calls, whatever the file times say, from Manta's calls with a note.
 #     It passes the MANE Select list as -txFile, and stops before AnnotSV
 #     when that list or gnomAD-SV's stamp is missing.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -164,6 +164,33 @@ fi
 [ -f "${H}.high.vcf.gz" ] && [ -f "${H}.high.vcf.gz.tbi" ] \
   || fail "step 04b did not write the high-confidence VCF and its index from the existing raw VCF"
 output_has gridss-skip 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
+# Another BAM under the same name, with an old time: its calls are made, and
+# nothing of the first BAM's stays, also when Docker has too little memory.
+SV_BAM="${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
+cp -p "$SV_BAM" "${CASE_WORK}/first.bam"
+finished() { # finished NAME: a complete VCF (it ends with the BGZF end-of-file block) that says NAME
+  { printf '##fileformat=VCFv4.2\n##calls=%s\n' "$1" | gzip -c
+    printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
+}
+gridss_ran() { awk '/^run image=[^ ]*gridss/ { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; }
+finished first; : > "${H%_gridss}_assembly.bam"
+printf 'another input' >> "$SV_BAM"; touch -t 202001010000 "$SV_BAM"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 gridss-other-low-mem "${SCRIPTS}/04b-gridss.sh" sample1
+[ ! -e "${H}.vcf.gz" ] && [ ! -e "${H}.high.vcf.gz" ] || fail "step 04b left the first BAM's calls in place"
+[ ! -e "${H%_gridss}_assembly.bam" ] || fail "step 04b left the first BAM's assembly for GRIDSS to go on from"
+kept() { for f in "${H%/*}"/previous/sample1_gridss.vcf.gz "${H%/*}"/previous/*/sample1_gridss.vcf.gz; do [ ! -f "$f" ] || gzip -cd "$f" | sed -n 's/^##calls=//p'; done | sort | paste -sd, -; }
+[ "$(kept)" = first ] || fail "step 04b did not keep the first BAM's calls in previous/: $(kept)"
+output_has gridss-other-low-mem 'NOTE: .*not known to come from this BAM'
+finished again  # as v1.0.1 left it: finished calls and no record
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-other "${SCRIPTS}/04b-gridss.sh" sample1
+[ "$(kept)" = again,first ] || fail "step 04b wrote over a file in previous/: $(kept)"
+gridss_ran || fail "step 04b kept another BAM's calls"
+finished second
+: > "$FAKE_DOCKER_LOG"
+GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-other-again "${SCRIPTS}/04b-gridss.sh" sample1
+if gridss_ran; then fail "step 04b called the same BAM twice"; fi
+mv -f "${CASE_WORK}/first.bam" "$SV_BAM"
 
 # --- Delly ----------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
@@ -239,6 +266,16 @@ run_expect 1 annotsv-no-gnomad "${SCRIPTS}/05-annotsv.sh" sample1
 output_has annotsv-no-gnomad 'gnomad-sv\.installed not found'
 mkdir -p "${ANN}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38"
 printf 'gnomAD-SV fixture\n' > "${ANN}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed"
+# sv_vcf FILE POS...: a deletion at each POS
+sv_vcf() {
+  local f=$1; shift
+  { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
+    printf 'chr20\t%s\t.\tN\t<DEL>\t50\tPASS\tSVTYPE=DEL\tGT\t0/1\n' "$@"; } | gzip -c > "$f"
+}
+MANTA="${GENOME_DIR}/sample1/manta/results/variants/diploidSV.vcf.gz"
+sv_vcf "${D}/sample1_sv_filtered.vcf.gz" 100
+sv_vcf "$MANTA" 100 200
+touch -t 209901010000 "$MANTA"  # a newer time alone does not matter
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 annotsv "${SCRIPTS}/05-annotsv.sh" sample1
 docker_log_has '^run image=[^ ]*annotsv.*/og sv svlen-fix .* /genome/sample1/duphold/sample1_sv_filtered\.vcf\.gz ' \
@@ -248,13 +285,14 @@ docker_log_has '^run image=[^ ]*annotsv.* -SVinputFile /genome/sample1/annotsv/s
 docker_log_has '^run image=[^ ]*annotsv.* -txFile /genome/annotsv_annotations/mane_select_refseq\.txt' \
   "step 05 did not pass the MANE Select list as -txFile"
 output_lacks annotsv 'NOTE:'
-# Manta's calls newer than the filtered ones: Manta's, with a note.
-touch -t 209901010000 "${GENOME_DIR}/sample1/manta/results/variants/diploidSV.vcf.gz"
+# Filtered calls that are not Manta's, though newer: Manta's, with a note.
+sv_vcf "$MANTA" 200 300
+touch -t 202601010000 "$MANTA"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 annotsv-stale "${SCRIPTS}/05-annotsv.sh" sample1
 docker_log_has '^run image=[^ ]*annotsv.*/og sv svlen-fix .* /genome/sample1/manta/results/variants/diploidSV\.vcf\.gz ' \
-  "step 05 annotated filtered calls older than Manta's"
-output_has annotsv-stale 'NOTE: .*older than Manta'
+  "step 05 annotated filtered calls that are not Manta's"
+output_has annotsv-stale 'NOTE: .*not from these Manta calls'
 # No filtered calls at all: Manta's, with a note.
 rm -f "${D}/sample1_sv_filtered.vcf.gz" "${D}/sample1_sv_filtered.vcf.gz.tbi"
 : > "$FAKE_DOCKER_LOG"

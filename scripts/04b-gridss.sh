@@ -89,14 +89,35 @@ if [ -n "$BWA_MISSING" ]; then
   exit 1
 fi
 
-# Skip only a finished VCF (complete BGZF file with a VCF header); a file cut
-# short by a killed run is called again.
-if have_output "$RAW"; then
-  echo "GRIDSS output already exists, skipping GRIDSS."
+# Skip only a finished VCF (complete BGZF file with a VCF header) that was called
+# from this BAM: <sample>.run holds the BAM's input_stamp (size, modification time
+# and the sha256 of its first and last MiB), so another BAM under the same name
+# is called again, and so are a file cut short by a killed run and one with no record.
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+RUN_DESC="bam=${BAM} reference=${REF_FASTA} image=${GRIDSS_IMAGE}"
+BAM_STAMP=$(input_stamp "$BAM")
+RUN_KEY="${RUN_DESC}
+${BAM_STAMP}"
+same_run() { [ -f "$1" ] && [ "$(cat "$1")" = "$RUN_KEY" ]; }
+if have_output "$RAW" && same_run "$RUN_FILE"; then
+  echo "GRIDSS output already exists (the same BAM), skipping GRIDSS."
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   write_high
   say_consensus
   exit 0
+fi
+# GRIDSS goes on from the assembly and the work files it finds, so only those of
+# a cut-short run on this BAM stay (<sample>.run.part). Calls not known to be this
+# BAM's go to previous/, also when the step is skipped below.
+if ! same_run "${RUN_FILE}.part"; then
+  rm -rf "${OUTPUT_DIR}/work" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam"* "$RUN_FILE" "${RUN_FILE}.part"
+  ASIDE=""
+  for f in "$RAW" "${RAW}.tbi" "$HIGH" "${HIGH}.tbi"; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ -n "$ASIDE" ] || ASIDE=$(previous_dir "$OUTPUT_DIR") || exit 1
+    move_into "$ASIDE" "$f" || { echo "ERROR: could not move ${f} to ${ASIDE}/." >&2; exit 1; }
+    [ "$f" != "$RAW" ] || echo "NOTE: ${RAW} is unfinished or not known to come from this BAM; moved to ${ASIDE}/."
+  done
 fi
 
 # GRIDSS fails without a clear message when its JVM cannot get the memory
@@ -121,6 +142,7 @@ else
 fi
 
 mkdir -p "$OUTPUT_DIR"
+printf '%s\n' "$RUN_KEY" > "${RUN_FILE}.part"
 
 # Download the ENCODE blacklist for hg38 if not present, from the commit of
 # the GRIDSS repository pinned in versions.env. An empty file left by an
@@ -173,6 +195,7 @@ if ! wrote_vcf "$RAW"; then
   exit 1
 fi
 rm -rf "${OUTPUT_DIR}/work"
+mv -f "${RUN_FILE}.part" "$RUN_FILE"
 write_high
 
 echo "=== GRIDSS complete ==="

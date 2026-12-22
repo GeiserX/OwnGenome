@@ -124,6 +124,9 @@ pub fn pharmcat_text(s: &Summary) -> Result<Vec<String>, Malformed> {
         if sec.get("html_report")?.is_some_and(truthy) {
             w.push("  HTML report beside it (open in a browser for full details)".to_owned());
         }
+        if let Some(origin) = sec.get("origin")?.filter(|v| truthy(v)) {
+            w.push(format!("  {}", py(origin)?));
+        }
         w.push(format!("  {PHARMCAT_NOTE}"));
         w.push(String::new());
     }
@@ -147,6 +150,12 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         body.push(stat(
             "PharmCAT version",
             Inline::Text(text_of(v, "sections.pharmcat.data.version")?),
+        ));
+    }
+    if let Some(origin) = sec.get("origin")?.filter(|v| truthy(v)) {
+        body.push(stat(
+            "Made from",
+            Inline::Text(text_of(origin, "sections.pharmcat.data.origin")?),
         ));
     }
     let pg = s.section("pypgx");
@@ -888,6 +897,27 @@ mod tests {
                 ("CYP2E1".to_owned(), "Normal (pypgx, read depth)".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn both_reports_say_what_is_known_about_the_origin_of_the_pharmcat_report() {
+        let of = |origin: &str| {
+            let summary = Summary::parse(&format!(
+                r#"{{"sections":{{"pharmcat":{{"state":"ok","data":{{"version":"3.4.0"{origin}}}}}}}}}"#
+            ))
+            .unwrap();
+            let text = pharmcat_text(&summary).unwrap();
+            let body = &pharmcat_html(&summary).unwrap().cards[0].body;
+            (
+                text.contains(&"  Origin not recorded.".to_owned()),
+                body.contains(&stat(
+                    "Made from",
+                    Inline::Text("Origin not recorded.".into()),
+                )),
+            )
+        };
+        assert_eq!(of(r#","origin":"Origin not recorded.""#), (true, true));
+        assert_eq!(of(""), (false, false));
     }
 
     #[test]

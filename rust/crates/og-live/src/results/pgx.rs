@@ -17,6 +17,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "not written"
                 },
             );
+            if let Some(origin) = get(d, "origin").filter(|v| truthy(v)) {
+                out.lines.push(cell(origin));
+                out.attention = true;
+            }
             out.links = vec!["pharmcat"];
         }
         "cpic" => {
@@ -260,7 +264,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                         ("Phenotype", "phenotype"),
                         ("Status", "status"),
                     ],
-                ),
+                )
+                .evidence("Made from", val(data(summary, "pharmcat"), "origin")),
             ))
         });
     }
@@ -434,5 +439,29 @@ mod tests {
                 "incomplete",
             ])]
         );
+    }
+    #[test]
+    fn the_origin_of_the_pharmcat_report_stands_on_its_card_and_findings() {
+        let note = "Origin not recorded: why it matters.";
+        for (origin, says) in [
+            (format!(r#","origin":"{note}""#), true),
+            (String::new(), false),
+        ] {
+            let summary = Summary::parse(&format!(
+                r#"{{"sections":{{"pharmcat":{{"state":"ok","data":{{"version":"3.4.0"{origin}}}}},
+                "cpic":{{"state":"ok","data":{{"genes":[{{"gene":"CYP2C19","diplotype":"*1/*2",
+                "status":"non-normal","phenotype":"Intermediate Metabolizer"}}]}}}}}}}}"#
+            ))
+            .expect("summary");
+            let card = card("pharmcat", &summary).expect("PharmCAT card");
+            assert_eq!(card.lines.contains(&plain(note)), says);
+            assert_eq!(card.attention, says);
+            let mut found = Vec::new();
+            findings(&summary, &mut found);
+            assert_eq!(
+                found[0].evidence.contains(&strings(["Made from", note])),
+                says
+            );
+        }
     }
 }
