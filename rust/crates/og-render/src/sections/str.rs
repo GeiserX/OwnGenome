@@ -520,6 +520,33 @@ fn reading_what(r: &Value) -> Result<String, Malformed> {
     }
 }
 
+/// Whether a reading needs a look: a 5T allele, or two readings that differ.
+fn reading_flagged(r: &Value) -> Result<bool, Malformed> {
+    let path = format!("{PATH}.readings[]");
+    Ok(get(r, "five_t", &path)?.is_some_and(truthy)
+        || is_str(get(r, "agreement", &path)?, "differs"))
+}
+
+/// The two lines of each reading of the repeats STRchive leaves out, as the
+/// text report prints them, and whether one of them needs a look.
+pub fn reading_lines(d: &Value) -> Result<(Vec<[String; 2]>, bool), Malformed> {
+    let path = format!("{PATH}.readings[]");
+    let mut out = Vec::new();
+    let mut flagged = false;
+    for r in list(d, "readings")? {
+        flagged |= reading_flagged(r)?;
+        out.push([
+            reading_head(r)?,
+            format!(
+                "{} ({})",
+                py(need(r, "reading", &path)?)?,
+                py(need(r, "source", &path)?)?
+            ),
+        ]);
+    }
+    Ok((out, flagged))
+}
+
 /// The joined items of a list or the keys of a dict, as `", ".join(x)`.
 fn joined(v: &Value, key: &str) -> Result<String, Malformed> {
     match v {
@@ -622,14 +649,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         ));
         w.push(format!("  {NOT_GRADED_NOTE}"));
     }
-    for r in list(d, "readings")? {
-        let path = format!("{PATH}.readings[]");
-        w.push(format!("  {}", reading_head(r)?));
-        w.push(format!(
-            "    {} ({})",
-            py(need(r, "reading", &path)?)?,
-            py(need(r, "source", &path)?)?
-        ));
+    for [head, reading] in reading_lines(d)?.0 {
+        w.push(format!("  {head}"));
+        w.push(format!("    {reading}"));
     }
     if stranger && let Some(n) = g("no_status")?.filter(|v| truthy(v)) {
         w.push(format!(
@@ -744,9 +766,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         }
         for r in list(d, "readings")? {
             let path = format!("{PATH}.readings[]");
-            let colour = if get(r, "five_t", &path)?.is_some_and(truthy)
-                || is_str(get(r, "agreement", &path)?, "differs")
-            {
+            let colour = if reading_flagged(r)? {
                 Colour::Yellow
             } else {
                 Colour::Gray

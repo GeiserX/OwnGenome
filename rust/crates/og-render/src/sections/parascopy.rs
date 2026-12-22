@@ -105,6 +105,15 @@ pub fn text_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+/// The live page's lines: [`text_lines`] with the interval rows about the
+/// person's own health in full, not the pointer to the Clinical chapter.
+pub fn page_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
+    let mut out = lines(d)?;
+    out.extend(locus_lines(d)?);
+    out.extend(cn_intervals::page_lines(d.get("cn_intervals")?)?);
+    Ok(out)
+}
+
 /// The HTML card's lines after its status: the step's lines as label and
 /// value, the table of the other loci with its caveat, the intervals.
 pub fn html_lines(d: &Section<'_>) -> Result<(Vec<Line>, Vec<&'static str>), Malformed> {
