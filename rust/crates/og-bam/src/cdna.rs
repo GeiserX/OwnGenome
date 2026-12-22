@@ -342,7 +342,7 @@ fn read_length(start: i64, raw_cigar: &[u32]) -> i64 {
 /// reach an edge, or when `q` is in no exon (a cDNA read cannot carry an
 /// intronic allele).
 pub fn out_of_reach(ex: &Exons, contig: &str, q: i64, longest: i64) -> Option<i64> {
-    let regions = ex.regions.get(contig).map_or(&[][..], Vec::as_slice);
+    let regions = ex.regions(contig);
     let i = regions.partition_point(|r| r.1 <= q);
     if regions.get(i).is_none_or(|r| r.0 > q) {
         return None;
@@ -1605,6 +1605,40 @@ mod tests {
         // A deletion makes the reference span the longer length.
         assert_eq!(read_length(0, &[(50 << 4), (20 << 4) | 2, (50 << 4)]), 120);
         assert_eq!(read_length(0, &[(5 << 4) | 5, (95 << 4)]), 100);
+    }
+
+    /// The BAM calls the contig `T` and the BED `chrT`: the hit is still in
+    /// an exon, 999 bp from its edges, so no read can show a junction and
+    /// the hit is not checked, as with matching names.
+    #[test]
+    fn a_hit_on_an_aliased_contig_far_from_an_exon_edge_is_not_checked() {
+        let g = genome(10_000);
+        let ex = exons_of(&[(1000, 3000)], "alias");
+        let q = 2000usize;
+        let alt = b"ACGT"[(b"ACGT".iter().position(|&b| b == g[q]).unwrap() + 1) % 4];
+        let site = Site::new(
+            q as i64,
+            &(g[q] as char).to_string(),
+            &(alt as char).to_string(),
+        );
+        let reads: Vec<SamRead> = (0..6)
+            .map(|i| {
+                let start = q - 40 - 5 * i;
+                let mut seq = g[start..start + 100].to_vec();
+                seq[q - start] = alt;
+                sam(&format!("alt{i}"), start as i64, "100M", 0, "", &seq)
+            })
+            .collect();
+        let (n, longest) = tally(reads.into_iter().map(Ok), &ex, "T", &site).unwrap();
+        assert_eq!((n, longest), (c(6, 0, 0, 0), 100));
+        assert_eq!(
+            out_of_reach(&ex, "T", q as i64, longest),
+            out_of_reach(&ex, "chrT", q as i64, longest)
+        );
+        assert_eq!(
+            verdict_at(n, out_of_reach(&ex, "T", q as i64, longest)).0,
+            "not_checked"
+        );
     }
 
     #[test]
