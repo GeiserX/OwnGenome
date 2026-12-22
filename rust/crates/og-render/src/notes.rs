@@ -226,15 +226,16 @@ pub const YSTR_NOTE: &str = "Repeat counts read from the genome with HipSTR, in 
     trusting a difference. Multi-copy markers, repeats longer than the reads and markers with no region in HipSTR's marker set are not called. Every \
     marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; \
     y_str/<sample>_y_str.csv is the same list for a spreadsheet.";
-pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that define each antigen, not typed from blood. \
+/// Holds `og_bloodtype::LAB_TYPE_CAVEAT` word for word, on one line (this
+/// crate does not depend on og-bloodtype; og-live's tests tie the two).
+pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that define each antigen, not typed from blood, \
+    and not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type. \
     RhD comes from the read depth over RHD; weak and partial D are not assessed. Genes that \
     turn down antigens from elsewhere in the genome are not read, such as KLF1 (the In(Lu) \
     type, which weakens Lutheran) and GATA1, and neither are null alleles outside the table, \
     such as BCAM null alleles behind Lu(a-b-): blood typing can find an antigen weak or \
-    absent that is read here as present. Not for \
-    transfusion, transplant, pregnancy or anti-D (RhIG) decisions: those need a clinical \
-    laboratory's blood typing. The evidence for each site is in \
-    bloodtype/<sample>_bloodtype_evidence.tsv.";
+    absent that is read here as present. The \
+    evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.";
 pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai \
     Denisovan: the share is of the analysed span, and a segment counts when either copy \
     carries it. A match is not always DNA from them: part of what any person gets is \
