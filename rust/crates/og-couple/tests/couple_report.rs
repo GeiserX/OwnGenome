@@ -1782,6 +1782,9 @@ fn carrier_deletion_alleles_and_azf() {
     ] {
         assert!(md.contains(want), "{want}\n{md}");
     }
+    // Only a present AZF deletion says what it means for the couple's sons,
+    // not a reduced DAZ count (the unit test in cn.rs has the present one).
+    assert!(!md.contains(", AZF: a Y chromosome deletion"), "{md}");
     assert!(!md.contains("- B, GJB6_D13S1830"));
     assert!(
         format!("{md}\n")
