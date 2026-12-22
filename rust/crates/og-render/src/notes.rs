@@ -77,7 +77,8 @@ pub const PGX_CALLERS_NOTE: &str = "CYP2D6 sits beside its look-alike CYP2D7, an
     so pypgx, Cyrius and step 36 can disagree or give no call. A disagreement or a missing \
     call means the gene was not read reliably here. A clinical CYP2D6 test is the next step: \
     ask whether it detects the *5 deletion, duplications (and which allele is duplicated) and \
-    CYP2D6-CYP2D7 hybrids, because a panel test reports *1 for an allele it does not test.";
+    CYP2D6-CYP2D7 hybrids, because a panel test reports an allele it does not test \
+    as another one, often *1 or *2.";
 pub const CPSR_NOTE: &str = "CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or \
     likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. \
     No row does not rule out an inherited cancer risk: large deletions, genes outside its \
@@ -629,12 +630,19 @@ mod tests {
     }
 
     /// A clinical CYP2D6 test is an allele panel: it can miss the *5
-    /// deletion, duplications and hybrids, and calls an untested allele *1
-    /// (Pratt et al. 2021, doi:10.1016/j.jmoldx.2021.05.013).
+    /// deletion, duplications and hybrids (Pratt et al. 2021,
+    /// doi:10.1016/j.jmoldx.2021.05.013). An allele it does not test comes out
+    /// as a default one, *1 or *2 (Gaedigk et al. 2018,
+    /// doi:10.3390/jpm8020015).
     #[test]
     fn the_cyp2d6_note_names_what_a_clinical_test_must_detect() {
         assert!(!PGX_CALLERS_NOTE.contains("settles"), "{PGX_CALLERS_NOTE}");
-        for needed in ["*5 deletion", "which allele is duplicated", "hybrids", "*1"] {
+        for needed in [
+            "*5 deletion",
+            "which allele is duplicated",
+            "hybrids",
+            "*1 or *2",
+        ] {
             assert!(
                 PGX_CALLERS_NOTE.contains(needed),
                 "{needed}: {PGX_CALLERS_NOTE}"

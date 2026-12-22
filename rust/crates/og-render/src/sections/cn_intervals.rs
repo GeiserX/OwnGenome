@@ -302,26 +302,43 @@ pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
 
 /// The live page's lines on step 35's card. The page has no chapter to point
 /// to, so the rows about the person's own health stand here in full, each on
-/// one line with its reading, where [`lines`] has the pointer.
+/// one line with its reading, where [`lines`] has the pointer. A row that
+/// cannot be read costs that row only: one line at the end counts them.
 pub fn page_lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
-    let mut out = lines(iv)?;
-    let rows = health_rows(iv)?;
-    let points = format!("  {}", pointer(rows.len()));
-    let Some(at) = out.iter().position(|l| *l == points) else {
-        return Ok(out);
-    };
-    let mut here = Vec::new();
-    let mut scored = false;
-    for r in rows {
-        let (line, s) = row_line(r)?;
-        scored |= s;
-        here.push(format!("{line}. Reading: {}", reading(r)?));
+    let mut out = vec![summary(iv)?];
+    let (mut own, mut own_scored) = (Vec::new(), false);
+    let (mut scored, mut unread) = (false, 0);
+    for r in changes(iv)? {
+        let read = is_carrier(r).and_then(|carrier| {
+            let (line, s) = row_line(r)?;
+            if carrier {
+                scored |= s;
+                out.push(line);
+            } else {
+                own.push(format!("{line}. Reading: {}", reading(r)?));
+                own_scored |= s;
+            }
+            Ok(())
+        });
+        unread += usize::from(read.is_err());
     }
     let note = format!("  {}", clingen_note());
-    if scored && !out.contains(&note) {
-        here.push(note);
+    if scored {
+        out.push(note.clone());
     }
-    out.splice(at..=at, here);
+    out.append(&mut own);
+    if own_scored && !scored {
+        out.push(note);
+    }
+    match unread {
+        0 => {}
+        1 => out.push(
+            "  1 changed row could not be read and is not shown here: run step 35 again".to_owned(),
+        ),
+        n => out.push(format!(
+            "  {n} changed rows could not be read and are not shown here: run step 35 again"
+        )),
+    }
     Ok(out)
 }
 
@@ -443,4 +460,91 @@ pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
         out.push(Line::Note(pointer(n)));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGION: &str = r#"{"name":"22q11.2 region","locus":"22q11.2_DGS_proximal_A-D","change":"deletion","copies":"1","expected":"2","chrom":"chr22","start":"18900000","end":"21500000"}"#;
+    const AZF: &str = r#"{"name":"AZFa","locus":"AZFa","change":"deletion","copies":"0","expected":"1","chrom":"chrY","start":"12300000","end":"13000000"}"#;
+    const CARRIER: &str = r#"{"name":"GJB6","locus":"GJB6_D13S1830","change":"deletion","copies":"1","expected":"2","chrom":"chr13","start":"20200000","end":"20500000"}"#;
+
+    fn table(rows: &[&str]) -> Value {
+        let raw = format!(
+            r#"{{"rows":"3","by_status":{{"called":"3"}},"changes":[{}]}}"#,
+            rows.join(",")
+        );
+        pycompat::json::loads(&raw).unwrap()
+    }
+
+    fn line(row: &str) -> String {
+        let row = pycompat::json::loads(row).unwrap();
+        row_line(&row).unwrap().0
+    }
+
+    fn with_reading(row: &str, reading: &str) -> String {
+        format!("{}. Reading: {reading}", line(row))
+    }
+
+    #[test]
+    fn the_live_page_shows_readable_rows_in_full() {
+        let iv = table(&[REGION, CARRIER, AZF]);
+        assert_eq!(
+            page_lines(Some(&iv)).unwrap(),
+            [
+                summary(Some(&iv)).unwrap(),
+                line(CARRIER),
+                with_reading(REGION, REGION_READING),
+                with_reading(AZF, AZF_READING),
+                format!("  {}", clingen_note()),
+            ]
+        );
+        let iv = table(&[CARRIER]);
+        assert_eq!(
+            page_lines(Some(&iv)).unwrap(),
+            [summary(Some(&iv)).unwrap(), line(CARRIER)]
+        );
+    }
+
+    /// A row that cannot be read costs that row only: the others keep their
+    /// lines, and one line counts what is missing. The report's own lines stay
+    /// strict.
+    #[test]
+    fn an_unreadable_row_costs_the_live_page_that_row_only() {
+        let no_name = r#"{"locus":"22q11.2_DGS_proximal_A-D","change":"deletion","copies":"1","expected":"2"}"#;
+        let no_locus = r#"{"name":"22q11.2 region","change":"deletion"}"#;
+        let carrier_no_name =
+            r#"{"locus":"GJB6_D13S1830","change":"deletion","copies":"1","expected":"2"}"#;
+        let one = "  1 changed row could not be read and is not shown here: run step 35 again";
+        let two = "  2 changed rows could not be read and are not shown here: run step 35 again";
+        for (bad, want) in [
+            (vec![no_name], one),
+            (vec![no_locus], one),
+            (vec![carrier_no_name], one),
+            (vec!["7"], one),
+            (vec![no_locus, carrier_no_name], two),
+            (vec![no_name, "null"], two),
+        ] {
+            let mut rows = vec![bad[0], CARRIER, REGION];
+            rows.extend(&bad[1..]);
+            let iv = table(&rows);
+            let got = page_lines(Some(&iv));
+            assert_eq!(
+                got.unwrap_or_else(|e| panic!("{rows:?}: {e:?}")),
+                [
+                    summary(Some(&iv)).unwrap(),
+                    line(CARRIER),
+                    with_reading(REGION, REGION_READING),
+                    format!("  {}", clingen_note()),
+                    want.to_owned(),
+                ],
+                "{rows:?}"
+            );
+        }
+        assert!(lines(Some(&table(&[no_locus, CARRIER]))).is_err());
+        // Rows that are no list are not a row problem.
+        let iv = pycompat::json::loads(r#"{"changes":{"a":1}}"#).unwrap();
+        assert!(page_lines(Some(&iv)).is_err());
+    }
 }
