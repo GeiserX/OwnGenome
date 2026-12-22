@@ -72,10 +72,10 @@ else
   prepare_region_vcf "$VCF" "$OUTDIR"
   VCF=$CHECKED_VCF
 fi
-# A private copy carries an index built from its own bytes. A supplied
-# file without an index is read from the start.
+# A private copy carries an index built from its own bytes, unless its records
+# are out of position order. A file without such an index is read from the start.
 INDEXED=no
-if [ "$VCF" != "$INPUT_VCF" ]; then INDEXED=yes; fi
+if [ "$VCF" != "$INPUT_VCF" ] && variant_input_index "$VCF" > /dev/null; then INDEXED=yes; fi
 echo "VCF: ${VCF}"
 O=$(cpath "$OUTDIR")
 ARGS=()
