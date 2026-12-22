@@ -43,8 +43,11 @@ SAMPLE=${1:?Usage: HPO=HP:0001250,... $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
-require_image EXOMISER_IMAGE OG_IMAGE
+require_image EXOMISER_IMAGE OG_IMAGE BCFTOOLS_IMAGE
 
 S="${GENOME_DIR}/${SAMPLE}"
 OUTDIR="${S}/exomiser"
@@ -102,6 +105,11 @@ echo "HPO ontology: ${OBO:-not found in the phenotype data; the terms are checke
 mkdir -p "$OUTDIR"
 rm -f "${P}"* "${OUTDIR}/${SAMPLE}_analysis.yml"
 O=$(cpath "$OUTDIR")
+# Step 38 called the family's VCF: only a sample's own VCF comes from the user.
+if [ -z "${EXOMISER_FAMILY:-}" ]; then
+  own_names_copy "$VCF" "$OUTDIR"
+  VCF=$CHECKED_VCF
+fi
 echo "[1/3] HPO terms and the analysis (og exomiser prepare)..."
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 1g "$OG_IMAGE" \
   /pgp-bin/og exomiser prepare --hpo "$HPO" ${OBO:+--obo "$(cpath "$OBO")"} --sample "$SAMPLE" \
