@@ -20,7 +20,11 @@
 //! uncertain, then normal).
 //! With none, `Reference`, but only when `--depth` shows `--min-depth`
 //! reads or more at every named position. Anything else that makes the answer
-//! unsure holds every call back, with a line saying why ([`Held`]).
+//! unsure holds every call back, with a line saying why ([`Held`]), except a
+//! named allele with an increased risk that nothing at its own site
+//! contradicts. A filtered change to a base PharmCAT does not name is no
+//! contradiction when its AF is known and below the floor. At the floor or
+//! above, without an AF, or with an unknown status of its own, it is.
 //!
 //! `--outside` (step 36's calls) is copied to `--out` without its MT-RNR1
 //! line, and the call is added. The summary goes to stdout. Exit 2 when
@@ -499,8 +503,15 @@ pub fn decide(
                         filter: r.filter.clone(),
                     },
                 };
+                // A filtered trace is no evidence against a named allele that
+                // passed at its site. It still holds back Reference and an
+                // allele without an increased risk.
+                let trace =
+                    matches!(reason, Held::Filtered { .. }) && r.af.is_some_and(|af| af < min_af);
+                if !trace {
+                    conflicts.push((r.pos..=r.pos, held.len()));
+                }
                 held.push(reason);
-                conflicts.push(r.pos..=r.pos);
                 continue;
             };
             let (name, shown) = (name.clone(), shown);
@@ -532,7 +543,7 @@ pub fn decide(
                 }
             };
             if !matches!(reason, Held::BelowFloor { .. }) {
-                conflicts.push(r.pos..=r.pos);
+                conflicts.push((r.pos..=r.pos, held.len()));
             }
             held.push(reason);
             continue;
@@ -555,8 +566,8 @@ pub fn decide(
             .min();
         if let Some(&pos) = near {
             let mnv = crate::chars(&r.ref_) == crate::chars(&r.alt);
+            conflicts.push((start..=end, held.len()));
             held.push(Held::Near { shown, pos, mnv });
-            conflicts.push(start..=end);
         }
     }
     let mut lines = Vec::new();
@@ -571,9 +582,30 @@ pub fn decide(
     calls.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
     let best = calls.iter().position(|c| {
         held.is_empty()
-            || (c.rank == Rank::Increased && !conflicts.iter().any(|range| range.contains(&c.pos)))
+            || (c.rank == Rank::Increased
+                && !conflicts.iter().any(|(range, _)| range.contains(&c.pos)))
     });
     if !held.is_empty() && best.is_none() {
+        for c in &calls {
+            // An increased-risk allele is held back by what is at its site,
+            // any other by every unsettled record.
+            let why: Vec<String> = held
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    c.rank != Rank::Increased
+                        || conflicts
+                            .iter()
+                            .any(|(range, by)| by == i && range.contains(&c.pos))
+                })
+                .map(|(_, h)| h.to_string())
+                .collect();
+            lines.push(format!(
+                "{} passed but is held back: {}",
+                c.name,
+                why.join("; ")
+            ));
+        }
         lines.extend(held.iter().map(|h| format!("held back: {h}")));
         lines.push(format!(
             "no {GENE} call passed to PharmCAT: it stays No Result; read the records above in the chrM call set"
