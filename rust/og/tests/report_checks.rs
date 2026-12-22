@@ -1256,11 +1256,17 @@ fn the_clinvar_card_never_shows_green_and_carries_the_cdna_check() {
              chr2\t30\t3\tC\tA\t50\tPASS\tGENEINFO=GENEC:33;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT\t0/1\n"
         ),
     );
-    let (summ, _, html) = render(&d);
+    let (summ, txt, html) = render(&d);
+    let missing = "cDNA read check: no read-check table: the check failed, or an older step 06 made the hits. No hit was checked. Run step 06 again.";
     assert!(
-        !html.contains("cDNA read check")
+        !html.contains("<th>cDNA read check</th>")
             && at(&summ, &["sections", "clinvar", "data", "cdna_flagged"]).is_none(),
-        "no table, no column (a Nextflow folder)"
+        "no table, no column"
+    );
+    assert_eq!(
+        (txt.matches(missing).count(), html.matches(missing).count()),
+        (1, 1),
+        "both reports say once that no hit was checked"
     );
     let flag = "possible cDNA/transgene contamination: check the reads";
     put(

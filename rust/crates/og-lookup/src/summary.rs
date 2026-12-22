@@ -200,16 +200,31 @@ pub fn flat(d: &Value, limit: usize) -> String {
 }
 
 /// Step 06's cDNA/transgene read check of an entry, in words, when it
-/// flagged the variant: its alt reads are clipped at exon edges, the mark
-/// of spliced cDNA or a vector, not of a germline variant.
-fn cdna_flagged(h: &Value) -> Option<String> {
+/// flagged the variant (its alt reads are clipped at exon edges, the mark
+/// of spliced cDNA or a vector, not of a germline variant) or did not check
+/// it. The ACMG and carrier rows hold the check's word in `cdna_check`.
+fn cdna_line(h: &Value) -> Option<String> {
     let Value::Object(o) = h else {
         return None;
     };
+    let is = |v: Option<&Value>, word: &str| matches!(v, Some(Value::Str(x)) if x == word);
+    let unchecked = |note: Option<&Value>| {
+        let mut line = "cDNA/transgene read check: not checked".to_owned();
+        if let Some(Value::Str(note)) = note.filter(|v| truthy(v)) {
+            line += &format!(" - {note}");
+        }
+        Some(line)
+    };
+    if is(o.get("cdna_check"), "not_checked") {
+        return unchecked(o.get("cdna_note"));
+    }
     let Some(Value::Object(c)) = o.get("cdna") else {
         return None;
     };
-    if !matches!(c.get("check"), Some(Value::Str(x)) if x == "flagged") {
+    if is(c.get("check"), "not_checked") {
+        return unchecked(c.get("note"));
+    }
+    if !is(c.get("check"), "flagged") {
         return None;
     }
     let mut line = "cDNA/transgene read check: flagged".to_owned();
@@ -322,9 +337,18 @@ pub fn lines(
             ""
         };
         out.push(format!("  {title} (step {step}){stale}:"));
+        // Without a read-check table the ClinVar hits say nothing of it.
+        if let Some(Value::Object(d)) = data
+            && !d.contains_key("cdna_flagged")
+            && let Some(Value::Str(why)) = d.get("cdna_unread")
+        {
+            out.push(format!(
+                "    cDNA/transgene read check: no hit was checked - {why}"
+            ));
+        }
         for h in hits.iter().take(20) {
-            if let Some(flagged) = cdna_flagged(h) {
-                out.push(format!("    - {flagged}"));
+            if let Some(check) = cdna_line(h) {
+                out.push(format!("    - {check}"));
                 out.push(format!("      {}", flat(h, 300)));
             } else {
                 out.push(format!("    - {}", flat(h, 300)));
@@ -444,6 +468,27 @@ mod tests {
             genea(&s)[1],
             "    - cDNA/transgene read check: flagged (construct: a vector)"
         );
+    }
+
+    #[test]
+    fn a_hit_no_one_checked_says_so() {
+        let s = clinvar_hit(r#"{"check": "not_checked", "note": "no BAM"}"#, "");
+        let line = "    - cDNA/transgene read check: not checked - no BAM";
+        assert_eq!(genea(&s)[1], line);
+        // A row of the ACMG or carrier card, and a section without a table.
+        let s: Summary = Ok(v(
+            r#"{"sections": {"carrier": {"title": "Carriers", "state": "ok", "step": "06",
+            "data": {"carriers": [{"gene": "GENEA", "cdna_check": "not_checked", "cdna_note": "no BAM"}]}},
+            "clinvar": {"title": "ClinVar", "state": "ok", "step": "06",
+            "data": {"cdna_unread": "no read-check table", "hits": [{"gene": "GENEA"}]}}}}"#,
+        ));
+        let out = genea(&s);
+        assert_eq!(out[1], line);
+        assert_eq!(
+            out[4],
+            "    cDNA/transgene read check: no hit was checked - no read-check table"
+        );
+        assert_eq!(out.len(), 6, "{out:?}");
     }
 
     #[test]

@@ -74,7 +74,7 @@
   No population frequency (may be very rare; not counted as rare): 1
   Weak genotype calls (check the reads): 2
   Secondary-findings genes (ACMG SF v3.3, 84 genes): 0 ClinVar P/LP, 1 findings need review, 1 rare HIGH-impact predictions for review (listed apart: 1 weak call(s), 1 with neither genotype quality nor read depth), 0 class 4/5 SV(s) (screened only in BRCA1, BRCA2, MLH1, MSH2 (with EPCAM's 3' end) and LDLR), 7 listed separately for review
-    <b>      chr17:43057100 C>T  unknown  ClinVar Pathogenic; ACMG lists <b> for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing
+    <b>      chr17:43057100 C>T  unknown  ClinVar Pathogenic; reads not checked for spliced cDNA; ACMG lists <b> for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing
     MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis
     MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing
@@ -104,6 +104,7 @@
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); low-confidence call (DP 6): check the reads
   cDNA read check of the P/LP rows (alt reads clipped at exon edges): 1 flagged
     BRCA1 17:43057100 C>T: final Pathogenic (ClinVar), ClinVar Pathogenic, CPSR's own Likely_Benign (PVS1); reads: splice (5 of 5 alt reads and 0 of 9 ref reads clipped at an exon edge)
+  2 of 3 P/LP rows were not checked against the reads for spliced cDNA
   CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. No row does not rule out an inherited cancer risk: large deletions, genes outside its panel and family history are not part of this screen.
 
 ## Variant Prioritization (slivar)
@@ -175,13 +176,13 @@
   Carrier list (3292 genes): 0 finding(s), 8 requiring confirmation, 1 set aside
   MUTYH (x <y> & z; AR): chr1:45331556 C>T unknown, ClinVar Pathogenic (The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing)
   HFE (Symptomatic form of HFE-related hemochromatosis; AR): chr6:26092913 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
-  CFTR (Cystic fibrosis; AR): chr7:117559590 ATCT>A unknown, ClinVar Pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing
-  GJB2 (Nonsyndromic hearing loss, recessive (DFNB1A); AR): chr13:20189473 C>T unknown, ClinVar Likely pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing
-  BRCA1 (Fanconi anemia; AR): chr17:43057100 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
-  GLA (Fabry disease; XL): chrX:101398000 C>T unknown, ClinVar Pathogenic (No genotype quality or read depth. Confirm with clinical testing)
-  HBA1 (Alpha-thalassemia; AR): chr16:176700 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
-  SMN1 (Spinal muscular atrophy; AR): chr5:70951946 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
-  Set aside: BTD chr3:15645186 G>C unknown: p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency is a hypomorph allele, shown separately (No genotype quality or read depth. Confirm with clinical testing)
+  CFTR (Cystic fibrosis; AR): chr7:117559590 ATCT>A unknown, ClinVar Pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
+  GJB2 (Nonsyndromic hearing loss, recessive (DFNB1A); AR): chr13:20189473 C>T unknown, ClinVar Likely pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
+  BRCA1 (Fanconi anemia; AR): chr17:43057100 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
+  GLA (Fabry disease; XL): chrX:101398000 C>T unknown, ClinVar Pathogenic (No genotype quality or read depth. Confirm with clinical testing); reads not checked for spliced cDNA
+  HBA1 (Alpha-thalassemia; AR): chr16:176700 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
+  SMN1 (Spinal muscular atrophy; AR): chr5:70951946 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
+  Set aside: BTD chr3:15645186 G>C unknown: p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency is a hypomorph allele, shown separately (No genotype quality or read depth. Confirm with clinical testing); reads not checked for spliced cDNA
   Deletion and sequence findings across callers: none found; deletions read from AnnotSV class 4 and 5 deletions (step 05); step 35's interval table (read depth); step 35's HBA1/HBA2 count; Parascopy's SMN1 count (step 35)
   Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. In an autosomal recessive gene, a carrier of one change is usually healthy; a child is at risk when both partners carry a disease-causing change for the same condition (step 39). In an X-linked gene, a woman with one changed copy passes it to each child with a 1 in 2 chance: a son who inherits it can be affected whatever her partner carries, and the risk for a daughter also depends on the X she gets from her father. Some women with one changed copy have signs themselves, so a clinician should review it. A hypomorph or pseudodeficiency allele is set aside. No finding does not rule out being a carrier: a variant not classified P/LP in ClinVar is not listed, and copy-number or repeat changes (such as one SMN1 copy, an alpha-globin deletion or an FMR1 expansion) need their own sections or a clinical test.
 

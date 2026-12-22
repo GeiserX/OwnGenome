@@ -3,8 +3,8 @@ use super::*;
 use crate::widgets;
 use og_render::model::need;
 use og_render::sections::{
-    acmg_sf, carrier, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser, parascopy, smn1,
-    two_hits,
+    acmg_sf, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser, parascopy,
+    smn1, two_hits,
 };
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
@@ -272,6 +272,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
+                        }
+                        let unchecked = cdna::unchecked_mark(&D::new(c, "carrier"))?;
+                        if !unchecked.is_empty() {
+                            result = if result == "." {
+                                cdna::NOT_CHECKED.to_owned()
+                            } else {
+                                result + &unchecked
+                            };
                         }
                         cells.push(result);
                         Ok(cells)
@@ -976,6 +984,10 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .evidence_fields(c, &evidence)
                     .evidence("ClinVar condition", val(c, "clinvar_condition"))
                     .evidence("Call", &call)
+                    .evidence(
+                        "Read check",
+                        &s(cdna::unchecked_mark(&D::new(c, "carrier"))?.trim_start_matches("; ")),
+                    )
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
                     .evidence("Supporting variants", &witness),
