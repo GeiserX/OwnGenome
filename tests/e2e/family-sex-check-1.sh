@@ -19,7 +19,8 @@
 #     and XX2, are swapped. All four verdicts must change;
 #   - pedigree C declares all four right: four ok, and the step goes on;
 #   - the pipeline publishes the same sex_check.tsv for C, and for A it stops
-#     in FAMILY_CHECK, whose error names the two people that differ.
+#     in FAMILY_CHECK_VERDICT, whose error names the two people that differ.
+#     FAMILY_CHECK runs the same command before it and passes.
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -144,11 +145,10 @@ check_eq "pipeline, C: exit" "$RC" 0
 check "pipeline, C: sex_check.tsv is the same as step 38's" cmp "${F}/fam_c/sex_check.tsv" "${CASE_TMP}/nf-c/out/family/sex_check.tsv"
 nf_family a
 check "pipeline, A: the run stops (exit ${RC})" test "$RC" -ne 0
-FC=""
-for d in "${CASE_TMP}"/nf-a/work/*/*/; do
-  if grep -q 'og family check' "${d}.command.sh" 2>/dev/null; then FC=$d; fi
-done
-check "pipeline, A: FAMILY_CHECK ran and failed" test "$(cat "${FC}.exitcode" 2>/dev/null)" = 1
+# verdict_task WORK: the folder of FAMILY_CHECK_VERDICT's task, by the name in its .command.run
+verdict_task() { grep -lE "^### name: .*FAMILY_CHECK_VERDICT\b" "$1"/*/*/.command.run 2>/dev/null | sed 's/\.command\.run$//' | tail -n 1; }
+FC=$(verdict_task "${CASE_TMP}/nf-a/work")
+check "pipeline, A: FAMILY_CHECK_VERDICT ran and failed" test "$(cat "${FC}.exitcode" 2>/dev/null)" = 1
 check_eq "pipeline, A: its verdicts" "$(verdicts "${FC}sex_check.tsv")" "$A_WANT"
 check "pipeline, A: its error names both people" names_both "${FC}.command.err"
 echo "pipeline, A: published in the family folder:"

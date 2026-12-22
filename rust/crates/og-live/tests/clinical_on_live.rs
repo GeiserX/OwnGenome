@@ -2,6 +2,9 @@
 //! closed: the chapter is read from the report's own writers, so a row that a
 //! later change moves or adds there is checked without a change here.
 
+mod util;
+
+use og_browser::{Browser, chrome_or_skip, js_str};
 use og_render::chapters::{CHAPTERS, writer};
 use og_render::model::{Card, Cell, Colour, Inline, Line, Summary};
 use og_render::sections::clinical_flags;
@@ -388,4 +391,143 @@ fn a_changed_region_is_a_result_to_act_on() {
         !lines.contains("see Clinical, Structural variants"),
         "{lines}"
     );
+}
+
+/// A row of the region table that cannot be read costs that row only,
+/// wherever it stands: the good ones stay results to act on, the bad
+/// ones are one more, which gives their number, and the card keeps its
+/// attention mark.
+#[test]
+fn an_unreadable_region_row_costs_that_row_only() {
+    let good = r#"{"name":"22q11.2 region","locus":"22q11.2_AD","change":"deletion","copies":"1","expected":"2","chrom":"chr22","start":"18900000","end":"21500000"}"#;
+    let carrier = r#"{"name":"GJB6","locus":"GJB6_D13S1830","change":"deletion","copies":"1","expected":"2"}"#;
+    let build = |changes: &str| {
+        let raw = format!(
+            r#"{{"sample":"S","sections":{{"parascopy":{{"state":"ok","step":"35","data":{{"cn_intervals":{{"changes":{changes}}}}}}},
+              "paralogs":{{"state":"ok","step":"35b","data":{{"genes":[{{"gene":"PMS2","status":"called","copy_number":"2"}}]}}}}}}}}"#
+        );
+        let doc = og_live::results::build("S", &loads(&raw).unwrap(), None).unwrap();
+        let ids = |level: &str| -> Vec<String> {
+            items(get(&doc, "findings"))
+                .iter()
+                .filter(|f| text(get(f, "card")) == "paralogs" && text(get(f, "level")) == level)
+                .map(|f| text(get(f, "title")).to_owned())
+                .collect()
+        };
+        let card = items(get(&doc, "chapters"))
+            .iter()
+            .flat_map(|c| items(get(c, "sections")))
+            .find(|c| text(get(c, "id")) == "paralogs")
+            .expect("the card is on the page")
+            .clone();
+        (ids("act"), card)
+    };
+    let whole = "A row of this section could not be read";
+    let one = "1 row of this section could not be read";
+    let two = "2 rows of this section could not be read";
+    let region = "Deletion: 22q11.2 region";
+    for bad in ["7", "null", r#"{"name":"no locus"}"#] {
+        for (changes, want) in [
+            (format!("[{bad},{good}]"), vec![one, region]),
+            (format!("[{good},{bad}]"), vec![region, one]),
+            (format!("[{carrier},{bad},{good},{bad}]"), vec![region, two]),
+            (format!("[{bad}]"), vec![one]),
+        ] {
+            let (mut found, card) = build(&changes);
+            let mut want: Vec<String> = want.into_iter().map(str::to_owned).collect();
+            found.sort();
+            want.sort();
+            assert_eq!(found, want, "{changes}");
+            assert_eq!(get(&card, "attention"), &Value::Bool(true), "{changes}");
+        }
+    }
+    let (found, card) = build(r#"{"a":1}"#);
+    assert_eq!(found, [whole]);
+    assert_eq!(get(&card, "attention"), &Value::Bool(true));
+    // A carrier allele alone is not about the person's own health.
+    let (found, card) = build(&format!("[{carrier}]"));
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(get(&card, "attention"), &Value::Bool(false));
+}
+
+/// The same rows on the page itself. An adult reads the deletion and the
+/// number of rows that could not be read. A child's page stays closed, and
+/// says neither before its results are opened.
+#[test]
+fn an_unreadable_region_row_shows_on_an_adults_page_and_not_on_a_closed_one() {
+    let Some(chrome) = chrome_or_skip("load the live report of an adult and a child") else {
+        return;
+    };
+    let good = r#"{"name":"22q11.2 region","locus":"22q11.2_AD","change":"deletion","copies":"1","expected":"2","chrom":"chr22","start":"18900000","end":"21500000"}"#;
+    let w = util::Work::new("region-rows");
+    // Two finished runs with nothing but a summary: one of nobody's child, and one
+    // that a family lists with its parents.
+    let (adult, child) = ("DEMO-006", "DEMO-003");
+    util::write(
+        &w.root().join("DEMO-FAMILY/members.tsv"),
+        "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+         DEMO-003\tfemale\tDEMO-004\tDEMO-005\t\tyes\tyes\n\
+         DEMO-004\tmale\t\t\tDEMO-005\tyes\tno\n\
+         DEMO-005\tfemale\t\t\tDEMO-004\tyes\tno\n",
+    );
+    let mut c = util::config(&w);
+    c.results = Some(og_live::results::FNS);
+    let srv = util::start(c);
+    let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
+    for (changes, line, rows) in [
+        (
+            format!("[7,{good}]"),
+            "1 row of this section could not be read",
+            1,
+        ),
+        (
+            format!("[{good},7]"),
+            "1 row of this section could not be read",
+            1,
+        ),
+        (
+            format!("[7,{good},null]"),
+            "2 rows of this section could not be read",
+            2,
+        ),
+    ] {
+        let summary = format!(
+            r#"{{"databases":{{}},"sections":{{"parascopy":{{"state":"ok","step":"35","data":{{"cn_intervals":{{"changes":{changes}}}}}}}}}}}"#
+        );
+        for run in [adult, child] {
+            util::write(&w.root().join(run).join("summary.json"), &summary);
+            util::write(
+                &w.root().join(run).join("logs/run_status.tsv"),
+                "meta\tstarted_epoch\t1767347940\nmeta\tfinished_epoch\t1767351540\nstep\t35\tok\t1767351500\n",
+            );
+        }
+        let mut open = |run: &str, ready: &str| -> String {
+            b.go("about:blank").unwrap();
+            b.go(&format!("http://127.0.0.1:{}/runs/{run}/", srv.port()))
+                .unwrap();
+            let ready = format!(
+                "document.documentElement.dataset.pgpStatus === 'ready' && {ready} && document.documentElement.outerHTML"
+            );
+            let html = b.wait(&ready, std::time::Duration::from_secs(30));
+            let Some(Value::Str(html)) = html else {
+                let shown = b.eval("document.body.innerText.slice(0, 1500)");
+                panic!("{run} did not load: {:?} {shown:?}", b.page_errors());
+            };
+            html
+        };
+        let read = open(
+            adult,
+            &format!("document.body.textContent.includes({})", js_str(line)),
+        );
+        assert!(read.contains("Deletion: 22q11.2 region"), "{changes}");
+        let closed = open(
+            child,
+            "document.documentElement.dataset.pgpGated === 'true'",
+        );
+        assert!(closed.contains("Results about a child"), "{closed}");
+        assert!(closed.contains("2 results to act on"), "{rows}: {closed}");
+        for word in ["22q11", "eletion", "could not be read", "of this section"] {
+            assert!(!closed.contains(word), "{word}: {closed}");
+        }
+    }
 }

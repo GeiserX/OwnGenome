@@ -71,15 +71,23 @@ fn is_carrier(r: &Value) -> Result<bool, Malformed> {
     Ok(CARRIER_ALLELES.contains(&locus.as_str()))
 }
 
+/// The changed rows that are about the person's own health, each read on its
+/// own: a row that does not say which region it is stands as an error in its
+/// place. The whole is an error only when the rows are no list.
+pub fn each_health_row(iv: Option<&Value>) -> Result<Vec<Result<&Value, Malformed>>, Malformed> {
+    Ok(changes(iv)?
+        .iter()
+        .filter_map(|r| match is_carrier(r) {
+            Ok(true) => None,
+            Ok(false) => Some(Ok(r)),
+            Err(err) => Some(Err(err)),
+        })
+        .collect())
+}
+
 /// The changed rows that are about the person's own health.
 pub fn health_rows(iv: Option<&Value>) -> Result<Vec<&Value>, Malformed> {
-    let mut out = Vec::new();
-    for r in changes(iv)? {
-        if !is_carrier(r)? {
-            out.push(r);
-        }
-    }
-    Ok(out)
+    each_health_row(iv)?.into_iter().collect()
 }
 
 /// The reading of a row about the person's own health.

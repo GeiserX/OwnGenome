@@ -36,17 +36,32 @@ pub const PHASE_NOT_READ: &str = "Two heterozygous variants: they explain a rece
 const PHASE_CAVEAT: &str = "\"Phase not read\" marks a recessive rank on two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
 
 /// Whether a gene's rank is a recessive mode (AR, XR) resting on two or more
-/// variants with a heterozygous genotype (any member's, in a family).
-fn unphased_pair(g: &Value, gp: &str, vp: &str) -> Result<bool, Malformed> {
+/// variants that `sample` carries heterozygous. In a family's run the genotype
+/// is the one at the sample's place among `members`, which stand in the order
+/// of the genotypes. When that place is not known, any heterozygous genotype
+/// of the variant counts: a warning too many is better than one missing.
+fn unphased_pair(
+    g: &Value,
+    gp: &str,
+    vp: &str,
+    members: &[Member],
+    sample: &str,
+) -> Result<bool, Malformed> {
     let moi = py(need(g, "moi", gp)?)?;
     if moi != "AR" && moi != "XR" {
         return Ok(false);
     }
+    let place = members.iter().position(|m| m.id == sample);
     let mut het = 0;
     for v in list(Some(need(g, "variants", gp)?), vp)? {
         let gt = py(need(v, "genotype", vp)?)?;
-        if gt
-            .split(':')
+        let each: Vec<&str> = gt.split(':').collect();
+        let own = match place {
+            Some(i) if each.len() == members.len() => &each[i..=i],
+            _ => &each[..],
+        };
+        if own
+            .iter()
             .any(|x| matches!(x.replace('|', "/").as_str(), "0/1" | "1/0"))
         {
             het += 1;
@@ -252,7 +267,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 f("exomiser_score")?,
                 f("phenotype_score")?
             ));
-            let unphased = unphased_pair(g, &gp, &vp)?;
+            let unphased = unphased_pair(g, &gp, &vp, &members, &sample)?;
             for v in list(Some(need(g, "variants", &gp)?), &vp)? {
                 let f = |k: &str| need(v, k, &vp).and_then(py);
                 let disease = need(v, "disease", &vp)?;
@@ -314,7 +329,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let mut array = false;
         let mut any_unphased = false;
         for g in genes(&d)? {
-            let unphased = unphased_pair(g, &gp, &vp)?;
+            let unphased = unphased_pair(g, &gp, &vp, &members, &sample)?;
             any_unphased |= unphased;
             for (i, v) in list(Some(need(g, "variants", &gp)?), &vp)?
                 .iter()
@@ -406,7 +421,63 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 
 #[cfg(test)]
 mod tests {
-    use super::locus_span;
+    use super::{PHASE_NOT_READ, html, locus_span, text};
+    use crate::model::Summary;
+
+    /// A recessive rank is marked only when the person of the report carries
+    /// two of its variants heterozygous. The genotypes list the family's
+    /// members in the order of the section's own list.
+    #[test]
+    fn only_the_persons_own_genotypes_make_a_pair_unphased() {
+        let marked = |sample: &str, members: &[&str], gts: [&str; 2]| {
+            let ids: Vec<String> = members
+                .iter()
+                .map(|m| format!(r#"{{"id":"{m}","status":"unknown"}}"#))
+                .collect();
+            let family = if members.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    r#""family":{{"proband":"{}","members":[{}]}},"#,
+                    members[0],
+                    ids.join(",")
+                )
+            };
+            let v = |gt: &str| {
+                format!(
+                    r#"{{"variant":"chr1:5 A>G","genotype":"{gt}","consequence":"missense","hgvs":"c.1A>G","acmg":"VUS","disease":"."}}"#
+                )
+            };
+            let summary = Summary::parse(&format!(
+                r#"{{"sample":"{sample}","sections":{{"exomiser":{{"state":"ok","data":{{{family}"terms":[],"genes":[
+                  {{"rank":1,"gene":"G","moi":"AR","exomiser_score":"0.9","phenotype_score":"0.8","variants":[{},{}]}}]}}}}}}}}"#,
+                v(gts[0]),
+                v(gts[1])
+            ))
+            .unwrap();
+            let words = text(&summary).unwrap().join("\n").contains(PHASE_NOT_READ);
+            let page = format!("{:?}", html(&summary).unwrap());
+            assert_eq!(words, page.contains("(phase not read)"), "{page}");
+            assert_eq!(words, page.contains("marks a recessive rank"), "{page}");
+            words
+        };
+        let trio = ["child", "dad", "mum"];
+        // The parents carry one each, or both: the child's own calls decide.
+        assert!(marked("child", &trio, ["0/1:0/1:0/0", "0|1:0/0:0/1"]));
+        assert!(!marked("child", &trio, ["1/1:0/1:0/1", "0/0:0/1:0/1"]));
+        assert!(!marked("child", &trio, ["0/1:0/1:0/0", "0/0:0/1:0/0"]));
+        // The same calls read for another member of the list.
+        assert!(marked("dad", &trio, ["1/1:0/1:0/1", "0/0:0/1:0/1"]));
+        assert!(!marked("mum", &trio, ["0/1:0/1:0/0", "0/1:0/1:0/1"]));
+        // One person's run.
+        assert!(marked("child", &[], ["0/1", "1|0"]));
+        assert!(!marked("child", &[], ["0/1", "1/1"]));
+        // Which genotype is the person's is not known: any heterozygous one counts,
+        // because a warning too many is better than one missing.
+        assert!(marked("else", &trio, ["0/1:0/0:0/0", "0/0:0/0:0/1"]));
+        assert!(marked("child", &trio[..2], ["0/1:0/0:0/0", "0/0:0|1:0/0"]));
+        assert!(!marked("else", &trio, ["0/1:0/0:0/0", "1/1:0/0:0/0"]));
+    }
 
     #[test]
     fn the_locus_span_reads_every_position_on_the_first_chromosome() {
