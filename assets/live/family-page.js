@@ -45,6 +45,11 @@
     add(box, g, el('div', { 'class': 'kt' }, label));
     return box;
   }
+  // Step 38 stops at a check that fails, so what else the folder holds is from an earlier run.
+  var UNCHECKED = 'The inherited stretches, candidates and shared segments here are from an earlier run or were never checked.';
+  function uncheckedNote(f) {
+    return f.state.check && f.state.check.refused ? el('p', { 'class': 'lines', 'data-unchecked': '1' }, el('b', {}, '⚑ ' + UNCHECKED)) : null;
+  }
   // The family's lead: what the screen, the relationship check and the children say, in plain words.
   function lead(f) {
     var st = f.state, out = [];
@@ -60,10 +65,16 @@
     var flags = (f.relationships || []).filter(function (r) { return r.verdict === 'mismatch' || r.verdict === 'warn'; }).length;
     var rels = f.relationships || [];
     var checked = rels.filter(function (r) { return r.verdict && r.verdict !== 'not_checked'; }).length;
-    if (rels.length) {
+    var chk = st.check || {};
+    if (chk.refused) {
+      out.push(['Step 38’s check stopped the last family run: the data disagree with the family tree. ' + UNCHECKED +
+        ' Read chapter II before anything else. ', true]);
+    } else if (rels.length) {
       out.push([flags ? 'Somalier’s relationship check finds a pair that differs from the family tree: read chapter II before anything else. '
         : checked === rels.length ? 'Somalier’s relationship check matches the family tree. '
           : 'Some relationships could not be checked: chapter II says which. ', !!flags]);
+      // The pairs alone cannot show two parents' samples swapped.
+      if (st.check && !chk.sex) { out.push(['This folder does not say whether each member’s sex was checked against the tree. ', false]); }
     }
     // The IBD degree is never compared with the declared relation: say so, so "matches" is not read as covering it.
     if ((f.ibd_pairs || []).length) {
@@ -233,6 +244,15 @@
     var s = section('Who is related how', 'related');
     var rel = f.relationships || [], ibd = f.ibd_pairs || [];
     if (!rel.length && !ibd.length) { add(s, el('p', { 'class': 'dim' }, 'Not run yet (step 38).')); return s; }
+    if (uncheckedNote(f)) { add(s, uncheckedNote(f)); }
+    var sexes = (f.state.check || {}).sex || [];
+    if (sexes.length) {
+      var sl = el('ul', { 'class': 'lines' });
+      sexes.forEach(function (r) {
+        add(sl, el('li', {}, (r.verdict === 'mismatch' ? '⚑ ' : 'Sex not checked for ') + r.sample + ': ' + r.reason));
+      });
+      add(s, sl);
+    }
     var byRel = {}, byIbd = {}, names = [];
     function seen(n) { if (names.indexOf(n) < 0) { names.push(n); } }
     rel.forEach(function (r) { byRel[pairKey(r.sample_a, r.sample_b)] = r; seen(r.sample_a); seen(r.sample_b); });
@@ -390,6 +410,7 @@
       var why = st ? st.why : file + ' is not here';
       return 'Not assessed for this child: ' + why + '.';
     }
+    if (f.state.children.length && uncheckedNote(f)) { add(s, uncheckedNote(f)); }
     f.state.children.forEach(function (c, i) {
       if (c.gated) {
         add(s, el('h3', {}, c.child), U.familyControls(c.child, fetchFamily));
