@@ -1,4 +1,4 @@
-//! Step 49's clonal haematopoiesis (CHIP): the calls, the detection limit
+//! Step 49's clonal haematopoiesis (CHIP): the calls, the read-support limit
 //! at this depth, and the genes too shallow to read.
 
 use pycompat::json::Value;
@@ -29,7 +29,8 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
         .ok_or_else(|| Malformed(format!("{PATH}.{key} is not a number")))
 }
 
-/// The detection limit sentence: the VAF found 8 times in 10 at this depth,
+/// The read-support sentence: the VAF at which a clone shows 3 reads with
+/// the change 8 times in 10 at this depth (the caller finds fewer),
 /// or that no gene has the depth to find a clone.
 fn read_support_line(
     d: &Section<'_>,
@@ -48,9 +49,10 @@ fn read_support_line(
                 ));
             }
             Ok(format!(
-                "Detection limit: a clone of VAF about {}% or more is found 8 times in 10 at this depth \
-                 (median {}x over the genes' coding exons and their splice sites, CDS plus 10 bp). CHIP starts at a VAF of 2%: smaller clones are \
-                 likely missed, so no call does not rule one out.",
+                "Read-support limit: a clone of VAF about {}% or more shows at least 3 reads with the \
+                 change 8 times in 10 at this depth (median {}x over the genes' coding exons and their \
+                 splice sites, CDS plus 10 bp); the caller and its filters find fewer. CHIP starts at a \
+                 VAF of 2%: smaller clones are likely missed, so no call does not rule one out.",
                 pycompat::fmt::fixed(pct * 100.0, 0),
                 whole(d.need("median_depth")?, "median_depth")?
             ))
@@ -160,7 +162,7 @@ fn filters_line(d: &Section<'_>) -> Result<Option<String>, Malformed> {
 }
 
 /// The CHIP section's lines, the same in both reports, without the caveat:
-/// the calls, the detection limit, the genes too shallow to read and the
+/// the calls, the read-support limit, the genes too shallow to read and the
 /// table of the other changes.
 pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     let mut out = Vec::new();
