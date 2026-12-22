@@ -1,0 +1,4 @@
+qc-sample	x-and-y	q.tsv	#1788: the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
+qc-sample	x-and-y	stdout	#1788: the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
+qc-sample	x-and-y-undeclared	q.tsv	#1788: the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
+qc-sample	x-and-y-undeclared	stdout	#1788: the sex-check reason names the threshold somalier measures, chrY depth above 0.4 copies, instead of saying chrY has reads
