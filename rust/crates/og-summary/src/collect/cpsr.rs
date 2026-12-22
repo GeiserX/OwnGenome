@@ -246,10 +246,9 @@ fn compare(
     let own = (cols.contains(&"CPSR_CLASSIFICATION") && col != "CPSR_CLASSIFICATION")
         .then_some("CPSR_CLASSIFICATION");
     let floor = i.floor.clone()?;
-    let cdna: Option<HashMap<CdnaKey, Value>> = match &i.cdna {
-        Some(p) => Some(cdna_checks(p)?),
-        None => None,
-    };
+    // A table that cannot be read takes no row away: they are not checked.
+    let cdna: Option<HashMap<CdnaKey, Value>> =
+        i.cdna.as_ref().map(|p| cdna_checks(p).unwrap_or_default());
     let has_clinvar_col = cols.contains(&"CLINVAR_CLASSIFICATION");
     let (mut plp, mut disagree, mut own_benign) = (Vec::new(), Vec::new(), 0);
     for r in rows {

@@ -138,6 +138,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
+    out.lines.extend(cdna::table_note(&D::of(&sec))?);
     out.lines.extend(cdna_scan::lines(&sec)?);
     conflicting(&D::of(&sec), &mut out)?;
     for x in array(d, "deep_intronic")? {
@@ -233,6 +234,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             .evidence("ClinVar condition", val(h, "clinvar_condition"))
             .evidence("Frequency", &s(&frequency(&d)?))
             .evidence("Call", &s(&call(&d)?))
+            .evidence(
+                "Read check",
+                &s(if has_read_check(h) {
+                    ""
+                } else {
+                    cdna::NOT_CHECKED
+                }),
+            )
             .viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
@@ -250,6 +259,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             ),
         ));
     }
+}
+
+/// Whether the read check says anything of the hit. Its `Call` then does too;
+/// without a read-check table a hit has no `cdna`, and no one checked it.
+fn has_read_check(h: &Value) -> bool {
+    get(h, "cdna").is_some()
 }
 
 /// Why a ClinVar hit without call_evidence is still unconfirmed: a call
@@ -472,6 +487,34 @@ mod tests {
         let (title, text) = one("DEMOC");
         assert_eq!(title, "Pathogenic change in DEMOC");
         assert!(text.contains("this genome has one copy"), "{text}");
+    }
+
+    /// Without a read-check table the card says it once and each finding says
+    /// it. A checked hit has neither.
+    #[test]
+    fn a_hit_no_one_checked_says_so_on_the_card_and_the_finding() {
+        let look = |section: &str, hit: &str| {
+            let summary = Summary::parse(&format!(
+                r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{"count":1,"by_stars":{{}}{section},
+                "hits":[{{"chrom":"chr2","pos":200,"ref":"C","alt":"T","genotype":"het","gene":"DEMOA",
+                "significance":"Pathogenic","stars":2{hit}}}]}}}}}}}}"#
+            ))
+            .unwrap();
+            let mut found = Vec::new();
+            findings(&summary, false, &mut found);
+            let said = found[0]
+                .evidence
+                .contains(&strings(["Read check", cdna::NOT_CHECKED]));
+            let lines = card(&summary).unwrap().lines;
+            let note = lines.iter().any(|l| l.contains("No hit was checked"));
+            (note, said, found[0].title.clone(), found[0].level)
+        };
+        let (note, said, title, level) = look("", "");
+        assert!(note && said);
+        let clear = r#","cdna":{"check":"clear","note":"","alt_reads":"12","alt_clipped":"0","ref_reads":"30","ref_clipped":"0","construct":null}"#;
+        let checked = look(r#","cdna_flagged":0"#, clear);
+        // The state changes no title and no level.
+        assert_eq!(checked, (false, false, title, level));
     }
 
     #[test]

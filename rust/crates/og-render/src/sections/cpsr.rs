@@ -5,7 +5,7 @@
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Summary};
 use crate::notes::CPSR_NOTE;
-use crate::sections::cdna::cdna_text;
+use crate::sections::cdna::{cdna_text, unchecked_rows};
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
 
@@ -112,6 +112,7 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
             }
         }
     }
+    out.extend(unchecked_rows(&plp)?);
     Ok(out)
 }
 
