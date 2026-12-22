@@ -112,6 +112,8 @@ echo '{"kir": false}' > "${CASE_TMP}/no-kir.json"
 couple_runs() { find "${STUB}/$1" -name .command.run -exec grep -l '^### name: .*COUPLE_CARRIER' {} + 2>/dev/null; }
 ran() { couple_runs "$1" | wc -l | tr -d ' '; }
 staged() { couple_runs "$1" | while read -r f; do grep -l 'benign_Loss_SV_GRCh38\.sorted\.bed' "$f"; done | wc -l | tr -d ' '; }
+# peds WORK: how many partners' indexcov .ped files COUPLE_CARRIER stages (INDEXCOV's sex check, step 39's --sex-check)
+peds() { couple_runs "$1" | while read -r f; do grep -o '[A-Za-z0-9_]*_indexcov\.ped' "$f"; done | sort -u | wc -l | tr -d ' '; }
 stub_run() {  # stub_run WORK ANNOTATIONS
   ( cd "$STUB" && nextflow run main.nf -profile test_all -stub -ansi-log false --outdir "${STUB}/out-$1" -work-dir "${STUB}/$1" \
       --pedigree assets/stub/pedigree.tsv --tools clinvar,delly,html_report --annotsv_annotations "$2" \
@@ -125,6 +127,7 @@ tail -n 8 "${STUB}/work-with.log"
 check_eq "stub run with the benign set: exit" "$RC" 0
 check_ge "it ran COUPLE_CARRIER" "$(ran work-with)" 1
 check_ge "COUPLE_CARRIER got the benign set" "$(staged work-with)" 1
+check_eq "COUPLE_CARRIER got both partners' indexcov sex check" "$(peds work-with)" 2
 stub_run work-without "${STUB}/ann-without"
 RC=$?
 tail -n 8 "${STUB}/work-without.log"
