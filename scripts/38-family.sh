@@ -16,6 +16,8 @@
 #   family.vcf.gz          the members joint-called by GLnexus
 #   somalier/              somalier relate over the members' gVCFs
 #   relationships.tsv      each pair's declared and measured relatedness, verdict
+#   sex_check.tsv          each sequenced member: the sex from the reads against
+#                          the pedigree's, verdict
 #   family.phased.vcf.gz   WhatsHap's phasing by inheritance (complete trios only)
 #   <child>_inheritance.tsv.gz  the allele from each parent, site by site
 #   <child>_segments.tsv   the chromosome map: the stretches from each parent
@@ -38,7 +40,9 @@
 # the pedigree, or a member's sex from the reads (somalier's chrX and chrY)
 # differs from the pedigree's, before any phasing: a sample swap or a wrong
 # pedigree line. relationships.tsv says which pair and why; the message names
-# the member and the likely swap. The rules are og family's
+# the member and the likely swap. The joint call and the results of an earlier
+# run stay in the folder then, so FAMILY_IBD_ONLY runs the same check again
+# before it reads the joint call. The rules are og family's
 # (rust/crates/og-steps/src/family), the code the Nextflow FAMILY workflow (--pedigree) runs too.
 #
 # Env: SOMALIER_SITES  sites VCF (default reference/somalier/sites.hg38.vcf.gz),
@@ -55,7 +59,8 @@
 #                      it, or with none, the step skips the shared segments
 #      FAMILY_IBD_ONLY true: only the shared segments, on the family.vcf.gz an
 #                      earlier run of this step wrote (after installing the
-#                      panel, without joint-calling again)
+#                      panel, without joint-calling again), with the pedigree
+#                      of that run
 set -euo pipefail
 
 FAMILY=${1:?Usage: $0 <family_name> [pedigree.tsv | families.tsv]}
@@ -148,6 +153,16 @@ ibd_segments() {
   echo "Shared segments: ${OUT}/ibd_pairs.tsv, ${OUT}/ibd_segments.tsv"
 }
 
+# relationship_check [ARG...]: og family check on somalier's tables of the
+# joint call (${OUT}/somalier). Writes relationships.tsv and sex_check.tsv, and
+# fails when the data disagree with the pedigree, after it wrote both.
+relationship_check() {
+  run_in --rw "$OUT" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
+    /pgp-bin/og family check --members "${OUT_C}/members.tsv" --pairs "${OUT_C}/somalier/family.pairs.tsv" \
+      --samples "${OUT_C}/somalier/family.samples.tsv" --out "${OUT_C}/relationships.tsv" \
+      --sex-out "${OUT_C}/sex_check.tsv" "$@"
+}
+
 echo "=== Step 38: family analysis ==="
 echo "Pedigree: ${PEDIGREE}"
 echo "Somalier sites: ${SITES}"
@@ -235,6 +250,22 @@ if [ "$IBD_ONLY" = true ]; then
     exit 1
   fi
   [ "$PEDIGREE" -ef "${OUT}/pedigree.tsv" ] || cp -f "$PEDIGREE" "${OUT}/pedigree.tsv"
+  # The run that made the joint call may have stopped at the relationship
+  # check, or before it: check again, from the members and somalier's tables
+  # that run left (a new joint call removes the tables of the one before).
+  # Older versions left them too, whatever their own check compared.
+  if [ -s "${OUT}/somalier/family.pairs.tsv" ] && [ -s "${OUT}/somalier/family.samples.tsv" ] && [ -s "${OUT}/members.tsv" ]; then
+    echo ""
+    echo "--- relationships (somalier's tables of the joint call)"
+    relationship_check --pedigree "${OUT_C}/pedigree.tsv" \
+      || { echo "ERROR: ${OUT}/family.vcf.gz did not pass the relationship check (above): no shared segments from it." >&2; exit 1; }
+  elif [ -e "${OUT}/members.tsv" ]; then
+    echo "ERROR: ${OUT}/family.vcf.gz was never checked against the pedigree: somalier's tables of it are not in" >&2
+    echo "  ${OUT}/somalier/ (the run that made it stopped before the check). Run the step again without FAMILY_IBD_ONLY." >&2
+    exit 1
+  else
+    echo "WARNING: ${OUT}/family.vcf.gz is not a joint call of this step (no members.tsv): its samples were not checked against the pedigree." >&2
+  fi
   ibd_segments || exit 1
   echo ""
   echo "=== Step 38 complete (shared segments only) ==="
@@ -282,6 +313,9 @@ run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE"
     --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"
+# somalier's tables belong to one joint call: those of the call before go
+# before the new one is written, so FAMILY_IBD_ONLY never checks it by them.
+rm -rf "${OUT}/somalier"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools index -f -t "${OUT_C}/family.vcf.gz"
 rm -f "${OUT}/family.bcf"
@@ -290,7 +324,6 @@ have_output "${OUT}/family.vcf.gz" || { echo "ERROR: no ${OUT}/family.vcf.gz" >&
 # --- 3. Relationships (somalier) ----------------------------------------------------------
 echo ""
 echo "--- relationships (somalier)"
-rm -rf "${OUT}/somalier"
 mkdir -p "${OUT}/somalier/extract" "${OUT}/somalier/gvcf"
 EXTRACTED=()
 for i in "${!MEMBERS[@]}"; do
@@ -313,8 +346,7 @@ done
 run_in --rw "$OUT" --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
   somalier relate --ped "${OUT_C}/family.ped" -o "${OUT_C}/somalier/family" "${EXTRACTED[@]}"
 rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf"
-"${OG[@]}" check --members "${OUT_C}/members.tsv" --pairs "${OUT_C}/somalier/family.pairs.tsv" \
-  --samples "${OUT_C}/somalier/family.samples.tsv" --out "${OUT_C}/relationships.tsv"
+relationship_check
 
 # --- 4. Phasing by inheritance (WhatsHap), complete trios only -------------------------------
 echo ""

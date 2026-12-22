@@ -63,3 +63,103 @@ done
 if awk '/somalier extract / && !/ \/genome\/family\/somalier\/gvcf\/[a-z0-9]+\.g\.vcf\.gz *$/ { bad = 1 } END { exit !bad }' "$FAKE_DOCKER_LOG"; then
   fail "step 38 ran somalier extract on a member's gVCF as it came"
 fi
+
+# --- FAMILY_IBD_ONLY and the relationship check ------------------------------------------
+# A run whose check stops it (here the parents' samples swapped: every pair
+# keeps its relatedness, the reads show the other sex) has already written
+# its joint call. The shared segments alone must not publish results from it.
+# og family runs for real; somalier relate's tables are written here.
+F="${GENOME_DIR}/family"
+PANEL="${GENOME_DIR}/reference/ancestry_fine/test"
+mkdir -p "${PANEL}/panel" "${PANEL}/maps"
+echo installed > "${PANEL}/panel/DONE"
+export ANCESTRY_FINE_DIR="$PANEL"
+printf 'sample\tsex\tfather\tmother\nparent1\tfemale\t.\t.\nparent2\tmale\t.\t.\nchild\tfemale\tparent2\tparent1\n' > "${F}/pedigree.tsv"
+export SOMALIER_TABLES="${CASE_WORK}/somalier-tables"
+mkdir -p "$SOMALIER_TABLES"
+printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\nparent1\tchild\t0.5\t0\t4000\t5000\nparent2\tchild\t0.5\t0\t4000\t5000\nparent1\tparent2\t0.0\t600\t2000\t5000\n' > "${SOMALIER_TABLES}/family.pairs.tsv"
+# samples P1_X_HET P1_Y P2_X_HET P2_Y: somalier's samples table for the parents' chrX and chrY
+samples() {
+  printf '#family_id\tsample_id\tgt_depth_mean\tp_middling_ab\tX_n\tX_het\tX_hom_alt\tY_n\tY_depth_mean\n'
+  printf 'family\tparent1\t30\t0.01\t350\t%s\t200\t40\t%s\nfamily\tparent2\t30\t0.01\t350\t%s\t200\t40\t%s\n' "$@"
+  printf 'family\tchild\t30\t0.01\t350\t150\t200\t40\t0.1\n'
+}
+AS_DECLARED=(150 0.1 0 15) SWAPPED=(0 15 150 0.1)
+cat > "${CASE_WORK}/check-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+. "${CASE_WORK:?}/host-path.sh"
+case "${*:2}" in
+  "/pgp-bin/og family check "*|"/pgp-bin/og family ibd "*|"/pgp-bin/og family prepare "*)
+    shift
+    mapped=()
+    for a in "$@"; do
+      k=""
+      case "$a" in [A-Za-z0-9]*=/*) k="${a%%=*}=" a=${a#*=} ;; esac
+      if [[ "$a" == /* ]] && h=$(host_path "$a"); then mapped+=("${k}${h}"); else mapped+=("${k}${a}"); fi
+    done
+    exec "${mapped[@]}" ;;
+  "bcftools index "*" /genome/family/family.vcf.gz")
+    [ -z "${STOP_AT_INDEX:-}" ] || exit 41
+    echo index > "$(host_path /genome/family/family.vcf.gz).tbi"
+    exit ;;
+  "somalier relate "*)
+    cp "${SOMALIER_TABLES}"/family.*.tsv "$(host_path /genome/family/somalier)/"
+    exit ;;
+  *'$2/family.vcf.gz'*)   # the panel's SNVs of the joint call: too few on every chromosome
+    : > "$(host_path /genome/family/ibd)/chroms.txt"
+    exit ;;
+esac
+exec "${CASE_WORK}/family-hook" "$@"
+HOOK
+chmod +x "${CASE_WORK}/check-hook"
+export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/check-hook" FAKE_DOCKER_MEM_BYTES=33252012032
+echo 'an earlier run' > "${F}/ibd_pairs.tsv"
+# ibd_only CODE NAME: FAMILY_IBD_ONLY=true; on a refusal the earlier results stay as they were
+ibd_only() {
+  : > "$FAKE_DOCKER_LOG"
+  run_expect "$1" "$2" env FAMILY_IBD_ONLY=true "${SCRIPTS}/38-family.sh" family
+  if [ "$1" -eq 0 ]; then
+    docker_log_has 'og family ibd ' "$2: the shared segments did not run"
+    echo 'an earlier run' > "${F}/ibd_pairs.tsv"
+  else
+    if grep -q 'og family ibd ' "$FAKE_DOCKER_LOG"; then fail "$2: the shared segments ran"; fi
+    [ "$(cat "${F}/ibd_pairs.tsv")" = 'an earlier run' ] || fail "$2 changed the earlier ibd_pairs.tsv"
+  fi
+}
+samples "${SWAPPED[@]}" > "${SOMALIER_TABLES}/family.samples.tsv"
+run_expect 1 swap "${SCRIPTS}/38-family.sh" family
+output_has swap 'parent2: declared male, but the reads look female; a sample swap with parent1'
+[ -s "${F}/family.vcf.gz" ] || fail "the refused run left no joint call: this case no longer tests its reuse"
+[ "$(awk -F'\t' '$2 == "mismatch"' "${F}/sex_check.tsv" 2>/dev/null | wc -l | tr -d ' ')" = 2 ] \
+  || fail "the refused run did not keep its sex verdicts: $(cat "${F}/sex_check.tsv" 2>/dev/null)"
+ibd_only 1 swap-ibd
+output_has swap-ibd 'parent2: declared male, but the reads look female'
+# A folder an older version left: no sex_check.tsv, and a relationships.tsv with every pair ok
+rm -f "${F}/sex_check.tsv"
+ibd_only 1 swap-ibd-old
+output_has swap-ibd-old 'parent2: declared male, but the reads look female'
+# The pedigree changed to fit: the joint call was not checked, or reported, with it
+cp "${F}/pedigree.tsv" "${CASE_WORK}/pedigree.tsv"
+printf 'sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nparent2\tfemale\t.\t.\nchild\tfemale\tparent1\tparent2\n' > "${F}/pedigree.tsv"
+ibd_only 1 changed-ibd
+output_has changed-ibd 'the pedigree changed for .* since'
+cp "${CASE_WORK}/pedigree.tsv" "${F}/pedigree.tsv"
+# The samples as declared: the shared segments run
+samples "${AS_DECLARED[@]}" > "${F}/somalier/family.samples.tsv"
+ibd_only 0 ok-ibd
+output_has ok-ibd 'parent2: sex ok'
+# No somalier tables beside a joint call of this step: a run that stopped before the check
+mv "${F}/somalier" "${CASE_WORK}/somalier.keep"
+ibd_only 1 unchecked-ibd
+output_has unchecked-ibd 'was never checked'
+# A joint call this step did not make (no members.tsv): allowed, never called checked
+rm -f "${F}/members.tsv"
+ibd_only 0 own-ibd
+output_has own-ibd 'WARNING: .*not checked'
+# A new joint call never sits beside the somalier tables of the one before
+mv "${CASE_WORK}/somalier.keep" "${F}/somalier"
+run_expect 41 killed env STOP_AT_INDEX=1 "${SCRIPTS}/38-family.sh" family
+[ ! -e "${F}/somalier/family.pairs.tsv" ] || fail "the somalier tables of the joint call before are beside the new one"
+
+echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments: PASS"

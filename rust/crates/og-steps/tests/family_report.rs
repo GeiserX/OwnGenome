@@ -892,6 +892,104 @@ fn check_compares_the_sex_the_reads_show_with_the_pedigree() {
     );
 }
 
+/// The sex verdicts are kept (`--sex-out`), also when the check stops the
+/// step: the pairs table alone reads as a family that matches its tree.
+#[test]
+fn check_keeps_the_sex_verdicts_of_a_refused_family() {
+    let d = Tmp::new("sex-out");
+    prepare(&d, TRIO, KDM, &[]);
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let check = |rows: &[(&'static str, Chr)]| {
+        let samples = samples_file(&d.j("samples.tsv"), &sample_rows(rows));
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--samples",
+            &samples,
+            "--out",
+            &d.j("rel.tsv"),
+            "--sex-out",
+            &d.j("sex.tsv"),
+        ])
+    };
+    let (rc, out) = check(&[("kid", MALE), ("dad", FEMALE), ("mum", MALE)]);
+    assert!(rc == 1, "a parent swap stops the check (exit {rc}): {out}");
+    assert!(
+        tsv(&d.j("rel.tsv"))
+            .iter()
+            .all(|r| get(r, "verdict") == "ok"),
+        "every pair keeps its relatedness"
+    );
+    assert_eq!(
+        read(&d.j("sex.tsv")),
+        "sample\tverdict\treason\n\
+         dad\tmismatch\tdeclared male, but the reads look female\n\
+         kid\tok\tmale, as declared\n\
+         mum\tmismatch\tdeclared female, but the reads look male\n"
+    );
+    let (rc, out) = check(&[("kid", MALE), ("dad", MALE), ("mum", FEMALE)]);
+    assert!(rc == 0, "(exit {rc}) {out}");
+    assert!(!read(&d.j("sex.tsv")).contains("mismatch"));
+}
+
+/// `--pedigree`: a joint call checked against one pedigree is not vouched
+/// for under another. What the check does not read (a partner, a person the
+/// sequenced members do not descend from, the order of the rows) may differ.
+#[test]
+fn check_stops_when_the_pedigree_changed_since_the_joint_call() {
+    let d = Tmp::new("ped-changed");
+    prepare(&d, TRIO, KDM, &[]);
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let check = |ped: &str| {
+        let ped = write(&d.j("now.tsv"), ped);
+        run(&[
+            "check",
+            "--members",
+            &d.j("out/members.tsv"),
+            "--pedigree",
+            &ped,
+            "--pairs",
+            &pairs,
+            "--out",
+            &d.j("rel.tsv"),
+        ])
+    };
+    let same = "sample\tsex\tfather\tmother\tpartner\n\
+                mum\tfemale\t.\t.\t.\n\
+                aunt\tfemale\t.\t.\t.\n\
+                dad\tmale\tgrandpa\t.\t.\n\
+                kid\tmale\tdad\tmum\t.\n";
+    for ped in [TRIO, same] {
+        let (rc, out) = check(ped);
+        assert!(rc == 0, "the same family passes (exit {rc}): {out}");
+    }
+    for (ped, who) in [
+        (TRIO.replace("kid\tmale", "kid\tfemale"), "kid"),
+        (TRIO.replace("dad\tmale\tgrandpa", "dad\tmale\t."), "dad"),
+        (
+            TRIO.replace("mum\tfemale\t.\t.", "mum\tfemale\tgrandpa\t."),
+            "mum",
+        ),
+        // An unsequenced grandparent who becomes someone's child
+        (format!("{TRIO}grandpa\tmale\told\t.\t.\n"), "grandpa"),
+    ] {
+        let _ = fs::remove_file(d.j("rel.tsv"));
+        let (rc, out) = check(&ped);
+        assert!(
+            rc == 1 && out.contains(&format!("the pedigree changed for {who}")),
+            "{who} changed (exit {rc}): {out}"
+        );
+        assert!(
+            !Path::new(&d.j("rel.tsv")).exists(),
+            "and writes no verdict"
+        );
+    }
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";
