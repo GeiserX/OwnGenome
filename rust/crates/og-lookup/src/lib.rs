@@ -85,6 +85,9 @@ pub struct Inputs {
     /// How messages name the annotated VCF: `-` when `annotated` is a
     /// private copy of stdin.
     pub annotated_name: Option<String>,
+    /// The callset the annotated VCF is older than, when the launcher found
+    /// it so: its genotypes may come from an earlier callset.
+    pub annotated_older_than: Option<String>,
     pub summary: Option<String>,
     pub sites: Option<String>,
     pub tables: Vec<String>,
@@ -97,9 +100,9 @@ pub struct Inputs {
     pub exons: Option<String>,
 }
 
-const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--exons TSV] [--sample NAME] [--sample-alias ID]... [--] QUERY...
+const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--annotated-older-than CALLSET] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--exons TSV] [--sample NAME] [--sample-alias ID]... [--] QUERY...
        og lookup resolve --query Q [--sites TSV] [--table TSV]... [--genes GTF] [--annotated VCF]
-       og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--summary JSON] [--exons TSV] [--sample NAME] [--sample-alias ID]...
+       og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--annotated-older-than CALLSET] [--summary JSON] [--exons TSV] [--sample NAME] [--sample-alias ID]...
 ";
 
 /// A command line read as `--name VALUE` / `--name=VALUE` options (the
@@ -190,6 +193,7 @@ impl Args {
             gvcf_name: self.path("--gvcf-name"),
             annotated: self.path("--annotated"),
             annotated_name: None,
+            annotated_older_than: self.path("--annotated-older-than"),
             summary: self.path("--summary"),
             sites: self.path("--sites"),
             tables: self.all("--table"),
@@ -226,6 +230,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--gvcf",
                 "--gvcf-name",
                 "--annotated",
+                "--annotated-older-than",
                 "--summary",
                 "--sites",
                 "--table",
@@ -261,6 +266,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--source",
                 "--gvcf",
                 "--annotated",
+                "--annotated-older-than",
                 "--summary",
                 "--sample",
                 "--sample-alias",
@@ -458,6 +464,7 @@ fn answer(
         row,
         gvcf: &gvcf,
         ann: ann.as_ref(),
+        ann_older_than: inp.annotated_older_than.as_deref(),
         summary: summary.data.as_ref(),
         hide_secondary: summary.hide_secondary,
         exons: exons.as_ref().map(|(p, r)| (*p, r)),
