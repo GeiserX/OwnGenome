@@ -43,17 +43,20 @@ else
   exit 1
 fi
 
-# Skip only if a previous run left a complete output that is newer than its
-# input: non-empty, indexed, with a header bcftools can read. Anything else
-# (an older output after step 13 ran again included) is rebuilt.
-if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && [ "$OUTPUT_FILE" -nt "$VEP_SRC" ] && \
+# Skip only if a previous run left a complete output of this input: non-empty,
+# indexed, with a header bcftools can read and the same calls and VEP
+# annotation. Its time does not count: a cached pipeline run puts back an
+# earlier VEP file with its old time.
+if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && \
    run_in \
      "${BCFTOOLS_IMAGE}" \
-     bcftools view -h "/genome/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz" > /dev/null 2>&1; then
-  echo "Output already exists and is newer than ${VEP_SRC}: ${OUTPUT_FILE}"
+     bcftools view -h "/genome/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz" > /dev/null 2>&1 && \
+   same_calls "$VEP_SRC" "$OUTPUT_FILE"; then
+  echo "Output already exists and holds the calls of ${VEP_SRC}: ${OUTPUT_FILE}"
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi
+[ ! -s "$OUTPUT_FILE" ] || echo "The existing ${OUTPUT_FILE} does not hold the calls of ${VEP_SRC}: annotating again."
 rm -f "$OUTPUT_FILE" "${OUTPUT_FILE}.tbi"
 
 if [ "$VEP_SRC" = "$VEP_VCF_GZ" ]; then

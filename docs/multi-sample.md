@@ -115,7 +115,7 @@ The Nextflow pipeline writes them to `<outdir>/family/` (`<outdir>/<name>/` with
 | `family.vcf.gz` (+ `.tbi`) | the joint call |
 | `members.tsv`, `family.ped`, `trios.ped` | the pedigree as read, somalier's pedigree (every person, sequenced or not, with the parents the pedigree names, so somalier expects siblings or cousins whose shared parents were not sequenced to be related), WhatsHap's trios |
 | `family_plan.tsv` | family, analysis, members, decision (`runs`, `skipped`, `waiting`) and reason, for each analysis of steps 38 and 39 |
-| `pedigree.tsv` | the family's own rows (from a families file, without the family column) |
+| `pedigree.tsv` | the family's own rows (from a families file, without the family column). Steps 38 and 39 first move a `pedigree.tsv` or `families.tsv` with other content to `previous/<time>/`, and never replace one there. Nothing reads the files in `previous/`. The Nextflow pipeline started directly writes over it |
 | `somalier/family.pairs.tsv`, `family.samples.tsv`, `family.html` | somalier relate's own tables and plot |
 | `relationships.tsv` | each pair: declared relationship, expected and measured relatedness, opposite homozygotes, sites, verdict and reason |
 | `sex_check.tsv` | each sequenced member: the verdict (`ok`, `mismatch` or `not_checked`) of the sex the reads show against the pedigree's, and the reason. Step 38 and the Nextflow pipeline write it also when the check stops the run |

@@ -65,6 +65,11 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         .and_then(|d| text(d, &["version"]))
         .unwrap_or("unknown version")
         .to_owned();
+    // What the summary says about the calls PharmCAT's report was made from.
+    let made_from = section(summary, "pharmcat").and_then(|d| text(d, &["origin"]));
+    if let Some(note) = made_from {
+        ctx.warn(note.to_owned());
+    }
     let low_gq: Vec<(String, String)> = section(summary, "pypgx")
         .map(|d| {
             list(d, &["low_gq"])
@@ -439,6 +444,11 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         );
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));
+        }
+        if let Some(note) = made_from
+            && !step36
+        {
+            guidance_limits.push(s(note));
         }
         if !guidance_limits.is_empty() {
             put(&mut fact, "limitations", Value::Array(guidance_limits));

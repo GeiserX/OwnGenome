@@ -79,11 +79,15 @@ mkdir -p "${G}/sample1/nextflow/work/ab"
 printf 'placeholder\n' > "${G}/sample1/nextflow/work/ab/x.bam.bai"
 printf 'placeholder\n' > "${G}/sample1/nextflow/work/ab/x.bam"
 touch -d 2026-01-01T00:00:00 "${G}/sample1/nextflow/work/ab/x.bam.bai"
+# run-all.sh keeps the files it replaced in previous/, with their indexes: nothing reads them
+mkdir -p "${G}/sample1/vcf/previous/x"
+for f in sample1.vcf.gz sample1.vcf.gz.tbi; do printf 'placeholder\n' > "${G}/sample1/vcf/previous/x/${f}"; done
+touch -d 2026-01-01T00:00:00 "${G}/sample1/vcf/previous/x/sample1.vcf.gz.tbi"
 run_expect 0 stale "${SCRIPTS}/validate-setup.sh" sample1
 output_has stale '\[WARN\].*Index older than its data file: sample1/vcf/sample1\.vcf\.gz\.tbi$'
 output_has stale 'index it again \(samtools index for a BAM or CRAM, bcftools index for a VCF\); if it was only copied, touch the index'
 [ "$(grep -c 'Index older than its data file: ' "${CASE_WORK}/stale.out")" -eq 1 ] \
-  || fail "validate-setup.sh named an index in the right order, or one in the work directory"
+  || fail "validate-setup.sh named an index in the right order, or one in the work directory or in previous/"
 touch -d 2026-01-03T00:00:00 "$GV"   # now the gVCF's .tbi is older too
 run_expect 0 stale-gvcf "${SCRIPTS}/validate-setup.sh" sample1
 output_has stale-gvcf 'Index older than its data file: sample1/vcf/sample1\.g\.vcf\.gz\.tbi$'

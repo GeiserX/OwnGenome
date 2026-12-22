@@ -23,8 +23,10 @@ expect_sheet() {
   [ "$(cat "$sheet")" = "$want" ] || fail "unexpected samplesheet: $(cat "$sheet")"
 }
 
-seed_sample "$GENOME_DIR" "$sample"
-seed_fixture_pair "$GENOME_DIR" "$sample"
+# The fake Nextflow publishes nothing. run-all.sh moves the hand-made files a run would write to previous/, so write
+# the ones a real run would have put there.
+published() { seed_sample "$GENOME_DIR" "$sample"; seed_fixture_pair "$GENOME_DIR" "$sample"; }
+published
 run_expect 0 auto_gvcf "${launcher[@]}"
 expect_sheet "${header},gvcf,gvcf_index" "${sample},,,${bam},${bam}.bai,${vcf},${vcf}.tbi,female,${gvcf},${gvcf}.tbi"
 note=$(grep '^NOTE: .*gVCF' "${CASE_WORK}/auto_gvcf.out")
@@ -45,7 +47,9 @@ expect_sheet "$header" "${sample},${r1},${r2},,,,,female"
 output_has fastq '^Starting from FASTQ: aligning and calling$'
 grep -qF 'INPUT=fastq ' "${root}/logs/run_status.tsv" || fail "recheck would lose INPUT=fastq"
 
+published
 run_expect 0 bam env INPUT=bam "${launcher[@]}"
+published
 expect_sheet "$header" "${sample},,,${bam},${bam}.bai,,,female"
 output_has bam '^Starting from the existing BAM: calling variants$'
 
@@ -128,12 +132,14 @@ output_has fastq_wrong_build_bam 'INPUT=fastq: the existing VCF is not read, so 
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$((calls + 1))" ] || fail "FASTQ run did not start Nextflow"
 
 calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
+published
 run_expect 0 bam_wrong_build_vcf "${validate[@]}" INPUT=bam VCF_CHR1=1 VCF_CHR1_LENGTH=249250621 "${launcher[@]}"
 expect_sheet "$header" "${sample},,,${bam},${bam}.bai,,,female"
 output_has bam_wrong_build_vcf 'INPUT=bam: the existing VCF is not read, so it is not checked'
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$((calls + 1))" ] || fail "BAM run did not start Nextflow"
 
 calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
+published
 run_expect 1 auto_wrong_build_bam "${validate[@]}" BAM_CHR1_LENGTH=249250621 "${launcher[@]}"
 output_has auto_wrong_build_bam '\[FAIL\].*BAM genome build: GRCh37/hg19'
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$calls" ] || fail "Auto started Nextflow with a wrong-build BAM"

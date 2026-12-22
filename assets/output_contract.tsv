@@ -187,6 +187,7 @@ file	{sample}/locityper/work	53	LOCITYPER	both	dir	experimental	-	-
 file	{sample}/mosdepth/{sample}.mosdepth.summary.txt	16b	-	bash	tsv	stable	bash	chrom,length,bases,mean,min,max
 file	{sample}/multiqc/multiqc_report.html	28	MULTIQC	both	html	stable	-	-
 file	{sample}/multiqc/multiqc_report_data	28	MULTIQC	both	dir	stable	-	-
+file	{sample}/nextflow/called_from.tsv	-	-	nextflow	tsv	stable	-	-
 file	{sample}/paralogs/{sample}_*_copy_number.tsv	35	PARASCOPY	both	tsv	experimental	-	-
 file	{sample}/paralogs/{sample}_cn_dosage.tsv	35	PARASCOPY	both	tsv	experimental	-	-
 file	{sample}/paralogs/{sample}_cn_intervals.tsv	35	PARASCOPY	both	tsv	experimental	-	-
@@ -250,6 +251,7 @@ file	{sample}/traits/{sample}_traits_genotypes.tsv	42	TRAITS_SITES	both	tsv	stab
 file	{sample}/vcf/{sample}.g.vcf.gz	03	DEEPVARIANT	both	vcf	stable	bash	-
 file	{sample}/vcf/{sample}.g.vcf.gz.tbi	03	DEEPVARIANT	both	index	stable	bash	-
 file	{sample}/vcf/{sample}.g.vcf.gz.pair.tsv	03	DEEPVARIANT	both	text	experimental	-	-
+file	{sample}/vcf/{sample}.pharmcat_run.tsv	07	-	bash	tsv	experimental	-	-
 file	{sample}/vcf/{sample}.report.html	07	-	bash	html	stable	bash	-
 file	{sample}/vcf/{sample}.report.json	07	-	bash	json	stable	bash	-
 file	{sample}/vcf/{sample}.vcf.gz	03	DEEPVARIANT	both	vcf	stable	bash	FORMAT/GT,FORMAT/GQ,FORMAT/DP

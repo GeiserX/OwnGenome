@@ -1786,8 +1786,7 @@ fn check_free(r: &mut Report, kb: &str, mount: &[u8], what: &str, resume: &str, 
 }
 
 /// The files under DIR named *.bai, *.crai, *.csi or *.tbi, not under
-/// SKIP, in the order `find DIR -path SKIP -prune -o -type f ... -print`
-/// gives them.
+/// SKIP or a previous/ folder, in the order `find` gives them.
 fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -1799,7 +1798,10 @@ fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
         }
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            walk(&p, skip, out);
+            // run-all.sh keeps files it replaced there; nothing reads them.
+            if e.file_name() != "previous" {
+                walk(&p, skip, out);
+            }
         } else if ft.is_file() {
             let name = e.file_name();
             let bytes = name.as_bytes();

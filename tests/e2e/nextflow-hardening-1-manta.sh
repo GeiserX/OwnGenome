@@ -30,6 +30,10 @@ V="${GENOME_DIR}/${INV}/manta/results/variants"
 mkdir -p "${GENOME_DIR}/${INV}/aligned" "$V"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam.bai"
+# What step 04 writes when it configures Manta on this BAM; without it the step calls again.
+{ echo "bam=${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam reference=${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta regions=all image=${MANTA_IMAGE}"
+  bash -c '. "$1/scripts/lib/common.sh"; input_stamp "$2"' _ "$REPO" "${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam"
+} > "${GENOME_DIR}/${INV}/manta/${INV}.run"
 CHR20_LEN=$(awk '$1 == "chr20" {print $2}' "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai")
 {
   printf '##fileformat=VCFv4.1\n##source=GenerateSVCandidates 1.6.0\n##contig=<ID=chr20,length=%s>\n' "$CHR20_LEN"

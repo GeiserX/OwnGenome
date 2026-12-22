@@ -47,31 +47,49 @@ for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" ${MANTA_CALL_REGIONS:+"$MANTA_C
   fi
 done
 
-# A finished run is not repeated: configManta.py refuses a runDir that
-# already holds a workflow, which made every second run-all report Manta
-# as failed.
-if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ]; then
-  echo "Manta already done for ${SAMPLE}: ${DIPLOID}"
+# A run is reused only when it was configured on this BAM: RUN_FILE, written
+# right after configManta.py, holds the BAM's path, the reference, the call
+# regions and the image, then the BAM's input_stamp (size, modification time and
+# the sha256 of its first and last MiB). DONE_FILE holds the same and the stamp
+# of the finished calls. With them a finished run is not repeated (configManta.py
+# refuses a runDir that already holds a workflow) and an interrupted one goes on.
+# Without them, or with another BAM under the same name, the old folder is moved to
+# <sample>/previous/<time>/ and the BAM is called again.
+RUN_FILE="${MANTA_DIR}/${SAMPLE}.run"
+DONE_FILE="${MANTA_DIR}/${SAMPLE}.done"
+RUN_DESC="bam=${BAM} reference=${REF_FASTA} regions=${MANTA_CALL_REGIONS:-all} image=${MANTA_IMAGE}"
+BAM_STAMP=$(input_stamp "$BAM")
+RUN_KEY="${RUN_DESC}
+${BAM_STAMP}"
+if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ] \
+   && made_from "$DONE_FILE" "$RUN_KEY" "$DIPLOID"; then
+  echo "Manta already done for ${SAMPLE} (the same BAM): ${DIPLOID}"
   echo "To run it again, delete ${MANTA_DIR}/ first."
   exit 0
 fi
 
-if [ -f "$RAW" ] || { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; }; then
-  # Manta finished earlier (a run from before the inversion conversion, or one
-  # stopped during it): only the conversion below is left.
+# A finished run whose calls were replaced since (the pipeline writes the same
+# files) is no run to go on from.
+SAME_RUN=false
+if [ ! -f "$DONE_FILE" ] && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
+if [ "$SAME_RUN" = true ] && { [ -f "$RAW" ] || { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; }; }; then
+  # Manta finished on this BAM and was stopped during the conversion: only the
+  # conversion below is left.
   echo "Manta results found in ${VARIANTS}/; converting the inversions only."
 else
   # Step 1: Configure Manta (skipped when an interrupted run can be resumed)
-  if [ -f "${MANTA_DIR}/runWorkflow.py" ]; then
+  if [ "$SAME_RUN" = true ] && [ -f "${MANTA_DIR}/runWorkflow.py" ]; then
     echo "Found an unfinished Manta run in ${MANTA_DIR}/; resuming it."
   else
-    if [ -d "$MANTA_DIR" ]; then
-      # Files written by the container belong to root, so remove them from a container
-      echo "Removing leftover ${MANTA_DIR}/ (no workflow and no results)..."
-      # --root: a directory left by an earlier version of this script belongs to root.
-      run_in --root \
-        "${MANTA_IMAGE}" \
-        rm -rf "/genome/${SAMPLE}/manta"
+    # Only an empty folder is removed. What is in another one can be the user's, the
+    # pipeline's, an earlier version's or of another input, so all of it is kept.
+    if [ -d "$MANTA_DIR" ] && ! rmdir "$MANTA_DIR" 2>/dev/null; then
+      ASIDE=$(previous_dir "$SAMPLE_DIR") || exit 1
+      # A folder of root cannot be renamed by the user, so the container does it.
+      move_into "$ASIDE" "$MANTA_DIR" 2>/dev/null \
+        || run_in --root "${MANTA_IMAGE}" mv "/genome/${SAMPLE}/manta" "/genome/${ASIDE#"${GENOME_DIR}/"}/manta" \
+        || { echo "ERROR: could not move ${MANTA_DIR}/ to ${ASIDE}/." >&2; exit 1; }
+      echo "NOTE: ${MANTA_DIR}/ held no run known to come from this BAM (${RUN_DESC}). It was moved to ${ASIDE}/manta/; delete it when you no longer need it."
     fi
     echo "Configuring Manta..."
     run_in \
@@ -82,6 +100,7 @@ else
         --referenceFasta "${REF_FASTA_C}" \
         ${REGION_ARGS[@]+"${REGION_ARGS[@]}"} \
         --runDir "/genome/${SAMPLE}/manta"
+    printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
   fi
 
   # Step 2: Run Manta workflow
@@ -155,6 +174,8 @@ else
   N_INV=$(gzip -cd "$DIPLOID" | awk -F'\t' '!/^#/ && $8 ~ /(^|;)SVTYPE=INV(;|$)/ { n++ } END { print n + 0 }')
   echo "Inversion conversion: ${N_BND} inversion breakend records in, ${N_INV} SVTYPE=INV records out"
 fi
+
+record_made "$DONE_FILE" "$RUN_KEY" "$DIPLOID"
 
 echo "=== Manta complete ==="
 echo "Diploid SVs: ${DIPLOID} (Manta's own file: ${RAW})"

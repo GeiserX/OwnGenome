@@ -21,6 +21,10 @@
 # Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
 #   VCF alone). With auto, only a BAM+VCF row takes the indexed gVCF beside the VCF. With fastq or bam, DeepVariant
 #   writes a VCF and a gVCF. With vcf, the samplesheet gives PharmCAT and PRS the variant sites from the VCF.
+#   A file the run would write over and OwnGenome is not known to have made stops an auto run; with INPUT set, it is
+#   moved to previous/ beside it.
+#   SAME_PERSON=true: with auto, go on when the BAM or the reads changed since the calls were made, because they are the
+#   same person's (without it the run stops; a BAM with another sample name in its header always stops it);
 #   SKIP_VALIDATION=true; THREADS=N (--max_cpus); SKIP_TRIM=true (--skip_trim);
 #   INTERVALS="chr20 chr22" (--intervals); ALIGN_DIR=dir (the BAM from <sample>/dir/); TOOLS=a,b
 #   (only these --tools names; parascopy, paraphase, y_haplogroup, y_str, consumer_export, bloodtype, ancient, lpa, vntyper, viral, chip, mei, mocha and locityper run only when named; paraphase needs the BAM
@@ -92,6 +96,7 @@ fi
   || { echo "ERROR: OWNGENOME_LIVE_TOKEN is not an ingest token (43 letters, digits, '-' or '_'; the value is not printed)" >&2; exit 2; }
 # This command as given, for bin/og recheck --rerun (logs/run_status.tsv, 'meta command'): the switches
 # below that are set, then the arguments, each shell-quoted, run from this directory so relative paths still hold.
+# SAME_PERSON is left out on purpose: it is an answer about the files of one run.
 # 'meta switches' names them all, so a replay drops one set now that the run did not have. The replay reads this
 # shape back word by word and starts run-all.sh with those arguments, never through a shell; it refuses any other.
 SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR TOOLS KIR HLA_QC DV_GPU PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
@@ -497,7 +502,193 @@ if [ "$input_mode" = auto ] && [ -z "$recovery" ]; then
     exit 1
   fi
 fi
-IFS=, read -r f1 _ fb _ fv _ <<< "$row"; NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
+# called_from.tsv: the files the calls in vcf/ belong to, one row each: kind, name, size, sha256 of the first and of the
+# last MiB, and for the BAM the sample name in its header and its folder. No time, since a copy or a chmod changes it.
+# The last line is "end". Without it, without the VCF or with a row cut short, the file counts as no record.
+CALLED_FROM="${S}/nextflow/called_from.tsv"
+called_from() {
+  local kind f st
+  for kind in bam vcf r1 r2; do
+    case "$kind" in bam) f=$B ;; vcf) f=$V ;; r1) f=${F}1.fastq.gz ;; r2) f=${F}2.fastq.gz ;; esac
+    [ -f "$f" ] || continue
+    st=$(input_stamp "$f") || return 1
+    printf '%s\t%s' "$kind" "$(cut -f1,2,4,5 <<< "$st")"
+    [ "$kind" != bam ] || printf '\t%s\t%s' "$(bam_sample "$f")" "${ALIGN_DIR:-aligned}"
+    echo
+  done
+  echo end
+}
+whole_record() {
+  [ -f "$1" ] && awk -F'\t' '
+    done { bad = 1 }
+    $0 == "end" { done = 1; next }
+    { n = $1 == "bam" ? 7 : 5; if (NF != n || $2 == "" || $3 !~ /^[0-9]+$/ || length($4) != 64 || length($5) != 64 || $NF == "") bad = 1; seen[$1]++ }
+    END { exit !(done && !bad && seen["vcf"] == 1) }' "$1"
+}
+# In auto mode the calls of an earlier run are used again. Stop when the BAM or the reads beside them are another file and
+# the VCF is not: the calls would not belong to the BAM or the reads. A folder of an earlier version has
+# no record; there, a BAM or reads that came after the last run ended, beside a VCF that did not, stop it too.
+check_called_from() {
+  local now=$1 kind old new end t vt changed="" name=""
+  if whole_record "$CALLED_FROM"; then
+    [ "$(awk '$1 == "vcf"' "$CALLED_FROM")" = "$(awk '$1 == "vcf"' <<< "$now")" ] || return 0
+    for kind in bam r1 r2; do
+      old=$(awk -F'\t' -v k="$kind" '$1 == k' "$CALLED_FROM") new=$(awk -F'\t' -v k="$kind" '$1 == k' <<< "$now")
+      if [ -z "$old" ] || [ -z "$new" ] || [ "$(cut -f1-6 <<< "$old")" = "$(cut -f1-6 <<< "$new")" ]; then continue; fi
+      # Another ALIGN_DIR is another alignment, so other bytes are expected there; another sample name, or none, is not.
+      if [ "$(cut -f7 <<< "$old")" != "$(cut -f7 <<< "$new")" ] && [ "$(cut -f6 <<< "$new")" != - ] \
+        && [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ]; then
+        echo "NOTE: this run reads the BAM ${B}. The calls were made with the one in $(cut -f7 <<< "$old")/, another file with the same sample name '$(cut -f6 <<< "$new")'."
+        continue
+      fi
+      changed+=" $(cut -f2 <<< "$new")"
+      [ "$(cut -f6 <<< "$old")" = "$(cut -f6 <<< "$new")" ] || name="The sample name in the BAM is now '$(cut -f6 <<< "$new")'; it was '$(cut -f6 <<< "$old")'."
+    done
+  else
+    [ ! -e "$CALLED_FROM" ] || echo "NOTE: ${CALLED_FROM} is not complete, so it does not count."
+    end=$(awk -F'\t' '$2 == "finished_utc" { t = $3 } END { print t }' "${S}/logs/run_status.tsv" 2>/dev/null) || end=""
+    vt=$(changed_utc "$V")
+    if [ -z "$end" ] || [ -z "$vt" ] || [[ "$vt" > "$end" ]]; then
+      echo "NOTE: no record of the files the calls in ${V} were made from; not checked. This run writes it."
+      return 0
+    fi
+    for t in "$B" "${F}1.fastq.gz" "${F}2.fastq.gz"; do
+      [ ! -f "$t" ] || [ ! "$(changed_utc "$t")" \> "$end" ] || changed+=" ${t##*/}"
+    done
+    [ -z "$changed" ] || echo "NOTE: the sample name in ${B##*/} is '$(bam_sample "$B")'."
+  fi
+  [ -n "$changed" ] || return 0
+  if on SAME_PERSON && [ -z "$name" ]; then
+    echo "SAME_PERSON=true: the calls are kept, and${changed} recorded as the same person's."
+    printf '%s\n' "$now" > "${CALLED_FROM}.part" && mv -f "${CALLED_FROM}.part" "$CALLED_FROM"
+    return 0
+  fi
+  {
+    echo "ERROR: changed since the calls were made:${changed}. The calls in ${V} are of the file before."
+    [ -z "$name" ] || echo "  ${name}"
+    echo "  The calls and the file would not belong together. Nothing was changed."
+    echo "  Start again in a new, empty results folder."
+    if [ -z "$name" ]; then echo "  Or, only if it is the same person's file: set SAME_PERSON=true. The calls are kept."
+    else echo "  SAME_PERSON=true does not help here, because the sample name is another one."; fi
+  } >&2
+  return 2
+}
+IFS=, read -r f1 _ fb _ fv _ <<< "$row"
+CALLED_NOW=""
+if [ "$input_mode" = auto ] && [ -z "$recovery" ] && [ "$fb" = "$B" ] && [ "$fv" = "$V" ]; then
+  mkdir -p "${S}/nextflow"
+  CALLED_NOW=$(called_from) || { echo "ERROR: cannot read the BAM, the VCF or the reads of ${SAMPLE} (above)." >&2; exit 2; }
+  check_called_from "$CALLED_NOW" || exit 2
+fi
+# A run that aligns writes aligned/<s>_sorted.bam, and one that calls writes vcf/<s>.vcf.gz and <s>.g.vcf.gz, over any file
+# of that name. made_here FILE: true only with proof that an OwnGenome run made this very file. For a VCF or gVCF that is
+# its sha256 in the pair record of the calling step, beside it or in that task's folder in work/. For a BAM it is the
+# alignment task's own copy in work/, the same bytes, last written while the task ran: published files are hard links, so
+# a cp over one changes the copy in work/ too. The folder, the name and a file beside it prove nothing.
+in_pair_record() {
+  local n=5; [ "${1##*/}" != "${SAMPLE}.g.vcf.gz" ] || n=7
+  [ -f "$2" ] && [ "$(sed -n 2p "$2")" = DeepVariant ] \
+    && [[ "$(sed -n 4p "$2")" =~ ^Both\ outputs\ from\ this\ (Nextflow\ DEEPVARIANT\ task|step\ 03\ invocation)\  ]] \
+    && [ "$(sed -n "${n}p" "$2")" = "$(_digest sha256 "$1")" ]
+}
+made_here() {
+  local f=$1 w d pair="${SAMPLE}.g.vcf.gz.pair.tsv"
+  [ -f "$f" ] || return 1
+  if [[ "$f" != *.bam && ! -L "$f" ]] && in_pair_record "$f" "${f%/*}/${pair}"; then return 0; fi
+  while IFS= read -r w; do
+    d=${w%/*}
+    [ "$f" -ef "$w" ] || { [ ! -L "$f" ] && [ "$(input_stamp "$f" | cut -f2,4,5)" = "$(input_stamp "$w" | cut -f2,4,5)" ]; } || continue
+    if [[ "$f" != *.bam ]]; then
+      if in_pair_record "$f" "${d}/${pair}"; then return 0; fi
+    elif [[ -f "${d}/.exitcode" && -f "${d}/.command.begin" && ! "$w" -nt "${d}/.exitcode" && ! "$w" -ot "${d}/.command.begin" ]] \
+      && grep -qE "^### name: [\"']([^\"']*:)?ALIGN_MINIMAP2[ \"']" "${d}/.command.run"; then return 0; fi
+  done < <(find "$WD" -type f -name "${f##*/}" 2>/dev/null)
+  return 1
+}
+file_bytes() { if [ -f "$1" ] && [ ! -L "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
+size_gb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1e9 }'; }
+# half_copied FILE: true when FILE is the first part of a copy in work/ of the same name: a run of ours was stopped while it
+# copied. Compared: the first MiB, and the last MiB of FILE with the same place in the copy.
+half_copied() {
+  local f=$1 w n m
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  n=$(file_bytes "$f"); m=$((n < 1048576 ? n : 1048576))
+  while IFS= read -r w; do
+    [ "$(file_bytes "$w")" -gt "$n" ] || continue
+    [ "$n" -gt 0 ] || return 0
+    cmp -s <(head -c "$m" "$f") <(head -c "$m" "$w") \
+      && cmp -s <(tail -c "$m" "$f") <(tail -c "+$((n - m + 1))" "$w" | head -c "$m") && return 0
+  done < <(find "$WD" -type f -name "${f##*/}" 2>/dev/null)
+  return 1
+}
+# run_again FILE: the task in work/ that made a file of this name, and whose copy is this very file, runs again. Published
+# files are hard links (or symlinks), so what was written over this one is in the task's folder too, and a task from the
+# cache would publish it again. Nextflow takes no task from the cache without its .exitcode and gives it a new folder, so
+# that small file gets another name. No data file is changed or removed.
+run_again() {
+  local w d
+  while IFS= read -r w; do
+    d=${w%/*}
+    [ "$1" -ef "$w" ] && [ -f "${d}/.exitcode" ] && [ -f "${d}/.command.run" ] || continue
+    mv "${d}/.exitcode" "${d}/.exitcode.output-changed" || return 1
+    echo "NOTE: ${w} is the same file on disk, so the task that made it runs again in a new folder. The space is free only when both names are deleted."
+  done < <(find "$WD" -type f -name "${1##*/}" 2>/dev/null)
+}
+# set_aside FILE: rename it, with its index and pair record, into previous/<time>/ beside it.
+set_aside() {
+  local f=$1 to t="" x
+  to=$(previous_dir "${f%/*}") || return 1
+  for x in "$f" "${f}.bai" "${f}.tbi" "${f}.csi" "${f}.pair.tsv"; do
+    [ -e "$x" ] || [ -L "$x" ] || continue
+    run_again "$x" || return 1
+    move_into "$to" "$x" || return 1
+  done
+  [[ "$f" != *.bam ]] || t=" It takes $(size_gb "$(file_bytes "${to}/${f##*/}")") GB; delete it when you no longer need it."
+  echo "NOTE: ${f} is not known to be made by OwnGenome, and this run writes that name. It was moved to ${to}/.${t}"
+}
+# Without INPUT, a lab file a run would write over stops it. With INPUT the user has chosen, so the file goes to previous/.
+# After a run of ours that did not finish, a file can be cut short or without its index: it is moved, and nothing stops.
+keep_other_files() {
+  local out="${NF_OUTDIR}/${SAMPLE}" f x i there unfinished="" need=0 free files=() aside=() stop=()
+  if [ -n "$recovery" ] || { [ -f "$SHEET" ] && ! pipeline_finished_without_failures "${S}/nextflow"; }; then unfinished=1; fi
+  [ -z "$f1" ] || files+=("${out}/aligned/${SAMPLE}_sorted.bam")
+  [ -n "$fv" ] || files+=("${out}/vcf/${SAMPLE}.vcf.gz" "${out}/vcf/${SAMPLE}.g.vcf.gz")
+  for f in ${files[@]+"${files[@]}"}; do
+    there=""
+    for x in "$f" "${f}.bai" "${f}.tbi" "${f}.csi" "${f}.pair.tsv"; do if [ -e "$x" ] || [ -L "$x" ]; then there=1; fi; done
+    if [ -z "$there" ] || made_here "$f"; then continue; fi
+    i="${f}.tbi"; [[ "$f" != *.bam ]] || i="${f}.bai"
+    if [ "$input_mode" != auto ] || [ -n "$unfinished" ] || { [ ! -e "$f" ] && [ ! -L "$f" ]; } || half_copied "$f"; then
+      aside+=("$f")
+      [[ "$f" != *.bam ]] || half_copied "$f" || need=$(file_bytes "$f")
+    elif [ ! -e "$i" ]; then stop+=("${f} (its index ${i##*/} is missing)")
+    elif [[ "$f" = *.bam && -f "$SHEET" ]]; then aside+=("$f") need=$(file_bytes "$f")  # an earlier run was here, but its work/ is gone: not sure
+    else stop+=("$f"); fi
+  done
+  if [ "${#stop[@]}" -gt 0 ]; then
+    {
+      echo "ERROR: this run would write over files that OwnGenome is not known to have made:"
+      printf '  %s\n' "${stop[@]}"
+      echo "Nothing was changed. Three ways on:"
+      echo "  1. To use a BAM or a VCF from there, add its index beside it (samtools index, or bcftools index -t)."
+      echo "  2. Move the files to another folder."
+      echo "  3. Choose the input: INPUT=fastq, INPUT=bam or INPUT=vcf. What that run would write over is moved to previous/ first."
+    } >&2
+    return 2
+  fi
+  if [ "$need" -gt 0 ]; then
+    free=$(df -Pk "${out}/aligned" | awk 'NR == 2 { printf "%.0f", $4 * 1024 }')
+    [ "${free:-0}" -ge "$need" ] || {
+      echo "ERROR: ${out}/aligned/${SAMPLE}_sorted.bam ($(size_gb "$need") GB) would be kept in previous/, and that disk has $(size_gb "${free:-0}") GB free, too little for a new BAM. Nothing was changed. Free some space, or delete or move the old BAM." >&2
+      return 2
+    }
+  fi
+  for f in ${aside[@]+"${aside[@]}"}; do
+    set_aside "$f" || { echo "ERROR: could not move ${f} to previous/. The run was not started." >&2; return 2; }
+  done
+}
+keep_other_files || exit 2
+NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
 if [ -n "$f1" ]; then
   echo "Starting from FASTQ: aligning and calling"
 elif [ -n "$fb" ] && [ -n "$fv" ]; then
@@ -930,6 +1121,12 @@ if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
   fi
 fi
 require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
+# The record goes with the calls this run made or used; INPUT=vcf reads no BAM, so it says nothing about one, and a run
+# with another --outdir wrote no calls here.
+if [ "$rc" -eq 0 ] && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -ef "$NF_OUTDIR" ]; then
+  if CALLED_NOW=$(called_from); then printf '%s\n' "$CALLED_NOW" > "${CALLED_FROM}.part" && mv -f "${CALLED_FROM}.part" "$CALLED_FROM"
+  else rm -f "$CALLED_FROM"; fi
+fi
 if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it

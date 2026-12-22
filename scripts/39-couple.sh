@@ -163,10 +163,10 @@ fi
 
 mkdir -p "$OUT"
 if [ -n "$FAMILIES_COPY" ]; then
-  cp -f "$FAMILIES_COPY" "${OUT}/families.tsv"
+  place_copy "$FAMILIES_COPY" "${OUT}/families.tsv"
   echo "Family ${FAMILY} of ${PEDIGREE}: its rows are ${OUT}/pedigree.tsv"
 fi
-cp -f "$SCREEN_PEDIGREE" "${OUT}/pedigree.tsv"
+place_copy "$SCREEN_PEDIGREE" "${OUT}/pedigree.tsv"
 rm -f "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md "${OUT}"/*_couple_carrier.tsv
 # and each named sample's copy, so a failed screen or a sample no longer
 # paired leaves no stale table for its own reports to read.

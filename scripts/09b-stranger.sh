@@ -105,14 +105,28 @@ stranger_run() {
   fi
 }
 
-# Skip only a finished output: written through a temporary name, so an empty
-# or cut-short file from a failed run is never taken for one.
+# Skip only a finished output (written through a temporary name, so an empty
+# or cut-short file from a failed run is never taken for one) that was made from
+# the ExpansionHunter VCF and the catalog there are now: <sample>_eh_stranger.run
+# says so (record_made in lib/common.sh).
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_eh_stranger.run"
+EH_STAMP=$(input_stamp "$EH_VCF")
+RUN_KEY="image=${STRANGER_IMAGE} catalog=${REPEATS:-bundled}
+${EH_STAMP}"
+if [ -n "$REPEATS" ] && [ -f "$REPEATS" ]; then
+  RUN_KEY+="
+$(input_stamp "$REPEATS")"
+fi
 STRANGER_RAN=""
-if have_output "$OUT_VCF"; then
-  echo "Stranger output already exists: ${OUT_VCF}"
+if have_output "$OUT_VCF" && made_from "$RUN_FILE" "$RUN_KEY" "$OUT_VCF"; then
+  echo "Stranger output already exists (the same ExpansionHunter VCF): ${OUT_VCF}"
   echo "Delete to re-run: rm ${OUT_VCF}"
 else
+  [ ! -s "$OUT_VCF" ] || echo "NOTE: ${OUT_VCF} is not known to come from this ExpansionHunter VCF and catalog; made again."
+  # The old grades and motif counts go first, so none stays if Stranger fails.
+  rm -f "$OUT_VCF" "$MOTIF_TSV" "$OTHER_TSV" "$RUN_FILE"
   stranger_run
+  record_made "$RUN_FILE" "$RUN_KEY" "$OUT_VCF"
   STRANGER_RAN=1
 fi
 

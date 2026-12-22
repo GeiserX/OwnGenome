@@ -12,6 +12,7 @@ og-vcf.workspace = true
 pycompat.workspace = true
 og-io.workspace = true
 og-steps.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

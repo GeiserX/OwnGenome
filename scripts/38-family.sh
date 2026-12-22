@@ -11,7 +11,8 @@
 # Output: $GENOME_DIR/<family_name>/, a folder of its own (the name may not be
 #   a sample's):
 #   pedigree.tsv           the pedigree the step read (the family's rows of a
-#                          families file, copied beside it as families.tsv)
+#                          families file, copied beside it as families.tsv);
+#                          a file with other content goes to previous/<time>/
 #   family_plan.tsv        which family analyses ran and why (og family plan's table)
 #   family.vcf.gz          the members joint-called by GLnexus
 #   somalier/              somalier relate over the members' gVCFs
@@ -172,10 +173,17 @@ for f in "${NEED[@]}"; do
 done
 [ "$IBD_ONLY" = true ] || SITES_C=$(cpath "$SITES") || exit 1
 
-# A families file (a family column: assets/families.example.tsv) holds several
-# families: this family's rows become its own ${OUT}/pedigree.tsv, written by
-# og family plan (which checks the whole file first), and the step
-# reads that. A pedigree without the column is read as it is.
+# The step reads a copy of the pedigree, and the files in ${OUT} change only once
+# the inputs are accepted (place_pedigree). A families file (a family column:
+# assets/families.example.tsv) holds several families: og family plan checks the
+# whole file and writes this family's rows. A pedigree without the column is read
+# as it is.
+PED_STAGE=$(mktemp -d "${GENOME_DIR}/.og-family.XXXXXX")
+trap 'rm -rf "$PED_STAGE"; cleanup_input_validation' EXIT
+PED_STAGE_C=$(cpath "$PED_STAGE") || exit 2
+PED_INPUT="${PED_STAGE}/input.tsv" FAMILIES_COPY="" PED_FROM=$PEDIGREE
+cp "$PEDIGREE" "$PED_INPUT"
+PEDIGREE=$PED_INPUT PEDIGREE_C="${PED_STAGE_C}/input.tsv"
 if awk -F'\t' '{ sub(/\r+$/, "") } /^[ \t]*$/ { next }
      { sub(/^#+/, ""); for (i = 1; i <= NF; i++) { f = tolower($i); gsub(/^[ \t]+|[ \t]+$/, "", f); if (f == "family") found = 1 }; exit }
      END { exit !found }' "$PEDIGREE"; then
@@ -183,19 +191,23 @@ if awk -F'\t' '{ sub(/\r+$/, "") } /^[ \t]*$/ { next }
     echo "ERROR: ${OUT} holds a sample's vcf/ or aligned/ folder; give the family a name of its own." >&2
     exit 2
   fi
-  NEW_OUT=$([ -d "$OUT" ] || echo yes)
-  mkdir -p "$OUT"
-  [ "$PEDIGREE" -ef "${OUT}/families.tsv" ] || cp -f "$PEDIGREE" "${OUT}/families.tsv"
-  if ! run_in --rw "$OUT" --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
-      /pgp-bin/og family plan --families "${OUT_C}/families.tsv" --family "$FAMILY" --write-pedigree /genome \
+  if ! run_in --rw "$PED_STAGE" --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
+      /pgp-bin/og family plan --families "$PEDIGREE_C" --family "$FAMILY" --write-pedigree "${PED_STAGE_C}/selected" \
       > /dev/null; then
-    echo "  (families.tsv is the step's copy of ${PEDIGREE})" >&2
-    [ -z "$NEW_OUT" ] || rm -rf "$OUT"
+    echo "  (${PEDIGREE_C} is the step's copy of ${PED_FROM})" >&2
     exit 2
   fi
-  echo "Family ${FAMILY} of ${PEDIGREE}: its rows are ${OUT}/pedigree.tsv"
-  PEDIGREE="${OUT}/pedigree.tsv"
+  FAMILIES_COPY=$PED_INPUT
+  PEDIGREE="${PED_STAGE}/selected/${FAMILY}/pedigree.tsv" PEDIGREE_C="${PED_STAGE_C}/selected/${FAMILY}/pedigree.tsv"
 fi
+# Another pedigree.tsv or families.tsv there can be the user's own: place_copy keeps it in previous/.
+place_pedigree() {
+  if [ -n "$FAMILIES_COPY" ]; then
+    place_copy "$FAMILIES_COPY" "${OUT}/families.tsv" || return 1
+    echo "Family ${FAMILY} of ${PED_FROM}: its rows are ${OUT}/pedigree.tsv"
+  fi
+  place_copy "$PEDIGREE" "${OUT}/pedigree.tsv" && rm -rf "$PED_STAGE"
+}
 
 # The samples the pedigree names (its sample column; the first non-blank
 # line is the header), and which of them have a gVCF here. Read as
@@ -241,7 +253,7 @@ if [ "$IBD_ONLY" = true ]; then
     echo "  Install it with: ./scripts/setup.sh --ancestry-fine-panel ${GENOME_DIR}" >&2
     exit 1
   fi
-  [ "$PEDIGREE" -ef "${OUT}/pedigree.tsv" ] || cp -f "$PEDIGREE" "${OUT}/pedigree.tsv"
+  place_pedigree || exit 1
   joint_call_checked "$OUT" || exit 1
   ibd_segments || exit 1
   echo ""
@@ -263,7 +275,6 @@ for s in "${MEMBERS[@]}"; do
   prepare_variant_inputs "${callset}.vcf.gz" "${callset}.g.vcf.gz" required "$OUT"
   GVCFS_C+=("$(cpath "$CHECKED_GVCF")")
 done
-[ "$PEDIGREE" -ef "${OUT}/pedigree.tsv" ] || cp -f "$PEDIGREE" "${OUT}/pedigree.tsv"
 OG=(run_in --rw "$OUT" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets/par_grch38.bed:/pgp/par_grch38.bed:ro"
     "$OG_IMAGE" /pgp-bin/og family)
 
@@ -288,9 +299,10 @@ if [ -d "${OUT}/somalier" ]; then
   SET_ASIDE=true
 fi
 rc=0
-"${OG[@]}" prepare --pedigree "${OUT_C}/pedigree.tsv" --family "$FAMILY" "${GVCF_ARGS[@]}" \
+"${OG[@]}" prepare --pedigree "$PEDIGREE_C" --family "$FAMILY" "${GVCF_ARGS[@]}" \
   --have-clinvar ${CLINVAR_HAVE[@]+"${CLINVAR_HAVE[@]}"} --ibd-panel "$(ibd_panel_ok && echo yes || echo no)" --out-dir "$OUT_C" || rc=$?
 if [ "$rc" -ne 0 ]; then
+  echo "  (${PEDIGREE_C} is the step's copy of ${PED_FROM})" >&2
   # The joint call is still the one before: its members and tables go back together.
   if $SET_ASIDE && [ -f "${OUT}/somalier.earlier/members.tsv" ]; then
     mv -f "${OUT}/somalier.earlier/members.tsv" "${OUT}/members.tsv"
@@ -298,6 +310,7 @@ if [ "$rc" -ne 0 ]; then
   fi
   exit "$rc"
 fi
+place_pedigree || exit 1
 
 # --- 2. Joint call (GLnexus) --------------------------------------------------------------
 echo ""
