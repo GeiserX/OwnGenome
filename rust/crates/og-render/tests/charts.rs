@@ -787,13 +787,15 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// The FNV-1a of the charts JSON `bin/report_charts.py` wrote at commit
 /// 65095e97 for each frozen summary (render_report.py --charts-json). A
 /// deliberate change to a chart changes its vector: say so in the PR.
+/// The PRS strip now labels each dot with the whole percentile the reports
+/// print, and its note names the reference group's size and coarseness.
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0xa409_9058_e54f_d2c1),
-    ("no-hit", 0x689c_60a8_26bb_f214),
+    ("fixture", 0x8418_1d9c_6778_02a9),
+    ("no-hit", 0xe322_d4a7_2055_dad8),
     ("no-panel", 0x228e_7cf5_b7a1_36d9),
-    ("no-sites", 0x8c40_a19e_2a38_cd8b),
-    ("sv-mca", 0x57e5_b83e_7f50_25ee),
-    ("edge", 0x80e3_90a9_d133_7f44),
+    ("no-sites", 0x4f88_c605_654d_bd63),
+    ("sv-mca", 0xca32_c3de_f880_5a72),
+    ("edge", 0xe323_4516_c1de_fa68),
 ];
 
 #[test]
