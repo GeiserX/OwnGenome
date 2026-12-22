@@ -90,14 +90,19 @@ pub const SV_CALLERS_NOTE: &str = "Short reads find large deletions and duplicat
     insertions, inversions and breakends it does not read as a loss or gain, such as a \
     balanced translocation, get no class and never reach that table.";
 pub const COVERAGE_NOTE: &str = "Mean depth is an average over the genome: some genes get far fewer reads, and the gene \
-    callability card lists those. The sex, identity and contamination checks catch a \
-    swapped or mixed sample, not every lab error.";
+    callability card lists those. The sex, identity and contamination checks flag a sex \
+    mismatch, contamination, and a duplicate or unexpected match within the run. They \
+    cannot confirm the sample is the named person: a swap with someone of the same sex \
+    passes them. That needs an independent sample from the same person, or an expected \
+    relationship checked in the family step.";
 /// COVERAGE_NOTE for an exome: its mean is over the capture targets only.
 pub const COVERAGE_ON_TARGET_NOTE: &str = "Mean on-target depth is an average over the exome capture \
     targets, a small part of the genome: outside them the genome was barely read and is not \
     assessed. Some genes get far fewer reads, and the gene callability card lists those. The \
-    sex, identity and contamination checks catch a swapped or mixed sample, not every lab \
-    error.";
+    sex, identity and contamination checks flag a sex mismatch, contamination, and a \
+    duplicate or unexpected match within the run. They cannot confirm the sample is the \
+    named person: a swap with someone of the same sex passes them. That needs an independent \
+    sample from the same person, or an expected relationship checked in the family step.";
 pub const VARIANTS_NOTE: &str = "The record counts hold every record of the caller's VCF, also RefCall records (a site \
     that looks like the reference, 0/0) and other filtered ones, and SNP and indel records \
     are counted by shape. The variants the sample has are the PASS records whose genotype \
