@@ -345,6 +345,10 @@ pub fn inferred_sex(summary: Option<&Summary>) -> Option<&'static str> {
     None
 }
 
+/// The sections that classify variants: a list of the sections not read
+/// names them first, in this order.
+const CLASSIFY: [&str; 5] = ["clinvar", "acmg_sf", "carrier", "cpsr", "clinical"];
+
 /// The "in the reports" lines for `genes` and `rsids`.
 pub fn lines(
     summary: Option<&Summary>,
@@ -375,8 +379,9 @@ pub fn lines(
         Some(Value::Object(m)) => m.iter().collect(),
         Some(_) => return Err(not_dict()),
     };
-    // The sections with no result to read: a search that finds nothing
-    // names them, so "not looked at" never reads as "nothing found".
+    // The sections with no result to read: every answer names them, so "not
+    // looked at" never reads as "nothing found", also when another section
+    // mentions the gene. A state says nothing about a result.
     let mut unread = Vec::new();
     for (key, sec) in sections {
         let Value::Object(sec_o) = sec else {
@@ -393,7 +398,11 @@ pub fn lines(
             let state = state
                 .filter(|v| truthy(v))
                 .map_or_else(|| "no state".to_owned(), s);
-            unread.push(format!("{title} (step {step}, {state})"));
+            let rank = CLASSIFY
+                .iter()
+                .position(|k| k == key)
+                .unwrap_or(CLASSIFY.len());
+            unread.push((rank, format!("{title} (step {step}, {state})")));
             continue;
         }
         let data = sec_o.get("data").filter(|v| truthy(v));
@@ -449,23 +458,33 @@ pub fn lines(
             ));
         }
     }
+    unread.sort_by_key(|(rank, _)| *rank);
+    let unread: Vec<String> = unread.into_iter().map(|(_, text)| text).collect();
+    let not_read = format!("not read: {}", unread.join(", "));
     if out.is_empty() {
         let mut names: BTreeSet<String> = want;
         names.extend(rsids.iter().cloned());
-        let names: Vec<String> = names.into_iter().collect();
-        let what = if names.is_empty() {
-            "it".to_owned()
-        } else {
-            names.join(", ")
-        };
-        if unread.is_empty() {
+        let what = names.into_iter().collect::<Vec<_>>().join(", ");
+        if what.is_empty() {
+            // With no gene and no rsID there is no name to look for: the
+            // reports index sites by rsID or gene, never by position alone,
+            // so finding nothing would not mean that no report covers the site.
+            out.push(
+                "  no report section is indexed by this position alone; ask by rsID or gene to find what the \
+                 reports say"
+                    .to_owned(),
+            );
+        } else if unread.is_empty() {
             out.push(format!("  none of the reports mentions {what}"));
         } else {
             out.push(format!(
-                "  none of the reports mentions {what} in the sections that ran; not read: {}",
-                unread.join(", ")
+                "  none of the reports mentions {what} in the sections that ran; {not_read}"
             ));
+            return Ok(out);
         }
+    }
+    if !unread.is_empty() {
+        out.push(format!("  {not_read}"));
     }
     Ok(out)
 }
@@ -630,5 +649,34 @@ mod tests {
             "{out:?}"
         );
         assert!(out[2].ends_with("..."), "{out:?}");
+    }
+
+    /// ClinVar cannot be read and CPSR is missing, while CPIC lists CFTR: the
+    /// answer names both, the screens that classify variants first.
+    #[test]
+    fn a_hit_in_one_section_does_not_hide_the_sections_not_read() {
+        let summary = |clinvar: &str, cpsr: &str, coverage: &str| -> Summary {
+            Ok(v(&format!(
+                r#"{{"sections": {{
+                "coverage": {{"title": "Coverage (mosdepth)", "state": "{coverage}", "step": "16b", "data": {{}}}},
+                "clinvar": {{"title": "ClinVar screen", "state": "{clinvar}", "step": "06", "data": {{}}}},
+                "cpic": {{"title": "CPIC", "state": "ok", "step": "27", "data": {{"genes": [{{"gene": "CFTR"}}]}}}},
+                "cpsr": {{"title": "Cancer predisposition (CPSR)", "state": "{cpsr}", "step": "17", "data": {{}}}}}}}}"#
+            )))
+        };
+        let cftr = BTreeSet::from(["CFTR".to_owned()]);
+        let out = |s: &Summary| lines(Some(s), &cftr, &[]).unwrap();
+        let hit = ["  CPIC (step 27):", "    - gene=CFTR"];
+        let unread = out(&summary("unreadable", "missing", "failed"));
+        assert_eq!(unread[..2], hit);
+        assert_eq!(
+            unread[2..],
+            [
+                "  not read: ClinVar screen (step 06, unreadable), Cancer predisposition (CPSR) \
+              (step 17, missing), Coverage (mosdepth) (step 16b, failed)"
+            ]
+        );
+        // Every section read, one from an earlier run: no such line.
+        assert_eq!(out(&summary("ok", "stale", "ok")), hit);
     }
 }

@@ -4,3 +4,4 @@
   annotation: no variant of this sample here in the annotated VCF (it holds only the sample's variant calls); ClinVar and gnomAD are not read for a reference or no-call site
   in the reports:
   no report section is indexed by this position alone; ask by rsID or gene to find what the reports say
+  not read: ClinVar screen (step 06, missing)

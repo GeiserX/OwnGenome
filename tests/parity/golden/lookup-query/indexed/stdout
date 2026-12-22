@@ -11,6 +11,7 @@
   in the reports:
   Loci (step None):
     - locus=MT-RNR1, region=chrM:1-2
+  not read: ClinVar screen (step 06, missing)
 
 == chrX:1000: chrX:1000 (GRCh38; from position as given)
   genotype: A (one allele recorded (ploidy not resolved); REF G, ALT A)
@@ -36,6 +37,7 @@
   in the reports:
   Prose (step None):
     - gene=SMN exon 7-8 deletion (GENEZ), rsids=rs1001,x
+  not read: ClinVar screen (step 06, missing)
 
 == rs4005: chrX:1000 (GRCh38; from the annotated VCF (a variant called in this sample))
   genotype: A (one allele recorded (ploidy not resolved); REF G, ALT A)
@@ -82,4 +84,5 @@
     - gene=GENEA, diplotype=*1/*18, score=1.8, ok=True
     - gene=GENEA, diplotype=*1/*19, score=1.9000000000000001, ok=False
     - ... and 3 more in many/table.tsv
+  not read: ClinVar screen (step 06, missing)
 
