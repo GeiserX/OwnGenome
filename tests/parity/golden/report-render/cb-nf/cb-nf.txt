@@ -159,6 +159,7 @@
 ## Pharmacogenomics (PharmCAT)
 ---
   Report: vcf/B.report.json (PharmCAT version unknown)
+  Origin not recorded: nothing says which calls this PharmCAT report was made from. If the calls in this folder were ever replaced, run steps 07 and 27 again.
   PharmCAT calls star alleles and phenotypes from the positions the VCF of this genome holds, in the genes it covers. It reads single-base changes and short insertions or deletions there, but sees no whole-gene deletion, duplication or hybrid gene, and an allele defined at a position the VCF does not hold is missing evidence, not absent. It does not call CYP2D6, HLA-A or HLA-B from the VCF: step 36 passes them on as outside calls when it can, CYP2D6 only when pypgx and Cyrius agree. Its drug guidance is for a prescriber to read with you: never change a medicine on this report alone.
 
 ## CPIC Drug-Gene Recommendations

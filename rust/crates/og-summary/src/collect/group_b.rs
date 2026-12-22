@@ -24,8 +24,10 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::two_hits::{self, DeletionInputs};
 use super::{Folder, Input, Read, read_at, with_mtime};
+use og_pgx::origin::{LEFT_OUT, NOT_RECORDED, OTHER_CALLS, Origin, origin};
 use std::fs;
 use std::io::ErrorKind;
+use std::path::Path;
 
 /// The sections `og summary collect --only b` reads, in summary.json's order.
 pub const GROUP_B: [Spec; 10] = [
@@ -752,7 +754,8 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
     let chosen = pharmcat_at(index, input);
     let pharmcat = chosen.as_ref().map_err(Clone::clone).and_then(|file| {
         let Some(file) = file else { return Ok(None) };
-        let data = PharmCat::from_bytes(&file.path, file.read_bytes()?)?;
+        let mut data = PharmCat::from_bytes(&file.path, file.read_bytes()?)?;
+        data.origin = file.origin;
         Ok(Some((
             file.rel.clone(),
             file.stamp.mtime(),
@@ -770,7 +773,12 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             pharmcat.as_ref().map_err(Clone::clone)?;
         }
         let report_mtime = file.as_ref().map(|file| file.stamp.mtime_ns());
+        let left_out = file.as_ref().and_then(|file| file.left_out);
         let (data, stamp) = Cpic::read_with_index(&path, &input.sample, index, report_mtime)?;
+        // Step 27 ran after the report that is left out, so it read that one.
+        if left_out.is_some_and(|made| stamp.mtime_ns() >= made) {
+            return Err(OTHER_CALLS.to_owned());
+        }
         Ok(Some((rel, stamp.mtime(), Data::Cpic(data))))
     })();
     let mut pypgx = (|| {
@@ -808,6 +816,10 @@ struct PharmcatFile {
     rel: String,
     stamp: PgxFileStamp,
     mixed_layouts: bool,
+    /// What to say about the calls it was made from, if anything.
+    origin: Option<&'static str>,
+    /// When a newer report made from other calls was written.
+    left_out: Option<i128>,
 }
 
 impl PharmcatFile {
@@ -891,16 +903,54 @@ fn pharmcat_at(index: &FolderIndex, input: &Input) -> Result<Option<PharmcatFile
                 path,
                 rel,
                 mixed_layouts: false,
+                origin: None,
+                left_out: None,
             });
         }
         layouts += usize::from(reports.len() != before);
     }
+    // A report step 07 made from other calls than the VCF there now does not
+    // belong to them, however new it is.
+    let pipeline = reports
+        .iter()
+        .find(|f| f.rel.starts_with("pharmcat/"))
+        .map(|f| f.path.clone());
+    let mut left_out = None;
+    let mut known = Vec::new();
+    for mut file in reports {
+        if file.rel.starts_with("vcf/") {
+            let made_from = origin(
+                Path::new(&input.sample_dir),
+                &input.sample,
+                Path::new(&file.path),
+                pipeline.as_deref().map(Path::new),
+            )
+            .map_err(|e| format!("{}: {e}", file.rel))?;
+            match made_from {
+                Origin::Same => {}
+                Origin::Unknown => file.origin = Some(NOT_RECORDED),
+                Origin::Other => {
+                    left_out = left_out.max(Some(file.stamp.mtime_ns()));
+                    continue;
+                }
+            }
+        }
+        known.push(file);
+    }
+    if known.is_empty() && left_out.is_some() {
+        return Err(OTHER_CALLS.to_owned());
+    }
+    let mut reports = known;
     reports.sort_by_key(|f| std::cmp::Reverse(f.stamp.mtime_ns()));
     let mut reports = reports.into_iter();
     let Some(mut newest) = reports.next() else {
         return Ok(None);
     };
     newest.mixed_layouts = layouts == 2;
+    if left_out.is_some_and(|made| made >= newest.stamp.mtime_ns()) {
+        newest.left_out = left_out;
+        newest.origin = newest.origin.or(Some(LEFT_OUT));
+    }
     let mut tied = reports
         .take_while(|file| file.stamp.mtime_ns() == newest.stamp.mtime_ns())
         .peekable();

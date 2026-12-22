@@ -600,6 +600,14 @@ fn a_child_or_an_unreadable_family_keeps_everything_closed() {
     assert_eq!(closed(&server(&g, &both)), json!(["act", "sensitive"]));
     let v = structured(&server(&g, &both), "og_findings", json!({}));
     assert!(!v.to_string().contains("APC"), "{v}");
+    // An earlier pedigree that steps 38 and 39 keep in previous/ decides
+    // nothing: not that this child is an adult, nor that an adult is a child.
+    let old = fam.join("previous/20261222T180000Z-1");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("pedigree.tsv"), "sample\tsex\nS1\tfemale\n").unwrap();
+    assert_eq!(closed(&server(&g, &both)), json!(["act", "sensitive"]));
+    std::fs::rename(fam.join("members.tsv"), old.join("members.tsv")).unwrap();
+    assert_eq!(closed(&server(&g, &both)), json!([]));
     std::fs::remove_dir_all(&fam).unwrap();
     assert_eq!(closed(&server(&g, &both)), json!([]));
     // A link at the top: the scan cannot see what it points at.

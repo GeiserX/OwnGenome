@@ -43,11 +43,28 @@ COMPARISON="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pharmcat_comparison.tsv"
 
 # Match the standalone summary: compare both output layouts. An older
 # report cannot resolve a tie between different reports at the newest time.
+# A report in vcf/ (step 07 by hand) made from other calls than the VCF there now
+# is left out, however new it is; og pgx origin decides, as for the reports.
 PHARMCAT_JSON=""
 CONFLICT=""
+OTHER_CALLS=""
+PIPELINE_JSON=""
+for FILE in "${GENOME_DIR}/${SAMPLE}/pharmcat/${SAMPLE}.report.json" "${GENOME_DIR}/${SAMPLE}/pharmcat"/*.report.json; do
+  if [ -f "$FILE" ]; then PIPELINE_JSON=$FILE; break; fi
+done
 for DIR in "${GENOME_DIR}/${SAMPLE}/pharmcat" "${GENOME_DIR}/${SAMPLE}/vcf"; do
   for FILE in "${DIR}/${SAMPLE}.report.json" "${DIR}"/*.report.json "${DIR}"/*_pharmcat.json; do
     [ -f "$FILE" ] || continue
+    if [ "$DIR" = "${GENOME_DIR}/${SAMPLE}/vcf" ]; then
+      ORIGIN=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" /pgp-bin/og pgx origin \
+        --dir "/genome/${SAMPLE}" --sample "$SAMPLE" --report "$(cpath "$FILE")" \
+        --pipeline "$([ -z "$PIPELINE_JSON" ] || cpath "$PIPELINE_JSON")") || exit 1
+      case "$ORIGIN" in
+        other) OTHER_CALLS=$FILE; continue ;;
+        same) ;;
+        *) echo "NOTE: origin not recorded: nothing says which calls ${FILE} was made from. If the calls in this folder were ever replaced, run steps 07 and 27 again." ;;
+      esac
+    fi
     if [[ -z "$PHARMCAT_JSON" || "$FILE" -nt "$PHARMCAT_JSON" ]]; then
       PHARMCAT_JSON="$FILE"
       CONFLICT=""
@@ -58,6 +75,14 @@ for DIR in "${GENOME_DIR}/${SAMPLE}/pharmcat" "${GENOME_DIR}/${SAMPLE}/vcf"; do
   done
 done
 
+if [ -n "$OTHER_CALLS" ]; then
+  echo "NOTE: ${OTHER_CALLS} was made from other calls than the VCF there now, and is left out."
+  if [ -z "$PHARMCAT_JSON" ]; then
+    rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
+    echo "ERROR: The PharmCAT report in vcf/ was made from other calls than the VCF there now. Run steps 07 and 27 again." >&2
+    exit 1
+  fi
+fi
 if [ -z "$PHARMCAT_JSON" ]; then
   echo "ERROR: PharmCAT output not found. Run step 7 first."
   echo "  Expected in: ${GENOME_DIR}/${SAMPLE}/pharmcat/ or ${GENOME_DIR}/${SAMPLE}/vcf/"

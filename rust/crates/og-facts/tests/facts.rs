@@ -2654,6 +2654,24 @@ fn voriconazole_export(name: &str, annotations: &str) -> Built {
 }
 
 #[test]
+fn a_pharmcat_report_of_unknown_origin_says_so_on_its_facts() {
+    let note = og_pgx::origin::NOT_RECORDED;
+    let sections = full_sections().replace(
+        r#""data":{"version":"3.4.0"}"#,
+        &format!(r#""data":{{"version":"3.4.0","origin":"{note}"}}"#),
+    );
+    assert!(sections.contains(note));
+    let limits = |sections: &str, name: &str| {
+        let built = build(SAMPLE, &folder(name, sections), &panels(), &mut genome()).unwrap();
+        let c19 = fact(&built, "pgx", "CYP2C19")[0];
+        let said = matches!(get(c19, &["limitations"]), Some(Value::Array(l)) if l.contains(&Value::Str(note.to_owned())));
+        (said, built.warnings.iter().any(|w| w == note))
+    };
+    assert_eq!(limits(&sections, "origin-unknown"), (true, true));
+    assert_eq!(limits(&full_sections(), "origin-known"), (false, false));
+}
+
+#[test]
 fn export_keeps_distinct_cpic_populations_and_the_dpwg_row() {
     let adult = r#"{"population":"adults","classification":"Moderate",
         "drugRecommendation":"Consider an alternative.",

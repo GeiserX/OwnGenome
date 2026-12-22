@@ -22,7 +22,7 @@
 #                  default sets THREADS=${THREADS:-N} before sourcing this file.
 #   CONTAINER_ENGINE  docker by default.
 # and the helpers validate_sample, require_image, cpath, run_in, require_docker_for_gpu,
-# require_nvidia_gpu, have_output, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
+# require_nvidia_gpu, have_output, same_calls, calls_within, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
@@ -387,6 +387,75 @@ input_stamp() {
   done
 }
 
+# record_made RECORD KEY OUT writes down that OUT was made from KEY (the step's
+# inputs with their input_stamp, and its settings); made_from RECORD KEY OUT is
+# true only when RECORD says so of the OUT that is there now. The pipeline writes
+# some of the same files, so the record holds the stamp of OUT too. No record,
+# or a file that cannot be read: false, and the step does its work again.
+made_from() {
+  local out
+  [ -s "$1" ] && out=$(input_stamp "$3") && [ "$(cat "$1")" = "$2
+${out}" ]
+}
+record_made() {
+  local out
+  out=$(input_stamp "$3") || return 1
+  printf '%s\n%s\n' "$2" "$out" > "${1}.part" && mv -f "${1}.part" "$1"
+}
+
+# bam_sample BAM: the sample names (SM) of its read groups, joined with commas, or
+# '-'. Read from the header without a container.
+bam_sample() (
+  set +o pipefail
+  s=$(gzip -cd "$1" 2>/dev/null | head -c 4194304 | LC_ALL=C grep -ao '@RG'$'\t''.*' | tr '\t' '\n' | sed -n 's/^SM://p' | LC_ALL=C sort -u | paste -sd, -)
+  printf '%s' "${s:--}"
+)
+
+# changed_utc FILE: when the file, its owner or its mode last changed, or when it
+# came to its folder (ctime), as run_status.tsv writes times. A copy or a move that
+# keeps the old file time still shows here.
+changed_utc() {
+  local t
+  t=$(stat -L -c %Z "$1" 2>/dev/null || stat -L -f %c "$1" 2>/dev/null) || return 0
+  date -u -d "@$t" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u -r "$t" '+%Y-%m-%d %H:%M:%S UTC'
+}
+
+# previous_dir DIR: make DIR/previous/<time>-<n>/, a new folder every time, and print it. Files a run would write over
+# are kept there by renaming, never as a copy; nothing reads them.
+previous_dir() {
+  local parent=$1 t n=1
+  mkdir -p "${parent}/previous" || return 1
+  [ "$(stat -L -c %d "$parent" 2>/dev/null || stat -L -f %d "$parent")" = "$(stat -L -c %d "${parent}/previous" 2>/dev/null || stat -L -f %d "${parent}/previous")" ] \
+    || { echo "ERROR: ${parent}/previous is on another disk." >&2; return 1; }
+  t="${parent}/previous/$(date -u +%Y%m%dT%H%M%SZ)"
+  while [ "$n" -le 9 ]; do
+    if mkdir "${t}-${n}" 2>/dev/null; then printf '%s' "${t}-${n}"; return 0; fi
+    n=$((n + 1))
+  done
+  echo "ERROR: cannot make a folder in ${parent}/previous." >&2
+  return 1
+}
+
+# move_into DIR FILE: rename FILE into DIR. A relative link is written again with its full path, so it still points at
+# the same file.
+move_into() {
+  local t
+  if [ -L "$2" ] && t=$(readlink "$2") && [[ "$t" != /* ]]; then
+    ln -s "$(cd "${2%/*}" && pwd -P)/${t}" "${1}/${2##*/}" && rm -f "$2"
+  else mv "$2" "${1}/${2##*/}"; fi
+}
+
+# place_copy NEW FILE: FILE becomes a copy of NEW. A FILE with other content can be the user's own: it goes to previous/.
+place_copy() {
+  local to
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    ! cmp -s "$1" "$2" || return 0
+    to=$(previous_dir "${2%/*}") && move_into "$to" "$2" || return 1
+    echo "NOTE: ${2} had other content than this run's. It was moved to ${to}/."
+  fi
+  cp "$1" "$2"
+}
+
 # trimmed_reads_current SAMPLE_DIR SAMPLE: true when fastq_trimmed/ holds the
 # trimmed pair of the raw reads now in fastq/: its <sample>_fastp_inputs.tsv
 # (written by step 01b) equals input_stamp of fastq/<sample>_R1.fastq.gz and
@@ -602,6 +671,45 @@ have_output() {
     esac
   done
 }
+
+# _calls FILE [vep]: the calls of a VCF, plain or gzip: position, alleles, end
+# and type of a structural variant, and each sample's genotype. With vep, for
+# two files with the same calls: also the VEP annotation, the filter, all the
+# sample fields and the sample names. QUAL is left out, because vcfanno writes
+# it with one decimal (50.04 as 50). Fails on a file cut short and, with vep,
+# on one where no call has a VEP annotation.
+_calls() (
+  set -o pipefail
+  case "$1" in *.gz) gzip -cd "$1" ;; *) cat "$1" ;; esac 2>/dev/null | LC_ALL=C awk -F'\t' -v vep="${2:-}" '
+    function info(key) { if (!match($8, "(^|;)" key "=[^;]*")) return ""; key = substr($8, RSTART, RLENGTH); sub(/^;/, "", key); return key }
+    /^#CHROM/ && vep != "" { print; next }
+    /^#/ { next }
+    { printf "%s\t%s\t%s\t%s\t%s\t%s", $1, $2, $4, $5, info("END"), info("SVTYPE")
+      if (vep != "") { csq = info("CSQ"); if (csq != "") seen = 1; printf "\t%s\t%s\t%s", csq, $7, $9 }
+      for (i = 10; i <= NF; i++) { split($i, g, ":"); printf "\t%s", (vep != "") ? $i : g[1] }
+      print "" }
+    END { exit vep != "" && !seen }'
+)
+
+# same_calls A B: true when both VCFs hold the same calls of the same samples,
+# with the same filters, sample fields and VEP annotation, whatever their times
+# say: a cached pipeline run puts an earlier file back with its old time. A file
+# that cannot be read, or has no annotated call, is not the same as any other.
+same_calls() {
+  cmp -s <(_calls "$1" vep || echo "cannot compare $1") <(_calls "$2" vep || echo "cannot compare ${2} with it")
+}
+
+# calls_within SUB ALL: true when every call of SUB is a call of ALL, and SUB has one.
+calls_within() (
+  set -o pipefail
+  work=$(mktemp -d) || return 1
+  trap 'rm -rf "$work"' EXIT
+  _calls "$1" | LC_ALL=C sort -u > "$work/sub" && _calls "$2" | LC_ALL=C sort -u > "$work/all" || return 1
+  [ -s "$work/sub" ] && [ -z "$(LC_ALL=C comm -23 "$work/sub" "$work/all")" ]
+)
+
+# no_calls FILE: true when FILE is a whole VCF without a single record.
+no_calls() ( set -o pipefail; have_output "$1" && gzip -cd "$1" 2>/dev/null | awk '/^[^#]/ { n = 1 } END { exit n }' )
 
 # wrote_vcf FILE: true when FILE is non-empty and starts with a VCF header,
 # plain or gzip-compressed. The check after a tool that exited 0: it catches

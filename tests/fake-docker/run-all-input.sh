@@ -91,16 +91,22 @@ mkdir -p "${G}/s5/fastq"
 for r in R1 R2; do printf 'placeholder\n' > "${G}/s5/fastq/s5_${r}.fastq.gz"; done
 B="${G}/s5/aligned/s5_sorted.bam" V="${G}/s5/vcf/s5.vcf.gz"
 rm -f "${V}.tbi"
-run_expect 0 notbi "${SCRIPTS}/run-all.sh" s5 male
+run_expect 2 notbi "${SCRIPTS}/run-all.sh" s5 male
+output_has notbi 's5\.vcf\.gz \(its index s5\.vcf\.gz\.tbi is missing\)$'
+run_expect 0 notbi-bam env INPUT=bam "${SCRIPTS}/run-all.sh" s5 male
 [ "$(row s5)" = "s5,,,${B},${B}.bai,,,male" ] || fail "a VCF without its index was used: $(row s5)"
 rm -f "${B}.bai"
-run_expect 0 nobai "${SCRIPTS}/run-all.sh" s5 male
+run_expect 0 nobai env INPUT=fastq "${SCRIPTS}/run-all.sh" s5 male
 [ "$(row s5)" = "s5,${G}/s5/fastq/s5_R1.fastq.gz,${G}/s5/fastq/s5_R2.fastq.gz,,,,,male" ] || fail "a BAM without its index was used: $(row s5)"
 rm -rf "${G}/s5/fastq"
+# The two runs with INPUT moved the VCF and the BAM to previous/: put them back, without their indexes.
+seed_sample "$G" s5
+rm -f "${B}.bai" "${V}.tbi"
 n=$(calls)
 run_expect 1 noindex "${SCRIPTS}/run-all.sh" s5 male
 output_has noindex 'ERROR: no input for s5'
 output_has noindex '^  Missing BAM index: '
 output_has noindex '^  Missing VCF index: '
 [ "$(calls)" -eq "$n" ] || fail "nextflow started on a BAM and a VCF without their indexes"
+
 echo "The samplesheet follows the inputs, and a rerun from the same input keeps it."

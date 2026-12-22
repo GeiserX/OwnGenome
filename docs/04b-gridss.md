@@ -69,6 +69,8 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 | `sv_gridss/<sample>_gridss.vcf.gz` | Every GRIDSS call, in BND notation, as GRIDSS wrote it |
 | `sv_gridss/<sample>_gridss.high.vcf.gz` | The high-confidence calls (see Quality filtering), paired breakpoints only, and its `.tbi` index |
 | `sv_gridss/<sample>_assembly.bam` | Assembly contigs (intermediate, can be deleted) |
+| `sv_gridss/<sample>.run` | The BAM the calls come from: its size, time and a partial checksum. With another BAM the step calls again |
+| `sv_gridss/previous/<time>/` | Earlier calls that are not known to come from the present BAM. A folder from version 1.0.1 has no record, so GRIDSS runs once more there |
 | `sv_gridss/work/` | GRIDSS's working directory (`--workingdir`), about 50 GB during the run; removed once the VCF is written, kept when GRIDSS fails so you can look at it |
 
 ### BND notation

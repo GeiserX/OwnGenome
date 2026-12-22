@@ -131,6 +131,8 @@ pub(super) fn read_pharmcat_report(path: &str) -> Result<(Vec<u8>, PgxFileStamp)
 pub struct PharmCat {
     pub version: String,
     pub html_report: bool,
+    /// What to say about the calls the report was made from (`og_pgx::origin`).
+    pub origin: Option<&'static str>,
 }
 
 /// `json.load` of a file opened as text: universal newlines, and Python's
@@ -178,14 +180,19 @@ impl PharmCat {
         Ok(PharmCat {
             version,
             html_report: html.is_some_and(crate::is_file),
+            origin: None,
         })
     }
 
     pub fn to_json(&self) -> Value {
-        obj([
+        let mut fields = vec![
             ("version", Value::Str(self.version.clone())),
             ("html_report", Value::Bool(self.html_report)),
-        ])
+        ];
+        if let Some(origin) = self.origin {
+            fields.push(("origin", Value::Str(origin.to_owned())));
+        }
+        obj(fields)
     }
 }
 
