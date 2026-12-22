@@ -67,7 +67,7 @@ output_has first 'Delta saved to: .*sample1_delta.txt \(this run kept as history
 # 2. the same outputs again: no change
 run_expect 0 second "${SCRIPTS}/generate-report.sh" sample1
 [ "$(changes)" = "[]" ] || fail "two runs on the same outputs list changes: $(changes)"
-grep -q '^No change: the same inputs and the same results' "${DELTA}.txt" || fail "the second delta does not say no change: $(cat "${DELTA}.txt")"
+grep -q '^No change in what this report compares: ' "${DELTA}.txt" || fail "the second delta does not say no change: $(cat "${DELTA}.txt")"
 [ "$(history_dirs | wc -l)" -eq 2 ] || fail "after two runs history/ holds $(history_dirs | wc -l) folders, expected 2"
 
 # 3. plant a reclassification and a new digest in the previous run

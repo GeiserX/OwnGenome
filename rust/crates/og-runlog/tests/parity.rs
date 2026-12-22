@@ -918,9 +918,21 @@ fn delta_parity(label: &str, d: &Path, args: &[&str]) {
     // og words a reason that names inputs as a guess; the oracle states
     // it as a fact, and og words the missing side of a ClinVar hit as
     // possibly reclassified or not called where the oracle said "absent".
+    // og also names what the delta compares, where the oracle said nothing
+    // or "the same results".
     // Map og's wording back so the rest stays byte for byte.
+    const COMPARED: &str = "the tracked inputs, which sections ran, ClinVar, the CPSR counts, \
+         pharmacogenomics and PRS (percentile moves under 5 points are left out).";
+    const OTHER: &str = "Other results, such as repeat expansions, structural variants, HLA alleles, \
+         mitochondrial results and quality control values, are not compared.";
+    const SAME: &str = "No change: the same inputs and the same results as the previous run.";
+    let none = format!("No change in what this report compares: {COMPARED}");
     let old = |s: &str| {
-        s.replace("likely from changed inputs: ", "changed inputs: ")
+        s.replace(&format!("{none}\n{OTHER}\n"), &format!("{SAME}\n"))
+            .replace(&format!("\nCompared: {COMPARED}\n{OTHER}\n"), "")
+            .replace(&format!("<p>{none} {OTHER}</p>"), &format!("<p>{SAME}</p>"))
+            .replace(&format!("<p>Compared: {COMPARED} {OTHER}</p>\n"), "")
+            .replace("likely from changed inputs: ", "changed inputs: ")
             .replace(
                 "not in the P/LP hits (reclassified in ClinVar or not called: check)",
                 "absent",
