@@ -1,5 +1,6 @@
 == GENEZ: chr7:640-660 (GRCh38; GENCODE_50_(GENEZ))
-  gVCF: 2 of 21 bases have a usable genotype call (9.5%)
+  gVCF: 2 of 21 bases of the whole gene span, introns included, have a usable genotype call (9.5%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (annotated VCF):
   - chr7:650 T>G G/G (homozygous; no rsID; depth 40, genotype quality 50, QUAL 50)
       gene: GENEZ
