@@ -1,0 +1,1 @@
+- Blood groups: one copy each of Kpa and Kpc without phase that puts them on opposite copies now reads at low confidence, and the note names the other arrangement; it read high. Two established Kell null copies are reported as such also when both Kp changes sit on one copy. Two reference records at one marker give the same confidence in either order.
