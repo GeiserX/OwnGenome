@@ -192,6 +192,27 @@ fn abo_a1b_and_two_kidd_nulls() {
     let t = run(&d, &recs, Some(depth(&d, 2.0, &HashMap::new())));
     assert_eq!(t["ABO"][..2], ["A1B", "A1/B"]);
     assert_eq!(t["Kidd"][..2], ["Jk(a-b-)", "null/null"]);
+    assert!(
+        t["Kidd"][3].contains("can make anti-Jk3"),
+        "{}",
+        t["Kidd"][3]
+    );
+}
+
+#[test]
+fn a_red_cell_null_names_the_antibody() {
+    let d = dir("null-antibody");
+    let t = run(&d, &[rec("JR_01N01", "1/1"), rec("VEL_01N01", "0/1")], None);
+    assert_eq!(t["Junior"][..2], ["Jr(a-)", "null/null"]);
+    assert!(
+        t["Junior"][3].contains("can make anti-Jra")
+            && t["Junior"][3].contains("a lab confirms the type by serology"),
+        "{}",
+        t["Junior"][3]
+    );
+    // One null copy: the antigen is still there, so no antibody.
+    assert_eq!(t["Vel"][0], "Vel+");
+    assert!(!t["Vel"][3].contains("anti-"), "{}", t["Vel"][3]);
 }
 
 #[test]
@@ -294,7 +315,14 @@ fn h_deficiency_overrides_red_cell_abo_but_preserves_abo_genotype() {
     );
     let mut bombay = records.to_vec();
     bombay.push(rec("FUT2_01N02", "1/1"));
-    assert_eq!(run(&d, &bombay, None)["ABO"][..2], ["Oh (Bombay)", "A1/B"]);
+    let oh = run(&d, &bombay, None);
+    assert_eq!(oh["ABO"][..2], ["Oh (Bombay)", "A1/B"]);
+    assert!(
+        oh["ABO"][3].contains("anti-H in their plasma from birth")
+            && oh["ABO"][3].contains("Forward typing reads them as group O"),
+        "{}",
+        oh["ABO"][3]
+    );
     let mut secretor = records.to_vec();
     let markers = read_markers(&markers()).unwrap();
     secretor.extend(
@@ -1672,6 +1700,53 @@ fn reference_with(over: &[(&str, &str)]) -> Vec<String> {
             (!gt.is_empty()).then(|| rec(&m.name, gt))
         })
         .collect()
+}
+
+/// Two Kell null copies silence Kpc with the other antigens, so the row
+/// lacks Ku and names anti-Ku, whatever c.842 reads. An unverified call keeps
+/// that note beside its own request to confirm; one null copy names none.
+#[test]
+fn a_kell_null_names_anti_ku_beside_kp_c_and_low_confidence() {
+    let d = dir("kell-null-antibody");
+    let null = read_markers(&markers())
+        .unwrap()
+        .values()
+        .find(|m| m.system == "Kell" && m.is_null())
+        .unwrap()
+        .name
+        .clone();
+    let anti = "a person who lacks Ku can make anti-Ku: a lab confirms the type by serology";
+    for kpc in ["0/0", "0/1", "1/1"] {
+        let t = run(
+            &d,
+            &reference_with(&[(&null, "1/1"), ("KEL_842", kpc)]),
+            None,
+        );
+        assert_eq!(
+            t["Kell"][..3],
+            ["K-k- Kp(a-b-) Js(a-b-)", "null/null", "high"],
+            "{kpc}"
+        );
+        assert!(t["Kell"][3].contains(anti), "{}", t["Kell"][3]);
+    }
+    let gt_only = reference_with(&[(&null, "1/1")])
+        .iter()
+        .map(|r| r.replace("GT:GQ:DP", "GT").replace(":50:30", ""))
+        .collect::<Vec<_>>();
+    let t = run(&d, &gt_only, None);
+    assert_eq!(t["Kell"][2], "low");
+    assert!(
+        t["Kell"][3].contains(anti)
+            && t["Kell"][3].contains("confirm by serology or a clinical genotyping lab"),
+        "{}",
+        t["Kell"][3]
+    );
+    let t = run(
+        &d,
+        &reference_with(&[(&null, "0/1"), ("KEL_842", "0/1")]),
+        None,
+    );
+    assert!(!t["Kell"][3].contains("anti-Ku"), "{}", t["Kell"][3]);
 }
 
 #[test]
