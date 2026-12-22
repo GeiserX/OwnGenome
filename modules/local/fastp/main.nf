@@ -56,13 +56,15 @@ process FASTP {
     // The raw read counters run beside fastp, one gzip per FASTQ, each in a
     // subshell with pipefail so that wait returns a gzip error too. awk
     // prints the records (lines / 4) or exits 3 when the lines are not a
-    // multiple of 4, as FASTQ_RECORDS_AWK in scripts/lib/common.sh does.
+    // multiple of 4, as FASTQ_RECORDS_AWK in scripts/lib/common.sh does. The
+    // counts go to fastq_trimmed/, like the trimmed reads: beside the staged
+    // inputs, a raw file of the same name would be overwritten.
     def count_awk = 'END { if (NR % 4) { printf "%.0f lines, not a multiple of 4: a record is cut short\\n", NR > "/dev/stderr"; exit 3 } printf "%.0f\\n", NR / 4 }'
     """
     mkdir -p fastq_trimmed
-    ( set -o pipefail; gzip -cdf ${fastq_1} | awk '${count_awk}' > r1.count ) &
+    ( set -o pipefail; gzip -cdf ${fastq_1} | awk '${count_awk}' > fastq_trimmed/r1.count ) &
     r1_pid=\$!
-    ( set -o pipefail; gzip -cdf ${fastq_2} | awk '${count_awk}' > r2.count ) &
+    ( set -o pipefail; gzip -cdf ${fastq_2} | awk '${count_awk}' > fastq_trimmed/r2.count ) &
     r2_pid=\$!
     fastp \\
         -i ${fastq_1} \\
@@ -82,9 +84,9 @@ process FASTP {
 
     wait \$r1_pid && wait \$r2_pid \\
         || { echo "ERROR: could not count the records of ${fastq_1} and ${fastq_2} (see the message above)" >&2; exit 1; }
-    n1=\$(cat r1.count)
-    n2=\$(cat r2.count)
-    rm -f r1.count r2.count
+    n1=\$(cat fastq_trimmed/r1.count)
+    n2=\$(cat fastq_trimmed/r2.count)
+    rm -f fastq_trimmed/r1.count fastq_trimmed/r2.count
     if [ "\$n1" -eq "\$n2" ]; then
         echo "Raw pair: R1 and R2 hold \$n1 records each."
     else
