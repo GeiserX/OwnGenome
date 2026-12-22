@@ -4461,12 +4461,13 @@ fn lpa_limits_name_what_each_number_cannot_show() {
     assert_eq!(kinds(lpa), ["blood", "sum"], "{lpa:?}");
 }
 
-/// HGNC writes open reading frame genes with a lower-case "orf". A ClinVar
-/// P/LP hit in C19orf12 (a carrier-panel gene) is exported like any other,
-/// never left out as "no HGNC gene symbol".
+/// OwnHealth takes only upper-case gene symbols, and one other symbol makes
+/// it refuse the whole file. HGNC writes open reading frame genes with a
+/// lower-case "orf", so a hit in C19orf12 is left out and named, and the rest
+/// of the file stays.
 #[test]
-fn an_orf_gene_symbol_is_an_hgnc_symbol() {
-    let record = hit(
+fn an_orf_gene_is_left_out_by_name_and_the_rest_is_exported() {
+    let orf = hit(
         "chr19",
         29_700_000,
         "C19orf12",
@@ -4475,17 +4476,18 @@ fn an_orf_gene_symbol_is_an_hgnc_symbol() {
         2,
         None,
     );
+    let cftr = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
     let (b, _) = run(
         "orf-symbol",
-        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{orf},{cftr}]}}}}"#),
     );
+    let genes: Vec<&str> = facts(&b).iter().map(|f| st(f, &["gene"])).collect();
+    assert!(!genes.contains(&"C19orf12"), "{genes:?}");
+    assert!(genes.contains(&"CFTR"), "{genes:?}: {:?}", b.warnings);
     assert!(
-        facts(&b).iter().any(|f| st(f, &["gene"]) == "C19orf12"),
-        "no C19orf12 fact: {:?}",
         b.warnings
-    );
-    assert!(
-        !b.warnings.iter().any(|w| w.contains("no HGNC gene symbol")),
+            .iter()
+            .any(|w| w.contains("left out") && w.contains("C19orf12")),
         "{:?}",
         b.warnings
     );
