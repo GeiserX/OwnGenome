@@ -279,10 +279,12 @@ VCF_DIR=vcf_clair3 ./scripts/06-clinvar-screen.sh "$SAMPLE"
 
 # PharmCAT (uses VCF from Clair3)
 # PharmCAT needs the VCF + .tbi index at the default vcf/ location.
-# Symlink or copy both files:
+# If vcf/ already holds your own VCF with this name, move it and its .tbi to another
+# folder first. Otherwise ln says "File exists" and step 07 reads that older file.
+# Links from an earlier run of these lines can stay.
 mkdir -p "${GENOME_DIR}/${SAMPLE}/vcf"
-ln -sf "../vcf_clair3/${SAMPLE}.vcf.gz" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-ln -sf "../vcf_clair3/${SAMPLE}.vcf.gz.tbi" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi"
+ln -s "../vcf_clair3/${SAMPLE}.vcf.gz" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+ln -s "../vcf_clair3/${SAMPLE}.vcf.gz.tbi" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi"
 COMPANION_GVCF=none ./scripts/07-pharmacogenomics.sh "$SAMPLE"
 
 # VEP annotation (uses VCF from Clair3)
@@ -411,7 +413,7 @@ Steps 6 (ClinVar), 13 (VEP), and 17 (CPSR) accept a `VCF_DIR` env var:
 VCF_DIR=vcf_clair3 ./scripts/06-clinvar-screen.sh your_sample
 VCF_DIR=vcf_clair3 ./scripts/13-vep-annotation.sh your_sample
 ```
-For steps that don't support `VCF_DIR` (e.g., PharmCAT), symlink the Clair3 VCF:
+For steps that don't support `VCF_DIR` (e.g., PharmCAT), symlink the Clair3 VCF. If `vcf/` already holds your own VCF with that name, move it and its `.tbi` to another folder first:
 ```bash
 ln -s ../vcf_clair3/${SAMPLE}.vcf.gz ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz
 ln -s ../vcf_clair3/${SAMPLE}.vcf.gz.tbi ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi

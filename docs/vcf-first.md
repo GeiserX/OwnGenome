@@ -62,6 +62,8 @@ VCF=/path/to/your_vendor_file.vcf.gz         # with its .tbi beside it
 LABEL=sample1                                # a neutral name for the samplesheet and the outputs
 ```
 
+`LABEL` must not be your file's own name: step 4 writes `$LABEL.vcf.gz` into the same folder, and with the same name it would write over your VCF.
+
 ```bash
 cd "$(dirname "$VCF")"
 source "$OWNGENOME/versions.env"

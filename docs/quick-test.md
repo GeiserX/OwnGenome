@@ -73,9 +73,11 @@ if [ ! -f ${SAMPLE}_full.vcf.gz ]; then
   mv ${SAMPLE}.vcf.gz.tbi ${SAMPLE}_full.vcf.gz.tbi
 fi
 
-# Point the pipeline at the chr22 extract
-ln -sfn ${SAMPLE}_chr22.vcf.gz     ${SAMPLE}.vcf.gz
-ln -sfn ${SAMPLE}_chr22.vcf.gz.tbi ${SAMPLE}.vcf.gz.tbi
+# Point the pipeline at the chr22 extract. Only links from an earlier run are removed:
+# if ln says "File exists", move that VCF and its .tbi to another folder and run this again
+for f in ${SAMPLE}.vcf.gz ${SAMPLE}.vcf.gz.tbi; do if [ -L $f ]; then rm $f; fi; done
+ln -s ${SAMPLE}_chr22.vcf.gz     ${SAMPLE}.vcf.gz
+ln -s ${SAMPLE}_chr22.vcf.gz.tbi ${SAMPLE}.vcf.gz.tbi
 
 # To restore the full VCF later:
 #   rm ${SAMPLE}.vcf.gz ${SAMPLE}.vcf.gz.tbi
@@ -147,7 +149,7 @@ docker run --rm --user root \
     samtools index /genome/${SAMPLE}/aligned/${SAMPLE}_chr22.bam"
 ```
 
-**Alternative: extract chr22 from a full BAM you already have** and that was aligned to the pipeline's reference (a BAM from another reference needs a [realignment](realignment.md) first). Put it at `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` first; the commands below move it aside before the link step replaces that name:
+**Alternative: extract chr22 from a full BAM you already have** and that was aligned to the pipeline's reference (a BAM from another reference needs a [realignment](realignment.md) first). Put it at `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` first; the commands below move it aside before the link step takes that name:
 ```bash
 source versions.env   # from the repository root
 (  # a subshell, so the shell stays in the repository root
@@ -173,8 +175,11 @@ Either way, point the pipeline at the chr22 BAM, as Option A does for the VCF:
 ```bash
 (  # a subshell, so the shell stays in the repository root
 cd ${GENOME_DIR}/${SAMPLE}/aligned
-ln -sfn ${SAMPLE}_chr22.bam     ${SAMPLE}_sorted.bam
-ln -sfn ${SAMPLE}_chr22.bam.bai ${SAMPLE}_sorted.bam.bai
+# Only links from an earlier run are removed: if ln says "File exists",
+# move that BAM and its .bai to another folder and run this again
+for f in ${SAMPLE}_sorted.bam ${SAMPLE}_sorted.bam.bai; do if [ -L $f ]; then rm $f; fi; done
+ln -s ${SAMPLE}_chr22.bam     ${SAMPLE}_sorted.bam
+ln -s ${SAMPLE}_chr22.bam.bai ${SAMPLE}_sorted.bam.bai
 ls -lL ${SAMPLE}_sorted.bam ${SAMPLE}_sorted.bam.bai
 )
 ```
