@@ -1257,6 +1257,7 @@ fn system_abo(sites: &Genotyped) -> Row {
     let mut alleles: Vec<&str> = Vec::new();
     let mut dup_alleles: Vec<&str> = Vec::new();
     let mut a_label = "";
+    let mut a2_rests_on_804 = false;
     let a_of = |n_a2: Option<i64>, alleles: &mut Vec<&str>| match n_a2 {
         _ if n_a_left == 0 => "",
         Some(n_a2) => {
@@ -1354,6 +1355,13 @@ fn system_abo(sites: &Genotyped) -> Row {
                     extra.push(format!("A1 or A2 not determined ({})", stray_part(s804)));
                 } else {
                     a_label = a_of(a2, &mut alleles);
+                    if n_dup == 0 && a2.is_some_and(|k| k > 0) {
+                        // A2 and not ABO*O.03: c.804's reference call says so.
+                        a2_rests_on_804 = true;
+                        if !s804.weak.is_empty() {
+                            extra.push(weak_note(s804));
+                        }
+                    }
                     if a_label == "A1" {
                         // c.1061delC marks the common A2 allele (A2.01) only:
                         // the ISBT table lists rarer A2 alleles without it.
@@ -1443,6 +1451,9 @@ fn system_abo(sites: &Genotyped) -> Row {
     if n_a != 0 {
         // A1 or A2 rests on c.1061delC, which `used` leaves out.
         row.add_confirm(site(sites, "ABO_1061"));
+    }
+    if a2_rests_on_804 {
+        row.add_confirm(s804);
     }
     row
 }

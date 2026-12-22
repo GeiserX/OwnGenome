@@ -1104,6 +1104,50 @@ fn abo_c804dupg_alleles_o03_and_ael01_do_not_read_as_a() {
     assert!(r[3].contains("ABO*O.03"), "{}", r[3]);
 }
 
+/// A2 rests on c.804 read as reference too: with c.804dupG, c.1061delC would
+/// be on ABO*O.03. So a reference call there that needs confirmation, or is
+/// under the floor, is named, and the subtype and the confidence stay.
+#[test]
+fn an_a2_names_the_c804_reference_call_it_rests_on() {
+    let d = dir("abo-804-reference");
+    let abo = |r804: String, n1061: &str| {
+        let recs = [
+            rec("ABO_261", "1/1"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/0"),
+            r804,
+            rec("ABO_1061", n1061),
+        ];
+        run(&d, &recs, None)["ABO"].clone()
+    };
+    // rec's own GQ and DP come off: the genotype alone.
+    let gt_only = || {
+        let r = rec("ABO_804", "0/0");
+        r.replace("GT:GQ:DP", "GT").replace("0/0:50:30", "0/0")
+    };
+    let weak = || recf("ABO_804", "GT:GQ:DP", "0/0:3:20");
+    let unverified = "confirm by serology or a clinical genotyping lab";
+    let weak_note = "ABO c.804dupG: weak call (GQ 3 under 20)";
+    // The control: a good reference call adds neither note.
+    let good = abo(rec("ABO_804", "0/0"), "1/1");
+    assert_eq!(good[..3], ["A2", "A2/A2", "low"]);
+    assert!(!good[3].contains(unverified), "{}", good[3]);
+    assert!(!good[3].contains("weak call"), "{}", good[3]);
+    let r = abo(gt_only(), "1/1");
+    assert_eq!(r[..3], good[..3]);
+    assert_eq!(r[3].matches(unverified).count(), 1, "{}", r[3]);
+    let r = abo(weak(), "1/1");
+    assert_eq!(r[..3], good[..3]);
+    assert_eq!(r[3].matches(weak_note).count(), 1, "{}", r[3]);
+    // A1 is read from c.1061 alone, so c.804's call is not named there.
+    for r804 in [gt_only(), weak()] {
+        let r = abo(r804, "0/0");
+        assert_eq!(r[..3], ["A1", "A1/A1", "low"]);
+        assert!(!r[3].contains(unverified), "{}", r[3]);
+        assert!(!r[3].contains(weak_note), "{}", r[3]);
+    }
+}
+
 #[test]
 fn another_alt_at_c1061_or_c804_leaves_the_abo_subtype_open() {
     let d = dir("abo-804-1061-stray");
