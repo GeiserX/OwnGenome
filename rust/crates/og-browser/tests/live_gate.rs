@@ -12,7 +12,8 @@
 //! failed family fetch. `families_live_page` runs `og live serve` on
 //! tests/fixtures/families_live: the family card, the pedigree, the couple
 //! screen's risk drawing, the trio and compound-het lines and the side by
-//! side. Moved here from tests/test_live_demo.py and
+//! side. `a_chip_file_or_a_vendor_vcf_is_not_shown_as_our_calls` reads the
+//! variant card of the live page. Moved here from tests/test_live_demo.py and
 //! tests/test_owngenome_live_family.py; every check whose Python had a
 //! planted mistake runs again on it here and must fail ("[RED] control").
 
@@ -3618,5 +3619,84 @@ fn a_changed_region_is_closed_like_every_result_to_act_on() {
     assert_eq!(acts[0].0, acts[1].0, "one section: {acts:?}");
     for name in ["Deletion: 22q11.2 recurrent (DGS) region", "MUC1"] {
         assert!(acts.iter().any(|a| a.1.contains(name)), "{name}: {acts:?}");
+    }
+}
+
+#[test]
+fn a_chip_file_or_a_vendor_vcf_is_not_shown_as_our_calls() {
+    let Some(mut f) = Fixture::build("variants-card") else {
+        return;
+    };
+    let assets = f.scratch.path().join("assets/live");
+    copy_tree(&repo_root().join("assets/live"), &assets, str::to_owned);
+    std::os::unix::fs::symlink(
+        repo_root().join("assets/reference"),
+        assets.with_file_name("reference"),
+    )
+    .unwrap();
+    // Step 03 is done: on a run from a VCF, VCF_PRECHECK is its process.
+    let status = f.work.join(LIVE_ADULT).join("logs/run_status.tsv");
+    let mut rows: String = fs::read_to_string(&status)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with("step\t03\t"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    rows.push_str("step\t03\tok\n");
+    fs::write(&status, rows).unwrap();
+    let server = LiveServe::start(
+        &f.og,
+        &f.work,
+        &f.scratch.path().join("server-state"),
+        &assets,
+    );
+    let url = format!("{}#s/variants", run_url(&server.base, LIVE_ADULT));
+    const CARD: &str = "document.querySelector('[data-section=variants]')";
+    // The section's data, its title, more text it shows, text it must not show.
+    let cases: [(&str, &str, &[&str], &[&str]); 3] = [
+        (
+            r#"{"total": 600000, "pass": 0, "snps": 190000, "indels": 1000,
+            "source": "array", "variant_genotypes": 200000, "filtered": false}"#,
+            "Input genotypes (genotyping array)",
+            &["Records in the file", "600000", "200000"],
+            &["Variant calling", "PASS"],
+        ),
+        (
+            r#"{"total": 4000000, "pass": 3900000, "snps": 3500000, "indels": 500000,
+            "source": "vendor_vcf", "variant_genotypes": 4000000, "filtered": true}"#,
+            "Input genotypes (vendor VCF)",
+            &["PASS records", "3900000"],
+            &["Variant calling"],
+        ),
+        (
+            r#"{"total": 4800000, "pass": 4700000, "snps": 4000000, "indels": 800000}"#,
+            "Variant calling",
+            &["VCF records (PASS and filtered)", "4800000"],
+            &["Input genotypes"],
+        ),
+    ];
+    for (data, title, shown, absent) in cases {
+        summary(
+            &f.work,
+            LIVE_ADULT,
+            &format!(
+                r#"{{"sections": {{"variants": {{"title": "Variant calling", "state": "ok", "step": "03", "data": {data}}}}}}}"#
+            ),
+        );
+        let b = &mut f.browser;
+        go(b, &url);
+        wait(b, READY);
+        wait(
+            b,
+            &format!("!!{CARD} && {CARD}.textContent.includes({})", js_str(title)),
+        );
+        let card = text(&eval(b, &format!("{CARD}.textContent"))).to_owned();
+        let plain = card.replace([',', '\u{202f}', '\u{a0}'], "");
+        for want in shown {
+            assert!(plain.contains(want), "{title}: no {want}: {card}");
+        }
+        for not in absent {
+            assert!(!plain.contains(not), "{title}: shows {not}: {card}");
+        }
     }
 }

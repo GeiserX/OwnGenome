@@ -170,6 +170,7 @@ process HTML_REPORT {
     def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
     def run_id = meta.run_id ? "--run-id '${meta.run_id.toString().replace("'", "'\\''")}'" : ''
     def model_type = meta.model_type == 'WES' ? 'WES' : ''
+    def vcf_input = meta.vcf_input ? 'vcf' : ''
     """
     ${report_layout(meta)}
     # The release this run is (bash: bin/write_manifest.sh's run pipeline_version row)
@@ -191,6 +192,11 @@ process HTML_REPORT {
     # writes none
     model_type='${model_type}'
     [ -z "\$model_type" ] || printf 'run\\tmodel_type\\t%s\\n' "\$model_type" >> "\$S/run_manifest.tsv"
+    # A run that started from the samplesheet's VCF, so og summary collect
+    # names the variant card's source (a vendor VCF, not step 03's calls);
+    # no row when step 03 called the VCF, as the bash runner writes none
+    vcf_input='${vcf_input}'
+    [ -z "\$vcf_input" ] || printf 'run\\tinput\\t%s\\n' "\$vcf_input" >> "\$S/run_manifest.tsv"
     find layout | sort
 
     og report render \\
