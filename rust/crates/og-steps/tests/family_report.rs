@@ -918,10 +918,13 @@ fn check_keeps_the_sex_verdicts_of_a_refused_family() {
     };
     let (rc, out) = check(&[("kid", MALE), ("dad", FEMALE), ("mum", MALE)]);
     assert!(rc == 1, "a parent swap stops the check (exit {rc}): {out}");
-    assert!(
-        tsv(&d.j("rel.tsv"))
-            .iter()
-            .all(|r| get(r, "verdict") == "ok"),
+    let verdicts: Vec<String> = tsv(&d.j("rel.tsv"))
+        .iter()
+        .map(|r| get(r, "verdict").to_owned())
+        .collect();
+    assert_eq!(
+        verdicts,
+        ["ok", "ok", "ok"],
         "every pair keeps its relatedness"
     );
     assert_eq!(
@@ -933,7 +936,13 @@ fn check_keeps_the_sex_verdicts_of_a_refused_family() {
     );
     let (rc, out) = check(&[("kid", MALE), ("dad", MALE), ("mum", FEMALE)]);
     assert!(rc == 0, "(exit {rc}) {out}");
-    assert!(!read(&d.j("sex.tsv")).contains("mismatch"));
+    assert_eq!(
+        read(&d.j("sex.tsv")),
+        "sample\tverdict\treason\n\
+         dad\tok\tmale, as declared\n\
+         kid\tok\tmale, as declared\n\
+         mum\tok\tfemale, as declared\n"
+    );
 }
 
 /// `--pedigree`: a joint call checked against one pedigree is not vouched
@@ -967,6 +976,27 @@ fn check_stops_when_the_pedigree_changed_since_the_joint_call() {
         let (rc, out) = check(ped);
         assert!(rc == 0, "the same family passes (exit {rc}): {out}");
     }
+    // A person named "family", the default family name, in a family of another name
+    let d2 = Tmp(d.0.join("named"));
+    fs::create_dir_all(&d2.0).unwrap();
+    let named = TRIO.replace("grandpa", "family");
+    let (rc, out) = prepare(&d2, &named, KDM, &["--family", "cohort"]);
+    assert!(rc == 0, "(exit {rc}) {out}");
+    let (rc, out) = run(&[
+        "check",
+        "--members",
+        &d2.j("out/members.tsv"),
+        "--pedigree",
+        &d2.j("ped.tsv"),
+        "--pairs",
+        &pairs,
+        "--out",
+        &d2.j("rel.tsv"),
+    ]);
+    assert!(
+        rc == 0,
+        "the pedigree prepare took passes (exit {rc}): {out}"
+    );
     for (ped, who) in [
         (TRIO.replace("kid\tmale", "kid\tfemale"), "kid"),
         (TRIO.replace("dad\tmale\tgrandpa", "dad\tmale\t."), "dad"),
