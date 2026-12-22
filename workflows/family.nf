@@ -13,8 +13,10 @@
       GLNEXUS_VCF     the joint VCF, family.vcf.gz
       FAMILY_RELATE   somalier extract on each gVCF, relate over the family
       FAMILY_CHECK    declared against measured relatedness, and the sex the
-                      reads show against the pedigree's: stops the run on a
-                      pair or a member that disagrees (a sample swap)
+                      reads show against the pedigree's; publishes both
+                      tables, also when a pair or a member disagrees
+      FAMILY_CHECK_VERDICT  the same check again: stops the run on a pair or
+                      a member that disagrees (a sample swap)
       WHATSHAP_PED    phase the children of complete trios by inheritance
       FAMILY_REPORT   allele origin per child, de novo candidates (both
                       parents sequenced), compound heterozygotes, the
@@ -40,6 +42,7 @@
 
 include { FAMILY_PREPARE; GLNEXUS; GLNEXUS_VCF } from '../modules/local/glnexus/main'
 include { FAMILY_SOMALIER_GVCF; FAMILY_RELATE; FAMILY_CHECK } from '../modules/local/somalier/main'
+include { FAMILY_CHECK as FAMILY_CHECK_VERDICT } from '../modules/local/somalier/main'
 include { WHATSHAP_PED; FAMILY_REPORT         } from '../modules/local/whatshap_ped/main'
 include { COUPLE_CARRIER                      } from '../modules/local/couple/main'
 include { FAMILY_IBD_SITES; FAMILY_IBD_PHASE; FAMILY_IBD_SEGMENTS; FAMILY_IBD_REPORT } from '../modules/local/ibd/main'
@@ -92,14 +95,18 @@ workflow FAMILY {
         ch_site_members.map { rows -> rows.collect { r -> r[2] } },
         ch_sites, ch_reference, ch_reference_fai, FAMILY_PREPARE.out.ped
     )
-    FAMILY_CHECK(FAMILY_PREPARE.out.members, FAMILY_RELATE.out.pairs, FAMILY_RELATE.out.samples)
-    WHATSHAP_PED(GLNEXUS_VCF.out.vcf, FAMILY_PREPARE.out.trios, FAMILY_CHECK.out.relationships)
+    FAMILY_CHECK(FAMILY_PREPARE.out.members, FAMILY_RELATE.out.pairs, FAMILY_RELATE.out.samples, false)
+    // It starts after FAMILY_CHECK has passed, so the tables of this run are
+    // published before it can stop the run. All that follows reads its table.
+    ch_verdict_members = FAMILY_PREPARE.out.members.combine(FAMILY_CHECK.out.relationships).map { members, _rel -> members }.first()
+    FAMILY_CHECK_VERDICT(ch_verdict_members, FAMILY_RELATE.out.pairs, FAMILY_RELATE.out.samples, true)
+    WHATSHAP_PED(GLNEXUS_VCF.out.vcf, FAMILY_PREPARE.out.trios, FAMILY_CHECK_VERDICT.out.relationships)
 
     ch_cands   = ch_candidates.toSortedList { a, b -> a[0].id <=> b[0].id }
     ch_phased  = WHATSHAP_PED.out.vcf.map { vcf, tbi -> vcf }.ifEmpty([])
     FAMILY_REPORT(
         FAMILY_PREPARE.out.members,
-        FAMILY_CHECK.out.relationships,
+        FAMILY_CHECK_VERDICT.out.relationships,
         GLNEXUS_VCF.out.vcf,
         ch_phased,
         ch_cands.map { rows -> rows.collect { r -> r[0].id } },
@@ -108,8 +115,8 @@ workflow FAMILY {
     )
 
     // The shared segments: the joint call phased against the panel, then
-    // hap-ibd, after the relationship check.
-    FAMILY_IBD_SITES(GLNEXUS_VCF.out.vcf, ch_ibd_panel, FAMILY_CHECK.out.relationships)
+    // hap-ibd, after the relationship check has passed.
+    FAMILY_IBD_SITES(GLNEXUS_VCF.out.vcf, ch_ibd_panel, FAMILY_CHECK_VERDICT.out.relationships)
     FAMILY_IBD_PHASE(FAMILY_IBD_SITES.out.sites, ch_ibd_panel)
     FAMILY_IBD_SEGMENTS(FAMILY_IBD_PHASE.out.phased, FAMILY_IBD_SITES.out.sites, ch_ibd_panel)
     FAMILY_IBD_REPORT(ch_family_ped, FAMILY_IBD_SITES.out.sites, FAMILY_IBD_PHASE.out.phased,
@@ -117,19 +124,22 @@ workflow FAMILY {
 
     // The couple screen reads each partner's own step outputs, not the joint
     // call: one task for every couple of the pedigree, once those are all
-    // there. No output (no partners) means no task.
+    // there. No output (no partners) means no task. It waits for the
+    // relationship check too: after a refusal the samples may be swapped.
     // Common deletions: AnnotSV's benign loss set (with gnomAD-SV's common
     // deletions, setup.sh --annotsv-data), when --annotsv_annotations holds it.
     def benign = params.annotsv_annotations ?
         file("${params.annotsv_annotations}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/benign_Loss_SV_GRCh38.sorted.bed") : null
     COUPLE_CARRIER(
-        ch_family_ped, ch_ids, ch_sexes, ch_couple_outputs.collect(sort: true),
+        ch_family_ped.combine(FAMILY_CHECK_VERDICT.out.relationships).map { ped, _rel -> ped },
+        ch_ids, ch_sexes, ch_couple_outputs.collect(sort: true),
         ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
     )
 
     ch_versions = Channel.empty().mix(
         FAMILY_PREPARE.out.versions, GLNEXUS.out.versions, GLNEXUS_VCF.out.versions,
-        FAMILY_SOMALIER_GVCF.out.versions, FAMILY_RELATE.out.versions, FAMILY_CHECK.out.versions, WHATSHAP_PED.out.versions,
+        FAMILY_SOMALIER_GVCF.out.versions, FAMILY_RELATE.out.versions, FAMILY_CHECK.out.versions,
+        FAMILY_CHECK_VERDICT.out.versions, WHATSHAP_PED.out.versions,
         FAMILY_REPORT.out.versions, COUPLE_CARRIER.out.versions,
         FAMILY_IBD_SITES.out.versions, FAMILY_IBD_PHASE.out.versions, FAMILY_IBD_SEGMENTS.out.versions,
         FAMILY_IBD_REPORT.out.versions
@@ -138,7 +148,7 @@ workflow FAMILY {
     emit:
     vcf           = GLNEXUS_VCF.out.vcf              // [family.vcf.gz, tbi]
     pedigree      = FAMILY_PREPARE.out.pedigree      // pedigree.tsv: the family's own rows
-    relationships = FAMILY_CHECK.out.relationships   // relationships.tsv
+    relationships = FAMILY_CHECK_VERDICT.out.relationships // relationships.tsv
     report        = FAMILY_REPORT.out.report         // family_report.md
     couple_tables = COUPLE_CARRIER.out.partner_tables  // <id>_couple_carrier.tsv of each partner (a list per task)
     versions      = ch_versions
