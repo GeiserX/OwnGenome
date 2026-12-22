@@ -1298,3 +1298,20 @@ fn atxn3_names_its_reduced_penetrance_range() {
         }
     }
 }
+
+#[test]
+fn y_str_counts_markers_with_no_region_in_the_marker_set() {
+    let d = Dir::new("c-ystr-no-region");
+    d.put(
+        "S/y_str/S_y_str.tsv",
+        "order\tpanel\tmarker\tcount\tconfidence\tnote\n\
+         1\tY-12\tDYS393\t13\thigh\t\n\
+         4\tY-12\tDYS385a\t\tnot callable\tnot callable from short reads: a multi-copy marker in duplicated Y sequence\n\
+         13\tY-25\tDYS439\t\tnot callable\tnot callable: no region for it in the HipSTR marker set\n\
+         33\tY-37\tDYS447\t\tnot callable\tnot callable: no region for it in the HipSTR marker set\n",
+    );
+    let s = summary(&d, Some("male"));
+    let data = at(&s, &["sections", "y_str", "data"]);
+    assert_eq!(at(data, &["not_callable"]), &Value::Int(3));
+    assert_eq!(at(data, &["no_region"]), &Value::Int(2));
+}
