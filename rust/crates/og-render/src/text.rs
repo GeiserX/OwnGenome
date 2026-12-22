@@ -6,7 +6,7 @@
 use crate::chapters::{CHAPTERS, Failed, Sec, WriterFn, guarded, writer};
 use crate::model::{Malformed, State, Summary, py};
 use crate::notes::stale_note;
-use crate::sections::{coverage, run};
+use crate::sections::{clinical_flags, coverage, run};
 
 /// The research-only line of the HTML report ([`crate::html::RESEARCH_ONLY`]),
 /// on two lines under the text report's title, before any result.
@@ -95,6 +95,16 @@ pub fn report_using(s: &Summary, writers: WriterFn) -> Result<(String, Vec<Faile
     lines.splice(at..at, RESEARCH_ONLY.map(str::to_owned));
     for (n, chapter) in CHAPTERS.iter().enumerate() {
         let mut body = Vec::new();
+        if chapter.id == "clinical" {
+            let sec = &clinical_flags::SEC;
+            body.extend(guarded(|| clinical_flags::text(s)).unwrap_or_else(|why| {
+                failed.push(Failed {
+                    part: sec.id.to_owned(),
+                    why: why.to_string(),
+                });
+                unreadable(sec, &why)
+            }));
+        }
         for sec in chapter.sections {
             if let Some((text, _)) = writers(sec.id) {
                 body.extend(guarded(|| text(s)).unwrap_or_else(|why| {
