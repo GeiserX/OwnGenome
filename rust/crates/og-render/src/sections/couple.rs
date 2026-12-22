@@ -35,6 +35,58 @@ fn doubtful(d: &D<'_>, key: &str) -> Result<usize, Malformed> {
     Ok(n)
 }
 
+/// What a chance says beside it when the couple table is from before step 39
+/// read step 06's cDNA read check: no ClinVar finding in it was checked.
+pub const OLD_TABLE: &str = "not checked: written by an older version, rerun step 39";
+
+/// The chance and the explanation of a row of such a table: they hold only if
+/// its ClinVar variants are confirmed. `None` for a row without one. A ClinVar
+/// finding starts with its variant (`chr1:10 A>G`), and the two-heterozygote
+/// model has ClinVar hits only.
+pub fn old_table(
+    findings: [&str; 2],
+    model: &str,
+    risk: &str,
+    why: &str,
+) -> Option<(String, String)> {
+    let variants = findings
+        .iter()
+        .map(|f| {
+            let words: Vec<&str> = f.split_whitespace().collect();
+            words
+                .windows(2)
+                .filter(|w| {
+                    let place = w[0].rsplit_once(':');
+                    place.is_some_and(|(c, p)| {
+                        !c.is_empty() && !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())
+                    }) && w[1]
+                        .split_once('>')
+                        .is_some_and(|(r, a)| !r.is_empty() && !a.is_empty())
+                })
+                .count()
+        })
+        .sum::<usize>();
+    if variants == 0 && model != "ar_het_cross" {
+        return None;
+    }
+    let sure = if variants == 1 {
+        "this variant is confirmed"
+    } else {
+        "these variants are confirmed"
+    };
+    let chance = if risk == "condition-specific review" {
+        format!("{risk}; {OLD_TABLE}")
+    } else {
+        format!("if {sure}: {risk}; {OLD_TABLE}")
+    };
+    Some((
+        chance,
+        format!(
+            "The ClinVar findings here were {OLD_TABLE}. What follows holds only if {sure}. {why}"
+        ),
+    ))
+}
+
 /// The lines, the same in both reports; the last is [`COUPLE_NOTE`].
 pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let partner = match d.opt("partner")? {
@@ -61,11 +113,28 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         let Some(list) = d.get(key)? else { continue };
         for x in list.items()? {
             let current = !x.s_or("genotype_model", "")?.is_empty();
-            let risk = if current {
+            let mut risk = if current {
                 x.s("risk")?
             } else {
                 "assessment needs update".to_owned()
             };
+            let mut explanation = if current {
+                x.s_or("explanation", "")?
+            } else {
+                "Rerun step 39 for a condition-specific assessment.".to_owned()
+            };
+            if current
+                && x.opt("own_cdna_check")?.is_none()
+                && x.opt("partner_cdna_check")?.is_none()
+                && let Some(said) = old_table(
+                    [&x.s("own")?, &x.s("partner_findings")?],
+                    &x.s_or("genotype_model", "")?,
+                    &risk,
+                    &explanation,
+                )
+            {
+                (risk, explanation) = said;
+            }
             let mut line = format!(
                 "{label}: {} ({}): {}. This sample: {}. {partner}: {}",
                 x.s("gene")?,
@@ -74,11 +143,6 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
                 x.s("own")?,
                 x.s("partner_findings")?
             );
-            let explanation = if current {
-                x.s_or("explanation", "")?
-            } else {
-                "Rerun step 39 for a condition-specific assessment.".to_owned()
-            };
             if !explanation.is_empty() {
                 line.push_str(". ");
                 line.push_str(&explanation);
@@ -214,6 +278,71 @@ mod tests {
                 counts(&[None, None], &[None], 3, null),
                 line(&with(2, 2), &with(1, 1), &with(3, 3))
             );
+        }
+    }
+
+    /// The line of one shared row with a variant on each side.
+    fn row_line(model: &str, risk: &str, own: &str, checks: &str) -> String {
+        let v = loads(&format!(
+            r#"{{"partner":"B","shared":[{{"gene":"CFTR","condition":"Cystic fibrosis","genotype_model":"{model}","risk":"{risk}","own":"{own}","partner_findings":"chr7:20 C>T het, Pathogenic, 1 star","explanation":"Why."{checks}}}],"x_linked":[],"one_partner":0}}"#
+        ))
+        .unwrap();
+        lines(&D::new(&v, "couple")).unwrap().remove(1)
+    }
+
+    #[test]
+    fn a_chance_from_an_older_table_is_conditional_and_says_so() {
+        let chance = "1 in 4 inherit both changes (conditional)";
+        let own = "chr7:10 A>G het, Pathogenic, 2 stars";
+        let tail = "This sample: chr7:10 A>G het, Pathogenic, 2 stars. B: chr7:20 C>T het, Pathogenic, 1 star";
+        let new = r#","own_cdna_check":"clear","partner_cdna_check":"clear""#;
+        // A table with the columns: the line as before.
+        assert_eq!(
+            row_line("ar_het_cross", chance, own, new),
+            format!("Shared: CFTR (Cystic fibrosis): {chance}. {tail}. Why.")
+        );
+        // Without them, as null or missing: both variants stay, unconfirmed.
+        for old in ["", r#","own_cdna_check":null,"partner_cdna_check":null"#] {
+            assert_eq!(
+                row_line("ar_het_cross", chance, own, old),
+                format!(
+                    "Shared: CFTR (Cystic fibrosis): if these variants are confirmed: {chance}; {OLD_TABLE}. {tail}. The ClinVar findings here were {OLD_TABLE}. What follows holds only if these variants are confirmed. Why."
+                )
+            );
+        }
+        // One variant beside a deletion, and a row that gave no chance.
+        assert!(
+            row_line(".", "condition-specific review", "deletion chr7:1-900 (0.9 kb) het", "")
+                .contains(&format!(
+                    "): condition-specific review; {OLD_TABLE}. This sample: deletion chr7:1-900 (0.9 kb) het. B: "
+                ))
+        );
+        // No ClinVar finding, nothing the check would have read.
+        assert_eq!(
+            old_table(
+                ["FMR1 CGG repeat 80", "SMN1 1 copy (Parascopy: x)"],
+                ".",
+                "r",
+                "w"
+            ),
+            None
+        );
+    }
+
+    /// The live family page is a script: its words are this module's.
+    #[test]
+    fn the_family_page_says_the_same_of_an_older_table() {
+        let page = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/live/family-page.js"
+        );
+        let js = std::fs::read_to_string(page).unwrap();
+        for words in [
+            format!("var OLD_TABLE = '{OLD_TABLE}';"),
+            "'The ClinVar findings here were ' + OLD_TABLE + '. What follows holds only if ' + sure".to_owned(),
+            "'this variant is confirmed' : 'these variants are confirmed'".to_owned(),
+        ] {
+            assert_eq!(js.matches(&words).count(), 1, "{words}");
         }
     }
 }

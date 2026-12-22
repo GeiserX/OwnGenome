@@ -193,6 +193,26 @@
     return p;
   }
 
+  // What a couple row says. A table step 39 wrote before it read step 06's cDNA read check has no column for it, so
+  // its ClinVar hits were not checked: they stay, with a chance only if the variants are confirmed, and no drawing.
+  // The same rule and words as og-render's sections/couple.rs (its test compares them). A ClinVar finding starts with
+  // its variant (chr1:10 A>G); the two-heterozygote model has ClinVar hits only.
+  var OLD_TABLE = 'not checked: written by an older version, rerun step 39';
+  function assessment(r) {
+    if (!r.genotype_model) {
+      return { chance: 'Assessment needs update', why: 'Rerun step 39 for a condition-specific assessment.' };
+    }
+    var hits = ((r.findings_a || '') + ' ' + (r.findings_b || '')).match(/\S+:\d+ \S+>\S+/g) || [];
+    var old = r.cdna_check_a == null && r.cdna_check_b == null && (hits.length || r.genotype_model === 'ar_het_cross');
+    if (!old) { return { chance: r.offspring_risk, why: r.explanation }; }
+    var sure = hits.length === 1 ? 'this variant is confirmed' : 'these variants are confirmed';
+    return {
+      old: true,
+      chance: (r.offspring_risk === 'condition-specific review' ? '' : 'if ' + sure + ': ') + r.offspring_risk + '; ' + OLD_TABLE,
+      why: 'The ClinVar findings here were ' + OLD_TABLE + '. What follows holds only if ' + sure + '. ' + r.explanation
+    };
+  }
+
   function couples(f) {
     var s = section('Couple carrier screen', 'couples');
     add(s, el('p', { 'class': 'caveat-lead' }, f.couple_note));
@@ -220,21 +240,16 @@
       rows.filter(function (r) { return r.result === 'shared'; }).forEach(function (r) {
         var box = el('div', { 'class': 'mini', 'data-shared': r.gene });
         add(box, el('h3', { 'class': 'h3' }, (r.condition || r.gene) + ' (' + r.gene + ')'));
-        var four = fourChildren(r.genotype_model);
+        var said = assessment(r), four = said.old ? null : fourChildren(r.genotype_model);
         if (four) { add(box, four); }
-        if (r.genotype_model) {
-          add(box, el('p', { 'class': 'soft' }, r.explanation));
-        } else {
-          add(box, el('p', { 'class': 'soft' }, 'Rerun step 39 for a condition-specific assessment.'));
-        }
+        add(box, el('p', { 'class': 'soft' }, said.why));
         add(s, box);
       });
       add(s, U.table({ columns: ['Result', 'Gene', 'Condition', 'Chance for a child', c.a, c.b, 'Why'],
         rows: rows.map(function (r) {
-          var aFirst = r.partner_a === c.a;
-          return [RESULT[r.result] || r.result, r.gene, r.condition, r.genotype_model ? r.offspring_risk : 'Assessment needs update',
-            aFirst ? r.findings_a : r.findings_b, aFirst ? r.findings_b : r.findings_a,
-            r.genotype_model ? r.explanation : 'Rerun step 39 for a condition-specific assessment.'];
+          var aFirst = r.partner_a === c.a, said = assessment(r);
+          return [RESULT[r.result] || r.result, r.gene, r.condition, said.chance,
+            aFirst ? r.findings_a : r.findings_b, aFirst ? r.findings_b : r.findings_a, said.why];
         }) }, 12));
     });
     return s;
