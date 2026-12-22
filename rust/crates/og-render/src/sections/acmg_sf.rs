@@ -72,6 +72,10 @@ pub fn high_apart(sf: &D<'_>) -> Result<String, Malformed> {
     })
 }
 
+/// The mark of a stop-gain or frameshift in the transcript's last exon.
+const LAST_EXON: &str = "in the last exon: it may escape nonsense-mediated decay, so loss of \
+    function is not certain";
+
 /// The marks of one HIGH-impact record (unknown frequency, weak call), each
 /// after `lead`; `""` for a rare record with a sound call.
 pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
@@ -97,11 +101,7 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
         marks.push("alternate allele observed with an unread copy".to_owned());
     }
     if x.flag("last_exon")? {
-        marks.push(
-            "in the last exon: it may escape nonsense-mediated decay, so loss of function is not \
-             certain"
-                .to_owned(),
-        );
+        marks.push(LAST_EXON.to_owned());
     }
     if marks.is_empty() {
         return Ok(String::new());
@@ -168,23 +168,26 @@ fn extra(x: &D<'_>, assessment: bool, counted: bool) -> Result<String, Malformed
     Ok(out)
 }
 
-/// The condition ClinVar names for a hit, and the mark when it is another
-/// disease than the one ACMG lists the gene for; `""` for a hit with no
-/// named condition.
-fn condition(x: &D<'_>) -> Result<String, Malformed> {
+/// The disease ACMG lists a row's gene for, as [`row_conditions`] gives it.
+fn listed_note(gene: &str, listed: Option<&str>) -> String {
+    listed.map_or_else(String::new, |p| format!("; ACMG lists {gene} for {p}"))
+}
+
+/// The condition ClinVar names for a hit, then the disease ACMG lists the
+/// gene for, or the mark when the two are different diseases.
+fn condition(x: &D<'_>, listed: Option<&str>) -> Result<String, Malformed> {
+    let gene = x.s("gene")?;
     let Some(c) = x.opt("clinvar_condition")? else {
-        return Ok(String::new());
+        return Ok(listed_note(&gene, listed));
     };
     let mut out = format!("; ClinVar condition: {}", c.text()?);
-    if x.flag("condition_not_acmg")? {
-        let listed = match x.opt("acmg_phenotype")? {
-            Some(p) => format!(" ({})", p.text()?),
-            None => String::new(),
-        };
+    if !x.flag("condition_not_acmg")? {
+        out += &listed_note(&gene, listed);
+    } else {
+        let listed = listed.map_or_else(String::new, |p| format!(" ({p})"));
         out += &format!(
-            ", not the disease ACMG lists {} for{listed}: check which disease the variant was \
-             reported for",
-            x.s("gene")?
+            ", not the disease ACMG lists {gene} for{listed}: check which disease the variant was \
+             reported for"
         );
     }
     Ok(out)
@@ -212,24 +215,44 @@ pub fn listed_condition(sf: &D<'_>, gene: &str) -> Result<Option<String>, Malfor
     Ok(og_summary::secondary_findings::listed_phenotype(gene).map(str::to_owned))
 }
 
-/// The disease each row of [`rows`] is shown under, in the same order: a
-/// ClinVar hit's own `acmg_phenotype`, which can differ between two hits in
-/// one gene (short and long QT in KCNH2 or KCNQ1), else
-/// [`listed_condition`] for the row's gene.
+/// The disease one row is shown under: its own `acmg_phenotype`; else, for a
+/// row of KCNH2 or KCNQ1 (long or short QT), what its own conditions say,
+/// never another row's disease; else [`listed_condition`].
+fn row_condition(sf: &D<'_>, x: &D<'_>) -> Result<Option<String>, Malformed> {
+    if let Some(p) = x.opt("acmg_phenotype")? {
+        return Ok(Some(p.text()?));
+    }
+    let gene = x.s("gene")?;
+    let names = match x.opt("clinvar_condition")? {
+        Some(c) => c.text()?,
+        None => String::new(),
+    };
+    let ids = match x.opt("clinvar_condition_ids")? {
+        Some(ids) => ids
+            .items()?
+            .iter()
+            .map(|id| id.text())
+            .collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
+    match og_summary::collect::acmg::saved_qt_phenotype(&gene, &names, ids) {
+        Some(p) => Ok(Some(p)),
+        None => listed_condition(sf, &gene),
+    }
+}
+
+/// The disease each row of [`rows`] is shown under, in the same order. Two
+/// hits in one gene can differ (short and long QT in KCNH2 or KCNQ1).
 pub fn row_conditions(sf: &D<'_>) -> Result<Vec<Option<String>>, Malformed> {
     let mut out = Vec::new();
-    for x in sf.at("clinvar_hits")?.items()? {
-        out.push(match x.opt("acmg_phenotype")? {
-            Some(p) => Some(p.text()?),
-            None => listed_condition(sf, &x.s("gene")?)?,
-        });
-    }
-    for x in sf.at("high_impact")?.items()? {
-        out.push(listed_condition(sf, &x.s("gene")?)?);
+    for k in ["clinvar_hits", "high_impact"] {
+        for x in sf.at(k)?.items()? {
+            out.push(row_condition(sf, &x)?);
+        }
     }
     if let Some(sv) = sf.get("structural")? {
         for x in sv.items()? {
-            out.push(listed_condition(sf, &x.s("gene")?)?);
+            out.push(row_condition(sf, &x)?);
         }
     }
     Ok(out)
@@ -311,6 +334,8 @@ pub fn consensus_ran(s: &Summary) -> Result<bool, Malformed> {
 /// [`consensus_ran`].
 pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
     let mut out = Vec::new();
+    let mut conditions = row_conditions(sf)?.into_iter();
+    let mut listed = || conditions.next().flatten();
     for x in sf.at("clinvar_hits")?.items()? {
         let counted = clinvar_row_counted(&x)?;
         let low = if x.flag("low_confidence")? {
@@ -325,7 +350,7 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             format!(
                 "ClinVar {}{low}{}{}",
                 x.at("significance")?.string()?,
-                condition(&x)?,
+                condition(&x, listed().as_deref())?,
                 extra(&x, true, counted)?
             ),
         ));
@@ -336,8 +361,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "VEP prediction for review: {}{}{}",
+                "VEP prediction for review: {}{}{}{}",
                 x.at("consequence")?.string()?,
+                listed_note(&x.s("gene")?, listed().as_deref()),
                 high_marks(&x, "; ")?,
                 extra(&x, false, false)?
             ),
@@ -362,8 +388,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 x.s("variant")?,
                 ".".to_owned(),
                 format!(
-                    "AnnotSV class {}, {support}{via}{}",
+                    "AnnotSV class {}, {support}{via}{}{}",
                     x.s("acmg_class")?,
+                    listed_note(&x.s("gene")?, listed().as_deref()),
                     extra(&x, true, true)?
                 ),
             ));
@@ -422,6 +449,11 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
             let reason = match x.opt("mechanism_note")? {
                 Some(note) => format!("{reason}; {}", note.text()?),
                 None => reason,
+            };
+            let reason = if x.flag("last_exon")? {
+                format!("{reason}; {LAST_EXON}")
+            } else {
+                reason
             };
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {

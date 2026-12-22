@@ -1603,7 +1603,30 @@ fn a_last_exon_high_impact_row_says_it_may_escape_decay() {
     let rows = og_render::sections::acmg_sf::rows(&D::new(&sfv, "acmg_sf"), false).unwrap();
     assert_eq!(
         rows[0].3,
-        "VEP prediction for review: stop_gained; in the last exon: it may escape \
-         nonsense-mediated decay, so loss of function is not certain"
+        "VEP prediction for review: stop_gained; ACMG lists BRCA2 for hereditary breast and \
+         ovarian cancer; in the last exon: it may escape nonsense-mediated decay, so loss of function is not certain"
+    );
+}
+
+/// A gene whose rule takes no predicted loss of function (PCSK9) lists its
+/// stop-gain apart: the last-exon mark stays on that row too.
+#[test]
+fn a_last_exon_row_listed_apart_keeps_its_mark() {
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [
+            {"gene": "PCSK9", "variant": "chr1:1 C>T", "genotype": "het", "source": "VEP HIGH",
+             "reason": "loss of function is not the mechanism", "last_exon": true},
+            {"gene": "PCSK9", "variant": "chr1:2 C>T", "genotype": "het", "source": "VEP HIGH",
+             "reason": "loss of function is not the mechanism"}]}"#,
+    )
+    .unwrap();
+    let lines = og_render::sections::acmg_sf::apart_lines(&D::new(&sfv, "acmg_sf")).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "PCSK9 chr1:1 C>T het (VEP HIGH): not reported, loss of function is not the mechanism; \
+             in the last exon: it may escape nonsense-mediated decay, so loss of function is not certain",
+            "PCSK9 chr1:2 C>T het (VEP HIGH): not reported, loss of function is not the mechanism",
+        ]
     );
 }

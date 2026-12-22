@@ -1183,16 +1183,15 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
         }
         for r in held {
             let (bases, phased) = r.bases()?;
+            let (gt, label) = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
             push(
                 out,
                 format!(
-                    "  - {}:{} {}>{} {} ({}; filter {}; {})",
+                    "  - {}:{} {}>{} {gt} ({label}; filter {}; {})",
                     contig_name(&r.chrom),
                     r.pos,
                     r.ref_,
                     r.real_alts().join(","),
-                    fmt_gt(&bases, phased),
-                    zygosity(&bases),
                     r.filter,
                     depth_text(r)
                 ),
@@ -1776,6 +1775,61 @@ mod tests {
             !out.contains("different variant") && !out.contains("matched by position"),
             "{out}"
         );
+    }
+
+    /// The list of calls that failed the caller's filter labels them as the
+    /// other lists do: a genotype that also failed its own filter (FT) is no
+    /// usable call, and a call on chrM has no zygosity.
+    #[test]
+    fn a_filtered_call_keeps_its_ft_and_mitochondrial_labels() {
+        let list = |chrom: &str, line: &str| {
+            let records = vec![Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap()];
+            let g = Region {
+                csq: Csq::default(),
+                records,
+                chrom_line: String::new(),
+            };
+            let ann = Region {
+                csq: Csq(vec!["SYMBOL".into()], false),
+                records: Vec::new(),
+                chrom_line: String::new(),
+            };
+            let row = Row {
+                kind: "gene",
+                chrom: chrom.into(),
+                start: 100,
+                end: 300,
+                ref_: String::new(),
+                source: "position".into(),
+            };
+            let mut out = String::new();
+            let ask = Ask {
+                query: "GENEA",
+                row: &row,
+                gvcf: &g,
+                ann: Some(&ann),
+                summary: None,
+                hide_secondary: false,
+            };
+            write(&ask, &mut out).unwrap();
+            out
+        };
+        let ft = list(
+            "chr7",
+            "chr7\t200\t.\tA\tT\t10\tLowQual\t.\tGT:GQ:DP:FT\t0/1:30:25:FailAB",
+        );
+        assert!(
+            ft.contains("A>T VCF GT 0/1 (no usable call: sample genotype failed its filter (FT=FailAB); filter LowQual; "),
+            "{ft}"
+        );
+        for gt in ["0/1", "1/1"] {
+            let mito = list(
+                "chrM",
+                &format!("chrM\t200\t.\tA\tG\t10\tLowQual\t.\tGT:GQ:DP\t{gt}:30:25"),
+            );
+            assert!(mito.contains("(mtDNA call; filter LowQual; "), "{mito}");
+            assert!(!mito.contains("zygous;"), "{mito}");
+        }
     }
 
     #[test]

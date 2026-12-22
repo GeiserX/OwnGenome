@@ -112,6 +112,15 @@ fn cdna_review(counts: &str) -> Option<String> {
     ))
 }
 
+/// REASON for a held call, then the cDNA hold TEXT, which is a reason of its
+/// own.
+pub(super) fn with_cdna_reason(reason: &str, text: &str) -> String {
+    format!(
+        "{}. {text}",
+        reason.trim_end_matches(". Confirm with clinical testing")
+    )
+}
+
 /// The hits VCF, read once: its call floor and its data lines.
 #[derive(Debug, Clone)]
 pub struct HitsVcf {
@@ -440,10 +449,7 @@ impl Hit {
     pub fn evidence(&self) -> Option<String> {
         match (&self.cdna_review, self.call_evidence) {
             (Some(text), None | Some(CDNA_REVIEW)) => Some(text.clone()),
-            (Some(text), Some(reason)) => Some(format!(
-                "{}. {text}",
-                reason.trim_end_matches(". Confirm with clinical testing")
-            )),
+            (Some(text), Some(reason)) => Some(with_cdna_reason(reason, text)),
             (None, reason) => reason.map(str::to_owned),
         }
     }

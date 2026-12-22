@@ -46,11 +46,17 @@ const GENE_SEPARATORS: [char; 5] = ['|', ',', ';', '&', ' '];
 /// for: its `phenotype` cell. `None` for a gene not on the list or a `.`
 /// cell.
 pub fn listed_phenotype(gene: &str) -> Option<&'static str> {
+    listed_cell(gene, "phenotype")
+}
+
+/// The cell of `gene` in the column `name` of that list; `None` for a gene
+/// not on the list or a `.` cell.
+pub(crate) fn listed_cell(gene: &str, name: &str) -> Option<&'static str> {
     let mut column = None;
     for line in ACMG.lines().filter(|l| !l.starts_with('#')) {
         let cells: Vec<&'static str> = line.split('\t').collect();
         match cells.first() {
-            Some(&"gene") => column = cells.iter().position(|c| *c == "phenotype"),
+            Some(&"gene") => column = cells.iter().position(|c| *c == name),
             Some(g) if *g == gene => {
                 return column
                     .and_then(|i| cells.get(i).copied())

@@ -110,6 +110,105 @@ fn an_sf_hit_shows_the_clinvar_condition_and_the_mismatch_mark() {
     assert!(h.contains(mark), "{h}");
 }
 
+/// Each row names the disease ACMG lists its gene for, in both reports: a
+/// hit with a matching condition, one with no condition and a HIGH-impact
+/// record. A hit under another disease keeps the mark, which names it, and
+/// gets no second sentence.
+#[test]
+fn every_sf_row_names_the_listed_disease_in_both_reports() {
+    let s = clinical(
+        &format!(
+            "[{}, {}, {}]",
+            hit(
+                "BRCA1",
+                "chr17:43045712 G>A",
+                r#", "clinvar_condition": "Hereditary breast ovarian cancer syndrome", "clinvar_condition_ids": [],
+                   "acmg_phenotype": "listed as stored", "condition_not_acmg": false"#
+            ),
+            hit("LDLR", "chr19:11100236 G>A", ""),
+            hit(
+                "RET",
+                "chr10:43114500 C>T",
+                r#", "clinvar_condition": "Hirschsprung disease", "clinvar_condition_ids": [],
+                   "condition_not_acmg": true"#
+            )
+        ),
+        r#"[{"gene": "KCNH2", "variant": "chr7:150950000 G>A", "genotype": "het", "consequence": "stop_gained"}]"#,
+    );
+    let (t, h) = reports(&s);
+    for want in [
+        "ClinVar condition: Hereditary breast ovarian cancer syndrome; ACMG lists BRCA1 for listed as stored",
+        "ClinVar Pathogenic; ACMG lists LDLR for familial hypercholesterolemia",
+        "VEP prediction for review: stop_gained; ACMG lists KCNH2 for long QT syndrome type 2",
+        "Hirschsprung disease, not the disease ACMG lists RET for (",
+    ] {
+        assert!(t.contains(want), "{want}: {t}");
+        assert!(h.contains(want), "{want}: {h}");
+    }
+    assert!(!t.contains("; ACMG lists RET for"), "{t}");
+    assert!(!h.contains("; ACMG lists RET for"), "{h}");
+}
+
+/// KCNH2 and KCNQ1 are listed for long and for short QT, opposite diseases.
+/// A saved row without `acmg_phenotype` is named by its own conditions: by
+/// name or by id. One with no condition gets the listed disease, never the
+/// disease of another row.
+#[test]
+fn a_saved_short_qt_row_is_not_named_long_qt() {
+    for (gene, long, short_id) in [
+        ("KCNH2", "long QT syndrome type 2", "OMIM:609620"),
+        ("KCNQ1", "long QT syndrome type 1", "OMIM:609621"),
+    ] {
+        let row = |pos: u32, extra: &str| hit(gene, &format!("chr7:{pos} G>A"), extra);
+        let s = clinical(
+            &format!(
+                "[{}, {}, {}, {}, {}]",
+                row(101, r#", "acmg_phenotype": "short QT syndrome""#),
+                row(
+                    102,
+                    r#", "clinvar_condition": "Short QT syndrome 1", "clinvar_condition_ids": []"#
+                ),
+                row(
+                    103,
+                    &format!(
+                        r#", "clinvar_condition": null, "clinvar_condition_ids": ["{short_id}"]"#
+                    )
+                ),
+                row(
+                    104,
+                    r#", "clinvar_condition": "Short QT syndrome / Long QT syndrome", "clinvar_condition_ids": []"#
+                ),
+                row(105, ""),
+            ),
+            &format!(
+                r#"[{{"gene": "{gene}", "variant": "chr7:106 G>A", "genotype": "het", "consequence": "stop_gained"}}]"#
+            ),
+        );
+        let (t, h) = reports(&s);
+        for (pos, want) in [
+            (101, "short QT syndrome".to_owned()),
+            (102, "short QT syndrome".to_owned()),
+            (103, "short QT syndrome".to_owned()),
+            (104, format!("{long} or short QT syndrome")),
+            (105, long.to_owned()),
+            (106, long.to_owned()),
+        ] {
+            let line = t
+                .lines()
+                .find(|l| l.contains(&format!("chr7:{pos} G>A")))
+                .unwrap_or_else(|| panic!("no row {pos}: {t}"));
+            assert!(
+                line.ends_with(&format!("ACMG lists {gene} for {want}")),
+                "{pos}: {line}"
+            );
+        }
+        assert!(
+            h.contains(&format!("ACMG lists {gene} for short QT syndrome")),
+            "{h}"
+        );
+    }
+}
+
 #[test]
 fn a_matching_condition_is_shown_without_the_mark() {
     let s = clinical(
@@ -136,14 +235,14 @@ fn a_matching_condition_is_shown_without_the_mark() {
 
 /// The control: a row from before the condition keys prints as it did.
 #[test]
-fn an_sf_hit_without_the_new_keys_prints_as_before() {
+fn an_sf_hit_without_the_new_keys_names_the_listed_disease_only() {
     let s = clinical(
         &format!("[{}]", hit("BRCA1", "chr17:43045712 G>A", "")),
         "[]",
     );
     let (t, _) = reports(&s);
     assert!(
-        t.contains("    BRCA1    chr17:43045712 G>A  het  ClinVar Pathogenic\n"),
+        t.contains("    BRCA1    chr17:43045712 G>A  het  ClinVar Pathogenic; ACMG lists BRCA1 for hereditary breast and ovarian cancer\n"),
         "{t}"
     );
     assert!(
@@ -179,8 +278,12 @@ fn a_high_impact_row_shows_its_mechanism_note_and_an_unverified_call() {
     let (t, h) = reports(&s);
     for page in [&t, &h] {
         assert!(
+            page.contains("stop_gained; ACMG lists TGFBR1 for "),
+            "{page}"
+        );
+        assert!(
             page.contains(
-                "stop_gained; no GQ, DP or AD to judge the call, not counted as rare; TGFBR1 counts \
+                "; no GQ, DP or AD to judge the call, not counted as rare; TGFBR1 counts \
                  a predicted loss-of-function call with a mark"
             ),
             "{page}"
@@ -241,8 +344,7 @@ fn a_ttn_finding_shows_its_rule_condition() {
         "[]",
     );
     let (t, h) = reports(&s);
-    let shown =
-        "ClinVar Pathogenic; TTN counts only a truncating variant in its exons with high PSI";
+    let shown = "ClinVar Pathogenic; ACMG lists TTN for dilated cardiomyopathy; TTN counts only a truncating variant in its exons with high PSI";
     assert!(t.contains(shown), "{t}");
     assert!(h.contains(shown), "{h}");
 }

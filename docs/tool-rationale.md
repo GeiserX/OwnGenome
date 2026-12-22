@@ -95,7 +95,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 
 ### FreeBayes: caveats
 
-- **Single-threaded.** One FreeBayes process uses one thread, so full-genome calling in one process on 30X data takes 8-20+ hours. It runs in parallel by region instead (`freebayes-parallel` upstream): step 03b scatters the genome by chromosome and runs `SCATTER_JOBS` processes at a time. Use the `INTERVALS` variable to restrict to a chromosome or region for faster results.
+- **Single-threaded.** One FreeBayes process uses one thread, so full-genome calling in one process on 30X data takes 8-20+ hours. It runs in parallel by region instead (`freebayes-parallel` upstream): step 03b scatters the genome by chromosome and runs several processes at a time. `SCATTER_JOBS` is the upper limit: step 03b never runs more than half of `THREADS`, and fewer when the container engine has too little memory for them. `SCATTER=false` runs one process over everything. Use the `INTERVALS` variable to restrict to a chromosome or region for faster results.
 - **Requires post-filtering.** Raw FreeBayes output includes many low-quality calls. Always filter to PASS variants or apply quality thresholds (`QUAL > 20`, `DP > 10`) before downstream analysis.
 - **Highest false positive rate.** Among the three callers, FreeBayes has the lowest precision. Its extra sensitivity comes at the cost of more false positives, particularly for indels.
 

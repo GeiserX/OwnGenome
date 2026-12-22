@@ -378,7 +378,8 @@ fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value) 
 /// ROH of a partial run of this run: the runs it saw stay, but a genome-wide
 /// estimate does not. The relationship band and the UPD flag go; on a run
 /// limited to intervals F_ROH goes too, as its denominator is the whole of
-/// each autosome while the calls cover only the intervals.
+/// each autosome while the calls cover only the intervals, and so does the
+/// sign of recent shared ancestry: its longest run can span unsampled gaps.
 fn withhold_roh(sec: &mut indexmap::IndexMap<String, Value>, intervals: bool) {
     let Some(Value::Object(data)) = sec.get_mut("data") else {
         return;
@@ -387,6 +388,7 @@ fn withhold_roh(sec: &mut indexmap::IndexMap<String, Value>, intervals: bool) {
     data.insert("upd_flag".into(), Value::Null);
     if intervals {
         data.insert("f_roh".into(), Value::Null);
+        data.insert("largest_recent".into(), Value::Null);
     }
     if let Some(Value::Object(scope)) = data.get_mut("scope") {
         scope.insert("partial".into(), Value::Bool(true));

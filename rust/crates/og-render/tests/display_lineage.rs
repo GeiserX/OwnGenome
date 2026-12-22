@@ -249,6 +249,36 @@ fn roh_shows_partial_scope_over_covered_autosomes_without_claiming_upd() {
     }
 }
 
+/// The collector does not assess the longest run of an interval run
+/// (`largest_recent` null): the run is shown, with no reading of ancestry.
+#[test]
+fn roh_of_an_interval_run_gives_its_longest_run_no_ancestry_reading() {
+    let card = |recent: &str| {
+        let s = summary(&format!(
+            r#""roh": {{"state": "ok", "source": "vcf/TEST_roh.txt", "data": {{
+            "segments": 1, "total_mb": 30.0, "largest_mb": 30.0, "largest_recent": {recent},
+            "autosomal_over_5mb": [{{"region": "chr2:10000001-40000000", "mb": 30.0}}],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 30.0, "f_roh": null, "relationship": null, "upd_flag": null,
+            "scope": {{"source": "sites", "autosomes": ["chr1", "chr2"], "partial": true,
+                "note": "Interval-restricted run: no genome-wide estimate."}}
+        }}}}"#
+        ));
+        [
+            text::report(&s).expect("text report"),
+            html::report(&s).expect("HTML report"),
+        ]
+    };
+    for out in card("null") {
+        assert!(out.contains("chr2:10000001-40000000"), "{out}");
+        assert!(out.contains("Interval-restricted run"), "{out}");
+        assert!(!out.contains("recent shared ancestry"), "{out}");
+    }
+    for out in card("true") {
+        assert!(out.contains("recent shared ancestry"), "{out}");
+    }
+}
+
 #[test]
 fn roh_long_runs_under_the_lowest_band_still_point_to_related_parents() {
     let s = summary(

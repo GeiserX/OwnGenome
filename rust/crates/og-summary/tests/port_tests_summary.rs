@@ -136,6 +136,39 @@ fn malformed_gzip_is_unreadable_and_plain_text_with_a_gz_suffix_is_readable() {
     expect(data(&d.collect(), "variants"), "total", "1");
 }
 
+/// A HIGH-impact record of a genotyping array whose allele the cDNA read
+/// check flagged is held for both reasons, with the read counts. Without a
+/// flag it keeps the array reason alone.
+#[test]
+fn an_array_high_impact_record_keeps_the_cdna_evidence() {
+    const ARRAY: &str = "Genotyping array call. Confirm with clinical testing";
+    let d = Sample::new("array-high-cdna", "S");
+    d.put(
+        CLINVAR,
+        format!("{VCF}chr13\t32340300\t1\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"),
+    );
+    let header = VCF.replacen("#CHROM", "##PGP_SOURCE=genotyping_array\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|MAX_AF\">\n#CHROM", 1);
+    d.gzip(CLINICAL_VCF, &format!("{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"));
+    let evidence = |d: &Sample| {
+        let summary = d.collect();
+        let sf = at(data(&summary, "clinical"), "acmg_sf");
+        ["high_impact", "not_reported"]
+            .iter()
+            .flat_map(|k| array(sf, k))
+            .find(|x| matches!(x, Value::Object(o) if o.contains_key("consequence")))
+            .map(|x| string(x, "call_evidence").to_owned())
+            .expect("the HIGH-impact record")
+    };
+    assert_eq!(evidence(&d), ARRAY);
+    d.put("clinvar/S_clinvar_cdna_check.tsv", "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\nchr13\t32340300\tG\tA\t9\t8\t11\t0\tflagged\tpossible cDNA/transgene contamination: check the reads\n");
+    let both = evidence(&d);
+    assert!(
+        both.starts_with("Genotyping array call. The cDNA read check flagged this allele"),
+        "{both}"
+    );
+    assert!(both.contains("8 of the 9 reads"), "{both}");
+}
+
 #[test]
 fn clinvar_cdna_checks_match_the_exact_allele() {
     let d = Sample::new("cdna-join", "S");
@@ -2571,6 +2604,90 @@ fn prs_format_copies_the_legacy_score_evaluations_and_applies_to() {
             );
         }
     }
+}
+
+/// A quoted cell of the score list can hold a tab. It must stay one cell in
+/// the evaluation TSV, the summary TSV and the collected summary, with every
+/// column after it in place.
+#[test]
+fn a_tab_in_a_quoted_label_keeps_every_prs_column_in_place() {
+    use og_steps::prs::{self, Args};
+
+    let d = Sample::new("prs-label-tab", "S");
+    d.gzip("scores/PGS000018.txt.gz", "#pgs_id=PGS000018\n#HmPOS_build=GRCh38\nhm_chr\thm_pos\teffect_allele\tother_allele\teffect_weight\n1\t1100\tA\tG\t0.5\n");
+    d.put(
+        "labels.tsv",
+        "pgs_id\ttrait_reported\tppm_id\tancestry\teffect\teffect_ci\teffect_contrast\toutcome\n\
+         PGS000018\t\"Coronary\tartery disease\"\tPPM000591\tEUR\tHR 1.53\t1.46-1.60\t\"per\tSD\"\t\"incident\tCHD\"\n",
+    );
+    d.put(
+        "results/sample/match/sample_summary.csv",
+        "dataset,accession,match_status,count\nsample,PGS000018,matched,1\n",
+    );
+    d.gzip("results/sample/score/sample_pgs.txt.gz", "sampleset\tFID\tIID\tPGS\tSUM\tpercentile_MostSimilarPop\nsample\tHG\tHG\tPGS000018\t0.5\t81.2\n");
+    d.gzip("results/sample/score/sample_popsimilarity.txt.gz", "sampleset\tFID\tIID\tPC1\tMostSimilarPop\tMostSimilarPop_LowConfidence\tREFERENCE\nsample\tHG\tHG\t0.1\tEUR\tFalse\tFalse\n");
+    prs::run(
+        &Args {
+            scores: d.path("scores"),
+            labels: Some(d.path("labels.tsv")),
+            out: d.path("formatted"),
+            alleles: d.path("alleles.tsv"),
+            ..Args::default()
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    // The evaluation TSV reads back as the list it came from.
+    let evals = prs::Labels::read(&d.path("formatted").join(prs::EVALS_FILE)).unwrap();
+    let [eval] = evals.evals("PGS000018") else {
+        panic!("{:?}", evals.evals("PGS000018"))
+    };
+    assert_eq!(
+        (
+            eval.ci.as_str(),
+            eval.contrast.as_str(),
+            eval.outcome.as_str()
+        ),
+        ("1.46-1.60", "per\tSD", "incident\tCHD")
+    );
+    let mut args = vec![
+        "--sample".into(),
+        "S".into(),
+        "--sampleset".into(),
+        "sample".into(),
+        "--panel".into(),
+        "pgsc_1000G_v1".into(),
+        "--input-kind".into(),
+        "gvcf".into(),
+    ];
+    for (flag, path) in [
+        ("--results", "results"),
+        ("--scores", "formatted"),
+        ("--out", PRS),
+    ] {
+        args.extend([flag.into(), d.path(path).display().to_string()]);
+    }
+    fs::create_dir_all(d.path("prs")).unwrap();
+    let mut err = Vec::new();
+    assert_eq!(
+        og_summary::prs::cli(&args, &mut Vec::new(), &mut err),
+        0,
+        "{}",
+        String::from_utf8_lossy(&err)
+    );
+    let summary = d.collect();
+    let row = at(data(&summary, "prs"), "scores.0");
+    expect(row, "condition", r#""Coronary\tartery disease""#);
+    expect(row, "pgs_id", r#""PGS000018""#);
+    expect(row, "score", r#""0.5""#);
+    expect(row, "percentile", r#""81.2""#);
+    expect(row, "group", r#""EUR""#);
+    expect(row, "evaluated_in", r#"["EUR"]"#);
+    expect(
+        row,
+        "effect",
+        r#""HR 1.53 per\tSD (95% CI 1.46-1.60), incident\tCHD (EUR, PPM000591)""#,
+    );
 }
 
 #[test]
