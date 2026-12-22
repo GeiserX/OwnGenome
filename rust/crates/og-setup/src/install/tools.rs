@@ -574,6 +574,18 @@ fn parascopy_data_with(
             out,
             err,
         );
+        // adopt leaves the file where it is when it cannot move it, and the
+        // folder it is in is emptied next.
+        if super::panels::has_md5(&old, md5) {
+            let _ = writeln!(
+                out,
+                "[WARN] Could not move {} to {raw}; it is not deleted. Once that folder can be written, run: {} --parascopy-data {}",
+                show(&old),
+                r.script,
+                r.genome
+            );
+            return 1;
+        }
     }
     if !rm_rf(&p(&part), err) || !mkdir(&p(&part), err) {
         return 1;
@@ -1981,7 +1993,7 @@ mod tests {
         let (mut out2, mut err2) = (Vec::new(), Vec::new());
         let run2 = Run::new(
             &sr,
-            crate::install::Vars::from_map(env),
+            crate::install::Vars::from_map(env.clone()),
             "setup.sh",
             &show(&g2),
             true,
@@ -2013,6 +2025,44 @@ mod tests {
             !g2.join("downloads").exists(),
             "must abort before fetching when .part fails"
         );
+
+        // Case 3: an older setup left both archives in .part, and they cannot
+        // move to the downloads folder: they stay, and the run fails.
+        let g3 = d.join("g3");
+        let part = g3.join(format!("reference/parascopy-{v}.part"));
+        std::fs::create_dir_all(&part).unwrap();
+        let names = ["GRCh38", "models_GRCh38_1KGP"].map(|n| format!("{n}_v{v}.tar.gz"));
+        for n in &names {
+            std::fs::copy(fixture.join(n), part.join(n)).unwrap();
+        }
+        std::fs::write(g3.join("downloads"), "a file, not a folder").unwrap();
+        let install = || {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let run = Run::new(
+                &sr,
+                crate::install::Vars::from_map(env.clone()),
+                "setup.sh",
+                &show(&g3),
+                true,
+                &mut err,
+            )
+            .unwrap();
+            let files = [("GRCh38", &*m1), ("models_GRCh38_1KGP", &*m2)];
+            let rc = parascopy_data_with(&run, &files, &mut out, &mut err);
+            (rc, String::from_utf8(out).unwrap())
+        };
+        let (rc3, out3) = install();
+        assert_eq!(rc3, 1, "{out3}");
+        for n in &names {
+            assert!(part.join(n).is_file(), "{n} was deleted: {out3}");
+        }
+        assert!(out3.contains("is not deleted"), "{out3}");
+        // Once the folder can be made, the same archives are used.
+        std::fs::remove_file(g3.join("downloads")).unwrap();
+        std::fs::remove_dir_all(&fixture).unwrap();
+        let (rc4, out4) = install();
+        assert_eq!(rc4, 0, "{out4}");
+        assert!(!part.exists());
 
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2201,7 +2251,7 @@ mod tests {
         let (mut out2, mut err2) = (Vec::new(), Vec::new());
         let run2 = Run::new(
             &sr,
-            crate::install::Vars::from_map(env),
+            crate::install::Vars::from_map(env.clone()),
             "setup.sh",
             &show(&g2),
             true,
