@@ -274,7 +274,7 @@ fn has_sha(f: &Path, want: &str) -> bool {
 }
 
 /// `[ -s F ] && [ "$(_digest md5 F)" = WANT ]`.
-fn has_md5(f: &Path, want: &str) -> bool {
+pub(super) fn has_md5(f: &Path, want: &str) -> bool {
     nonempty(f) && fetch::digest(fetch::Kind::Md5, f).unwrap_or_default() == want
 }
 

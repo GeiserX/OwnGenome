@@ -1,0 +1,1 @@
+- Setup: when `--parascopy-data` cannot move an archive of an older setup to the downloads folder, it stops and keeps the archive. It deleted the archive and downloaded it again.
