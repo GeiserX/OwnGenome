@@ -377,7 +377,7 @@ fn h_deficiency_overrides_red_cell_abo_but_preserves_abo_genotype() {
     let oh = run(&d, &bombay, None);
     assert_eq!(oh["ABO"][..2], ["Oh (Bombay)", "A1/B"]);
     assert!(
-        oh["ABO"][3].contains("anti-H in their plasma from birth")
+        oh["ABO"][3].contains("have naturally occurring anti-H in their plasma. Forward")
             && oh["ABO"][3].contains("Forward typing reads them as group O"),
         "{}",
         oh["ABO"][3]
@@ -1102,6 +1102,60 @@ fn abo_c804dupg_alleles_o03_and_ael01_do_not_read_as_a() {
     ]);
     assert_eq!(r[..2], ["A", "A/A"]);
     assert!(r[3].contains("ABO*O.03"), "{}", r[3]);
+}
+
+#[test]
+fn another_alt_at_c1061_or_c804_leaves_the_abo_subtype_open() {
+    let d = dir("abo-804-1061-stray");
+    let abo = |r804: String, r1061: String| {
+        let recs = [
+            rec("ABO_261", "1/1"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/0"),
+            r804,
+            r1061,
+        ];
+        run(&d, &recs, None)["ABO"].clone()
+    };
+    // The marker's own record with a second ALT added, genotype `gt`.
+    let two_alts = |name: &str, alt: &str, gt: &str| {
+        let r = rec(name, gt);
+        let mut c: Vec<&str> = r.split('\t').collect();
+        let both = format!("{},{alt}", c[4]);
+        c[4] = &both;
+        c.join("\t")
+    };
+    // Both copies carry c.804dupG, so another ALT at c.1061 makes neither an A.
+    let r = abo(rec("ABO_804", "1/1"), two_alts("ABO_1061", "CGG", "0/2"));
+    assert_eq!(
+        r[..3],
+        ["O", "O.03 or AEL.01/O.03 or AEL.01", "low"],
+        "{}",
+        r[3]
+    );
+    assert!(
+        r[3].contains("ABO*O.03 or ABO*AEL.01 not determined (ABO c.1061delC"),
+        "{}",
+        r[3]
+    );
+    // One copy with it: the other one is still an A.
+    let r = abo(rec("ABO_804", "0/1"), two_alts("ABO_1061", "CGG", "0/2"));
+    assert_eq!(r[..2], ["A", "A/O.03 or AEL.01"], "{}", r[3]);
+    // Another ALT at c.804 is not the reference base there: no A1, no A2.
+    for r1061 in ["1/1", "0/0"] {
+        let r = abo(two_alts("ABO_804", "AT", "0/2"), rec("ABO_1061", r1061));
+        assert_eq!(r[..3], ["A", "A/A", "low"], "{r1061}: {}", r[3]);
+        assert!(
+            r[3].contains("A1 or A2 not determined (ABO c.804dupG"),
+            "{r1061}: {}",
+            r[3]
+        );
+    }
+    // The controls: without the other ALT both are read.
+    let r = abo(rec("ABO_804", "0/0"), rec("ABO_1061", "1/1"));
+    assert_eq!(r[..2], ["A2", "A2/A2"]);
+    let r = abo(rec("ABO_804", "1/1"), rec("ABO_1061", "1/1"));
+    assert_eq!(r[..2], ["O", "O.03/O.03"]);
 }
 
 #[test]
