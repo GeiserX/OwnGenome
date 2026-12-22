@@ -982,6 +982,28 @@ fn ann_genotype(
     ))
 }
 
+/// The two sites of the APOE alleles: rs429358 and rs7412.
+fn apoe_site(chrom: &str, pos: u64) -> bool {
+    chrom == "19" && matches!(pos, 44_908_684 | 44_908_822)
+}
+
+/// The genotype text and label of a listed call. An unusable call at an
+/// APOE site keeps the reason and loses the genotype, as in the reports: it
+/// could name an allele the person does not have.
+fn hide_unusable_apoe(gvcf: &Region, r: &Rec, shown: (String, String)) -> (String, String) {
+    if !apoe_site(&r.chrom, r.pos) {
+        return shown;
+    }
+    let at_site = |g: &&Rec| g.chrom == r.chrom && g.pos == r.pos && !g.is_block();
+    match call_problem(r).or_else(|| gvcf.records.iter().filter(at_site).find_map(call_problem)) {
+        Some(problem) => (
+            "genotype not shown".to_owned(),
+            format!("no usable call: {problem}"),
+        ),
+        None => shown,
+    }
+}
+
 fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
     let chrom = norm_chrom(&a.row.chrom);
     let pos = a.row.start;
@@ -998,7 +1020,19 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
             contig_name(&chrom)
         ),
     );
+    let apoe = apoe_site(&chrom, pos);
+    if apoe {
+        push(out, format!("  {}", summary::APOE_WARNING));
+    }
     let mut genotype = site_genotype(a.gvcf, &chrom, pos, &a.row.ref_, a.summary)?;
+    if apoe
+        && let Some(first) = genotype.first_mut()
+        && first.starts_with("genotype: no usable call (")
+        && let Some((problem, _)) = first.split_once("; VCF GT ")
+    {
+        *first =
+            format!("{problem}; not shown, because it could name an APOE allele you do not have)");
+    }
     // Step 13 left-aligns indels before annotation and the gVCF keeps the
     // caller's own anchor, so in a repeat the two files can write one indel
     // at different positions. A reference block here then says nothing
@@ -1079,7 +1113,8 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                 }
             }
             for r in recs {
-                let (gt, what) = ann_genotype(r, a.gvcf, ann, a.summary)?;
+                let (gt, what) =
+                    hide_unusable_apoe(a.gvcf, r, ann_genotype(r, a.gvcf, ann, a.summary)?);
                 push(
                     out,
                     format!(
@@ -1357,6 +1392,9 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             contig_name(&chrom)
         ),
     );
+    if text::upper(gene) == "APOE" {
+        push(out, format!("  {}", summary::APOE_WARNING));
+    }
     let span = (end + 1)
         .checked_sub(start)
         .filter(|&s| s > 0)
@@ -1387,7 +1425,8 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let ids = r.ids(&ann.csq).join(",");
             let flag = filter_flag(r);
-            let (gt, what) = ann_genotype(r, a.gvcf, ann, a.summary)?;
+            let (gt, what) =
+                hide_unusable_apoe(a.gvcf, r, ann_genotype(r, a.gvcf, ann, a.summary)?);
             push(
                 out,
                 format!(
@@ -1431,7 +1470,8 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
         }
         for r in held {
             let (bases, phased) = r.bases()?;
-            let (gt, label) = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
+            let call = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
+            let (gt, label) = hide_unusable_apoe(a.gvcf, r, call);
             push(
                 out,
                 format!(
@@ -1456,7 +1496,8 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let (bases, phased) = r.bases()?;
             let flag = filter_flag(r);
-            let (gt, label) = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
+            let call = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
+            let (gt, label) = hide_unusable_apoe(a.gvcf, r, call);
             push(
                 out,
                 format!(

@@ -29,7 +29,7 @@ mod vcf;
 
 /// The summary names rule the search index shares (`og report index`).
 pub mod names {
-    pub use crate::summary::{flat, is_rsid, names_of};
+    pub use crate::summary::{APOE_WARNING, flat, is_rsid, names_of};
 }
 pub use query::{Query, parse as parse_query};
 

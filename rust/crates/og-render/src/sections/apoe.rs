@@ -9,9 +9,8 @@ use pycompat::json::Value;
 
 use crate::model::{Cell, Layout, Line, Malformed, Table, need, py};
 
-/// The warning before the APOE lines.
-pub const APOE_WARNING: &str = "APOE and Alzheimer's disease: a risk factor, not a diagnosis. Many \
-    people choose not to learn their APOE result; docs/42-traits.md explains it.";
+/// The warning before the APOE lines, shared with `og lookup`.
+pub use og_lookup::names::APOE_WARNING;
 
 /// The limit of the APOE genotype line's odds ratios. Summaries saved before
 /// 2026-11-21 hold the older built-in note, which names the studies but not
