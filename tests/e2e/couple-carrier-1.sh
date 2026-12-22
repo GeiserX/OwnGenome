@@ -18,7 +18,12 @@
 #     writes the same couple table and report as step 39 given the same
 #     inputs (no Delly calls: the pipeline calls Delly from a BAM), and the
 #     partner's HTML report has the card. somalier gets 20 sites, so the pair
-#     is "not checked" rather than measured.
+#     is "not checked" rather than measured. HG002's row also gives his BAM
+#     and --tools leaves out the opt-in sample_qc, as the default does: the pipeline's
+#     INDEXCOV and step 39 (base case 34's .ped) read the same sex check, which
+#     on the fixture's slices reads him female, so both leave his X-linked
+#     lines unresolved and the parity covers that check (red without it: the
+#     pipeline says his sex was not checked).
 #   - a stub run with partners and without clinvar in --tools schedules no
 #     COUPLE_CARRIER (red control: the same run with the gate taken out).
 # Cost: about 5 minutes, most of it the Nextflow runs.
@@ -179,10 +184,23 @@ done
 # The same inputs as the pipeline gets: no Delly calls (it calls Delly from a BAM).
 mv "${C}/PARTNER/delly" "${CASE_TMP}/partner_delly"
 unset CARRIER_EXONS
+# HG002's indexcov sex check (base case 34), as the pipeline's INDEXCOV makes it from his BAM
+mkdir -p "${C}/HG002/indexcov"
+cp -f "${G0}/HG002/indexcov/indexcov-indexcov.ped" "${C}/HG002/indexcov/"
+check "HG002 has step 16's .ped" test -s "${C}/HG002/indexcov/indexcov-indexcov.ped"
+# ... and his BAM, for step 06's cDNA read check: with it and no exon BED, as in
+# the pipeline run below, his hits are not checked for want of the exon BED
+mkdir -p "${C}/HG002/aligned"
+for f in HG002_sorted.bam HG002_sorted.bam.bai; do
+  ln -f "${G0}/HG002/aligned/${f}" "${C}/HG002/aligned/" 2>/dev/null || cp -f "${G0}/HG002/aligned/${f}" "${C}/HG002/aligned/"
+done
+run_step 06-clinvar-screen.sh HG002
+check_step_exit 06-clinvar-screen.sh
 run_step 39-couple.sh couple_nf "${C}/pedigree.tsv"
 check_step_exit 39-couple.sh
 mv "${CASE_TMP}/partner_delly" "${C}/PARTNER/delly"
 B="${C}/couple_nf"
+check "step 39 checks HG002's sex with indexcov" has 'step 16 \(indexcov\) reads .* from HG002' "$(cat "${B}/couple_HG002_PARTNER.md" 2>/dev/null)"
 SITES="${CASE_TMP}/sites.vcf"
 {
   printf '##fileformat=VCFv4.2\n'
@@ -193,17 +211,18 @@ SITES="${CASE_TMP}/sites.vcf"
 } > "$SITES"
 SHEET="${CASE_TMP}/samplesheet.csv"
 {
-  echo 'sample,vcf,vcf_index,gvcf,gvcf_index,sex'
-  echo "HG002,${G0}/HG002/vcf/HG002.vcf.gz,${G0}/HG002/vcf/HG002.vcf.gz.tbi,${G0}/HG002/vcf/HG002.g.vcf.gz,${G0}/HG002/vcf/HG002.g.vcf.gz.tbi,male"
-  echo "PARTNER,${C}/PARTNER/vcf/PARTNER.vcf.gz,${C}/PARTNER/vcf/PARTNER.vcf.gz.tbi,${C}/PARTNER/vcf/PARTNER.g.vcf.gz,${C}/PARTNER/vcf/PARTNER.g.vcf.gz.tbi,female"
+  echo 'sample,vcf,vcf_index,gvcf,gvcf_index,bam,bam_index,sex'
+  echo "HG002,${G0}/HG002/vcf/HG002.vcf.gz,${G0}/HG002/vcf/HG002.vcf.gz.tbi,${G0}/HG002/vcf/HG002.g.vcf.gz,${G0}/HG002/vcf/HG002.g.vcf.gz.tbi,${G0}/HG002/aligned/HG002_sorted.bam,${G0}/HG002/aligned/HG002_sorted.bam.bai,male"
+  echo "PARTNER,${C}/PARTNER/vcf/PARTNER.vcf.gz,${C}/PARTNER/vcf/PARTNER.vcf.gz.tbi,${C}/PARTNER/vcf/PARTNER.g.vcf.gz,${C}/PARTNER/vcf/PARTNER.g.vcf.gz.tbi,,,female"
 } > "$SHEET"
 OUT="${CASE_TMP}/nf-out"
 rm -rf "$OUT"
-echo "+ nextflow run main.nf --pedigree (HG002 and PARTNER) --tools clinvar,html_report"
+# --sex_check warn: indexcov reads HG002 female on the slices (case 34), which would stop the run
+echo "+ nextflow run main.nf --pedigree (HG002 and PARTNER) --tools clinvar,html_report --sex_check warn"
 ( cd "$CASE_TMP" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${E2E_WORK}/nf-work-couple" \
     --input "$SHEET" --reference "${C}/reference/${REF_NAME}.fasta" --tools clinvar,html_report \
     --clinvar "${C}/clinvar/clinvar_pathogenic_chr.vcf.gz" --clinvar_index "${C}/clinvar/clinvar_pathogenic_chr.vcf.gz.tbi" \
-    --pedigree "${C}/pedigree.tsv" --somalier_sites "$SITES" --glnexus_preset DeepVariantWGS \
+    --pedigree "${C}/pedigree.tsv" --somalier_sites "$SITES" --glnexus_preset DeepVariantWGS --sex_check warn \
     --outdir "$OUT" --max_cpus 4 --max_memory 14.GB ) \
   > "${CASE_TMP}/nf.log" 2>&1
 NF_RC=$?
@@ -212,7 +231,10 @@ cp "${CASE_TMP}/.nextflow.log" "${E2E_WORK}/logs/${CASE_NAME}.nextflow.log" 2>/d
 check_eq "pipeline with --pedigree: exit" "$NF_RC" 0
 check "COUPLE_CARRIER ran" has 'COUPLE_CARRIER' "$(cat "${CASE_TMP}/nf.log")"
 NT="${OUT}/family/couple_HG002_PARTNER.tsv"
+check "the pipeline checks HG002's sex with indexcov" has 'step 16 \(indexcov\) reads .* from HG002' "$(cat "${OUT}/family/couple_HG002_PARTNER.md" 2>/dev/null)"
 check_eq "the pipeline's shared gene: NAGA" "$(genes_of "$NT" shared)" NAGA
+check "the pipeline says why each partner's NAGA hit was not checked" \
+  has "not checked by step 06's cDNA read check: HG002 \\(no exon BED\\) and PARTNER \\(no BAM\\)" "$(col "$NT" NAGA offspring_risk)"
 for f in couple_HG002_PARTNER.tsv couple_HG002_PARTNER.md; do
   check "parity: ${f} of step 39 and of the pipeline are the same bytes" cmp -s "${B}/${f}" "${OUT}/family/${f}"
 done

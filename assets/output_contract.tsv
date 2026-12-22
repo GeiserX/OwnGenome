@@ -286,6 +286,7 @@ file	{sample}/y_str/{sample}_y_str.log	45	Y_STR	both	text	experimental	-	-
 file	{sample}/y_str/{sample}_y_str.tsv	45	Y_STR	both	tsv	experimental	-	-
 file	{sample}/y_str/{sample}_y_str.vcf.gz	45	Y_STR	both	vcf	experimental	-	-
 file	{sample}/{sample}_charts.json	24	HTML_REPORT	both	json	stable	bash	-
+file	{sample}/{sample}_indexcov.ped	16	INDEXCOV	nextflow	tsv	internal	-	-
 file	{sample}/{sample}_report.html	24	HTML_REPORT	both	html	stable	bash	-
 file	{sample}/{sample}_report.txt	24	-	both	text	stable	bash	-
 file	{sample}/{sample}_search_index.json	24	HTML_REPORT	both	json	stable	bash	-
