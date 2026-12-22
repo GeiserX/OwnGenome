@@ -4416,3 +4416,47 @@ fn an_unread_segdup_exon_gene_reads_as_paralog() {
         "{row:?}"
     );
 }
+
+#[test]
+fn lpa_limits_name_what_each_number_cannot_show() {
+    const BLOOD: &str = "A blood test measures Lp(a).";
+    let g = |l: &str| {
+        l.starts_with("rs10455872 marks a higher Lp(a) mainly in people of European ancestry")
+    };
+    let sum = |l: &str| l.starts_with("The KIV-2 count is the total of both chromosomes");
+    let c = |l: &str| l.starts_with("The association of rs3798220 C");
+    let kinds = |f: &Value| -> Vec<&'static str> {
+        arr(f, "limitations")
+            .iter()
+            .map(|v| st(v, &[]))
+            .map(|l| match l {
+                BLOOD => "blood",
+                l if g(l) => "g",
+                l if c(l) => "c",
+                l if sum(l) => "sum",
+                _ => "other",
+            })
+            .collect()
+    };
+    // Both: the G count, the rs3798220 genotype and the KIV-2 count.
+    let (b, _) = run("lpa-limits-both", &full_sections());
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    assert_eq!(kinds(lpa), ["blood", "g", "c", "sum"], "{lpa:?}");
+    // The G marker only.
+    let marker = swap(
+        "lpa",
+        r#""lpa":{"state":"ok","source":"lpa/x.tsv","data":{"status":"not assessed","variants":[{"rsid":"rs10455872","genotype":"A/G","status":"called"}]}}"#,
+    );
+    let (b, _) = run("lpa-limits-marker", &marker);
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    assert_eq!(get(lpa, &["value", "risk_alleles"]), Some(&Value::Int(1)));
+    assert_eq!(kinds(lpa), ["blood", "g"], "{lpa:?}");
+    // The KIV-2 count only.
+    let kiv2 = swap(
+        "lpa",
+        r#""lpa":{"state":"ok","source":"lpa/x.tsv","data":{"status":"estimated","kiv2_copies":"37.0","risk_alleles":0,"variants":[]}}"#,
+    );
+    let (b, _) = run("lpa-limits-kiv2", &kiv2);
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    assert_eq!(kinds(lpa), ["blood", "sum"], "{lpa:?}");
+}
