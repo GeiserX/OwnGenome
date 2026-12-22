@@ -3642,3 +3642,73 @@ fn azf_of_a_partner_of_unknown_sex_is_not_assessed() {
     );
     assert!(!gaps.contains("AZF regions of E"), "{gaps}");
 }
+
+/// indexcov's file of one run can hold several samples, and its rows carry the
+/// BAM's names. The screen must not take another person's sex for the
+/// partner's: such a file is refused, and its people are named. A file of one
+/// sample is read; a name in it that is not the partner's gives a warning.
+#[test]
+fn a_sex_check_file_with_several_samples_is_refused() {
+    let f = Fixture::new();
+    let t = Dir::new("sex-check-rows");
+    let ped = t.put(
+        "pedigree.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nE\tfemale\t.\t.\tU\nU\tmale\t.\t.\tE\n",
+    );
+    let e_hits = t.put("E.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
+    let u_hits = t.put("U.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 7)));
+    let head = "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n";
+    let woman = "u\tE\t-9\t-9\t2\t-9\t2.00\t0.00\n";
+    let man = "u\tU\t-9\t-9\t1\t-9\t1.00\t1.00\n";
+    let screen = |name: &str, rows: &[&str]| {
+        let file = t.put(&format!("{name}.ped"), &format!("{head}{}", rows.concat()));
+        let out = t.path(name);
+        let (ce, cu) = (format!("E={e_hits}"), format!("U={u_hits}"));
+        let sex = format!("E={file}");
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--clinvar",
+                &ce,
+                "--clinvar",
+                &cu,
+                "--sex-check",
+                &sex,
+                "--out-dir",
+                &out,
+            ],
+        );
+        (rc, log, format!("{out}/couple_E_U.md"))
+    };
+    let (rc, log, md) = screen("one", &[woman]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("WARNING: --sex-check"), "{log}");
+    assert!(!read(&md).contains("reads male from E"), "{}", read(&md));
+    let (rc, log, md) = screen("one-other-sex", &[man]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(log.contains("names its sample U, not E"), "{log}");
+    assert!(
+        read(&md).contains("the pedigree says female, but step 16 (indexcov) reads male from E"),
+        "{}",
+        read(&md)
+    );
+    for (name, rows, people) in [
+        ("two", [woman, man], "holds 2 samples (E, U)"),
+        ("two-turned", [man, woman], "holds 2 samples (U, E)"),
+    ] {
+        let (rc, log, md) = screen(name, &rows);
+        assert_ne!(rc, 0, "{log}");
+        assert!(
+            log.contains("--sex-check E: ") && log.contains(people),
+            "{log}"
+        );
+        assert!(
+            !std::path::Path::new(&md).exists(),
+            "a report was written: {log}"
+        );
+    }
+}

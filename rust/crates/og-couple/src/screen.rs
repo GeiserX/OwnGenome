@@ -26,7 +26,7 @@
 //!
 //! The X-linked lines rest on each partner's sex in the pedigree. The sex the
 //! reads show checks it: step 33's table (`--sample-qc`), else step 16's
-//! indexcov sex check (`--sex-check`). When the reads show another sex, no
+//! indexcov sex check (`--sex-check`, a file of that sample alone). When the reads show another sex, no
 //! XX or XY sex, or a karyotype other than 46,XX or 46,XY, that partner's
 //! X-linked transmission is unresolved and the report and stdout say why;
 //! the autosomal results stay. Without either table the report says the sex
@@ -148,6 +148,28 @@ enum SexGate {
     Unresolved(String),
 }
 
+/// The sample of every row of an indexcov ped: its `sample_id`, or `?` where
+/// the file has no such column or cell.
+fn ped_samples(path: &str) -> std::io::Result<Vec<String>> {
+    let text = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&text);
+    let mut rows = text.lines().filter(|l| !l.trim().is_empty());
+    let column = rows.next().and_then(|h| {
+        h.split('\t')
+            .position(|c| c.trim_start_matches('#') == "sample_id")
+    });
+    Ok(rows
+        .map(|r| {
+            column
+                .and_then(|i| r.split('\t').nth(i))
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .unwrap_or("?")
+                .to_owned()
+        })
+        .collect())
+}
+
 /// Checks partner `s`'s pedigree sex `label` with step 33's table, else
 /// step 16's indexcov ped. The karyotype is the one the report names from
 /// the same table, by the same rule.
@@ -156,6 +178,7 @@ fn sex_gate(
     label: Option<&str>,
     sample_qc: Option<&str>,
     sex_check: Option<&str>,
+    said: &mut Vec<String>,
 ) -> Result<SexGate, Die> {
     use og_summary::collect::sections::{SampleQc, SexCheck, read_tsv};
     let Some(label) = label else {
@@ -175,6 +198,23 @@ fn sex_gate(
         (inferred, qc.karyotype, "step 33 (somalier)")
     } else if let Some(p) = sex_check {
         let c = SexCheck::read(p).map_err(|e| Die::one(format!("--sex-check {s}: {e}")))?;
+        // The reader takes the last row, whatever its name (indexcov writes
+        // the BAM's). With several samples that can be another person's sex.
+        let names = ped_samples(p).map_err(|e| Die::one(format!("--sex-check {s}: {e}")))?;
+        match names.as_slice() {
+            [name] if name != s => said.push(format!(
+                "WARNING: --sex-check {s}: {p} names its sample {name}, not {s}; check that it is \
+                 the file of {s}"
+            )),
+            [_] => {}
+            _ => {
+                return Err(Die::one(format!(
+                    "--sex-check {s}: {p} holds {} samples ({}); give a file of {s} alone",
+                    names.len(),
+                    names.join(", ")
+                )));
+            }
+        }
         (c.inferred_sex.to_owned(), c.karyotype, "step 16 (indexcov)")
     } else {
         return Ok(SexGate::Unchecked);
@@ -350,7 +390,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         let mut unresolved: HashMap<String, String> = HashMap::new();
         for s in [x, y] {
             let label = sexes.get(s).and_then(|v| v.as_deref());
-            let sex = match sex_gate(s, label, of("sample-qc", s), of("sex-check", s))? {
+            let sex = match sex_gate(s, label, of("sample-qc", s), of("sex-check", s), said)? {
                 SexGate::Agrees => label,
                 SexGate::Unchecked => {
                     gaps.push(format!(
