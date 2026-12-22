@@ -16,7 +16,8 @@ use crate::{html, text};
 
 const PATH: &str = "sections.viral.data.found[]";
 
-/// The summary's HHV-6 line when the BAM had nothing to look in.
+/// The HHV-6 line of a summary when the BAM had nothing to look in. A
+/// summary from before `no_unplaced_reads` says so in this line only.
 pub const NOT_ASSESSED: &str = "not assessed (the BAM has no unplaced unmapped reads)";
 
 fn found<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
@@ -29,7 +30,10 @@ fn found<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
 
 /// Step 47 looked in no read: the BAM had no unplaced unmapped read.
 fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
-    Ok(is_str(d.get("hhv6")?, NOT_ASSESSED))
+    Ok(
+        matches!(d.get("no_unplaced_reads")?, Some(Value::Bool(true)))
+            || is_str(d.get("hhv6")?, NOT_ASSESSED),
+    )
 }
 
 const BELOW_THRESHOLD: &str = "below threshold";
