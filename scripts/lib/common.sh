@@ -27,7 +27,7 @@
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
 # read_count_mode / read_count_check / mate_count_check, input_stamp /
-# trimmed_reads_current / trimmed_reads_usable,
+# trimmed_reads_current / trimmed_mates_check / trimmed_reads_usable,
 # described where they are
 # defined.
 
@@ -354,15 +354,49 @@ trimmed_reads_current() {
   [ "$now" = "$(cat "${d}/fastq_trimmed/${s}_fastp_inputs.tsv")" ]
 }
 
+# trimmed_mates_check SAMPLE_DIR SAMPLE: judge the raw pair fastq_trimmed/ was
+# trimmed from by READ_COUNT_CHECK as it is now (mate_count_check), so a pair
+# one run kept under READ_COUNT_CHECK=warn does not pass a later run without
+# it. Step 01b records the raw counts in fastq_trimmed/<sample>_raw_records.tsv.
+# A pair with no such record (trimmed before it existed) is counted here once,
+# and recorded; call this after trimmed_reads_current, so that the raw files
+# are the ones it was trimmed from. Returns 0 when the counts are equal, under
+# READ_COUNT_CHECK=warn, or with neither a record nor raw files; else 1.
+trimmed_mates_check() {
+  local d=$1 s=$2 rec n1 n2 rc=0
+  local r1="${d}/fastq/${s}_R1.fastq.gz" r2="${d}/fastq/${s}_R2.fastq.gz"
+  rec="${d}/fastq_trimmed/${s}_raw_records.tsv"
+  n1=$(awk -F'\t' -v f="${r1##*/}" '$1 == f { print $2; exit }' "$rec" 2>/dev/null) || n1=""
+  n2=$(awk -F'\t' -v f="${r2##*/}" '$1 == f { print $2; exit }' "$rec" 2>/dev/null) || n2=""
+  if [ -z "$n1" ] || [ -z "$n2" ]; then
+    [ -f "$r1" ] && [ -f "$r2" ] || return 0
+    echo "fastq_trimmed/ has no ${rec##*/}: counting the raw R1 and R2 once (this reads both files whole)..."
+    if ! n1=$(set -o pipefail; gzip -cdf "$r1" | awk "$FASTQ_RECORDS_AWK") \
+      || ! n2=$(set -o pipefail; gzip -cdf "$r2" | awk "$FASTQ_RECORDS_AWK"); then
+      echo "ERROR: could not count the records of ${r1} and ${r2} (see the message above)" >&2
+      return 1
+    fi
+    # A folder that cannot be written only costs the count again next time.
+    if { printf '%s\t%s\n' "${r1##*/}" "$n1" "${r2##*/}" "$n2" > "${rec}.tmp"; } 2>/dev/null; then mv -f "${rec}.tmp" "$rec"; fi
+  fi
+  mate_count_check "$n1" "$n2" "fastq/${r1##*/}" "fastq/${r2##*/}" || rc=$?
+  case "$rc" in 0|3) return 0 ;; esac
+  echo "  fastq_trimmed/ was trimmed from this pair: it is not used, and left as it was." >&2
+  return 1
+}
+
 # trimmed_reads_usable SAMPLE_DIR SAMPLE: the check steps 02 and 02a make
 # before they align fastq_trimmed/. True when the raw pair is not in fastq/
-# (nothing to compare with) or trimmed_reads_current holds. Otherwise it says
-# why on stderr, and what to run, and returns 1: the old trimmed pair would
-# give a BAM of the old reads.
+# (nothing to compare with) or trimmed_reads_current holds, and
+# trimmed_mates_check passes. Otherwise it says why on stderr, and what to
+# run, and returns 1: the old trimmed pair would give a BAM of the old reads,
+# and one trimmed from an unequal pair a BAM that lacks reads.
 trimmed_reads_usable() {
   local d=$1 s=$2
-  [ -f "${d}/fastq/${s}_R1.fastq.gz" ] && [ -f "${d}/fastq/${s}_R2.fastq.gz" ] || return 0
-  trimmed_reads_current "$d" "$s" && return 0
+  if [ ! -f "${d}/fastq/${s}_R1.fastq.gz" ] || [ ! -f "${d}/fastq/${s}_R2.fastq.gz" ] || trimmed_reads_current "$d" "$s"; then
+    trimmed_mates_check "$d" "$s"
+    return
+  fi
   echo "ERROR: ${d}/fastq_trimmed/ was not trimmed from the raw reads in fastq/ now:" >&2
   if [ -s "${d}/fastq_trimmed/${s}_fastp_inputs.tsv" ]; then
     echo "  fastq/${s}_R1.fastq.gz or _R2 changed since step 01b trimmed them." >&2
