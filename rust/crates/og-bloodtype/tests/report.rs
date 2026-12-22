@@ -1195,6 +1195,16 @@ fn another_alt_at_c1061_or_c804_leaves_the_abo_subtype_open() {
             r[3]
         );
     }
+    // c.804dupG on one copy, another ALT there on the other, and one
+    // c.1061delC without phase: the note gives both reasons.
+    let r = abo(two_alts("ABO_804", "AT", "1/2"), rec("ABO_1061", "0/1"));
+    assert_eq!(r[..2], ["A", "A/O.03 or AEL.01"], "{}", r[3]);
+    for want in [
+        "A1 or A2 not determined (ABO c.804dupG",
+        "ABO*O.03 or ABO*AEL.01 not determined: without shared phase of c.804dupG and c.1061delC",
+    ] {
+        assert!(r[3].contains(want), "{want}: {}", r[3]);
+    }
     // The controls: without the other ALT both are read.
     let r = abo(rec("ABO_804", "0/0"), rec("ABO_1061", "1/1"));
     assert_eq!(r[..2], ["A2", "A2/A2"]);

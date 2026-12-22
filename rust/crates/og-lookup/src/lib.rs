@@ -437,11 +437,23 @@ fn answer(
     note: &mut dyn Write,
 ) -> Result<String, (String, Error)> {
     let chrom = query::norm_chrom(&row.chrom);
-    let span = Span {
+    // A gene's answer measures its coding exons, read from the table here.
+    let exons = match (&inp.exons, row.kind) {
+        (Some(p), "gene") => Some((p.as_str(), report::read_exons(p))),
+        _ => None,
+    };
+    let mut span = Span {
         chrom: &chrom,
         start: row.start,
         end: row.end,
     };
+    // An exon's splice-site bases can lie past the gene's edge: read them too.
+    if let Some((_, Ok(rows))) = &exons {
+        for x in report::gene_exons(rows, query, &chrom, row.start, row.end) {
+            span.start = span.start.min(x.first);
+            span.end = span.end.max(x.last);
+        }
+    }
     let gvcf_path = inp.gvcf.as_deref().unwrap_or_default();
     let gvcf_name = inp.gvcf_name.as_deref().unwrap_or(gvcf_path);
     let read = |p: &str, shown: &str, note: &mut dyn Write| vcf::read(p, shown, span, note);
@@ -454,11 +466,6 @@ fn answer(
         None => None,
     };
     check_samples(&gvcf, gvcf_name, ann.as_ref(), inp).map_err(|e| (String::new(), e))?;
-    // A gene's answer measures its coding exons, read from the table here.
-    let exons = match (&inp.exons, row.kind) {
-        (Some(p), "gene") => Some((p.as_str(), report::read_exons(p))),
-        _ => None,
-    };
     let ask = report::Ask {
         query,
         row,
