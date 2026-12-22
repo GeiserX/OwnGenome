@@ -1,0 +1,1 @@
+- The FUT2 non-secretor reading now names the one norovirus strain its challenge study used (Norwalk virus, GI.1) and says that non-secretors are still infected by other strains, GII.4 among them, so it is not protection against norovirus in general. The row cites Carlsson et al. 2009.
