@@ -710,6 +710,7 @@ mod tests {
             tables: Vec::new(),
             genes: None,
             samples: Vec::new(),
+            exons: None,
         };
         let got = resolve_all(&["rs1".into(), "rs2".into()], &inp);
         std::fs::remove_file(&path).unwrap();

@@ -52,7 +52,8 @@
     - gene=SMN exon 7-8 deletion (GENEZ), rsids=rs1001,x
 
 == GENEZ: chr7:640-660 (GRCh38; GENCODE 50 (GENEZ))
-  gVCF: 2 of 21 bases have a usable genotype call (9.5%)
+  gVCF: 2 of 21 bases of the whole gene span, introns included, have a usable genotype call (9.5%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (annotated VCF):
   - chr7:650 T>G G/G (homozygous; no rsID; depth 40, genotype quality 50, QUAL 50)
       gene: GENEZ
@@ -66,7 +67,8 @@
 
 
 == GENEX: chrX:900-1100 (GRCh38; GENCODE 50 (GENEX))
-  gVCF: 0 of 201 bases have a usable genotype call (0.0%)
+  gVCF: 0 of 201 bases of the whole gene span, introns included, have a usable genotype call (0.0%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (annotated VCF):
   - chrX:1000 G>A A (one allele recorded (ploidy not resolved); rs4004,rs4005; depth 12, QUAL 44)
       gene: GENEX
@@ -77,7 +79,8 @@
   none of the reports mentions GENEX in the sections that ran; not read: ClinVar screen (step 06, missing)
 
 == GENEX: chrY:900-1100 (GRCh38; GENCODE 50 (GENEX))
-  gVCF: 0 of 201 bases have a usable genotype call (0.0%)
+  gVCF: 0 of 201 bases of the whole gene span, introns included, have a usable genotype call (0.0%)
+  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes assets/callability_exons.tsv)
   variants called in the gene (annotated VCF):
   - no passing variants in the annotated VCF
   in the reports:
