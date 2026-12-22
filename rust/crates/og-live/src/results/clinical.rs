@@ -3,7 +3,8 @@ use super::*;
 use crate::widgets;
 use og_render::model::need;
 use og_render::sections::{
-    acmg_sf, carrier, clinvar::D, cn_intervals, comphet, cpsr, exomiser, parascopy, smn1, two_hits,
+    acmg_sf, carrier, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser, parascopy, smn1,
+    two_hits,
 };
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
@@ -43,6 +44,26 @@ const COUPLE_RERUN: &str = "Rerun step 39 for a condition-specific assessment.";
 
 fn current_couple_assessment(row: &Value) -> bool {
     matches!(string(row, "genotype_model"), "." | "ar_het_cross")
+}
+
+/// The chance and the explanation of a couple row that is current. In a table
+/// from before step 06's cDNA read check they hold only if its ClinVar
+/// variants are confirmed, and say so ([`couple::OLD_TABLE`]).
+fn couple_words(row: &Value) -> (Value, Value) {
+    let (risk, why) = (val(row, "risk"), val(row, "explanation"));
+    let unsaid = |k: &str| string(row, k).is_empty();
+    if unsaid("own_cdna_check")
+        && unsaid("partner_cdna_check")
+        && let Some((risk, why)) = couple::old_table(
+            [string(row, "own"), string(row, "partner_findings")],
+            string(row, "genotype_model"),
+            &text(risk),
+            string(row, "explanation"),
+        )
+    {
+        return (Value::Str(risk), Value::Str(why));
+    }
+    (risk.clone(), why.clone())
 }
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
@@ -315,7 +336,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 ".".to_owned()
                             },
                             if current {
-                                cell(val(x, "risk"))
+                                cell(&couple_words(x).0)
                             } else {
                                 COUPLE_RERUN.to_owned()
                             },
@@ -974,15 +995,10 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     format!("X-linked finding in {g}")
                 };
                 let current = current_couple_assessment(x);
-                let risk = if current {
-                    val(x, "risk")
+                let (risk, interpretation) = if current {
+                    couple_words(x)
                 } else {
-                    &Value::Null
-                };
-                let interpretation = if current {
-                    val(x, "explanation")
-                } else {
-                    &Value::Null
+                    (Value::Null, Value::Null)
                 };
                 Ok(Some(
                     Finding::new(
@@ -990,7 +1006,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         "couple",
                         &["couple", key, &text_or_null(gene)],
                         label,
-                        text_or(risk, COUPLE_RERUN),
+                        text_or(&risk, COUPLE_RERUN),
                     )
                     .gene(gene)
                     .evidence(
@@ -1001,7 +1017,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             &Value::Null
                         },
                     )
-                    .evidence("Interpretation", interpretation)
+                    .evidence("Interpretation", &interpretation)
                     .evidence("Partner", val(cp, "partner")),
                 ))
             });
@@ -1293,6 +1309,57 @@ mod tests {
             list(&items[2])[3],
             s("expanded allele transmission, conditional")
         );
+    }
+
+    /// A person's couple card and finding cards on a table from before the
+    /// cDNA read check: the chance is conditional and says why. On a table
+    /// with the check's columns both are as before.
+    #[test]
+    fn an_older_couple_table_gives_only_conditional_chances() {
+        let summary = |checks: &str| {
+            parse(&format!(
+                r#""couple":{{"state":"ok","data":{{"partner":"B","shared":[
+                   {{"gene":"CFTR","condition":"Cystic fibrosis","genotype_model":"ar_het_cross",
+                    "risk":"1 in 4 inherit both changes (conditional)","explanation":"Why.",
+                    "own":"chr7:10 A>G het, Pathogenic","partner_findings":"chr7:20 C>T het, Pathogenic"{checks}}}
+                ],"x_linked":[],"one_partner":0}}}}"#
+            ))
+        };
+        let shown = |summary: &Summary| {
+            let table = card("couple", summary).unwrap().table.unwrap();
+            let cell = str_val(&list(&rows(val(&table, "rows"))[0])[3]).to_owned();
+            let mut found = Vec::new();
+            family_findings(summary, &mut found);
+            assert_eq!(found.len(), 1);
+            let why = format!("{:?}", found[0].evidence);
+            (cell, found[0].text.clone(), why)
+        };
+        let plain = "1 in 4 inherit both changes (conditional)";
+        let new = shown(&summary(
+            r#","own_cdna_check":"clear","partner_cdna_check":"clear""#,
+        ));
+        assert_eq!((new.0.as_str(), new.1.as_str()), (plain, plain));
+        assert!(
+            new.2.contains("Why.") && !new.2.contains("older version"),
+            "{}",
+            new.2
+        );
+        let note = couple::OLD_TABLE;
+        let old = format!("if these variants are confirmed: {plain}; {note}");
+        for checks in ["", r#","own_cdna_check":null,"partner_cdna_check":null"#] {
+            let got = shown(&summary(checks));
+            assert_eq!(
+                (got.0.as_str(), got.1.as_str()),
+                (old.as_str(), old.as_str())
+            );
+            assert!(
+                got.2.contains(&format!(
+                    "The ClinVar findings here were {note}. What follows holds only if these variants are confirmed. Why."
+                )),
+                "{}",
+                got.2
+            );
+        }
     }
 
     #[test]
