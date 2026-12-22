@@ -212,11 +212,13 @@ if [ "$rc" = 7 ] && [ "$sampling" = incomplete ]; then ok "the benchmark's exit 
 
 # A sampler that exits 1 only when cleanup TERMs it: kill finds a live process
 # and returns 0, so wait's status (1, not 0 or 143) must mark the report
-# incomplete. The stub stays alive until TERM, so there is no timing race.
+# incomplete. The stub stays alive until TERM, and the benchmark ends only once
+# the stub has set its trap: a TERM before that would kill it with 143, which
+# reads as a normal end.
 RZ="${T}/resources-zombie.sh"
 # shellcheck disable=SC2016 # the replacement is script text, not shell to expand
-sed -e 's/(while sleep 2; do sample_resources >> "\$sample" || exit 1; done)/(trap "exit 1" TERM; while :; do sleep 1; done)/' \
-    -e 's/^env "\$@"$/:/' "$R" > "$RZ"
+sed -e 's/(while sleep 2; do sample_resources >> "\$sample" || exit 1; done)/(trap "exit 1" TERM; : > "$report\/trap-set"; while :; do sleep 1; done)/' \
+    -e 's/^env "\$@"$/for _ in {1..300}; do [ ! -e "$report\/trap-set" ] || break; sleep 0.1; done/' "$R" > "$RZ"
 rm -rf "${T}/report" "${T}/df.count"
 : > "${T}/summary.md"
 rc=0

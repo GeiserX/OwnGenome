@@ -9,7 +9,7 @@ This is a screen, not a diagnosis, and not medical advice. Before acting on a re
 - **NAGA** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
   - A: chr22:42051896 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chr22:42051903 A>G het, Pathogenic, 2 stars, ClinVar 90007, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the findings of A and B, so what follows holds only if these variants are confirmed. Review the NAGA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the findings of A and B, so what follows from them holds only if these variants are confirmed. Review the NAGA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## X-linked findings
 
@@ -19,13 +19,13 @@ No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeat
 
 - **CYP21A2** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: B (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chr6:32040309 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of B, so what follows holds only if this variant is confirmed. Review the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of B, so what follows from it holds only if this variant is confirmed. Review the CYP21A2 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 - **TNXB** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: B (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chr6:32098243 A>G het, Pathogenic, 2 stars, ClinVar 900018, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of B, so what follows holds only if this variant is confirmed. Review the TNXB findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of B, so what follows from it holds only if this variant is confirmed. Review the TNXB findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 - **UGT1A1** (Condition-specific review; Orphanet): condition-specific review; not checked by step 06's cDNA read check: B (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chr2:233766787 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of B, so what follows holds only if this variant is confirmed. Review the UGT1A1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of B, so what follows from it holds only if this variant is confirmed. Review the UGT1A1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## Carrier deletion alleles and AZF regions (read depth, step 35)
 

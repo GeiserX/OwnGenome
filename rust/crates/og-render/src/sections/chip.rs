@@ -30,7 +30,8 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
 }
 
 /// The read-support sentence: the VAF at which a clone shows 3 reads with
-/// the change 8 times in 10 at this depth (the caller finds fewer),
+/// the change 8 times in 10, averaged over the bases of a gene and then the
+/// median over the genes (the caller finds fewer),
 /// or that no gene has the depth to find a clone.
 fn read_support_line(
     d: &Section<'_>,
@@ -49,9 +50,10 @@ fn read_support_line(
                 ));
             }
             Ok(format!(
-                "Read-support limit: a clone of VAF about {}% or more shows at least 3 reads with the \
-                 change 8 times in 10 at this depth (median {}x over the genes' coding exons and their \
-                 splice sites, CDS plus 10 bp); the caller and its filters find fewer. CHIP starts at a \
+                "Read-support limit: in the median CHIP gene, a clone of VAF about {}% or more shows at \
+                 least 3 reads with the change 8 times in 10, averaged over the gene's coding bases and \
+                 splice sites (CDS plus 10 bp), each at its own depth (median gene depth {}x); the \
+                 caller and its filters find fewer. CHIP starts at a \
                  VAF of 2%: smaller clones are likely missed, so no call does not rule one out.",
                 pycompat::fmt::fixed(pct * 100.0, 0),
                 whole(d.need("median_depth")?, "median_depth")?

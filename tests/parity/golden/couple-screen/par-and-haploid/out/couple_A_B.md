@@ -9,11 +9,11 @@ This is a screen, not a diagnosis, and not medical advice. Before acting on a re
 - **CFTR** (Condition-specific review; ACMG,ACOG): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
   - A: chr7:117501545 A>G one copy, a haploid call (1), Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chr7:117501545 A>G one copy, a haploid call (1), Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the findings of A and B, so what follows holds only if these variants are confirmed. Review the CFTR findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the findings of A and B, so what follows from them holds only if these variants are confirmed. Review the CFTR findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 - **SHOX** (Condition-specific review; Orphanet): condition-specific review; not checked by step 06's cDNA read check: A and B (no read-check table: the check failed, or an older step 06 made the hits)
   - A: chrX:641877 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
   - B: chrX:641877 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the findings of A and B, so what follows holds only if these variants are confirmed. Review the SHOX findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the findings of A and B, so what follows from them holds only if these variants are confirmed. Review the SHOX findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## X-linked findings
 
