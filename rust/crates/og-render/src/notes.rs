@@ -251,10 +251,11 @@ pub const LOCITYPER_NOTE: &str = "A second opinion beside the primary caller, ne
 pub const VIRAL_NOTE: &str = "From the reads that do not map to the human genome, realigned to a fixed set of human \
     viral genomes. Not a test for an infection: most adults carry herpesviruses that stay \
     in their cells, and reagents carry viral DNA too. HHV-6 integration follows Liu et al. \
-    2020 (depth over the viral genome at 0.30 of the human depth or more). Every genome: \
-    viral/<sample>_viral.tsv. From saliva or a cheek swab, herpesvirus DNA can come from \
-    virus shed in the mouth, common in healthy adults; figures from blood studies do not \
-    apply to such a sample.";
+    2020 (depth over the viral genome at 0.30 of the human depth or more). The read \
+    thresholds count single reads, so both reads of one DNA fragment can count: 10 counted \
+    reads can be 5 fragments. Every genome: viral/<sample>_viral.tsv. From saliva or a cheek \
+    swab, herpesvirus DNA can come from virus shed in the mouth, common in healthy adults; \
+    figures from blood studies do not apply to such a sample.";
 pub const MEI_NOTE: &str = "Alu, L1 and SVA copies the genome carries and the reference does not, found and \
     genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. The catalog names known \
     disease alleles. A nearby call records an insertion in that window. Identifying the catalog \
