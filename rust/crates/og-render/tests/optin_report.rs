@@ -307,6 +307,121 @@ fn no_unplaced_reads_is_not_assessed_not_no_read() {
     assert!(!txt.contains("No read on any") && !frame.contains("No read on any"));
 }
 
+/// Both reports of a sample whose step 47 table holds `rows`: the text
+/// report's viral lines and the HTML card, by way of `og summary collect`.
+fn viral_reports_of(tag: &str, rows: &[(&str, &str, &str, &str)]) -> (String, String) {
+    let root = std::env::temp_dir().join(format!("og-render-viral-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("S1/viral")).unwrap();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let mut table = "virus\taccession\tlength\treads\tbreadth\tmean_depth\tmode_depth\thuman_depth\trelative_depth\tcopies_per_cell\tcall\tnote\n".to_owned();
+    for (virus, acc, reads, call) in rows {
+        table += &format!(
+            "{virus}\t{acc}\t2000\t{reads}\t0.5000\t0.000\t0\t30.00\t0.000\t.\t{call}\t.\n"
+        );
+    }
+    std::fs::write(root.join("S1/viral/S1_viral.tsv"), table).unwrap();
+    let collected = og_summary::collect::collect(&og_summary::collect::Input {
+        sample: "S1".into(),
+        sample_dir: root.join("S1").display().to_string(),
+        declared_sex: None,
+        assets: root.join("assets").display().to_string(),
+        group: og_summary::collect::Group::C,
+        tables: String::new(),
+    })
+    .unwrap()
+    .to_json();
+    std::fs::remove_dir_all(&root).unwrap();
+    let mut data = &collected;
+    for key in ["sections", "viral", "data"] {
+        let pycompat::json::Value::Object(fields) = data else {
+            panic!("no {key}")
+        };
+        data = &fields[key];
+    }
+    let json = viral_summary(&pycompat::json::dumps(data, &Default::default()).unwrap());
+    let s = parse(&json);
+    let lines = viral::lines(&s.section("viral")).unwrap().join("\n");
+    let (txt, page) = both(&json);
+    for line in lines.lines() {
+        assert!(txt.contains(&format!("  {line}\n")), "{line} not in {txt}");
+    }
+    (lines, frame_of(&page, "viral").to_owned())
+}
+
+/// Three states, never merged, in both reports: looked for and not found;
+/// not assessed, with each reason that holds (HHV-6 is not in the panel, the
+/// BAM has no unplaced unmapped read); found.
+#[test]
+fn the_reports_tell_not_found_not_assessed_and_found_apart() {
+    const NONE_COUNTED: &str = "No read met the counting criteria on any";
+    const NOT_ASSESSED: &str = "Not assessed on any";
+    const NO_READS: &str = "the BAM has no unplaced unmapped reads to look in.";
+    let full = |call: &'static str| {
+        vec![
+            ("HHV-6A", "NC_001664.4", "0", call),
+            ("HHV-6B", "NC_000898.1", "0", call),
+            ("EBV", "NC_007605.1", "0", call),
+        ]
+    };
+    let custom = |call: &'static str| vec![("EBV", "NC_007605.1", "0", call)];
+    for (tag, rows, hhv6, assessed) in [
+        ("full", full("not found"), "no integrated HHV-6", true),
+        (
+            "full-na",
+            full("not assessed"),
+            "not assessed (the BAM has no unplaced unmapped reads)",
+            false,
+        ),
+        (
+            "custom",
+            custom("not found"),
+            "not assessed (HHV-6 is not in the viral panel)",
+            true,
+        ),
+        (
+            "custom-na",
+            custom("not assessed"),
+            "not assessed (HHV-6 is not in the viral panel; the BAM has no unplaced unmapped reads)",
+            false,
+        ),
+    ] {
+        let (lines, card) = viral_reports_of(tag, &rows);
+        for shown in [&lines, &card] {
+            assert!(shown.contains(hhv6), "{tag}: {shown}");
+            assert_eq!(shown.contains(NONE_COUNTED), assessed, "{tag}: {shown}");
+            assert_eq!(shown.contains(NOT_ASSESSED), !assessed, "{tag}: {shown}");
+            assert_eq!(shown.contains(NO_READS), !assessed, "{tag}: {shown}");
+        }
+    }
+    // Found: the row is listed, with neither empty-result line. A BAM with no
+    // unplaced read can still give one; the HHV-6 line keeps both reasons.
+    for (tag, rest, hhv6) in [
+        (
+            "found",
+            "not found",
+            "not assessed (HHV-6 is not in the viral panel)",
+        ),
+        (
+            "found-na",
+            "not assessed",
+            "not assessed (HHV-6 is not in the viral panel; the BAM has no unplaced unmapped reads)",
+        ),
+    ] {
+        let rows = [
+            ("EBV", "NC_007605.1", "300", "viral DNA found"),
+            ("CMV", "NC_006273.2", "0", rest),
+        ];
+        let (lines, card) = viral_reports_of(tag, &rows);
+        for shown in [&lines, &card] {
+            assert!(shown.contains("viral DNA found"), "{tag}: {shown}");
+            assert!(shown.contains(hhv6), "{tag}: {shown}");
+            assert!(!shown.contains(NONE_COUNTED), "{tag}: {shown}");
+            assert!(!shown.contains(NOT_ASSESSED), "{tag}: {shown}");
+        }
+    }
+}
+
 /// Consumer genomes are often made from saliva or a cheek swab, so the viral
 /// caveat says that herpesvirus DNA can then come from the mouth and that
 /// blood figures do not apply, on the text report and the HTML card.

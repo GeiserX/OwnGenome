@@ -298,6 +298,9 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         })
         .map(|(_, name)| name)
         .collect();
+    // og viral report gives this call only when the BAM has no unplaced
+    // unmapped read: nothing was looked in, for any genome of the panel.
+    let no_unplaced_reads = keep.iter().any(|r| get(r, "call") == "not assessed");
     let hhv6 = if !ici.is_empty() || !above.is_empty() {
         let mut parts = Vec::new();
         if !ici.is_empty() {
@@ -310,9 +313,12 @@ pub fn viral(c: &Ctx<'_>) -> Out {
             ));
         }
         parts.join("; ")
+    } else if species.is_empty() && no_unplaced_reads {
+        "not assessed (HHV-6 is not in the viral panel; the BAM has no unplaced unmapped reads)"
+            .to_owned()
     } else if species.is_empty() {
         "not assessed (HHV-6 is not in the viral panel)".to_owned()
-    } else if keep.iter().any(|r| get(r, "call") == "not assessed") {
+    } else if no_unplaced_reads {
         "not assessed (the BAM has no unplaced unmapped reads)".to_owned()
     } else if human == "." {
         "not assessed (no human depth)".to_owned()
@@ -330,13 +336,16 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         })
         .cloned()
         .collect();
-    let v = Obj::new()
+    let mut v = Obj::new()
         .set("hhv6", s(&hhv6))
         .set("human_depth", s(&human))
         .set("found", Value::Array(found))
-        .set("genomes", count(keep.len()))
-        .val();
-    Ok(Some((p, v)))
+        .set("genomes", count(keep.len()));
+    // Written only when it holds, so every other summary reads as before.
+    if no_unplaced_reads {
+        v.put("no_unplaced_reads", Value::Bool(true));
+    }
+    Ok(Some((p, v.val())))
 }
 
 // --- step 49 --------------------------------------------------------------------
@@ -782,8 +791,8 @@ fn exomiser_family(path: &str, proband: &str) -> Result<Option<Value>, String> {
 mod tests {
     use super::*;
 
-    /// The HHV-6 line of the summary from `og viral report`'s table.
-    fn hhv6_line(rows: &str) -> Value {
+    /// The summary's viral data from `og viral report`'s table.
+    fn viral_data(rows: &str) -> Value {
         let d = crate::testutil::Dir::new("viral-hhv6");
         d.put(
             "S/viral/S_viral.tsv",
@@ -805,7 +814,14 @@ mod tests {
             Value::Object(m) => m[k].clone(),
             _ => panic!("{k}"),
         };
-        at(&at(&at(&at(&v, "sections"), "viral"), "data"), "hhv6")
+        at(&at(&at(&v, "sections"), "viral"), "data")
+    }
+
+    fn hhv6_line(rows: &str) -> Value {
+        match viral_data(rows) {
+            Value::Object(m) => m["hhv6"].clone(),
+            v => panic!("{v:?}"),
+        }
     }
 
     /// Red first (#411 trait-56, trait-53): both species called are both
@@ -863,6 +879,48 @@ mod tests {
             hhv6_line(&row("EBV", "NC_007605.1")),
             Value::Str("not assessed (HHV-6 is not in the viral panel)".into())
         );
+    }
+
+    /// The two reasons a virus was not assessed are kept apart: HHV-6 not in
+    /// the panel, and a BAM with no unplaced unmapped read. With both, the
+    /// HHV-6 line names both, and the BAM's reason is on the whole section.
+    #[test]
+    fn each_reason_hhv6_was_not_assessed_is_named() {
+        let row = |v: &str, acc: &str, call: &str| {
+            format!("{v}\t{acc}\t2000\t0\t0.0000\t0.000\t0\t30.00\t0.000\t.\t{call}\t\n")
+        };
+        let ebv = |call: &str| row("EBV", "NC_007605.1", call);
+        let full = |call: &str| {
+            row("HHV-6A", "NC_001664.4", call) + &row("HHV-6B", "NC_000898.1", call) + &ebv(call)
+        };
+        for (rows, line, no_reads) in [
+            (full("not found"), "no integrated HHV-6", false),
+            (
+                full("not assessed"),
+                "not assessed (the BAM has no unplaced unmapped reads)",
+                true,
+            ),
+            (
+                ebv("not found"),
+                "not assessed (HHV-6 is not in the viral panel)",
+                false,
+            ),
+            (
+                ebv("not assessed"),
+                "not assessed (HHV-6 is not in the viral panel; the BAM has no unplaced unmapped reads)",
+                true,
+            ),
+        ] {
+            let Value::Object(data) = viral_data(&rows) else {
+                panic!("viral data")
+            };
+            assert_eq!(data["hhv6"], Value::Str(line.into()));
+            assert_eq!(
+                data.get("no_unplaced_reads"),
+                no_reads.then_some(&Value::Bool(true)),
+                "{line}"
+            );
+        }
     }
 
     #[test]
