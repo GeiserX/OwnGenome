@@ -236,7 +236,7 @@ grep -E '(%%|!!) executor|^~> ' "$GENOME_DIR/<sample>/nextflow/.nextflow.log" | 
 
 **Fix:**
 
-1. Stop Nextflow with Ctrl-C and run the same command again, on Nextflow 26.10.0 if you can (`run-all.sh` sets `NXF_VER` from `versions.env`). A new Nextflow process counts from the start, and `-resume` (which `run-all.sh` passes) reuses the tasks that finished. This follows from the cause; we have not had to do it on a real run.
+1. Stop Nextflow with Ctrl-C and run the same command again, on Nextflow 26.10.0 if you can (`run-all.sh` sets `NXF_VER` from `versions.env`). A new Nextflow process counts from the start. A direct `nextflow run` with `-resume` reuses the tasks that finished; `run-all.sh` starts from the beginning after Ctrl-C. This follows from the cause; we have not had to do it on a real run.
 2. To make it less likely, keep each task below the whole machine: `THREADS` below the CPU count and `--max_memory` below the RAM (e.g. `THREADS=6 ./scripts/run-all.sh <sample> <sex> --max_memory 24.GB` on 8 CPUs and 32 GB). This leaves a margin for a lost count; it does not remove the cause.
 
 ---

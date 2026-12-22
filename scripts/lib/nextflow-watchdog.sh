@@ -136,7 +136,7 @@ nextflow_task_container() (
 )
 
 watch_nextflow() {
-  local pid=$1 owner=$2 log=$3 started=$4 limit=$5 margin=$6 runtime=$7 run_id=$8
+  local pid=$1 owner=$2 log=$3 start_marker=$4 limit=$5 margin=$6 runtime=$7 run_id=$8
   local last_progress=$SECONDS seen_progress=0 last_stop=0 sleep_pid="" poll=1
   local snapshot=$'0\nnone recorded\n0' current warned=0 elapsed stop_rc
   local fallback_grace=$(( margin < 600 ? margin : 600 ))
@@ -151,7 +151,7 @@ watch_nextflow() {
     wait "$sleep_pid"
     sleep_pid=""
     # Ignore an earlier run's log until Nextflow rotates it.
-    if [ -f "$log" ] && [ "$log" -nt "$started" ] && current=$(nextflow_progress "$log"); then
+    if [ -f "$log" ] && [ "$log" -nt "$start_marker" ] && current=$(nextflow_progress "$log"); then
       snapshot=$current
     fi
     mapfile -t status <<< "$snapshot"
@@ -275,7 +275,7 @@ stop_nextflow() {
     local observed=$'0\nnone recorded\n0' requested stop_rc
     local -a status
     requested=$(cat "$runtime/fallback") || { stop=0; return 0; }
-    if [ -f "$log" ] && [ "$log" -nt "$started" ]; then
+    if [ -f "$log" ] && [ "$log" -nt "$start_marker" ]; then
       observed=$(nextflow_progress "$log") || { stop=0; return 0; }
     fi
     stop_rc=${requested%%$'\n'*}
@@ -311,19 +311,24 @@ launch_nextflow() {
     export OWNGENOME_NEXTFLOW_RUN=$run_id OWNGENOME_DOCKER_BIN=$docker_bin OWNGENOME_DOCKER_RUN_DIR=$runtime
     export PATH="$runtime:$PATH"
   fi
+  # The caller's lock names this process group before Nextflow starts, so it is known even when the caller is killed.
+  if [ -n "${NEXTFLOW_GROUP_FILE:-}" ]; then
+    printf '%s %s\n' "$BASHPID" "$(process_start "$BASHPID")" > "$NEXTFLOW_GROUP_FILE" || exit 1
+    unset NEXTFLOW_GROUP_FILE
+  fi
   exec nextflow "$@"
 }
 
 run_nextflow() {
-  local launch_dir=$1 limit=$2 outdir=$3 sample=$4 grace=$5 log=${NXF_LOG_FILE:-.nextflow.log} started runtime run_id docker_bin
+  local launch_dir=$1 limit=$2 outdir=$3 sample=$4 grace=$5 log=${NXF_LOG_FILE:-.nextflow.log} start_marker runtime run_id docker_bin
   local nextflow_pid="" watchdog_pid="" owner=$BASHPID stop=0 stopping=0 rc=0 watchdog_interrupt=0 driver_interrupted=0 job_flags=$-
   shift 5
   NEXTFLOW_OUTPUTS_UNSAFE=false
   launch_dir=$(cd "$launch_dir" && pwd -P) || return 1
   case "$log" in /*) ;; *) log="${launch_dir}/${log}" ;; esac
   runtime=$(mktemp -d "${launch_dir}/.watchdog.XXXXXX") || return 1
-  started="$runtime/start"
-  : > "$started"
+  start_marker="$runtime/start"
+  : > "$start_marker"
   run_id="${runtime##*.}-$owner"
   docker_bin=$(type -P docker || true)
   if [ -n "$docker_bin" ] && ! cp -p "${BASH_SOURCE[0]%/*}/nextflow-docker.sh" "$runtime/docker"; then
@@ -332,6 +337,8 @@ run_nextflow() {
   fi
   trap 'stop_nextflow 130' INT
   trap 'stop_nextflow 143' TERM
+  # A closed terminal: a write to it, or to a pipe whose reader it ended, would end this shell before Nextflow stops.
+  trap '[ -f /dev/fd/1 ] || exec >/dev/null; [ -f /dev/fd/2 ] || exec 2>/dev/null; stop_nextflow 129' HUP
   trap 'stop_nextflow 124' USR1
   # Bash job control assigns a separate process group even in a script,
   # on both Linux and macOS. Its group ID is the PID returned in $!.
@@ -346,7 +353,7 @@ run_nextflow() {
   else
     (
       set +m
-      watch_nextflow "$nextflow_pid" "$owner" "$log" "$started" "$limit" "$grace" "$runtime" "$run_id"
+      watch_nextflow "$nextflow_pid" "$owner" "$log" "$start_marker" "$limit" "$grace" "$runtime" "$run_id"
     ) &
     watchdog_pid=$!
   fi
@@ -365,7 +372,7 @@ run_nextflow() {
   done
   # Nextflow can catch SIGTERM or SIGINT and exit 1 after logging the signal.
   if (( stop == 0 )) && { (( rc > 128 )) ||
-    { (( rc != 0 )) && [ -f "$log" ] && [ "$log" -nt "$started" ] &&
+    { (( rc != 0 )) && [ -f "$log" ] && [ "$log" -nt "$start_marker" ] &&
       grep -qE ' - Session aborted -- Cause: SIG(INT|TERM|HUP|QUIT)$' "$log"; }; }; then
     driver_interrupted=1
     fence_nextflow_outputs
@@ -374,7 +381,7 @@ run_nextflow() {
     kill -TERM -- "-$watchdog_pid" 2>/dev/null || true
     wait "$watchdog_pid" 2>/dev/null || true
   fi
-  trap - INT TERM USR1
+  trap - INT TERM HUP USR1
   if (( stop != 0 || driver_interrupted )) || [ -f "$runtime/stalled" ]; then
     cleanup_nextflow_workers
     if (( stop == 0 && ! driver_interrupted )); then

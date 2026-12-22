@@ -1699,16 +1699,30 @@ pub fn bwa_index(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 
 // --- --pypgx-data -------------------------------------------------------------------
 
-/// `git ARGS` of the host (PATH as the install's environment has it): its
-/// stdout without trailing newlines when it exits 0.
-fn git(r: &Run, args: &[&str], quiet: bool, out: &mut dyn Write) -> Option<String> {
-    let _ = out.flush();
-    let _ = std::io::stdout().flush();
+/// The host's git (PATH as the install's environment has it). It never asks
+/// for a login. GitHub asks for one when a repository was deleted, renamed or
+/// made private, and git reads the answer from the terminal. The kernel stops
+/// it there, because og's children are in the background of the terminal, and
+/// setup hangs. An empty GIT_ASKPASS also turns off core.askPass and
+/// SSH_ASKPASS, whose window would wait for an answer.
+fn host_git(r: &Run) -> Command {
     let mut cmd = Command::new("git");
-    cmd.args(args).stdin(Stdio::null());
+    cmd.stdin(Stdio::null())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "");
     if let Some(path) = r.vars.get("PATH") {
         cmd.env("PATH", path);
     }
+    cmd
+}
+
+/// `git ARGS` of the host: its stdout without trailing newlines when it
+/// exits 0.
+fn git(r: &Run, args: &[&str], quiet: bool, out: &mut dyn Write) -> Option<String> {
+    let _ = out.flush();
+    let _ = std::io::stdout().flush();
+    let mut cmd = host_git(r);
+    cmd.args(args);
     if quiet {
         cmd.stderr(Stdio::null());
     }
@@ -1759,15 +1773,14 @@ pub fn pypgx_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let bundle = format!("{}/bundle", show(&st));
     let url = r.version("PYPGX_BUNDLE_URL");
     let _ = out.flush();
-    let mut clone = Command::new("git");
-    clone
-        .args(["clone", "--depth", "1", "--branch", &v, &url, &bundle])
-        .stdin(Stdio::null());
-    if let Some(path) = r.vars.get("PATH") {
-        clone.env("PATH", path);
-    }
+    let mut clone = host_git(r);
+    clone.args(["clone", "--depth", "1", "--branch", &v, &url, &bundle]);
     let _ = std::io::stdout().flush();
     if !child::status(&mut clone).is_ok_and(|s| s.success()) {
+        let _ = writeln!(
+            err,
+            "ERROR: git could not clone the PyPGx bundle {v} from {url}. If git could not read a username above, the server asked for a login: the repository may have been deleted, renamed or made private."
+        );
         return 1;
     }
     let head = git(r, &["-C", &bundle, "rev-parse", "HEAD"], false, out).unwrap_or_default();
