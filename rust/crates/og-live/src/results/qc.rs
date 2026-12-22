@@ -192,19 +192,18 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             ));
         }
         "variants" => {
-            let d = summary.section("variants").data;
-            out.facts(
-                d,
-                &[
-                    ("VCF records (PASS and filtered)", "total"),
-                    ("PASS records", "pass"),
-                ],
-            );
-            out.fact(
-                og_render::sections::variants::PASS_ALT_GT,
-                og_render::sections::variants::pass_alt_gt(summary)?,
-            );
-            out.facts(d, &[("SNP records", "snps"), ("Indel records", "indels")]);
+            // Step 03's calls, a chip file or a vendor VCF: the report's rows,
+            // no PASS count for a file nobody filtered (the card's title and
+            // caveat follow in mod.rs).
+            let sec = summary.section("variants");
+            let given = og_render::sections::variants::input(&sec)?;
+            for &(label, k) in og_render::sections::variants::rows(given) {
+                if k == "pass_alt_gt" {
+                    out.fact(label, og_render::sections::variants::pass_alt_gt(summary)?);
+                } else {
+                    out.facts(sec.data, &[(label, k)]);
+                }
+            }
             out.links = vec!["vep"];
         }
         _ => unreachable!(),

@@ -12,6 +12,9 @@
 # (run_manifest.tsv.tmp, the old name) must leave a manifest that is not
 # whole under the same overlap.
 #
+# The run input row (RUN_INPUT): vcf writes it, unset keeps it, reads clears
+# it.
+#
 # The run intervals row (INTERVALS, run-all.sh's --intervals): INTERVALS set
 # writes one row, its regions on one line with single spaces; INTERVALS unset,
 # blank, genome or chip (step 29's whole genome and CHIP genes) writes none. Then og summary collect reads the manifest the script
@@ -28,7 +31,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fails=0
 # The run intervals row comes from INTERVALS: only section 3 sets it.
-unset INTERVALS MODEL_TYPE
+unset INTERVALS MODEL_TYPE RUN_INPUT
 ok()  { echo "PASS $*"; }
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
 
@@ -124,6 +127,28 @@ if [ "$row" = "Annotations_Human_${pin} pinned, annotsv_annotations/ installed" 
   ok "an AnnotSV bundle in place: the row says installed"
 else
   bad "an AnnotSV bundle in place: annotsv_bundle row is '${row}'"
+fi
+
+# The run input row (RUN_INPUT, run-all.sh's samplesheet row): vcf writes
+# run input vcf once, a refresh without it keeps the row, and a run from reads
+# clears it, as Nextflow's HTML_REPORT writes it only for a VCF input.
+manifest_input() {
+  awk -F'\t' '$1 == "run" && $2 == "input" {print $3}' "${T}/model/s1/run_manifest.tsv"
+}
+if RUN_INPUT=vcf model_manifest && [ "$(manifest_input)" = vcf ]; then
+  ok "RUN_INPUT=vcf writes the run input row once"
+else
+  bad "RUN_INPUT=vcf did not write the run input row once: '$(manifest_input)'"
+fi
+if (unset RUN_INPUT; model_manifest) && [ "$(manifest_input)" = vcf ]; then
+  ok "a rewrite without RUN_INPUT preserves the run input row"
+else
+  bad "a rewrite without RUN_INPUT dropped the run input row"
+fi
+if RUN_INPUT=reads model_manifest && [ -z "$(manifest_input)" ]; then
+  ok "a run from reads clears the run input row"
+else
+  bad "a run from reads kept the run input row"
 fi
 
 # Pause a model-less refresh at its first image inspection. An explicit

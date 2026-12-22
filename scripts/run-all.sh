@@ -279,6 +279,7 @@ if [[ -e "$sentinel" || -L "$sentinel" ]]; then
 fi
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
 input_mode=${INPUT:-auto}
+RUN_INPUT=""  # vcf or reads once the samplesheet row is known: run_manifest.tsv's run input row
 SHEET="${S}/nextflow/samplesheet.csv"
 row="" input_files=() original_gvcf="" original_gvcf_index=""
 # Check an explicit input before replacing the previous run's status or samplesheet.
@@ -384,7 +385,7 @@ if [ -n "${FAMILIES:-}" ]; then
 fi
 mkdir -p "${S}/nextflow" "$LOG_DIR"
 write_run_manifest() {
-  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
+  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" RUN_INPUT="$RUN_INPUT" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
 }
 RUN_ALL_STATUS_DIR=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$RUN_ALL_STATUS_DIR/run_status.tsv"
@@ -689,6 +690,8 @@ keep_other_files() {
 }
 keep_other_files || exit 2
 NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
+# A row with a VCF, as main.nf marks it (vcf_input): og summary collect names a VCF whose header is not DeepVariant's a vendor VCF.
+RUN_INPUT=reads; [ -z "$fv" ] || RUN_INPUT=vcf
 if [ -n "$f1" ]; then
   echo "Starting from FASTQ: aligning and calling"
 elif [ -n "$fb" ] && [ -n "$fv" ]; then
