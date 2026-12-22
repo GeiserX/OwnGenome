@@ -1,0 +1,1 @@
+- Steps 37 (Y haplogroup) and 45 (Y-STR) stop when step 16's indexcov file holds several samples, and name them. They took the sex of its last row, which could be another person's. The couple screen's check of the same file now reads its lines as the sex reader does, so a bare carriage return cannot hide a second person.
