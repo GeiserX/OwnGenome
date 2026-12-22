@@ -406,6 +406,20 @@ pub struct DictRow {
     cells: Vec<String>,
 }
 
+/// The columns after the first one named `from` and before the last one named
+/// `to` that follows it, or up to the end when none does; none without `from`.
+pub fn between(names: &[String], from: &str, to: &str) -> std::ops::Range<usize> {
+    let start = names
+        .iter()
+        .position(|n| n == from)
+        .map_or(names.len(), |i| i + 1);
+    let end = names[start..]
+        .iter()
+        .rposition(|n| n == to)
+        .map_or(names.len(), |i| start + i);
+    start..end
+}
+
 impl DictRow {
     /// `row.get(key)` and `key in row` at once: `None` when the header has
     /// no such column; `Some(None)` when the row is too short to reach it
@@ -413,6 +427,24 @@ impl DictRow {
     pub fn get(&self, key: &str) -> Option<Option<&str>> {
         let k = *self.header.index.get(key)?;
         Some(self.cells.get(self.header.keys[k].1).map(String::as_str))
+    }
+
+    /// [`get`](Self::get) over every column but those [`between`] `from` and
+    /// `to`, found by position: a column in between of the same name, which
+    /// the dict could let win, never stands in for it. Among the other
+    /// columns of one name the last decides, as in the dict.
+    pub fn get_outside(&self, key: &str, from: &str, to: &str) -> Option<Option<&str>> {
+        let names = &self.header.names;
+        let skip = between(names, from, to);
+        let col = (0..names.len())
+            .rev()
+            .find(|c| !skip.contains(c) && names[*c] == key)?;
+        Some(self.cells.get(col).map(String::as_str))
+    }
+
+    /// The header cells as read, duplicates included (`fieldnames`).
+    pub fn names(&self) -> &[String] {
+        self.header.names()
     }
 
     /// The cells past the header's end, which Python keeps under the key
@@ -605,6 +637,48 @@ mod tests {
         assert_eq!(r[1].extra(), Some(&["4".to_owned()][..]));
         assert_eq!(r[2].get("b"), Some(None));
         assert_eq!(r[2].get("c"), None);
+    }
+
+    #[test]
+    fn get_outside_skips_only_the_columns_in_between() {
+        let row = |head: &str, cells: &str| -> DictRow {
+            DictReader::new(lines(&[head, cells]), '\t', Quoting::Minimal)
+                .map(Result::unwrap)
+                .next()
+                .unwrap()
+        };
+        fn get<'a>(r: &'a DictRow, k: &str) -> Option<Option<&'a str>> {
+            r.get_outside(k, "FORMAT", "MODE")
+        }
+        // Two samples, b and c, between FORMAT and MODE; c is a column after it too.
+        let r = row(
+            "a\tb\ta\tFORMAT\tb\tx\tMODE\tc\n",
+            "1\t2\t3\tGT\t4\t5\tfull\t6\n",
+        );
+        assert_eq!(r.names(), ["a", "b", "a", "FORMAT", "b", "x", "MODE", "c"]);
+        // The dict lets the later b win; by position the b outside is read.
+        assert_eq!(r.get("b"), Some(Some("4")));
+        assert_eq!(get(&r, "b"), Some(Some("2")));
+        // Outside, the last of one name decides, as in the dict.
+        assert_eq!(get(&r, "a"), Some(Some("3")));
+        // Columns after the block are read, and a name only in it is none.
+        assert_eq!(get(&r, "c"), Some(Some("6")));
+        assert_eq!(get(&r, "MODE"), Some(Some("full")));
+        assert_eq!(get(&r, "x"), None);
+        // A sample named like the end column: the last one ends the block.
+        let r = row("a\tFORMAT\tMODE\tMODE\tc\n", "1\tGT\t0/1\tfull\t6\n");
+        assert_eq!(between(r.names(), "FORMAT", "MODE"), 2..3);
+        assert_eq!(get(&r, "MODE"), Some(Some("full")));
+        // No sample, no end column, no start column.
+        let r = row("FORMAT\tMODE\tc\n", "GT\tfull\t6\n");
+        assert!(between(r.names(), "FORMAT", "MODE").is_empty());
+        let r = row("b\tFORMAT\tb\tc\n", "1\tGT\t2\t3\n");
+        assert_eq!((get(&r, "b"), get(&r, "c")), (Some(Some("1")), None));
+        let r = row("b\tMODE\tb\n", "1\tfull\t2\n");
+        assert_eq!(get(&r, "b"), r.get("b"));
+        // A row cut short reads None.
+        let r = row("a\tb\tFORMAT\n", "1\n");
+        assert_eq!(get(&r, "b"), Some(None));
     }
 
     #[test]
