@@ -655,8 +655,30 @@ pub fn cyp2d6_band(score: f64) -> &'static str {
     }
 }
 
-/// The scope line of every medication screen that names a drug.
+/// The scope line of a medication screen whose table lists strong CYP3A
+/// inhibitors only, as the shipped one does.
 pub const CYP3A_MODERATE_NOT_CHECKED: &str = "  Moderate CYP3A inhibitors (such as fluconazole, diltiazem, verapamil and erythromycin) are not in the table: CYP3A4 and CYP3A5 were checked for strong inhibitors only.";
+
+/// What the screen checked CYP3A4 and CYP3A5 for, by the strengths of their
+/// rows in the table that was read (`--inhibitors` can name another one).
+fn cyp3a_scope(inhibitors: &Inhibitors) -> String {
+    let strengths: BTreeSet<String> = inhibitors
+        .iter()
+        .filter(|((_, gene), _)| gene.starts_with("CYP3A"))
+        .map(|(_, i)| lower(&i.strength))
+        .collect();
+    let strengths: Vec<&str> = strengths.iter().map(String::as_str).collect();
+    match strengths[..] {
+        ["strong"] => CYP3A_MODERATE_NOT_CHECKED.to_owned(),
+        [] => {
+            "  The table lists no CYP3A inhibitor: CYP3A4 and CYP3A5 were not checked.".to_owned()
+        }
+        _ => format!(
+            "  CYP3A4 and CYP3A5 were checked only for the CYP3A inhibitors in the table ({}). Another drug can still inhibit them.",
+            strengths.join(", ")
+        ),
+    }
+}
 
 /// The Phenoconverted_phenotype column of each gene the list touches, and
 /// the section's lines.
@@ -895,11 +917,12 @@ pub fn phenoconversion(
             ));
         }
     }
-    // The table holds strong CYP3A inhibitors only (the FDA gives no
-    // separate CYP3A5 strength): say so, so silence on CYP3A4 and CYP3A5
-    // for a drug such as fluconazole is not read as no effect.
+    // The shipped table holds strong CYP3A inhibitors only (the FDA gives
+    // no separate CYP3A5 strength): say what was checked, so silence on
+    // CYP3A4 and CYP3A5 for a drug such as fluconazole is not read as no
+    // effect.
     if !names.is_empty() {
-        lines.push(CYP3A_MODERATE_NOT_CHECKED.to_owned());
+        lines.push(cyp3a_scope(inhibitors));
     }
     if !unknown.is_empty() {
         lines.push(format!(

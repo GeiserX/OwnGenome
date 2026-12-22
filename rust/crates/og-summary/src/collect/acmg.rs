@@ -1762,7 +1762,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     .call_evidence()
                     .map(|reason| {
                         if reason == og_clinvar::ARRAY_REVIEW {
-                            reason.to_owned()
+                            cdna.get(&key).map_or_else(
+                                || reason.to_owned(),
+                                |flag| super::clinvar::with_cdna_reason(reason, flag),
+                            )
                         } else {
                             unverified
                                 .get(&key)

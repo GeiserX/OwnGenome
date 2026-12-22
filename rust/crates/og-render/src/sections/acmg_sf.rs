@@ -72,6 +72,10 @@ pub fn high_apart(sf: &D<'_>) -> Result<String, Malformed> {
     })
 }
 
+/// The mark of a stop-gain or frameshift in the transcript's last exon.
+const LAST_EXON: &str = "in the last exon: it may escape nonsense-mediated decay, so loss of \
+    function is not certain";
+
 /// The marks of one HIGH-impact record (unknown frequency, weak call), each
 /// after `lead`; `""` for a rare record with a sound call.
 pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
@@ -97,11 +101,7 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
         marks.push("alternate allele observed with an unread copy".to_owned());
     }
     if x.flag("last_exon")? {
-        marks.push(
-            "in the last exon: it may escape nonsense-mediated decay, so loss of function is not \
-             certain"
-                .to_owned(),
-        );
+        marks.push(LAST_EXON.to_owned());
     }
     if marks.is_empty() {
         return Ok(String::new());
@@ -449,6 +449,11 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
             let reason = match x.opt("mechanism_note")? {
                 Some(note) => format!("{reason}; {}", note.text()?),
                 None => reason,
+            };
+            let reason = if x.flag("last_exon")? {
+                format!("{reason}; {LAST_EXON}")
+            } else {
+                reason
             };
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {

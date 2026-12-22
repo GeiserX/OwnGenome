@@ -136,6 +136,39 @@ fn malformed_gzip_is_unreadable_and_plain_text_with_a_gz_suffix_is_readable() {
     expect(data(&d.collect(), "variants"), "total", "1");
 }
 
+/// A HIGH-impact record of a genotyping array whose allele the cDNA read
+/// check flagged is held for both reasons, with the read counts. Without a
+/// flag it keeps the array reason alone.
+#[test]
+fn an_array_high_impact_record_keeps_the_cdna_evidence() {
+    const ARRAY: &str = "Genotyping array call. Confirm with clinical testing";
+    let d = Sample::new("array-high-cdna", "S");
+    d.put(
+        CLINVAR,
+        format!("{VCF}chr13\t32340300\t1\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"),
+    );
+    let header = VCF.replacen("#CHROM", "##PGP_SOURCE=genotyping_array\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|MAX_AF\">\n#CHROM", 1);
+    d.gzip(CLINICAL_VCF, &format!("{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15\n"));
+    let evidence = |d: &Sample| {
+        let summary = d.collect();
+        let sf = at(data(&summary, "clinical"), "acmg_sf");
+        ["high_impact", "not_reported"]
+            .iter()
+            .flat_map(|k| array(sf, k))
+            .find(|x| matches!(x, Value::Object(o) if o.contains_key("consequence")))
+            .map(|x| string(x, "call_evidence").to_owned())
+            .expect("the HIGH-impact record")
+    };
+    assert_eq!(evidence(&d), ARRAY);
+    d.put("clinvar/S_clinvar_cdna_check.tsv", "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\nchr13\t32340300\tG\tA\t9\t8\t11\t0\tflagged\tpossible cDNA/transgene contamination: check the reads\n");
+    let both = evidence(&d);
+    assert!(
+        both.starts_with("Genotyping array call. The cDNA read check flagged this allele"),
+        "{both}"
+    );
+    assert!(both.contains("8 of the 9 reads"), "{both}");
+}
+
 #[test]
 fn clinvar_cdna_checks_match_the_exact_allele() {
     let d = Sample::new("cdna-join", "S");
