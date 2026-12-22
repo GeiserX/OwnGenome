@@ -48,7 +48,10 @@
   // Step 38 stops at a check that fails, so what else the folder holds is from an earlier run.
   var UNCHECKED = 'The inherited stretches, candidates and shared segments here are from an earlier run or were never checked.';
   function uncheckedNote(f) {
-    return f.state.check && f.state.check.refused ? el('p', { 'class': 'lines', 'data-unchecked': '1' }, el('b', {}, '⚑ ' + UNCHECKED)) : null;
+    if (!f.state.check || !f.state.check.refused) { return null; }
+    var p = el('p', { 'class': 'lines', 'data-unchecked': '1' });
+    add(p, el('b', {}, '⚑ ' + UNCHECKED));
+    return p;
   }
   // The family's lead: what the screen, the relationship check and the children say, in plain words.
   function lead(f) {
@@ -243,9 +246,9 @@
   function related(f) {
     var s = section('Who is related how', 'related');
     var rel = f.relationships || [], ibd = f.ibd_pairs || [];
-    if (!rel.length && !ibd.length) { add(s, el('p', { 'class': 'dim' }, 'Not run yet (step 38).')); return s; }
-    if (uncheckedNote(f)) { add(s, uncheckedNote(f)); }
     var sexes = (f.state.check || {}).sex || [];
+    if (!rel.length && !ibd.length && !sexes.length) { add(s, el('p', { 'class': 'dim' }, 'Not run yet (step 38).')); return s; }
+    if (uncheckedNote(f)) { add(s, uncheckedNote(f)); }
     if (sexes.length) {
       var sl = el('ul', { 'class': 'lines' });
       sexes.forEach(function (r) {
@@ -253,6 +256,8 @@
       });
       add(s, sl);
     }
+    // With a child's report closed, no pair may be left beside an open member's sex result.
+    if (!rel.length && !ibd.length) { return s; }
     var byRel = {}, byIbd = {}, names = [];
     function seen(n) { if (names.indexOf(n) < 0) { names.push(n); } }
     rel.forEach(function (r) { byRel[pairKey(r.sample_a, r.sample_b)] = r; seen(r.sample_a); seen(r.sample_b); });
