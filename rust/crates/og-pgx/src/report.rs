@@ -6,7 +6,7 @@
 //! A field of an unexpected JSON type reads as missing, where the Python
 //! stopped with a traceback.
 
-use crate::status::{Status, is_non_normal, is_normal};
+use crate::status::{Status, UNCLEAR, is_non_normal, is_normal};
 use pycompat::json::Value;
 use pycompat::text::{lower, strip};
 use pycompat::value::{py_str, truthy};
@@ -129,7 +129,9 @@ impl GeneCall {
     }
 
     pub fn status(&self) -> Status {
-        if !self.called {
+        if self.outside && !self.called && self.phenotype.starts_with(UNCLEAR) {
+            Status::Unclear
+        } else if !self.called {
             Status::NotCalled
         } else if self.ambiguous() {
             Status::Ambiguous
@@ -216,6 +218,10 @@ fn one_diplotype(dip: &Value) -> (String, String, bool) {
             }
         }
     };
+    // An outside call with a phenotype and no allele has the phenotype as its
+    // label: an unclear result names no diplotype.
+    let unclear = names.is_empty() && label.starts_with(UNCLEAR);
+    let label = if unclear { "Unknown".to_owned() } else { label };
     let called = if names.is_empty() {
         !lower(&label).starts_with("unknown")
     } else {

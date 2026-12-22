@@ -26,6 +26,11 @@
 //! contradiction when its AF is known and below the floor. At the floor or
 //! above, without an AF, or with an unknown status of its own, it is.
 //!
+//! An increased-risk allele held back by its own site is not left as a bare
+//! No Result: PharmCAT gets a line with no allele, whose phenotype is the
+//! sentence of [`unclear`]. PharmCAT copies it to its reports and gives no
+//! drug recommendation for it, and step 27 reads it as `unclear`.
+//!
 //! `--outside` (step 36's calls) is copied to `--out` without its MT-RNR1
 //! line, and the call is added. The summary goes to stdout. Exit 2 when
 //! the jar has no MT-RNR1 definitions or an input cannot be read.
@@ -439,6 +444,43 @@ impl fmt::Display for Held {
     }
 }
 
+/// What is known of the other change that holds an increased-risk allele
+/// back at its own site. The strongest evidence comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Other {
+    /// It passed too.
+    Passed,
+    Filtered,
+    /// Its own filter status is unknown.
+    Unresolved,
+}
+
+impl Other {
+    fn of(filter: &str) -> Other {
+        match filter {
+            "PASS" => Other::Passed,
+            UNRESOLVED_FILTER => Other::Unresolved,
+            _ => Other::Filtered,
+        }
+    }
+}
+
+/// What the reports say of an increased-risk allele that passed and is held
+/// back by another change at its position. `og-pgx` finds it by its first
+/// two words.
+pub fn unclear(allele: &str, other: Other) -> String {
+    let why = match other {
+        Other::Passed => "another change at the same position was called too",
+        Other::Filtered => "another change at the same position was filtered out",
+        Other::Unresolved => {
+            "it is not known whether another change at the same position passed the checks"
+        }
+    };
+    format!(
+        "Result unclear. {allele} was called and passed the checks, but {why}. This variant raises the risk of hearing loss from aminoglycoside antibiotics. See the mitochondrial report, and have it confirmed before such an antibiotic is used."
+    )
+}
+
 /// A named allele at or above the floor.
 #[derive(Debug, Clone, PartialEq, PartialOrd)]
 struct Called {
@@ -469,6 +511,20 @@ pub fn decide(
     depth: Option<&HashMap<i128, i128>>,
     min_depth: i128,
 ) -> (Option<String>, Vec<String>) {
+    let (call, _, lines) = decide_or_unclear(recs, n_pass, a, min_af, depth, min_depth);
+    (call, lines)
+}
+
+/// [`decide`] and, without a call, the increased-risk allele that passed and
+/// is held back by another change at its own site.
+pub fn decide_or_unclear(
+    recs: &[Rec],
+    n_pass: usize,
+    a: &Alleles,
+    min_af: f64,
+    depth: Option<&HashMap<i128, i128>>,
+    min_depth: i128,
+) -> (Option<String>, Option<(String, Other)>, Vec<String>) {
     let named: BTreeSet<i128> = a.snv.keys().map(|k| k.0).collect();
     let mut calls: Vec<Called> = Vec::new();
     let mut held: Vec<Held> = Vec::new();
@@ -509,7 +565,7 @@ pub fn decide(
                 let trace =
                     matches!(reason, Held::Filtered { .. }) && r.af.is_some_and(|af| af < min_af);
                 if !trace {
-                    conflicts.push((r.pos..=r.pos, held.len()));
+                    conflicts.push((r.pos..=r.pos, held.len(), Other::of(&r.filter)));
                 }
                 held.push(reason);
                 continue;
@@ -543,7 +599,7 @@ pub fn decide(
                 }
             };
             if !matches!(reason, Held::BelowFloor { .. }) {
-                conflicts.push((r.pos..=r.pos, held.len()));
+                conflicts.push((r.pos..=r.pos, held.len(), Other::of(&r.filter)));
             }
             held.push(reason);
             continue;
@@ -566,7 +622,7 @@ pub fn decide(
             .min();
         if let Some(&pos) = near {
             let mnv = crate::chars(&r.ref_) == crate::chars(&r.alt);
-            conflicts.push((start..=end, held.len()));
+            conflicts.push((start..=end, held.len(), Other::of(&r.filter)));
             held.push(Held::Near { shown, pos, mnv });
         }
     }
@@ -575,7 +631,7 @@ pub fn decide(
         lines.push(format!(
             "the chrM call set has no PASS record (chrM not sequenced or not called): no {GENE} call passed, it stays No Result"
         ));
-        return (None, lines);
+        return (None, None, lines);
     }
     // A passing increased-risk allele establishes risk despite uncertainty
     // elsewhere. Incomplete evidence cannot establish normal risk.
@@ -583,7 +639,7 @@ pub fn decide(
     let best = calls.iter().position(|c| {
         held.is_empty()
             || (c.rank == Rank::Increased
-                && !conflicts.iter().any(|(range, _)| range.contains(&c.pos)))
+                && !conflicts.iter().any(|(range, _, _)| range.contains(&c.pos)))
     });
     if !held.is_empty() && best.is_none() {
         for c in &calls {
@@ -596,7 +652,7 @@ pub fn decide(
                     c.rank != Rank::Increased
                         || conflicts
                             .iter()
-                            .any(|(range, by)| by == i && range.contains(&c.pos))
+                            .any(|(range, by, _)| by == i && range.contains(&c.pos))
                 })
                 .map(|(_, h)| h.to_string())
                 .collect();
@@ -607,10 +663,24 @@ pub fn decide(
             ));
         }
         lines.extend(held.iter().map(|h| format!("held back: {h}")));
-        lines.push(format!(
-            "no {GENE} call passed to PharmCAT: it stays No Result; read the records above in the chrM call set"
-        ));
-        return (None, lines);
+        let unclear = calls
+            .iter()
+            .filter(|c| c.rank == Rank::Increased)
+            .find_map(|c| {
+                let at = conflicts
+                    .iter()
+                    .filter(|(range, _, _)| range.contains(&c.pos));
+                Some((c.name.clone(), at.map(|(_, _, other)| *other).min()?))
+            });
+        lines.push(match &unclear {
+            Some((name, _)) => format!(
+                "{GENE} passed to PharmCAT as an unclear result for {name}, with no allele: no drug recommendation follows from it; read the records above in the chrM call set"
+            ),
+            None => format!(
+                "no {GENE} call passed to PharmCAT: it stays No Result; read the records above in the chrM call set"
+            ),
+        });
+        return (None, unclear, lines);
     }
     if let Some(best) = best {
         let best = calls.remove(best);
@@ -637,19 +707,19 @@ pub fn decide(
             ));
         }
         lines.extend(held.iter().map(|h| format!("not passed: {h}")));
-        return (Some(best.name), lines);
+        return (Some(best.name), None, lines);
     }
     if !a.has_reference {
         lines.push(format!(
             "no named {GENE} allele, and PharmCAT's definitions have no Reference: no call passed"
         ));
-        return (None, lines);
+        return (None, None, lines);
     }
     let Some(depth) = depth else {
         lines.push(format!(
             "no named {GENE} allele is called, but there is no read depth to show its positions were covered (no BAM): Reference not passed, {GENE} stays No Result"
         ));
-        return (None, lines);
+        return (None, None, lines);
     };
     let positions: BTreeSet<i128> = named.iter().chain(&a.other).copied().collect();
     let at = |p: &i128| depth.get(p).copied().unwrap_or(0);
@@ -673,7 +743,7 @@ pub fn decide(
             low.len(),
             positions.len()
         ));
-        return (None, lines);
+        return (None, None, lines);
     }
     let lowest = positions.iter().map(at).min().unwrap_or(0);
     lines.push(format!(
@@ -681,7 +751,7 @@ pub fn decide(
         a.snv.len(),
         positions.len()
     ));
-    (Some("Reference".to_owned()), lines)
+    (Some("Reference".to_owned()), None, lines)
 }
 
 /// The options of one run.
@@ -703,7 +773,7 @@ fn merge(o: &Opts) -> Result<(), Die> {
     let alleles = read_alleles(&o.jar)?;
     let (recs, n_pass) = read_chrm(&o.mito)?;
     let depth = o.depth.as_deref().map(read_depth).transpose()?;
-    let (call, lines) = decide(
+    let (call, held_back, lines) = decide_or_unclear(
         &recs,
         n_pass,
         &alleles,
@@ -744,6 +814,9 @@ fn merge(o: &Opts) -> Result<(), Die> {
     }
     if let Some(c) = call {
         out.push_str(&format!("{GENE}\t{c}\n"));
+    } else if let Some((allele, other)) = held_back {
+        // No allele, and the sentence as the phenotype.
+        out.push_str(&format!("{GENE}\t\t{}\n", unclear(&allele, other)));
     }
     let write = || -> io::Result<()> {
         let mut f = og_io::AtomicFile::create(&o.out)?;

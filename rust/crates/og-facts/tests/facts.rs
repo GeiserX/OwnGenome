@@ -4566,3 +4566,36 @@ fn an_orf_gene_is_left_out_by_name_and_the_rest_is_exported() {
         b.warnings
     );
 }
+
+#[test]
+fn an_unclear_mt_rnr1_result_is_an_unconfirmed_no_call_never_no_finding() {
+    let why = "Result unclear. m.1555A>G was called and passed the checks, but another change at the same position was filtered out. This variant raises the risk of hearing loss from aminoglycoside antibiotics. See the mitochondrial report, and have it confirmed before such an antibiotic is used.";
+    let old = r#"{"gene":"MT-RNR1","#;
+    let sections = full_sections();
+    let at = sections.find(old).expect("the fixture has MT-RNR1");
+    let end = at + sections[at..].find('}').unwrap() + 1;
+    let row = format!(
+        r#"{{"gene":"MT-RNR1","diplotype":"Unknown","phenotype":"{why}","status":"unclear"}}"#
+    );
+    let (b, _) = run(
+        "pgx-unclear",
+        &format!("{}{row}{}", &sections[..at], &sections[end..]),
+    );
+    // A reader that asks for the facts of a drug's gene gets one, with the
+    // whole sentence, and no call, phenotype or guidance.
+    let found = fact(&b, "pgx", "MT-RNR1");
+    assert_eq!(found.len(), 1, "{:?}", facts(&b));
+    let f = found[0];
+    assert_eq!(st(f, &["value", "call_state"]), "no_call", "{f:?}");
+    assert_eq!(st(f, &["confidence", "level"]), "unconfirmed", "{f:?}");
+    assert_eq!(st(f, &["confidence", "basis"]), why, "{f:?}");
+    assert_eq!(st(f, &["summary"]), format!("MT-RNR1: {why}"), "{f:?}");
+    for key in ["diplotype", "phenotype"] {
+        assert!(get(f, &["value", key]).is_none(), "{key}: {f:?}");
+    }
+    assert!(arr(f, "drug_guidance").is_empty(), "{f:?}");
+    // The coverage map says partial, with the same sentence, never assessed.
+    let row = coverage(&b, "MT-RNR1")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert_eq!(st(row, &["note"]), why, "{row:?}");
+}

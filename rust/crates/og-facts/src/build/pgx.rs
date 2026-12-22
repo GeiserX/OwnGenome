@@ -212,6 +212,18 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             );
             continue;
         }
+        // Step 07 held an increased-risk MT-RNR1 allele back. The fact says so
+        // in its sentence: no call, unconfirmed, and the gene is partial. A
+        // coverage row alone would not do, as a reader that looks for the
+        // facts of a drug's genes can take a partial gene without one for a
+        // gene with no finding.
+        let unclear = status == "unclear";
+        if unclear {
+            diplotype.clear();
+            (conf, basis) = ("unconfirmed", phenotype.clone());
+            ctx.warn(format!("{gene}: {phenotype}"));
+            ctx.left_out.push((gene.to_owned(), phenotype.clone()));
+        }
         // Step 27 marks a called gene incomplete when its call rests on
         // positions PharmCAT never read and its phenotype names no changed
         // function: a normal call there is not proven, so no call goes in,
@@ -297,8 +309,10 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         if PHENOTYPE_PLACEHOLDERS.contains(&phenotype.trim().to_lowercase().as_str()) {
             phenotype.clear();
         }
-        let pheno_ok = term_ok(&phenotype, Some(gene));
-        if pheno_ok {
+        let pheno_ok = !unclear && term_ok(&phenotype, Some(gene));
+        if unclear {
+            // The sentence is no phenotype: it is the summary.
+        } else if pheno_ok {
             put(&mut value, "phenotype", s(&phenotype));
         } else if !phenotype.is_empty() {
             ctx.warn(format!(
@@ -417,7 +431,11 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         put(
             &mut fact,
             "summary",
-            s(&clean_text(&format!("{gene} {what}."))),
+            s(&clean_text(&if unclear {
+                format!("{gene}: {phenotype}")
+            } else {
+                format!("{gene} {what}.")
+            })),
         );
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));

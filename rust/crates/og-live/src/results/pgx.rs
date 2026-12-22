@@ -40,6 +40,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     out.fact(pgx::CPIC_INCOMPLETE_LABEL, cell(incomplete));
                     out.attention = true;
                 }
+                if array(d, "genes")?
+                    .iter()
+                    .any(|g| string(g, "status") == "unclear")
+                {
+                    out.attention = true;
+                }
                 let rows = array(d, "genes")?
                     .iter()
                     .map(|g| {
@@ -162,13 +168,31 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
             let status = string(g, "status");
-            if !matches!(status, "non-normal" | "ambiguous" | "incomplete") {
+            if !matches!(
+                status,
+                "non-normal" | "ambiguous" | "incomplete" | "unclear"
+            ) {
                 return Ok(None);
             }
             let gene = val(g, "gene");
             let name = text(gene);
             let diplotype = text(val(g, "diplotype"));
             let phenotype = text(val(g, "phenotype"));
+            if status == "unclear" {
+                // Step 07 passed no allele: its sentence is the whole result.
+                return Ok(Some(
+                    Finding::new(
+                        Level::Medicine,
+                        "cpic",
+                        &["pgx", &text_or_null(gene)],
+                        format!("{name}: result unclear"),
+                        phenotype,
+                    )
+                    .gene(gene)
+                    .detail(name)
+                    .evidence_fields(g, &[("Status", "status")]),
+                ));
+            }
             if status == "incomplete" {
                 // Step 27 left its drug guidance out: the call rests on
                 // allele-defining positions PharmCAT never read. The heading
