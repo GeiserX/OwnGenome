@@ -11,7 +11,8 @@
 # Skip with: SKIP_TRIM=true
 # The alignment step (02-alignment.sh) auto-detects trimmed FASTQs.
 # R1 and R2 must hold the same number of records, or the step stops and keeps
-# no trimmed pair (READ_COUNT_CHECK=warn goes on with a warning).
+# no trimmed pair (READ_COUNT_CHECK=warn goes on with a warning). A pair kept
+# that way is judged again, by the setting of the run that reads it.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -49,10 +50,13 @@ done
 # or a pair trimmed before that record existed, is trimmed again. fastp writes
 # into fastq_trimmed.part/, renamed to fastq_trimmed/ only when it finished,
 # so a run that was killed leaves no half-written FASTQ for step 02 to align.
+# The records of the raw R1 and R2 are kept beside the stamp, and a pair kept
+# under READ_COUNT_CHECK=warn is reused only under it (trimmed_mates_check).
 STAMP="${OUTPUT_DIR}/${SAMPLE}_fastp_inputs.tsv"
 if [ -s "${OUTPUT_DIR}/${SAMPLE}_R1.fastq.gz" ] && [ -s "${OUTPUT_DIR}/${SAMPLE}_R2.fastq.gz" ] \
    && [ -s "${OUTPUT_DIR}/${SAMPLE}_fastp.json" ]; then
   if trimmed_reads_current "$SAMPLE_DIR" "$SAMPLE"; then
+    trimmed_mates_check "$SAMPLE_DIR" "$SAMPLE" || exit 1
     echo "Trimmed FASTQs of these raw reads already exist in ${OUTPUT_DIR}/, skipping."
     echo "Delete them to re-run: rm -rf ${OUTPUT_DIR}"
     exit 0
@@ -144,6 +148,7 @@ case "$rc" in
      [ ! -d "$OUTPUT_DIR" ] || echo "  The earlier ${OUTPUT_DIR}/ is left as it was." >&2
      exit 1 ;;
 esac
+printf '%s\t%s\n' "${R1##*/}" "$N1" "${R2##*/}" "$N2" > "${PART_DIR}/${SAMPLE}_raw_records.tsv"
 
 rm -rf "$OUTPUT_DIR"
 mv "$PART_DIR" "$OUTPUT_DIR"
