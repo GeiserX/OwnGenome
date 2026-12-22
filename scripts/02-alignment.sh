@@ -33,6 +33,8 @@ SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 # was replaced, the old trimmed pair would give a BAM of the old reads.
 if [ -n "${FASTQ_SUBDIR:-}" ]; then
   echo "Using explicit FASTQ_SUBDIR=${FASTQ_SUBDIR}."
+  # The same pair named by hand can lack the same reads.
+  if [ "${FASTQ_SUBDIR%/}" = fastq_trimmed ]; then trimmed_mates_check "$SAMPLE_DIR" "$SAMPLE" || exit 1; fi
 elif [ -f "${SAMPLE_DIR}/fastq_trimmed/${SAMPLE}_R1.fastq.gz" ] && [ -f "${SAMPLE_DIR}/fastq_trimmed/${SAMPLE}_R2.fastq.gz" ]; then
   trimmed_reads_usable "$SAMPLE_DIR" "$SAMPLE" || exit 1
   FASTQ_SUBDIR="fastq_trimmed"

@@ -1,0 +1,1 @@
+- Steps 02 and 02a now also check the raw read counts behind `fastq_trimmed/` when `FASTQ_SUBDIR=fastq_trimmed` is set by hand. A trimmed pair whose raw R1 and R2 held different numbers of records was aligned that way with no warning.
