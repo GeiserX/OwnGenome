@@ -528,6 +528,14 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 2. Confirm the size and repeat sequence clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1275/",
         ),
+        // GeneReviews' table of variants: 12-44 normal, 45-59 intermediate,
+        // 60-86 full penetrance. The chapter's text says "~60": the smallest
+        // full-penetrance allele is not well defined.
+        "ATXN3" => (
+            60,
+            "This is in the full-penetrance size range for spinocerebellar ataxia type 3 (Machado-Joseph disease) and needs a clinical test to confirm it.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1196/",
+        ),
         "ATXN7" => (
             37,
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 7. Confirm the repeat size clinically.",
