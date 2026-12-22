@@ -36,7 +36,9 @@
     none and the BAM has 20 reads or more (samtools depth, MAPQ and base
     quality 20) at every position PharmCAT names an allele at; no line, with
     the reason in the task log, for a named allele below AF 0.05 (when no
-    other is called) or filtered, or a position without that depth.
+    other is called) or filtered, or a position without that depth. A task's
+    cache key does not cover the og program, only this script's text: change
+    the text with the MT-RNR1 rule, or a resumed run keeps the old result.
 
     The jar's built-in logback.xml writes pharmcat.log into the working
     directory. A task runs in its own writable work directory, so the log
@@ -152,7 +154,7 @@ process PHARMCAT {
 
     OUTSIDE="${outside}" FROM=PGX_CONSENSUS
     if [ -n "${mito}" ] && [ -s "${mito}" ]; then
-        echo "chrM calls (MITO_VARIANTS): ${mito}"
+        echo "chrM calls (MITO_VARIANTS): ${mito} (a filtered trace below AF 0.05 does not hold an MT-RNR1 allele back)"
         MERGE=(--mito "${mito}")
         if [ -n "\${OUTSIDE}" ] && [ -s "\${OUTSIDE}" ]; then MERGE+=(--outside "\${OUTSIDE}"); fi
         if [ -n "${bam_file}" ]; then
