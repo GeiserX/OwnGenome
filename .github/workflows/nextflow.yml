@@ -23,7 +23,8 @@ jobs:
   # Two Nextflow lines, both accepted by the manifest's nextflowVersion:
   # "pinned" is NEXTFLOW_VERSION from versions.env, the release the pipeline
   # is validated with; "26.10" is the newest 26.10.x release, so a new patch
-  # release that breaks the pipeline turns the monthly run red.
+  # release that breaks the pipeline turns the monthly run red. The pinned leg
+  # also runs every stub on the oldest release nextflowVersion accepts.
   nextflow:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) }}
     name: nextflow (${{ matrix.line }})
@@ -250,6 +251,28 @@ jobs:
           done < <(find "${RUNNER_TEMP}/test-work" -name .command.run)
           echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, option errors: ${bad}"
           [ "$total" -gt 1 ] && [ "$cyrius" -eq 0 ] && [ "$bad" -eq 0 ]
+
+      # The oldest release the manifest accepts, read from the manifest, so the two
+      # cannot drift apart. nextflow.config names it again for releases that compile
+      # main.nf before they read the manifest. Before the all-tools run below, whose
+      # -resume must find that run as the last one in this folder.
+      - name: Stub run on the oldest Nextflow the manifest accepts
+        if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
+        timeout-minutes: 10
+        run: |
+          min=$(sed -n "s/^ *nextflowVersion *= *'!>=\([0-9.]*\)'\$/\1/p" nextflow.config)
+          [ -n "$min" ] || { echo "FAIL: found no '!>=' version in the manifest"; exit 1; }
+          grep -F "matches('>=${min}')" nextflow.config | grep -qF "needs Nextflow ${min} or newer" \
+            || { echo "FAIL: the mainScript line of nextflow.config names another version than ${min}"; exit 1; }
+          rc=0
+          NXF_VER=$min nextflow run main.nf -profile test_all -stub -ansi-log false --outdir "${RUNNER_TEMP}/oldest" \
+            -work-dir "${RUNNER_TEMP}/oldest-work" --pedigree assets/stub/pedigree.tsv \
+            --hpo HP:0001250 --exomiser_proband stub_sample --exomiser_data assets/stub/db \
+            --mito_clinvar assets/stub/db/clinvar.vcf.gz > "${RUNNER_TEMP}/oldest.log" 2>&1 || rc=$?
+          cat "${RUNNER_TEMP}/oldest.log"
+          [ "$rc" -eq 0 ] || { echo "FAIL: the pipeline does not run on Nextflow ${min} (exit ${rc})"; exit 1; }
+          grep -qF "version ${min}" "${RUNNER_TEMP}/oldest.log" || { echo "FAIL: this was not Nextflow ${min}"; exit 1; }
+          rm -rf "${RUNNER_TEMP}/oldest" "${RUNNER_TEMP}/oldest-work"
 
       # Every tool with no container engine: the stubs only touch files. Each
       # process writes the tag of the image Nextflow gave it (task.container)

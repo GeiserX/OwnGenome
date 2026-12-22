@@ -34,7 +34,7 @@ table="${GENOME_DIR}/reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_B
 gzip -t "$table" && gzip -dc "$table" | sha256sum
 ```
 
-Three pins are floors, not versions that drift: Node 24 in `renovate-dry-run.yml`, Java 17 in the workflows that run Nextflow, and `manifest.nextflowVersion` in `nextflow.config`. Nothing proposes a bump for them, on purpose.
+Three pins are floors, not versions that drift: Node 24 in `renovate-dry-run.yml`, Java 17 in the workflows that run Nextflow, and `manifest.nextflowVersion` in `nextflow.config`. Nothing proposes a bump for them, on purpose. To raise the Nextflow floor, change it in `nextflowVersion` and in the `mainScript` line of the same block: `nextflow.yml` fails when the two differ, and runs the pipeline's stubs on exactly that release.
 
 Renovate runs only its regex managers ([`renovate.json`](https://github.com/GeiserX/OwnGenome/blob/main/renovate.json)), so it never touches what Dependabot owns ([`.github/dependabot.yml`](https://github.com/GeiserX/OwnGenome/blob/main/.github/dependabot.yml)).
 
