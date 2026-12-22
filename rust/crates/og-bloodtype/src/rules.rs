@@ -22,6 +22,9 @@ pub const NOT_ASSESSED: &str = "not assessed";
 /// or on both.
 const POSSIBLE_LOSS: &str = "possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both";
 
+/// The note of one SMIM1 null copy: the antigen reads present, but weak.
+const VEL_ONE_NULL: &str = "one SMIM1 null copy: Vel expression is often weak and some serology types it Vel-negative; the SMIM1 expression variant rs1175550 is not read; the confidence is capped at medium for the expression, not the genotype";
+
 /// The note of a system read from null rows, while the antigen reads present.
 const NULL_LIMIT: &str = "a null allele the table does not hold (one of two or more variants, or a large deletion) goes unseen";
 /// The note of a red cell system read from its antigen markers with no null
@@ -1018,8 +1021,17 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
     }
     let mut used = used;
     let mut extra = nc.extra.clone();
-    let mut phenotype = if n >= 2 { ns.minus } else { ns.plus };
-    let mut cap = false;
+    // One SMIM1 null copy often makes weak Vel (Vel+w), which some
+    // serology types as Vel-negative.
+    let vel_weak = ns.system == "Vel" && n == 1;
+    let mut phenotype = if n >= 2 {
+        ns.minus
+    } else if vel_weak {
+        "Vel+ (often weak, Vel+w)"
+    } else {
+        ns.plus
+    };
+    let mut cap = vel_weak;
     if ns.system == "Junior"
         && n < 2
         && let Some(w) = sites.get(JR_WEAK)
@@ -1042,6 +1054,9 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
         // H- is named in the ABO row (see bombay); a non-secretor lacks no
         // red-cell antigen.
         extra.push(null_antibody(&nulls[0].row.ref_means));
+    }
+    if vel_weak {
+        extra.push(VEL_ONE_NULL.to_owned());
     }
     let geno: Vec<&str> = rep(ns.ok, 2 - n).chain(rep(ns.null, n)).collect();
     let row = Row::new(

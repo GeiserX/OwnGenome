@@ -211,7 +211,7 @@ fn a_red_cell_null_names_the_antibody() {
         t["Junior"][3]
     );
     // One null copy: the antigen is still there, so no antibody.
-    assert_eq!(t["Vel"][0], "Vel+");
+    assert_eq!(t["Vel"][0], "Vel+ (often weak, Vel+w)");
     assert!(!t["Vel"][3].contains("anti-"), "{}", t["Vel"][3]);
 }
 
