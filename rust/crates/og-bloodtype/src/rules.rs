@@ -216,12 +216,13 @@ pub const JR_WEAK: &str = "JR_421";
 
 /// The sites the special rules (ABO, RhD, Duffy, HNA-1, Kell's Kpc, and Dombrock's
 /// Hy and Jo(a)) read by name.
-pub const SPECIAL_SITES: [&str; 19] = [
+pub const SPECIAL_SITES: [&str; 20] = [
     "ABO_261",
     "ABO_802",
     "ABO_803",
     "ABO_796",
     "ABO_1061",
+    "ABO_804",
     "RHD_PSI_DUP",
     "RHD_PSI_609",
     "FY_125",
@@ -1169,16 +1170,52 @@ fn system_abo(sites: &Genotyped) -> Row {
         );
     }
     let (mut used, mut extra) = (need.clone(), Vec::new());
+    // c.804dupG, a frameshift, leaves an allele that keeps c.261 with no
+    // transferase: ABO*O.03 with c.1061delC (group O), ABO*AEL.01 without
+    // it (Ael, which routine serology types as O).
+    let s804 = site(sites, "ABO_804");
+    let n_dup = s804.n.unwrap_or(0);
+    if n_dup > n_a {
+        return unknown(
+            "ABO",
+            &[],
+            &format!(
+                "the markers do not add up to two ABO alleles (c.804dupG x{n_dup}, but {n_a} c.261 insertion{} without c.802G>A or c.803G>C)",
+                if n_a == 1 { "" } else { "s" }
+            ),
+        );
+    }
+    if n_dup != 0 {
+        used.push(s804);
+    }
+    let n_a_left = n_a - n_dup;
     let mut alleles: Vec<&str> = Vec::new();
+    let mut dup_alleles: Vec<&str> = Vec::new();
     let mut a_label = "";
+    let a_of = |n_a2: Option<i64>, alleles: &mut Vec<&str>| match n_a2 {
+        _ if n_a_left == 0 => "",
+        Some(n_a2) => {
+            alleles.extend(rep("A1", n_a_left - n_a2).chain(rep("A2", n_a2)));
+            if n_a_left > n_a2 { "A1" } else { "A2" }
+        }
+        None => {
+            alleles.extend(rep("A", n_a_left));
+            "A"
+        }
+    };
     if n_a != 0 {
         let s1061 = site(sites, "ABO_1061");
+        let what = if n_a_left != 0 {
+            "A1 or A2"
+        } else {
+            "ABO*O.03 or ABO*AEL.01"
+        };
         match s1061.n {
             None => {
-                alleles.extend(rep("A", n_a));
-                a_label = "A";
+                a_label = a_of(None, &mut alleles);
+                dup_alleles.extend(rep("O.03 or AEL.01", n_dup));
                 extra.push(format!(
-                    "A1 or A2 not determined ({}: {})",
+                    "{what} not determined ({}: {})",
                     s1061.row.hgvs,
                     s1061.status.as_str()
                 ));
@@ -1188,7 +1225,7 @@ fn system_abo(sites: &Genotyped) -> Row {
                 // the confidence of the group.
                 if !s1061.row.caveat.is_empty() {
                     extra.push(format!(
-                        "A1 or A2 rests on {}, {}",
+                        "{what} rests on {}, {}",
                         s1061.row.hgvs, s1061.row.caveat
                     ));
                 }
@@ -1197,18 +1234,50 @@ fn system_abo(sites: &Genotyped) -> Row {
                     // repeated; any A allele already reads low.
                     extra.push(format!("{}: weak call ({})", s1061.row.hgvs, s1061.weak));
                 }
-                // A deletional O allele can also carry c.1061delC (ABO*O.01.22).
-                let a2 = match (&need[0].phase, &s1061.phase) {
-                    (Some(p), Some(q)) if n_func == 1 && n1061 == 1 && p.block == q.block => {
-                        Some(i64::from(p.alt_on == q.alt_on))
+                // The c.1061delC copies on the A alleles and on the
+                // c.804dupG alleles; None when phase is needed and missing.
+                let (a2, o3) = if n_dup == 0 {
+                    // A deletional O allele can also carry c.1061delC (ABO*O.01.22).
+                    let a2 = match (&need[0].phase, &s1061.phase) {
+                        (Some(p), Some(q)) if n_func == 1 && n1061 == 1 && p.block == q.block => {
+                            Some(i64::from(p.alt_on == q.alt_on))
+                        }
+                        _ if n_func == 1 && n1061 == 1 => None,
+                        _ => Some(n1061.min(n_a)),
+                    };
+                    (a2, Some(0))
+                } else {
+                    // The other alleles that could carry c.1061delC: the A
+                    // alleles left and a deletional O (ABO*O.01.22).
+                    let others = n_a_left + (2 - n_func);
+                    if n1061 == 0 {
+                        (Some(0), Some(0))
+                    } else if others == 0 {
+                        (Some(0), Some(n1061.min(n_dup)))
+                    } else if n1061 >= n_dup + others {
+                        (Some(n_a_left), Some(n_dup))
+                    } else {
+                        // One copy, on the c.804dupG allele or the other one.
+                        match (&s804.phase, &s1061.phase) {
+                            (Some(p), Some(q)) if n_dup == 1 && p.block == q.block => {
+                                let same = p.alt_on == q.alt_on;
+                                (Some(i64::from(!same).min(n_a_left)), Some(i64::from(same)))
+                            }
+                            _ => (None, None),
+                        }
                     }
-                    _ if n_func == 1 && n1061 == 1 => None,
-                    _ => Some(n1061.min(n_a)),
                 };
-                if let Some(n_a2) = a2 {
-                    alleles.extend(rep("A1", n_a - n_a2).chain(rep("A2", n_a2)));
-                    a_label = if n_a > n_a2 { "A1" } else { "A2" };
-                    if n_a > n_a2 {
+                if n_dup == 0 && s804.n.is_none() && a2.is_some_and(|k| k > 0) {
+                    // c.1061delC alone is not A2: ABO*O.03 carries it too.
+                    a_label = a_of(None, &mut alleles);
+                    extra.push(format!(
+                        "A1 or A2 not determined: c.1061delC is also on ABO*O.03, a group O allele told apart by {} ({})",
+                        s804.row.hgvs,
+                        s804.status.as_str()
+                    ));
+                } else {
+                    a_label = a_of(a2, &mut alleles);
+                    if a_label == "A1" {
                         // c.1061delC marks the common A2 allele (A2.01) only:
                         // the ISBT table lists rarer A2 alleles without it.
                         extra.push(format!(
@@ -1216,16 +1285,22 @@ fn system_abo(sites: &Genotyped) -> Row {
                             s1061.row.hgvs
                         ));
                     }
-                } else {
-                    alleles.extend(rep("A", n_a));
-                    a_label = "A";
-                    extra.push("A1 or A2 not determined: without shared phase c.1061delC could be on a deletional O allele such as ABO*O.01.22".to_owned());
+                    if a2.is_none() && n_dup == 0 {
+                        extra.push("A1 or A2 not determined: without shared phase c.1061delC could be on a deletional O allele such as ABO*O.01.22".to_owned());
+                    } else if a2.is_none() || o3.is_none() {
+                        extra.push(format!("{what} not determined: without shared phase of c.804dupG and c.1061delC, c.1061delC could be on either allele"));
+                    }
+                }
+                match o3 {
+                    Some(k) => dup_alleles.extend(rep("O.03", k).chain(rep("AEL.01", n_dup - k))),
+                    None => dup_alleles.extend(rep("O.03 or AEL.01", n_dup)),
                 }
             }
         }
     }
     alleles.extend(
         rep("B", n_b)
+            .chain(dup_alleles)
             .chain(rep("O.01", 2 - n_func))
             .chain(rep("O.02", n_o2)),
     );
@@ -1247,7 +1322,13 @@ fn system_abo(sites: &Genotyped) -> Row {
     if pheno.is_empty() {
         pheno = "O".to_owned();
     }
-    if n_a != 0 {
+    if n_dup != 0 {
+        low = true;
+        extra.push(format!(
+            "c.804dupG (x{n_dup}), a frameshift, leaves no A transferase: ABO*O.03 (with c.1061delC) is group O, and ABO*AEL.01 (without it) makes so little A antigen (Ael) that routine serology types it as O; confirm the group by serology"
+        ));
+    }
+    if n_a_left != 0 {
         // A is what is left of a functional allele with neither c.802G>A
         // nor c.803G>C: no variant shows it.
         low = true;
@@ -1265,14 +1346,14 @@ fn system_abo(sites: &Genotyped) -> Row {
         );
     }
     extra.push(
-        "ABO alleles outside these five variants (weak A and B subgroups, cis-AB, O alleles other than O.01 and O.02) are not assessed"
+        "ABO alleles outside these six variants (weak A and B subgroups, cis-AB, O alleles other than O.01, O.02 and O.03) are not assessed"
             .to_owned(),
     );
     let conf = match if low { "low" } else { level_of(&used) } {
         "high" if b_alone => "medium",
         c => c,
     };
-    if n_b != 0 && n_a != 0 {
+    if n_b != 0 && n_a_left != 0 {
         extra.push("A and B on different chromosomes assumed (no phase)".to_owned());
     }
     let mut row = Row::new(
@@ -1786,7 +1867,9 @@ fn missing_sites(sites: &Genotyped) -> Vec<&'static str> {
 /// Every site a system's row reads (none for RhD, read from depth).
 fn system_sites<'a>(system: &str, names: Option<&[&str]>, sites: &'a Genotyped) -> Vec<&'a Site> {
     let named: &[&str] = match system {
-        "ABO" => &["ABO_261", "ABO_802", "ABO_803", "ABO_796", "ABO_1061"],
+        "ABO" => &[
+            "ABO_261", "ABO_802", "ABO_803", "ABO_796", "ABO_1061", "ABO_804",
+        ],
         "Duffy" => &["FY_125", "FY_GATA", "FY_265"],
         "HNA-1" => &[
             "FCGR3B_108",
