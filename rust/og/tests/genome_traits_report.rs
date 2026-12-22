@@ -407,3 +407,108 @@ fn the_traits_card_note_no_reads_and_a_stale_table() {
         "newer than the run"
     );
 }
+
+/// Words that would read as an all-clear in the text of an APOE pair whose
+/// risk Farrer 1997 did not measure. The same list is in og-facts'
+/// `a_rare_apoe_e3r_pair_keeps_its_genotype_without_an_effect_size_claim`.
+const ALL_CLEAR: [&str; 3] = ["no risk", "no alzheimer's risk", "not at risk"];
+
+/// The APOE lines of an output, lower case, HTML escapes undone.
+fn apoe_lines(text: &str) -> String {
+    unescape(text)
+        .replace("\\u2019", "'")
+        .replace('\u{2019}', "'")
+        .to_lowercase()
+        .lines()
+        .filter(|l| {
+            ["apoe", "e3r", "rs429358", "rs7412", "alzheimer"]
+                .iter()
+                .any(|k| l.contains(k))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn an_apoe_pair_without_a_measured_risk_never_reads_as_no_risk() {
+    let og = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_og"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (pair, a, b) in [
+        ("e3r/e4", "C/C", "C/T"),
+        ("e3r/e2", "T/C", "T/T"),
+        ("e3r/e3r", "C/C", "T/T"),
+    ] {
+        let w = Scratch::new(&pair.replace('/', "-"));
+        let d = w.path("S/x").replace("/x", "");
+        let g = format!("chr19\t44908684\tT\tC\t{a}\t40\nchr19\t44908822\tC\tT\t{b}\t40\n");
+        let rules = format!("{d}/traits/S_genotype_rules.tsv");
+        traits_tables(&w, &g, &d, &rules);
+        let (v, txt, html) = render(&d);
+        let summary = w.put("summary.json", &json::dumps(&v, &Dump::default()).unwrap());
+        let gt = |x: &str, alt: &str| {
+            x.split('/')
+                .map(|c| if c == alt { "1" } else { "0" })
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        let gvcf = w.put(
+            "S.g.vcf",
+            &format!(
+                "##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+                 ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+                 ##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"d\">\n\
+                 ##contig=<ID=chr19,length=58617616>\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 chr19\t44908684\t.\tT\tC,<*>\t50\tPASS\t.\tGT:GQ:DP\t{}:40:30\n\
+                 chr19\t44908822\t.\tC\tT,<*>\t50\tPASS\t.\tGT:GQ:DP\t{}:40:30\n",
+                gt(a, "C"),
+                gt(b, "T")
+            ),
+        );
+        let live = og(&["live", "results", &summary, "--sample", "S"]);
+        let lookup = og(&[
+            "lookup",
+            "query",
+            "--gvcf",
+            &gvcf,
+            "--gvcf-name",
+            &gvcf,
+            "--summary",
+            &summary,
+            "--table",
+            &repo("assets/traits.tsv"),
+            "--sample",
+            "S",
+            "--",
+            "rs429358",
+            "rs7412",
+        ]);
+        let table = read(&format!("{d}/traits/S_traits.tsv"));
+        for (output, text, wants) in [
+            ("traits table", &table, "the risk is not known here"),
+            ("text report", &txt, "the risk is not known here"),
+            ("HTML report", &html, "the risk is not known here"),
+            ("live results", &live, "the risk is not known here"),
+            // og lookup shows the two site rows, not the pair's line.
+            ("og lookup", &lookup, "the rare e3r"),
+        ] {
+            let lines = apoe_lines(text);
+            assert!(
+                lines.contains(wants),
+                "{pair}, {output}: no \"{wants}\" in {lines}"
+            );
+            for bad in ALL_CLEAR {
+                assert!(
+                    !lines.contains(bad),
+                    "{pair}, {output}: \"{bad}\" in {lines}"
+                );
+            }
+        }
+    }
+}

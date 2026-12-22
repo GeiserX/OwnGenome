@@ -51,10 +51,11 @@ pub(super) fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
     } else {
         String::new()
     };
-    // The cited studies estimate the Alzheimer's odds of the e2, e3 and e4
-    // pairs only; a pair with the rare e1 allele keeps its genotype and
-    // says its risk is not interpreted.
-    let evaluated = !pair.contains("e1");
+    // Farrer 1997 estimates the Alzheimer's odds of the e2, e3 and e4
+    // pairs only; a pair with the rare e3r haplotype keeps its genotype and
+    // says that its risk is not known. Summaries saved before the rule named
+    // that haplotype e3r call it e1.
+    let evaluated = !pair.split('/').any(|h| matches!(h, "e3r" | "e1"));
     let mut value = obj([("haplotype", s(&pair))]);
     let evidence = if evaluated {
         obj([
@@ -66,16 +67,26 @@ pub(super) fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
             ),
         ])
     } else {
-        put(&mut value, "alzheimer_risk", s("not interpreted"));
+        put(
+            &mut value,
+            "alzheimer_risk",
+            s("not known: Farrer 1997 did not measure it"),
+        );
         obj([
             ("level", s("E4")),
             (
                 "native",
                 s(
-                    "genotype only: the cited studies give no Alzheimer's risk estimate for a pair with the rare e1 allele",
+                    "genotype only: Farrer 1997 did not measure the Alzheimer's risk of a pair with the rare e3r haplotype",
                 ),
             ),
         ])
+    };
+    // The readings with an odds ratio say it themselves; the others do not.
+    let closing = if reading.contains("not a diagnosis") {
+        ""
+    } else {
+        " It is not a diagnosis."
     };
     let mut fact = obj([
         ("id", s(&fact_id("risk_marker", "APOE", "APOE"))),
@@ -86,7 +97,7 @@ pub(super) fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
         (
             "summary",
             s(&clean_text(&format!(
-                "APOE {pair}. {reading}{context} It is not a diagnosis."
+                "APOE {pair}. {reading}{context}{closing}"
             ))),
         ),
         ("evidence", evidence),
