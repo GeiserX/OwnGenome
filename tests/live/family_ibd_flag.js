@@ -139,6 +139,35 @@ function files() {
   check('the legend says the IBD degree is not compared with the declared relation', /not compared/.test(legend), legend);
   check('the cell presents the IBD degree as an estimate', cells.length === 2 && cells.every((c) => /IBD estimate/.test(c)), cells);
   check('the cell carries no ⚑ (somalier said ok)', cells.length === 2 && cells.every((c) => c.indexOf('⚑') < 0), cells);
+
+  // Step 38's own outcome (state.check). A check that stopped the step leaves the results of an earlier run in the
+  // folder: the page must not call the family checked, and says so where those results are.
+  async function withCheck(chk, gated) {
+    const out = files(), f = out['/runs/DEMO-FAMILY/family.json'];
+    f.state.children = [{ child: 'DEMO-003', father: 'DEMO-001', mother: 'DEMO-002', segments: null }];
+    if (chk) { f.state.check = chk; }
+    if (gated) {
+      f.runs['DEMO-003'].child = true;
+      out['/runs/DEMO-003/results.json'] = { findings: [{ id: 'x', key: 'x', level: 'act', title: 'KCNH2' }] };
+    }
+    const w = load(CORE, out);
+    check('the page with ' + JSON.stringify(chk) + ' is drawn', await settle(w));
+    const m = w.document.getElementById('family');
+    return { text: m.textContent, notes: m.querySelectorAll('[data-unchecked]').length };
+  }
+  const MATCH = /relationship check matches the family tree/;
+  const swapped = { sample: 'DEMO-001', verdict: 'mismatch', reason: 'declared male, but the reads look female' };
+  const kid = { sample: 'DEMO-003', verdict: 'mismatch', reason: 'declared male, but the reads look female' };
+  const good = await withCheck({ refused: false, sex: [] });
+  check('a checked family matches, with no note', MATCH.test(good.text) && !good.notes && !/sex/.test(good.text), good.text);
+  const old = await withCheck({ refused: false, sex: null });
+  check('a folder with no sex check says so', /does not say whether each member’s sex was checked/.test(old.text) && !old.notes, old.text);
+  const bad = await withCheck({ refused: true, sex: [swapped] });
+  check('a refused family is never called matching', !MATCH.test(bad.text), bad.text);
+  check('it names the member and the reason', /DEMO-001: declared male, but the reads look female/.test(bad.text), bad.text);
+  check('the shared segments and the children say their results are not checked', bad.notes === 2, bad.notes);
+  const shut = await withCheck({ refused: true, sex: [kid] }, true);
+  check('a child whose report is closed is not named by the check', !/DEMO-003: declared/.test(shut.text) && !MATCH.test(shut.text), shut.text);
   console.log(fails ? fails + ' check(s) failed' : 'All checks passed.');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

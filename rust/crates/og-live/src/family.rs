@@ -12,7 +12,7 @@
 //! og live family state DIR [--name NAME]
 //!     state.json's plugins.family of the family in DIR: its members, each
 //!     child with its parents and map, the relationship and shared-segment
-//!     rows, each couple's counts, the plan and the files the page may open.
+//!     rows, whether step 38's check refused the family, each couple's counts, the plan and the files the page may open.
 //! og live family page DIR [--name NAME] [--root ROOT] [--input FILE|-]
 //!     family.json: the state, the pedigree's layout (so each person is a
 //!     link), the relationship and shared-segment rows with their measured
@@ -122,6 +122,7 @@ const REL_KEYS: [&str; 10] = [
     "verdict",
     "reason",
 ];
+const SEX_KEYS: [&str; 3] = ["sample", "verdict", "reason"];
 const IBD_KEYS: [&str; 9] = [
     "sample_a",
     "sample_b",
@@ -446,6 +447,37 @@ fn people_rows(people: &People) -> Vec<Value> {
         .collect()
 }
 
+/// What step 38's relationship check said: `refused` when a pair or a
+/// member's sex disagrees with the pedigree. The step stops there, so any
+/// other result in the folder is from an earlier run. `sex` holds the members
+/// of `sex_check.tsv` whose sex disagrees or could not be checked (empty when
+/// every one matches: no word here reads as an all-clear), null without one: older versions, whose check read only
+/// the pairs or kept no word of the sexes.
+fn check_outcome(d: &Path) -> Result<Value, Unreadable> {
+    let pairs = read_tsv(&d.join("relationships.tsv"))?;
+    let sex = read_tsv(&d.join("sex_check.tsv"))?;
+    let refused = pairs
+        .iter()
+        .chain(&sex)
+        .any(|r| cell(r, "verdict") == Some("mismatch"));
+    let rows = sex
+        .iter()
+        .filter(|r| cell(r, "verdict") != Some("ok"))
+        .map(|r| keep(r, &SEX_KEYS))
+        .collect();
+    Ok(obj([
+        ("refused", Value::Bool(refused)),
+        (
+            "sex",
+            if sex.is_empty() {
+                Value::Null
+            } else {
+                Value::Array(rows)
+            },
+        ),
+    ]))
+}
+
 /// state.json's `plugins.family` on the family's page.
 pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
     let people = match members_of(d) {
@@ -494,6 +526,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ])
         })
         .collect();
+    let check = check_outcome(d)?;
     let ibd = read_tsv(&d.join("ibd_pairs.tsv"))?
         .iter()
         .map(|r| {
@@ -547,6 +580,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         ("members", Value::Array(people_rows(&people))),
         ("children", Value::Array(children)),
         ("relationships", Value::Array(rel)),
+        ("check", check),
         ("ibd_pairs", Value::Array(ibd)),
         ("couples", Value::Array(couples)),
         ("plan", Value::Array(plan)),
