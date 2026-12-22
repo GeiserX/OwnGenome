@@ -889,14 +889,14 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
                     && ht.contains(
                         "<td>not applicable to the declared sex (male-specific score)</td>"
                     )
-                    && !tx.contains("percentile 94.4")
-                    && !ht.contains("<td>94.4 (EUR)</td>"),
+                    && !tx.contains("percentile 94")
+                    && !ht.contains("<td>94 (EUR)</td>"),
                 "4c: declared female: both reports print not applicable, no percentile:\n{tx}"
             );
         } else {
             assert!(
-                tx.contains("percentile 94.4 (EUR)")
-                    && ht.contains("<td>94.4 (EUR)</td>")
+                tx.contains("percentile 94 (EUR)")
+                    && ht.contains("<td>94 (EUR)</td>")
                     && tx.contains(
                         "No sex was declared, so these sex-specific scores are shown for any sex: PGS000662 (male)."
                     )
@@ -1119,11 +1119,11 @@ fn the_prs_card_and_the_fine_ancestry_section_in_both_reports() {
     );
     let (summ, txt, html) = render(&d);
     assert!(
-        txt.contains("percentile 94.4 (EUR)"),
+        txt.contains("percentile 94 (EUR)"),
         "panel: the percentile with its group in the text:\n{txt}"
     );
     assert!(
-        html.contains("<td>94.4 (EUR)</td>"),
+        html.contains("<td>94 (EUR)</td>"),
         "panel: the percentile with its group in the HTML"
     );
     assert!(
@@ -1160,7 +1160,7 @@ fn the_prs_card_and_the_fine_ancestry_section_in_both_reports() {
     std::fs::write(format!("{d}/ancestry_fine/S_painting.png"), png).unwrap();
     let (_, txt, html) = render(&d);
     assert!(
-        txt.contains("percentile 94.4 (EUR)") && html.contains("<td>94.4 (EUR)</td>"),
+        txt.contains("percentile 94 (EUR)") && html.contains("<td>94 (EUR)</td>"),
         "26b: both reports still render with the PRS card beside this one"
     );
     assert!(
