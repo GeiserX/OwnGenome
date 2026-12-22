@@ -80,6 +80,21 @@ const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
 // copy of the hits the ACMG and carrier collectors read.
 const CDNA_ROW: &str = "PGP_OWNGENOME_CDNA_FLAGGED";
 
+/// Drop our own marks from a record read from a file. No step writes them:
+/// one that is there came with the user's VCF, and says nothing about its
+/// reads or its source.
+fn drop_own_marks(info: &mut String) {
+    let ours = |item: &&str| matches!(item.split('=').next(), Some(ARRAY_ROW | CDNA_ROW));
+    if info.split(';').any(|item| ours(&item)) {
+        let kept: Vec<&str> = info.split(';').filter(|item| !ours(item)).collect();
+        *info = if kept.is_empty() {
+            ".".to_owned()
+        } else {
+            kept.join(";")
+        };
+    }
+}
+
 /// Why a call the cDNA read check flagged is held for review.
 pub const CDNA_REVIEW: &str = "The cDNA read check flagged this allele as a possible artefact: at least 2 reads carry it, at least half of them are clipped at an exon edge, and at most 20% of the reference reads are, as spliced cDNA or a transgene gives. Confirm with clinical testing";
 
@@ -139,6 +154,9 @@ impl HitsVcf {
                 && let Some(fields) = rows.row(text::vcf_fields(l))
             {
                 let mut record: Vec<String> = fields.into_iter().map(str::to_owned).collect();
+                if let Some(info) = record.get_mut(7) {
+                    drop_own_marks(info);
+                }
                 if array && let Some(info) = record.get_mut(7) {
                     if info.as_str() == "." {
                         info.clear();
@@ -329,13 +347,19 @@ pub struct Frequency {
 pub const GNOMAD_GROUPS: [&str; 5] = ["AFR", "AMR", "EAS", "NFE", "SAS"];
 
 impl Hit {
-    /// An error is the collector's note (a POS that is no integer).
+    /// Read a record of [`HitsVcf`], with the marks the collector set. An
+    /// error is the collector's note (a POS that is no integer).
     pub fn parse(r: &[String], floor: Floor) -> Result<Hit, String> {
-        Self::parse_with_source(r, floor, false)
+        Self::parse_record(r, floor, false, true)
     }
 
     /// Read a standalone VCF hit using the original file's array provenance.
+    /// The record comes straight from a file, so a cDNA mark on it is not ours.
     pub fn parse_with_source(r: &[String], floor: Floor, array: bool) -> Result<Hit, String> {
+        Self::parse_record(r, floor, array, false)
+    }
+
+    fn parse_record(r: &[String], floor: Floor, array: bool, marked: bool) -> Result<Hit, String> {
         if r.len() < 8 {
             return Err("a ClinVar hit has fewer than eight VCF fields".into());
         }
@@ -367,9 +391,9 @@ impl Hit {
             gt.to_string()
         };
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let cdna_mark = r[7]
-            .split(';')
-            .find(|item| *item == CDNA_ROW || item.starts_with(&format!("{CDNA_ROW}=")));
+        let cdna_mark = r[7].split(';').find(|item| {
+            marked && (*item == CDNA_ROW || item.starts_with(&format!("{CDNA_ROW}=")))
+        });
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
             .or_else(|| cdna_mark.map(|_| CDNA_REVIEW));
         let cdna_review = cdna_mark.map(|m| {
@@ -1323,6 +1347,38 @@ mod tests {
                 .genotype,
             "het"
         );
+    }
+
+    /// `og couple` splits the hits file itself and parses each line here, so
+    /// the mark of a user's own record is not trusted on this path either.
+    #[test]
+    fn a_raw_record_cannot_carry_our_cdna_mark() {
+        let row = |info: &str| -> Vec<String> {
+            let info = format!("CLNSIG=Pathogenic;{info}GENEINFO=GENE1:1");
+            [
+                "chr1",
+                "100",
+                ".",
+                "G",
+                "A",
+                "50",
+                "PASS",
+                &info,
+                "GT:GQ:DP",
+                "0/1:60:40",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        let plain = Hit::parse_with_source(&row(""), Floor::default(), false).unwrap();
+        assert!(!plain.low_confidence && plain.cdna_review.is_none());
+        for mark in [format!("{CDNA_ROW};"), format!("{CDNA_ROW}=18,20,0,20;")] {
+            let raw = Hit::parse_with_source(&row(&mark), Floor::default(), false).unwrap();
+            assert_eq!(raw, plain, "{mark}");
+            // Control: the same mark on a record the collector marked holds it.
+            let ours = Hit::parse(&row(&mark), Floor::default()).unwrap();
+            assert!(ours.low_confidence && ours.cdna_review.is_some(), "{mark}");
+        }
     }
 
     #[test]
