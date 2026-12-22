@@ -239,6 +239,23 @@ struct Reading {
 }
 
 impl Reading {
+    /// Whether this reading replaces `best`: a stronger one does. Of two
+    /// reference calls the one with read quality wins, then the one that is
+    /// not weak, so the order of the records does not decide.
+    fn outranks(&self, best: &Reading) -> bool {
+        let support = |r: &Reading| {
+            (
+                !r.no_quality,
+                r.weak.is_empty(),
+                std::cmp::Reverse(r.weak.clone()),
+            )
+        };
+        self.weight > best.weight
+            || (self.weight == Weight::Reference
+                && best.weight == Weight::Reference
+                && support(self) > support(best))
+    }
+
     fn no_call(weight: Weight, note: String) -> Reading {
         Reading {
             weight,
@@ -407,7 +424,7 @@ impl Evidence {
             self.phase_conflict = true;
         }
         let loser = match &mut self.best {
-            Some(b) if r.weight > b.weight => Some(std::mem::replace(b, r)),
+            Some(b) if r.outranks(b) => Some(std::mem::replace(b, r)),
             Some(_) => Some(r),
             None => {
                 self.best = Some(r);

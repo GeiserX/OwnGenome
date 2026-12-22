@@ -1976,8 +1976,9 @@ fn array_and_gt_only_calls_read_low_with_a_confirmation_note() {
 
 /// c.841C>T and c.842G>A on one copy (one phase set, the ALT on the same
 /// haplotype) read a stop codon there: that copy carries neither Kpa nor
-/// Kpc, so Kp is withheld. Opposite haplotypes, two phase sets and calls
-/// without PS keep the one-each reading.
+/// Kpc, so Kp is withheld. Opposite haplotypes of one phase set keep the
+/// one-each reading. Without a shared phase set it is the likely reading
+/// only: low confidence, with the other arrangement in the note.
 #[test]
 fn kell_withholds_kp_when_both_changes_sit_on_one_copy() {
     let d = dir("kpc-cis");
@@ -1997,9 +1998,17 @@ fn kell_withholds_kp_when_both_changes_sit_on_one_copy() {
         assert!(t[3].contains("on the same copy"), "{t:?}");
         assert!(!t[3].contains("lacks"), "{t:?}");
     }
+    for (a, b) in [("0|1:7", "1|0:7"), ("1|0:7", "0|1:7")] {
+        let t = kell("GT:PS", a, b);
+        assert_eq!(
+            t[..3],
+            ["K-k+ Kp(a+b-c+) Js(a-b+)", "k/k Kpa/Kpc Jsb/Jsb", "high"],
+            "{a} {b}: {t:?}"
+        );
+        assert!(t[3].contains("lacks Kpb"), "{t:?}");
+        assert!(!t[3].contains("phase does not show"), "{t:?}");
+    }
     for (fmt, a, b) in [
-        ("GT:PS", "0|1:7", "1|0:7"),
-        ("GT:PS", "1|0:7", "0|1:7"),
         ("GT:PS", "0|1:7", "0|1:8"),
         ("GT:PS", "0|1:.", "0|1:."),
         ("GT", "0|1", "0|1"),
@@ -2008,11 +2017,82 @@ fn kell_withholds_kp_when_both_changes_sit_on_one_copy() {
         let t = kell(fmt, a, b);
         assert_eq!(
             t[..3],
-            ["K-k+ Kp(a+b-c+) Js(a-b+)", "k/k Kpa/Kpc Jsb/Jsb", "high"],
+            ["K-k+ Kp(a+b-c+) Js(a-b+)", "k/k Kpa/Kpc Jsb/Jsb", "low"],
             "{fmt} {a} {b}: {t:?}"
         );
         assert!(t[3].contains("lacks Kpb"), "{t:?}");
+        assert!(
+            t[3].contains(
+                "phase does not show that KEL c.841C>T and KEL c.842G>A sit on opposite copies"
+            ) && t[3].contains("the other copy would carry Kpb"),
+            "{t:?}"
+        );
     }
+}
+
+/// Two established null copies leave no Kell antigen on the red cells,
+/// wherever the Kp changes sit: Kp is not withheld and the genotype is
+/// null/null.
+#[test]
+fn two_kell_null_copies_win_over_kp_changes_on_one_copy() {
+    let d = dir("kpc-null");
+    let kell = |fmt: &str, c841: &str, c842: &str| {
+        let mut records = reference_with(&[("KEL_841", ""), ("KEL_842", ""), ("KEL_02N03", "1/1")]);
+        records.push(recf("KEL_841", fmt, c841));
+        records.push(recf("KEL_842", fmt, c842));
+        run(&d, &records, None)["Kell"].clone()
+    };
+    let plain = run(&d, &reference_with(&[("KEL_02N03", "1/1")]), None)["Kell"].clone();
+    assert_eq!(
+        plain[..2],
+        ["K-k- Kp(a-b-) Js(a-b-)", "null/null"],
+        "{plain:?}"
+    );
+    for (fmt, a, b) in [
+        ("GT:PS", "0|1:7", "0|1:7"),
+        ("GT:PS", "0|1:7", "1|0:7"),
+        ("GT", "0/1", "0/1"),
+        ("GT", "1/1", "0/1"),
+    ] {
+        let t = kell(fmt, a, b);
+        assert_eq!(t[..2], plain[..2], "{fmt} {a} {b}: {t:?}");
+        assert!(!t[3].contains("phase does not show"), "{t:?}");
+    }
+}
+
+/// Two reference records at one marker: the one with read quality decides,
+/// then the one that is not weak, whichever comes first in the file.
+#[test]
+fn the_order_of_two_reference_calls_does_not_change_the_confidence() {
+    let d = dir("reference-order");
+    let m = read_markers(&markers()).unwrap()["JK_838"].clone();
+    // Written here, not with `recf`, which adds a GQ and a DP to a bare GT.
+    let kidd = |calls: &[(&str, &str)]| {
+        let mut records = reference_with(&[("JK_838", "")]);
+        records.extend(calls.iter().map(|(fmt, smp)| {
+            format!(
+                "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\t{fmt}\t{smp}\n",
+                m.chrom, m.pos, m.ref_, m.alt
+            )
+        }));
+        run(&d, &records, None)["Kidd"].clone()
+    };
+    let good = ("GT:GQ:DP", "0/0:50:30");
+    let alone = kidd(&[good]);
+    assert_eq!(alone[2], "high", "{alone:?}");
+    assert_eq!(kidd(&[("GT", "0/0")])[2], "low");
+    for other in [
+        ("GT", "0/0"),
+        ("GT:GQ:DP", "0/0:5:30"),
+        ("GT:GQ:DP", "0/0:50:2"),
+    ] {
+        assert_eq!(kidd(&[good, other]), alone, "{other:?} last");
+        assert_eq!(kidd(&[other, good]), alone, "{other:?} first");
+    }
+    // Neither supports the call: still one answer, and not a high one.
+    let (a, b) = (("GT:GQ:DP", "0/0:5:30"), ("GT", "0/0"));
+    assert_eq!(kidd(&[a, b]), kidd(&[b, a]));
+    assert_eq!(kidd(&[a, b])[2], "low");
 }
 
 /// Two reference blocks that only together cover a marker: the call is as

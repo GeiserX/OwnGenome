@@ -713,6 +713,9 @@ struct KpC<'a> {
     /// c.841 and c.842 leave a copy with both changes (more than two copies
     /// together, or one phase set that puts both on one copy): no Kp reading.
     clash: bool,
+    /// One copy of each change, and phase does not show that they sit on
+    /// opposite copies: both can sit on one, which then carries neither.
+    unphased: bool,
     note: Option<String>,
 }
 
@@ -753,8 +756,21 @@ fn with_kpc<'a>(l: &mut Left, kp: &Site, n: i64, c: &'a Site) -> KpC<'a> {
         b.1 -= m;
     }
     l.push((c.row.alt_means.clone(), m));
+    // One phase set, the ALT on opposite haplotypes.
+    let opposite = matches!(
+        (&kp.phase, &c.phase),
+        (Some(a), Some(b)) if a.block.is_some() && a.block == b.block && a.alt_on != b.alt_on
+    );
+    let unphased = n == 1 && m == 1 && !opposite;
     KpC {
         site: Some(c),
+        unphased,
+        note: unphased.then(|| {
+            format!(
+                "phase does not show that {} and {} sit on opposite copies: on one copy they would read a stop codon there, with neither {} nor {}, and the other copy would carry {}",
+                kp.row.hgvs, c.row.hgvs, kp.row.alt_means, c.row.alt_means, kp.row.ref_means
+            )
+        }),
         ..KpC::default()
     }
 }
@@ -833,7 +849,8 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     let left_of = |name: &str| left.iter().find(|(n, _)| *n == name).map(|(_, l)| l);
     for &name in names {
         let s = &sites[name];
-        let part = if kp.clash && name == "KEL_841" {
+        // Two null copies silence Kp too, wherever its changes sit.
+        let part = if kp.clash && n < 2 && name == "KEL_841" {
             None
         } else {
             pair_part(name, s, left_of(name))
@@ -865,8 +882,14 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     if kp.unread && conf == "high" {
         conf = "medium";
     }
+    // Another arrangement changes which antigen is present.
+    if kp.unphased && n < 2 {
+        conf = "low";
+    }
     let mut extra: Vec<String> = missing.iter().map(|s| status_part(s)).collect();
-    extra.extend(kp.note);
+    if !(kp.unphased && n >= 2) {
+        extra.extend(kp.note);
+    }
     extra.extend(nc.extra.iter().cloned());
     let placed: Vec<&Site> = nc
         .found
