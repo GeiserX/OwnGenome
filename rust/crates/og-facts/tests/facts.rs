@@ -4460,3 +4460,33 @@ fn lpa_limits_name_what_each_number_cannot_show() {
     let lpa = fact(&b, "risk_marker", "LPA")[0];
     assert_eq!(kinds(lpa), ["blood", "sum"], "{lpa:?}");
 }
+
+/// HGNC writes open reading frame genes with a lower-case "orf". A ClinVar
+/// P/LP hit in C19orf12 (a carrier-panel gene) is exported like any other,
+/// never left out as "no HGNC gene symbol".
+#[test]
+fn an_orf_gene_symbol_is_an_hgnc_symbol() {
+    let record = hit(
+        "chr19",
+        29_700_000,
+        "C19orf12",
+        "hom",
+        "Pathogenic",
+        2,
+        None,
+    );
+    let (b, _) = run(
+        "orf-symbol",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+    );
+    assert!(
+        facts(&b).iter().any(|f| st(f, &["gene"]) == "C19orf12"),
+        "no C19orf12 fact: {:?}",
+        b.warnings
+    );
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("no HGNC gene symbol")),
+        "{:?}",
+        b.warnings
+    );
+}
