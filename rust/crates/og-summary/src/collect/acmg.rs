@@ -1400,6 +1400,34 @@ fn shown_phenotype(gene: &str, phenotype: &Phenotype, conditions: &[Condition]) 
     }
 }
 
+/// The disease a saved ClinVar row of KCNQ1 or KCNH2 without its own
+/// `acmg_phenotype` is shown under, by `shown_phenotype` of the conditions
+/// the row holds: `names` is its `clinvar_condition` (names joined by
+/// " / ") and `ids` its `clinvar_condition_ids`. A row with neither gets the
+/// disease the gene is listed for. `None` for any other gene, whose rows all
+/// have one listed disease.
+pub fn saved_qt_phenotype(gene: &str, names: &str, ids: Vec<String>) -> Option<String> {
+    if !matches!(gene, "KCNQ1" | "KCNH2") {
+        return None;
+    }
+    let cell = |name| crate::secondary_findings::listed_cell(gene, name);
+    let listed = Phenotype::of(cell("phenotype"), cell("phenotype_keys"))?;
+    let mut conditions: Vec<Condition> = names
+        .split(" / ")
+        .filter(|n| !n.is_empty())
+        .map(|n| Condition {
+            name: n.to_owned(),
+            ids: Vec::new(),
+        })
+        .collect();
+    // The summary does not say which name an id belongs to.
+    conditions.push(Condition {
+        name: String::new(),
+        ids,
+    });
+    Some(shown_phenotype(gene, &listed, &conditions))
+}
+
 /// Whether ClinVar names a condition that, for this gene, is the ACMG
 /// disease only when a missense or in-frame variant causes it. DES:
 /// desmin-related myofibrillar myopathy (MFM1, OMIM 601419) is one disease

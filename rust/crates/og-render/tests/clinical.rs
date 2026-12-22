@@ -1603,7 +1603,7 @@ fn a_last_exon_high_impact_row_says_it_may_escape_decay() {
     let rows = og_render::sections::acmg_sf::rows(&D::new(&sfv, "acmg_sf"), false).unwrap();
     assert_eq!(
         rows[0].3,
-        "VEP prediction for review: stop_gained; in the last exon: it may escape \
-         nonsense-mediated decay, so loss of function is not certain"
+        "VEP prediction for review: stop_gained; ACMG lists BRCA2 for hereditary breast and \
+         ovarian cancer; in the last exon: it may escape nonsense-mediated decay, so loss of function is not certain"
     );
 }
