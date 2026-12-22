@@ -650,6 +650,30 @@ fn genotype_word(gt: &str) -> String {
     }
 }
 
+/// The words a rank of a recessive mode gets when it rests on two or more
+/// heterozygous variants: Exomiser counts any two as compound heterozygous
+/// and reads no phase.
+pub const PHASE_NOT_READ: &str = "Two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
+
+/// Whether a rank of mode `moi` rests on two or more variants the person
+/// carries heterozygous (`gts`, Exomiser's GENOTYPE values; in a family the
+/// person's is the `sample` member's).
+fn unphased_pair(moi: &str, gts: &[&str], members: &[String], sample: &str) -> bool {
+    let own = |gt: &str| -> String {
+        let parts: Vec<&str> = gt.split(':').collect();
+        match members.iter().position(|m| m == sample) {
+            Some(i) if members.len() > 1 && parts.len() == members.len() => parts[i].to_owned(),
+            _ => gt.to_owned(),
+        }
+    };
+    (moi == "AR" || moi == "XR")
+        && gts
+            .iter()
+            .filter(|g| genotype_word(&own(g)) == "heterozygous")
+            .count()
+            >= 2
+}
+
 /// One person's genotype in a word; a family's as each member's, named.
 fn genotype_text(gt: &str, members: &[String]) -> String {
     let gts: Vec<&str> = gt.split(':').collect();
@@ -801,6 +825,7 @@ fn words(
     terms: &[(String, Option<String>)],
     members: &[String],
     array: bool,
+    sample: &str,
 ) -> (Vec<String>, usize) {
     let named: Vec<String> = terms
         .iter()
@@ -871,7 +896,13 @@ fn words(
                 p
             })
             .collect();
-        lines.push(format!("{head} {}.", parts.join("; ")));
+        let gts: Vec<&str> = vs.iter().map(|v| v[8].as_str()).collect();
+        let phase = if unphased_pair(&g[2], &gts, members, sample) {
+            format!(" {PHASE_NOT_READ}")
+        } else {
+            String::new()
+        };
+        lines.push(format!("{head} {}.{phase}", parts.join("; ")));
     }
     if array {
         lines.push(ARRAY_NOTE.into());
@@ -919,7 +950,7 @@ pub fn report(a: &Report<'_>) -> Result<String, Error> {
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_default();
     let members = ped_members(&dir.join(format!("{}_exomiser.ped", a.sample)));
-    let (text, ranks) = words(&rows, &terms, &members, array);
+    let (text, ranks) = words(&rows, &terms, &members, array, a.sample);
     crate::write_atomic(a.text, (text.join("\n") + "\n").as_bytes())?;
     // The searched line and one line per rank kept.
     let shown = if rows.is_empty() { 1 } else { 1 + ranks };
@@ -1082,6 +1113,7 @@ mod tests {
             &[("HP:0001250".into(), Some("Seizure".into()))],
             &[],
             false,
+            "S1",
         );
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
@@ -1105,7 +1137,7 @@ mod tests {
         let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
         assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
         assert_eq!(rows[1][15], "none in the sources searched");
-        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false);
+        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false, "S1");
         assert!(
             text[1].contains(", highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) GNOMAD_E_NFE 0.01%;"),
             "{}",
@@ -1122,6 +1154,34 @@ mod tests {
             "{}",
             text[1]
         );
+    }
+
+    /// Red first: two heterozygous variants under a recessive mode are a
+    /// pair of unknown phase; one homozygous variant, a dominant mode or a
+    /// parent's heterozygous call are not.
+    #[test]
+    fn red_first_a_recessive_rank_on_two_heterozygous_variants_says_phase_is_not_read() {
+        let none: &[String] = &[];
+        let ar = "AR";
+        assert!(unphased_pair(ar, &["0/1", "1|0"], none, "S1"));
+        assert!(unphased_pair("XR", &["0/1", "0/1", "0/1"], none, "S1"));
+        assert!(!unphased_pair(ar, &["1/1"], none, "S1"));
+        assert!(!unphased_pair(ar, &["0/1"], none, "S1"));
+        assert!(!unphased_pair("AD", &["0/1", "0/1"], none, "S1"));
+        let fam = ["M".to_owned(), "F".into(), "S1".into()];
+        assert!(unphased_pair(
+            "AR",
+            &["0/1:0/0:0/1", "0/0:0/1:0/1"],
+            &fam,
+            "S1"
+        ));
+        assert!(!unphased_pair(ar, &["0/1:0/1:1/1"], &fam, "S1"));
+        assert!(!unphased_pair(
+            "AR",
+            &["0/1:0/1:0/0", "0/1:0/1:1/1"],
+            &fam,
+            "S1"
+        ));
     }
 
     #[test]
