@@ -567,6 +567,28 @@ fn a_mocha_call_can_be_a_constitutional_mosaic_event() {
     );
 }
 
+/// An assessed sample with no event still names the near-clonal CN-LOH blind
+/// spot: in most of the cells a CN-LOH turns its heterozygous sites homozygous,
+/// and the phased share counts only the sites still called heterozygous.
+#[test]
+fn a_mocha_negative_names_the_near_clonal_cnloh_blind_spot() {
+    let none = mosaic(&mocha_data("assessed", ".", ""));
+    let note = none.last().unwrap();
+    assert_eq!(note, MCA_NOTE);
+    assert!(
+        note.contains("a CN-LOH carried by most of the cells"),
+        "{note}"
+    );
+    assert!(
+        note.contains("heterozygous sites then look homozygous"),
+        "{note}"
+    );
+    assert!(
+        note.contains("only the sites still called heterozygous"),
+        "{note}"
+    );
+}
+
 // --- step 52, VNtyper ---------------------------------------------------------------
 
 const MUC1: &str = "MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them";
