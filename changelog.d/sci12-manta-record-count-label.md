@@ -1,0 +1,1 @@
+- The reports and the live page label the Manta and Delly totals as VCF records, not SVs. The totals count one per VCF line, so Manta's two mate records of a breakend pair count twice.
