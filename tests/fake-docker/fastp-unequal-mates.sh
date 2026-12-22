@@ -150,7 +150,7 @@ MOD="${REPO_ROOT}/modules/local/fastp/main.nf"
 # task.ext.read_count_check MODE. The code before the string must be the
 # lines this knows, so a change there is seen here.
 render() {
-  awk -v mode="$1" '
+  awk -v mode="$1" -v raw1="$RAW1" -v raw2="$RAW2" '
     function die(m) { print m > "/dev/stderr"; bad = 1; exit 1 }
     state == 0 && /^[ \t]*script:[ \t]*$/ { state = 1; next }
     state == 1 && /^[ \t]*"""[ \t]*$/ { state = 2; next }
@@ -169,7 +169,7 @@ render() {
       if (bad) exit 1
       if (state != 3) die("no script: block with a triple-quoted string in " FILENAME)
       v["read_count_check"] = mode; v["meta.id"] = "s1"; v["task.cpus"] = 2
-      v["fastq_1"] = "s1_R1.fastq.gz"; v["fastq_2"] = "s1_R2.fastq.gz"
+      v["fastq_1"] = raw1; v["fastq_2"] = raw2
       v["task.process"] = "FASTP"; v["task.container.replaceFirst(/^[^:@]+[:@]/, '\'''\'')"] = "1.4.0"
       out = ""
       for (i = 1; i <= length(s); i++) {
@@ -187,14 +187,18 @@ render() {
       print out
     }' "$MOD"
 }
+# The raw files' names in the task directory, where Nextflow links them.
+RAW1=s1_R1.fastq.gz RAW2=s1_R2.fastq.gz
 # task NAME MODE R2_RECORDS: run the rendered task in its own directory on 13
 # R1 and R2_RECORDS R2 records; TASK_RC and TASK_OUT hold its exit and output.
 task() {
   local d="${CASE_WORK}/task-$1"
   mkdir -p "$d"
   render "$2" > "${d}/.command.sh" || fail "could not render the FASTP script block"
-  fastq 13 | gzip -c > "${d}/s1_R1.fastq.gz"
-  fastq "$3" | gzip -c > "${d}/s1_R2.fastq.gz"
+  fastq 13 | gzip -c > "${d}/raw1"
+  fastq "$3" | gzip -c > "${d}/raw2"
+  ln -s raw1 "${d}/${RAW1}"
+  ln -s raw2 "${d}/${RAW2}"
   TASK_RC=0
   TASK_OUT=$(cd "$d" && PATH="${CASE_WORK}/fastp-bin:${PATH}" bash -ue .command.sh 2>&1) || TASK_RC=$?
   TASK_DIR=$d
@@ -217,6 +221,13 @@ task equal fail 13
 [ "$TASK_RC" -eq 0 ] || fail "FASTP task on an equal pair exited ${TASK_RC}, want 0: ${TASK_OUT}"
 task_has equal 'Raw pair: R1 and R2 hold 13 records each'
 [ "$(records "${TASK_DIR}/fastq_trimmed/s1_R2.fastq.gz" 2>/dev/null)" = 13 ] || fail "FASTP task on an equal pair: trimmed R2 is not 13 records"
-[ ! -e "${TASK_DIR}/r1.count" ] || fail "FASTP task left r1.count in its work directory"
+[ -z "$(find "$TASK_DIR" -name '*.count')" ] || fail "FASTP task left its counts: $(find "$TASK_DIR" -name '*.count')"
+
+# A raw file may have any name (main.nf checks no ending): the counts are never written over one through its link
+RAW1=r1.count RAW2=r2.count
+task named-count fail 13
+[ "$TASK_RC" -eq 0 ] || fail "FASTP task on raw files named r1.count and r2.count exited ${TASK_RC}: ${TASK_OUT}"
+[ "$(records "${TASK_DIR}/raw1")" = 13 ] && [ "$(records "${TASK_DIR}/raw2")" = 13 ] || fail "FASTP task overwrote a raw file"
+[ -L "${TASK_DIR}/r1.count" ] || fail "FASTP task removed a raw file's link"
 
 echo "a cut R2 stops step 01b and the FASTP task before alignment; warn goes on; a pair kept under warn is judged again; an equal pair is trimmed and reused: PASS"
