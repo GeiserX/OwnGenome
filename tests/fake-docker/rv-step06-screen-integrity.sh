@@ -20,6 +20,8 @@
 #   - a .norm.lock the user can read but not write does not stop a rebuild,
 #     and one they cannot read stops it with an error that names the file;
 #   - a stale copy in a clinvar/ folder the user cannot write stops the step;
+#   - a rerun that stops while it publishes never leaves the cDNA read check of
+#     the earlier run beside the new hits: the hits have their own check, or none;
 #   - the sample's contigs come from its records, not its index, so an index
 #     older than the VCF (one that misses chr17) does not drop chr17 from
 #     the screen.
@@ -129,7 +131,8 @@ case "$1 $2" in
   "clinvar join-adjacent")
     if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
   "clinvar hits")
-    printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
+    # FAKE_RESULT tells the hits of two runs apart.
+    printf 'chrom\tpos\tref\talt\tgenotype%s\n' "${FAKE_RESULT:+ ${FAKE_RESULT}}" ;;
   "clinvar deep-intronic")
     cat > /dev/null
     printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
@@ -138,10 +141,14 @@ case "$1 $2" in
     case " $* " in *" --skip "*) printf "# not checked: %s\\n" "${*##*--skip }" ;; *) cat > /dev/null ;; esac
     printf 'chrom\tpos\tref\talt\tgenotype\n' ;;
   "cdna check"|"cdna scan")
+    # The check names the hits it read. FAKE_SCAN_FAIL stops the step after it.
+    if [ "$2" = scan ] && [ -n "${FAKE_SCAN_FAIL:-}" ]; then echo "fake og: failing on purpose" >&2; exit 1; fi
+    hits="" out=""
     while [ $# -gt 0 ]; do
-      if [ "$1" = --out ]; then printf 'header\n' > "$2"; fi
+      case "$1" in --hits) hits=$2 ;; --out) out=$2 ;; esac
       shift
-    done ;;
+    done
+    if [ -n "$hits" ]; then { printf 'check of: '; cat "$hits"; } > "$out"; else printf 'header\n' > "$out"; fi ;;
   *) echo "fake og: no answer for: $*" >&2; exit 1 ;;
 esac
 TOOL
@@ -201,6 +208,61 @@ expect_rc clean 0
 [ ! -e "${C}/.norm.lock.d" ] || fail "a clean screen left the lock folder clinvar/.norm.lock.d behind"
 docker_log_has '--cpus 2 --memory 2g .*/pgp-bin/og clinvar hits --table' \
   "hits table generation did not cap docker at 2 CPUs and 2 GB"
+
+# --- A rerun that stops while it publishes ---------------------------------------------
+# The step runs once, then again with another result, and stops after each
+# publishing command in turn (a mv or rm that does its work, then fails).
+D="${GENOME_DIR}/sample1/clinvar"
+STOPS="${CASE_WORK}/stops"
+mkdir -p "$STOPS"
+for tool in mv rm; do
+  real=$(command -v "$tool")
+  # shellcheck disable=SC2016 # the wrapper expands its own $@ and FAKE_STOP_AFTER
+  printf '#!/usr/bin/env bash\n"%s" "$@" || exit\n[ -z "${FAKE_STOP_AFTER:-}" ] || ! [[ "%s ${*##*/}" =~ $FAKE_STOP_AFTER ]] || exit 1\n' \
+    "$real" "$tool" > "${STOPS}/${tool}"
+  chmod +x "${STOPS}/${tool}"
+done
+# files_of FILE: which run a published file is from: first, second or none.
+files_of() {
+  [ -e "$1" ] || { echo none; return; }
+  case "$(cat "$1")" in *first*) echo first ;; *second*) echo second ;; *) echo unknown ;; esac
+}
+rm -rf "$D"
+FAKE_RESULT=first run_rc publish-first "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc publish-first 0
+FIRST="${CASE_WORK}/first"
+cp -R "$D" "$FIRST"
+first_id=$(write_id "${FIRST}/sample1_clinvar_hits.vcf")
+# name|the command it stops after|hits VCF, hits table and check table then there
+for stop in \
+  "built||first first first" \
+  "old-check-removed|^rm -f sample1_clinvar_cdna_check\.tsv$|first first none" \
+  "hits-vcf-published|^mv sample1_clinvar_hits\.vcf\.part sample1_clinvar_hits\.vcf$|second first none" \
+  "hits-table-published|^mv sample1_clinvar_hits\.tsv\.part sample1_clinvar_hits\.tsv$|second second none" \
+  "check-published|^mv sample1_clinvar_cdna_check\.tsv\.part sample1_clinvar_cdna_check\.tsv$|second second second"; do
+  IFS='|' read -r name after want <<<"$stop"
+  rm -rf "$D"
+  cp -R "$FIRST" "$D"
+  scan_fail=""
+  [ -n "$after" ] || scan_fail=1
+  PATH="${STOPS}:${PATH}" FAKE_RESULT=second FAKE_STOP_AFTER=$after FAKE_SCAN_FAIL=$scan_fail \
+    run_rc "stop-${name}" "${SCRIPTS}/06-clinvar-screen.sh" sample1
+  [ "$RC" -ne 0 ] || fail "${name}: the planted stop never happened"
+  vcf=second
+  [ "$(write_id "${D}/sample1_clinvar_hits.vcf")" != "$first_id" ] || vcf=first
+  table=$(files_of "${D}/sample1_clinvar_hits.tsv")
+  check=$(files_of "${D}/sample1_clinvar_cdna_check.tsv")
+  [ "$check" = none ] || [ "$check $check" = "$vcf $table" ] ||
+    fail "${name}: the check of the ${check} run stands beside the hits of the ${vcf} (VCF) and ${table} (table) run"
+  [ "$vcf $table $check" = "$want" ] || fail "${name}: found hits VCF, hits table and check '${vcf} ${table} ${check}', expected '${want}'"
+  echo "a rerun stopped at ${name} leaves hits VCF ${vcf}, hits table ${table}, check ${check}: PASS"
+done
+# The same rerun without a stop publishes all three, and no .part file is left.
+FAKE_RESULT=second run_rc publish-second "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc publish-second 0
+[ "$(files_of "${D}/sample1_clinvar_hits.tsv") $(files_of "${D}/sample1_clinvar_cdna_check.tsv")" = "second second" ] ||
+  fail "a full rerun did not publish the new hits with their check"
+[ -z "$(find "$D" -name '*.part')" ] || fail "a full rerun left .part files: $(find "$D" -name '*.part')"
 
 # --- An index older than the VCF does not hide a contig ------------------------------
 # The VCF holds records on chr1 and chr17, but its index was built before the

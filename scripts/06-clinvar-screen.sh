@@ -382,8 +382,8 @@ mv "${HITS}.header" "${HITS}.part"
 # combined allele, DP, GQ, low confidence, the confirmation reason) and CLNDN.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   /pgp-bin/og clinvar hits --table "$(cpath "${HITS}.part")" > "${HITS_TSV}.part"
-mv "${HITS}.part" "$HITS"
-mv "${HITS_TSV}.part" "$HITS_TSV"
+# The hits stay .part files until step 4 has checked them: they are published
+# with their cDNA read check, never beside the check of an earlier run.
 
 # Step 3c: the conflicting records some labs call pathogenic, matched the way the
 # hits are (the same candidates, a copy of the subset split and left-aligned on
@@ -470,12 +470,17 @@ SCAN_ARGS=("${CDNA_ARGS[@]}")
 [ "${CDNA_SCAN:-true}" = false ] && SCAN_ARGS=(--skip "CDNA_SCAN=false")
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" \
   -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
-  /pgp-bin/og cdna check --hits "$(cpath "$HITS_TSV")" --out "${CDNA_TSV##*/}.part" \
+  /pgp-bin/og cdna check --hits "$(cpath "${HITS_TSV}.part")" --out "${CDNA_TSV##*/}.part" \
   --construct /pgp-assets/construct_variants.tsv "${CDNA_ARGS[@]}"
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
   /pgp-bin/og cdna scan --out "${SCAN_TSV##*/}.part" "${SCAN_ARGS[@]}"
-mv "${SCAN_TSV}.part" "$SCAN_TSV"
+# The earlier run's check goes first and the new one comes last. A stop at any
+# point leaves hits with their own check, or hits with no check.
+rm -f "$CDNA_TSV"
+mv "${HITS}.part" "$HITS"
+mv "${HITS_TSV}.part" "$HITS_TSV"
 mv "${CDNA_TSV}.part" "$CDNA_TSV"
+mv "${SCAN_TSV}.part" "$SCAN_TSV"
 
 HIT_COUNT=$(grep -c -v '^#' "$HITS" || true)
 echo "=== ClinVar screen complete ==="
