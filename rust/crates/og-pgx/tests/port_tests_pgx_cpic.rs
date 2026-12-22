@@ -432,6 +432,13 @@ fn real_hg002_reports_parse_and_ambiguous_genes_stay_ambiguous() {
                         .contains(&format!("  {gene} -- {n} possible diplotypes")),
                 "{tag} the recommendations list {gene} with the ambiguous genes"
             );
+            let phenotypes = if gene == "CYP2B6" { 3 } else { 9 };
+            assert!(
+                r.rec.contains(&format!(
+                    "  {gene} -- {n} possible diplotypes, {phenotypes} different phenotypes ("
+                )),
+                "{tag} HG002 {gene}: {phenotypes} distinct phenotypes among {n} diplotypes"
+            );
         }
     }
 }
@@ -3121,6 +3128,41 @@ fn dpyd_fallback_names_dpwg_for_tegafur() {
     assert!(
         !r.rec.contains("PMC7080718"),
         "normal DPYD: no tegafur line: {}",
+        r.rec
+    );
+}
+
+/// The ambiguous-gene line counts the possible diplotypes and, apart, the
+/// distinct phenotypes among them: three diplotypes with two phenotypes are
+/// not "three possible diplotypes with different phenotypes".
+#[test]
+fn the_ambiguous_line_counts_diplotypes_and_phenotypes_apart() {
+    let work = Scratch::new("ambig-count");
+    let one = |a2: &str, phen: &str| {
+        o(vec![
+            ("allele1", o(vec![("name", s("*1"))])),
+            ("allele2", o(vec![("name", s(a2))])),
+            ("label", s(&format!("*1/{a2}"))),
+            ("phenotypes", a(vec![s(phen)])),
+        ])
+    };
+    let data = genes(vec![(
+        "CYP2C19",
+        o(vec![(
+            "sourceDiplotypes",
+            a(vec![
+                one("*1", "Normal Metabolizer"),
+                one("*2", "Intermediate Metabolizer"),
+                one("*3", "Intermediate Metabolizer"),
+            ]),
+        )]),
+    )]);
+    let r = plain(&work, "COUNT", &data);
+    assert!(
+        r.rec.contains(
+            "  CYP2C19 -- 3 possible diplotypes, 2 different phenotypes (Normal Metabolizer, Intermediate Metabolizer)."
+        ),
+        "{}",
         r.rec
     );
 }
