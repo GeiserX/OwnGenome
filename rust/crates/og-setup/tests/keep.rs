@@ -333,6 +333,16 @@ fn adopt_skips_when_old_and_new_share_dev_and_ino() {
     clear(&d);
 }
 
+/// What adopt wrote to ERR, without the line that says it waits for the
+/// fetch lock: a process another test starts holds a copy of the lock file's
+/// handle until it execs, so a free lock can look taken for a moment.
+fn errors(err: &[u8]) -> String {
+    String::from_utf8_lossy(err)
+        .lines()
+        .filter(|l| !l.ends_with(" is running; waiting for it."))
+        .collect()
+}
+
 /// The check of NEW is a real fetch. NEW is a downloads entry that links to
 /// a wrong file outside OG_DOWNLOADS, so fetch removes it before it
 /// downloads again, and the server is down. The valid copy an older setup
@@ -390,7 +400,7 @@ fn adopt_tries_the_old_copy_when_the_check_removed_new() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     adopt(&mut out, &mut err);
     let out = String::from_utf8_lossy(&out);
-    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert_eq!(errors(&err), "");
     let new_meta = fs::symlink_metadata(&new);
     assert!(
         new_meta.is_ok_and(|m| m.is_file()),
@@ -410,7 +420,7 @@ fn adopt_tries_the_old_copy_when_the_check_removed_new() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     adopt(&mut out, &mut err);
     let out = String::from_utf8_lossy(&out);
-    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert_eq!(errors(&err), "");
     assert_eq!(
         fs::read_to_string(&old).unwrap(),
         "a wrong legacy copy",
@@ -430,7 +440,7 @@ fn adopt_tries_the_old_copy_when_the_check_removed_new() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     adopt(&mut out, &mut err);
     let out = String::from_utf8_lossy(&out);
-    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert_eq!(errors(&err), "");
     assert_eq!(
         fs::read_to_string(&old).unwrap(),
         "a wrong legacy copy",
@@ -450,6 +460,151 @@ fn adopt_tries_the_old_copy_when_the_check_removed_new() {
         "a wrong download",
         "{out}"
     );
+    clear(&d);
+}
+
+/// A Run whose downloads fail at once, and the URL that does.
+fn run_offline(genome: &Path, downloads: &Path) -> (Run, &'static str) {
+    let mut m = BTreeMap::new();
+    m.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
+    m.insert(
+        "OG_DOWNLOADS".to_owned(),
+        downloads.to_string_lossy().into_owned(),
+    );
+    m.insert("FETCH_TRIES".to_owned(), "1".to_owned());
+    m.insert("FETCH_WAIT".to_owned(), "0".to_owned());
+    let mut err = Vec::new();
+    let r = Run::new(
+        &root(),
+        Vars::from_map(m),
+        "./scripts/setup.sh",
+        &genome.to_string_lossy(),
+        false,
+        &mut err,
+    )
+    .unwrap_or_else(|c| panic!("Run::new exited {c}: {}", String::from_utf8_lossy(&err)));
+    (r, "http://127.0.0.1:1/dbsnp.txt")
+}
+
+/// OLD can be a symlink to a file outside the downloads folder. The check of
+/// it at NEW deletes a wrong one there, so OLD itself must not be what is
+/// checked: a wrong OLD is still a link afterwards, and NEW is as it was.
+#[test]
+fn adopt_keeps_a_legacy_symlink_until_its_copy_passes() {
+    let d = scratch("adopt-old-symlink");
+    let (genome, downloads, outside) = (d.join("genome"), d.join("downloads"), d.join("outside"));
+    for p in [&genome, &downloads, &outside] {
+        fs::create_dir_all(p).unwrap();
+    }
+    let (r, url) = run_offline(&genome, &downloads);
+    let old = genome.join("dbsnp.txt");
+    let new = downloads.join("dbsnp.txt");
+    let target = outside.join("legacy.txt");
+    let sum = keep::sha256_of(b"legacy dbsnp");
+    let adopt = || {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        keep::adopt(
+            &r,
+            &old.to_string_lossy(),
+            &new.to_string_lossy(),
+            Some(&keep::Check {
+                url,
+                sum: Some(("sha256", &sum)),
+            }),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(errors(&err), "");
+        String::from_utf8(out).unwrap()
+    };
+    // A relative target: it is read from OLD's folder.
+    let relative = Path::new("../outside/legacy.txt");
+    symlink(relative, &old).unwrap();
+
+    // Both wrong. NEW a plain file of the downloads folder: both stay.
+    fs::write(&target, "a wrong legacy copy").unwrap();
+    fs::write(&new, "a wrong download").unwrap();
+    let out = adopt();
+    assert_eq!(fs::read_link(&old).unwrap(), relative, "{out}");
+    assert_eq!(
+        fs::read_to_string(&new).unwrap(),
+        "a wrong download",
+        "{out}"
+    );
+    assert!(!downloads.join("dbsnp.txt.adopt").exists(), "{out}");
+
+    // NEW a link that the check removes: OLD stays, NEW is free.
+    fs::remove_file(&new).unwrap();
+    fs::write(outside.join("other.txt"), "some other file").unwrap();
+    symlink(outside.join("other.txt"), &new).unwrap();
+    let out = adopt();
+    assert_eq!(fs::read_link(&old).unwrap(), relative, "{out}");
+    assert!(fs::symlink_metadata(&new).is_err(), "{out}");
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "a wrong legacy copy",
+        "{out}"
+    );
+
+    // The legacy file is the right one: NEW reads it, and OLD goes.
+    fs::write(&target, "legacy dbsnp").unwrap();
+    symlink(outside.join("other.txt"), &new).unwrap();
+    let out = adopt();
+    assert_eq!(fs::read_to_string(&new).unwrap(), "legacy dbsnp", "{out}");
+    assert!(fs::symlink_metadata(&old).is_err(), "{out}");
+    assert!(r.fetch(url, &new, "sha256", &sum, &mut io::sink()), "{out}");
+    clear(&d);
+}
+
+/// Another fetch holds NEW's lock while it downloads and publishes NEW.
+/// adopt waits for it, then finds the published file: it never moves OLD
+/// over it.
+#[test]
+fn adopt_waits_for_a_fetch_that_is_publishing_new() {
+    let d = scratch("adopt-lock");
+    let (genome, downloads) = (d.join("genome"), d.join("downloads"));
+    for p in [&genome, &downloads] {
+        fs::create_dir_all(p).unwrap();
+    }
+    let old = genome.join("dbsnp.txt");
+    let new = downloads.join("dbsnp.txt");
+    fs::write(&old, "a wrong legacy copy").unwrap();
+    let sum = keep::sha256_of(b"published");
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(downloads.join(".dbsnp.txt.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let (r, url) = run_offline(&genome, &downloads);
+            keep::adopt(
+                &r,
+                &old.to_string_lossy(),
+                &new.to_string_lossy(),
+                Some(&keep::Check {
+                    url,
+                    sum: Some(("sha256", &sum)),
+                }),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+            tx.send(()).unwrap();
+        });
+        // Not done while the lock is held, and nothing has moved.
+        let early = rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        let moved = new.exists() || !old.exists();
+        if !moved {
+            fs::write(&new, "published").unwrap();
+        }
+        drop(lock);
+        assert!(!early && !moved, "adopt did not wait for the lock");
+        rx.recv_timeout(Duration::from_secs(60)).unwrap();
+    });
+    assert_eq!(fs::read_to_string(&new).unwrap(), "published");
     clear(&d);
 }
 

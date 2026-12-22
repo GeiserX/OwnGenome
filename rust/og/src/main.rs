@@ -167,6 +167,7 @@ const BAM_ONLY: &[&str] = &[
     "cdna scan",
     "comphet phase",
     "bam contigs",
+    "bam read-length",
 ];
 
 const NO_BAM_MARK: &str = "[Linux og only]";

@@ -1,0 +1,3 @@
+- `og setup` keeps a download that an older setup left as a symlink until the copy it leads to passes its check; a failed check deleted the link before. It now also waits for another setup that is downloading the same file, so it no longer moves an older copy over a file that was just checked.
+- The PRS section says that what an effect compares, its 95% confidence interval and its outcome are shown when available, and again points to the evaluation's PGS Catalog page for its unit.
+- `og --help` on macOS now marks `og bam read-length` as a command of the Linux og.
