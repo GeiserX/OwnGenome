@@ -1,0 +1,6 @@
+summary-collect	c-full	full.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	c-float-nan	float-nan.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	c-float-inf	float-inf.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	c-float--inf	float--inf.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	all	all.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
+summary-collect	all-history	all-history.json	the STRC reading says the modeled region also covers CATSPER2 and names deafness-infertility syndrome
