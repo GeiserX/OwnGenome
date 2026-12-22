@@ -95,7 +95,7 @@ The reports give two counts. **Significant (e-val < 0.01)** is every call with c
 
 ## Notes
 - Run AFTER alignment (step 2). Independent of Manta/Delly — can run in parallel.
-- CNVpytor and Manta overlap on the majority of true large CNVs; variants called by both have lower false-positive rates than single-caller calls.
+- A CNV that both CNVpytor and Manta call is better corroborated than a single-caller call. A recurrent CNV between segmental duplications is often called by CNVpytor alone, because Manta's split and paired reads map poorly there.
 - No CERN ROOT dependency — the `.pytor` store is standard HDF5, so the container is small and reproducible.
 - Reproducibility: the GC/mask resources are pinned to the CNVpytor v1.3.2 tag and mounted offline; no network access is needed at run time (see [00-reference-setup.md](00-reference-setup.md)).
 - Step 22 builds a consensus call set: it keeps only the calls that at least two callers agree on (Manta, Delly and CNVpytor in Nextflow; standalone runs also include TIDDIT and Sniffles2 when present). That set favours calls with support from a second caller, not sensitivity: a real CNV that only CNVpytor finds is left out, and CNVpytor's coarse breakpoints often keep its call from pairing with the others ([step 22](22-survivor-merge.md#limitations)). To miss less, review each caller's own calls and AnnotSV's table from [step 5](05-annotsv.md), which adds eligible CNVpytor and Delly deletions and duplications under its overlap rules (a CNVpytor deletion covered by a carried Manta deletion, or a Delly deletion with identical coordinates, does not get a separate AnnotSV row). No measured sensitivity or precision is claimed for either set.
