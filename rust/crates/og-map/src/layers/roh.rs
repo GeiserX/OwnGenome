@@ -190,6 +190,14 @@ pub fn parse_scoped(
             .filter(|q| q.is_finite())
             .ok_or_else(|| at(format!("quality is not a number: {:?}", f[7])))?;
         let Some(chrom) = chrom_index(f[2]) else {
+            // Named 1 to 22: left out, the map would say there are no runs.
+            if chrom_index(&format!("chr{}", f[2])).is_some_and(|c| c < 22) {
+                return Err(at(format!(
+                    "the run is on chromosome {0}, not chr{0}, so it would not be counted. \
+                     Run step 11 again: it reads such names as chr1 to chr22.",
+                    f[2]
+                )));
+            }
             continue; // chrM, ALT and unplaced contigs are not on the map
         };
         if chrom < 22 {
@@ -357,6 +365,26 @@ RG\tDEMO-001\tchr13\t1\t20000000\t20000000\t9000\t60
             parse(&t[..], "r.txt", &reference(), Sex::Unknown).unwrap_err(),
             "r.txt:1: not UTF-8 text"
         );
+    }
+
+    /// Runs on chromosomes named 1 to 22 are an error, not a map with no
+    /// runs. Other names off the map are still left out.
+    #[test]
+    fn a_run_on_a_bare_autosome_name_is_an_error() {
+        for c in ["1", "22"] {
+            let t = format!("RG\tS\t{c}\t1\t20000001\t20000001\t9000\t60\n");
+            assert_eq!(
+                parse_text(&t, Sex::Unknown).unwrap_err(),
+                format!(
+                    "DEMO-001_roh.txt:1: the run is on chromosome {c}, not chr{c}, so it would \
+                     not be counted. Run step 11 again: it reads such names as chr1 to chr22."
+                )
+            );
+        }
+        for c in ["MT", "GL000220.1", "23", "0"] {
+            let t = format!("RG\tS\t{c}\t1\t20000001\t20000001\t9000\t60\n");
+            assert_eq!(parse_text(&t, Sex::Unknown).unwrap(), (vec![], 1), "{c}");
+        }
     }
 
     #[test]

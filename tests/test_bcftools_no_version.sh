@@ -19,6 +19,8 @@ scripts/38-family.sh	bcftools view -Oz -o	as on main: reads family.bcf in the ou
 scripts/lib/gvcf-panel-sites.sh	bcftools convert --gvcf2vcf	as on main: header text kept until the next release
 scripts/lib/gvcf-panel-sites.sh	bcftools view -f PASS,. -T	as on main: header text kept until the next release
 scripts/lib/gvcf-panel-sites.sh	bcftools view --trim-alt-alleles	as on main: header text kept until the next release
+scripts/11-roh-analysis.sh	bcftools view -h	reads the input itself, not a staged copy, and writes no VCF
+scripts/11-roh-analysis.sh	bcftools view -s <sample>	error message text
 scripts/26b-ancestry-fine.sh	bcftools view -s <sample>	error message text
 scripts/41-bloodtype.sh	bcftools norm)	progress message text
 scripts/42-traits.sh	bcftools view -s <sample>	error message text

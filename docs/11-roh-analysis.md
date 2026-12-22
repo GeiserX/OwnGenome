@@ -20,7 +20,7 @@ export GENOME_DIR=/path/to/your/data
 ./scripts/11-roh-analysis.sh your_sample
 ```
 
-The VCF must contain exactly one sample. Its sample ID can differ from `your_sample`, which names the run folder and outputs. For a joint VCF, extract and index the intended sample before running this step.
+The VCF must contain exactly one sample. Its sample ID can differ from `your_sample`, which names the run folder and outputs. For a joint VCF, extract and index the intended sample before running this step. When the chromosomes are named `1` to `22`, the script reads a private copy with the names `chr1` to `chr22`.
 
 What the script runs. Only PASS records (and records with no filter, as chip VCFs have) go into `bcftools roh`: DeepVariant's `RefCall` and other filtered records are not genotypes to count on. With the allele-frequency panel installed (see [Allele frequencies](#allele-frequencies)), bcftools roh reads each site's population frequency from it; this is the command with the panel's global AF. The Nextflow ROH module reads the same records with the same flags.
 
