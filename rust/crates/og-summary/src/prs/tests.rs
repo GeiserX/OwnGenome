@@ -1242,3 +1242,47 @@ fn a_variant_only_ancestry_table_is_flagged() {
     assert!(t.contains("population_low_confidence\tFalse\n"), "{t}");
     assert!(!t.contains("variants_only"), "{t}");
 }
+
+#[test]
+fn the_ancestry_table_counts_the_reference_samples_the_percentile_ranks_among() {
+    // pgsc_calc ranks the score among the unrelated reference samples whose
+    // SuperPop is the sample's MostSimilarPop: here three EUR people. The
+    // related EUR sample and the AFR samples do not count.
+    let d = Dir::new("prs-group-size");
+    let pgs = two_scores(&d);
+    results(&d, "adj", true);
+    d.put_gz(
+        "adj/sample/score/sample_popsimilarity.txt.gz",
+        "sampleset\tFID\tIID\tPC1\tUnrelated\tRF_P_AFR\tRF_P_EUR\tMostSimilarPop\tMostSimilarPop_LowConfidence\tREFERENCE\tSuperPop\n\
+         reference\tR1\tR1\t-1\tTrue\t0.9\t0.1\tAFR\tFalse\tTrue\tAFR\n\
+         reference\tR2\tR2\t-1\tTrue\t0.9\t0.1\tAFR\tFalse\tTrue\tAFR\n\
+         reference\tR3\tR3\t1\tTrue\t0.1\t0.9\tEUR\tFalse\tTrue\tEUR\n\
+         reference\tR4\tR4\t1\tTrue\t0.1\t0.9\tEUR\tFalse\tTrue\tEUR\n\
+         reference\tR5\tR5\t1\tFalse\t0.1\t0.9\tEUR\tFalse\tTrue\tEUR\n\
+         reference\tR6\tR6\t1\tTrue\t0.4\t0.6\tEUR\tFalse\tTrue\tEUR\n\
+         sample\tHG\tHG\t0.012\t\t0.05\t0.95\tEUR\tFalse\tFalse\t\n",
+    );
+    let (res, anc) = (d.path("adj"), d.path("anc.tsv"));
+    let (code, _, _, rows) = go(
+        &d,
+        &[
+            "--results",
+            &res,
+            "--scores",
+            &pgs,
+            "--panel",
+            "pgsc_1000G_v1",
+            "--ancestry-out",
+            &anc,
+        ],
+    );
+    assert_eq!(code, 0);
+    // The table keeps pgsc_calc's percentile as it was.
+    assert_eq!(rows[1][6..8], ["94.4", "EUR"]);
+    assert!(
+        d.read("anc.tsv")
+            .contains("population_low_confidence\tFalse\nreference_group_size\t3\n"),
+        "{}",
+        d.read("anc.tsv")
+    );
+}

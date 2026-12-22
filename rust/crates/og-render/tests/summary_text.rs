@@ -265,7 +265,7 @@ fn the_prs_effect_appears_only_for_an_evaluated_group() {
     });
     put_prs_without_evaluations(&d);
     with_reports(&d, |txt, html| {
-        has(txt, &["percentile 81.2 (EUR)"]);
+        has(txt, &["percentile 81 (EUR)"]);
         assert!(!txt.contains("Effect: the odds ratio"));
         assert!(!html.contains("Effect in your group"));
         for report in [txt, html] {
