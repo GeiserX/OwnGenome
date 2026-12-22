@@ -73,7 +73,7 @@ const APOE_GOLDEN: [(&str, &str, &str); 11] = [
     (
         "C/C",
         "C/C",
-        "6e47c4b999a43e76f8d163112a71c1934a6e54a187d37b24537c4a045cccb519",
+        "90692f999915e488a33787fa576a4bd6432b3740a9f84ba1f1482ba584847874",
     ),
     (
         "C/C",
