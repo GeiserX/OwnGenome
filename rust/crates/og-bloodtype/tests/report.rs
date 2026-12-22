@@ -216,6 +216,65 @@ fn a_red_cell_null_names_the_antibody() {
 }
 
 #[test]
+fn kidd_c130_weakens_the_antigen_on_its_chromosome() {
+    let d = dir("kidd-130");
+    // Every Kidd null row reads reference, so confidence can be high.
+    let nulls: Vec<String> = read_markers(&markers())
+        .unwrap()
+        .values()
+        .filter(|m| m.system == "Kidd" && m.alt_means == "null")
+        .map(|m| rec(&m.name, "0/0"))
+        .collect();
+    let kidd = |r130: &str, r838: &str| {
+        let mut records = nulls.clone();
+        // Phase is shared only through a PS tag on both calls.
+        let call = |name: &str, gt: &str| {
+            if gt.contains('|') {
+                recf(name, "GT:PS", &format!("{gt}:50"))
+            } else {
+                rec(name, gt)
+            }
+        };
+        records.extend([call("JK_838", r838), call("JK_130", r130)]);
+        run(&d, &records, None)["Kidd"].clone()
+    };
+    // c.130A in cis with Jka (c.838G): Jk(a+w b+).
+    let cis = kidd("1|0", "0|1");
+    assert_eq!(cis[..3], ["Jk(a+wb+)", "Jka/Jkb", "high"]);
+    assert!(cis[3].contains("weakens Jka (JK*01W.01)"), "{}", cis[3]);
+    // c.130A with Jkb (c.838A): Jk(a+ b+w).
+    assert_eq!(kidd("0|1", "0|1")[0], "Jk(a+b+w)");
+    // No phase: both antigens could be the weak one.
+    let unphased = kidd("0/1", "0/1");
+    assert_eq!(unphased[..3], ["Jk(a+b+)", "Jka/Jkb", "medium"]);
+    assert!(
+        unphased[3].contains("phase does not say which"),
+        "{}",
+        unphased[3]
+    );
+    // Two copies on a Jka homozygote: Jk(a+w b-).
+    assert_eq!(kidd("1/1", "0/0")[..3], ["Jk(a+wb-)", "Jka/Jka", "high"]);
+    // The reference base changes nothing.
+    let plain = kidd("0/0", "0/1");
+    assert_eq!(plain[..3], ["Jk(a+b+)", "Jka/Jkb", "high"]);
+    assert!(!plain[3].contains("c.130G>A"), "{}", plain[3]);
+}
+
+/// Calls with no read quality at both Kidd sites: the row reads low and
+/// asks for confirmation once, not once per site.
+#[test]
+fn an_unverified_kidd_c130_asks_for_confirmation_once() {
+    let d = dir("kidd-130-unverified");
+    let gt_only = reference_with(&[("JK_838", "0/1"), ("JK_130", "0/1")])
+        .iter()
+        .map(|r| r.replace("GT:GQ:DP", "GT").replace(":50:30", ""))
+        .collect::<Vec<_>>();
+    let kidd = run(&d, &gt_only, None)["Kidd"].clone();
+    assert_eq!(kidd[..3], ["Jk(a+b+)", "Jka/Jkb", "low"]);
+    assert_eq!(kidd[3].matches("no read quality").count(), 1, "{}", kidd[3]);
+}
+
+#[test]
 fn rhd_hybrid_needs_an_exon_under_half_a_copy() {
     let d = dir("hybrid");
     let exons = |c: f64| (3..=7).map(|e| (e, c)).collect::<HashMap<i64, f64>>();
