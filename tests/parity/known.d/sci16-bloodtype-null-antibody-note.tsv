@@ -1,0 +1,7 @@
+bloodtype	abo-bad-para-bombay-lan	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
+bloodtype	bombay-null-null	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
+bloodtype	vcf-quirks	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
+bloodtype	gvcf-hna-disagree	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
+bloodtype	indexed-gvcf	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
+bloodtype	indexed-vcf-quirks	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
+bloodtype	indexed-bombay	t.tsv	A red-cell null note names the antibody the person can make (anti-H for Bombay, anti-Ku, anti-Jk3).
