@@ -1,0 +1,2 @@
+- Every row of the secondary-findings card, in the text and the HTML report, now names the disease ACMG lists its gene for. In a `summary.json` written before the rows carried it, a KCNH2 or KCNQ1 row whose ClinVar conditions are all short QT syndrome is no longer named long QT syndrome, and no row of these two genes takes its disease from another row.
+- A tab inside a quoted cell of the PRS score list no longer shifts the columns of `score_evaluations.tsv` and of the PRS summary table.

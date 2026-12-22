@@ -34,7 +34,7 @@
 use crate::args::{self, Kind, Opt};
 use crate::{basename, finish, float, is_file, join, text_lines, trunc, write_file};
 use og_steps::prs::{Ambiguous, CHRX_FILE, EVALS_FILE, Eval, Labels, SCORE_NOTES_FILE};
-use pycompat::csv::{DictReader, DictRow, Quoting, Reader};
+use pycompat::csv::{DictReader, DictRow, Quoting, Reader, Writer};
 use pycompat::fmt::{fixed, general};
 use pycompat::text::{is_space, isdigit};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -859,7 +859,9 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             14 => noted,
             _ => true,
         };
-        let mut body = String::new();
+        // A condition or an effect can hold a tab: such a cell is quoted, so
+        // the collector reads each column back where it belongs.
+        let mut body = Writer::new(Vec::new(), '\t');
         let cols: Vec<&str> = COLUMNS[..12]
             .iter()
             .chain(&EFFECT_COLUMNS)
@@ -869,8 +871,7 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             .filter(|(k, _)| keep(*k))
             .map(|(_, c)| *c)
             .collect();
-        body.push_str(&cols.join("\t"));
-        body.push('\n');
+        body.write_row(&cols).map_err(|e| e.to_string())?;
         for r in &rows {
             let cells: Vec<&str> = r
                 .iter()
@@ -878,10 +879,9 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
                 .filter(|(k, _)| keep(*k))
                 .map(|(_, c)| c.as_str())
                 .collect();
-            body.push_str(&cells.join("\t"));
-            body.push('\n');
+            body.write_row(&cells).map_err(|e| e.to_string())?;
         }
-        write_file(a.text("--out"), body.as_bytes())?;
+        write_file(a.text("--out"), &body.into_inner())?;
         if let Some(anc) = a
             .get("--ancestry-out")
             .filter(|p| !p.is_empty() && !ancestry.is_empty())

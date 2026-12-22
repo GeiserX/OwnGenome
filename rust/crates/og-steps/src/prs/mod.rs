@@ -49,6 +49,7 @@ pub use score::{Ambiguous, Summary, pgs_id_of};
 use alleles::Alleles;
 use og_intervals::fasta::{FastaError, Indexed};
 use og_io::AtomicFile;
+use pycompat::csv::Writer;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
@@ -357,11 +358,11 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
 
-    let write = |name: &str, body: String| -> Result<(), String> {
+    let write = |name: &str, body: &[u8]| -> Result<(), String> {
         let p = a.out.join(name);
         let fail = |e: io::Error| format!("{}: {e}", p.display());
         let mut f = AtomicFile::create(&p).map_err(fail)?;
-        f.write_all(body.as_bytes()).map_err(fail)?;
+        f.write_all(body).map_err(fail)?;
         f.commit().map_err(fail)
     };
     let chrx = if a.keep_x { "scored" } else { "left out" };
@@ -369,7 +370,7 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
     for (s, _) in &done {
         text += &format!("{}\t{}\t{chrx}\n", s.pid, s.chrx);
     }
-    write(CHRX_FILE, text)?;
+    write(CHRX_FILE, text.as_bytes())?;
     let mut text = String::from("pgs_id\tapplies_to\tambiguous_rows\tambiguous\n");
     for (s, _) in &done {
         text += &format!(
@@ -380,7 +381,7 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
             s.fate.as_str()
         );
     }
-    write(SCORE_NOTES_FILE, text)?;
+    write(SCORE_NOTES_FILE, text.as_bytes())?;
     // The context columns only when the list gives any, so a list without
     // them writes the file it always wrote.
     let context = done.iter().any(|(s, _)| {
@@ -389,34 +390,32 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
             .iter()
             .any(|e| !(e.ci.is_empty() && e.contrast.is_empty() && e.outcome.is_empty()))
     });
-    let mut text = String::from("pgs_id\tppm_id\tancestry\teffect");
+    // A label of the list can hold a tab inside quotes, so the rows are
+    // written as the list is read: a cell with a tab or a quote is quoted.
+    let mut table = Writer::new(Vec::new(), '\t');
+    let mut row = |cells: &[String]| table.write_row(cells).map_err(|e| e.to_string());
+    let mut head = vec!["pgs_id", "ppm_id", "ancestry", "effect"];
     if context {
-        text += "\teffect_ci\teffect_contrast\toutcome";
+        head.extend(["effect_ci", "effect_contrast", "outcome"]);
     }
-    text.push('\n');
+    row(&head.into_iter().map(str::to_owned).collect::<Vec<_>>())?;
     for (s, _) in &done {
         let ev = labels.evals(&s.pid);
         if !ev.is_empty() {
             let join = |f: fn(&Eval) -> &str| ev.iter().map(f).collect::<Vec<_>>().join(";");
-            text += &format!(
-                "{}\t{}\t{}\t{}",
-                s.pid,
+            let mut cells = vec![
+                s.pid.clone(),
                 join(|e| &e.ppm),
                 join(|e| &e.ancestry),
-                join(|e| &e.effect)
-            );
+                join(|e| &e.effect),
+            ];
             if context {
-                text += &format!(
-                    "\t{}\t{}\t{}",
-                    join(|e| &e.ci),
-                    join(|e| &e.contrast),
-                    join(|e| &e.outcome)
-                );
+                cells.extend([join(|e| &e.ci), join(|e| &e.contrast), join(|e| &e.outcome)]);
             }
-            text.push('\n');
+            row(&cells)?;
         }
     }
-    write(EVALS_FILE, text)?;
+    write(EVALS_FILE, &table.into_inner())?;
 
     let fail = |e: io::Error| format!("{}: {e}", a.alleles.display());
     let mut f = AtomicFile::create(&a.alleles).map_err(fail)?;
