@@ -360,6 +360,10 @@ fn the_germline_fit_is_a_binomial_tail_at_half() {
         het_lower_tail(2500, 5000)
     );
     assert!(fits_inherited(10, 30) && fits_inherited(5, 20));
+    // docs/49-chip.md: 5 of 21 (23.8%) fits; at no greater depth does a call
+    // under 25% fit.
+    assert!(near(het_lower_tail(5, 21), 0.01330) && fits_inherited(5, 21));
+    assert!((22..=600).all(|n| !fits_inherited((n - 1) / 4, n)));
     assert!(!fits_inherited(6, 46) && !fits_inherited(12, 60) && !fits_inherited(0, 0));
 }
 
