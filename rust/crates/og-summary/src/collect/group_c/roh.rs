@@ -86,6 +86,18 @@ pub fn is_autosome(chrom: &str) -> bool {
         .is_some_and(|(v, n)| n == v.to_string())
 }
 
+/// The error for a run on a chromosome named 1 to 22. Every reader here goes
+/// by chr1 to chr22, so such a run would be left out and the count read as 0.
+fn unnamed_autosome(roh: &str, chrom: &str) -> Option<String> {
+    is_autosome(&format!("chr{chrom}")).then(|| {
+        format!(
+            "{} has runs on chromosome {chrom}, not chr{chrom}, so none of them would be counted. \
+             Run step 11 again: it reads such names as chr1 to chr22.",
+            crate::basename(roh)
+        )
+    })
+}
+
 /// [`AUTOSOME_BP`] without the autosomal bands: the length F_ROH is a share
 /// of, since a run's part in a band is not counted either.
 pub fn autosome_unmasked_bp() -> i128 {
@@ -233,6 +245,9 @@ pub fn section(c: &Ctx<'_>) -> Out {
             sex_segs += 1;
             continue;
         }
+        if let Some(e) = unnamed_autosome(&p.path, c[2]) {
+            return Err(e);
+        }
         if !is_autosome(c[2]) {
             continue;
         }
@@ -379,7 +394,13 @@ pub fn summary_rows(roh: &str) -> Result<String, String> {
     for line in lines(roh)? {
         // awk's fields: runs of blanks, leading ones dropped.
         let f: Vec<&str> = line.split([' ', '\t']).filter(|x| !x.is_empty()).collect();
-        if f.len() < 3 || f[0] != "RG" || !is_autosome(f[2]) {
+        if f.len() < 3 || f[0] != "RG" {
+            continue;
+        }
+        if let Some(e) = unnamed_autosome(roh, f[2]) {
+            return Err(e);
+        }
+        if !is_autosome(f[2]) {
             continue;
         }
         let get = |i: usize| f.get(i).copied().unwrap_or("");

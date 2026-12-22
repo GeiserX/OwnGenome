@@ -106,14 +106,16 @@ fn folder(tag: &str, contigs: &[&str]) -> Dir {
         }
     }
     d.put_gz("vcf/S.vcf.gz", &vcf);
-    // Step 11: bcftools roh's sites and one run on each chromosome called.
+    // Step 11: bcftools roh's sites and one run on each chromosome called. It
+    // reads a copy with the names chr1 to chr22, whatever the VCF calls them.
     let mut roh = String::from("# ST\n# RG\n");
+    let named = |c: &str| format!("chr{}", c.trim_start_matches("chr"));
     for c in contigs {
-        roh.push_str(&format!("ST\tS\t{c}\t1000000\t1\t50\n"));
+        roh.push_str(&format!("ST\tS\t{}\t1000000\t1\t50\n", named(c)));
     }
     roh.push_str(&format!(
         "RG\tS\t{}\t1000000\t7000000\t6000001\t9\t50\n",
-        contigs[0]
+        named(contigs[0])
     ));
     d.put("vcf/S_roh.txt", roh.as_bytes());
     // Step 16b: the catalog's genes on the chromosomes the BAM has.

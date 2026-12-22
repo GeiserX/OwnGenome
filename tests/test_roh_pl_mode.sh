@@ -61,7 +61,7 @@ mode() { # mode step|module HAS_PL ROWS [HAS_GT]
   # shellcheck disable=SC2016  # $1, $MODE_LINE and $ROH_FLAGS belong to the inner bash
   local code='ROH_FLAGS=(--AF-dflt 0.4); source "$1"; printf "%s|%s" "$MODE_LINE" "${ROH_FLAGS[*]}"'
   if [ "$1" = step ]; then
-    HAS_PL=$2 ROWS=$3 HAS_GT=${4:-1} BCFTOOLS_IMAGE=IMG GENOME_DIR=/g SAMPLE=S bash -euo pipefail -c "$code" _ "${WORK}/step.sh" | tail -n 1
+    HAS_PL=$2 ROWS=$3 HAS_GT=${4:-1} BCFTOOLS_IMAGE=IMG GENOME_DIR=/g SAMPLE=S VCF_C=/data/S.vcf.gz bash -euo pipefail -c "$code" _ "${WORK}/step.sh" | tail -n 1
   else
     HAS_PL=$2 ROWS=$3 HAS_GT=${4:-1} vcf=S.vcf.gz bash -eu -o pipefail -c "$code" _ "${WORK}/module.sh" | tail -n 1
   fi

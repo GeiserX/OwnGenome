@@ -12,6 +12,9 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 OUTPUT="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_roh.txt"
@@ -47,6 +50,16 @@ if [ "$SAMPLE_COUNT" -ne 1 ]; then
   printf '%s\n' 'Put the resulting indexed single-sample VCF at the path above and rerun step 11.' >&2
   exit 1
 fi
+
+# The panel, the masked bands and the summary go by chr1 to chr22. The same intake
+# as steps 06, 07 and 25: a file with the names 1 to 22 is read from a renamed copy.
+# lookup: this step needs no reference, so without its .fai the shipped GRCh38 names do.
+# In a vcf/ that is not ours to write, the run below stops and says how to take it back.
+CHECKED_VCF=$VCF
+if [ -w "${VCF%/*}" ]; then
+  prepare_variant_inputs "$VCF" "" lookup "${VCF%/*}" "${REF_FASTA}.fai"
+fi
+VCF_C=$(cpath "$CHECKED_VCF")
 
 # Auto-detect chip data: if FORMAT/PL is absent, use -G30 (genotype-only mode)
 HAS_PL=$(grep -c '^##FORMAT=<ID=PL,' <<< "$VCF_HEADER" || true)
@@ -117,7 +130,7 @@ elif [ "${HAS_GT}" -eq 0 ]; then
   MODE_LINE="# mode: PL (no FORMAT/GT in the header)"
 else
   NO_PL=$(run_in --cpus 1 --memory 1g -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" "${BCFTOOLS_IMAGE}" \
-    bash -euo pipefail -c "bcftools view -H -f PASS,. -i 'GT!=\"mis\" && FMT/PL=\".\"' /data/${SAMPLE}.vcf.gz | wc -l" | tr -d ' ')
+    bash -euo pipefail -c "bcftools view -H -f PASS,. -i 'GT!=\"mis\" && FMT/PL=\".\"' ${VCF_C} | wc -l" | tr -d ' ')
   if [ "${NO_PL:-0}" -gt 0 ]; then
     echo "  ${NO_PL} called PASS records have no FORMAT/PL — using -G30 genotype-only mode for the whole file"
     ROH_FLAGS+=(-G30)
@@ -131,12 +144,12 @@ fi
 # Only PASS calls (and records with no filter, as chip VCFs have): DeepVariant's
 # RefCall and other filtered records are not genotypes to count on. The same
 # input as the Nextflow ROH module. pipefail: a failed view fails the step.
-# (The flags and the validated sample name are plain words, safe inline.)
+# (The flags, the validated sample name and the copy's path are plain words, safe inline.)
 run_in \
   --cpus 2 --memory 2g \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
   "${BCFTOOLS_IMAGE}" \
-  bash -euo pipefail -c "bcftools view -f PASS,. -Ou /data/${SAMPLE}.vcf.gz | bcftools roh ${ROH_FLAGS[*]} -o /data/${SAMPLE}_roh.txt -"
+  bash -euo pipefail -c "bcftools view --no-version -f PASS,. -Ou ${VCF_C} | bcftools roh ${ROH_FLAGS[*]} -o /data/${SAMPLE}_roh.txt -"
 if "$ROH_LOCKED"; then exec 9<&-; fi
 rm -f "$GROUP_AF" "${GROUP_AF}.tbi"
 # The table names the frequencies it was found with, when they came from the

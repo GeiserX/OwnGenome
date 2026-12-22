@@ -26,8 +26,7 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # script|why it may read the user's VCF without the filter
-READERS='11-roh-analysis.sh|bcftools roh reads POS, ALT, GT and PL; no INFO
-27-cpic-lookup.sh|compares the date of the file and never opens it
+READERS='27-cpic-lookup.sh|compares the date of the file and never opens it
 33-sample-qc.sh|og qc sex-loss reads POS, REF, ALT, FILTER and the genotype; no INFO
 37-y-haplogroup.sh|og y private-snps reads POS, REF, ALT, FILTER and the genotype; no INFO
 51-mocha.sh|its first command drops ID, QUAL, FILTER and INFO
