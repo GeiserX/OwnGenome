@@ -66,7 +66,10 @@ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr
 printf 'sample\tsex\tfather\tmother\tpartner\n%s\tmale\t.\t.\t%s\n%s\tfemale\t.\t.\t%s\n' "$A" "$B" "$B" "$A" > "${C}/pedigree.tsv"
 
 GJB6_A="- ${A}, GJB6-CRYL1 deletion \(del\(GJB6-D13S1830\) or the nested del\(GJB6-D13S1854\); depth cannot tell them apart, a breakpoint test names the allele\): \*\*present\*\* \(read depth, step 35: 1 of 2 copies\); CNVpytor \(step 18\) calls no deletion here"
-AZFC_A="- ${A}, AZFc deletion \(DAZ copies; gr/gr and b2/b3 leave two of four\): \*\*present\*\* \(read depth, step 35: 2 of 4 copies\)"
+# Two of four DAZ copies are a reduced count, not an AZFc deletion; none is its pattern.
+AZFC="- ${A}, AZFc \(DAZ copies; a complete AZFc deletion leaves none, gr/gr and b2/b3 leave two of four\)"
+AZFC_A="${AZFC}: \*\*reduced\*\* \(read depth, step 35: 2 of 4 copies\); a reduced DAZ count: possibly a partial AZFc deletion"
+AZFC_NONE_A="${AZFC}: \*\*present\*\* \(read depth, step 35: 0 of 4 copies\); no DAZ copy: the pattern of a complete AZFc deletion"
 CFTR_B="- ${B}, CFTRdele2,3: \*\*absent\*\* \(read depth, step 35: 2 of 2 copies\); CNVpytor \(step 18\) calls a deletion here"
 AZF_B="- ${B}, AZF regions: not applicable \(no Y chromosome\)"
 
@@ -79,13 +82,20 @@ MD="${C}/couple/couple_${A}_${B}.md"
 TXT=$(cat "$MD" 2>/dev/null)
 grep -E "^- (${A}|${B}), " <<< "$TXT"
 check "step 39: ${A}'s GJB6-CRYL1 deletion present, CNVpytor disagreeing" has "$GJB6_A" "$TXT"
-check "step 39: ${A}'s AZFc deletion present" has "$AZFC_A" "$TXT"
+check "step 39: ${A}'s two of four DAZ copies are a reduced count" has "$AZFC_A" "$TXT"
+check "step 39: and never a present AZFc deletion" lacks "^- ${A}, AZFc.*\*\*present\*\*" "$TXT"
 check "step 39: ${B}'s CFTRdele2,3 absent, the CNVpytor deletion beside it" has "$CFTR_B" "$TXT"
 check "step 39: ${B}'s AZF line not applicable" has "$AZF_B" "$TXT"
 cp "$MD" "${CASE_TMP}/step.md"
 cp "${C}/couple/couple_${A}_${B}.tsv" "${CASE_TMP}/step.tsv"
 
 mv "${C}/${A}/paralogs/${A}_cn_intervals.tsv" "${CASE_TMP}/a_iv.tsv"
+awk -F'\t' -v OFS='\t' '$1 == "AZFc_DAZ" { $7 = 0 } { print }' "${CASE_TMP}/a_iv.tsv" \
+  > "${C}/${A}/paralogs/${A}_cn_intervals.tsv"
+run_step 39-couple.sh couple "${C}/pedigree.tsv"
+check_step_exit 39-couple.sh
+check "step 39: no DAZ copy is a present AZFc deletion" has "$AZFC_NONE_A" "$(cat "$MD" 2>/dev/null)"
+rm -f "${C}/${A}/paralogs/${A}_cn_intervals.tsv"
 run_step 39-couple.sh couple "${C}/pedigree.tsv"
 check_step_exit 39-couple.sh
 TXT0=$(cat "$MD" 2>/dev/null)
