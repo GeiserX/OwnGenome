@@ -10,12 +10,19 @@
 //! pedigree's. A difference also exits 1 and names the likely swap. No
 //! pedigree sex, too few chrX sites, or chrY depth that does not confirm
 //! the chrX reading leave the member `not_checked`, never a mismatch.
+//! `--sex-out` keeps these verdicts in a table of their own, written with
+//! the pairs table, also when the check exits 1.
+//!
+//! `--pedigree` is for a joint call made earlier (`FAMILY_IBD_ONLY`): the
+//! check exits 1 when that pedigree no longer says what `--members`, written
+//! with the joint call, says of the sequenced members and their ancestors.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use og_pedigree::{
-    DISTANT, Die, Kinship, cell, declared_relationship, degree, read_members, read_table,
+    DISTANT, Die, Kinship, Members, build_members, cell, declared_relationship, degree,
+    family_rows, read_members, read_table,
 };
 use pycompat::fmt::fixed;
 
@@ -24,12 +31,14 @@ use super::{Result, print_out, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family check",
-    usage: "usage: og family check [-h] --members MEMBERS --pairs PAIRS [--samples SAMPLES] --out OUT\n",
+    usage: "usage: og family check [-h] --members MEMBERS --pairs PAIRS [--samples SAMPLES] --out OUT\n                       [--sex-out SEX_OUT] [--pedigree PEDIGREE]\n",
     options: &[
         ("--members", Kind::One),
         ("--pairs", Kind::One),
         ("--samples", Kind::One),
         ("--out", Kind::One),
+        ("--sex-out", Kind::One),
+        ("--pedigree", Kind::One),
     ],
     required: &["--members", "--pairs", "--out"],
 };
@@ -160,7 +169,7 @@ fn sex_verdict(
 
 /// The members whose samples may have been swapped with `x`'s: the other
 /// parent of a child of `x`, and a sibling of `x` of the other declared sex.
-fn swap_partners(x: &str, members: &og_pedigree::Members) -> Vec<String> {
+fn swap_partners(x: &str, members: &Members) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let Some(mx) = members.get(x) else {
         return out;
@@ -197,24 +206,37 @@ fn swap_partners(x: &str, members: &og_pedigree::Members) -> Vec<String> {
     out
 }
 
+/// What [`sex_check`] found.
+#[derive(Default)]
+struct SexCheck {
+    /// The stdout lines.
+    say: String,
+    /// The warnings.
+    warn: String,
+    /// The mismatches, with their likely swaps.
+    bad: Vec<String>,
+    /// The rows of `--sex-out`: sample, verdict, reason.
+    table: String,
+}
+
 /// The sex check of every sequenced member against somalier's samples
-/// table: the stdout lines, the warnings, and the mismatches with their
-/// likely swaps.
+/// table.
 fn sex_check(
     samples_path: &str,
-    members: &og_pedigree::Members,
+    members: &Members,
     seq: &[&String],
-) -> std::result::Result<(String, String, Vec<String>), Die> {
+) -> std::result::Result<SexCheck, Die> {
     let mut rows = HashMap::new();
     for r in read_table(samples_path, true)? {
         let id = cell(&r, "sample_id", samples_path)?.to_owned();
         rows.insert(id, r);
     }
-    let (mut say, mut warn, mut bad) = (String::new(), String::new(), Vec::new());
+    let mut out = SexCheck::default();
     for x in seq {
         let declared = members.get(x.as_str()).and_then(|m| m.sex.as_deref());
         let (v, why) = sex_verdict(rows.get(x.as_str()), declared);
-        say.push_str(&format!("{x}: sex {v}; {why}\n"));
+        out.say.push_str(&format!("{x}: sex {v}; {why}\n"));
+        out.table.push_str(&format!("{x}\t{v}\t{why}\n"));
         match v {
             "ok" => {}
             "mismatch" => {
@@ -223,12 +245,40 @@ fn sex_check(
                 if !partners.is_empty() {
                     line.push_str(&format!("; a sample swap with {}?", partners.join(" or ")));
                 }
-                bad.push(line);
+                out.bad.push(line);
             }
-            _ => warn.push_str(&format!("WARNING: {x}: sex not checked: {why}\n")),
+            _ => out
+                .warn
+                .push_str(&format!("WARNING: {x}: sex not checked: {why}\n")),
         }
     }
-    Ok((say, warn, bad))
+    Ok(out)
+}
+
+/// The sequenced members and their ancestors whose sex or parents differ
+/// between the members of the joint call and the pedigree as it is now.
+/// Anyone else, and who is whose partner, has no part in the check.
+fn changed(then: &Members, now: &Members) -> Vec<String> {
+    let mut todo: Vec<&str> = then
+        .iter()
+        .filter(|(_, m)| m.sequenced)
+        .map(|(s, _)| s.as_str())
+        .collect();
+    let (mut seen, mut out) = (BTreeSet::new(), BTreeSet::new());
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let (a, b) = (then.get(x), now.get(x));
+        let of = |m: Option<&og_pedigree::Member>| {
+            m.map(|m| (m.sex.clone(), m.father.clone(), m.mother.clone()))
+        };
+        if of(a) != of(b) {
+            out.insert(x.to_owned());
+        }
+        todo.extend(a.into_iter().flat_map(og_pedigree::Member::parents));
+    }
+    out.into_iter().collect()
 }
 
 /// (verdict, reason) for one pair.
@@ -374,6 +424,21 @@ pub fn run(a: &Args) -> Result<()> {
     let members_path = a.one("--members").unwrap_or_default();
     let pairs_path = a.one("--pairs").unwrap_or_default();
     let members = read_members(members_path)?;
+    if let Some(p) = a.one("--pedigree") {
+        let (now, errors) = build_members(&family_rows(p, None, None)?.1, &HashMap::new(), p, "");
+        if !errors.is_empty() {
+            return Err(Die::new(errors).into());
+        }
+        let who = changed(&members, &now);
+        if !who.is_empty() {
+            let lines = vec![format!(
+                "{p}: the pedigree changed for {} since the joint call was made and checked \
+                 ({members_path}): run the whole family step again with this pedigree",
+                who.join(", ")
+            )];
+            return Err(Die { lines, code: 1 }.into());
+        }
+    }
     let mut pairs: HashMap<BTreeSet<String>, indexmap::IndexMap<String, String>> = HashMap::new();
     for r in read_table(pairs_path, true)? {
         let key: BTreeSet<String> = [
@@ -459,12 +524,11 @@ pub fn run(a: &Args) -> Result<()> {
             ]);
         }
     }
-    let mut sex_say = String::new();
+    let mut sex = SexCheck::default();
     if let Some(samples) = a.one("--samples").filter(|s| !s.is_empty()) {
-        let (said, warned, mismatched) = sex_check(samples, &members, &seq)?;
-        sex_say = said;
-        warn.push_str(&warned);
-        bad.extend(mismatched);
+        sex = sex_check(samples, &members, &seq)?;
+        warn.push_str(&sex.warn);
+        bad.append(&mut sex.bad);
     }
     if !warn.is_empty() {
         eprint!("{warn}");
@@ -483,6 +547,10 @@ pub fn run(a: &Args) -> Result<()> {
         Path::new(a.one("--out").unwrap_or_default()),
         text.as_bytes(),
     )?;
+    if let Some(p) = a.one("--sex-out") {
+        let text = format!("sample\tverdict\treason\n{}", sex.table);
+        write_file(Path::new(p), text.as_bytes())?;
+    }
     let mut say = String::new();
     for row in &out {
         say.push_str(&format!(
@@ -490,7 +558,7 @@ pub fn run(a: &Args) -> Result<()> {
             row[0], row[1], row[2], row[4], row[3], row[8], row[9]
         ));
     }
-    say.push_str(&sex_say);
+    say.push_str(&sex.say);
     print_out(&say);
     if !bad.is_empty() {
         let mut lines = vec!["the data disagree with the pedigree:".to_owned()];
