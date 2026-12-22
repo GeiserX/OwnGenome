@@ -1098,6 +1098,156 @@ fn one_pabpn1_gcn11_allele_beside_a_normal_allele_stays_in_review() {
     }
 }
 
+/// An ATXN3 locus is graded on its most severe allele, in either order, and
+/// both alleles stay in the text: 60 or more CAG is GeneReviews' (NBK1196)
+/// full-penetrance range, also beside an allele of 45-59.
+#[test]
+fn atxn3_is_graded_on_its_most_severe_allele() {
+    const BAND: &str = "45–59 repeats are an intermediate range";
+    const FULL: &str = "full-penetrance size range for spinocerebellar ataxia type 3";
+    const OPEN: &str = "does not resolve a clinical size range";
+    for (gt, counts, ci, expected, alleles, notes) in [
+        // A mixed pair, in both orders.
+        (
+            "1/2",
+            "50/70",
+            "50-50/70-70",
+            "action",
+            "review/action",
+            &[BAND, "has 70 repeats", FULL][..],
+        ),
+        (
+            "1/2",
+            "70/50",
+            "70-70/50-50",
+            "action",
+            "action/review",
+            &[BAND, "has 70 repeats", FULL],
+        ),
+        // Two full expansions, of one size and of two.
+        (
+            "1/1",
+            "70/70",
+            "70-70/70-70",
+            "action",
+            "action/action",
+            &["has 70 repeats", FULL],
+        ),
+        (
+            "1/2",
+            "65/72",
+            "65-65/72-72",
+            "action",
+            "action/action",
+            &["has 65 repeats", "has 72 repeats", FULL],
+        ),
+        // One full expansion beside a normal allele, at the boundary too.
+        (
+            "0/1",
+            "23/70",
+            "23-23/70-70",
+            "action",
+            "unclassified/action",
+            &["has 70 repeats", FULL],
+        ),
+        (
+            "0/1",
+            "23/60",
+            "23-23/60-60",
+            "action",
+            "unclassified/action",
+            &["has 60 repeats", FULL],
+        ),
+        // The band alone stays a review.
+        (
+            "0/1",
+            "23/50",
+            "23-23/50-50",
+            "review",
+            "unclassified/review",
+            &[BAND],
+        ),
+        (
+            "0/1",
+            "23/59",
+            "23-23/59-59",
+            "review",
+            "unclassified/review",
+            &[BAND],
+        ),
+        ("0/1", "23/44", "23-23/44-44", "", "", &[]),
+        // An interval that reaches below 60 is not called full.
+        (
+            "0/1",
+            "23/70",
+            "23-23/58-82",
+            "uncertain",
+            "unclassified/uncertain",
+            &[OPEN],
+        ),
+        (
+            "1/2",
+            "50/70",
+            "50-50/58-82",
+            "review",
+            "review/uncertain",
+            &[BAND, OPEN],
+        ),
+        // One allele reported, then one missing: a partial call is no call.
+        (
+            "1",
+            "70",
+            "70-70",
+            "action",
+            "action",
+            &["has 70 repeats", FULL],
+        ),
+        ("./1", "./70", "./70-70", "", "", &[]),
+    ] {
+        let d = Dir::new("repeat-policy-atxn3-pair");
+        let n = counts.split('/').count();
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!(
+                concat!(
+                    "chr14\t92071010\t.\tG\t<STR70>\t.\tPASS\t",
+                    "REPID=ATXN3;VARID=ATXN3;STR_STATUS=full_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=60\t",
+                    "GT:REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{so}:{adsp}\n"
+                ),
+                gt = gt,
+                counts = counts,
+                ci = ci,
+                so = vec!["SPANNING"; n].join("/"),
+                adsp = vec!["8"; n].join("/"),
+            ),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        let Value::Object(fields) = locus else {
+            panic!("expected locus object")
+        };
+        let field = |k: &str| fields.get(k).map_or("", text);
+        assert_eq!(
+            field("clinical_status"),
+            expected,
+            "{counts} {ci}: {locus:?}"
+        );
+        assert_eq!(field("clinical_allele_status"), alleles, "{counts} {ci}");
+        let got = field("clinical_note");
+        for note in notes {
+            assert!(got.contains(note), "{counts} {ci}: no {note:?} in {got}");
+        }
+        assert_eq!(
+            got.contains(FULL),
+            expected == "action",
+            "{counts} {ci}: {got}"
+        );
+        if !expected.is_empty() {
+            assert!(field("clinical_citation").contains("NBK1196"));
+        }
+    }
+}
+
 /// ATXN3 45-59 CAG is the intermediate range of reduced penetrance (GeneReviews
 /// NBK1196): a sized count there gets the locus note, like ATXN2, ATXN7 and TBP.
 #[test]
