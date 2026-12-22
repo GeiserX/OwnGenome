@@ -358,6 +358,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         .to_owned(),
                 );
             }
+            let (lines, flagged) = og_render::sections::str::reading_lines(d)?;
+            out.lines.extend(lines.into_iter().flatten());
+            out.attention |= flagged;
             out.fact(
                 "Outside Stranger's \"normal\"",
                 if truthy(val(d, "stranger")) {
@@ -2275,6 +2278,45 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    /// The card prints each reading of the repeats STRchive leaves out in the
+    /// text report's own lines, and a 5T allele draws attention.
+    #[test]
+    fn live_repeat_card_prints_the_reports_readings() {
+        let read = |five_t: bool| {
+            Summary::parse(&format!(
+                r#"{{"sections": {{"expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                "loci": [{{"locus": "HTT", "repeat_count": "17", "status": "normal", "sizing": "sized"}}],
+                "readings": [
+                    {{"locus": "CFTR", "repeat": "intron 9 tract", "status": "read", "genotype": "TG11/TG12 5T/7T",
+                      "five_t": {five_t}, "reading": "5T: 1 copy, phase unknown.", "source": "source A"}},
+                    {{"locus": "UGT1A1", "repeat": "promoter TA repeat", "status": "read", "genotype": "TA6/TA7",
+                      "agreement": "agrees", "reading": "1 decreased-function allele.", "source": "source B"}},
+                    {{"locus": "SLC6A4", "repeat": "5-HTTLPR", "status": "not_tested", "genotype": ".",
+                      "reading": "not tested by any step.", "source": "source C"}}]}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let summary = read(true);
+        let shown = card("expansions", &summary).unwrap();
+        assert_eq!(
+            shown.lines,
+            [
+                "CFTR intron 9 tract: TG11/TG12 5T/7T",
+                "5T: 1 copy, phase unknown. (source A)",
+                "UGT1A1 promoter TA repeat: TA6/TA7",
+                "1 decreased-function allele. (source B)",
+                "SLC6A4 5-HTTLPR: not tested",
+                "not tested by any step. (source C)",
+            ]
+        );
+        assert!(shown.attention);
+        let report = og_render::sections::str::text(&summary).unwrap().join("\n");
+        for line in &shown.lines {
+            assert!(report.contains(line), "{line}: {report}");
+        }
+        assert!(!card("expansions", &read(false)).unwrap().attention);
     }
 
     /// An ExpansionHunter record with no genotype is a locus in the output,

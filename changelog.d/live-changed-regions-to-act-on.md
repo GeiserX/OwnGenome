@@ -1,0 +1,1 @@
+- The live page shows a deletion or duplication of a ClinGen recurrent region (such as 22q11.2) or an AZF region again, now as a result to act on with its reading, as the report's Clinical chapter does. Like every result to act on, it stays closed on a child's page until it is opened on purpose, and the closed page does not name it.

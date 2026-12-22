@@ -1,8 +1,9 @@
 use super::clinvar::text_or_null;
 use super::*;
 use crate::widgets;
+use og_render::model::need;
 use og_render::sections::{
-    acmg_sf, carrier, clinvar::D, comphet, cpsr, exomiser, parascopy, smn1, two_hits,
+    acmg_sf, carrier, clinvar::D, cn_intervals, comphet, cpsr, exomiser, parascopy, smn1, two_hits,
 };
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
@@ -340,7 +341,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let parascopy = summary.section("parascopy");
             let pc = data(summary, "parascopy");
             if parascopy.state.ran() {
-                out.lines = parascopy::text_lines(&parascopy)?;
+                out.lines = parascopy::page_lines(&parascopy)?;
+                let intervals = parascopy.get("cn_intervals")?;
+                out.attention |= !cn_intervals::health_rows(intervals)?.is_empty();
                 if truthy(val(pc, "smn1_marker")) {
                     out.fact("SMN1 copies", default(val(pc, "smn1"), "text", "."));
                     out.fact(
@@ -1019,6 +1022,53 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             "One copy of SMN1 where most people have two: a carrier of spinal muscular atrophy, not affected.")
             .gene(&s("SMN1")).evidence("SMN1 copies", &s("1")).evidence("Called by", &s(by))))
     });
+}
+
+/// A deletion or a duplication of a region about the person's own health
+/// (step 35's ClinGen and AZF regions): a result to act on, as the report's
+/// Clinical chapter shows it. It is filed under step 35's card, because the
+/// structural-variants card is hidden when no caller of that card ran.
+pub(super) fn region_findings(summary: &Summary, found: &mut Vec<Finding>) {
+    let intervals = val(data(summary, "parascopy"), "cn_intervals");
+    let changed = match cn_intervals::health_rows(Some(intervals)) {
+        Ok(changed) => changed,
+        Err(err) => {
+            add_row(found, "paralogs", Level::Act, || Err(err));
+            return;
+        }
+    };
+    for r in changed {
+        add_row(found, "paralogs", Level::Act, || {
+            let f = |key: &str| need(r, key, "an interval row").and_then(py);
+            let (name, locus, change) = (f("name")?, f("locus")?, f("change")?);
+            let (copies, expected) = (f("copies")?, f("expected")?);
+            let place = cn_intervals::place(r)?;
+            let kind = if change == "duplication" {
+                "Duplication"
+            } else {
+                "Deletion"
+            };
+            let azfc = cn_intervals::azfc_reading(&locus, &change, &copies);
+            let score = cn_intervals::clingen(&locus, &change);
+            Ok(Some(
+                Finding::new(
+                    Level::Act,
+                    "paralogs",
+                    &["region", &locus, &change],
+                    format!("{kind}: {name}"),
+                    format!(
+                        "Read depth gives {copies} of {expected} copies of this region{}. Reading: {}.",
+                        azfc.map_or_else(String::new, |a| format!(": {a}")),
+                        cn_intervals::reading(r)?
+                    ),
+                )
+                .detail(format!("{locus}, {place}"))
+                .evidence("Copies", &s(&format!("{copies} of {expected}")))
+                .evidence("ClinGen dosage score", &score.map_or(Value::Null, |t| s(&t)))
+                .viewer(place),
+            ))
+        });
+    }
 }
 
 #[cfg(test)]
