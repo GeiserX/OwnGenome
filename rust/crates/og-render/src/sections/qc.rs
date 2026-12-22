@@ -602,7 +602,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\nS\tV\t0.1\t9\t300\t15000\n",
         );
         for report in [&txt, &page] {
-            assert!(!report.contains("The same person as"), "{report}");
+            assert!(!report.contains(super::GENETIC_MATCH), "{report}");
             assert!(!report.contains("Possible match to"), "{report}");
             assert!(!report.contains("catch a swapped"), "{report}");
             assert!(
