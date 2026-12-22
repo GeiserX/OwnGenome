@@ -1778,3 +1778,230 @@ fn array_and_gt_only_calls_read_low_with_a_confirmation_note() {
         );
     }
 }
+
+/// c.841C>T and c.842G>A on one copy (one phase set, the ALT on the same
+/// haplotype) read a stop codon there: that copy carries neither Kpa nor
+/// Kpc, so Kp is withheld. Opposite haplotypes, two phase sets and calls
+/// without PS keep the one-each reading.
+#[test]
+fn kell_withholds_kp_when_both_changes_sit_on_one_copy() {
+    let d = dir("kpc-cis");
+    let kell = |fmt: &str, c841: &str, c842: &str| {
+        let mut records = reference_with(&[("KEL_841", ""), ("KEL_842", "")]);
+        records.push(recf("KEL_841", fmt, c841));
+        records.push(recf("KEL_842", fmt, c842));
+        run(&d, &records, None)["Kell"].clone()
+    };
+    for (a, b) in [("0|1:7", "0|1:7"), ("1|0:7", "1|0:7")] {
+        let t = kell("GT:PS", a, b);
+        assert_eq!(
+            t[..3],
+            ["K-k+ Kp not determined Js(a-b+)", "k/k Jsb/Jsb", "low"],
+            "{a} {b}: {t:?}"
+        );
+        assert!(t[3].contains("on the same copy"), "{t:?}");
+        assert!(!t[3].contains("lacks"), "{t:?}");
+    }
+    for (fmt, a, b) in [
+        ("GT:PS", "0|1:7", "1|0:7"),
+        ("GT:PS", "1|0:7", "0|1:7"),
+        ("GT:PS", "0|1:7", "0|1:8"),
+        ("GT:PS", "0|1:.", "0|1:."),
+        ("GT", "0|1", "0|1"),
+        ("GT", "0/1", "0/1"),
+    ] {
+        let t = kell(fmt, a, b);
+        assert_eq!(
+            t[..3],
+            ["K-k+ Kp(a+b-c+) Js(a-b+)", "k/k Kpa/Kpc Jsb/Jsb", "high"],
+            "{fmt} {a} {b}: {t:?}"
+        );
+        assert!(t[3].contains("lacks Kpb"), "{t:?}");
+    }
+}
+
+/// Two reference blocks that only together cover a marker: the call is as
+/// good as its worst block, so one with neither GQ nor DP leaves it
+/// unverified, in either order. A block the others make unnecessary does not.
+#[test]
+fn a_needed_reference_block_without_quality_leaves_the_call_unverified() {
+    let d = dir("block-no-quality");
+    let m = read_markers(&markers()).unwrap()["VEL_01N01"].clone();
+    let last = m.pos + i64::try_from(m.ref_.len()).unwrap() - 1;
+    let split = m.pos + 7;
+    let block = |from: i64, end: i64, quality: bool| {
+        let (fmt, smp) = if quality {
+            ("GT:GQ:MIN_DP", "0/0:50:20")
+        } else {
+            ("GT", "0/0")
+        };
+        format!(
+            "{}\t{from}\t.\tA\t<*>\t0\t.\tEND={end}\t{fmt}\t{smp}\n",
+            m.chrom
+        )
+    };
+    let vel = |records: &[String]| {
+        report_both_ways(&d, records)
+            .0
+            .lines()
+            .find(|l| l.starts_with("Vel\t"))
+            .unwrap()
+            .split('\t')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let others: Vec<String> = read_markers(&markers())
+        .unwrap()
+        .values()
+        .filter(|x| x.system == "Vel" && x.name != m.name)
+        .map(|x| rec(&x.name, "0/0"))
+        .collect();
+    let with = |tiles: &[String]| [others.clone(), tiles.to_vec()].concat();
+    for (left, right) in [(true, false), (false, true), (false, false)] {
+        let t = vel(&with(&[
+            block(m.pos - 10, split, left),
+            block(split + 1, last + 20, right),
+        ]));
+        assert_eq!(t[1..4], ["Vel+", "Vel/Vel", "low"], "{t:?}");
+        assert!(
+            t[4].contains("no read quality (no GQ or DP): confirm"),
+            "{t:?}"
+        );
+    }
+    let good = [
+        block(m.pos - 10, split, true),
+        block(split + 1, last + 20, true),
+    ];
+    let extra = block(m.pos + 2, m.pos + 5, false);
+    for tiles in [good.to_vec(), vec![good[0].clone(), extra, good[1].clone()]] {
+        let t = vel(&with(&tiles));
+        assert_eq!(t[1..4], ["Vel+", "Vel/Vel", "high"], "{t:?}");
+        assert!(!t[4].contains("no read quality"), "{t:?}");
+    }
+}
+
+/// Two records that each give one null copy decide the call together: it is
+/// unverified when either has neither GQ nor DP, in both record orders.
+#[test]
+fn an_alt_without_quality_leaves_the_combined_call_unverified_in_any_order() {
+    let d = dir("alt-no-quality");
+    for name in ["JK_01N06", "KEL_02N01"] {
+        let m = read_markers(&markers()).unwrap()[name].clone();
+        let alts: Vec<&str> = m.alt.split(',').collect();
+        let record = |alt: &str, fmt: &str, smp: &str| {
+            format!(
+                "{}\t{}\t.\t{}\t{alt}\t50\tPASS\t.\t{fmt}\t{smp}\n",
+                m.chrom, m.pos, m.ref_
+            )
+        };
+        let good = |alt: &str| record(alt, "GT:GQ:DP", "0/1:50:30");
+        let bare = |alt: &str| record(alt, "GT", "0/1");
+        let row = |records: &[String]| {
+            report_both_ways(&d, records)
+                .0
+                .lines()
+                .find(|l| l.starts_with(&format!("{}\t", m.system)))
+                .unwrap()
+                .split('\t')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for records in [
+            [good(alts[0]), bare(alts[1])],
+            [bare(alts[1]), good(alts[0])],
+            [bare(alts[0]), good(alts[1])],
+            [good(alts[1]), bare(alts[0])],
+        ] {
+            let t = row(&records);
+            assert_eq!(t[2..4], ["null/null", "low"], "{records:?}: {t:?}");
+            assert!(
+                t[4].contains("no read quality (no GQ or DP): confirm"),
+                "{t:?}"
+            );
+        }
+        let t = row(&[good(alts[0]), good(alts[1])]);
+        assert_eq!(t[2..4], ["null/null", "high"], "{t:?}");
+        assert!(!t[4].contains("no read quality"), "{t:?}");
+    }
+}
+
+/// `Hy-` and `Jo(a-)` rest on their own call: one with no quality or a weak
+/// one is named like any other site's, once per row, and a row that is not
+/// determined stays so.
+#[test]
+fn dombrock_names_an_unverified_or_weak_two_copy_call() {
+    let d = dir("dombrock-unverified");
+    let confirm = "no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab";
+    let bare = |name: &str, gt: &str| {
+        let m = read_markers(&markers()).unwrap()[name].clone();
+        format!(
+            "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\tGT\t{gt}\n",
+            m.chrom, m.pos, m.ref_, m.alt
+        )
+    };
+    let row = |without: &[(&str, &str)], records: &[String]| {
+        run(
+            &d,
+            &[reference_with(without), records.to_vec()].concat(),
+            None,
+        )["Dombrock"]
+            .clone()
+    };
+    for (name, minus) in [("DO_323", "Hy-"), ("DO_350", "Jo(a-)")] {
+        let t = row(&[(name, "")], &[bare(name, "1/1")]);
+        assert_eq!(t[0], format!("Do(a-b+) {minus}"), "{t:?}");
+        assert_eq!(t[2], "low", "{t:?}");
+        assert_eq!(t[3].matches(confirm).count(), 1, "{t:?}");
+
+        // c.793 has no quality either: the note is there once.
+        let t = row(
+            &[(name, ""), ("DO_793", "")],
+            &[bare(name, "1/1"), bare("DO_793", "0/0")],
+        );
+        assert_eq!(t[3].matches(confirm).count(), 1, "{t:?}");
+
+        let t = row(&[(name, "")], &[recf(name, "GT:GQ:DP", "1/1:5:30")]);
+        assert_eq!(t[2], "low", "{t:?}");
+        assert!(t[3].contains(": weak call (GQ 5 under 20)"), "{t:?}");
+
+        // c.793 is not read: no Do(a)/Do(b) prediction to call low.
+        let t = row(&[(name, ""), ("DO_793", "")], &[bare(name, "1/1")]);
+        assert_eq!(
+            [t[0].as_str(), t[2].as_str()],
+            ["not determined", "not determined"],
+            "{t:?}"
+        );
+        assert_eq!(t[3].matches(confirm).count(), 1, "{t:?}");
+
+        // A read-supported call keeps its level and gets no such note.
+        let t = row(&[(name, "1/1")], &[]);
+        assert_eq!(t[2], "high", "{t:?}");
+        assert!(!t[3].contains("confirm"), "{t:?}");
+    }
+}
+
+/// A1 or A2 rests on c.1061delC alone: a call there with neither GQ nor DP
+/// is named, once, beside the read-supported calls of the group.
+#[test]
+fn an_a1_or_a2_from_a_call_without_quality_says_so() {
+    let d = dir("a2-unverified");
+    let confirm = "no read quality (no GQ or DP): confirm by serology or a clinical genotyping lab";
+    let m = read_markers(&markers()).unwrap()["ABO_1061"].clone();
+    let abo = |a261: &str, fmt: &str, smp: &str| {
+        let mut records = reference_with(&[("ABO_261", a261), ("ABO_1061", "")]);
+        records.push(format!(
+            "{}\t{}\t.\t{}\t{}\t50\tPASS\t.\t{fmt}\t{smp}\n",
+            m.chrom, m.pos, m.ref_, m.alt
+        ));
+        run(&d, &records, None)["ABO"].clone()
+    };
+    let t = abo("1/1", "GT", "0/0");
+    assert_eq!(t[..3], ["A1", "A1/A1", "low"], "{t:?}");
+    assert_eq!(t[3].matches(confirm).count(), 1, "{t:?}");
+    let t = abo("1/1", "GT:GQ:DP", "0/0:50:30");
+    assert!(!t[3].contains("confirm by"), "{t:?}");
+    // No A allele: c.1061delC decides nothing.
+    let t = abo("0/0", "GT", "0/0");
+    assert_eq!(t[..3], ["O", "O.01/O.01", "high"], "{t:?}");
+    assert!(!t[3].contains("confirm by"), "{t:?}");
+}

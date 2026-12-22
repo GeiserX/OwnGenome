@@ -344,6 +344,15 @@ impl Row {
     fn add_note(&mut self, part: &str) {
         self.note = join_parts([self.note.as_str(), part]);
     }
+
+    /// Says that the call at `s` needs confirmation, once per row.
+    fn add_confirm(&mut self, s: &Site) {
+        if let Some(note) = s.unverified.map(confirm_note)
+            && !self.note.contains(&note)
+        {
+            self.add_note(&note);
+        }
+    }
 }
 
 /// `"; ".join(x for x in parts if x)`.
@@ -394,6 +403,14 @@ fn level_of(used: &[&Site]) -> &'static str {
     "high"
 }
 
+fn weak_note(s: &Site) -> String {
+    format!("{}: weak call ({})", s.row.hgvs, s.weak)
+}
+
+fn confirm_note(why: &str) -> String {
+    format!("{why}: confirm by serology or a clinical genotyping lab")
+}
+
 fn notes_of(used: &[&Site], extra: Vec<String>) -> String {
     let mut out = extra;
     for s in used {
@@ -404,10 +421,10 @@ fn notes_of(used: &[&Site], extra: Vec<String>) -> String {
             out.push(format!("{}: {}", s.row.hgvs, s.note));
         }
         if !s.weak.is_empty() {
-            out.push(format!("{}: weak call ({})", s.row.hgvs, s.weak));
+            out.push(weak_note(s));
         }
         if let Some(why) = s.unverified {
-            let note = format!("{why}: confirm by serology or a clinical genotyping lab");
+            let note = confirm_note(why);
             if !out.contains(&note) {
                 out.push(note);
             }
@@ -665,7 +682,8 @@ struct KpC<'a> {
     site: Option<&'a Site>,
     /// c.842 has no call: a copy read as Kpb may carry Kpc.
     unread: bool,
-    /// c.841 and c.842 together count more than two copies.
+    /// c.841 and c.842 leave a copy with both changes (more than two copies
+    /// together, or one phase set that puts both on one copy): no Kp reading.
     clash: bool,
     note: Option<String>,
 }
@@ -687,6 +705,18 @@ fn with_kpc<'a>(l: &mut Left, kp: &Site, n: i64, c: &'a Site) -> KpC<'a> {
             note: Some(format!(
                 "{} x{n} and {} x{m} make more than two copies (a copy with both reads a stop codon)",
                 kp.row.hgvs, c.row.hgvs
+            )),
+            ..KpC::default()
+        };
+    }
+    // Phase as `null_copies` reads it: one phase set, the same haplotype.
+    if n == 1 && m == 1 && kp.phase.is_some() && kp.phase == c.phase {
+        return KpC {
+            site: Some(c),
+            clash: true,
+            note: Some(format!(
+                "phase places {} and {} on the same copy, which then reads a stop codon and carries neither {} nor {}",
+                kp.row.hgvs, c.row.hgvs, kp.row.alt_means, c.row.alt_means
             )),
             ..KpC::default()
         };
@@ -883,7 +913,12 @@ fn dombrock(mut row: Row, sites: &Genotyped) -> Row {
                     "{} on both copies: {minus} (Do(a) or Do(b) reads weak on such cells)",
                     s.row.hgvs
                 ));
-                if level_of(&[s]) == "low" {
+                if !s.weak.is_empty() {
+                    row.add_note(&weak_note(s));
+                }
+                row.add_confirm(s);
+                // A row that is not determined has no prediction to lower.
+                if shown && level_of(&[s]) == "low" {
                     row.confidence = "low";
                 }
                 lacks.push(antigen.to_owned());
@@ -1226,13 +1261,18 @@ fn system_abo(sites: &Genotyped) -> Row {
     if n_b != 0 && n_a != 0 {
         extra.push("A and B on different chromosomes assumed (no phase)".to_owned());
     }
-    Row::new(
+    let mut row = Row::new(
         "ABO",
         pheno,
         alleles.join("/"),
         conf,
         notes_of(&used, extra),
-    )
+    );
+    if n_a != 0 {
+        // A1 or A2 rests on c.1061delC, which `used` leaves out.
+        row.add_confirm(site(sites, "ABO_1061"));
+    }
+    row
 }
 
 /// True for orientations that agree with every pair of heterozygous calls in
