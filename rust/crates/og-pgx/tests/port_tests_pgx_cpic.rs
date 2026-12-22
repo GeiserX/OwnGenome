@@ -3205,3 +3205,225 @@ fn the_ambiguous_line_counts_diplotypes_and_phenotypes_apart() {
         r.rec
     );
 }
+
+/// PharmCAT puts drug-level caveats in `drugs.<source>.<drug>.messages`.
+/// The phenytoin one says the CYP2C9 dose holds only for people without
+/// HLA-B*15:02; each shows once under the drug, from every source, and a
+/// message PharmCAT ties to another gene stays out of the block.
+#[test]
+fn drug_messages_print_once_under_the_drug() {
+    let work = Scratch::new("drugmsg");
+    let hla = "The displayed recommendation for CYP2C9 and phenytoin is ONLY valid for \
+               non-carriers of the HLA-B*15:02 high-risk allele. PharmCAT Named Allele \
+               Matcher does not determine HLA status.";
+    let hemi = "PharmCAT reports based on VCF file input and some VCF files do not specify \
+                hemizygous (one X chromosome) and instead represent samples as homozygous.";
+    let msg = |gene: Value, text: &str| {
+        o(vec![
+            ("rule_name", s("synthetic")),
+            ("exception_type", s("note")),
+            ("matches", o(vec![("gene", gene)])),
+            ("message", s(text)),
+        ])
+    };
+    let drug = |name: &str, gene: &str, phen: &str, rec: &str, messages: Vec<Value>| {
+        o(vec![
+            ("name", s(name)),
+            ("messages", a(messages)),
+            (
+                "guidelines",
+                a(vec![o(vec![(
+                    "annotations",
+                    a(vec![o(vec![
+                        ("phenotypes", o(vec![(gene, s(phen))])),
+                        ("classification", s("Moderate")),
+                        ("drugRecommendation", s(rec)),
+                    ])]),
+                )])]),
+            ),
+        ])
+    };
+    let phenytoin = |rec: &str| {
+        drug(
+            "phenytoin",
+            "CYP2C9",
+            "Intermediate Metabolizer",
+            rec,
+            vec![
+                msg(Value::Null, &format!("<b>{hla}</b>")),
+                msg(s("G6PD"), hemi),
+            ],
+        )
+    };
+    let data = with(
+        genes(vec![
+            ("CYP2C9", dip("*1", "*3", "Intermediate Metabolizer")),
+            ("G6PD", dip("A-", "A-", "Deficient")),
+        ]),
+        "drugs",
+        o(vec![
+            (
+                "CPIC Guideline Annotation",
+                o(vec![
+                    (
+                        "phenytoin",
+                        phenytoin("Use approximately 25% less than typical maintenance dose."),
+                    ),
+                    (
+                        "dapsone",
+                        drug(
+                            "dapsone",
+                            "G6PD",
+                            "Deficient",
+                            "Avoid dapsone.",
+                            vec![msg(s("G6PD"), hemi)],
+                        ),
+                    ),
+                ]),
+            ),
+            (
+                "FDA Label Annotation",
+                o(vec![("phenytoin", phenytoin("See the label."))]),
+            ),
+        ]),
+    );
+    let r = plain(&work, "DRUGMSG", &data);
+    assert_eq!(r.rc, 0);
+    let b = block(&r.rec, "CYP2C9");
+    let note = format!("        PharmCAT note: {hla}");
+    assert!(
+        b.contains(&format!(
+            "- phenytoin [CPIC, Moderate]: Use approximately 25% less than typical maintenance dose.\n{note}"
+        )),
+        "the HLA-B*15:02 caveat sits under the CYP2C9 phenytoin row:\n{b}"
+    );
+    assert_eq!(
+        b.matches("HLA-B*15:02").count(),
+        1,
+        "the caveat shows once though two sources carry it:\n{b}"
+    );
+    assert!(
+        !b.contains("hemizygous"),
+        "a message PharmCAT ties to G6PD stays out of the CYP2C9 block:\n{b}"
+    );
+    let g = block(&r.rec, "G6PD");
+    assert!(
+        g.contains(&format!(
+            "- dapsone [CPIC, Moderate]: Avoid dapsone.\n        PharmCAT note: {hemi}"
+        )),
+        "the G6PD block keeps the hemizygous caveat:\n{g}"
+    );
+}
+
+/// One caveat on two drugs shows under each drug, once. The message objects
+/// are PharmCAT's own, from `docs/examples/pharmcat.example.report.json` at
+/// v3.4.0: the HLA-B*15:02 note PharmCAT puts on CPIC phenytoin and
+/// fosphenytoin (tied to no gene) and the G6PD hemizygous note on CPIC
+/// dapsone and primaquine, which FDA's dapsone repeats. The example calls
+/// CYP2C9 and G6PD normal, so here they are non-normal calls.
+#[test]
+fn a_note_on_two_drugs_shows_under_each_drug() {
+    let work = Scratch::new("drugmsg2");
+    let hla = "The displayed recommendation for CYP2C9 and phenytoin is ONLY valid for \
+               non-carriers of the HLA-B*15:02 high-risk allele. PharmCAT Named Allele \
+               Matcher does not determine HLA status. CPIC guidance: Fos-/Phenytoin is \
+               contraindicated in individuals with the HLA-B*15:02 variant allele \
+               (\"HLA-B*15:02-positive\") due to significantly increased risk of \
+               fos-/phenytoin-induced cutaneous adverse reactions of Stevens-Johnson \
+               syndrome (SJS) and toxic epidermal necrolysis (TEN). In HLA-B*15:02 \
+               carriers, carbamazepine should not be used as an alternative. Alternative \
+               medications such as oxcarbazepine, eslicarbazepine acetate, and lamotrigine \
+               have some evidence linking SJS/TEN with the HLA-B*15:02 allele, and thus \
+               caution should be used in choosing alternatives to phenytoin.";
+    let hemi = "PharmCAT reports based on VCF file input and some VCF files do not specify \
+                hemizygous (one X chromosome) and instead represent samples as homozygous. \
+                See PharmCAT FAQs (https://pharmcat.org/faqs/).";
+    let msg = |rule: &str, gene: Value, text: &str| {
+        o(vec![
+            ("rule_name", s(rule)),
+            ("exception_type", s("note")),
+            ("matches", o(vec![("gene", gene)])),
+            ("message", s(text)),
+        ])
+    };
+    let drug = |name: &str, gene: &str, phen: &str, rec: &str, messages: Vec<Value>| {
+        o(vec![
+            ("name", s(name)),
+            ("messages", a(messages)),
+            (
+                "guidelines",
+                a(vec![o(vec![(
+                    "annotations",
+                    a(vec![o(vec![
+                        ("phenotypes", o(vec![(gene, s(phen))])),
+                        ("classification", s("Moderate")),
+                        ("drugRecommendation", s(rec)),
+                    ])]),
+                )])]),
+            ),
+        ])
+    };
+    let hla_note = || msg("Phenytoin_HLA-B warning", Value::Null, hla);
+    let hemi_note = || msg("G6PD hemizygous samples", s("G6PD"), hemi);
+    let cyp = |name: &str| {
+        drug(
+            name,
+            "CYP2C9",
+            "Intermediate Metabolizer",
+            "Use approximately 25% less than typical maintenance dose.",
+            vec![hla_note()],
+        )
+    };
+    let g6pd = |name: &str, rec: &str| drug(name, "G6PD", "Deficient", rec, vec![hemi_note()]);
+    let data = with(
+        genes(vec![
+            ("CYP2C9", dip("*1", "*3", "Intermediate Metabolizer")),
+            ("G6PD", dip("A-", "A-", "Deficient")),
+        ]),
+        "drugs",
+        o(vec![
+            (
+                "CPIC Guideline Annotation",
+                o(vec![
+                    ("phenytoin", cyp("phenytoin")),
+                    ("fosphenytoin", cyp("fosphenytoin")),
+                    ("dapsone", g6pd("dapsone", "Avoid dapsone.")),
+                    ("primaquine", g6pd("primaquine", "Avoid primaquine.")),
+                ]),
+            ),
+            (
+                "FDA Label Annotation",
+                o(vec![("dapsone", g6pd("dapsone", "See the label."))]),
+            ),
+        ]),
+    );
+    let r = plain(&work, "DRUGMSG2", &data);
+    assert_eq!(r.rc, 0);
+    let b = block(&r.rec, "CYP2C9");
+    for d in ["phenytoin", "fosphenytoin"] {
+        assert!(
+            b.contains(&format!(
+                "- {d} [CPIC, Moderate]: Use approximately 25% less than typical maintenance dose.\n        PharmCAT note: {hla}"
+            )),
+            "the HLA-B*15:02 caveat sits under {d}:\n{b}"
+        );
+    }
+    assert_eq!(b.matches("ONLY valid").count(), 2, "once per drug:\n{b}");
+    let g = block(&r.rec, "G6PD");
+    for (d, rec) in [
+        ("dapsone", "Avoid dapsone."),
+        ("primaquine", "Avoid primaquine."),
+    ] {
+        assert!(
+            g.contains(&format!(
+                "- {d} [CPIC, Moderate]: {rec}\n        PharmCAT note: {hemi}"
+            )),
+            "the hemizygous caveat sits under {d}:\n{g}"
+        );
+    }
+    assert_eq!(
+        g.matches("hemizygous").count(),
+        2,
+        "once per drug, though FDA's dapsone repeats it:\n{g}"
+    );
+}
