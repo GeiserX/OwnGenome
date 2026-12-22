@@ -2484,3 +2484,15 @@ fn calls_that_could_not_be_checked_are_not_reported_as_zero_weak_calls() {
         }
     });
 }
+
+/// The score list has no contrast, interval or outcome for some effects, so
+/// the note says they are shown when available, and where the unit is.
+#[test]
+fn the_prs_effect_note_does_not_promise_its_context() {
+    let note = og_render::sections::prs::EFFECT_TEXT;
+    assert!(note.contains("Beside it, when available: "), "{note}");
+    assert!(
+        note.contains("PGS Catalog PPM page says which unit the ratio is in"),
+        "{note}"
+    );
+}

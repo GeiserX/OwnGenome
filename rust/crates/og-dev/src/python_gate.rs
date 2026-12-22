@@ -73,6 +73,57 @@ fn decode_escapes(line: &str) -> String {
     out
 }
 
+/// Whether the shebang gives its command to `env -S` (`-S`, `-iS`, `-vS`,
+/// `--split-string`), which splits it with rules of its own.
+fn env_splits(line: &str) -> bool {
+    let mut words = line.trim_start_matches("#!").split_whitespace();
+    if words.next().and_then(|c| c.rsplit('/').next()) != Some("env") {
+        return false;
+    }
+    words
+        .take_while(|w| w.starts_with('-'))
+        .any(|w| match w.strip_prefix("--") {
+            Some(long) => long.split('=').next() == Some("split-string"),
+            // -u and -C take the rest of the word as their value.
+            None => w
+                .chars()
+                .skip(1)
+                .take_while(|c| !matches!(c, 'u' | 'C'))
+                .any(|c| c == 'S'),
+        })
+}
+
+/// An `env -S` shebang with each separator `\_` outside quotes as two
+/// spaces, so every offset stays; any other line as it is. Inside double
+/// quotes `\_` is a space of the word, and in single quotes it is itself.
+fn split_separators(line: &str) -> String {
+    if !env_splits(line) {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len());
+    let (mut in_single, mut in_double) = (false, false);
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if !in_single => {
+                let next = chars.next();
+                if next == Some('_') && !in_double {
+                    out.push_str("  ");
+                } else {
+                    out.push(ch);
+                    out.extend(next);
+                }
+                continue;
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Where the shebang's command ends: at an unquoted `#` that begins a word,
 /// as a shell reads a comment. A `#` inside a word (`env -S MARK=# cmd`) is
 /// part of the command.
@@ -210,9 +261,9 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let decoded = decode_escapes(line);
-        let shebang_end =
-            (index == 0 && decoded.starts_with("#!")).then(|| shebang_command_end(&decoded));
-        for mention in MENTIONS.find_iter(&decoded) {
+        let shebang = (index == 0 && decoded.starts_with("#!")).then(|| split_separators(&decoded));
+        let shebang_end = shebang.as_deref().map(shebang_command_end);
+        for mention in MENTIONS.find_iter(shebang.as_deref().unwrap_or(&decoded)) {
             if !mention.as_str().starts_with("<<<") {
                 let kind = if shebang_end.is_some_and(|end| mention.start() < end) {
                     "shebang"
@@ -619,6 +670,37 @@ mod tests {
             "{:?}",
             report.failures
         );
+    }
+
+    #[test]
+    fn an_unquoted_env_separator_ends_a_shebang_word() {
+        let kinds = |line: &str| -> Vec<_> {
+            // Joined here, so this file gains no mention of its own.
+            let line = line.replace("PY", &["pyth", "on3"].concat());
+            scan_text("launcher", &format!("{line}\n"))
+                .iter()
+                .map(|f| f.kind)
+                .collect()
+        };
+        for (line, want) in [
+            // `\_` separates words, so the # after it begins a comment.
+            (r"#!/usr/bin/env -S bash\_# PY", "mention"),
+            (r"#!/usr/bin/env -iS bash\_# PY", "mention"),
+            (r"#!/usr/bin/env --split-string=bash\_# PY", "mention"),
+            // And the word after it is the interpreter.
+            (r"#!/usr/bin/env -S MARK=1\_PY", "shebang"),
+            // Inside quotes, or after an escaped backslash, it does not.
+            (r#"#!/usr/bin/env -S MARK="a\_# b" PY"#, "shebang"),
+            (r"#!/usr/bin/env -S MARK='a\_#' PY", "shebang"),
+            (r"#!/usr/bin/env -S MARK=a\\_# PY", "shebang"),
+            (r"#!/usr/bin/env -S MARK=# PY", "shebang"),
+            // No other command line reads it so.
+            (r"#!/bin/bash bash\_# PY", "shebang"),
+            (r"#!/usr/bin/env bash\_# PY", "shebang"),
+            (r"#!/usr/bin/env -uS bash\_# PY", "shebang"),
+        ] {
+            assert_eq!(kinds(line), [want], "{line}");
+        }
     }
 
     #[test]
