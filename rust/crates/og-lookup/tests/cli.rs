@@ -119,6 +119,70 @@ fn a_search_that_finds_nothing_names_the_sections_not_read() {
     );
 }
 
+/// The ClinVar section is missing and PharmCAT mentions the gene: the answer
+/// still names the section not read. A position with no name to search for
+/// gets the same line.
+#[test]
+fn every_answer_names_the_sections_not_read() {
+    let (g, a, s) = (p("g.vcf"), p("ann.vcf"), p("summary.json"));
+    let files = [
+        "--gvcf",
+        g.as_str(),
+        "--annotated",
+        a.as_str(),
+        "--summary",
+        s.as_str(),
+    ];
+    let unread = "\n  not read: ClinVar screen (step 06, missing)\n";
+    let out = report("gene", "GENEA", "chr7", 90, 700, &files).1;
+    assert!(
+        out.contains("PharmCAT (step 07):") && out.contains(unread),
+        "{out}"
+    );
+    let out = report("site", "chr7:350", "chr7", 350, 350, &files).1;
+    assert!(
+        out.contains("no report section is indexed by this position alone") && out.contains(unread),
+        "{out}"
+    );
+}
+
+/// An SNV on one copy and a deletion over it on the other: the genotype line
+/// names the deletion and does not call the SNV plainly heterozygous. Without
+/// the deletion the line is the usual one.
+#[test]
+fn a_site_inside_a_deletion_on_the_other_copy_names_it() {
+    let path = std::env::temp_dir().join(format!("og-lookup-inside-{}.vcf", std::process::id()));
+    let del = "chr1\t998\t.\tCTAG\tC,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n";
+    let site = |del: &str| {
+        std::fs::write(
+            &path,
+            format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{del}\
+                 chr1\t1000\t.\tA\tG,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n"
+            ),
+        )
+        .unwrap();
+        let (rc, out, err) = og(&["query", "--gvcf", path.to_str().unwrap(), "chr1:1000"]);
+        assert_eq!(rc, 0, "{err}");
+        out
+    };
+    let out = site(del);
+    assert!(
+        out.contains(
+            "  genotype: A/G; this position also lies inside the deletion chr1:998 CTAG>C, \
+             genotype CTAG/C (heterozygous). Read these calls together: the genotype at this \
+             position may not show how many copies are left.\n"
+        ) && !out.contains("heterozygous; REF"),
+        "{out}"
+    );
+    let out = site("");
+    assert!(
+        out.contains("  genotype: A/G (heterozygous; REF A, ALT G)\n"),
+        "{out}"
+    );
+    std::fs::remove_file(&path).unwrap();
+}
+
 #[test]
 fn a_site_reads_the_gvcf_as_the_python_did() {
     let (g, a, s) = (p("g.vcf"), p("ann.vcf"), p("summary.json"));

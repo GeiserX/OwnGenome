@@ -374,6 +374,83 @@ const TWO_COPIES_ASSUMED: &str = "copy number: not checked; the genotype is read
      the small-variant calls with two copies assumed, and a deletion of one copy would read the \
      same (see the structural-variant and copy-number sections of the report)";
 
+/// Whether a carried ALT of `r` changes the base at `pos`, and whether it
+/// deletes it. The bases REF and ALT share are trimmed first, so a deletion
+/// does not touch its anchor base or a base its REF only pads. A symbolic
+/// `<DEL>` deletes the bases after POS up to its INFO/END.
+fn change_at(r: &Rec, pos: u64) -> Option<bool> {
+    let real = r.real_alts();
+    let (bases, _) = r.bases().ok()?;
+    bases
+        .into_iter()
+        .flatten()
+        .filter(|b| real.contains(b))
+        .filter_map(|alt| {
+            if alt.starts_with("<DEL") {
+                return (r.pos < pos && pos <= r.end).then_some(true);
+            }
+            let (start, ref_, alt) = trimmed(r.pos, &r.ref_, alt);
+            let anchored = ref_.as_bytes().first() == alt.as_bytes().first();
+            let first = start + u64::from(anchored);
+            (first <= pos && pos < start + ref_.len() as u64).then_some(ref_.len() > alt.len())
+        })
+        .max()
+}
+
+/// The end of a genotype line when usable variants that start earlier than
+/// this position, other than `r`, also change it: each by name with its own
+/// genotype. Empty when there is none. The caller writes each call on its
+/// own, so with a deletion the calls do not say how many copies are left, and
+/// this text does not count them.
+fn also_inside(
+    cover: &[&Rec],
+    r: &Rec,
+    chrom: &str,
+    pos: u64,
+    summary: Option<&Summary>,
+) -> Result<String, Error> {
+    let mut named = Vec::new();
+    let mut deleted = change_at(r, pos) == Some(true);
+    for o in cover {
+        if std::ptr::eq(*o, r)
+            || o.pos >= pos
+            || o.is_block()
+            || !o.has_alt_call().unwrap_or(false)
+            || call_problem(o).is_some()
+        {
+            continue;
+        }
+        let Some(deletes) = change_at(o, pos) else {
+            continue;
+        };
+        let (bases, phased) = o.bases()?;
+        deleted |= deletes;
+        named.push(format!(
+            "the {} {}:{} {}>{}, genotype {} ({})",
+            if deletes { "deletion" } else { "variant" },
+            contig_name(&o.chrom),
+            o.pos,
+            o.ref_,
+            o.real_alts().join(","),
+            fmt_gt(&bases, phased),
+            zygosity_at(&bases, chrom, pos, summary),
+        ));
+    }
+    if named.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "; this position also lies inside {}. {}",
+        named.join(" and inside "),
+        if deleted {
+            "Read these calls together: the genotype at this position may not show how many \
+             copies are left."
+        } else {
+            "Read these calls together."
+        }
+    ))
+}
+
 /// The genotype lines of one position of the gVCF.
 fn site_genotype(
     gvcf: &Region,
@@ -480,24 +557,35 @@ fn site_genotype(
     } else if r.pos != pos {
         two_copies_assumed = zygosity(&bases) == "homozygous";
         lines.push(format!(
-            "genotype: this position lies inside the variant called at {}:{} {}>{}, genotype {} ({})",
+            "genotype: this position lies inside the variant called at {}:{} {}>{}, genotype {} ({}){}",
             contig_name(&r.chrom),
             r.pos,
             r.ref_,
             r.real_alts().join(","),
             fmt_gt(&bases, phased),
-            zygosity_at(&bases, chrom, pos, summary)
+            zygosity_at(&bases, chrom, pos, summary),
+            also_inside(&cover, r, chrom, pos, summary)?
         ));
     } else {
         two_copies_assumed = zygosity(&bases) == "homozygous";
         let alts = r.real_alts().join(",");
-        lines.push(format!(
-            "genotype: {} ({}; REF {}, ALT {})",
-            fmt_gt(&bases, phased),
-            zygosity_at(&bases, chrom, pos, summary),
-            r.ref_,
-            if alts.is_empty() { "." } else { &alts }
-        ));
+        let gt = fmt_gt(&bases, phased);
+        let zygosity = zygosity_at(&bases, chrom, pos, summary);
+        let inside = also_inside(&cover, r, chrom, pos, summary)?;
+        // With another variant over this base, none of these words counts
+        // its copies: a copy that reads as REF or ALT may be the deleted one.
+        let detail = if !inside.is_empty()
+            && matches!(zygosity, "heterozygous" | "homozygous" | "hemizygous")
+        {
+            String::new()
+        } else {
+            format!(
+                " ({zygosity}; REF {}, ALT {})",
+                r.ref_,
+                if alts.is_empty() { "." } else { &alts }
+            )
+        };
+        lines.push(format!("genotype: {gt}{detail}{inside}"));
     }
     if two_copies_assumed && !biologically_haploid(chrom, pos, summary) {
         lines.push(TWO_COPIES_ASSUMED.into());
@@ -1151,17 +1239,6 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
         }
     }
     push(out, "  in the reports:");
-    // With no gene and no rsID there is no name to look for: the reports
-    // index sites by rsID or gene, never by position alone, so finding
-    // nothing would not mean that no report covers the site.
-    if genes.is_empty() && rsids.is_empty() && matches!(a.summary, Some(Ok(_))) {
-        push(
-            out,
-            "  no report section is indexed by this position alone; ask by rsID or gene to find what the \
-             reports say",
-        );
-        return Ok(());
-    }
     for line in summary::lines(a.summary, &genes, &rsids)? {
         push(out, line);
     }
@@ -2680,7 +2757,8 @@ mod tests {
                 "{failed}"
             );
         }
-        // A usable ALT at the position itself still comes first.
+        // A usable ALT at the position itself still comes first, and names
+        // the deletion over it.
         let g = Region {
             csq: Csq::default(),
             records: vec![
@@ -2690,7 +2768,162 @@ mod tests {
             chrom_line: String::new(),
         };
         let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
-        assert_eq!(lines[0], "genotype: G/T (heterozygous; REF G, ALT T)");
+        assert_eq!(
+            lines[0],
+            format!(
+                "genotype: G/T; this position also lies inside the deletion chr7:100 ACGTA>A, \
+                 genotype ACGTA/A (heterozygous). {TOGETHER}"
+            )
+        );
+    }
+
+    /// The sentence that ends a genotype line with a deletion over the site.
+    const TOGETHER: &str = "Read these calls together: the genotype at this position may not \
+                            show how many copies are left.";
+
+    /// The genotype line at `chrom:pos` when `records` are the calls near it.
+    fn line_at(chrom: &str, pos: u64, records: &[&str], summary: Option<&Summary>) -> String {
+        let g = Region {
+            csq: Csq::default(),
+            records: records
+                .iter()
+                .map(|l| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap())
+                .collect(),
+            chrom_line: String::new(),
+        };
+        site_genotype(&g, chrom, pos, "A", summary)
+            .unwrap()
+            .remove(0)
+    }
+
+    fn line_at_1000(records: &[&str]) -> String {
+        line_at("1", 1000, records, None)
+    }
+
+    const SNV: &str = "chr1\t1000\t.\tA\tG,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30";
+    const DEL: &str = "chr1\t998\t.\tCTAG\tC,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30";
+
+    /// Whatever the two genotypes are, the line names the deletion with its
+    /// own and says neither which copy is missing nor how many.
+    #[test]
+    fn a_variant_inside_a_deletion_names_the_deletion() {
+        for (del, snv, gt, named) in [
+            ("0/1", "0/1", "A/G", "CTAG/C (heterozygous)"),
+            // A homozygous call needs no second copy: the other is deleted.
+            ("0/1", "1/1", "G/G", "CTAG/C (heterozygous)"),
+            ("1/1", "0/1", "A/G", "C/C (homozygous)"),
+        ] {
+            assert_eq!(
+                line_at_1000(&[&DEL.replace("0/1", del), &SNV.replace("0/1", snv)]),
+                format!(
+                    "genotype: {gt}; this position also lies inside the deletion chr1:998 CTAG>C, \
+                     genotype {named}. {TOGETHER}"
+                )
+            );
+        }
+        // Both alleles of one call delete the position.
+        assert_eq!(
+            line_at_1000(&[
+                "chr1\t998\t.\tCTAG\tC,CT\t50\tPASS\t.\tGT:GQ:DP\t1/2:50:30",
+                SNV
+            ]),
+            format!(
+                "genotype: A/G; this position also lies inside the deletion chr1:998 CTAG>C,CT, \
+                 genotype C/CT (heterozygous). {TOGETHER}"
+            )
+        );
+        // A symbolic deletion reaches to its END, not to the end of its REF.
+        let symbolic = "chr1\t900\t.\tA\t<DEL>\t50\tPASS\tEND=1100\tGT:GQ:DP\t0/1:50:30";
+        assert_eq!(
+            line_at_1000(&[symbolic, SNV]),
+            format!(
+                "genotype: A/G; this position also lies inside the deletion chr1:900 A><DEL>, \
+                 genotype A/<DEL> (heterozygous). {TOGETHER}"
+            )
+        );
+        // A longer variant that deletes nothing takes no copy away.
+        assert_eq!(
+            line_at_1000(&[
+                "chr1\t999\t.\tTA\tCC\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30",
+                SNV
+            ]),
+            "genotype: A/G; this position also lies inside the variant chr1:999 TA>CC, genotype \
+             TA/CC (heterozygous). Read these calls together."
+        );
+    }
+
+    /// Two deletions over the position: both are named, with a call that
+    /// starts there and without one.
+    #[test]
+    fn two_deletions_over_a_position_are_both_named() {
+        let second = "chr1\t999\t.\tTAGC\tT\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30";
+        assert_eq!(
+            line_at_1000(&[DEL, second, SNV]),
+            format!(
+                "genotype: A/G; this position also lies inside the deletion chr1:998 CTAG>C, \
+                 genotype CTAG/C (heterozygous) and inside the deletion chr1:999 TAGC>T, \
+                 genotype TAGC/T (heterozygous). {TOGETHER}"
+            )
+        );
+        assert_eq!(
+            line_at_1000(&[DEL, second]),
+            format!(
+                "genotype: this position lies inside the variant called at chr1:998 CTAG>C, \
+                 genotype CTAG/C (heterozygous); this position also lies inside the deletion \
+                 chr1:999 TAGC>T, genotype TAGC/T (heterozygous). {TOGETHER}"
+            )
+        );
+    }
+
+    /// A male has one copy of X outside the PARs, so no text may speak of
+    /// two, or of the one copy as present.
+    #[test]
+    fn a_male_x_call_inside_a_deletion_counts_no_copies() {
+        let male: Summary = Ok(pycompat::json::loads(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap());
+        let del = "chrX\t9999998\t.\tCTAG\tC\t50\tPASS\t.\tGT:GQ:DP\t1:50:30";
+        let snv = "chrX\t10000000\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t1:50:30";
+        for (snv, gt) in [
+            (snv.to_owned(), "G"),
+            (snv.replace("\t1:50", "\t1/1:50"), "G/G"),
+        ] {
+            assert_eq!(
+                line_at("X", 10_000_000, &[del, &snv], Some(&male)),
+                format!(
+                    "genotype: {gt}; this position also lies inside the deletion chrX:9999998 \
+                     CTAG>C, genotype C (hemizygous). {TOGETHER}"
+                )
+            );
+        }
+        // Control: without the deletion the call reads as before.
+        assert_eq!(
+            line_at("X", 10_000_000, &[snv], Some(&male)),
+            "genotype: G (hemizygous; REF A, ALT G)"
+        );
+    }
+
+    /// Controls: no usable earlier variant changes the base of the call.
+    #[test]
+    fn a_variant_outside_any_usable_deletion_reads_as_before() {
+        let plain = "genotype: A/G (heterozygous; REF A, ALT G)";
+        assert_eq!(line_at_1000(&[SNV]), plain);
+        for other in [
+            // Ends before the position.
+            "chr1\t997\t.\tGCT\tG\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30",
+            // Failed the caller's filter, or this sample does not carry it.
+            "chr1\t998\t.\tCTAG\tC\t5\tLowQual\t.\tGT:GQ:DP\t0/1:50:30",
+            "chr1\t998\t.\tCTAG\tC\t50\tPASS\t.\tGT:GQ:DP\t0/0:50:30",
+            // REF reaches the position, the carried change does not.
+            "chr1\t998\t.\tCTAG\tCAG,C\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30",
+            // A symbolic deletion that ends before the position.
+            "chr1\t900\t.\tA\t<DEL>\t50\tPASS\tEND=999\tGT:GQ:DP\t0/1:50:30",
+            // A reference block.
+            "chr1\t900\t.\tA\t<*>\t0\t.\tEND=1100\tGT:GQ:MIN_DP\t0/0:50:30",
+        ] {
+            assert_eq!(line_at_1000(&[other, SNV]), plain, "{other}");
+        }
     }
 
     #[test]
