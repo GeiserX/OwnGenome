@@ -38,6 +38,73 @@ pub struct Ask<'a> {
     pub ann: Option<&'a Region>,
     pub summary: Option<&'a Summary>,
     pub hide_secondary: bool,
+    /// The coding-exon table and its rows, or why it could not be read;
+    /// `None` when none was given.
+    pub exons: Option<(&'a str, &'a Result<Vec<Exon>, Error>)>,
+}
+
+/// One coding exon of `assets/callability_exons.tsv`: the MANE Select CDS
+/// with 2 bases each side for the splice site, here 1-based and inclusive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exon {
+    pub name: String,
+    /// Upper case.
+    pub gene: String,
+    /// Normalised.
+    pub chrom: String,
+    pub first: u64,
+    pub last: u64,
+}
+
+/// The rows of a coding-exon table (`exon gene transcript chrom start end`,
+/// start 0-based and end 1-based as in a BED; `#` lines are comments).
+pub fn read_exons(path: &str) -> Result<Vec<Exon>, Error> {
+    let text = std::fs::read_to_string(path).map_err(|e| Error::io(&e, path))?;
+    let mut head: Option<Vec<&str>> = None;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
+        }
+        let c: Vec<&str> = line.split('\t').collect();
+        let Some(h) = &head else {
+            if !["exon", "gene", "chrom", "start", "end"]
+                .iter()
+                .all(|k| c.contains(k))
+            {
+                return Err(Error::value(format!(
+                    "{path}: not a coding-exon table (columns {})",
+                    c.join(", ")
+                )));
+            }
+            head = Some(c);
+            continue;
+        };
+        let get = |k: &str| {
+            h.iter()
+                .position(|x| *x == k)
+                .and_then(|i| c.get(i))
+                .copied()
+                .ok_or_else(|| Error::value(format!("{path}: a row has no {k} column")))
+        };
+        let num = |k: &str| -> Result<u64, Error> {
+            get(k)?
+                .parse()
+                .map_err(|_| Error::value(format!("{path}: {k} is not a position: {line}")))
+        };
+        let (start, end) = (num("start")?, num("end")?);
+        if end <= start {
+            continue;
+        }
+        out.push(Exon {
+            name: get("exon")?.to_owned(),
+            gene: text::upper(get("gene")?),
+            chrom: norm_chrom(get("chrom")?),
+            first: start + 1,
+            last: end,
+        });
+    }
+    Ok(out)
 }
 
 /// Appends the answer to `out`. On an error, `out` holds what was written
@@ -1110,6 +1177,112 @@ fn covered(
     u64::try_from(total).map_err(|_| Error::other("genotype coverage exceeds the coordinate limit"))
 }
 
+/// Below this share of usable bases a coding exon is listed by name.
+const EXON_FLOOR: f64 = 90.0;
+
+/// The coding-exon lines of a gene's answer: the usable share over its
+/// coding exons, which the whole-span share hides (an exon is a small part
+/// of a gene), and each exon under [`EXON_FLOOR`] or with a 2-base edge (the
+/// splice site) that has no usable call.
+fn coding_exons(a: &Ask, chrom: &str, start: u64, end: u64, out: &mut String) -> Result<(), Error> {
+    let gene = text::upper(a.query);
+    let rows = match a.exons {
+        None => {
+            push(
+                out,
+                "  coding exons: not measured (no coding-exon table given; owngenome-lookup.sh passes \
+                 assets/callability_exons.tsv)",
+            );
+            return Ok(());
+        }
+        Some((path, Err(e))) => {
+            push(
+                out,
+                format!(
+                    "  coding exons: not measured ({path} cannot be read: {})",
+                    e.msg
+                ),
+            );
+            return Ok(());
+        }
+        Some((path, Ok(rows))) => {
+            let mine: Vec<&Exon> = rows
+                .iter()
+                .filter(|x| x.gene == gene && x.chrom == chrom && x.first >= start && x.last <= end)
+                .collect();
+            if mine.is_empty() {
+                let base = path.rsplit('/').next().unwrap_or(path);
+                push(
+                    out,
+                    format!(
+                        "  coding exons: not measured ({base} has no coding exons of {gene}; it lists \
+                         the MANE Select coding exons of the genes step 16b checks)"
+                    ),
+                );
+                return Ok(());
+            }
+            mine
+        }
+    };
+    let (mut usable, mut total) = (0_u64, 0_u64);
+    let mut gaps = Vec::new();
+    for x in &rows {
+        let len = x.last - x.first + 1;
+        let cov = covered(a.gvcf, chrom, x.first, x.last, a.summary)?;
+        usable += cov;
+        total += len;
+        let share = 100.0 * cov as f64 / len as f64;
+        let edge = |f: u64, l: u64| covered(a.gvcf, chrom, f, l, a.summary);
+        let bare_edge =
+            len >= 4 && (edge(x.first, x.first + 1)? == 0 || edge(x.last - 1, x.last)? == 0);
+        if share < EXON_FLOOR || bare_edge {
+            gaps.push(format!(
+                "    - {} {}:{}-{}: {} of {} bases usable ({}%){}",
+                x.name,
+                contig_name(chrom),
+                x.first,
+                x.last,
+                fmt::int_grouped(i128::from(cov)),
+                fmt::int_grouped(i128::from(len)),
+                fmt::fixed(share, 1),
+                if bare_edge {
+                    ", an edge base pair (splice site) has no usable call"
+                } else {
+                    ""
+                }
+            ));
+        }
+    }
+    push(
+        out,
+        format!(
+            "  coding exons ({} of the MANE Select transcript, with 2 splice-site bases each side): {} of {} bases have a usable genotype call ({}%)",
+            rows.len(),
+            fmt::int_grouped(i128::from(usable)),
+            fmt::int_grouped(i128::from(total)),
+            fmt::fixed(100.0 * usable as f64 / total as f64, 1)
+        ),
+    );
+    if gaps.is_empty() {
+        push(
+            out,
+            "  no coding exon is under 90% usable or has an edge with no usable call",
+        );
+    } else {
+        push(
+            out,
+            format!(
+                "  coding exons under 90% usable, or with an edge that has no usable call ({}):",
+                gaps.len()
+            ),
+        );
+        for g in gaps {
+            push(out, g);
+        }
+    }
+    Ok(())
+}
+
 fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     let chrom = norm_chrom(&a.row.chrom);
     let (start, end) = (a.row.start, a.row.end);
@@ -1134,12 +1307,13 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     push(
         out,
         format!(
-            "  gVCF: {} of {} bases have a usable genotype call ({}%)",
+            "  gVCF: {} of {} bases of the whole gene span, introns included, have a usable genotype call ({}%)",
             fmt::int_grouped(i128::from(cov)),
             fmt::int_grouped(i128::from(span)),
             fmt::fixed(100.0 * cov as f64 / span as f64, 1)
         ),
     );
+    coding_exons(a, &chrom, start, end, out)?;
     let mut listed = 0;
     let mut shown = Vec::new();
     let inside = |r: &&Rec| r.chrom == chrom && r.end >= start && r.pos <= end;
@@ -1336,6 +1510,7 @@ mod tests {
                     ann: Some(&ann),
                     summary: None,
                     hide_secondary: false,
+                    exons: None,
                 },
                 &mut out,
             )
@@ -1399,6 +1574,7 @@ mod tests {
                     ann: annotated.then_some(&ann),
                     summary: None,
                     hide_secondary: false,
+                    exons: None,
                 },
                 &mut out,
             )
@@ -1419,7 +1595,7 @@ mod tests {
             );
             assert!(!out.contains("A/T"), "annotated={annotated}: {out}");
             assert!(
-                out.contains("gVCF: 0 of 1 bases have a usable genotype call"),
+                out.contains("gVCF: 0 of 1 bases of the whole gene span, introns included, have a usable genotype call"),
                 "annotated={annotated}: {out}"
             );
             // FT=PASS, `.` or empty supplies no failed-filter evidence.
@@ -1518,6 +1694,64 @@ mod tests {
             covered(&edge, "X", 2_781_470, 2_781_489, Some(&female)).unwrap(),
             0
         );
+    }
+
+    /// A man's X outside the PARs has one copy, so its exons are covered by a
+    /// block with one recorded allele, their edges too. Without a sex the
+    /// same block covers nothing.
+    #[test]
+    fn a_mans_x_exon_is_counted_with_one_recorded_allele() {
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                Rec::parse(
+                    &"chrX\t101399740\t.\tA\t<*>\t0\t.\tEND=101399779\tGT:GQ:MIN_DP\t0:50:25"
+                        .split('\t')
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap(),
+            ],
+            chrom_line: String::new(),
+        };
+        let row = Row {
+            kind: "gene",
+            chrom: "X".into(),
+            start: 101_399_700,
+            end: 101_399_800,
+            ref_: ".".into(),
+            source: String::new(),
+            rsid: None,
+        };
+        let exons = Ok(vec![Exon {
+            name: "GENEX_1".into(),
+            gene: "GENEX".into(),
+            chrom: "X".into(),
+            first: 101_399_745,
+            last: 101_399_774,
+        }]);
+        let male: Summary = Ok(pycompat::json::loads(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap());
+        let said = |summary: Option<&Summary>| {
+            let ask = Ask {
+                query: "GENEX",
+                row: &row,
+                gvcf: &g,
+                ann: None,
+                summary,
+                hide_secondary: false,
+                exons: Some(("exons.tsv", &exons)),
+            };
+            let mut out = String::new();
+            coding_exons(&ask, "X", row.start, row.end, &mut out).unwrap();
+            out
+        };
+        let out = said(Some(&male));
+        assert!(out.contains(": 30 of 30 bases have a usable"), "{out}");
+        assert!(!out.contains("GENEX_1"), "no gap to name: {out}");
+        let out = said(None);
+        assert!(out.contains(": 0 of 30 bases have a usable"), "{out}");
     }
 
     #[test]
@@ -1745,6 +1979,7 @@ mod tests {
                     ann: Some(&ann),
                     summary: None,
                     hide_secondary: false,
+                    exons: None,
                 },
                 &mut out,
             )
@@ -1827,6 +2062,7 @@ mod tests {
                 ann: Some(&ann),
                 summary: None,
                 hide_secondary: false,
+                exons: None,
             };
             write(&ask, &mut out).unwrap();
             out
@@ -1890,6 +2126,7 @@ mod tests {
                     ann: Some(&ann),
                     summary: None,
                     hide_secondary: false,
+                    exons: None,
                 },
                 &mut out,
             )
@@ -2154,6 +2391,7 @@ mod tests {
                     ann: None,
                     summary: summary.as_ref(),
                     hide_secondary: false,
+                    exons: None,
                 },
                 &mut out,
             )
@@ -2340,6 +2578,7 @@ mod tests {
                     gvcf: &g,
                     ann: None,
                     summary: None,
+                    exons: None,
                     hide_secondary: false,
                 },
                 &mut out,
@@ -2410,6 +2649,7 @@ mod tests {
                     gvcf: &g,
                     ann: None,
                     summary: None,
+                    exons: None,
                     hide_secondary: false,
                 },
                 &mut out,
@@ -2490,6 +2730,7 @@ mod tests {
                     ann: Some(ann),
                     summary: None,
                     hide_secondary: false,
+                    exons: None,
                 },
                 &mut out,
             )
