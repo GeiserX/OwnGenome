@@ -76,6 +76,8 @@ HPO=HP:0001156,HP:0001363 EXOMISER_FAMILY=my_family EXOMISER_UNAFFECTED=mother,f
 
 `EXOMISER_FAMILY` is the step 38 folder (`family.vcf.gz` and `pedigree.tsv`); the sample on the command line is the person the terms describe, marked affected. `EXOMISER_AFFECTED` names other members who have the condition, `EXOMISER_UNAFFECTED` those who do not, and everyone else is unknown, which Exomiser does not filter on. The pedigree of step 38 has no affected column, so the step asks rather than guesses. The PED file it writes is `${SAMPLE}_exomiser.ped`.
 
+Before it ranks, the step runs step 38's relationship check again on that joint call. It stops, and keeps the earlier ranking, when the data disagree with the pedigree, when the joint call was never checked, or when the pedigree of the sequenced members changed since. A `family.vcf.gz` that step 38 did not make is used with a warning.
+
 In the Nextflow pipeline the family workflow of `--pedigree` makes the joint call, so one run does both:
 
 ```bash

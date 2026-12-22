@@ -20,7 +20,9 @@
 # Env:    HPO              the terms, comma or space separated (required)
 #         EXOMISER_FAMILY  the folder of a step 38 family run (its family.vcf.gz
 #                          and pedigree.tsv): Exomiser then reads the members'
-#                          genotypes, with this sample as the affected proband
+#                          genotypes, with this sample as the affected proband.
+#                          Step 38's relationship check runs again first, and a
+#                          family it refuses stops this step
 #         EXOMISER_AFFECTED, EXOMISER_UNAFFECTED
 #                          members also affected, and members known not to be;
 #                          every other member is unknown, which Exomiser does not
@@ -81,6 +83,9 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   for f in "$VCF" "${VCF}.tbi" "${F}/pedigree.tsv"; do
     [ -f "$f" ] || { echo "ERROR: File not found: ${f} (run scripts/38-family.sh ${EXOMISER_FAMILY} first)" >&2; exit 1; }
   done
+  # shellcheck source=lib/family-check.sh
+  . "$(dirname "$0")/lib/family-check.sh"
+  joint_call_checked "$F" || exit 1
   ARGS+=(--pedigree "$(cpath "${F}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
          --affected "${EXOMISER_AFFECTED:-}" --unaffected "${EXOMISER_UNAFFECTED:-}")
   echo "Family: ${F} (proband ${SAMPLE})"

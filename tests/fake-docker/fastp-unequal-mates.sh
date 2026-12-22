@@ -117,6 +117,18 @@ for step in 01b-fastp-qc.sh 02-alignment.sh; do
   output_has "unrecorded-${step%%-*}" 'counting the raw R1 and R2 once'
   [ "$(cut -f2 "$COUNTS" 2>/dev/null | paste -sd, -)" = 13,3 ] || fail "${step} did not record the counts: $(cat "$COUNTS" 2>/dev/null)"
 done
+# FASTQ_SUBDIR=fastq_trimmed set by hand names the same pair: judged the same
+for step in 02-alignment.sh 02a-alignment-bwamem2.sh; do
+  FASTQ_SUBDIR=fastq_trimmed refused "explicit-${step%%-*}" "$step"
+done
+# A pair step 01b did not make has no record of any raw files: nothing to judge
+mv "$COUNTS" "${COUNTS}.away"
+mv "${TRIM}/s1_fastp_inputs.tsv" "${CASE_WORK}/inputs.away"
+run_rc explicit-own env FASTQ_SUBDIR=fastq_trimmed "${SCRIPTS}/02-alignment.sh" s1
+output_has explicit-own 'Building minimap2 index'
+if grep -q 'counting the raw' "${CASE_WORK}/explicit-own.out"; then fail "step 02 counted raw files the pair is not known to come from"; fi
+mv "${COUNTS}.away" "$COUNTS"
+mv "${CASE_WORK}/inputs.away" "${TRIM}/s1_fastp_inputs.tsv"
 # The raw files are gone: the record still says what the pair lacks
 mv "$RAW" "${RAW}.away"
 refused align-no-raw 02-alignment.sh
