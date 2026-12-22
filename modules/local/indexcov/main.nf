@@ -11,7 +11,10 @@
     column name. workflows/upstream.nf compares it with the samplesheet's
     sex and stops the run on a mismatch (--sex_check warn logs it instead),
     before DeepVariant or any other BAM step starts, since they take the
-    declared sex.
+    declared sex. <sample>_indexcov.ped, a copy of goleft's .ped under the
+    sample's name, goes to the couple screen (COUPLE_CARRIER's --sex-check),
+    as step 39 reads <sample>/indexcov/indexcov-indexcov.ped; it is not
+    published, the folder already holds the .ped.
 
     Equivalent to: scripts/16-indexcov.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -21,7 +24,8 @@ process INDEXCOV {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode,
+        saveAs: { f -> f.endsWith('_indexcov.ped') ? null : f }
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -29,6 +33,7 @@ process INDEXCOV {
     output:
     tuple val(meta), path("${meta.id}_sex_check.tsv"), emit: sex
     tuple val(meta), path("indexcov"),                 emit: indexcov
+    tuple val(meta), path("${meta.id}_indexcov.ped"),  emit: ped
     path "versions.yml",                               emit: versions
 
     when:
@@ -58,6 +63,7 @@ process INDEXCOV {
             print sex, x, y
         }' "\$PED" > ${meta.id}_sex_check.tsv
     cat ${meta.id}_sex_check.tsv
+    cp "\$PED" ${meta.id}_indexcov.ped
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -70,6 +76,8 @@ process INDEXCOV {
     """
     mkdir -p indexcov
     printf 'inferred_sex\\tCNchrX\\tCNchrY\\n%s\\tNA\\tNA\\n' ${meta.sex ?: 'unknown'} > ${meta.id}_sex_check.tsv
+    printf '#family_id\\tsample_id\\tpaternal_id\\tmaternal_id\\tsex\\tphenotype\\tCNchrX\\tCNchrY\\n%s\\t%s\\t-9\\t-9\\t%s\\t-9\\tNA\\tNA\\n' \\
+        ${meta.id} ${meta.id} ${meta.sex == 'male' ? 1 : meta.sex == 'female' ? 2 : 0} > ${meta.id}_indexcov.ped
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

@@ -79,9 +79,11 @@ workflow UPSTREAM {
     //
     ch_bam      = ch_all_bam      // an exome skips indexcov
     ch_indexcov = Channel.empty()
+    ch_indexcov_ped = Channel.empty()
     if (params.model_type != 'WES') {
         INDEXCOV(ch_all_bam)
         ch_indexcov = INDEXCOV.out.indexcov
+        ch_indexcov_ped = INDEXCOV.out.ped
         ch_versions = ch_versions.mix(INDEXCOV.out.versions)
 
         ch_sex_checked = INDEXCOV.out.sex.map { meta, tsv ->
@@ -129,6 +131,7 @@ workflow UPSTREAM {
     emit:
     bam        = ch_bam                  // [meta, bam, bai]: every BAM, after the sex check (an exome's: none here)
     indexcov   = ch_indexcov             // [meta, indexcov/]: goleft's folder, for the report's sex check (none for an exome)
+    indexcov_ped = ch_indexcov_ped       // [meta, <id>_indexcov.ped]: goleft's .ped, for the couple screen's sex check (none for an exome)
     read_count = ALIGN_MINIMAP2.out.read_count // [meta, <id>_read_count.tsv]: the FASTQ rows only, for the report
     vcf        = DEEPVARIANT.out.vcf     // [meta, vcf, tbi]
     gvcf       = DEEPVARIANT.out.gvcf    // [meta, g.vcf.gz, tbi]
