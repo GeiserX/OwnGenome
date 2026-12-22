@@ -23,7 +23,7 @@ use crate::model::{
     py,
 };
 use crate::notes::{NOTES, VIEWER_NOTE, stale_note};
-use crate::sections::{coverage, run};
+use crate::sections::{clinical_flags, coverage, run};
 
 /// The Content-Security-Policy: nothing is fetched, images only inline,
 /// styles only from the page.
@@ -624,6 +624,19 @@ pub fn report_using(
     ];
     let mut body = Vec::new();
     for chapter in &CHAPTERS {
+        // The Clinical chapter opens with the results other chapters hold
+        // that are also ones to take to a doctor.
+        let mut flags = None;
+        if chapter.id == "clinical" {
+            let sec = &clinical_flags::SEC;
+            let part = guarded(|| clinical_flags::html(s)).unwrap_or_else(|why| {
+                fail(sec.id, &why);
+                unreadable(sec, &why)
+            });
+            if !part.cards.is_empty() {
+                flags = Some((sec, part));
+            }
+        }
         let mut shown = Vec::new();
         for sec in chapter.sections {
             if let Some((_, html)) = writers(sec.id) {
@@ -645,7 +658,7 @@ pub fn report_using(
                 }
             }
         }
-        if shown.is_empty() {
+        if shown.is_empty() && flags.is_none() {
             continue;
         }
         toc.push(format!(
@@ -655,6 +668,14 @@ pub fn report_using(
         ));
         toc.push("      <ol>".to_owned());
         chapter_open(&mut body, chapter.id, chapter.title, chapter.question);
+        if let Some((sec, part)) = flags {
+            toc.push(format!(
+                "        <li><a href=\"#{}\">{}</a></li>",
+                sec.id,
+                e(sec.title)
+            ));
+            body.extend(frame(sec.id, &part, None, false));
+        }
         for (sec, mut part, failed) in shown {
             let state = if failed {
                 FrameState::Failed
