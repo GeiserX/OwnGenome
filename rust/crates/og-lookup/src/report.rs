@@ -1170,10 +1170,29 @@ fn covered(
             (false, false) if r.has_alt_call().unwrap_or(false) => Evidence::HeldAlt,
             _ => continue,
         };
-        let source = evidence as usize;
-        for (first, last) in spans {
-            bounds.push((u128::from(first), source, 1));
-            bounds.push((u128::from(last) + 1, source, -1));
+        // The two-copy part of a one-allele ALT call stays unresolved: there
+        // the ALT masks a reference block, as a held call does.
+        let mut rest = Vec::new();
+        if matches!(evidence, Evidence::Variant) && r.has_alt_call().unwrap_or(false) {
+            let mut next = first;
+            for &(from, to) in &spans {
+                if from > next {
+                    rest.push((next, from - 1));
+                }
+                next = to + 1;
+            }
+            if next <= last {
+                rest.push((next, last));
+            }
+        }
+        for (source, spans) in [
+            (evidence as usize, spans),
+            (Evidence::HeldAlt as usize, rest),
+        ] {
+            for (first, last) in spans {
+                bounds.push((u128::from(first), source, 1));
+                bounds.push((u128::from(last) + 1, source, -1));
+            }
         }
     }
     bounds.sort_unstable();
@@ -1774,6 +1793,38 @@ mod tests {
         assert!(!out.contains("GENEX_1"), "no gap to name: {out}");
         let out = said(None);
         assert!(out.contains(": 0 of 30 bases have a usable"), "{out}");
+    }
+
+    /// A one-allele deletion over PAR1's end (2,781,479) in a male: its
+    /// one-copy bases count, and on the PAR bases it masks a reference block,
+    /// whichever span is asked for.
+    #[test]
+    fn a_one_allele_alt_over_the_par_edge_masks_the_par_bases() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let male: Summary = Ok(pycompat::json::loads(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"male"}}}}"#,
+        )
+        .unwrap());
+        let del = "chrX\t2781477\t.\tACGTA\tA\t50\tPASS\t.\tGT:GQ:DP\t1:50:30";
+        let block = "chrX\t2781477\t.\tA\t<*>\t0\t.\tEND=2781481\tGT:GQ:MIN_DP\t0/0:50:25";
+        let snv = "chrX\t2781478\t.\tC\tT\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30";
+        let cov = |rows: &[&str], start: u64, end: u64| {
+            let g = Region {
+                csq: Csq::default(),
+                records: rows.iter().map(|l| rec(l)).collect(),
+                chrom_line: String::new(),
+            };
+            covered(&g, "X", start, end, Some(&male)).unwrap()
+        };
+        assert_eq!(cov(&[block], 2_781_477, 2_781_481), 5);
+        assert_eq!(cov(&[del], 2_781_477, 2_781_481), 2);
+        for rows in [[block, del], [del, block]] {
+            assert_eq!(cov(&rows, 2_781_477, 2_781_481), 2);
+            assert_eq!(cov(&rows, 2_781_477, 2_781_479), 0);
+            assert_eq!(cov(&rows, 2_781_480, 2_781_481), 2);
+        }
+        // A separate usable call still supports its own base.
+        assert_eq!(cov(&[del, block, snv], 2_781_477, 2_781_481), 3);
     }
 
     #[test]

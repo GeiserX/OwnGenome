@@ -105,14 +105,33 @@ fn report_join(line: &str, target: &str) -> bool {
 
 static CHANNEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:def\s+)?(\w+)\s*="));
 
-/// True when line `i` of `lines` is an argument of the `.mix(` that makes the
-/// channel [`MAY_LACK`] names for `proc`.
-fn may_lack(lines: &[&str], i: usize, proc: &str) -> bool {
+/// True when every `target` on line `i` of `lines` is inside the brackets of
+/// the `.mix(` that makes the channel [`MAY_LACK`] names for `proc`.
+fn may_lack(lines: &[&str], i: usize, target: &str, proc: &str) -> bool {
     let start = (0..=i)
         .rev()
         .find_map(|n| CHANNEL.captures(lines[n]).map(|c| (n, c[1].to_owned())));
     start.is_some_and(|(n, channel)| {
-        lines[n].contains(".mix(") && MAY_LACK.contains(&(proc, channel.as_str()))
+        let Some(mix) = lines[n].find(".mix(").map(|m| m + ".mix(".len()) else {
+            return false;
+        };
+        // Whether the bracket of the mix is still open at byte `at` of line `i`.
+        let open_at = |at: usize| {
+            let mut depth = 1_i32;
+            for (k, line) in lines.iter().enumerate().take(i + 1).skip(n) {
+                let from = if k == n { mix } else { 0 };
+                let to = if k == i { at } else { line.len() };
+                for c in line.get(from..to).unwrap_or("").chars() {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+            }
+            i > n || at >= mix
+        };
+        MAY_LACK.contains(&(proc, channel.as_str()))
+            && token_at(lines[i], target, true).all(open_at)
     })
 }
 
@@ -187,7 +206,8 @@ fn report_only_processes(repo: &Path) -> Result<Vec<Found>, String> {
                         .collect();
                     if !in_main.iter().any(|&i| report_join(main_lines[i], &target))
                         || !in_main.iter().all(|&i| {
-                            report_join(main_lines[i], &target) || may_lack(&main_lines, i, proc)
+                            report_join(main_lines[i], &target)
+                                || may_lack(&main_lines, i, &target, proc)
                         })
                     {
                         ok = false;

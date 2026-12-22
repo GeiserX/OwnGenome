@@ -2632,16 +2632,27 @@ fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
 /// partner's hit, or `None` for a run without the table. The couple row, the
 /// report and what the step prints.
 fn cftr_couple(name: &str, checks: [Option<&str>; 2]) -> (HashMap<String, String>, String, String) {
+    cftr_couple_with(name, ["0/1", "0/1"], checks)
+}
+
+/// [`cftr_couple`] with the genotype of each partner.
+fn cftr_couple_with(
+    name: &str,
+    gts: [&str; 2],
+    checks: [Option<&str>; 2],
+) -> (HashMap<String, String>, String, String) {
     let f = Fixture::new();
     let t = Dir::new(&format!("cdna-{name}"));
-    let v = t.put(
-        "hit.vcf",
-        &format!(
-            "{HEAD}{}",
-            f.hit("CFTR", "0/1", 0)
-                .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
-        ),
-    );
+    let vcfs = gts.map(|gt| {
+        t.put(
+            &format!("hit-{}.vcf", gt.replace('/', "")),
+            &format!(
+                "{HEAD}{}",
+                f.hit("CFTR", gt, 0)
+                    .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=")
+            ),
+        )
+    });
     let ped = t.put("pedigree.tsv", PED);
     let out = t.path("out");
     let mut args: Vec<String> = [
@@ -2656,7 +2667,7 @@ fn cftr_couple(name: &str, checks: [Option<&str>; 2]) -> (HashMap<String, String
     ]
     .map(str::to_owned)
     .to_vec();
-    for (who, check) in ["A", "B"].into_iter().zip(checks) {
+    for ((who, v), check) in ["A", "B"].into_iter().zip(&vcfs).zip(checks) {
         args.extend(["--clinvar".to_owned(), format!("{who}={v}")]);
         if let Some(text) = check {
             let p = t.put(&format!("{who}.cdna.tsv"), text);
@@ -2785,7 +2796,7 @@ fn a_hit_the_cdna_check_did_not_check_keeps_only_a_conditional_chance() {
         );
         assert!(
             r["explanation"].starts_with(
-                "Step 06's cDNA read check did not check the finding of B, so what follows holds only if this variant is confirmed. "
+                "Step 06's cDNA read check did not check the finding of B, so what follows from it holds only if this variant is confirmed. What is said of A's own finding alone does not depend on it. "
             ),
             "{name}: {r:?}"
         );
@@ -2804,6 +2815,33 @@ fn a_hit_the_cdna_check_did_not_check_keeps_only_a_conditional_chance() {
             assert!(line.contains(&risk), "{name}: {line}");
         }
     }
+}
+
+/// One partner's own genotype, from a checked hit on both copies, does not
+/// hang on the other partner's unchecked hit; two unchecked hits name nobody.
+#[test]
+fn a_checked_partner_does_not_depend_on_the_other_ones_hit() {
+    let clear = cftr_check("clear", "");
+    let (r, _, _) = cftr_couple_with("checked-partner", ["1/1", "0/1"], [Some(&clear), None]);
+    let why = &r["explanation"];
+    assert!(
+        why.contains("This is the genotype of")
+            && why.contains("a genetics professional should assess A."),
+        "{why}"
+    );
+    assert!(
+        why.contains(
+            "what follows from it holds only if this variant is confirmed. What is said of A's own finding alone does not depend on it."
+        ),
+        "{why}"
+    );
+    let (r, _, _) = cftr_couple_with("checked-nobody", ["1/1", "0/1"], [None, None]);
+    let why = &r["explanation"];
+    assert!(
+        why.contains("what follows from them holds only if these variants are confirmed."),
+        "{why}"
+    );
+    assert!(!why.contains("does not depend on it"), "{why}");
 }
 
 /// Both hits clear: every cell and the report read as they did before the
@@ -3566,6 +3604,74 @@ fn unreadable_smn1_marker_degrades_only_that_section_and_completes_other_pairs()
     );
 }
 
+/// A partner whose DNA shows another sex than the pedigree: the AZF regions
+/// stay not assessed, and both lines give that reason. They do not ask for a
+/// sex the pedigree already gives.
+#[test]
+fn azf_of_a_partner_with_a_sex_conflict_names_the_conflict() {
+    let f = Fixture::new();
+    let t = Dir::new("cn-azf-conflict");
+    let ped = t.put(
+        "pedigree.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nE\tfemale\t.\t.\tU\nU\tmale\t.\t.\tE\n",
+    );
+    let e = t.put("E.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
+    let u = t.put("U.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 7)));
+    let iv = t.put(
+        "U_cn_intervals.tsv",
+        &[
+            IVH.to_owned(),
+            ivrow(
+                "AZFa",
+                "chrY",
+                12537649,
+                12920478,
+                &[("copies", "1"), ("expected", "1")],
+            ),
+        ]
+        .concat(),
+    );
+    let sex = t.put(
+        "U.ped",
+        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\nU\tU\t-9\t-9\t2\t-9\t2.00\t0.00\n",
+    );
+    let out = t.path("out");
+    let (ce, cu) = (format!("E={e}"), format!("U={u}"));
+    let (iu, su) = (format!("U={iv}"), format!("U={sex}"));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--clinvar",
+            &ce,
+            "--clinvar",
+            &cu,
+            "--cn-intervals",
+            &iu,
+            "--sex-check",
+            &su,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let md = read(&format!("{out}/couple_E_U.md"));
+    assert!(
+        md.contains("- U, AZF regions: not assessed (the genetic sex is unresolved: the pedigree says male, but "),
+        "{md}"
+    );
+    assert!(
+        md.contains("- AZF regions of U: not assessed, because the genetic sex is unresolved: the pedigree says male, but "),
+        "{md}"
+    );
+    assert!(!md.contains("set it in the pedigree"), "{md}");
+    assert!(!md.contains("samplesheet gives a sex"), "{md}");
+    assert!(!md.contains("- U, AZFa"), "{md}");
+}
+
 /// A partner whose sex neither the pedigree nor the samplesheet gives may be
 /// a man whose AZF regions were skipped: the line says not assessed, with the
 /// way to fix it, and the gaps list says so too. A female partner's line
@@ -3699,9 +3805,17 @@ fn a_sex_check_file_with_several_samples_is_refused() {
         "{}",
         read(&md)
     );
+    // The sex reader skips a row of control spaces, so it is not a person.
+    let (rc, log, md) = screen("one-and-blank", &[woman, "\x1c\n"]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("WARNING: --sex-check"), "{log}");
+    assert!(!read(&md).contains("reads male from E"), "{}", read(&md));
+    // It also ends a line at a bare CR, so that starts another person.
+    let woman_cr = woman.replace('\n', "\r");
     for (name, rows, people) in [
         ("two", [woman, man], "holds 2 samples (E, U)"),
         ("two-turned", [man, woman], "holds 2 samples (U, E)"),
+        ("two-by-cr", [&woman_cr, man], "holds 2 samples (E, U)"),
     ] {
         let (rc, log, md) = screen(name, &rows);
         assert_ne!(rc, 0, "{log}");

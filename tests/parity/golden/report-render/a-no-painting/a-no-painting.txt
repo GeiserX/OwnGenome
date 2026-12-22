@@ -37,7 +37,7 @@
        chr1-2-A-G 0/1 stop p.Y ACMG P; D1
   2. GENE2 (AR) score 0.5 (symptom match 0.4)
        chr2-1-A-G 1/1 splice c.1 ACMG VUS; D2
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the gene ranks high on these symptoms together with its variants' scores, not that its variant is damaging or causes them (judge the variant by its ACMG class: the variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the gene ranks high on these symptoms together with its variants' scores, not that its variant is damaging or causes them (judge the variant by its ACMG class: the variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). A recessive rank on two heterozygous variants does not show that they are on different copies of the gene. In words: exomiser/S_exomiser.txt
 
 ## Structural Variants (Manta)
 ---
@@ -179,14 +179,14 @@
   Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: DNMT3A 60%, TET2 90%, ASXL1 0%, JAK2 55%, TP53 40%, SRSF2 65%.
   No read-support limit for the whole gene (too shallow or not on the reference): ASXL1, SRSF2.
   1 other protein changes listed, not counted: chip/S_chip.tsv.
-  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.
+  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. docs/49-chip.md says how to read it.
 
 ## Mosaic Chromosomal Alterations (MoChA, step 51)
 ---
   [partial: covers 1 of 22 autosomes]
   Reported at a cell fraction of 0.05 or more at 30x (read-sampling floor ., minimum .; . heterozygous sites on .)
   Loss on q, chr20:1-2 (10 Mb): about 0.1 of the cells
-  Large gains, losses and copy-neutral losses of heterozygosity (CN-LOH) carried by a share of the blood cells, from MoChA on the phased heterozygous sites of chr1 to chr22. In a UK Biobank study they became more common with age and went with a higher risk of a later blood cancer (Loh et al. 2018). That is a population-level association, not a diagnosis; an event is confirmed on a new blood sample. A mosaic event can also be constitutional, present since early development (a mosaic uniparental disomy or a mosaic trisomy, for example): MoChA's filter removes only part of these, and one blood sample cannot tell when an event arose or which tissues carry it. Below the floor nothing is reported, and an event above it can still be missed, notably a CN-LOH carried by most of the cells, whose heterozygous sites then look homozygous (the phased-share check counts only the sites still called heterozygous). Every MoChA call, with the reason it was or was not reported: mosaic/<sample>_mocha.tsv.
+  Large gains, losses and copy-neutral losses of heterozygosity (CN-LOH) carried by a share of the blood cells, from MoChA on the phased heterozygous sites of chr1 to chr22. In a UK Biobank study they became more common with age and went with a higher risk of a later blood cancer (Loh et al. 2018). That is a population-level association, not a diagnosis; an event is confirmed on a new blood sample. A mosaic event can also be constitutional, present since early development (a mosaic uniparental disomy or a mosaic trisomy, for example): MoChA's filter removes only part of these, and one blood sample cannot tell when an event arose or which tissues carry it. Below the floor nothing is reported, and an event above it can still be missed, notably a CN-LOH carried by nearly all of the cells, whose heterozygous sites then look homozygous (the phased-share check counts only the sites still called heterozygous). This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so an event shows in a smaller share and is missed more often. Every MoChA call, with the reason it was or was not reported: mosaic/<sample>_mocha.tsv.
 
 ################################################################################
 #  3. CARRIER: What could I pass on to a child?
@@ -417,7 +417,7 @@
   ABO       A                                  A1/O1                        (high)
   RhD       RhD positive                       .                            (medium)
   Kell      .                                  K-/k+                        (.)
-  Predicted from the DNA at the variants that define each antigen, not typed from blood. RhD comes from the read depth over RHD; weak and partial D are not assessed. Genes that turn down antigens from elsewhere in the genome are not read, such as KLF1 (the In(Lu) type, which weakens Lutheran) and GATA1, and neither are null alleles outside the table, such as BCAM null alleles behind Lu(a-b-): blood typing can find an antigen weak or absent that is read here as present. Not for transfusion, transplant, pregnancy or anti-D (RhIG) decisions: those need a clinical laboratory's blood typing. The evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.
+  Predicted from the DNA at the variants that define each antigen, not typed from blood, and not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type. RhD comes from the read depth over RHD; weak and partial D are not assessed. Genes that turn down antigens from elsewhere in the genome are not read, such as KLF1 (the In(Lu) type, which weakens Lutheran) and GATA1, and neither are null alleles outside the table, such as BCAM null alleles behind Lu(a-b-): blood typing can find an antigen weak or absent that is read here as present. The evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.
 
 ## Telomere content (relative, TelomereHunter)
 ---

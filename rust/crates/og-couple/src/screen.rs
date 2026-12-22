@@ -42,6 +42,7 @@ use crate::findings::{self, Benign, DEPTH_MIN, Exons, Finding, Pars, SV_MIN_SIZE
 use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
 use og_pedigree::Die;
+use pycompat::num::py_strip;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
@@ -149,11 +150,19 @@ enum SexGate {
 }
 
 /// The sample of every row of an indexcov ped: its `sample_id`, or `?` where
-/// the file has no such column or cell.
+/// the file has no such column or cell. Lines end and count as empty as in
+/// `SexCheck::read`, so both see the same rows.
 fn ped_samples(path: &str) -> std::io::Result<Vec<String>> {
     let text = std::fs::read(path)?;
-    let text = String::from_utf8_lossy(&text);
-    let mut rows = text.lines().filter(|l| !l.trim().is_empty());
+    let mut lines = og_io::Lines::new(&text[..], og_io::Utf8::Replace);
+    let mut rows: Vec<String> = Vec::new();
+    let mut line = String::new();
+    while lines.read_line(&mut line)? {
+        if !py_strip(&line).is_empty() {
+            rows.push(line.trim_end_matches('\n').to_owned());
+        }
+    }
+    let mut rows = rows.iter();
     let column = rows.next().and_then(|h| {
         h.split('\t')
             .position(|c| c.trim_start_matches('#') == "sample_id")
@@ -162,7 +171,7 @@ fn ped_samples(path: &str) -> std::io::Result<Vec<String>> {
         .map(|r| {
             column
                 .and_then(|i| r.split('\t').nth(i))
-                .map(str::trim)
+                .map(py_strip)
                 .filter(|n| !n.is_empty())
                 .unwrap_or("?")
                 .to_owned()
@@ -411,8 +420,13 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             if let Some(p) = of("cn-intervals", s) {
                 let iv = cn::read_intervals(p)?;
                 let dels = of("cnvpytor", s).map(cn::cnvpytor_deletions).transpose()?;
-                cn_lines.extend(cn::lines(s, sex, &iv, dels.as_ref())?);
-                if !matches!(sex, Some("male" | "female")) {
+                let conflict = unresolved.get(s).map(String::as_str);
+                cn_lines.extend(cn::lines(s, sex, conflict, &iv, dels.as_ref())?);
+                if let Some(why) = conflict {
+                    gaps.push(format!(
+                        "AZF regions of {s}: not assessed, because the genetic sex is unresolved: {why}."
+                    ));
+                } else if !matches!(sex, Some("male" | "female")) {
                     gaps.push(format!(
                         "AZF regions of {s}: not assessed, because neither the pedigree nor the \
                          samplesheet gives a sex."

@@ -91,10 +91,18 @@ printf '##bcftools_viewCommand=view /genome/X/clinvar/.input-check.Ab12Cd/raw/vc
 [ -n "$(command_lines planted.vcf)" ]
 [ "$(undate planted.vcf)" = '##bcftools_viewCommand=view /genome/X/clinvar/.input-check.Ab12Cd/raw/vcf/X.vcf.gz' ]
 
+# clear_out DIR: remove a step's output folder before a run. On a Mac, a
+# container's view of a shared folder is cached for a moment: a folder made
+# again under the same name reads as empty there until the cache expires.
+clear_out() {
+  rm -rf "$1"
+  if [ "$(uname -s)" = Darwin ] && [ -x "$t/bin/bcftools" ]; then sleep 3; fi
+}
+
 failed=0 leaked=0 commands=0
 out="$GENOME_DIR/X/clinvar"
 for run in 1 2; do
-  rm -rf "$out"
+  clear_out "$out"
   bash "$ROOT/scripts/06-clinvar-screen.sh" X > "06-$run.log" 2>&1 || { cat "06-$run.log" >&2; exit 1; }
   if [ "$(grep -vc '^#' "$out/X_clinvar_hits.vcf" || true)" -ne 1 ]; then
     echo "FAIL 06 run $run: expected one hit" >&2
@@ -138,7 +146,7 @@ if [ "$commands" -eq 0 ]; then echo "PASS 06 no output VCF records a bcftools co
 leaked=0 commands=0
 out="$GENOME_DIR/X/imputation"
 for run in 1 2; do
-  rm -rf "$out"
+  clear_out "$out"
   bash "$ROOT/scripts/14-imputation-prep.sh" X > "14-$run.log" 2>&1 || { cat "14-$run.log" >&2; exit 1; }
   vcfs=0
   while IFS= read -r f; do

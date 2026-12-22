@@ -8,7 +8,8 @@ use og_render::notes::BLOODTYPE_NOTE;
 #[test]
 fn red_first_the_blood_group_caveat_names_the_decisions_it_is_not_for() {
     assert!(
-        BLOODTYPE_NOTE.contains("Not for transfusion, transplant, pregnancy or anti-D (RhIG) decisions: those need a clinical laboratory's blood typing."),
+        BLOODTYPE_NOTE.contains("not typed from blood, \
+         and not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type."),
         "{BLOODTYPE_NOTE}"
     );
 }

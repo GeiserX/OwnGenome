@@ -48,7 +48,8 @@ pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, no
     variant is damaging or causes them (judge the variant by its ACMG class: the \
     variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its \
     variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only \
-    (docs/48-exomiser.md).";
+    (docs/48-exomiser.md). A recessive rank on two heterozygous \
+    variants does not show that they are on different copies of the gene.";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group resembles it on these axes, which neither shows nor rules out that you descend from \
     those people, and two very different histories can land on the same spot. The axes \
@@ -74,7 +75,9 @@ pub const CPIC_NOTE: &str = "CPIC recommendations follow the phenotype PharmCAT 
     and that is not the same as a typical response.";
 pub const PGX_CALLERS_NOTE: &str = "CYP2D6 sits beside its look-alike CYP2D7, and short reads often cannot tell them apart, \
     so pypgx, Cyrius and step 36 can disagree or give no call. A disagreement or a missing \
-    call means the gene was not read reliably here; a clinical CYP2D6 test settles it.";
+    call means the gene was not read reliably here. A clinical CYP2D6 test is the next step: \
+    ask whether it detects the *5 deletion, duplications (and which allele is duplicated) and \
+    CYP2D6-CYP2D7 hybrids, because a panel test reports *1 for an allele it does not test.";
 pub const CPSR_NOTE: &str = "CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or \
     likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. \
     No row does not rule out an inherited cancer risk: large deletions, genes outside its \
@@ -133,8 +136,12 @@ pub const KIR_NOTE: &str = "KIR genotypes as T1K typed them. No step interprets 
 pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men, and of one chrX in women, becomes \
     more common with age. Population studies link loss of Y with smoking and with higher \
     rates of heart disease and some cancers; loss of X is less studied. That is a \
-    population-level association, not a diagnosis for one person. Below about 10% of the \
-    cells nothing can be told at 30x (docs/33-sample-qc.md).";
+    population-level association, not a diagnosis for one person. This depth estimate \
+    cannot tell a loss in fewer than about 10% of the cells from depth noise between \
+    libraries; phased allele-balance methods (MoChA over PAR1 or chrX), which this pipeline \
+    does not run on the sex chromosomes, can see smaller losses (docs/33-sample-qc.md). This reads the DNA as blood \
+    DNA: saliva or cheek-swab DNA holds fewer blood cells, so a loss shows in a smaller \
+    share and is missed more often.";
 pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in trans. cis: one copy carries both \
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
@@ -221,15 +228,16 @@ pub const YSTR_NOTE: &str = "Repeat counts read from the genome with HipSTR, in 
     trusting a difference. Multi-copy markers, repeats longer than the reads and markers with no region in HipSTR's marker set are not called. Every \
     marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; \
     y_str/<sample>_y_str.csv is the same list for a spreadsheet.";
-pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that define each antigen, not typed from blood. \
+/// Holds `og_bloodtype::LAB_TYPE_CAVEAT` word for word, on one line (this
+/// crate does not depend on og-bloodtype; og-live's tests tie the two).
+pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that define each antigen, not typed from blood, \
+    and not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type. \
     RhD comes from the read depth over RHD; weak and partial D are not assessed. Genes that \
     turn down antigens from elsewhere in the genome are not read, such as KLF1 (the In(Lu) \
     type, which weakens Lutheran) and GATA1, and neither are null alleles outside the table, \
     such as BCAM null alleles behind Lu(a-b-): blood typing can find an antigen weak or \
-    absent that is read here as present. Not for \
-    transfusion, transplant, pregnancy or anti-D (RhIG) decisions: those need a clinical \
-    laboratory's blood typing. The evidence for each site is in \
-    bloodtype/<sample>_bloodtype_evidence.tsv.";
+    absent that is read here as present. The \
+    evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.";
 pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai \
     Denisovan: the share is of the analysed span, and a segment counts when either copy \
     carries it. A match is not always DNA from them: part of what any person gets is \
@@ -245,7 +253,9 @@ pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most p
     cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known \
     classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), \
     found by Mutect2 without a matched normal; many changes the large CHIP studies count are \
-    left out. One at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.";
+    left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA \
+    holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. \
+    docs/49-chip.md says how to read it.";
 pub const LOCITYPER_NOTE: &str = "A second opinion beside the primary caller, never the call itself. Locityper (Prodanov \
     et al. 2025, Nat Genet, PMID 41107551) picks the two haplotypes of the HPRC pangenome \
     panel that best explain the reads at each locus; it names haplotypes of panel people \
@@ -277,10 +287,12 @@ pub const MCA_NOTE: &str = "Large gains, losses and copy-neutral losses of heter
     constitutional, present since early development (a mosaic uniparental disomy or a mosaic \
     trisomy, for example): MoChA's filter removes only part of these, and one blood sample \
     cannot tell when an event arose or which tissues carry it. Below the floor nothing is \
-    reported, and an event above it can still be missed, notably a CN-LOH carried by most \
-    of the cells, whose heterozygous sites then look homozygous (the phased-share check \
-    counts only the sites still called heterozygous). Every MoChA call, with the reason it \
-    was or was not reported: mosaic/<sample>_mocha.tsv.";
+    reported, and an event above it can still be missed, notably a CN-LOH carried by \
+    nearly all of the cells, whose heterozygous sites then look homozygous (the phased-share \
+    check counts only the sites still called heterozygous). This reads the DNA as blood DNA: \
+    saliva or cheek-swab DNA holds fewer blood cells, so an event shows in a smaller share \
+    and is missed more often. Every MoChA call, with the reason it was or was not \
+    reported: mosaic/<sample>_mocha.tsv.";
 macro_rules! roh_note {
     (group $group:literal) => {
         roh_note!(concat!(
@@ -613,6 +625,20 @@ mod tests {
             for n in names {
                 assert!(text(n).is_some(), "{sid}: no caveat {n}");
             }
+        }
+    }
+
+    /// A clinical CYP2D6 test is an allele panel: it can miss the *5
+    /// deletion, duplications and hybrids, and calls an untested allele *1
+    /// (Pratt et al. 2021, doi:10.1016/j.jmoldx.2021.05.013).
+    #[test]
+    fn the_cyp2d6_note_names_what_a_clinical_test_must_detect() {
+        assert!(!PGX_CALLERS_NOTE.contains("settles"), "{PGX_CALLERS_NOTE}");
+        for needed in ["*5 deletion", "which allele is duplicated", "hybrids", "*1"] {
+            assert!(
+                PGX_CALLERS_NOTE.contains(needed),
+                "{needed}: {PGX_CALLERS_NOTE}"
+            );
         }
     }
 

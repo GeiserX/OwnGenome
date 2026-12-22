@@ -77,9 +77,10 @@ fn chip_summary(data: &str) -> String {
 fn the_chip_limit_sentence() {
     let s = parse(&chip_summary(CHIP_CALL));
     let lines = chip::lines(&s.section("chip"), "S").unwrap();
-    let want = "Read-support limit: a clone of VAF about 14% or more shows at least 3 reads with the \
-         change 8 times in 10 at this depth (median 30x over the genes' coding exons and their \
-         splice sites, CDS plus 10 bp); the caller and its filters find fewer. CHIP starts at a \
+    let want = "Read-support limit: in the median CHIP gene, a clone of VAF about 14% or more shows at \
+         least 3 reads with the change 8 times in 10, averaged over the gene's coding bases and \
+         splice sites (CDS plus 10 bp), each at its own depth (median gene depth 30x); the \
+         caller and its filters find fewer. CHIP starts at a \
          VAF of 2%: smaller clones are likely missed, so no call does not rule one out.";
     assert!(lines.iter().any(|l| l == want), "{lines:?}");
     let none = parse(&chip_summary(
@@ -568,7 +569,7 @@ fn a_mocha_call_can_be_a_constitutional_mosaic_event() {
 }
 
 /// An assessed sample with no event still names the near-clonal CN-LOH blind
-/// spot: in most of the cells a CN-LOH turns its heterozygous sites homozygous,
+/// spot: in nearly all of the cells a CN-LOH turns its heterozygous sites homozygous,
 /// and the phased share counts only the sites still called heterozygous.
 #[test]
 fn a_mocha_negative_names_the_near_clonal_cnloh_blind_spot() {
@@ -576,7 +577,7 @@ fn a_mocha_negative_names_the_near_clonal_cnloh_blind_spot() {
     let note = none.last().unwrap();
     assert_eq!(note, MCA_NOTE);
     assert!(
-        note.contains("a CN-LOH carried by most of the cells"),
+        note.contains("a CN-LOH carried by nearly all of the cells"),
         "{note}"
     );
     assert!(
@@ -714,9 +715,9 @@ fn variant(v: &str, gt: &str, acmg: &str) -> String {
     )
 }
 
-fn gene(rank: &str, name: &str, variants: &[String]) -> String {
+fn gene(rank: &str, name: &str, moi: &str, variants: &[String]) -> String {
     format!(
-        r#"{{"rank": "{rank}", "gene": "{name}", "moi": "AD", "exomiser_score": "0.998", "phenotype_score": "0.800",
+        r#"{{"rank": "{rank}", "gene": "{name}", "moi": "{moi}", "exomiser_score": "0.998", "phenotype_score": "0.800",
   "variants": [{}]}}"#,
         variants.join(", ")
     )
@@ -729,11 +730,13 @@ fn the_exomiser_section_in_both_reports() {
         gene(
             "1",
             "GENEA",
+            "AD",
             &[variant("chr10:123256215 T>G", "0/1", "LIKELY_PATHOGENIC")]
         ),
         gene(
             "2",
             "GENEB",
+            "AR",
             &[
                 variant("chr6:1000 G>A", "0/1", "UNCERTAIN_SIGNIFICANCE"),
                 variant("chr6:2000 C>T", "1|0", "PATHOGENIC")
@@ -742,6 +745,7 @@ fn the_exomiser_section_in_both_reports() {
         gene(
             "3",
             "GENEC",
+            "XR",
             &[variant("chrX:5000 A>G", "1", "UNCERTAIN_SIGNIFICANCE")]
         )
     );
@@ -771,6 +775,30 @@ fn the_exomiser_section_in_both_reports() {
         card.contains("EXOMISER_GENE_VARIANT_SCORE, repeated on each of its variants"),
         "{card}"
     );
+    // Red first: GENEB's two heterozygous variants under AR are a pair of
+    // unknown phase, in both reports; GENEC's one hemizygous variant is not.
+    let unphased = "Two heterozygous variants: they explain a recessive condition only if they are on different copies of the gene (in trans). Exomiser reads no phase from the reads; both parents' genotypes or long reads can show it.";
+    let after_geneb = txt.split("2. GENEB (AR)").nth(1).unwrap_or_default();
+    let block = after_geneb.split("3. GENEC").next().unwrap_or_default();
+    assert!(block.contains(unphased), "{txt}");
+    assert!(
+        !txt.split("3. GENEC")
+            .nth(1)
+            .unwrap_or_default()
+            .split("\n\n")
+            .next()
+            .unwrap_or_default()
+            .contains("in trans"),
+        "{txt}"
+    );
+    assert!(
+        card.contains(">AR (phase not read)<") && card.contains(">XR<"),
+        "{card}"
+    );
+    assert!(
+        card.contains("marks a recessive rank on two heterozygous variants"),
+        "{card}"
+    );
     // The Viewer cell opens every position of the first chromosome a
     // variant names.
     assert_eq!(
@@ -789,6 +817,7 @@ fn a_family_run_says_so_and_names_each_members_genotype() {
         gene(
             "1",
             "GENEA",
+            "AD",
             &[
                 variant(
                     "chr10:123256215 T>G",
@@ -850,7 +879,7 @@ fn the_exomiser_section_marks_array_calls() {
     );
     let data = format!(
         r#"{{"terms": [{{"id": "HP:0001156", "label": "Brachydactyly"}}], "genes": [{}]}}"#,
-        gene("1", "GENEA", &[held])
+        gene("1", "GENEA", "AD", &[held])
     );
     let json = summary(
         &[(
@@ -879,6 +908,7 @@ fn the_exomiser_section_marks_array_calls() {
         gene(
             "1",
             "GENEA",
+            "AD",
             &[variant("chr10:123256215 T>G", "0/1", "PATHOGENIC")]
         )
     );
