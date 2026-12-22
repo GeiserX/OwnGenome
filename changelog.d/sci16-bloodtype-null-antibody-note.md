@@ -1,0 +1,1 @@
+- Blood groups (step 41): a predicted Bombay (Oh) phenotype now says in the ABO note that the person has anti-H from birth and that forward typing reads them as group O, so a lab confirms it by serology. Two null copies of Vel, Langereis, Junior, Kell (K0) or Kidd (Jk(a-b-)) now name the antibody the person can make.
