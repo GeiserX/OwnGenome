@@ -16,7 +16,7 @@
 //! second thread. Each child's inheritance file is compressed on a thread
 //! of its own.
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -121,8 +121,10 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
     let (mut symbol, mut ann) = (None::<usize>, false);
     let mut out = HashMap::new();
     let mut number = 0;
+    let mut header = false;
     while let Some(line) = lines.next_line().map_err(|e| Die::io(path, &e))? {
         number += 1;
+        header |= line.starts_with(b"#CHROM");
         if line.starts_with(b"##INFO=<ID=CSQ") {
             if let Some(k) = memchr::memmem::find(line, b"Format: ") {
                 let rest = &line[k + 8..];
@@ -202,6 +204,10 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
                 }
             }
         }
+    }
+    // an empty or cut file is not a filter that found nothing
+    if !header {
+        return Err(Die::one(format!("{path} has no #CHROM line")));
     }
     Ok(out)
 }
@@ -1005,7 +1011,7 @@ pub fn run(a: &Args) -> Result<()> {
         rel_path,
         &children,
         &comp,
-        !cands.is_empty(),
+        &cands.keys().map(String::as_str).collect(),
         phased_path.is_some(),
         seg,
     )?;
@@ -1021,7 +1027,7 @@ fn markdown(
     rel_path: &str,
     children: &[Child],
     comp: &[[String; 7]],
-    have_cands: bool,
+    screened: &HashSet<&str>,
     phased: bool,
     seg: Vec<String>,
 ) -> std::result::Result<String, Die> {
@@ -1178,21 +1184,26 @@ fn markdown(
                         ch.n.trio, ch.name
                     )
                 },
-                String::new(),
-                format!(
-                    "De novo candidates (an allele neither parent has): {}, {good} of them with GQ >= {MIN_GQ} and \
-                     depth >= {MIN_DP} in the child and in each parent who passes the site on (on a son's X \
-                     outside the pseudoautosomal regions the mother, on his Y the father), fewer than \
-                     {PARENT_ALT_READS} reads and under {}% of the reads on the new allele in each such \
-                     parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`). \
-                     Most candidates of a genome are genotype errors; a candidate that matters needs \
-                     confirming by another method.",
-                    ch.de_novo.len(),
-                    fixed(100.0 * PARENT_ALT_FRACTION, 0),
-                    fixed(HET_AB.0, 2),
-                    fixed(HET_AB.1, 2)
-                ),
             ]);
+            // with no site screened, a count of 0 would read as a result
+            if ch.n.trio > 0 {
+                l.extend([
+                    String::new(),
+                    format!(
+                        "De novo candidates (an allele neither parent has): {}, {good} of them with GQ >= {MIN_GQ} and \
+                         depth >= {MIN_DP} in the child and in each parent who passes the site on (on a son's X \
+                         outside the pseudoautosomal regions the mother, on his Y the father), fewer than \
+                         {PARENT_ALT_READS} reads and under {}% of the reads on the new allele in each such \
+                         parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`). \
+                         Most candidates of a genome are genotype errors; a candidate that matters needs \
+                         confirming by another method.",
+                        ch.de_novo.len(),
+                        fixed(100.0 * PARENT_ALT_FRACTION, 0),
+                        fixed(HET_AB.0, 2),
+                        fixed(HET_AB.1, 2)
+                    ),
+                ]);
+            }
             if let Some(para) = l.last_mut().filter(|_| ch.n.de_novo_failed > 0) {
                 para.push_str(&format!(
                     " {} of the candidates sit at a site the VCF marks failed (a FILTER other than PASS, `.` \
@@ -1228,12 +1239,29 @@ fn markdown(
         "## Compound heterozygotes".into(),
         String::new(),
     ]);
-    if !have_cands {
+    let not: Vec<&str> = children
+        .iter()
+        .map(|ch| ch.name.as_str())
+        .filter(|name| !screened.contains(name))
+        .collect();
+    if children.is_empty() {
+        l.push(
+            "Nobody was screened: no child in this family has a sequenced parent, so no pair is reported."
+                .into(),
+        );
+    } else if screened.is_empty() {
         l.push(
             "No candidate variants were given (the clinical filter, step 23, did not run for a child), \
              so no pair is reported."
                 .into(),
         );
+    } else if not.len() == children.len() {
+        // candidates of a parent or another member only
+        l.push(format!(
+            "Nobody was screened: the clinical filter (step 23) gave no candidate variants for {}, \
+             so no pair is reported.",
+            not.join(", ")
+        ));
     } else {
         let t = comp.iter().filter(|r| r[6] == "in trans").count();
         let c = comp.iter().filter(|r| r[6] == "in cis").count();
@@ -1244,6 +1272,15 @@ fn markdown(
             comp.len(),
             comp.len() - t - c
         ));
+        if !not.is_empty() {
+            l.extend([
+                String::new(),
+                format!(
+                    "Not screened, no clinical-filter candidates (step 23): {}.",
+                    not.join(", ")
+                ),
+            ]);
+        }
     }
     l.extend(seg);
     let mut s = l.join("\n");

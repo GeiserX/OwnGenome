@@ -1621,6 +1621,237 @@ fn trio_sites_counts_what_the_de_novo_screen_compared() {
         );
         let md = read(&d.j("out/family_report.md"));
         assert!(md.contains(words), "mother {mum}: the report says it: {md}");
+        assert_eq!(
+            md.contains("De novo candidates (an allele neither parent has)"),
+            want != "0",
+            "mother {mum}: a count only when a site was screened: {md}"
+        );
+    }
+}
+
+/// Step 23 ran for one of two children. Its count of compound-heterozygous
+/// pairs is not the other child's, so the report names that child.
+#[test]
+fn a_child_without_candidates_is_named_as_not_screened() {
+    let ped = "sample\tsex\tfather\tmother\tpartner\n\
+               kid1\tmale\tdad\tmum\t.\n\
+               kid2\tfemale\tdad\tmum\t.\n\
+               dad\tmale\t.\t.\tmum\n\
+               mum\tfemale\t.\t.\tdad\n";
+    let samples = ["dad", "kid1", "kid2", "mum"];
+    // GENEA: kid2 has one change from each parent, kid1 has none.
+    let rows: Vec<Site> = vec![
+        ("chr1", 1000, "A", "G", vec!["0/1", "0/0", "0/1", "0/0"]),
+        ("chr1", 2000, "C", "T", vec!["0/0", "0/0", "0/1", "0/1"]),
+    ];
+    let not_screened = "Not screened, no clinical-filter candidates (step 23): ";
+    for (given, pairs_found, words) in [
+        (&["kid1"][..], "one gene: 0;", Some("kid2.")),
+        (&["kid2"][..], "one gene: 1;", Some("kid1.")),
+        (&["kid1", "kid2"][..], "one gene: 1;", None),
+    ] {
+        let d = Tmp::new("not-screened");
+        let (rc, log) = prepare(&d, ped, &samples, &[]);
+        assert!(rc == 0, "prepare (exit {rc}): {log}");
+        let (out, members) = (d.j("out"), d.j("out/members.tsv"));
+        let pairs = pairs_file(
+            &d.j("pairs.tsv"),
+            &[
+                ("dad", "kid1", "0.49", 2, 5000),
+                ("dad", "kid2", "0.49", 2, 5000),
+                ("kid1", "mum", "0.51", 1, 5000),
+                ("kid2", "mum", "0.51", 1, 5000),
+                ("kid1", "kid2", "0.50", 150, 5000),
+                ("dad", "mum", "0.01", 600, 5000),
+            ],
+        );
+        let rel = d.j("out/relationships.tsv");
+        let (rc, log) = run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &rel,
+        ]);
+        assert!(rc == 0, "check (exit {rc}): {log}");
+        let vcf = joint(&d.j("family.vcf.gz"), &rows, &samples, false);
+        let cands: Vec<String> = given
+            .iter()
+            .map(|kid| {
+                let text = format!(
+                    "{HEAD}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{kid}\n\
+                     chr1\t1000\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|MODERATE|GENEA\tGT\t0/1\n\
+                     chr1\t2000\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|GENEA\tGT\t0/1\n"
+                );
+                format!("{kid}={}", write(&d.j(&format!("{kid}.vcf")), &text))
+            })
+            .collect();
+        let mut args = vec![
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--out-dir",
+            &out,
+        ];
+        for c in &cands {
+            args.extend(["--candidates", c]);
+        }
+        let (rc, log) = run(&args);
+        assert!(rc == 0, "report (exit {rc}): {log}");
+        let md = read(&d.j("out/family_report.md"));
+        assert!(md.contains(pairs_found), "{given:?}: {md}");
+        match words {
+            Some(kid) => assert!(
+                md.contains(&format!("{not_screened}{kid}\n")),
+                "{given:?}: {md}"
+            ),
+            None => assert!(!md.contains("Not screened"), "{given:?}: {md}"),
+        }
+    }
+}
+
+/// `og family report` on one joint VCF, with candidate files as
+/// `(member, text)`: (exit code, log, the report).
+fn report_with_candidates(
+    ped: &str,
+    samples: &[&str],
+    pairs: &[(&str, &str, &str, u32, u32)],
+    given: &[(&str, String)],
+) -> (i32, String, String) {
+    // Two tests call this at the same time, so each thread has its own folder.
+    let d = Tmp::new(&format!("given-{:?}", std::thread::current().id()));
+    let (rc, log) = prepare(&d, ped, samples, &[]);
+    assert!(rc == 0, "prepare (exit {rc}): {log}");
+    let (out, members, rel) = (
+        d.j("out"),
+        d.j("out/members.tsv"),
+        d.j("out/relationships.tsv"),
+    );
+    let pairs = pairs_file(&d.j("pairs.tsv"), pairs);
+    let (rc, log) = run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    assert!(rc == 0, "check (exit {rc}): {log}");
+    let rows: Vec<Site> = vec![("chr1", 1000, "A", "G", vec!["0/1"; samples.len()])];
+    let vcf = joint(&d.j("family.vcf.gz"), &rows, samples, false);
+    let cands: Vec<String> = given
+        .iter()
+        .map(|(who, text)| format!("{who}={}", write(&d.j(&format!("{who}.vcf")), text)))
+        .collect();
+    let mut args = vec![
+        "report",
+        "--members",
+        &members,
+        "--relationships",
+        &rel,
+        "--vcf",
+        &vcf,
+        "--out-dir",
+        &out,
+    ];
+    for c in &cands {
+        args.extend(["--candidates", c]);
+    }
+    let (rc, log) = run(&args);
+    (rc, log, read(&d.j("out/family_report.md")))
+}
+
+fn candidates_of(who: &str) -> String {
+    format!(
+        "{HEAD}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{who}\n\
+         chr1\t1000\t.\tA\tG\t50\tPASS\tCSQ=G|missense_variant|MODERATE|GENEA\tGT\t0/1\n"
+    )
+}
+
+const TWO_KIDS: &str = "sample\tsex\tfather\tmother\tpartner\n\
+                        kid1\tmale\tdad\tmum\t.\n\
+                        kid2\tfemale\tdad\tmum\t.\n\
+                        dad\tmale\t.\t.\tmum\n\
+                        mum\tfemale\t.\t.\tdad\n";
+const TWO_KIDS_PAIRS: &[(&str, &str, &str, u32, u32)] = &[
+    ("dad", "kid1", "0.49", 2, 5000),
+    ("dad", "kid2", "0.49", 2, 5000),
+    ("kid1", "mum", "0.51", 1, 5000),
+    ("kid2", "mum", "0.51", 1, 5000),
+    ("kid1", "kid2", "0.50", 150, 5000),
+    ("dad", "mum", "0.01", 600, 5000),
+];
+
+/// Step 38 passes the candidates of every member. Those of a parent, a
+/// partner or a sibling without a sequenced parent screen no child, so the
+/// report must say so and give no count.
+#[test]
+fn candidates_of_other_members_screen_nobody() {
+    let no_child = "Nobody was screened: no child in this family has a sequenced parent, \
+                    so no pair is reported.\n";
+    let couple = "sample\tsex\tfather\tmother\tpartner\n\
+                  dad\tmale\t.\t.\tmum\n\
+                  mum\tfemale\t.\t.\tdad\n";
+    let siblings = "sample\tsex\tfather\tmother\tpartner\n\
+                    kid1\tmale\tdad\tmum\t.\n\
+                    kid2\tfemale\tdad\tmum\t.\n";
+    for (what, ped, samples, pairs, given, words) in [
+        (
+            "only dad has candidates",
+            TWO_KIDS,
+            &["dad", "kid1", "kid2", "mum"][..],
+            TWO_KIDS_PAIRS,
+            &["dad"][..],
+            "Nobody was screened: the clinical filter (step 23) gave no candidate variants for \
+             kid1, kid2, so no pair is reported.\n",
+        ),
+        (
+            "a couple",
+            couple,
+            &["dad", "mum"][..],
+            &TWO_KIDS_PAIRS[5..],
+            &["dad", "mum"][..],
+            no_child,
+        ),
+        (
+            "two siblings, parents not sequenced",
+            siblings,
+            &["kid1", "kid2"][..],
+            &TWO_KIDS_PAIRS[4..5],
+            &["kid1", "kid2"][..],
+            no_child,
+        ),
+    ] {
+        let given: Vec<_> = given.iter().map(|w| (*w, candidates_of(w))).collect();
+        let (rc, log, md) = report_with_candidates(ped, samples, pairs, &given);
+        assert!(rc == 0, "{what}: report (exit {rc}): {log}");
+        assert!(md.contains(words), "{what}: {md}");
+        assert!(!md.contains("in one gene: "), "{what}: a count: {md}");
+    }
+}
+
+/// A candidate file with no `#CHROM` line (0 bytes, or cut in its header)
+/// is an error, not a filter that found nothing.
+#[test]
+fn a_candidate_file_without_a_header_line_stops_the_report() {
+    for text in ["", HEAD] {
+        let given = [("kid1", text.to_owned()), ("kid2", candidates_of("kid2"))];
+        let (rc, log, md) = report_with_candidates(
+            TWO_KIDS,
+            &["dad", "kid1", "kid2", "mum"],
+            TWO_KIDS_PAIRS,
+            &given,
+        );
+        assert_eq!(rc, 2, "{text:?}: {log}");
+        assert!(log.contains("kid1.vcf has no #CHROM line"), "{log}");
+        assert_eq!(md, "", "{text:?}: no report");
     }
 }
 
