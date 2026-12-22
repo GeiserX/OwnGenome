@@ -296,6 +296,24 @@ fn readings_that_said_more_than_their_studies_are_gone() {
         assert!(non.contains(want), "{want}: {non}");
     }
     assert!(fut2["pmids"].split(',').any(|p| p == "7690601"), "{fut2:?}");
+    // FUT2: the challenge study used one strain (Norwalk virus, GI.1);
+    // non-secretors still catch other strains, GII.4 among them
+    // (Carlsson 2009, PMID 19440360).
+    for want in [
+        "one strain (Norwalk virus, GI.1)",
+        "GII.4",
+        "not protection",
+    ] {
+        assert!(
+            fut2["hom_alt"].contains(want),
+            "{want}: {}",
+            fut2["hom_alt"]
+        );
+    }
+    assert!(
+        fut2["pmids"].split(',').any(|p| p == "19440360"),
+        "{fut2:?}"
+    );
     // Vitamin D: the Framingham means against supplements and season, and
     // the explained variance of the discovery cohorts.
     let vd = &row(&rows, "rs2282679")["note"];
