@@ -789,13 +789,15 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// deliberate change to a chart changes its vector: say so in the PR.
 /// The PRS strip now labels each dot with the whole percentile the reports
 /// print, and its note names the reference group's size and coarseness.
+/// Changed on purpose: the PRS strip's title and axis say "percentile among
+/// the reference group", not "risk".
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0x8418_1d9c_6778_02a9),
-    ("no-hit", 0xe322_d4a7_2055_dad8),
+    ("fixture", 0xef32_a4b7_f012_25d6),
+    ("no-hit", 0x98b9_41a7_0671_de39),
     ("no-panel", 0x228e_7cf5_b7a1_36d9),
-    ("no-sites", 0x4f88_c605_654d_bd63),
-    ("sv-mca", 0xca32_c3de_f880_5a72),
-    ("edge", 0xe323_4516_c1de_fa68),
+    ("no-sites", 0xc396_ab24_3b5b_f798),
+    ("sv-mca", 0xbdc2_4fa8_8263_7173),
+    ("edge", 0xb219_f519_c53f_e269),
 ];
 
 #[test]
@@ -1014,4 +1016,38 @@ fn both_report_paths_write_the_charts_beside_the_report() {
     );
     assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
     assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
+}
+
+#[test]
+fn prs_strip_names_a_measurement_score_and_is_not_a_risk_axis() {
+    let mut s = fixture();
+    set(
+        &mut s,
+        &["sections", "prs", "data", "scores"],
+        r#"[{"condition": "Coronary artery disease", "pgs_id": "PGS000018", "score": "0.5",
+             "matched": "90", "total": "100", "chrx": "0", "ambiguous": "0", "applies_to": "",
+             "sex_check": "", "percentile": "70", "group": "EUR"},
+            {"condition": "HDL cholesterol", "pgs_id": "PGS000064", "score": "0.9",
+             "matched": "90", "total": "100", "chrx": "0", "ambiguous": "0", "applies_to": "",
+             "sex_check": "", "percentile": "95", "group": "EUR"}]"#,
+    );
+    let pr = chart(&s, "prs");
+    assert!(!pr.title.contains("risk"), "{}", pr.title);
+    assert_eq!(
+        pr.axis.get("unit"),
+        Some(&Value::Str("percentile among the reference group".into()))
+    );
+    let (cad, hdl) = (&pr.marks[0], &pr.marks[1]);
+    assert_eq!(cad.label, "Coronary artery disease (PGS000018)");
+    assert!(!cad.detail.contains("measurement"), "{}", cad.detail);
+    assert_eq!(hdl.label, "Predicted HDL cholesterol (PGS000064)");
+    assert!(
+        hdl.detail.starts_with(
+            "a measurement, not a disease: a higher percentile predicts a higher value of \
+             this trait (HDL cholesterol), not a higher risk; "
+        ),
+        "{}",
+        hdl.detail
+    );
+    assert!(pr.svg.contains("Predicted HDL cholesterol (PGS000064)"));
 }

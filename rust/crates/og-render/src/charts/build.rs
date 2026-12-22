@@ -381,6 +381,19 @@ fn ancestry(s: &Summary) -> Result<Option<Spec>, Malformed> {
     Ok(Some(sp))
 }
 
+/// The scores of assets/pgs_scores.tsv whose trait is a measurement (BMI,
+/// systolic blood pressure, LDL and HDL cholesterol, triglycerides, height),
+/// not a disease. Their percentile predicts the level, so the chart names them
+/// as such and does not show them as a risk.
+const MEASUREMENT_SCORES: [&str; 6] = [
+    "PGS000027",
+    "PGS002257",
+    "PGS000065",
+    "PGS000064",
+    "PGS000066",
+    "PGS002802",
+];
+
 fn prs_chart(s: &Summary) -> Result<Option<Spec>, Malformed> {
     let Some(d) = ran(s, "prs") else {
         return Ok(None);
@@ -408,11 +421,14 @@ fn prs_chart(s: &Summary) -> Result<Option<Spec>, Malformed> {
             value = py_float(p, &format!("{at}.percentile"))?.filter(|v| (0.0..=100.0).contains(v));
         }
         let id = s_truthy(r, "pgs_id", &i.to_string(), &at)?;
-        let label = format!(
-            "{} ({})",
-            s_truthy(r, "condition", ".", &at)?,
-            s_truthy(r, "pgs_id", ".", &at)?
-        );
+        let condition = s_truthy(r, "condition", ".", &at)?;
+        let pgs_id = s_truthy(r, "pgs_id", ".", &at)?;
+        let measurement = MEASUREMENT_SCORES.contains(&pgs_id.as_str());
+        let label = if measurement {
+            format!("Predicted {condition} ({pgs_id})")
+        } else {
+            format!("{condition} ({pgs_id})")
+        };
         let text = prs::percentile(r)?;
         let mut m = Mark::new(
             format!("pgs-{id}"),
@@ -431,20 +447,30 @@ fn prs_chart(s: &Summary) -> Result<Option<Spec>, Malformed> {
             (None, false) => format!("no percentile: {text}"),
             (None, true) => "no percentile".into(),
         };
+        if measurement {
+            m.detail = format!(
+                "a measurement, not a disease: a higher percentile predicts a higher value of this trait \
+                 ({condition}), not a higher risk; {}",
+                m.detail
+            );
+        }
         marks.push(m);
     }
     let mut sp = spec(
         "prs",
         "prs",
         Kind::Strip,
-        "Polygenic risk score percentiles",
+        "Polygenic score percentiles among the reference group",
         "PRS_ANCESTRY_NOTE",
         marks,
     )?;
     sp.axis = axis(&[
         ("min", Value::Int(0)),
         ("max", Value::Int(100)),
-        ("unit", Value::Str("percentile".into())),
+        (
+            "unit",
+            Value::Str("percentile among the reference group".into()),
+        ),
     ]);
     Ok(Some(sp))
 }
