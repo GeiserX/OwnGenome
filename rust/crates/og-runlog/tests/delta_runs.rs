@@ -282,7 +282,7 @@ fn deltas_of_two_runs() {
     let (d, txt, _) = w.delta(Some(&prev), &cur, "same", &[]);
     assert!(changes(&d).is_empty(), "identical runs: no change: {d:?}");
     assert!(
-        txt.contains("No change:"),
+        txt.contains("No change in what this report compares:"),
         "identical runs: the text says no change"
     );
     assert_eq!(
@@ -302,7 +302,7 @@ fn deltas_of_two_runs() {
     );
     assert!(changes(&d).is_empty());
     assert!(txt.contains(reason) && page.contains(reason));
-    assert!(!txt.contains("No change:") && !page.contains("No change:"));
+    assert!(!txt.contains("No change") && !page.contains("No change"));
     assert_eq!(text(get(&d, "previous_generated")), "2026-01-01T00:00:00Z");
 
     // 3. one reclassification and one new digest
@@ -703,4 +703,60 @@ fn a_hit_that_moved_to_conflicting_reads_as_reclassified() {
         "{d:?}"
     );
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// The delta does not compare a repeat expansion. When only that changed, it
+/// says what it compared and what it did not, never "the same results".
+#[test]
+fn a_change_it_does_not_compare_is_not_called_the_same_results() {
+    let root = std::env::temp_dir().join(format!("og-run-delta-scope-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let w = W(root.clone());
+    let (prev, cur) = (root.join("history/2026-01-01T000000Z"), root.join("cur"));
+    let with_htt = |date: &str, repeats: &str| {
+        let mut sm = summary(date);
+        let Value::Object(sections) = at(&mut sm, "sections") else {
+            panic!("sections is an object")
+        };
+        sections.insert(
+            "expansions".into(),
+            json(&format!(
+                r#"{{"state":"ok","title":"Repeats","data":{{"findings":[{{"gene":"HTT","repeats":"{repeats}"}}]}}}}"#
+            )),
+        );
+        sm
+    };
+    write_run(
+        &prev,
+        &with_htt("2026-01-01T00:00:00Z", "17/20"),
+        &manifest(),
+    );
+    write_run(&cur, &with_htt(FEB, "17/45"), &manifest());
+    let not_compared = "Other results, such as repeat expansions, structural variants, HLA alleles, \
+         mitochondrial results and quality control values, are not compared.";
+    let (d, txt, page) = w.delta(Some(&prev), &cur, "repeat", &[]);
+    assert!(changes(&d).is_empty(), "{d:?}");
+    for t in [&txt, &page] {
+        assert!(!t.contains("the same results"), "{t}");
+        assert!(
+            t.contains("No change in what this report compares: the tracked inputs, which sections ran, ClinVar,"),
+            "{t}"
+        );
+        assert!(t.contains(not_compared), "{t}");
+    }
+    // The same limit stands under a list of changes.
+    write_run(
+        &cur,
+        &with_htt(FEB, "17/45"),
+        &set_row(&manifest(), "image", "deepvariant-ref", "digest-ddd"),
+    );
+    let (d, txt, page) = w.delta(Some(&prev), &cur, "repeat-and-input", &[]);
+    assert_eq!(changes(&d).len(), 1, "{d:?}");
+    for t in [&txt, &page] {
+        assert!(
+            t.contains("Compared: the tracked inputs,") && t.contains(not_compared),
+            "{t}"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
 }
