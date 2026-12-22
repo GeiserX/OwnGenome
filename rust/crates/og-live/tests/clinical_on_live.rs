@@ -439,11 +439,30 @@ fn an_unreadable_region_row_costs_that_row_only() {
             want.sort();
             assert_eq!(found, want, "{changes}");
             assert_eq!(get(&card, "attention"), &Value::Bool(true), "{changes}");
+            let mut shown = String::new();
+            texts(&card, &mut shown);
+            assert!(!shown.contains("could not be drawn"), "{changes}: {shown}");
+            assert_eq!(shown.contains(region), changes.contains(good), "{shown}");
+            assert_eq!(
+                shown.contains("Deletion: GJB6"),
+                changes.contains(carrier),
+                "{shown}"
+            );
+            assert!(
+                shown.contains("could not be read and"),
+                "{changes}: {shown}"
+            );
         }
     }
     let (found, card) = build(r#"{"a":1}"#);
     assert_eq!(found, [whole]);
     assert_eq!(get(&card, "attention"), &Value::Bool(true));
+    // The report cannot draw these rows either: the card does not promise it.
+    let mut shown = String::new();
+    texts(&card, &mut shown);
+    assert!(shown.contains("could not be drawn"), "{shown}");
+    assert!(shown.contains("run step 35 again"), "{shown}");
+    assert!(!shown.contains("the report shows the section"), "{shown}");
     // A carrier allele alone is not about the person's own health.
     let (found, card) = build(&format!("[{carrier}]"));
     assert!(found.is_empty(), "{found:?}");
