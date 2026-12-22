@@ -1288,9 +1288,9 @@ fn system_abo(sites: &Genotyped) -> Row {
             // A copy of another ALT at c.1061 is not the A1 reference
             // allele: A1 or A2 is not read from the copies it leaves.
             Some(_) if s1061.stray > 0 => {
-                alleles.extend(rep("A", n_a));
-                a_label = "A";
-                extra.push(format!("A1 or A2 not determined ({})", stray_part(s1061)));
+                a_label = a_of(None, &mut alleles);
+                dup_alleles.extend(rep("O.03 or AEL.01", n_dup));
+                extra.push(format!("{what} not determined ({})", stray_part(s1061)));
             }
             Some(n1061) => {
                 // A1 or A2 only: c.1061delC's caveat goes to the note, not to
@@ -1347,6 +1347,11 @@ fn system_abo(sites: &Genotyped) -> Row {
                         s804.row.hgvs,
                         s804.status.as_str()
                     ));
+                } else if n_a_left != 0 && s804.stray > 0 {
+                    // Another ALT at c.804 is neither the duplication nor
+                    // the reference base an A1 or A2 allele has there.
+                    a_label = a_of(None, &mut alleles);
+                    extra.push(format!("A1 or A2 not determined ({})", stray_part(s804)));
                 } else {
                     a_label = a_of(a2, &mut alleles);
                     if a_label == "A1" {
@@ -2005,7 +2010,7 @@ fn bombay(rows: &mut [Row]) {
         (
             "H- (Bombay, Oh)",
             "Oh (Bombay)",
-            "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens; Bombay (Oh) people have anti-H in their plasma from birth. Forward typing reads them as group O: a lab confirms Bombay by serology (reverse typing, anti-H)",
+            "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens; Bombay (Oh) people have naturally occurring anti-H in their plasma. Forward typing reads them as group O: a lab confirms Bombay by serology (reverse typing, anti-H)",
         )
     } else if rows[se].phenotype == ss.plus {
         (
@@ -2017,7 +2022,7 @@ fn bombay(rows: &mut [Row]) {
         (
             "H-",
             "H-deficient (Bombay subtype not determined)",
-            "H deficiency affects red-cell A and B expression; secretor status is unresolved. If this is Bombay (Oh, a non-secretor), the plasma holds anti-H from birth, and forward typing reads it as group O",
+            "H deficiency affects red-cell A and B expression; secretor status is unresolved. If this is Bombay (Oh, a non-secretor), the plasma holds naturally occurring anti-H, and forward typing reads it as group O",
         )
     };
     let evidence = [
