@@ -426,7 +426,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                     old.as_deref().unwrap_or("not assessed")
                 )
             }
-            Some("assessed") if text(f, &["value", "call_state"]) == Some("no_call") => {
+            Some("assessed")
+                if text(f, &["value", "call_state"]) == Some("no_call")
+                    && text(f, &["confidence", "level"]) != Some("unconfirmed") =>
+            {
                 "PharmCAT could not call one allele".to_owned()
             }
             _ => continue,

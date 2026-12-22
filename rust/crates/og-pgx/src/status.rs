@@ -4,7 +4,8 @@ use pycompat::text::{lower, split, strip};
 use std::fmt;
 
 /// What a gene's call means for the report, checked in this order: not
-/// called, ambiguous, incomplete (a call that rests on positions PharmCAT
+/// called, unclear (an MT-RNR1 allele that `og pgx mito-merge` held back: no
+/// drug guidance), ambiguous, incomplete (a call that rests on positions PharmCAT
 /// never read and whose phenotype names no changed function: no drug
 /// guidance), normal, non-normal (listed with its drugs), and unclassified
 /// (called, with no phenotype that says normal or changed function: not
@@ -12,6 +13,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     NotCalled,
+    Unclear,
     Ambiguous,
     Incomplete,
     Normal,
@@ -24,6 +26,7 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Status::NotCalled => "not called",
+            Status::Unclear => "unclear",
             Status::Ambiguous => "ambiguous",
             Status::Incomplete => "incomplete",
             Status::Normal => "normal",
@@ -38,6 +41,10 @@ impl fmt::Display for Status {
         f.write_str(self.as_str())
     }
 }
+
+/// How the phenotype `og pgx mito-merge` writes for an MT-RNR1 allele it held
+/// back starts (`og_filters::mito::unclear`).
+pub const UNCLEAR: &str = "Result unclear. ";
 
 const NORMAL_WORDS: [&str; 3] = ["normal", "typical", "extensive"];
 
