@@ -14,6 +14,10 @@ use std::collections::BTreeSet;
 /// theirs (HTT, CFTR, HLA-DRB1).
 const GENE_KEYS: [&str; 6] = ["gene", "genes", "Gene", "SYMBOL", "symbol", "locus"];
 
+/// The warning before the APOE lines, in the reports and in a lookup.
+pub const APOE_WARNING: &str = "APOE and Alzheimer's disease: a risk factor, not a diagnosis. Many \
+    people choose not to learn their APOE result; docs/42-traits.md explains it.";
+
 /// A loaded `summary.json`, or why it could not be read.
 pub type Summary = Result<Value, Error>;
 
@@ -100,13 +104,30 @@ pub fn names_of(obj: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
     (genes, rsids)
 }
 
+/// The APOE line of step 42 (its `rsid` is `rs429358+rs7412`): the pair
+/// that both sites make together.
+fn apoe_pair(obj: &Value) -> Option<Vec<&str>> {
+    let Value::Object(o) = obj else {
+        return None;
+    };
+    match (o.get("gene"), o.get("rsid")) {
+        (Some(Value::Str(g)), Some(Value::Str(r))) if g == "APOE" && r.contains('+') => {
+            Some(r.split('+').collect())
+        }
+        _ => None,
+    }
+}
+
 /// Every dict in `obj` that names one of `genes` or `rsids`: the first dict
-/// on each branch that names it, not the dicts inside it.
+/// on each branch that names it, not the dicts inside it. An APOE site also
+/// brings the APOE line, which its own row tells the reader to read.
 fn walk<'a>(obj: &'a Value, genes: &BTreeSet<String>, rsids: &[String], out: &mut Vec<&'a Value>) {
     match obj {
         Value::Object(o) => {
             let (g, r) = names_of(obj);
-            if !g.is_disjoint(genes) || rsids.iter().any(|x| r.contains(x)) {
+            let pair =
+                || apoe_pair(obj).is_some_and(|p| rsids.iter().any(|x| p.contains(&x.as_str())));
+            if !g.is_disjoint(genes) || rsids.iter().any(|x| r.contains(x)) || pair() {
                 out.push(obj);
                 return;
             }
@@ -153,16 +174,21 @@ const LEAD_KEYS: [&str; 7] = [
 
 /// One entry as `key=value` pairs, cut at `limit` characters: the
 /// `LEAD_KEYS` first, then the rest in order. A nested object of scalars
-/// is written without its null and empty members.
+/// is written without its null and empty members. The genotype of a
+/// low-quality call (`status` low_gq) is not shown, as in the reports.
 pub fn flat(d: &Value, limit: usize) -> String {
     let Value::Object(o) = d else {
         return String::new();
     };
     let flags = LEAD_KEYS.iter().filter_map(|k| o.get_key_value(*k));
     let rest = o.iter().filter(|(k, _)| !LEAD_KEYS.contains(&k.as_str()));
+    let low_gq = matches!(o.get("status"), Some(Value::Str(x)) if x == "low_gq");
     let mut parts = Vec::new();
     for (k, v) in flags.chain(rest) {
         match v {
+            Value::Str(x) if low_gq && k == "genotype" && !x.is_empty() => {
+                parts.push("genotype=not shown (low-quality call)".to_owned());
+            }
             Value::Str(x) if x.is_empty() => {}
             v if scalar(v) => parts.push(format!("{k}={}", s(v))),
             Value::Array(a) if !a.is_empty() && a.iter().all(scalar) => {
@@ -351,7 +377,13 @@ pub fn lines(
                 out.push(format!("    - {check}"));
                 out.push(format!("      {}", flat(h, 300)));
             } else {
-                out.push(format!("    - {}", flat(h, 300)));
+                // The APOE line whole: its limits stand after its numbers.
+                let limit = if apoe_pair(h).is_some() {
+                    usize::MAX
+                } else {
+                    300
+                };
+                out.push(format!("    - {}", flat(h, limit)));
             }
         }
         if hits.len() > 20 {

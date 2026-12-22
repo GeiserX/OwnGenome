@@ -1346,3 +1346,117 @@ fn an_annotation_older_than_the_callset_is_flagged_beside_its_genotypes() {
         "{gene}"
     );
 }
+
+/// A gVCF and a summary with APOE rows, for one genotype at rs429358.
+fn apoe_files(
+    name: &str,
+    gt: &str,
+    gq: u32,
+    status: &str,
+    geno: &str,
+) -> (PathBuf, String, String) {
+    let dir = std::env::temp_dir().join(format!("og-lookup-apoe-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let g = dir.join("g.vcf");
+    std::fs::write(
+        &g,
+        format!(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr19,length=58617616>\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chr19\t44908684\t.\tT\tC,<*>\t50\tPASS\t.\tGT:GQ:DP\t{gt}:{gq}:35\n\
+             chr19\t44908822\t.\tC\t<*>\t.\tPASS\tEND=44908822\tGT:GQ:MIN_DP\t0/0:60:35\n"
+        ),
+    )
+    .unwrap();
+    let s = dir.join("summary.json");
+    let long = "x".repeat(400);
+    std::fs::write(
+        &s,
+        format!(
+            r#"{{"sections": {{"traits": {{"title": "Traits panel", "state": "ok", "step": "42", "data": {{"apoe": [
+            {{"rsid": "rs429358", "gene": "APOE", "genotype": "{geno}", "status": "{status}", "reading": "Read with the APOE line."}},
+            {{"rsid": "rs7412", "gene": "APOE", "genotype": "C/C", "status": "called", "reading": "No e2 change."}},
+            {{"rsid": "rs429358+rs7412", "gene": "APOE", "genotype": "PAIR", "status": "{status}",
+              "reading": "The pair reading.", "note": "{long} not a lifetime risk."}}]}}}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let (g, s) = (text(&g), text(&s));
+    (dir, g, s)
+}
+
+#[test]
+fn an_apoe_answer_opens_with_the_warning_and_gives_the_apoe_line() {
+    let (dir, g, s) = apoe_files("line", "1/1", 60, "called", "C/C");
+    let files = ["--gvcf", g.as_str(), "--summary", s.as_str()];
+    let warning = og_lookup::names::APOE_WARNING;
+    for (kind, query, start, end) in [
+        ("site", "rs429358", 44_908_684, 44_908_684),
+        ("site", "rs7412", 44_908_822, 44_908_822),
+        ("site", "chr19:44908684", 44_908_684, 44_908_684),
+        ("gene", "APOE", 44_905_791, 44_909_393),
+    ] {
+        let (rc, out) = report(kind, query, "chr19", start, end, &files);
+        assert_eq!(rc, 0, "{out}");
+        assert_eq!(
+            out.lines().nth(1),
+            Some(format!("  {warning}").as_str()),
+            "{query}: {out}"
+        );
+        assert_eq!(out.matches(warning).count(), 1, "{query}: {out}");
+        if query.starts_with("chr") {
+            continue; // No rsID and no gene: the reports part has no name to look for.
+        }
+        let pair = out
+            .lines()
+            .find(|l| l.contains("rs429358+rs7412"))
+            .unwrap_or_else(|| panic!("{query}: no APOE line in {out}"));
+        assert!(
+            pair.contains("The pair reading.") && pair.ends_with("not a lifetime risk."),
+            "{query}: {pair}"
+        );
+    }
+    // Another gene on the same chromosome gets no APOE warning.
+    let (rc, out) = report("gene", "GENEZ", "chr19", 44_000_000, 44_000_100, &files);
+    assert_eq!(rc, 0);
+    assert!(!out.contains(warning), "{out}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unusable_apoe_call_gives_its_reason_and_no_genotype() {
+    let (dir, g, s) = apoe_files("low", "0/1", 8, "low_gq", "T/C");
+    // The same call in an annotated VCF: its line must not show it either.
+    let ann = dir.join("ann.vcf");
+    std::fs::write(
+        &ann,
+        "##fileformat=VCFv4.2\n##contig=<ID=chr19,length=58617616>\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+         chr19\t44908684\trs429358\tT\tC\t50\tPASS\t.\tGT:GQ:DP\t0/1:8:35\n",
+    )
+    .unwrap();
+    let ann = ann.to_string_lossy().into_owned();
+    let plain = vec!["--gvcf", g.as_str(), "--summary", s.as_str()];
+    let mut with_ann = plain.clone();
+    with_ann.extend(["--annotated", ann.as_str()]);
+    for files in [plain, with_ann] {
+        for (kind, query, start, end) in [
+            ("site", "rs429358", 44_908_684, 44_908_684),
+            ("gene", "APOE", 44_905_791, 44_909_393),
+        ] {
+            let (rc, out) = report(kind, query, "chr19", start, end, &files);
+            assert_eq!(rc, 0, "{out}");
+            assert!(out.contains("genotype quality below 20"), "{query}: {out}");
+            assert!(
+                out.contains("genotype=not shown (low-quality call)"),
+                "{query}: {out}"
+            );
+            for gt in ["0/1", "T/C", "C/T", "heterozygous"] {
+                assert!(!out.contains(gt), "{query}: {gt} in {out}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
