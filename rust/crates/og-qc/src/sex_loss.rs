@@ -57,7 +57,9 @@ use pycompat::{fmt, json::Value, num, stats, text, value};
 use std::collections::HashMap;
 use std::io::{self, Write};
 
-/// Below this share of the cells nothing can be told at 30x.
+/// Below this share of the cells the depth estimate cannot tell a loss from
+/// depth noise between libraries. The floor belongs to this method, not to
+/// 30x data: phased allele-balance methods can see smaller losses.
 pub const FLOOR: f64 = 0.10;
 /// An excess of depth reads as an extra copy only when the whole 95% range
 /// of the loss estimate is at or below minus this: a whole extra chrX in a
@@ -938,7 +940,7 @@ pub fn estimate(
             format!(
                 "chrX allele fractions are shifted, but read as copy-neutral (one X lost and the other \
                  copied) the low end of the 95% range is not above {floor}, and its depth does not show \
-                 a loss; below that nothing can be told at 30x"
+                 a loss; below that this estimate cannot tell a shift from noise between libraries"
             ),
         );
         "not_detected"
@@ -947,7 +949,7 @@ pub fn estimate(
             0,
             format!(
                 "the 95% range does not put a loss of {what} above {floor}; \
-                 below that nothing can be told at 30x"
+                 below that the depth estimate cannot tell a loss from noise between libraries"
             ),
         );
         "not_detected"
