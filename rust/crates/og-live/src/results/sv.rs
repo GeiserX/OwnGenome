@@ -71,6 +71,39 @@ fn benign_rfc1(locus: &Value) -> bool {
         && string(val(locus, "rfc1_motif"), "verdict") == "benign_motif"
 }
 
+/// Whether a repeat finding stays closed until the reader opens act results.
+/// It follows the call's own grade, not the level it is shown at: a locus
+/// policy, a failed filter or a wide interval lowers how sure the call is,
+/// not how private it is. Only one expanded copy of a recessive repeat beside
+/// a clearly normal one is no act result, whatever its grade.
+fn repeat_closes_with_act(locus: &Value, graded_act: bool, full: bool, recessive: bool) -> bool {
+    graded_act || full && (!recessive || two_copies_may_be_expanded(locus))
+}
+
+/// Whether two alleles are expansion-sized by their estimate or by the upper
+/// end of their interval, supported by the reads or not. Without a threshold
+/// no allele is clearly normal.
+fn two_copies_may_be_expanded(locus: &Value) -> bool {
+    let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
+        return true;
+    };
+    let reaches = |size: &str| size.parse::<u64>().is_ok_and(|n| n >= min);
+    let intervals: Vec<_> = string(locus, "ci").split('/').collect();
+    string(locus, "repeat_count")
+        .split('/')
+        .enumerate()
+        .filter(|&(i, count)| {
+            let ci = if intervals.len() == 1 {
+                intervals[0]
+            } else {
+                intervals.get(i).copied().unwrap_or("")
+            };
+            reaches(count) || ci.split_once('-').is_some_and(|(_, high)| reaches(high))
+        })
+        .count()
+        >= 2
+}
+
 /// Count independently supported expansion-sized alleles. An estimated lower
 /// bound can support an expansion without determining its exact size.
 fn supported_expansions(locus: &Value) -> usize {
@@ -847,10 +880,8 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     &Value::Null
                 },
             );
-            // The filter lowers how sure the call is, not how private it is:
-            // a flag that would be an act result stays closed until the
-            // reader opens act results.
-            finding.close_with_act = graded_act;
+            finding.close_with_act =
+                repeat_closes_with_act(l, graded_act, full.is_some(), recessive);
             Ok(Some(finding))
         });
     }
@@ -2274,45 +2305,70 @@ mod tests {
         );
     }
 
+    /// The summary `og summary collect` writes for these repeat records,
+    /// with the catalog step 09 ran on beside them when given.
+    fn summary_of_records(records: &str, catalog: Option<&str>) -> Value {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "og-live-repeat-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let eh = root.join("S/expansion_hunter");
+        std::fs::create_dir_all(&eh).unwrap();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let vcf = format!(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{records}"
+        );
+        if let Some(catalog) = catalog {
+            std::fs::write(eh.join("S_eh_catalog.json"), catalog).unwrap();
+        }
+        std::fs::write(eh.join("S_eh.vcf"), &vcf).unwrap();
+        std::fs::write(eh.join("S_eh_stranger.vcf"), &vcf).unwrap();
+        let json = og_summary::collect::collect(&og_summary::collect::Input {
+            sample: "S".into(),
+            sample_dir: root.join("S").display().to_string(),
+            declared_sex: None,
+            assets: root.join("assets").display().to_string(),
+            group: og_summary::collect::Group::C,
+            tables: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin").into(),
+        })
+        .unwrap()
+        .to_json();
+        std::fs::remove_dir_all(&root).unwrap();
+        json
+    }
+
+    /// One repeat record with eight spanning reads per allele. `site` is its
+    /// CHROM and POS.
+    fn repeat_record(
+        site: &str,
+        filter: &str,
+        info: &str,
+        gt: &str,
+        counts: &str,
+        ci: &str,
+    ) -> String {
+        let n = counts.split('/').count();
+        format!(
+            "{site}\t.\tG\t<STR>\t.\t{filter}\t{info}\tGT:REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{}:{}\n",
+            vec!["SPANNING"; n].join("/"),
+            vec!["8"; n].join("/"),
+        )
+    }
+
     /// An ATXN3 call read from its VCF: the live finding follows the most
     /// severe allele, in either order, and names both sizes.
     #[test]
     fn an_atxn3_finding_follows_its_most_severe_allele() {
-        let found = |tag: &str, gt: &str, counts: &str, ci: &str, status: &str| {
-            let root = std::env::temp_dir().join(format!(
-                "og-live-atxn3-{tag}-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
-            let _ = std::fs::remove_dir_all(&root);
-            let eh = root.join("S/expansion_hunter");
-            std::fs::create_dir_all(&eh).unwrap();
-            std::fs::create_dir_all(root.join("assets")).unwrap();
-            let n = counts.split('/').count();
-            let vcf = format!(
-                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
-                 chr14\t92071010\t.\tG\t<STR70>\t.\tPASS\tREPID=ATXN3;VARID=ATXN3;\
-                 STR_STATUS={status};STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=60\t\
-                 GT:REPCN:REPCI:SO:ADSP\t{gt}:{counts}:{ci}:{}:{}\n",
-                vec!["SPANNING"; n].join("/"),
-                vec!["8"; n].join("/"),
+        let found = |gt: &str, counts: &str, ci: &str, status: &str| {
+            let info = format!(
+                "REPID=ATXN3;VARID=ATXN3;STR_STATUS={status};STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=60"
             );
-            std::fs::write(eh.join("S_eh.vcf"), &vcf).unwrap();
-            std::fs::write(eh.join("S_eh_stranger.vcf"), &vcf).unwrap();
-            let json = og_summary::collect::collect(&og_summary::collect::Input {
-                sample: "S".into(),
-                sample_dir: root.join("S").display().to_string(),
-                declared_sex: None,
-                assets: root.join("assets").display().to_string(),
-                group: og_summary::collect::Group::C,
-                tables: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin").into(),
-            })
-            .unwrap()
-            .to_json();
-            std::fs::remove_dir_all(&root).unwrap();
-            let summary = super::super::parsed(&json).unwrap();
-            assert_eq!(rows(val(data(&summary, "expansions"), "loci")).len(), 1);
-            findings_of(&summary)
+            let record = repeat_record("chr14\t92071010", "PASS", &info, gt, counts, ci);
+            findings_of(&super::super::parsed(&summary_of_records(&record, None)).unwrap())
         };
         const FULL: &str = "full_mutation";
         const PRE: &str = "pre_mutation";
@@ -2377,7 +2433,7 @@ mod tests {
             ("normal", "0/1", "23/27", "23-23/27-27", "normal", None),
             ("missing", "./1", "./70", "./70-70", FULL, None),
         ] {
-            let found = found(tag, gt, counts, ci, status);
+            let found = found(gt, counts, ci, status);
             assert_eq!(found.first().map(|f| f.level), level, "{tag}");
             assert_eq!(found.len(), usize::from(level.is_some()), "{tag}");
             let Some(f) = found.first() else { continue };
@@ -2399,5 +2455,172 @@ mod tests {
                 f.text
             );
         }
+    }
+
+    /// A call Stranger grades as a full mutation is closed with the act
+    /// results whatever level the locus policy gives it: one ExpansionHunter
+    /// did not pass, and one whose interval reaches below the range. The loci
+    /// are all those of the catalog `og str catalog` writes, so a new locus is
+    /// tested too, and one that gives no finding here fails by name. The rows
+    /// are the ones `og mcp`'s og_findings filters.
+    #[test]
+    fn a_full_mutation_is_private_at_every_locus_of_the_catalog() {
+        let catalog = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/parity/golden/str-catalog/release/catalog.json"
+        ))
+        .unwrap();
+        let Value::Array(loci) = pycompat::json::loads(&catalog).unwrap() else {
+            panic!("the catalog is no list")
+        };
+        let words = |v: &Value| match v {
+            Value::Array(a) => a.iter().map(text).collect::<Vec<_>>(),
+            v => vec![text(v)],
+        };
+        let mut wrong = Vec::new();
+        for entry in &loci {
+            let id = string(entry, "LocusId");
+            // The graded repeat of a locus with several has the locus's name.
+            let at = words(val(entry, "VariantId")).iter().position(|v| v == id);
+            let region = words(val(entry, "ReferenceRegion"))[at.unwrap_or(0)].clone();
+            let (chrom, span) = region.split_once(':').unwrap();
+            let (start, end) = span.split_once('-').unwrap();
+            let graded = !truthy(val(entry, "NoThresholds"));
+            let min = match val(entry, "PathologicMin") {
+                Value::Int(n) => u32::try_from(*n).unwrap(),
+                _ => 30,
+            };
+            let mut info = format!(
+                "END={end};REPID={id};VARID={id};STR_STATUS=normal,full_mutation;\
+                 STR_PATHOLOGIC_MIN={min};Source=STRchive;SourceId={}",
+                string(entry, "SourceId")
+            );
+            if id == "PRNP" {
+                // Its policy also reads the repeat unit and its reference count.
+                info += ";REF=4;RU=CCTCATGGTGGTGGCTGGGGGCAG";
+            }
+            let call = |filter: &str, small: u32, small_ci: &str, large_ci: &str| {
+                let (counts, ci) = (
+                    format!("{small}/{}", min + 5),
+                    format!("{small_ci}/{large_ci}"),
+                );
+                let site = format!("{chrom}\t{start}");
+                let mut records = String::new();
+                let mut info = info.clone();
+                if id == "ATXN8OS" {
+                    // SCA8 is graded on this tract with the CTA one before it.
+                    info += ";RU=CTG";
+                    records += &repeat_record(
+                        "chr13\t70139353",
+                        filter,
+                        "END=70139383;REPID=ATXN8OS;VARID=ATXN8OS_CTA;RU=CTA;STR_STATUS=normal,normal",
+                        "0/1",
+                        &[10, 10].map(|n: u32| n.to_string()).join("/"),
+                        "10-10/10-10",
+                    );
+                }
+                records += &repeat_record(&site, filter, &info, "0/1", &counts, &ci);
+                super::super::findings(&summary_of_records(&records, Some(&catalog))).unwrap()
+            };
+            let (tight, wide) = (format!("{0}-{0}", min + 5), format!("1-{}", min + 9));
+            for (filter, ci) in [
+                ("PASS", &tight),
+                ("PASS", &wide),
+                ("LowDepth", &tight),
+                ("LowDepth", &wide),
+                (".", &tight),
+            ] {
+                let rows = call(filter, 1, "1-1", ci);
+                // One copy of a recessive expansion is no act result.
+                let open = matches!(id, "FXN" | "RFC1");
+                // Stranger does not grade a locus without thresholds: there a
+                // planted grade may give no finding, but never an open one.
+                if rows.is_empty() && graded {
+                    wrong.push(format!("{id} {filter} {ci}: no finding"));
+                }
+                for f in rows.iter().filter(|f| f.closes_with_act() == open) {
+                    wrong.push(format!("{id} {filter} {ci}: {} open={}", f.level, !open));
+                }
+                if open && filter == "PASS" && *ci == tight {
+                    let both = call(filter, min + 5, &tight, &tight);
+                    if both.len() != 1 || !both[0].closes_with_act() {
+                        wrong.push(format!("{id}: two copies are not closed"));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong calls over {} loci: {wrong:#?}",
+            wrong.len(),
+            loci.len()
+        );
+    }
+
+    /// A size below the full range is no act result: it stays open.
+    #[test]
+    fn a_repeat_below_the_full_range_stays_open() {
+        for filter in ["PASS", "LowDepth"] {
+            let info =
+                "REPID=ATXN3;VARID=ATXN3;STR_STATUS=normal,pre_mutation;STR_PATHOLOGIC_MIN=60";
+            let counts = [5, 50].map(|n: u32| n.to_string()).join("/");
+            let record =
+                repeat_record("chr14\t92071010", filter, info, "0/1", &counts, "5-5/50-50");
+            let rows = super::super::findings(&summary_of_records(&record, None)).unwrap();
+            assert_eq!(rows.len(), 1, "{filter}");
+            assert_eq!(rows[0].level, "review");
+            assert!(!rows[0].closes_with_act(), "{filter}: {}", rows[0].text);
+        }
+    }
+
+    /// Two expansion-sized copies of a recessive repeat are private whether or
+    /// not the call supports them; one beside a clearly normal copy stays open.
+    #[test]
+    fn two_expansion_sized_copies_of_a_recessive_repeat_are_closed() {
+        let mut wrong = Vec::new();
+        for (locus, min) in [("FXN", 56), ("RFC1", 400)] {
+            let (n, m) = (min + 5, min + 20);
+            let tight = |n: u32| format!("{n}-{n}");
+            let wide = |n: u32| format!("{}-{}", min - 20, n + 20);
+            for (name, filter, small, small_ci, large_ci, closed) in [
+                ("two", "PASS", n, tight(n), tight(m), true),
+                ("two", "LowDepth", n, tight(n), tight(m), true),
+                ("two", ".", n, tight(n), tight(m), true),
+                ("two wide", "PASS", n, wide(n), wide(m), true),
+                ("two, one wide", "PASS", n, wide(n), tight(m), true),
+                (
+                    "second reaches",
+                    "PASS",
+                    min - 5,
+                    wide(min - 5),
+                    tight(m),
+                    true,
+                ),
+                (
+                    "second reaches",
+                    "LowDepth",
+                    min - 5,
+                    wide(min - 5),
+                    tight(m),
+                    true,
+                ),
+                ("one", "PASS", 9, tight(9), tight(m), false),
+                ("one", "LowDepth", 9, tight(9), tight(m), false),
+                ("one", ".", 9, tight(9), tight(m), false),
+                ("one wide", "PASS", 9, tight(9), wide(m), false),
+            ] {
+                let info = format!(
+                    "REPID={locus};VARID={locus};STR_STATUS=full_mutation;STR_PATHOLOGIC_MIN={min}"
+                );
+                let (counts, ci) = (format!("{small}/{m}"), format!("{small_ci}/{large_ci}"));
+                let record = repeat_record("chr1\t100", filter, &info, "1/2", &counts, &ci);
+                let rows = super::super::findings(&summary_of_records(&record, None)).unwrap();
+                assert_eq!(rows.len(), 1, "{locus} {name} {filter}");
+                if rows[0].closes_with_act() != closed {
+                    wrong.push(format!("{locus} {name} {filter}: closed={}", !closed));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }
