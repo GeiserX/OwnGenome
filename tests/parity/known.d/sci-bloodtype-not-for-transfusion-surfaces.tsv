@@ -1,0 +1,87 @@
+bloodtype	ref-reads	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	ref-no-bam	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-one	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-none	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-three	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-boundary	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-hybrid	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-low-flank	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	rhd-broken-flank	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	low-site-depth	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bam-without-chr1-chr9	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bam-without-marker-contigs	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-ab-duffy-gata-kell-null	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-ab-no-bam	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	pseudogene-one-copy	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-odd-fyx-kidd-two-nulls	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	abo-bad-para-bombay-lan	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bombay-null-null	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	vcf-quirks	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	gvcf-hna-disagree	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	hna1c	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	ref-blocks-second-record	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-abo	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-blocks	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-gvcf	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-vcf-quirks	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-nochr	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	indexed-bombay	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	bgzip-no-index-abo	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+bloodtype	plain-nochr	stdout	#1848: the header says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-escape	a-escape.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-escape	a-escape.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-failed	a-failed.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-failed	a-failed.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-full	a-full.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-full	a-full.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-missing	a-missing.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-missing	a-missing.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-no-painting	a-no-painting.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-no-painting	a-no-painting.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-numbers	a-numbers.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-painting	a-painting.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-painting	a-painting.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-partial	a-partial.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-partial	a-partial.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-prs-raw	a-prs-raw.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-prs-raw	a-prs-raw.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-prs-sex	a-prs-sex.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-prs-sex	a-prs-sex.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-since	a-since.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-since	a-since.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-stale	a-stale.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-stale	a-stale.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-unreadable	a-unreadable.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-unreadable	a-unreadable.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-y-calls	a-y-calls.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	a-y-calls	a-y-calls.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	all	all.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	all-history	all-history.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	c-float--inf	c-float--inf.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	c-float-inf	c-float-inf.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	c-float-nan	c-float-nan.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	c-full	c-full.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	m-genome-ok	m-genome-ok.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	m-genome-ok	m-genome-ok.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	m-genome-stale	m-genome-stale.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	m-genome-stale	m-genome-stale.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-consumer-reasons	s-consumer-reasons.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-consumer-reasons	s-consumer-reasons.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-consumer-stale	s-consumer-stale.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-consumer-stale	s-consumer-stale.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-detected	s-sexloss-detected.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-detected	s-sexloss-detected.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-failed	s-sexloss-failed.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-failed	s-sexloss-failed.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-odd	s-sexloss-odd.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sexloss-odd	s-sexloss-odd.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sv-mixed	s-sv-mixed.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sv-mixed	s-sv-mixed.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sv-stale	s-sv-stale.html	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type
+report-render	s-sv-stale	s-sv-stale.txt	#1848: the blood group note says the prediction is not for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab blood type

@@ -1735,19 +1735,18 @@ fn the_blood_group_and_couple_cards() {
         (1, 1),
         "blood groups: both reports say it is predicted, not typed from blood"
     );
+    let lab = og_bloodtype::LAB_TYPE_CAVEAT;
+    assert_eq!(
+        (txt.matches(lab).count(), html.matches(lab).count()),
+        (1, 1),
+        "blood groups: both reports carry og bloodtype's caveat word for word: {lab:?}"
+    );
     let empty = w.p("noblood/S");
     std::fs::create_dir_all(&empty).unwrap();
     assert!(
         !render(&empty).2.contains("Blood Groups"),
         "blood groups: no card without step 41"
     );
-    let caveat = "Not for transfusion, transplant, pregnancy or anti-D (RhIG) decisions";
-    assert!(
-        txt.contains(caveat) && html.contains(caveat),
-        "blood groups: both reports carry the not-for-transfusion caveat"
-    );
-    let txt_body = txt.replace(caveat, "");
-    let html_body = html.replace(caveat, "");
     let words = blood_use_words;
     let src = repo("rust/crates/og-bloodtype/src");
     let mut names: Vec<PathBuf> = std::fs::read_dir(&src)
@@ -1761,8 +1760,8 @@ fn the_blood_group_and_couple_cards() {
         .map(|p| std::fs::read_to_string(p).unwrap())
         .collect();
     let said: Vec<&str> = [
-        ("text report", &txt_body),
-        ("HTML report", &html_body),
+        ("text report", &txt),
+        ("HTML report", &html),
         ("og bloodtype", &code),
     ]
     .iter()
