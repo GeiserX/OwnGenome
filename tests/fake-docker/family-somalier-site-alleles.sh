@@ -89,6 +89,28 @@ cat > "${CASE_WORK}/check-hook" <<'HOOK'
 #!/usr/bin/env bash
 set -euo pipefail
 . "${CASE_WORK:?}/host-path.sh"
+# kill_at POINT: with KILL_AT=POINT, the step dies here (kill -9), as when the machine goes down
+kill_at() {
+  [ "${KILL_AT:-}" = "$1" ] || return 0
+  kill -9 "$(cat "${CASE_WORK}/step.pid")"
+  exit 1
+}
+COMMAND="${*:2}"
+case "$COMMAND" in
+  glnexus_cli*) [ -z "${FAIL_GLNEXUS:-}" ] || exit 42; kill_at glnexus ;;
+  "bcftools view -Oz -o /genome/family/family.vcf.gz "*)
+    [ "${KILL_AT:-}" != view ] || printf 'half' > "$(host_path /genome/family/family.vcf.gz)"
+    kill_at view ;;
+  "bcftools index "*" /genome/family/family.vcf.gz") kill_at index ;;
+  "somalier extract "*) kill_at extract ;;
+  "somalier relate "*)
+    if [ "${KILL_AT:-}" = relate ]; then
+      cp "${SOMALIER_TABLES}/family.pairs.tsv" "$(host_path /genome/family/somalier)/"
+      head -n 1 "${SOMALIER_TABLES}/family.samples.tsv" > "$(host_path /genome/family/somalier)/family.samples.tsv"
+    fi
+    kill_at relate ;;
+  "/pgp-bin/og family check "*) kill_at check ;;
+esac
 case "${*:2}" in
   "/pgp-bin/og family check "*|"/pgp-bin/og family ibd "*|"/pgp-bin/og family prepare "*)
     shift
@@ -98,7 +120,10 @@ case "${*:2}" in
       case "$a" in [A-Za-z0-9]*=/*) k="${a%%=*}=" a=${a#*=} ;; esac
       if [[ "$a" == /* ]] && h=$(host_path "$a"); then mapped+=("${k}${h}"); else mapped+=("${k}${a}"); fi
     done
-    exec "${mapped[@]}" ;;
+    rc=0
+    "${mapped[@]}" || rc=$?
+    case "$COMMAND" in "/pgp-bin/og family prepare "*) kill_at prepare ;; esac
+    exit "$rc" ;;
   "bcftools index "*" /genome/family/family.vcf.gz")
     [ -z "${STOP_AT_INDEX:-}" ] || exit 41
     echo index > "$(host_path /genome/family/family.vcf.gz).tbi"
@@ -161,5 +186,50 @@ output_has own-ibd 'WARNING: .*not checked'
 mv "${CASE_WORK}/somalier.keep" "${F}/somalier"
 run_expect 41 killed env STOP_AT_INDEX=1 "${SCRIPTS}/38-family.sh" family
 [ ! -e "${F}/somalier/family.pairs.tsv" ] || fail "the somalier tables of the joint call before are beside the new one"
+
+# --- a full run that does not finish ------------------------------------------------------
+# It starts from a refused joint call (the parents' samples swapped), with the
+# pedigree corrected to fit the data, or with a member left out: the old call
+# and its tables must not pass under the new member list, wherever the run stops.
+samples "${SWAPPED[@]}" > "${SOMALIER_TABLES}/family.samples.tsv"
+run_expect 1 refused-again "${SCRIPTS}/38-family.sh" family
+cp -R "$F" "${CASE_WORK}/refused"
+FITS='sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nparent2\tfemale\t.\t.\nchild\tfemale\tparent1\tparent2\n'
+FEWER='sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nchild\tfemale\tparent1\t.\n'
+# unfinished CODE NAME PEDIGREE [VAR=VALUE]: the refused folder, then a full run with PEDIGREE that ends with CODE
+unfinished() {
+  rm -rf "$F"
+  cp -R "${CASE_WORK}/refused" "$F"
+  # shellcheck disable=SC2059  # the pedigree is the format
+  printf "$3" > "${F}/pedigree.tsv"
+  # shellcheck disable=SC2016  # $$ and $0 belong to the inner bash
+  run_expect "$1" "$2" env "${@:4}" bash -c 'echo "$$" > "${CASE_WORK}/step.pid"; exec "$0" family' "${SCRIPTS}/38-family.sh"
+}
+never_checked() {
+  ibd_only 1 "$1-ibd"
+  output_has "$1-ibd" 'was never checked'
+}
+for at in prepare glnexus view index extract relate; do
+  unfinished 137 "killed-${at}" "$FITS" KILL_AT="$at"
+  never_checked "killed-${at}"
+  [ -s "${F}/somalier.earlier/family.pairs.tsv" ] || fail "killed-${at}: the somalier tables of the call before are gone"
+done
+unfinished 42 failed-glnexus "$FITS" FAIL_GLNEXUS=1
+never_checked failed-glnexus
+unfinished 42 failed-fewer "$FEWER" FAIL_GLNEXUS=1
+never_checked failed-fewer
+# A pedigree og family prepare refuses changes nothing: the call before keeps its members and tables
+unfinished 2 failed-prepare 'sample\tsex\tfather\tmother\nparent1\tfemale\t.\t.\nparent2\tmale\t.\t.\nchild\tboy\tparent2\tparent1\n'
+diff -r "${CASE_WORK}/refused/somalier" "${F}/somalier" || fail "failed-prepare: the somalier tables changed"
+cmp "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv" || fail "failed-prepare: members.tsv changed"
+cp "${CASE_WORK}/pedigree.tsv" "${F}/pedigree.tsv"
+ibd_only 1 failed-prepare-ibd
+output_has failed-prepare-ibd 'parent2: declared male, but the reads look female'
+# Killed once its own tables are whole, before its check: the recheck is that check
+unfinished 137 killed-check "$FITS" KILL_AT=check
+ibd_only 0 killed-check-ibd
+output_has killed-check-ibd 'parent2: sex ok'
+# A run that finishes its tables leaves none of the call before
+[ ! -e "${F}/somalier.earlier" ] || fail "killed-check: somalier.earlier is still there"
 
 echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments: PASS"
