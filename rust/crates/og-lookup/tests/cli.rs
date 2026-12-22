@@ -109,10 +109,10 @@ fn a_search_that_finds_nothing_names_the_sections_not_read() {
     ];
     // The ClinVar section of the summary is missing: a search that finds
     // nothing says so, never a bare "none of the reports mentions".
-    let out = report("site", "chr7:350", "chr7", 350, 350, &files).1;
+    let out = report("site", "rs9999", "chr7", 350, 350, &files).1;
     assert!(
         out.contains(
-            "none of the reports mentions it in the sections that ran; \
+            "none of the reports mentions rs9999 in the sections that ran; \
              not read: ClinVar screen (step 06, missing)"
         ),
         "{out}"
@@ -695,6 +695,69 @@ fn normalized_clinvar_filenames_preserve_plp_subset_provenance() {
         );
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Red first: a site asked as chr:pos is named by the tables an rsID is
+/// looked up in, so the reports that index it by rsID are found. Before,
+/// chr7:150 (rs2002, in the traits panel) said that no report mentions it.
+#[test]
+fn a_position_finds_the_reports_through_the_rsid_a_table_gives_it() {
+    let (sites, traits) = (p("sites.tsv.gz"), p("traits.tsv"));
+    let (rc, out) = resolve(&["--query", "chr7:150", "--sites", &sites]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "site\tchr7\t150\t150\tA\tposition as given; rs2002 in the consumer site table (dbSNP positions)\n"
+        )
+    );
+    // traits.tsv gives the GRCh38 base of chr7:180.
+    let (rc, out) = resolve(&["--query", "7:180", "--table", &traits]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (
+            0,
+            "site\tchr7\t180\t180\tG\tposition as given; rs6006 in traits.tsv\n"
+        )
+    );
+    let (rc, out) = resolve(&["--query", "chr7:405", "--sites", &sites, "--table", &traits]);
+    assert_eq!(
+        (rc, out.as_str()),
+        (0, "site\tchr7\t405\t405\t.\tposition as given\n")
+    );
+
+    let (g, s) = (p("g.vcf"), p("summary.json"));
+    let ask = |q: &str| {
+        og(&[
+            "query",
+            "--gvcf",
+            &g,
+            "--summary",
+            &s,
+            "--sites",
+            &sites,
+            "--table",
+            &traits,
+            "--",
+            q,
+        ])
+    };
+    let (rc, out, err) = ask("chr7:150");
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.contains("genotype: A/A (homozygous reference")
+            && out.contains("Traits panel (step 42) (stale: from an earlier run):")
+            && !out.contains("none of the reports mentions"),
+        "{out}"
+    );
+    // A position no table names: no name to look for, which is not a no.
+    let (rc, out, err) = ask("chr7:405");
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.contains("no report section is indexed by this position alone")
+            && !out.contains("none of the reports mentions"),
+        "{out}"
+    );
 }
 
 /// With secondary findings off, a neighbouring ACMG SF gene that VEP lists
