@@ -12,14 +12,16 @@ You can ask, for example:
 - "What does my report say I should tell my prescriber?"
 - "Which carrier results does my report list?"
 
-The server reads what your run already wrote. It does not interpret variants again, so its answers match your report and the [live site](live-site.md).
+The server reads what your run already wrote. It does not interpret variants again, so what it lists reads as in your report and on the [live site](live-site.md). It does not list everything they show:
+
+> Read the report or the live site for these parts, which og_findings never covers, so that a total of 0 says nothing about them: mitochondrial variants, mobile element insertions, mosaic loss, gain or imbalance of chromosome Y or X, an unusual sex-chromosome pattern, sample identity and the other quality values, genes that could not be read, variant counts, prioritized variants, rows and gene lists that the report could not read, repeat loci that could not be sized or assessed, paralog genes other than SMN1, the couple screen, PharmCAT's own report, CYP2D6 callers that disagree, HLA types, the Locityper second opinion, ancestry and haplogroups, runs of homozygosity and uniparental disomy, traits, polygenic scores, blood groups, telomere content, viral DNA and the raw-data export.
 
 It has two tools in this version:
 
 | Tool | What it answers | Level |
 |---|---|---|
 | `og_status` | Where each sample's run and report stand: run state, failed steps, report state, ClinVar release, and which kinds of result are closed. No finding and no count of findings. | `status` |
-| `og_findings` | What the report says, one page at a time, by level (`act`, `medicine`, `review`, `carrier`, `trust`) or by gene. Each finding comes with its text, its evidence and the first sentence of its caveat. | `findings` |
+| `og_findings` | The findings of the report, one page at a time, by level (`act`, `medicine`, `review`, `carrier`, `trust`) or by gene. Each finding comes with its text, its evidence and the first sentence of its caveat. | `findings` |
 
 ## What leaves your computer
 
@@ -118,7 +120,7 @@ Then the args name only the alias: `"genome-server"` in place of `"you@genome-se
 
 ## Answers in detail
 
-- `og_findings` takes `sample`, `level`, `gene` (an HGNC symbol in upper case), `limit` (1 to 50, default 10) and `offset`. Counts per level and the lists of what the run did not assess come with the first page only.
+- `og_findings` takes `sample`, `level`, `gene` (an HGNC symbol in upper case), `limit` (1 to 50, default 10) and `offset`. Every answer repeats what the tool never covers, in the same words whatever your data are. Counts per level and the lists of what the run did not assess come with the first page only.
 - Each `og_findings` answer carries `basis`: when the report was written, its ClinVar release and the og version. A new report between two pages shows there. `og_status` has no `basis`. For each sample with a readable report it gives when the report was written (`report.generated_utc`) and the ClinVar release (`databases.clinvar`), but not the og version. A sample with no readable report (`report.state` is `missing`, for example) has neither field, so a client checks that they are there.
 - An answer is at most 64 KiB. A page that would be larger holds fewer findings and says `truncated: true`.
 - Errors come back as `{code, message, next_steps}`: `unknown_sample`, `no_sample_selected`, `not_ready`, `updating`, `too_large`, `invalid_argument` and `audit_unavailable`.

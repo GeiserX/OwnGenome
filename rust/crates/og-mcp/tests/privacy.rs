@@ -13,6 +13,7 @@
 
 use og_mcp::config::{Kind, Settings, Share};
 use og_mcp::server::Server;
+use og_mcp::tools::findings::NOT_COVERED;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
@@ -852,6 +853,122 @@ fn the_saved_preference_wins_and_a_link_or_an_odd_command_is_unknown() {
         v["samples"][0]["settings"]["secondary_findings"], "off",
         "{v}"
     );
+}
+
+/// Where each section of the report stands: its words in [`NOT_COVERED`], or
+/// nothing when og_findings lists its rows.
+const SECTIONS: [(&str, &str); 37] = [
+    ("qc", ""),
+    ("callability", "genes that could not be read"),
+    ("variants", "variant counts"),
+    ("clinvar", ""),
+    ("clinical-filter", ""),
+    ("cpsr", ""),
+    ("slivar", "prioritized variants"),
+    ("exomiser", ""),
+    ("structural-variants", ""),
+    ("mei", "mobile element insertions"),
+    ("expansions", ""),
+    ("vntyper", ""),
+    ("mito", "mitochondrial variants"),
+    ("lpa", ""),
+    ("chip", ""),
+    (
+        "mosaic",
+        "mosaic loss, gain or imbalance of chromosome Y or X",
+    ),
+    ("mosaic-mca", ""),
+    ("carrier-list", ""),
+    ("couple", "the couple screen"),
+    ("paralogs", ""),
+    ("pharmcat", "PharmCAT's own report"),
+    ("cpic", ""),
+    ("cyp2d6", "CYP2D6 callers that disagree"),
+    ("hla", "HLA types"),
+    ("locityper", "the Locityper second opinion"),
+    ("ancestry-fine", "ancestry"),
+    ("mt-haplogroup", "haplogroups"),
+    ("y-chromosome", "haplogroups"),
+    ("archaic", "ancestry"),
+    ("ancient", "ancestry"),
+    ("roh", "runs of homozygosity and uniparental disomy"),
+    ("traits-panel", "traits"),
+    ("prs", "polygenic scores"),
+    ("bloodtype", "blood groups"),
+    ("telomere", "telomere content"),
+    ("viral", "viral DNA"),
+    ("consumer-export", "raw-data export"),
+];
+
+/// A section added to the report must be listed above, and so in the answers.
+#[test]
+fn the_answers_name_every_section_that_gives_no_finding() {
+    let ids: Vec<&str> = og_render::chapters::CHAPTERS
+        .iter()
+        .flat_map(|c| c.sections.iter().map(|s| s.id))
+        .collect();
+    assert_eq!(ids, SECTIONS.map(|(id, _)| id));
+    for (id, words) in SECTIONS {
+        assert!(NOT_COVERED.contains(words), "{id}: {words}");
+    }
+    let all = pycompat::json::loads(&fixture().to_string()).unwrap();
+    for row in og_live::results::findings(&all).unwrap() {
+        let covered = SECTIONS.contains(&(row.section, ""));
+        assert!(covered || row.section == "couple", "{}", row.id);
+    }
+    let page = og_live::results::build("S1", &all, None).unwrap();
+    let page: Value = serde_json::from_str(
+        &pycompat::json::dumps(&page, &pycompat::json::Dump::default()).unwrap(),
+    )
+    .unwrap();
+    let cards: Vec<&str> = page["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["id"].as_str()?.strip_prefix("card-"))
+        .collect();
+    assert!(cards.contains(&"mito"), "control: {cards:?}");
+    for card in cards {
+        assert!(!SECTIONS.contains(&(card, "")), "{card}");
+    }
+}
+
+/// "0" never stands alone: the same words are in every answer, whatever the
+/// data are, whatever is closed and whatever was asked.
+#[test]
+fn a_total_of_0_never_stands_alone() {
+    let mut mito = summary(&[], &[]);
+    mito["sections"]["mito"] = fixture()["sections"]["mito"].clone();
+    let act = summary(&["CFTR"], &["BRCA1"]);
+    let mut said = BTreeSet::new();
+    for (label, data) in [("empty", summary(&[], &[])), ("mito", mito), ("act", act)] {
+        let g = genome(&format!("not-covered-{label}"), &data, SHOWN);
+        for open in [&[][..], &[Kind::Act, Kind::Sensitive]] {
+            let s = server(&g, open);
+            for args in [
+                json!({}),
+                json!({"gene": "MT-TL1"}),
+                json!({"level": "act"}),
+                json!({"limit": 1, "offset": 1}),
+            ] {
+                let v = structured(&s, "og_findings", args);
+                if label != "act" {
+                    assert_eq!(v["total"], 0, "{label}: {v}");
+                }
+                let notice = v["notice"].as_str().unwrap();
+                assert!(notice.contains(NOT_COVERED), "{label}: {notice}");
+                said.insert(notice.to_owned());
+            }
+            let status = structured(&s, "og_status", json!({}))["next_steps"].to_string();
+            assert!(status.contains(NOT_COVERED), "{label}: {status}");
+        }
+    }
+    assert_eq!(said.len(), 1, "{said:?}");
+    let tools = og_mcp::server::tools(Share::Findings);
+    let about = tools.iter().find(|t| t.name == "og_findings").unwrap();
+    assert!(about.description.as_deref().unwrap().contains(NOT_COVERED));
+    let doc = std::fs::read_to_string(repo().join("docs/mcp.md")).unwrap();
+    assert!(doc.contains(NOT_COVERED), "docs/mcp.md");
 }
 
 #[test]

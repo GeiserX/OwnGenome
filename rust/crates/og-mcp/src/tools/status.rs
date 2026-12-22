@@ -359,7 +359,10 @@ pub fn run(env: &Env, input: StatusInput) -> Result<StatusOutput, ToolError> {
     if env.settings.share == Share::Status {
         next.push("Findings are not shared at this server's level (status). Only the person can raise it, in the server's config.".to_owned());
     } else {
-        next.push("Call og_findings for what a report says.".to_owned());
+        next.push(format!(
+            "Call og_findings for the findings of a report. {}",
+            super::findings::NOT_COVERED
+        ));
     }
     Ok(StatusOutput {
         share: env.settings.share.name().to_owned(),
