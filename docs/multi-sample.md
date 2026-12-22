@@ -70,6 +70,8 @@ The shared segments (item 6 below) need the phased reference panel and genetic m
 GENOME_DIR=/path/to/data FAMILY_IBD_ONLY=true ./scripts/38-family.sh my_family
 ```
 
+`FAMILY_IBD_ONLY=true` first runs the relationship check again, from `members.tsv` and the somalier tables of the run that made the joint call. It stops, and leaves the earlier results as they are, when the check fails, when that run never got as far as somalier, or when the sex or a parent of a sequenced member or of an ancestor changed in the pedigree since: run the whole step again then. A `family.vcf.gz` that step 38 did not make (no `members.tsv` beside it) is used with a warning that its samples were not checked.
+
 It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME_DIR/my_family/`.
 
 ### What it does
@@ -114,6 +116,7 @@ The Nextflow pipeline writes them to `<outdir>/family/` (`<outdir>/<name>/` with
 | `pedigree.tsv` | the family's own rows (from a families file, without the family column) |
 | `somalier/family.pairs.tsv`, `family.samples.tsv`, `family.html` | somalier relate's own tables and plot |
 | `relationships.tsv` | each pair: declared relationship, expected and measured relatedness, opposite homozygotes, sites, verdict and reason |
+| `sex_check.tsv` | each sequenced member: the verdict (`ok`, `mismatch` or `not_checked`) of the sex the reads show against the pedigree's, and the reason (step 38 only). Also written when the check stops the step |
 | `family.phased.vcf.gz` (+ `.tbi`) | WhatsHap's phasing (only when a child has both parents sequenced) |
 | `<child>_inheritance.tsv.gz` | allele from each parent, site by site |
 | `<child>_segments.tsv` | the chromosome map: child, side, parent, chrom, start, end, length_bp, sites, discordant, ancestor (the grandparent, or `.`), basis (`parent and grandparents`, `parent`, or `other copy`) |
