@@ -342,13 +342,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let pc = data(summary, "parascopy");
             if parascopy.state.ran() {
                 // A row that cannot be read may be about the person's own
-                // health: it draws attention too, and costs the step's lines only.
+                // health: it draws attention too. It costs the card
+                // that row only; a table that is no list costs the step's lines.
                 let intervals = parascopy.get("cn_intervals")?;
                 out.attention |=
                     cn_intervals::each_health_row(intervals).map_or(true, |r| !r.is_empty());
                 out.lines = parascopy::page_lines(&parascopy).unwrap_or_else(|err| {
                     vec![format!(
-                        "The lines of step 35 could not be drawn ({}); the report shows the section.",
+                        "The lines of step 35 could not be drawn ({}): run step 35 again.",
                         error_kind(&err)
                     )]
                 });
