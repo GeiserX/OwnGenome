@@ -158,7 +158,7 @@ process FAMILY_IBD_SEGMENTS {
 process FAMILY_IBD_REPORT {
     label 'process_single'
 
-    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     path(pedigree, stageAs: 'pedigree.tsv')

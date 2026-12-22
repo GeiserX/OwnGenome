@@ -23,7 +23,7 @@ process VIRAL_READS {
     label 'process_medium'
 
     // The depth, the alignments and the idxstats are og viral report's inputs only.
-    publishDir { "${params.outdir}/${meta.id}/viral" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/viral" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_{viral_reads.bam,viral_reads.bam.bai,viral_coverage.tsv,human_coverage.tsv}"
 
     input:
@@ -90,7 +90,7 @@ process VIRAL_REPORT {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/viral" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/viral" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(viral_coverage), path(viral_depth), path(human_coverage), path(viral_hits),

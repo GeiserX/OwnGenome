@@ -44,7 +44,7 @@ process ANNOTSV {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/annotsv" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/annotsv" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(sv_vcf), path(delly_vcf), path(cnvpytor_vcf), path(cnvpytor_calls)  // optional VCFs and step-18 table

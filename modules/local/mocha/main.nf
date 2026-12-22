@@ -126,7 +126,7 @@ process MOCHA_CALL {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/mosaic" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mosaic" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(prep), path(prep_csi), path(phase)
@@ -187,7 +187,7 @@ process MOCHA_REPORT {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mosaic" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mosaic" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(calls), path(stats), path(sites)

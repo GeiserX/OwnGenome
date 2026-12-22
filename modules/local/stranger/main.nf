@@ -20,7 +20,7 @@ process STRANGER {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/expansion_hunter" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/expansion_hunter" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf)
@@ -93,7 +93,7 @@ process STRANGER_RFC1 {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/expansion_hunter" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/expansion_hunter" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     // Fixed names: a samplesheet path may hold any character, and these go on a command line.

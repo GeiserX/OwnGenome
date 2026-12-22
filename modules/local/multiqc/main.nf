@@ -51,7 +51,7 @@ process MULTIQC {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/multiqc" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/multiqc" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(multiqc_files, stageAs: "?/*")
@@ -74,7 +74,7 @@ process MULTIQC {
 process MULTIQC_COHORT {
     label 'process_low'
 
-    publishDir "${params.outdir}/multiqc", mode: params.publish_dir_mode
+    publishDir "${params.outdir}/multiqc", mode: params.publish_dir_mode, overwrite: true
 
     input:
     path(multiqc_files, stageAs: "?/*")

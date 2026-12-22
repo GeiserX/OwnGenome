@@ -240,7 +240,7 @@ process ANCESTRY_FINE_REPORT {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/ancestry_fine" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/ancestry_fine" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(fractions, stageAs: 'frc/*'), path(painting, stageAs: 'pnt/*')

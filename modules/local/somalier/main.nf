@@ -43,7 +43,7 @@ process SOMALIER {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/qc/somalier" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/qc/somalier" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*.somalier"
 
     input:
@@ -136,7 +136,7 @@ process SOMALIER_RELATE {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/qc/somalier" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/qc/somalier" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f == 'versions.yml' ? null : f }
 
     input:
@@ -167,7 +167,7 @@ process SOMALIER_RELATE {
 process SOMALIER_RELATE_COHORT {
     label 'process_single'
 
-    publishDir "${params.outdir}/somalier", mode: params.publish_dir_mode,
+    publishDir "${params.outdir}/somalier", mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f == 'versions.yml' ? null : f }
 
     input:
@@ -194,7 +194,7 @@ process SAMPLE_QC {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(somalier_id), path(selfsm), path(marker_check), path(regions), path(vcf, stageAs: 'mosaic/*')
@@ -277,7 +277,7 @@ process SAMPLE_QC {
 process FAMILY_RELATE {
     label 'process_single'
 
-    publishDir { "${params.outdir}/${params.family_name ?: 'family'}/somalier" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${params.family_name ?: 'family'}/somalier" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     val(ids)

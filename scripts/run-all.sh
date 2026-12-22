@@ -873,6 +873,14 @@ rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 # last run's log to .nextflow.log.1 and starts a new file, so a log whose identity changed is this run's. Comparing
 # mtimes instead ties when the log is written in the same clock tick as a marker.
 nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/dev/null || true; }
+# A copied result has its work file's mode. New tasks set it (nextflow.config); a cached task of an earlier version does not. Links are skipped: the file behind one can be yours.
+# Only this user's files in the folders of tasks are changed (two hex characters, then 30, with Nextflow's script inside): -w can be a folder with other files in it.
+if [[ " ${NF[*]} ${NFO[*]-} " != *" --publish_dir_mode "*link* ]]; then
+  for d in "$WD"/[0-9a-f][0-9a-f]/*/; do
+    d=${d%/}; [[ "${d##*/}" =~ ^[0-9a-f]{30}$ && ! -L "$d" && -f "${d}/.command.run" ]] || continue
+    find "$d" -user "$(id -u)" "(" -type d -o -type f -links 1 ")" -exec chmod go-rwx {} + 2>/dev/null || true
+  done
+fi
 # -ansi-log false: Nextflow is in the background of the terminal (run_nextflow gives it its own process group). Its
 # coloured display changes the terminal's settings, and the kernel stops a background process that does so: no task starts.
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.

@@ -55,7 +55,7 @@ process PHARMCAT_PREPROCESS {
 
     // The positions PharmCAT could not read, beside its reports (step 07
     // leaves the file in the sample's vcf folder).
-    publishDir { "${params.outdir}/${meta.id}/pharmcat" }, mode: params.publish_dir_mode, pattern: '*.missing_pgx_var.vcf'
+    publishDir { "${params.outdir}/${meta.id}/pharmcat" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*.missing_pgx_var.vcf'
 
     input:
     // Keep each input pair together and separate from task-generated files.
@@ -114,7 +114,7 @@ process PHARMCAT {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/pharmcat" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/pharmcat" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     // outside_calls is [] when PGX_CONSENSUS did not run for the sample,

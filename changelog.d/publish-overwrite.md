@@ -1,0 +1,6 @@
+- A run with `-resume` left a file of an earlier run in place when its step came from the cache. So the published files of a sample could come from two different runs. Every run now replaces them.
+- A result file you changed by hand is replaced by the pipeline's own on the next run. Keep your changed copy under another name.
+- In copy mode, the default when you start Nextflow yourself, a published file now keeps the time its step wrote it. An aligned BAM or CRAM is copied again only when its size or time differs, so the first `-resume` after the update copies it once more.
+- A run that was killed while it copied a result could leave a file cut short, and `-resume` did not repair it. It does now.
+- If you ran one sample name with different inputs in the same results folder, start again in a new, empty one.
+- Copied result files keep the access rights your `umask` gives. If you start Nextflow yourself with a `umask` that shuts out other users and go on with the work folder of an earlier version, run `chmod -R go-rwx` on that work folder first, if only Nextflow's files are in it. `run-all.sh` does this for you, and only in the folders of Nextflow's tasks: other files in a shared work folder keep their owner and rights.

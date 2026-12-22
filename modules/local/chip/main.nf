@@ -65,7 +65,7 @@ process CHIP_MUTECT2 {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/chip" }, mode: params.publish_dir_mode, pattern: '*_chip_filtered.vcf.gz*'
+    publishDir { "${params.outdir}/${meta.id}/chip" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_chip_filtered.vcf.gz*'
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -168,7 +168,7 @@ process CHIP_REPORT {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/chip" }, mode: params.publish_dir_mode, pattern: '*_chip{,_depth}.tsv'
+    publishDir { "${params.outdir}/${meta.id}/chip" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_chip{,_depth}.tsv'
 
     input:
     tuple val(meta), path(calls), path(pileup)

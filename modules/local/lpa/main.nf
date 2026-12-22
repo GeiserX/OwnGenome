@@ -58,7 +58,7 @@ process LPA_DEPTH {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/lpa" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/lpa" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -110,7 +110,7 @@ process LPA {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/lpa" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/lpa" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(depth), path(depth_q1), path(pileup)

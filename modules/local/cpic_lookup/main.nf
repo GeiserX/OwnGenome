@@ -34,9 +34,9 @@ process CPIC_LOOKUP {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/cpic" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/cpic" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_{cpic_recommendations.txt,phenotypes.tsv}"
-    publishDir { "${params.outdir}/${meta.id}/pypgx" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/pypgx" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_pharmcat_comparison.tsv"
 
     input:
