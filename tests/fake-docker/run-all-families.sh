@@ -144,6 +144,24 @@ docker_log_has '/pgp-bin/og couple screen --pedigree /genome/family_b/pedigree\.
 docker_log_has '--clinvar partner_y=/genome/partner_y/clinvar/partner_y_clinvar_hits\.vcf' \
   "step 39 did not hand partner_y's ClinVar hits over"
 if grep 'og couple screen' "$FAKE_DOCKER_LOG" | grep child_a > /dev/null; then fail "step 39 handed family_a's child_a over"; fi
+
+# --- 4b. a cDNA read check older than the hits: a warning, and the same screen -----------------
+hits="${G}/partner_y/clinvar/partner_y_clinvar_hits.vcf" check="${G}/partner_y/clinvar/partner_y_clinvar_cdna_check.tsv"
+last_screen() { grep 'og couple screen' "$FAKE_DOCKER_LOG" | tail -1 | sed 's/og-couple\.[[:alnum:]]*//g'; }
+echo check > "$check"
+# Newer, the same time, and 50 minutes older as after a slow copy: no warning.
+for t in 202601021300 202601021200 202601021110; do
+  touch -t 202601021200 "$hits"; touch -t "$t" "$check"
+  run_expect 0 "couple_${t}" "${REPO_ROOT}/scripts/39-couple.sh" family_b "$FAMS"
+  if grep 'may be from another run' "${CASE_WORK}/couple_${t}.out" > /dev/null; then fail "a check of ${t} was called another run's"; fi
+done
+screen=$(last_screen)
+touch -t 202601011200 "$check"
+run_expect 0 couple_old "${REPO_ROOT}/scripts/39-couple.sh" family_b "$FAMS"
+output_has couple_old 'WARNING: partner_y: the cDNA read check is older than the ClinVar hits, so it may be from another run'
+if grep 'WARNING: partner_x' "${CASE_WORK}/couple_old.out" > /dev/null; then fail "partner_x has no old check"; fi
+[ "$(last_screen)" = "$screen" ] || fail "the warning changed the screen: $(last_screen)"
+rm -f "$check"
 run_expect 2 nofam "${REPO_ROOT}/scripts/39-couple.sh" family_c "$FAMS"
 output_has nofam "has no family 'family_c'; its families are: family_a, family_b"
 

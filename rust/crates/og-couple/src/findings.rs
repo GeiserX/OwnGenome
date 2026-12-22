@@ -387,8 +387,9 @@ impl CdnaCheck {
         }
     }
 
-    /// Reads the table. One that cannot be used never stops the screen: its
-    /// hits are not checked.
+    /// Reads the table. One whose content cannot be used does not stop the
+    /// screen: its hits are not checked. A path given with `--cdna` that does
+    /// not exist stops it earlier, where the inputs are checked.
     pub fn read(path: &str) -> CdnaCheck {
         let mut header: Option<Vec<String>> = None;
         let mut rows: HashMap<VariantKey, Cdna> = HashMap::new();
