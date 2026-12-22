@@ -1,0 +1,9 @@
+lookup	site-block-no-ref	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-block-start	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-filtered	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-half-block	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-half-call	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-hemizygous-block	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-no-annotation	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-no-call-block	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
+lookup	site-no-record	stdout	#1776: og lookup: a position no table names says no report section is indexed by it, not that no report mentions it.
