@@ -41,7 +41,7 @@ Each allele is present, absent or not assessable from the read depth over it. A 
 - D, HBB exon 3 deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - D, HBB 619 bp deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
 - D, Sicilian (delta-beta)0 deletion: **not assessable** (read depth, step 35: no row in step 35's interval table)
-- D, AZF regions: not applicable (sex unknown)
+- D, AZF regions: not assessed (sex unknown: set it in the pedigree or samplesheet to read the AZF rows)
 
 ## What was assessed
 
@@ -58,6 +58,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - SMN1 copy number of C: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of C: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
 - FMR1 and FXN repeats of C: no ExpansionHunter (step 09).
+- AZF regions of D: not assessed, because neither the pedigree nor the samplesheet gives a sex.
 - Deletions of D: no Delly calls (step 19).
 - SMN1 copy number of D: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of D: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
