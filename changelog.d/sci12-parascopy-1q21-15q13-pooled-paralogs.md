@@ -1,0 +1,1 @@
+- Step 35's HYDIN, NOTCH2 and CHRNA7 readings now say that their copy count pools a paralog copy inside the 1q21.1 or 15q13 recurrent CNV region (HYDIN2, NOTCH2NL, CHRFAM7A), that depth alone cannot tell which copy changed, and point to the copy-number interval rows. A pooled HYDIN change is no longer tagged as a carrier gene of primary ciliary dyskinesia.
