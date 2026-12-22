@@ -54,6 +54,88 @@ const MIN_SITES: i128 = 1000;
 /// are a warning (see [`verdict`]).
 const PARENT_CHILD_MAX_IBS0: f64 = 0.01;
 
+/// The limits that decide a stop: under second degree, first degree and the
+/// same person ([`og_pedigree::BINS`]).
+const LIMITS: [f64; 3] = [0.177, 0.354, 0.707];
+/// An expected value this near to one of [`LIMITS`] falls on either side of
+/// it in correct families: 0.375 for three-quarter siblings does. 0.25 and
+/// 0.5, the usual second and first degree, are farther from all three (0.073
+/// or more), so they keep the limits as they are.
+const NEAR_LIMIT: f64 = 0.07;
+/// How far somalier's number may lie from the expected one for a pair the
+/// limits cannot judge: this, and a third of the two people's summed
+/// inbreeding coefficients, because the spread grows with them. About three
+/// standard deviations in simulated families (17,000 sites): 0.039 for
+/// three-quarter siblings and for a grandparent of a child of first
+/// cousins, 0.055 where the parents are uncle and niece, 0.073 and 0.085
+/// where they are full siblings.
+const FAR: f64 = 0.12;
+
+/// What somalier should measure for a pair.
+struct Expected {
+    /// Twice the kinship, as the pedigree gives it.
+    kinship: f64,
+    /// The two people's inbreeding coefficients, summed.
+    inbreeding: f64,
+    /// Those of the two whose parents are related.
+    inbred: String,
+}
+
+impl Expected {
+    fn new(kin: &mut Kinship, x: &str, y: &str) -> Expected {
+        let kinship = 2.0 * kin.phi(x, y);
+        let of = [x, y].map(|p| (p, 2.0 * kin.phi(p, p) - 1.0));
+        let inbred: Vec<&str> = of
+            .iter()
+            .filter(|(_, f)| *f > 0.0)
+            .map(|(p, _)| *p)
+            .collect();
+        Expected {
+            kinship,
+            inbreeding: of.iter().map(|(_, f)| f).sum(),
+            inbred: inbred.join(" and "),
+        }
+    }
+
+    /// The kinship on somalier's scale. somalier divides (shared
+    /// heterozygous sites - 2 x opposite homozygotes) by the mean number of
+    /// heterozygous sites, and a stretch a person holds twice has none: 0.375
+    /// for a grandparent of a child of first cousins becomes 0.323.
+    fn somalier(&self) -> f64 {
+        2.0 * (self.kinship - self.inbreeding) / (2.0 - self.inbreeding)
+    }
+
+    /// The degree limits cannot judge this pair: its two values are in
+    /// different degrees, or somalier's lies beside a limit.
+    fn unclear(&self) -> bool {
+        let e = self.somalier();
+        degree(e) != degree(self.kinship) || LIMITS.iter().any(|l| (e - l).abs() < NEAR_LIMIT)
+    }
+
+    /// Why a measured value near the expected one is in another degree.
+    fn why(&self, declared: &str, rel: f64) -> String {
+        let (e, got) = (fixed(self.somalier(), 3), degree(rel));
+        let because = if self.inbreeding > 0.0 && rel < self.kinship {
+            format!(
+                "The parents of {} are related in the pedigree, and that lowers somalier's number \
+                 (about {e} expected, {} measured)",
+                self.inbred,
+                fixed(rel, 3)
+            )
+        } else {
+            format!(
+                "The value expected for this pair ({e}) is near the limit between two degrees, so \
+                 somalier can measure either ({} measured)",
+                fixed(rel, 3)
+            )
+        };
+        format!(
+            "declared {declared}, somalier measures {got}. {because}. This check cannot rule out \
+             that a close relative's sample is in this place. Check the samples."
+        )
+    }
+}
+
 /// somalier's own chrX sex rule (relate.nim, `add_parents_and_check_sex`):
 /// more than 10 chrX sites, heterozygous over homozygous-ALT under 0.05 is
 /// male and over 0.4 female; under 6% of sites with a middling allele
@@ -284,7 +366,7 @@ fn changed(then: &Members, now: &Members) -> Vec<String> {
 /// (verdict, reason) for one pair.
 fn verdict(
     declared: &str,
-    expected: f64,
+    pair: &Expected,
     rel: f64,
     ibs0_rate: f64,
     n: i128,
@@ -298,9 +380,25 @@ fn verdict(
             ),
         );
     }
+    let expected = pair.kinship;
     let (want, got) = (degree(expected), degree(rel));
     if expected >= 0.177 {
-        if got != want {
+        let e = pair.somalier();
+        // Unrelated people always stop, also where the parents are so closely
+        // related that the allowed distance would reach down to them.
+        let far = (rel - e).abs() > FAR + pair.inbreeding / 3.0 || got == "unrelated";
+        if pair.unclear() && far && got == want {
+            return (
+                "mismatch",
+                format!(
+                    "declared {declared}, but somalier measures {} ({got}), far from the {} this \
+                     pedigree gives",
+                    fixed(rel, 3),
+                    fixed(e, 3)
+                ),
+            );
+        }
+        if got != want && (far || !pair.unclear()) {
             return (
                 "mismatch",
                 format!("declared {declared} ({want}), but somalier measures {got}"),
@@ -310,7 +408,7 @@ fn verdict(
             return (
                 "mismatch",
                 format!(
-                    "first degree, but opposite homozygotes at {}% of sites: a parent and \
+                    "{got}, but opposite homozygotes at {}% of sites: a parent and \
                      child share an allele at every site (siblings do not)",
                     fixed(100.0 * ibs0_rate, 1)
                 ),
@@ -320,16 +418,30 @@ fn verdict(
         // on somalier's panel across ancestry, marker coverage and related
         // parents (who lower siblings' IBS0).
         if declared == "full siblings" && ibs0_rate <= PARENT_CHILD_MAX_IBS0 {
+            let rate = fixed(100.0 * ibs0_rate, 1);
+            if got != want {
+                return (
+                    "warn",
+                    format!(
+                        "{} Opposite homozygotes are at only {rate}% of sites, the pattern of a \
+                         parent and child, and related parents lower that number too: check this \
+                         pedigree line",
+                        pair.why(declared, rel)
+                    ),
+                );
+            }
             return (
                 "warn",
                 format!(
-                    "first degree, but opposite homozygotes at only {}% of sites, the pattern of a \
+                    "{got}, but opposite homozygotes at only {rate}% of sites, the pattern of a \
                      parent and child, who share an allele at every site (full siblings usually \
                      do not). The 1% cut is not validated for siblings across ancestry, marker \
-                     coverage and related parents: check this pedigree line",
-                    fixed(100.0 * ibs0_rate, 1)
+                     coverage and related parents: check this pedigree line"
                 ),
             );
+        }
+        if got != want {
+            return ("warn", pair.why(declared, rel));
         }
         return ("ok", format!("{got}, as declared"));
     }
@@ -479,7 +591,8 @@ pub fn run(a: &Args) -> Result<()> {
                 ));
                 continue;
             };
-            let e = 2.0 * kin.phi(x, y);
+            let expected = Expected::new(&mut kin, x, y);
+            let e = expected.kinship;
             let d = declared_relationship(x, y, &members, e);
             let float = |k: &str| -> std::result::Result<f64, Die> {
                 let v = cell(r, k, pairs_path)?;
@@ -500,7 +613,7 @@ pub fn run(a: &Args) -> Result<()> {
             let rel_text = cell(r, "relatedness", pairs_path)?;
             let (v, mut why) = match unmeasured(rel_text, rel, ibs0, ibs2, n, hets_ab) {
                 Some(why) => ("not_checked", why),
-                None => verdict(&d, e, rel, rate, n),
+                None => verdict(&d, &expected, rel, rate, n),
             };
             // "half siblings" here means one parent in common is named; with
             // the other parent left out, full siblings are not ruled out
