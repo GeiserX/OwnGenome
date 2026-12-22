@@ -1,1 +1,1 @@
-- Blood groups: Kell now reads Kp(c) (KEL c.842G>A, in the Kp codon), so a Kpc genome reads `Kp(a-b-c+)` and lacks Kpb instead of reading `Kp(a-b+)`.
+- Blood groups: Kell now reads Kp(c) (KEL c.842G>A, in the Kp codon), so a Kpc genome reads `Kp(a-b-c+)` and lacks Kpb instead of reading `Kp(a-b+)`. When phase puts c.841C>T and c.842G>A on the same copy, that copy reads a stop codon, so Kp reads "not determined".

@@ -354,6 +354,8 @@ struct Evidence {
     phase_conflict: bool,
     /// Why the first weak call of a marker ALT is weak.
     alt_weak: Option<String>,
+    /// A call of a marker ALT has neither GQ nor DP.
+    alt_no_quality: bool,
     /// The parts of a multi-base marker's REF span that reference blocks
     /// and 0/0 records read, inclusive, each with its quality.
     tiles: Vec<(i64, i64, Quality)>,
@@ -364,6 +366,7 @@ impl Evidence {
         if !r.alts.is_empty() && !r.weak.is_empty() && self.alt_weak.is_none() {
             self.alt_weak = Some(r.weak.clone());
         }
+        self.alt_no_quality |= !r.alts.is_empty() && r.no_quality;
         for (alt, &copies) in &r.alts {
             match self.alts.get(alt) {
                 Some(&previous) if previous != copies => self.incompatible = true,
@@ -400,28 +403,21 @@ impl Evidence {
     /// A reference call when no record read the marker on its own but
     /// reference blocks and 0/0 records together read every base of its REF
     /// span (a gVCF splits blocks where the GQ bin changes), with the
-    /// weakest GQ and depth among them.
+    /// weakest GQ and depth among them. The call has no quality when it needs
+    /// a tile with neither.
     fn tiled(&self, m: &Marker) -> Option<Reading> {
-        let (first, last) = (m.pos, m.pos + ref_len(m) - 1);
         let mut tiles: Vec<&(i64, i64, Quality)> = self.tiles.iter().collect();
         tiles.sort_by_key(|t| t.0);
-        let mut next = first;
-        let mut worst = Quality::default();
-        let low = |a: &Option<(String, f64)>, b: &Option<(String, f64)>| match (a, b) {
-            (Some(x), Some(y)) => Some(if y.1 < x.1 { y.clone() } else { x.clone() }),
-            (x, y) => x.clone().or_else(|| y.clone()),
+        let with_quality: Vec<_> = tiles
+            .iter()
+            .copied()
+            .filter(|t| !t.2.no_quality())
+            .collect();
+        let (worst, no_quality) = match cover(&with_quality, m) {
+            Some(worst) => (worst, false),
+            None => (cover(&tiles, m)?, true),
         };
-        for (from, to, q) in tiles {
-            if *from > next || next > last {
-                break;
-            }
-            if *to >= next {
-                next = to + 1;
-            }
-            worst.gq = low(&worst.gq, &q.gq);
-            worst.dp = low(&worst.dp, &q.dp);
-        }
-        (next > last).then(|| Reading {
+        Some(Reading {
             weight: Weight::Reference,
             status: Status::Called,
             n: Some(0),
@@ -429,7 +425,7 @@ impl Evidence {
             alts: BTreeMap::new(),
             weak: worst.weak(),
             phase: None,
-            no_quality: worst.no_quality(),
+            no_quality,
         })
     }
 
@@ -460,8 +456,8 @@ impl Evidence {
                 b.n
             };
             // The copies of an ALT may come from several records: the call
-            // is weak when any of them is, and its phase is the record's only
-            // when one ALT was called.
+            // is weak, or has no quality, when any of them is or has none,
+            // and its phase is the record's only when one ALT was called.
             site.weak = if b.weight == Weight::Alt && b.weak.is_empty() {
                 self.alt_weak.clone().unwrap_or_default()
             } else {
@@ -473,8 +469,12 @@ impl Evidence {
             } else {
                 None
             };
-            site.unverified =
-                (b.status == Status::Called && b.no_quality).then_some(NO_READ_QUALITY);
+            let no_quality = if b.weight == Weight::Alt {
+                self.alt_no_quality
+            } else {
+                b.no_quality
+            };
+            site.unverified = (b.status == Status::Called && no_quality).then_some(NO_READ_QUALITY);
             site.note = if b.status == Status::Called {
                 let others = self.others.into_iter().filter(|o| *o != b.note);
                 std::iter::once(b.note.clone())
@@ -491,6 +491,28 @@ impl Evidence {
             site.note = note;
         }
     }
+}
+
+/// The weakest GQ and depth among `tiles` (in start order) when together they
+/// read every base of the marker's REF span, else `None`.
+fn cover(tiles: &[&(i64, i64, Quality)], m: &Marker) -> Option<Quality> {
+    let (mut next, last) = (m.pos, m.pos + ref_len(m) - 1);
+    let mut worst = Quality::default();
+    let low = |a: &Option<(String, f64)>, b: &Option<(String, f64)>| match (a, b) {
+        (Some(x), Some(y)) => Some(if y.1 < x.1 { y.clone() } else { x.clone() }),
+        (x, y) => x.clone().or_else(|| y.clone()),
+    };
+    for (from, to, q) in tiles {
+        if *from > next || next > last {
+            break;
+        }
+        if *to >= next {
+            next = to + 1;
+        }
+        worst.gq = low(&worst.gq, &q.gq);
+        worst.dp = low(&worst.dp, &q.dp);
+    }
+    (next > last).then_some(worst)
 }
 
 /// Whether every ALT of a record is a reference-only symbol: a gVCF
