@@ -1046,6 +1046,46 @@ fn blood_groups_require_the_phenotype_column_and_follow_step_41() {
     );
 }
 
+/// A run on a chromosome named 1 to 22 is an error, never a count of 0. The
+/// other names step 11 leaves out are no error.
+#[test]
+fn roh_on_chromosomes_without_chr_is_an_error() {
+    let d = Sample::new("bare-roh", "S");
+    let summary = |d: &Sample| {
+        let args = [
+            "--sample".into(),
+            "S".into(),
+            "--roh".into(),
+            d.path(ROH).display().to_string(),
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rc = og_summary::collect::group_c::roh::cli(&args, &mut out, &mut err);
+        (rc, String::from_utf8(err).unwrap())
+    };
+    for name in ["1", "22"] {
+        d.put(
+            ROH,
+            format!("RG\tS\t{name}\t20000001\t45000000\t25000000\t900\t50\n"),
+        );
+        let (rc, err) = summary(&d);
+        assert_ne!(rc, 0, "{name}");
+        assert!(
+            err.contains(&format!("has runs on chromosome {name}, not chr{name}")),
+            "{err}"
+        );
+        expect(section(&d.collect(), "roh"), "state", r#""unreadable""#);
+    }
+    for name in ["X", "MT", "23", "01", "GL000195.1"] {
+        d.put(
+            ROH,
+            format!("RG\tS\t{name}\t20000001\t45000000\t25000000\t900\t50\n"),
+        );
+        let (rc, err) = summary(&d);
+        assert_eq!(rc, 0, "{name}: {err}");
+        expect(section(&d.collect(), "roh"), "state", r#""ok""#);
+    }
+}
+
 #[test]
 fn roh_excludes_sex_chromosomes_and_masked_bands() {
     let d = Sample::new("masked-roh", "S");
