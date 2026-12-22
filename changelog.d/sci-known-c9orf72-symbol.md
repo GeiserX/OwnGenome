@@ -1,0 +1,1 @@
+- OwnHealth export: a ClinVar Pathogenic or Likely pathogenic hit in a gene whose official HGNC symbol has a lower-case "orf" (C9orf72, C19orf12, C12orf57, C14orf39, C10orf71) is now exported. Before, `og facts` took the symbol for an invalid one and left the finding out.
