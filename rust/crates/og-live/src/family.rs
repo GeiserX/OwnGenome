@@ -134,7 +134,7 @@ const IBD_KEYS: [&str; 9] = [
     "relatedness",
     "degree",
 ];
-const COUPLE_KEYS: [&str; 11] = [
+const COUPLE_KEYS: [&str; 13] = [
     "gene",
     "inheritance",
     "condition",
@@ -146,6 +146,8 @@ const COUPLE_KEYS: [&str; 11] = [
     "findings_b",
     "explanation",
     "genotype_model",
+    "cdna_check_a",
+    "cdna_check_b",
 ];
 /// GRCh38's chr1 to chr22 and chrX, which the painting of each child's
 /// stretches scales by (UCSC hg38 chrom.sizes).
