@@ -3958,24 +3958,50 @@ fn a_sex_specific_prs_says_who_it_was_built_for_and_what_chrx_lost() {
 }
 
 #[test]
-fn a_rare_apoe_e1_pair_keeps_its_genotype_without_an_effect_size_claim() {
+fn a_rare_apoe_e3r_pair_keeps_its_genotype_without_an_effect_size_claim() {
     let common =
         r#"{"rsid":"rs429358+rs7412","genotype":"e3/e4","status":"called","reading":"One e4."}"#;
     let sections = full_sections();
     assert!(sections.contains(common));
-    let rare = sections.replace(
-        common,
-        r#"{"rsid":"rs429358+rs7412","genotype":"e1/e4","status":"called","reading":"A pair with the rare e1 allele: not read."}"#,
-    );
-    let (b, _) = run("apoe-e1", &rare);
-    let apoe = fact(&b, "risk_marker", "APOE");
-    assert_eq!(apoe.len(), 1, "{:?}", facts(&b));
-    let apoe = apoe[0];
-    assert_eq!(st(apoe, &["value", "haplotype"]), "e1/e4");
-    assert_eq!(st(apoe, &["value", "alzheimer_risk"]), "not interpreted");
-    assert_eq!(st(apoe, &["evidence", "level"]), "E4", "{apoe:?}");
-    assert!(get(apoe, &["evidence", "pmids"]).is_none(), "{apoe:?}");
-    assert!(!st(apoe, &["evidence", "native"]).contains("effect size"));
+    // The pair's reading as step 42 writes it.
+    let rules = std::fs::read_to_string(repo().join("assets/genotype_rules.tsv")).unwrap();
+    let reading = rules
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|c| c.len() >= 5 && c[0] == "combination" && c[1] == "APOE" && c[2] == "e3r/e4")
+        .map(|c| c[4].to_owned())
+        .expect("the e3r/e4 reading");
+    // e3r is Arg112 with Cys158; summaries saved before the rename call it e1.
+    for pair in ["e3r/e4", "e3r/e2", "e3r/e3r", "e1/e4"] {
+        let rare = sections.replace(
+            common,
+            &format!(
+                r#"{{"rsid":"rs429358+rs7412","genotype":"{pair}","status":"called","reading":"{reading}"}}"#
+            ),
+        );
+        let (b, _) = run(&format!("apoe-{}", pair.replace('/', "-")), &rare);
+        let apoe = fact(&b, "risk_marker", "APOE");
+        assert_eq!(apoe.len(), 1, "{pair}: {:?}", facts(&b));
+        let apoe = apoe[0];
+        assert_eq!(st(apoe, &["value", "haplotype"]), pair);
+        assert_eq!(
+            st(apoe, &["value", "alzheimer_risk"]),
+            "not known: Farrer 1997 did not measure it"
+        );
+        assert!(
+            st(apoe, &["summary"]).contains("the risk is not known here"),
+            "{apoe:?}"
+        );
+        // Nothing in the fact reads as an all-clear; the same words as in
+        // rust/og/tests/genome_traits_report.rs.
+        let all = format!("{apoe:?}").to_lowercase();
+        for bad in ["no risk", "no alzheimer's risk", "not at risk"] {
+            assert!(!all.contains(bad), "{pair}: {bad:?} in {all}");
+        }
+        assert_eq!(st(apoe, &["evidence", "level"]), "E4", "{apoe:?}");
+        assert!(get(apoe, &["evidence", "pmids"]).is_none(), "{apoe:?}");
+        assert!(!st(apoe, &["evidence", "native"]).contains("effect size"));
+    }
 
     // A pair the studies evaluated keeps its cited evidence.
     let (b, _) = run("apoe-e3e4", &sections);
@@ -4257,7 +4283,7 @@ fn apoe_keeps_its_studies_and_their_limits_beside_the_odds_ratio() {
     // A reading that quotes an odds ratio, as step 42 writes it for e3/e4.
     let odds = full_sections().replace(
         r#""reading":"One e4.""#,
-        r#""reading":"One e4: odds of late-onset Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.""#,
+        r#""reading":"One e4: odds of Alzheimer's disease about 3.2 times those of e3/e3. A risk factor, not a diagnosis.""#,
     );
     let (b, _) = run("apoe-odds", &odds);
     let apoe = fact(&b, "risk_marker", "APOE")[0];
@@ -4269,6 +4295,7 @@ fn apoe_keeps_its_studies_and_their_limits_beside_the_odds_ratio() {
         "{summary}"
     );
     assert!(summary.contains("not a lifetime risk"), "{summary}");
+    assert_eq!(summary.matches("not a diagnosis").count(), 1, "{summary}");
     // A reading with no odds ratio carries the note in its limitations only.
     let (b, _) = run("apoe-plain", &full_sections());
     let apoe = fact(&b, "risk_marker", "APOE")[0];
