@@ -1,0 +1,1 @@
+- The Y-STR line in both reports and the live view counts the markers HipSTR's marker set has no region for (such as DYS439 and DYS447) apart from those short reads cannot call, and the Y-STR note names that reason.
