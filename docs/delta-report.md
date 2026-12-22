@@ -12,7 +12,7 @@ When you run the pipeline again on the same sample, for example after a ClinVar 
 2. Before it keeps that copy, `og run delta` (OwnGenome's Rust binary, run in `OG_IMAGE` on stock Ubuntu) compares the current `summary.json` and `run_manifest.tsv` with the newest folder in `history/` that holds a `summary.json`. A newer folder without one, from a copy that stopped half way, is passed over.
 3. It writes `${SAMPLE}/${SAMPLE}_delta.txt`, `${SAMPLE}_delta.html` and `${SAMPLE}_delta.json`, and prints the text version at the end of the script's output.
 
-The first run with no `history/` folder says there is no previous run and becomes the baseline. A run whose inputs and results match the previous one says "No change".
+The first run with no `history/` folder says there is no previous run and becomes the baseline. When nothing that the delta compares has changed, it says "No change in what this report compares" and names what that is.
 
 Runs made before this feature kept no history, so the first run after it has nothing to compare with.
 
@@ -29,7 +29,7 @@ The report needs `og` in `bin/.og/`, as steps 04, 05 and 07 do: `scripts/setup.s
 | Pharmacogenomics | Each CPIC gene's diplotype and phenotype (step 27), pypgx's CYP2D6 call (step 32) and the CYP2D6 consensus (step 36) |
 | Polygenic risk scores (step 25) | Scores added or dropped, and a percentile that moved by 5 points or more, or appeared or went away. A percentile ranks the score among one reference group, so a change of group is a change whatever the move, and each value shows its group (`80.0 (EUR) -> 80.0 (AMR)`). A smaller move within one group is left out |
 
-The other sections (structural variants, repeat expansions, HLA alleles, haplogroups, QC metrics) are compared only by whether they ran.
+The other sections (structural variants, repeat expansions, HLA alleles, haplogroups, QC metrics) are compared only by whether they ran. A changed result there does not appear in the delta, and the section gets no "New since" badge. Every delta against a previous run ends with this limit.
 
 For each change in a result, the delta's "why" names the changed inputs that feed that section, worded as a guess: `likely from changed inputs: VEP_CACHE_RELEASE 115 -> 116`. The delta knows which inputs changed and which inputs a section reads. It does not know that one of them caused the change, so a reason that names inputs always starts with "likely". The inputs it looks at: for ClinVar, the ClinVar file date and the fastp, aligner, DeepVariant, GATK and bcftools images; for CPSR, the PCGR image and data, the VEP image and cache, and DeepVariant; for pharmacogenomics, the PharmCAT, pypgx and Cyrius versions and the pypgx bundle (for the CPIC genes, DeepVariant and bcftools too); for PRS, the PGS headers, the pgsc_calc images and panel, plink2 and DeepVariant. A new pipeline commit counts for every section. When none of those changed, it says "the inputs this delta tracks for it are the same; the call itself differs". That line names no cause: an input the delta does not track can still have changed.
 

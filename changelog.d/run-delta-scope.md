@@ -1,0 +1,1 @@
+- The comparison with the previous run no longer says "the same results" when a result that it does not compare has changed, such as a repeat expansion or an HLA allele. It now says what it compared and what it did not.

@@ -962,6 +962,13 @@ fn field<'a>(d: &'a Obj, k: &str) -> &'a Value {
     d.get(k).unwrap_or(&NULL)
 }
 
+/// What [`compare`] looks at. Every delta names it, because a result outside
+/// this list can change without a line here.
+const COMPARED: &str = "the tracked inputs, which sections ran, ClinVar, the CPSR counts, \
+     pharmacogenomics and PRS (percentile moves under 5 points are left out)";
+const NOT_COMPARED: &str = "Other results, such as repeat expansions, structural variants, HLA alleles, \
+     mitochondrial results and quality control values, are not compared.";
+
 /// The text delta.
 pub(crate) fn render_text(d: &Obj) -> String {
     let sample = st(field(d, "sample"));
@@ -996,7 +1003,10 @@ pub(crate) fn render_text(d: &Obj) -> String {
         _ => &[],
     };
     if changes.is_empty() {
-        w.push("No change: the same inputs and the same results as the previous run.".into());
+        w.push(format!(
+            "No change in what this report compares: {COMPARED}."
+        ));
+        w.push(NOT_COMPARED.into());
         return w.join("\n") + "\n";
     }
     w.push(format!(
@@ -1024,6 +1034,9 @@ pub(crate) fn render_text(d: &Obj) -> String {
             w.push(format!("    why: {}", st(field(c, "why"))));
         }
     }
+    w.push(String::new());
+    w.push(format!("Compared: {COMPARED}."));
+    w.push(NOT_COMPARED.into());
     w.join("\n") + "\n"
 }
 
@@ -1065,10 +1078,9 @@ pub(crate) fn render_html(d: &Obj) -> String {
             _ => &[],
         };
         if changes.is_empty() {
-            body.push(
-                "<p>No change: the same inputs and the same results as the previous run.</p>"
-                    .into(),
-            );
+            body.push(format!(
+                "<p>No change in what this report compares: {COMPARED}. {NOT_COMPARED}</p>"
+            ));
         } else {
             body.push(format!(
                 "<p>New since {}: {} change(s).</p>",
@@ -1087,6 +1099,7 @@ pub(crate) fn render_html(d: &Obj) -> String {
                 body.push(format!("<tr>{cells}</tr>"));
             }
             body.push("</table>".into());
+            body.push(format!("<p>Compared: {COMPARED}. {NOT_COMPARED}</p>"));
         }
     }
     let style = "body{font-family:sans-serif;margin:2em;background:#111;color:#ddd}table{border-collapse:collapse}td,th{border:1px solid #444;padding:4px 8px;text-align:left;vertical-align:top}";
