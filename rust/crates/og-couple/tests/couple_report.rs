@@ -3805,9 +3805,17 @@ fn a_sex_check_file_with_several_samples_is_refused() {
         "{}",
         read(&md)
     );
+    // The sex reader skips a row of control spaces, so it is not a person.
+    let (rc, log, md) = screen("one-and-blank", &[woman, "\x1c\n"]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("WARNING: --sex-check"), "{log}");
+    assert!(!read(&md).contains("reads male from E"), "{}", read(&md));
+    // It also ends a line at a bare CR, so that starts another person.
+    let woman_cr = woman.replace('\n', "\r");
     for (name, rows, people) in [
         ("two", [woman, man], "holds 2 samples (E, U)"),
         ("two-turned", [man, woman], "holds 2 samples (U, E)"),
+        ("two-by-cr", [&woman_cr, man], "holds 2 samples (E, U)"),
     ] {
         let (rc, log, md) = screen(name, &rows);
         assert_ne!(rc, 0, "{log}");

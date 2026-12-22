@@ -103,6 +103,24 @@ clinvar_read_lock() {
 # status of $(cpath ...). run_in rejects it before starting an engine.
 CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'
 
+# indexcov_sex PED SAMPLE: the sex goleft indexcov reads, male, female or
+# unknown: PED coding (1 male, 2 female) under the header name 'sex'. Its rows
+# carry the BAM's names, so with several samples the row of SAMPLE is not known:
+# the file is refused, with their names.
+indexcov_sex() {
+  tr '\r' '\n' < "$1" | awk -F'\t' -v file="$1" -v sample="$2" '
+    /^[[:space:]]*$/ { next }
+    !head { head = 1; for (i = 1; i <= NF; i++) { h = $i; sub(/^#+/, "", h); if (h == "sex") c = i; if (h == "sample_id") id = i }; next }
+    { n++; who = who (n > 1 ? ", " : "") (id && $id != "" ? $id : "?"); s = c ? $c : "" }
+    END {
+      if (n > 1) {
+        printf "ERROR: %s holds %d samples (%s); this step needs the sex check of %s alone: run scripts/16-indexcov.sh %s\n", file, n, who, sample, sample > "/dev/stderr"
+        exit 1
+      }
+      print (s == 1 ? "male" : s == 2 ? "female" : "unknown")
+    }'
+}
+
 # cpath HOST_PATH: the path a container sees for a mounted host path.
 cpath() {
   local path=${1:-}

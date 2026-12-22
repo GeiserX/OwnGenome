@@ -41,9 +41,7 @@ if [ ! -s "$PED" ]; then
   echo "ERROR: no sex check for ${SAMPLE} (${PED}): run scripts/16-indexcov.sh ${SAMPLE} first; this step reads the sex it infers." >&2
   exit 1
 fi
-# goleft's .ped: sex in PED coding (1 male, 2 female) under the header name 'sex'.
-SEX=$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) { h = $i; sub(/^#/, "", h); if (h == "sex") c = i }; next }
-  c { s = $c } END { print (s == 1 ? "male" : s == 2 ? "female" : "unknown") }' "$PED")
+SEX=$(indexcov_sex "$PED" "$SAMPLE") || exit 1
 if [ "$SEX" != male ]; then
   echo "Step 45 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}); Y-STRs need a Y chromosome."
   # A table from an earlier run of this sample would reach the reports as current.
