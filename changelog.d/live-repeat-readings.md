@@ -1,0 +1,1 @@
+- The live page's repeat expansion card now prints the CFTR, UGT1A1 and 5-HTTLPR readings that the text and HTML reports print.

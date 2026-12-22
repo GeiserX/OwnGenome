@@ -1442,6 +1442,7 @@ fn source_findings(summary: &Summary, page: bool) -> Vec<Finding> {
     clinical::clinical_findings(summary, &mut rows);
     clinvar::findings(summary, page, &mut rows);
     sv::findings(summary, page, &mut rows);
+    clinical::region_findings(summary, &mut rows);
     clinical::family_findings(summary, &mut rows);
     pgx::findings(summary, &mut rows);
     qc::findings(summary, &mut rows);
