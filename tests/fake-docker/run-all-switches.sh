@@ -42,7 +42,7 @@ A="${G}/sample1/aligned/sample1_sorted.bam" B="${G}/sample1/aligned_bwamem2/samp
 
 # A plain run uses the default caps and has none of the switch flags.
 run_expect 0 plain env BENCHMARK=true "${SCRIPTS}/run-all.sh" sample1 male
-has_args --max_cpus "$(host_cpus)" --max_memory "$(default_nextflow_mem_gb).GB"
+has_args --max_cpus "$(host_cpus)" --max_memory "$(host_mem_gb).GB"
 for f in --skip_trim --intervals; do lacks_arg "$f" "without its switch"; done
 [ "$(row)" = "sample1,,,${A},${A}.bai,,,male" ] || fail "plain run row: $(row)"
 output_has plain '^  benchmark-variants skipped \(only one caller VCF'
