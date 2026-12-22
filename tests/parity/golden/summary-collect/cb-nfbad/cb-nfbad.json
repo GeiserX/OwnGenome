@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-19 23:00 UTC",
+ "generated_utc": "2026-12-22 15:10 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -244,7 +244,8 @@
      "source": null,
      "note": "no VEP output (step 13) in this folder",
      "common_af": 0.01
-    }
+    },
+    "cdna_unread": "no read-check table: the check failed, or an older step 06 made the hits"
    }
   },
   "carrier": {
@@ -269,6 +270,8 @@
       "dp": null,
       "low_confidence": true,
       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Biotinidase deficiency",
       "kind": "hypomorph",
@@ -297,6 +300,8 @@
       "gq": 50,
       "dp": 30,
       "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "MUTYH-related polyposis",
       "genotype": "unknown",
@@ -316,6 +321,8 @@
       "gq": 99,
       "dp": 40,
       "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Symptomatic form of HFE-related hemochromatosis",
       "genotype": "unknown",
@@ -335,6 +342,8 @@
       "gq": 15,
       "dp": 30,
       "low_confidence": true,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Cystic fibrosis",
       "genotype": "unknown",
@@ -354,6 +363,8 @@
       "gq": 40,
       "dp": 5,
       "low_confidence": true,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Nonsyndromic hearing loss, recessive (DFNB1A)",
       "combined_allele": "combined allele of chr13:20189473 C>T + chr13:20189475 G>A",
@@ -374,6 +385,8 @@
       "gq": 60,
       "dp": 35,
       "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Fanconi anemia",
       "dominant": "AD",
@@ -396,6 +409,8 @@
       "dp": null,
       "low_confidence": true,
       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "XL",
       "condition": "Fabry disease",
       "dominant": "XLD",
@@ -411,6 +426,8 @@
       "gq": 45,
       "dp": 31,
       "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Alpha-thalassemia",
       "genotype": "unknown",
@@ -430,6 +447,8 @@
       "gq": 45,
       "dp": 31,
       "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
       "inheritance": "AR",
       "condition": "Spinal muscular atrophy",
       "genotype": "unknown",
@@ -442,6 +461,123 @@
       }
      }
     ]
+   }
+  },
+  "acmg_sf": {
+   "title": "ACMG secondary findings",
+   "step": "06",
+   "state": "ok",
+   "source": "clinvar/S_clinvar_hits.vcf",
+   "file_date": "2021-03-04 05:06 UTC",
+   "note": null,
+   "data": {
+    "version": "ACMG SF v3.3",
+    "genes_on_list": 84,
+    "rules": "assets/acmg_sf.tsv",
+    "clinvar_hits": [
+     {
+      "gene": "BRCA1",
+      "variant": "chr17:43057100 C>T",
+      "significance": "Pathogenic",
+      "stars": 3,
+      "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
+      "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
+      "acmg_phenotype": "hereditary breast and ovarian cancer",
+      "genotype": "unknown",
+      "interpretation": "result unclear; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 4,
+       "outcome": "unclear",
+       "witness": []
+      },
+      "rule": "All P and LP",
+      "rule_note": null,
+      "severity": null
+     }
+    ],
+    "clinvar_checked": true,
+    "high_impact": [],
+    "high_impact_checked": false,
+    "high_impact_rare": 0,
+    "high_impact_weak": 0,
+    "high_impact_frequency_unknown": 0,
+    "structural": [],
+    "structural_checked": false,
+    "structural_note": null,
+    "not_reported": [
+     {
+      "gene": "MUTYH",
+      "variant": "chr1:45331556 C>T",
+      "significance": "Pathogenic",
+      "stars": 2,
+      "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
+      "acmg_phenotype": "MUTYH-associated polyposis",
+      "genotype": "unknown",
+      "interpretation": "result unclear; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 4,
+       "outcome": "unclear",
+       "witness": []
+      },
+      "source": "ClinVar",
+      "reason": "result unclear; confirm with clinical testing"
+     },
+     {
+      "gene": "HFE",
+      "variant": "chr6:26092913 G>A",
+      "significance": "Pathogenic",
+      "stars": 3,
+      "low_confidence": false,
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
+      "acmg_phenotype": "hereditary hemochromatosis",
+      "genotype": "unknown",
+      "interpretation": "result unclear; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 4,
+       "outcome": "unclear",
+       "witness": []
+      },
+      "source": "ClinVar",
+      "reason": "result unclear; confirm with clinical testing"
+     },
+     {
+      "gene": "BTD",
+      "variant": "chr3:15645186 G>C",
+      "significance": "Pathogenic/Likely pathogenic",
+      "stars": 1,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
+      "severity": "hypomorph",
+      "acmg_phenotype": "biotinidase deficiency",
+      "genotype": "unknown",
+      "source": "ClinVar",
+      "reason": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele"
+     },
+     {
+      "gene": "GLA",
+      "variant": "chrX:101398000 C>T",
+      "significance": "Pathogenic",
+      "stars": 0,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+      "cdna_check": "not_checked",
+      "cdna_note": "no read-check table: the check failed, or an older step 06 made the hits",
+      "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
+      "acmg_phenotype": "Fabry disease",
+      "genotype": "unknown",
+      "source": "ClinVar",
+      "reason": "No genotype quality or read depth. Confirm with clinical testing"
+     }
+    ],
+    "two_hit_note": null,
+    "high_impact_note": "Rare HIGH-impact variants were not screened: step 23's clinical VCF cannot be read: S_clinical.vcf.gz: Compressed file ended before the end-of-stream marker was reached. This card holds the ClinVar P/LP hits and the class 4 and 5 structural variants only, so it can miss a predicted loss-of-function variant that is not in ClinVar, alone or as the second hit of a recessive gene."
    }
   },
   "pharmcat": {

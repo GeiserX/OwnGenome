@@ -411,6 +411,77 @@ fn a_hit_the_cdna_check_flags_is_low_and_never_a_carrier_fact() {
     );
 }
 
+/// Every ClinVar fact says whether step 06 checked its reads. Only an explicit
+/// `clear` is a checked hit, and the state changes nothing else of the fact.
+#[test]
+fn a_clinvar_fact_says_whether_its_reads_were_checked() {
+    let clean = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let clear = r#""cdna":{"check":"clear","note":"","construct":null},"#;
+    let no_bam = r#""cdna":{"check":"not_checked","note":"no BAM","construct":null},"#;
+    let unknown = r#""cdna":{"check":"checked","note":"","construct":null},"#;
+    let flagged = r#""cdna":{"check":"flagged","note":"check the reads","construct":null},"#;
+    let none = "the summary holds no read check of this hit";
+    let unread = "the read-check table cannot be read";
+    let schema_text =
+        std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+    let schema = json::loads(&schema_text).unwrap();
+    let mut facts_without = Vec::new();
+    for (index, (cdna, section, status, reason)) in [
+        (clear, "", "clear", None),
+        (no_bam, "", "not_checked", Some("no BAM")),
+        (unknown, "", "not_checked", Some(none)),
+        ("", "", "not_checked", Some(none)),
+        ("", unread, "not_checked", Some(unread)),
+        (flagged, "", "flagged", Some("check the reads")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let h = clean.replacen(
+            "\"clinvar_condition\"",
+            &format!("{cdna}\"clinvar_condition\""),
+            1,
+        );
+        let mut sections = full_sections().replacen(&clean, &h, 1);
+        if !section.is_empty() {
+            let with = sections.replacen(
+                "\"hits\":[",
+                &format!("\"cdna_unread\":\"{section}\",\"hits\":["),
+                1,
+            );
+            assert_ne!(with, sections);
+            sections = with;
+        }
+        let (b, _) = run(&format!("read-check-{index}"), &sections);
+        // OwnHealth's own schema takes the file in every state, under the
+        // same version: v1 lets a producer add an optional field.
+        assert_eq!(st(&b.doc, &["schema"]), "ownhealth.genome-facts/v1");
+        assert_eq!(
+            og_dev::schema::validate(&schema, &b.doc).unwrap(),
+            Vec::<String>::new()
+        );
+        let mut f = facts(&b)
+            .iter()
+            .find(|f| {
+                st(f, &["gene"]) == "CFTR"
+                    && get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(117_300_000))
+            })
+            .cloned()
+            .expect("the CFTR het fact");
+        assert_eq!(st(&f, &["read_check", "status"]), status, "{index}");
+        let given = get(&f, &["read_check", "reason"]).map(|_| st(&f, &["read_check", "reason"]));
+        assert_eq!(given, reason, "{index}");
+        if status != "flagged" {
+            let Value::Object(m) = &mut f else {
+                panic!("{f:?}")
+            };
+            m.shift_remove("read_check");
+            facts_without.push(f);
+        }
+    }
+    assert!(facts_without.windows(2).all(|w| w[0] == w[1]));
+}
+
 /// The evidence levels docs/ownhealth.md names: a ClinVar hit with 0
 /// review stars (no assertion criteria) is E3, and a PharmCAT call in a
 /// gene with no CPIC guideline (CYP3A4) is E2.
@@ -1844,7 +1915,7 @@ fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
         .zip(["HBB test site", ""])
         .map(|(pos, construct)| {
             let cdna = if construct.is_empty() {
-                r#"{"check":"clear","note":"","construct":null}"#.to_owned()
+                r#"{"check":"not_checked","note":"no BAM","construct":null}"#.to_owned()
             } else {
                 format!(r#"{{"check":"clear","note":"","construct":"{construct}"}}"#)
             };
@@ -1887,6 +1958,9 @@ fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
         basis.contains("a known lab-construct site (HBB test site)"),
         "{basis}"
     );
+    // One variant is clear and the other not checked: the pair is not checked.
+    assert_eq!(st(facts[0], &["read_check", "status"]), "not_checked");
+    assert_eq!(st(facts[0], &["read_check", "reason"]), "no BAM");
 }
 
 #[test]
