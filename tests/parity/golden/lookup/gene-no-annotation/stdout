@@ -33,3 +33,4 @@
     - gene=GENEA, diplotype=*1/*18, score=1.8, ok=True
     - gene=GENEA, diplotype=*1/*19, score=1.9000000000000001, ok=False
     - ... and 3 more in many/table.tsv
+  not read: ClinVar screen (step 06, missing)

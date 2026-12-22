@@ -40,3 +40,4 @@
     - ... and 3 more in many/table.tsv
   Prose (step None):
     - gene=SMN exon 7-8 deletion (GENEZ), rsids=rs1001,x
+  not read: ClinVar screen (step 06, missing)
