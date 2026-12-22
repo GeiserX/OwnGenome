@@ -2255,6 +2255,47 @@ fn a_screen_says_moderate_cyp3a_inhibitors_were_not_checked() {
     assert!(sec.contains(note), "{sec}");
 }
 
+/// `--inhibitors` can name a table with moderate CYP3A inhibitors, or with
+/// none: the scope line says what that table let the screen check.
+#[test]
+fn the_cyp3a_scope_line_follows_the_table_that_was_read() {
+    let work = Scratch::new("cyp3a-scope");
+    let shipped = fs::read_to_string(inhibitors()).unwrap();
+    let mut row = vec!["diltiazem", "CYP3A4", "moderate", "-"];
+    row.resize(table_rows(&inhibitors()).0.len(), "test");
+    let moderate = work.file(
+        "moderate.tsv",
+        &format!("{}\n{}\n", shipped.trim_end(), row.join("\t")),
+    );
+    let none: String = shipped
+        .lines()
+        .filter(|l| l.starts_with('#') || !l.contains("\tCYP3A"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let none = work.file("none.tsv", &none);
+    let run = |name: &str, table: String| {
+        let r = run_report(
+            &work,
+            name,
+            &pheno_report(Some("2.0")),
+            &meds_with("diltiazem\n", table),
+        );
+        section(&r.rec).to_owned()
+    };
+    let sec = run("SCOPEMODERATE", moderate);
+    assert!(
+        sec.contains("checked only for the CYP3A inhibitors in the table (moderate, strong)."),
+        "{sec}"
+    );
+    assert!(!sec.contains("strong inhibitors only"), "{sec}");
+    let sec = run("SCOPENONE", none);
+    assert!(
+        sec.contains("The table lists no CYP3A inhibitor: CYP3A4 and CYP3A5 were not checked."),
+        "{sec}"
+    );
+    assert!(!sec.contains("strong inhibitors only"), "{sec}");
+}
+
 // --- 9. disease-variant contraindications ------------------------------------------
 
 const HITS_HEADER: &str = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tgq\tdp\tlow_confidence\tconfirmation\n";

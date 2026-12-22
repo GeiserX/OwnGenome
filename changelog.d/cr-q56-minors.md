@@ -1,0 +1,4 @@
+- `og lookup` labels a gene's calls that failed the caller's filter like every other call: one that also failed its own sample filter is no usable call, and one on chrM is an mtDNA call, not heterozygous or homozygous.
+- The medication screen says which CYP3A inhibitors it checked from the table it read, so a table given with `--inhibitors` that lists moderate inhibitors is no longer described as strong ones only.
+- On the secondary-findings card, a HIGH-impact record from a genotyping array keeps the cDNA read check's reason and read counts beside the array reason, and a last-exon record listed apart keeps its mark.
+- A run limited to intervals no longer reads its longest run of homozygosity as a sign of recent shared ancestry: the run can span gaps that were not sampled.
