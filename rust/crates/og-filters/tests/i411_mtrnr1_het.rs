@@ -177,3 +177,191 @@ fn conflicting_evidence_at_the_same_site_still_withholds_the_call() {
         assert!(lines.iter().any(|l| l.starts_with("held back:")));
     }
 }
+
+/// The calls of one multi-allelic chrM record, read from a file: `alts` with
+/// each ALT's own filter status and AF.
+fn site(pos: i128, r: &str, alts: &str, status: &str, af: &str) -> Vec<Rec> {
+    let dir = std::env::temp_dir().join(format!(
+        "og-mtrnr1-site-{}-{pos}-{}",
+        std::process::id(),
+        format!("{alts}{status}{af}").replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("chrM.vcf");
+    std::fs::write(
+        &path,
+        format!(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chrM\t{pos}\t.\t{r}\t{alts}\t.\tPASS\tAS_FilterStatus={status}\tGT:AF\t0/1/2:{af}\n"
+        ),
+    )
+    .unwrap();
+    let (recs, _) = og_filters::mito::read_chrm(path.to_str().unwrap()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    recs
+}
+
+#[test]
+fn a_filtered_trace_at_its_site_does_not_hide_an_increased_risk_allele() {
+    // Before and after the named allele in the record, at both sites, and
+    // just under the floor.
+    for (pos, r, alts, status, af, name, other) in [
+        (
+            1555,
+            "A",
+            "C,G",
+            "weak_evidence|SITE",
+            "0.01,0.98",
+            "m.1555A>G",
+            "A>C AF 0.010",
+        ),
+        (
+            1555,
+            "A",
+            "G,C",
+            "SITE|weak_evidence",
+            "0.98,0.01",
+            "m.1555A>G",
+            "A>C AF 0.010",
+        ),
+        (
+            1555,
+            "A",
+            "G,C",
+            "SITE|weak_evidence",
+            "0.60,0.049",
+            "m.1555A>G",
+            "A>C AF 0.049",
+        ),
+        (
+            1494,
+            "C",
+            "A,T",
+            "weak_evidence|SITE",
+            "0.01,0.98",
+            "m.1494C>T",
+            "C>A AF 0.010",
+        ),
+        (
+            1494,
+            "C",
+            "T,A",
+            "SITE|weak_evidence",
+            "0.98,0.01",
+            "m.1494C>T",
+            "C>A AF 0.010",
+        ),
+    ] {
+        let (call, lines) = run(&site(pos, r, alts, status, af));
+        assert_eq!(call.as_deref(), Some(name), "{alts} {af}: {lines:?}");
+        assert!(
+            lines[0].starts_with(&format!(
+                "MT-RNR1 {name} passed to PharmCAT as an outside call"
+            )),
+            "{lines:?}"
+        );
+        // The log still names the filtered change.
+        assert_eq!(
+            lines[1..],
+            [format!(
+                "not passed: unnamed MT-RNR1 change (chrM:{pos} {other}) is filtered (weak_evidence)"
+            )],
+            "{alts} {af}"
+        );
+    }
+    // The same two changes as two records, in either order.
+    let mut filtered = rec(1555, "A", "C", 0.01);
+    filtered.filter = "weak_evidence".into();
+    let named = rec(1555, "A", "G", 0.98);
+    for recs in [[filtered.clone(), named.clone()], [named, filtered]] {
+        let (call, lines) = run(&recs);
+        assert_eq!(call.as_deref(), Some("m.1555A>G"), "{lines:?}");
+    }
+}
+
+#[test]
+fn a_filtered_change_at_the_floor_or_without_an_af_holds_the_allele_back_and_says_so() {
+    for (af, shown) in [
+        ("0.98,0.05", "A>C AF 0.050"),
+        ("0.60,0.30", "A>C AF 0.300"),
+        ("0.98,.", "A>C (no AF)"),
+        ("0.98,nan", "A>C AF nan"),
+    ] {
+        let (call, lines) = run(&site(1555, "A", "G,C", "SITE|weak_evidence", af));
+        assert_eq!(call, None, "{af}: {lines:?}");
+        assert_eq!(
+            lines[0],
+            format!(
+                "m.1555A>G passed but is held back: unnamed MT-RNR1 change (chrM:1555 {shown}) is filtered (weak_evidence)"
+            ),
+            "{af}"
+        );
+    }
+}
+
+#[test]
+fn a_filtered_trace_lets_nothing_else_through() {
+    // The named allele itself filtered, unresolved, below the floor or
+    // without an AF is no call, as without the filtered change beside it.
+    for (status, af, why) in [
+        (
+            "weak_evidence|base_qual",
+            "0.01,0.60",
+            "is filtered (base_qual)",
+        ),
+        (
+            "weak_evidence|",
+            "0.01,0.60",
+            "has an unresolved allele filter status",
+        ),
+        (
+            "weak_evidence|SITE",
+            "0.01,0.04",
+            "is below the detection floor",
+        ),
+        ("weak_evidence|SITE", "0.01,.", "has no allele fraction"),
+    ] {
+        let (call, lines) = run(&site(1555, "A", "C,G", status, af));
+        assert_eq!(call, None, "{status} {af}: {lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("held back: m.1555A>G") && l.contains(why)),
+            "{status} {af}: {lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("passed but is held back")));
+    }
+    // An unnamed change that passed, or whose own status is unknown, still
+    // conflicts with the named allele at its site.
+    for status in ["SITE|SITE", "|SITE"] {
+        let (call, lines) = run(&site(1555, "A", "C,G", status, "0.30,0.60"));
+        assert_eq!(call, None, "{status}: {lines:?}");
+        assert!(
+            lines[0].starts_with("m.1555A>G passed but is held back: "),
+            "{lines:?}"
+        );
+    }
+    // A third change that passed blocks too, and only it is the reason.
+    let (call, lines) = run(&site(
+        1555,
+        "A",
+        "C,G,T",
+        "weak_evidence|SITE|SITE",
+        "0.01,0.60,0.20",
+    ));
+    assert_eq!(call, None, "{lines:?}");
+    assert!(
+        lines[0].contains("chrM:1555 A>T") && !lines[0].contains("A>C"),
+        "{lines:?}"
+    );
+    // A named allele that is not increased-risk, and Reference, still need
+    // every position settled.
+    let (call, lines) = run(&site(827, "A", "C,G", "weak_evidence|SITE", "0.01,0.99"));
+    assert_eq!(call, None, "{lines:?}");
+    assert!(
+        lines[0].starts_with("m.827A>G passed but is held back: "),
+        "{lines:?}"
+    );
+    let (call, lines) = run(&site(1555, "A", "C", "weak_evidence", "0.01"));
+    assert_eq!(call, None, "{lines:?}");
+}
