@@ -210,6 +210,15 @@ for copy in own-original norm-original own-ours norm-ours; do
   [ -s "${copy}.vcf.gz.tbi" ] || fail "${copy}: no index"
   bcftools view --no-version "${copy}.vcf.gz" | diff want.vcf - || fail "${copy}: does not read as the original"
 done
+# A file with no index may hold its records in any order: its reader goes
+# through it whole. Its copy has the records in that order, and no index.
+awk '/^#/ { print; next } { r[++n] = $0 } END { while (n) print r[n--] }' ours.vcf |
+  bcftools view --no-version -Oz -o unsorted.vcf.gz - 2> /dev/null
+bash "$CHECK" own-names unsorted.vcf.gz own-unsorted.vcf.gz tbi 2> unsorted.err || fail "a file without an index and out of order was refused: $(cat unsorted.err)"
+grep -q 'has no index and is read whole' unsorted.err || fail "the copy without an index is not named: $(cat unsorted.err)"
+{ [ ! -e own-unsorted.vcf.gz.tbi ] && [ ! -e own-unsorted.vcf.gz.csi ]; } || fail "a copy out of order has an index"
+[ "$(bcftools query -f '%POS\n' own-unsorted.vcf.gz | paste -sd ' ' -)" = '300 200 100' ] || fail "the copy lost or moved a record"
+diff <(sort want.vcf) <(bcftools view --no-version own-unsorted.vcf.gz | sort) || fail "the copy out of order does not hold the original's lines"
 # Renaming a contig and leaving out the names happen in one copy.
 sed 's/chr1/1/g' ours.vcf | bcftools view --no-version -Oz -o alias.vcf.gz - 2> /dev/null
 bcftools index -t alias.vcf.gz
