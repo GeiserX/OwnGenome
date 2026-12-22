@@ -218,7 +218,7 @@ pub const YSTR_NOTE: &str = "Repeat counts read from the genome with HipSTR, in 
     lab sizes the whole amplified fragment, so an insertion or deletion beside the repeat \
     changes the lab's value but not this count (a published DYS533 allele of 11 repeats \
     with such an insertion reads 14.1 in a lab). Compare with a known result before \
-    trusting a difference. Multi-copy markers and repeats longer than the reads are not called. Every \
+    trusting a difference. Multi-copy markers, repeats longer than the reads and markers with no region in HipSTR's marker set are not called. Every \
     marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; \
     y_str/<sample>_y_str.csv is the same list for a spreadsheet.";
 pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that define each antigen, not typed from blood. \
