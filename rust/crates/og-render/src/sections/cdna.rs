@@ -51,6 +51,19 @@ pub fn cdna_text(h: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
+/// A read-check table that is there but cannot be used: said once for the
+/// section, so a damaged file does not look like a check that never ran
+/// (no table) or like a check that flagged nothing.
+pub fn damaged_table(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    let why = match d.opt("cdna_unread")? {
+        Some(why) if d.has("cdna_flagged") => why.text()?,
+        _ => return Ok(None),
+    };
+    Ok(Some(format!(
+        "cDNA read check: {why}. A hit without a flag was not checked. Run step 06 again."
+    )))
+}
+
 /// The hits at a known lab-construct site below the first `shown`: both
 /// reports print them too, so every hit the overview counts has a row.
 pub fn construct_past_cap<'a>(hits: &[D<'a>], shown: usize) -> Result<Vec<D<'a>>, Malformed> {

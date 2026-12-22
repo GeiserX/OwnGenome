@@ -10,6 +10,7 @@
 //! tier of the clinical section and the carrier list), so it is read once
 //! ([`HitsVcf`]) and each section parses the rows it needs.
 
+use super::cdna_check::{Cdna, CdnaCheck};
 use super::model::{obj, opt_s};
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
@@ -79,12 +80,20 @@ const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
 // Marks a record whose allele step 06's cDNA read check flagged, on the
 // copy of the hits the ACMG and carrier collectors read.
 const CDNA_ROW: &str = "PGP_OWNGENOME_CDNA_FLAGGED";
+// The state of the same check for every record of that copy: `clear`,
+// `flagged`, or `not_checked` and why.
+const CDNA_STATE: &str = "PGP_OWNGENOME_CDNA_STATE";
 
 /// Drop our own marks from a record read from a file. No step writes them:
 /// one that is there came with the user's VCF, and says nothing about its
 /// reads or its source.
 fn drop_own_marks(info: &mut String) {
-    let ours = |item: &&str| matches!(item.split('=').next(), Some(ARRAY_ROW | CDNA_ROW));
+    let ours = |item: &&str| {
+        matches!(
+            item.split('=').next(),
+            Some(ARRAY_ROW | CDNA_ROW | CDNA_STATE)
+        )
+    };
     if info.split(';').any(|item| ours(&item)) {
         let kept: Vec<&str> = info.split(';').filter(|item| !ours(item)).collect();
         *info = if kept.is_empty() {
@@ -237,6 +246,9 @@ pub struct Hit {
     /// ACMG and carrier collectors read. It is kept whatever other reason
     /// holds the call (a missing GQ and DP, say); see [`Hit::evidence`].
     pub cdna_review: Option<String>,
+    /// What the cDNA read check says of the hit, on that same copy. The rows
+    /// of the ACMG and carrier cards carry it (`Hit::put_cdna_state`).
+    pub cdna_state: Option<Cdna>,
     pub frequency: Option<Frequency>,
     pub cdna: Option<Value>,
     /// The conditions ClinVar names for the allele; `None` when the record
@@ -410,6 +422,15 @@ impl Hit {
                 .and_then(cdna_review)
                 .unwrap_or_else(|| CDNA_REVIEW.to_owned())
         });
+        let cdna_state = r[7]
+            .split(';')
+            .filter(|_| marked)
+            .find_map(|item| item.strip_prefix(CDNA_STATE)?.strip_prefix('='))
+            .map(|state| match state.split_once(':') {
+                Some((_, why)) => Cdna::NotChecked(why.to_owned()),
+                None if state == Cdna::Clear.code() => Cdna::Clear,
+                None => Cdna::Flagged,
+            });
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -437,6 +458,7 @@ impl Hit {
                 || dp.is_some_and(|v| v < floor.dp),
             call_evidence,
             cdna_review,
+            cdna_state,
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
@@ -451,6 +473,16 @@ impl Hit {
             (Some(text), None | Some(CDNA_REVIEW)) => Some(text.clone()),
             (Some(text), Some(reason)) => Some(with_cdna_reason(reason, text)),
             (None, reason) => reason.map(str::to_owned),
+        }
+    }
+
+    /// Puts what the cDNA read check says of the hit on a card's row. A row
+    /// without the field was not checked: only `clear` says it was.
+    pub(super) fn put_cdna_state(state: Option<&Cdna>, row: &mut IndexMap<String, Value>) {
+        let Some(state) = state else { return };
+        row.insert("cdna_check".into(), Value::Str(state.code().into()));
+        if let Some(why) = state.why() {
+            row.insert("cdna_note".into(), Value::Str(why.to_owned()));
         }
     }
 
@@ -589,46 +621,55 @@ pub fn cdna_checks(path: &str) -> Result<HashMap<CdnaKey, Value>, String> {
     Ok(out)
 }
 
-/// The hits with each record the cDNA read check flagged marked, so the
-/// ACMG and carrier collectors hold it for review. `None` without a check
-/// table or when the hits or the table cannot be read (the ClinVar section
-/// gives that note).
+/// The hits with what the cDNA read check says of each record, so the ACMG
+/// and carrier collectors show it, and hold a flagged one for review. `None`
+/// when the hits cannot be read.
 pub(super) fn with_cdna_flags(
     hits: &HitsVcf,
     side: &dyn Fn(&str) -> Option<(String, String)>,
     s: &str,
 ) -> Option<HitsVcf> {
-    let (p, _) = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv"))?;
-    let table = cdna_checks(&p).ok()?;
+    let path = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv")).map(|(p, _)| p);
+    let checks = path
+        .as_deref()
+        .map_or_else(CdnaCheck::missing, CdnaCheck::read);
+    let table = path.and_then(|p| cdna_checks(&p).ok()).unwrap_or_default();
     let (floor, recs) = hits.read.as_ref().ok()?;
     let mut recs = recs.clone();
     for r in &mut recs {
-        let flagged = if r.len() > 7 {
-            text::pos(r)
-                .ok()
-                .and_then(|pos| table.get(&cdna_key(&r[0], pos, &r[3], &r[4])))
-                .filter(|check| check_word(check) == Some("flagged"))
-        } else {
-            None
-        };
-        if let Some(check) = flagged {
+        if r.len() < 8 {
+            continue;
+        }
+        let Ok(pos) = text::pos(r) else { continue };
+        let state = checks.of(&(r[0].clone(), pos, r[3].clone(), r[4].clone()));
+        let mut marks = Vec::new();
+        if state == Cdna::Flagged {
             // The read counts go with the mark, so the hold can give them.
+            let check = table.get(&cdna_key(&r[0], pos, &r[3], &r[4]));
             let count = |k: &str| match check {
-                Value::Object(m) => match m.get(k) {
+                Some(Value::Object(m)) => match m.get(k) {
                     Some(Value::Int(n)) => n.to_string(),
                     _ => ".".to_owned(),
                 },
                 _ => ".".to_owned(),
             };
             let counts = ["alt_clipped", "alt_reads", "ref_clipped", "ref_reads"].map(count);
-            let info = &mut r[7];
-            if info.as_str() == "." {
-                info.clear();
-            } else if !info.is_empty() {
-                info.push(';');
-            }
-            info.push_str(&format!("{CDNA_ROW}={}", counts.join(",")));
+            marks.push(format!("{CDNA_ROW}={}", counts.join(",")));
         }
+        // `;` ends an INFO item.
+        let why = state.why().map(|why| format!(":{}", why.replace(';', ",")));
+        marks.push(format!(
+            "{CDNA_STATE}={}{}",
+            state.code(),
+            why.unwrap_or_default()
+        ));
+        let info = &mut r[7];
+        if info.as_str() == "." {
+            info.clear();
+        } else if !info.is_empty() {
+            info.push(';');
+        }
+        info.push_str(&marks.join(";"));
     }
     Some(HitsVcf {
         path: hits.path.clone(),
@@ -636,6 +677,9 @@ pub(super) fn with_cdna_flags(
         read: Ok((*floor, recs)),
     })
 }
+
+/// The words of a flagged row that gives none.
+const CDNA_FLAG_NOTE: &str = "possible cDNA/transgene contamination: check the reads";
 
 /// The check of a variant the table does not hold.
 pub fn not_in_table() -> Value {
@@ -1077,6 +1121,8 @@ pub struct ClinVar {
     pub floor: Floor,
     pub frequency: FrequencySource,
     pub cdna: bool,
+    /// Why no hit was checked: the read-check table is missing or cannot be used.
+    pub cdna_unread: Option<&'static str>,
     pub cdna_scan: Option<Value>,
     pub deep_intronic: Option<Value>,
     /// Step 06's conflicting records some labs call pathogenic, when it
@@ -1118,18 +1164,34 @@ impl ClinVar {
                 .then_with(|| a.pos.cmp(&b.pos))
         });
         let frequency = frequencies(side, s, &mut rows, index);
-        let mut cdna = false;
-        if let Some((p, _)) = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv")) {
-            let table = cdna_checks(&p)?;
+        let check_at = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv")).map(|(p, _)| p);
+        let checks = check_at
+            .as_deref()
+            .map_or_else(CdnaCheck::missing, CdnaCheck::read);
+        let cdna = check_at.is_some();
+        // A table that cannot be read takes no hit away: they are not checked.
+        // A table that is there but cannot be used is said even with no hits.
+        let cdna_unread = checks.unread().filter(|_| cdna || !rows.is_empty());
+        if let Some(p) = check_at {
+            let table = cdna_checks(&p).unwrap_or_default();
             for x in &mut rows {
-                x.cdna = Some(
-                    table
-                        .get(&cdna_key(&x.chrom, x.pos, &x.reference, &x.alt))
-                        .cloned()
-                        .unwrap_or_else(not_in_table),
-                );
+                let mut check = table
+                    .get(&cdna_key(&x.chrom, x.pos, &x.reference, &x.alt))
+                    .cloned()
+                    .unwrap_or_else(not_in_table);
+                // One rule for every reader: a row cut short, a word step 06
+                // does not write and a second, more doubtful row are not clear.
+                // A table that cannot be used gives its own reason, not "no row".
+                let state = checks.of(&x.key());
+                if (cdna_unread.is_some() || check_word(&check) != Some(state.code()))
+                    && let Value::Object(m) = &mut check
+                {
+                    m.insert("check".into(), Value::Str(state.code().into()));
+                    let note = state.why().unwrap_or(CDNA_FLAG_NOTE);
+                    m.insert("note".into(), Value::Str(note.to_owned()));
+                }
+                x.cdna = Some(check);
             }
-            cdna = true;
         }
         let cdna_scan = match side(&format!("clinvar/{s}_clinvar_cdna_scan.tsv")) {
             Some((p, _)) => Some(cdna_scan(&p)?),
@@ -1148,6 +1210,7 @@ impl ClinVar {
             floor,
             frequency,
             cdna,
+            cdna_unread,
             cdna_scan,
             deep_intronic,
             conflicting,
@@ -1200,6 +1263,9 @@ impl ClinVar {
                 "construct_sites".into(),
                 Value::Int(checks.iter().filter(|c| has_construct(c)).count() as i128),
             );
+        }
+        if let Some(why) = self.cdna_unread {
+            m.insert("cdna_unread".into(), Value::Str(why.to_owned()));
         }
         if let Some(v) = &self.cdna_scan {
             m.insert("cdna_scan".into(), v.clone());
@@ -1384,6 +1450,17 @@ mod tests {
             // Control: the same mark on a record the collector marked holds it.
             let ours = Hit::parse(&row(&mark), Floor::default()).unwrap();
             assert!(ours.low_confidence && ours.cdna_review.is_some(), "{mark}");
+        }
+        for (state, want) in [
+            ("clear", Cdna::Clear),
+            ("flagged", Cdna::Flagged),
+            ("not_checked:no BAM", Cdna::NotChecked("no BAM".into())),
+        ] {
+            let mark = format!("{CDNA_STATE}={state};");
+            let raw = Hit::parse_with_source(&row(&mark), Floor::default(), false).unwrap();
+            assert_eq!(raw, plain, "{mark}");
+            let ours = Hit::parse(&row(&mark), Floor::default()).unwrap();
+            assert_eq!(ours.cdna_state, Some(want), "{mark}");
         }
     }
 

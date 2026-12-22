@@ -52,8 +52,8 @@ HITS+="chr2\t200\t11\tA\tG\t.\tPASS\n"
 
 CDNA='chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\n'
 CDNA+='chr1\t45331556\tC\tT\t12\t6\t10\t0\tflagged\tpossible cDNA/transgene contamination: check the reads\tyes\n'
-CDNA+='chr6\t26092913\tG\tA\t20\t0\t20\t0\tclean\t\t\n'
-CDNA+='chr6\tx\tG\tA\t1\t1\t1\t1\tclean\t\t\n'
+CDNA+='chr6\t26092913\tG\tA\t20\t0\t20\t0\tclear\t\t\n'
+CDNA+='chr6\tx\tG\tA\t1\t1\t1\t1\tclear\t\t\n'
 SCAN='# cdna_scan: 2 genes with spliced reads\nchrom\tstart\tend\tjunctions\treads\tjunction_list\nchr1\t100\t200\t2\t5\tA:1-2,A:3-4\nchr2\tx\t1\t1\t1\t\n'
 DEEP='chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\tcall\tdetail\nchr7\t117639961\tC\tT\tCFTR\tc.3718-2477C>T\t7129\t\t\nchr7\tNA\tC\tT\tCFTR\t\t\t\t\n'
 

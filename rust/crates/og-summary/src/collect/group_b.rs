@@ -1327,6 +1327,151 @@ mod tests {
         );
     }
 
+    /// The ClinVar, ACMG, HIGH-impact and carrier rows of a hit all say what
+    /// the read check says of it. A check that did not run takes no row away.
+    #[test]
+    fn every_card_says_whether_the_reads_of_a_hit_were_checked() {
+        type Row = indexmap::IndexMap<String, Value>;
+        let head = "chrom\tpos\tref\talt\tcdna_check\tcdna_note\talt_reads\talt_clipped\t\
+                    ref_reads\tref_clipped\tconstruct_site\n";
+        let table = |check: &str, note: &str| {
+            let row = |chrom: &str, pos: u32| {
+                format!("{chrom}\t{pos}\tG\tA\t{check}\t{note}\t20\t0\t20\t0\t\n")
+            };
+            let rows = row("chr7", 117_559_590) + &row("chr17", 43_094_464);
+            Some(format!("{head}{rows}").into_bytes())
+        };
+        let read = |check: Option<Vec<u8>>| {
+            let dir = Dir::new("cdna-state-on-every-card");
+            let mut input = input(&dir);
+            input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+            let hit = |chrom: &str, pos: u32, gene: &str| {
+                format!(
+                    "{chrom}\t{pos}\t.\tG\tA\t50\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;\
+                     CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+                )
+            };
+            dir.put(
+                "clinvar/S_clinvar_hits.vcf",
+                format!(
+                    "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{}{}",
+                    hit("chr7", 117_559_590, "CFTR"),
+                    hit("chr17", 43_094_464, "BRCA1"),
+                ),
+            );
+            dir.put(
+                "clinical/S_clinical.vcf.gz",
+                "##fileformat=VCFv4.2\n\
+                 ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from \
+                 Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT|MAX_AF\">\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 chr17\t43094464\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA1|ENST1|YES|NM_1|0.0001\t\
+                 GT:GQ:DP:AD\t0/1:60:40:20,20\n",
+            );
+            if let Some(check) = check {
+                dir.put("clinvar/S_clinvar_cdna_check.tsv", check);
+            }
+            let summary = collect(&input).unwrap();
+            [
+                ("clinvar", "hits"),
+                ("acmg_sf", "clinvar_hits"),
+                ("acmg_sf", "high_impact"),
+                ("carrier", "carriers"),
+            ]
+            .map(|(key, list)| {
+                let section = summary.sections.iter().find(|s| s.spec.key == key).unwrap();
+                let Value::Object(m) = section.to_json() else {
+                    panic!("{key}")
+                };
+                let Value::Object(data) = &m["data"] else {
+                    panic!("{key}: {m:?}")
+                };
+                let Some(Value::Array(rows)) = data.get(list) else {
+                    panic!("{key} {list}: {data:?}")
+                };
+                let rows: Vec<Row> = rows
+                    .iter()
+                    .map(|row| match row {
+                        Value::Object(row) => row.clone(),
+                        _ => panic!("{row:?}"),
+                    })
+                    .collect();
+                (data.get("cdna_unread").cloned(), rows)
+            })
+        };
+        let word = |t: &str| Some(Value::Str(t.into()));
+        let bare = |cards: &[(Option<Value>, Vec<Row>); 4]| {
+            cards.clone().map(|(_, rows)| {
+                rows.into_iter()
+                    .map(|mut row| {
+                        for key in ["cdna", "cdna_check", "cdna_note"] {
+                            row.shift_remove(key);
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let clear = read(table("clear", ""));
+        assert_eq!(clear.each_ref().map(|(_, rows)| rows.len()), [2, 1, 1, 2]);
+        const MISSING: &str =
+            "no read-check table: the check failed, or an older step 06 made the hits";
+        const BROKEN: &str = "the read-check table cannot be read";
+        for (what, check, state, why, unread) in [
+            ("clear", table("clear", ""), "clear", None, None),
+            (
+                "no BAM",
+                table("not_checked", "no BAM"),
+                "not_checked",
+                Some("no BAM"),
+                None,
+            ),
+            (
+                "no row",
+                Some(head.into()),
+                "not_checked",
+                Some("the hit is not in the read-check table"),
+                None,
+            ),
+            (
+                "no table",
+                None,
+                "not_checked",
+                Some(MISSING),
+                Some(MISSING),
+            ),
+            (
+                "a table that breaks off",
+                Some(vec![0x1f, 0x8b, 8, 0]),
+                "not_checked",
+                Some(BROKEN),
+                Some(BROKEN),
+            ),
+        ] {
+            let cards = read(check);
+            assert_eq!(bare(&cards), bare(&clear), "{what}");
+            assert_eq!(cards[0].0, unread.and_then(word), "{what}");
+            for (_, rows) in &cards[1..] {
+                for row in rows {
+                    assert_eq!(row.get("cdna_check").cloned(), word(state), "{what}");
+                    assert_eq!(row.get("cdna_note").cloned(), why.and_then(word), "{what}");
+                }
+            }
+            // Without a table a hit of the ClinVar section holds no check.
+            for row in &cards[0].1 {
+                match row.get("cdna") {
+                    Some(Value::Object(m)) => {
+                        assert_eq!(m.get("check").cloned(), word(state), "{what}");
+                        if let Some(why) = unread {
+                            assert_eq!(m.get("note").cloned(), word(why), "{what}");
+                        }
+                    }
+                    other => assert_eq!((what, other), ("no table", None)),
+                }
+            }
+        }
+    }
+
     /// The cDNA and array marks are ours: a hits file whose records already
     /// carry one reads as the same file without it. Only the check table
     /// flags an allele, and only the file's header makes its calls array calls.
@@ -1388,6 +1533,7 @@ mod tests {
                     "PGP_OWNGENOME_CDNA_FLAGGED=1,2,3,4;",
                     "PGP_OWNGENOME_ARRAY;",
                     "PGP_OWNGENOME_ARRAY=1;PGP_OWNGENOME_CDNA_FLAGGED;",
+                    "PGP_OWNGENOME_CDNA_STATE=clear;",
                 ] {
                     assert_eq!(
                         read(mark, header, check),

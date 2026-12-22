@@ -487,6 +487,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     ));
     w.extend(floor_lines(&d)?.into_iter().map(|line| format!("  {line}")));
     w.push(format!("  ClinVar file date: {}", clinvar_release(s)?));
+    if let Some(damaged) = cdna::damaged_table(&d)? {
+        w.push(format!("  {damaged}"));
+    }
     let hits = d.at("hits")?;
     if hits.truthy() {
         let hits = hits.items()?;
@@ -636,6 +639,9 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
                 badge(&d.at("cdna_flagged")?, Colour::Red)?,
             ),
         );
+    }
+    if let Some(damaged) = cdna::damaged_table(d)? {
+        body.insert(3, Line::Note(damaged));
     }
     if let Some(sites) = d.opt("construct_sites")? {
         body.insert(

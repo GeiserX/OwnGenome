@@ -30,6 +30,7 @@ pub mod acmg;
 pub mod acmg_card;
 pub mod assets;
 pub mod carrier;
+pub mod cdna_check;
 pub(crate) mod clinical;
 pub mod clinvar;
 pub mod cpsr;

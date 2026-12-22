@@ -1616,6 +1616,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     // The alleles step 06's cDNA read check flagged: a HIGH-impact record of
     // the same allele is held too, even with a sound call of its own.
     let mut cdna = HashMap::new();
+    // What the check says of each hit. The HIGH-impact record of the same
+    // allele says it too; step 06 reads no other HIGH-impact record.
+    let mut states = HashMap::new();
     if let Some(h) = i.hits {
         let (floor, recs) = match h {
             Ok(x) => x,
@@ -1625,6 +1628,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             let row = Hit::parse(r, *floor)?;
             if let Some(flag) = &row.cdna_review {
                 cdna.insert(row.key(), flag.clone());
+            }
+            if let Some(state) = &row.cdna_state {
+                states.insert(row.key(), state.clone());
             }
             if let Some(reason) = row.evidence() {
                 unverified.insert(row.key(), reason);
@@ -1651,6 +1657,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 if let Some(reason) = row.evidence() {
                     f.insert("call_evidence".into(), Value::Str(reason));
                 }
+                Hit::put_cdna_state(row.cdna_state.as_ref(), &mut f);
                 if row.combined_allele != "." {
                     f.insert(
                         "combined_allele".into(),
@@ -1777,6 +1784,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 if let Some(reason) = &unverified {
                     f.insert("call_evidence".into(), Value::Str(reason.clone()));
                 }
+                Hit::put_cdna_state(states.get(&key), &mut f);
                 if x.partial_genotype() {
                     f.insert("partial_genotype".into(), Value::Bool(true));
                 }
