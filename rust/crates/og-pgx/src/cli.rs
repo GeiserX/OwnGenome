@@ -807,6 +807,10 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
 
     lines.extend(["Uncallable Genes:".to_owned(), rule(), String::new()]);
     let uncalled: Vec<&GeneCall> = by_status(Status::NotCalled).collect();
+    let unclear: Vec<&GeneCall> = by_status(Status::Unclear).collect();
+    for c in &unclear {
+        lines.push(format!("  {} -- {}", c.gene, c.phenotype));
+    }
     let missing = passed_not_in_report(&consensus, &calls);
     let mut missing_shown: Vec<&str> = Vec::new();
     for c in &uncalled {
@@ -834,7 +838,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         ));
         missing_shown.push(gene);
     }
-    if uncalled.is_empty() && missing_shown.is_empty() {
+    if uncalled.is_empty() && unclear.is_empty() && missing_shown.is_empty() {
         // Not an all-clear while a gene above has no usable result. Name the
         // groups that are listed: a non-normal gene with positions not read
         // keeps its drug list, so it is not one of them.

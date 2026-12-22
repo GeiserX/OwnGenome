@@ -193,7 +193,8 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
 pub const CPIC_INCOMPLETE_LABEL: &str =
     "Genes called with positions PharmCAT never read (no drug guidance)";
 
-/// Non-normal, ambiguous and incomplete calls: (gene, diplotype, phenotype).
+/// Non-normal, ambiguous, incomplete and unclear calls: (gene, diplotype,
+/// phenotype).
 fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<[&'a Value; 3]>, Malformed> {
     let mut out = Vec::new();
     for (i, g) in items(Some(sec.need("genes")?), "sections.cpic.data.genes")?
@@ -203,7 +204,7 @@ fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<[&'a Value; 3]>, Malformed> {
         let p = format!("sections.cpic.data.genes[{i}]");
         let st = need(g, "status", &p)?;
         if matches!(st, Value::Str(status)
-            if matches!(status.as_str(), "non-normal" | "ambiguous" | "incomplete"))
+            if matches!(status.as_str(), "non-normal" | "ambiguous" | "incomplete" | "unclear"))
         {
             out.push([
                 need(g, "gene", &p)?,
@@ -320,7 +321,10 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if sec.state.ran() {
         let has_gene_details = truthy(sec.need("non_normal")?)
             || sec.get("ambiguous")?.is_some_and(truthy)
-            || incomplete.is_some();
+            || incomplete.is_some()
+            || items(sec.get("genes")?, "sections.cpic.data.genes")?
+                .iter()
+                .any(|g| matches!(get(g, "status", ""), Ok(st) if is_str(st, "unclear")));
         let warnings = items(sec.get("warnings")?, "sections.cpic.data.warnings")?;
         if has_gene_details || (!parse_failed && !warnings.is_empty()) {
             let mut body = Vec::new();

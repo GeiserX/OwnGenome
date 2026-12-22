@@ -1155,3 +1155,57 @@ fn a_filtered_repeat_flag_stays_closed_with_act() {
         );
     }
 }
+
+#[test]
+fn an_unclear_mt_rnr1_result_is_shown_as_the_called_one_is_also_for_a_child() {
+    let with = |diplotype: &str, phenotype: &str, status: &str| {
+        let mut v = summary(&[], &[]);
+        v["sections"]["cpic"] = json!({
+            "title": "CPIC Drug-Gene Recommendations", "step": "27", "state": "ok",
+            "data": {"genes": [{"gene": "MT-RNR1", "diplotype": diplotype,
+                "phenotype": phenotype, "status": status}], "warnings": [], "parse_failed": false}
+        });
+        v
+    };
+    let sentence = "Result unclear. m.1555A>G was called and passed the checks, but another change at the same position was filtered out. This variant raises the risk of hearing loss from aminoglycoside antibiotics. See the mitochondrial report, and have it confirmed before such an antibiotic is used.";
+    for (name, v, text) in [
+        (
+            "mtrnr1-called",
+            with(
+                "m.1555A>G",
+                "increased risk of aminoglycoside-induced hearing loss",
+                "non-normal",
+            ),
+            "increased risk of aminoglycoside-induced hearing loss",
+        ),
+        (
+            "mtrnr1-unclear",
+            with("Unknown", sentence, "unclear"),
+            sentence,
+        ),
+    ] {
+        let g = genome(name, &v, SHOWN);
+        let ask = || structured(&server(&g, &[]), "og_findings", json!({"gene": "MT-RNR1"}));
+        let adult = ask();
+        assert_eq!(adult["total"], 1, "{name}: {adult}");
+        assert_eq!(adult["items"][0]["level"], "medicine", "{name}: {adult}");
+        assert!(
+            adult["items"][0]["text"].as_str().unwrap().contains(text),
+            "{adult}"
+        );
+        let fam = g.dir.join("genomes/fam");
+        std::fs::create_dir_all(&fam).unwrap();
+        std::fs::write(
+            fam.join("members.tsv"),
+            "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\nS1\tfemale\tdad\tmum\t\tyes\tyes\ndad\tmale\t\t\tmum\tyes\tno\nmum\tfemale\t\t\tdad\tyes\tno\n",
+        )
+        .unwrap();
+        let status = structured(&server(&g, &[Kind::Act]), "og_status", json!({}));
+        assert_eq!(
+            status["samples"][0]["settings"]["closed"],
+            json!(["act", "sensitive"]),
+            "control {name}: read as a child"
+        );
+        assert_eq!(ask()["items"], adult["items"], "{name}");
+    }
+}

@@ -10,7 +10,9 @@
 
 use std::collections::HashMap;
 
-use og_filters::mito::{Alleles, MIN_AF, Rec, decide, parse_alleles};
+use og_filters::mito::{
+    Alleles, MIN_AF, Other, Rec, decide, decide_or_unclear, parse_alleles, unclear,
+};
 
 const INC: &str = "Increased risk of aminoglycoside-induced hearing loss";
 
@@ -364,4 +366,42 @@ fn a_filtered_trace_lets_nothing_else_through() {
     );
     let (call, lines) = run(&site(1555, "A", "C", "weak_evidence", "0.01"));
     assert_eq!(call, None, "{lines:?}");
+}
+
+#[test]
+fn an_unclear_result_names_the_allele_and_the_reason() {
+    let ask = |recs: &[Rec]| {
+        let (call, held_back, lines) =
+            decide_or_unclear(recs, recs.len(), &alleles(), MIN_AF, None, 20);
+        assert_eq!(call, None, "{lines:?}");
+        assert_eq!(
+            lines.iter().any(|l| l.contains("as an unclear result for")),
+            held_back.is_some(),
+            "{lines:?}"
+        );
+        held_back
+    };
+    for (pos, r, alt, other, name) in [
+        (1555, "A", "G", "C", "m.1555A>G"),
+        (1494, "C", "T", "A", "m.1494C>T"),
+    ] {
+        for (filter, why) in [
+            ("PASS", Other::Passed),
+            ("weak_evidence", Other::Filtered),
+            ("unresolved_allele_filter", Other::Unresolved),
+        ] {
+            let mut second = rec(pos, r, other, 0.30);
+            second.filter = filter.into();
+            let got = ask(&[second, rec(pos, r, alt, 0.60)]);
+            assert_eq!(got, Some((name.to_owned(), why)), "{filter}");
+            assert!(unclear(name, why).starts_with(&format!(
+                "Result unclear. {name} was called and passed the checks, but "
+            )));
+        }
+    }
+    // An allele without an increased risk stays No Result.
+    assert_eq!(
+        ask(&[rec(827, "A", "C", 0.30), rec(827, "A", "G", 0.60)]),
+        None
+    );
 }

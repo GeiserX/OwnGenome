@@ -154,7 +154,7 @@ process PHARMCAT {
 
     OUTSIDE="${outside}" FROM=PGX_CONSENSUS
     if [ -n "${mito}" ] && [ -s "${mito}" ]; then
-        echo "chrM calls (MITO_VARIANTS): ${mito} (a filtered trace below AF 0.05 does not hold an MT-RNR1 allele back)"
+        echo "chrM calls (MITO_VARIANTS): ${mito} (a filtered trace below AF 0.05 does not hold an MT-RNR1 allele back; an allele held back reads Result unclear)"
         MERGE=(--mito "${mito}")
         if [ -n "\${OUTSIDE}" ] && [ -s "\${OUTSIDE}" ]; then MERGE+=(--outside "\${OUTSIDE}"); fi
         if [ -n "${bam_file}" ]; then
