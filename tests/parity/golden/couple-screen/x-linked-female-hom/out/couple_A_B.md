@@ -15,10 +15,10 @@ No listed non-X-linked gene has findings in both partners.
   - B: The available call, repeat interval, or pedigree does not support estimating transmission. A full mutation can cause fragile X syndrome in either sex. Establishing syndrome risk requires clinical repeat sizing and assessment of methylation and mosaicism.
 - **GLA** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A (no read-check table: the check failed, or an older step 06 made the hits)
   - A: chrX:101400642 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of A, so what follows holds only if this variant is confirmed. Review the GLA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of A, so what follows from it holds only if this variant is confirmed. Review the GLA findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 - **OTC** (Condition-specific review; ACMG): condition-specific review; not checked by step 06's cDNA read check: A (no read-check table: the check failed, or an older step 06 made the hits)
   - A: chrX:38376115 A>G hom, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of A, so what follows holds only if this variant is confirmed. Review the OTC findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of A, so what follows from it holds only if this variant is confirmed. Review the OTC findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## Genes with findings in one partner
 

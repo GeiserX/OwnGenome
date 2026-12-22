@@ -21,10 +21,10 @@ No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeat
 
 - **HBB** (Condition-specific review; ACMG,ACOG): condition-specific review; not checked by step 06's cDNA read check: D (no read-check table: the check failed, or an older step 06 made the hits)
   - D: chr11:5227429 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of D, so what follows holds only if this variant is confirmed. Review the HBB findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of D, so what follows from it holds only if this variant is confirmed. Review the HBB findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 - **UGT1A1** (Condition-specific review; Orphanet): condition-specific review; not checked by step 06's cDNA read check: C (no read-check table: the check failed, or an older step 06 made the hits)
   - C: chr2:233766787 A>G het, Pathogenic, 2 stars, ClinVar 90000, not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits)
-  - Step 06's cDNA read check did not check the finding of C, so what follows holds only if this variant is confirmed. Review the UGT1A1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Step 06's cDNA read check did not check the finding of C, so what follows from it holds only if this variant is confirmed. Review the UGT1A1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
 
 ## Carrier deletion alleles and AZF regions (read depth, step 35)
 

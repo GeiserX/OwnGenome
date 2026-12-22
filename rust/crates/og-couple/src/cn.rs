@@ -262,9 +262,11 @@ impaired sperm production; daughters do not inherit it. Talk to a genetic counse
 fertility treatment.";
 
 /// The report lines of a partner's carrier deletion alleles and AZF regions.
+/// `conflict` says why the genetic sex is unresolved, when it is.
 pub fn lines(
     s: &str,
     sex: Option<&str>,
+    conflict: Option<&str>,
     intervals: &Intervals,
     dels: Option<&Deletions>,
 ) -> Result<Vec<String>, Die> {
@@ -330,6 +332,10 @@ pub fn lines(
     // A partner of unknown sex may be a man whose AZF regions were skipped:
     // not assessed, not "not applicable".
     match sex {
+        _ if conflict.is_some() => out.push(format!(
+            "- {s}, AZF regions: not assessed (the genetic sex is unresolved: {})",
+            conflict.unwrap_or_default()
+        )),
         Some("male") => {}
         Some("female") => out.push(format!(
             "- {s}, AZF regions: not applicable (no Y chromosome)"
@@ -443,20 +449,20 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let out = lines("M", Some("male"), &normal, None).unwrap();
+        let out = lines("M", Some("male"), None, &normal, None).unwrap();
         assert!(!out.iter().any(|l| l.contains("every son")), "{out:?}");
 
         // One to three DAZ copies: possibly a partial deletion, not a cause of
         // infertility by itself.
         let mut reduced = normal.clone();
         reduced.extend([row("AZFc_DAZ", "called", "2", "4", "deletion")]);
-        let out = lines("M", Some("male"), &reduced, None).unwrap();
+        let out = lines("M", Some("male"), None, &reduced, None).unwrap();
         assert!(out.iter().any(|l| l.contains("**reduced**")), "{out:?}");
         assert!(!out.iter().any(|l| l.contains("every son")), "{out:?}");
 
         let mut deleted = normal.clone();
         deleted.extend([row("AZFc_DAZ", "called", "0", "4", "deletion")]);
-        let out = lines("M", Some("male"), &deleted, None).unwrap();
+        let out = lines("M", Some("male"), None, &deleted, None).unwrap();
         assert_eq!(
             out.iter().filter(|l| l.contains("every son")).count(),
             1,

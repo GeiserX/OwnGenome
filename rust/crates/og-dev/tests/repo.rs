@@ -947,6 +947,15 @@ fn report_only_controls() {
             "        def ch_couple_outputs = ",
             "        def ch_strict_outputs = ",
         ),
+        // After the mix closes: on a line of its own, and on the closing line.
+        (
+            "        FAMILY(\n",
+            "        OTHER_STEP(PGX.out.clinvar_cdna)\n        FAMILY(\n",
+        ),
+        (
+            ".map { meta, f -> f } : Channel.empty()\n        FAMILY(",
+            ".map { meta, f -> f }.combine(PGX.out.clinvar_cdna) : Channel.empty()\n        FAMILY(",
+        ),
     ] {
         let tmp = Tmp::new("ro");
         let d = nf_copy(&tmp);

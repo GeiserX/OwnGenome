@@ -278,8 +278,8 @@ pub const MCA_NOTE: &str = "Large gains, losses and copy-neutral losses of heter
     constitutional, present since early development (a mosaic uniparental disomy or a mosaic \
     trisomy, for example): MoChA's filter removes only part of these, and one blood sample \
     cannot tell when an event arose or which tissues carry it. Below the floor nothing is \
-    reported, and an event above it can still be missed, notably a CN-LOH carried by most \
-    of the cells, whose heterozygous sites then look homozygous (the phased-share check \
+    reported, and an event above it can still be missed, notably a CN-LOH carried by \
+    nearly all of the cells, whose heterozygous sites then look homozygous (the phased-share check \
     counts only the sites still called heterozygous). Every MoChA call, with the reason it \
     was or was not reported: mosaic/<sample>_mocha.tsv.";
 macro_rules! roh_note {

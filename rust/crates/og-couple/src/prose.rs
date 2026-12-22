@@ -120,14 +120,22 @@ pub fn unchecked_hits<'a>(f: impl Iterator<Item = &'a Finding>) -> Option<(usize
 }
 
 /// The chance and the explanation of a row with a hit the cDNA read check did
-/// not check: both cells say whose hit it is and that they hold only if the
-/// variant is confirmed, and the chance says why it was not checked.
+/// not check: both cells say whose hit it is and that what follows from it
+/// holds only if the variant is confirmed, and the chance says why it was not
+/// checked. A partner whose own hits were checked is named as not affected.
 fn conditional(
     partners: [(&str, &[&Finding]); 2],
     modelled: bool,
     risk: String,
     why: String,
 ) -> (String, String) {
+    let checked: String = partners
+        .iter()
+        .filter(|(_, f)| !f.is_empty() && unchecked_hits(f.iter().copied()).is_none())
+        .map(|(who, _)| {
+            format!(" What is said of {who}'s own finding alone does not depend on it.")
+        })
+        .collect();
     let hits: Vec<(&str, usize, String)> = partners
         .into_iter()
         .filter_map(|(who, f)| {
@@ -158,8 +166,9 @@ fn conditional(
             format!("{risk}; {note}")
         },
         format!(
-            "Step 06's cDNA read check did not check the finding{} of {names}, so what follows holds only if {confirmed}. {why}",
-            if one { "" } else { "s" }
+            "Step 06's cDNA read check did not check the finding{} of {names}, so what follows from {} holds only if {confirmed}.{checked} {why}",
+            if one { "" } else { "s" },
+            if one { "it" } else { "them" }
         ),
     )
 }
