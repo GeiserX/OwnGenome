@@ -1164,3 +1164,38 @@ fn a_call_that_failed_its_filter_is_not_the_source_of_a_split_record() {
         rows[0]
     );
 }
+
+#[test]
+fn an_annotation_older_than_the_callset_is_flagged_beside_its_genotypes() {
+    let query = |extra: &[&str]| {
+        let (genes, g, ann) = (
+            p("gencode.v50.basic.genes.gtf"),
+            p("g.vcf.gz"),
+            p("ann.vcf.gz"),
+        );
+        let mut a = vec!["query", "--genes", &genes];
+        a.extend(["--gvcf", &g, "--annotated", &ann]);
+        a.extend_from_slice(extra);
+        a.extend(["--", "chr7:250", "GENEZ"]);
+        let (rc, out, _) = og(&a);
+        assert_eq!(rc, 0, "{out}");
+        out
+    };
+    let note = "note: the annotated VCF is older than vcf/S.vcf.gz";
+    let current = query(&[]);
+    assert!(!current.contains("older than"), "{current}");
+    let stale = query(&["--annotated-older-than", "vcf/S.vcf.gz"]);
+    let (site, gene) = stale.split_once("\n\n").unwrap();
+    // Each genotype the site answer reads from the annotation, and the gene's
+    // list of annotated calls, carry the note.
+    assert!(
+        site.contains("  variant: chr7:250 C>T") && site.contains(&format!("    {note}")),
+        "{site}"
+    );
+    assert!(
+        gene.contains(&format!(
+            "  variants called in the gene (annotated VCF):\n  {note}"
+        )),
+        "{gene}"
+    );
+}

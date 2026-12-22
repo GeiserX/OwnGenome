@@ -36,6 +36,8 @@ pub struct Ask<'a> {
     pub row: &'a Row,
     pub gvcf: &'a Region,
     pub ann: Option<&'a Region>,
+    /// The callset the annotated VCF is older than, when it is.
+    pub ann_older_than: Option<&'a str>,
     pub summary: Option<&'a Summary>,
     pub hide_secondary: bool,
     /// The coding-exon table and its rows, or why it could not be read;
@@ -105,6 +107,17 @@ pub fn read_exons(path: &str) -> Result<Vec<Exon>, Error> {
         });
     }
     Ok(out)
+}
+
+/// The warning beside a genotype read from an annotated VCF that is older
+/// than the sample's callset: it may describe an earlier callset.
+fn older_note(a: &Ask) -> Option<String> {
+    a.ann_older_than.map(|callset| {
+        format!(
+            "note: the annotated VCF is older than {callset}, so this genotype may come from an \
+             earlier callset; rerun step 13 (and 30) before relying on it"
+        )
+    })
 }
 
 /// Appends the answer to `out`. On an error, `out` holds what was written
@@ -1074,6 +1087,9 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                 if let Some(line) = other_allele(a.query, r, &ann.csq) {
                     push(out, line);
                 }
+                if let Some(note) = older_note(a) {
+                    push(out, format!("    {note}"));
+                }
                 for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
                     push(out, line);
                 }
@@ -1319,6 +1335,9 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     let inside = |r: &&Rec| r.chrom == chrom && r.end >= start && r.pos <= end;
     if let Some(ann) = a.ann {
         push(out, "  variants called in the gene (annotated VCF):");
+        if let Some(note) = older_note(a) {
+            push(out, format!("  {note}"));
+        }
         let up = text::upper(gene);
         for r in ann.records.iter().filter(inside) {
             if !ann.csq.is_empty() && !r.symbols(&ann.csq).iter().any(|s| text::upper(s) == up) {
@@ -1511,6 +1530,7 @@ mod tests {
                     summary: None,
                     hide_secondary: false,
                     exons: None,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -1575,6 +1595,7 @@ mod tests {
                     summary: None,
                     hide_secondary: false,
                     exons: None,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -1742,6 +1763,7 @@ mod tests {
                 summary,
                 hide_secondary: false,
                 exons: Some(("exons.tsv", &exons)),
+                ann_older_than: None,
             };
             let mut out = String::new();
             coding_exons(&ask, "X", row.start, row.end, &mut out).unwrap();
@@ -1980,6 +2002,7 @@ mod tests {
                     summary: None,
                     hide_secondary: false,
                     exons: None,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -2060,6 +2083,7 @@ mod tests {
                 row: &row,
                 gvcf: &g,
                 ann: Some(&ann),
+                ann_older_than: None,
                 summary: None,
                 hide_secondary: false,
                 exons: None,
@@ -2127,6 +2151,7 @@ mod tests {
                     summary: None,
                     hide_secondary: false,
                     exons: None,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -2389,6 +2414,7 @@ mod tests {
                     row: &row,
                     gvcf: &g,
                     ann: None,
+                    ann_older_than: None,
                     summary: summary.as_ref(),
                     hide_secondary: false,
                     exons: None,
@@ -2580,6 +2606,7 @@ mod tests {
                     summary: None,
                     exons: None,
                     hide_secondary: false,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -2651,6 +2678,7 @@ mod tests {
                     summary: None,
                     exons: None,
                     hide_secondary: false,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
@@ -2731,6 +2759,7 @@ mod tests {
                     summary: None,
                     hide_secondary: false,
                     exons: None,
+                    ann_older_than: None,
                 },
                 &mut out,
             )
