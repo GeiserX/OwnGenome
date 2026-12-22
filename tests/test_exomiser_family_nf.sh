@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Step 48's family mode in the Nextflow pipeline (--exomiser_family): Exomiser
 # ranks on the family's joint call, with the members' status, and the report
-# names each member's genotype. Three layers, each with a control:
+# names each member's genotype. Four layers, each with a control:
 #
 #   1. The arguments. Wrong combinations stop the run at launch, each with
 #      its own message, before the joint call takes hours.
@@ -18,6 +18,9 @@
 #      give the status asked for (the proband and --exomiser_affected 2,
 #      --exomiser_unaffected 1) and the words the report writes must name each
 #      member's genotype. The run on one person's VCF is again the control.
+#   4. The relationship check that Exomiser's family mode, phasing, the report
+#      and the shared segments wait for. A refusal stops the run, and its own
+#      tables are published, also over an earlier pass and with -resume.
 #
 # Needs nextflow, and og on PATH's OG_BIN, rust/target/release/og or
 # bin/.og/og-linux-<arch>. The Guard unit-test job has none, so there it says
@@ -39,6 +42,12 @@ if ! awk '/ch_exomiser_input = exomiser_family/ {family=1; next}
           family && /\.combine\(FAMILY\.out\.relationships\)/ {gate=1}
           END {exit !gate}' "$REPO/main.nf"; then
   echo "FAIL: family Exomiser must wait for FAMILY_CHECK relationships"
+  errors=1
+fi
+# FAMILY_CHECK passes on a refusal, so only FAMILY_CHECK_VERDICT may read its tables.
+early=$(grep -nE 'FAMILY_CHECK\.out\.' "$REPO/workflows/family.nf" | grep -vE 'ch_verdict_members = |FAMILY_CHECK\.out\.versions' || true)
+if [ -n "$early" ] || ! grep -q 'ch_verdict_members = .*FAMILY_CHECK\.out\.' "$REPO/workflows/family.nf"; then
+  echo "FAIL: what follows the relationship check must read FAMILY_CHECK_VERDICT, not FAMILY_CHECK: ${early}"
   errors=1
 fi
 [ "$errors" = 0 ] || exit 1
@@ -387,6 +396,146 @@ if cache_run w-cache1 one.tsv -name one_first --t_sample S1 --t_vcf "${WORK}/in/
 else
   tail -20 "${WORK}/cache.log"; fail "the one-person, family, resumed one-person runs did not all run"
 fi
+
+# --- 4. a refused relationship check -------------------------------------------
+# The real FAMILY workflow with the real og; stand-ins for the other tools. The
+# sites file carries the two tables somalier would write, so each case has its
+# own, and -resume sees a changed input. All cases share one --outdir.
+FB="${WORK}/fam-bin"; FI="${WORK}/fam-in"
+mkdir -p "$FB" "$FI" "${WORK}/fam"
+ln -s "${REPO}/scripts" "${WORK}/fam/scripts"
+cat > "${FB}/og" << EOF
+#!/usr/bin/env bash
+# family report and couple screen: stand-ins, because the joint call here holds no variant
+case "\$1 \$2" in
+  "family report") touch de_novo.tsv compound_het.tsv trio_sites.tsv && echo report > family_report.md; exit ;;
+  "couple screen") touch couple_dad_kid.tsv couple_dad_kid.md dad_couple_carrier.tsv; exit ;;
+esac
+exec "$OG" "\$@"
+EOF
+printf '#!/usr/bin/env bash\necho bcf\n' > "${FB}/glnexus_cli"
+cat > "${FB}/bcftools" << 'STANDIN'
+#!/usr/bin/env bash
+# view -o FILE writes a file, index writes its .tbi; index -s names no contig
+set -eu
+last=${!#}
+case "$1" in
+  index) case " $* " in *" -s "*) ;; *) : > "${last}.tbi" ;; esac ;;
+  view) [ -t 0 ] || cat > /dev/null
+    while [ $# -gt 0 ]; do [ "$1" != -o ] || echo vcf > "$2"; shift; done ;;
+esac
+STANDIN
+cat > "${FB}/somalier" << 'STANDIN'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+  extract) while [ "$1" != -d ]; do shift; done; echo x > "$2/$RANDOM$RANDOM.somalier" ;;
+  relate) grep '^pairs' somalier.sites | cut -f2- > family.pairs.tsv
+    grep '^samples' somalier.sites | cut -f2- > family.samples.tsv ;;
+esac
+STANDIN
+chmod +x "$FB"/*
+for s in kid dad; do
+  printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$s" | gzip -c > "${FI}/${s}.g.vcf.gz"
+  : > "${FI}/${s}.g.vcf.gz.tbi"
+done
+printf 'sample\tsex\tfather\tmother\ndad\tmale\t.\t.\nkid\tfemale\tdad\t.\n' > "${FI}/pedigree.tsv"
+mkdir -p "${FI}/panel"; : > "${FI}/par.bed"; : > "${FI}/dad_sex.ped"; echo '>chr1' > "${FI}/ref.fa"; : > "${FI}/ref.fa.fai"
+# sites_file NAME RELATEDNESS IBS0 DAD_X_HET DAD_Y [PARTNER]
+sites_file() {
+  mkdir -p "${FI}/$1"
+  { printf 'pairs\t#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\npairs\t%s\tkid\t%s\t%s\t4000\t5000\n' "${6:-dad}" "$2" "$3"
+    printf 'samples\t#family_id\tsample_id\tgt_depth_mean\tp_middling_ab\tX_n\tX_het\tX_hom_alt\tY_n\tY_depth_mean\n'
+    printf 'samples\tfamily\tdad\t30\t0.01\t350\t%s\t200\t40\t%s\n' "$4" "$5"
+    printf 'samples\tfamily\tkid\t30\t0.01\t350\t150\t200\t40\t0.1\n'
+  } > "${FI}/$1/somalier.sites"
+}
+sites_file good 0.5 0 0 15
+sites_file pair 0.0 600 0 15
+sites_file sex 0.5 0 150 0.1
+sites_file broken 0.5 0 0 15 nobody   # somalier has no row for the pair: no verdict
+cat > "${WORK}/fam/main.nf" << EOF
+include { FAMILY } from '${REPO}/workflows/family'
+def one(name) { Channel.value(file("${FI}/\${name}")) }
+workflow {
+    FAMILY(
+        Channel.of('dad', 'kid').map { s -> [[id: s, sex: ''], file("${FI}/\${s}.g.vcf.gz"), file("${FI}/\${s}.g.vcf.gz.tbi")] },
+        Channel.empty(), one('pedigree.tsv'), Channel.value([]), one("\${params.t_case}/somalier.sites"),
+        one('ref.fa'), one('ref.fa.fai'), one('par.bed'), Channel.of(file("${FI}/dad_sex.ped")), one('par.bed'), Channel.value([]),
+        one('panel'), Channel.value('DeepVariantWGS')
+    )
+    // main.nf's own writer of process_status.tsv
+    def run_info = workflow
+    def status_file = file("\${workflow.launchDir}/process_status.tsv")
+    run_info.onComplete {
+$(sed -n "/^ *status_file\.text = /,/}\.join('')/p" "${REPO}/main.nf")
+    }
+}
+EOF
+grep -q 'status_file.text = ' "${WORK}/fam/main.nf" || fail "family: main.nf no longer writes process_status.tsv as this test reads it"
+cat > "${WORK}/fam.config" << EOF
+params.max_cpus = 1
+params.max_memory = '1.GB'
+params.max_time = '1.h'
+includeConfig '${REPO}/conf/base.config'
+params.publish_dir_mode = 'copy'
+params.family_name = 'fam'
+params.ancestry_fine_panel = 'panel'
+params.annotsv_annotations = null
+process.container = '${OG_IMAGE}'
+trace { enabled = true; overwrite = true; file = 'trace.txt'; fields = 'task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime' }
+EOF
+FO="${WORK}/o-family/fam"
+family_run() { # case args...: RC, and the log in fam-<case>.log; each case has its own launch and work folder
+  local c=$1; shift
+  mkdir -p "${WORK}/l-${c}"
+  RC=0
+  (cd "${WORK}/l-${c}" && PATH="${FB}:$PATH" nextflow run "${WORK}/fam/main.nf" -ansi-log false -c "${WORK}/fam.config" \
+     -work-dir "${WORK}/w-family-${c}" --outdir "${WORK}/o-family" --t_case "$c" "$@") > "${WORK}/fam-${c}.log" 2>&1 || RC=$?
+}
+expect() { # label command...
+  local label=$1; shift
+  if "$@"; then pass "$label"; else fail "$label"; tail -15 "${WORK}/fam-${CASE}.log"; fi
+}
+verdicts() { # PAIR SEX: the verdicts of the one pair and of dad's sex in the published tables
+  [ "$(cut -f10 "${FO}/relationships.tsv" 2> /dev/null | tail -1) $(awk -F'\t' '$1 == "dad" {print $2}' "${FO}/sex_check.tsv" 2> /dev/null)" = "$1 $2" ]
+}
+stopped() { # REASON: the run failed with og's own reason, and nothing after the check started
+  [ "$RC" -ne 0 ] && grep -q "$1" "${WORK}/fam-${CASE}.log" || return 1
+  ! grep -qE 'process > ([A-Za-z_]+:)*(WHATSHAP_PED|FAMILY_REPORT|FAMILY_IBD_[A-Z]+|COUPLE_CARRIER)' "${WORK}/fam-${CASE}.log"
+}
+CASE=good; family_run good
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: a good run passes and publishes both tables and the report" \
+  eval '[ "$RC" -eq 0 ] && verdicts ok ok && [ -s "${FO}/family_report.md" ]'
+started=$(grep -oE '(WHATSHAP_PED|FAMILY_REPORT|FAMILY_IBD_[A-Z]+|COUPLE_CARRIER)( |$)' "${WORK}/fam-good.log" | tr -d ' ' | sort -u | wc -l | tr -d ' ') || true
+expect "family: the good run started all seven tasks that wait for the check (control, ${started})" [ "$started" -eq 7 ]
+CASE=pair; family_run pair
+expect "family: a pair that disagrees stops the run with og's reason" stopped 'dad and kid: declared parent-child'
+expect "family: the refused run's tables replace the earlier pass" verdicts mismatch ok
+expect "family: the refusal is not tried again" [ "$(grep -c 'FAMILY_CHECK_VERDICT' "${WORK}/l-pair/trace.txt")" -eq 1 ]
+# step 38 of the run's state (the run list and the live page read it), from the run's own files
+step38() {
+  mkdir -p "${WORK}/st-$1/nextflow"; cp "${WORK}/l-$1/process_status.tsv" "${WORK}/st-$1/nextflow/"
+  "$OG" run state --sample dad --sample-dir "${WORK}/st-$1" --steps "${REPO}/assets/steps.tsv" --trace "${WORK}/l-$1/trace.txt" 2> /dev/null | grep '^38 '
+}
+expect "family: step 38 is failed after a refusal ($(step38 pair || true))" eval 'step38 pair | grep -w failed > /dev/null'
+expect "family: step 38 is done after a pass ($(step38 good || true))" eval 'step38 good | grep -w done > /dev/null'
+CASE=good; family_run good -resume
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: a good run from the cache replaces the refusal" eval '[ "$RC" -eq 0 ] && verdicts ok ok && grep -q "Cached process > FAMILY:FAMILY_CHECK" "${WORK}/fam-good.log"'
+CASE=pair; family_run pair -resume
+expect "family: a refusal from the cache stops the run again" stopped 'dad and kid: declared parent-child'
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: a refusal from the cache replaces the pass" eval 'verdicts mismatch ok && grep -q "Cached process > FAMILY:FAMILY_CHECK" "${WORK}/fam-pair.log"'
+CASE=sex; family_run sex
+expect "family: a member's sex that disagrees stops the run with og's reason" stopped 'dad: declared male, but the reads look female'
+expect "family: the sex refusal is published" verdicts ok mismatch
+CASE=broken; family_run broken
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: a check that cannot be made fails in FAMILY_CHECK" \
+  eval 'stopped "somalier relate has no row for dad and kid" && grep -qE "Error executing process > .([A-Za-z_]+:)*FAMILY_CHECK([^_A-Za-z]|$)" "${WORK}/fam-broken.log"'
+expect "family: a check that cannot be made publishes no table" verdicts ok mismatch
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "All checks passed."; else echo "${FAILS} check(s) failed."; exit 1; fi

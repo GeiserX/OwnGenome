@@ -245,7 +245,7 @@ process SAMPLE_QC {
 
 /*
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    FAMILY_RELATE, FAMILY_CHECK — Are the family members who the pedigree says?
+    FAMILY_RELATE, FAMILY_CHECK, FAMILY_CHECK_VERDICT — Are the family members who the pedigree says?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     The family workflow (workflows/family.nf, --pedigree) only. FAMILY_RELATE
     runs somalier extract on each member's gVCF (a gVCF also gives the
@@ -260,7 +260,15 @@ process SAMPLE_QC {
     wrong line in the pedigree. From FAMILY_RELATE's samples table it also
     compares the sex the reads show with the pedigree's, which catches a
     parent or opposite-sex sibling swap that keeps every relationship.
-    WhatsHap and the report wait for it.
+
+    Nextflow publishes nothing of a task that fails, so a refusal inside
+    FAMILY_CHECK would leave the tables of an earlier run in the family
+    folder. workflows/family.nf therefore runs the check twice. FAMILY_CHECK
+    passes on a refusal and publishes both tables. FAMILY_CHECK_VERDICT, the same
+    process under another name with stop = true, publishes nothing and stops
+    the run with og's message. WhatsHap, the report, the shared segments and
+    the couple screen wait for FAMILY_CHECK_VERDICT. It is a task and not an `error` in a channel:
+    that aborts the run, and Nextflow then drops the copies still under way.
 
     Equivalent to: scripts/38-family.sh (its relationship check)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -376,12 +384,16 @@ process FAMILY_SOMALIER_GVCF {
 process FAMILY_CHECK {
     label 'process_single'
 
-    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode
+    // overwrite: with -resume Nextflow publishes a cached task without it, and
+    // the tables of another run would stay
+    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode, overwrite: true,
+        saveAs: { name -> stop ? null : name }
 
     input:
     path(members)
     path(pairs)
     path(samples)        // FAMILY_RELATE's: each member's chrX and chrY, for the sex check
+    val(stop)            // true: a refusal fails the task (FAMILY_CHECK_VERDICT)
 
     output:
     path "relationships.tsv", emit: relationships
@@ -393,7 +405,13 @@ process FAMILY_CHECK {
 
     script:
     """
-    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv
+    rc=0
+    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv || rc=\$?
+    if [ "\$rc" -ne 0 ]; then
+        # Only a refusal passes, and only without stop: exit 1, both tables written, a mismatch in one of them
+        [ ${stop} = false ] && [ "\$rc" -eq 1 ] && [ -s relationships.tsv ] && [ -s sex_check.tsv ] || exit "\$rc"
+        { cut -f10 relationships.tsv; cut -f2 sex_check.tsv; } | grep -x mismatch > /dev/null || exit "\$rc"
+    fi
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml

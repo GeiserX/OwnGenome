@@ -153,20 +153,25 @@ function files() {
     const w = load(CORE, out);
     check('the page with ' + JSON.stringify(chk) + ' is drawn', await settle(w));
     const m = w.document.getElementById('family');
-    return { text: m.textContent, notes: m.querySelectorAll('[data-unchecked]').length };
+    return { text: m.textContent, notes: m.querySelectorAll('[data-unchecked]').map((n) => n.textContent) };
   }
   const MATCH = /relationship check matches the family tree/;
   const swapped = { sample: 'DEMO-001', verdict: 'mismatch', reason: 'declared male, but the reads look female' };
   const kid = { sample: 'DEMO-003', verdict: 'mismatch', reason: 'declared male, but the reads look female' };
   const good = await withCheck({ refused: false, sex: [] });
-  check('a checked family matches, with no note', MATCH.test(good.text) && !good.notes && !/sex/.test(good.text), good.text);
+  check('a checked family matches, with no note', MATCH.test(good.text) && !good.notes.length && !/sex/.test(good.text), good.text);
   const old = await withCheck({ refused: false, sex: null });
-  check('a folder with no sex check says so', /does not say whether each member’s sex was checked/.test(old.text) && !old.notes, old.text);
+  check('a folder with no sex check says so', /does not say whether each member’s sex was checked/.test(old.text) && !old.notes.length, old.text);
   const bad = await withCheck({ refused: true, sex: [swapped] });
   check('a refused family is never called matching', !MATCH.test(bad.text), bad.text);
   check('it names the member and the reason', /DEMO-001: declared male, but the reads look female/.test(bad.text), bad.text);
-  check('the shared segments and the children say their results are not checked', bad.notes === 2, bad.notes);
-  const shut = await withCheck({ refused: true, sex: [kid] }, true);
+  // Each paragraph's own words: the lead repeats the warning, so the page's text alone would not show a broken one.
+  check('the shared segments and the children say their results are not checked',
+    bad.notes.length === 2 && bad.notes.every((t) => /^⚑ The inherited stretches, .* were never checked\.$/.test(t)), bad.notes);
+  // The closed child is in both pairs, so no pair is left: the open parent's result still has to show.
+  const shut = await withCheck({ refused: true, sex: [swapped, kid] }, true);
+  check('an open member’s sex result shows when no pair is left',
+    /DEMO-001: declared male, but the reads look female/.test(shut.text) && !/Not run yet \(step 38\)/.test(shut.text), shut.text);
   check('a child whose report is closed is not named by the check', !/DEMO-003: declared/.test(shut.text) && !MATCH.test(shut.text), shut.text);
   console.log(fails ? fails + ' check(s) failed' : 'All checks passed.');
   process.exit(fails ? 1 : 0);
