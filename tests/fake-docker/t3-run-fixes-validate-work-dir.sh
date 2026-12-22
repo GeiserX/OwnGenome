@@ -93,6 +93,18 @@ nf_log "$WD"
 ln -s "$WDISK" "${CASE_WORK}/wlink"
 with_free 150 600 run_expect 0 resume-via-link env NXF_WORK="${CASE_WORK}/wlink/owngenome/sample1" "${SCRIPTS}/validate-setup.sh" sample1
 output_has resume-via-link "\[WARN\].*Free disk space: 150 GB, under the 200 GB minimum, but ${CASE_WORK}/wlink/owngenome/sample1 exists: a resume"
+# After a run that was stopped, run-all.sh starts from the beginning and needs the full space: no resume. The marker
+# is in the sample's folder; for one in another --outdir, run-all.sh sets FRESH_RUN.
+: > "${G}/sample1/.owngenome-incomplete"
+with_free 150 600 run_expect 1 stopped-run env NXF_WORK="$WD" "${SCRIPTS}/validate-setup.sh" sample1
+output_has stopped-run '\[FAIL\].*Free disk space: 150 GB, under the 200 GB minimum \(500 GB'
+output_lacks stopped-run 'a resume'
+rm -f "${G}/sample1/.owngenome-incomplete"
+with_free 150 600 run_expect 1 stopped-run-outdir env NXF_WORK="$WD" FRESH_RUN=true "${SCRIPTS}/validate-setup.sh" sample1
+output_has stopped-run-outdir '\[FAIL\].*Free disk space: 150 GB, under the 200 GB minimum \(500 GB'
+with_free 150 600 run_expect 0 failed-run env NXF_WORK="$WD" FRESH_RUN= "${SCRIPTS}/validate-setup.sh" sample1
+output_has failed-run "\[WARN\].*Free disk space: 150 GB, under the 200 GB minimum, but ${WD} exists: a resume"
+output_has failed-run 'After a failed step, -resume reuses every task that finished'
 # Each part of the rule guards a real input. A deleted <sample>/nextflow/.nextflow
 # leaves no cache, so -resume reuses nothing: no resume.
 mv "${G}/sample1/nextflow/.nextflow/cache" "${G}/sample1/nextflow/.nextflow/cache.off"
@@ -227,6 +239,19 @@ check_disk() {
   [[ "$(nf_run run-all-work-low-resume)" == *" -w $(printf '%q' "$WD") "* ]] || fail "run-all-work-low-resume: nextflow did not get -w ${WD}"
 }
 case_ check_disk
+# The same for run-all.sh with its results in another folder: the marker there makes the run start from the beginning.
+check_stopped() {
+  local out="${CASE_WORK}/other-results"
+  mkdir -p "${out}/sample1"
+  nf_log "$WD"
+  echo stopped > "${out}/sample1/.owngenome-incomplete"
+  : > "$FAKE_DOCKER_LOG"
+  with_free 150 600 run_expect 1 run-all-stopped env INPUT=bam "$run_all" sample1 male -w "$WD" --outdir "$out"
+  output_has run-all-stopped 'Restarting sample1 without -resume'
+  output_has run-all-stopped '\[FAIL\].*Free disk space: 150 GB, under the 200 GB minimum \(500 GB'
+  ! grep -q '^nextflow :: .* :: run ' "$FAKE_DOCKER_LOG" || fail 'run-all-stopped started nextflow'
+}
+case_ check_stopped
 # A work directory that is not on this computer is refused before validation.
 check_uri() {
   : > "$FAKE_DOCKER_LOG"

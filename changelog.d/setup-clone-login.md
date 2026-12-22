@@ -1,0 +1,1 @@
+- `setup.sh --pypgx-data` no longer hangs at a terminal when the server of the PyPGx bundle asks for a login, as GitHub does for a deleted, renamed or private repository. Setup now stops with an error that names the bundle and its address.

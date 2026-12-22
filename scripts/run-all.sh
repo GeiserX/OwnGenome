@@ -8,7 +8,7 @@
 #   When the container engine has less (Docker Desktop and colima run the containers in a VM), the defaults are the
 #   engine's, and <sample>/nextflow/executor.config makes Nextflow fill only that.
 #   A full run on 8 CPUs can take more than a day: start it inside tmux or screen, or with nohup. A closed terminal stops
-#   it, and -resume then restarts the task that was running (DeepVariant is one task).
+#   it, as Ctrl-C does, and the next run of the sample starts from the beginning.
 # Needs Docker, bash 4.4+, Java 17+ and Nextflow (NEXTFLOW_VERSION in versions.env). Results: GENOME_DIR/<sample>/.
 # With INPUT=auto, the first match is an indexed BAM with an indexed VCF, an indexed BAM, the two gzipped FASTQs,
 #   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
@@ -214,15 +214,31 @@ mkdir -p "$S"
 [ -w "$S" ] || { echo "ERROR: Cannot write to sample directory $S" >&2; exit 1; }
 RUN_LOCK="$S/.run-all.lock"
 lock_acquire "$RUN_LOCK"
-STATUS_STAGE="" CUSTOM_PUBLICATION="" started=false
+# run_nextflow records the process group of Nextflow here, so a later run sees one that outlived this script.
+# shellcheck disable=SC2034  # read by run_nextflow (lib/nextflow-watchdog.sh)
+NEXTFLOW_GROUP_FILE="$RUN_LOCK/nextflow"
+# The names are this script's own: the handler below also sees the locals of the function that was running.
+RUN_ALL_PID=$BASHPID RUN_ALL_STATUS_DIR="" RUN_ALL_STARTED=false CUSTOM_PUBLICATION=""
+# remove_status_dir: delete the status folder mktemp made in this run's logs folder, and no other path.
+# shellcheck disable=SC2329  # called by the EXIT handler
+remove_status_dir() {
+  if [ "${RUN_ALL_STATUS_DIR%/*}" = "$LOG_DIR" ] && [ ! -L "$RUN_ALL_STATUS_DIR" ] &&
+    [[ "${RUN_ALL_STATUS_DIR##*/}" =~ ^\.run-status\.[[:alnum:]]{8}$ ]]; then
+    rm -rf -- "$RUN_ALL_STATUS_DIR" || true
+  else
+    echo "WARNING: not deleting '${RUN_ALL_STATUS_DIR}': it is not this run's status folder in ${LOG_DIR}" >&2
+  fi
+}
 # As run-all.sh ends, however it ends: a step still 'planned' did not finish, and the time is recorded
 # (og run state reads both). A planned row gives way to the step's result, so each step keeps one row.
-# The function is the EXIT handler.
+# The function is the EXIT handler. Bash 5.1 and 5.2 can also run it in a child that gets a signal right after the
+# fork (run_nextflow's watchdog), so only the shell that took the lock acts: the run is still going on.
 # shellcheck disable=SC2329
 finish_status() {
   local rc=$? finished
-  if ! $started; then
-    [ -z "$STATUS_STAGE" ] || rm -rf "$STATUS_STAGE" || true
+  [ "$BASHPID" = "$RUN_ALL_PID" ] || return 0
+  if [ "$RUN_ALL_STARTED" != true ]; then
+    [ -z "$RUN_ALL_STATUS_DIR" ] || remove_status_dir
     lock_release "$RUN_LOCK"
     return
   fi
@@ -235,7 +251,7 @@ finish_status() {
   if [ -n "$CUSTOM_PUBLICATION" ]; then
     bash "$SCRIPT_DIR/publish-run.sh" finish "$CUSTOM_PUBLICATION" "$OWNGENOME_RUN_ID" "$finished" --snapshot-only || true
   fi
-  rm -rf "$STATUS_STAGE" || true
+  remove_status_dir
   lock_release "$RUN_LOCK"
 }
 trap finish_status EXIT
@@ -342,7 +358,7 @@ esac
 a=""
 while IFS= read -r -d / p; do case "$p" in ''|.) ;; ..) a=${a%/*} ;; *) a+="/$p" ;; esac; done < <(printf '%s/' "$WD")
 WD=${a:-/}
-on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
+on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" FRESH_RUN="${recovery:+true}" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
   || { echo "ERROR: setup validation failed; fix the items above. To bypass: SKIP_VALIDATION=true $0 ${SAMPLE} ${SEX}" >&2; exit 1; }
 # og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the family plan, which runs og.
 [ ! -f "${PGP_ROOT}/rust/og.sh" ] || OG_MSG=$(bash "${PGP_ROOT}/rust/og.sh" check 2>&1) || { echo "$OG_MSG" >&2; exit 2; }
@@ -365,8 +381,8 @@ mkdir -p "${S}/nextflow" "$LOG_DIR"
 write_run_manifest() {
   GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
 }
-STATUS_STAGE=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
-STATUS="$STATUS_STAGE/run_status.tsv"
+RUN_ALL_STATUS_DIR=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
+STATUS="$RUN_ALL_STATUS_DIR/run_status.tsv"
 publish_progress() {
   bash "$SCRIPT_DIR/publish-run.sh" progress "$S" "$OWNGENOME_RUN_ID" "$STATUS"
 }
@@ -841,7 +857,7 @@ for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || prin
 OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
 export OWNGENOME_RUN_ID
 bash "$SCRIPT_DIR/publish-run.sh" start "$S" "$OWNGENOME_RUN_ID"
-started=true
+RUN_ALL_STARTED=true
 # Nextflow can overwrite linked attachments in a custom output directory.
 # Retire its previous report before the driver can publish any new files.
 if [ ! "$SF_DIR" -ef "$S" ]; then
@@ -934,7 +950,7 @@ done
 # only after Nextflow has completed without a failed or ignored selected task,
 # so the reports of this successful pipeline can use the new choice.
 if [ "$SF_EXPLICIT" = true ] && [ "$rc" -eq 0 ] && [ "$failed" -eq 0 ]; then
-  accepted_status="$STATUS_STAGE/accepted.tsv"
+  accepted_status="$RUN_ALL_STATUS_DIR/accepted.tsv"
   awk -F '\t' '$1 != "meta" || $2 != "cpsr_secondary_findings"' "$STATUS" > "$accepted_status"
   printf 'meta\tcommand\t%s\n' "$RERUN_CMD" >> "$accepted_status"
   opt_in_rc=0
