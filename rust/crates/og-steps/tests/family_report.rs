@@ -997,6 +997,18 @@ fn check_stops_when_the_pedigree_changed_since_the_joint_call() {
         rc == 0,
         "the pedigree prepare took passes (exit {rc}): {out}"
     );
+    // A families file holds more than the one family the joint call is of
+    let (rc, out) = check(
+        "family\tsample\tsex\tfather\tmother\tpartner\n\
+         one\tkid\tmale\tdad\tmum\t.\n\
+         one\tdad\tmale\tgrandpa\t.\tmum\n\
+         one\tmum\tfemale\t.\t.\tdad\n\
+         two\tother\tmale\t.\t.\t.\n",
+    );
+    assert!(
+        rc == 2 && out.contains("holds 2 families (one, two)"),
+        "a file of two families is refused (exit {rc}): {out}"
+    );
     for (ped, who) in [
         (TRIO.replace("kid\tmale", "kid\tfemale"), "kid"),
         (TRIO.replace("dad\tmale\tgrandpa", "dad\tmale\t."), "dad"),

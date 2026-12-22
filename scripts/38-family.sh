@@ -72,6 +72,8 @@ unset SAMPLE
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/companion-input.sh
 . "$(dirname "$0")/lib/companion-input.sh"
+# shellcheck source=lib/family-check.sh
+. "$(dirname "$0")/lib/family-check.sh"
 trap cleanup_input_validation EXIT
 # The family name names its folder, so it follows the sample-name rule.
 validate_sample "$FAMILY"
@@ -151,16 +153,6 @@ ibd_segments() {
     /pgp-bin/og family ibd --pedigree "${OUT_C}/pedigree.tsv" --chroms "${C}/chroms.txt" \
       --maps "${P}/maps" --phased "$C" --ibd "$C" --observed "$C" --out-dir "$OUT_C" || return 1
   echo "Shared segments: ${OUT}/ibd_pairs.tsv, ${OUT}/ibd_segments.tsv"
-}
-
-# relationship_check [ARG...]: og family check on somalier's tables of the
-# joint call (${OUT}/somalier). Writes relationships.tsv and sex_check.tsv, and
-# fails when the data disagree with the pedigree, after it wrote both.
-relationship_check() {
-  run_in --rw "$OUT" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
-    /pgp-bin/og family check --members "${OUT_C}/members.tsv" --pairs "${OUT_C}/somalier/family.pairs.tsv" \
-      --samples "${OUT_C}/somalier/family.samples.tsv" --out "${OUT_C}/relationships.tsv" \
-      --sex-out "${OUT_C}/sex_check.tsv" "$@"
 }
 
 echo "=== Step 38: family analysis ==="
@@ -250,23 +242,7 @@ if [ "$IBD_ONLY" = true ]; then
     exit 1
   fi
   [ "$PEDIGREE" -ef "${OUT}/pedigree.tsv" ] || cp -f "$PEDIGREE" "${OUT}/pedigree.tsv"
-  # The run that made the joint call may have stopped at the relationship
-  # check, or before it: check again, from the members and somalier's tables
-  # that run left (none of them, when a later run did not finish its own).
-  # Older versions left them too, whatever their own check compared.
-  if [ ! -e "${OUT}/somalier/extract" ] && [ -s "${OUT}/somalier/family.pairs.tsv" ] \
-     && [ -s "${OUT}/somalier/family.samples.tsv" ] && [ -s "${OUT}/members.tsv" ]; then
-    echo ""
-    echo "--- relationships (somalier's tables of the joint call)"
-    relationship_check --pedigree "${OUT_C}/pedigree.tsv" \
-      || { echo "ERROR: ${OUT}/family.vcf.gz did not pass the relationship check (above): no shared segments from it." >&2; exit 1; }
-  elif [ -e "${OUT}/members.tsv" ]; then
-    echo "ERROR: ${OUT}/family.vcf.gz was never checked against the pedigree: somalier's tables of it are not in" >&2
-    echo "  ${OUT}/somalier/ (a full run stopped before the check). Run the step again without FAMILY_IBD_ONLY." >&2
-    exit 1
-  else
-    echo "WARNING: ${OUT}/family.vcf.gz is not a joint call of this step (no members.tsv): its samples were not checked against the pedigree." >&2
-  fi
+  joint_call_checked "$OUT" || exit 1
   ibd_segments || exit 1
   echo ""
   echo "=== Step 38 complete (shared segments only) ==="
@@ -366,7 +342,7 @@ run_in --rw "$OUT" --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
   somalier relate --ped "${OUT_C}/family.ped" -o "${OUT_C}/somalier/family" "${EXTRACTED[@]}"
 # extract/ goes only now: while it is there, FAMILY_IBD_ONLY takes the tables as not finished.
 rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf" "${OUT}/somalier.earlier"
-relationship_check
+relationship_check "$OUT"
 
 # --- 4. Phasing by inheritance (WhatsHap), complete trios only -------------------------------
 echo ""
