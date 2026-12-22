@@ -15,7 +15,9 @@
 #   - plants decoys that must not count as viral evidence: three HBV molecules
 #     read four times each (3 counted reads: below threshold, not found), and
 #     poly-A, (TTAGGG)n and (AT)n reads (VZV, where minimap2 places the AT
-#     reads, keeps no counted read);
+#     reads, keeps no counted read); and three HPV-16 fragments read from both
+#     ends as unmapped pairs, where both reads of a pair count (6 counted
+#     reads: below threshold);
 #   - removes the unmapped reads from the BAM (samtools view -F 4): the step
 #     must say "not assessed" for every genome, not "not found";
 #   - plants HHV-6B at a tenth of the human depth instead (a viraemia-like
@@ -48,11 +50,14 @@ echo "human depth over the autosomal bases with reads: ${HUMAN}"
 
 # decoys FASTA: unmapped SAM records that must not count as viral evidence: three HBV molecules
 # read four times each (150 bp, forward, the same bases), and 30 reads each of poly-A, (TTAGGG)n
-# and (AT)n.
+# and (AT)n. Then three HPV-16 fragments of 400 bp as unmapped pairs (flags 77 and 141): read 1
+# is the fragment's first 150 bases, read 2 the reverse complement of its last 150. Step 47 aligns
+# the two reads of a pair as single reads, so each fragment is 2 counted reads.
 decoys() {
   awk -v OFS='\t' '
-    /^>/ {keep = ($1 == ">NC_003977.2"); next}
+    /^>/ {keep = ($1 == ">NC_003977.2"); hpv = ($1 == ">NC_001526.4"); next}
     keep {hbv = hbv toupper($0)}
+    hpv {h16 = h16 toupper($0)}
     END {
       for (i = 0; i < 150; i++) q = q "I"
       for (m = 0; m < 3; m++) for (c = 0; c < 4; c++)
@@ -64,6 +69,14 @@ decoys() {
         print "decpa_" i, 4, "*", 0, 0, "*", "*", 0, 0, a, q
         print "dectelo_" i, 4, "*", 0, 0, "*", "*", 0, 0, t, q
         print "decat_" i, 4, "*", 0, 0, "*", "*", 0, 0, at, q
+      }
+      comp["A"] = "T"; comp["C"] = "G"; comp["G"] = "C"; comp["T"] = "A"; comp["N"] = "N"
+      for (m = 0; m < 3; m++) {
+        f = substr(h16, 501 + m * 2000, 400)
+        r = ""
+        for (i = 400; i > 250; i--) r = r comp[substr(f, i, 1)]
+        print "dechpv_" m, 77, "*", 0, 0, "*", "*", 0, 0, substr(f, 1, 150), q
+        print "dechpv_" m, 141, "*", 0, 0, "*", "*", 0, 0, r, q
       }
     }' "$1"
 }
@@ -118,6 +131,8 @@ check "CMV: far below the human depth ($(cell "$V" NC_006273.2 copies_per_cell) 
 check_eq "phiX: the lab control" "$(cell "$V" NC_001422.1 call)" "lab control (phiX)"
 check_eq "HBV: 12 reads of 3 molecules are 3 counted reads" "$(cell "$V" NC_003977.2 reads)" 3
 check_eq "HBV: below threshold, not viral DNA found" "$(cell "$V" NC_003977.2 call)" "below threshold"
+check_eq "HPV-16: 3 fragments read from both ends are 6 counted reads" "$(cell "$V" NC_001526.4 reads)" 6
+check_eq "HPV-16: below threshold" "$(cell "$V" NC_001526.4 call)" "below threshold"
 check_eq "VZV: the simple-repeat decoys are not counted" "$(cell "$V" NC_001348.1 reads)" 0
 check_eq "VZV: not found" "$(cell "$V" NC_001348.1 call)" "not found"
 for f in viral_reads.bam viral_reads.bam.bai viral_coverage.tsv human_coverage.tsv; do
