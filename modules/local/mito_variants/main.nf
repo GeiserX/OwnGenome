@@ -55,7 +55,7 @@ process MITO_VARIANTS {
             '--user 0:0 -e HOME=/root' + (run_options.contains('--net') ? '' : ' --network none')
     }
 
-    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai), path(mosdepth_summary), path(mosdepth_dist)  // [] [] without mosdepth
@@ -263,7 +263,7 @@ process MITO_VARIANTS_ANNOTATE {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf), path(numt_depth)  // numt_depth is [] when called standalone
@@ -329,7 +329,7 @@ process MITO_DELETIONS {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai)

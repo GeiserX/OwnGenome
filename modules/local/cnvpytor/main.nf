@@ -22,7 +22,7 @@ process CNVPYTOR {
     label 'process_high'
 
     // Publish the human-readable CNV table (the normalized VCF is published by CNVPYTOR_VCF)
-    publishDir { "${params.outdir}/${meta.id}/cnvpytor" }, mode: params.publish_dir_mode, pattern: "*_cnvs.txt"
+    publishDir { "${params.outdir}/${meta.id}/cnvpytor" }, mode: params.publish_dir_mode, overwrite: true, pattern: "*_cnvs.txt"
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -94,7 +94,7 @@ process CNVPYTOR_VCF {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/cnvpytor" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/cnvpytor" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(raw_vcf)

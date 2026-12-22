@@ -21,7 +21,7 @@ process MITO_EXTRACT_CHRM {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, pattern: "*_chrM.fasta"
+    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, overwrite: true, pattern: "*_chrM.fasta"
 
     input:
     // source: 'mutect2' (MITO_VARIANTS' chrM calls, index not needed) or
@@ -114,7 +114,7 @@ process MITO_HAPLOGROUP {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(chrm_vcf), path(chrm_vcf_index)
@@ -166,7 +166,7 @@ process HAPLOCHECK {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mito" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(chrm_vcf), path(chrm_vcf_index)

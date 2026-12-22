@@ -24,7 +24,7 @@ process INDEXCOV {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f.endsWith('_indexcov.ped') ? null : f }
 
     input:

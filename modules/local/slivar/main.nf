@@ -30,7 +30,7 @@ process SLIVAR_PRIORITIZE {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_{prioritized.vcf.gz,prioritized.vcf.gz.tbi,slivar_summary.tsv}"
 
     input:
@@ -265,7 +265,7 @@ process SLIVAR {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_compound_hets.vcf.gz"
 
     input:
@@ -331,7 +331,7 @@ process COMPHET_PHASE {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*_compound_het_pairs.tsv"
 
     input:

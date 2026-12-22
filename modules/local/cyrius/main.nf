@@ -26,7 +26,7 @@ process CYRIUS {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/cyrius" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/cyrius" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai), path(depth_q0), path(depth_q1)

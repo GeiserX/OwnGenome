@@ -215,7 +215,7 @@ process PRS {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/prs" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/prs" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f == 'versions.yml' ? null : f }
 
     input:
@@ -411,8 +411,8 @@ process PRS_SUMMARY {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/prs" }, mode: params.publish_dir_mode, pattern: '*_prs_summary*.tsv'
-    publishDir { "${params.outdir}/${meta.id}/ancestry" }, mode: params.publish_dir_mode, pattern: '*_ancestry.tsv'
+    publishDir { "${params.outdir}/${meta.id}/prs" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_prs_summary*.tsv'
+    publishDir { "${params.outdir}/${meta.id}/ancestry" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_ancestry.tsv'
 
     input:
     // target: PRS_SCORE_SITES' genotypes, which pgsc_calc scored; og prs

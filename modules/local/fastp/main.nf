@@ -34,7 +34,7 @@ process FASTP {
 
     // The reports only: the trimmed reads are as large as the input and go
     // straight to alignment, so they stay in the work directory.
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, pattern: 'fastq_trimmed/*_fastp.*'
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, overwrite: true, pattern: 'fastq_trimmed/*_fastp.*'
 
     input:
     tuple val(meta), path(fastq_1), path(fastq_2)

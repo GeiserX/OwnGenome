@@ -24,7 +24,7 @@ process VERIFYBAMID2 {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/qc/verifybamid2" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/qc/verifybamid2" }, mode: params.publish_dir_mode, overwrite: true,
         pattern: "*.{selfSM,Ancestry,log}"
 
     input:

@@ -77,9 +77,12 @@ process ALIGN_MINIMAP2 {
     tag "$meta.id"
     label 'process_high'
 
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode,
-        saveAs: { f -> f.endsWith('_read_count.tsv') ? null : f }
-    publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode, pattern: '*_read_count.tsv'
+    // The BAM is 80-120 GB at 30X: a copy with the task's own size and time
+    // stays in place, so a -resume does not write it again. Everything small
+    // is always replaced.
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: 'standard', pattern: '*.bam'
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*.{bai,yml}'
+    publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_read_count.tsv'
 
     input:
     tuple val(meta), path(fastq_1), path(fastq_2)
