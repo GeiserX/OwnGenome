@@ -85,3 +85,23 @@ fn the_13915g_row_names_the_middle_east_and_east_africa() {
     let pmids = row.split('\t').next_back().unwrap();
     assert!(pmids.split(',').any(|p| p == "18179885"), "{row}");
 }
+
+/// rs3798220's Lp(a) link comes from people of European ancestry; in East
+/// and Southeast Asians, where the allele is more common, it did not go with
+/// high Lp(a) (PMID 26302166). The note says so, so a reader there does not
+/// take one copy as a sign of high Lp(a).
+#[test]
+fn the_lpa_rs3798220_note_names_the_east_asian_finding() {
+    let text = std::fs::read_to_string(table()).unwrap();
+    let row = rows(&text)
+        .into_iter()
+        .find(|r| r.split('\t').nth(2) == Some("rs3798220"))
+        .expect("rs3798220 row");
+    assert!(row.contains("In East and Southeast Asians"), "{row}");
+    assert!(row.contains("did not go with high Lp(a)"), "{row}");
+    assert!(
+        row.split('\t')
+            .any(|f| f.split(',').any(|p| p == "26302166")),
+        "{row}"
+    );
+}
