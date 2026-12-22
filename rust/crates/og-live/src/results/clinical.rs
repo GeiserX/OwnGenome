@@ -341,9 +341,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let parascopy = summary.section("parascopy");
             let pc = data(summary, "parascopy");
             if parascopy.state.ran() {
-                out.lines = parascopy::page_lines(&parascopy)?;
+                // A row that cannot be read may be about the person's own
+                // health: it draws attention too, and costs the step's lines only.
                 let intervals = parascopy.get("cn_intervals")?;
-                out.attention |= !cn_intervals::health_rows(intervals)?.is_empty();
+                out.attention |=
+                    cn_intervals::each_health_row(intervals).map_or(true, |r| !r.is_empty());
+                out.lines = parascopy::page_lines(&parascopy).unwrap_or_else(|err| {
+                    vec![format!(
+                        "The lines of step 35 could not be drawn ({}); the report shows the section.",
+                        error_kind(&err)
+                    )]
+                });
                 if truthy(val(pc, "smn1_marker")) {
                     out.fact("SMN1 copies", default(val(pc, "smn1"), "text", "."));
                     out.fact(
@@ -1028,47 +1036,63 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
 /// (step 35's ClinGen and AZF regions): a result to act on, as the report's
 /// Clinical chapter shows it. It is filed under step 35's card, because the
 /// structural-variants card is hidden when no caller of that card ran.
+/// The rows that cannot be read are one more result to act on, with their number.
 pub(super) fn region_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let intervals = val(data(summary, "parascopy"), "cn_intervals");
-    let changed = match cn_intervals::health_rows(Some(intervals)) {
+    let changed = match cn_intervals::each_health_row(Some(intervals)) {
         Ok(changed) => changed,
         Err(err) => {
             add_row(found, "paralogs", Level::Act, || Err(err));
             return;
         }
     };
+    let mut unread = Vec::new();
     for r in changed {
-        add_row(found, "paralogs", Level::Act, || {
-            let f = |key: &str| need(r, key, "an interval row").and_then(py);
-            let (name, locus, change) = (f("name")?, f("locus")?, f("change")?);
-            let (copies, expected) = (f("copies")?, f("expected")?);
-            let place = cn_intervals::place(r)?;
-            let kind = if change == "duplication" {
-                "Duplication"
-            } else {
-                "Deletion"
-            };
-            let azfc = cn_intervals::azfc_reading(&locus, &change, &copies);
-            let score = cn_intervals::clingen(&locus, &change);
-            Ok(Some(
-                Finding::new(
-                    Level::Act,
-                    "paralogs",
-                    &["region", &locus, &change],
-                    format!("{kind}: {name}"),
-                    format!(
-                        "Read depth gives {copies} of {expected} copies of this region{}. Reading: {}.",
-                        azfc.map_or_else(String::new, |a| format!(": {a}")),
-                        cn_intervals::reading(r)?
-                    ),
-                )
-                .detail(format!("{locus}, {place}"))
-                .evidence("Copies", &s(&format!("{copies} of {expected}")))
-                .evidence("ClinGen dosage score", &score.map_or(Value::Null, |t| s(&t)))
-                .viewer(place),
-            ))
-        });
+        match r.and_then(region_finding) {
+            Ok(finding) => found.push(finding),
+            Err(err) => unread.push(err),
+        }
     }
+    if let Some(first) = unread.first() {
+        found.push(unreadable_rows(
+            "paralogs",
+            Level::Act,
+            unread.len(),
+            error_kind(first),
+        ));
+    }
+}
+
+fn region_finding(r: &Value) -> Read<Finding> {
+    let f = |key: &str| need(r, key, "an interval row").and_then(py);
+    let (name, locus, change) = (f("name")?, f("locus")?, f("change")?);
+    let (copies, expected) = (f("copies")?, f("expected")?);
+    let place = cn_intervals::place(r)?;
+    let kind = if change == "duplication" {
+        "Duplication"
+    } else {
+        "Deletion"
+    };
+    let azfc = cn_intervals::azfc_reading(&locus, &change, &copies);
+    let score = cn_intervals::clingen(&locus, &change);
+    Ok(Finding::new(
+        Level::Act,
+        "paralogs",
+        &["region", &locus, &change],
+        format!("{kind}: {name}"),
+        format!(
+            "Read depth gives {copies} of {expected} copies of this region{}. Reading: {}.",
+            azfc.map_or_else(String::new, |a| format!(": {a}")),
+            cn_intervals::reading(r)?
+        ),
+    )
+    .detail(format!("{locus}, {place}"))
+    .evidence("Copies", &s(&format!("{copies} of {expected}")))
+    .evidence(
+        "ClinGen dosage score",
+        &score.map_or(Value::Null, |t| s(&t)),
+    )
+    .viewer(place))
 }
 
 #[cfg(test)]

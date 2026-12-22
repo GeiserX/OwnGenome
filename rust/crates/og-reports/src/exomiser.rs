@@ -657,21 +657,20 @@ pub const PHASE_NOT_READ: &str = "Two heterozygous variants: they explain a rece
 
 /// Whether a rank of mode `moi` rests on two or more variants the person
 /// carries heterozygous (`gts`, Exomiser's GENOTYPE values; in a family the
-/// person's is the `sample` member's).
+/// person's is the `sample` member's). When the person's place among the
+/// genotypes is not known, any heterozygous one counts: a warning too many is
+/// better than one missing.
 fn unphased_pair(moi: &str, gts: &[&str], members: &[String], sample: &str) -> bool {
-    let own = |gt: &str| -> String {
-        let parts: Vec<&str> = gt.split(':').collect();
-        match members.iter().position(|m| m == sample) {
-            Some(i) if members.len() > 1 && parts.len() == members.len() => parts[i].to_owned(),
-            _ => gt.to_owned(),
-        }
+    let place = members.iter().position(|m| m == sample);
+    let het = |gt: &str| {
+        let each: Vec<&str> = gt.split(':').collect();
+        let own = match place {
+            Some(i) if each.len() == members.len() => &each[i..=i],
+            _ => &each[..],
+        };
+        own.iter().any(|g| genotype_word(g) == "heterozygous")
     };
-    (moi == "AR" || moi == "XR")
-        && gts
-            .iter()
-            .filter(|g| genotype_word(&own(g)) == "heterozygous")
-            .count()
-            >= 2
+    (moi == "AR" || moi == "XR") && gts.iter().filter(|g| het(g)).count() >= 2
 }
 
 /// One person's genotype in a word; a family's as each member's, named.
@@ -1182,6 +1181,21 @@ mod tests {
             &fam,
             "S1"
         ));
+    }
+
+    #[test]
+    fn a_genotype_of_no_known_member_still_marks_a_pair() {
+        let m = ["S".to_owned(), "DAD".to_owned(), "MUM".to_owned()];
+        let pair =
+            |gts: [&str; 2], n: usize, sample: &str| unphased_pair("AR", &gts, &m[..n], sample);
+        // The person's own calls decide when their place is known.
+        assert!(pair(["0/1:0/1:0/0", "0|1:0/0:0/1"], 3, "S"));
+        assert!(!pair(["1/1:0/1:0/1", "0/0:0/1:0/1"], 3, "S"));
+        // Else any heterozygous one counts: a warning too many is better than one missing.
+        assert!(pair(["0/1:0/0:0/0", "0/0:0/0:0/1"], 3, "ELSE"));
+        assert!(pair(["0/1:0/0:0/0", "0/0:0|1:0/0"], 2, "S"));
+        assert!(!pair(["0/1:0/0:0/0", "1/1:0/0:0/0"], 3, "ELSE"));
+        assert!(pair(["0/1", "1|0"], 0, "S"));
     }
 
     #[test]
