@@ -170,7 +170,7 @@ If your lab provided a DRAGEN-called VCF, you can skip steps 2-3 and go directly
 
 ## CRAM Files
 
-Some providers deliver CRAM instead of BAM (40-60% smaller). Convert to BAM first:
+Some providers deliver CRAM instead of BAM (40-60% smaller). Convert to BAM first. If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it:
 
 ```bash
 source versions.env   # from the repository root

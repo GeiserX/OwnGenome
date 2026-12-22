@@ -371,7 +371,7 @@ Do **not** use LiftOver on BAM files. Re-alignment from FASTQ is cleaner and avo
 
 **Symptom:** Pipeline scripts expect `.bam` files but you have `.cram` files.
 
-**Fix:** Convert CRAM to BAM (requires the reference genome used for encoding, which is usually GRCh38):
+**Fix:** Convert CRAM to BAM (requires the reference genome used for encoding, which is usually GRCh38). If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it:
 ```bash
 source versions.env   # from the repository root
 REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
