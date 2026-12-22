@@ -949,7 +949,9 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
         push(out, format!("  {line}"));
     }
     let mut genes = BTreeSet::new();
-    let mut rsid = is_rsid(a.query).then(|| a.query.to_ascii_lowercase());
+    let mut rsid = is_rsid(a.query)
+        .then(|| a.query.to_ascii_lowercase())
+        .or_else(|| a.row.rsid.clone());
     match a.ann {
         None => push(
             out,
@@ -1020,6 +1022,17 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
         }
     }
     push(out, "  in the reports:");
+    // With no gene and no rsID there is no name to look for: the reports
+    // index sites by rsID or gene, never by position alone, so finding
+    // nothing would not mean that no report covers the site.
+    if genes.is_empty() && rsid.is_none() && matches!(a.summary, Some(Ok(_))) {
+        push(
+            out,
+            "  no report section is indexed by this position alone; ask by rsID or gene to find what the \
+             reports say",
+        );
+        return Ok(());
+    }
     for line in summary::lines(a.summary, &genes, rsid.as_deref())? {
         push(out, line);
     }
@@ -1312,6 +1325,7 @@ mod tests {
                 end: 100,
                 ref_: "A".into(),
                 source: "position".into(),
+                rsid: None,
             };
             let mut out = String::new();
             write(
@@ -1374,6 +1388,7 @@ mod tests {
                 end: 100,
                 ref_: ".".into(),
                 source: String::new(),
+                rsid: None,
             };
             let mut out = String::new();
             write(
@@ -1713,6 +1728,7 @@ mod tests {
             end: 100,
             ref_: "A".into(),
             source: "a table".into(),
+            rsid: None,
         };
         let answer = |line: &str, query: &str| {
             let ann = Region {
@@ -1801,6 +1817,7 @@ mod tests {
                 end: 300,
                 ref_: String::new(),
                 source: "position".into(),
+                rsid: None,
             };
             let mut out = String::new();
             let ask = Ask {
@@ -1862,6 +1879,7 @@ mod tests {
                     String::new()
                 },
                 source: "position".into(),
+                rsid: None,
             };
             let mut out = String::new();
             write(
@@ -2119,6 +2137,7 @@ mod tests {
                 end: pos,
                 ref_: ref_.into(),
                 source: "position".into(),
+                rsid: None,
             };
             let summary = sex.map(|sx| {
                 Ok(pycompat::json::loads(&format!(
@@ -2311,6 +2330,7 @@ mod tests {
                 end: pos,
                 ref_: "A".into(),
                 source: "position".into(),
+                rsid: None,
             };
             let mut out = String::new();
             write(
@@ -2380,6 +2400,7 @@ mod tests {
                 end: pos,
                 ref_: "A".into(),
                 source: "position".into(),
+                rsid: None,
             };
             let mut out = String::new();
             write(
@@ -2458,6 +2479,7 @@ mod tests {
                 end: if kind == "site" { pos } else { 200 },
                 ref_: ".".into(),
                 source: "test".into(),
+                rsid: None,
             };
             let mut out = String::new();
             write(
