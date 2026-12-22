@@ -705,6 +705,7 @@ mod tests {
             gvcf_name: None,
             annotated: Some(path.to_string_lossy().into_owned()),
             annotated_name: None,
+            annotated_older_than: None,
             summary: None,
             sites: None,
             tables: Vec::new(),
