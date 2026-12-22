@@ -23,7 +23,7 @@
 process FAMILY_PREPARE {
     label 'process_single'
 
-    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     path(families, stageAs: 'families.tsv')
@@ -125,7 +125,7 @@ process GLNEXUS {
 process GLNEXUS_VCF {
     label 'process_low'
 
-    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${params.family_name ?: 'family'}" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     path(bcf)

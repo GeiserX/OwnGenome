@@ -16,6 +16,8 @@ pub struct PublishDir {
     pub pattern: Option<String>,
     /// The body of the `saveAs:` closure, up to its own closing brace.
     pub save_as: Option<String>,
+    /// The value of `overwrite:`, as written (`None` when there is none).
+    pub overwrite: Option<String>,
 }
 
 /// One process of a module file.
@@ -34,6 +36,7 @@ static PUBLISH: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*publishDir\b"));
 static DIR: LazyLock<Regex> = LazyLock::new(|| re(r#"publishDir\s+\{?\s*"([^"]+)""#));
 static PATTERN: LazyLock<Regex> = LazyLock::new(|| re(r#"pattern:\s*["']([^"']+)["']"#));
 static SAVE_AS: LazyLock<Regex> = LazyLock::new(|| re(r"saveAs:\s*\{"));
+static OVERWRITE: LazyLock<Regex> = LazyLock::new(|| re(r"\boverwrite:\s*([^,]+)"));
 static OUTPUT: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?ms)^\s*output:\s*$(.*?)(?:^\s*(?:when|topic):|\z)"));
 static PATH: LazyLock<Regex> =
@@ -106,6 +109,7 @@ fn publish_dirs(head: &str) -> Vec<PublishDir> {
                 .unwrap_or_default(),
             pattern: PATTERN.captures(&stmt).map(|c| c[1].to_owned()),
             save_as: closure_body(&stmt),
+            overwrite: OVERWRITE.captures(&stmt).map(|c| c[1].trim().to_owned()),
         });
     }
     out
@@ -136,7 +140,7 @@ process ONE {
     tag "$meta.id"
     publishDir "${params.outdir}/${meta.id}/x", mode: 'copy',
         saveAs: { fn -> fn.endsWith('.log') ? null : fn }, enabled: { true }
-    publishDir { "${params.outdir}/y" }, pattern: "*.{tsv,txt}"
+    publishDir { "${params.outdir}/y" }, overwrite: a == 'copy' ? 'lenient' : true, pattern: "*.{tsv,txt}"
     // publishDir "commented/out"
 
     output:
@@ -179,6 +183,11 @@ process TWO {
         assert_eq!(one.publish[1].dir, "${params.outdir}/y");
         assert_eq!(one.publish[1].pattern.as_deref(), Some("*.{tsv,txt}"));
         assert_eq!(one.publish[1].save_as, None);
+        assert_eq!(one.publish[0].overwrite, None);
+        assert_eq!(
+            one.publish[1].overwrite.as_deref(),
+            Some("a == 'copy' ? 'lenient' : true")
+        );
         assert_eq!(procs[1].name, "TWO");
         assert_eq!(procs[1].outputs, ["two.vcf.gz"]);
         assert!(procs[1].publish.is_empty());

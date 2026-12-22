@@ -35,7 +35,7 @@ process MANTA {
     tag "$meta.id"
     label 'process_high'
 
-    publishDir { "${params.outdir}/${meta.id}/manta" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/manta" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai)

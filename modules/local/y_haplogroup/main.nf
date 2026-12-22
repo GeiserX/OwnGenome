@@ -83,7 +83,7 @@ process Y_PILEUP {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/y_haplogroup" }, mode: params.publish_dir_mode, pattern: "*_chrY.bam*"
+    publishDir { "${params.outdir}/${meta.id}/y_haplogroup" }, mode: params.publish_dir_mode, overwrite: true, pattern: "*_chrY.bam*"
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -138,7 +138,7 @@ process Y_HAPLOGROUP {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/y_haplogroup" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/y_haplogroup" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai), path(idxstats), path(pileup), path(tree_pileup)
@@ -204,7 +204,7 @@ process Y_PRIVATE {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/y_haplogroup" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/y_haplogroup" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf)

@@ -18,7 +18,7 @@ process HLA_TYPING {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/hla" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/hla" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f.endsWith('.fq') ? null : f }
 
     input:
@@ -136,7 +136,7 @@ process KIR_TYPING {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/kir" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/kir" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -275,7 +275,7 @@ process HLA_QC {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/hla_optitype" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/hla_optitype" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     // HLA_QC_READS' read pairs joined with HLA_TYPING's genotypes

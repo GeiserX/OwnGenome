@@ -32,7 +32,7 @@ process MEI_DEPTH {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mei" }, mode: params.publish_dir_mode,
+    publishDir { "${params.outdir}/${meta.id}/mei" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f.endsWith('_mei_depth.tsv') ? f : null }
 
     input:
@@ -80,7 +80,7 @@ process MEI {
     tag "$meta.id"
     label 'process_high'
 
-    publishDir { "${params.outdir}/${meta.id}/mei" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mei" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai), path(mainchr)
@@ -151,7 +151,7 @@ process MEI_REPORT {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/mei" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/mei" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf), path(depth)

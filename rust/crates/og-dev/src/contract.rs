@@ -333,6 +333,20 @@ struct Proc {
     /// `(concrete dir, expanded patterns, saveAs body)` of each publishDir.
     publish: Vec<(String, Option<Vec<String>>, Option<String>)>,
     outputs: Vec<String>,
+    /// The folder of each publishDir that can leave an earlier run's file.
+    keeps_old: Vec<String>,
+}
+
+/// Whether a `publishDir` replaces the file of an earlier run. Nextflow
+/// leaves it in place when the task comes from the cache, unless `overwrite`
+/// says otherwise. Only the BAM and the CRAM, too large to copy on every
+/// `-resume`, may stay when their size and time are the task's own.
+fn replaces(p: &og_nf::module::PublishDir) -> bool {
+    match p.overwrite.as_deref() {
+        Some("true") => true,
+        Some("'standard'") => matches!(p.pattern.as_deref(), Some("*.bam" | "*.cram")),
+        _ => false,
+    }
 }
 
 fn read_text(repo: &str, rel: &str) -> Result<String, String> {
@@ -368,6 +382,11 @@ fn module_processes(repo: &str) -> Result<BTreeMap<String, Proc>, String> {
             outputs,
         } in og_nf::module::scan(&src)
         {
+            let keeps_old = publish
+                .iter()
+                .filter(|p| !replaces(p))
+                .map(|p| concrete(&p.dir))
+                .collect();
             let publish = publish
                 .into_iter()
                 .map(|p| {
@@ -384,6 +403,7 @@ fn module_processes(repo: &str) -> Result<BTreeMap<String, Proc>, String> {
                     file: rel.clone(),
                     publish,
                     outputs,
+                    keeps_old,
                 },
             );
         }
@@ -612,6 +632,21 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
         .into_iter()
         .filter_map(|(n, d)| d.map(|d| (n, d)))
         .collect();
+    // The second line keeps the first from making a copy more readable than your umask allows.
+    for (line, why) in [
+        (
+            "workflow.output.copyAttributes = true",
+            "a cached task's copied files would get new times in no fixed order",
+        ),
+        (
+            "process.afterScript = { params.publish_dir_mode == 'copy' ? 'm=u+r; case $(umask) in ",
+            "copied files would have the container's permissions, not your umask's",
+        ),
+    ] {
+        if !config.lines().any(|l| l.trim().starts_with(line)) {
+            problems.push(format!("nextflow.config lacks {line}: {why}"));
+        }
+    }
     let config: HashMap<String, Value> = og_nf::config::params(&config).into_iter().collect();
     if config.is_empty() {
         problems.push(
@@ -691,6 +726,12 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
         }
     }
     for (name, p) in &procs {
+        for dir in &p.keeps_old {
+            problems.push(format!(
+                "{name} ({}) publishes to {dir}/ without overwrite: true: a cached task would leave an earlier run's file there",
+                p.file
+            ));
+        }
         if p.publish.is_empty() {
             continue;
         }

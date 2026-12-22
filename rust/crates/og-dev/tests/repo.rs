@@ -157,7 +157,7 @@ fn static_check_passes_on_this_checkout() {
 #[test]
 fn static_controls_are_refused() {
     type Plant = fn(&Path);
-    let cases: [(&str, Plant, &[&str]); 7] = [
+    let cases: [(&str, Plant, &[&str]); 11] = [
         (
             "a renamed published file (ROH's summary)",
             |d| {
@@ -203,6 +203,52 @@ fn static_controls_are_refused() {
                 )
             },
             &[r"ROH .* writes \*_roh_extra\.tsv and has no contract row"],
+        ),
+        (
+            "a publishDir that leaves an earlier run's file (ROH)",
+            |d| {
+                edit(
+                    &d.join("modules/local/roh/main.nf"),
+                    ", overwrite: true",
+                    "",
+                )
+            },
+            &[
+                r"ROH \(modules/local/roh/main\.nf\) publishes to SAMPLE/roh/ without overwrite: true",
+            ],
+        ),
+        (
+            "a size and time comparison on more than the BAM",
+            |d| {
+                edit(
+                    &d.join("modules/local/align_minimap2/main.nf"),
+                    "pattern: '*.bam'",
+                    "pattern: '*.{bam,bai}'",
+                )
+            },
+            &[r"ALIGN_MINIMAP2 .* publishes to SAMPLE/aligned/ without overwrite: true"],
+        ),
+        (
+            "copied files that do not keep their times",
+            |d| {
+                edit(
+                    &d.join("nextflow.config"),
+                    "workflow.output.copyAttributes = true",
+                    "",
+                )
+            },
+            &[r"nextflow\.config lacks workflow\.output\.copyAttributes = true"],
+        ),
+        (
+            "copied files with the container's permissions",
+            |d| {
+                edit(
+                    &d.join("nextflow.config"),
+                    "process.afterScript",
+                    "process.beforeScript",
+                )
+            },
+            &[r"nextflow\.config lacks process\.afterScript"],
         ),
         (
             "a schema default that is not nextflow.config's (traits left out of --tools)",

@@ -187,7 +187,7 @@ process VEP {
     tag "$meta.id"
     label 'process_high'
 
-    publishDir { "${params.outdir}/${meta.id}/vep" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/vep" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf), path(vcf_index)

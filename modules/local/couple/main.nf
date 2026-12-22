@@ -39,7 +39,7 @@
 process COUPLE_CARRIER {
     label 'process_single'
 
-    publishDir "${params.outdir}", mode: params.publish_dir_mode, saveAs: { fn ->
+    publishDir "${params.outdir}", mode: params.publish_dir_mode, overwrite: true, saveAs: { fn ->
         fn == 'versions.yml' ? null :
         fn.endsWith('_couple_carrier.tsv') ? "${fn.substring(0, fn.length() - 19)}/couple/${fn}" : "${params.family_name ?: 'family'}/${fn}"
     }

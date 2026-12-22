@@ -28,7 +28,7 @@ process TRAITS_SITES {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/traits" }, mode: params.publish_dir_mode, pattern: '*_traits_genotypes.tsv'
+    publishDir { "${params.outdir}/${meta.id}/traits" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_traits_genotypes.tsv'
 
     input:
     tuple val(meta), path(gvcf), path(gvcf_index)
@@ -111,7 +111,7 @@ process TRAITS {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/traits" }, mode: params.publish_dir_mode, pattern: '{*_traits.tsv,*_genotype_rules.tsv}'
+    publishDir { "${params.outdir}/${meta.id}/traits" }, mode: params.publish_dir_mode, overwrite: true, pattern: '{*_traits.tsv,*_genotype_rules.tsv}'
 
     input:
     tuple val(meta), path(genotypes), path(phased)   // phased: TRAITS_PHASE's, or [] without a BAM

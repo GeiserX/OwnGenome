@@ -66,7 +66,7 @@ process PGX_CONSENSUS {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/pgx_consensus" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/pgx_consensus" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     // each file is [] when its step did not run for the sample

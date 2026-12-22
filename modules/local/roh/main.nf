@@ -19,7 +19,7 @@ process ROH {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}/roh" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/roh" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf), path(vcf_index), path(ancestry)   // ancestry: step 26's table, or []

@@ -60,7 +60,7 @@ process BLOODTYPE_DEPTH {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/bloodtype" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/bloodtype" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(bam), path(bai)
@@ -105,7 +105,7 @@ process BLOODTYPE {
     tag "$meta.id"
     label 'process_single'
 
-    publishDir { "${params.outdir}/${meta.id}/bloodtype" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}/bloodtype" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf), path(vcf_index), path(gvcf, stageAs: 'companion/*'),
