@@ -14,6 +14,12 @@ use std::collections::BTreeMap;
 /// The same line on every answer at this level.
 pub const NOTICE: &str = "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted.";
 
+/// What og_findings leaves out by design: the sections that give cards and no
+/// finding rows, and the rows no setting shows. The same words whatever the
+/// data are, so that they never say that a card or a closed result exists. In
+/// every answer, the tool's description, og_status and `docs/mcp.md`.
+pub const NOT_COVERED: &str = "Read the report or the live site for these parts, which og_findings never covers, so that a total of 0 says nothing about them: mitochondrial variants, mobile element insertions, mosaic loss, gain or imbalance of chromosome Y or X, an unusual sex-chromosome pattern, sample identity and the other quality values, genes that could not be read, variant counts, prioritized variants, rows and gene lists that the report could not read, repeat loci that could not be sized or assessed, paralog genes other than SMN1, the couple screen, PharmCAT's own report, CYP2D6 callers that disagree, HLA types, the Locityper second opinion, ancestry and haplogroups, runs of homozygosity and uniparental disomy, traits, polygenic scores, blood groups, telomere content, viral DNA and the raw-data export.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
@@ -350,7 +356,7 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
             clinvar_release: str_at(&value, &["databases", "clinvar_release"]).map(clean),
             og_version: env.version.clone(),
         },
-        notice: NOTICE.to_owned(),
+        notice: format!("{NOTICE} {NOT_COVERED}"),
         closed,
         withheld: ctx.withheld(),
         counts: first.then_some(counts),

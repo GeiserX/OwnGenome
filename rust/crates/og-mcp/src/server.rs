@@ -4,7 +4,7 @@
 
 use crate::audit::{Audit, Line, now_utc};
 use crate::config::Share;
-use crate::tools::findings::{self, FindingsInput, FindingsOutput};
+use crate::tools::findings::{self, FindingsInput, FindingsOutput, NOT_COVERED};
 use crate::tools::status::{self, StatusInput, StatusOutput};
 use crate::tools::{Env, ToolError};
 use rmcp::model::{
@@ -53,7 +53,7 @@ pub fn tools(share: Share) -> Vec<Tool> {
         all.push(
             Tool::new(
                 "og_findings",
-                "What a sample's report says, one page at a time: findings by level (act, medicine, review, carrier, trust) or by gene, with counts per level. Results closed by the server's settings are neither listed nor counted.",
+                format!("The findings of a sample's report, one page at a time: by level (act, medicine, review, carrier, trust) or by gene, with counts per level. Results closed by the server's settings are neither listed nor counted. {NOT_COVERED}"),
                 serde_json::Map::new(),
             )
             .with_input_schema::<FindingsInput>()
