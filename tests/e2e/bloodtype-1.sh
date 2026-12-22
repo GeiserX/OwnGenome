@@ -13,7 +13,8 @@
 # It also checks the same VCF without a BAM and with explicit synthetic ABO calls.
 #   - ABO c.1061delC written two bases right (GG>G) gives A2/A2 as the table's
 #     CG>C does, because step 41 left-aligns first (og on the VCF as written
-#     cannot resolve the A subgroup), and a C>A,G 1/2 at c.803 keeps its one B copy;
+#     cannot resolve the A subgroup), and a C>A,G 1/2 at c.803 keeps its one B copy
+#     while the group reads not determined;
 #   - that right-shifted VCF still gives A2/A2 read through a current .tbi,
 #     read from the start in plain gzip with no ##contig line and no index, and
 #     privately reindexed with a current .tbi beside a stale .csi (htslib loads
@@ -152,7 +153,8 @@ check_eq "control: Kidd, with GIAB's record at c.838, is read without a BAM" "$(
 # (CG>C at chr9:133255669, in a run of G) as GG>G two bases right; step 41
 # left-aligns the records near the markers against the reference first, so both
 # forms give A2. A multi-allelic C>A,G 1/2 at c.803 stays one record and keeps its
-# one B copy. The fixture reference has no chr9, so these samples get their own:
+# one B copy, but its A copy is no allele the table reads, so the ABO group is not
+# determined. The fixture reference has no chr9, so these samples get their own:
 # GRCh38's bases over ABO (from the Broad's public copy of GRCh38) after N up to
 # there, as contig chr9. Records on other contigs go through unchanged.
 HG38="https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0/Homo_sapiens_assembly38.fasta"
@@ -216,7 +218,8 @@ check_eq "control: og on the VCF as written leaves the A subgroup unresolved" \
 sample "$M" "${T}/${M}.vcf.gz" "${T}/win.bam"
 step "$M"
 check_eq "C>A,G 1/2 at c.803 stays one record: one B copy" "$(ev "$M" ABO_803)" "called 1"
-check_eq "and ABO A1/B" "$(cell "$M" ABO genotype)" "A1/B"
+check_eq "and the A copy is another allele, so ABO is not determined" "$(cell "$M" ABO phenotype)/$(cell "$M" ABO genotype)" "not determined/."
+check "and the ABO note keeps the B copy" has '^ABO c\.803G>C: B x1 and another allele at this position \(C>A,G, genotype 1/2\), so A is not determined' "$(cell "$M" ABO note)"
 # The right-shifted VCF read through a current .tbi (step 03 writes one, so this
 # is the usual path); then read once from the start: in plain gzip (not bgzip)
 # with no ##contig line (bcftools writes no record on an undeclared contig, so
