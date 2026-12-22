@@ -1,0 +1,4 @@
+# The ambiguous-gene line counts the distinct phenotypes apart from the possible diplotypes.
+pgx-parse	hg002-3.4.0	out/HG002_cpic_recommendations.txt	the ambiguous-gene line gives the number of distinct phenotypes apart from the number of possible diplotypes
+pgx-parse	hg002-3.2.0	out/HG002_cpic_recommendations.txt	the ambiguous-gene line gives the number of distinct phenotypes apart from the number of possible diplotypes
+pgx-parse	ambiguous	out/AMBIGUOUS_cpic_recommendations.txt	the ambiguous-gene line gives the number of distinct phenotypes apart from the number of possible diplotypes
