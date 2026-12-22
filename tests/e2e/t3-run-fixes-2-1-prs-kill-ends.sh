@@ -73,7 +73,14 @@ run_kill() {
   # The hold ends at the TERM Nextflow sends when it stops the task: a plain
   # sleep defers the trap, and Nextflow's own TERM handler does not exit, so
   # the held task would start its container minutes after the case ended.
+  # pgsc_calc turns trace, report and timeline on, and then Nextflow's wrapper
+  # runs a memory watcher beside the program in the same container. The kernel
+  # can kill the watcher too; the wrapper's `kill` of it then fails and the
+  # task ends in 1, not 137 (#2138). With the three off there is no watcher.
   cat > "${T}/nested.config" <<NFCONF
+trace.enabled = false
+report.enabled = false
+timeline.enabled = false
 process {
     withName: '${killed}' { containerOptions = '--memory 8m --memory-swap 8m' }
     withName: 'EXTRACT_DATABASE' { beforeScript = 'sleep ${HOLD} & trap "kill \$! 2>/dev/null; exit 143" TERM; wait \$!' }
