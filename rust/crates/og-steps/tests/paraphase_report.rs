@@ -993,6 +993,7 @@ fn opsin_rows_are_totals_and_name_the_expressed_copies() {
     }
     let second =
         detail(r#""phasing_success": true, "annotated_alleles": [["OPN1LW_LIAVA", null]]"#);
+    assert_eq!(second.len(), 2, "{second:?}");
     for (_, d) in &second {
         assert!(d.contains("allele 1: OPN1LW_LIAVA, not resolved"), "{d}");
         assert!(d.contains("could not tell a second expressed copy"), "{d}");

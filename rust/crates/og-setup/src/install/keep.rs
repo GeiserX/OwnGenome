@@ -202,9 +202,12 @@ pub struct Check<'a> {
 /// adopt OLD NEW [URL [KIND VALUE]] of common.sh: a raw download (and its
 /// `.part`) an older setup left at OLD moves to NEW in the downloads folder.
 /// When both are there, one goes only once fetch's check of NEW says which
-/// is the download. The check is [`Run::fetch`], with its messages
+/// is the download. The check is [`Run::fetch`]'s, with its messages
 /// discarded (`> /dev/null 2>&1`). Messages go to OUT, the errors of mv,
 /// rm and mkdir to ERR.
+///
+/// NEW's fetch lock is held from the first look at NEW to the last move, so
+/// a file another fetch publishes there is neither replaced nor moved.
 pub fn adopt(
     r: &Run,
     old: &str,
@@ -213,10 +216,29 @@ pub fn adopt(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) {
+    // Nothing to adopt: no lock file is made for it.
+    if !exists(old) && !exists(&format!("{old}.part")) || same_file(old, new) {
+        return;
+    }
+    let dest = Path::new(new);
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    if !mkdir_p(&dirname(new), err) {
+        return;
+    }
+    let Ok(_held) = fetch::lock(dest, &name, err) else {
+        return;
+    };
     let verify = |file: &str| -> bool {
         let Some(c) = check else { return false };
         let (kind, value) = c.sum.unwrap_or(("", ""));
-        r.fetch(c.url, Path::new(file), kind, value, &mut std::io::sink())
+        r.fetch_using(
+            c.url,
+            Path::new(file),
+            kind,
+            value,
+            &mut std::io::sink(),
+            fetch::fetch_under_lock,
+        )
     };
     let has_url = check.is_some();
     let has_sum = check.is_some_and(|c| c.sum.is_some());
@@ -239,6 +261,61 @@ fn same_inode(_old: &Path, _new: &Path) -> bool {
     false
 }
 
+/// True when OLD and NEW are one path, or one file under two names.
+fn same_file(old: &str, new: &str) -> bool {
+    let (old, new) = (Path::new(old), Path::new(new));
+    fetch::resolved(old) == fetch::resolved(new) || same_inode(old, new)
+}
+
+/// How [`place`] put OLD at NEW.
+enum Placed {
+    /// NEW is a second link to what OLD is; OLD is still there.
+    Linked,
+    /// OLD itself moved to NEW.
+    Moved,
+}
+
+/// Puts the file or symlink OLD at the free path NEW for its check. OLD
+/// stays where it is until [`settle`], because the check can delete NEW:
+/// fetch removes a wrong file outside the downloads folder, and a symlink
+/// there leads outside it. Only a filesystem without links moves OLD.
+/// `None` when nothing was put there; a NEW that is there is never replaced.
+fn place(old: &str, new: &str, err: &mut dyn Write) -> Option<Placed> {
+    let (from, to) = (Path::new(old), Path::new(new));
+    let linked = if std::fs::symlink_metadata(from).ok()?.is_symlink() {
+        std::fs::read_link(from).and_then(|target| {
+            // A relative target is read from OLD's folder, not NEW's.
+            let folder = std::path::absolute(dirname(old))?;
+            std::os::unix::fs::symlink(folder.join(target), to)
+        })
+    } else {
+        std::fs::hard_link(from, to)
+    };
+    match linked {
+        Ok(()) => Some(Placed::Linked),
+        Err(_) if std::fs::symlink_metadata(to).is_ok() => None,
+        Err(_) => mv(old, new, err).then_some(Placed::Moved),
+    }
+}
+
+/// Ends what [`place`] began: OLD goes when NEW passed its check. When it
+/// did not, NEW goes if it is still what `place` put there, and OLD is as it
+/// was.
+fn settle(placed: &Placed, old: &str, new: &str, passed: bool, err: &mut dyn Write) {
+    match (placed, passed) {
+        (Placed::Linked, true) => {
+            rm_rf(&[old], err);
+        }
+        (Placed::Linked, false) if same_inode(Path::new(old), Path::new(new)) => {
+            rm_rf(&[new], err);
+        }
+        (Placed::Moved, false) => {
+            mv(new, old, err);
+        }
+        _ => {}
+    }
+}
+
 /// [`adopt`] with its check given: VERIFY(NEW) is `fetch URL NEW ...`,
 /// HAS_URL whether a URL was given (`$# -gt 0`), HAS_SUM whether a checksum
 /// came with it (`$# -ge 3`).
@@ -251,9 +328,7 @@ pub fn adopt_with(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) {
-    if crate::fetch::resolved(Path::new(old)) == crate::fetch::resolved(Path::new(new))
-        || same_inode(Path::new(old), Path::new(new))
-    {
+    if same_file(old, new) {
         return;
     }
     let old_part = format!("{old}.part");
@@ -271,17 +346,18 @@ pub fn adopt_with(
         }
         // The check can remove NEW: fetch deletes a wrong file outside the
         // downloads folder before it downloads again, and that download can
-        // fail. OLD then gets its own check at NEW and goes back if it fails.
+        // fail. OLD then gets its own check at NEW and stays if it fails.
         if has_url && std::fs::symlink_metadata(new).is_err() {
-            if mv(old, new, err) {
-                if verify(new) {
+            if let Some(placed) = place(old, new, err) {
+                let passed = verify(new);
+                settle(&placed, old, new, passed, err);
+                if passed {
                     let _ = writeln!(
                         out,
                         "  {new} failed its check and was removed; replaced it with {old}, left by an older setup, which passes."
                     );
                     return;
                 }
-                mv(new, old, err);
             }
             let _ = writeln!(
                 out,
@@ -291,8 +367,10 @@ pub fn adopt_with(
         }
         let aside = format!("{new}.adopt");
         if has_url && mv(new, &aside, err) {
-            if mv(old, new, err) {
-                if verify(new) {
+            if let Some(placed) = place(old, new, err) {
+                let passed = verify(new);
+                settle(&placed, old, new, passed, err);
+                if passed {
                     // Not kept: the copy that failed its check, replaced by the one that passed.
                     rm_rf(&[&aside], err);
                     let _ = writeln!(
@@ -301,10 +379,8 @@ pub fn adopt_with(
                     );
                     return;
                 }
-                if mv(new, old, err) {
-                    mv(&aside, new, err);
-                }
-            } else {
+            }
+            if std::fs::symlink_metadata(new).is_err() {
                 mv(&aside, new, err);
             }
         }
