@@ -785,8 +785,8 @@ impl Run {
         fetch(&r, &knobs, err).is_ok()
     }
 
-    /// One transfer of URL with no retry (`og setup fetch --get URL -`), its
-    /// errors discarded: the body, or `None` when the transfer failed.
+    /// The body of URL, or `None` when it could not be read, with no message.
+    /// Only a connection that failed is tried again.
     pub fn get_quiet(&self, url: &str) -> Option<Vec<u8>> {
         let knobs = Knobs::from(&self.vars.lookup()).ok()?;
         fetch::get_quiet(url, &knobs)

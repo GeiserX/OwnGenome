@@ -1,0 +1,1 @@
+- `og setup` reads the checksum lists of IPD-IMGT/HLA and IPD-KIR again when the connection fails, up to three times. Before, one refused connection ended the install with "no md5 for hla.dat.zip". A release that does not exist still fails at once.
