@@ -447,7 +447,7 @@ fn mito_annotation(c: &Ctx<'_>, vcf: &Found) -> Result<(Obj, Vec<DictRow>), Stri
         .filter(|r| {
             matches!(
                 r.get("filter").flatten(),
-                Some("PASS" | UNRESOLVED_ALLELE_FILTER)
+                Some("PASS" | UNRESOLVED_ALLELE_FILTER | ARTIFACT_PRONE_FILTER)
             )
         })
         .collect();
@@ -558,18 +558,20 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     for r in &records {
         // A call that step 20's mask filtered at an artifact-prone site and
         // no other filter rejected is still listed, flagged, so its evidence
-        // stays in view; it is never counted as ordinary heteroplasmy.
-        let masked = r.len() >= 8 && r[6] == ARTIFACT_PRONE_FILTER;
-        if r.len() < 8 || (r[6] != "PASS" && !masked) {
+        // stays in view; it is never counted as ordinary heteroplasmy. GATK
+        // names the mask in each masked ALT's AS_FilterStatus, and in FILTER
+        // when every ALT is masked.
+        let site_masked = r.len() >= 8 && r[6] == ARTIFACT_PRONE_FILTER;
+        if r.len() < 8 || (r[6] != "PASS" && !site_masked) {
             continue;
         }
-        let site_filter = if masked { "PASS" } else { r[6].as_str() };
+        let site_filter = if site_masked { "PASS" } else { r[6].as_str() };
         let alts = r[4].split(',');
         let n_alt = alts.clone().count();
         let (passing_alts, nonpassing_alts): (Vec<_>, Vec<_>) = alts
             .enumerate()
             .map(|(i, alt)| (i, alt, allele_filter(site_filter, &r[7], i, n_alt)))
-            .partition(|(_, _, filter)| *filter == "PASS");
+            .partition(|(_, _, filter)| matches!(*filter, "PASS" | ARTIFACT_PRONE_FILTER));
         if !nonpassing_alts.is_empty() {
             let pos = py_int(Some(&r[1]))?;
             for (_, alt, filter) in nonpassing_alts {
@@ -584,7 +586,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         if passing_alts.is_empty() || r.len() < 10 {
             continue;
         }
-        passed += usize::from(!masked);
+        passed += usize::from(
+            !site_masked && passing_alts.iter().any(|(_, _, filter)| *filter == "PASS"),
+        );
         let fmt: Vec<&str> = r[8].split(':').collect();
         let val: Vec<&str> = r[9].split(':').collect();
         let Some(i) = fmt
@@ -600,7 +604,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         // hold a major and a minor allele, and the minor one is its own call.
         // The poly-C alleles of a site stay one length-heteroplasmy entry.
         let mut polyc_alts: Vec<(&str, f64)> = Vec::new();
-        for (j, a, _) in &passing_alts {
+        for (j, a, filter) in &passing_alts {
             let Some(af) = fractions
                 .get(*j)
                 .filter(|x| !matches!(**x, "" | "."))
@@ -619,6 +623,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // reliable, they never hide it.
             let at_edge = edge(pos, &r[3], a);
             let low = low_af(af);
+            let masked = site_masked || *filter == ARTIFACT_PRONE_FILTER;
             let artifact = masked || artifact_prone(pos, &r[3], a);
             if artifact {
                 het_artifact += 1;
@@ -672,7 +677,10 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         let al = col(r, "alt")?.unwrap_or("");
         // Older annotation tables assigned site PASS to every ALT.
         let key = min_allele(pos, rf, al);
-        if rejected.contains(&key) {
+        // Filtered by step 20's mask alone: listed as flagged evidence, not
+        // counted or attributed like a call that passed.
+        let masked = r.get("filter").flatten() == Some(ARTIFACT_PRONE_FILTER);
+        if rejected.contains(&key) || (masked && unresolved_filters.contains(&key)) {
             continue;
         }
         let filter_unresolved = unresolved_filters.contains(&key)
@@ -683,7 +691,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             }
             unresolved_plp += 1;
         } else {
-            plp += i128::from(is_plp && !origin_unresolved);
+            plp += i128::from(is_plp && !origin_unresolved && !masked);
         }
         let af = r
             .get("af")
@@ -706,8 +714,10 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             }
             if filter_unresolved {
                 o.put("filter", s(UNRESOLVED_ALLELE_FILTER));
+            } else if masked {
+                o.put("filter", s(ARTIFACT_PRONE_FILTER));
             }
-            if is_plp && origin_unresolved {
+            if is_plp && origin_unresolved && !masked {
                 o.put("origin_unresolved", Value::Bool(true));
             }
             o.put("polyc", Value::Bool(in_polyc(pos, rf, al)));
@@ -716,7 +726,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // the heteroplasmy count is less reliable than one at 7%, not
             // more. A homoplasmic or absent AF is not a low-level call.
             o.put("low_af", Value::Bool(af.is_some_and(low_af)));
-            if artifact_prone(pos, rf, al) {
+            if masked || artifact_prone(pos, rf, al) {
                 o.put("artifact_prone", Value::Bool(true));
             }
             listed.push(o.val());
@@ -1390,6 +1400,120 @@ mod tests {
         assert!(artifact_prone(3105, "ACN", "A"));
         assert!(!artifact_prone(317, "C", "T"));
         assert!(!artifact_prone(16181, "C", "T"));
+    }
+
+    /// Step 20's own files: GATK 4.7.0.0 VariantFiltration with
+    /// `--apply-allele-specific-filters --mask` puts the mask's name in FILTER
+    /// (when every ALT is masked) and in each masked ALT's AS_FilterStatus,
+    /// and `og mito annotate` copies that filter into its table.
+    #[test]
+    fn a_masked_call_keeps_its_evidence_from_the_calls_to_the_annotation_list() {
+        let d = crate::testutil::Dir::new("chrm-masked-chain");
+        let body = [
+            // One ALT, masked.
+            "302\t.\tA\tC\t.\tartifact_prone_site\tAS_FilterStatus=artifact_prone_site\tGT:AF\t0/1:0.20",
+            // Only the deletion reaches m.301: the site stays PASS.
+            "300\t.\tAA\tA,TA\t.\tPASS\tAS_FilterStatus=artifact_prone_site|SITE\tGT:AF\t0/1/2:0.11,0.30",
+            // The second ALT failed for its own reason too.
+            "3107\t.\tN\tC,T\t.\tartifact_prone_site\tAS_FilterStatus=artifact_prone_site|base_qual,artifact_prone_site\tGT:AF\t0/1/2:0.25,0.35",
+            // Masked and a possible NuMT.
+            "16182\t.\tA\tC\t.\tartifact_prone_site;possible_numt\tAS_FilterStatus=artifact_prone_site,possible_numt\tGT:AF\t0/1:0.40",
+            "8000\t.\tC\tT\t.\tPASS\tAS_FilterStatus=SITE\tGT:AF\t0/1:0.45",
+        ]
+        .map(|r| format!("chrM\t{r}\n"))
+        .concat();
+        d.put_gz("mito/S_chrM_filtered.vcf.gz", &format!("{HEAD}{body}"));
+        d.put("mito/S_haplocheck.txt", CHECK_NO);
+        let vcf =
+            d.0.join("mito/S_chrM_filtered.vcf.gz")
+                .display()
+                .to_string();
+        let (head, rows) = crate::mito::annotate(&vcf, None, None, false, None).unwrap();
+        let mut table = format!("{}\n{}\n", head.join("\n"), ANNOT_COLS.join("\t"));
+        for r in &rows {
+            table += &format!("{}\n", r.join("\t"));
+        }
+        d.put("mito/S_chrM_annotated.tsv", table);
+        let index = crate::collect::scan::FolderIndex::walk(&d.0);
+        let dir = d.0.display().to_string();
+        let c = Ctx {
+            sample: "S",
+            dir: &dir,
+            assets: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"),
+            tables: "",
+            index: &index,
+            secondary_findings: true,
+        };
+        let v = mito(&c).unwrap().expect("a mito section").1;
+        let rows = |list: &[Value]| -> Vec<(String, String, bool)> {
+            list.iter()
+                .map(|x| {
+                    let text = |k: &str| match at(x, &[k]) {
+                        Value::Str(t) => t.clone(),
+                        Value::Int(i) => i.to_string(),
+                        other => panic!("{k}: {other:?}"),
+                    };
+                    let flag = matches!(x, Value::Object(m) if m.get("artifact_prone") == Some(&Value::Bool(true)));
+                    (text("pos"), text("alt"), flag)
+                })
+                .collect()
+        };
+        let r = |pos: &str, alt: &str, flag: bool| (pos.to_owned(), alt.to_owned(), flag);
+        assert_eq!(
+            rows(items(at(&v, &["heteroplasmic_sites"]))),
+            [
+                r("302", "C", true),
+                r("300", "A", true),
+                r("300", "TA", false),
+                r("3107", "C", true),
+                r("8000", "T", false),
+            ]
+        );
+        assert_eq!(at(&v, &["heteroplasmic"]), &Value::Int(2));
+        assert_eq!(at(&v, &["heteroplasmic_artifact_prone"]), &Value::Int(3));
+        assert_eq!(at(&v, &["pass"]), &Value::Int(2));
+        let listed = items(at(&v, &["annotation", "variants"]));
+        assert_eq!(
+            rows(listed),
+            [
+                r("302", "C", true),
+                r("300", "A", true),
+                r("300", "T", false),
+                r("3107", "C", true),
+                r("8000", "T", false),
+            ]
+        );
+        assert_eq!(at(&listed[0], &["af"]), &s("0.20"));
+        assert_eq!(at(&listed[0], &["filter"]), &s("artifact_prone_site"));
+        assert!(matches!(&listed[4], Value::Object(m) if !m.contains_key("filter")));
+    }
+
+    /// A masked ClinVar P/LP row is listed with its class and its flag, out
+    /// of the P/LP count, which holds calls no filter rejected.
+    #[test]
+    fn a_masked_plp_row_is_listed_and_not_counted() {
+        let calls = "chrM\t3107\t.\tN\tC\t50\tartifact_prone_site\tAS_FilterStatus=artifact_prone_site\tGT:AF\t0/1:0.30\n\
+             chrM\t3243\t.\tA\tG\t50\tPASS\tAS_FilterStatus=SITE\tGT:AF\t0/1:0.60\n";
+        let annot = "chrM\t3107\tN\tC\tartifact_prone_site\t0.30\t5\tPathogenic\t.\t.\t.\t.\t.\n\
+             chrM\t302\tA\tC\tartifact_prone_site;weak_evidence\t0.30\t6\tPathogenic\t.\t.\t.\t.\t.\n\
+             chrM\t3243\tA\tG\tPASS\t0.60\t9589\tPathogenic\t.\t.\t.\t.\t.\n";
+        for check in [Some(CHECK_NO), None] {
+            let d = section_with_check(HEAD, calls, annot, check);
+            let listed = items(at(&d, &["annotation", "variants"]));
+            assert_eq!(listed.len(), 2, "{listed:?}");
+            assert_eq!(at(&listed[0], &["pos"]), &s("3107"));
+            assert_eq!(at(&listed[0], &["clinvar_significance"]), &s("Pathogenic"));
+            assert_eq!(at(&listed[0], &["artifact_prone"]), &Value::Bool(true));
+            // Only a call that passed is a disease-associated observation.
+            assert!(
+                matches!(&listed[0], Value::Object(m) if !m.contains_key("origin_unresolved")),
+                "{listed:?}"
+            );
+            assert_eq!(
+                at(&d, &["annotation", "clinvar_plp"]),
+                &Value::Int(i128::from(check.is_some()))
+            );
+        }
     }
 
     #[test]
