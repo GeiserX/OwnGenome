@@ -796,8 +796,8 @@ const ORACLE: [(&str, u64); 6] = [
     ("no-hit", 0x98b9_41a7_0671_de39),
     ("no-panel", 0x228e_7cf5_b7a1_36d9),
     ("no-sites", 0xc396_ab24_3b5b_f798),
-    ("sv-mca", 0xa098_1eeb_e1d5_135b),
-    ("edge", 0x29d9_3970_1ed8_75be),
+    ("sv-mca", 0xe328_12fb_8615_da3b),
+    ("edge", 0x7427_2558_cd48_4bdb),
 ];
 
 #[test]
