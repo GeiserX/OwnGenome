@@ -54,6 +54,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 
 ## What this screen does not see
 
+- Genetic sex of C: not checked (no step 33 sample QC table, --sample-qc, and no step 16 sex check, --sex-check): the X-linked lines take the pedigree's sex on trust.
 - ClinVar hits of C: 1 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from it holds only if the variant is confirmed.
 - Deletions of C: no Delly calls (step 19).
 - SMN1 copy number of C: no Parascopy (step 35).
