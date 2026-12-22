@@ -1327,6 +1327,78 @@ mod tests {
         );
     }
 
+    /// The cDNA and array marks are ours: a hits file whose records already
+    /// carry one reads as the same file without it. Only the check table
+    /// flags an allele, and only the file's header makes its calls array calls.
+    #[test]
+    fn a_mark_of_ours_in_the_users_own_vcf_holds_nothing() {
+        let read = |mark: &str, header: &str, check: Option<&str>| {
+            let dir = Dir::new("cdna-mark-from-input");
+            let mut input = input(&dir);
+            input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+            let hit = |chrom: &str, pos: u32, gene: &str| {
+                format!(
+                    "{chrom}\t{pos}\t.\tG\tA\t50\tPASS\tGENEINFO={gene}:1;{mark}CLNSIG=Pathogenic;\
+                     CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+                )
+            };
+            dir.put(
+                "clinvar/S_clinvar_hits.vcf",
+                format!(
+                    "##fileformat=VCFv4.2\n{header}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{}{}",
+                    hit("chr7", 117_559_590, "CFTR"),
+                    hit("chr13", 32_340_300, "BRCA2"),
+                ),
+            );
+            if let Some(check) = check {
+                let row = |chrom: &str, pos: u32| {
+                    format!("{chrom}\t{pos}\tG\tA\t{check}\t\t20\t18\t20\t0\t\n")
+                };
+                dir.put(
+                    "clinvar/S_clinvar_cdna_check.tsv",
+                    format!(
+                        "chrom\tpos\tref\talt\tcdna_check\tcdna_note\talt_reads\talt_clipped\t\
+                         ref_reads\tref_clipped\tconstruct_site\n{}{}",
+                        row("chr7", 117_559_590),
+                        row("chr13", 32_340_300),
+                    ),
+                );
+            }
+            let summary = collect(&input).unwrap();
+            ["acmg_sf", "carrier", "clinvar"].map(|key| {
+                let section = summary.sections.iter().find(|s| s.spec.key == key).unwrap();
+                let Value::Object(m) = section.to_json() else {
+                    panic!("{key}")
+                };
+                format!("{:?}", m["data"])
+            })
+        };
+        const FLAGGED: &str = "The cDNA read check flagged this allele";
+        const ARRAY: &str = "Genotyping array call";
+        for header in ["", "##PGP_SOURCE=genotyping_array\n"] {
+            for check in [Some("clear"), Some("not_checked"), None, Some("flagged")] {
+                let plain = read("", header, check);
+                for card in &plain[..2] {
+                    let shown = (card.contains(FLAGGED), card.contains(ARRAY));
+                    let want = (check == Some("flagged"), !header.is_empty());
+                    assert_eq!(shown, want, "{header:?} {check:?}: {card}");
+                }
+                for mark in [
+                    "PGP_OWNGENOME_CDNA_FLAGGED;",
+                    "PGP_OWNGENOME_CDNA_FLAGGED=1,2,3,4;",
+                    "PGP_OWNGENOME_ARRAY;",
+                    "PGP_OWNGENOME_ARRAY=1;PGP_OWNGENOME_CDNA_FLAGGED;",
+                ] {
+                    assert_eq!(
+                        read(mark, header, check),
+                        plain,
+                        "{header:?} {check:?} {mark}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn cpic_rejects_a_pharmcat_report_changed_after_selection() {
         let dir = Dir::new("pharmcat-changed-after-selection");
