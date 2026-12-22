@@ -121,6 +121,33 @@ indexcov_sex() {
     }'
 }
 
+# set_previous_aside FILE...: move an earlier run's files, which the reports
+# would show as current, together to a new folder previous/<UTC time>/ beside
+# them, with one printed line. Nothing is deleted and no older copy replaced.
+# A link moves as a link. Files that do not exist are passed over.
+set_previous_aside() {
+  local f d to t n=1 have=()
+  for f in "$@"; do if [ -e "$f" ] || [ -L "$f" ]; then have+=("$f"); fi; done
+  [ "${#have[@]}" -gt 0 ] || return 0
+  d=$(dirname "${have[0]}") t="${d}/previous/$(date -u +%Y%m%dT%H%M%SZ)"
+  to=$t
+  mkdir -p "${d}/previous" || return 1
+  # mkdir fails on a folder that is there, so two runs never share one.
+  until mkdir "$to" 2>/dev/null; do
+    if [ ! -e "$to" ] && [ ! -L "$to" ]; then echo "ERROR: cannot make ${to}" >&2; return 1; fi
+    n=$((n + 1)) to="${t}-${n}"
+  done
+  for f in "${have[@]}"; do
+    if [ -L "$f" ] && t=$(readlink "$f") && [[ "$t" != /* ]]; then
+      # From the new folder a relative link would point at another file.
+      ln -s "$(cd "$d" && pwd)/${t}" "${to}/$(basename "$f")" && rm -f "$f" || return 1
+    else
+      mv "$f" "${to}/" || return 1
+    fi
+  done
+  echo "Moved the earlier result to ${to}, so that no report shows it as current: ${have[*]##*/}"
+}
+
 # cpath HOST_PATH: the path a container sees for a mounted host path.
 cpath() {
   local path=${1:-}

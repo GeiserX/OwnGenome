@@ -32,6 +32,7 @@
 //! hides the block.
 
 use crate::py_os_error;
+use og_nf::groovy::Part;
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::fs;
@@ -106,32 +107,32 @@ fn report_join(line: &str, target: &str) -> bool {
 static CHANNEL: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(?:def\s+)?(\w+)\s*="));
 
 /// True when every `target` on line `i` of `lines` is inside the brackets of
-/// the `.mix(` that makes the channel [`MAY_LACK`] names for `proc`.
+/// a `.mix(` of the statement that makes the channel [`MAY_LACK`] names for
+/// `proc`. Brackets inside strings do not count.
 fn may_lack(lines: &[&str], i: usize, target: &str, proc: &str) -> bool {
     let start = (0..=i)
         .rev()
         .find_map(|n| CHANNEL.captures(lines[n]).map(|c| (n, c[1].to_owned())));
     start.is_some_and(|(n, channel)| {
-        let Some(mix) = lines[n].find(".mix(").map(|m| m + ".mix(".len()) else {
-            return false;
-        };
-        // Whether the bracket of the mix is still open at byte `at` of line `i`.
-        let open_at = |at: usize| {
-            let mut depth = 1_i32;
-            for (k, line) in lines.iter().enumerate().take(i + 1).skip(n) {
-                let from = if k == n { mix } else { 0 };
-                let to = if k == i { at } else { line.len() };
-                for c in line.get(from..to).unwrap_or("").chars() {
-                    depth += i32::from(c == '(') - i32::from(c == ')');
-                    if depth == 0 {
-                        return false;
+        let text = lines[n..=i].join("\n");
+        let parts = og_nf::groovy::parts(&text);
+        let line = text.len() - lines[i].len();
+        // Whether a mix's bracket is open at byte `at` of line `i`.
+        let in_mix = |at: usize| {
+            let mut open = Vec::new();
+            for (k, c) in text.bytes().enumerate().take(line + at) {
+                match c {
+                    _ if parts[k] != Part::Code => {}
+                    b'(' => open.push(text[..k].ends_with(".mix")),
+                    b')' => {
+                        open.pop();
                     }
+                    _ => {}
                 }
             }
-            i > n || at >= mix
+            open.contains(&true)
         };
-        MAY_LACK.contains(&(proc, channel.as_str()))
-            && token_at(lines[i], target, true).all(open_at)
+        MAY_LACK.contains(&(proc, channel.as_str())) && token_at(lines[i], target, true).all(in_mix)
     })
 }
 
@@ -336,4 +337,66 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         bad += 1;
     }
     u8::from(bad > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_lack;
+
+    /// The brackets of the mix that holds the target decide, not those of the
+    /// first one, and a bracket inside a string is none.
+    #[test]
+    fn the_mix_around_the_target_decides() {
+        let ok = |src: &str| {
+            let lines: Vec<&str> = src.split('\n').collect();
+            let i = lines
+                .iter()
+                .position(|l| l.contains("PGX.out.cdna"))
+                .unwrap();
+            may_lack(&lines, i, "PGX.out.cdna", "CLINVAR_CDNA_CHECK")
+        };
+        for (src, want) in [
+            ("def ch_couple_outputs = A.mix(PGX.out.cdna)", true),
+            (
+                "def ch_couple_outputs = A.mix(\n  X.out.y,\n  PGX.out.cdna\n)",
+                true,
+            ),
+            (
+                "def ch_couple_outputs = c ? A.mix(X.out.y).map { it } : B.mix(PGX.out.cdna)",
+                true,
+            ),
+            (
+                "def ch_couple_outputs = A.mix(X.out.y)\n  .mix(PGX.out.cdna)",
+                true,
+            ),
+            (
+                "def ch_couple_outputs = A.mix(X.map { it + ')' }, PGX.out.cdna)",
+                true,
+            ),
+            (
+                "def ch_couple_outputs = A.mix(X.map { \"${it}:)\" },\n  PGX.out.cdna)",
+                true,
+            ),
+            (
+                "def ch_couple_outputs = A.mix(X.map { it + '(' }).combine(PGX.out.cdna)",
+                false,
+            ),
+            (
+                "def ch_couple_outputs = A.mix(X.out.y).combine(PGX.out.cdna)",
+                false,
+            ),
+            ("def ch_couple_outputs = PGX.out.cdna.mix(X.out.y)", false),
+            (
+                "def ch_couple_outputs = A.mix(X).combine(PGX.out.cdna).mix(Y)",
+                false,
+            ),
+            (
+                "def ch_couple_outputs = A.mix(PGX.out.cdna).combine(PGX.out.cdna)",
+                false,
+            ),
+            ("def ch_other = A.mix(PGX.out.cdna)", false),
+        ] {
+            assert_eq!(ok(src), want, "{src}");
+        }
+    }
 }

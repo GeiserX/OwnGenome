@@ -2,7 +2,10 @@
 # Steps 37 and 45 read the sample's sex from step 16's indexcov ped. A file
 # with several samples does not say whose row is the sample's:
 #   - two samples, in either order, or parted by a bare carriage return, stop
-#     both steps with an error that names them, before any container starts;
+#     both steps with an error that names them, before any container starts,
+#     and move the step's result of an earlier run, which the reports would
+#     show as current, to previous/<time>/ with one line. Nothing is deleted,
+#     no older copy is replaced, and every other file in the folder stays;
 #   - one man goes on to the step's first container, with blank and CRLF lines;
 #   - one woman is skipped with exit 0.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -25,18 +28,57 @@ ped() { printf "$1" > "$PED"; }
 
 for step in 37-y-haplogroup 45-y-str; do
   n=${step%%-*}
+  case "$n" in
+    37) dir=y_haplogroup own=(y_haplogroup.txt y_tree.txt y_tree_path.tsv y_private_snps.tsv) ;;
+    45) dir=y_str own=(y_str.tsv y_str.csv y_str.vcf.gz y_str.log) ;;
+  esac
+  D="${GENOME_DIR}/sample1/${dir}"
+  runs=0
   while IFS='|' read -r name rows people; do
     ped "$rows"
+    mkdir -p "$D"
+    runs=$((runs + 1))
+    for f in "${own[@]}"; do echo "earlier run ${runs}" > "${D}/sample1_${f}"; done
+    echo mine > "${D}/notes.txt"
     : > "$FAKE_DOCKER_LOG"
     run_rc "${n}-${name}" "${SCRIPTS}/${step}.sh" sample1
     expect_rc "${n}-${name}" 1
     output_has "${n}-${name}" "ERROR: .*indexcov-indexcov\\.ped holds 2 samples \\(${people}\\); this step needs the sex check of sample1 alone"
+    left=$(find "$D" -type f -not -path '*/previous/*' | sed "s|^${D}/||" | sort | paste -sd' ' -)
+    [ "$left" = notes.txt ] || fail "step ${n} (${name}) left an earlier run's files as current, or took another: ${left}"
+    [ "$(grep -c '^Moved the earlier result to ' "${CASE_WORK}/${n}-${name}.out")" = 1 ] || fail "step ${n} (${name}) did not say once where the earlier result is"
+    # Every earlier result so far is still there, each set in its own folder.
+    for ((r = 1; r <= runs; r++)); do
+      kept=$({ grep -rlx "earlier run ${r}" "${D}/previous" || true; } | sed 's|.*/sample1_||' | sort | paste -sd' ' -)
+      [ "$kept" = "$(printf '%s\n' "${own[@]}" | sort | paste -sd' ' -)" ] || fail "step ${n} (${name}): of the result of run ${r}, previous/ holds: ${kept}"
+    done
+    [ "$(find "${D}/previous" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = "$runs" ] || fail "step ${n} (${name}): the sets share a folder"
     if grep ' run ' "$FAKE_DOCKER_LOG" > /dev/null; then fail "step ${n} started a container on a file of two samples (${name})"; fi
   done <<EOF
 two|${HEAD}\\n${WOMAN}\\n${MAN}\\n|ann_a, ann_b
 turned|${HEAD}\\n${MAN}\\n${WOMAN}\\n|ann_b, ann_a
 cr|${HEAD}\\n${WOMAN}\\r${MAN}\\n|ann_a, ann_b
 EOF
+  # A result that is a link: the link moves and still names the same file.
+  ped "${HEAD}\\n${WOMAN}\\n${MAN}\\n"
+  mkdir -p "${D}/store"
+  echo linked > "${D}/store/a"
+  ln -s store/a "${D}/sample1_${own[0]}"
+  run_rc "${n}-link" "${SCRIPTS}/${step}.sh" sample1
+  expect_rc "${n}-link" 1
+  [ ! -L "${D}/sample1_${own[0]}" ] || fail "step ${n} left a linked result as current"
+  [ "$(cat "${D}/store/a")" = linked ] || fail "step ${n} changed the file a link points to"
+  moved=$(find "${D}/previous" -type l)
+  [ -n "$moved" ] && [ "$(cat "$moved")" = linked ] || fail "step ${n}: the moved link does not name its file: ${moved}"
+  # previous is a file: the result cannot move, and the step says so.
+  mv "${D}/previous" "${D}/older"
+  echo mine > "${D}/previous"
+  echo "earlier run" > "${D}/sample1_${own[0]}"
+  run_rc "${n}-stuck" "${SCRIPTS}/${step}.sh" sample1
+  expect_rc "${n}-stuck" 1
+  output_has "${n}-stuck" "ERROR: an earlier result is still in "
+  [ "$(cat "${D}/previous") $(cat "${D}/sample1_${own[0]}")" = "mine earlier run" ] || fail "step ${n} lost a file when it could not move the result"
+  rm -rf "${D}/previous" "${D}/sample1_${own[0]}"
   ped "${HEAD}\\r\\n${MAN}\\r\\n \\n"
   : > "$FAKE_DOCKER_LOG"
   run_rc "${n}-man" "${SCRIPTS}/${step}.sh" sample1

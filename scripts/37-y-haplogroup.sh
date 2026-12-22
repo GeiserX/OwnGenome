@@ -59,7 +59,11 @@ if [ ! -s "$PED" ]; then
   echo "ERROR: no sex check for ${SAMPLE} (${PED}): run scripts/16-indexcov.sh ${SAMPLE} first; this step reads the sex it infers." >&2
   exit 1
 fi
-SEX=$(indexcov_sex "$PED" "$SAMPLE") || exit 1
+SEX=$(indexcov_sex "$PED" "$SAMPLE") || {
+  set_previous_aside "$OUT" "${OUTDIR}/${SAMPLE}_y_tree.txt" "${OUTDIR}/${SAMPLE}_y_tree_path.tsv" "${OUTDIR}/${SAMPLE}_y_private_snps.tsv" \
+    || echo "ERROR: an earlier result is still in ${OUTDIR}; the reports would show it as current. Move it away." >&2
+  exit 1
+}
 if [ "$SEX" != male ]; then
   echo "Step 37 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}); a Y haplogroup needs a Y chromosome."
   exit 0

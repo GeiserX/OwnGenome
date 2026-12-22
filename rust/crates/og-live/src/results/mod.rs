@@ -1092,6 +1092,24 @@ fn unreadable(card: &'static str, level: Level, index: usize, kind: &str) -> Fin
     )
 }
 
+/// One finding for the `n` rows of a table that could not be read.
+fn unreadable_rows(card: &'static str, level: Level, n: usize, kind: &str) -> Finding {
+    let (rows, hold, have) = if n == 1 {
+        ("row", "holds", "the row as the step wrote it")
+    } else {
+        ("rows", "hold", "the rows as the step wrote them")
+    };
+    Finding::new(
+        level,
+        card,
+        &["unreadable", card, "rows"],
+        format!("{n} {rows} of this section could not be read"),
+        format!(
+            "{n} {rows} of this section {hold} a value of a kind the page cannot read ({kind}). The other rows show as usual; the report and its files have {have}."
+        ),
+    )
+}
+
 fn object_row(v: &Value) -> Read<()> {
     if matches!(v, Value::Object(_)) {
         Ok(())
