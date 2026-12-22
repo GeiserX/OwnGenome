@@ -12,6 +12,8 @@
 //   5. Step 38's warning for DEMO-003 and his sister DEMO-006, declared full siblings with a parent and child's
 //      opposite homozygotes, shows with its reason (the 1% cut is not validated for siblings) in the grid cell,
 //      the list of pairs and the table, and the summary sends the reader to chapter II.
+//   6. The side-by-side table's blood group caveat (family.json side_by_side.caveat) shows under a table with a
+//      blood group row, and not when the only blood group value is the closed child's.
 // Controls: the same checks on a core.js with the trio rule cut out must fail, and the sibling checks on a
 // family-page.js that drops the reason from the list of pairs must fail.
 //
@@ -137,8 +139,9 @@ const ROWS = {
 // The values a row of each child would put on the page.
 const SEEN = { 'DEMO-003': ['48211904', 'KCNH2', '150960000'], 'DEMO-005': ['51122233', 'G0187', '94371020'] };
 const ACT = { id: 'act-kcnh2', level: 'act', gene: 'KCNH2', title: 'A change in KCNH2', detail: 'chr7:150960000 C>T', text: 'Invented.', plan: ['Invented.'] };
-function files(rows, act) {
+function files(rows, act, side) {
   const out = { '/runs/DEMO-FAMILY/family.json': family(rows) };
+  if (side) { out['/runs/DEMO-FAMILY/family.json'].side_by_side = side; }
   out['/runs/DEMO-003/results.json'] = { findings: (act ? [ACT] : []).concat([{ id: 'look-1', level: 'review', gene: 'G0001', title: 'Invented' }]) };
   out['/runs/DEMO-005/results.json'] = { findings: [{ id: 'look-2', level: 'review', gene: 'G0002', title: 'Invented' }] };
   return out;
@@ -221,6 +224,27 @@ async function siblingChecks(core, page) {
       p.main.querySelectorAll('tr').some((r) => { const t = r.kids.map((c) => c.textContent); return t.indexOf('warn') >= 0 && t.indexOf(SIB_REASON) >= 0; }), '']
   ];
 }
+// The side-by-side table: an invented caveat stands in for the one the server sends with the blood groups.
+const BLOOD_CAVEAT = 'Invented blood group caveat: not for any decision.';
+function side(abo) {
+  return { members: ['DEMO-001', 'DEMO-003'], caveat: BLOOD_CAVEAT,
+    rows: [{ group: 'Medicines', label: 'CYP2D6', values: ['*1/*1', '*1/*4'], stale: [false, false] },
+      { group: 'Blood groups', label: 'ABO', values: abo, stale: [false, false] }] };
+}
+async function bloodChecks(core) {
+  const ok = [];
+  const shown = load(core, files(NONE, true, side(['O', 'A'])));
+  await settle(shown);
+  const p = pageOf(shown);
+  ok.push(['side by side: the blood group caveat shows under a table with blood groups',
+    p.text.indexOf(BLOOD_CAVEAT) >= 0 && p.main.querySelectorAll('[data-caveat=bloodtype]').length === 1, p.text.slice(-600)]);
+  const hidden = load(core, files(NONE, true, side(['.', 'A'])));
+  await settle(hidden);
+  const q = pageOf(hidden);
+  ok.push(['side by side: no blood group caveat when the only blood group value is the closed child\'s',
+    q.text.indexOf(BLOOD_CAVEAT) < 0 && q.text.indexOf('CYP2D6') >= 0, q.text.slice(-600)]);
+  return ok;
+}
 
 (async () => {
   for (const c of await siblingChecks(CORE, PAGE)) { check(c[0], c[1], c[2]); }
@@ -231,6 +255,7 @@ async function siblingChecks(core, page) {
     check('control: a list of pairs without the reason fails the sibling checks', res.some((c) => !c[1]));
   }
   for (const c of await closedChecks(CORE, 'core.js')) { check(c[0], c[1], c[2]); }
+  for (const c of await bloodChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.
