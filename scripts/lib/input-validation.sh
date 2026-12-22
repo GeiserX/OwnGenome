@@ -138,7 +138,13 @@ own_names() {
   local input=$1 output=$2 index_type=$3
   has_own_names "$input" || return 0
   bcftools view --no-version -Ov "$input" | own_filter | bcftools view --no-version -Oz -o "$output"
-  bcftools index "--$index_type" "$output"
+  # Records out of position order have no index. Such a file came without one,
+  # and its reader goes through the copy whole, as it would the file given.
+  if ! bcftools index "--$index_type" "$output"; then
+    if [ -e "$input.tbi" ] || [ -e "$input.csi" ]; then fail "could not index the private copy of $input"; fi
+    rm -f "$output.tbi" "$output.csi"
+    printf 'NOTE: the records of %s are not in position order, so its private copy has no index and is read whole\n' "$input" >&2
+  fi
   printf 'Left out the INFO keys and header lines of %s that start with PGP_ (OwnGenome sets its own)\n' "$input" >&2
 }
 
