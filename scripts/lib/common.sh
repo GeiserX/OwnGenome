@@ -359,9 +359,9 @@ trimmed_reads_current() {
 # one run kept under READ_COUNT_CHECK=warn does not pass a later run without
 # it. Step 01b records the raw counts in fastq_trimmed/<sample>_raw_records.tsv.
 # A pair with no such record (trimmed before it existed) is counted here once,
-# and recorded; call this after trimmed_reads_current, so that the raw files
-# are the ones it was trimmed from. Returns 0 when the counts are equal, under
-# READ_COUNT_CHECK=warn, or with neither a record nor raw files; else 1.
+# and recorded, when the raw files are the ones it was trimmed from
+# (trimmed_reads_current). Returns 0 when the counts are equal, under
+# READ_COUNT_CHECK=warn, or with no record and no such raw files; else 1.
 trimmed_mates_check() {
   local d=$1 s=$2 rec n1 n2 rc=0
   local r1="${d}/fastq/${s}_R1.fastq.gz" r2="${d}/fastq/${s}_R2.fastq.gz"
@@ -369,7 +369,7 @@ trimmed_mates_check() {
   n1=$(awk -F'\t' -v f="${r1##*/}" '$1 == f { print $2; exit }' "$rec" 2>/dev/null) || n1=""
   n2=$(awk -F'\t' -v f="${r2##*/}" '$1 == f { print $2; exit }' "$rec" 2>/dev/null) || n2=""
   if [ -z "$n1" ] || [ -z "$n2" ]; then
-    [ -f "$r1" ] && [ -f "$r2" ] || return 0
+    if [ ! -f "$r1" ] || [ ! -f "$r2" ] || ! trimmed_reads_current "$d" "$s"; then return 0; fi
     echo "fastq_trimmed/ has no ${rec##*/}: counting the raw R1 and R2 once (this reads both files whole)..."
     if ! n1=$(set -o pipefail; gzip -cdf "$r1" | awk "$FASTQ_RECORDS_AWK") \
       || ! n2=$(set -o pipefail; gzip -cdf "$r2" | awk "$FASTQ_RECORDS_AWK"); then

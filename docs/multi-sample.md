@@ -72,6 +72,8 @@ GENOME_DIR=/path/to/data FAMILY_IBD_ONLY=true ./scripts/38-family.sh my_family
 
 `FAMILY_IBD_ONLY=true` first runs the relationship check again, from `members.tsv` and the somalier tables of the run that made the joint call. It stops, and leaves the earlier results as they are, when the check fails, when that run never got as far as somalier, or when the sex or a parent of a sequenced member or of an ancestor changed in the pedigree since: run the whole step again then. A `family.vcf.gz` that step 38 did not make (no `members.tsv` beside it) is used with a warning that its samples were not checked.
 
+If a family run was interrupted with an earlier version, run the family step again in full before you use a shared-segments-only run. An earlier version could leave the member list of the interrupted run beside the joint call of the run before, and the check cannot always tell. It warns when the samples in `family.vcf.gz` are not the sequenced members of `members.tsv`.
+
 It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME_DIR/my_family/`.
 
 ### What it does

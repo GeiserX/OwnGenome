@@ -34,7 +34,7 @@ case "$*" in
   *" glnexus_cli "*) printf 'BCF\n'; exit 0 ;;
   *"bcftools view -Oz -o /genome/family/family.vcf.gz "*)
     # A finished family VCF: a header and the BGZF end-of-file block.
-    { printf '##fileformat=VCFv4.2\n' | gzip -c
+    { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tchild\tparent1\tparent2\n' | gzip -c
       printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'
     } > "$(host_path /genome/family/family.vcf.gz)"
     exit 0 ;;
@@ -160,6 +160,20 @@ output_has swap 'parent2: declared male, but the reads look female; a sample swa
   || fail "the refused run did not keep its sex verdicts: $(cat "${F}/sex_check.tsv" 2>/dev/null)"
 ibd_only 1 swap-ibd
 output_has swap-ibd 'parent2: declared male, but the reads look female'
+# Step 48 reads the same joint call: it stops too, before it touches its earlier result
+EX="${GENOME_DIR}/reference/exomiser-test"
+mkdir -p "${EX}/1_hg38" "${EX}/1_phenotype" "${GENOME_DIR}/child/exomiser"
+echo 'an earlier run' > "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv"
+# exomiser NAME: step 48 on the family, with the exit code in RC
+exomiser() {
+  : > "$FAKE_DOCKER_LOG"
+  run_rc "$1" env HPO=HP:0001250 EXOMISER_DATA="$EX" EXOMISER_FAMILY=family "${SCRIPTS}/48-exomiser.sh" child
+}
+exomiser swap-exomiser
+expect_rc swap-exomiser 1
+output_has swap-exomiser 'parent2: declared male, but the reads look female'
+if grep -q 'og exomiser' "$FAKE_DOCKER_LOG"; then fail "step 48 ranked on a joint call the check refused"; fi
+[ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'an earlier run' ] || fail "step 48 removed its earlier result before the check"
 # A folder an older version left: no sex_check.tsv, and a relationships.tsv with every pair ok
 rm -f "${F}/sex_check.tsv"
 ibd_only 1 swap-ibd-old
@@ -172,8 +186,28 @@ output_has changed-ibd 'the pedigree changed for .* since'
 cp "${CASE_WORK}/pedigree.tsv" "${F}/pedigree.tsv"
 # The samples as declared: the shared segments run
 samples "${AS_DECLARED[@]}" > "${F}/somalier/family.samples.tsv"
+exomiser ok-exomiser
+output_has ok-exomiser 'parent2: sex ok'
+docker_log_has 'og exomiser prepare ' 'step 48 did not go on after the family passed the check'
 ibd_only 0 ok-ibd
 output_has ok-ibd 'parent2: sex ok'
+OTHER_MEMBERS='WARNING: .*family.vcf.gz holds the samples child,parent1,parent2, but members.tsv names'
+if grep -qE -- "$OTHER_MEMBERS" "${CASE_WORK}/ok-ibd.out"; then fail "a normal run's joint call is called one of other members"; fi
+# A copy of the folder may give every file another time, in any order: still no warning
+cp -R "$F" "${CASE_WORK}/normal"
+touch -t 202001010000 "${F}/family.vcf.gz" "${F}/family.vcf.gz.tbi"
+ibd_only 0 copied-ibd
+if grep -qE -- "$OTHER_MEMBERS" "${CASE_WORK}/copied-ibd.out"; then fail "a copied folder is called one of other members"; fi
+# A folder an older version left when its joint call failed: the members and the
+# pedigree are the new, shorter ones, the call and its tables the ones before
+printf 'sample\tsex\tfather\tmother\nparent1\tfemale\t.\t.\nchild\tfemale\t.\tparent1\n' > "${F}/pedigree.tsv"
+awk -F'\t' -v OFS='\t' '$1 == "parent2" { next } $1 == "child" { $3 = "" } { print }' "${F}/members.tsv" > "${CASE_WORK}/fewer.tsv"
+cp "${CASE_WORK}/fewer.tsv" "${F}/members.tsv"
+ibd_only 0 older-ibd
+output_has older-ibd "${OTHER_MEMBERS} child,parent1"
+output_has older-ibd 'Run step 38 again in full'
+rm -rf "$F"
+cp -R "${CASE_WORK}/normal" "$F"
 # No somalier tables beside a joint call of this step: a run that stopped before the check
 mv "${F}/somalier" "${CASE_WORK}/somalier.keep"
 ibd_only 1 unchecked-ibd
@@ -232,4 +266,4 @@ output_has killed-check-ibd 'parent2: sex ok'
 # A run that finishes its tables leaves none of the call before
 [ ! -e "${F}/somalier.earlier" ] || fail "killed-check: somalier.earlier is still there"
 
-echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments: PASS"
+echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments and no family ranking: PASS"
