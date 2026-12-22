@@ -962,18 +962,46 @@ pub(super) fn read_sv_overlaps(
                     .map_err(|_| format!("invalid {key} value"))
             };
             let length = number("SVLEN")?.and_then(i128::checked_abs);
-            let end = number("END")?.or_else(|| {
-                (!matches!(kind, Some("INS" | "BND")))
-                    .then_some(length)
-                    .flatten()
-                    .and_then(|len| start.checked_add(len))
-            });
+            let info_end = number("END")?;
             let spans = kind.is_some_and(|kind| {
                 kind.starts_with("CN")
                     || matches!(kind.split(':').next(), Some("DEL" | "DUP" | "INV"))
             });
+            // A junction between two chromosomes is one point on each, so its
+            // END ends nothing on this one. A translocation row (SURVIVOR)
+            // has the partner's position there, on CHR2; Delly's BND row has
+            // its own position there, and the ALT names the partner.
+            let mate = breakend.then(|| breakend_mate(alt)).flatten();
+            let elsewhere = |contig: &str| !same_contig(contig, chrom);
+            let translocation = kind == Some("TRA");
+            let chr2 = info
+                .get("CHR2")
+                .copied()
+                .filter(|contig| translocation && !matches!(*contig, "" | "."));
+            let mate_contig = mate.map(|(contig, _)| contig);
+            // Each position the row names is a break, on whichever
+            // chromosome, also when ALT and CHR2 do not agree.
+            let partner = chr2.or(mate_contig);
+            let junction = !spans && [chr2, mate_contig].into_iter().flatten().any(elsewhere);
+            // An insertion sits at POS. Its length is that of the new bases,
+            // so without END it ends nothing further on.
+            let insertion = kind.is_some_and(|kind| kind.split(':').next() == Some("INS"));
+            let end = if junction {
+                None
+            } else {
+                info_end.or_else(|| {
+                    (!matches!(kind, Some("INS" | "BND")))
+                        .then_some(length)
+                        .flatten()
+                        .and_then(|len| start.checked_add(len))
+                })
+            };
             if end.is_some_and(|end| end < start)
-                || (end.is_none() && rf.len() == 1 && (spans || has_span))
+                || (end.is_none()
+                    && rf.len() == 1
+                    && (spans || has_span)
+                    && !junction
+                    && !insertion)
             {
                 return Err("invalid structural variant span".into());
             }
@@ -1012,14 +1040,35 @@ pub(super) fn read_sv_overlaps(
             if breakend || single_breakend || kind == Some("BND") {
                 let (contig, pos) = breakend_mate(alt)
                     .ok_or("a structural breakend has an invalid or unlocated mate")?;
-                records.push(Deletion {
-                    loss: false,
-                    chrom: contig.into(),
-                    start: pos,
-                    end: pos,
-                    remaining: None,
-                    gt: None,
-                });
+                records.push(point(contig, pos));
+            }
+            if let Some(contig) = partner.filter(|_| junction && translocation) {
+                match info_end {
+                    // The callers can place the partner differently: keep
+                    // this position beside the ALT's.
+                    Some(pos) if pos > 0 => {
+                        if mate.is_none_or(|(on, at)| at != pos || !same_contig(on, contig)) {
+                            records.push(point(contig, pos));
+                        }
+                    }
+                    None if mate.is_some() => {}
+                    _ => return Err("a translocation has no valid partner position".into()),
+                }
+                // A break inside a gene cuts that gene, so none of its
+                // findings is clear, wherever in the gene the variant is.
+                let breaks = [
+                    Some((chrom, start)),
+                    mate,
+                    info_end.map(|pos| (contig, pos)),
+                ];
+                for (contig, pos) in breaks.into_iter().flatten() {
+                    records.extend(crate::secondary_findings::gene_spans_at(contig, pos).map(
+                        |(start, end)| Deletion {
+                            end,
+                            ..point(contig, start)
+                        },
+                    ));
+                }
             }
         }
         Ok(())
@@ -1056,6 +1105,22 @@ fn breakend_mate(alt: &str) -> Option<(&str, i128)> {
         && !contig.chars().any(char::is_whitespace)
         && pos > 0)
         .then_some((contig, pos))
+}
+
+/// One end of a junction: a position, and no loss of what surrounds it.
+fn point(contig: &str, pos: i128) -> Deletion {
+    Deletion {
+        loss: false,
+        chrom: contig.into(),
+        start: pos,
+        end: pos,
+        remaining: None,
+        gt: None,
+    }
+}
+
+fn same_contig(a: &str, b: &str) -> bool {
+    a.strip_prefix("chr").unwrap_or(a) == b.strip_prefix("chr").unwrap_or(b)
 }
 
 pub(super) fn read_cnv_overlaps(
@@ -1384,5 +1449,63 @@ mod tests {
             "both population-common and rare calls veto a witness"
         );
         assert!(found.iter().all(|r| r.loss));
+    }
+
+    #[test]
+    fn a_junction_between_two_chromosomes_is_one_point_on_each() {
+        let d = std::env::temp_dir().join(format!("og-two-hits-tra-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("sv.vcf").to_string_lossy().into_owned();
+        let read = |alt: &str, info: &str| {
+            std::fs::write(
+                &p,
+                format!(
+                    "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                     chr13\t1000\t.\tN\t{alt}\t.\tPASS\t{info}\tGT\t0/1\n"
+                ),
+            )
+            .unwrap();
+            let mut rows = EvidenceRows::default();
+            let found = read_sv_overlaps(&p, false, &mut rows).unwrap();
+            assert_eq!(rows.diagnostic(), None, "{alt} {info}");
+            found
+                .into_iter()
+                .map(|r| (r.chrom, r.start, r.end))
+                .collect::<Vec<_>>()
+        };
+        let at = |chrom: &str, start, end| (chrom.to_owned(), start, end);
+        // SURVIVOR: the ALT has one caller's partner position, END another's.
+        for end in [130, 9130] {
+            assert_eq!(
+                read("N[chr1:100[", &format!("SVTYPE=TRA;CHR2=chr1;END={end}")),
+                [
+                    at("chr13", 1000, 1000),
+                    at("chr1", 100, 100),
+                    at("chr1", end, end)
+                ]
+            );
+        }
+        assert_eq!(
+            read("N[chr1:100[", "SVTYPE=TRA;CHR2=chr1;END=100"),
+            [at("chr13", 1000, 1000), at("chr1", 100, 100)]
+        );
+        assert_eq!(
+            read("<TRA>", "SVTYPE=TRA;CHR2=chr1;END=130"),
+            [at("chr13", 1000, 1000), at("chr1", 130, 130)]
+        );
+        // Delly: END belongs to the first chromosome, POS2 to the partner.
+        assert_eq!(
+            read("N[chr1:100[", "SVTYPE=BND;CHR2=chr1;POS2=100;END=1001"),
+            [at("chr13", 1000, 1000), at("chr1", 100, 100)]
+        );
+        // On one chromosome END still ends a stretch.
+        for info in [
+            "SVTYPE=TRA;CHR2=chr13;END=5000",
+            "SVTYPE=TRA;CHR2=13;END=5000",
+            "SVTYPE=INV;END=5000",
+        ] {
+            assert_eq!(read("<TRA>", info), [at("chr13", 1000, 5000)], "{info}");
+        }
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
