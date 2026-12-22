@@ -437,20 +437,37 @@ pub enum Out<'a> {
 /// no transfer could start, `Ok(false)` when it failed. To stdout, the body
 /// is returned.
 pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String> {
-    transfer(url, out, knobs, Stdio::inherit)
+    let (code, body) = transfer(url, out, knobs, Stdio::inherit)?;
+    Ok((code == Some(0), body))
 }
 
+/// The exit codes of a connection that failed: wget's 4 (network failure);
+/// curl's 6 (no name), 7 (refused), 28 (timeout), 35 (TLS handshake), 52 (no
+/// answer) and 56 (broken off). An HTTP error (curl 22, wget 8) is an answer.
+const NO_CONNECTION: [i32; 7] = [4, 6, 7, 28, 35, 52, 56];
+
+/// The body of URL, or `None`, with no message. Only a connection that failed
+/// is tried again, up to `FETCH_TRIES` times: a release that does not exist
+/// answers 404, and asking again would only wait.
 pub(crate) fn get_quiet(url: &str, knobs: &Knobs) -> Option<Vec<u8>> {
-    let (ok, bytes) = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
-    ok.then_some(bytes)
+    for i in 1..=knobs.tries {
+        let (code, body) = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
+        match code {
+            Some(0) => return Some(body),
+            Some(c) if NO_CONNECTION.contains(&c) && i < knobs.tries => knobs.pause(i),
+            _ => return None,
+        }
+    }
+    None
 }
 
+/// The exit code of one curl or wget, and the body when OUT is stdout.
 fn transfer(
     url: &str,
     out: Out<'_>,
     knobs: &Knobs,
     stdout_mode_stderr: fn() -> Stdio,
-) -> Result<(bool, Vec<u8>), String> {
+) -> Result<(Option<i32>, Vec<u8>), String> {
     let stall = knobs.stall.to_string();
     if on_path("curl").is_some() {
         let bound = [
@@ -472,7 +489,7 @@ fn transfer(
                         .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run curl: {e}"))?;
-                Ok((o.status.success(), o.stdout))
+                Ok((o.status.code(), o.stdout))
             }
             Out::File(p) => {
                 let run = |resume: bool| -> Result<Option<i32>, String> {
@@ -491,9 +508,9 @@ fn transfer(
                 if code == Some(33) {
                     // The server cannot resume: one fresh download.
                     let _ = fs::remove_file(p);
-                    return Ok((run(false)? == Some(0), vec![]));
+                    return Ok((run(false)?, vec![]));
                 }
-                Ok((code == Some(0), vec![]))
+                Ok((code, vec![]))
             }
         }
     } else if on_path("wget").is_some() {
@@ -514,7 +531,7 @@ fn transfer(
                         .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run wget: {e}"))?;
-                Ok((o.status.success(), o.stdout))
+                Ok((o.status.code(), o.stdout))
             }
             Out::File(p) => {
                 let s = crate::child::status(
@@ -528,7 +545,7 @@ fn transfer(
                         .stdout(Stdio::null()),
                 )
                 .map_err(|e| format!("ERROR: cannot run wget: {e}"))?;
-                Ok((s.success(), vec![]))
+                Ok((s.code(), vec![]))
             }
         }
     } else {
@@ -1945,6 +1962,55 @@ pub fn path_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A local server that closes every odd connection with no answer and
+    /// gives STATUS to the even ones: its URL, and how many it took.
+    fn every_second(
+        status: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/md5checksum.txt", l.local_addr().unwrap());
+        let n = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = n.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let i = seen.fetch_add(1, Ordering::SeqCst) + 1;
+                let mut head = [0u8; 1024];
+                let _ = c.read(&mut head);
+                if i.is_multiple_of(2) {
+                    let _ = write!(
+                        c,
+                        "HTTP/1.1 {status}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nlist\n"
+                    );
+                }
+            }
+        });
+        (url, n)
+    }
+
+    #[test]
+    fn a_quiet_read_tries_a_failed_connection_again_and_nothing_else() {
+        use std::sync::atomic::Ordering;
+        let knobs = |tries| Knobs {
+            tries,
+            wait: Some("0".into()),
+            stall: 5,
+            cache: None,
+        };
+        // The first connection fails, the second answers.
+        let (url, n) = every_second("200 OK");
+        assert_eq!(get_quiet(&url, &knobs(3)).as_deref(), Some(&b"list\n"[..]));
+        assert_eq!(n.load(Ordering::SeqCst), 2);
+        // FETCH_TRIES still bounds it.
+        assert_eq!(get_quiet(&url, &knobs(1)), None);
+        assert_eq!(n.load(Ordering::SeqCst), 3);
+        // An HTTP error is an answer: no third connection.
+        let (url, n) = every_second("404 Not Found");
+        assert_eq!(get_quiet(&url, &knobs(5)), None);
+        assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn a_folder_without_versions_env_says_to_run_inside_the_checkout() {
