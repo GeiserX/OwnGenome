@@ -605,8 +605,8 @@ const UPD15: &str = r#"{"chrom": "chr15", "mb": 26.0, "share": 1.0,
 #[test]
 fn a_possible_isodisomy_is_pointed_to_from_the_clinical_chapter() {
     let (t, h) = clinical_chapter(&summary(&roh("null", UPD15)));
-    let line = "chr15: possible uniparental isodisomy (both copies may come from one parent), \
-                over a listed imprinted region";
+    let line = "chr15: possible uniparental isodisomy (both copies may come from one parent); \
+                this chromosome has a listed imprinted region";
     assert!(
         t.contains(&format!(
             "## Results from other chapters to discuss with a doctor\n---\n  {line}. \
@@ -626,6 +626,102 @@ fn a_possible_isodisomy_is_pointed_to_from_the_clinical_chapter() {
     assert!(card.contains(
         "<span class=\"label\">To discuss with a doctor</span><span class=\"value\"><span class=\"badge badge-red\">possible uniparental isodisomy (chr15)</span>"
     ));
+}
+
+/// A pointer to a result of an earlier run says so in the Clinical chapter,
+/// each one from the state of its own step.
+#[test]
+fn a_pointer_to_a_stale_result_carries_its_notice() {
+    let stale = |json: String| {
+        json.replace("\"state\": \"ok\"", "\"state\": \"stale\"")
+            .replace("\"note\": null", "\"note\": \"from an earlier run\"")
+    };
+    let sex = |karyotype: &str| {
+        section(
+            "sex_check",
+            "Sex Check",
+            "16",
+            "ok",
+            &format!(
+                r#"{{"inferred_sex": "male", "karyotype": "{karyotype}", "cn_chrX": 2, "cn_chrY": 1}}"#
+            ),
+        )
+    };
+    let qc = section(
+        "sample_qc",
+        "Sample QC",
+        "33",
+        "ok",
+        r#"{"karyotype": "47,XXY", "x_depth_ratio": 1.0, "y_depth_ratio": 0.5}"#,
+    );
+    let mark = "chapter. [STALE: from an earlier run]";
+    let count = |json: &str| {
+        let (t, h) = clinical_chapter(&summary(json));
+        (t.matches(mark).count(), h.matches(mark).count())
+    };
+    let upd = roh("null", UPD15);
+    assert_eq!(count(&stale(upd.clone())), (1, 1));
+    assert_eq!(count(&upd), (0, 0));
+    // One of the two karyotype steps is stale: its line alone says so.
+    assert_eq!(count(&format!("{},{qc}", stale(sex("47,XXY")))), (1, 1));
+    assert_eq!(
+        count(&format!("{},{}", sex("47,XXY"), stale(qc.clone()))),
+        (1, 1)
+    );
+    assert_eq!(count(&format!("{},{qc}", sex("47,XXY"))), (0, 0));
+}
+
+/// Step 35's card about the person's own health stands in the Structural
+/// variants section: a stale result says so there, and the section names the
+/// step instead of "Not run".
+#[test]
+fn a_recurrent_region_brings_its_steps_state_to_structural_variants() {
+    let parascopy = |state: &str, note: &str, locus: &str| {
+        section(
+            "parascopy",
+            "SMN1/SMN2 Copy Number (Parascopy)",
+            "35",
+            state,
+            &format!(
+                r#"{{"cn_intervals": {{"by_status": {{"called": 1}}, "changes": [
+                    {{"locus": "{locus}", "name": "a region", "chrom": "chr22", "start": 18924717,
+                      "end": 21111383, "copies": 1, "expected": 2, "change": "deletion"}}]}}}}"#
+            ),
+        )
+        .replace("\"note\": null", &format!("\"note\": {note}"))
+    };
+    let title = "Recurrent copy-number regions (step 35, from depth)";
+    let sv = |json: &str| {
+        let (t, h) = clinical_chapter(&summary(json));
+        let t = t
+            .split(&format!("## {title}"))
+            .nth(1)
+            .unwrap_or("")
+            .to_owned();
+        let h = h.split("id=\"structural-variants\"").nth(1).unwrap_or("");
+        let h = h.split("<section").next().unwrap_or("").to_owned();
+        (t, h)
+    };
+    let stale = parascopy("stale", "\"from an earlier run\"", "22q11.2_LCR_A-LCR_D");
+    let (t, h) = sv(&stale);
+    assert!(
+        t.starts_with("\n---\n  [STALE: from an earlier run]\n  Deletion: a region"),
+        "{t}"
+    );
+    assert!(h.contains(title) && h.contains(">Stale<"), "{h}");
+    let (t, h) = sv(&parascopy("ok", "null", "22q11.2_LCR_A-LCR_D"));
+    assert!(t.starts_with("\n---\n  Deletion: a region"), "{t}");
+    assert!(
+        h.contains(", 35 &middot;") && h.contains(">Part not run<"),
+        "{h}"
+    );
+    // Control: a carrier allele has no card here, and step 35 no part in it.
+    let (t, h) = sv(&parascopy("ok", "null", "CFTR_dele2_3"));
+    assert!(t.is_empty(), "{t}");
+    assert!(
+        h.contains(">Not run<") && !h.contains(", 35 &middot;"),
+        "{h}"
+    );
 }
 
 #[test]

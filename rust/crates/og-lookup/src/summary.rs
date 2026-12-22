@@ -100,28 +100,23 @@ pub fn names_of(obj: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
     (genes, rsids)
 }
 
-/// Every dict in `obj` that names one of `genes` or `rsid`: the first dict
+/// Every dict in `obj` that names one of `genes` or `rsids`: the first dict
 /// on each branch that names it, not the dicts inside it.
-fn walk<'a>(
-    obj: &'a Value,
-    genes: &BTreeSet<String>,
-    rsid: Option<&str>,
-    out: &mut Vec<&'a Value>,
-) {
+fn walk<'a>(obj: &'a Value, genes: &BTreeSet<String>, rsids: &[String], out: &mut Vec<&'a Value>) {
     match obj {
         Value::Object(o) => {
             let (g, r) = names_of(obj);
-            if !g.is_disjoint(genes) || rsid.is_some_and(|x| r.contains(x)) {
+            if !g.is_disjoint(genes) || rsids.iter().any(|x| r.contains(x)) {
                 out.push(obj);
                 return;
             }
             for v in o.values() {
-                walk(v, genes, rsid, out);
+                walk(v, genes, rsids, out);
             }
         }
         Value::Array(a) => {
             for v in a {
-                walk(v, genes, rsid, out);
+                walk(v, genes, rsids, out);
             }
         }
         _ => {}
@@ -272,11 +267,11 @@ pub fn inferred_sex(summary: Option<&Summary>) -> Option<&'static str> {
     None
 }
 
-/// The "in the reports" lines for `genes` and `rsid`.
+/// The "in the reports" lines for `genes` and `rsids`.
 pub fn lines(
     summary: Option<&Summary>,
     genes: &BTreeSet<String>,
-    rsid: Option<&str>,
+    rsids: &[String],
 ) -> Result<Vec<String>, Error> {
     let Some(summary) = summary else {
         return Ok(vec![
@@ -326,7 +321,7 @@ pub fn lines(
         let data = sec_o.get("data").filter(|v| truthy(v));
         let mut hits = Vec::new();
         if let Some(d) = data {
-            walk(d, &want, rsid, &mut hits);
+            walk(d, &want, rsids, &mut hits);
         }
         if hits.is_empty() {
             continue;
@@ -367,9 +362,7 @@ pub fn lines(
     }
     if out.is_empty() {
         let mut names: BTreeSet<String> = want;
-        if let Some(r) = rsid {
-            names.insert(r.to_owned());
-        }
+        names.extend(rsids.iter().cloned());
         let names: Vec<String> = names.into_iter().collect();
         let what = if names.is_empty() {
             "it".to_owned()
@@ -438,7 +431,7 @@ mod tests {
 
     fn genea(s: &Summary) -> Vec<String> {
         let genes = BTreeSet::from(["GENEA".to_owned()]);
-        lines(Some(s), &genes, None).unwrap()
+        lines(Some(s), &genes, &[]).unwrap()
     }
 
     #[test]
@@ -527,7 +520,7 @@ mod tests {
             "construct": "pcDNA3.1(+) mammalian expression vector"}}]}}}}"#,
         ));
         let genes = BTreeSet::from(["APP".to_owned()]);
-        let out = lines(Some(&s), &genes, None).unwrap();
+        let out = lines(Some(&s), &genes, &[]).unwrap();
         assert!(
             out[2].starts_with(
                 "      low_confidence=True, chrom=chr21, pos=25891796, ref=C, alt=A, call_evidence="

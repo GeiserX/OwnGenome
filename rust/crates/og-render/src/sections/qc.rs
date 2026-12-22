@@ -161,30 +161,37 @@ pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
 /// 16; somalier, step 33). The caller adds [`KARYOTYPE_NOTE`] when there is
 /// one.
 pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
+    Ok(karyotype_sources(s)?.into_iter().map(|(_, l)| l).collect())
+}
+
+/// [`karyotype_lines`], each with the summary key it was read from.
+pub fn karyotype_sources(s: &Summary) -> Result<Vec<(&'static str, String)>, Malformed> {
     let mut out = Vec::new();
     let sc = s.section("sex_check");
     if sc.state.ran()
         && let Some(k) = sc.get("karyotype")?.filter(|v| truthy(v))
     {
-        out.push(format!(
+        let line = format!(
             "Sex chromosomes: read depth consistent with {}, not a confirmed karyotype (indexcov copy \
              number chrX {}, chrY {})",
             py(k)?,
             or_none(sc.get("cn_chrX")?)?,
             or_none(sc.get("cn_chrY")?)?
-        ));
+        );
+        out.push(("sex_check", line));
     }
     let sq = s.section("sample_qc");
     if sq.state.ran()
         && let Some(k) = sq.get("karyotype")?.filter(|v| truthy(v))
     {
-        out.push(format!(
+        let line = format!(
             "Sex chromosomes: read depth consistent with {}, not a confirmed karyotype (somalier depth \
              over the autosomes chrX {}, chrY {}; one copy reads 0.5)",
             py(k)?,
             or_none(sq.get("x_depth_ratio")?)?,
             or_none(sq.get("y_depth_ratio")?)?
-        ));
+        );
+        out.push(("sample_qc", line));
     }
     Ok(out)
 }

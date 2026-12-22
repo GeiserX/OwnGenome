@@ -23,7 +23,7 @@ use crate::model::{
     py,
 };
 use crate::notes::{NOTES, VIEWER_NOTE, stale_note};
-use crate::sections::{clinical_flags, coverage, run};
+use crate::sections::{clinical_flags, cn_intervals, coverage, run};
 
 /// The Content-Security-Policy: nothing is fetched, images only inline,
 /// styles only from the page.
@@ -677,10 +677,21 @@ pub fn report_using(
             body.extend(frame(sec.id, &part, None, false));
         }
         for (sec, mut part, failed) in shown {
+            // Step 35's card about the person's own health stands in this
+            // section, so that step counts in its state, steps and date.
+            let mut keys = sec.keys.to_vec();
+            if sec.id == "structural-variants"
+                && part
+                    .cards
+                    .iter()
+                    .any(|c| c.title == cn_intervals::HEALTH_TITLE)
+            {
+                keys.push("parascopy");
+            }
             let state = if failed {
                 FrameState::Failed
             } else {
-                let states: Vec<State> = sec.keys.iter().map(|k| s.section(k).state).collect();
+                let states: Vec<State> = keys.iter().map(|k| s.section(k).state).collect();
                 FrameState::of(&states)
             };
             toc.push(format!(
@@ -690,16 +701,15 @@ pub fn report_using(
                 state.badge().0,
                 e(sec.title)
             ));
-            let since = if ns.any_of(sec.keys) {
+            let since = if ns.any_of(&keys) {
                 Some(ns.previous()?)
             } else {
                 None
             };
-            let m = meta(s, sec.id, sec.keys, state, since.as_deref())?;
+            let m = meta(s, sec.id, &keys, state, since.as_deref())?;
             if !failed {
                 part.cards[0].stale.extend(
-                    sec.keys
-                        .iter()
+                    keys.iter()
                         .filter_map(|key| coverage::partial_mark(s, &s.section(key)))
                         .map(str::to_owned),
                 );

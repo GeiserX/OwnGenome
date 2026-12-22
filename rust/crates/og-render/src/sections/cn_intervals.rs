@@ -14,6 +14,7 @@ use crate::html;
 use crate::model::{
     Card, Cell, Inline, Layout, Line, Malformed, Summary, Table, get, need, py, truthy,
 };
+use crate::text;
 
 /// The carrier deletion alleles of `bin/cn_loci.tsv` (the rows the couple
 /// screen reads): a change of one is a carrier result.
@@ -353,7 +354,10 @@ pub fn health_text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let mut w = vec![format!("## {HEALTH_TITLE}"), "---".to_owned()];
+    let Some(head) = text::head(s, "parascopy", Some(HEALTH_TITLE))? else {
+        return Ok(Vec::new());
+    };
+    let mut w = head.lines;
     let mut scored = false;
     for r in rows {
         let (line, s) = row_line(r)?;
