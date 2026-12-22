@@ -45,6 +45,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
 validate_sample "$SAMPLE"
 VCF_DIR=${VCF_DIR:-vcf}
 VCF="${GENOME_DIR}/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
@@ -137,9 +139,11 @@ NORM_VCF="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.vcf.gz"
 REF_TARGETS="${OUTPUT_DIR}/${SAMPLE}.ref_contigs.tmp.tsv"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.log"
 CLINVAR_TMP="${OUTPUT_DIR}/${SAMPLE}.$(basename "${CLINVAR%.vcf.gz}").norm.tmp.vcf.gz"
-trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG" "$CLINVAR_TMP" "${CLINVAR_TMP}.tbi"' EXIT
+trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG" "$CLINVAR_TMP" "${CLINVAR_TMP}.tbi"; cleanup_input_validation' EXIT
+# Steps 23, 30 and 31 read this step's output and trust its PGP_ keys.
+own_names_copy "$VCF" "$OUTPUT_DIR"
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bcftools view -f PASS,. -Oz -o "$(cpath "$PASS_VCF")" "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
+  bcftools view -f PASS,. -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$CHECKED_VCF")"
 # Split and left-align against the reference (see the header). -T keeps the
 # contigs the reference holds: bcftools norm stops at the first record whose
 # contig the FASTA lacks. -c wx warns on a REF base that differs and leaves
@@ -156,7 +160,7 @@ awk -v OFS='\t' '{print $1, 1, 2147483647}' "${REF_FASTA}.fai" > "$REF_TARGETS"
 # The contigs come from the records themselves: an index beside the VCF may
 # not list every contig the file holds, and only og reads an index it built.
 OFF_REF=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    bcftools query -f '%CHROM\n' "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
+    bcftools query -f '%CHROM\n' "$(cpath "$CHECKED_VCF")" \
   | awk -F'\t' 'NR == FNR {ref[$1] = 1; next} !($1 in ref) && !seen[$1]++ {n++} END {print n + 0}' "${REF_FASTA}.fai" -)
 if [ "${OFF_REF:-0}" -gt 0 ]; then
   echo "NOTICE: ${OFF_REF} contig(s) of ${VCF} are not in ${REF_FASTA}; their records are not annotated."

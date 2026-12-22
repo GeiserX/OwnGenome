@@ -99,12 +99,69 @@ contig_map() {
     }' "$fai" "$work/header" "$work/index" > "$output"
 }
 
+# PGP_ names are OwnGenome's own: its steps write INFO keys and header lines
+# with that prefix and later steps trust them. In a user's VCF they come from
+# elsewhere, for example from one of our result files given back as input, so
+# they leave here, before any step adds its own. The whole prefix goes, not a
+# list of names: a key a later version writes is covered too. The one line a
+# user's file may bring is the mark of a genotyping array, with a known value.
+own_filter() {
+  awk -F '\t' -v OFS='\t' '
+    /^##PGP_/ { if ($0 == "##PGP_SOURCE=genotyping_array") print; next }
+    /^##INFO=</ {
+      line = $0
+      gsub(/"([^"\\]|\\.)*"/, "", line)
+      if (line ~ /[<,]ID=PGP_/) next
+    }
+    /^#/ || $8 !~ /(^|;)PGP_/ { print; next }
+    {
+      n = split($8, item, ";")
+      info = ""
+      for (i = 1; i <= n; i++)
+        if (item[i] !~ /^PGP_/) info = info (info == "" ? "" : ";") item[i]
+      $8 = (info == "" ? "." : info)
+      print
+    }'
+}
+
+# Whether own_filter could change the file. A key the header does not define
+# shows in the records alone, so this reads them all: about 3 s for the 5
+# million records of a genome. A match elsewhere on a line costs a copy, no more.
+has_own_names() {
+  local found
+  found=$(gzip -cdf "$1" | { LC_ALL=C grep -cF PGP_ || true; }) || fail "could not read $1 to the end; it may be truncated or corrupt"
+  [ "$found" != 0 ]
+}
+
+# own_names INPUT OUTPUT INDEX_TYPE: write OUTPUT only when INPUT has such names.
+own_names() {
+  local input=$1 output=$2 index_type=$3
+  has_own_names "$input" || return 0
+  bcftools view --no-version -Ov "$input" | own_filter | bcftools view --no-version -Oz -o "$output"
+  bcftools index "--$index_type" "$output"
+  printf 'Left out the INFO keys and header lines of %s that start with PGP_ (OwnGenome sets its own)\n' "$input" >&2
+}
+
 normalize_variant() {
   local input=$1 fai=$2 kind=$3 output=$4 index_type=$5
   contig_map "$input" "$fai" "$kind" "$work/rename"
+  # A companion gVCF keeps its INFO: no step takes a PGP_ key from it, and
+  # it is many times larger.
+  if [ "$kind" = VCF ] && [ ! -s "$work/rename" ]; then
+    own_names "$input" "$output" "$index_type"
+    return
+  fi
   if [ -s "$work/rename" ]; then
+    local own=false
+    if [ "$kind" = VCF ] && has_own_names "$input"; then own=true; fi
     # bcftools renames CHROM and its declaration, but leaves breakend mates alone.
-    bcftools annotate --no-version --rename-chrs "$work/rename" -Ov "$input" |
+    # It stops on a key the header does not define, so the names go first.
+    if $own; then
+      bcftools view --no-version -Ov "$input" | own_filter |
+        bcftools annotate --no-version --rename-chrs "$work/rename" -Ov -
+    else
+      bcftools annotate --no-version --rename-chrs "$work/rename" -Ov "$input"
+    fi |
       awk -F '\t' -v OFS='\t' "$canonical_contig_awk"'
         /^#/ || $5 !~ /[][]/ { print; next }
         {
@@ -375,6 +432,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case "$command" in
   normalize) normalize_variant "$@" ;;
+  own-names) own_names "$@" ;;
+  own-filter) own_filter ;;
   alignment) check_alignment "$@" ;;
   check-pair)
     # FASTA index, proof, variant VCF, variant index, gVCF, gVCF index

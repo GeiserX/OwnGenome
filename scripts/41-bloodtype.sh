@@ -61,11 +61,13 @@ if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.
   # The companion's pair check needs the VCF's index. Without one, the VCF
   # is read from the start below, as it is without a companion.
   echo "NOTICE: ${VCF} has no index, so the companion ${GVCF} is not used."
+  prepare_region_vcf "$VCF" "$OUTDIR"
+  VCF=$CHECKED_VCF
 elif [ -z "${2:-}" ] && [ -f "$GVCF" ]; then
   prepare_variant_inputs "$VCF" "$GVCF"
   VCF=$CHECKED_VCF
   if [ -n "$CHECKED_GVCF" ]; then COMPANION=$(cpath "$CHECKED_GVCF"); fi
-elif variant_input_index "$VCF" >/dev/null; then
+else
   # This includes an explicit VCF or gVCF override. Never pair an override.
   prepare_region_vcf "$VCF" "$OUTDIR"
   VCF=$CHECKED_VCF

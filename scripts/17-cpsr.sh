@@ -9,6 +9,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
 # shellcheck source=lib/secondary-findings.sh
 . "$(dirname "$0")/lib/secondary-findings.sh"
 validate_sample "$SAMPLE"
@@ -94,12 +96,13 @@ save_secondary_findings_setting "$SAMPLE_DIR" "$SF" "${CPSR_SECONDARY_FINDINGS:-
 # CPSR gives bcftools sort its output path as a temporary-directory prefix.
 # Put the output below the mount so the sorter can create a sibling as the caller.
 CPSR_STAGE=$(mktemp -d "$OUTPUT_DIR/.cpsr.XXXXXX")
-trap 'rm -rf -- "$CPSR_STAGE"' EXIT
+trap 'rm -rf -- "$CPSR_STAGE"; cleanup_input_validation' EXIT
+own_names_copy "$VCF" "$OUTPUT_DIR"
 mkdir "$CPSR_STAGE/report"
 run_in --cpus 4 --memory 16g \
   -v "${VEP_DIR}:/mnt/.vep" \
   -v "${REFDATA_DIR}:/mnt/bundle" \
-  -v "${SAMPLE_DIR}/${VCF_DIR}:/mnt/inputs" \
+  -v "${CHECKED_VCF%/*}:/mnt/inputs" \
   -v "$CPSR_STAGE:/mnt/outputs" \
   "${PCGR_IMAGE}" \
   cpsr \

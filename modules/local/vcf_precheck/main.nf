@@ -106,7 +106,9 @@ process VCF_PRECHECK {
     mkdir checked norm
     ln -s "\$PWD/${vcf}" "checked/${vcf.name}"
     if [ "${index_type}" = csi ]; then bcftools index -c "checked/${vcf.name}"; else bcftools index -t "checked/${vcf.name}"; fi
-    # Chromosome aliases (1, MT) renamed: normalize writes a copy only then.
+    # Chromosome aliases (1, MT) renamed, and INFO keys and header lines that
+    # start with PGP_ left out: they are the pipeline's own names, and every
+    # later module trusts them. normalize writes a copy only when it must.
     bash "${validator}" normalize "checked/${vcf.name}" "${reference_fai}" VCF "norm/${vcf.name}" ${index_type}
     if [ -e "norm/${vcf.name}" ]; then
         mv -f "norm/${vcf.name}" "checked/${vcf.name}"
