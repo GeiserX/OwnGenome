@@ -9,6 +9,7 @@ use og_steps::sv::postfilter::{
     Membership, REVIEW_STATUS, SOURCE_FILTER, is_set_aside,
 };
 use pycompat::csv::DictRow;
+use pycompat::csv::between;
 use pycompat::text::isdigit;
 use std::collections::HashMap;
 
@@ -101,7 +102,9 @@ pub(super) fn read_annotsv_with_rows(
         "SV_type",
     ];
     if let Some(r) = rows.first()
-        && NEED.iter().any(|k| r.get(k).is_none())
+        && NEED
+            .iter()
+            .any(|k| r.get_outside(k, SAMPLES.0, SAMPLES.1).is_none())
     {
         let list: Vec<String> = NEED.iter().map(|k| crate::repr(k)).collect();
         return Err(format!(
@@ -111,12 +114,12 @@ pub(super) fn read_annotsv_with_rows(
         ));
     }
     let rows = checked.collect(rows, |row| {
-        if row.extra().is_some() || NEED.iter().any(|name| cell(&row, name).is_none()) {
+        if row.extra().is_some() || NEED.iter().any(|name| meta(&row, name).is_none()) {
             return Err("an AnnotSV record has missing or extra fields");
         }
-        let integer = |k| cell(&row, k).and_then(|n| n.parse::<i128>().ok());
+        let integer = |k| meta(&row, k).and_then(|n| n.parse::<i128>().ok());
         match (
-            cell(&row, "SV_chrom"),
+            meta(&row, "SV_chrom"),
             integer("SV_start"),
             integer("SV_end"),
         ) {
@@ -134,12 +137,8 @@ pub(super) fn read_annotsv_with_rows(
         .iter()
         .zip(support)
         .map(|(r, support)| {
-            // A sample name after FORMAT can also name an evidence column.
-            let evidence = |name| {
-                r.iter()
-                    .take_while(|(key, _)| *key != "FORMAT")
-                    .find_map(|(key, value)| (key == name).then_some(value))
-            };
+            // A sample name can also name an evidence column.
+            let evidence = |name| r.get_outside(name, SAMPLES.0, SAMPLES.1);
             let fmt = sample_format(r);
             let some = |k: &str| {
                 fmt.get(k)
@@ -149,15 +148,16 @@ pub(super) fn read_annotsv_with_rows(
             let row = SvRow {
                 sv: format!(
                     "{}:{}-{}",
-                    py(cell(r, "SV_chrom")),
-                    py(cell(r, "SV_start")),
-                    py(cell(r, "SV_end"))
+                    py(meta(r, "SV_chrom")),
+                    py(meta(r, "SV_start")),
+                    py(meta(r, "SV_end"))
                 ),
-                sv_type: cell(r, "SV_type").map(str::to_owned),
+                sv_type: meta(r, "SV_type").map(str::to_owned),
                 gt: some("GT"),
                 ps: some("PS"),
-                acmg_class: cell(r, "ACMG_class").map(str::to_owned),
-                genes: text::cell_or(r, "Gene_name")
+                acmg_class: meta(r, "ACMG_class").map(str::to_owned),
+                genes: meta(r, "Gene_name")
+                    .unwrap_or("")
                     .split(';')
                     .filter(|g| !g.is_empty())
                     .map(str::to_owned)
@@ -180,7 +180,7 @@ pub(super) fn read_annotsv_with_rows(
                         .map(str::to_owned)
                         .collect()
                 }),
-                caller: cell(r, "Caller").map(str::to_owned),
+                caller: meta(r, "Caller").map(str::to_owned),
                 support,
                 common: evidence(CLINICAL_COMMON_EXACT).flatten() == Some("yes"),
                 clinical_common: evidence(CLINICAL_COMMON).flatten().map(str::to_owned),
@@ -202,16 +202,25 @@ pub(super) fn read_annotsv_with_rows(
 /// The first sample's FORMAT values of an AnnotSV row: the column after
 /// FORMAT in the header, none when that is `Annotation_mode` or absent.
 fn sample_format(r: &DictRow) -> HashMap<&str, &str> {
-    let keys: Vec<&str> = r.iter().map(|(k, _)| k).collect();
-    let Some(i) = keys.iter().position(|k| *k == "FORMAT") else {
+    // By position: a sample named like an earlier column is still read.
+    let samples = between(r.names(), SAMPLES.0, SAMPLES.1);
+    if samples.is_empty() {
         return HashMap::new();
-    };
-    match keys.get(i + 1) {
-        Some(&k) if k != "Annotation_mode" => {
-            text::format_map(text::cell_or(r, "FORMAT"), text::cell_or(r, k))
-        }
-        _ => HashMap::new(),
     }
+    let i = samples.start;
+    let cell = |c: usize| r.cells().get(c).map_or("", String::as_str);
+    text::format_map(cell(i - 1), cell(i))
+}
+
+/// The columns around an AnnotSV table's sample columns: step 05's own
+/// columns stand before the first and after the second.
+pub(super) const SAMPLES: (&str, &str) = ("FORMAT", "Annotation_mode");
+
+/// `row.get(key)` over step 05's columns, on both sides of the sample
+/// columns, where a missing key and a short row both read as `None`: a sample column of the same
+/// name holds a genotype and never stands in for one.
+fn meta<'a>(row: &'a DictRow, key: &str) -> Option<&'a str> {
+    row.get_outside(key, SAMPLES.0, SAMPLES.1).flatten()
 }
 
 /// The support of each row from the SURVIVOR event containing its source
@@ -228,7 +237,7 @@ fn consensus_support(rows: &[DictRow], path: Option<&str>) -> Vec<Option<i128>> 
     }
     rows.iter()
         .map(|row| {
-            let get = |key| cell(row, key).unwrap_or_default();
+            let get = |key| meta(row, key).unwrap_or_default();
             match consensus.membership(get("SV_chrom"), get("SV_type"), get("Caller"), get("ID")) {
                 Membership::Member(callers) => Some(callers.len() as i128),
                 Membership::NotMember => Some(1),
@@ -1226,6 +1235,107 @@ mod tests {
             rows.iter().map(|row| row.filter_passed).collect::<Vec<_>>(),
             [Some(true), Some(true), Some(true), Some(false)]
         );
+    }
+
+    /// A sample named `Review_status` beside step 05's own empty column of
+    /// that name: the call is read by step 05's column and stays a class 4
+    /// or 5 row.
+    #[test]
+    fn a_sample_named_review_status_does_not_shadow_step_05s_column() {
+        let rows = annotsv(
+            "sample-review-status",
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tAnnotSV_class\tReview_status\tFORMAT\tReview_status\n\
+             KEEP\t1\t100\t200\tDEL\t4\tmanta\tno\t0.05\tno\t4\t\tGT\t0/1\n",
+        );
+        assert_eq!(
+            rows.len(),
+            1,
+            "the call was set aside by the sample's genotype"
+        );
+        assert_eq!(rows[0].gt.as_deref(), Some("0/1"));
+    }
+
+    /// The table step 05's own tool wrote (its frozen output, synthetic
+    /// calls): the calls it did not set aside, whatever the sample is called.
+    #[test]
+    fn step_05s_own_table_is_read_whole_whatever_the_sample_is_called() {
+        let table = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/parity/golden/sv-postfilter/rules/out.tsv"
+        ));
+        let want = annotsv("step-05-table", table);
+        assert_eq!(want.len(), 10);
+        assert!(want.iter().all(|r| r.gt.as_deref() == Some("0/1")));
+        let renamed = table.replacen("\tFORMAT\tS1\n", "\tFORMAT\tReview_status\n", 1);
+        assert_ne!(renamed, table);
+        assert_eq!(annotsv("step-05-renamed", &renamed), want);
+    }
+
+    /// Every column step 05 wrote is read outside the sample columns, in both
+    /// places the table can hold them: a sample named like
+    /// any of them leaves the rows as a sample of another name does, the
+    /// consensus support included, and does not stand in for a needed
+    /// column the table lacks.
+    #[test]
+    fn a_sample_named_like_any_step_05_column_changes_nothing() {
+        let head = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tCommon\tSource_filter\tDisrupted_genes\tIntragenic_genes\tClinical_common\tClinical_common_exact\tAnnotSV_class\tReview_status";
+        let row = "MantaDEL:1:0\t20\t1000\t5000\tDEL\t4\tmanta\tG1\tno\t0.05\tno\tPASS\tG1\tG1\tno\tno\t4\t";
+        let d = std::env::temp_dir().join(format!("og-two-hits-shadow-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let vcf = d.join("consensus.vcf").to_string_lossy().into_owned();
+        std::fs::write(
+            &vcf,
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmanta\tdelly\nchr20\t3000\tCLUSTER\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=7000;SUPP=2;SUPP_VEC=11\tGT:TY:ID\t0/1:DEL:MantaDEL_1_0\t0/1:DEL:D1\n",
+        )
+        .unwrap();
+        let p = d.join("checked.tsv").to_string_lossy().into_owned();
+        // The sample after the last column, where step 05 writes it, or
+        // ("mid") in AnnotSV's own order, before Annotation_mode.
+        let read = |head: &str, row: &str, sample: &str, genotype: &str| {
+            let text = match genotype.strip_prefix("mid") {
+                None => format!("{head}\tFORMAT\t{sample}\n{row}\tGT{genotype}\n"),
+                Some(gt) => {
+                    let put = |line: &str, cells: String| {
+                        let at = line.match_indices('\t').nth(4).unwrap().0;
+                        format!("{}\t{cells}{}\n", &line[..at], &line[at..])
+                    };
+                    put(head, format!("FORMAT\t{sample}\tAnnotation_mode"))
+                        + &put(row, format!("GT{gt}\tfull"))
+                }
+            };
+            std::fs::write(&p, text).unwrap();
+            read_annotsv(Some((p.clone(), "checked.tsv".into())), Some(vcf.clone()))
+        };
+        let want = read(head, row, "SAMPLE", "\t0/1");
+        let got = want.as_ref().ok().and_then(Option::as_ref);
+        assert_eq!(
+            got.map(|r| (r.len(), r[0].support, r[0].gt.as_deref())),
+            Some((1, Some(2), Some("0/1"))),
+            "{want:?}"
+        );
+        let mut failures = Vec::new();
+        // A called genotype, a missing one, and a row cut before the sample.
+        for genotype in ["\t0/1", "\t.", "", "mid\t0/1", "mid\t."] {
+            let want = read(head, row, "SAMPLE", genotype);
+            assert!(matches!(&want, Ok(Some(r)) if r.len() == 1), "{want:?}");
+            let own = genotype.starts_with("mid").then_some("Annotation_mode");
+            for name in head.split('\t').chain(own) {
+                if read(head, row, name, genotype) != want {
+                    failures.push(format!("sample {name}, cell {genotype:?}"));
+                }
+            }
+        }
+        let no_common = read(
+            &head.replace("\tCommon", ""),
+            &row.replace("\t0.05\tno\t", "\t0.05\t"),
+            "Common",
+            "\t0/1",
+        );
+        if !matches!(&no_common, Err(e) if e.contains("lacks a column of")) {
+            failures.push(format!("a sample named Common stood in: {no_common:?}"));
+        }
+        std::fs::remove_dir_all(d).unwrap();
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]

@@ -3,8 +3,9 @@
 //! count, and step 05's class 4 and 5 calls with their support from the
 //! consensus.
 
-use super::util::{Obj, at, base, count, int, lines, number, s, strs, table, vcf_lines};
+use super::util::{Obj, base, count, int, lines, number, s, strs, table, vcf_lines};
 use super::{Ctx, Found, Out};
+use crate::collect::two_hits::SAMPLES;
 use crate::secondary_findings::{hides, hides_annotsv_span, no_assigned_genes};
 use og_steps::sv::postfilter::{
     BENIGN_MATCH, CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, Membership,
@@ -12,6 +13,7 @@ use og_steps::sv::postfilter::{
 };
 use og_steps::sv::{CnvExclusion, Sex, cnvpytor_exclusion, is_y};
 use pycompat::csv::DictRow;
+use pycompat::csv::between;
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -175,7 +177,7 @@ const SUPPORT_SPAN_BP: i64 = 50;
 /// not remove (or add) the same exons. `None` when every voter covers the
 /// row, or a voter's span is not known.
 fn support_note(row: &DictRow, consensus: &ConsensusSupport) -> Option<String> {
-    let cell = |key| row.get(key).flatten().unwrap_or_default();
+    let cell = |key| meta(row, key).flatten().unwrap_or_default();
     let kind = cell("SV_type").to_ascii_uppercase();
     let what = if kind == "DEL" {
         "delete"
@@ -228,7 +230,7 @@ fn consensus_support(
     Ok(rows
         .iter()
         .map(|row| {
-            let cell = |key| row.get(key).flatten().unwrap_or_default();
+            let cell = |key| meta(row, key).flatten().unwrap_or_default();
             match consensus.membership(
                 cell("SV_chrom"),
                 cell("SV_type"),
@@ -240,7 +242,7 @@ fn consensus_support(
                     s(&callers.join(",")),
                     support_note(row, &consensus),
                 ),
-                Membership::NotMember => (int(1), s(&super::util::or(row, "Caller", ".")), None),
+                Membership::NotMember => (int(1), s(&meta_or(row, "Caller", ".")), None),
                 Membership::Unknown => (Value::Null, Value::Null, None),
             }
         })
@@ -250,23 +252,42 @@ fn consensus_support(
 /// `{FORMAT key: value}` of the sample column (the column after FORMAT,
 /// unless it is `Annotation_mode`).
 fn sample_format(r: &DictRow) -> HashMap<String, String> {
-    let keys: Vec<&str> = r.iter().map(|(k, _)| k).collect();
-    let Some(i) = keys.iter().position(|k| *k == "FORMAT").map(|i| i + 1) else {
+    // By position: a sample named like an earlier column is still read.
+    let samples = between(r.names(), SAMPLES.0, SAMPLES.1);
+    if samples.is_empty() {
         return HashMap::new();
-    };
-    let Some(col) = keys.get(i).filter(|k| **k != "Annotation_mode") else {
-        return HashMap::new();
-    };
-    let fmt = r.get("FORMAT").flatten().unwrap_or_default();
-    let val = r.get(col).flatten().unwrap_or_default();
+    }
+    let i = samples.start;
+    let cell = |c: usize| r.cells().get(c).map_or("", String::as_str);
+    let (fmt, val) = (cell(i - 1), cell(i));
     fmt.split(':')
         .zip(val.split(':'))
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
 }
 
+/// `row.get(key)` over step 05's columns, on both sides of the sample
+/// columns: a sample column of the same name holds a genotype and never
+/// stands in for one.
+fn meta<'a>(row: &'a DictRow, key: &str) -> Option<Option<&'a str>> {
+    row.get_outside(key, SAMPLES.0, SAMPLES.1)
+}
+
+/// `row[key]` over step 05's columns ([`meta`]).
+fn meta_at<'a>(row: &'a DictRow, key: &str) -> Result<Option<&'a str>, String> {
+    meta(row, key).ok_or_else(|| super::util::key_error(key))
+}
+
+/// `row.get(key) or default` over step 05's columns ([`meta`]).
+fn meta_or(row: &DictRow, key: &str, default: &str) -> String {
+    match meta(row, key).flatten() {
+        Some(v) if !v.is_empty() => v.to_owned(),
+        _ => default.to_owned(),
+    }
+}
+
 fn projected_deletion(row: &DictRow) -> Option<bool> {
-    match row.get("OG_Projected_deletion").flatten() {
+    match meta(row, "OG_Projected_deletion").flatten() {
         Some("yes") => Some(true),
         Some("no") => Some(false),
         _ => None,
@@ -305,7 +326,9 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         "Population_AF",
         "Common",
     ];
-    if !t.rows.is_empty() && !need.iter().all(|k| t.has(k)) {
+    let samples = between(&t.head, SAMPLES.0, SAMPLES.1);
+    let has = |k: &str| (0..t.head.len()).any(|c| !samples.contains(&c) && t.head[c] == k);
+    if !t.rows.is_empty() && !need.iter().all(|k| has(k)) {
         let mut sorted = need.to_vec();
         sorted.sort_unstable();
         return Err(format!(
@@ -320,7 +343,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
     }
     if !c.secondary_findings {
         t.rows.retain(|row| {
-            let cell = |key| row.get(key).flatten().unwrap_or_default();
+            let cell = |key| meta(row, key).flatten().unwrap_or_default();
             let genes = cell("Gene_name");
             !(hides(genes)
                 || (no_assigned_genes(genes)
@@ -358,13 +381,13 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
     for (r, (sp, callers, note)) in t.rows.iter().zip(support) {
         // A row cut short reads None there, as Python's DictReader gives it.
         let cell =
-            |k: &str| -> Result<String, String> { Ok(at(r, k)?.unwrap_or("None").to_owned()) };
-        let cellv = |k: &str| -> Result<Value, String> { Ok(super::util::opt_s(at(r, k)?)) };
-        let af = match at(r, "Population_AF")? {
+            |k: &str| -> Result<String, String> { Ok(meta_at(r, k)?.unwrap_or("None").to_owned()) };
+        let cellv = |k: &str| -> Result<Value, String> { Ok(super::util::opt_s(meta_at(r, k)?)) };
+        let af = match meta_at(r, "Population_AF")? {
             None | Some("") => Value::Null,
             Some(v) => pycompat::num::parse_float(v).map_or(Value::Null, Value::Float),
         };
-        let genes: Vec<String> = super::util::or(r, "Gene_name", "")
+        let genes: Vec<String> = meta_or(r, "Gene_name", "")
             .split(';')
             .filter(|g| !g.is_empty())
             .map(str::to_owned)
@@ -393,23 +416,17 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
             .set("type", cellv("SV_type")?)
             .set("gt", fmt_get("GT"))
             .set("ps", fmt_get("PS"))
-            .set("length", s(&super::util::or(r, "SV_length", "")))
+            .set("length", s(&meta_or(r, "SV_length", "")))
             .set("acmg_class", cellv("ACMG_class")?)
             .set("genes", strs(&genes))
             .set("caller", cellv("Caller")?)
             .set("support", sp)
             .set("support_callers", support_callers)
             .set("exon_edge", cellv("Exon_edge")?)
-            .set(
-                "exon_edge_detail",
-                s(&super::util::or(r, "Exon_edge_detail", "")),
-            )
+            .set("exon_edge_detail", s(&meta_or(r, "Exon_edge_detail", "")))
             .set("population_af", af)
-            .set(
-                "population_source",
-                s(&super::util::or(r, "Population_source", "")),
-            )
-            .set("common", Value::Bool(at(r, "Common")? == Some("yes")));
+            .set("population_source", s(&meta_or(r, "Population_source", "")))
+            .set("common", Value::Bool(meta_at(r, "Common")? == Some("yes")));
         let row = if let Some(projected) = projected_deletion(r) {
             row.set("projected_deletion", Value::Bool(projected))
         } else {
@@ -439,19 +456,19 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         let row = row
             .set(
                 "annotsv_class",
-                match r.get("AnnotSV_class").flatten().filter(|v| !v.is_empty()) {
+                match meta(r, "AnnotSV_class").flatten().filter(|v| !v.is_empty()) {
                     Some(v) => s(v),
                     None => cellv("ACMG_class")?,
                 },
             )
-            .set("rule", s(&super::util::or(r, "Rule", "")))
-            .set("rule_detail", s(&super::util::or(r, "Rule_detail", "")));
+            .set("rule", s(&meta_or(r, "Rule", "")))
+            .set("rule_detail", s(&meta_or(r, "Rule_detail", "")));
         // A call step 05's rules set aside keeps its class 4 or 5 but is
         // listed apart, not counted.
         let set_aside = is_set_aside(
-            r.get(REVIEW_STATUS).map(|v| v.unwrap_or_default()),
+            meta(r, REVIEW_STATUS).map(|v| v.unwrap_or_default()),
             &acmg,
-            r.get("AnnotSV_class").flatten(),
+            meta(r, "AnnotSV_class").flatten(),
         );
         if matches!(acmg.as_str(), "4" | "5") && !set_aside {
             keep.push(row.val());
@@ -599,6 +616,17 @@ mod tests {
             panic!("expected an object for {key}: {value:?}");
         };
         &fields[key]
+    }
+
+    /// The AnnotSV section without `file_date`, the minute the table was
+    /// written: two calls compared whole must not differ by the clock.
+    fn undated_annotsv(summary: &Value) -> Value {
+        let mut section = report_field(report_field(summary, "sections"), "annotsv").clone();
+        let Value::Object(fields) = &mut section else {
+            panic!("expected an object for annotsv: {section:?}");
+        };
+        assert!(fields.shift_remove("file_date").is_some());
+        section
     }
 
     fn report_rows<'a>(data: &'a Value, key: &str) -> &'a [Value] {
@@ -1068,6 +1096,239 @@ mod tests {
                 if fields.contains_key("clinical_common") || fields.contains_key("benign_match") {
                     failures.push(format!("{sample_column}: sample was copied into evidence"));
                 }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// `table` with a sample column: after its last column, where step 05
+    /// writes it (`end`), or in AnnotSV's own order, between FORMAT and
+    /// Annotation_mode with most of step 05's columns after them.
+    fn with_sample(table: &str, sample: &str, end: bool) -> String {
+        table
+            .lines()
+            .enumerate()
+            .map(|(i, l)| {
+                let (format, gt, mode) = match i {
+                    0 => ("FORMAT", sample, "Annotation_mode"),
+                    _ => ("GT", "0/1", "full"),
+                };
+                let mut cells: Vec<&str> = l.split('\t').collect();
+                if end {
+                    cells.extend([format, gt]);
+                } else {
+                    cells.splice(5..5, [format, gt, mode]);
+                }
+                cells.join("\t") + "\n"
+            })
+            .collect()
+    }
+
+    /// The table step 05's own tool wrote (its frozen output, synthetic
+    /// calls), read whole: as it is, in AnnotSV's column order, and with the
+    /// sample named like step 05's last column.
+    #[test]
+    fn step_05s_own_table_is_read_whole_whatever_the_sample_is_called() {
+        use crate::collect::{Group, Input, collect};
+        use crate::testutil::Dir;
+
+        let table = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/parity/golden/sv-postfilter/rules/out.tsv"
+        ));
+        let head = table.lines().next().unwrap();
+        let bare = head.strip_suffix("\tReview_status\tFORMAT\tS1").unwrap();
+        assert!(bare.ends_with("\tRule\tRule_detail"), "{bare}");
+        let dir = Dir::new("annotsv-step-05-table");
+        let section = |text: String| {
+            dir.put("S/annotsv/S_sv_class4_5_checked.tsv", text);
+            let summary = collect(&Input {
+                sample: "S".into(),
+                sample_dir: dir.path("S"),
+                declared_sex: None,
+                assets: dir.path("assets"),
+                group: Group::C,
+                tables: dir.path("bin"),
+            })
+            .unwrap()
+            .to_json();
+            undated_annotsv(&summary)
+        };
+        let want = section(table.to_owned());
+        assert_eq!(report_field(&want, "state"), &s("ok"), "{want:?}");
+        let data = report_field(&want, "data");
+        assert_eq!(
+            (
+                report_rows(data, "rows").len(),
+                report_rows(data, "downgraded").len()
+            ),
+            (10, 8)
+        );
+        // The same rows without FORMAT and the sample, to place them again.
+        let plain: String = table
+            .lines()
+            .map(|l| {
+                let cells: Vec<&str> = l.split('\t').collect();
+                cells[..cells.len() - 2].join("\t") + "\n"
+            })
+            .collect();
+        let renamed = table.replacen("\tFORMAT\tS1\n", "\tFORMAT\tReview_status\n", 1);
+        let mut failures = Vec::new();
+        if section(renamed) != want {
+            failures.push("step 05's order, sample Review_status".to_owned());
+        }
+        // `with_sample` writes one genotype for all rows, so its two orders
+        // are compared with each other.
+        let end = section(with_sample(&plain, "S1", true));
+        assert_eq!(report_field(&end, "state"), &s("ok"));
+        for sample in ["S1", "Review_status"] {
+            if section(with_sample(&plain, sample, false)) != end {
+                failures.push(format!("AnnotSV's order, sample {sample}"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A sample column after FORMAT holds a genotype. One named
+    /// `Review_status` or `AnnotSV_class` never sets a class 4 or 5 call
+    /// aside, with or without step 05's own column of that name.
+    #[test]
+    fn a_sample_named_like_a_set_aside_column_does_not_set_a_call_aside() {
+        use crate::collect::{Group, Input, collect};
+        use crate::testutil::Dir;
+
+        let dir = Dir::new("annotsv-sample-review-status");
+        let head = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tPopulation_source\tCommon";
+        let row = "KEEP\t20\t50000\t55000\tDEL\t4\tmanta\tKEEPG\tno\t\t\tno";
+        let mut failures = Vec::new();
+        for (meta_head, meta_row, sample) in [
+            ("", "", "Review_status"),
+            ("\tReview_status", "\t", "Review_status"),
+            ("", "", "AnnotSV_class"),
+            ("\tAnnotSV_class", "\t4", "AnnotSV_class"),
+        ] {
+            let text = format!("{head}{meta_head}\n{row}{meta_row}\n");
+            for end in [true, false] {
+                dir.put(
+                    "S/annotsv/S_sv_class4_5_checked.tsv",
+                    with_sample(&text, sample, end),
+                );
+                let summary = collect(&Input {
+                    sample: "S".into(),
+                    sample_dir: dir.path("S"),
+                    declared_sex: None,
+                    assets: dir.path("assets"),
+                    group: Group::C,
+                    tables: dir.path("bin"),
+                })
+                .unwrap()
+                .to_json();
+                let data = report_field(
+                    report_field(report_field(&summary, "sections"), "annotsv"),
+                    "data",
+                );
+                let kept = report_rows(data, "rows").len();
+                let aside = report_rows(data, "downgraded").len();
+                if report_field(data, "count") != &int(1) || (kept, aside) != (1, 0) {
+                    failures.push(format!(
+                    "metadata {meta_head:?}, sample {sample}, at the end {end}: count {:?}, {kept} kept, {aside} set aside",
+                    report_field(data, "count")
+                ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Every column step 05 wrote is read outside the sample columns, in both
+    /// places the table can hold them. A sample named like
+    /// any of them, or like an optional column the table lacks, leaves the
+    /// section as a sample of another name does; one named like a needed
+    /// column the table lacks does not stand in for it.
+    #[test]
+    fn a_sample_named_like_any_step_05_column_changes_nothing() {
+        use crate::collect::{Group, Input, collect};
+        use crate::testutil::Dir;
+
+        // OFFSET's second voter leaves out 400 bp of it (a support note), and
+        // HIDDEN is a call the opt-out of secondary findings drops.
+        let dir = Dir::new("annotsv-sample-shadow");
+        dir.put(
+            &format!("S/{}", crate::secondary_findings::PREFERENCE),
+            "false\n",
+        );
+        dir.put_gz(
+            "S/sv_merged/S_sv_consensus.vcf.gz",
+            &format!("{REPORT_CONSENSUS}chr20\t1000\tE1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=2000;SUPP=2;SUPP_VEC=11\tGT:TY:ID:CO\t0/1:DEL:OFFSET:chr20_1000-chr20_2000\t0/1:DEL:D2:chr20_1400-chr20_2400\n"),
+        );
+        let section = |head: &str, rows: &str, sample: &str, end: bool| {
+            dir.put(
+                "S/annotsv/S_sv_class4_5_checked.tsv",
+                with_sample(&format!("{head}{rows}"), sample, end),
+            );
+            let summary = collect(&Input {
+                sample: "S".into(),
+                sample_dir: dir.path("S"),
+                declared_sex: None,
+                assets: dir.path("assets"),
+                group: Group::C,
+                tables: dir.path("bin"),
+            })
+            .unwrap()
+            .to_json();
+            undated_annotsv(&summary)
+        };
+        let plain_rows = format!(
+            "{REPORT_ROWS}{REPORT_LAST}{}{}",
+            "OFFSET\t20\t1000\t2000\tDEL\t5\tmanta\tG1\tno\t\t\t\tno\t5\t\t\n",
+            "HIDDEN\t12\t51923361\t51923461\tDEL\t4\tmanta\t\tno\t\t\t\tno\t4\t\t\n",
+        );
+        let full_head =
+            REPORT_HEADER.replace('\n', "\tSV_length\tReview_status\tOG_Projected_deletion\n");
+        let full_rows: String = plain_rows
+            .lines()
+            .map(|l| format!("{l}\t4000\t\tyes\n"))
+            .collect();
+        let mut failures = Vec::new();
+        for (head, rows) in [
+            (&full_head, &full_rows),
+            (&REPORT_HEADER.to_owned(), &plain_rows),
+        ] {
+            for end in [true, false] {
+                let want = section(head, rows, "SAMPLE", end);
+                assert_eq!(report_field(&want, "state"), &s("ok"));
+                let kept = report_rows(report_field(&want, "data"), "rows");
+                assert_eq!(kept.len(), 5, "HIDDEN is dropped: {kept:?}");
+                let Value::Object(offset) = &kept[4] else {
+                    panic!("a row is an object")
+                };
+                assert!(offset.contains_key("support_note"), "{offset:?}");
+                // A sample at the end cannot be told from a table without one when
+                // it has the name of the column that ends the sample columns.
+                let own = (!end).then_some("Annotation_mode");
+                for name in full_head.trim_end().split('\t').chain(own) {
+                    if section(head, rows, name, end) != want {
+                        failures.push(format!(
+                            "{} columns, sample {name}, at the end {end}",
+                            head.split('\t').count()
+                        ));
+                    }
+                }
+            }
+        }
+        let no_common = REPORT_HEADER.replace("\tCommon", "");
+        let no_common_rows: String = plain_rows
+            .lines()
+            .map(|l| {
+                let mut cells: Vec<&str> = l.split('\t').collect();
+                cells.remove(12);
+                format!("{}\n", cells.join("\t"))
+            })
+            .collect();
+        for end in [true, false] {
+            let refused = section(&no_common, &no_common_rows, "Common", end);
+            if !format!("{refused:?}").contains("lacks a column of") {
+                failures.push("a sample named Common stood in for the missing column".to_owned());
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
