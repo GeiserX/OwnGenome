@@ -406,7 +406,9 @@ process FAMILY_CHECK {
     script:
     """
     rc=0
-    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv || rc=\$?
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv >&2 || rc=\$?
     if [ "\$rc" -ne 0 ]; then
         # Only a refusal passes, and only without stop: exit 1, both tables written, a mismatch in one of them
         [ ${stop} = false ] && [ "\$rc" -eq 1 ] && [ -s relationships.tsv ] && [ -s sex_check.tsv ] || exit "\$rc"

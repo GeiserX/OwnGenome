@@ -531,6 +531,16 @@ expect "family: a refusal from the cache replaces the pass" eval 'verdicts misma
 CASE=sex; family_run sex
 expect "family: a member's sex that disagrees stops the run with og's reason" stopped 'dad: declared male, but the reads look female'
 expect "family: the sex refusal is published" verdicts ok mismatch
+one_stream() { # og's lines are all in .command.err: with two streams the log can lose the reason, about once in 60 refusals
+  local f n=0
+  for f in "${WORK}/w-family-sex"/*/*/.command.sh; do
+    grep -q 'og family check' "$f" || continue
+    n=$((n + 1))
+    [ ! -s "${f%/*}/.command.out" ] && grep -q 'kid: sex ok' "${f%/*}/.command.err" && grep -q 'ERROR: ' "${f%/*}/.command.err" || return 1
+  done
+  [ "$n" -gt 0 ]
+}
+expect "family: og family check writes its lines and its reason as one stream" one_stream
 CASE=broken; family_run broken
 # shellcheck disable=SC2016  # eval expands it, after the run
 expect "family: a check that cannot be made fails in FAMILY_CHECK" \
