@@ -15,7 +15,9 @@
 #   3. with bcftools on PATH, the whole command: the file is copied only when it
 #      carries such names, and a file of ours given back reads as the original;
 #   4. with og, step 06 on its own hits VCF: the same hits as from the original
-#      calls, with one hit count, the new ClinVar date and the default floor.
+#      calls, with one hit count, the new ClinVar date and the default floor;
+#   5. with og, step 41 on calls with and without such names, in position order
+#      and out of it, with an index and without one: the same table each time.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CHECK="${ROOT}/scripts/lib/input-validation.sh"
@@ -252,6 +254,7 @@ for x in "$@"; do
   x=${x//\/pgp-assets/$TREE\/assets}
   args+=("${x//\/pgp-input-validation.sh/$TREE\/scripts\/lib\/input-validation.sh}")
 done
+if [ "${args[1]:-}" = bloodtype ]; then args+=(--cn-loci "$TREE/bin/cn_loci.tsv"); fi
 exec "${args[@]}"
 ENGINE
 chmod +x "$CONTAINER_ENGINE"
@@ -306,4 +309,43 @@ step06 "${WORK}/open" control back.vcf
 want=$'##PGP_CALL_FLOOR=GQ=20,DP=5\n##PGP_CLINVAR_FILEDATE=2020-01-01\n##PGP_CLINVAR_FILEDATE=2026-12-01\n##PGP_CLINVAR_HIT_COUNT=2\n##PGP_CLINVAR_HIT_COUNT=2'
 [ "$(ours_of control | LC_ALL=C sort)" = "$want" ] || fail "control: without the filter the earlier lines should come through, got '$(ours_of control)'"
 echo "control: step 06 without the filter keeps the old date, floor and count: caught"
-echo "OK: a user's VCF loses the PGP_ names at every entry, and step 06 on its own hits reads as on the original calls"
+
+# --- 5. step 41, with and without an index --------------------------------------------------
+# The ABO calls of an A2/A2 person. chr9 is not in the small reference, so
+# bcftools norm leaves these records as they are.
+TREE=$ROOT
+blood_calls() {
+  printf '%s\n' '##fileformat=VCFv4.2' '##contig=<ID=chr1,length=600>' '##contig=<ID=chr9,length=138394717>' \
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">' '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">' \
+    '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">' "$H"
+  printf 'chr9\t%s\t.\t%s\t%s\t50\tPASS\t.\tGT:GQ:DP\t%s:60:40\n' 133255669 CG C 1/1 133255926 A AC 0/0 \
+    133255928 C G 0/0 133255929 C T 0/0 133255935 G T 0/0 133257521 T TC 1/1
+}
+backwards() { awk '/^#/ { print; next } { r[++n] = $0 } END { while (n) print r[n--] }'; }
+with_names() { awk -F '\t' -v OFS='\t' '/^#CHROM/ { print "##INFO=<ID=PGP_FUTURE,Number=1,Type=Integer,Description=\"A later version\">" } !/^#/ { $8 = "PGP_FUTURE=1" } { print }'; }
+blood_calls > sorted-plain.vcf
+with_names < sorted-plain.vcf > sorted-names.vcf
+backwards < sorted-plain.vcf > unsorted-plain.vcf
+backwards < sorted-names.vcf > unsorted-names.vcf
+# step41 CASE FILE INDEX READ: step 41 on the VCF text FILE, with an index beside it when INDEX is yes; READ is what the step says of its reading.
+step41() {
+  local d="$GENOME_DIR/blood"
+  rm -rf "$d"; mkdir -p "$d/vcf"
+  bcftools view --no-version -Oz -o "$d/vcf/blood.vcf.gz" "$2" 2> /dev/null
+  [ "$3" = no ] || bcftools index -t "$d/vcf/blood.vcf.gz"
+  bash "$ROOT/scripts/41-bloodtype.sh" blood > "blood-$1.log" 2>&1 || { tail -15 "blood-$1.log" >&2; fail "step 41 stopped on ${1}"; }
+  grep -qF "$4" "blood-$1.log" || { cat "blood-$1.log" >&2; fail "step 41, ${1}: does not say '${4}'"; }
+  cp "$d/bloodtype/blood_bloodtype.tsv" "blood-$1.tsv"
+  cp "$d/bloodtype/blood_bloodtype_evidence.tsv" "blood-$1.evidence.tsv"
+}
+INDEX='The VCF is read through its index' WHOLE='The VCF is read once from the start (no index)'
+step41 sorted-plain sorted-plain.vcf no "$WHOLE"
+grep -q $'^ABO\tA2\tA2/A2\t' blood-sorted-plain.tsv || { cat blood-sorted-plain.tsv >&2; fail "step 41 does not read the ABO calls"; }
+step41 indexed-names sorted-names.vcf yes "$INDEX"
+step41 sorted-names sorted-names.vcf no "$INDEX"
+step41 unsorted-plain unsorted-plain.vcf no "$WHOLE"
+step41 unsorted-names unsorted-names.vcf no "$WHOLE"
+for x in indexed-names sorted-names unsorted-plain unsorted-names; do
+  for f in tsv evidence.tsv; do diff "blood-sorted-plain.$f" "blood-$x.$f" || fail "step 41, ${x}: another ${f} than from the calls in order and without the names"; done
+done
+echo "OK: a user's VCF loses the PGP_ names at every entry, and step 06 on its own hits reads as on the original calls, and step 41 gives one table with or without them"
