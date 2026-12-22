@@ -137,6 +137,35 @@ fn clinvar_review_stars(stars: i128) -> String {
 
 /// Combine two distinct, export-checked variants from a saved trans witness.
 /// `notes` are the construct-site notes of the two hits, kept in the basis.
+/// What step 06's cDNA read check says of a hit: `clear`, `flagged` or
+/// `not_checked`, and why it is not clear. Only an explicit `clear` is a
+/// checked hit, so a summary without the check gives `not_checked`.
+fn read_check(hit: &Value, unread: Option<&str>) -> Value {
+    let status = match text(hit, &["cdna", "check"]) {
+        Some("clear") => "clear",
+        Some("flagged") => "flagged",
+        _ => "not_checked",
+    };
+    let mut out = obj([("status", s(status))]);
+    if status != "clear" {
+        let reason = text(hit, &["cdna", "note"])
+            .filter(|note| !note.is_empty())
+            .or(unread)
+            .unwrap_or("the summary holds no read check of this hit");
+        put(&mut out, "reason", s(&clean_text(reason)));
+    }
+    out
+}
+
+/// The more doubtful read check has the higher rank.
+fn read_check_rank(fact: &Value) -> u8 {
+    match text(fact, &["read_check", "status"]) {
+        Some("clear") => 0,
+        Some("flagged") => 2,
+        _ => 1,
+    }
+}
+
 fn trans_fact(
     gene: &str,
     left: &Value,
@@ -192,6 +221,12 @@ fn trans_fact(
     }
     put(&mut combined, "summary", s(&clean_text(&summary)));
     put(&mut combined, "evidence", evidence);
+    // One of the two variants not checked: the pair is not checked either.
+    if read_check_rank(right) > read_check_rank(left)
+        && let Some(check) = get(right, &["read_check"])
+    {
+        put(&mut combined, "read_check", check.clone());
+    }
     let mut basis =
         "The phase assessment supports the phase. Confirm the research result clinically."
             .to_owned();
@@ -324,6 +359,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     >::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
+    let cdna_unread = text(data, &["cdna_unread"]);
     for h in list(data, &["hits"]) {
         let (Some(chrom), Some(pos), Some(r), Some(a)) = (
             text(h, &["chrom"]),
@@ -695,6 +731,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             "confidence",
             obj([("level", s(conf)), ("basis", s(&clean_text(&basis)))]),
         );
+        put(&mut fact, "read_check", read_check(h, cdna_unread));
         let sens = match &group {
             Some(g) => obj([
                 ("level", s("sensitive")),

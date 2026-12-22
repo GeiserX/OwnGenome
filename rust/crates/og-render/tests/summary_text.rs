@@ -601,6 +601,30 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
             assert!(!report.contains("no sign of construct DNA"));
         }
     });
+    // A damaged table (a gzip head that breaks off): the hits stay, and both
+    // reports say that the table cannot be read. No table is another case.
+    let damaged = "cDNA read check: the read-check table cannot be read. A hit without a flag was not checked. Run step 06 again.";
+    let table = d.path("clinvar/S_clinvar_cdna_check.tsv");
+    fs::write(&table, [0x1f, 0x8b, 8, 0]).unwrap();
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(
+                report,
+                &[
+                    damaged,
+                    "25897626",
+                    "not checked: the read-check table cannot be read",
+                ],
+            );
+        }
+    });
+    fs::remove_file(&table).unwrap();
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &["25897626"]);
+            assert!(!report.contains("the read-check table cannot be read"));
+        }
+    });
 }
 
 #[test]

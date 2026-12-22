@@ -133,6 +133,7 @@ impl Carrier {
                 if let Some(reason) = row.evidence() {
                     item.insert("call_evidence".into(), Value::Str(reason));
                 }
+                Hit::put_cdna_state(row.cdna_state.as_ref(), &mut item);
                 item.insert("inheritance".into(), Value::Str(x.inheritance.clone()));
                 item.insert("condition".into(), Value::Str(x.condition.clone()));
                 if let Some(dom) = &x.dominant {
