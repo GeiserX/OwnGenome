@@ -34,6 +34,12 @@
     img.style.maxWidth = '100%';
     box.appendChild(img);
 
+    if (f.check && f.check.refused) {
+      box.appendChild(para('⚑ Step 38’s check stopped the last family run: the data disagree with the family tree' +
+        (f.check.sex || []).filter(function (r) { return r.verdict === 'mismatch'; }).map(function (r) { return '; ' + r.sample + ': ' + r.reason; }).join('') +
+        '. The chromosome maps and shared segments here are from an earlier run or were never checked.'));
+    }
+
     box.appendChild(el('h3', {}, 'Chromosome maps'));
     if (!f.children.length) { box.appendChild(para('The pedigree names no child.', 'muted')); }
     f.children.forEach(function (c) {

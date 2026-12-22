@@ -385,6 +385,7 @@ process FAMILY_CHECK {
 
     output:
     path "relationships.tsv", emit: relationships
+    path "sex_check.tsv",     emit: sex_check
     path "versions.yml",      emit: versions
 
     when:
@@ -392,7 +393,7 @@ process FAMILY_CHECK {
 
     script:
     """
-    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv
+    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
@@ -401,6 +402,7 @@ process FAMILY_CHECK {
     stub:
     """
     printf 'sample_a\\tsample_b\\tdeclared\\texpected_relatedness\\trelatedness\\tibs0\\tibs0_rate\\tibs2\\tsites\\tverdict\\treason\\n' > relationships.tsv
+    printf 'sample\\tverdict\\treason\\n' > sex_check.tsv
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "stub" > versions.yml
     """
 }

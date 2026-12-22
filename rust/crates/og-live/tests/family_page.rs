@@ -313,6 +313,48 @@ fn family_a_state_is_what_the_steps_wrote() {
     );
 }
 
+/// Step 38's checks say whether the family's results are ones it checked:
+/// a pair or a member's sex that disagrees with the pedigree stopped it, and
+/// what the folder still holds is not from a checked run. A folder with no
+/// `sex_check.tsv` (an older version) says the sexes were not checked.
+#[test]
+fn a_refused_check_is_in_the_state_and_the_page() {
+    let root = genome();
+    let d = root.join("family_a");
+    let check = |want: &str, why: &str| {
+        let s = state(&root, "family_a");
+        assert_eq!(*at(&s, &["check"]), j(want), "{why}");
+        let page = family_page("family_a", &d).unwrap();
+        assert_eq!(*at(&page, &["state", "check"]), j(want), "{why}, the page");
+    };
+    check(
+        r#"{"refused": false, "sex": null}"#,
+        "every pair ok and no sex check: not refused, the sexes unchecked",
+    );
+    let sex = d.join("sex_check.tsv");
+    fs::write(
+        &sex,
+        "sample\tverdict\treason\nfather_a\tok\tmale, as declared\n",
+    )
+    .unwrap();
+    check(r#"{"refused": false, "sex": []}"#, "a checked family");
+    fs::write(
+        &sex,
+        "sample\tverdict\treason\nfather_a\tmismatch\tdeclared male, but the reads look female\n",
+    )
+    .unwrap();
+    check(
+        r#"{"refused": true, "sex": [{"sample": "father_a", "verdict": "mismatch", "reason": "declared male, but the reads look female"}]}"#,
+        "a swap that keeps every pair's relatedness",
+    );
+    fs::remove_file(&sex).unwrap();
+    let rel = d.join("relationships.tsv");
+    let text = fs::read_to_string(&rel).unwrap();
+    assert!(text.contains("\tok\t"));
+    fs::write(&rel, text.replacen("\tok\t", "\tmismatch\t", 1)).unwrap();
+    check(r#"{"refused": true, "sex": null}"#, "a pair that disagrees");
+}
+
 /// Step 38's reason for declared full siblings at 0 of 12,000 opposite
 /// homozygotes (og family check).
 const SIBLING_WARNING: &str = "first degree, but opposite homozygotes at only 0.0% of sites, the \

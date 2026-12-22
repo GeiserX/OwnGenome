@@ -622,6 +622,9 @@
     function free(r) { return !gated(r.sample_a) && !gated(r.sample_b) && !gated(r.a) && !gated(r.b); }
     f.relationships = copy((raw.relationships || []).filter(free));
     f.ibd_pairs = copy((raw.ibd_pairs || []).filter(free));
+    // Whether step 38's check refused the family concerns every member: it stays. A gated child's own row does not.
+    var chk = raw.state.check;
+    f.state.check = chk ? { refused: chk.refused, sex: chk.sex ? copy(chk.sex.filter(function (r) { return !gated(r.sample); })) : null } : null;
     f.couples = {};
     Object.keys(raw.couples || {}).forEach(function (key) { if (!key.split(' ').some(gated)) { f.couples[key] = copy(raw.couples[key]); } });
     ['segments', 'trio_status', 'trio_files', 'trio_file_state'].forEach(function (key) {
