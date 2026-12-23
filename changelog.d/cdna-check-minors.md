@@ -1,0 +1,4 @@
+- A ClinVar hit with two rows in step 06's read-check table now shows the read counts of the row that decides its state. Before, a flagged hit could show the counts of a clear row beside it, such as 0 clipped reads. The state itself was right.
+- `scripts/owngenome-lookup.sh` now says that no ClinVar hit was checked against the reads when an older `summary.json` has no read-check table either.
+- `og_findings` and `docs/mcp.md` now say that only repeat loci with no flag are left out when they could not be sized or assessed. A flagged locus that did not pass its filter is listed.
+- Setup with `wget` no longer tries a refused login again as if the connection had failed.
