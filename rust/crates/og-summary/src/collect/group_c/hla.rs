@@ -267,6 +267,29 @@ fn one_allele_reason(l: &Locus, group: &str) -> String {
     }
 }
 
+/// A table allele at a locus held back as low confidence, judged on the
+/// alleles T1K typed with quality above 0 (T1K's authors say to ignore an
+/// allele of quality 0 or below, not the gene). One such allele of the
+/// group is present: one copy is enough for a drug-risk allele. Otherwise
+/// the weak allele leaves the group uncertain. The locus comes back with
+/// those alleles only, so a subtype is named from them alone. None when no
+/// allele has quality above 0.
+fn confident_alleles(l: &Locus, group: &str) -> Option<(&'static str, Locus)> {
+    let mut good = l.clone();
+    (good.alleles, good.quality) = l
+        .alleles
+        .iter()
+        .cloned()
+        .zip(l.quality.iter().cloned())
+        .filter(|(_, q)| quality(q) > 0.0)
+        .unzip();
+    if good.alleles.is_empty() {
+        return None;
+    }
+    let present = good.alleles.iter().any(|a| matches(a, group) == Match::Yes);
+    Some((if present { "present" } else { "uncertain" }, good))
+}
+
 fn both(a: Match, b: Match) -> &'static str {
     if a == Match::Yes && b == Match::Yes {
         "present"
@@ -374,13 +397,34 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         let cell = |k: &str| r.get(k).cloned().ok_or_else(|| key_error(k));
         let allele = cell("allele")?;
         let gene = allele.split('*').next().unwrap_or_default();
-        let (l, why) = usable(gene);
-        let state = match l.map(|l| carries(l, &allele)) {
+        let (l, mut why) = usable(gene);
+        let mut state = match l.map(|l| carries(l, &allele)) {
             Some(Match::Yes) => "present",
             Some(Match::No) => "absent",
             Some(Match::Mixed) => "uncertain",
             None => "not_determined",
         };
+        let mut typed = l.cloned();
+        if let Some(weak) = by
+            .get(gene)
+            .filter(|l| l.low_confidence && !l.conflicting_t1k_rows)
+            && let Some((judged, good)) = confident_alleles(weak, &allele)
+        {
+            state = judged;
+            typed = Some(good);
+            // The weak partner's own quality: 0, below 0, or none at all.
+            let weak_quality = weak
+                .quality
+                .iter()
+                .map(|q| pycompat::num::py_strip(q))
+                .find(|q| !quality(q).is_finite() || quality(q) <= 0.0)
+                .unwrap_or_default();
+            why = if weak_quality.is_empty() {
+                format!("other HLA-{gene} allele low confidence (no T1K quality)")
+            } else {
+                format!("other HLA-{gene} allele low confidence (T1K quality {weak_quality})")
+            };
+        }
         // An allele on limited evidence (the other HLA-B75 alleles with
         // carbamazepine) is listed only when T1K may have called it.
         if cell("kind")? == "drug-limited" && !matches!(state, "present" | "uncertain") {
@@ -401,7 +445,7 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
             .set("reason", s(&why));
         // A one-field group (B*27) names the subtype carried: its
         // association can differ by subtype.
-        let subs = match l {
+        let subs = match &typed {
             Some(l) if !allele.contains(':') => subtypes(l, &allele),
             _ => Vec::new(),
         };
@@ -420,7 +464,15 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
                 Value::Array(subs.iter().map(|c| s(c)).collect()),
             );
             if !notes.is_empty() {
-                row.put("subtype_note", s(&notes.join("; ")));
+                let mut note = notes.join("; ");
+                // The exception is for the subtype typed: an unresolved
+                // second allele can still be one that carries the association.
+                if typed.as_ref().is_some_and(|l| l.alleles.len() == 1) {
+                    note.push_str(&format!(
+                        "; the other HLA-{gene} allele is unresolved and could be an associated {allele} subtype"
+                    ));
+                }
+                row.put("subtype_note", s(&note));
             }
         }
         // A common allele of a rare condition: how common, so a present
