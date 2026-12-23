@@ -25,6 +25,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 
 BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
@@ -32,8 +34,12 @@ BAI="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai"
 OUTDIR="${GENOME_DIR}/${SAMPLE}/cyrius"
 CYRIUS_DIR="${GENOME_DIR}/tools/cyrius-${CYRIUS_VERSION}"
 mkdir -p "$OUTDIR"
-# A run that stops anywhere below must not leave the last run's call behind.
 RESULT_FILE="${OUTDIR}/${SAMPLE}_cyp2d6.tsv"
+# The BAM is gone (people delete it to save disk space): the call of an earlier
+# run stays with a note, and step 36's tables with it.
+if KEPT_WHY="So the CYP2D6 call is that of the earlier run." keep_without_bam 21-cyrius.sh "" "" "$RESULT_FILE"; then exit 0; fi
+# With the BAM, a run that stops anywhere below must not leave the last run's
+# call behind.
 rm -f "$RESULT_FILE"
 # Cyrius writes into PARTIAL; its TSV moves to RESULT_FILE only after the depth
 # check's verdict is applied, so a stop in between leaves no unchecked call.

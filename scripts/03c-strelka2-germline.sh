@@ -37,6 +37,8 @@ SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
@@ -58,6 +60,15 @@ echo "Threads: ${THREADS}"
 ploidy_line "$SEX"
 if $EXOME; then echo "Exome mode: --exome, calling the regions of ${CAPTURE_BED}"; fi
 
+VARIANTS="${OUTPUT_DIR}/results/variants/variants.vcf.gz"
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+
+# People delete the BAM to save disk space: a finished result then stays.
+KEPT_WHY=""
+if $EXOME && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *"exome capture="* ]]; then
+  KEPT_WHY="This result was made with a method that this release has replaced: the exome was called like a whole genome. Strelka2 then filters out good calls where the depth is high, and it also calls outside the capture regions."
+fi
+if keep_without_bam 03c-strelka2-germline.sh "$SEX" "$RUN_FILE" "$VARIANTS" "${VARIANTS}.tbi"; then exit 0; fi
 # Validate inputs
 INPUTS=("$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED")
 if $EXOME; then INPUTS+=("$CAPTURE_BED"); fi
@@ -83,7 +94,6 @@ done
 # An exome run also holds exome and the capture BED's path on the first line,
 # and the capture BED's input_stamp last: a whole-genome run is not reused for
 # an exome, nor an exome run for other capture regions.
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')$(! $EXOME || echo "exome capture=${CAPTURE_BED} ")bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}"
 BAM_STAMP=$(input_stamp "$BAM")
 REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
@@ -93,11 +103,13 @@ ${REF_STAMP}"
 if $EXOME; then RUN_KEY+=$'\n'$(input_stamp "$CAPTURE_BED"); fi
 SAME_RUN=false
 if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] && [ -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
-  echo "Strelka2 already done for ${SAMPLE}: ${OUTPUT_DIR}/results/variants/variants.vcf.gz"
+if [ "$SAME_RUN" = true ] && [ -f "$VARIANTS" ] && [ -f "${VARIANTS}.tbi" ]; then
+  echo "Strelka2 already done for ${SAMPLE}: ${VARIANTS}"
   echo "To run it again, delete ${OUTPUT_DIR}/ first."
   exit 0
 fi
+# A result OwnGenome 1.0 made has no stamp of the reference in its record.
+if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
 
 # Step 1: Configure Strelka2 germline workflow (skipped when an interrupted
 # run of this BAM can be resumed)

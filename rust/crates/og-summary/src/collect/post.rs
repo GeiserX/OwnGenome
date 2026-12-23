@@ -212,6 +212,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
+    let no_bam = super::kept::without_bam(folder.run.as_ref());
     let hits_clinvar_date = super::hits_clinvar_date(input, &folder);
     let summary = Summary {
         sample: input.sample.clone(),
@@ -248,6 +249,14 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
                 .collect(),
         ),
     );
+    let mut kept = super::kept::steps(input, &folder.index);
+    kept.retain(|step| !no_bam.iter().any(|x| step.starts_with(x)));
+    for (key, steps) in [(super::kept::KEY, kept), (super::kept::KEY_NO_BAM, no_bam)] {
+        if !steps.is_empty() {
+            let steps = steps.into_iter().map(|x| Value::Str(x.into())).collect();
+            m.insert(key.into(), Value::Array(steps));
+        }
+    }
     if let Some(scope) = scope(contigs.as_deref(), intervals.as_deref()) {
         mark_partial(m, &scope);
         m.insert("scope".into(), scope);

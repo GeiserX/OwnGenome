@@ -21,11 +21,15 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 THREADS=${THREADS:-4}   # common.sh defaults to 8
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 OUTPUT_DIR="${SAMPLE_DIR}/mosdepth"
+SUMMARY="${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
 CALLABILITY_GENES=${CALLABILITY_GENES:-${PGP_ROOT}/assets/callability_genes.tsv}
 CALLABILITY_EXONS=${CALLABILITY_EXONS:-${PGP_ROOT}/assets/callability_exons.tsv}
 CALLABLE="${OUTPUT_DIR}/${SAMPLE}_callability.bed.gz"
@@ -34,6 +38,8 @@ CALLABLE_EXONS="${OUTPUT_DIR}/${SAMPLE}_callability_exons.bed.gz"
 echo "=== mosdepth Coverage: ${SAMPLE} ==="
 echo "BAM: ${BAM}"
 
+# People delete the BAM to save disk space: a finished result then stays.
+if KEPT_TIME="it takes a few minutes" keep_without_bam 16b-mosdepth.sh "" "$RUN_FILE" "$SUMMARY"; then exit 0; fi
 # Validate inputs
 if [ ! -f "$BAM" ]; then
   echo "ERROR: BAM not found: ${BAM}" >&2
@@ -195,7 +201,9 @@ if have_output "$SUMMARY" && made_from "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; then
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
 fi
-if [ -e "$SUMMARY" ]; then
+if [ -e "$SUMMARY" ] && [ ! -e "$RUN_FILE" ]; then
+  echo "Measuring again (a few minutes): the coverage in ${OUTPUT_DIR}/ has no record of its BAM. OwnGenome 1.0 wrote none, and its gene tables were other ones."
+elif [ -e "$SUMMARY" ]; then
   echo "Measuring again: the coverage in ${OUTPUT_DIR}/ is unfinished or was not made with ${RUN_DESC} from this BAM."
 fi
 # Every file of the earlier passes goes first, so no old number stays if mosdepth fails (step 28 reads the .dist.txt files).
@@ -228,7 +236,7 @@ if [ -s "$SUMMARY" ]; then record_made "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; fi
 callability_pass
 
 echo "=== mosdepth complete ==="
-echo "Summary:        ${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
+echo "Summary:        ${SUMMARY}"
 echo "Distribution:   ${OUTPUT_DIR}/${SAMPLE}.mosdepth.global.dist.txt"
 echo "Region coverage: ${OUTPUT_DIR}/${SAMPLE}.regions.bed.gz"
 echo "Thresholds:     ${OUTPUT_DIR}/${SAMPLE}.thresholds.bed.gz"
@@ -236,8 +244,8 @@ echo "Gene callability: ${CALLABLE}"
 [ ! -f "$CALLABLE_EXONS" ] || echo "Exon callability: ${CALLABLE_EXONS}"
 
 # Print summary
-if [ -f "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt" ]; then
+if [ -f "$SUMMARY" ]; then
   echo ""
   echo "Coverage summary:"
-  head -5 "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
+  head -5 "$SUMMARY"
 fi

@@ -30,6 +30,8 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 THREADS=${THREADS:-4}   # common.sh defaults to 8
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 INTERVALS=${INTERVALS:-chip}
 
@@ -62,6 +64,11 @@ esac
 echo "Output: ${OUTPUT_DIR}/"
 echo ""
 
+FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
+
+# People delete the BAM to save disk space: a finished result then stays.
+if keep_without_bam 29-mutect2-somatic.sh "" "$RUN_FILE" "$FINAL_OUTPUT"; then exit 0; fi
 # Validate required inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
   if [ ! -f "$f" ]; then
@@ -80,8 +87,6 @@ done
 # the common-sites VCF is installed, a realigned or replaced BAM is called
 # again, and so is a result without the record (from an older version of this
 # step).
-FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
 RUN_DESC="INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}"
 # Invalidate older restricted calls with contamination estimates made at
 # the intersection of their call intervals and the common sites.
