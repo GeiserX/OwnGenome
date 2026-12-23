@@ -437,9 +437,10 @@ previous_dir() {
 }
 
 # move_into DIR FILE: rename FILE into DIR. A relative link is written again with its full path, so it still points at
-# the same file.
+# the same file. An empty DIR stops it: the file would go to the root of the disk.
 move_into() {
   local t
+  [ -n "$1" ] || { echo "ERROR: there is no folder to move ${2} to. It stays where it is." >&2; return 1; }
   if [ -L "$2" ] && t=$(readlink "$2") && [[ "$t" != /* ]]; then
     ln -s "$(cd "${2%/*}" && pwd -P)/${t}" "${1}/${2##*/}" && rm -f "$2"
   else mv "$2" "${1}/${2##*/}"; fi

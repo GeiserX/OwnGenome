@@ -29,6 +29,8 @@ SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 ALIGN_DIR=${ALIGN_DIR:-aligned}
@@ -45,6 +47,16 @@ case "$SEX" in
   *) echo "Ploidy: no sex given, chrX is called diploid and chrY haploid (Octopus' default, chrM haploid too). Pass male or female as the second argument." ;;
 esac
 
+OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+
+# People delete the BAM to save disk space: a finished result then stays.
+# Without a recorded sex, the calls can be on chrY too.
+KEPT_WHY=""
+if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
+  KEPT_WHY="This result was made with a method that this release has replaced: chrY was called as well. A female sample has no chrY, so calls there come from misplaced reads. Do not use them."
+fi
+if keep_without_bam 03d-octopus.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
 # Validate inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED"; do
   if [ ! -f "$f" ]; then
@@ -64,8 +76,6 @@ done
 # even under the same name, are called again. A female sample (no chrY) and
 # one of no sex (chrY haploid) are called differently, so neither reuses the
 # other's VCF.
-OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 # The sex tag is set before RUN_DESC: macOS's bash 3.2 cannot parse a case
 # pattern without its opening parenthesis inside $(...).
 SEX_TAG=""
@@ -86,6 +96,11 @@ if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE"
   echo "Octopus output already exists: ${OUT} (${RUN_DESC}, the same BAM and reference), skipping."
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
+fi
+# A result OwnGenome 1.0 made has no stamp of the reference in its record.
+if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03d-octopus.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then exit 0; fi
+if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
+  echo "A result without a recorded sex has chrY calls. For a female sample this release leaves chrY out."
 fi
 if [ -e "$OUT" ]; then
   echo "Calling again: ${OUT} is unfinished, has no index or was not called with ${RUN_DESC} on this BAM."

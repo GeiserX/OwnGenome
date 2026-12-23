@@ -49,6 +49,8 @@ fi
 #   --title       Report title shown in HTML
 #   --no-version-check  Do not ask the MultiQC server for a newer release
 #   --no-ai       No AI summary (it would send report data to an outside service)
+#   --ignore      The results of an earlier run in previous/, which are not this sample's current ones. The full path,
+#                 because MultiQC also tests the start folder: "previous" alone empties the report of a sample named so
 echo "Running MultiQC..."
 run_in --cpus 2 --memory 2g \
   "${MULTIQC_IMAGE}" \
@@ -57,6 +59,8 @@ run_in --cpus 2 --memory 2g \
     -f \
     --no-version-check \
     --no-ai \
+    --ignore "/genome/${SAMPLE}/previous" \
+    --ignore "/genome/${SAMPLE}/*/previous" \
     -o "/genome/${SAMPLE}/multiqc" \
     -n "multiqc_report.html" \
     --title "${SAMPLE} — OwnGenome QC"

@@ -4,7 +4,8 @@
 #     included, in one more container and one bcftools view per chromosome;
 #   - benchmark-variants.sh normalises each caller's VCF once: five callers,
 #     five normalisations (it ran two per pair, twenty, before);
-#   - MultiQC (script and module) does not ask its server for a new version;
+#   - MultiQC (script and module) does not ask its server for a new version, and
+#     the script leaves out the results of an earlier run in previous/;
 #   - CPSR passes --secondary_findings unless CPSR_SECONDARY_FINDINGS=false;
 #   - the lookup names the sample whose genotype og reads, and a provider's id
 #     only from LOOKUP_VCF_SAMPLE.
@@ -122,6 +123,11 @@ n=$(grep -c '^run .*bcftools isec ' "$FAKE_DOCKER_LOG" || true)
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 multiqc "${SCRIPTS}/28-multiqc.sh" sample1
 docker_log_has '^run image=[^ ]*multiqc.* multiqc .*--no-version-check ' "MultiQC ran without --no-version-check"
+# It reads the whole sample folder, and a previous/ there holds results of an earlier run. The options name the full
+# path: a plain "previous" would leave out the folder of a sample with that name.
+for x in /genome/sample1/previous '/genome/sample1/\\?\*/previous'; do
+  docker_log_has "^run image=[^ ]*multiqc.* multiqc /genome/sample1 .*--ignore ${x} " "MultiQC reads the files in ${x}"
+done
 grep -q -- '--no-version-check' "${REPO_ROOT}/modules/local/multiqc/main.nf" \
   || fail "the Nextflow MultiQC module runs without --no-version-check"
 

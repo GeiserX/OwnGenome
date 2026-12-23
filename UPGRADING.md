@@ -30,6 +30,12 @@ To go back:
 
 A major release can need more than that: its section says what.
 
+### Results of the optional callers from 1.0
+
+GATK, FreeBayes, Strelka2 and Octopus (steps 03a to 03d) take hours, and 1.0 did not record the content of the reference they called on. A later release keeps such a result when its VCF header, the BAM and the reference's date show no difference. To see which results were kept, look for `NOTE: kept, inputs unknown` in the output of `run-all.sh`, or for "Inputs unknown" under Quality control in the report. The note has the command that makes that step again, with the caller comparison and the reports. Two kinds of result are always called again: an Octopus result of a female sample, because 1.0 also called chrY, and a Strelka2 result of an exome run. Step 16b (mosdepth) measures once more, which takes a few minutes.
+
+If you deleted the BAM to save disk space, the results that need it stay as they are. The run says which ones, and how to make them again once the BAM is back. The two kinds of result above that are always called again stay as well, and the note says what is wrong with them. Steps 06, 12, 17, 31 and 41 start from the VCF and use the reads as an extra, so without the BAM they can run again and their results hold less. `run-all.sh` moves the fuller files of the earlier run to `previous/` in the folder of that step first, and names the steps and the folders. Nextflow started directly writes over them.
+
 ## Upgrading to 1.0
 
 OwnGenome 1.0 is the first stable release. It is one Nextflow pipeline from FASTQ, BAM or VCF to the report. OwnGenome's own code is one Rust binary, `og`. The default reference is a new file, so every BAM from 0.x must be aligned again. From 1.0 on, options, config keys and output file names and formats stay as they are until 2.0. A 1.x release can add a column or a file. A rename or a removal waits for 2.0, and CI fails when a stable output breaks. [Output contract](https://geiserx.github.io/OwnGenome/output-contract/) lists what that covers.

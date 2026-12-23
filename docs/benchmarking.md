@@ -34,6 +34,16 @@ The image each script runs is on [Image versions](versions.md).
 
 DeepVariant, GATK, FreeBayes, Strelka2 and Octopus take the same arguments: the sample, then `male` or `female`. With `male`, each calls chrX and chrY with ploidy 1 outside the pseudoautosomal regions, so a male sample gets no heterozygous call there; see [Sex chromosomes](03-variant-calling.md#sex-chromosomes) for how each caller does it. Without the sex, the alternative callers take the one `run-all.sh` recorded for the sample.
 
+A finished result is kept on a rerun with the same settings, BAM and reference. A result made by OwnGenome 1.0 has no record of the content of its reference. It is kept with a note when its header shows no difference:
+
+| Caller | What its VCF header shows |
+|---|---|
+| GATK HaplotypeCaller | the reference's file name (in its command line), every contig with its length, the sample |
+| FreeBayes, Strelka2 | the reference's file name, every contig with its length, the sample |
+| Octopus | the reference's file name without its extension, the contigs it called with their lengths, the sample |
+
+No header shows the sequence itself. A reference with other bases, but the same name, contigs and lengths, is not seen, and the note says so. The note has the command that makes the step again.
+
 ```bash
 export GENOME_DIR=/path/to/your/data
 ./scripts/03-deepvariant.sh your_sample male

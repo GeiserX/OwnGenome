@@ -33,6 +33,8 @@ SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 INTERVALS=${INTERVALS:-""}
@@ -54,6 +56,11 @@ fi
 ploidy_line "$SEX"
 echo "Output: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 
+OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+
+# People delete the BAM to save disk space: a finished result then stays.
+if keep_without_bam 03a-gatk-haplotypecaller.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
 # Validate inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$REF_DICT" "$PAR_BED"; do
   if [ ! -f "$f" ]; then
@@ -73,8 +80,6 @@ mkdir -p "$OUTPUT_DIR"
 # reference replaced at the same path is called again too. A subset VCF never stands in for a whole-genome request, and
 # SCATTER=false after a scattered run calls again in one process. A female
 # sample and one of no sex are called the same way, so they share a record.
-OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}"
 BAM_STAMP=$(input_stamp "$BAM")
 REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
@@ -86,6 +91,8 @@ if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE"
   echo "Skipping. Delete the file to re-run."
   exit 0
 fi
+# A result OwnGenome 1.0 made has no stamp of the reference in its record.
+if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03a-gatk-haplotypecaller.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
 if [ -e "$OUT" ]; then
   echo "Calling again: ${OUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
 fi
