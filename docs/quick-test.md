@@ -36,7 +36,17 @@ mkdir -p ${GENOME_DIR}/${SAMPLE}/vcf ${GENOME_DIR}/reference
 # Download the GRCh38 reference (required, ~3.1 GB — skip if you already have it)
 # See docs/00-reference-setup.md for full instructions
 
-# Download the GIAB NA12878 benchmark VCF (chr1 to chr22) from Genome in a Bottle
+# After an earlier chr22 test these two names are links, and wget would write into the chr22 files.
+# Remove the links and put the full VCF that Step 2 kept back in their place
+for x in vcf.gz vcf.gz.tbi; do
+  f=${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}
+  if [ -L $f.$x ]; then
+    rm $f.$x
+    if [ -f ${f}_full.$x ]; then mv ${f}_full.$x $f.$x; fi
+  fi
+done
+
+# Download the GIAB NA12878 benchmark VCF (chr1 to chr22) from Genome in a Bottle. It replaces a VCF with this name
 wget -O ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz \
   "https://giab.s3.amazonaws.com/release/NA12878_HG001/NISTv4.2.1/GRCh38/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz"
 
@@ -48,17 +58,27 @@ wget -O ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi \
 
 ```bash
 source versions.env   # from the repository root
+(  # a subshell, so that exit below does not close your shell
+# After an earlier chr22 test ${SAMPLE}.vcf.gz is a link to the extract, so read the full VCF that Step 2 kept
+FULL_VCF=${SAMPLE}.vcf.gz
+if [ -f ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_full.vcf.gz ]; then
+  FULL_VCF=${SAMPLE}_full.vcf.gz
+elif [ -L ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz ]; then
+  echo "${SAMPLE}.vcf.gz is a link and there is no ${SAMPLE}_full.vcf.gz. Run Step 1 again to download the full VCF."
+  exit 1
+fi
 docker run --rm --user root \
   -v "${GENOME_DIR}:/genome" \
   "${BCFTOOLS_IMAGE}" \
   bcftools view -r chr22 \
-    /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz \
+    /genome/${SAMPLE}/vcf/${FULL_VCF} \
     -Oz -o /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz
 
 docker run --rm --user root \
   -v "${GENOME_DIR}:/genome" \
   "${BCFTOOLS_IMAGE}" \
-  bcftools index -t /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz
+  bcftools index -f -t /genome/${SAMPLE}/vcf/${SAMPLE}_chr22.vcf.gz
+)
 ```
 
 ### Step 2: Run VCF-Only Steps
@@ -66,16 +86,22 @@ docker run --rm --user root \
 If you extracted chr22 above, back up the original and symlink the chr22 extract:
 ```bash
 (  # a subshell, so the shell stays in the repository root
-# Preserve the original full VCF (idempotent — skips if already backed up)
+# Preserve the original full VCF (skipped when it is already kept, or when a name is a link from an earlier run)
 cd ${GENOME_DIR}/${SAMPLE}/vcf
-if [ ! -f ${SAMPLE}_full.vcf.gz ]; then
+if [ ! -e ${SAMPLE}_full.vcf.gz ] && [ ! -L ${SAMPLE}.vcf.gz ] && [ ! -L ${SAMPLE}.vcf.gz.tbi ]; then
   mv ${SAMPLE}.vcf.gz     ${SAMPLE}_full.vcf.gz
   mv ${SAMPLE}.vcf.gz.tbi ${SAMPLE}_full.vcf.gz.tbi
 fi
 
-# Point the pipeline at the chr22 extract. Only links from an earlier run are removed:
-# if ln says "File exists", move that VCF and its .tbi to another folder and run this again
-for f in ${SAMPLE}.vcf.gz ${SAMPLE}.vcf.gz.tbi; do if [ -L $f ]; then rm $f; fi; done
+# Point the pipeline at the chr22 extract. Both names are checked before either changes,
+# and only links from an earlier run are removed
+for f in ${SAMPLE}.vcf.gz ${SAMPLE}.vcf.gz.tbi; do
+  if [ -e $f ] && [ ! -L $f ]; then
+    echo "$f is a file, not a link. Move that VCF and its .tbi to another folder and run this again."
+    exit 1  # ends this subshell only
+  fi
+done
+rm -f ${SAMPLE}.vcf.gz ${SAMPLE}.vcf.gz.tbi
 ln -s ${SAMPLE}_chr22.vcf.gz     ${SAMPLE}.vcf.gz
 ln -s ${SAMPLE}_chr22.vcf.gz.tbi ${SAMPLE}.vcf.gz.tbi
 
@@ -175,9 +201,14 @@ Either way, point the pipeline at the chr22 BAM, as Option A does for the VCF:
 ```bash
 (  # a subshell, so the shell stays in the repository root
 cd ${GENOME_DIR}/${SAMPLE}/aligned
-# Only links from an earlier run are removed: if ln says "File exists",
-# move that BAM and its .bai to another folder and run this again
-for f in ${SAMPLE}_sorted.bam ${SAMPLE}_sorted.bam.bai; do if [ -L $f ]; then rm $f; fi; done
+# Both names are checked before either changes, and only links from an earlier run are removed
+for f in ${SAMPLE}_sorted.bam ${SAMPLE}_sorted.bam.bai; do
+  if [ -e $f ] && [ ! -L $f ]; then
+    echo "$f is a file, not a link. Move that BAM and its .bai to another folder and run this again."
+    exit 1  # ends this subshell only
+  fi
+done
+rm -f ${SAMPLE}_sorted.bam ${SAMPLE}_sorted.bam.bai
 ln -s ${SAMPLE}_chr22.bam     ${SAMPLE}_sorted.bam
 ln -s ${SAMPLE}_chr22.bam.bai ${SAMPLE}_sorted.bam.bai
 ls -lL ${SAMPLE}_sorted.bam ${SAMPLE}_sorted.bam.bai

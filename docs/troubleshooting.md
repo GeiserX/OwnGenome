@@ -351,7 +351,7 @@ The prefix alone does not tell the build: some providers deliver GRCh38 with Ens
 
 **The Nextflow run stops with `is not on GRCh38. Its header gives no contig lengths`:** the VCF's header has no `##contig` length for chr1-22, chrX or chrY, so `VCF_PRECHECK` compared the REF bases of its first 1000 records with `--reference`, and more than 5% of them differ. The message gives the count and the rate, for example `they differ in 45 of the first 60 records (75.0%)`. The VCF is on another build, or `--reference` is not the GRCh38 FASTA. Renaming the contigs does not help: get a GRCh38 VCF from your provider, or start from the FASTQ. A header that does give lengths stops with `Its header gives ... contig length(s) that GRCh38 does not have` instead.
 
-**Fix (GRCh37 data):** Extract FASTQ from BAM and re-align to GRCh38:
+**Fix (GRCh37 data):** Extract FASTQ from BAM and re-align to GRCh38. If `fastq/` already holds `${SAMPLE}_R1.fastq.gz` or `${SAMPLE}_R2.fastq.gz`, move the file to another folder first, or delete it if it is a link, because this command writes over it or over the file it points to:
 ```bash
 source versions.env   # from the repository root
 docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
@@ -371,7 +371,7 @@ Do **not** use LiftOver on BAM files. Re-alignment from FASTQ is cleaner and avo
 
 **Symptom:** Pipeline scripts expect `.bam` files but you have `.cram` files.
 
-**Fix:** Convert CRAM to BAM (requires the reference genome used for encoding, which is usually GRCh38). If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it:
+**Fix:** Convert CRAM to BAM (requires the reference genome used for encoding, which is usually GRCh38). If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it. If the two names are links, delete the links, or the command writes over the files they point to:
 ```bash
 source versions.env   # from the repository root
 REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.md#the-reference-path-on-every-page
@@ -389,7 +389,7 @@ docker run --rm --user root \
   samtools index /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam
 ```
 
-**If you get an error about mismatched references:** The CRAM was encoded against a different reference build. You need the exact FASTA used during encoding, or extract FASTQ and re-align:
+**If you get an error about mismatched references:** The CRAM was encoded against a different reference build. You need the exact FASTA used during encoding, or extract FASTQ and re-align. If `fastq/` already holds `${SAMPLE}_R1.fastq.gz` or `${SAMPLE}_R2.fastq.gz`, move the file to another folder first, or delete it if it is a link, because this command writes over it or over the file it points to:
 ```bash
 source versions.env   # from the repository root
 docker run --rm -v ${GENOME_DIR}:/genome "${SAMTOOLS_IMAGE}" \
@@ -426,13 +426,20 @@ sample.1.fastq.gz / sample.2.fastq.gz
 ```bash
 cd ${GENOME_DIR}/${SAMPLE}/fastq/
 
+# Remove links an earlier try left: cat would write into the files they point to, and ln would keep them.
+for f in ${SAMPLE}_R1.fastq.gz ${SAMPLE}_R2.fastq.gz; do if [ -L $f ]; then rm $f; fi; done
+
 # If you have multiple lanes, concatenate first:
 cat *_R1_*.fastq.gz > ${SAMPLE}_R1.fastq.gz
 cat *_R2_*.fastq.gz > ${SAMPLE}_R2.fastq.gz
 
-# Or create symlinks for single files:
-ln -s original_name_R1.fastq.gz ${SAMPLE}_R1.fastq.gz
-ln -s original_name_R2.fastq.gz ${SAMPLE}_R2.fastq.gz
+# Or create symlinks for single files. Both names must be free, or R1 and R2 could come from different reads:
+if [ -e ${SAMPLE}_R1.fastq.gz ] || [ -e ${SAMPLE}_R2.fastq.gz ]; then
+  echo "${SAMPLE}_R1.fastq.gz or ${SAMPLE}_R2.fastq.gz is a file. Move it to another folder and run this again."
+else
+  ln -s original_name_R1.fastq.gz ${SAMPLE}_R1.fastq.gz
+  ln -s original_name_R2.fastq.gz ${SAMPLE}_R2.fastq.gz
+fi
 ```
 
 **Warning:** If concatenating multi-lane FASTQ, ensure R1 and R2 files are concatenated in the same lane order. Mismatched pairs will produce corrupt alignments.
@@ -521,6 +528,7 @@ ls -la ${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai
 ```bash
 source versions.env   # from the repository root
 # Sort the BAM (if not already sorted)
+# This writes over ${SAMPLE}_sorted.bam, or over the file it points to: delete it first if it is a link
 docker run --rm --user root \
   --cpus 4 --memory 8g \
   -v ${GENOME_DIR}:/genome \
@@ -685,11 +693,12 @@ docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
   bcftools query -f '[%GT]\n' /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz | head -1
 # Should show something like "0/1" or "1/1"
 
-# If your VCF is plain text, compress and index it:
+# If your VCF is plain text, compress and index it. This writes over ${SAMPLE}.vcf.gz, or over the file it
+# points to: move an old file with that name to another folder first, and delete a link:
 docker run --rm --user root -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
   bash -c "bcftools view /genome/${SAMPLE}/vcf/${SAMPLE}.vcf -Oz \
     -o /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz && \
-    bcftools index -t /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+    bcftools index -f -t /genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 
 # If multi-allelic sites are an issue, normalize:
 docker run --rm --user root -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \

@@ -37,13 +37,15 @@
 #   killed-ended     then nothing of it runs -> the run takes the lock, exit 0
 #   reused-nextflow, reused-owner   a process that started at another time has
 #                    the recorded process ID -> the run takes the lock, exit 0
+#   group-record     what run_nextflow's launcher writes into the lock -> the ID
+#                    and the start time are both those of Nextflow's process
 #
 #   bash tests/test_run_all_exit_handler.sh [CHECKOUT]
 #       No Docker, no Nextflow, no og: small stand-ins, in a temporary folder.
 #       script(1) gives the terminal: without it, or without a free terminal,
 #       the terminal cases fail.
 #       CHECKOUT defaults to this one. The scripts before the fix fail the
-#       child, hangup, foreign, empty, killed and reused cases.
+#       child, hangup, foreign, empty, killed, reused and group-record cases.
 set -euo pipefail
 
 # A script started with "&" ignores Ctrl-C, and one under nohup ignores HUP. Bash cannot change that for
@@ -332,6 +334,21 @@ for case in nextflow owner; do
   check "reused-$case" "the folder and the lock are gone" released
   check "reused-$case" "the other process still runs" kill -0 "$OTHER_PID"
 done
+
+# A stand-in for process_start prints the ID it is asked for: the real start times of the launcher and of a child it just
+# forked are often equal, so they do not show which process was read.
+# launch_nextflow runs in a background subshell, as in run_nextflow, so that $$ is not Nextflow's ID either.
+OUT="${WORK}/group-record.out"
+mkdir "${WORK}/group-record"
+# shellcheck disable=SC2016  # the inner bash expands them
+(cd "${WORK}/group-record" && PATH="${BIN}:${PATH}" NEXTFLOW_GROUP_FILE="${WORK}/group-record/nextflow" "$BASH" -c '
+  . "$1"
+  process_start() { echo "start-of-$1"; }
+  (launch_nextflow . run "") & wait "$!"' _ "${FROM}/scripts/lib/nextflow-watchdog.sh") > "$OUT" 2>&1 || true
+launched=$(cat "${WORK}/group-record/running" 2>/dev/null) || launched=none
+cat "${WORK}/group-record/nextflow" >> "$OUT" 2>/dev/null || true
+check group-record "the ID and the start time are of Nextflow's process" \
+  grep -qx "${launched} start-of-${launched}" "${WORK}/group-record/nextflow"
 
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} check(s) failed"; exit 1; }
 echo "run-all.sh's EXIT handler acts once, in the script itself, on its own status folder."

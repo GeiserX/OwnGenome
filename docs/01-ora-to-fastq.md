@@ -46,6 +46,8 @@ If the sample was split across several lanes (`L001`, `L002`, ...), decompress e
 
 ```bash
 cd ${GENOME_DIR}/${SAMPLE}/fastq
+# A link with one of these names goes first: cat would write into the file it points to
+for f in ${SAMPLE}_R1.fastq.gz ${SAMPLE}_R2.fastq.gz; do if [ -L $f ]; then rm $f; fi; done
 cat ${SAMPLE}_S1_L00*_R1_001.fastq.gz > ${SAMPLE}_R1.fastq.gz
 cat ${SAMPLE}_S1_L00*_R2_001.fastq.gz > ${SAMPLE}_R2.fastq.gz
 ```

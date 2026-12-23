@@ -17,7 +17,7 @@ The calls at the HLA genes, CYP2D6, KIR and other regions that GRCh38 also holds
 
 Before any analysis, `VCF_PRECHECK` reads each VCF once. It stops the run, naming the sample and the fix, when:
 
-- **the file holds more than one sample.** One samplesheet row is one person, and a joint-called family VCF has a genotype column per person, so the steps would mix them. The message gives the sample count, the first five names and the command that keeps one person's column: `bcftools view -s <name> -a -c 1 -Oz -o <name>.vcf.gz <file>`, then `bcftools index -t <name>.vcf.gz`. `-c 1` keeps only the sites where that person carries an ALT allele, which suits a joint-called file. A file that lists every site for every sample, such as a chip or array export, holds 0/0 calls that PRS, fine-scale ancestry and blood groups read: split it with `-s <name>` alone, which the message also prints, so they stay. Give each person their own row.
+- **the file holds more than one sample.** One samplesheet row is one person, and a joint-called family VCF has a genotype column per person, so the steps would mix them. The message gives the sample count, the first five names and the command that keeps one person's column: `bcftools view -s <name> -a -c 1 -Oz -o <name>.vcf.gz <file>`, then `bcftools index -t <name>.vcf.gz`. If `<file>` itself is named `<name>.vcf.gz`, give the output another name, because the command would write over the file it reads. `-c 1` keeps only the sites where that person carries an ALT allele, which suits a joint-called file. A file that lists every site for every sample, such as a chip or array export, holds 0/0 calls that PRS, fine-scale ancestry and blood groups read: split it with `-s <name>` alone, which the message also prints, so they stay. Give each person their own row.
 - **contig aliases collide.** Nextflow normalizes primary aliases, including `1`, `X` and `MT`. A file with two names for the same chromosome, such as `chr1` and `1`, stops at precheck.
 - **records sit on PLINK's numeric contigs.** PLINK, and tools that convert AncestryDNA files, write chrX, chrY, the X pseudoautosomal region and chrM as `23`, `24`, `25` (or `XY`) and `26`. No step reads those names, so every X, Y and mitochondrial call would be lost. A file with records on `23` to `26`, `chr23` to `chr26` or `XY` stops at precheck. Rename them with `bcftools annotate --rename-chrs` (`23` to `chrX`, `24` to `chrY`, `26` to `chrM`). Merge `25`/`XY` into `chrX` by hand, after checking that its positions are GRCh38 chrX positions. PLINK 1.9 with `--output-chr 0M` writes chr1 to chr9 as `01` to `09` and chrX, chrY and chrM as `0X`, `0Y` and `0M`, while chr10 to chr22 keep their numbers. A file with records on those codes stops at precheck too. Otherwise chr10 to chr22 would pass while chr1 to chr9, X, Y and chrM were left out. Export it again with `plink --output-chr chrM`, or rename `01` to `09` to `chr1` to `chr9`, `0X` to `chrX`, `0Y` to `chrY` and `0M` to `chrM`.
 - **the file is a gVCF and `pharmcat` is selected.** PharmCAT refuses a gVCF. A gVCF also lists the stretches where you match the reference ("reference blocks": ALT `<*>`, `<NON_REF>` or `.` with `INFO/END`, or ALT `<*>` or `<NON_REF>` with `FORMAT/LEN`). PharmCAT also refuses any file whose name contains `.g.vcf` or `.genomic.vcf`, even a plain one, so the check stops on the name too. Step 3 below removes the blocks.
@@ -62,7 +62,9 @@ VCF=/path/to/your_vendor_file.vcf.gz         # with its .tbi beside it
 LABEL=sample1                                # a neutral name for the samplesheet and the outputs
 ```
 
-`LABEL` must not be your file's own name: step 4 writes `$LABEL.vcf.gz` into the same folder, and with the same name it would write over your VCF.
+Choose a `LABEL` that no file name in that folder starts with, in capitals or small letters. The commands below write `$LABEL.vcf.gz`, `$LABEL.chr.vcf.gz`, `$LABEL.variants.vcf.gz` and `$LABEL.g.vcf.gz` there, and a VCF or gVCF of yours with one of these names would be written over while it is read. The files of an earlier run of this page with the same `LABEL` can stay, but never set `VCF` or `GVCF` to one of them: step 4 would write over the file it reads.
+
+The commands also write `chr_map.txt`, `header.txt`, `names.txt`, `gvcf-header.txt` and `samplesheet.csv` in that folder, and replace a file that has one of these names. Move your own file with such a name to another folder first.
 
 ```bash
 cd "$(dirname "$VCF")"
@@ -91,7 +93,7 @@ For a separate tool that needs canonical names, you can make your own copy. Chec
 for c in $(seq 1 22) X Y; do echo "$c chr$c"; done > chr_map.txt
 echo "MT chrM" >> chr_map.txt
 bcftools annotate --rename-chrs chr_map.txt -Oz -o "$LABEL.chr.vcf.gz" "$IN"
-bcftools index -t "$LABEL.chr.vcf.gz"
+bcftools index -f -t "$LABEL.chr.vcf.gz"
 IN="$LABEL.chr.vcf.gz"
 ```
 
@@ -107,7 +109,7 @@ bcftools view --no-version "$IN" \
       !((e && $8 ~ /(^|;)END=[0-9]+(;|$)/ && ($5=="<*>" || $5=="<NON_REF>" || $5==".")) ||
         (l && NF>=9 && $9 ~ /(^|:)LEN(:|$)/ && ($5=="<*>" || $5=="<NON_REF>")))' \
   | bcftools view --trim-unseen-allele -Oz -o "$LABEL.variants.vcf.gz"
-bcftools index -t "$LABEL.variants.vcf.gz"
+bcftools index -f -t "$LABEL.variants.vcf.gz"
 IN="$LABEL.variants.vcf.gz"
 ```
 
@@ -121,7 +123,7 @@ This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT 
 bcftools view --no-version -h "$IN" | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' > header.txt
 echo "$LABEL" > names.txt
 bcftools reheader -h header.txt -s names.txt -o "$LABEL.vcf.gz" "$IN"
-bcftools index -t "$LABEL.vcf.gz"
+bcftools index -f -t "$LABEL.vcf.gz"
 ```
 
 This keeps only the header lines the tools need and renames the sample column to `LABEL`. It lists what to keep rather than what to delete, because providers name their command lines differently (`##bcftoolsCommand`, `##commandline`, `##cmdline`, `##GATKCommandLine`). `bcftools annotate -x` cannot remove these lines. Run it before the pipeline, so no output repeats the old name. [Before you share outputs](nextflow.md#before-you-share-outputs) lists what else in the outputs can identify you.
@@ -150,7 +152,7 @@ The pipeline checks a VCF and gVCF pair before it reads the gVCF. Both files mus
     G=$(basename "$GVCF")
     bcftools view --no-version -h "$G" | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' > gvcf-header.txt
     bcftools reheader -h gvcf-header.txt -s names.txt -o "$LABEL.g.vcf.gz" "$G"
-    bcftools index -t "$LABEL.g.vcf.gz"
+    bcftools index -f -t "$LABEL.g.vcf.gz"
     ```
 
 3. Check the pair and write its record from the four final files. Put in the caller, the run identifier and the evidence from your provider's records: sample names and file dates do not prove that two files came from one call run. If you change a file or an index after this, write the record again. The validator runs in its own shell, so the block exports the Setup block's `bcftools` function and the `BCFTOOLS_IMAGE` it uses.

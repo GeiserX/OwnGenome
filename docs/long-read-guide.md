@@ -122,6 +122,7 @@ Place your long-read data in the sample directory:
 mkdir -p ${GENOME_DIR}/your_sample/fastq/
 
 # Copy or symlink your long-read FASTQ
+# If the target name below is a link from an earlier try, delete it first: cp would write into the file it points to
 # ONT: typically one FASTQ per run (basecalled from FAST5/POD5)
 cp /path/to/ont_reads.fastq.gz ${GENOME_DIR}/your_sample/fastq/your_sample.fastq.gz
 
@@ -279,13 +280,26 @@ VCF_DIR=vcf_clair3 ./scripts/06-clinvar-screen.sh "$SAMPLE"
 
 # PharmCAT (uses VCF from Clair3)
 # PharmCAT needs the VCF + .tbi index at the default vcf/ location.
-# If vcf/ already holds your own VCF with this name, move it and its .tbi to another
-# folder first. Otherwise ln says "File exists" and step 07 reads that older file.
-# Links from an earlier run of these lines can stay.
+# These lines link the Clair3 files there. A file or a link to another VCF that already
+# has one of the two names stays as it is, and step 07 does not run: it would read that VCF.
 mkdir -p "${GENOME_DIR}/${SAMPLE}/vcf"
-ln -s "../vcf_clair3/${SAMPLE}.vcf.gz" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-ln -s "../vcf_clair3/${SAMPLE}.vcf.gz.tbi" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi"
-COMPANION_GVCF=none ./scripts/07-pharmacogenomics.sh "$SAMPLE"
+links_ok=true
+for f in "${SAMPLE}.vcf.gz" "${SAMPLE}.vcf.gz.tbi"; do
+  link="${GENOME_DIR}/${SAMPLE}/vcf/${f}"
+  if [ -e "$link" ] || [ -L "$link" ]; then
+    if ! [ "$link" -ef "${GENOME_DIR}/${SAMPLE}/vcf_clair3/${f}" ]; then
+      echo "${link} is not the Clair3 file. Move it to another folder and run these lines again."
+      links_ok=false
+    fi
+  fi
+done
+if $links_ok; then
+  for f in "${SAMPLE}.vcf.gz" "${SAMPLE}.vcf.gz.tbi"; do
+    link="${GENOME_DIR}/${SAMPLE}/vcf/${f}"
+    [ -e "$link" ] || ln -s "../vcf_clair3/${f}" "$link"
+  done
+  COMPANION_GVCF=none ./scripts/07-pharmacogenomics.sh "$SAMPLE"
+fi
 
 # VEP annotation (uses VCF from Clair3)
 VCF_DIR=vcf_clair3 ./scripts/13-vep-annotation.sh "$SAMPLE"
@@ -413,11 +427,7 @@ Steps 6 (ClinVar), 13 (VEP), and 17 (CPSR) accept a `VCF_DIR` env var:
 VCF_DIR=vcf_clair3 ./scripts/06-clinvar-screen.sh your_sample
 VCF_DIR=vcf_clair3 ./scripts/13-vep-annotation.sh your_sample
 ```
-For steps that don't support `VCF_DIR` (e.g., PharmCAT), symlink the Clair3 VCF. If `vcf/` already holds your own VCF with that name, move it and its `.tbi` to another folder first:
-```bash
-ln -s ../vcf_clair3/${SAMPLE}.vcf.gz ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz
-ln -s ../vcf_clair3/${SAMPLE}.vcf.gz.tbi ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi
-```
+For steps that don't support `VCF_DIR` (e.g., PharmCAT), link the Clair3 VCF and its `.tbi` into `vcf/`. The PharmCAT lines of [Step 5](#step-5-continue-with-standard-pipeline-steps) do this, and they stop when `vcf/` already holds another VCF with that name.
 
 ---
 
