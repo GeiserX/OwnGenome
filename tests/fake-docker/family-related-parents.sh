@@ -31,12 +31,12 @@ if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
 fi
 case "${*:2}" in
   glnexus_cli*) printf 'BCF\n'; exit 0 ;;
-  "bcftools view -Oz -o /genome/family/family.vcf.gz "*)
+  "bcftools view -Oz -o /genome/family/family.new.vcf.gz "*)
     # The joint call: a header with the two members, and the BGZF end-of-file block.
     { { printf '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n'
         printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\t%s\n' "$MEMBER_A" "$MEMBER_B"; } | gzip -c
       printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'
-    } > "$(host_path /genome/family/family.vcf.gz)"
+    } > "$(host_path /genome/family/family.new.vcf.gz)"
     exit 0 ;;
   *"/somalier-gvcf-sites.awk"*)
     while [ "$1" != _ ]; do shift; done
