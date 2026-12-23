@@ -118,7 +118,7 @@ The Nextflow pipeline writes them to `<outdir>/family/` (`<outdir>/<name>/` with
 | `pedigree.tsv` | the family's own rows (from a families file, without the family column). Steps 38 and 39 first move a `pedigree.tsv` or `families.tsv` with other content to `previous/<time>/`, and never replace one there. Nothing reads the files in `previous/`. The Nextflow pipeline started directly writes over it |
 | `somalier/family.pairs.tsv`, `family.samples.tsv`, `family.html` | somalier relate's own tables and plot |
 | `relationships.tsv` | each pair: declared relationship, expected and measured relatedness, opposite homozygotes, sites, verdict and reason |
-| `sex_check.tsv` | each sequenced member: the verdict (`ok`, `mismatch` or `not_checked`) of the sex the reads show against the pedigree's, and the reason. Step 38 and the Nextflow pipeline write it also when the check stops the run |
+| `sex_check.tsv` | each sequenced member: the verdict (`ok`, `mismatch` or `not_checked`) of the sex the reads show against the pedigree's, and the reason. Step 38 and the Nextflow pipeline write it also when the check stops the run. Step 48 with `EXOMISER_FAMILY` runs the check again and writes this file and `relationships.tsv` anew, so it needs write access to the family's folder |
 | `family.phased.vcf.gz` (+ `.tbi`) | WhatsHap's phasing (only when a child has both parents sequenced) |
 | `<child>_inheritance.tsv.gz` | allele from each parent, site by site |
 | `<child>_segments.tsv` | the chromosome map: child, side, parent, chrom, start, end, length_bp, sites, discordant, ancestor (the grandparent, or `.`), basis (`parent and grandparents`, `parent`, or `other copy`) |

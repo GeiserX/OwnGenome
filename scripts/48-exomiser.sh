@@ -22,7 +22,8 @@
 #                          and pedigree.tsv): Exomiser then reads the members'
 #                          genotypes, with this sample as the affected proband.
 #                          Step 38's relationship check runs again first, and a
-#                          family it refuses stops this step
+#                          family it refuses stops this step and moves an earlier
+#                          family ranking to exomiser.refused-family/
 #         EXOMISER_AFFECTED, EXOMISER_UNAFFECTED
 #                          members also affected, and members known not to be;
 #                          every other member is unknown, which Exomiser does not
@@ -78,6 +79,18 @@ VERSION=$(basename "${PHENO[0]}" _phenotype)
 OBO=""
 for o in "${PHENO[0]}/hp.obo" "${PHENO[0]}/phenix/hp.obo"; do [ -s "$o" ] && { OBO=$o; break; }; done
 
+# set_family_ranking_aside: a refused family's earlier ranking (its PED names the
+# members) leaves the folder the reports read. It is kept, because a typing
+# error in the pedigree refuses a family too.
+set_family_ranking_aside() {
+  local aside="${S}/exomiser.refused-family" f
+  rm -rf "$aside" && mkdir -p "$aside" || return 1
+  for f in "${P}"* "${OUTDIR}/${SAMPLE}_analysis.yml"; do
+    [ ! -e "$f" ] || mv "$f" "$aside/" || return 1
+  done
+  echo "  The ranking of an earlier family run is now in ${aside}/, so a new report does not show it." >&2
+}
+
 ARGS=()
 if [ -n "${EXOMISER_FAMILY:-}" ]; then
   validate_sample "$EXOMISER_FAMILY"
@@ -88,7 +101,10 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   done
   # shellcheck source=lib/family-check.sh
   . "$(dirname "$0")/lib/family-check.sh"
-  joint_call_checked "$F" || exit 1
+  rc=0
+  joint_call_checked "$F" || rc=$?
+  if [ "$rc" -eq 3 ] && [ -s "${P}.ped" ]; then set_family_ranking_aside; fi
+  [ "$rc" -eq 0 ] || exit 1
   ARGS+=(--pedigree "$(cpath "${F}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
          --affected "${EXOMISER_AFFECTED:-}" --unaffected "${EXOMISER_UNAFFECTED:-}")
   echo "Family: ${F} (proband ${SAMPLE})"

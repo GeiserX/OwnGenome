@@ -47,7 +47,12 @@ fn a_percentile_is_a_whole_number_with_open_ends() {
 
 #[test]
 fn both_reports_show_no_false_decimal_and_name_the_reference_size() {
-    for (pct, cell, dot) in [("100.0", ">99 (EUR)", "100"), ("0.3", "<1 (EUR)", "0.3")] {
+    for (pct, cell, dot) in [
+        ("100.0", ">99 (EUR)", "100"),
+        ("0.3", "<1 (EUR)", "0.3"),
+        ("99.00001", ">99 (EUR)", "99"),
+        ("0.9999999", "<1 (EUR)", "1"),
+    ] {
         let s = Summary::parse(&summary(pct, Some("503"))).unwrap();
         let t = text::report(&s).unwrap();
         let h = html::report(&s).unwrap();
@@ -79,8 +84,8 @@ fn without_a_count_the_note_still_says_the_rank_is_coarse() {
     assert!(t.contains("percentile >99 (EUR)"), "{t}");
     assert!(
         t.contains(
-            "The rank comes from the group's reference samples, at most about a thousand \
-             people, so it is coarse"
+            "The rank comes from the group's reference samples (their number is not \
+             available), so it is coarse"
         ),
         "{t}"
     );
