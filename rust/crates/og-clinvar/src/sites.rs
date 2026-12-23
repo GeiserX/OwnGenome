@@ -38,7 +38,7 @@
 
 use std::io::{self, Write};
 
-use crate::text::{is_digits, nth, same, split};
+use crate::text::{is_digits, is_quality, nth, number, same, split};
 use crate::zygosity;
 
 /// The floors and whether there is a gVCF to read reference blocks from.
@@ -160,10 +160,11 @@ fn ref_call_alt(alt: &[u8], matches: bool) -> Vec<u8> {
     }
 }
 
-/// `GQ n, DP n`, each when it is a whole number.
+/// `GQ n, DP n`: the GQ when it is a quality ([`is_quality`], so the
+/// `Type=Float` GQ FreeBayes writes too), the DP when it is a whole number.
 fn quality(gq: &[u8], dp: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    if is_digits(gq) {
+    if is_quality(gq) {
         out.extend([b"GQ ", gq].concat());
     }
     if is_digits(dp) {
@@ -217,8 +218,8 @@ impl Options {
         // A RefCall record is a candidate DeepVariant wrote, not a block.
         let block = block && !ref_call;
         let filtered = !clean(filter) && !ref_call;
-        let no_gq = !is_digits(gq);
-        let low_gq = !no_gq && leading_number(gq) < floor as f64;
+        let no_gq = !is_quality(gq);
+        let low_gq = !no_gq && number(gq).unwrap_or(0.0) < floor as f64;
         let median_only = block && span && !is_digits(min_dp) && is_digits(dp);
         let depth = if median_only {
             None
@@ -304,8 +305,8 @@ impl Options {
     /// the floors, neither of them, or one copy not called (`./1`).
     fn carried(&self, gt: &[u8], gq: &[u8], dp: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let mut notes: Vec<Vec<u8>> = Vec::new();
-        let (has_gq, has_dp) = (is_digits(gq), is_digits(dp));
-        if has_gq && leading_number(gq) < self.min_gq_value as f64 {
+        let (has_gq, has_dp) = (is_quality(gq), is_digits(dp));
+        if has_gq && number(gq).unwrap_or(0.0) < self.min_gq_value as f64 {
             notes.push([b"below the call floor of GQ ", self.min_gq.as_bytes()].concat());
         }
         if has_dp && leading_number(dp) < self.min_dp_value as f64 {
@@ -541,10 +542,10 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                     candidate,
                 );
                 shallow |= o.is_shallow(dp) || o.is_shallow(min_dp);
-                let gq_num = if is_digits(gq) {
-                    leading_number(gq) as u64
+                let gq_num = if is_quality(gq) {
+                    number(gq).unwrap_or(0.0)
                 } else {
-                    0
+                    0.0
                 };
                 let key = (rank(&res.0), gq_num);
                 let ref_call = nth(gr, 9) == REF_CALL;
@@ -1048,6 +1049,59 @@ mod tests {
         assert_eq!(
             at(25, "chr1\t100\t100\tA\tG\t0/0\t25\t30\n"),
             "ref|GQ 25, DP 30"
+        );
+    }
+
+    /// FreeBayes writes GQ as a Float: a fractional GQ is measured. A
+    /// reference call at 35.0 passes the floor of 30 and keeps its GQ in the
+    /// detail; one at 12.5 is held below the floor, not as a call with no GQ.
+    #[test]
+    fn a_fractional_gq_is_judged_against_the_reference_floor() {
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/0\t35.0\t30\n", "", true),
+            "ref|GQ 35.0, DP 30"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/0\t12.5\t30\n", "", true),
+            "ref (low confidence)|GQ 12.5, DP 30, below the call floor of GQ 30"
+        );
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t35.0\t.\tPASS\t30\n", true),
+            "ref|GQ 35.0 (gVCF block)"
+        );
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t12.5\t.\tPASS\t30\n", true),
+            "ref (low confidence)|GQ 12.5 (gVCF block), below the call floor of GQ 30"
+        );
+        // A carrier's call takes the same floor.
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/1\t12.5\t30\n", "", true),
+            "het (low confidence)|GQ 12.5, DP 30, below the call floor of GQ 30"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/1\t35.0\t30\n", "", true),
+            "het|GQ 35.0, DP 30"
+        );
+        // A site of three bases over two reference blocks takes the weaker
+        // block, by the number its GQ writes.
+        let site = "chr1\t100\tACG\tA";
+        assert_eq!(
+            run_at(
+                site,
+                "",
+                "chr1\t90\t100\tA\t<*>\t0/0\t35.5\t.\tPASS\t30\nchr1\t101\t120\tC\t<*>\t0/0\t35.0\t.\tPASS\t30\n",
+                true
+            ),
+            "ref|GQ 35.0 (gVCF block)"
+        );
+        assert_eq!(
+            run_at(
+                site,
+                "",
+                "chr1\t90\t100\tA\t<*>\t0/0\t35.0\t.\tPASS\t30\nchr1\t101\t120\tC\t<*>\t0/0\t12.5\t.\tPASS\t30\n",
+                true
+            ),
+            "ref (low confidence)|GQ 12.5 (gVCF block), below the call floor of GQ 30"
         );
     }
 
