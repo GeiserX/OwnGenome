@@ -41,6 +41,7 @@ export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
 seed_clinvar "$GENOME_DIR"
 seed_sample "$GENOME_DIR" sample1
+rm -f "${GENOME_DIR}/sample1/vcf/"*   # step 03 refuses a VCF it did not write
 mkdir -p "${GENOME_DIR}/sample1/aligned_longread"
 cp "${GENOME_DIR}/sample1/aligned/"* "${GENOME_DIR}/sample1/aligned_longread/"
 

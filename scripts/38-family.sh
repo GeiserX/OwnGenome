@@ -77,6 +77,8 @@ unset SAMPLE
 . "$(dirname "$0")/lib/companion-input.sh"
 # shellcheck source=lib/family-check.sh
 . "$(dirname "$0")/lib/family-check.sh"
+# shellcheck source=lib/keep-user-files.sh
+. "$(dirname "$0")/lib/keep-user-files.sh"
 trap cleanup_input_validation EXIT
 # The family name names its folder, so it follows the sample-name rule.
 validate_sample "$FAMILY"
@@ -115,7 +117,7 @@ ibd_segments() {
   local P C chroms
   P=$(cpath "$IBD_PANEL") || return 1
   C="${OUT_C}/ibd"
-  rm -rf "${OUT}/ibd" "${OUT}"/ibd_pairs.tsv "${OUT}"/ibd_segments.tsv "${OUT}"/ibd_report.md
+  results_aside "${OUT}/ibd" "${OUT}"/ibd_{pairs,segments}.tsv "${OUT}/ibd_report.md" || return 1
   mkdir -p "${OUT}/ibd"
   echo ""
   echo "--- shared segments (Beagle against ${IBD_PANEL#"${GENOME_DIR}"/}, then hap-ibd)"
@@ -158,6 +160,7 @@ ibd_segments() {
   run_in --rw "$OUT" --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family ibd --pedigree "${OUT_C}/pedigree.tsv" --chroms "${C}/chroms.txt" \
       --maps "${P}/maps" --phased "$C" --ibd "$C" --observed "$C" ${members[@]+"${members[@]}"} --out-dir "$OUT_C" || return 1
+  wrote "${OUT}"/ibd/* "${OUT}"/ibd_{pairs,segments}.tsv "${OUT}/ibd_report.md" || return 1
   echo "Shared segments: ${OUT}/ibd_pairs.tsv, ${OUT}/ibd_segments.tsv"
 }
 
@@ -189,7 +192,8 @@ trap 'rm -rf "$PED_STAGE"; cleanup_input_validation' EXIT
 FAMILY_LOCK="${GENOME_DIR}/.og-family-lock.${FAMILY}"
 CONTAINER_LOCK=$FAMILY_LOCK
 lock_acquire "$FAMILY_LOCK"
-trap 'rm -rf "$PED_STAGE"; cleanup_input_validation; lock_release "$FAMILY_LOCK"' EXIT
+NEW_OUT=""   # yes: this run made ${OUT}, which goes again when nothing came into it
+trap 'rm -rf "$PED_STAGE"; cleanup_input_validation; [ -z "$NEW_OUT" ] || rmdir "$OUT" 2>/dev/null || true; lock_release "$FAMILY_LOCK"' EXIT
 # bash runs these once the container it waits for has ended, so the lock stays while that container writes.
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -220,7 +224,7 @@ place_pedigree() {
     place_copy "$FAMILIES_COPY" "${OUT}/families.tsv" || return 1
     echo "Family ${FAMILY} of ${PED_FROM}: its rows are ${OUT}/pedigree.tsv"
   fi
-  place_copy "$PEDIGREE" "${OUT}/pedigree.tsv" && rm -rf "$PED_STAGE"
+  place_copy "$PEDIGREE" "${OUT}/pedigree.tsv"
 }
 
 # The samples the pedigree names (its sample column; the first non-blank
@@ -268,8 +272,23 @@ if [ "$IBD_ONLY" = true ]; then
     exit 1
   fi
   place_pedigree || exit 1
-  joint_call_checked "$OUT" || exit 1
+  # The check writes these again. A table that was edited, or that no step is known to have written, is kept.
+  for f in relationships.tsv sex_check.tsv family_report.md; do
+    if [ -f "${OUT}/${f}" ] && ! ours "${OUT}/${f}"; then cp -p "${OUT}/${f}" "${PED_STAGE}/${f}"; fi
+  done
+  rc=0
+  joint_call_checked "$OUT" || rc=1
+  for f in relationships.tsv sex_check.tsv family_report.md; do
+    if [ -f "${PED_STAGE}/${f}" ] && ! cmp -s "${PED_STAGE}/${f}" "${OUT}/${f}"; then
+      new="${PED_STAGE}/new.${f}"; mv "${OUT}/${f}" "$new"; mv "${PED_STAGE}/${f}" "${OUT}/${f}"
+      set_previous_aside "${OUT}/${f}"; mv "$new" "${OUT}/${f}"
+    fi
+  done
+  wrote "${OUT}"/{relationships,sex_check}.tsv
+  [ "$rc" -eq 0 ] || exit 1
+  rm -rf "$PED_STAGE"
   ibd_segments || exit 1
+  own_aside_done
   echo ""
   echo "=== Step 38 complete (shared segments only) ==="
   echo "Shared segments: ${OUT}/ibd_report.md"
@@ -282,6 +301,7 @@ if [ "${#MEMBERS[@]}" -lt 2 ]; then
 fi
 echo "Members: ${MEMBERS[*]}"
 
+[ -d "$OUT" ] || NEW_OUT=yes
 mkdir -p "$OUT"
 GVCFS_C=()
 for s in "${MEMBERS[@]}"; do
@@ -300,42 +320,30 @@ done
 # family_plan.tsv: the same decision run-all.sh's plan makes, from the members' ClinVar hits and the panel
 CLINVAR_HAVE=()
 for s in ${NAMED[@]+"${NAMED[@]}"}; do [ ! -f "${GENOME_DIR}/${s}/clinvar/${s}_clinvar_hits.vcf" ] || CLINVAR_HAVE+=("$s"); done
-# members.tsv, family.vcf.gz and somalier's tables belong to one run, and
-# FAMILY_IBD_ONLY checks the call by the other two. So before prepare replaces
-# the members, the tables of the run before are set aside with its members, in
-# somalier.earlier/: a run that stops anywhere before its own tables are whole
-# leaves a call that was never checked, not one that passes under other members.
-SET_ASIDE=false
-if [ -d "${OUT}/somalier" ]; then
-  rm -rf "${OUT}/somalier.earlier"
-  [ ! -f "${OUT}/members.tsv" ] || cp -f "${OUT}/members.tsv" "${OUT}/somalier/members.tsv"
-  mv "${OUT}/somalier" "${OUT}/somalier.earlier"
-  SET_ASIDE=true
-fi
-rc=0
+# prepare writes into the run's own folder, so a pedigree it refuses changes nothing in ${OUT}.
 # --run: this run's id, so a verdict of another run is never taken for this one's
-"${OG[@]}" prepare --run "$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}" --pedigree "$PEDIGREE_C" --family "$FAMILY" "${GVCF_ARGS[@]}" \
-  --have-clinvar ${CLINVAR_HAVE[@]+"${CLINVAR_HAVE[@]}"} --ibd-panel "$(ibd_panel_ok && echo yes || echo no)" --out-dir "$OUT_C" || rc=$?
-if [ "$rc" -ne 0 ]; then
-  echo "  (${PEDIGREE_C} is the step's copy of ${PED_FROM})" >&2
-  # The results are still the ones before: their members and somalier's tables go back to them.
-  if $SET_ASIDE && [ -f "${OUT}/somalier.earlier/members.tsv" ]; then
-    mv -f "${OUT}/somalier.earlier/members.tsv" "${OUT}/members.tsv"
-    mv "${OUT}/somalier.earlier" "${OUT}/somalier"
-  fi
-  exit "$rc"
-fi
-place_pedigree || exit 1
+mkdir "${PED_STAGE}/prepared"
+run_in --rw "$PED_STAGE" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" /pgp-bin/og family \
+  prepare --run "$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}" --pedigree "$PEDIGREE_C" --family "$FAMILY" "${GVCF_ARGS[@]}" \
+  --have-clinvar ${CLINVAR_HAVE[@]+"${CLINVAR_HAVE[@]}"} --ibd-panel "$(ibd_panel_ok && echo yes || echo no)" --out-dir "${PED_STAGE_C}/prepared" \
+  || { rc=$?; echo "  (${PEDIGREE_C} is the step's copy of ${PED_FROM})" >&2; exit "$rc"; }
 # What an earlier run wrote is set aside, so a run that stops leaves none of it as
-# its own. The working files (Beagle's phased VCFs among them) go: a full run
-# writes them again. The couple screen stays: it reads each partner's own calls.
-rm -rf "${OUT}"/{ibd,glnexus_db,family.bcf,family.bcf.tmp}
-for f in "${OUT}"/{relationships,sex_check,de_novo,compound_het,trio_sites,ibd_pairs}.tsv "${OUT}"/{family,ibd}_report.md \
+# its own. members.tsv, family.vcf.gz and somalier's tables belong to one run, and
+# FAMILY_IBD_ONLY checks the call by the other two, so they move together. The
+# couple screen stays: it reads each partner's own calls.
+rm -rf "${OUT}/glnexus_db"
+results_aside "${OUT}"/{somalier,ibd,family.bcf,family.bcf.tmp,members.tsv,family.ped,trios.ped} \
+  "${OUT}"/{relationships,sex_check,de_novo,compound_het,trio_sites,ibd_pairs}.tsv "${OUT}"/{family,ibd}_report.md \
   "${OUT}"/family.{vcf.gz,vcf.gz.tbi,phased.vcf.gz,phased.vcf.gz.tbi} \
-  "${OUT}"/*_inheritance.tsv.gz "${OUT}"/*_segments.{tsv,svg} "${OUT}"/*_dnapainter.csv; do
-  [ ! -e "$f" ] || { mkdir -p "${OUT}/previous" && mv -f "$f" "${OUT}/previous/"; } \
-    || { echo "ERROR: cannot move ${f} into the folder ${OUT}/previous" >&2; exit 1; }
+  "${OUT}"/*_inheritance.tsv.gz "${OUT}"/*_segments.{tsv,svg} "${OUT}"/*_dnapainter.csv \
+  || { echo "ERROR: cannot move the earlier results of ${OUT} into its folder previous/" >&2; exit 1; }
+place_pedigree || exit 1
+for f in "${PED_STAGE}"/prepared/*; do
+  [ -e "$f" ] || continue
+  # run-all.sh writes family_plan.tsv too, so that one is replaced.
+  if [ "${f##*/}" = family_plan.tsv ]; then mv -f "$f" "${OUT}/"; else put_new "$f" "${OUT}/${f##*/}"; fi
 done
+rm -rf "$PED_STAGE"
 
 # --- 2. Joint call (GLnexus) --------------------------------------------------------------
 echo ""
@@ -379,13 +387,13 @@ done
 run_in --rw "$OUT" --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
   somalier relate --ped "${OUT_C}/family.ped" -o "${OUT_C}/somalier/family" "${EXTRACTED[@]}"
 # extract/ goes only now: while it is there, FAMILY_IBD_ONLY takes the tables as not finished.
-rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf" "${OUT}/somalier.earlier"
-relationship_check "$OUT"
+rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf"
+wrote "${OUT}"/somalier/* "${OUT}"/family.vcf.gz "${OUT}"/family.vcf.gz.tbi
+relationship_check "$OUT" || { rc=$?; wrote "${OUT}"/{relationships,sex_check}.tsv "${OUT}/family_report.md"; exit "$rc"; }
 
 # --- 4. Phasing by inheritance (WhatsHap), complete trios only -------------------------------
 echo ""
 echo "--- phasing by inheritance (WhatsHap)"
-rm -f "${OUT}/family.phased.vcf.gz" "${OUT}/family.phased.vcf.gz.tbi"
 PHASED=()
 if [ -s "${OUT}/trios.ped" ]; then
   run_in --rw "$OUT" --cpus 4 --memory 8g "$WHATSHAP_IMAGE" \
@@ -405,20 +413,21 @@ for s in "${MEMBERS[@]}"; do
   c="${GENOME_DIR}/${s}/clinical/${s}_clinical.vcf.gz"
   [ -f "$c" ] && CANDS+=(--candidates "${s}=/genome/${s}/clinical/${s}_clinical.vcf.gz")
 done
-rm -f "${OUT}"/*_inheritance.tsv.gz "${OUT}"/*_segments.tsv "${OUT}"/*_dnapainter.csv "${OUT}"/*_segments.svg
 "${OG[@]}" report --members "${OUT_C}/members.tsv" --relationships "${OUT_C}/relationships.tsv" \
   --vcf "${OUT_C}/family.vcf.gz" ${PHASED[@]+"${PHASED[@]}"} ${CANDS[@]+"${CANDS[@]}"} \
   --par-bed /pgp/par_grch38.bed --out-dir "$OUT_C"
+wrote "${OUT}"/{relationships,sex_check,de_novo,compound_het,trio_sites}.tsv "${OUT}/family_report.md" \
+  "${OUT}"/family.phased.vcf.gz{,.tbi} "${OUT}"/*_inheritance.tsv.gz "${OUT}"/*_segments.{tsv,svg} "${OUT}"/*_dnapainter.csv
 
 # --- 6. Shared segments (Beagle, hap-ibd), with the phasing panel only ------------------------
 if ibd_panel_ok; then
   require_image BEAGLE_IMAGE HAP_IBD_IMAGE
   ibd_segments || exit 1
 else
-  rm -rf "${OUT}/ibd" "${OUT}"/ibd_pairs.tsv "${OUT}"/ibd_segments.tsv "${OUT}"/ibd_report.md
   echo ""
   echo "Shared segments skipped: no phasing panel at ${IBD_PANEL} (install it with ./scripts/setup.sh --ancestry-fine-panel ${GENOME_DIR})."
 fi
+own_aside_done
 
 echo ""
 echo "=== Step 38 complete ==="

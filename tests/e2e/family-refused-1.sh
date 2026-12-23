@@ -150,7 +150,7 @@ MARK="${CASE_TMP}/marker"
 # shellcheck disable=SC2086  # $3 and $4 are lists of names
 stay() {
   check_eq "${1}: the files in the family folder are the listed ones" \
-    "$(cd "$2" && find . -name previous -prune -o ! -type d -print | sed 's|^\./||' | sort | tr '\n' ' ')" \
+    "$(cd "$2" && find . -name previous -prune -o ! -type d ! -name .og-written.sha256 -print | sed 's|^\./||' | sort | tr '\n' ' ')" \
     "$(printf '%s\n' $3 $4 | sort | tr '\n' ' ')"
   check_eq "${1}: this run wrote all but the couple screen" \
     "$(cd "$2" && find . -name previous -prune -o ! -type d ! -newer "$MARK" -print | sed 's|^\./||' | sort | tr '\n' ' ')" \
@@ -240,8 +240,8 @@ THREADS=none run_step 38-family.sh fam "${F}/pedigree.tsv"
 check "step 38 stopped at GLnexus (exit ${STEP_RC})" \
   sh -c '[ "$1" -ne 0 ] && grep -q "joint call (GLnexus" "$2" && ! grep -q "relationships (somalier)" "$2"' _ "$STEP_RC" "$STEP_LOG"
 check_eq "it leaves no verdict and no other earlier result" "$(left "${F}/fam")" ""
-check "and keeps the earlier table in previous/" cmp -s "${CASE_TMP}/ok38.tsv" "${F}/fam/previous/relationships.tsv"
-check "and the earlier joint call" test -s "${F}/fam/previous/family.vcf.gz"
+check "and keeps the earlier table in previous/" cmp -s "${CASE_TMP}/ok38.tsv" "${F}"/fam/previous/*/relationships.tsv
+check "and the earlier joint call" test -s "${F}"/fam/previous/*/family.vcf.gz
 run_step 38-family.sh fam "${F}/pedigree.tsv"
 mv "${F}/CHILD" "${F}/CHILD.right"
 cp -R "${F}/swapped/CHILD" "${F}/CHILD"
@@ -253,6 +253,7 @@ run_step 38-family.sh fam "${F}/pedigree.tsv"
 check_eq "step 38 with the wrong CHILD: exit" "$STEP_RC" 1
 check "it names the pair" has "$PAIR" "$(cat "$STEP_LOG")"
 check_eq "its relationships.tsv" "$(verdicts "$R")" "mismatch mismatch ok"
-stay "step 38 with the wrong CHILD" "${F}/fam" "$COUPLE" "${INPUTS} ${CHECKED} family.vcf.gz family.vcf.gz.tbi"
+# Step 38 leaves a pedigree.tsv that already says the same as it is
+stay "step 38 with the wrong CHILD" "${F}/fam" "${COUPLE} pedigree.tsv" "${INPUTS/pedigree.tsv /} ${CHECKED} family.vcf.gz family.vcf.gz.tbi"
 docker run --rm -v "${E2E_WORK}:/w" "$BCFTOOLS_IMAGE" rm -rf /w/genome-refused
 finish

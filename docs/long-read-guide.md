@@ -226,7 +226,7 @@ MODEL_TYPE=PACBIO ALIGN_DIR=aligned_longread ./scripts/03-deepvariant.sh your_sa
 
 DeepVariant has no model for R9.4.1 nanopore reads: `ONT_R104` is trained on R10.4 reads, and on R9.4.1 reads it would still write a VCF whose calls, indels above all, are less accurate. DeepVariant's authors point R9.4.1 data to PEPPER-Margin-DeepVariant. So with `MODEL_TYPE=ONT_R104` the wrapper reads the `basecall_model=` in the BAM's read group: an R9 model stops the step with exit 1, and a BAM that names none gets a warning. Clair3 has R9.4.1 models (table above), but the pinned image holds none, so set `CLAIR3_MODEL` to one.
 
-The wrapper writes the indexed VCF and gVCF in the sample's `vcf/` directory. These files share their paths with the short-read results. To keep both callsets, set `VCF_OUT_DIR=vcf_longread` and use that directory for downstream VCF steps.
+The wrapper writes the indexed VCF and gVCF in the sample's `vcf/` directory. These files share their paths with the short-read results. When the short-read VCF was made by step 3 itself, the wrapper replaces it. When it came from anywhere else, the wrapper stops. To keep both callsets, set `VCF_OUT_DIR=vcf_longread` and use that directory for downstream VCF steps.
 
 **Clair3 vs DeepVariant for long reads:**
 
