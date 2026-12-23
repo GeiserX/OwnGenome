@@ -5074,3 +5074,395 @@ fn hla_facts_keep_a_risk_allele_typed_beside_a_quality_0_partner() {
         }
     }
 }
+
+/// The export of a TPMT and NUDT15 sample whose PharmCAT
+/// report gives CPIC's azathioprine recommendation for the two together, in
+/// one annotation. NUDT15's *3 position is read or not.
+fn thiopurine_export(name: &str, nudt15_read: bool) -> Built {
+    let normal = ("*1/*1", "Normal");
+    thiopurine_export_of(name, nudt15_read, normal, normal)
+}
+
+/// As [`thiopurine_export`], with the TPMT and NUDT15 diplotype and function
+/// given; the recommendation is the one for the two.
+fn thiopurine_export_of(
+    name: &str,
+    nudt15_read: bool,
+    (tpmt, tpmt_function): (&str, &str),
+    (nudt15, nudt15_function): (&str, &str),
+) -> Built {
+    let status = |function: &str, read: bool| match (function, read) {
+        ("Normal", true) => "normal",
+        ("Normal", false) => "incomplete",
+        _ => "non-normal",
+    };
+    let unread = if nudt15_read {
+        ""
+    } else {
+        " [incomplete: positions not read: rs116855232]"
+    };
+    let nudt15_row = format!(
+        r#"{{"gene":"NUDT15","diplotype":"{nudt15}","phenotype":"{nudt15_function} Metabolizer{unread}","status":"{}"}}"#,
+        status(nudt15_function, nudt15_read)
+    );
+    let normal = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let sections = full_sections().replace(
+        normal,
+        &format!(
+            r#"{normal},{{"gene":"TPMT","diplotype":"{tpmt}","phenotype":"{tpmt_function} Metabolizer","status":"{}"}},{nudt15_row}"#,
+            status(tpmt_function, true)
+        ),
+    );
+    let dir = folder(name, &sections);
+    let call = if nudt15_read { r#""C/C""# } else { "null" };
+    let report = format!(
+        r#"{{"genes":{{
+            "TPMT":{{"sourceDiplotypes":[{{"label":"{tpmt}","phenotypes":["{tpmt_function} Metabolizer"]}}]}},
+            "NUDT15":{{"sourceDiplotypes":[{{"label":"{nudt15}","phenotypes":["{nudt15_function} Metabolizer"]}}],
+                "variants":[{{"position":1,"dbSnpId":"rs116855232","call":{call},"alleles":["*3"]}}]}}
+        }},"drugs":{{"CPIC Guideline Annotation":{{"azathioprine":{{
+            "guidelines":[{{"annotations":[{{"classification":"Strong",
+                "drugRecommendation":"Synthetic joint recommendation for TPMT {} and NUDT15 {}.",
+                "phenotypes":{{"NUDT15":"{nudt15_function} Metabolizer","TPMT":"{tpmt_function} Metabolizer"}},
+                "genotypes":[{{"diplotypes":[
+                    {{"gene":"NUDT15","label":"{nudt15}"}},{{"gene":"TPMT","label":"{tpmt}"}}]}}]}}]}}]
+        }}}}}}}}"#,
+        tpmt_function.to_lowercase(),
+        nudt15_function.to_lowercase()
+    );
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn a_combined_recommendation_is_left_out_while_the_other_gene_is_incomplete() {
+    // CPIC's thiopurine recommendations are for the TPMT and the NUDT15
+    // phenotype together. NUDT15's *3 position was not read, so the TPMT
+    // fact must not carry the recommendation made for NUDT15 normal.
+    let b = thiopurine_export("thiopurine-unread", false);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    assert!(get(tpmt, &["drug_guidance"]).is_none(), "{tpmt:?}");
+    assert!(
+        arr(tpmt, "limitations").iter().any(|note| matches!(note,
+            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232)"))),
+        "{tpmt:?}"
+    );
+    // The control: NUDT15's position read, the fact keeps it.
+    let b = thiopurine_export("thiopurine-read", true);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    let rows = arr(tpmt, "drug_guidance");
+    assert_eq!(rows.len(), 1, "{tpmt:?}");
+    assert_eq!(
+        st(&rows[0], &["recommendation"]),
+        "Synthetic joint recommendation for TPMT normal and NUDT15 normal."
+    );
+    assert!(get(tpmt, &["limitations"]).is_none(), "{tpmt:?}");
+}
+
+#[test]
+fn a_combined_recommendation_is_left_out_while_a_changed_other_gene_has_an_unread_position() {
+    // TPMT *1/*3A with NUDT15 *1/*2, whose *3 position was not read. NUDT15
+    // names a changed function, so its status is non-normal, but it may be
+    // *2/*3: the row made for *1/*2 is held, and the note names the drug.
+    let changed = |name: &str, read: bool| {
+        let (tpmt, nudt15) = (("*1/*3A", "Intermediate"), ("*1/*2", "Intermediate"));
+        thiopurine_export_of(name, read, tpmt, nudt15)
+    };
+    let b = changed("thiopurine-changed-unread", false);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    assert!(get(tpmt, &["drug_guidance"]).is_none(), "{tpmt:?}");
+    assert!(
+        arr(tpmt, "limitations").iter().any(|note| matches!(note,
+            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). See the PharmCAT report."))),
+        "{tpmt:?}"
+    );
+    // The control: the position read, the fact keeps the recommendation.
+    let b = changed("thiopurine-changed-read", true);
+    let rows = arr(fact(&b, "pgx", "TPMT")[0], "drug_guidance");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        st(&rows[0], &["recommendation"]),
+        "Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate."
+    );
+}
+
+/// The export of a CYP2C19 sample whose PharmCAT report gives a
+/// CPIC amitriptyline recommendation for CYP2C19 and CYP2D6 together, in one
+/// annotation. CYP2D6 *1/*1 is an outside call from step 36, which step 27
+/// confirmed when it ran. `cyp2d6` is the saved summary's CYP2D6 block and
+/// `consensus` the CYP2D6 row of step 36's table as it is now (no table
+/// when `None`).
+fn amitriptyline_export(name: &str, cyp2d6: &str, consensus: Option<&str>) -> Built {
+    let sections = full_sections().replace(
+        r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+        r#"{"gene":"CYP2D6","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#,
+    );
+    let dir = folder_with(name, &sections, cyp2d6);
+    if let Some(row) = consensus {
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            format!("Gene\tResult\tOutside_call\tReason\tEvidence\n{row}\n"),
+        )
+        .unwrap();
+    }
+    let report = r#"{"genes":{
+            "CYP2C19":{"sourceDiplotypes":[{"label":"*38/*38","phenotypes":["Normal Metabolizer"]}]},
+            "CYP2D6":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}
+        },"drugs":{"CPIC Guideline Annotation":{"amitriptyline":{
+            "guidelines":[{"annotations":[{"classification":"Strong",
+                "drugRecommendation":"Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal.",
+                "phenotypes":{"CYP2C19":"Normal Metabolizer","CYP2D6":"Normal Metabolizer"},
+                "genotypes":[{"diplotypes":[
+                    {"gene":"CYP2C19","label":"*38/*38"},{"gene":"CYP2D6","label":"*1/*1"}]}]}]}]
+        }}}}"#;
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+/// The saved CYP2D6 block of a sample whose two read-level callers agree on
+/// *1/*1, with step 36's hand-over to PharmCAT `passed` or not.
+fn cyp2d6_agreed(passed: bool) -> String {
+    format!(
+        r#"{{"calls":{{"PharmCAT":"*1/*1","pypgx":"*1/*1","Cyrius":"*1/*1"}},"agree":true,
+        "consensus":{{"result":"*1/*1","passed_to_pharmcat":{passed},"reason":"pypgx and Cyrius agree"}}}}"#
+    )
+}
+
+#[test]
+fn a_combined_recommendation_is_left_out_while_the_other_genes_outside_call_is_stale() {
+    let passed = "CYP2D6\t*1/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let guidance_note = |b: &Built| {
+        let c19 = fact(b, "pgx", "CYP2C19")[0];
+        assert!(get(c19, &["drug_guidance"]).is_none(), "{c19:?}");
+        arr(c19, "limitations")
+            .iter()
+            .find_map(|note| match note {
+                Value::Str(n) if n.contains("amitriptyline is for a combined genotype") => {
+                    Some(n.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no combined-genotype note: {c19:?}"))
+    };
+    // Step 36 ran again and now withholds CYP2D6; PharmCAT's report and the
+    // saved step 27 row still hold the old outside call.
+    let b = amitriptyline_export(
+        "amitriptyline-withheld-now",
+        &cyp2d6_agreed(true),
+        Some("CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius"),
+    );
+    assert!(
+        guidance_note(&b)
+            .contains("depends on CYP2D6, whose outside call is not the one step 36 now passes on"),
+        "{:?}",
+        guidance_note(&b)
+    );
+    // The saved summary has step 36 withholding CYP2D6, so nothing stands
+    // behind the outside call PharmCAT's report holds.
+    let b = amitriptyline_export(
+        "amitriptyline-withheld-saved",
+        &cyp2d6_agreed(false),
+        Some(passed),
+    );
+    assert!(
+        guidance_note(&b).contains(
+            "depends on CYP2D6, whose outside call is not the agreed, passed-on call the saved summary holds"
+        ),
+        "{:?}",
+        guidance_note(&b)
+    );
+    // No step 36 table at all: the outside call cannot be checked.
+    let b = amitriptyline_export("amitriptyline-no-table", &cyp2d6_agreed(true), None);
+    assert!(
+        guidance_note(&b).contains(
+            "depends on CYP2D6, whose outside call cannot be checked: step 36's consensus table is missing or unreadable"
+        ),
+        "{:?}",
+        guidance_note(&b)
+    );
+    // The control: step 36 passes *1/*1 on and the saved summary agrees.
+    let b = amitriptyline_export("amitriptyline-verified", &cyp2d6_agreed(true), Some(passed));
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    let rows = arr(c19, "drug_guidance");
+    assert_eq!(rows.len(), 1, "{c19:?}");
+    assert_eq!(
+        st(&rows[0], &["recommendation"]),
+        "Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal."
+    );
+}
+
+const HLA_PAIR: &str = r#""HLA-B*07:02:01","HLA-B*58:01:01""#;
+
+/// The joint CYP2C9 and HLA-B recommendation. The HLA summary read
+/// `saved`, while `live` is the current step 36 table.
+fn phenytoin_export(
+    name: &str,
+    saved: &str,
+    live: &str,
+    alleles: &str,
+    comparison: Option<&str>,
+) -> Built {
+    let table = |row: &str| format!("Gene\tResult\tOutside_call\tReason\tEvidence\n{row}\n");
+    let comparison = comparison.map_or(String::new(), |agree| {
+        format!(r#""optitype":{{"genes":[{{"gene":"HLA-B","agree":"{agree}","optitype":"*07:02/*58:01"}}]}},"#)
+    });
+    let sections = full_sections()
+        .replace(HLA_PAIR, alleles)
+        .replace(
+            r#"{"gene":"CYP2C19","diplotype":"*38/*38""#,
+            r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"},{"gene":"CYP2C19","diplotype":"*38/*38""#,
+        )
+        .replace(
+            r#"{"gene":"HLA-B","diplotype":"*57:01/*58:01""#,
+            r#"{"gene":"HLA-B","diplotype":"*07:02/*58:01""#,
+        )
+        .replace(
+            r#""data":{"loci":["#,
+            &format!(
+                r#""data":{{"step36_sha256":"{}",{comparison}"loci":["#,
+                sha256_hex(table(saved).as_bytes())
+            ),
+        );
+    let dir = folder(name, &sections);
+    std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        table(live),
+    )
+    .unwrap();
+    let report = r#"{"genes":{
+            "CYP2C9":{"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]},
+            "HLA-B":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*07:02/*58:01","phenotypes":["HLA-B*15:02 negative"]}]}
+        },"drugs":{"CPIC Guideline Annotation":{"phenytoin":{
+            "guidelines":[{"annotations":[{"classification":"Strong",
+                "drugRecommendation":"Synthetic joint recommendation for CYP2C9 normal and HLA-B*15:02 negative.",
+                "phenotypes":{"CYP2C9":"Normal Metabolizer","HLA-B":"HLA-B*15:02 negative"},
+                "genotypes":[{"diplotypes":[
+                    {"gene":"CYP2C9","label":"*1/*1"},{"gene":"HLA-B","label":"*07:02/*58:01"}]}]}]}]
+        }}}}"#;
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn a_combined_recommendation_is_left_out_while_the_saved_hla_summary_read_another_step36_run() {
+    let now = "HLA-B\t*07:02/*58:01\tyes\tT1K (step 08)\tT1K";
+    let before = "HLA-B\t*07:02/*58:01\tyes\tT1K and OptiType (step 08), which agree at two fields\tT1K, OptiType";
+    // Step 36 passes the same pair on, but from another run than the one
+    // the saved HLA summary read: the primary HLA fact would be left out,
+    // so the co-gene must not stand behind CYP2C9's recommendation either.
+    let b = phenytoin_export("phenytoin-other-run", before, now, HLA_PAIR, None);
+    let c9 = fact(&b, "pgx", "CYP2C9")[0];
+    assert!(get(c9, &["drug_guidance"]).is_none(), "{c9:?}");
+    assert!(
+        arr(c9, "limitations").iter().any(|note| matches!(note,
+            Value::Str(n) if n.contains("phenytoin is for a combined genotype and also depends on HLA-B, whose outside call comes from a step 36 run other than the one the saved HLA summary read"))),
+        "{c9:?}"
+    );
+    // The control: the saved summary read the table step 36 holds now.
+    let b = phenytoin_export("phenytoin-same-run", now, now, HLA_PAIR, None);
+    let c9 = fact(&b, "pgx", "CYP2C9")[0];
+    let rows = arr(c9, "drug_guidance");
+    assert_eq!(rows.len(), 1, "{c9:?}");
+    assert_eq!(
+        st(&rows[0], &["recommendation"]),
+        "Synthetic joint recommendation for CYP2C9 normal and HLA-B*15:02 negative."
+    );
+}
+
+#[test]
+fn combined_guidance_needs_a_complete_matching_hla_diplotype() {
+    let now = "HLA-B\t*07:02/*58:01\tyes\tT1K (step 08)\tT1K";
+    for (case, alleles, reason) in [
+        (
+            "hla-single-cogene",
+            r#""HLA-B*07:02:01""#,
+            "T1K did not resolve two alleles",
+        ),
+        ("empty", "", "T1K did not resolve two alleles"),
+        (
+            "mismatch",
+            r#""HLA-B*07:02:01","HLA-B*15:02:01""#,
+            "step 36 disagrees with the saved T1K alleles",
+        ),
+    ] {
+        let b = phenytoin_export(case, now, now, alleles, None);
+        let c9 = fact(&b, "pgx", "CYP2C9")[0];
+        assert!(get(c9, &["drug_guidance"]).is_none());
+        assert!(arr(c9, "limitations").iter().any(|note| matches!(note,
+            Value::Str(n) if n.contains("phenytoin is for a combined genotype and also depends on HLA-B") && n.contains(reason))));
+    }
+    let b = phenytoin_export("disagreement", now, now, HLA_PAIR, Some("no"));
+    let c9 = fact(&b, "pgx", "CYP2C9")[0];
+    assert!(get(c9, &["drug_guidance"]).is_none());
+    assert!(arr(c9, "limitations").iter().any(|note| matches!(note,
+        Value::Str(n) if n.contains("T1K and OptiType disagree"))));
+    let b = phenytoin_export("pair", now, now, HLA_PAIR, None);
+    assert_eq!(arr(fact(&b, "pgx", "CYP2C9")[0], "drug_guidance").len(), 1);
+}
+
+#[test]
+fn non_applicable_unverified_outside_cogene_does_not_hold_guidance() {
+    // An annotation under CYP2C9 that lists an undetermined HLA-B outside call
+    // with no applicable implication ("HLA-B: n/a") is NOT held even when
+    // step 36 withholds HLA-B. When HLA-B has an applicable implication, the
+    // unverified outside call DOES hold CYP2C9's guidance.
+    let run_case = |name: &str, hla_b_impl: &str| {
+        let sections = full_sections().replace(
+            r#"{"gene":"CYP3A4","#,
+            r#"{"gene":"CYP2C9","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"},{"gene":"CYP3A4","#,
+        );
+        let dir = folder(name, &sections);
+        let report = format!(
+            r#"{{"pharmcatVersion":"3.4.0","genes":{{
+                "CYP2C9":{{"callSource":"MATCHER","sourceDiplotypes":[{{
+                    "allele1":{{"name":"*1"}},"allele2":{{"name":"*3"}},
+                    "label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}}]}},
+                "HLA-B":{{"callSource":"OUTSIDE","sourceDiplotypes":[{{
+                    "allele1":{{"name":"*07:02"}},"allele2":{{"name":"*58:01"}},
+                    "label":"*07:02/*58:01","phenotypes":["HLA-B*58:01 positive"]}}]}}
+            }},"drugs":{{"CPIC Guideline Annotation":{{"phenytoin":{{"name":"phenytoin",
+                "guidelines":[{{"annotations":[{{"classification":"Strong",
+                    "drugRecommendation":"Reduce phenytoin maintenance dose.",
+                    "implications":["CYP2C9: Decreased function","{hla_b_impl}"],
+                    "phenotypes":{{"CYP2C9":"Intermediate Metabolizer"}},
+                    "genotypes":[{{"diplotypes":[
+                        {{"gene":"CYP2C9","label":"*1/*3"}},
+                        {{"gene":"HLA-B","label":"Unknown/Unknown"}}]}}]}}]}}]}}}}}}}}"#
+        );
+        std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), &report).unwrap();
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            "Gene	Result	Outside_call	Reason	Evidence
+HLA-B	indeterminate	no	withheld	T1K
+",
+        )
+        .unwrap();
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+
+    let non_app = run_case("non-app-outside", "HLA-B: n/a");
+    let f = fact(&non_app, "pgx", "CYP2C9")[0];
+    assert!(
+        arr(f, "drug_guidance")
+            .iter()
+            .any(|g| st(g, &["drug"]) == "phenytoin"),
+        "non-applicable unverified HLA-B should not hold phenytoin: {f:?}"
+    );
+
+    let app = run_case("app-outside", "HLA-B: Increased risk");
+    let f = fact(&app, "pgx", "CYP2C9")[0];
+    assert!(
+        get(f, &["drug_guidance"]).is_none(),
+        "applicable unverified HLA-B must hold phenytoin: {f:?}"
+    );
+    assert!(
+        arr(f, "limitations").iter().any(|l| matches!(
+            l,
+            Value::Str(s) if s.contains("HLA-B") && s.contains("outside call")
+        )),
+        "expected limitation naming HLA-B outside call: {f:?}"
+    );
+}
