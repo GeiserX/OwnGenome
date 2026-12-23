@@ -1148,6 +1148,9 @@ pub struct Source {
     pub check: String,
     pub value: String,
     pub bytes: Option<u64>,
+    /// A family's size file by file, in the order of `parts`, when the table
+    /// gives one for each; else empty, and `bytes` is shared out equally.
+    pub part_bytes: Vec<u64>,
     pub licence: String,
     /// For a raw download, the files of the install it feeds (`{part}` for a
     /// family's member): when they are all there, the install is done and
@@ -1236,14 +1239,20 @@ impl Sources {
                     "{TABLE}:{n}: {{part}} in the path or URL goes with a parts list, and only with one"
                 ));
             }
-            let bytes = if f[8].is_empty() {
-                None
-            } else {
-                Some(
-                    f[8].parse()
-                        .map_err(|_| format!("{TABLE}:{n}: bytes '{}' is not a number", f[8]))?,
-                )
-            };
+            let sizes: Vec<u64> = f[8]
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .map_err(|_| format!("{TABLE}:{n}: bytes '{}' is not a number", f[8]))?;
+            if sizes.len() > 1 && sizes.len() != parts.len() {
+                return Err(format!(
+                    "{TABLE}:{n}: {} sizes in bytes for {} parts",
+                    sizes.len(),
+                    parts.len()
+                ));
+            }
+            let bytes = (!sizes.is_empty()).then(|| sizes.iter().sum());
+            let part_bytes = if sizes.len() > 1 { sizes } else { vec![] };
             if f[3].is_empty() || f[3].starts_with('/') || f[3].split('/').any(|p| p == "..") {
                 return Err(format!(
                     "{TABLE}:{n}: path '{}' must be relative, inside GENOME_DIR",
@@ -1301,6 +1310,7 @@ impl Sources {
                 check: f[6].to_owned(),
                 value: f[7].to_owned(),
                 bytes,
+                part_bytes,
                 licence: f[9].to_owned(),
                 installed,
                 line: n,
