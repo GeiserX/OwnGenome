@@ -180,6 +180,25 @@ fn live_mt_haplogroup_card_says_it_follows_one_line_only() {
     );
 }
 
+/// The live ROH card of an array run keeps the band and carries the array
+/// mark, as both reports do.
+#[test]
+fn live_roh_card_of_an_array_shows_the_array_mark_beside_its_band() {
+    let roh = card_json(
+        r#""roh": {"state": "ok", "title": "Runs of homozygosity", "source": "vcf/TEST_roh.txt",
+          "partial": "partial: genotyping array, only its preselected sites were typed", "data": {
+            "segments": 2, "total_mb": 3.0, "largest_mb": 1.6, "autosomal_over_5mb": [],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 8.0, "f_roh": 0.0030, "relationship": "a synthetic band", "upd_flag": null}}"#,
+        "roh",
+    );
+    assert!(roh.contains("nearest: a synthetic band"), "{roh}");
+    assert!(
+        roh.contains("partial: genotyping array, only its preselected sites were typed"),
+        "{roh}"
+    );
+}
+
 #[test]
 fn live_roh_and_mito_cards_show_scope_upd_and_flags() {
     let roh = card_json(

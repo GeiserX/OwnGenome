@@ -174,8 +174,10 @@ pub struct Flag {
 /// the level of parents related as first cousins or closer. Both raise the
 /// chance of a recessive condition, and a UPD over an imprinted region can
 /// cause an imprinting disorder (ACMG, Genet Med 2020;22:1133 and
-/// 2013;15:150). Empty when the step did not run.
-pub fn clinical_flags(d: &Section<'_>) -> Result<Vec<Flag>, Malformed> {
+/// 2013;15:150). `mark` is the scope mark of the ROH result: the line on the
+/// parents carries it, as its band does in this block. Empty when the step
+/// did not run.
+pub fn clinical_flags(d: &Section<'_>, mark: Option<&str>) -> Result<Vec<Flag>, Malformed> {
     let mut out = Vec::new();
     if !d.state.ran() {
         return Ok(out);
@@ -203,7 +205,8 @@ pub fn clinical_flags(d: &Section<'_>) -> Result<Vec<Flag>, Malformed> {
                 badge: "parents related as first cousins or closer".to_owned(),
                 line: format!(
                     "Runs of homozygosity at the level expected for parents related as {band}: \
-                     a higher chance of a recessive condition"
+                     a higher chance of a recessive condition{}",
+                    mark.map_or_else(String::new, |m| format!(" ({m})"))
                 ),
             });
         }
@@ -293,7 +296,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             ),
             stat("Autosomal ROH > 5 MB", long.len().to_string()),
         ];
-        for f in clinical_flags(&d)? {
+        for f in clinical_flags(&d, None)? {
             card.body.push(Line::Stat(
                 "To discuss with a doctor".to_owned(),
                 Inline::Badge(f.badge, Colour::Red),
