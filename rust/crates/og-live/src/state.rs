@@ -440,7 +440,10 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         }
         "carrier" => (
             Some(first(sec::carrier::lines(&d)?)?),
-            flag("carriers") || flag("hom_or_hemizygous") || flag("uncertain"),
+            flag("carriers")
+                || flag("x_dominant_het")
+                || flag("hom_or_hemizygous")
+                || flag("uncertain"),
         ),
         "couple" => (
             with_note(&sec::couple::lines(&d)?, COUPLE_NOTE),
@@ -1522,6 +1525,24 @@ mod tests {
             )
         );
         assert_eq!(tone, "info");
+    }
+
+    #[test]
+    fn a_saved_x_linked_dominant_row_in_carriers_is_not_counted_in_the_headline() {
+        // A summary written before `x_dominant_het` holds the heterozygous
+        // PHEX call in `carriers`: the headline counts it apart.
+        let phex = r#"{"gene": "PHEX", "condition": "Hypophosphatemic rickets", "inheritance": "XLD",
+            "variant": "chrX:22100000 A>T", "genotype": "het", "significance": "Pathogenic",
+            "gq": 50, "dp": 30, "low_confidence": false}"#;
+        let h = carrier_headline(&format!(
+            r#"{{"genes_on_list": 3, "carriers": [{phex}], "hom_or_hemizygous": [], "set_aside": []}}"#
+        ));
+        assert_eq!(h.1, "attention", "{}", h.0);
+        assert!(
+            h.0.contains("0 finding(s), 1 in an X-linked dominant gene"),
+            "{}",
+            h.0
+        );
     }
 
     #[test]
