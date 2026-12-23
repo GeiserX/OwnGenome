@@ -48,6 +48,9 @@
     if (!known.length && c.state !== 'missing' && !replay) { return 'show'; }
     return 'notrun';
   }
+  // A card whose step ended but whose result could not be read. It still shows, with its reason, but it assessed nothing.
+  function unread(c) { return gate(c) === 'show' && c.state === 'failed'; }
+  function unreadText(cs) { return 'Not assessed in this run: ' + cs.map(function (c) { return c.title; }).join(', ') + ' could not be read.'; }
   function pending(g) { return g === 'waiting' || g === 'running'; }
   function stepWords(c) {
     var by = stepsBy();
@@ -401,7 +404,7 @@
       if (c.image) { add(text, el('img', { 'class': 'plot', src: c.image.src, alt: c.image.alt })); }
       var tb = U.table(c.table);
       var lines = c.lines || [];
-      if (tb) { add(text, tb); } else if (c.empty_text) { add(text, el('p', { 'class': 'empty' }, c.empty_text)); }
+      if (tb) { add(text, tb); } else if (c.empty_text && c.state !== 'failed') { add(text, el('p', { 'class': 'empty' }, c.empty_text)); }
       add(text, lineList(lines));
       if (c.hidden) {
         // APOE and the like: behind their warning, opened on purpose.
@@ -657,7 +660,11 @@
           // Silence is an all-clear only for what a card that ran assessed: with no such card the section
           // says it was not assessed, and names the steps that failed.
           var mine = sec.n === 1 || sec.n === 4 ? clinicalCards() : cs;
-          var names = mine.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
+          var names = mine.filter(function (c) { return gate(c) === 'show' && !unread(c) && !c.unassessed; }).map(function (c) { return c.title; });
+          // What ran and still assessed nothing: a result not read, or calls that no step classified (og-live results).
+          var bad = mine.filter(unread);
+          var gaps = (bad.length ? [unreadText(bad)] : []).concat(mine.filter(function (c) { return gate(c) === 'show' && !unread(c) && c.unassessed; })
+            .map(function (c) { return c.title + ': ' + c.unassessed + '.'; }));
           if (names.length) {
             add(body, el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR));
             // The list of steps folds: every clinical card can name itself in section 1 and 4, and an open
@@ -668,10 +675,13 @@
             add(body, which);
           } else {
             var failed = mine.filter(function (c) { return gate(c) === 'failed'; }).map(function (c) { return c.title; });
-            add(body, el('p', { 'class': 'notassessed' }, 'Not assessed in this run: ' + (failed.length
-              ? 'the step of ' + failed.join(', ') + ' failed, and the step timeline says why.'
-              : 'no step that can add a finding here ran or wrote a result.')));
+            if (failed.length || !gaps.length) {
+              add(body, el('p', { 'class': 'notassessed' }, 'Not assessed in this run: ' + (failed.length
+                ? 'the step of ' + failed.join(', ') + ' failed, and the step timeline says why.'
+                : 'no step that can add a finding here ran or wrote a result.')));
+            }
           }
+          gaps.forEach(function (t) { add(body, el('p', { 'class': 'notassessed' }, t)); });
         }
       }
     }
@@ -736,7 +746,7 @@
   // One line for a card: what it found, or why it has nothing to show yet.
   function cardLine(c) {
     var g = gate(c);
-    return g === 'show' ? (c.headline || ((c.facts || [])[0] ? c.facts[0][0] + ': ' + c.facts[0][1] : NOT_ALL_CLEAR))
+    return unread(c) ? unreadText([c]) : g === 'show' ? (c.headline || ((c.facts || [])[0] ? c.facts[0][0] + ': ' + c.facts[0][1] : NOT_ALL_CLEAR))
       : pending(g) ? 'Waiting for ' + stepWords(c) + '.' : g === 'failed' ? 'Not assessed: its step failed.' : 'Not assessed in this run.';
   }
   // A card the report flags that has no finding of its own: on a phone it is the only place that flag
