@@ -620,7 +620,9 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
     );
     assert_eq!(state_of(&grp, "B*27"), "present");
     assert_eq!(state_of(&grp, "B*57:01"), "uncertain");
-    assert_eq!(state_of(&grp, "C*06:02"), "not_determined");
+    // C*06:02 has quality 0 and C*07:01 quality 40: the good allele does
+    // not carry C*06:02 and the weak one leaves it open.
+    assert_eq!(state_of(&grp, "C*06:02"), "uncertain");
     assert_eq!(state_of(&grp, "DQB1*06:02"), "not_determined");
     let _ = fs::remove_dir_all(work);
 }
@@ -666,6 +668,32 @@ fn a_b27_row_names_its_subtype_and_qualifies_b27_06_and_b27_09() {
             "B*27 present (B*27:05, B*27:06): {cite}; B*27:06 showed little or no association with ankylosing spondylitis in the populations studied (L\u{f3}pez-Larrea 1995, Tissue Antigens)"
         )
     );
+    // Beside a partner of quality 0, or with no second allele reported, the
+    // caveat stays, but it must not read as an all-clear: the line says the
+    // other allele could be an associated subtype. The weak partner's own
+    // subtype is not named.
+    for (name, allele, partner) in [
+        ("b2709-weak", "B*27:09:01", Some(("B*27:05:02", 0))),
+        ("b2706-weak", "B*27:06:01", Some(("B*08:01:01", 0))),
+        ("b2709-one", "B*27:09:01", None),
+    ] {
+        let json = hla_summary(&work, name, &[("HLA-B", allele, 40, partner)]);
+        assert_eq!(schema_errors(&json), Vec::<String>::new());
+        let subtype = &allele[..7];
+        let (txt, page) = reports(&json);
+        let line = txt
+            .lines()
+            .find(|l| l.contains("B*27 present"))
+            .expect("a B*27 line");
+        assert!(
+            line.contains(&format!("({subtype})"))
+                && line.contains(&format!("{subtype} showed little or no association")),
+            "{name}: {line}"
+        );
+        let open = "; the other HLA-B allele is unresolved and could be an associated B*27 subtype";
+        assert!(line.contains(open), "{name}: {line}");
+        assert!(page.contains(open), "{name}: HTML");
+    }
     let _ = fs::remove_dir_all(work);
 }
 
@@ -679,6 +707,59 @@ fn one_t1k_allele_of_hla_b_says_why_it_is_not_passed_to_pharmcat() {
         "; T1K reports one allele: homozygous or a missing second copy, not passed to PharmCAT";
     assert!(txt.contains(want), "{txt}");
     assert!(page.contains(want), "HTML");
+    let _ = fs::remove_dir_all(work);
+}
+
+#[test]
+fn a_good_risk_allele_stays_present_beside_a_low_confidence_partner() {
+    // T1K typed B*57:01:01 with quality 60 and the other HLA-B allele with
+    // quality 0. T1K's authors say to ignore the weak allele, not the gene,
+    // and one copy of B*57:01 is enough to be positive: the row is
+    // present, naming the weak partner. HLA-B stays withheld from PharmCAT.
+    let work = scratch("weak-partner");
+    let weak = hla_summary(
+        &work,
+        "weak-partner",
+        &[("HLA-B", "B*57:01:01", 60, Some(("B*07:02:01", 0)))],
+    );
+    assert_eq!(state_of(&weak, "B*57:01"), "present");
+    assert_eq!(
+        reason_of(&weak, "B*57:01"),
+        "other HLA-B allele low confidence (T1K quality 0)"
+    );
+    // A good allele that is not the group leaves it uncertain, not absent.
+    assert_eq!(state_of(&weak, "B*58:01"), "uncertain");
+    assert_eq!(
+        reason_of(&weak, "B*58:01"),
+        "other HLA-B allele low confidence (T1K quality 0)"
+    );
+    // The reason gives the weak partner's own quality, here below 0.
+    let negative = hla_summary(
+        &work,
+        "weak-negative",
+        &[("HLA-B", "B*57:01:01", 60, Some(("B*07:02:01", -1)))],
+    );
+    assert_eq!(state_of(&negative, "B*57:01"), "present");
+    assert_eq!(
+        reason_of(&negative, "B*57:01"),
+        "other HLA-B allele low confidence (T1K quality -1)"
+    );
+    // Both alleles weak: nothing to judge on, still not determined.
+    let none = hla_summary(
+        &work,
+        "weak-both",
+        &[("HLA-B", "B*57:01:01", 0, Some(("B*07:02:01", 0)))],
+    );
+    assert_eq!(state_of(&none, "B*57:01"), "not_determined");
+    let v = loads(&weak).expect("json");
+    let Value::Array(loci) = at(&v, &["sections", "hla", "data", "loci"]) else {
+        panic!("no loci");
+    };
+    let b = loci
+        .iter()
+        .find(|l| s(at(l, &["gene"])) == "HLA-B")
+        .expect("HLA-B");
+    assert_eq!(at(b, &["withheld_from_pharmcat"]), &Value::Bool(true));
     let _ = fs::remove_dir_all(work);
 }
 
