@@ -163,6 +163,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             out.fact("Consensus SVs (2+ callers)", cell(val(sv, "consensus")));
             out.fact("AnnotSV class 4 and 5", cell(val(a, "count")));
+            // Only AnnotSV can add a finding here: without its result the
+            // person page must not name this card as assessed (person.js).
+            if !summary.section("annotsv").state.ran() {
+                out.extra(
+                    "unassessed",
+                    s("called, not classified (AnnotSV has no result)"),
+                );
+            }
             let mut rows = Vec::new();
             for x in array(a, "rows")? {
                 object_row(x)?;

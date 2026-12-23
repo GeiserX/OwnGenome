@@ -677,6 +677,42 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
     }
 }
 
+/// Only AnnotSV (step 05) can add a structural-variant finding, so without
+/// its result the card says that the calls were not classified. A caller that
+/// did not run changes nothing.
+#[test]
+fn structural_variants_without_an_annotsv_result_are_marked_unassessed() {
+    let work = Work::new("journal-sv-unassessed");
+    let marked = |annotsv: &str| {
+        let input = format!(
+            r#"{{"sections":{{"manta":{{"state":"ok","data":{{"total":9,"pass":7}}}}{annotsv}}}}}"#
+        );
+        let doc = results(&summary(&work, &input), &[]);
+        let Value::Object(fields) = card(&doc, "structural-variants") else {
+            panic!("the card is not an object");
+        };
+        fields.get("unassessed").map(|t| text(t).to_owned())
+    };
+    for without in [
+        "",
+        r#","annotsv":{"state":"missing","data":{}}"#,
+        r#","annotsv":{"state":"failed","note":"invented failure","data":{}}"#,
+        r#","annotsv":{"state":"unreadable","note":"invented reason","data":{}}"#,
+    ] {
+        assert_eq!(
+            marked(without).as_deref(),
+            Some("called, not classified (AnnotSV has no result)"),
+            "{without}"
+        );
+    }
+    for with in [
+        r#","annotsv":{"state":"ok","data":{"count":0,"rows":[]}}"#,
+        r#","annotsv":{"state":"stale","data":{"count":0,"rows":[]}}"#,
+    ] {
+        assert_eq!(marked(with), None, "{with}");
+    }
+}
+
 #[test]
 fn apoe_text_stays_behind_its_warning() {
     let work = Work::new("journal-apoe");

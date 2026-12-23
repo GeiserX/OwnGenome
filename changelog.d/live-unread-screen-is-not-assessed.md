@@ -1,0 +1,1 @@
+- The person page of the live site no longer names a screen as assessed when its result could not be read, and the ClinVar card no longer says "No P/LP match" beside its read error. Structural variants that were called but not classified, because AnnotSV has no result, are named as not classified instead of assessed.

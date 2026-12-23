@@ -12,6 +12,10 @@
 //   5. The ClinVar screen ran and its card moved to section 4 with a review finding: an empty section 1
 //      still says no finding and names the screen.
 //   6. Its card moved to section 1 with a finding to act on: an empty section 4 says the same.
+//   7. A step ended but its result cannot be read (card state failed): its card is not named as assessed, alone
+//      or beside cards that were read, and does not say "No P/LP match" beside its read error.
+//   8. Structural variants were called (step 04) but AnnotSV (step 05) failed or was skipped: the card is not
+//      named as assessed. With AnnotSV read it is, and its class 4 row shows as a finding.
 //
 // Run: node tests/live/person_unrun_section.js [DIR], DIR holding assets/live (default: this repo).
 'use strict';
@@ -126,6 +130,25 @@ function results(pgxState, clinvarSection) {
     journal, findings: [], levels: {}, lead: [] };
 }
 
+// A run whose clinical cards are the given ones, all in section 8, with the findings given in section 4.
+function clinical(cards, findings) {
+  const doc = results('missing');
+  doc.chapters[0].sections = cards;
+  doc.journal[7].cards = cards.map((c) => c.id);
+  doc.findings = findings || [];
+  doc.journal[3].findings = doc.findings.map((f) => f.id);
+  return doc;
+}
+const NOTE = 'ClinVar screen: could not be read: invented reason';
+const UNREAD = { id: 'clinvar', chapter: 'clinical', title: 'ClinVar screen and hits', steps: ['06'], state: 'failed', level: 'review',
+  attention: true, notes: [NOTE], empty_text: 'No P/LP match in this ClinVar file at the call floor.' };
+const CPSR = { id: 'cpsr', chapter: 'clinical', title: 'CPSR', steps: ['17'], state: 'ran', headline: 'Invented.' };
+const SV = (extra) => Object.assign({ id: 'structural-variants', chapter: 'clinical', title: 'Structural variants', steps: ['04', '05'],
+  state: 'ran', headline: 'Invented.' }, extra);
+const UNREAD_TEXT = 'Not assessed in this run: ClinVar screen and hits could not be read.';
+const SV_TEXT = 'Structural variants: called, not classified (AnnotSV has no result).';
+const assessed = (text) => (/Assessed: ([^.]*)\./.exec(text) || ['', ''])[1];
+
 (async () => {
   // 1. ClinVar-only: the medicine card was never made (no step 30 in the run).
   let win = await load(results('missing'), [[23, 'done']]);
@@ -157,6 +180,45 @@ function results(pgxState, clinvarSection) {
   const s4 = section(win, 4);
   check('ClinVar card moved to section 1: section 4 says no finding and names the screen',
     s4.indexOf(CLEAR) >= 0 && /Assessed: ClinVar screen/.test(s4) && !/Not assessed/.test(s4), s4);
+  // 7. The step ended, its result cannot be read.
+  win = await load(clinical([UNREAD]), [['06', 'done']]);
+  s1 = section(win, 1);
+  check('unread ClinVar screen alone: section 1 does not say no finding', s1.indexOf(CLEAR) < 0 && !assessed(s1), s1);
+  check('unread ClinVar screen alone: section 1 says it could not be read', s1.indexOf(UNREAD_TEXT) >= 0, s1);
+  let s8 = section(win, 8);
+  check('unread ClinVar screen: its card keeps the reason', s8.indexOf(NOTE) >= 0, s8);
+  check('unread ClinVar screen: its card does not say no P/LP match, nor its line no finding',
+    s8.indexOf('No P/LP match') < 0 && s8.indexOf(CLEAR) < 0, s8);
+  win = await load(clinical([UNREAD, CPSR]), [['06', 'done'], ['17', 'done']]);
+  for (const n of [1, 4]) {
+    const t = section(win, n);
+    check('unread ClinVar screen beside CPSR: section ' + n + ' names CPSR alone as assessed',
+      t.indexOf(CLEAR) >= 0 && assessed(t) === 'CPSR', t);
+    check('unread ClinVar screen beside CPSR: section ' + n + ' says it could not be read', t.indexOf(UNREAD_TEXT) >= 0, t);
+  }
+  win = await load(clinical([Object.assign({}, UNREAD, { state: 'ran', notes: [], attention: false }), CPSR]), [['06', 'done'], ['17', 'done']]);
+  check('control, ClinVar screen read: its card says no P/LP match', section(win, 8).indexOf('No P/LP match') >= 0, section(win, 8));
+  check('control, ClinVar screen read: section 1 names both', assessed(section(win, 1)) === 'ClinVar screen and hits, CPSR', section(win, 1));
+  // 8. Structural variants without and with an AnnotSV result.
+  const noClass = 'called, not classified (AnnotSV has no result)';
+  for (const [how, state] of [['failed', 'part'], ['skipped', 'incomplete']]) {
+    win = await load(clinical([SV({ state, unassessed: noClass })]), [['04', 'done'], ['05', how]]);
+    for (const n of [1, 4]) {
+      const t = section(win, n);
+      check('AnnotSV ' + how + ': section ' + n + ' does not name structural variants as assessed',
+        t.indexOf(CLEAR) < 0 && !assessed(t) && t.indexOf(SV_TEXT) >= 0, t);
+    }
+    win = await load(clinical([SV({ state, unassessed: noClass }), CPSR]), [['04', 'done'], ['05', how], ['17', 'done']]);
+    s1 = section(win, 1);
+    check('AnnotSV ' + how + ' beside CPSR: section 1 names CPSR alone as assessed', assessed(s1) === 'CPSR' && s1.indexOf(SV_TEXT) >= 0, s1);
+  }
+  win = await load(clinical([SV({ state: 'incomplete' })]), [['04', 'done'], ['05', 'done']]);
+  s1 = section(win, 1);
+  check('control, AnnotSV read with no row and one caller missing: structural variants are assessed',
+    s1.indexOf(CLEAR) >= 0 && assessed(s1) === 'Structural variants', s1);
+  win = await load(clinical([SV({})], [{ id: 'f1', card: 'structural-variants', level: 'review', title: 'Invented class 4 deletion', evidence: [] }]),
+    [['04', 'done'], ['05', 'done']]);
+  check('control, AnnotSV with one class 4 row: section 4 shows it', section(win, 4).indexOf('Invented class 4 deletion') >= 0, section(win, 4));
   console.log(fails ? fails + ' check(s) failed' : 'All checks passed.');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });
