@@ -581,13 +581,20 @@ pub fn opt_f(x: Option<f64>) -> Value {
 /// A row key of a cDNA check table: chrom and the alleles may be missing.
 pub type CdnaKey = (Option<String>, i128, Option<String>, Option<String>);
 
-/// `clinvar_cdna_checks`: the read check of each row, keyed by variant.
+/// `clinvar_cdna_checks`: the read check of each variant. Of two rows of one
+/// variant the more doubtful one counts, as in [`CdnaCheck`], with its own read
+/// counts.
 pub fn cdna_checks(path: &str) -> Result<HashMap<CdnaKey, Value>, String> {
     let rows = text::rows(path).map_err(|e| match e {
         ReadError::Os(_) => e.unreadable(path),
         ReadError::Other(n) => n,
     })?;
-    let mut out = HashMap::new();
+    let doubt = |check: &Value| match check_word(check) {
+        Some("clear") => 0,
+        Some("flagged") => 2,
+        _ => 1,
+    };
+    let mut out: HashMap<CdnaKey, Value> = HashMap::new();
     for r in &rows {
         let Some(pos) = digits(text::cell(r, "pos")) else {
             continue;
@@ -602,21 +609,22 @@ pub fn cdna_checks(path: &str) -> Result<HashMap<CdnaKey, Value>, String> {
             )
         };
         let n = |k: &str| opt_int(digits(text::cell(r, k)));
-        out.insert(
-            (c("chrom"), pos, c("ref"), c("alt")),
-            obj([
-                ("check", or("cdna_check", "not_checked")),
-                ("note", or("cdna_note", "")),
-                ("alt_reads", n("alt_reads")),
-                ("alt_clipped", n("alt_clipped")),
-                ("ref_reads", n("ref_reads")),
-                ("ref_clipped", n("ref_clipped")),
-                (
-                    "construct",
-                    opt_s(text::cell(r, "construct_site").filter(|v| !v.is_empty())),
-                ),
-            ]),
-        );
+        let key = (c("chrom"), pos, c("ref"), c("alt"));
+        let check = obj([
+            ("check", or("cdna_check", "not_checked")),
+            ("note", or("cdna_note", "")),
+            ("alt_reads", n("alt_reads")),
+            ("alt_clipped", n("alt_clipped")),
+            ("ref_reads", n("ref_reads")),
+            ("ref_clipped", n("ref_clipped")),
+            (
+                "construct",
+                opt_s(text::cell(r, "construct_site").filter(|v| !v.is_empty())),
+            ),
+        ]);
+        if out.get(&key).is_none_or(|old| doubt(old) < doubt(&check)) {
+            out.insert(key, check);
+        }
     }
     Ok(out)
 }
@@ -645,7 +653,9 @@ pub(super) fn with_cdna_flags(
         let mut marks = Vec::new();
         if state == Cdna::Flagged {
             // The read counts go with the mark, so the hold can give them.
-            let check = table.get(&cdna_key(&r[0], pos, &r[3], &r[4]));
+            let check = table
+                .get(&cdna_key(&r[0], pos, &r[3], &r[4]))
+                .filter(|c| check_word(c) == Some("flagged"));
             let count = |k: &str| match check {
                 Some(Value::Object(m)) => match m.get(k) {
                     Some(Value::Int(n)) => n.to_string(),
@@ -1183,9 +1193,16 @@ impl ClinVar {
                 // does not write and a second, more doubtful row are not clear.
                 // A table that cannot be used gives its own reason, not "no row".
                 let state = checks.of(&x.key());
-                if (cdna_unread.is_some() || check_word(&check) != Some(state.code()))
+                let other_row = check_word(&check) != Some(state.code());
+                if (cdna_unread.is_some() || other_row)
                     && let Value::Object(m) = &mut check
                 {
+                    // The counts of a row with another result do not belong to this one.
+                    if other_row {
+                        for k in ["alt_reads", "alt_clipped", "ref_reads", "ref_clipped"] {
+                            m.insert(k.into(), Value::Null);
+                        }
+                    }
                     m.insert("check".into(), Value::Str(state.code().into()));
                     let note = state.why().unwrap_or(CDNA_FLAG_NOTE);
                     m.insert("note".into(), Value::Str(note.to_owned()));

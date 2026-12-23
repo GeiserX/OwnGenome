@@ -332,11 +332,16 @@ pub fn lines(
             ""
         };
         out.push(format!("  {title} (step {step}){stale}:"));
-        // Without a read-check table the ClinVar hits say nothing of it.
-        if let Some(Value::Object(d)) = data
+        // Without a read-check table the ClinVar hits say nothing of it. An
+        // older summary gives no reason either, as in the reports' table_note.
+        if key == "clinvar"
+            && let Some(Value::Object(d)) = data
             && !d.contains_key("cdna_flagged")
-            && let Some(Value::Str(why)) = d.get("cdna_unread")
         {
+            let why = match d.get("cdna_unread") {
+                Some(Value::Str(why)) => why.as_str(),
+                _ => "no read-check table",
+            };
             out.push(format!(
                 "    cDNA/transgene read check: no hit was checked - {why}"
             ));
@@ -424,7 +429,7 @@ mod tests {
     fn clinvar_hit(cdna: &str, extra: &str) -> Summary {
         Ok(v(&format!(
             r#"{{"sections": {{"clinvar": {{"title": "ClinVar", "state": "ok", "step": "06",
-            "data": {{"hits": [{{"gene": "GENEA", "variant": "chr7:250 C>T", "genotype": "0/1",
+            "data": {{"cdna_flagged": 0, "hits": [{{"gene": "GENEA", "variant": "chr7:250 C>T", "genotype": "0/1",
             "significance": "Pathogenic"{extra}, "cdna": {cdna}}}]}}}}}}}}"#
         )))
     }
@@ -482,6 +487,19 @@ mod tests {
             "    cDNA/transgene read check: no hit was checked - no read-check table"
         );
         assert_eq!(out.len(), 6, "{out:?}");
+        // An older summary has no word on a missing table.
+        let s: Summary = Ok(v(
+            r#"{"sections": {"clinvar": {"title": "ClinVar", "state": "ok", "step": "06",
+            "data": {"hits": [{"gene": "GENEA"}]}},
+            "cpsr": {"title": "CPSR", "state": "ok", "step": "17",
+            "data": {"plp": [{"gene": "GENEA"}]}}}}"#,
+        ));
+        let out = genea(&s);
+        assert_eq!(
+            out[1],
+            "    cDNA/transgene read check: no hit was checked - no read-check table"
+        );
+        assert_eq!(out.len(), 5, "{out:?}");
     }
 
     #[test]
@@ -510,7 +528,7 @@ mod tests {
         // construct: the flag texts alone pass 250 characters.
         let s: Summary = Ok(v(
             r#"{"sections": {"clinvar": {"title": "ClinVar", "state": "ok", "step": "06",
-            "data": {"hits": [{"stars": 2, "chrom": "chr21", "pos": 25891796, "ref": "C", "alt": "A",
+            "data": {"cdna_flagged": 0, "hits": [{"stars": 2, "chrom": "chr21", "pos": 25891796, "ref": "C", "alt": "A",
             "genotype": "0/1", "gene": "APP", "significance": "Pathogenic",
             "review_status": "criteria_provided,_multiple_submitters,_no_conflicts",
             "combined_allele": "", "dp": null, "gq": null, "low_confidence": true,
