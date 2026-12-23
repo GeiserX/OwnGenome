@@ -17,6 +17,10 @@
 */
 
 // The command of both processes, and their versions.yml.
+// The mosdepth summary's own ending is the only thing cut from a sample's name:
+// MultiQC's default endings also cut names people may use (X.mosdepth.1,
+// HG002.dedup, S1_), which gave two samples one row. scripts/28-multiqc.sh reads
+// one person's files from many tools and keeps the defaults.
 def multiqc_script(process_name, container) {
     """
     multiqc \\
@@ -24,6 +28,7 @@ def multiqc_script(process_name, container) {
         -f \\
         --no-version-check \\
         --no-ai \\
+        --cl-config '{fn_clean_trim: [], fn_clean_exts: [{type: regex, pattern: "[.]mosdepth[.]summary[.]txt\$"}]}' \\
         -o . \\
         -n "multiqc_report.html" \\
         --title "OwnGenome QC"
