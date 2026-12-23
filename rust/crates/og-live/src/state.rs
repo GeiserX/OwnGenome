@@ -1025,7 +1025,23 @@ impl Live {
         self.summary_for_snapshot(sample, d, st, publication.as_ref())
     }
 
+    /// Without the results of a family the relationship check refused.
     pub(crate) fn summary_for_snapshot(
+        &self,
+        sample: &str,
+        d: &Path,
+        st: &State<'_>,
+        publication: Option<&Publication>,
+    ) -> SummaryRead {
+        let mut read = self.saved_or_collected(sample, d, st, publication)?;
+        if let Some(summary) = &mut read {
+            let refused = crate::family::refused_families(&self.root);
+            crate::family::hold_refused(&refused, Arc::make_mut(summary));
+        }
+        Ok(read)
+    }
+
+    fn saved_or_collected(
         &self,
         sample: &str,
         d: &Path,
@@ -1076,13 +1092,22 @@ impl Live {
         summary_or_none(sample, || post::collect_within(&input))
     }
 
-    /// The saved summary's overview and its time. The content hash keys the cache.
+    /// The saved summary's overview and its time. The content hash keys the
+    /// cache, which is not used while the check refuses a family: the refusal
+    /// is not in the saved summary.
     pub fn overview(&self, d: &Path) -> (Overview, Option<f64>) {
         let show_secondary = secondary_findings_enabled(d);
+        let refused = crate::family::refused_families(&self.root);
         match self.publication(d) {
             Ok(Some(publication)) => {
                 let summary = publication.value("summary").and_then(|summary| {
                     visible_saved_summary(Cow::Borrowed(summary), show_secondary)
+                });
+                let summary = summary.map(|mut summary| {
+                    if !refused.is_empty() {
+                        crate::family::hold_refused(&refused, summary.to_mut());
+                    }
+                    summary
                 });
                 let value = self
                     .cfg
@@ -1096,10 +1121,15 @@ impl Live {
             Ok(None) => {}
         }
         let saved = SavedSummary::read(d, &self.root);
-        self.saved_overview(d, saved.as_ref())
+        self.saved_overview(d, saved.as_ref(), &refused)
     }
 
-    fn saved_overview(&self, d: &Path, saved: Option<&SavedSummary>) -> (Overview, Option<f64>) {
+    fn saved_overview(
+        &self,
+        d: &Path,
+        saved: Option<&SavedSummary>,
+        refused: &[og_pedigree::layout::People],
+    ) -> (Overview, Option<f64>) {
         let Some(saved) = saved else {
             return (None, None);
         };
@@ -1111,17 +1141,21 @@ impl Live {
             return (None, saved.modified);
         };
         let show_secondary = secondary_findings_enabled(d);
-        if show_secondary
+        let cached = show_secondary && refused.is_empty();
+        if cached
             && let Some((digest, value)) = lock(&self.attention_cache).get(&p)
             && *digest == saved.digest
         {
             return (Some(value.clone()), saved.modified);
         }
         if let Ok(Some(summary)) = saved.parse()
-            && let Some(summary) = visible_saved_summary(Cow::Owned(summary), show_secondary)
-            && let Ok(value) = (fns.overview)(&summary)
+            && let Some(mut summary) = visible_saved_summary(Cow::Owned(summary), show_secondary)
+            && let Ok(value) = {
+                crate::family::hold_refused(refused, summary.to_mut());
+                (fns.overview)(&summary)
+            }
         {
-            if show_secondary {
+            if cached {
                 lock(&self.attention_cache).insert(p, (saved.digest, value.clone()));
             }
             return (Some(value), saved.modified);

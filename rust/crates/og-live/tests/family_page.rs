@@ -33,6 +33,7 @@ use og_live::family::{
     Given, candidates_given, cli, families, family_page, family_state, member_summary, read_tsv,
     side_by_side, side_by_side_in, site_page, step41_order, with_candidates,
 };
+use og_pedigree::run_mark;
 use pycompat::json::{Dump, Value, dumps, loads};
 use std::collections::HashMap;
 use std::fs;
@@ -113,6 +114,41 @@ fn list(v: &Value) -> &[Value] {
     match v {
         Value::Array(a) => a,
         _ => &[],
+    }
+}
+
+/// Gives the check's tables and the reports in `d` the mark of its
+/// members.tsv, as a run that wrote them all leaves them.
+fn mark_as_one_run(d: &Path) {
+    let mark = run_mark::of_members(d.join("members.tsv")).unwrap();
+    for f in ["relationships.tsv", "sex_check.tsv"] {
+        let Ok(text) = fs::read_to_string(d.join(f)) else {
+            continue;
+        };
+        let mut lines = text.lines();
+        let head = lines.next().unwrap();
+        let n = head.split('\t').position(|c| c == run_mark::COLUMN);
+        let mut out = match n {
+            Some(_) => format!("{head}\n"),
+            None => format!("{head}\t{}\n", run_mark::COLUMN),
+        };
+        for l in lines {
+            let mut cells: Vec<&str> = l.split('\t').collect();
+            cells.truncate(n.unwrap_or(cells.len()));
+            cells.push(&mark);
+            out.push_str(&cells.join("\t"));
+            out.push('\n');
+        }
+        fs::write(d.join(f), out).unwrap();
+    }
+    for f in ["family_report.md", "ibd_report.md"] {
+        if d.join(f).is_file() {
+            fs::write(
+                d.join(f),
+                format!("# A report\n\n{}", run_mark::line(&mark)),
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -217,6 +253,7 @@ fn an_absent_unsequenced_member_keeps_the_family_report() {
     )
     .unwrap();
     fs::write(family.join("family_report.md"), "Fixture report\n").unwrap();
+    mark_as_one_run(&family);
     assert!(!root.join("absent").exists());
     let page = family_state("family", &family).unwrap();
     assert!(
@@ -240,6 +277,7 @@ fn a_refused_existing_member_preference_hides_the_family_report() {
     )
     .unwrap();
     fs::write(family.join("family_report.md"), "Fixture report\n").unwrap();
+    mark_as_one_run(&family);
     let source = tmp("preference-source").join("preference");
     fs::write(&source, "true\n").unwrap();
     std::os::unix::fs::symlink(
@@ -287,8 +325,8 @@ fn family_a_state_is_what_the_steps_wrote() {
         *at(&s, &["couples"]),
         j(
             r#"[{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
-               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "shared": 1, "x_linked": 1},
-              {"a": "gf_a", "b": "gm_a", "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
+               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "held": false, "shared": 1, "x_linked": 1},
+              {"a": "gf_a", "b": "gm_a", "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
         ),
         "the couple screen counted from step 39's table, the grandparents not screened"
     );
@@ -307,7 +345,7 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&b, &["couples"]),
         j(
-            r#"[{"a": "partner_x", "b": "partner_y", "report": null, "table": null, "screened": false, "shared": 0, "x_linked": 0}]"#
+            r#"[{"a": "partner_x", "b": "partner_y", "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
         ),
         "family_b (pedigree.tsv only): a couple not screened yet"
     );
@@ -328,7 +366,7 @@ fn a_refused_check_is_in_the_state_and_the_page() {
         assert_eq!(*at(&page, &["state", "check"]), j(want), "{why}, the page");
     };
     check(
-        r#"{"refused": false, "sex": null}"#,
+        r#"{"state": "passed", "refused": false, "sex": null}"#,
         "every pair ok and no sex check: not refused, the sexes unchecked",
     );
     let sex = d.join("sex_check.tsv");
@@ -337,14 +375,19 @@ fn a_refused_check_is_in_the_state_and_the_page() {
         "sample\tverdict\treason\nfather_a\tok\tmale, as declared\n",
     )
     .unwrap();
-    check(r#"{"refused": false, "sex": []}"#, "a checked family");
+    mark_as_one_run(&d);
+    check(
+        r#"{"state": "passed", "refused": false, "sex": []}"#,
+        "a checked family",
+    );
     fs::write(
         &sex,
         "sample\tverdict\treason\nfather_a\tmismatch\tdeclared male, but the reads look female\n",
     )
     .unwrap();
+    mark_as_one_run(&d);
     check(
-        r#"{"refused": true, "sex": [{"sample": "father_a", "verdict": "mismatch", "reason": "declared male, but the reads look female"}]}"#,
+        r#"{"state": "refused", "refused": true, "sex": [{"sample": "father_a", "verdict": "mismatch", "reason": "declared male, but the reads look female"}]}"#,
         "a swap that keeps every pair's relatedness",
     );
     fs::remove_file(&sex).unwrap();
@@ -352,7 +395,73 @@ fn a_refused_check_is_in_the_state_and_the_page() {
     let text = fs::read_to_string(&rel).unwrap();
     assert!(text.contains("\tok\t"));
     fs::write(&rel, text.replacen("\tok\t", "\tmismatch\t", 1)).unwrap();
-    check(r#"{"refused": true, "sex": null}"#, "a pair that disagrees");
+    check(
+        r#"{"state": "refused", "refused": true, "sex": null}"#,
+        "a pair that disagrees",
+    );
+}
+
+/// `sex_check.tsv` or a report of step 38 that cannot be read leaves out only
+/// what rests on it: the page, the members, the pairs and the couple screen
+/// stay, and the check names the file. A pair that disagrees is still a refusal.
+#[test]
+fn a_check_file_that_cannot_be_read_does_not_take_the_page_away() {
+    let root = genome();
+    let d = root.join("family_a");
+    let sex = d.join("sex_check.tsv");
+    let ok = "sample\tverdict\treason\nfather_a\tok\tmale, as declared\n";
+    fs::write(&sex, ok).unwrap();
+    mark_as_one_run(&d);
+    if !blocked(&sex) {
+        unblock(&sex);
+        eprintln!("[SKIP] chmod 0 does not stop this user reading");
+        return;
+    }
+    unblock(&sex);
+    let whole = family_page("family_a", &d).unwrap();
+    let count = |p: &Value, k: &str| list(at(p, &[k])).len();
+    assert!(count(&whole, "relationships") > 0 && count(&whole, "ibd_pairs") > 0);
+
+    assert!(blocked(&sex));
+    let page = family_page("family_a", &d);
+    let fams = families(&root);
+    unblock(&sex);
+    let page = page.expect("the page is built without sex_check.tsv");
+    let want =
+        r#"{"state": "unreadable", "refused": false, "sex": null, "unreadable": "sex_check.tsv"}"#;
+    assert_eq!(*at(&page, &["state", "check"]), j(want));
+    for k in ["relationships", "couples", "layout"] {
+        assert_eq!(
+            *at(&page, &[k]),
+            *at(&whole, &[k]),
+            "{k} does not rest on it"
+        );
+    }
+    assert_eq!(count(&page, "ibd_pairs"), 0, "the sexes may disagree");
+    assert_eq!(*at(&fams[0], &["unreadable"]), Value::Bool(false));
+
+    let report = d.join("ibd_report.md");
+    assert!(blocked(&report));
+    let page = family_page("family_a", &d);
+    unblock(&report);
+    let page = page.expect("the page is built without ibd_report.md");
+    let want = r#"{"state": "passed", "refused": false, "sex": [], "unreadable": "ibd_report.md"}"#;
+    assert_eq!(*at(&page, &["state", "check"]), j(want));
+    assert_eq!(count(&page, "ibd_pairs"), 0);
+    assert_eq!(*at(&page, &["segments"]), *at(&whole, &["segments"]));
+
+    let rel = d.join("relationships.tsv");
+    let text = fs::read_to_string(&rel).unwrap();
+    fs::write(&rel, text.replacen("\tok\t", "\tmismatch\t", 1)).unwrap();
+    assert!(blocked(&sex));
+    let page = family_page("family_a", &d);
+    unblock(&sex);
+    let page = page.unwrap();
+    assert_eq!(
+        *at(&page, &["state", "check", "state"]),
+        Value::Str("refused".into()),
+        "a pair that disagrees"
+    );
 }
 
 /// Step 38's reason for declared full siblings at 0 of 12,000 opposite
@@ -671,7 +780,9 @@ fn a_family_without_the_trio_files_says_so() {
     let bare = tmp("bare");
     fs::copy(demo().join("members.tsv"), bare.join("members.tsv")).unwrap();
     assert!(bare_ok(&family_page("bare", &bare).unwrap()));
-    fs::copy(demo().join("de_novo.tsv"), bare.join("de_novo.tsv")).unwrap();
+    for f in ["de_novo.tsv", "relationships.tsv", "family_report.md"] {
+        fs::copy(demo().join(f), bare.join(f)).unwrap();
+    }
     assert!(
         !bare_ok(&family_page("bare", &bare).unwrap()),
         "control: a planted de_novo.tsv"
@@ -1226,6 +1337,7 @@ fn trio() -> Trio {
         "DEMO-004\tfemale\tDEMO-001\tDEMO-005\t\tyes\tyes\nDEMO-005\tfemale\t\t\t\tyes\tno\n",
     );
     fs::write(dir.join("members.tsv"), m).unwrap();
+    mark_as_one_run(&dir);
     let plan = dir.join("family_plan.tsv");
     let plan_text = fs::read_to_string(&plan).unwrap();
     fs::write(

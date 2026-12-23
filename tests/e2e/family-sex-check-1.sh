@@ -18,9 +18,13 @@
 #   - red control, pedigree B: the declared sexes of XY1 and XY2, and of XX1
 #     and XX2, are swapped. All four verdicts must change;
 #   - pedigree C declares all four right: four ok, and the step goes on;
-#   - the pipeline publishes the same sex_check.tsv for C, and for A it stops
-#     in FAMILY_CHECK_VERDICT, whose error names the two people that differ.
-#     FAMILY_CHECK runs the same command before it and passes.
+#   - the pipeline publishes the same verdicts for C. Then A runs into C's
+#     results: it stops, its error names the two people that differ, and the
+#     folder shows A's refusal in both tables and in the report, nothing of C;
+#   - A again with -resume is refused again, and C again with -resume shows
+#     C's verdicts and report again, its joint call taken from the cache;
+#   - pedigree D, C without XX2, and C with its work folder deleted are each
+#     another run: a new mark, never the verdict of the run before.
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -93,11 +97,26 @@ pedigree() {
 pedigree a male female female male
 pedigree b female male male female
 pedigree c male male female female
+grep -v '^XX2' "${F}/c.tsv" > "${F}/d.tsv"
 # verdicts FILE: "XY1=... XY2=... XX1=... XX2=..."; reason FILE SAMPLE: that person's reason
 verdicts() { local s o=''; for s in "${PEOPLE[@]}"; do o+=" ${s}=$(awk -F'\t' -v s="$s" '$1 == s {print $2}' "$1" 2>/dev/null)"; done; echo "${o# }"; }
 reason() { awk -F'\t' -v s="$2" '$1 == s {print $3}' "$1" 2>/dev/null; }
 # shellcheck disable=SC2329  # check runs it
 names_both() { grep -q 'XY2: declared female, but the reads look male' "$1" && grep -q 'XX2: declared male, but the reads look female' "$1"; }
+# shellcheck disable=SC2329  # check runs it
+refusal() { grep -q '[*][*]Refused[.][*][*]' "$1" && names_both "$1" && ! grep -q '^## Compound heterozygotes' "$1"; }
+# one_run FOLDER: both tables and the report carry the mark of the members.tsv beside them
+# shellcheck disable=SC2329  # check runs it
+one_run() {
+  local m t
+  m=$(sha256sum "$1/members.tsv" | cut -d' ' -f1)
+  for t in relationships sex_check; do
+    [ "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "run") c = i; next} {print c ? $c : "none"}' "$1/${t}.tsv" 2>/dev/null | sort -u)" = "$m" ] || return 1
+  done
+  [ "$(tail -n 1 "$1/family_report.md")" = "<!-- family run: ${m} -->" ]
+}
+# page FOLDER: what the live site says of the check
+page() { "${REPO}/bin/og" live family page "$1" --name fam 2>/dev/null | grep -o '"state": "[a-z_]*"' | head -n 1 | cut -d'"' -f4; }
 A_WANT="XY1=ok XY2=mismatch XX1=ok XX2=mismatch"
 
 # --- 3. Step 38 ------------------------------------------------------------------------------
@@ -114,7 +133,7 @@ check_eq "A: XY1's reason" "$(reason "$A" XY1)" "male, as declared"
 check_eq "A: XX1's reason" "$(reason "$A" XX1)" "female, as declared"
 check_eq "A: all six pairs agree with the pedigree, so the sex alone stopped it" "$(grep -c $'\tok\t' "${F}/fam_a/relationships.tsv" 2>/dev/null)" 6
 check "A: the message names both people" names_both "$STEP_LOG"
-check "A: no report after the stop" test ! -e "${F}/fam_a/family_report.md"
+check "A: the report is the refusal, and names both people" refusal "${F}/fam_a/family_report.md"
 
 run_step 38-family.sh fam_b "${F}/b.tsv"
 check "B, the declared sexes swapped: the step stops (exit ${STEP_RC})" test "$STEP_RC" -eq 1
@@ -126,8 +145,10 @@ check_eq "C, all declared right: four ok" "$(verdicts "${F}/fam_c/sex_check.tsv"
 check "C: the family report is written" test -s "${F}/fam_c/family_report.md"
 
 # --- 4. The pipeline ----------------------------------------------------------------------------
-nf_family() {  # nf_family NAME SEX_XY1 SEX_XY2 SEX_XX1 SEX_XX2: a run with pedigree NAME
-  local name=$1 dir="${CASE_TMP}/nf-$1" k s
+OUT="${CASE_TMP}/nf/out/family"
+nf_family() {  # nf_family NAME [ARG...]: a run with pedigree NAME, every run into the same results folder
+  local name=$1 dir="${CASE_TMP}/nf" k s
+  shift
   mkdir -p "$dir"
   {
     echo 'sample,vcf,vcf_index,gvcf,gvcf_index'
@@ -136,24 +157,67 @@ nf_family() {  # nf_family NAME SEX_XY1 SEX_XY2 SEX_XX1 SEX_XX2: a run with pedi
   ( cd "$dir" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${dir}/work" \
       --input samplesheet.csv --reference "${F}/reference/${REF_NAME}.fasta" --tools roh \
       --pedigree "${F}/${name}.tsv" --somalier_sites "$SITES" --glnexus_preset DeepVariantWGS \
-      --outdir "${dir}/out" --max_cpus 2 --max_memory 8.GB ) > "${dir}/run.log" 2>&1
+      --outdir "${dir}/out" --max_cpus 2 --max_memory 8.GB "$@" ) > "${dir}/run.log" 2>&1
   RC=$?
   grep -vE 'Pulling|Waiting|Verifying|Download complete|Pull complete|Already exists' "${dir}/run.log" | tail -n 40
 }
-nf_family c
+C_WANT="XY1=ok XY2=ok XX1=ok XX2=ok"
+# cached PROCESS: whether the last run took the process from the cache
+# shellcheck disable=SC2329  # check runs it
+cached() { awk -F'\t' -v p="$1" 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["name"] ~ p {n++; if ($c["status"] != "CACHED") bad = 1} END {exit !(n && !bad)}' "${CASE_TMP}/nf/trace.tsv"; }
+trace=(-with-trace "${CASE_TMP}/nf/trace.tsv")
+rows() { cut -f1-3 "$1" 2>/dev/null; }   # the table without its run
+nf_family c "${trace[@]}"
 check_eq "pipeline, C: exit" "$RC" 0
-check "pipeline, C: sex_check.tsv is the same as step 38's" cmp "${F}/fam_c/sex_check.tsv" "${CASE_TMP}/nf-c/out/family/sex_check.tsv"
-nf_family a
-check "pipeline, A: the run stops (exit ${RC})" test "$RC" -ne 0
-# verdict_task WORK: the folder of FAMILY_CHECK_VERDICT's task, by the name in its .command.run
-verdict_task() { grep -lE "^### name: .*FAMILY_CHECK_VERDICT\b" "$1"/*/*/.command.run 2>/dev/null | sed 's/\.command\.run$//' | tail -n 1; }
-FC=$(verdict_task "${CASE_TMP}/nf-a/work")
-check "pipeline, A: FAMILY_CHECK_VERDICT ran and failed" test "$(cat "${FC}.exitcode" 2>/dev/null)" = 1
-check_eq "pipeline, A: its verdicts" "$(verdicts "${FC}sex_check.tsv")" "$A_WANT"
-check "pipeline, A: its error names both people" names_both "${FC}.command.err"
-echo "pipeline, A: published in the family folder:"
-find "${CASE_TMP}/nf-a/out/family" -maxdepth 1 2>/dev/null | sort
-check "pipeline, A: no family report" test ! -e "${CASE_TMP}/nf-a/out/family/family_report.md"
+check_eq "pipeline, C: sex_check.tsv has step 38's verdicts" "$(rows "${OUT}/sex_check.tsv")" "$(rows "${F}/fam_c/sex_check.tsv")"
+check "pipeline, C: the tables and the report belong to this run" one_run "$OUT"
+check_eq "pipeline, C: the page" "$(page "$OUT")" passed
+
+rm -f "${CASE_TMP}/nf/trace.tsv"; nf_family c -resume "${trace[@]}"
+check_eq "pipeline, C again with -resume: exit" "$RC" 0
+for p in GLNEXUS FAMILY_CHECK FAMILY_PREPARE; do check "pipeline, C again: ${p} comes from the cache" cached "$p"; done
+check "pipeline, C again: the verdict still belongs to the run" one_run "$OUT"
+check_eq "pipeline, C again: the page" "$(page "$OUT")" passed
+
+for again in "" -resume; do
+  w="A into C's results${again:+, again with ${again}}"
+  nf_family a ${again:+"$again"}
+  check "pipeline, ${w}: the run stops (exit ${RC})" test "$RC" -ne 0
+  check "pipeline, ${w}: the relationship check is the task that failed" \
+    grep -qE "Error executing process > '([A-Za-z_]+:)*FAMILY:FAMILY_CHECK_VERDICT" "${CASE_TMP}/nf/.nextflow.log"
+  check "pipeline, ${w}: its message names both people" names_both "${CASE_TMP}/nf/run.log"
+  check_eq "pipeline, ${w}: the published sex_check.tsv" "$(verdicts "${OUT}/sex_check.tsv")" "$A_WANT"
+  check_eq "pipeline, ${w}: the published relationships.tsv, six pairs ok" "$(grep -c $'\tok\t' "${OUT}/relationships.tsv" 2>/dev/null)" 6
+  check "pipeline, ${w}: the published report is the refusal" refusal "${OUT}/family_report.md"
+  check "pipeline, ${w}: all of it belongs to this run" one_run "$OUT"
+  check_eq "pipeline, ${w}: the page" "$(page "$OUT")" refused
+done
+
+rm -f "${CASE_TMP}/nf/trace.tsv"; nf_family c -resume "${trace[@]}"
+check_eq "pipeline, C after A with -resume: exit" "$RC" 0
+check "pipeline, C after A: the joint call comes from the cache" cached GLNEXUS
+check_eq "pipeline, C after A: the published verdicts" "$(verdicts "${OUT}/sex_check.tsv")" "$C_WANT"
+check "pipeline, C after A: all of it belongs to one run" one_run "$OUT"
+check_eq "pipeline, C after A: the page" "$(page "$OUT")" passed
+
+mark() { tail -n 1 "${OUT}/family_report.md"; }
+before=$(mark)
+nf_family d -resume
+check_eq "pipeline, D, one member fewer: exit" "$RC" 0
+check_eq "pipeline, D: three people in the published verdicts" "$(verdicts "${OUT}/sex_check.tsv")" "XY1=ok XY2=ok XX1=ok XX2="
+check "pipeline, D: all of it belongs to one run" one_run "$OUT"
+check "pipeline, D: another mark than C's" test "$(mark)" != "$before"
+nf_family c -resume
+check_eq "pipeline, C after D, a member added: exit" "$RC" 0
+check_eq "pipeline, C after D: the published verdicts" "$(verdicts "${OUT}/sex_check.tsv")" "$C_WANT"
+check "pipeline, C after D: all of it belongs to one run" one_run "$OUT"
+before=$(mark)
+docker run --rm -v "${CASE_TMP}/nf:/w" "$BCFTOOLS_IMAGE" rm -rf /w/work
+nf_family c -resume
+check_eq "pipeline, C with its work folder deleted: exit" "$RC" 0
+check "pipeline, C with its work folder deleted: all of it belongs to one run" one_run "$OUT"
+check "pipeline, C with its work folder deleted: another mark" test "$(mark)" != "$before"
+check_eq "pipeline, C with its work folder deleted: the page" "$(page "$OUT")" passed
 
 docker run --rm -v "${E2E_WORK}:/w" "$BCFTOOLS_IMAGE" rm -rf /w/genome-family-sex
 finish

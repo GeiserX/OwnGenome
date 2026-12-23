@@ -647,7 +647,7 @@ pub fn mosaic(c: &Ctx<'_>) -> Out {
 
 pub fn exomiser(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("exomiser/{}_exomiser_top.tsv", c.s())) else {
-        return Ok(None);
+        return c.refused_family("exomiser", &format!("{}_exomiser_top.tsv", c.s()));
     };
     let t = table(&p.path, true)?;
     let header = first_line(&p.path)?;
@@ -962,8 +962,8 @@ mod tests {
             .map(|(a, b)| (Value::Str((*a).into()), Value::Str((*b).into())))
             .collect();
         assert_eq!(got, want.iter().map(|(a, b)| (a, b)).collect::<Vec<_>>());
-        // Step 48 moves the ranking of a refused family beside this folder:
-        // there no section reads it.
+        // The ranking of a refused family is moved beside this folder: the
+        // section does not show it, and says why.
         std::fs::rename(
             d.path("sample/exomiser"),
             d.path("sample/exomiser.refused-family"),
@@ -979,7 +979,10 @@ mod tests {
             index: &index,
             secondary_findings: true,
         };
-        assert!(exomiser(&moved).unwrap().is_none());
+        assert_eq!(
+            exomiser(&moved).unwrap_err(),
+            crate::collect::REFUSED_FAMILY
+        );
         std::fs::rename(
             d.path("sample/exomiser.refused-family"),
             d.path("sample/exomiser"),

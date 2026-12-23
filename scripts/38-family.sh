@@ -36,6 +36,8 @@
 #   ibd_segments.tsv       each shared stretch: chromosome, start, end, cM
 #   ibd_report.md          the shared segments in words
 #   ibd/                   Beagle's phased VCF and hap-ibd's output, per chromosome
+#   previous/              the joint calls, tables, maps and reports of an earlier
+#                          run, moved here once this run's pedigree is accepted
 #
 # The step stops (exit 1) when a pair's measured relatedness disagrees with
 # the pedigree, or a member's sex from the reads (somalier's chrX and chrY)
@@ -150,9 +152,12 @@ ibd_segments() {
             || { rc=$?; tail -n 20 "$2/$c.hapibd.out"; exit "$rc"; }
         done' _ "$P" "$C" "$THREADS" "$chroms" "$(jvm_xmx 8g)" || { echo "ERROR: hap-ibd failed (log above)" >&2; return 1; }
   fi
+  # A joint call this step did not make has no members.tsv, so no run to name.
+  local members=()
+  [ ! -e "${OUT}/members.tsv" ] || members=(--members "${OUT_C}/members.tsv")
   run_in --rw "$OUT" --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family ibd --pedigree "${OUT_C}/pedigree.tsv" --chroms "${C}/chroms.txt" \
-      --maps "${P}/maps" --phased "$C" --ibd "$C" --observed "$C" --out-dir "$OUT_C" || return 1
+      --maps "${P}/maps" --phased "$C" --ibd "$C" --observed "$C" ${members[@]+"${members[@]}"} --out-dir "$OUT_C" || return 1
   echo "Shared segments: ${OUT}/ibd_pairs.tsv, ${OUT}/ibd_segments.tsv"
 }
 
@@ -308,11 +313,12 @@ if [ -d "${OUT}/somalier" ]; then
   SET_ASIDE=true
 fi
 rc=0
-"${OG[@]}" prepare --pedigree "$PEDIGREE_C" --family "$FAMILY" "${GVCF_ARGS[@]}" \
+# --run: this run's id, so a verdict of another run is never taken for this one's
+"${OG[@]}" prepare --run "$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}" --pedigree "$PEDIGREE_C" --family "$FAMILY" "${GVCF_ARGS[@]}" \
   --have-clinvar ${CLINVAR_HAVE[@]+"${CLINVAR_HAVE[@]}"} --ibd-panel "$(ibd_panel_ok && echo yes || echo no)" --out-dir "$OUT_C" || rc=$?
 if [ "$rc" -ne 0 ]; then
   echo "  (${PEDIGREE_C} is the step's copy of ${PED_FROM})" >&2
-  # The joint call is still the one before: its members and tables go back together.
+  # The results are still the ones before: their members and somalier's tables go back to them.
   if $SET_ASIDE && [ -f "${OUT}/somalier.earlier/members.tsv" ]; then
     mv -f "${OUT}/somalier.earlier/members.tsv" "${OUT}/members.tsv"
     mv "${OUT}/somalier.earlier" "${OUT}/somalier"
@@ -320,6 +326,16 @@ if [ "$rc" -ne 0 ]; then
   exit "$rc"
 fi
 place_pedigree || exit 1
+# What an earlier run wrote is set aside, so a run that stops leaves none of it as
+# its own. The working files (Beagle's phased VCFs among them) go: a full run
+# writes them again. The couple screen stays: it reads each partner's own calls.
+rm -rf "${OUT}"/{ibd,glnexus_db,family.bcf,family.bcf.tmp}
+for f in "${OUT}"/{relationships,sex_check,de_novo,compound_het,trio_sites,ibd_pairs}.tsv "${OUT}"/{family,ibd}_report.md \
+  "${OUT}"/family.{vcf.gz,vcf.gz.tbi,phased.vcf.gz,phased.vcf.gz.tbi} \
+  "${OUT}"/*_inheritance.tsv.gz "${OUT}"/*_segments.{tsv,svg} "${OUT}"/*_dnapainter.csv; do
+  [ ! -e "$f" ] || { mkdir -p "${OUT}/previous" && mv -f "$f" "${OUT}/previous/"; } \
+    || { echo "ERROR: cannot move ${f} into the folder ${OUT}/previous" >&2; exit 1; }
+done
 
 # --- 2. Joint call (GLnexus) --------------------------------------------------------------
 echo ""

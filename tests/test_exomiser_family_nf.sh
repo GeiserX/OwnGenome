@@ -545,7 +545,10 @@ CASE=broken; family_run broken
 # shellcheck disable=SC2016  # eval expands it, after the run
 expect "family: a check that cannot be made fails in FAMILY_CHECK" \
   eval 'stopped "somalier relate has no row for dad and kid" && grep -qE "Error executing process > .([A-Za-z_]+:)*FAMILY_CHECK([^_A-Za-z]|$)" "${WORK}/fam-broken.log"'
-expect "family: a check that cannot be made publishes no table" verdicts ok mismatch
+# The run sets the tables of the run before (the sex refusal) aside when it starts, and leaves none of its own.
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: a check that cannot be made publishes no table and leaves no earlier one as its own" \
+  eval '[ ! -e "${FO}/relationships.tsv" ] && [ ! -e "${FO}/sex_check.tsv" ] && (FO="${FO}/previous"; verdicts ok mismatch)'
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "All checks passed."; else echo "${FAILS} check(s) failed."; exit 1; fi

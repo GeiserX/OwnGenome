@@ -35,9 +35,14 @@
     box.appendChild(img);
 
     if (f.check && f.check.refused) {
-      box.appendChild(para('⚑ Step 38’s check stopped the last family run: the data disagree with the family tree' +
+      box.appendChild(para('⚑ Step 38’s check stopped the last family run that reached it: the data disagree with the family tree' +
         (f.check.sex || []).filter(function (r) { return r.verdict === 'mismatch'; }).map(function (r) { return '; ' + r.sample + ': ' + r.reason; }).join('') +
-        '. The chromosome maps and shared segments here are from an earlier run or were never checked.'));
+        '. No chromosome map, shared segment or couple screen is shown.'));
+    } else if (f.check && f.check.state === 'again') {
+      box.appendChild(para('⚑ The relationship check must be run again (step 38): what is here is from an earlier run or an older version.'));
+    }
+    if (f.check && f.check.unreadable && !f.check.refused && f.check.state !== 'again') {
+      box.appendChild(para('⚑ The file ' + f.check.unreadable + ' of step 38 cannot be read, so the results that rest on it are not shown.'));
     }
 
     box.appendChild(el('h3', {}, 'Chromosome maps'));
@@ -73,7 +78,9 @@
     if (!f.couples.length) { box.appendChild(para('The pedigree names no partners.', 'muted')); }
     f.couples.forEach(function (c) {
       var p = el('p', { 'data-couple': c.a + ' ' + c.b });
-      if (!c.screened) {
+      if (c.held) {
+        p.textContent = c.a + ' and ' + c.b + ': not shown, because the relationship check refused this family.';
+      } else if (!c.screened) {
         p.textContent = c.a + ' and ' + c.b + ': not screened yet (step 39).';
       } else {
         // A count of zero is not an all-clear: the screen sees only what it lists as assessed.

@@ -83,7 +83,6 @@ VERSION=$(basename "${PHENO[0]}" _phenotype)
 OBO=""
 for o in "${PHENO[0]}/hp.obo" "${PHENO[0]}/phenix/hp.obo"; do [ -s "$o" ] && { OBO=$o; break; }; done
 
-ASIDE="${S}/exomiser.refused-family"
 ARGS=()
 if [ -n "${EXOMISER_FAMILY:-}" ]; then
   validate_sample "$EXOMISER_FAMILY"
@@ -94,8 +93,9 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   done
   rc=0
   joint_call_checked "$F" || rc=$?
+  # An earlier family ranking of the sample whose PED names other people too
   if [ "$rc" -eq 3 ]; then
-    family_ranking_aside "$S" "$ASIDE" || echo "ERROR: could not move the earlier family run's files from ${OUTDIR}/ to ${ASIDE}/, so a report can still show them. The same command tries again." >&2
+    refused_ranking_aside "$S" || echo "ERROR: could not move the files of the earlier family run from ${OUTDIR}/ to ${S}/exomiser.refused-family/ (above), so a report can still show them. The same command tries again." >&2
   fi
   [ "$rc" -eq 0 ] || exit 1
   ARGS+=(--pedigree "$(cpath "${F}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
@@ -111,10 +111,9 @@ echo "VCF: ${VCF}"
 echo "Exomiser data: ${DATA} (release ${VERSION}, ${ASSEMBLY})"
 echo "HPO ontology: ${OBO:-not found in the phenotype data; the terms are checked for their form only}"
 
-# This run removes the files of the one before it, so a move that stopped half-way ends first.
-if [ -d "${ASIDE}.moving" ]; then
-  family_ranking_aside "$S" "$ASIDE" || { echo "ERROR: could not move the earlier family run's files to ${ASIDE}/." >&2; exit 1; }
-fi
+# This run removes the files of the one before it, so a move that was interrupted ends first.
+refused_ranking_aside "$S" interrupted \
+  || { echo "ERROR: an earlier run stopped while it moved a family ranking to ${S}/exomiser.refused-family/, and this run could not finish that (above)." >&2; exit 1; }
 mkdir -p "$OUTDIR"
 rm -f "${P}"* "${OUTDIR}/${SAMPLE}_analysis.yml"
 O=$(cpath "$OUTDIR")

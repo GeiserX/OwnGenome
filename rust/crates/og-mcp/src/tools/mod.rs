@@ -116,11 +116,15 @@ pub fn run_status(env: &Env, folder: &str) -> Result<Option<RunStatus>, ReadErro
     }
 }
 
-/// `summary.json` of `folder`, parsed.
+/// `summary.json` of `folder`, parsed, without the results of a family the
+/// relationship check refused ([`og_live::family::hold_refused`]).
 pub fn summary(env: &Env, folder: &str) -> Result<Value, ReadError> {
     let bytes = env.root.read(&[folder, "summary.json"], SUMMARY_CAP)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| ReadError::Malformed)?;
-    pycompat::json::loads(text).map_err(|_| ReadError::Malformed)
+    let mut value = pycompat::json::loads(text).map_err(|_| ReadError::Malformed)?;
+    let refused = og_live::family::refused_families(&env.settings.genome_dir);
+    og_live::family::hold_refused(&refused, &mut value);
+    Ok(value)
 }
 
 /// Whether `folder` is treated as a child: a readable family lists it with

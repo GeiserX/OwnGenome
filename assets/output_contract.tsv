@@ -10,7 +10,7 @@
 #              * where the name varies. Other kinds: the name as typed.
 #   step       the step number (assets/steps.tsv), - for none
 #   process    the Nextflow process that publishes the file, - when no module does (a bash step,
-#              run-all.sh or main.nf itself)
+#              run-all.sh or main.nf itself); a file that two processes publish has a row for each
 #   legs       file: who writes it under this name: nextflow (main.nf and run-all.sh), bash (the
 #              single step script), both. Other kinds: -
 #   format     file: tsv, csv, vcf, json, text, html, bam, cram, index, bed, dir, zip, svg, png, md,
@@ -38,6 +38,7 @@ file	{family}/family.phased.vcf.gz.tbi	38	WHATSHAP_PED	nextflow	index	experiment
 file	{family}/family.vcf.gz	38	GLNEXUS_VCF	nextflow	vcf	experimental	-	-
 file	{family}/family.vcf.gz.tbi	38	GLNEXUS_VCF	nextflow	index	experimental	-	-
 file	{family}/family_plan.tsv	38	FAMILY_PREPARE	nextflow	tsv	experimental	-	-
+file	{family}/family_report.md	38	FAMILY_CHECK	nextflow	md	experimental	-	-
 file	{family}/family_report.md	38	FAMILY_REPORT	nextflow	md	experimental	-	-
 file	{family}/ibd_pairs.tsv	38	FAMILY_IBD_REPORT	nextflow	tsv	experimental	-	-
 file	{family}/ibd_report.md	38	FAMILY_IBD_REPORT	nextflow	md	experimental	-	-

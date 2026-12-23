@@ -11,6 +11,13 @@
     by --family_name) and family_plan.tsv (which family analyses run, and
     why: the table run-all.sh writes with og family plan).
 
+    members.tsv also names the run (its column run): the name of the task's
+    work folder, so a task taken from the cache keeps its id. The checks and
+    reports carry it (og-pedigree's run_mark), and the results published here
+    replace those of an earlier run also when the task comes from the cache.
+    No costly task has members.tsv as an input, or each new id would run it
+    again: GLNEXUS only waits.
+
     GLNEXUS joint-calls the members' DeepVariant gVCFs with the selected
     GLnexus preset into one BCF, and GLNEXUS_VCF writes it out as
     family.vcf.gz with its index. Each gVCF is linked as <id>.g.vcf.gz, so
@@ -52,7 +59,7 @@ process FAMILY_PREPARE {
     def ibd = params.ancestry_fine_panel ? 'yes' : 'no'
     """
     og family prepare --pedigree families.tsv ${fam} ${args} ${cv} --ibd-panel ${ibd} \\
-        --pedigree-out pedigree.tsv --out-dir .
+        --run "\$(basename "\$(dirname "\$PWD")")-\$(basename "\$PWD")" --pedigree-out pedigree.tsv --out-dir .
 
     og_tree=\$(og --tree-hash)
     printf '"%s":\\n    ubuntu: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
@@ -60,7 +67,7 @@ process FAMILY_PREPARE {
 
     stub:
     """
-    printf 'sample\\tsex\\tfather\\tmother\\tpartner\\tin_pedigree\\tsequenced\\n' > members.tsv
+    printf 'sample\\tsex\\tfather\\tmother\\tpartner\\tin_pedigree\\tsequenced\\trun\\n' > members.tsv
     printf 'sample\\tsex\\tfather\\tmother\\tpartner\\n' > pedigree.tsv
     printf 'family\\tanalysis\\tmembers\\tdecision\\treason\\n' > family_plan.tsv
     touch family.ped trios.ped
@@ -78,7 +85,7 @@ process GLNEXUS {
     input:
     val(ids)
     path(gvcfs, stageAs: 'g?/*')
-    path(members)        // FAMILY_PREPARE's: the joint call waits for the pedigree check
+    val(ready)           // the joint call waits for FAMILY_PREPARE's pedigree check
     val(preset)
 
     output:

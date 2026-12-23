@@ -100,11 +100,11 @@ goes_on() {
   output_has "$1" "$CANNOT"
   grep -qF -- "$CANNOT" "${F}/family_report.md" || fail "$1: family_report.md does not say what the check cannot rule out"
 }
-# stops NAME FAMILY RELATEDNESS IBS0: exit 1 before any phasing, and no report
+# stops NAME FAMILY RELATEDNESS IBS0: exit 1 before any phasing, and the report is the refusal
 stops() {
   step "$@" 1
   awk -F'\t' '/\tmismatch\t/ { bad = 1 } END { exit !bad }' "${F}/relationships.tsv" || fail "$1: relationships.tsv names no wrong pair"
-  [ ! -e "${F}/family_report.md" ] || fail "$1: a stopped family has a report"
+  grep -qF '**Refused.**' "${F}/family_report.md" || fail "$1: the report of a stopped family is not the refusal"
 }
 
 # The three correct families

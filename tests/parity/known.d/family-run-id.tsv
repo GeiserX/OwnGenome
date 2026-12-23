@@ -1,0 +1,15 @@
+family	check-duo	rel.tsv	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	check-few	rel.tsv	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	check-ok	rel.tsv	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	check-sib	rel.tsv	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	check-swap	rel.tsv	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	check-warn	rel.tsv	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-3gen-duo	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-3gen	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-bench	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-daughter-x	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-duo	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-low	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-phased	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-trio-gz-no-par	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one
+family	report-trio	out/family_report.md	the relationship table and the family report name the run they belong to, so a verdict of another run is not read as this one

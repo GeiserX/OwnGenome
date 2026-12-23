@@ -264,7 +264,7 @@ process SAMPLE_QC {
     Nextflow publishes nothing of a task that fails, so a refusal inside
     FAMILY_CHECK would leave the tables of an earlier run in the family
     folder. workflows/family.nf therefore runs the check twice. FAMILY_CHECK
-    passes on a refusal and publishes both tables. FAMILY_CHECK_VERDICT, the same
+    passes on a refusal and publishes both tables and a report that says so. FAMILY_CHECK_VERDICT, the same
     process under another name with stop = true, publishes nothing and stops
     the run with og's message. WhatsHap, the report, the shared segments and
     the couple screen wait for FAMILY_CHECK_VERDICT. It is a task and not an `error` in a channel:
@@ -398,6 +398,7 @@ process FAMILY_CHECK {
     output:
     path "relationships.tsv", emit: relationships
     path "sex_check.tsv",     emit: sex_check
+    path "family_report.md",  emit: refused, optional: true  // only of a refused family, in place of an earlier report
     path "versions.yml",      emit: versions
 
     when:
@@ -408,7 +409,8 @@ process FAMILY_CHECK {
     rc=0
     # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
     # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
-    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv >&2 || rc=\$?
+    og family check --members ${members} --pairs ${pairs} --samples ${samples} --out relationships.tsv --sex-out sex_check.tsv \\
+        --refused-report family_report.md >&2 || rc=\$?
     if [ "\$rc" -ne 0 ]; then
         # Only a refusal passes, and only without stop: exit 1, both tables written, a mismatch in one of them
         [ ${stop} = false ] && [ "\$rc" -eq 1 ] && [ -s relationships.tsv ] && [ -s sex_check.tsv ] || exit "\$rc"

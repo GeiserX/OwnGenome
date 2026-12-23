@@ -45,12 +45,19 @@
     add(box, g, el('div', { 'class': 'kt' }, label));
     return box;
   }
-  // Step 38 stops at a check that fails, so what else the folder holds is from an earlier run.
-  var UNCHECKED = 'The inherited stretches, candidates and shared segments here are from an earlier run or were never checked.';
+  // The server sends no family result of an earlier run: after a refused check, or with a check that does not
+  // belong to this run, the page says why there is none.
+  var REFUSED = 'No inherited stretches, candidates, shared segments or couple screen are shown: the check refused this family.';
+  var AGAIN = 'This check must be run again (step 38): what is here is from an earlier run, or from an older version that does not say which run.';
+  function unreadable(chk) {
+    return 'The file ' + chk.unreadable + ' of step 38 cannot be read, so the results that rest on it are not shown. ' +
+      'Make the file readable, or run step 38 again.';
+  }
   function uncheckedNote(f) {
-    if (!f.state.check || !f.state.check.refused) { return null; }
+    var chk = f.state.check || {};
+    if (!chk.refused && chk.state !== 'again' && !chk.unreadable) { return null; }
     var p = el('p', { 'class': 'lines', 'data-unchecked': '1' });
-    add(p, el('b', {}, '⚑ ' + UNCHECKED));
+    add(p, el('b', {}, '⚑ ' + (chk.refused ? REFUSED : chk.state === 'again' ? AGAIN : unreadable(chk))));
     return p;
   }
   // The family's lead: what the screen, the relationship check and the children say, in plain words.
@@ -60,6 +67,7 @@
     out.push([seq + ' genome' + (seq === 1 ? '' : 's') + ' of this family are read together here. ', false]);
     (st.couples || []).forEach(function (c) {
       if (c.closed) { out.push([c.a + ' and ' + c.b + '’s carrier screen stays closed in chapter III. ', false]); return; }
+      if (c.held) { out.push([c.a + ' and ' + c.b + '’s carrier screen is not shown. ', false]); return; }
       if (!c.screened) { out.push([c.a + ' and ' + c.b + ' are not screened as a couple yet. ', false]); return; }
       if (c.shared) { out.push([c.a + ' and ' + c.b + ' have findings in the same ' + c.shared + ' gene' + (c.shared > 1 ? 's' : '') + '. Chapter III explains each finding. ', true]); }
       else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in the gene table. ', false]); }
@@ -70,9 +78,14 @@
     var checked = rels.filter(function (r) { return r.verdict && r.verdict !== 'not_checked'; }).length;
     var chk = st.check || {};
     if (chk.refused) {
-      out.push(['Step 38’s check stopped the last family run: the data disagree with the family tree. ' + UNCHECKED +
+      out.push(['Step 38’s check stopped the last family run that reached it: the data disagree with the family tree. ' + REFUSED +
         ' Read chapter II before anything else. ', true]);
+    } else if (chk.state === 'again') {
+      out.push(['The relationship check of this family must be run again (step 38). ', true]);
+    } else if (chk.state === 'unreadable') {
+      out.push([unreadable(chk) + ' ', true]);
     } else if (rels.length) {
+      if (chk.unreadable) { out.push([unreadable(chk) + ' ', true]); }
       out.push([flags ? 'Somalier’s relationship check finds a pair that differs from the family tree: read chapter II before anything else. '
         : checked === rels.length ? 'Somalier’s relationship check matches the family tree. '
           : 'Some relationships could not be checked: chapter II says which. ', !!flags]);
@@ -225,6 +238,11 @@
         add(s, p);
         return;
       }
+      if (c.held) {
+        p.textContent = c.a + ' and ' + c.b + ': the carrier screen is not shown, because the relationship check refused this family (step 38).';
+        add(s, p);
+        return;
+      }
       if (!c.screened) {
         p.textContent = c.a + ' and ' + c.b + ': not screened yet (step 39).';
         add(s, p);
@@ -262,7 +280,7 @@
     var s = section('Who is related how', 'related');
     var rel = f.relationships || [], ibd = f.ibd_pairs || [];
     var sexes = (f.state.check || {}).sex || [];
-    if (!rel.length && !ibd.length && !sexes.length) { add(s, el('p', { 'class': 'dim' }, 'Not run yet (step 38).')); return s; }
+    if (!rel.length && !ibd.length && !sexes.length) { add(s, uncheckedNote(f) || el('p', { 'class': 'dim' }, 'Not run yet (step 38).')); return s; }
     if (uncheckedNote(f)) { add(s, uncheckedNote(f)); }
     if (sexes.length) {
       var sl = el('ul', { 'class': 'lines' });

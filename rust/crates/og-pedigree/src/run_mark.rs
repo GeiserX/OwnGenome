@@ -1,0 +1,50 @@
+//! Which run of the family step a file belongs to.
+//!
+//! The mark of a run is the SHA-256 of the `members.tsv` its pedigree
+//! became. `og family prepare --run ID` puts the run's own id in that file,
+//! so two runs with the same people have different marks. The relationship
+//! check writes the mark into its two tables (column `run`), and the two
+//! reports carry it as their last line. A reader takes a verdict only when
+//! its mark is the mark of the `members.tsv` beside it.
+
+use std::io;
+use std::path::Path;
+
+/// The column of `relationships.tsv` and `sex_check.tsv` with the mark.
+pub const COLUMN: &str = "run";
+
+const OPEN: &str = "<!-- family run: ";
+const CLOSE: &str = " -->";
+
+/// The mark of the run that wrote this `members.tsv`.
+pub fn of_members(path: impl AsRef<Path>) -> io::Result<String> {
+    og_io::sha256_file(path)
+}
+
+/// The last line of a report of the run `mark`.
+pub fn line(mark: &str) -> String {
+    format!("{OPEN}{mark}{CLOSE}\n")
+}
+
+/// The mark a report ends with; `None` for a report of an older version.
+pub fn of_report(text: &str) -> Option<&str> {
+    text.trim_end()
+        .lines()
+        .last()?
+        .strip_prefix(OPEN)?
+        .strip_suffix(CLOSE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_gives_back_its_mark_and_only_from_its_last_line() {
+        let text = format!("# Family analysis\n\nText.\n\n{}", line("abc"));
+        assert_eq!(of_report(&text), Some("abc"));
+        assert_eq!(of_report(&format!("{text}More text.\n")), None);
+        assert_eq!(of_report("# Family analysis\n"), None);
+        assert_eq!(of_report(""), None);
+    }
+}

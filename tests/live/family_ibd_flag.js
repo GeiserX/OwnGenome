@@ -140,12 +140,13 @@ function files() {
   check('the cell presents the IBD degree as an estimate', cells.length === 2 && cells.every((c) => /IBD estimate/.test(c)), cells);
   check('the cell carries no ⚑ (somalier said ok)', cells.length === 2 && cells.every((c) => c.indexOf('⚑') < 0), cells);
 
-  // Step 38's own outcome (state.check). A check that stopped the step leaves the results of an earlier run in the
-  // folder: the page must not call the family checked, and says so where those results are.
-  async function withCheck(chk, gated) {
+  // Step 38's own outcome (state.check). After a refusal, or with a check of another run, the server sends no family
+  // result: the page must not call the family checked, and says why nothing is there.
+  async function withCheck(chk, gated, change) {
     const out = files(), f = out['/runs/DEMO-FAMILY/family.json'];
     f.state.children = [{ child: 'DEMO-003', father: 'DEMO-001', mother: 'DEMO-002', segments: null }];
     if (chk) { f.state.check = chk; }
+    if (change) { change(f); }
     if (gated) {
       f.runs['DEMO-003'].child = true;
       out['/runs/DEMO-003/results.json'] = { findings: [{ id: 'x', key: 'x', level: 'act', title: 'KCNH2' }] };
@@ -166,13 +167,36 @@ function files() {
   check('a refused family is never called matching', !MATCH.test(bad.text), bad.text);
   check('it names the member and the reason', /DEMO-001: declared male, but the reads look female/.test(bad.text), bad.text);
   // Each paragraph's own words: the lead repeats the warning, so the page's text alone would not show a broken one.
-  check('the shared segments and the children say their results are not checked',
-    bad.notes.length === 2 && bad.notes.every((t) => /^⚑ The inherited stretches, .* were never checked\.$/.test(t)), bad.notes);
+  check('the relationship chapter and the children say why no result is shown',
+    bad.notes.length === 2 && bad.notes.every((t) => /^⚑ No inherited stretches, .* are shown: the check refused this family\.$/.test(t)), bad.notes);
   // The closed child is in both pairs, so no pair is left: the open parent's result still has to show.
   const shut = await withCheck({ refused: true, sex: [swapped, kid] }, true);
   check('an open member’s sex result shows when no pair is left',
     /DEMO-001: declared male, but the reads look female/.test(shut.text) && !/Not run yet \(step 38\)/.test(shut.text), shut.text);
   check('a child whose report is closed is not named by the check', !/DEMO-003: declared/.test(shut.text) && !MATCH.test(shut.text), shut.text);
+  // A check of an earlier run, or of a version that does not say which run: neither a match nor a mismatch.
+  const none = (f) => { f.relationships = []; f.ibd_pairs = []; };
+  const again = await withCheck({ state: 'again', refused: false, sex: null }, false, none);
+  check('a check of another run is asked for again', /must be run again \(step 38\)/.test(again.text), again.text);
+  check('it is neither a match nor a refusal nor "not run"', !MATCH.test(again.text) && !/refused|disagree|Not run yet/.test(again.text), again.text);
+  check('it says so in the relationship chapter and at the children', again.notes.length === 2, again.notes);
+  // After a refusal the couple screen is not shown: the samples may be swapped.
+  const held = await withCheck({ state: 'refused', refused: true, sex: [swapped] }, false, (f) => {
+    none(f); f.state.couples = [{ a: 'DEMO-001', b: 'DEMO-002', report: null, table: null, screened: false, held: true, shared: 0, x_linked: 0 }];
+  });
+  check('a refused family says why its couple screen is not shown', /the carrier screen is not shown, because the relationship check refused/.test(held.text)
+    && !/not screened/.test(held.text), held.text);
+  // A file of the check that cannot be read is named; the rest of the page stays.
+  const lost = await withCheck({ state: 'unreadable', refused: false, sex: null, unreadable: 'sex_check.tsv' }, false, (f) => { f.ibd_pairs = []; });
+  check('an unreadable sex check is no match and no refusal, and the file is named',
+    !MATCH.test(lost.text) && !/refused|disagree|Not run yet/.test(lost.text) && lost.notes.length === 2
+      && lost.notes.every((t) => /^⚑ The file sex_check\.tsv of step 38 cannot be read/.test(t)), lost.notes.concat(lost.text));
+  check('the pairs that were read are still there', /parent-child|full siblings/.test(lost.text), lost.text);
+  const half = await withCheck({ state: 'passed', refused: false, sex: [], unreadable: 'ibd_report.md' }, false, (f) => { f.ibd_pairs = []; });
+  check('an unreadable report leaves the match, and is named', MATCH.test(half.text) && half.notes.length === 2
+    && half.notes.every((t) => /ibd_report\.md/.test(t)), half.notes.concat(half.text));
+  // A later run can stop before the check, so the refusal is of the last run that reached it.
+  check('a refusal is not said to be of the latest try', /stopped the last family run that reached it/.test(bad.text), bad.text);
   console.log(fails ? fails + ' check(s) failed' : 'All checks passed.');
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

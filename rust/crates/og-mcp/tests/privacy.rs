@@ -1217,3 +1217,56 @@ fn an_unclear_mt_rnr1_result_is_shown_as_the_called_one_is_also_for_a_child() {
         assert_eq!(ask()["items"], adult["items"], "{name}");
     }
 }
+
+/// A family folder `fam` of S1 and S2 whose check has `verdict`.
+fn family_of_two(g: &Genome, verdict: &str) {
+    let fam = g.dir.join("genomes/fam");
+    std::fs::create_dir_all(&fam).unwrap();
+    std::fs::write(
+        fam.join("members.tsv"),
+        "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\nS1\tfemale\t\t\tS2\tyes\tyes\tr1\nS2\tmale\t\t\tS1\tyes\tyes\tr1\n",
+    )
+    .unwrap();
+    let mark = og_pedigree::run_mark::of_members(fam.join("members.tsv")).unwrap();
+    std::fs::write(
+        fam.join("relationships.tsv"),
+        format!("sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0\tibs0_rate\tibs2\tsites\tverdict\treason\trun\nS1\tS2\tpartners\t0.0\t0.0\t900\t0.09\t5000\t10000\t{verdict}\tr\t{mark}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        fam.join("sex_check.tsv"),
+        format!("sample\tverdict\treason\trun\nS1\tok\tfemale, as declared\t{mark}\nS2\tok\tmale, as declared\t{mark}\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_refused_family_hides_its_ranking_and_says_why() {
+    let both = [Kind::Act, Kind::Sensitive];
+    let mut v = summary(&["CFTR"], &[]);
+    let mut e = fixture()["sections"]["exomiser"].clone();
+    e["data"]["family"]["members"] = json!([{"id": "S1"}, {"id": "S2"}]);
+    let title = e["title"].as_str().unwrap().to_owned();
+    v["sections"]["exomiser"] = e;
+    let mut c = fixture()["sections"]["couple"].clone();
+    c["data"]["partner"] = json!("S2");
+    v["sections"]["couple"] = c;
+    let g = genome("refused-family", &v, SHOWN);
+    let ranked = |v: &Value| ids(v).iter().any(|i| i.contains("exomiser"));
+    let all = || structured(&server(&g, &both), "og_findings", json!({"limit": 50}));
+    // Controls: no family folder, and a family the check accepted.
+    assert!(ranked(&all()), "{}", all());
+    family_of_two(&g, "ok");
+    let ok = all();
+    assert!(ranked(&ok), "{ok}");
+    assert!(!ok.to_string().contains("refused the family"), "{ok}");
+    family_of_two(&g, "mismatch");
+    let refused = all();
+    assert!(!ranked(&refused), "{refused}");
+    let text = refused.to_string();
+    assert!(
+        text.contains(&format!("{title}: not shown: the relationship check")),
+        "{text}"
+    );
+    assert!(!text.contains("S2"), "the partner is named: {text}");
+}

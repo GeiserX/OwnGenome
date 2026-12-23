@@ -14,7 +14,8 @@
 //! marker on the same test.
 //!
 //! Writes `ibd_segments.tsv` (one row per shared stretch),
-//! `ibd_pairs.tsv` (one row per pair of members) and `ibd_report.md`.
+//! `ibd_pairs.tsv` (one row per pair of members) and `ibd_report.md`, which
+//! names the family run of `--members` ([`og_pedigree::run_mark`]).
 //!
 //! Each chromosome is reduced to its stretches as soon as it is read, so
 //! memory holds one chromosome's markers at a time: a position and one
@@ -36,7 +37,7 @@ use super::{Result, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family ibd",
-    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD [--observed OBSERVED] --out-dir OUT_DIR\n",
+    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD [--observed OBSERVED] [--members MEMBERS] --out-dir OUT_DIR\n",
     options: &[
         ("--pedigree", Kind::One),
         ("--chroms", Kind::One),
@@ -44,6 +45,7 @@ pub const SPEC: Spec = Spec {
         ("--phased", Kind::One),
         ("--ibd", Kind::One),
         ("--observed", Kind::One),
+        ("--members", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &[
@@ -719,6 +721,12 @@ pub fn run(a: &Args) -> Result<()> {
         .map_err(|e| Die::one(format!("cannot write {}: {e}", out.display())))?;
     write_file(&out.join("ibd_segments.tsv"), seg_out.as_bytes())?;
     write_file(&out.join("ibd_pairs.tsv"), pair_out.as_bytes())?;
+    // written last: its mark covers the two tables above
+    if let Some(m) = a.one("--members") {
+        let mark = og_pedigree::run_mark::of_members(m).map_err(|e| Die::io(m, &e))?;
+        md.push('\n');
+        md.push_str(&og_pedigree::run_mark::line(&mark));
+    }
     write_file(&out.join("ibd_report.md"), md.as_bytes())?;
     Ok(())
 }
