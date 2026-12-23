@@ -8,6 +8,7 @@ use crate::list::CarrierList;
 use og_io::Utf8;
 use og_pedigree::Die;
 use og_steps::sv::add_callers::{MAX_EVAL, MAX_Q0};
+use og_summary::collect::acmg::words;
 use std::collections::HashMap;
 
 /// The rows of `bin/cn_loci.tsv` the screen reads, with their names here.
@@ -32,6 +33,84 @@ const CN_ALLELE_GENES: [(&str, &[&str], &[&str]); 3] = [
         &["HBB_exon3_del", "HBB_619bp_del", "HBD_HBB_Sicilian_del"],
     ),
 ];
+/// The dominant skin conditions of GJB2 and GJB6: gene, OMIM number, and the
+/// names ClinVar and MedGen give them, as [`words`] reads them. One changed
+/// copy causes each, so none is the recessive hearing loss (DFNB1) of the
+/// GJB6-CRYL1 deletion. Sources: Richard 2002, PMC447609 (148210); van Geel
+/// 2002, PMID 12072059 (602540 has the same GJB2 change as 148210);
+/// Maestrini 1999, PMID 10369869 (124500); MedGen C1835672 (148350) and
+/// C0266004 (149200); GeneReviews, PMID 20301379 (129500). The dominant
+/// hearing losses DFNA3A and DFNA3B are left out: they are hearing loss too.
+const DOMINANT_SKIN: [(&str, &str, &[&str]); 6] = [
+    (
+        "GJB2",
+        "OMIM:148210",
+        &[
+            "senter syndrome",
+            "kid syndrome",
+            "keratitis ichthyosis deafness syndrome",
+            "keratitis ichthyosis deafness syndrome autosomal dominant",
+            "autosomal dominant keratitis ichthyosis hearing loss syndrome",
+        ],
+    ),
+    (
+        "GJB2",
+        "OMIM:602540",
+        &[
+            "ichthyosis hystrix like with hearing loss",
+            "ichthyosis hystrix like with deafness",
+            "hystrix like ichthyosis with deafness",
+            "hid syndrome",
+        ],
+    ),
+    (
+        "GJB2",
+        "OMIM:124500",
+        &[
+            "mutilating keratoderma",
+            "mutilating keratoderma of vohwinkel",
+        ],
+    ),
+    (
+        "GJB2",
+        "OMIM:148350",
+        &[
+            "palmoplantar keratoderma with deafness syndrome",
+            "palmoplantar keratoderma deafness syndrome",
+            "keratoderma palmoplantar with deafness",
+        ],
+    ),
+    (
+        "GJB2",
+        "OMIM:149200",
+        &[
+            "knuckle pads leukonychia sensorineural deafness palmoplantar hyperkeratosis syndrome",
+            "knuckle pads deafness and leukonychia syndrome",
+            "bart pumphrey syndrome",
+        ],
+    ),
+    (
+        "GJB6",
+        "OMIM:129500",
+        &[
+            "hidrotic ectodermal dysplasia syndrome",
+            "clouston syndrome",
+        ],
+    ),
+];
+
+/// Whether ClinVar names a finding for one of [`DOMINANT_SKIN`] and for no
+/// other condition. A finding without a condition, or with a name not listed,
+/// is never taken as another condition.
+fn dominant_skin(f: &Finding) -> bool {
+    f.condition.as_ref().is_some_and(|c| {
+        let name = words(&c.name);
+        DOMINANT_SKIN.iter().any(|(gene, id, names)| {
+            *gene == f.gene && (names.contains(&name.as_str()) || c.ids.iter().any(|x| x == id))
+        })
+    })
+}
+
 /// The HBB rows overlap (the exon 3 and 619 bp rows share 487 bp, and the
 /// Sicilian row covers both), so one deletion can lower more than one of
 /// them: with two or more present, depth does not name the allele.
@@ -352,7 +431,9 @@ pub fn lines(
 /// count: one has a present allele and the other a present allele or a
 /// finding in the same gene. The gene table leaves these alleles out, so
 /// without this a couple who both carry CFTRdele2,3 would read as sharing
-/// nothing. A gene the list leaves out is no shared risk here either.
+/// nothing. A gene the list leaves out is no shared risk here either. A pair
+/// is held for review when every finding of the partner without the deletion
+/// is a [`dominant_skin`] one: it does not add to the recessive allele.
 pub fn shared(
     a: &str,
     b: &str,
@@ -369,6 +450,7 @@ pub fn shared(
         }
         let mut have: HashMap<&str, String> = HashMap::new();
         let mut by_depth = false;
+        let mut held = None;
         for s in [a, b] {
             let iv = intervals.get(s).unwrap_or(&empty);
             let mut parts: Vec<String> = match hbb_rows(iv).filter(|_| label == "HBB") {
@@ -390,19 +472,33 @@ pub fn shared(
                     .collect(),
             };
             by_depth |= !parts.is_empty();
-            parts.extend(
-                found
-                    .get(s)
-                    .into_iter()
-                    .flatten()
-                    .filter(|f| genes.contains(&f.gene.as_str()))
-                    .map(|f| f.text.clone()),
-            );
+            let hits: Vec<&Finding> = found
+                .get(s)
+                .into_iter()
+                .flatten()
+                .filter(|f| genes.contains(&f.gene.as_str()))
+                .collect();
+            if parts.is_empty() && !hits.is_empty() && hits.iter().all(|f| dominant_skin(f)) {
+                held = Some(s);
+            }
+            parts.extend(hits.iter().map(|f| f.text.clone()));
             if !parts.is_empty() {
                 have.insert(s, parts.join("; "));
             }
         }
-        if have.len() == 2 && by_depth {
+        if have.len() < 2 || !by_depth {
+            continue;
+        }
+        if let Some(who) = held {
+            out.push(format!(
+                "**{label}**: {a}: {}; {b}: {}. Condition-specific review: ClinVar lists the finding of {who} for a \
+                 dominant condition, which one changed copy can cause, and not for the recessive hearing loss of the \
+                 read-depth allele. This screen cannot tell whether the two together also cause hearing loss in a \
+                 child. A clinical review of the finding and a clinical test of the read-depth allele have to come \
+                 before the chance for a child can be given.",
+                have[a], have[b]
+            ));
+        } else {
             out.push(format!(
                 "**{label}**: {a}: {}; {b}: {}. Both partners may carry a change in {label}: the gene table does not \
                  count read-depth alleles, so a clinical test has to confirm them before the chance for a child can \
