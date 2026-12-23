@@ -517,15 +517,18 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
 /// The limitation of a VKORC1 fact whose genotype step 27 derived.
 const VKORC1_DERIVED_LIMIT: &str = "PharmCAT 3.3 and later assign VKORC1 no phenotype. Step 27 derived the -1639 genotype from the called rs9923231 genotype.";
 
-/// A VKORC1 `-1639 GG`, `GA` or `AA` phenotype spelled as a term the
-/// importer reads: `-1639 G/G`, `-1639 G/A` or `-1639 A/A`.
+/// A VKORC1 `-1639 GG`, `GA`, `AG` or `AA` phenotype spelled as a term the
+/// importer reads: `-1639 G/G`, `-1639 G/A` or `-1639 A/A`. PharmCAT 3.1 and
+/// 3.2 write `AG` where step 27 writes `GA`; both are one genotype and get
+/// one term.
 fn vkorc1_term(phenotype: &str) -> Option<String> {
-    match phenotype.strip_prefix("-1639 ")?.as_bytes() {
-        [a @ (b'G' | b'A'), b @ (b'G' | b'A')] => {
-            Some(format!("-1639 {}/{}", char::from(*a), char::from(*b)))
-        }
-        _ => None,
-    }
+    let term = match phenotype.strip_prefix("-1639 ")? {
+        "GG" => "-1639 G/G",
+        "GA" | "AG" => "-1639 G/A",
+        "AA" => "-1639 A/A",
+        _ => return None,
+    };
+    Some(term.to_owned())
 }
 
 /// The phenotypes PharmCAT writes when it names none.
