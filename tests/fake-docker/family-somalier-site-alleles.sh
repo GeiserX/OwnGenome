@@ -346,6 +346,7 @@ run_expect 41 killed env STOP_AT_INDEX=1 "${SCRIPTS}/38-family.sh" family
 samples "${SWAPPED[@]}" > "${SOMALIER_TABLES}/family.samples.tsv"
 run_expect 1 refused-again "${SCRIPTS}/38-family.sh" family
 cp -R "$F" "${CASE_WORK}/refused"
+rm -rf "${CASE_WORK}/refused/previous"   # so previous/ below holds only what the run under test moved
 FITS='sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nparent2\tfemale\t.\t.\nchild\tfemale\tparent1\tparent2\n'
 FEWER='sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nchild\tfemale\tparent1\t.\n'
 # unfinished CODE NAME PEDIGREE [VAR=VALUE]: the refused folder, then a full run with PEDIGREE that ends with CODE
@@ -357,21 +358,26 @@ unfinished() {
   # shellcheck disable=SC2016  # $$ and $0 belong to the inner bash
   run_expect "$1" "$2" env "${@:4}" bash -c 'echo "$$" > "${CASE_WORK}/step.pid"; exec "$0" family' "${SCRIPTS}/38-family.sh"
 }
-# never_checked NAME: the new call, whole or not there yet, is not used
+# never_checked NAME: the new call, whole or not there yet, is not used, and the
+# call before is in previous/ with its own members and tables
 never_checked() {
   ibd_only 1 "$1-ibd"
   output_has "$1-ibd" 'was never checked|which an earlier run of this step writes; it is not there'
+  cmp -s "${CASE_WORK}/refused/members.tsv" "${F}"/previous/*/members.tsv \
+    && diff -r "${CASE_WORK}/refused/somalier" "${F}"/previous/*/somalier > /dev/null || fail "$1: the call before has not its own members and tables in previous/"
 }
-for at in prepare glnexus view index extract relate; do
+for at in glnexus view index extract relate; do
   unfinished 137 "killed-${at}" "$FITS" KILL_AT="$at"
   never_checked "killed-${at}"
-  [ -s "${F}/somalier.earlier/family.pairs.tsv" ] || fail "killed-${at}: the somalier tables of the call before are gone"
 done
 unfinished 42 failed-glnexus "$FITS" FAIL_GLNEXUS=1
 never_checked failed-glnexus
 unfinished 42 failed-fewer "$FEWER" FAIL_GLNEXUS=1
 never_checked failed-fewer
-# A pedigree og family prepare refuses changes nothing: the call before keeps its members and tables
+# Killed while og family prepare works, or refused by it: nothing changed, the call before keeps its members and tables
+unfinished 137 killed-prepare "$FITS" KILL_AT=prepare
+diff -r "${CASE_WORK}/refused/somalier" "${F}/somalier" || fail "killed-prepare: the somalier tables changed"
+cmp "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv" || fail "killed-prepare: members.tsv changed"
 unfinished 2 failed-prepare 'sample\tsex\tfather\tmother\nparent1\tfemale\t.\t.\nparent2\tmale\t.\t.\nchild\tboy\tparent2\tparent1\n'
 diff -r "${CASE_WORK}/refused/somalier" "${F}/somalier" || fail "failed-prepare: the somalier tables changed"
 cmp "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv" || fail "failed-prepare: members.tsv changed"
@@ -383,6 +389,6 @@ unfinished 137 killed-check "$FITS" KILL_AT=check
 ibd_only 0 killed-check-ibd
 output_has killed-check-ibd 'parent2: sex ok'
 # A run that finishes its tables leaves none of the call before
-[ ! -e "${F}/somalier.earlier" ] || fail "killed-check: somalier.earlier is still there"
+[ "$(grep -c . "${F}/members.tsv")" -eq 4 ] && ! cmp -s "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv" || fail "killed-check: members.tsv is not the new run's"
 
 echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments and no family ranking: PASS"

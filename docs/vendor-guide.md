@@ -158,7 +158,7 @@ See [docs/01-ora-to-fastq.md](01-ora-to-fastq.md) for details on obtaining the `
 
 DRAGEN VCFs include non-standard annotations (e.g., `DRAGEN:` prefixed INFO fields). These are ignored by standard tools but may cause warnings. This is harmless.
 
-If your lab provided a DRAGEN-called VCF, you can skip steps 2-3 and go directly to analysis (Path C). However, re-calling variants with DeepVariant (step 3) from the BAM may find additional variants that DRAGEN missed, especially in difficult regions.
+If your lab provided a DRAGEN-called VCF, you can skip steps 2-3 and go directly to analysis (Path C). However, re-calling variants with DeepVariant (step 3) from the BAM may find additional variants that DRAGEN missed, especially in difficult regions. Step 3 does not replace a vendor VCF in `vcf/`: it stops, and `VCF_OUT_DIR=vcf_deepvariant ./scripts/03-deepvariant.sh $SAMPLE` writes its own beside it.
 
 ### Entry Point
 

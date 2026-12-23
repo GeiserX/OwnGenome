@@ -58,7 +58,7 @@ docker_log_has '^run image=[^ ]*glnexus.* --memory 32g .* glnexus_cli --config D
 left=$(cd "${GENOME_DIR}/family" && for f in "${EARLIER[@]}" ibd; do [ ! -e "$f" ] || printf '%s ' "$f"; done)
 [ -z "$left" ] || fail "step 38 left results of an earlier run after a stop in GLnexus: ${left}"
 for f in "${EARLIER[@]}"; do
-  grep -qx "earlier ${f}" "${GENOME_DIR}/family/previous/${f}" || fail "step 38 did not keep the earlier ${f} in previous/"
+  grep -qx "earlier ${f}" "${GENOME_DIR}"/family/previous/*/"${f}" || fail "step 38 did not keep the earlier ${f} in previous/"
 done
 grep -qx mine "${GENOME_DIR}/family/notes.txt" || fail "step 38 took a file that is not its own"
 : > "$FAKE_DOCKER_LOG"

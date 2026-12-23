@@ -55,6 +55,8 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 unset SAMPLE
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/keep-user-files.sh
+. "$(dirname "$0")/lib/keep-user-files.sh"
 # The family name names its folder, so it follows the sample-name rule.
 validate_sample "$FAMILY"
 require_image OG_IMAGE
@@ -176,10 +178,10 @@ if [ -n "$FAMILIES_COPY" ]; then
   echo "Family ${FAMILY} of ${PEDIGREE}: its rows are ${OUT}/pedigree.tsv"
 fi
 place_copy "$SCREEN_PEDIGREE" "${OUT}/pedigree.tsv"
-rm -f "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md "${OUT}"/*_couple_carrier.tsv
+results_aside "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md "${OUT}"/*_couple_carrier.tsv
 # and each named sample's copy, so a failed screen or a sample no longer
 # paired leaves no stale table for its own reports to read.
-for s in ${NAMED[@]+"${NAMED[@]}"}; do rm -f "${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"; done
+for s in ${NAMED[@]+"${NAMED[@]}"}; do results_aside "${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"; done
 run_in --rw "$OUT" --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
   -v "${PGP_ROOT}/assets/par_grch38.bed:/pgp/par_grch38.bed:ro" -v "${GENES}:/pgp/carrier_genes.tsv:ro" \
   "$OG_IMAGE" /pgp-bin/og couple screen --pedigree "${OUT_C}/pedigree.tsv" \
@@ -190,8 +192,10 @@ for t in "${OUT}"/*_couple_carrier.tsv; do
   [ -f "$t" ] || continue
   s=$(basename "$t" _couple_carrier.tsv)
   mkdir -p "${GENOME_DIR}/${s}/couple"
-  mv -f "$t" "${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"
+  put_new "$t" "${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv"
 done
+wrote "${OUT}"/couple_*.tsv "${OUT}"/couple_*.md
+own_aside_done
 
 echo ""
 echo "=== Step 39 complete ==="

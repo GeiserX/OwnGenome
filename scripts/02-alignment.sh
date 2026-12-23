@@ -23,6 +23,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/keep-user-files.sh
+. "$(dirname "$0")/lib/keep-user-files.sh"
 validate_sample "$SAMPLE"
 read_count_mode > /dev/null || exit 1
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
@@ -66,9 +68,12 @@ for f in "$R1" "$R2" "$REF"; do
   fi
 done
 
+BAM="${OUTPUT_DIR}/${SAMPLE}_sorted.bam"
+# A BAM of the vendor, or of another aligner, stays. Checked before the hours of work.
+refuse_unknown "To keep it, rename the folder (mv '${OUTPUT_DIR}' '${SAMPLE_DIR}/aligned_earlier') and run this step again; ALIGN_DIR=aligned_earlier then makes the later steps read that BAM. Or move the files away." \
+  "$BAM" "${BAM}.bai" "${BAM}.csi" "${BAM%.bam}.bai" || exit 1
 mkdir -p "$OUTPUT_DIR"
 
-BAM="${OUTPUT_DIR}/${SAMPLE}_sorted.bam"
 TMP_BAM="${OUTPUT_DIR}/${SAMPLE}_sorted.tmp.bam"
 SORT_TMP="${OUTPUT_DIR}/${SAMPLE}.sort_tmp"
 MMI_TMP="${MMI}.tmp.$$"
@@ -196,8 +201,7 @@ esac
 # last block, so the touch makes the index the newer file.
 touch "${TMP_BAM}.bai"
 rm -f "${BAM}.bai"
-mv -f "$TMP_BAM" "$BAM"
-mv -f "${TMP_BAM}.bai" "${BAM}.bai"
+put_new "$TMP_BAM" "$BAM" "${TMP_BAM}.bai" "${BAM}.bai"
 mv -f "${COUNTS}.tmp" "$COUNTS"
 
 echo "=== Alignment complete ==="

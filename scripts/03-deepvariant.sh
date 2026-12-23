@@ -20,7 +20,9 @@
 #     means the whole genome.
 #   ALIGN_DIR    directory of the BAM inside the sample directory (default aligned)
 #   VCF_OUT_DIR  output directory inside the sample directory (default vcf).
-#     Use another name for a second BAM, or its VCF replaces the primary one.
+#     Use another name for a second BAM, or to keep a VCF that is already in
+#     vcf/: the step stops when a VCF, a gVCF or an index that it did not write
+#     is in the output directory.
 #   MODEL_TYPE   WGS (default), WES, PACBIO or ONT_R104. ONT_R104 is trained
 #     on R10.4 reads: a BAM whose @RG DS names an R9 basecaller model
 #     (basecall_model=dna_r9.4.1_...) stops with exit 1, because DeepVariant
@@ -47,6 +49,8 @@ SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/keep-user-files.sh
+. "$(dirname "$0")/lib/keep-user-files.sh"
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 ALIGN_DIR=${ALIGN_DIR:-aligned}
@@ -146,6 +150,9 @@ for f in "$BAM" "${BAM}.bai" "$REF" "$PAR_BED"; do
     exit 1
   fi
 done
+
+refuse_unknown "To keep both, write this step's VCF to a folder of its own: VCF_OUT_DIR=vcf_deepvariant ./scripts/03-deepvariant.sh ${SAMPLE}. Or move the files away." \
+  "$VCF" "${VCF}.tbi" "${VCF}.csi" "$GVCF" "${GVCF}.tbi" "${GVCF}.csi" || exit 1
 
 dict_c=""
 if [ -s "$REF_DICT" ]; then dict_c=$(cpath "$REF_DICT"); fi
@@ -261,11 +268,8 @@ bash "${PGP_ROOT}/scripts/lib/input-validation.sh" record-pair DeepVariant \
 # built from. The gVCF goes before the VCF: run-all.sh takes a VCF with its
 # index as a finished call, so the VCF pair is the last thing to appear.
 rm -f "${VCF}.tbi" "${GVCF}.tbi" "${GVCF}.pair.tsv"
-mv -f "${PART}.g.vcf.gz" "$GVCF"
-mv -f "${PART}.g.vcf.gz.tbi" "${GVCF}.tbi"
-mv -f "${PART}.vcf.gz" "$VCF"
-mv -f "${PART}.g.vcf.gz.pair.tsv" "${GVCF}.pair.tsv"
-mv -f "${PART}.vcf.gz.tbi" "${VCF}.tbi"
+put_new "${PART}.g.vcf.gz" "$GVCF" "${PART}.g.vcf.gz.tbi" "${GVCF}.tbi" "${PART}.vcf.gz" "$VCF" \
+  "${PART}.g.vcf.gz.pair.tsv" "${GVCF}.pair.tsv" "${PART}.vcf.gz.tbi" "${VCF}.tbi"
 
 echo "=== DeepVariant complete ==="
 echo "VCF:  ${VCF}"
