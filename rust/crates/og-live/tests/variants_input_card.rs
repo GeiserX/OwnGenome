@@ -115,3 +115,15 @@ fn step_03_calls_keep_their_card() {
         ]
     );
 }
+
+#[test]
+fn a_file_without_genotypes_is_not_said_to_have_any() {
+    let c = card(
+        r#"{"total": 2, "pass": 2, "snps": 2, "indels": 0, "pass_alt_gt": null,
+        "source": "vendor_vcf", "variant_genotypes": 2, "filtered": true}"#,
+    );
+    assert_eq!(
+        facts(&c)[1],
+        "Sites with an ALT allele (the file has no genotypes): 2"
+    );
+}

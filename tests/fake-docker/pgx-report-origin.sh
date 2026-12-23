@@ -25,6 +25,8 @@ case "${*:2}" in
     p=$(opt --pipeline "$@")
     exec "${OG:-${REPO_ROOT}/bin/og}" pgx origin --dir "$(host_path "$(opt --dir "$@")")" --sample "$(opt --sample "$@")" \
       --report "$(host_path "$(opt --report "$@")")" --pipeline "$([ -z "$p" ] || host_path "$p")" ;;
+  "/pgp-bin/og pgx cpic-report "*)
+    mkdir -p "${GENOME_DIR}/sample1/cpic"; printf 'Gene\tDiplotype\n%s\t*1\n' "$(opt --report "$@")" > "${GENOME_DIR}/sample1/cpic/sample1_phenotypes.tsv" ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK
@@ -59,11 +61,18 @@ run_expect 0 pipeline "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has pipeline 'Input: .*pharmcat/sample1\.report\.json$'
 output_has pipeline "NOTE: .*vcf/sample1\.report\.json was ${OTHER}, and is left out"
 
-# Without a record the two reports' genotypes decide.
+# Step 27 writes down which report its table is from: the summary shows a table beside a report that is left out only then.
+[ "$(cut -f2,4,5 "${G}/sample1/cpic/sample1_cpic.run" 2>/dev/null)" = "$(bash -c '. "$1"; shift; input_stamp "$@"' - "${SCRIPTS}/lib/common.sh" "${G}/sample1/pharmcat/sample1.report.json" "$PHENO" | cut -f2,4,5)" ] \
+  || fail "step 27 did not write down its report: $(cat "${G}/sample1/cpic/sample1_cpic.run" 2>/dev/null)"
+
+# Without a record the two reports' genotypes decide, also when the pipeline's report has its other name.
 swap A
 mv "${V}/sample1.pharmcat_run.tsv" "${CASE_WORK}/record"
 run_expect 0 compared "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has compared 'Input: .*pharmcat/sample1\.report\.json$'
+mv "${G}/sample1/pharmcat/sample1.report.json" "${G}/sample1/pharmcat/sample1_pharmcat.json"
+run_expect 0 compared-alias "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has compared-alias 'Input: .*pharmcat/sample1_pharmcat\.json$'
 rm -r "${G}/sample1/pharmcat"
 run_expect 0 unknown "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has unknown 'NOTE: origin not recorded'

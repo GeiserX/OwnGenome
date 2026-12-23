@@ -49,7 +49,7 @@ PHARMCAT_JSON=""
 CONFLICT=""
 OTHER_CALLS=""
 PIPELINE_JSON=""
-for FILE in "${GENOME_DIR}/${SAMPLE}/pharmcat/${SAMPLE}.report.json" "${GENOME_DIR}/${SAMPLE}/pharmcat"/*.report.json; do
+for FILE in "${GENOME_DIR}/${SAMPLE}/pharmcat/${SAMPLE}.report.json" "${GENOME_DIR}/${SAMPLE}/pharmcat"/*.report.json "${GENOME_DIR}/${SAMPLE}/pharmcat"/*_pharmcat.json; do
   if [ -f "$FILE" ]; then PIPELINE_JSON=$FILE; break; fi
 done
 for DIR in "${GENOME_DIR}/${SAMPLE}/pharmcat" "${GENOME_DIR}/${SAMPLE}/vcf"; do
@@ -232,8 +232,12 @@ fi
 # (rust/crates/og-pgx), the same code the CPIC_LOOKUP Nextflow module and the
 # unit tests run. It exits 1 when the report yields no gene, after writing a
 # report that says so.
+# <sample>_cpic.run says which report the table is from. When a newer report in
+# vcf/ is left out, the summary shows the table only if it is from the other one.
+RUN_FILE="${OUTDIR}/${SAMPLE}_cpic.run"
 echo "Parsing PharmCAT results..."
-rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv"
+rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$RUN_FILE"
+REPORT_STAMP=$(input_stamp "$PHARMCAT_JSON")
 RC=0
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" \
   ${MED_MOUNT[@]+"${MED_MOUNT[@]}"} "${OG_IMAGE}" \
@@ -257,4 +261,7 @@ fi
 if [ "$RC" -ne 0 ]; then
   echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} could not be parsed into gene results (exit ${RC})." >&2
   exit "$RC"
+fi
+if [ -f "${OUTDIR}/${SAMPLE}_phenotypes.tsv" ]; then
+  record_made "$RUN_FILE" "$REPORT_STAMP" "${OUTDIR}/${SAMPLE}_phenotypes.tsv"
 fi

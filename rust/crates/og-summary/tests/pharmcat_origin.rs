@@ -4,7 +4,7 @@
 #[allow(dead_code)]
 mod fixtures;
 
-use fixtures::{CPIC, STARTED, Sample};
+use fixtures::{CPIC, PYP, STARTED, Sample};
 use og_pgx::origin::{LEFT_OUT, NOT_RECORDED, OTHER_CALLS};
 use pycompat::json::Value;
 
@@ -135,4 +135,107 @@ fn a_report_nothing_says_the_origin_of_is_shown_with_that_note() {
         (state.as_deref(), version.as_deref(), origin.as_deref()),
         (Some("ok"), Some("3.4.0"), Some(NOT_RECORDED))
     );
+}
+
+/// The record step 27 leaves: which report its phenotype table is from.
+fn step27(d: &Sample, report: &str) {
+    use sha2::{Digest, Sha256};
+    let row = |name: &str| {
+        let bytes = std::fs::read(d.path(name)).unwrap();
+        let sum: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("{name}\t{}\t1\t{sum}\t{sum}\n", bytes.len())
+    };
+    d.put("cpic/S_cpic.run", row(report) + &row(CPIC));
+}
+
+#[test]
+fn beside_a_report_that_is_left_out_only_a_table_of_the_shown_report_counts() {
+    let d = folder("step-27-again", "calls", &report("3.4.0", "C/T"));
+    d.put(PIPELINE, report("3.2.0", "C/C"));
+    d.date(PIPELINE, STARTED + 50);
+    d.put(
+        PYP,
+        "Gene\tDiplotype\tPhenotype\nCYP2C19\t*1/*1\tNormal Metabolizer\n",
+    );
+    d.date(PYP, STARTED + 10);
+    let comparison = "pypgx/S_pharmcat_comparison.tsv";
+    d.put(comparison, "Gene\tMatch\nCYP2C19\tYes\n");
+    // After the report that is left out, and between the two reports.
+    for at_time in [200, 70] {
+        d.date(CPIC, STARTED + at_time);
+        d.date(comparison, STARTED + at_time);
+        for (made_from, shown) in [(None, false), (Some(HAND), false), (Some(PIPELINE), true)] {
+            match made_from {
+                None => drop(std::fs::remove_file(d.path("cpic/S_cpic.run"))),
+                Some(name) => step27(&d, name),
+            }
+            let s = d.collect();
+            let what = format!("{made_from:?} at {at_time}");
+            assert_eq!(
+                section(&s, "pharmcat")[2].as_deref(),
+                Some("3.2.0"),
+                "{what}"
+            );
+            assert_eq!(
+                section(&s, "cpic")[0].as_deref() == Some("ok"),
+                shown,
+                "{what}"
+            );
+            assert_eq!(
+                section(&s, "cpic")[1]
+                    .as_deref()
+                    .is_some_and(|n| n.contains("Run step 27 again")),
+                !shown,
+                "{what}"
+            );
+            assert_eq!(section(&s, "pypgx")[0].as_deref(), Some("ok"), "{what}");
+            let counts = at(&s, "sections.pypgx.data.comparison");
+            assert_eq!(
+                counts.is_some_and(|c| !matches!(c, Value::Null)),
+                shown,
+                "{what}"
+            );
+        }
+    }
+    // The record is of a table that is not there any more.
+    d.put(
+        CPIC,
+        "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*2\tIntermediate Metabolizer\tnon-normal\n",
+    );
+    d.date(CPIC, STARTED + 200);
+    assert_ne!(section(&d.collect(), "cpic")[0].as_deref(), Some("ok"));
+}
+
+/// The pipeline writes no record. Its tables are shown when no newer report is
+/// left out: without a report in vcf/, and with an older one of other calls.
+#[test]
+fn the_pipelines_tables_need_no_record() {
+    for (case, hand) in [("nextflow", false), ("nextflow-hand", true)] {
+        let d = folder(case, "calls", &report("3.4.0", "C/T"));
+        if !hand {
+            std::fs::remove_file(d.path(HAND)).unwrap();
+        }
+        d.put(PIPELINE, report("3.2.0", "C/C"));
+        d.put(
+            PYP,
+            "Gene\tDiplotype\tPhenotype\nCYP2C19\t*1/*1\tNormal Metabolizer\n",
+        );
+        let comparison = "pypgx/S_pharmcat_comparison.tsv";
+        d.put(comparison, "Gene\tMatch\nCYP2C19\tYes\n");
+        for (name, at) in [(PYP, 140), (PIPELINE, 150), (CPIC, 160), (comparison, 160)] {
+            d.date(name, STARTED + at);
+        }
+        let s = d.collect();
+        assert_eq!(
+            section(&s, "pharmcat")[2].as_deref(),
+            Some("3.2.0"),
+            "{case}"
+        );
+        assert_eq!(section(&s, "cpic")[0].as_deref(), Some("ok"), "{case}");
+        let counts = at(&s, "sections.pypgx.data.comparison");
+        assert!(counts.is_some_and(|c| !matches!(c, Value::Null)), "{case}");
+    }
 }

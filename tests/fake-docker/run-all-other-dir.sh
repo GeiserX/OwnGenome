@@ -24,3 +24,17 @@ printf 'no header\n' | gzip -nc > "$B"; printf 'a third VCF\n' > "$V"; goes no-n
 printf 'no header, other reads\n' | gzip -nc > "$B2"
 stops other-dir-no-name ALIGN_DIR=aligned_bwamem2
 goes other-dir-no-name-same ALIGN_DIR=aligned_bwamem2 SAME_PERSON=true
+
+# INPUT=fastq aligns into aligned/, whatever ALIGN_DIR names, so the record names that BAM and not the other one
+mkdir "${CASE_WORK}/calls"
+cat > "${CASE_WORK}/calls/nextflow" <<NF
+#!/usr/bin/env bash
+[ "\${1:-}" = -version ] || { cp "${CASE_WORK}/A.bam" "$B"; echo bai > "${B}.bai"; echo "calls of the reads" > "$V"; echo index > "${V}.tbi"; }
+exec "$(command -v nextflow)" "\$@"
+NF
+chmod +x "${CASE_WORK}/calls/nextflow"
+other_dir bob 'reads of input B'
+goes reads-again INPUT=fastq ALIGN_DIR=aligned_bwamem2 PATH="${CASE_WORK}/calls:${PATH}"
+[ "$(awk -F'\t' '$1 == "bam" { print $6, $7 }' "$R")" = "s1 aligned" ] || fail "the record does not name the BAM the run made: $(grep ^bam "$R")"
+stops reads-again-other-name ALIGN_DIR=aligned_bwamem2
+output_has reads-again-other-name "now 'bob'; it was 's1'"

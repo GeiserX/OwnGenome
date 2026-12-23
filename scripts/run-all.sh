@@ -506,23 +506,32 @@ fi
 # called_from.tsv: the files the calls in vcf/ belong to, one row each: kind, name, size, sha256 of the first and of the
 # last MiB, and for the BAM the sample name in its header and its folder. No time, since a copy or a chmod changes it.
 # The last line is "end". Without it, without the VCF or with a row cut short, the file counts as no record.
+# A line "unchecked" stays when the VCF alone was replaced after a recorded run, until the calls are made again.
+# called_from KIND...: the rows of the files that are there now. A run from FASTQ makes its BAM in aligned/.
 CALLED_FROM="${S}/nextflow/called_from.tsv"
 called_from() {
-  local kind f st
-  for kind in bam vcf r1 r2; do
-    case "$kind" in bam) f=$B ;; vcf) f=$V ;; r1) f=${F}1.fastq.gz ;; r2) f=${F}2.fastq.gz ;; esac
+  local kind f st dir=${ALIGN_DIR:-aligned}
+  [ -z "$f1" ] || dir=aligned
+  for kind in "$@"; do
+    case "$kind" in bam) f="${S}/${dir}/${SAMPLE}_sorted.bam" ;; vcf) f=$V ;; r1) f=${F}1.fastq.gz ;; r2) f=${F}2.fastq.gz ;; esac
     [ -f "$f" ] || continue
     st=$(input_stamp "$f") || return 1
     printf '%s\t%s' "$kind" "$(cut -f1,2,4,5 <<< "$st")"
-    [ "$kind" != bam ] || printf '\t%s\t%s' "$(bam_sample "$f")" "${ALIGN_DIR:-aligned}"
+    [ "$kind" != bam ] || printf '\t%s\t%s' "$(bam_sample "$f")" "$dir"
     echo
   done
-  echo end
 }
+UNCHECKED=""
+unchecked() {
+  UNCHECKED=$'unchecked\n'
+  echo "NOTE: ${1}nothing says which BAM or reads the calls in ${V} were made from; not checked. To settle it, call again with INPUT=bam."
+}
+save_called_from() { printf '%s\n%send\n' "$1" "$UNCHECKED" > "${CALLED_FROM}.part" && mv -f "${CALLED_FROM}.part" "$CALLED_FROM"; }
 whole_record() {
   [ -f "$1" ] && awk -F'\t' '
     done { bad = 1 }
     $0 == "end" { done = 1; next }
+    $0 == "unchecked" { next }
     { n = $1 == "bam" ? 7 : 5; if (NF != n || $2 == "" || $3 !~ /^[0-9]+$/ || length($4) != 64 || length($5) != 64 || $NF == "") bad = 1; seen[$1]++ }
     END { exit !(done && !bad && seen["vcf"] == 1) }' "$1"
 }
@@ -532,7 +541,11 @@ whole_record() {
 check_called_from() {
   local now=$1 kind old new end t vt changed="" name=""
   if whole_record "$CALLED_FROM"; then
-    [ "$(awk '$1 == "vcf"' "$CALLED_FROM")" = "$(awk '$1 == "vcf"' <<< "$now")" ] || return 0
+    if [ "$(awk '$1 == "vcf"' "$CALLED_FROM")" != "$(awk '$1 == "vcf"' <<< "$now")" ]; then
+      unchecked "the VCF is another file than after the last run. "
+      return 0
+    fi
+    ! grep -qx unchecked "$CALLED_FROM" || unchecked ""
     for kind in bam r1 r2; do
       old=$(awk -F'\t' -v k="$kind" '$1 == k' "$CALLED_FROM") new=$(awk -F'\t' -v k="$kind" '$1 == k' <<< "$now")
       if [ -z "$old" ] || [ -z "$new" ] || [ "$(cut -f1-6 <<< "$old")" = "$(cut -f1-6 <<< "$new")" ]; then continue; fi
@@ -561,7 +574,7 @@ check_called_from() {
   [ -n "$changed" ] || return 0
   if on SAME_PERSON && [ -z "$name" ]; then
     echo "SAME_PERSON=true: the calls are kept, and${changed} recorded as the same person's."
-    printf '%s\n' "$now" > "${CALLED_FROM}.part" && mv -f "${CALLED_FROM}.part" "$CALLED_FROM"
+    save_called_from "$now"
     return 0
   fi
   {
@@ -578,7 +591,7 @@ IFS=, read -r f1 _ fb _ fv _ <<< "$row"
 CALLED_NOW=""
 if [ "$input_mode" = auto ] && [ -z "$recovery" ] && [ "$fb" = "$B" ] && [ "$fv" = "$V" ]; then
   mkdir -p "${S}/nextflow"
-  CALLED_NOW=$(called_from) || { echo "ERROR: cannot read the BAM, the VCF or the reads of ${SAMPLE} (above)." >&2; exit 2; }
+  CALLED_NOW=$(called_from bam vcf r1 r2) || { echo "ERROR: cannot read the BAM, the VCF or the reads of ${SAMPLE} (above)." >&2; exit 2; }
   check_called_from "$CALLED_NOW" || exit 2
 fi
 # A run that aligns writes aligned/<s>_sorted.bam, and one that calls writes vcf/<s>.vcf.gz and <s>.g.vcf.gz, over any file
@@ -1111,6 +1124,12 @@ fi
 # -ansi-log false: Nextflow is in the background of the terminal (run_nextflow gives it its own process group). Its
 # coloured display changes the terminal's settings, and the kernel stops a background process that does so: no task starts.
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
+# What the run reads is stamped before it starts, and what it makes after it ended. The record then names the files the
+# calls are from, also when one was replaced in between.
+RUN_READS=(r1 r2) RUN_MAKES=()
+if [ -n "$f1" ]; then RUN_MAKES+=(bam); else RUN_READS+=(bam); fi
+if [ -n "$fv" ]; then RUN_READS+=(vcf); else RUN_MAKES+=(vcf); fi
+[ -z "$NOBAM" ] || [ -n "$CALLED_NOW" ] || CALLED_NOW=$(called_from "${RUN_READS[@]}") || CALLED_NOW=""
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
@@ -1127,7 +1146,10 @@ require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
 # The record goes with the calls this run made or used; INPUT=vcf reads no BAM, so it says nothing about one, and a run
 # with another --outdir wrote no calls here.
 if [ "$rc" -eq 0 ] && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -ef "$NF_OUTDIR" ]; then
-  if CALLED_NOW=$(called_from); then printf '%s\n' "$CALLED_NOW" > "${CALLED_FROM}.part" && mv -f "${CALLED_FROM}.part" "$CALLED_FROM"
+  if [ -n "$CALLED_NOW" ] && MADE=$(called_from ${RUN_MAKES[@]+"${RUN_MAKES[@]}"}); then
+    save_called_from "${CALLED_NOW}${MADE:+$'\n'$MADE}"
+    [ "$(called_from "${RUN_READS[@]}" | sort)" = "$(sort <<< "$CALLED_NOW")" ] \
+      || echo "NOTE: a BAM, VCF or FASTQ file of ${SAMPLE} changed while the run went on. The calls count as made from the file that was there at the start."
   else rm -f "$CALLED_FROM"; fi
 fi
 if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi

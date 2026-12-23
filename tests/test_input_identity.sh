@@ -77,27 +77,46 @@ is "step 30 replaces a file without the VEP annotation" "$(step30)" "made again"
 vcf "$VEP" 7000; vcf "$ANN" 7000; rm "${ANN}.tbi"
 is "step 30 replaces a file without its index" "$(step30)" "made again"
 
-# Step 05: the depth-filtered list is a part of Manta's calls, or it is not used
-vcf "$MANTA" 100 SVTYPE=DEL; gzip -cd "$MANTA" | awk '{ print } END { print "chr20\t200\t.\tA\tG\t50\tPASS\tSVTYPE=DUP\tGT\t0/1" }' | gzip -c > "${WORK}/two"; mv "${WORK}/two" "$MANTA"
-vcf "$DUP" 100 'SVTYPE=DEL;X=1'; touch -t 202601021000 "$MANTA"; touch -t 202601011000 "$DUP"
+# Step 05: the depth-filtered list counts only when step 15 made it from these Manta calls. Step 15's own copy of the calls,
+# with the depth of each, says which ones it judged. duphold adds fields (GCF, DH*) and changes none of Manta's.
+SEEN="${S}/duphold/p1_sv_duphold.vcf"
+HEAD='##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tp1\n'
+# sv [READS]: Manta's deletion at 100 and duplication at 500, with these split-read counts
+sv() { printf '%b' "$HEAD"; printf 'chr20\t%s\t.\tA\t%s\t50\tPASS\t%s\tGT:PR\t0/1:%s\n' 100 '<DEL>' 'END=300;SVTYPE=DEL' "${1:-9,5}" 500 '<DUP>' 'END=900;SVTYPE=DUP' 8,4; }
+judged() { sed -e '/^#/!s/\tGT:PR\t/;GCF=0.4\tGT:PR:DHFC:DHFFC:DHBFC\t/' -e '/^#/!s/$/:1:0.4:1/'; }
+gz() { gzip -c > "$1"; : > "${1}.tbi"; }
+sv | gz "$MANTA"; sv | judged > "$SEEN"; sv | judged | grep -v '<DUP>' | gz "$DUP"
+touch -t 202601021000 "$MANTA"; touch -t 202601011000 "$DUP" "$SEEN"
 is "step 05 takes the filtered list of these Manta calls" "$(step05)" p1_sv_filtered.vcf.gz
-vcf "$DUP" 900 SVTYPE=DEL; touch -t 202601031000 "$DUP"
-is "step 05 refuses a newer filtered list of another input" "$(step05)" diploidSV.vcf.gz
-vcf "$DUP" 100 SVTYPE=DEL; rm "${DUP}.tbi"
-is "step 05 refuses a filtered list without its index" "$(step05)" diploidSV.vcf.gz
-# A symbolic allele does not say where a structural variant ends, nor always its type
-for was in "END=500;SVTYPE=DEL" "END=900;SVTYPE=DUP"; do
-  vcf "$MANTA" 100 "END=900;SVTYPE=DEL"; vcf "$DUP" 100 "$was" "50 PASS GT:DHFFC 0/1:0.4"
-  is "step 05 refuses a filtered list with ${was} for END=900;SVTYPE=DEL" "$(step05)" diploidSV.vcf.gz
+rm "${DUP}.tbi"; is "step 05 refuses a filtered list without its index" "$(step05)" diploidSV.vcf.gz; : > "${DUP}.tbi"
+# Manta ran again and found one call more: the old list is a part of the new calls, and says nothing about the new one
+sv | grep -v '<DUP>' | judged > "$SEEN"; touch -t 202601031000 "$DUP" "$SEEN"
+is "step 05 refuses a list from before Manta found one call more" "$(step05)" diploidSV.vcf.gz
+# The same calls from another BAM: other read counts, so the depth was judged on the other BAM
+sv 7,7 | judged > "$SEEN"; is "step 05 refuses a list whose calls have other read counts" "$(step05)" diploidSV.vcf.gz
+for was in 's/END=300/END=400/' 's/=DEL/=DUP/' 's/0\/1/1\/1/'; do
+  sv | judged | sed "$was" > "$SEEN"; is "step 05 refuses a list of other calls (${was})" "$(step05)" diploidSV.vcf.gz
 done
-vcf "$DUP" 100 "SVTYPE=DEL;END=900;GCF=0.4" "50 PASS GT:DHFFC 0/1:0.4"
-is "step 05 takes the filtered list with the fields duphold adds" "$(step05)" p1_sv_filtered.vcf.gz
-# Step 15 can reject every call. Its whole file without records is then the answer, when Manta's file is not newer.
-vcf "$MANTA" 100 SVTYPE=DEL; touch -t 202601021000 "$MANTA"
-none() { { printf "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tp1\n" | gzip -c
-  printf "\037\213\010\004\0\0\0\0\0\377\006\0\102\103\002\0\033\0\003\0\0\0\0\0\0\0\0\0"; } > "$DUP"; touch -t "$1" "$DUP"; }   # with the end mark of BGZF
-none 202601031000; is "step 05 takes a filtered list in which no call is left" "$(step05)" p1_sv_filtered.vcf.gz
-none 202601011000; is "step 05 refuses one that is older than the calls of Manta" "$(step05)" diploidSV.vcf.gz
-none 202601031000; head -c 60 "$DUP" > "${WORK}/cut"; cp "${WORK}/cut" "$DUP"
+rm "$SEEN"; is "step 05 refuses a list without step 15's own copy of the calls" "$(step05)" diploidSV.vcf.gz
+sv | judged > "$SEEN"; sv | judged | sed 's/END=300/END=400/' | gz "$DUP"
+is "step 05 refuses a list with a call that is not Manta's" "$(step05)" diploidSV.vcf.gz
+# Step 15 can reject every call. Its whole file without records is then the answer.
+{ printf '%b' "$HEAD" | gzip -c; printf "\037\213\010\004\0\0\0\0\0\377\006\0\102\103\002\0\033\0\003\0\0\0\0\0\0\0\0\0"; } > "$DUP"   # with the end mark of BGZF
+is "step 05 takes a filtered list in which no call is left" "$(step05)" p1_sv_filtered.vcf.gz
+sv 7,7 | judged > "$SEEN"; is "step 05 refuses one of other calls" "$(step05)" diploidSV.vcf.gz; sv | judged > "$SEEN"
+head -c 60 "$DUP" > "${WORK}/cut"; cp "${WORK}/cut" "$DUP"
 is "step 05 refuses one that is cut short" "$(step05)" diploidSV.vcf.gz
+# The pipeline publishes to sv_duphold/ and sv_filtered/, which step 05 does not read: Manta's calls, with a notice
+mv "${S}/duphold" "${S}/sv_duphold"
+is "step 05 takes Manta's calls in a folder of the pipeline" "$(step05)" diploidSV.vcf.gz
+is "step 05 says so" "$({ bash "${REPO}/scripts/05-annotsv.sh" p1 2>/dev/null || true; } | grep -c "NOTE: no duphold-filtered calls" || true)" 1
+mv "${S}/sv_duphold" "${S}/duphold"
+# Without a source there is nothing to compare with: the file is used, and the step says that it was not checked
+sv | judged | gz "$DUP"; rm "$MANTA"
+is "step 05 takes the filtered list when Manta's file is gone" "$(step05)" p1_sv_filtered.vcf.gz
+unchecked() { grep -c 'NOTE.*not checked' || true; }
+is "step 05 says that it was not checked" "$({ bash "${REPO}/scripts/05-annotsv.sh" p1 2>/dev/null || true; } | unchecked)" 1
+rm -f "$VEP" "${VEP%.gz}"
+is "steps 23 and 31 say so without the VEP output" "$( (. "${REPO}/scripts/lib/common.sh"; ANNOTATED_VCF=$ANN VEP_VCF="${VEP%.gz}" VEP_VCF_GZ=$VEP
+  . "${REPO}/scripts/lib/clinical-input.sh"; select_clinical_input x) | unchecked)" 1
 [ "$FAILS" -eq 0 ]

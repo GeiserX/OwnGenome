@@ -58,6 +58,25 @@ fn stamp(path: &Path) -> io::Result<Option<[String; 3]>> {
     Ok(Some([size.to_string(), head, tail]))
 }
 
+/// True when `record`, which step 27 writes after its phenotype table, says that
+/// it made the `table` there now from the `report` there now: one line for each,
+/// as `input_stamp` in `scripts/lib/common.sh` prints it (name, size, time and
+/// the two sums). The name and the time do not count.
+pub fn table_is_from(record: &Path, report: &Path, table: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(record) else {
+        return false;
+    };
+    let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    rows.len() == 2
+        && rows.iter().zip([report, table]).all(|(row, file)| {
+            row.len() == 5
+                && stamp(file)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|now| [row[1], row[3], row[4]] == now)
+        })
+}
+
 /// The origin of `report`, a file in `<sample_dir>/vcf/`. `pipeline` is the
 /// pipeline's own report, when there is one.
 pub fn origin(

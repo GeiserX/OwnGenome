@@ -24,7 +24,7 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::two_hits::{self, DeletionInputs};
 use super::{Folder, Input, Read, read_at, with_mtime};
-use og_pgx::origin::{LEFT_OUT, NOT_RECORDED, OTHER_CALLS, Origin, origin};
+use og_pgx::origin::{LEFT_OUT, NOT_RECORDED, OTHER_CALLS, Origin, origin, table_is_from};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -762,6 +762,16 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             Data::PharmCat(data),
         )))
     });
+    // Beside a newer report that is left out, step 27's output counts only when
+    // its record says it is from the report shown.
+    let unproven = matches!(&chosen, Ok(Some(file)) if file.left_out && {
+        let at = |name: &str| crate::join(&input.sample_dir, &format!("cpic/{}_{name}", input.sample));
+        !table_is_from(
+            Path::new(&at("cpic.run")),
+            Path::new(&file.path),
+            Path::new(&at("phenotypes.tsv")),
+        )
+    });
     let mut cpic = (|| {
         let Some((path, rel)) = find(&[format!("cpic/{s}_phenotypes.tsv")]) else {
             return Ok(None);
@@ -773,11 +783,9 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             pharmcat.as_ref().map_err(Clone::clone)?;
         }
         let report_mtime = file.as_ref().map(|file| file.stamp.mtime_ns());
-        let left_out = file.as_ref().and_then(|file| file.left_out);
         let (data, stamp) = Cpic::read_with_index(&path, &input.sample, index, report_mtime)?;
-        // Step 27 ran after the report that is left out, so it read that one.
-        if left_out.is_some_and(|made| stamp.mtime_ns() >= made) {
-            return Err(OTHER_CALLS.to_owned());
+        if unproven {
+            return Err(NOT_FROM_THIS_REPORT.to_owned());
         }
         Ok(Some((rel, stamp.mtime(), Data::Cpic(data))))
     })();
@@ -786,7 +794,7 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
             return Ok(None);
         };
         let report_mtime = match (&chosen, &pharmcat) {
-            (Ok(Some(file)), Ok(Some(_))) => Some(file.stamp.mtime_ns()),
+            (Ok(Some(file)), Ok(Some(_))) if !unproven => Some(file.stamp.mtime_ns()),
             _ => None,
         };
         let (data, stamp) = Pypgx::read_with_index(&path, &input.sample, index, report_mtime)?;
@@ -808,6 +816,7 @@ fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Re
     [pharmcat, cpic, pypgx]
 }
 
+const NOT_FROM_THIS_REPORT: &str = "A newer PharmCAT report in vcf/ is left out, and nothing says that this table is from the report that is shown. Run step 27 again.";
 const CHANGED_PHARMCAT_REPORT: &str =
     "The selected PharmCAT report changed while the summary was being read. Run step 27 again.";
 
@@ -818,8 +827,8 @@ struct PharmcatFile {
     mixed_layouts: bool,
     /// What to say about the calls it was made from, if anything.
     origin: Option<&'static str>,
-    /// When a newer report made from other calls was written.
-    left_out: Option<i128>,
+    /// A newer report, made from other calls, is not shown.
+    left_out: bool,
 }
 
 impl PharmcatFile {
@@ -904,7 +913,7 @@ fn pharmcat_at(index: &FolderIndex, input: &Input) -> Result<Option<PharmcatFile
                 rel,
                 mixed_layouts: false,
                 origin: None,
-                left_out: None,
+                left_out: false,
             });
         }
         layouts += usize::from(reports.len() != before);
@@ -948,7 +957,7 @@ fn pharmcat_at(index: &FolderIndex, input: &Input) -> Result<Option<PharmcatFile
     };
     newest.mixed_layouts = layouts == 2;
     if left_out.is_some_and(|made| made >= newest.stamp.mtime_ns()) {
-        newest.left_out = left_out;
+        newest.left_out = true;
         newest.origin = newest.origin.or(Some(LEFT_OUT));
     }
     let mut tied = reports

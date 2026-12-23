@@ -275,6 +275,7 @@ sv_vcf() {
 MANTA="${GENOME_DIR}/sample1/manta/results/variants/diploidSV.vcf.gz"
 sv_vcf "${D}/sample1_sv_filtered.vcf.gz" 100
 sv_vcf "$MANTA" 100 200
+gzip -cd "$MANTA" > "${D}/sample1_sv_duphold.vcf"
 touch -t 209901010000 "$MANTA"  # a newer time alone does not matter
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 annotsv "${SCRIPTS}/05-annotsv.sh" sample1
@@ -292,7 +293,7 @@ touch -t 202601010000 "$MANTA"
 run_expect 0 annotsv-stale "${SCRIPTS}/05-annotsv.sh" sample1
 docker_log_has '^run image=[^ ]*annotsv.*/og sv svlen-fix .* /genome/sample1/manta/results/variants/diploidSV\.vcf\.gz ' \
   "step 05 annotated filtered calls that are not Manta's"
-output_has annotsv-stale 'NOTE: .*not from these Manta calls'
+output_has annotsv-stale 'NOTE: .*not known to be made from these Manta calls'
 # No filtered calls at all: Manta's, with a note.
 rm -f "${D}/sample1_sv_filtered.vcf.gz" "${D}/sample1_sv_filtered.vcf.gz.tbi"
 : > "$FAKE_DOCKER_LOG"

@@ -37,14 +37,15 @@ else
   MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
   # Fall back to manta2/ if a second Manta run was used
   [ ! -f "$MANTA_VCF" ] && MANTA_VCF="${SAMPLE_DIR}/manta2/results/variants/diploidSV.vcf.gz"
-  # Step 15's depth-filtered calls, when they come from these Manta calls. When it
-  # rejected every call there is nothing to compare, so there the time counts.
+  # Step 15's depth-filtered calls, when it made them from these Manta calls.
   FILTERED="${SAMPLE_DIR}/duphold/${SAMPLE}_sv_filtered.vcf.gz"
-  if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && { [ ! -f "$MANTA_VCF" ] || calls_within "$FILTERED" "$MANTA_VCF" \
-       || { ! [ "$MANTA_VCF" -nt "$FILTERED" ] && no_calls "$FILTERED"; }; }; then
+  if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && [ ! -f "$MANTA_VCF" ]; then
+    MANTA_VCF="$FILTERED"
+    echo "NOTE: Manta's own calls are not there, so ${FILTERED} was not checked against them."
+  elif [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && depth_filtered "$FILTERED" "${SAMPLE_DIR}/duphold/${SAMPLE}_sv_duphold.vcf" "$MANTA_VCF"; then
     MANTA_VCF="$FILTERED"
   elif [ -f "$FILTERED" ]; then
-    echo "NOTE: ${FILTERED} is unfinished, not from these Manta calls, or empty and older than them; annotating Manta's calls."
+    echo "NOTE: ${FILTERED} is unfinished or not known to be made from these Manta calls; annotating Manta's calls."
     echo "  Run scripts/15-duphold.sh ${SAMPLE} first for the depth-filtered list the pipeline annotates."
   else
     echo "NOTE: no duphold-filtered calls (scripts/15-duphold.sh); annotating Manta's calls without the depth filter."

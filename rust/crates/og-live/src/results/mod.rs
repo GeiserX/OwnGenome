@@ -394,7 +394,7 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         ("id".into(), s(section.id)),
         (
             "title".into(),
-            s(input.map_or(section.title, |(title, _)| title)),
+            s(input.map_or(section.title, |given| given.title)),
         ),
         ("keys".into(), strings(keys)),
         ("steps".into(), Value::Array(steps)),

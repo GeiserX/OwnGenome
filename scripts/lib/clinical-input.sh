@@ -21,6 +21,7 @@ select_clinical_input() {
       fi
       if [[ -s $ANNOTATED_VCF ]] && { [[ -z $vep_src ]] || same_calls "$vep_src" "$ANNOTATED_VCF"; }; then
         INPUT=$ANNOTATED_VCF
+        [[ -n $vep_src ]] || echo "NOTE: the VEP output of step 13 is not there, so ${ANNOTATED_VCF} was not checked against it."
       elif [[ -n $vep_src ]]; then
         INPUT=$vep_src
         if [[ -f $ANNOTATED_VCF ]]; then

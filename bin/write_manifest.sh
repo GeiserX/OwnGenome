@@ -33,7 +33,8 @@
 # RUN_INPUT: vcf records a run that started from a VCF (run-all.sh's
 # samplesheet row names one), so og summary collect calls a VCF whose header
 # does not name DeepVariant a vendor VCF, as Nextflow's HTML_REPORT row does;
-# any other value clears it. If unset, preserve the row as MODEL_TYPE does.
+# any other value clears it. If unset, preserve the row as MODEL_TYPE does. A
+# Nextflow run leaves no manifest, so without one the summary it left decides.
 # HLA_DAT: the hla.dat the run used (run-all.sh passes it). Without it the
 # script reads the one setup.sh installs (data_file hla_dat), then an older
 # t1k_idx/hlaidx/hla.dat, then the release in the name of the T1K index folder
@@ -64,6 +65,8 @@ mkdir -p "${GENOME_DIR}/${SAMPLE}"
 # atomic, so a reader sees one writer's whole manifest, the last one's.
 TMP=$(mktemp "${OUT}.XXXXXX")
 trap 'rm -f "$TMP"' EXIT
+if [ -z "${RUN_INPUT:-}" ] && [ ! -e "$OUT" ] \
+  && grep -qE '"source": *"vendor_vcf"' "${GENOME_DIR}/${SAMPLE}/summary.json" 2>/dev/null; then RUN_INPUT=vcf; fi
 row() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$TMP"; }
 
 row run written_utc "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
