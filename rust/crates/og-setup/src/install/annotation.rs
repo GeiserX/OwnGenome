@@ -31,7 +31,9 @@ use crate::engine::{Place, RunIn, cpath};
 use crate::fetch::{self, Fetch, Kind, Knobs, OnWrong, Sources};
 use crate::images::{self, Engine};
 use crate::lock;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -612,10 +614,131 @@ fn through_gzip(
     }
 }
 
+/// The SV types of AnnotSV's benign files, `benign_<type>_SV_GRCh38.sorted.bed`.
+const BENIGN_TYPES: [&str; 4] = ["Loss", "Gain", "Ins", "Inv"];
+
+fn benign_bed(dir: &Path, t: &str) -> PathBuf {
+    dir.join(format!("benign_{t}_SV_GRCh38.sorted.bed"))
+}
+
+/// The different rows of a benign file on each chromosome, without `chr`;
+/// none when the file is not there. AnnotSV's checkBed keeps the
+/// chromosomes 1 to 22, X, Y and M and writes a repeated row once, so a
+/// merge never leaves fewer.
+pub fn benign_rows(bed: &Path) -> io::Result<BTreeMap<String, usize>> {
+    let f = match fs::File::open(bed) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    };
+    let mut rows: BTreeMap<String, HashSet<u64>> = BTreeMap::new();
+    for line in BufReader::with_capacity(1 << 20, f).split(b'\n') {
+        let line = line?;
+        let row = line.trim_ascii();
+        let row = row.strip_prefix(b"chr").unwrap_or(row);
+        let chrom = String::from_utf8_lossy(row.split(|b| *b == b'\t').next().unwrap_or(b""));
+        if !matches!(&*chrom, "X" | "Y" | "M" | "MT")
+            && !chrom.parse::<u8>().is_ok_and(|n| (1..=22).contains(&n))
+        {
+            continue;
+        }
+        let mut h = DefaultHasher::new();
+        row.hash(&mut h);
+        rows.entry(chrom.into_owned())
+            .or_default()
+            .insert(h.finish());
+    }
+    Ok(rows.into_iter().map(|(c, r)| (c, r.len())).collect())
+}
+
+/// The first chromosome on which AFTER has fewer rows than BEFORE.
+fn cut_at(before: &Path, after: &Path) -> io::Result<Option<String>> {
+    let after = benign_rows(after)?;
+    Ok(benign_rows(before)?
+        .into_iter()
+        .find(|(c, n)| after.get(c).is_none_or(|m| m < n))
+        .map(|(c, _)| c))
+}
+
+/// The copy of the benign files as they were before the merge run. It is
+/// there only while a merge is not finished.
+fn benign_copy(dir: &Path) -> PathBuf {
+    dir.join(".benign-before-merge")
+}
+
+/// Copies FROM to TO: written beside it, then renamed into place.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let part = p(&format!("{}.part", show(to)));
+    fs::copy(from, &part)?;
+    fs::File::open(&part)?.sync_all()?;
+    fs::rename(&part, to)
+}
+
+/// Removes the copy, renamed first so that a half-removed one is never read.
+fn drop_benign_copy(copy: &Path) -> io::Result<()> {
+    let part = p(&format!("{}.part", show(copy)));
+    fs::rename(copy, &part)?;
+    fs::remove_dir_all(&part)
+}
+
+/// Puts the benign files back as they were before a merge that did not
+/// finish. AnnotSV's own leftovers go first: it takes a
+/// benign_*.tmp.formatted.bed it finds as complete, also one cut short.
+fn restore_benign(benign: &Path, copy: &Path) -> io::Result<()> {
+    for t in BENIGN_TYPES {
+        for tmp in ["tmp.bed", "tmp.formatted.bed"] {
+            remove_if_there(&benign.join(format!("benign_{t}_SV_GRCh38.{tmp}")))?;
+        }
+        let (kept, bed) = (benign_bed(copy, t), benign_bed(benign, t));
+        if kept.exists() {
+            copy_whole(&kept, &bed)?;
+        } else {
+            remove_if_there(&bed)?;
+        }
+    }
+    drop_benign_copy(copy)
+}
+
+fn remove_if_there(f: &Path) -> io::Result<()> {
+    match fs::remove_file(f) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Copies the benign files aside for [`restore_benign`]. A merge stopped
+/// under an older setup left no copy: when AnnotSV was sorting, its
+/// formatted file holds every row and the sorted one is cut, so the
+/// formatted one takes its place; when it was still writing the formatted
+/// file, that one is cut and goes.
+fn save_benign(benign: &Path, copy: &Path) -> io::Result<()> {
+    let part = p(&format!("{}.part", show(copy)));
+    match fs::remove_dir_all(&part) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => fs::create_dir(&part)?,
+    }
+    for t in BENIGN_TYPES {
+        let bed = benign_bed(benign, t);
+        let formatted = benign.join(format!("benign_{t}_SV_GRCh38.tmp.formatted.bed"));
+        if formatted.exists() {
+            if cut_at(&bed, &formatted)?.is_none() {
+                fs::rename(&formatted, &bed)?;
+            } else {
+                fs::remove_file(&formatted)?;
+            }
+        }
+        if bed.exists() {
+            copy_whole(&bed, &benign_bed(&part, t))?;
+        }
+    }
+    fs::rename(&part, copy)
+}
+
 /// install_annotsv_gnomad_sv: gnomAD-SV's sites, reduced to the records
 /// AnnotSV keeps for its benign set ([`gnomad_sv_filter`]), merged into its
-/// benign files by one AnnotSV run ([`annotsv_merge_benign`]); only then
-/// does gnomad-sv.installed record what was added.
+/// benign files by one AnnotSV run ([`annotsv_merge_benign`]). Only when no
+/// benign file lost a row does gnomad-sv.installed record what was added;
+/// a merge that failed or was stopped is undone from a copy.
 pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let dir = annotsv_dir(r);
     let benign = dir.join("Annotations_Human/SVincludedInFt/BenignSV/GRCh38");
@@ -627,7 +750,12 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
     let dl = r.vars.nonempty("OG_DOWNLOADS").unwrap_or("").to_owned();
     let src = p(&format!("{dl}/gnomad.v{ver}.sv.sites.vcf.gz"));
     let adapter = benign.join(format!("gnomad.v4.0.sv.chrAll.from-v{ver}-sites.vcf.gz"));
+    let copy = benign_copy(&dir);
     if cat(&stamp) == want {
+        // A setup stopped after its stamp left the copy.
+        if copy.is_dir() {
+            let _ = drop_benign_copy(&copy);
+        }
         let _ = writeln!(
             out,
             "[OK] gnomAD-SV {ver} frequencies for AnnotSV already present."
@@ -648,6 +776,27 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
     }
     if !keep::mkdir_p(&show(&benign), err) {
         return 1;
+    }
+    let put_back = |out: &mut dyn Write, err: &mut dyn Write| match restore_benign(&benign, &copy) {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = writeln!(err, "og setup install: {}: {e}", show(&benign));
+            let _ = writeln!(
+                out,
+                "[WARN] Could not put AnnotSV's benign files back as they were; the copy stays in {}. Free some disk if it is full, and run setup.sh again.",
+                show(&copy)
+            );
+            false
+        }
+    };
+    if copy.is_dir() {
+        let _ = writeln!(
+            out,
+            "  An earlier merge of gnomAD-SV did not finish; putting AnnotSV's benign files back as they were before it."
+        );
+        if !put_back(out, err) {
+            return 1;
+        }
     }
     keep::adopt(
         r,
@@ -706,8 +855,19 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
     if !keep::mv(&show(&part), &show(&adapter), err) {
         return 1;
     }
-    if !annotsv_merge_benign(r, &adapter, out, err) {
+    if let Err(e) = save_benign(&benign, &copy) {
         keep::rm_rf(&[&show(&adapter)], err);
+        let _ = writeln!(err, "og setup install: {}: {e}", show(&copy));
+        let _ = writeln!(
+            out,
+            "[WARN] Could not copy AnnotSV's benign files before the merge; kept {}. Free some disk if it is full, and run setup.sh again.",
+            show(&src)
+        );
+        return 1;
+    }
+    if !annotsv_merge_benign(r, &adapter, out, err) || !merged_whole(&benign, &copy, out, err) {
+        keep::rm_rf(&[&show(&adapter)], err);
+        put_back(out, err);
         let _ = writeln!(
             out,
             "[WARN] AnnotSV did not merge gnomAD-SV {ver} into its benign set; kept {}. Run setup.sh again.",
@@ -719,6 +879,9 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
         let _ = writeln!(err, "og setup install: cannot write {}: {e}", show(&stamp));
         return 1;
     }
+    if let Err(e) = drop_benign_copy(&copy) {
+        let _ = writeln!(err, "og setup install: cannot remove {}: {e}", show(&copy));
+    }
     keep::done_with(r, &[&show(&src)], out, err);
     let _ = writeln!(
         out,
@@ -726,6 +889,31 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
         show(&benign)
     );
     0
+}
+
+/// True when each benign file has at least the rows of its copy on every
+/// chromosome. AnnotSV exits 0 after a write to these files fails, so its
+/// exit code does not show a cut.
+fn merged_whole(benign: &Path, copy: &Path, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    for t in BENIGN_TYPES {
+        let bed = benign_bed(benign, t);
+        match cut_at(&benign_bed(copy, t), &bed) {
+            Ok(None) => {}
+            Ok(Some(c)) => {
+                let _ = writeln!(
+                    out,
+                    "[WARN] AnnotSV's merge run left fewer rows on chr{c} in {} than there were before it. Free some disk if it is full.",
+                    file_name(&bed)
+                );
+                return false;
+            }
+            Err(e) => {
+                let _ = writeln!(err, "og setup install: {}: {e}", show(&bed));
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// The one-deletion VCF AnnotSV's merge run annotates.

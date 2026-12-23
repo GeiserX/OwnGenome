@@ -256,6 +256,15 @@ expect "control without gnomAD-SV: DEL2 class 4" "$(field "$NG" 2450000 '' ACMG_
 sed -i.bak "s/${GNOMAD_SV_SHA256}/${PIN_GNOMAD}/" "${BEN}/gnomad-sv.installed"
 sed -i.bak "s/${MANE_SUMMARY_SHA256}/${PIN_MANE}/" "${ANN}/mane_select_refseq.release"
 rm -f "${BEN}/gnomad-sv.installed.bak" "${ANN}/mane_select_refseq.release.bak"
+# The fixture's benign files hold chr20 only, as a merge that was cut short
+# leaves them; with a row on every chromosome they pass.
+GENOME_DIR="$G" "${REPO}/scripts/validate-setup.sh" > "${WORK}/validate0.log" 2>&1 || true
+expect "validate-setup: a benign file without chr1 fails" \
+  "$(grep -c '\[FAIL\].*AnnotSV benign set (step 5): cut short, benign_Loss_SV_GRCh38.sorted.bed has no row on chr1 ' "${WORK}/validate0.log")" '^1$'
+for t in Loss Gain; do
+  for c in $(seq 1 22) X; do printf '%s\t1\t2\tfixture_benign_%s\t%s:1-2\t0.2000\n' "$c" "$t" "$c"; done \
+    >> "${BEN}/benign_${t}_SV_GRCh38.sorted.bed"
+done
 GENOME_DIR="$G" "${REPO}/scripts/validate-setup.sh" > "${WORK}/validate1.log" 2>&1 || true
 expect "validate-setup: gnomAD-SV passes" "$(grep -c '\[OK\].*AnnotSV benign set (step 5): gnomAD-SV' "${WORK}/validate1.log")" '^1$'
 expect "validate-setup: MANE passes" "$(grep -c '\[OK\].*AnnotSV transcripts (step 5): MANE' "${WORK}/validate1.log")" '^1$'

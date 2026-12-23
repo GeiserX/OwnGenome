@@ -2,7 +2,7 @@
 //! installers need (`assets/data-sources.tsv`), whether it is already on
 //! disk, its size, what is left to download and the free disk.
 //!
-//! Presence is a file at the row's path (for a folder row, which fills over
+//! Presence is a file at the row's path that is not empty (for a folder row, which fills over
 //! many fetches: its install done and a file of its own in it); `og setup
 //! fetch` checks its checksum when it is reached, so the plan itself reads
 //! no download and makes no request. A raw download that is not there but
@@ -72,6 +72,10 @@ pub struct Line {
     /// The bytes a folder row not installed already holds of its own.
     pub held: u64,
     pub bytes: Option<u64>,
+    /// The bytes of the files present, and of those still to download
+    /// (before what a folder row holds is taken off); 0 for an unknown size.
+    pub here: u64,
+    pub missing: u64,
     /// Kept in the downloads folder (a raw download), not installed.
     pub download: bool,
 }
@@ -101,20 +105,35 @@ pub fn lines(ctx: &Ctx, s: &Sources, rows: &[&Source]) -> Result<Vec<Line>, Stri
     for r in rows {
         let parts = parts_of(r);
         let (mut present, mut installed, mut held) = (0, 0, 0);
-        for p in &parts {
+        let (mut here, mut missing) = (0, 0);
+        for (i, p) in parts.iter().enumerate() {
+            // A family with one size for all shares it out over its files.
+            let size = match r.part_bytes.get(i) {
+                Some(b) => *b,
+                None => r.bytes.unwrap_or(0) / parts.len() as u64,
+            };
             let f = ctx.path(r, *p)?;
             let done = ctx.installed(r, *p)?;
             if r.path.ends_with('/') {
                 let h = held_bytes(&f, &others);
                 match (done, h) {
-                    (true, Some(_)) => present += 1,
+                    (true, Some(_)) => {
+                        present += 1;
+                        here += size;
+                    }
                     (true, None) => installed += 1,
-                    (false, h) => held += h.unwrap_or(0),
+                    (false, h) => {
+                        held += h.unwrap_or(0);
+                        missing += size;
+                    }
                 }
-            } else if f.is_file() {
+            } else if std::fs::metadata(&f).is_ok_and(|m| m.is_file() && m.len() > 0) {
                 present += 1;
+                here += size;
             } else if done {
                 installed += 1;
+            } else {
+                missing += size;
             }
         }
         out.push(Line {
@@ -127,6 +146,8 @@ pub fn lines(ctx: &Ctx, s: &Sources, rows: &[&Source]) -> Result<Vec<Line>, Stri
             installed,
             held,
             bytes: r.bytes,
+            here,
+            missing,
             download: r.is_download(),
         });
     }
@@ -211,10 +232,9 @@ pub fn write_plan(
         if missing > 0 {
             n_need += 1;
             match l.bytes {
-                // A family's size is shared out over its files; a folder's
-                // own files already there are not downloaded again.
+                // A folder's own files already there are not downloaded again.
                 Some(b) => {
-                    let n = (b / l.files as u64 * missing as u64).saturating_sub(l.held);
+                    let n = l.missing.saturating_sub(l.held);
                     have += l.held.min(b);
                     need += n;
                     if l.download {
@@ -227,11 +247,7 @@ pub fn write_plan(
         if l.download {
             kept += l.bytes.unwrap_or(0);
         }
-        if l.present > 0
-            && let Some(b) = l.bytes
-        {
-            have += b / l.files as u64 * l.present as u64;
-        }
+        have += l.here;
     }
     let unk = if unknown > 0 {
         format!(" ({unknown} of unknown size)")

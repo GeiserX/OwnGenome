@@ -19,9 +19,10 @@
 #             ID stores), or - when the installer holds it: a manifest it
 #             reads, the *_PIN line of versions.env it reads for each file
 #             (file, check, value), or a checksum it saved itself
-# bytes       its size as the server gave it (HEAD or a GET, 2026-11-26), the sum of
-#             its parts for a family; aadr is the release's own figure; empty
-#             when the server gives none
+# bytes       its size as the server gave it (HEAD or a GET, 2026-11-26); for a
+#             family one size per part, in the order of parts, or the sum of
+#             its parts when they are about equal or not known one by one;
+#             aadr is the release's own figure; empty when the server gives none
 # licence     the terms the data comes with (the notices setup prints)
 # installed   for a raw download (a path under downloads/), the files of the
 #             install it feeds, under GENOME_DIR; when they are all there the
@@ -71,7 +72,7 @@ ytree_yfull_positions	yleaf-data	37	reference/yleaf-${YLEAF_DATA_VERSION}/data/y
 y_callable_mask	yleaf-data	37	reference/yleaf-${YLEAF_DATA_VERSION}/data/ytree/callable_mask_chrY.fasta.gz		https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/${YCALLABLE_MASK_RELEASE}_genome_mask_GRCh38/StrictMask/${YCALLABLE_MASK_RELEASE}.chrY.mask.fasta.gz	sha256	${YCALLABLE_MASK_SHA256}	483245	1000 Genomes (open access)	-
 viral_genomes	viral-data	47	reference/viral-${VIRAL_REF_VERSION}/viral_genomes.fa		https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&rettype=fasta&retmode=text&id=${VIRAL_REF_ACCESSIONS}	sha256	${VIRAL_REF_SHA256}	1604330	NCBI RefSeq (public domain)	-
 grc_exclusions	masked-reference	02	reference/GCA_000001405.15_GRCh38_GRC_exclusions_T2Tv2.bed		${GRC_EXCLUSIONS_URL}	sha256	${GRC_EXCLUSIONS_SHA256}	296	GIAB (public domain)	-
-exomiser_data	exomiser-data	48	downloads/exomiser/${EXOMISER_DATA_VERSION}_{part}.zip	hg38 phenotype	https://g-879a9f.f5dc97.75bc.dn.glob.us/data/${EXOMISER_DATA_VERSION}_{part}.zip	sha256	-	37054559218	Exomiser bundles (third-party terms)	reference/exomiser-${EXOMISER_DATA_VERSION}/${EXOMISER_DATA_VERSION}_{part}
+exomiser_data	exomiser-data	48	downloads/exomiser/${EXOMISER_DATA_VERSION}_{part}.zip	hg38 phenotype	https://g-879a9f.f5dc97.75bc.dn.glob.us/data/${EXOMISER_DATA_VERSION}_{part}.zip	sha256	-	23576028714 13478530504	Exomiser bundles (third-party terms)	reference/exomiser-${EXOMISER_DATA_VERSION}/${EXOMISER_DATA_VERSION}_{part}
 ensembl_gff	chip-data	49	reference/ensembl/Homo_sapiens.GRCh38.${ENSEMBL_GFF_RELEASE}.chr.gff3.gz		https://ftp.ensembl.org/pub/release-${ENSEMBL_GFF_RELEASE}/gff3/homo_sapiens/Homo_sapiens.GRCh38.${ENSEMBL_GFF_RELEASE}.chr.gff3.gz	sha256	${ENSEMBL_GFF_SHA256}	108211474	Ensembl (Apache-2.0)	-
 consumer_sites_template	consumer-sites	40	reference/consumer/23andme_v5_hg19_ref.txt.gz		https://raw.githubusercontent.com/arrogantrobot/23andme2vcf/${CONSUMER_SITES_COMMIT}/23andme_v5_hg19_ref.txt.gz	sha256	${CONSUMER_SITES_SHA256}	5845972	23andme2vcf (MIT)	-
 dbsnp	consumer-sites	40	downloads/dbsnp_${CONSUMER_DBSNP_BUILD}_GRCh38.vcf.gz		https://ftp.ncbi.nih.gov/snp/archive/${CONSUMER_DBSNP_BUILD}/VCF/GCF_000001405.40.gz	md5	${CONSUMER_DBSNP_MD5}	29552227779	NCBI dbSNP (public domain)	reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz
@@ -93,9 +94,9 @@ archaic_chain	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/hg19ToHg38.ov
 archaic_strict_mask	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/strict_GRCh38.bed		-	sha256	${ARCHAIC_STRICT_MASK_SHA256}	128218530	1000 Genomes (open access)	-
 archaic_segdups	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/segdups_hg19.txt.gz		-	sha256	${ARCHAIC_SEGDUPS_SHA256}	3002024	UCSC (non-commercial)	-
 archaic_filterbed	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/mask/		-	sha256	-		MPI-EVA (open access)	-
-cadd	annotation-scores	30	annotations/{part}	whole_genome_SNVs.tsv.gz gnomad.genomes.r4.0.indel.tsv.gz	${CADD_BASE_URL}/{part}	md5	-	88730554976	CADD (non-commercial)	-
+cadd	annotation-scores	30	annotations/{part}	whole_genome_SNVs.tsv.gz gnomad.genomes.r4.0.indel.tsv.gz	${CADD_BASE_URL}/{part}	md5	-	87473403655 1257151321	CADD (non-commercial)	-
 cadd_index	annotation-scores	30	annotations/{part}	whole_genome_SNVs.tsv.gz.tbi gnomad.genomes.r4.0.indel.tsv.gz.tbi	${CADD_BASE_URL}/{part}	sha256	-	4661545	CADD (non-commercial)	-
-spliceai_masked	annotation-scores	30	annotations/{part}	spliceai_scores.masked.snv.hg38.vcf.gz spliceai_scores.masked.indel.hg38.vcf.gz	${SPLICEAI_MASKED_BASE_URL}/{part}	gzip-ends	-	97414663261	SpliceAI (academic use)	-
+spliceai_masked	annotation-scores	30	annotations/{part}	spliceai_scores.masked.snv.hg38.vcf.gz spliceai_scores.masked.indel.hg38.vcf.gz	${SPLICEAI_MASKED_BASE_URL}/{part}	gzip-ends	-	28603380090 68811283171	SpliceAI (academic use)	-
 spliceai_masked_index	annotation-scores	30	annotations/{part}	spliceai_scores.masked.snv.hg38.vcf.gz.tbi spliceai_scores.masked.indel.hg38.vcf.gz.tbi	${SPLICEAI_MASKED_BASE_URL}/{part}	sha256	-	3331794	SpliceAI (academic use)	-
 revel	annotation-scores	30	downloads/revel-v1.3_all_chromosomes.zip		https://zenodo.org/records/7072866/files/revel-v1.3_all_chromosomes.zip	sha256	815801d832e4ab76922dddfd901d7f24a755df57078a7138aa14f615da86a8a2	667102707	REVEL (non-commercial; ODbL 1.0)	annotations/revel_grch38.tsv.gz annotations/revel_grch38.tsv.gz.tbi
 alphamissense	annotation-scores	30	annotations/AlphaMissense_hg38.tsv.gz		https://storage.googleapis.com/dm_alphamissense/AlphaMissense_hg38.tsv.gz	sha256	0516cfd71c0767ac8f9c469252d429000e94e02c008b6e3a46d4b4646fcd3475	642961469	AlphaMissense (CC BY-NC-SA 4.0)	-
