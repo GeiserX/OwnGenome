@@ -16,7 +16,8 @@
 #       full run's card has. Control: without step 06's hits the section is
 #       not run. With no card in the clinical section the reports read
 #       sections.acmg_sf.
-#   2. Nextflow: HTML_REPORT on the sample's ClinVar hits and clinical VCF,
+#   2. Nextflow: HTML_REPORT on the sample's ClinVar hits, their read-check
+#      table (each carrier row says what it found) and the clinical VCF,
 #      with the two assets staged as main.nf stages them, applies the rules,
 #      and its carrier list equals the bash one. Control: the same task
 #      without the assets says "unavailable". And main.nf itself, run with
@@ -27,7 +28,7 @@ SD="${GENOME_DIR}/${SAMPLE}"
 TXT="${SD}/${SAMPLE}_report.txt"
 HTML="${SD}/${SAMPLE}_report.html"
 SUM="${SD}/summary.json"
-for f in "$TXT" "$HTML" "$SUM" "${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf" "${SD}/clinvar/${SAMPLE}_pass.vcf.gz" "${SD}/clinvar/${SAMPLE}_pass.vcf.gz.tbi" "${SD}/clinical/${SAMPLE}_clinical.vcf.gz"; do
+for f in "$TXT" "$HTML" "$SUM" "${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf" "${SD}/clinvar/${SAMPLE}_clinvar_cdna_check.tsv" "${SD}/clinvar/${SAMPLE}_pass.vcf.gz" "${SD}/clinvar/${SAMPLE}_pass.vcf.gz.tbi" "${SD}/clinical/${SAMPLE}_clinical.vcf.gz"; do
   check "an earlier case left ${f#"$GENOME_DIR"/}" test -s "$f"
 done
 
@@ -120,8 +121,9 @@ NP="${CASE_TMP}/project"
 rm -rf "$NP"
 mkdir -p "$NP"
 cp -R "${REPO}/bin" "${NP}/bin"
-# nf_report NAME ASSETS: HTML_REPORT on the sample's ClinVar hits and clinical
-# VCF, plus the two assets when ASSETS is 1; output under CASE_TMP/NAME
+# nf_report NAME ASSETS: HTML_REPORT on the sample's ClinVar hits, their
+# read-check table and the clinical VCF, plus the two assets when ASSETS is 1;
+# output under CASE_TMP/NAME
 nf_report() {
   local name=$1 out="${CASE_TMP}/$1" extra="" rc
   rm -rf "$out"
@@ -131,7 +133,8 @@ include { HTML_REPORT } from '${REPO}/modules/local/html_report/main'
 
 workflow {
     HTML_REPORT(channel.of([[id: '${SAMPLE}', sex: 'male'], file('${SD}/vcf/${SAMPLE}.vcf.gz'), [
-        file('${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf'), file('${SD}/clinvar/${SAMPLE}_pass.vcf.gz'),
+        file('${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf'), file('${SD}/clinvar/${SAMPLE}_clinvar_cdna_check.tsv'),
+        file('${SD}/clinvar/${SAMPLE}_pass.vcf.gz'),
         file('${SD}/clinvar/${SAMPLE}_pass.vcf.gz.tbi'), file('${SD}/clinical/${SAMPLE}_clinical.vcf.gz')${extra}]]))
 }
 NF
