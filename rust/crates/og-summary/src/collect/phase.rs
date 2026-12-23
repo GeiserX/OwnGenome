@@ -850,7 +850,7 @@ pub(super) fn evaluate(
             records
                 .iter()
                 .chain(&ctx.extra)
-                .filter(|d| overlaps(k, d))
+                .filter(|d| d.gene.is_none_or(|g| g == gene) && overlaps(k, d))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -1970,5 +1970,196 @@ mod tests {
             );
             assert_eq!(ctx.phase.len(), 1, "{bad}");
         }
+    }
+
+    /// The records of one VCF row, read the way the callers' files are.
+    fn records_of(row: &str) -> Vec<Deletion> {
+        let path = std::env::temp_dir().join(format!(
+            "og-phase-gene-{}-{:?}.vcf",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(
+            &path,
+            format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{row}\tGT\t0/1\n"
+            ),
+        )
+        .unwrap();
+        let mut rows = super::super::text::EvidenceRows::default();
+        let records =
+            super::super::two_hits::read_sv_overlaps(&path.to_string_lossy(), false, &mut rows)
+                .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(rows.diagnostic(), None, "{row}");
+        records
+    }
+
+    /// The outcome of a verified homozygous variant beside one VCF row.
+    fn beside_row(gene: &str, at: (&str, i128), row: &str) -> Option<Decision> {
+        let key = (at.0.to_owned(), at.1, "C".to_owned(), "T".to_owned());
+        let disease = Disease::default();
+        let calls = [Call {
+            key: &key,
+            gt: "1/1",
+            quality: Quality {
+                gq: Some(60),
+                dp: Some(35),
+                ad: Some("0,35"),
+                ..Quality::default()
+            },
+            disease: &disease,
+            excluded: false,
+            predicted: false,
+            specific: false,
+        }];
+        let ctx = Context {
+            source: SourceSites::Verified(BTreeMap::from([(key.clone(), 2)])),
+            evidence: Evidence {
+                tracked: true,
+                ..Evidence::default()
+            },
+            extra: records_of(row),
+            ..Context::default()
+        };
+        let combined = CombinedAlleles::default();
+        evaluate(gene, &calls, &[], &ctx, Rule::Recessive, &combined).rows[0]
+            .decision
+            .clone()
+    }
+
+    fn is_clear(decision: Option<&Decision>) -> bool {
+        matches!(decision, Some(Decision::Definitive(Witness::Hom(_))))
+    }
+
+    // MUTYH is chr1:45329163-45340893 and TOE1 chr1:45339938-45345623, so
+    // 45340000 and 45340500 are in both and 45345000 is in TOE1 only.
+    const IN_BOTH: (&str, i128) = ("1", 45_340_000);
+
+    fn check_shared_bases(row: impl Fn(i128) -> String) {
+        let toe1_only = row(45_345_000);
+        let decision = beside_row("MUTYH", IN_BOTH, &toe1_only);
+        assert!(is_clear(decision.as_ref()), "{toe1_only}: {decision:?}");
+        let unclear = Some(Decision::Unclear);
+        assert_eq!(beside_row("TOE1", IN_BOTH, &toe1_only), unclear);
+        let both = row(45_340_500);
+        assert_eq!(beside_row("MUTYH", IN_BOTH, &both), unclear);
+        assert_eq!(beside_row("TOE1", IN_BOTH, &both), unclear);
+        // The broken position itself counts for every gene.
+        assert_eq!(beside_row("MUTYH", IN_BOTH, &row(IN_BOTH.1)), unclear);
+    }
+
+    #[test]
+    fn a_translocation_in_one_gene_leaves_the_gene_that_shares_its_bases_clear() {
+        check_shared_bases(|pos| {
+            format!("chr7\t8000000\t.\tN\t<TRA>\t.\tPASS\tSVTYPE=TRA;CHR2=chr1;END={pos}")
+        });
+    }
+
+    #[test]
+    fn a_breakend_in_one_gene_leaves_the_gene_that_shares_its_bases_clear() {
+        check_shared_bases(|pos| {
+            format!(
+                "chr7\t8000000\t.\tN\tN[chr1:{pos}[\t.\tPASS\tSVTYPE=BND;CHR2=chr1;POS2={pos};END=8000001"
+            )
+        });
+        check_shared_bases(|pos| {
+            format!("chr1\t{pos}\t.\tN\tN[chr7:8000000[\t.\tPASS\tSVTYPE=BND")
+        });
+    }
+
+    #[test]
+    fn a_break_in_one_gene_leaves_a_pair_in_trans_of_the_gene_that_shares_its_bases_clear() {
+        // Two heterozygous MUTYH variants on different copies: the first in
+        // MUTYH only, the second in the bases MUTYH shares with TOE1.
+        let key = |pos| ("1".to_owned(), pos, "C".to_owned(), "T".to_owned());
+        let keys = [key(45_331_000), key(IN_BOTH.1)];
+        let disease = Disease {
+            matched: BTreeSet::from(["mutyh-associated polyposis".to_owned()]),
+            ..Disease::default()
+        };
+        let calls = keys.each_ref().map(|key| Call {
+            key,
+            gt: "0/1",
+            quality: Quality {
+                gq: Some(60),
+                dp: Some(35),
+                ad: Some("17,18"),
+                ..Quality::default()
+            },
+            disease: &disease,
+            excluded: false,
+            predicted: false,
+            specific: false,
+        });
+        let pair_beside = |row: &str| {
+            let ctx = Context {
+                source: SourceSites::Verified(keys.iter().map(|k| (k.clone(), 1)).collect()),
+                phase: vec![ReadPair {
+                    gene: "MUTYH".to_owned(),
+                    a: keys[0].clone(),
+                    b: keys[1].clone(),
+                    link: PhaseLink::Trans,
+                }],
+                evidence: Evidence {
+                    tracked: true,
+                    ..Evidence::default()
+                },
+                extra: records_of(row),
+                ..Context::default()
+            };
+            let combined = CombinedAlleles::default();
+            evaluate("MUTYH", &calls, &[], &ctx, Rule::Recessive, &combined)
+                .rows
+                .into_iter()
+                .map(|row| row.decision)
+                .collect::<Vec<_>>()
+        };
+        let in_trans = Some(Decision::Definitive(Witness::Trans([
+            label(&keys[0]),
+            label(&keys[1]),
+        ])));
+        // A break in MUTYH takes the proof away: the pair is only possible.
+        let unphased = Some(Decision::Unphased([label(&keys[0]), label(&keys[1])]));
+        for row in [
+            |pos| format!("chr7\t8000000\t.\tN\t<TRA>\t.\tPASS\tSVTYPE=TRA;CHR2=chr1;END={pos}"),
+            |pos| format!("chr7\t8000000\t.\tN\tN[chr1:{pos}[\t.\tPASS\tSVTYPE=BND"),
+        ] {
+            // In TOE1 only, then in MUTYH only, then in both.
+            let toe1 = row(45_345_000);
+            assert_eq!(
+                pair_beside(&toe1),
+                [in_trans.clone(), in_trans.clone()],
+                "{toe1}"
+            );
+            for pos in [45_335_000, 45_340_500] {
+                let mutyh = row(pos);
+                assert_eq!(
+                    pair_beside(&mutyh),
+                    [unphased.clone(), unphased.clone()],
+                    "{mutyh}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_break_or_a_deletion_still_reaches_the_findings_it_reached() {
+        let unclear = Some(Decision::Unclear);
+        let atp7b = ("13", 52_000_000);
+        for row in [
+            "chr7\t8000000\t.\tN\t<TRA>\t.\tPASS\tSVTYPE=TRA;CHR2=chr13;END=51950110",
+            "chr7\t8000000\t.\tN\tN[chr13:51950110[\t.\tPASS\tSVTYPE=BND",
+        ] {
+            assert_eq!(beside_row("ATP7B", atp7b, row), unclear, "{row}");
+            // Another chromosome's finding was clear before and is now.
+            assert!(is_clear(beside_row("MUTYH", IN_BOTH, row).as_ref()));
+        }
+        // A deletion has no gene of its own: it counts where it lies.
+        let deletion = "chr1\t45339950\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=45345100";
+        assert_eq!(beside_row("MUTYH", IN_BOTH, deletion), unclear);
+        assert_eq!(beside_row("TOE1", IN_BOTH, deletion), unclear);
+        let beside = "chr1\t45341000\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=45345100";
+        assert!(is_clear(beside_row("TOE1", IN_BOTH, beside).as_ref()));
     }
 }
