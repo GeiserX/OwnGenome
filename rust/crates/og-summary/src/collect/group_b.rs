@@ -1226,6 +1226,83 @@ mod tests {
         );
     }
 
+    /// Two rows of one hit: the flag keeps the read counts of its own row, in
+    /// both orders, on the ACMG card and in the ClinVar section.
+    #[test]
+    fn a_flag_keeps_its_own_read_counts_beside_a_clear_row() {
+        let head = "chrom\tpos\tref\talt\tcdna_check\tcdna_note\talt_reads\talt_clipped\t\
+                    ref_reads\tref_clipped\tconstruct_site\n";
+        let flagged = "chr17\t43094464\tG\tA\tflagged\tcheck the reads\t20\t18\t21\t1\t\n";
+        let clear = "chr17\t43094464\tG\tA\tclear\t\t30\t0\t31\t2\t\n";
+        // Cut short after the result, so the hit is not checked: no row has counts for that.
+        let cut = "chr17\t43094464\tG\tA\tclear\n";
+        for (name, rows, state, counts) in [
+            (
+                "flagged-first",
+                [flagged, clear],
+                "flagged",
+                Some([20, 18, 21, 1]),
+            ),
+            (
+                "clear-first",
+                [clear, flagged],
+                "flagged",
+                Some([20, 18, 21, 1]),
+            ),
+            ("cut-row", [clear, cut], "not_checked", None),
+        ] {
+            let dir = Dir::new(&format!("cdna-two-rows-{name}"));
+            let mut input = input(&dir);
+            input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+            dir.put(
+                "clinvar/S_clinvar_hits.vcf",
+                "##fileformat=VCFv4.2\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 chr17\t43094464\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA1:1;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:60:40:20,20\n",
+            );
+            dir.put(
+                "clinvar/S_clinvar_cdna_check.tsv",
+                format!("{head}{}{}", rows[0], rows[1]),
+            );
+            let summary = collect(&input).unwrap();
+            let data = |key: &str| {
+                let section = summary.sections.iter().find(|s| s.spec.key == key).unwrap();
+                let Value::Object(m) = section.to_json() else {
+                    panic!("{key}")
+                };
+                m["data"].clone()
+            };
+            let Value::Object(clinvar) = data("clinvar") else {
+                panic!("{name}")
+            };
+            let Value::Array(hits) = &clinvar["hits"] else {
+                panic!("{name}")
+            };
+            let Value::Object(hit) = &hits[0] else {
+                panic!("{name}")
+            };
+            let Value::Object(check) = &hit["cdna"] else {
+                panic!("{name}")
+            };
+            assert_eq!(check["check"], Value::Str(state.into()), "{name}");
+            for (i, k) in ["alt_reads", "alt_clipped", "ref_reads", "ref_clipped"]
+                .iter()
+                .enumerate()
+            {
+                let want = counts.map_or(Value::Null, |c| Value::Int(c[i]));
+                assert_eq!(check[*k], want, "{name} {k}");
+            }
+            let held = "18 of the 20 reads that carry it are clipped at an exon edge, and 1 of \
+                        the 21 reference reads are";
+            assert_eq!(
+                format!("{:?}", data("acmg_sf")).contains(held),
+                counts.is_some(),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn a_cdna_flagged_allele_is_held_for_review_on_the_acmg_and_carrier_cards() {
         let dir = Dir::new("cdna-flag-acmg-carrier");

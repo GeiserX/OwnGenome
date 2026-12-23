@@ -441,20 +441,29 @@ pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String
     Ok((code == Some(0), body))
 }
 
-/// The exit codes of a connection that failed: wget's 4 (network failure);
+/// Whether an exit code of curl, or else of wget, is a connection that failed:
 /// curl's 6 (no name), 7 (refused), 28 (timeout), 35 (TLS handshake), 52 (no
-/// answer) and 56 (broken off). An HTTP error (curl 22, wget 8) is an answer.
-const NO_CONNECTION: [i32; 7] = [4, 6, 7, 28, 35, 52, 56];
+/// answer) and 56 (broken off); wget's 4 (network failure), while its 6 is a
+/// refused login. An HTTP error (curl 22, wget 8) is an answer.
+fn no_connection(curl: bool, code: i32) -> bool {
+    if curl {
+        matches!(code, 6 | 7 | 28 | 35 | 52 | 56)
+    } else {
+        code == 4
+    }
+}
 
 /// The body of URL, or `None`, with no message. Only a connection that failed
 /// is tried again, up to `FETCH_TRIES` times: a release that does not exist
 /// answers 404, and asking again would only wait.
 pub(crate) fn get_quiet(url: &str, knobs: &Knobs) -> Option<Vec<u8>> {
+    // The program transfer takes.
+    let curl = on_path("curl").is_some();
     for i in 1..=knobs.tries {
         let (code, body) = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
         match code {
             Some(0) => return Some(body),
-            Some(c) if NO_CONNECTION.contains(&c) && i < knobs.tries => knobs.pause(i),
+            Some(c) if no_connection(curl, c) && i < knobs.tries => knobs.pause(i),
             _ => return None,
         }
     }
@@ -1988,6 +1997,19 @@ mod tests {
             }
         });
         (url, n)
+    }
+
+    /// The programs number their failures apart: 6 is no name for curl and a
+    /// refused login for wget.
+    #[test]
+    fn a_failed_connection_is_read_from_the_program_that_ran() {
+        let codes = |curl| {
+            (0..100)
+                .filter(|c| no_connection(curl, *c))
+                .collect::<Vec<i32>>()
+        };
+        assert_eq!(codes(true), [6, 7, 28, 35, 52, 56]);
+        assert_eq!(codes(false), [4]);
     }
 
     #[test]
