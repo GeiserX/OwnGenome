@@ -40,12 +40,17 @@ pub fn without_bam(run: Option<&RunStatus>) -> Vec<&'static str> {
 pub const MARK: &str =
     "inputs unknown: made by OwnGenome 1.0, which did not record the content of the reference";
 
-/// The steps that keep such a result, and the folder of each.
-const STEPS: [(&str, &str); 4] = [
-    ("03a (GATK HaplotypeCaller)", "vcf_gatk"),
-    ("03b (FreeBayes)", "vcf_freebayes"),
-    ("03c (Strelka2)", "vcf_strelka2"),
-    ("03d (Octopus)", "vcf_octopus"),
+/// The steps that keep such a result, the folder of each and its VCF there
+/// (`{}` is the sample).
+const STEPS: [(&str, &str, &str); 4] = [
+    ("03a (GATK HaplotypeCaller)", "vcf_gatk", "{}.vcf.gz"),
+    ("03b (FreeBayes)", "vcf_freebayes", "{}.vcf.gz"),
+    (
+        "03c (Strelka2)",
+        "vcf_strelka2",
+        "results/variants/variants.vcf.gz",
+    ),
+    ("03d (Octopus)", "vcf_octopus", "{}.vcf.gz"),
 ];
 
 /// Whether a run record leaves the reference unknown: it carries [`MARK`], or
@@ -57,17 +62,23 @@ fn unknown(record: &str) -> bool {
 }
 
 /// The steps of the sample folder with a result kept from 1.0, in step order.
+/// A run record without its VCF or the index is no result: deleting the VCF is
+/// how a person asks for the step again.
 pub fn steps(input: &Input, index: &FolderIndex) -> Vec<&'static str> {
+    let sample = pycompat::mtime::escape(&input.sample);
     STEPS
         .iter()
-        .filter(|(_, dir)| {
-            let run = format!("{dir}/{}.run", pycompat::mtime::escape(&input.sample));
+        .filter(|(_, dir, vcf)| {
+            let vcf = format!("{dir}/{}", vcf.replace("{}", &sample));
+            index.first(&[format!("{vcf}.tbi")]).is_some() && index.first(&[vcf]).is_some() // index-gate: not-an-open
+        })
+        .filter(|(_, dir, _)| {
             index
-                .first(&[run])
+                .first(&[format!("{dir}/{sample}.run")])
                 .and_then(|rel| std::fs::read_to_string(crate::join(&input.sample_dir, rel)).ok())
                 .is_some_and(|record| unknown(&record))
         })
-        .map(|(step, _)| *step)
+        .map(|(step, _, _)| *step)
         .collect()
 }
 
@@ -115,10 +126,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         for (dir, record) in [
             ("vcf_octopus", format!("{DESC}\n{STAMP}\n")),
-            (
-                "vcf_strelka2",
-                format!("{DESC}\n{STAMP}\n{STAMP}\n{STAMP}\n"),
-            ),
+            ("vcf_freebayes", format!("{DESC}\n{STAMP}\n")),
+            ("vcf_strelka2", format!("{DESC}\n{STAMP}\n")),
             (
                 "vcf_gatk",
                 format!("{DESC}\n{STAMP}\n{STAMP}\n{STAMP}\n{MARK}\n"),
@@ -126,6 +135,14 @@ mod tests {
         ] {
             std::fs::create_dir_all(d.join(dir)).unwrap();
             std::fs::write(d.join(dir).join("S.run"), record).unwrap();
+            let vcf = d.join(dir).join(if dir == "vcf_strelka2" {
+                "results/variants/variants.vcf.gz"
+            } else {
+                "S.vcf.gz"
+            });
+            std::fs::create_dir_all(vcf.parent().unwrap()).unwrap();
+            std::fs::write(&vcf, "v").unwrap();
+            std::fs::write(vcf.with_extension("gz.tbi"), "t").unwrap(); // index-gate: not-an-open
         }
         let input = Input {
             sample: "S".into(),
@@ -135,9 +152,29 @@ mod tests {
             group: crate::collect::Group::All,
             tables: String::new(),
         };
-        let got = steps(&input, &FolderIndex::walk(&d));
+        let got = || steps(&input, &FolderIndex::walk(&d));
+        assert_eq!(got(), STEPS.map(|(step, _, _)| step));
+        // A new record is not one of 1.0.
+        std::fs::write(
+            d.join("vcf_freebayes/S.run"),
+            format!("{DESC}\n{STAMP}\n{STAMP}\n{STAMP}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            got(),
+            [
+                "03a (GATK HaplotypeCaller)",
+                "03c (Strelka2)",
+                "03d (Octopus)"
+            ]
+        );
+        // Without the VCF, or without its index, no result is there to keep.
+        std::fs::remove_file(d.join("vcf_gatk/S.vcf.gz")).unwrap();
+        std::fs::remove_file(d.join("vcf_strelka2/results/variants/variants.vcf.gz")).unwrap();
+        assert_eq!(got(), ["03d (Octopus)"]);
+        std::fs::remove_file(d.join("vcf_octopus/S.vcf.gz.tbi")).unwrap(); // index-gate: not-an-open
+        assert!(got().is_empty());
         let _ = std::fs::remove_dir_all(&d);
-        assert_eq!(got, ["03a (GATK HaplotypeCaller)", "03d (Octopus)"]);
     }
 
     /// Without the BAM, run-all.sh moves the results made with the reads to

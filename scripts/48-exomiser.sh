@@ -23,7 +23,9 @@
 #                          genotypes, with this sample as the affected proband.
 #                          Step 38's relationship check runs again first, and a
 #                          family it refuses stops this step and moves an earlier
-#                          family ranking to exomiser.refused-family/
+#                          family ranking to exomiser.refused-family/ (the files
+#                          of a family run that did not finish go to
+#                          exomiser.refused-family.unfinished/)
 #         EXOMISER_AFFECTED, EXOMISER_UNAFFECTED
 #                          members also affected, and members known not to be;
 #                          every other member is unknown, which Exomiser does not
@@ -46,6 +48,8 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/companion-input.sh
 . "$(dirname "$0")/lib/companion-input.sh"
+# shellcheck source=lib/family-check.sh
+. "$(dirname "$0")/lib/family-check.sh"
 trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
 require_image EXOMISER_IMAGE OG_IMAGE BCFTOOLS_IMAGE
@@ -79,18 +83,7 @@ VERSION=$(basename "${PHENO[0]}" _phenotype)
 OBO=""
 for o in "${PHENO[0]}/hp.obo" "${PHENO[0]}/phenix/hp.obo"; do [ -s "$o" ] && { OBO=$o; break; }; done
 
-# set_family_ranking_aside: a refused family's earlier ranking (its PED names the
-# members) leaves the folder the reports read. It is kept, because a typing
-# error in the pedigree refuses a family too.
-set_family_ranking_aside() {
-  local aside="${S}/exomiser.refused-family" f
-  rm -rf "$aside" && mkdir -p "$aside" || return 1
-  for f in "${P}"* "${OUTDIR}/${SAMPLE}_analysis.yml"; do
-    [ ! -e "$f" ] || mv "$f" "$aside/" || return 1
-  done
-  echo "  The ranking of an earlier family run is now in ${aside}/, so a new report does not show it." >&2
-}
-
+ASIDE="${S}/exomiser.refused-family"
 ARGS=()
 if [ -n "${EXOMISER_FAMILY:-}" ]; then
   validate_sample "$EXOMISER_FAMILY"
@@ -99,11 +92,11 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   for f in "$VCF" "${VCF}.tbi" "${F}/pedigree.tsv"; do
     [ -f "$f" ] || { echo "ERROR: File not found: ${f} (run scripts/38-family.sh ${EXOMISER_FAMILY} first)" >&2; exit 1; }
   done
-  # shellcheck source=lib/family-check.sh
-  . "$(dirname "$0")/lib/family-check.sh"
   rc=0
   joint_call_checked "$F" || rc=$?
-  if [ "$rc" -eq 3 ] && [ -s "${P}.ped" ]; then set_family_ranking_aside; fi
+  if [ "$rc" -eq 3 ]; then
+    family_ranking_aside "$S" "$ASIDE" || echo "ERROR: could not move the earlier family run's files from ${OUTDIR}/ to ${ASIDE}/, so a report can still show them. The same command tries again." >&2
+  fi
   [ "$rc" -eq 0 ] || exit 1
   ARGS+=(--pedigree "$(cpath "${F}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
          --affected "${EXOMISER_AFFECTED:-}" --unaffected "${EXOMISER_UNAFFECTED:-}")
@@ -118,6 +111,10 @@ echo "VCF: ${VCF}"
 echo "Exomiser data: ${DATA} (release ${VERSION}, ${ASSEMBLY})"
 echo "HPO ontology: ${OBO:-not found in the phenotype data; the terms are checked for their form only}"
 
+# This run removes the files of the one before it, so a move that stopped half-way ends first.
+if [ -d "${ASIDE}.moving" ]; then
+  family_ranking_aside "$S" "$ASIDE" || { echo "ERROR: could not move the earlier family run's files to ${ASIDE}/." >&2; exit 1; }
+fi
 mkdir -p "$OUTDIR"
 rm -f "${P}"* "${OUTDIR}/${SAMPLE}_analysis.yml"
 O=$(cpath "$OUTDIR")

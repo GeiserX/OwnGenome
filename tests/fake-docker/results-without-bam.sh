@@ -89,6 +89,10 @@ output_has run-all '^NOTE: run without the reads, so their results hold less tha
 [ "$(status 19)" = 'skipped (no BAM)' ] || fail "step 19 has no result, and is recorded as '$(status 19)'"
 output_lacks run-all '^NOTE: kept.*stay as they are:.* 19[ .]'
 
+# A result that stays needs no memory for TIDDIT.
+FAKE_DOCKER_MEM_BYTES=8589934592 TIDDIT_MEM=16 run_expect 0 tiddit-small "${SCRIPTS}/04a-tiddit.sh" sample1
+output_has tiddit-small "${GONE} 04a did not run"
+
 # By hand: 16b, and its command once the BAM is back.
 run_expect 0 by-hand "${SCRIPTS}/16b-mosdepth.sh" sample1
 output_has by-hand "${GONE} 16b did not run"

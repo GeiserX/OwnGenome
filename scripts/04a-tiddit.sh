@@ -24,7 +24,6 @@ TIDDIT_MEM=${TIDDIT_MEM:-16}
 validate_sample "$SAMPLE"
 # shellcheck source=lib/resource-preflight.sh
 . "$(dirname "$0")/lib/resource-preflight.sh"
-check_step_memory "$CONTAINER_ENGINE" TIDDIT TIDDIT_MEM "$TIDDIT_MEM"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
@@ -39,6 +38,7 @@ echo "Output: ${OUTPUT_DIR}"
 
 # People delete the BAM to save disk space: a finished result then stays.
 if keep_without_bam 04a-tiddit.sh "" "" "${OUTPUT_DIR}/${VCF}" "${OUTPUT_DIR}/${VCF}.tbi"; then exit 0; fi
+check_step_memory "$CONTAINER_ENGINE" TIDDIT TIDDIT_MEM "$TIDDIT_MEM"
 # Validate inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
   if [ ! -f "$f" ]; then
