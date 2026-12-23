@@ -519,6 +519,155 @@ fn a_carrier_row_without_marks_prints_as_before() {
     );
 }
 
+/// A heterozygous call in an X-linked dominant gene is listed apart, not
+/// counted as a carrier finding, with the list's XLD mark and its note.
+#[test]
+fn an_x_linked_dominant_row_is_not_counted_as_a_carrier() {
+    let x = |gene: &str, inheritance: &str, extra: &str| {
+        carrier_row(gene, "het", &format!(r#", "low_confidence": false{extra}"#)).replace(
+            r#""inheritance": "AR""#,
+            &format!(r#""inheritance": "{inheritance}""#),
+        )
+    };
+    let s = summary(&section(
+        "carrier",
+        "Carrier List",
+        "24",
+        "ok",
+        &format!(
+            r#"{{"genes_on_list": 3292, "list": "assets/carrier_genes.tsv", "carriers": [{}],
+                "x_dominant_het": [{}, {}], "hom_or_hemizygous": [], "set_aside": []}}"#,
+            x("GENEC", "XL", ""),
+            x("GENEA", "XLD", ""),
+            x("GENEB", "XL", r#", "dominant": "XLD""#)
+        ),
+    ));
+    let (t, h) = reports(&s);
+    for page in [&t, &h] {
+        assert!(
+            page.contains(
+                "Carrier list (3292 genes): 1 finding(s), 2 in an X-linked dominant gene"
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("GENEA (Invented condition; XLD): chr1:1000 C"),
+            "{page}"
+        );
+        assert!(
+            page.contains("GENEB (Invented condition; XL, XLD): chr1:1000 C"),
+            "{page}"
+        );
+        assert!(
+            page.contains("GENEC (Invented condition; XL): chr1:1000 C"),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                "one changed copy of an X-linked dominant gene can cause the condition in a female"
+            ),
+            "{page}"
+        );
+    }
+}
+
+/// A summary written before the `x_dominant_het` group holds the
+/// heterozygous X-linked dominant calls in `carriers`. The reports take them
+/// out of the carrier count and give them the XLD wording, as for a new
+/// summary.
+#[test]
+fn a_saved_summary_with_x_linked_dominant_rows_in_carriers_is_read_as_a_new_one() {
+    let x = |gene: &str, inheritance: &str, genotype: &str, extra: &str| {
+        carrier_row(
+            gene,
+            genotype,
+            &format!(r#", "low_confidence": false{extra}"#),
+        )
+        .replace(
+            r#""inheritance": "AR""#,
+            &format!(r#""inheritance": "{inheritance}""#),
+        )
+    };
+    let s = summary(&section(
+        "carrier",
+        "Carrier List",
+        "24",
+        "ok",
+        &format!(
+            r#"{{"genes_on_list": 3292, "list": "assets/carrier_genes.tsv",
+                "carriers": [{}, {}, {}], "hom_or_hemizygous": [], "set_aside": []}}"#,
+            x("GENEA", "XLD", "het", ""),
+            x("GENEB", "XL", "het", r#", "dominant": "XLD""#),
+            x("GENEC", "XL", "het", "")
+        ),
+    ));
+    let (t, h) = reports(&s);
+    for page in [&t, &h] {
+        assert!(
+            page.contains(
+                "Carrier list (3292 genes): 1 finding(s), 2 in an X-linked dominant gene"
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("GENEB (Invented condition; XL, XLD): chr1:1000 C"),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                "one changed copy of an X-linked dominant gene can cause the condition in a female"
+            ),
+            "{page}"
+        );
+    }
+    // Control: with no XLD row the old summary reads as before.
+    let s = summary(&section(
+        "carrier",
+        "Carrier List",
+        "24",
+        "ok",
+        &format!(
+            r#"{{"genes_on_list": 3292, "list": "assets/carrier_genes.tsv",
+                "carriers": [{}], "hom_or_hemizygous": [], "set_aside": []}}"#,
+            x("GENEC", "XL", "het", "")
+        ),
+    ));
+    let (t, _) = reports(&s);
+    assert!(
+        t.contains("Carrier list (3292 genes): 1 finding(s)\n"),
+        "{t}"
+    );
+    assert!(!t.contains("X-linked dominant (XLD)"), "{t}");
+}
+
+/// Beside rows with no unchanged copy the list has headings, so the X-linked
+/// dominant rows get their own and do not read as part of the group above.
+#[test]
+fn x_linked_dominant_rows_have_a_heading_beside_no_unchanged_copy_rows() {
+    let marks = r#", "low_confidence": false"#;
+    let s = summary(&section(
+        "carrier",
+        "Carrier List",
+        "24",
+        "ok",
+        &format!(
+            r#"{{"genes_on_list": 3292, "list": "assets/carrier_genes.tsv", "carriers": [],
+                "x_dominant_het": [{}], "hom_or_hemizygous": [{}], "set_aside": []}}"#,
+            carrier_row("GENEA", "het", marks)
+                .replace(r#""inheritance": "AR""#, r#""inheritance": "XLD""#),
+            carrier_row("GENED", "hom", marks)
+        ),
+    ));
+    let (t, _) = reports(&s);
+    assert!(
+        t.contains("0 carrier finding(s), 1 in an X-linked dominant gene"),
+        "{t}"
+    );
+    let at = |needle: &str| t.find(needle).unwrap_or_else(|| panic!("{needle}: {t}"));
+    let heading = at("In an X-linked dominant gene:");
+    assert!(at("GENED (") < heading && heading < at("GENEA ("), "{t}");
+}
+
 // --- the two-hit line ----------------------------------------------------------------------
 
 #[test]

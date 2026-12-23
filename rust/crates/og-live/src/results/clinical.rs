@@ -18,6 +18,7 @@ fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
 fn carrier_rows(carrier: &Value) -> impl Iterator<Item = &Value> {
     rows(val(carrier, "carriers"))
         .iter()
+        .chain(rows(val(carrier, "x_dominant_het")))
         .chain(rows(val(carrier, "hom_or_hemizygous")))
         .chain(rows(val(carrier, "uncertain")))
 }
@@ -239,8 +240,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 out.lines = carrier::lines(&D::of(&sec))?;
                 out.attention = true;
             } else {
-                let calls = array(d, "carriers")?
+                // A summary written before `x_dominant_het` holds those calls
+                // in `carriers`: they are taken out of the carrier count.
+                let (old, carriers): (Vec<&Value>, Vec<&Value>) = array(d, "carriers")?
                     .iter()
+                    .partition(|c| carrier::x_dominant_het(c));
+                let x_dominant: Vec<&Value> =
+                    rows(val(d, "x_dominant_het")).iter().chain(old).collect();
+                let calls = carriers
+                    .iter()
+                    .chain(&x_dominant)
+                    .copied()
                     .chain(array(d, "hom_or_hemizygous")?)
                     .chain(rows(val(d, "uncertain")));
                 let rows: Vec<_> = calls
@@ -286,7 +296,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     })
                     .collect::<Read<Vec<_>>>()?;
                 out.fact("Genes on the carrier list", cell(val(d, "genes_on_list")));
-                out.fact("Carrier findings", array(d, "carriers")?.len().to_string());
+                out.fact("Carrier findings", carriers.len().to_string());
                 let two = val(d, "two_hits");
                 let genes = array(two, "genes")?;
                 let genes_text = genes
@@ -316,7 +326,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
                 let two = D::new(two, "carrier.two_hits");
                 out.lines = two_hits::lines(Some(&two))?;
-                out.attention = !genes.is_empty() || truthy(val(d, "uncertain"));
+                if !x_dominant.is_empty() {
+                    out.lines.push(carrier::X_DOMINANT_NOTE.to_owned());
+                }
+                out.attention =
+                    !genes.is_empty() || truthy(val(d, "uncertain")) || !x_dominant.is_empty();
             }
         }
         "couple" => {
@@ -1986,6 +2000,35 @@ mod tests {
             ev("GENE3")
         );
     }
+    /// A summary written before `x_dominant_het` holds a heterozygous XLD
+    /// call in `carriers`: the card does not count it as a carrier finding,
+    /// still lists it, raises attention and gives the XLD note.
+    #[test]
+    fn a_saved_x_linked_dominant_row_in_carriers_is_not_a_carrier_finding() {
+        let summary = parse(
+            r#""carrier": {"state": "ok", "data": {"genes_on_list": 3, "set_aside": [], "hom_or_hemizygous": [],
+              "carriers": [
+                {"gene": "PHEX", "variant": "chrX:100 C>T", "genotype": "het", "significance": "Pathogenic",
+                 "stars": 2, "inheritance": "XLD", "condition": "Hypophosphatemic rickets", "low_confidence": false},
+                {"gene": "F8", "variant": "chrX:200 C>T", "genotype": "het", "significance": "Pathogenic",
+                 "stars": 2, "inheritance": "XL", "condition": "Hemophilia A", "low_confidence": false}]}}"#,
+        );
+        let c = card("carrier-list", &summary).unwrap();
+        assert!(
+            c.facts.contains(&strings(["Carrier findings", "1"])),
+            "{:?}",
+            c.facts
+        );
+        let table = c.table.as_ref().expect("a table");
+        assert_eq!(rows(val(table, "rows")).len(), 2, "{table:?}");
+        assert!(
+            c.lines.iter().any(|l| l == carrier::X_DOMINANT_NOTE),
+            "{:?}",
+            c.lines
+        );
+        assert!(c.attention);
+    }
+
     /// Carrier rows of one recessive gene, as the carrier list writes them:
     /// `pair` and `phase` given as `(pair, phase)`, either one `None`.
     fn carriers(rows: &[(&str, Option<&str>, Option<&str>)]) -> Summary {

@@ -1802,6 +1802,12 @@
             "$ref": "#/definitions/carrier_row"
            }
           },
+          "x_dominant_het": {
+           "type": "array",
+           "items": {
+            "$ref": "#/definitions/carrier_row"
+           }
+          },
           "uncertain": {
            "type": "array",
            "items": {
