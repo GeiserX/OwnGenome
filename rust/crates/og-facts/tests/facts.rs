@@ -4553,36 +4553,44 @@ fn lpa_limits_name_what_each_number_cannot_show() {
     assert_eq!(kinds(lpa), ["blood", "sum"], "{lpa:?}");
 }
 
-/// OwnHealth takes only upper-case gene symbols, and one other symbol makes
-/// it refuse the whole file. HGNC writes open reading frame genes with a
-/// lower-case "orf", so a hit in C19orf12 is left out and named, and the rest
-/// of the file stays.
+/// HGNC writes open reading frame genes with a lower-case "orf", and
+/// OwnHealth accepts them. A symbol it does not accept makes it refuse the
+/// whole file, so such a hit is left out by name and the rest stays.
 #[test]
-fn an_orf_gene_is_left_out_by_name_and_the_rest_is_exported() {
-    let orf = hit(
-        "chr19",
-        29_700_000,
-        "C19orf12",
-        "hom",
-        "Pathogenic",
-        2,
-        None,
-    );
-    let cftr = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+fn an_orf_gene_is_exported_and_a_wrong_name_is_left_out() {
+    let p = |chrom, pos, gene| hit(chrom, pos, gene, "hom", "Pathogenic", 2, None);
+    let hits = [
+        p("chr19", 29_700_000, "C19orf12"),
+        p("chr9", 27_550_000, "C9orf72"),
+        p("chr7", 117_300_000, "CFTR"),
+        p("chr7", 117_300_100, "Cftr"),
+        p("chr7", 117_300_200, ""),
+    ]
+    .join(",");
     let (b, _) = run(
         "orf-symbol",
-        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{orf},{cftr}]}}}}"#),
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}}"#),
     );
     let genes: Vec<&str> = facts(&b).iter().map(|f| st(f, &["gene"])).collect();
-    assert!(!genes.contains(&"C19orf12"), "{genes:?}");
-    assert!(genes.contains(&"CFTR"), "{genes:?}: {:?}", b.warnings);
-    assert!(
-        b.warnings
-            .iter()
-            .any(|w| w.contains("left out") && w.contains("C19orf12")),
-        "{:?}",
-        b.warnings
-    );
+    for want in ["C19orf12", "C9orf72", "CFTR"] {
+        assert!(genes.contains(&want), "{want}: {genes:?}: {:?}", b.warnings);
+    }
+    // OwnHealth lists C9orf72 as sensitive, so our file must say so too.
+    let c9 = facts(&b).iter().find(|f| st(f, &["gene"]) == "C9orf72");
+    assert_ne!(st(c9.unwrap(), &["sensitivity", "level"]), "normal");
+    assert!(!genes.contains(&"Cftr"), "{genes:?}");
+    for why in [
+        r#"OwnHealth does not accept the gene name "Cftr""#,
+        "ClinVar names no gene here",
+    ] {
+        assert!(
+            b.warnings
+                .iter()
+                .any(|w| w.contains("left out") && w.contains(why)),
+            "{why}: {:?}",
+            b.warnings
+        );
+    }
 }
 
 #[test]
