@@ -36,6 +36,13 @@
 //! is dropped from a kept insertion (`SVTYPE` INS, ALU, LINE1 or SVA), and
 //! every insertion reaches SURVIVOR with its `+-` default.
 //!
+//! SURVIVOR takes a junction's orientation from INFO `CT` or `STRANDS` only,
+//! and reads a breakend without them as `++`, whatever its brackets say
+//! (Merge_VCF.cpp, 1.0.7). Manta writes neither, so the same junction from
+//! Manta and Delly merged only when it was 3to3. A kept record with neither
+//! gets `STRANDS` when its orientation is known: from the ALT brackets, or
+//! from the `INV3` or `INV5` flag of Manta's converted inversions.
+//!
 //! The kept records are written as plain text with one sample column named
 //! after the caller: SURVIVOR names its output columns after the input
 //! samples, and three inputs that all name the sample would give one name
@@ -52,6 +59,7 @@ use og_filters::args::{self, ArgError, Spec};
 use og_pedigree::Par;
 
 use super::add_callers::{MAX_EVAL, MAX_Q0};
+use super::consensus_check::breakend;
 use super::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, contig_length, delly_par, depth_contradicts, first_gt,
     info_value,
@@ -71,6 +79,8 @@ const SPEC: Spec = Spec {
 };
 
 const GT_HEADER: &str = "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">";
+
+const STRANDS_HEADER: &str = "##INFO=<ID=STRANDS,Number=.,Type=String,Description=\"Strands of the junction, from the ALT brackets or INV3/INV5 (og sv survivor-prep)\">";
 
 /// Why a record gives no vote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +199,31 @@ pub fn unstranded_info(info: &str) -> String {
     }
 }
 
+/// `info` with `STRANDS` when the record has neither `CT` nor `STRANDS` and
+/// its orientation is known (see the module notes). An insertion has none.
+fn with_strands(alt: &str, info: String) -> String {
+    let has = |key: &str| {
+        info.split(';')
+            .any(|f| f == key || f.starts_with(&format!("{key}=")))
+    };
+    let kind = info_value(&info, "SVTYPE");
+    if has("CT") || has("STRANDS") || matches!(kind, "INS" | "ALU" | "LINE1" | "SVA") {
+        return info;
+    }
+    let strands = match breakend(alt) {
+        Some((_, _, strands)) => strands,
+        None if kind == "INV" && has("INV5") != has("INV3") => {
+            if has("INV5") {
+                "--"
+            } else {
+                "++"
+            }
+        }
+        None => return info,
+    };
+    format!("{info};STRANDS={strands}")
+}
+
 /// Why the record `fields` (at least 8) gives no vote, or `None` when it
 /// does. `cnvpytor` applies CNVpytor's quality rule.
 pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
@@ -292,6 +327,7 @@ pub fn prep_with(
     let mut c = Counts::default();
     let mut sites = false;
     let mut has_gt = false;
+    let mut has_strands = false;
     // The header's contig lengths, for Delly's corrected RDCN.
     let mut lens: HashMap<String, i64> = HashMap::new();
     for (i, line) in input.lines().enumerate() {
@@ -302,6 +338,7 @@ pub fn prep_with(
         }
         if line.starts_with("##") {
             has_gt |= line.starts_with("##FORMAT=<ID=GT,");
+            has_strands |= line.starts_with("##INFO=<ID=STRANDS,");
             if let Some((id, len)) = contig_length(line) {
                 lens.insert(id.to_owned(), len);
             }
@@ -313,6 +350,9 @@ pub fn prep_with(
             sites = f.len() < 10;
             if sites && !has_gt {
                 writeln!(out, "{GT_HEADER}").map_err(w)?;
+            }
+            if !has_strands {
+                writeln!(out, "{STRANDS_HEADER}").map_err(w)?;
             }
             let head = f.get(..8).unwrap_or(&f).join("\t");
             writeln!(out, "{head}\tFORMAT\t{caller}").map_err(w)?;
@@ -334,7 +374,7 @@ pub fn prep_with(
             Some(NoVote::Depth) => c.depth += 1,
             None => {
                 c.kept += 1;
-                let info = unstranded_info(f[7]);
+                let info = with_strands(f[4], unstranded_info(f[7]));
                 let site = [&f[..7], &[info.as_str()]].concat().join("\t");
                 if sites || f.len() < 10 {
                     writeln!(out, "{site}\tGT\t./.").map_err(w)?;

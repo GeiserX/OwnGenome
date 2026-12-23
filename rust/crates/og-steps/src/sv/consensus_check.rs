@@ -214,7 +214,7 @@ fn allele_len(s: &str) -> Option<usize> {
 }
 
 /// Both brackets must agree. The local bases identify which side is joined.
-fn breakend(alt: &str) -> Option<(&str, i64, &'static str)> {
+pub(super) fn breakend(alt: &str) -> Option<(&str, i64, &'static str)> {
     let i = alt.find(['[', ']'])?;
     let bracket = alt.as_bytes()[i] as char;
     let (mate, tail) = alt[i + 1..].split_once(bracket)?;

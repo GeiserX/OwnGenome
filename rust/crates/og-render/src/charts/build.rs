@@ -600,12 +600,18 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             };
             let genes = match get(r, "genes", rp)?.filter(|v| truthy(v)) {
                 None => String::new(),
-                Some(Value::Array(g)) => g
-                    .iter()
-                    .take(5)
-                    .map(py)
-                    .collect::<Result<Vec<_>, _>>()?
-                    .join(", "),
+                Some(Value::Array(g)) => {
+                    let mut first = g
+                        .iter()
+                        .take(5)
+                        .map(py)
+                        .collect::<Result<Vec<_>, _>>()?
+                        .join(", ");
+                    if g.len() > 5 {
+                        first += &format!(" and {} more", g.len() - 5);
+                    }
+                    first
+                }
                 Some(Value::Str(g)) => g
                     .chars()
                     .take(5)

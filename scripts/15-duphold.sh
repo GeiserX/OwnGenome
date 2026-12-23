@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # duphold — Annotate structural variants with depth-based quality metrics
+# Usage: ./scripts/15-duphold.sh <sample_name> [male|female]
 # Input: Manta diploidSV.vcf.gz + sorted BAM + reference FASTA
 # Output: SV VCF with DHBFC/DHFFC annotations, and the same calls after the
 #   depth filter (<sample>_sv_filtered.vcf.gz), which step 05 annotates
@@ -8,14 +9,17 @@
 # The filter is the Nextflow DUPHOLD_FILTER's: a deletion stays only when the
 # depth drop against its flanks is real (DHFFC < 0.7), a duplication only when
 # the gain against GC-matched bins is real (DHBFC > 1.3); other types, and
-# records without a value, stay.
+# records without a value, stay. In a man, a duplication with at least half of
+# its bases in the pseudoautosomal regions needs DHBFC > 2.6: he has two copies
+# there and one of the rest of chrX, so normal depth reads about 2.
 set -euo pipefail
 
-SAMPLE=${1:?Usage: $0 <sample_name>}
+SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
+SEX=$(sample_sex "${2:-}")
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 REF="$REF_FASTA"
@@ -50,7 +54,17 @@ run_in \
 
 # The expression of DUPHOLD_FILTER (modules/local/duphold/main.nf), applied
 # through a temporary name so a failed run leaves no half-written file.
-FILTER_EXPR='(INFO/SVTYPE="DEL" && FMT/DHFFC[0] >= 0.7) || (INFO/SVTYPE="DUP" && FMT/DHBFC[0] <= 1.3)'
+DEL_DROP='(INFO/SVTYPE="DEL" && FMT/DHFFC[0] >= 0.7)'
+DUP_DROP='(INFO/SVTYPE="DUP" && FMT/DHBFC[0] <= 1.3)'
+if [ "$SEX" = male ]; then
+  # POS-END has at least half of its bases in a region s-e when
+  # |POS - s| + |END - e| <= e - s; the regions are assets/par_grch38.bed's.
+  IN_PAR='(CHROM="chrX" || CHROM="chrY") && ABS(POS-10000) + ABS(INFO/END-2781479) <= 2771479'
+  IN_PAR="(${IN_PAR}) || (CHROM=\"chrX\" && ABS(POS-155701382) + ABS(INFO/END-156030895) <= 329513)"
+  IN_PAR="${IN_PAR} || (CHROM=\"chrY\" && ABS(POS-56887902) + ABS(INFO/END-57217415) <= 329513)"
+  DUP_DROP="${DUP_DROP} || (INFO/SVTYPE=\"DUP\" && FMT/DHBFC[0] <= 2.6 && (${IN_PAR}))"
+fi
+FILTER_EXPR="${DEL_DROP} || ${DUP_DROP}"
 ANNOTATED_C="/genome/${SAMPLE}/duphold/${SAMPLE}_sv_duphold.vcf"
 FILTERED="${OUTPUT_DIR}/${SAMPLE}_sv_filtered.vcf.gz"
 FILTERED_C="/genome/${SAMPLE}/duphold/${SAMPLE}_sv_filtered.vcf.gz"

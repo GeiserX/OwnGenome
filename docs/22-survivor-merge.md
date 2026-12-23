@@ -102,6 +102,8 @@ A split record takes `POS`, `END`, `REF`, and `ALT` from the lower middle member
 
 The checker drops an unmatched or ambiguous member, or a member whose insertion length is missing. The log counts each unresolved vote.
 
+SURVIVOR takes the orientation of a junction from `CT` or `STRANDS` only, and reads a breakend with neither as `++`. Manta writes neither. So `og sv survivor-prep` adds `STRANDS` from the brackets of the ALT allele, or from `INV3` or `INV5`, and the same junction from Manta and Delly can agree in every orientation. Before, only a `3to3` junction (`++`) could, and the merge lost the other translocations and inversions that both callers had found. `tests/test_survivor_strands.sh` runs each orientation through SURVIVOR.
+
 An insertion has no orientation. Delly writes `CT=NtoN` on its insertions, which SURVIVOR reads as `++` strands, and Manta writes no `CT`, which SURVIVOR reads as `+-`. So `og sv survivor-prep` drops `CT=NtoN` from insertions, and the checker gives every insertion the same orientation: the same insertion from Manta and Delly can agree. A Manta insertion that was not fully assembled (`<INS>` with `LEFT_SVINSSEQ` and `RIGHT_SVINSSEQ` but no `SVLEN`) has no length, so it cannot vote; most insertions longer than a read, mobile elements among them, are of this kind. It also counts and drops records with malformed `SUPP` or `SUPP_VEC`. Every output record has at least two verified callers.
 
 ## Output
