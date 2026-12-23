@@ -2045,6 +2045,186 @@ fn read_depth_alleles_add_a_shared_risk() {
     );
 }
 
+/// The shared part of couple C and D's report: C has the read-depth deletion
+/// `locus`, D the ClinVar `hits`.
+fn beside_a_deletion(f: &Fixture, t: &Dir, name: &str, locus: &str, hits: &str) -> String {
+    let ped = t.put(
+        "ped.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nC\tfemale\t.\t.\tD\nD\tmale\t.\t.\tC\n",
+    );
+    let c = t.put("C.vcf", &format!("{HEAD}{}", f.hit("UGT1A1", "0/1", 0)));
+    let d = t.put(&format!("{name}.vcf"), &format!("{HEAD}{hits}"));
+    let (chrom, start, end) = match locus {
+        "GJB6_D13S1830" => ("chr13", 20_223_037, 20_531_806),
+        "CFTR_dele2_3" => ("chr7", 117_496_938, 117_518_018),
+        _ => ("chr11", 5_225_388, 5_226_007),
+    };
+    let iv = t.put(
+        &format!("{name}.iv.tsv"),
+        &[IVH.to_owned(), ivrow(locus, chrom, start, end, DEL1)].concat(),
+    );
+    let (cc, cd, ic) = (format!("C={c}"), format!("D={d}"), format!("C={iv}"));
+    let out = t.path(name);
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--clinvar",
+            &cc,
+            "--clinvar",
+            &cd,
+            "--cn-intervals",
+            &ic,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    shared_head(&read(&format!("{out}/couple_C_D.md")))
+}
+
+/// The base text of a pair, and the one of a held pair.
+const PAIR: &str = "the gene table does not count read-depth alleles, so a clinical test has to confirm them before \
+                    the chance for a child can be given.";
+const HELD: &str = "Condition-specific review: ClinVar lists the finding of D for a dominant condition, which one \
+                    changed copy can cause, and not for the recessive hearing loss of the read-depth allele.";
+
+/// A heterozygous hit with ClinVar's condition fields.
+fn named(f: &Fixture, gene: &str, off: i64, clndn: &str, ids: &str) -> String {
+    f.hit(gene, "0/1", off).replace(
+        ";CLNSIG=",
+        &format!(";CLNDN={clndn};CLNDISDB={ids};CLNSIG="),
+    )
+}
+
+#[test]
+fn a_dominant_skin_finding_is_no_dfnb1_pair_with_the_deletion() {
+    // The GJB6-CRYL1 deletion is a recessive DFNB1 allele. One changed copy
+    // of GJB2 or GJB6 causes these skin conditions.
+    let f = Fixture::new();
+    let t = Dir::new("cn-dominant");
+    let kid = "Autosomal_dominant_keratitis-ichthyosis-hearing_loss_syndrome";
+    for (i, (gene, clndn, ids)) in [
+        ("GJB2", "Keratitis-ichthyosis-deafness_syndrome", "."),
+        ("GJB2", kid, "MONDO:MONDO:0007850,OMIM:148210"),
+        ("GJB2", "A_name_of_a_later_release", "OMIM:148210"),
+        ("GJB2", "Ichthyosis,_hystrix-like,_with_hearing_loss", "."),
+        ("GJB2", "Mutilating_keratoderma", "."),
+        ("GJB2", "Palmoplantar_keratoderma-deafness_syndrome", "."),
+        (
+            "GJB2",
+            "Knuckle_pads,_deafness_AND_leukonychia_syndrome",
+            ".",
+        ),
+        ("GJB6", "Hidrotic_ectodermal_dysplasia_syndrome", "."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let head = beside_a_deletion(
+            &f,
+            &t,
+            &format!("held{i}"),
+            "GJB6_D13S1830",
+            &named(&f, gene, 0, clndn, ids),
+        );
+        assert!(
+            head.contains("- **GJB2/GJB6 (DFNB1)**: C: GJB6-CRYL1 deletion")
+                && head.contains(HELD)
+                && !head.contains("Both partners may carry a change in"),
+            "{clndn}: {head}"
+        );
+    }
+    // Two findings of one partner, both named for a skin condition.
+    let two = [
+        named(&f, "GJB2", 0, kid, "."),
+        named(&f, "GJB2", 1, "Mutilating_keratoderma", "."),
+    ]
+    .concat();
+    let head = beside_a_deletion(&f, &t, "held-two", "GJB6_D13S1830", &two);
+    assert!(head.contains(HELD) && !head.contains(PAIR), "{head}");
+}
+
+#[test]
+fn any_other_finding_beside_a_deletion_keeps_the_warning() {
+    // Hb S or a beta-thalassaemia variant with an HBB deletion, and a DFNB1
+    // or cystic fibrosis allele with a deletion of its gene, are a real risk
+    // of disease. So is a finding whose name is missing or not known here.
+    let f = Fixture::new();
+    let t = Dir::new("cn-warning");
+    let kid = "Keratitis-ichthyosis-deafness_syndrome";
+    let one = |gene: &str, clndn: &str| named(&f, gene, 0, clndn, ".");
+    let gjb6 = "GJB6_D13S1830";
+    let hbb = "HBB_619bp_del";
+    let cftr = "CFTR_dele2_3";
+    for (i, (label, locus, hits)) in [
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            one("GJB2", "Deafness,_autosomal_recessive_1A"),
+        ),
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            one("GJB2", "Autosomal_recessive_nonsyndromic_hearing_loss_1A"),
+        ),
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            one("GJB2", "GJB2-related_disorder"),
+        ),
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            one("GJB2", "Autosomal_dominant_nonsyndromic_hearing_loss_3A"),
+        ),
+        ("GJB2/GJB6 (DFNB1)", gjb6, one("GJB2", "not_provided")),
+        ("GJB2/GJB6 (DFNB1)", gjb6, one("GJB2", "not_specified")),
+        ("GJB2/GJB6 (DFNB1)", gjb6, f.hit("GJB2", "0/1", 0)),
+        // A record that names a skin condition and DFNB1A.
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            one("GJB2", &format!("{kid}|Deafness,_autosomal_recessive_1A")),
+        ),
+        // One of the partner's two findings is a DFNB1 allele, or has no name.
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            [
+                one("GJB2", kid),
+                named(&f, "GJB2", 1, "Deafness,_autosomal_recessive_1A", "."),
+            ]
+            .concat(),
+        ),
+        (
+            "GJB2/GJB6 (DFNB1)",
+            gjb6,
+            [one("GJB2", kid), f.hit("GJB2", "0/1", 1)].concat(),
+        ),
+        ("HBB", hbb, one("HBB", "Hb_SS_disease")),
+        ("HBB", hbb, one("HBB", "beta_Thalassemia")),
+        ("HBB", hbb, f.hit("HBB", "0/1", 0)),
+        ("CFTR", cftr, one("CFTR", "Cystic_fibrosis")),
+        ("CFTR", cftr, one("CFTR", "CFTR-related_disorder")),
+        ("CFTR", cftr, f.hit("CFTR", "0/1", 0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let head = beside_a_deletion(&f, &t, &format!("kept{i}"), locus, &hits);
+        assert!(
+            head.contains(&format!(
+                "Both partners may carry a change in {label}: {PAIR}"
+            )) && !head.contains("Condition-specific review: ClinVar"),
+            "{label} {hits}: {head}"
+        );
+    }
+}
+
 #[test]
 fn a_half_call_is_one_copy() {
     let f = Fixture::new();

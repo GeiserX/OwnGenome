@@ -1,0 +1,1 @@
+- The couple report no longer calls a GJB2 or GJB6 finding that ClinVar names only for a dominant skin condition (such as keratitis-ichthyosis-deafness syndrome) a possible DFNB1 shared risk beside a partner's GJB6-CRYL1 deletion. It holds that pair for condition-specific review. Every other pair keeps its warning.
