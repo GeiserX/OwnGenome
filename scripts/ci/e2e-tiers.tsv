@@ -74,6 +74,7 @@ exomiser-1	scheduled	Run optional Exomiser ranking on its separate worked exome 
 expansions-and-rfc1-1-motif	scheduled	Compare pathogenic and benign RFC1 motifs in the extended repeat suite.
 families-file-1	core	Reject ambiguous family selection and keep each pedigree in its own output folder.
 family-joint-1	core	Stop a swapped pedigree before phasing on both paths using real trio calls.
+family-refused-1	core	Replace an earlier passed relationship verdict when the same family is refused in the same folder.
 family-sex-check-1	core	Require a match and a mismatch of the measured sex in the family's own table.
 fixitfelix-chr21-1	scheduled	Measure masked reference effects on three genes with a separate chr21 benchmark.
 followups-ci-3-sv-rule-regions	scheduled	Rebuild SV rule regions from four upstream files with the full catalog checks.

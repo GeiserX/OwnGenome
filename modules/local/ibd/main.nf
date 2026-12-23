@@ -31,7 +31,7 @@ process FAMILY_IBD_SITES {
     input:
     tuple path(vcf), path(vcf_index)
     path(panel)
-    path(relationships)  // FAMILY_CHECK's: the segments wait for the relationship check
+    val(checked)         // the shared segments wait for the relationship check
 
     output:
     path "ibd_in",       emit: sites
@@ -162,6 +162,7 @@ process FAMILY_IBD_REPORT {
 
     input:
     path(pedigree, stageAs: 'pedigree.tsv')
+    path(members)        // FAMILY_PREPARE's: the report names the run
     path(sites)
     path(phased)
     path(segments)
@@ -178,7 +179,7 @@ process FAMILY_IBD_REPORT {
 
     script:
     """
-    og family ibd --pedigree ${pedigree} --chroms ${sites}/chroms.txt --maps ${panel}/maps \\
+    og family ibd --pedigree ${pedigree} --members ${members} --chroms ${sites}/chroms.txt --maps ${panel}/maps \\
         --phased ${phased} --ibd ${segments} --observed ${sites} --out-dir .
 
     og_tree=\$(og --tree-hash)

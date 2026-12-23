@@ -768,6 +768,8 @@ fn pct(k: f64, n: f64) -> String {
 pub fn run(a: &Args) -> Result<()> {
     let members_path = a.one("--members").unwrap_or_default();
     let members = read_members(members_path)?;
+    let mark =
+        og_pedigree::run_mark::of_members(members_path).map_err(|e| Die::io(members_path, &e))?;
     let rel_path = a.one("--relationships").unwrap_or_default();
     let rels = read_table(rel_path, false)?;
     let par = Par::read_or_grch38(a.one("--par-bed"))?;
@@ -1015,7 +1017,9 @@ pub fn run(a: &Args) -> Result<()> {
         phased_path.is_some(),
         seg,
     )?;
-    write_file(&out_dir.join("family_report.md"), md.as_bytes())?;
+    // written last: a report with the run's mark says the tables above are this run's too
+    let marked = format!("{md}\n{}", og_pedigree::run_mark::line(&mark));
+    write_file(&out_dir.join("family_report.md"), marked.as_bytes())?;
     print_out(&md);
     Ok(())
 }

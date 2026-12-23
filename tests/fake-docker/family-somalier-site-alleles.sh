@@ -139,21 +139,28 @@ exec "${CASE_WORK}/family-hook" "$@"
 HOOK
 chmod +x "${CASE_WORK}/check-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/check-hook" FAKE_DOCKER_MEM_BYTES=33252012032
-echo 'an earlier run' > "${F}/ibd_pairs.tsv"
-# ibd_only CODE NAME: FAMILY_IBD_ONLY=true; on a refusal the earlier results stay as they were
+# ibd_only CODE NAME: FAMILY_IBD_ONLY=true; on a refusal the earlier results stay as they were.
+# A full run moves them to previous/, so each call puts one there first.
 ibd_only() {
   : > "$FAKE_DOCKER_LOG"
+  echo 'an earlier run' > "${F}/ibd_pairs.tsv"
   run_expect "$1" "$2" env FAMILY_IBD_ONLY=true "${SCRIPTS}/38-family.sh" family
   if [ "$1" -eq 0 ]; then
     docker_log_has 'og family ibd ' "$2: the shared segments did not run"
-    echo 'an earlier run' > "${F}/ibd_pairs.tsv"
   else
     if grep -q 'og family ibd ' "$FAKE_DOCKER_LOG"; then fail "$2: the shared segments ran"; fi
     [ "$(cat "${F}/ibd_pairs.tsv")" = 'an earlier run' ] || fail "$2 changed the earlier ibd_pairs.tsv"
   fi
 }
 samples "${SWAPPED[@]}" > "${SOMALIER_TABLES}/family.samples.tsv"
+# Couple tables of an earlier run: parent1 with parent2, and the child with a person outside the family
+couple_table() { mkdir -p "${GENOME_DIR}/${1}/couple"; printf 'partner_a\tpartner_b\tgene\n%s\t%s\tCFTR\n' "$1" "$2" > "${GENOME_DIR}/${1}/couple/${1}_couple_carrier.tsv"; }
+couple_table parent1 parent2; couple_table child outsider
 run_expect 1 swap "${SCRIPTS}/38-family.sh" family
+[ ! -e "${GENOME_DIR}/parent1/couple/parent1_couple_carrier.tsv" ] && [ -s "${GENOME_DIR}/parent1/couple.refused-family/parent1_couple_carrier.tsv" ] \
+  || fail "the couple table of a refused family was not set aside"
+[ -s "${GENOME_DIR}/child/couple/child_couple_carrier.tsv" ] || fail "a couple table with a person outside the family was moved"
+grep -qF '**Refused.**' "${F}/family_report.md" || fail "the family report does not say that the check refused the family"
 output_has swap 'parent2: declared male, but the reads look female; a sample swap with parent1'
 [ -s "${F}/family.vcf.gz" ] || fail "the refused run left no joint call: this case no longer tests its reuse"
 [ "$(awk -F'\t' '$2 == "mismatch"' "${F}/sex_check.tsv" 2>/dev/null | wc -l | tr -d ' ')" = 2 ] \
@@ -212,12 +219,24 @@ for ranking in 'family run 2' none; do for part in terms.tsv variants.tsv; do
   expect_rc swap-exomiser-failed-run 1
   [ -z "$(ls -A "${GENOME_DIR}/child/exomiser")" ] || fail "a failed family run's files are still there: $(ls "${GENOME_DIR}/child/exomiser")"
   [ -s "${ASIDE}.unfinished/child_exomiser${sep}${part}" ] || fail "the files of a failed family run are gone"
-  output_has swap-exomiser-failed-run 'that did not finish are now in .*/child/exomiser\.refused-family\.unfinished/'
+  output_has swap-exomiser-failed-run 'stopped before its ranking was complete: its files are now in .*/child/exomiser\.refused-family\.unfinished/'
   if [ "$ranking" = none ]; then [ ! -e "$ASIDE" ] || fail "a failed family run was kept as a ranking"
   else [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = "$ranking" ] || fail "a failed family run with ${part} replaced the moved ranking"; fi
 done; done
 mv "${CASE_WORK}/kept-aside" "$ASIDE"
-# A move that stopped half-way, wherever it stopped: the next refusal finishes it, and no file of the ranking is lost
+# A run that stopped before Exomiser's end leaves a PED and no table: it leaves
+# the folder, and the complete ranking moved before stays. With a PED that names
+# somebody outside the family only step 48 moves it, by the same rule.
+for other in parent1 outsider; do
+  printf 'family\tchild\tparent2\t%s\t2\t2\nfamily\t%s\t0\t0\t1\t1\n' "$other" "$other" > "${GENOME_DIR}/child/exomiser/child_exomiser.ped"
+  exomiser "swap-exomiser-unfinished-${other}"
+  expect_rc "swap-exomiser-unfinished-${other}" 1
+  output_has "swap-exomiser-unfinished-${other}" 'stopped before its ranking was complete: its files are now in .*/child/exomiser\.refused-family\.unfinished/'
+  [ -z "$(ls -A "${GENOME_DIR}/child/exomiser")" ] || fail "an unfinished ranking (${other}) is still there"
+  [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 2' ] || fail "an unfinished ranking (${other}) replaced the complete one"
+done
+# A move that fails: the step says so, and the next refusal finishes it. The move renames
+# three copies and then two folders.
 mkdir -p "${CASE_WORK}/mv-stops"
 cat > "${CASE_WORK}/mv-stops/mv" <<'MV'
 #!/usr/bin/env bash
@@ -229,15 +248,16 @@ exec "$REAL_MV" "$@"
 MV
 chmod +x "${CASE_WORK}/mv-stops/mv"
 REAL_MV=$(command -v mv); export REAL_MV
-# The three files, then the new folder's own name: mv is called four times, and stops at each of them.
-for n in 0 1 2 3; do
-  family_ranking "stopped at ${n}"
-  # A failed move is rare, so mv is replaced for the moves of this function only: after the family check.
-  echo "$n" > "${CASE_WORK}/mv-left"
-  PATH="${CASE_WORK}/mv-stops:${PATH}" exomiser "stopped-move-${n}"
+stopped_move() {  # stopped_move NAME N: step 48 with an mv that fails after N calls
+  echo "$2" > "${CASE_WORK}/mv-left"
+  PATH="${CASE_WORK}/mv-stops:${PATH}" exomiser "$1"
   rm -f "${CASE_WORK}/mv-left"
-  expect_rc "stopped-move-${n}" 1
-  output_has "stopped-move-${n}" 'could not move'
+  expect_rc "$1" 1
+  output_has "$1" 'ERROR: could not move the files of the earlier family run'
+}
+for n in 0 1 2 3 4; do
+  family_ranking "stopped at ${n}"
+  stopped_move "stopped-move-${n}" "$n"
   exomiser "stopped-move-${n}-again"
   expect_rc "stopped-move-${n}-again" 1
   [ -z "$(ls -A "${GENOME_DIR}/child/exomiser")" ] || fail "stopped at ${n}: the ranking is still in the reports' folder: $(ls "${GENOME_DIR}/child/exomiser")"
@@ -246,15 +266,11 @@ for n in 0 1 2 3; do
 done
 # After such a stop, a ranking of the person's own VCF (the pipeline publishes it with an empty PED) is not moved
 family_ranking 'stopped last'
-echo 3 > "${CASE_WORK}/mv-left"
-PATH="${CASE_WORK}/mv-stops:${PATH}" exomiser stopped-last
-rm -f "${CASE_WORK}/mv-left"
+stopped_move stopped-last 4
 echo 'own ranking' > "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv"; : > "${GENOME_DIR}/child/exomiser/child_exomiser.ped"
 exomiser stopped-last-own
 [ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'own ranking' ] || fail "a ranking of the person's own VCF was moved after a stopped move"
 [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'stopped last' ] || fail "the stopped move was not finished"
-family_ranking 'family run 2'
-exomiser swap-exomiser-restore
 # A check that does not finish is no refusal: the ranking stays
 family_ranking 'family run 3'
 STOP_CHECK=125 exomiser stopped-exomiser
@@ -275,6 +291,8 @@ fi
 rm -f "${F}/sex_check.tsv"
 ibd_only 1 swap-ibd-old
 output_has swap-ibd-old 'parent2: declared male, but the reads look female'
+# Step 38 sets the family's ranking aside too, not only step 48
+[ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 3' ] || fail "step 38 refused the family and left its ranking"
 # The pedigree changed to fit: the joint call was not checked, or reported, with it
 cp "${F}/pedigree.tsv" "${CASE_WORK}/pedigree.tsv"
 printf 'sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nparent2\tfemale\t.\t.\nchild\tfemale\tparent1\tparent2\n' > "${F}/pedigree.tsv"
@@ -283,11 +301,12 @@ output_has changed-ibd 'the pedigree changed for .* since'
 cp "${CASE_WORK}/pedigree.tsv" "${F}/pedigree.tsv"
 # The samples as declared: the shared segments run
 samples "${AS_DECLARED[@]}" > "${F}/somalier/family.samples.tsv"
+family_ranking 'family run 4'
 exomiser ok-exomiser
 output_has ok-exomiser 'parent2: sex ok'
 docker_log_has 'og exomiser prepare ' 'step 48 did not go on after the family passed the check'
-[ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 2' ] || fail "a good run touched the moved ranking"
-if grep -q 'family run 3' "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" 2>/dev/null; then fail "a good run left the ranking before it"; fi
+[ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 3' ] || fail "a good run touched the moved ranking"
+if grep -q 'family run 4' "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" 2>/dev/null; then fail "a good run left the ranking before it"; fi
 ibd_only 0 ok-ibd
 output_has ok-ibd 'parent2: sex ok'
 OTHER_MEMBERS='WARNING: .*family.vcf.gz holds the samples child,parent1,parent2, but members.tsv names'
@@ -338,9 +357,10 @@ unfinished() {
   # shellcheck disable=SC2016  # $$ and $0 belong to the inner bash
   run_expect "$1" "$2" env "${@:4}" bash -c 'echo "$$" > "${CASE_WORK}/step.pid"; exec "$0" family' "${SCRIPTS}/38-family.sh"
 }
+# never_checked NAME: the new call, whole or not there yet, is not used
 never_checked() {
   ibd_only 1 "$1-ibd"
-  output_has "$1-ibd" 'was never checked'
+  output_has "$1-ibd" 'was never checked|which an earlier run of this step writes; it is not there'
 }
 for at in prepare glnexus view index extract relate; do
   unfinished 137 "killed-${at}" "$FITS" KILL_AT="$at"

@@ -138,6 +138,16 @@ impl Ctx<'_> {
         })
     }
 
+    /// A section without its file: not there, or set aside as `KIND.refused-family/NAME`
+    /// because the relationship check refused the family (`family_results_aside` of
+    /// scripts/lib/family-check.sh). NAME is a pattern.
+    pub fn refused_family(&self, kind: &str, name: &str) -> Out {
+        match self.find1(format!("{kind}.refused-family/{name}")) {
+            Some(_) => Err(super::REFUSED_FAMILY.to_owned()),
+            None => Ok(None),
+        }
+    }
+
     /// A table of the `bin/` folder ([`util::default_tables`]).
     pub fn table(&self, name: &str) -> String {
         crate::join(self.tables, name)

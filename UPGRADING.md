@@ -79,6 +79,8 @@ These steps move an install of 0.8.2, or of any earlier 0.x release, to 1.0.
 
 ### Known issues
 
+A family folder that an earlier release wrote has no mark that ties its relationship check to its run. The family page says that the check must be run again. Run step 38 again for that family: `./scripts/38-family.sh <family> <pedigree>`.
+
 In the same data directory, finish setup and any ClinVar refresh before starting a run, and finish all runs before starting setup or a ClinVar refresh.
 
 ### If you ran `main` before 1.0

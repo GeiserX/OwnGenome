@@ -198,7 +198,9 @@ check "and names a pair that disagrees" has 'HG003 and HG004: declared parent-ch
 check "and says what it may be" has 'A sample swap' "$(cat "$STEP_LOG")"
 check_eq "its relationships.tsv marks the mismatches" "$(grep -c $'\tmismatch\t' "${F}/trio_swapped/relationships.tsv" 2>/dev/null)" 2
 check "nothing was phased or reported after the stop" \
-  test ! -e "${F}/trio_swapped/family.phased.vcf.gz" -a ! -e "${F}/trio_swapped/family_report.md"
+  test ! -e "${F}/trio_swapped/family.phased.vcf.gz"
+check "its report holds the refusal and no child" \
+  sh -c 'grep -qF "**Refused.**" "$1" && ! grep -q "^## HG00" "$1"' _ "${F}/trio_swapped/family_report.md"
 
 # --- 4. The pipeline ----------------------------------------------------------------------------
 # The tools of the trio runs and of the single-sample run of section 5. Not
@@ -242,7 +244,12 @@ TRIO_OUT=$OUT
 NF="${OUT}/family"
 check "Nextflow records the WGS preset in the joint VCF" \
   has '^##GLnexusConfigName=DeepVariantWGS$' "$(gzip -dc "${NF}/family.vcf.gz" | sed -n '/^##GLnexusConfigName=/p')"
-cmp_items=(relationships.tsv HG002_inheritance.tsv.gz HG002_segments.tsv HG002_dnapainter.csv de_novo.tsv)
+# the last column of relationships.tsv names the run, so the two tables are compared without it
+no_run() { awk -F'\t' -v OFS='\t' 'NR == 1 && $NF != "run" { exit 1 } { NF--; print }' "$1"; }
+no_run "${FAM}/relationships.tsv" > "${CASE_TMP}/rel.step38.tsv" && no_run "${NF}/relationships.tsv" > "${CASE_TMP}/rel.nf.tsv"
+check_eq "both relationships.tsv name their run" "$?" 0
+check "parity: relationships.tsv of step 38 and of the pipeline, but for the run" cmp -s "${CASE_TMP}/rel.step38.tsv" "${CASE_TMP}/rel.nf.tsv"
+cmp_items=(HG002_inheritance.tsv.gz HG002_segments.tsv HG002_dnapainter.csv de_novo.tsv)
 for f in "${cmp_items[@]}"; do
   check "parity: ${f} of step 38 and of the pipeline are the same bytes" cmp -s "${FAM}/${f}" "${NF}/${f}"
 done
@@ -266,7 +273,7 @@ check "FAMILY_CHECK_VERDICT is the task that failed (.nextflow.log)" \
 # The pair message, read from the failed FAMILY_CHECK_VERDICT task's own .command.err.
 FC_ERR=""
 for d in "${F}"/nfwork/*/*/; do
-  grep -q 'og family check' "${d}.command.sh" 2>/dev/null || continue
+  grep -q '^### name: .*FAMILY_CHECK_VERDICT' "${d}.command.run" 2>/dev/null || continue
   [ "$(cat "${d}.exitcode" 2>/dev/null)" = 0 ] && continue
   FC_ERR="${d}.command.err"
 done
@@ -274,7 +281,10 @@ check "a failed FAMILY_CHECK_VERDICT task was found" test -n "$FC_ERR"
 PAIR_MSG='HG003 and HG004: declared parent-child \(first degree\), but somalier measures (unrelated|third degree)'
 check "the failed FAMILY_CHECK_VERDICT task's error names a pair that disagrees (${FC_ERR:-no failed task found})" \
   has "$PAIR_MSG" "$(cat "$FC_ERR" 2>/dev/null)"
-check "no report and no phasing after the stop" test ! -e "${OUT}/family/family_report.md" -a ! -e "${OUT}/family/family.phased.vcf.gz"
+check_eq "the pipeline's relationships.tsv marks the mismatches" "$(grep -c $'\tmismatch\t' "${OUT}/family/relationships.tsv" 2>/dev/null)" 2
+check "no phasing after the stop" test ! -e "${OUT}/family/family.phased.vcf.gz"
+check "and a report of the refusal, with no child" \
+  sh -c 'grep -qF "**Refused.**" "$1" && ! grep -q "^## HG00" "$1"' _ "${OUT}/family/family_report.md"
 
 # A planted de novo: turn a site inherited from HG004 (child 0/1 and other
 # parent 0/0, all with GQ at least 30) into a reference block in her gVCF and

@@ -1,21 +1,121 @@
 # shellcheck shell=bash
 # The relationship check of a family's joint call, for the steps that read
-# it: step 38, and step 48 with EXOMISER_FAMILY. The end is step 48's own move of
-# a refused family's ranking. Sourced after common.sh.
-: "${PGP_ROOT:?source common.sh first}" "${OG_IMAGE:?source common.sh first}"
+# it: step 38, and step 48 with EXOMISER_FAMILY. Sourced after common.sh.
+: "${PGP_ROOT:?source common.sh first}" "${OG_IMAGE:?source common.sh first}" "${GENOME_DIR:?}"
 
 # relationship_check DIR [ARG...]: og family check on somalier's tables of the
 # joint call in the family folder DIR. Writes relationships.tsv and
 # sex_check.tsv, and fails when the data disagree with the pedigree, after it
-# wrote both.
+# wrote both. family_report.md then says so too, and the members' results that
+# rest on this family are set aside.
 relationship_check() {
-  local d=$1 c
+  local d=$1 c rc=0
   shift
   c=$(cpath "$d") || return 2
   run_in --rw "$d" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family check --members "${c}/members.tsv" --pairs "${c}/somalier/family.pairs.tsv" \
       --samples "${c}/somalier/family.samples.tsv" --out "${c}/relationships.tsv" \
-      --sex-out "${c}/sex_check.tsv" "$@"
+      --sex-out "${c}/sex_check.tsv" --refused-report "${c}/family_report.md" "$@" || rc=$?
+  [ "$rc" -ne 1 ] || family_results_aside "$d" || echo "WARNING: could not set aside every earlier result of the family in ${d} (above)." >&2
+  return "$rc"
+}
+
+# family_results_aside DIR: the refused family in DIR has no couple result and no
+# family ranking. Each member's copies leave the folders the reports read, for
+# <sample>/couple.refused-family/ and <sample>/exomiser.refused-family/. They
+# are kept, because a typing error in the pedigree refuses a family too
+# (refused_aside). A result that names a person outside this family stays.
+family_results_aside() {
+  local d=$1 s f kind column aside
+  while IFS= read -r s; do
+    for kind in couple exomiser; do
+      aside="${GENOME_DIR}/${s}/${kind}.refused-family"
+      if [ "$kind" = couple ]; then
+        f="${GENOME_DIR}/${s}/couple/${s}_couple_carrier.tsv" column='^partner_[ab]$'
+        refused_aside_mend "$aside" "${f##*/}" || return 1
+        [ -f "$f" ] || continue
+      else
+        f="${GENOME_DIR}/${s}/exomiser/${s}_exomiser.ped" column=
+        refused_aside_mend "$aside" "${s}_exomiser_top.tsv" || return 1
+        [ -s "$f" ] || continue
+      fi
+      # The people the result names: the partner columns, or the PED's second field
+      awk -F'\t' -v column="$column" '
+        NR == FNR { if (FNR > 1) member[$1] = 1; next }
+        column != "" && FNR == 1 { for (i = 1; i <= NF; i++) if ($i ~ column) c[i] = 1; next }
+        column != "" { for (i in c) if (!($i in member)) other = 1; next }
+        NF && !($2 in member) { other = 1 }
+        END { exit other }' "${d}/members.tsv" "$f" || continue
+      if [ "$kind" = couple ]; then refused_aside 'couple screen' "$aside" "$f" "$f"; else refused_ranking_aside "${GENOME_DIR}/${s}"; fi || return 1
+    done
+  done < <(awk -F'\t' 'NR > 1 && $1 != "" { print $1 }' "${d}/members.tsv")
+}
+
+# refused_aside WHAT ASIDE PROOF RESULT FILE...: move the FILEs of a refused
+# family's result (WHAT: ranking or couple screen) out of the folder the reports
+# read. RESULT is the table the reports show: with it the result is complete and
+# replaces the one in ASIDE/. Without it the run stopped before its end: its files
+# go to ASIDE.unfinished/, and ASIDE/ stays. PROOF is the file that tells the
+# caller whose result this is. The next call finishes one that was interrupted:
+# the new ASIDE/ is built beside the old one, RESULT last, while the FILEs are
+# still there, and then RESULT leaves first and PROOF last.
+refused_aside() {
+  local what=$1 aside=$2 proof=$3 result=$4 f moved=0 order=()
+  shift 4
+  refused_aside_mend "$aside" "${result##*/}" || return 1
+  for f in "$@"; do [ "$f" = "$proof" ] || [ "$f" = "$result" ] || order+=("$f"); done
+  if [ -s "$result" ]; then
+    mkdir -p "${aside}.new" || return 1
+    for f in ${order[@]+"${order[@]}"} "$proof" "$result"; do
+      [ -e "$f" ] && [ ! -e "${aside}.new/${f##*/}" ] || continue
+      # A copy, not a hard link: a run that writes into the old file must not change this one
+      cp -pL "$f" "${aside}.new/.part" && mv "${aside}.new/.part" "${aside}.new/${f##*/}" || return 1
+    done
+    refused_aside_mend "$aside" "${result##*/}" || return 1
+  fi
+  for f in "$result" ${order[@]+"${order[@]}"} "$proof"; do
+    [ -e "$f" ] || continue
+    if cmp -s "$f" "${aside}/${f##*/}"; then
+      rm -f "$f" || return 1
+    else
+      mkdir -p "${aside}.unfinished" && mv -f "$f" "${aside}.unfinished/" || return 1
+      moved=1
+    fi
+  done
+  if [ "$moved" -eq 1 ]; then
+    echo "  An earlier family run stopped before its ${what} was complete: its files are now in ${aside}.unfinished/." >&2
+  else
+    echo "  The ${what} of an earlier family run is now in ${aside}/, so a new report does not show it." >&2
+  fi
+}
+
+# refused_aside_mend ASIDE NAME: ASIDE.new/ takes the place of ASIDE/ when it is
+# complete (it holds the table NAME). One that is not complete goes: its files
+# are still where they came from.
+refused_aside_mend() {
+  local aside=$1
+  if [ -s "${aside}.new/$2" ]; then
+    if [ -e "$aside" ]; then rm -rf "${aside}.old" && mv "$aside" "${aside}.old" || return 1; fi
+    mv "${aside}.new" "$aside" || return 1
+  elif [ -d "${aside}.new" ]; then
+    rm -rf "${aside}.new" || return 1
+  fi
+  [ -d "${aside}.old" ] || return 0
+  if [ -e "$aside" ]; then rm -rf "${aside}.old"; else mv "${aside}.old" "$aside"; fi
+}
+
+# refused_ranking_aside DIR [interrupted]: the family ranking of step 48 in the
+# sample's folder DIR (its PED names people; one person's own ranking has no PED
+# or an empty one, and stays) goes to DIR/exomiser.refused-family/. With
+# interrupted, only what an earlier call had begun.
+refused_ranking_aside() {
+  local aside="$1/exomiser.refused-family" p="$1/exomiser/${1##*/}" begun=""
+  # Not complete yet: the ranking itself is still in DIR/exomiser/
+  [ ! -d "${aside}.new" ] || [ -s "${aside}.new/${1##*/}_exomiser_top.tsv" ] || begun=1
+  refused_aside_mend "$aside" "${1##*/}_exomiser_top.tsv" || return 1
+  [ -s "${p}_exomiser.ped" ] || return 0
+  [ "${2:-}" != interrupted ] || [ -n "$begun" ] || return 0
+  refused_aside ranking "$aside" "${p}_exomiser.ped" "${p}_exomiser_top.tsv" "${p}_exomiser"* "${p}_analysis.yml"
 }
 
 # other_members_warning DIR: warn when the samples of DIR/family.vcf.gz are not
@@ -67,30 +167,4 @@ joint_call_checked() {
     return 1
   fi
   echo "WARNING: ${d}/family.vcf.gz is not a joint call of step 38 (no members.tsv): its samples were not checked against the pedigree." >&2
-}
-
-# family_ranking_aside DIR ARCHIVE: a refused family's earlier ranking (step 48;
-# its PED names the members) leaves DIR/exomiser/, which the reports read, for
-# the folder ARCHIVE. DIR is the folder of the sample. It is kept, because a
-# typing error in the pedigree refuses a family too. A ranking of one person has
-# no PED, or an empty one, and stays. The files collect in ARCHIVE.moving, the
-# PED last: when the move stops, one of the two is still there, and the next call
-# ends it. The table of the top genes is what step 48 writes last: the files of a
-# family run that stopped before it go to ARCHIVE.unfinished, so they replace no
-# finished ranking. Fails when it cannot move them.
-family_ranking_aside() {
-  local p="$1/exomiser/${1##*/}" new="$2.moving" to=$2 what="The ranking of an earlier family run is" f
-  [ -s "${p}_exomiser.ped" ] || [ -d "$new" ] || return 0
-  mkdir -p "$new" || return 1
-  if [ -s "${p}_exomiser.ped" ]; then
-    for f in "${p}_exomiser"* "${p}_analysis.yml"; do
-      [ ! -e "$f" ] || [ "$f" = "${p}_exomiser.ped" ] || mv -f "$f" "${new}/" || return 1
-    done
-    mv -f "${p}_exomiser.ped" "${new}/" || return 1
-  fi
-  if [ ! -s "${new}/${1##*/}_exomiser_top.tsv" ]; then
-    to="$2.unfinished" what="The files of an earlier family run that did not finish are"
-  fi
-  rm -rf "${to:?}" && mv "$new" "$to" || return 1
-  echo "  ${what} now in ${to}/, so a new report does not show it." >&2
 }

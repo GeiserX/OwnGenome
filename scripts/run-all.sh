@@ -1299,6 +1299,7 @@ family_steps() {
     local r=ok; printf 'step\t%s\tplanned\n' "$1" >> "$STATUS"; echo "[${2%.sh}] ${FAM}, log: ${LOG_DIR}/${2%.sh}.log"
     bash "${SCRIPT_DIR}/$2" "$FAM" "$FAMILIES" > "${LOG_DIR}/${2%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
     printf 'step\t%s\t%s\n' "$1" "$r" >> "$STATUS"
+    [ "$r" = ok ] || [ "$1" != 38 ] || d39=$'skipped\tstep 38 failed, and the couple screen starts only after the family check passed'
   }
   case "${d38%%$'\t'*}" in
     runs) famstep 38 38-family.sh ;;
