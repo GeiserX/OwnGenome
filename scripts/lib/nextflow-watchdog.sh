@@ -65,8 +65,8 @@ nextflow_progress() {
         name_pending(task[2])
       }
       print progress + 0
-      print names == "" ? "none recorded" : names
-      print task_time_ms == "" ? "0" : task_time_ms
+      print (names == "" ? "none recorded" : names)
+      print (task_time_ms == "" ? "0" : task_time_ms)
       for (hash in active) print hash
     }' "$1"
 }
