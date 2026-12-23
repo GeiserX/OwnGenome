@@ -305,7 +305,8 @@ stop_nextflow() {
 }
 
 launch_nextflow() {
-  local runtime=$1 run_id=$2 docker_bin=$3
+  # Saved here: inside $(...) BASHPID is the substitution's own process.
+  local runtime=$1 run_id=$2 docker_bin=$3 pid=$BASHPID
   shift 3
   if [ -n "$docker_bin" ]; then
     export OWNGENOME_NEXTFLOW_RUN=$run_id OWNGENOME_DOCKER_BIN=$docker_bin OWNGENOME_DOCKER_RUN_DIR=$runtime
@@ -313,7 +314,7 @@ launch_nextflow() {
   fi
   # The caller's lock names this process group before Nextflow starts, so it is known even when the caller is killed.
   if [ -n "${NEXTFLOW_GROUP_FILE:-}" ]; then
-    printf '%s %s\n' "$BASHPID" "$(process_start "$BASHPID")" > "$NEXTFLOW_GROUP_FILE" || exit 1
+    printf '%s %s\n' "$pid" "$(process_start "$pid")" > "$NEXTFLOW_GROUP_FILE" || exit 1
     unset NEXTFLOW_GROUP_FILE
   fi
   exec nextflow "$@"

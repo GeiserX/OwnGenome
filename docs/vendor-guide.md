@@ -170,7 +170,7 @@ If your lab provided a DRAGEN-called VCF, you can skip steps 2-3 and go directly
 
 ## CRAM Files
 
-Some providers deliver CRAM instead of BAM (40-60% smaller). Convert to BAM first. If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it:
+Some providers deliver CRAM instead of BAM (40-60% smaller). Convert to BAM first. If `aligned/` already holds a BAM named `${SAMPLE}_sorted.bam`, move it and its `.bai` to another folder first, because this command writes over it. If the two names are links, delete the links, or the command writes over the files they point to:
 
 ```bash
 source versions.env   # from the repository root
@@ -239,7 +239,7 @@ For a VCF with no `##contig` lengths, confirm the build with your provider or ob
 
 ### Converting from GRCh37 to GRCh38
 
-**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records; reads whose mate is missing go to `/dev/null`, so R1 and R2 stay in step ([Realigning from an existing BAM](realignment.md#from-an-existing-bam) has the details):
+**Best approach (recommended):** Extract FASTQ from BAM and re-align to GRCh38. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records; reads whose mate is missing go to `/dev/null`, so R1 and R2 stay in step ([Realigning from an existing BAM](realignment.md#from-an-existing-bam) has the details). If `fastq/` already holds `${SAMPLE}_R1.fastq.gz` or `${SAMPLE}_R2.fastq.gz`, move the file to another folder first, or delete it if it is a link, because this command writes over it or over the file it points to:
 ```bash
 source versions.env   # from the repository root
 # Extract paired-end FASTQ from BAM

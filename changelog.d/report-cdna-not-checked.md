@@ -1,4 +1,4 @@
-- Both reports, the live page and the lookup now say when the cDNA read check of step 6 did not look at the reads of a ClinVar hit. Before, only `summary.json` and the OwnHealth export said it, so on the ACMG card and the carrier list such a hit looked like a checked one.
+- Both reports, the live page and the lookup now say when the cDNA read check of step 6 did not look at the reads of a ClinVar hit. Before, the ACMG card and the carrier list did not say it, so there such a hit looked like a checked one.
   - A missing read-check table is said once in the ClinVar section. The CPSR section says how many of its P/LP rows were not checked, when there are any.
   - No count changes and no finding is added, removed or moved.
   - A CPSR read-check table that cannot be read no longer removes the whole CPSR section. Its rows stay, as not checked.

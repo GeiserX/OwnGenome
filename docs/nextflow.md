@@ -325,7 +325,7 @@ The pipeline does not anonymise anything: the outputs carry whatever identified 
 - **`pipeline_info/`** (report, timeline, trace) holds absolute paths of your machine, and the trace names each sample in its `name` and `tag` columns. `step_history/` holds neither, but it does say what ran on your box and when.
 - **The samplesheet's `sample` label** names every output folder and file.
 
-A neutral input removes the metadata that names you. Use a label that does not name you, name the file after it, and keep only the header lines the tools read. The recipe below lists the lines to keep and renames the sample column. A list of keys to delete would miss lines, because callers name them differently.
+A neutral input removes the metadata that names you. Use a label that does not name you, name the file after it, and keep only the header lines the tools read. The recipe below lists the lines to keep and renames the sample column. A list of keys to delete would miss lines, because callers name them differently. Your own file must not be named `SAMPLE.vcf.gz`, `h.txt` or `names.txt` here, because the recipe writes over these names.
 
 It does not anonymise the data. Genotype files (VCF, gVCF, BAM, CRAM) can identify you and your relatives through genealogy databases: Erlich et al. 2018 (Science 362:690) projected a third-cousin-or-closer match for about 60% of searches for people of European descent, and Gymrek et al. 2013 (Science 339:321) recovered surnames from Y-chromosome STRs.
 
@@ -333,7 +333,7 @@ It does not anonymise the data. Genotype files (VCF, gVCF, BAM, CRAM) can identi
 bcftools view --no-version -h in.vcf.gz | grep -E '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' > h.txt
 echo SAMPLE > names.txt
 bcftools reheader -h h.txt -s names.txt -o SAMPLE.vcf.gz in.vcf.gz
-bcftools index -t SAMPLE.vcf.gz
+bcftools index -f -t SAMPLE.vcf.gz
 ```
 
 `bcftools annotate -x` cannot remove these lines (it exits with "No matching tag"). The same recipe, with bcftools from the pinned image, is step 4 of [Starting from a Vendor VCF](vcf-first.md). Do not share `pipeline_info/`.
