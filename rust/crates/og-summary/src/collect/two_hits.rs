@@ -24,6 +24,10 @@ pub(super) struct Deletion {
     pub remaining: Option<usize>,
     /// The call's GT and phase set (AnnotSV only).
     pub gt: Option<String>,
+    /// The one gene a record stands for: the span of a gene that a break
+    /// cuts. Genes share bases, and the break says nothing of the others.
+    /// Without it the record counts for each gene it overlaps.
+    pub gene: Option<&'static str>,
 }
 
 /// A normalized VCF allele key.
@@ -816,6 +820,7 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
                     end,
                     remaining: None,
                     gt: x.gt.clone(),
+                    gene: None,
                 });
             }
         }
@@ -845,6 +850,7 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
                 end,
                 remaining: f("copies").parse().ok(),
                 gt: None,
+                gene: None,
             });
         }
     } else {
@@ -866,6 +872,7 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
                 end,
                 remaining: None,
                 gt: None,
+                gene: None,
             });
         }
     } else {
@@ -881,6 +888,7 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
             end: start,
             remaining: usize::try_from(cn).ok(),
             gt: None,
+            gene: None,
         });
     } else {
         unread.push("Parascopy's SMN1 count: not resolved".into());
@@ -1023,6 +1031,7 @@ pub(super) fn read_sv_overlaps(
                 end,
                 remaining: None,
                 gt: None,
+                gene: None,
             };
             if info_cn.is_none() && alt_cn.is_none() && sample_cn.is_none() {
                 records.push(record);
@@ -1066,8 +1075,9 @@ pub(super) fn read_sv_overlaps(
                 let breaks = [Some((chrom, start)), mate, called.zip(info_end)];
                 for (contig, pos) in breaks.into_iter().flatten() {
                     records.extend(crate::secondary_findings::gene_spans_at(contig, pos).map(
-                        |(start, end)| Deletion {
+                        |(gene, start, end)| Deletion {
                             end,
+                            gene: Some(gene),
                             ..point(contig, start)
                         },
                     ));
@@ -1122,6 +1132,7 @@ fn point(contig: &str, pos: i128) -> Deletion {
         end: pos,
         remaining: None,
         gt: None,
+        gene: None,
     }
 }
 
@@ -1155,6 +1166,7 @@ pub(super) fn read_cnv_overlaps(
                 end,
                 remaining: None,
                 gt: None,
+                gene: None,
             });
             return Ok(());
         }
@@ -1205,6 +1217,7 @@ pub(super) fn read_mosaic_overlaps(
             end,
             remaining: None,
             gt: None,
+            gene: None,
         })
     })
 }
