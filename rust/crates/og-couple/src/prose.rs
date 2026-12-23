@@ -206,6 +206,17 @@ fn own_genotype(who: &str, condition: &str, f: &[&Finding]) -> String {
     )
 }
 
+/// What two partners' alpha-globin deletions can mean for a child: the number
+/// of lost genes decides, and -a3.7 joins HBA2 and HBA1 into one working gene
+/// (Harteveld and Higgs 2010, PMC2887799; GeneReviews NBK1435).
+const ALPHA_GLOBIN_DELETIONS: &str = " A person has four alpha-globin genes, HBA2 and HBA1 on each \
+    chromosome 16, and the number a child loses decides the outcome. The common -a3.7 deletion (about 3.8 kb) is \
+    listed under both genes but leaves one working gene on its chromosome. If such deletions \
+    are the only alpha-globin changes of both partners, a child can lose at most two of the four: usually alpha-thalassemia trait, a carrier state \
+    normally without symptoms, and not HbH disease. HbH disease usually needs three lost genes, for example when one \
+    partner has a deletion of both genes on one chromosome. Hb Bart syndrome needs all four. A clinical test has to \
+    confirm which deletions the partners have.";
+
 /// The panel supplies a mode for its named disease. Match the complete
 /// disease name or an explicitly curated alias/identifier for that pair.
 fn panel_condition(g: &Gene, f: &Finding) -> bool {
@@ -690,6 +701,13 @@ pub fn screen_couple(
                 "Review the {} findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.",
                 g.name
             );
+            // Only a ClinVar hit has a cDNA check: the rest here are deletions.
+            if shared
+                && matches!(g.name.as_str(), "HBA1" | "HBA2")
+                && fa.iter().chain(&fb).all(|f| f.cdna.is_none())
+            {
+                why.push_str(ALPHA_GLOBIN_DELETIONS);
+            }
             if fa.iter().chain(&fb).any(|f| f.hypomorph.is_some()) {
                 why.push_str(" A low-function allele needs condition- and haplotype-specific interpretation.");
             }
@@ -844,7 +862,8 @@ fn residual() -> [String; 9] {
         ),
         format!(
             "With AnnotSV's benign set, a deletion that matches a common one there (1% or more, {}% reciprocal \
-             overlap) is not counted: a rare pathogenic deletion at the same place as a common one is missed.",
+             overlap) is not counted. A pathogenic deletion at the same place as a common one is missed, also a \
+             common one. Deletions over HBA1 and HBA2 are kept. Step 35 counts the alpha-globin genes.",
             crate::findings::COMMON_OVERLAP_PERCENT
         ),
         "Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.".to_owned(),

@@ -549,7 +549,13 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                         );
                     }
                     if skip.common > 0 {
-                        info.delly += &format!("; {} set aside as common deletions", skip.common);
+                        let genes: Vec<&str> =
+                            skip.common_genes.iter().map(String::as_str).collect();
+                        info.delly += &format!(
+                            "; {} set aside as common deletions ({})",
+                            skip.common,
+                            genes.join(", ")
+                        );
                     }
                     if skip.intron > 0 {
                         info.delly += &format!(
