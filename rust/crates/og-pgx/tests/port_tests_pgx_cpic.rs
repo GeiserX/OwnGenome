@@ -3468,3 +3468,196 @@ fn a_note_on_two_drugs_shows_under_each_drug() {
         "once per drug, though FDA's dapsone repeats it:\n{g}"
     );
 }
+
+/// A PharmCAT report with TPMT *1/*3A and NUDT15 *1/*1, and CPIC's
+/// azathioprine recommendation for the two together, as PharmCAT gives it:
+/// one annotation with both diplotypes. NUDT15's *3 position has the call
+/// given, or none when it is not read.
+fn thiopurine_report(nudt15_star3_call: Option<&str>) -> Value {
+    thiopurine_report_of(nudt15_star3_call, "*1", "Normal Metabolizer")
+}
+
+/// As [`thiopurine_report`], with NUDT15 *1/`second` of `phenotype`.
+fn thiopurine_report_of(nudt15_star3_call: Option<&str>, second: &str, phenotype: &str) -> Value {
+    let call = nudt15_star3_call.map_or("null".to_owned(), |c| format!("\"{c}\""));
+    let text = format!(
+        r#"{{"pharmcatVersion": "3.4.0", "genes": {{
+            "TPMT": {{"callSource": "MATCHER", "sourceDiplotypes": [{{
+                "allele1": {{"name": "*1"}}, "allele2": {{"name": "*3A"}},
+                "label": "*1/*3A", "phenotypes": ["Intermediate Metabolizer"]}}]}},
+            "NUDT15": {{"callSource": "MATCHER", "sourceDiplotypes": [{{
+                "allele1": {{"name": "*1"}}, "allele2": {{"name": "{second}"}},
+                "label": "*1/{second}", "phenotypes": ["{phenotype}"]}}],
+                "variants": [{{"position": 1, "dbSnpId": "rs116855232", "call": {call}, "alleles": ["*3"]}}]}}
+        }}, "drugs": {{"CPIC Guideline Annotation": {{"azathioprine": {{"name": "azathioprine",
+            "guidelines": [{{"annotations": [{{"classification": "Strong",
+                "drugRecommendation": "Synthetic joint recommendation for TPMT intermediate and NUDT15 {rec}.",
+                "phenotypes": {{"NUDT15": "{phenotype}", "TPMT": "Intermediate Metabolizer"}},
+                "genotypes": [{{"diplotypes": [
+                    {{"gene": "NUDT15", "label": "*1/{second}"}},
+                    {{"gene": "TPMT", "label": "*1/*3A"}}]}}]}}]}}]}}}}}}}}"#,
+        rec = phenotype.split(' ').next().unwrap().to_lowercase(),
+    );
+    loads(&text).unwrap()
+}
+
+#[test]
+fn a_combined_recommendation_is_held_while_the_other_gene_is_incomplete() {
+    // CPIC's thiopurine recommendations are for the TPMT and the NUDT15
+    // phenotype together. With NUDT15's *3 position not read, NUDT15 is
+    // incomplete, so the TPMT row must not show the recommendation made
+    // for NUDT15 normal; it names NUDT15 and the unread position instead.
+    let work = Scratch::new("thiopurine-cogene");
+    let r = plain(&work, "UNREAD", &thiopurine_report(None));
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "NUDT15", 3), "incomplete");
+    let b = block(&r.rec, "TPMT");
+    assert!(
+        !b.contains("Synthetic joint recommendation"),
+        "the joint recommendation is held: {b}"
+    );
+    assert!(
+        b.contains(
+            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232)."
+        ),
+        "{b}"
+    );
+    // The control: NUDT15's position read as reference, the same report
+    // shows the recommendation under TPMT.
+    let r = plain(&work, "READ", &thiopurine_report(Some("C/C")));
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "NUDT15", 3), "normal");
+    let b = block(&r.rec, "TPMT");
+    assert!(
+        b.contains("azathioprine [CPIC, Strong]: Synthetic joint recommendation for TPMT intermediate and NUDT15 normal."),
+        "{b}"
+    );
+    assert!(!b.contains("Not given here"), "{b}");
+    // NUDT15 *1/*2 already names a changed function, so its status is
+    // non-normal. With the *3 position not read it may be *2/*3, so the row
+    // made for *1/*2 is held just the same, and the drug is still named.
+    let im = "Intermediate Metabolizer";
+    let r = plain(&work, "UNREAD2", &thiopurine_report_of(None, "*2", im));
+    assert_eq!(r.rc, 0);
+    assert_eq!(cell(&r.rows, "NUDT15", 3), "non-normal");
+    let b = block(&r.rec, "TPMT");
+    assert!(!b.contains("Synthetic joint recommendation"), "{b}");
+    assert!(
+        b.contains(
+            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). See the PharmCAT HTML report."
+        ),
+        "{b}"
+    );
+    let r = plain(&work, "READ2", &thiopurine_report_of(Some("C/C"), "*2", im));
+    let b = block(&r.rec, "TPMT");
+    assert!(
+        b.contains("azathioprine [CPIC, Strong]: Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate."),
+        "{b}"
+    );
+}
+
+#[test]
+fn applicable_unresolved_cogene_holds_guidance_while_non_applicable_does_not() {
+    // PharmCAT can list an undetermined HLA-A diplotype beside HLA-B on a
+    // carbamazepine annotation. When HLA-A has no applicable implication
+    // ("HLA-A: n/a"), an unresolved HLA-A must NOT hold HLA-B's guidance;
+    // when HLA-A has an applicable implication, an unresolved HLA-A MUST hold it.
+    let report = |hla_a_impl: &str| {
+        let text = format!(
+            r#"{{"pharmcatVersion": "3.4.0", "genes": {{
+                "HLA-B": {{"callSource": "OUTSIDE", "sourceDiplotypes": [{{
+                    "allele1": {{"name": "*15:02"}}, "allele2": {{"name": "*15:02"}},
+                    "label": "*15:02/*15:02", "phenotypes": ["HLA-B*15:02 positive"]}}]}},
+                "HLA-A": {{"callSource": "OUTSIDE", "sourceDiplotypes": []}}
+            }}, "drugs": {{"CPIC Guideline Annotation": {{"carbamazepine": {{"name": "carbamazepine",
+                "guidelines": [{{"annotations": [{{"classification": "Strong",
+                    "drugRecommendation": "Do not use carbamazepine.",
+                    "implications": ["HLA-B: Increased risk", "{hla_a_impl}"],
+                    "phenotypes": {{"HLA-B": "HLA-B*15:02 positive"}},
+                    "genotypes": [{{"diplotypes": [
+                        {{"gene": "HLA-B", "label": "*15:02/*15:02"}},
+                        {{"gene": "HLA-A", "label": "Unknown/Unknown"}}]}}]}}]}}]}}}}}}}}"#
+        );
+        loads(&text).unwrap()
+    };
+    let work = Scratch::new("cogene-implication-filter");
+
+    // Non-applicable unresolved HLA-A does NOT hold HLA-B's carbamazepine guidance.
+    let r = plain(&work, "NONAPP", &report("HLA-A: n/a"));
+    assert_eq!(r.rc, 0);
+    let b = block(&r.rec, "HLA-B");
+    assert!(
+        b.contains("carbamazepine [CPIC, Strong]: Do not use carbamazepine."),
+        "non-applicable unresolved HLA-A should not hold guidance: {b}"
+    );
+    assert!(!b.contains("Not given here"), "{b}");
+
+    // Applicable unresolved HLA-A DOES hold HLA-B's carbamazepine guidance.
+    let r = plain(&work, "APP", &report("HLA-A: Increased risk"));
+    assert_eq!(r.rc, 0);
+    let b = block(&r.rec, "HLA-B");
+    assert!(
+        !b.contains("Do not use carbamazepine."),
+        "applicable unresolved HLA-A must hold guidance: {b}"
+    );
+    assert!(
+        b.contains("carbamazepine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on HLA-A"),
+        "{b}"
+    );
+}
+
+#[test]
+fn a_held_recommendation_keeps_the_drug_note_and_a_row_without_one_stays_listed() {
+    // PharmCAT's note on the drug still stands when the joint recommendation
+    // is held.
+    let work = Scratch::new("cogene-note");
+    let mut joint = thiopurine_report(None);
+    *at(
+        at(at(&mut joint, "drugs"), "CPIC Guideline Annotation"),
+        "azathioprine",
+    ) = with(
+        at(
+            at(at(&mut joint, "drugs"), "CPIC Guideline Annotation"),
+            "azathioprine",
+        )
+        .clone(),
+        "messages",
+        a(vec![o(vec![(
+            "message",
+            s("Synthetic note on azathioprine."),
+        )])]),
+    );
+    let r = plain(&work, "NOTE", &joint);
+    let b = block(&r.rec, "TPMT");
+    assert!(
+        b.contains("Not given here")
+            && b.contains("PharmCAT note: Synthetic note on azathioprine."),
+        "{b}"
+    );
+    // CPIC's warfarin row names CYP2C9 with VKORC1 and gives no
+    // recommendation text. An incomplete CYP2C9 holds nothing there: warfarin
+    // stays listed under VKORC1.
+    let report = loads(
+        r#"{"pharmcatVersion": "3.4.0", "genes": {
+            "VKORC1": {"callSource": "MATCHER", "sourceDiplotypes": [{
+                "allele1": {"name": "rs9923231 variant (T)"}, "allele2": {"name": "rs9923231 variant (T)"},
+                "label": "rs9923231 variant (T)/rs9923231 variant (T)", "phenotypes": []}]},
+            "CYP2C9": {"callSource": "MATCHER", "sourceDiplotypes": [{
+                "allele1": {"name": "*1"}, "allele2": {"name": "*1"},
+                "label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}],
+                "variants": [{"position": 1, "dbSnpId": "rs1057910", "call": null, "alleles": ["*3"]}]}
+        }, "drugs": {"CPIC Guideline Annotation": {"warfarin": {"name": "warfarin",
+            "guidelines": [{"annotations": [{"classification": null, "drugRecommendation": null,
+                "genotypes": [{"diplotypes": [
+                    {"gene": "CYP2C9", "label": "*1/*1"},
+                    {"gene": "VKORC1", "label": "rs9923231 variant (T)/rs9923231 variant (T)"}]}]}]}]}}}}"#,
+    )
+    .unwrap();
+    let r = plain(&work, "WARFARIN", &report);
+    assert_eq!(cell(&r.rows, "CYP2C9", 3), "incomplete");
+    let b = block(&r.rec, "VKORC1");
+    assert!(
+        b.contains("- warfarin [CPIC]") && !b.contains("Not given here"),
+        "{b}"
+    );
+}
