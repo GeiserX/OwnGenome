@@ -1,0 +1,7 @@
+
+# Intentional bloodtype expectations after a Duffy call without a c.265 genotype says a weak allele is not ruled out.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	abo-ab-no-bam	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	pseudogene-one-copy	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	indexed-abo	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
+bloodtype	bgzip-no-index-abo	t.tsv	ACKR1 c.265C>T has no genotype in this input, so the Duffy note says a weak Fya or Fyb allele is not ruled out (the confidence is already medium here)
