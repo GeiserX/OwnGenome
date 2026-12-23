@@ -8,7 +8,9 @@
 #   2. the same with HLA_TYPING failing instead: HLA feeds PharmCAT, so its
 #      failure still stops the run, and failed_tasks.tsv names it as failed;
 #   3. id '-x': the samplesheet check stops the run before any task, saying
-#      why (tools read '-x' as an option).
+#      why (tools read '-x' as an option);
+#   4. id 'sample', the name the report's task stages the VCF under: the report
+#      is written and its input folder holds the VCF, as for S1 in run 1.
 # The stubs only touch files; nothing here needs a database or an image.
 . "$(dirname "$0")/lib.sh"
 
@@ -41,6 +43,10 @@ plant() {
 # tasks_file_has PROCESS STATUS: a row of the launch directory's failed_tasks.tsv
 tasks_file_has() { awk -F'\t' -v p="$1" -v s="$2" '$1 ~ ("(^|:)" p "$") && $2 == s {f = 1} END {exit !f}' "${DIR}/failed_tasks.tsv" 2>/dev/null; }
 
+# report_has_vcf ID: the report task's layout has the sample's VCF under its own name
+# shellcheck disable=SC2329  # check calls it
+report_has_vcf() { [ -n "$(find "${DIR}/work" -path "*/layout/$1/vcf/$1.vcf.gz" -exec test -e {} \; -print 2>/dev/null)" ]; }
+
 # --- 1. S1, a report-only tool failing -------------------------------------------------
 stub_run leaf S1 -c "$(plant TELOMERE_HUNTER)"
 check_eq "S1 with TELOMERE_HUNTER failing: the run exits 0" "$RC" 0
@@ -57,6 +63,7 @@ check "the end of the run names the ignored task" has 'failed and (was|were) ski
 check "it does not claim a clean success" lacks 'Pipeline completed successfully' "$LOG"
 check "failed_tasks.tsv lists TELOMERE_HUNTER as ignored" tasks_file_has TELOMERE_HUNTER ignored
 check "the report was written" test -e "${O}/S1_report.html"
+check "the report's input folder holds S1's VCF" report_has_vcf S1
 
 # --- 2. the same with a tool that feeds another ------------------------------------------
 stub_run nonleaf S1 -c "$(plant HLA_TYPING)"
@@ -69,5 +76,11 @@ stub_run dash -x
 check "sample '-x': the run stops (exit ${RC})" test "$RC" -ne 0
 check "the message says why" has "Sample name '-x' starts with '-'" "$LOG"
 check_eq "no task ran" "$(find "${DIR}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
+
+# --- 4. the id 'sample' -----------------------------------------------------------------
+stub_run named-sample sample
+check_eq "sample 'sample': the run exits 0" "$RC" 0
+check "sample 'sample': the report was written" test -e "${DIR}/out/sample/sample_report.html"
+check "sample 'sample': the report's input folder holds the VCF" report_has_vcf sample
 
 finish
