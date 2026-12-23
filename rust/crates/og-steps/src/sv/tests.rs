@@ -1020,6 +1020,109 @@ fn whole_call_depth_leaves_out_a_call_over_a_quarter_of_its_chromosome() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// duphold's DHBFC is the median of a call's bases against its chromosome's.
+/// A man's PARs have two copies and the rest of his chrX one, so with at
+/// least half of a duplication in a PAR normal depth reads about 2 and a real
+/// gain about 3; with less than half, about 1 and about 2.
+#[test]
+fn a_mans_duplication_in_the_pars_is_judged_on_two_copies() {
+    let d = scratch("duphold-par-dup");
+    let par = put(
+        &d,
+        "par.bed",
+        "chrX\t10000\t2781479\nchrX\t155701382\t156030895\nchrY\t10000\t2781479\nchrY\t56887902\t57217415\n",
+    );
+    // (id, chrom, POS, END, DHBFC, Depth_support for a man, for a woman)
+    let cases = [
+        ("IN_FALSE", "X", 1_000_000, 1_050_000, "2.0", "no", "yes"),
+        ("IN_REAL", "X", 1_000_000, 1_050_000, "3.0", "yes", "yes"),
+        ("OUT_FALSE", "X", 20_000_000, 20_050_000, "1.0", "no", "no"),
+        ("OUT_REAL", "X", 20_000_000, 20_050_000, "2.0", "yes", "yes"),
+        ("TOUCH_FALSE", "X", 2_700_000, 4_000_000, "1.0", "no", "no"),
+        ("TOUCH_REAL", "X", 2_700_000, 4_000_000, "2.0", "yes", "yes"),
+        ("CROSS_FALSE", "X", 2_000_000, 3_000_000, "2.0", "no", "yes"),
+        ("CROSS_REAL", "X", 2_000_000, 3_000_000, "3.0", "yes", "yes"),
+        // Exactly half of the bases in PAR1, then two fewer than that.
+        ("HALF_FALSE", "X", 2_681_479, 2_881_479, "2.0", "no", "yes"),
+        ("HALF_REAL", "X", 2_681_479, 2_881_479, "3.0", "yes", "yes"),
+        ("UNDER_HALF", "X", 2_681_479, 2_881_481, "2.0", "yes", "yes"),
+        (
+            "PAR2_FALSE",
+            "X",
+            155_750_000,
+            155_800_000,
+            "2.0",
+            "no",
+            "yes",
+        ),
+        (
+            "PAR2_REAL",
+            "X",
+            155_750_000,
+            155_800_000,
+            "3.0",
+            "yes",
+            "yes",
+        ),
+        // Both PARs whole, less than half of the call.
+        ("BOTH_REAL", "X", 5_000, 156_035_000, "2.0", "yes", "yes"),
+        ("Y_FALSE", "Y", 1_000_000, 1_050_000, "2.0", "no", "yes"),
+        ("AUTOSOME", "1", 1_000_000, 1_050_000, "2.0", "yes", "yes"),
+    ];
+    let mut body = String::new();
+    for (id, chrom, pos, end, v, ..) in cases {
+        // AnnotSV widened the interval by the CI: the record's own POS and
+        // END (CIPOS, INFO END) decide.
+        body += &format!(
+            "a\t{chrom}\t{}\t{}\t{}\tDUP\t{id}\tSVTYPE=DUP;SVCALLER=manta;END={end};CIPOS=-40,40\tGT:DHBFC\t0/1:{v}\tfull\tG\t\t4\t0.9\n",
+            pos - 40,
+            end + 40,
+            end - pos
+        );
+    }
+    let c45 = put(&d, "c45.tsv", &format!("{C45_HEAD}{body}"));
+    let run = |sex: Sex| {
+        let out = d.join("checked.tsv").to_string_lossy().into_owned();
+        postfilter::run(&postfilter::Opts {
+            class45: c45.clone(),
+            genes: None,
+            rules: None,
+            consensus: None,
+            sex,
+            par_bed: Some(par.clone()),
+            out: out.clone(),
+        })
+        .unwrap();
+        let head = postfilter::header_of(&out);
+        let at = |name: &str| head.iter().position(|h| h == name).unwrap();
+        let (id, depth, status) = (at("ID"), at("Depth_support"), at("Review_status"));
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                (
+                    c[id].to_owned(),
+                    (c[depth].to_owned(), !c[status].is_empty()),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let (man, woman, unknown) = (run(Sex::Male), run(Sex::Female), run(Sex::Unknown));
+    for (id, _, _, _, _, for_man, for_woman) in cases {
+        assert_eq!(man[id], (for_man.to_owned(), for_man == "no"), "man, {id}");
+        assert_eq!(woman[id].0, for_woman, "woman, {id}");
+        let in_par = ["IN_", "CROSS", "HALF", "PAR2", "Y_"]
+            .iter()
+            .any(|p| id.starts_with(p));
+        let want = if in_par { "not checked" } else { for_woman };
+        assert_eq!(unknown[id].0, want, "no sex, {id}");
+        assert!(!in_par || !unknown[id].1, "no sex, {id} is set aside");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn whole_call_depth_on_the_sex_chromosomes_needs_the_pars() {
     let d = scratch("duphold-par");
@@ -1529,7 +1632,7 @@ fn a_header_without_gt_or_samples_does_not_stop_it() {
     assert_eq!(c.kept, 1);
     assert_eq!(
         out,
-        "##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ttiddit\nchr20\t1000\tS1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=5000\tGT\t./.\n"
+        "##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n##INFO=<ID=STRANDS,Number=.,Type=String,Description=\"Strands of the junction, from the ALT brackets or INV3/INV5 (og sv survivor-prep)\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ttiddit\nchr20\t1000\tS1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=5000\tGT\t./.\n"
     );
     // A sample column whose FORMAT has no GT keeps its vote, and the
     // header gets no second GT line.
@@ -1888,6 +1991,51 @@ fn survivor_prep_drops_ct_from_insertions_only() {
         survivor_prep::unstranded_info("SVTYPE=DUP;CT=NtoN"),
         "SVTYPE=DUP;CT=NtoN"
     );
+}
+
+/// SURVIVOR reads a breakend without `CT` or `STRANDS` as `++`; the merge
+/// itself runs in tests/test_survivor_strands.sh.
+#[test]
+fn survivor_prep_states_the_strands_a_record_only_implies() {
+    // (ALT, INFO, what the prepared INFO is)
+    let cases = [
+        ("G]chr9:500]", "SVTYPE=BND", "SVTYPE=BND;STRANDS=++"),
+        ("G[chr9:500[", "SVTYPE=BND", "SVTYPE=BND;STRANDS=+-"),
+        ("]chr9:500]G", "SVTYPE=BND", "SVTYPE=BND;STRANDS=-+"),
+        ("[chr9:500[G", "SVTYPE=BND", "SVTYPE=BND;STRANDS=--"),
+        (
+            "<INV>",
+            "END=900;SVTYPE=INV;INV3",
+            "END=900;SVTYPE=INV;INV3;STRANDS=++",
+        ),
+        (
+            "<INV>",
+            "END=900;SVTYPE=INV;INV5",
+            "END=900;SVTYPE=INV;INV5;STRANDS=--",
+        ),
+        // Stated already, not known, or without any orientation.
+        ("G[chr9:500[", "SVTYPE=BND;CT=3to5", "SVTYPE=BND;CT=3to5"),
+        (
+            "G[chr9:500[",
+            "SVTYPE=BND;STRANDS=+-:9",
+            "SVTYPE=BND;STRANDS=+-:9",
+        ),
+        ("<INV>", "END=900;SVTYPE=INV", "END=900;SVTYPE=INV"),
+        ("G.", "SVTYPE=BND", "SVTYPE=BND"),
+        ("<DEL>", "END=900;SVTYPE=DEL", "END=900;SVTYPE=DEL"),
+        (
+            "<INS>",
+            "END=101;SVTYPE=INS;SVLEN=60",
+            "END=101;SVTYPE=INS;SVLEN=60",
+        ),
+    ];
+    for (alt, info, want) in cases {
+        let input = format!("{SV_HEAD}chr5\t100\tm\tG\t{alt}\t60\tPASS\t{info}\tGT\t0/1\n");
+        let (out, _) = prep_text(&input, "manta");
+        let got = out.lines().last().unwrap().split('\t').nth(7);
+        assert_eq!(got, Some(want), "{alt} {info}");
+        assert_eq!(out.matches("##INFO=<ID=STRANDS,").count(), 1, "{out}");
+    }
 }
 
 #[test]

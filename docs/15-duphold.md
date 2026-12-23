@@ -53,6 +53,8 @@ docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
   bcftools index -t /genome/${SAMPLE}/duphold/${SAMPLE}_sv_filtered.vcf.gz
 ```
 
+In a man (declared with `./scripts/15-duphold.sh <sample> male`, or to `run-all.sh`), a duplication with at least half of its bases in the pseudoautosomal regions (PARs, `assets/par_grch38.bed`) needs DHBFC above 2.6, not 1.3, because duphold divides the call's median depth by that of its chromosome, and a man has two copies of the PARs and one of the rest of chrX, so normal depth reads about 2 there and a real gain about 3. With less than half of the call in the PARs the median comes from the part outside, so 1.3 holds. With no sex given, 1.3 holds everywhere here, and [step 5](05-annotsv.md) writes `not checked` for such a call.
+
 The script prints how many records it kept. How many SVs the filter removes from a real genome has not been measured here.
 
 ## Runtime

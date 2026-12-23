@@ -609,6 +609,26 @@ fn with_sv_mca(rows: &str, calls: &str) -> Value {
     s
 }
 
+/// The mark names five genes of an SV, and says how many more there are.
+#[test]
+fn an_sv_mark_counts_the_genes_it_leaves_out() {
+    let detail = |genes: &str| {
+        let row = format!(
+            r#"[{{"sv": "chr7:117480000-117530000", "type": "DEL", "gt": "0/1", "length": "50000", "acmg_class": "4", "genes": {genes}}}]"#
+        );
+        let gm = chart(&with_sv_mca(&row, MCA_CALLS), "genome");
+        let m = gm.marks.iter().find(|m| m.kind == Some(MarkKind::Sv));
+        m.expect("the SV mark").detail.clone()
+    };
+    let seven = detail(r#"["G1", "G2", "G3", "G4", "G5", "G6", "G7"]"#);
+    assert!(
+        seven.ends_with("genes: G1, G2, G3, G4, G5 and 2 more"),
+        "{seven}"
+    );
+    let five = detail(r#"["G1", "G2", "G3", "G4", "G5"]"#);
+    assert!(five.ends_with("genes: G1, G2, G3, G4, G5"), "{five}");
+}
+
 #[test]
 fn genome_draws_annotsv_spans_and_mocha_bars() {
     let gm = chart(&with_sv_mca(SV_ROWS, MCA_CALLS), "genome");

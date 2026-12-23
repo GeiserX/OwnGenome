@@ -244,7 +244,9 @@ D="${GENOME_DIR}/sample1/duphold"
 [ -f "${D}/sample1_sv_filtered.vcf.gz" ] && [ -f "${D}/sample1_sv_filtered.vcf.gz.tbi" ] \
   || fail "step 15 did not write duphold/sample1_sv_filtered.vcf.gz with its index"
 # The same expression as DUPHOLD_FILTER, on the annotated VCF
-WANT=$(awk -F"'" '/^ *-e .*SVTYPE/ {print $2; exit}' "${REPO_ROOT}/modules/local/duphold/main.nf")
+# (its rule lines, Groovy's escapes undone, for a sample with no sex)
+RULE=$(awk '/^ *DEL_DROP=/ {on = 1} on {print} /^ *FILTER_EXPR=/ {exit}' "${REPO_ROOT}/modules/local/duphold/main.nf" | sed 's/\\\([\\$]\)/\1/g')
+WANT=$(SEX='' bash -c "${RULE}"'; printf "%s" "${FILTER_EXPR:-}"')
 [ -n "$WANT" ] || fail "no filter expression found in modules/local/duphold/main.nf"
 [ "$(sed -n 1p "${CASE_WORK}/bcftools-filter" 2>/dev/null)" = "$WANT" ] \
   || fail "step 15 did not filter with DUPHOLD_FILTER's expression (${WANT}): $(sed -n 1p "${CASE_WORK}/bcftools-filter" 2>/dev/null)"
