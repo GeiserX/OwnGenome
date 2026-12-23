@@ -79,8 +79,8 @@ check_eq "with the benign set: SMPD1 is CSV_A's only, nothing else" "$(genes_of 
 check "SMPD1: the 5 kb deletion with read depth and no common match" \
   has '^deletion chr11:[0-9]+-[0-9]+ \(5\.0 kb\) het, 1 exon of the gene \(Delly candidate\)$' "$(col "$T" SMPD1 findings_a)"
 check "the report counts the short and the common deletion of CSV_A, and the common one of CSV_B" \
-  sh -c "grep -qF '| CSV_A | 0 / 0 | 1 over exons of listed genes; 1 shorter than 50 bp set aside; 1 set aside as common deletions |' '$MD' &&
-         grep -qF '| CSV_B | 0 / 0 | 0 over exons of listed genes; 1 set aside as common deletions |' '$MD'"
+  sh -c "grep -qF '| CSV_A | 0 / 0 | 1 over exons of listed genes; 1 shorter than 50 bp set aside; 1 set aside as common deletions (HEXA) |' '$MD' &&
+         grep -qF '| CSV_B | 0 / 0 | 0 over exons of listed genes; 1 set aside as common deletions (HEXA) |' '$MD'"
 check "the report says the filter ran on one common deletion of the set" \
   grep -qF "a deletion matching one of 1% or more in AnnotSV's benign set (1 record, 50% reciprocal overlap) is set aside" "$MD"
 cp "$T" "${CASE_TMP}/with_benign.tsv"

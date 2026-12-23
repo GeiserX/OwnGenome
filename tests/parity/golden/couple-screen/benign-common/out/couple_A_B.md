@@ -31,7 +31,7 @@ No qualifying X-linked finding in the inputs screened. Not assessed: FMR1 repeat
 
 | Partner | ClinVar hits (in listed genes / all) | Deletions | SMN1 | FMR1 and FXN repeats |
 |---|---|---|---|---|
-| A | 0 / 0 | 4 over exons of listed genes; 2 shorter than 50 bp set aside; 3 set aside as common deletions | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
+| A | 0 / 0 | 4 over exons of listed genes; 2 shorter than 50 bp set aside; 3 set aside as common deletions (CLN3, HEXA, NPC1) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
 | B | 0 / 0 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
 
 Deletions shorter than 50 bp are left to the small-variant caller. Common deletions: a deletion matching one of 1% or more in AnnotSV's benign set (4 records, 50% reciprocal overlap) is set aside.
@@ -54,7 +54,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - Repeat expansions other than FMR1 and FXN, and the exact size of a long FMR1 or FXN allele: short reads do not span it.
 - Deletions Delly does not call, deletions longer than 1000 bp that read depth (Delly's RDCN) does not confirm, duplications, inversions and insertions.
 - Delly deletions shorter than 50 bp: they count only when the small-variant caller also calls them and ClinVar lists them, so one it misses is missed here.
-- With AnnotSV's benign set, a deletion that matches a common one there (1% or more, 50% reciprocal overlap) is not counted: a rare pathogenic deletion at the same place as a common one is missed.
+- With AnnotSV's benign set, a deletion that matches a common one there (1% or more, 50% reciprocal overlap) is not counted. A pathogenic deletion at the same place as a common one is missed, also a common one. Deletions over HBA1 and HBA2 are kept. Step 35 counts the alpha-globin genes.
 - Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.
 
 A result without shared findings leaves residual risk for the screened conditions.

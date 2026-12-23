@@ -1,0 +1,24 @@
+# The couple screen keeps deletions over HBA1 and HBA2, and names the genes of the common ones it sets aside.
+couple-screen	benign-common	out/couple_A_B.md	The report names the genes of the common deletions it sets aside, and its limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	benign-none	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	benign-rare-only	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	cn-intervals-one-side	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	cn-intervals	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	cn-shared-dfnb1	out/couple_C_D.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	cn-shared	out/couple_C_D.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	cyp21a2-called	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	cyp21a2-not-assessed	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	declared-sex-two-couples	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	delly-depth	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	half-call	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	hom-two	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	hypomorph-beside-null	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	no-exons	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	par-and-haploid	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	severity-alleles	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	shared-delly	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	smn-not-assessed	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	smn-shared	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	smn-unresolved	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	x-linked-female-hom	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.
+couple-screen	x-linked-repeats	out/couple_A_B.md	The limits say that a common pathogenic deletion is missed too, except over HBA1 and HBA2.

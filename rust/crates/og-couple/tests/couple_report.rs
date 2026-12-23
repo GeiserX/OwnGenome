@@ -1337,7 +1337,7 @@ fn length_and_common_deletions() {
         "a record below 1% sets nothing aside"
     );
     assert!(mdc.contains(
-        "| A | 0 / 0 | 4 over exons of listed genes; 2 shorter than 50 bp set aside; 3 set aside as common deletions |"
+        "| A | 0 / 0 | 4 over exons of listed genes; 2 shorter than 50 bp set aside; 3 set aside as common deletions (CLN3, HEXA, NPC1) |"
     ), "{mdc}");
     assert!(mdc.contains(
         "a deletion matching one of 1% or more in AnnotSV's benign set (4 records, 50% reciprocal overlap) is set aside"
@@ -3167,6 +3167,131 @@ fn genes_rebuilds_the_list() {
     );
 }
 
+/// The -a3.7 deletion of the alpha-globin genes is common (gnomAD-SV v4.1
+/// DEL_chr16_e447ef44, chr16:172000-177475, 5.47%) and still causes disease:
+/// with a partner who carries --SEA a child can have three lost copies, HbH
+/// disease (GeneReviews NBK1435). So the common-deletion filter keeps it. The
+/// control is a common 17q21.31 deletion, over PLEKHM1: set aside, by name.
+#[test]
+fn a_common_alpha_globin_deletion_is_kept() {
+    let f = Fixture::new();
+    let t = Dir::new("alpha-globin");
+    // HBA2's and HBA1's coding spans, and one exon of the control gene.
+    let (cc, cp) = f.mid("PLEKHM1", 0);
+    let exons = t.put(
+        "exons.bed",
+        &format!(
+            "chr16\t172875\t173710\tHBA2\nchr16\t176679\t177522\tHBA1\n{cc}\t{}\t{}\tPLEKHM1\n",
+            cp - 50,
+            cp + 50
+        ),
+    );
+    let common = deldepth(&cc, cp - 2500, cp + 2500, "1", "0/1", "IMPRECISE");
+    let a37 = deldepth("chr16", 173_300, 177_104, "1", "0/1", "IMPRECISE");
+    let sea = deldepth("chr16", 165_396, 184_700, "1", "0/1", "IMPRECISE");
+    let a = t.put("A.vcf", &[HEAD, &a37, &common].concat());
+    let b = t.put("B.vcf", &[HEAD, &sea].concat());
+    let benign = t.put(
+        "benign_Loss_SV_GRCh38.sorted.bed",
+        &format!(
+            "16\t172000\t177475\tgnomAD-SV\t16:172000-177475\t0.0547\n\
+             {0}\t{1}\t{2}\tgnomAD-SV\t{0}:{1}-{2}\t0.2\n",
+            &cc[3..],
+            cp - 2500,
+            cp + 2500
+        ),
+    );
+    let (da, db) = (format!("A={a}"), format!("B={b}"));
+    let (rc, log, rows, md) = empty_screen(
+        &f,
+        &t,
+        "hba",
+        &[
+            "--delly",
+            &da,
+            "--delly",
+            &db,
+            "--exons",
+            &exons,
+            "--benign-sv",
+            &benign,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    for g in ["HBA1", "HBA2"] {
+        assert_eq!(
+            rows.get(g).map(|r| r["result"].as_str()),
+            Some("shared"),
+            "{g}: {md}"
+        );
+        assert!(cell(&rows, g, "findings_a").contains("deletion chr16:173301-177104 (3.8 kb) het"));
+        assert!(cell(&rows, g, "explanation").contains(
+            "HbH disease usually needs three lost genes, for example when one partner has a deletion of both genes \
+             on one chromosome."
+        ));
+    }
+    assert!(
+        !rows.contains_key("PLEKHM1"),
+        "control: another common deletion is still set aside"
+    );
+    assert!(
+        md.contains("| A | 0 / 0 | 2 over exons of listed genes; 1 set aside as common deletions (PLEKHM1) |"),
+        "{md}"
+    );
+    assert!(
+        md.contains(
+            "is not counted. A pathogenic deletion at the same place as a common one is missed, also a \
+             common one. Deletions over HBA1 and HBA2 are kept. Step 35 counts the alpha-globin genes."
+        ),
+        "{md}"
+    );
+}
+
+/// Both partners with only -a3.7: a child can lose at most two of the four
+/// alpha-globin genes, usually trait and not HbH disease (Harteveld and Higgs
+/// 2010, PMC2887799). The row says so and gives no 1 in 4. One partner alone
+/// gets no such text.
+#[test]
+fn two_common_alpha_globin_deletions_are_no_hbh_risk() {
+    let f = Fixture::new();
+    let t = Dir::new("alpha-globin-pair");
+    let exons = t.put(
+        "exons.bed",
+        "chr16\t172875\t173710\tHBA2\nchr16\t176679\t177522\tHBA1\n",
+    );
+    let a37 = deldepth("chr16", 173_300, 177_104, "1", "0/1", "IMPRECISE");
+    let with = t.put("with.vcf", &[HEAD, &a37].concat());
+    let without = t.put("without.vcf", HEAD);
+    let screen = |name: &str, b: &str| {
+        let (da, db) = (format!("A={with}"), format!("B={b}"));
+        let (rc, log, rows, md) = empty_screen(
+            &f,
+            &t,
+            name,
+            &["--delly", &da, "--delly", &db, "--exons", &exons],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (rows, md)
+    };
+    let most = "If such deletions are the only alpha-globin changes of both partners, a child can lose at most two of \
+                the four: usually alpha-thalassemia trait, a carrier state normally without symptoms, and not HbH \
+                disease.";
+    let (rows, md) = screen("both", &with);
+    for g in ["HBA1", "HBA2"] {
+        assert_eq!(cell(&rows, g, "result"), "shared", "{md}");
+        assert_eq!(
+            cell(&rows, g, "offspring_risk"),
+            "condition-specific review",
+            "{md}"
+        );
+        assert!(cell(&rows, g, "explanation").contains(most), "{md}");
+    }
+    assert!(md.contains(most), "{md}");
+    let (rows, md) = screen("one", &without);
+    assert_eq!(cell(&rows, "HBA1", "result"), "one_partner", "{md}");
+    assert!(!md.contains("a child can lose at most two"), "{md}");
+}
+
 /// AnnotSV writes every dbVar common deletion with the frequency 0.01, a
 /// placeholder for "not given" (AnnotSV-benignsv.tcl, checkdbVar_benignFile).
 /// Such a record is no measured frequency, so it sets nothing aside; a
@@ -3234,7 +3359,7 @@ fn a_dbvar_record_without_a_frequency_sets_nothing_aside() {
     );
     assert!(
         md.contains(
-            "| A | 0 / 0 | 1 over exons of listed genes; 1 set aside as common deletions |"
+            "| A | 0 / 0 | 1 over exons of listed genes; 1 set aside as common deletions (NPC1) |"
         ),
         "{md}"
     );
