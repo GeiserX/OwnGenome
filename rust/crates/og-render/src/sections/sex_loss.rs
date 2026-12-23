@@ -79,6 +79,20 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     } else {
         "one X"
     };
+    // A `not_estimated` call that keeps its numbers was withheld (possible
+    // contamination): they are shifts, read as the share of the cells only
+    // if the shift is a loss, not an estimate of one.
+    let (depth_head, af_if) = if crate::model::is_str(d.get("call")?, "not_estimated") {
+        (
+            format!("From depth, if it is a loss of {what}: share of the cells"),
+            ", if the shift is a loss",
+        )
+    } else {
+        (
+            format!("From depth: estimated share of the cells that lost {what}"),
+            "",
+        )
+    };
     let mut out = Vec::new();
     if num(d.get("loss_depth")?).is_some() {
         let ratio = num(d.get("depth_ratio")?).map_or_else(|| "?".to_owned(), |x| fixed(x, 3));
@@ -93,8 +107,8 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             None => String::new(),
         };
         out.push(format!(
-            "From depth: estimated share of the cells that lost {what} {} (95% range {} to {} from the \
-             spread within this sample{bias}); {} to autosome depth ratio {ratio}, {} expected",
+            "{depth_head} {} (95% range {} to {} from the spread within this sample{bias}); {} to \
+             autosome depth ratio {ratio}, {} expected",
             pct(d.get("loss_depth")?),
             pct(d.get("loss_depth_low")?),
             pct(d.get("loss_depth_high")?),
@@ -106,8 +120,8 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         // Allele fractions alone do not tell the copy state, and each reads
         // the same shift as a different share: both readings, each named.
         out.push(format!(
-            "From chrX allele fractions at {} heterozygous sites: {} if one X was lost (95% range {} to \
-             {}); {} if one X was lost and the other copied, copy-neutral (95% range {} to {})",
+            "From chrX allele fractions at {} heterozygous sites{af_if}: {} if one X was lost (95% range \
+             {} to {}); {} if one X was lost and the other copied, copy-neutral (95% range {} to {})",
             get_str(d, "x_het_sites")?,
             pct(d.get("loss_af")?),
             pct(d.get("loss_af_low")?),
