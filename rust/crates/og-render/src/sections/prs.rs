@@ -389,7 +389,7 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
         Some(n) => (format!("{n} "), format!("The rank comes from {n} people")),
         None => (
             String::new(),
-            "The rank comes from the group's reference samples, at most about a thousand people"
+            "The rank comes from the group's reference samples (their number is not available)"
                 .to_owned(),
         ),
     };

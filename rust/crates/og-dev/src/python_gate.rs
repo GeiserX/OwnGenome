@@ -95,7 +95,8 @@ fn env_splits(line: &str) -> bool {
 
 /// An `env -S` shebang with each separator `\_` outside quotes as two
 /// spaces, so every offset stays; any other line as it is. Inside double
-/// quotes `\_` is a space of the word, and in single quotes it is itself.
+/// quotes `\_` is a space of the word, and in single quotes it is itself:
+/// there `env` reads only `\'` and `\\` as escapes.
 fn split_separators(line: &str) -> String {
     if !env_splits(line) {
         return line.to_owned();
@@ -115,6 +116,11 @@ fn split_separators(line: &str) -> String {
                 }
                 continue;
             }
+            '\\' if chars.as_str().starts_with(['\'', '\\']) => {
+                out.push(ch);
+                out.extend(chars.next());
+                continue;
+            }
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
             _ => {}
@@ -126,8 +132,9 @@ fn split_separators(line: &str) -> String {
 
 /// Where the shebang's command ends: at an unquoted `#` that begins a word,
 /// as a shell reads a comment. A `#` inside a word (`env -S MARK=# cmd`) is
-/// part of the command.
+/// part of the command. `env -S` also escapes `'` and `\` in single quotes.
 fn shebang_command_end(line: &str) -> usize {
+    let env = env_splits(line);
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
@@ -140,7 +147,9 @@ fn shebang_command_end(line: &str) -> usize {
             continue;
         }
         match ch {
-            '\\' if !in_single => escaped = true,
+            '\\' if !in_single || (env && line[idx + 1..].starts_with(['\'', '\\'])) => {
+                escaped = true;
+            }
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
             '#' if !in_single && !in_double && at_word_start => return idx,
@@ -692,6 +701,8 @@ mod tests {
             // Inside quotes, or after an escaped backslash, it does not.
             (r#"#!/usr/bin/env -S MARK="a\_# b" PY"#, "shebang"),
             (r"#!/usr/bin/env -S MARK='a\_#' PY", "shebang"),
+            (r"#!/usr/bin/env -S MARK='a\'\_#' PY -V", "shebang"),
+            (r"#!/usr/bin/env -S MARK='a\\' bash\_# PY", "mention"),
             (r"#!/usr/bin/env -S MARK=a\\_# PY", "shebang"),
             (r"#!/usr/bin/env -S MARK=# PY", "shebang"),
             // No other command line reads it so.

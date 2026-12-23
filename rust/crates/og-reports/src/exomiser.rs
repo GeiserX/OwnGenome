@@ -156,7 +156,7 @@ const OUTPUT_GENES: i128 = 50;
 
 pub const ARRAY_NOTE: &str = "These variants come from a genotyping array (a consumer chip), not from sequencing reads. Exomiser has no read evidence to check them against, and a rare variant called on a chip is often a false positive: confirm any variant here with clinical testing before acting on it.";
 
-pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means the gene ranks high on the symptoms given together with its variants' scores, not that its variant is damaging or causes them: judge the variant by Exomiser's ACMG class. The variant score shown (variant_score, Exomiser's EXOMISER_GENE_VARIANT_SCORE) is the gene's: it repeats on each of the gene's variant rows. One variant's own score is EXOMISER_VARIANT_SCORE in Exomiser's variants file. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given. Variants in introns (including deep-intronic splice changes, whatever their SpliceAI score), UTRs and between genes are removed before scoring, and structural variants, repeat expansions and mitochondrial heteroplasmy are not read.";
+pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means the gene ranks high on the symptoms given together with its variants' scores, not that its variant is damaging or causes them: judge the variant by Exomiser's ACMG class. The variant score shown (variant_score, Exomiser's EXOMISER_GENE_VARIANT_SCORE) is the gene's: it repeats on each of the gene's variant rows. One variant's own score is EXOMISER_VARIANT_SCORE in Exomiser's variants file. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given. Variants with an intronic effect (including deep-intronic splice changes, whatever their SpliceAI score), in UTRs and between genes are removed before scoring; those at the canonical splice sites, such as c.10+1G>A, stay. Structural variants, repeat expansions and mitochondrial heteroplasmy are not read.";
 
 /// `re.split(r"[,\s]+", text)` without the empty items.
 fn split_list(text: &str) -> Vec<&str> {
@@ -1214,7 +1214,7 @@ mod tests {
         // filter, so a deep-intronic splice change never reaches scoring.
         assert!(REMOVED_EFFECTS.contains(&"CODING_TRANSCRIPT_INTRON_VARIANT"));
         assert!(
-            NOTE.contains("Variants in introns (including deep-intronic splice changes, whatever their SpliceAI score), UTRs and between genes are removed before scoring"),
+            NOTE.contains("Variants with an intronic effect (including deep-intronic splice changes, whatever their SpliceAI score), in UTRs and between genes are removed before scoring; those at the canonical splice sites, such as c.10+1G>A, stay."),
             "{NOTE}"
         );
         assert!(!NOTE.contains("variants outside genes"), "{NOTE}");

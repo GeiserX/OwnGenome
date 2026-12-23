@@ -109,7 +109,7 @@ case "$COMMAND" in
       head -n 1 "${SOMALIER_TABLES}/family.samples.tsv" > "$(host_path /genome/family/somalier)/family.samples.tsv"
     fi
     kill_at relate ;;
-  "/pgp-bin/og family check "*) kill_at check ;;
+  "/pgp-bin/og family check "*) kill_at check; [ -z "${STOP_CHECK:-}" ] || exit "$STOP_CHECK" ;;
 esac
 case "${*:2}" in
   "/pgp-bin/og family check "*|"/pgp-bin/og family ibd "*|"/pgp-bin/og family prepare "*)
@@ -160,7 +160,8 @@ output_has swap 'parent2: declared male, but the reads look female; a sample swa
   || fail "the refused run did not keep its sex verdicts: $(cat "${F}/sex_check.tsv" 2>/dev/null)"
 ibd_only 1 swap-ibd
 output_has swap-ibd 'parent2: declared male, but the reads look female'
-# Step 48 reads the same joint call: it stops too, before it touches its earlier result
+# Step 48 reads the same joint call: it stops too, and leaves an earlier ranking of the
+# person's own VCF (no PED of a family) where it is
 EX="${GENOME_DIR}/reference/exomiser-test"
 mkdir -p "${EX}/1_hg38" "${EX}/1_phenotype" "${GENOME_DIR}/child/exomiser"
 echo 'an earlier run' > "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv"
@@ -174,6 +175,48 @@ expect_rc swap-exomiser 1
 output_has swap-exomiser 'parent2: declared male, but the reads look female'
 if grep -q 'og exomiser' "$FAKE_DOCKER_LOG"; then fail "step 48 ranked on a joint call the check refused"; fi
 [ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'an earlier run' ] || fail "step 48 removed its earlier result before the check"
+[ ! -e "${GENOME_DIR}/child/exomiser.refused-family" ] || fail "step 48 moved a ranking of the person's own VCF"
+# An empty PED is one person's run too (the pipeline publishes it so)
+: > "${GENOME_DIR}/child/exomiser/child_exomiser.ped"
+exomiser swap-exomiser-emptyped
+[ -e "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" ] || fail "step 48 moved a ranking with an empty PED"
+# family_ranking TEXT: an earlier ranking of a family run
+family_ranking() {
+  echo "$1" > "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv"
+  printf 'family\tchild\tparent2\tparent1\t2\t2\n' > "${GENOME_DIR}/child/exomiser/child_exomiser.ped"
+  echo analysis > "${GENOME_DIR}/child/exomiser/child_analysis.yml"
+}
+ASIDE="${GENOME_DIR}/child/exomiser.refused-family"
+# A ranking of an earlier family run is moved aside, out of the reports' folder; a later one replaces it
+for text in 'family run 1' 'family run 2'; do
+  family_ranking "$text"
+  exomiser swap-exomiser-family
+  expect_rc swap-exomiser-family 1
+  output_has swap-exomiser-family 'The ranking of an earlier family run is now in .*/child/exomiser\.refused-family/'
+  [ -z "$(ls -A "${GENOME_DIR}/child/exomiser")" ] || fail "a refused family's ranking is still there: $(ls "${GENOME_DIR}/child/exomiser")"
+  [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = "$text" ] || fail "the moved ranking is not '${text}'"
+  [ -s "${ASIDE}/child_exomiser.ped" ] && [ -s "${ASIDE}/child_analysis.yml" ] || fail "the ranking was moved in part: $(ls "$ASIDE")"
+done
+# With nothing to move, the one moved before stays
+exomiser swap-exomiser-none
+expect_rc swap-exomiser-none 1
+[ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 2' ] || fail "a second refusal lost the moved ranking"
+# A check that does not finish is no refusal: the ranking stays
+family_ranking 'family run 3'
+STOP_CHECK=125 exomiser stopped-exomiser
+expect_rc stopped-exomiser 1
+output_has stopped-exomiser 'the relationship check of .* did not finish \(exit 125'
+[ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'family run 3' ] || fail "a check that did not finish moved the ranking"
+# A family folder that cannot be written: the message names that, not a failed check
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 555 "$F"
+  exomiser readonly-exomiser
+  chmod 755 "$F"
+  expect_rc readonly-exomiser 1
+  output_has readonly-exomiser 'the relationship check writes relationships.tsv and sex_check.tsv in .*/family, which you cannot write to'
+  output_lacks readonly-exomiser 'did not pass the relationship check'
+  [ -e "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" ] || fail "a folder that cannot be written moved the ranking"
+fi
 # A folder an older version left: no sex_check.tsv, and a relationships.tsv with every pair ok
 rm -f "${F}/sex_check.tsv"
 ibd_only 1 swap-ibd-old
@@ -189,6 +232,8 @@ samples "${AS_DECLARED[@]}" > "${F}/somalier/family.samples.tsv"
 exomiser ok-exomiser
 output_has ok-exomiser 'parent2: sex ok'
 docker_log_has 'og exomiser prepare ' 'step 48 did not go on after the family passed the check'
+[ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 2' ] || fail "a good run touched the moved ranking"
+if grep -q 'family run 3' "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" 2>/dev/null; then fail "a good run left the ranking before it"; fi
 ibd_only 0 ok-ibd
 output_has ok-ibd 'parent2: sex ok'
 OTHER_MEMBERS='WARNING: .*family.vcf.gz holds the samples child,parent1,parent2, but members.tsv names'

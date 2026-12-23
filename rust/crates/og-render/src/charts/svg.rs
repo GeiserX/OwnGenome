@@ -316,11 +316,12 @@ fn strip(sp: &Spec) -> Result<String, Malformed> {
                 m.tone.colour()
             );
             // Only the PRS strip uses this chart: its label is the whole
-            // percentile the reports print, not pgsc_calc's decimal.
+            // percentile the reports print, not pgsc_calc's decimal. It is cut
+            // from the full number: 99.00001 is >99 here as in the table.
             inner += &text(
                 x1 + 8.0,
                 cy + 4.0,
-                &crate::sections::prs::whole(&general(v, 6)),
+                &crate::sections::prs::whole(&v.to_string()),
                 &sized(11, "start"),
             )?;
         }

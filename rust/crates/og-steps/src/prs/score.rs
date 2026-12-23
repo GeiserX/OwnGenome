@@ -550,7 +550,8 @@ pub fn format(
                 .cloned()
         })
         .unwrap_or_else(|| pid.clone());
-    let label = label.replace('=', "-").replace('\n', " ");
+    // A tab would shift the columns of every table that carries the label.
+    let label = label.replace('=', "-").replace(['\n', '\t'], " ");
     let fate = if !with_ref {
         Ambiguous::Dropped
     } else if s.strand.agree > 0 && s.strand.flipped == 0 {

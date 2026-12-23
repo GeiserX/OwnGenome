@@ -188,9 +188,8 @@ impl Labels {
         for r in &rows {
             let pid = cell(r, "pgs_id");
             if !pid.is_empty() {
-                let label = strip(cell(r, "trait_reported"), None);
-                out.traits
-                    .insert(strip(pid, None).to_owned(), label.to_owned());
+                let label = strip(cell(r, "trait_reported"), None).replace('\t', " ");
+                out.traits.insert(strip(pid, None).to_owned(), label);
             }
         }
         Ok(out)
@@ -343,6 +342,13 @@ mod tests {
     }
 
     const HEAD: &str = "pgs_id\ttrait_reported\tapplies_to\tppm_id\tancestry\teffect\n";
+
+    /// A quoted cell may hold a tab: the label must not carry it into a table.
+    #[test]
+    fn a_tab_in_a_trait_becomes_a_space() {
+        let l = parse(&format!("{HEAD}PGS1\t\"Coronary\tartery\"\t\t\t\t\n")).expect("read");
+        assert_eq!(l.trait_of("PGS1"), Some("Coronary artery"));
+    }
 
     #[test]
     fn reads_traits_sexes_and_evaluations() {
