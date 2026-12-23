@@ -804,3 +804,125 @@ fn the_allele_fraction_estimate_is_called_a_lower_bound() {
     );
     assert!(!r.get("mosaic_reason").contains(bound), "{r:?}");
 }
+
+#[test]
+fn contamination_leaves_a_shift_inconclusive() {
+    // DNA from another person moves sex-chromosome depth and allele
+    // fractions as a mosaic loss does (an XX sample with 20% XY DNA reads
+    // chrX at 0.9 of two copies). With step 33's contamination row at warn,
+    // or its confidence uncertain, the shift is not called a loss; the
+    // numbers stay.
+    let d = Dir::new("contam");
+    let reg = d.put(
+        "m30.bed",
+        &regions(Genome {
+            y_depth: 10.5,
+            ..MAN
+        }),
+    );
+    let with = |rows: &[(&str, &str)]| {
+        let mut t = table("male", "male");
+        t.extend(rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+        t
+    };
+    let r = run(
+        &with(&[("freemix", "0.1200"), ("contamination", "warn")]),
+        Some(&reg),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    assert!(
+        r.get("mosaic_reason")
+            .contains("contamination (FREEMIX 0.1200)"),
+        "{r:?}"
+    );
+    assert!(r.near("mosaic_loss_depth", 0.30, 0.03), "{r:?}");
+    let r = run(
+        &with(&[
+            ("freemix", "0.0010"),
+            ("contamination", "ok"),
+            ("contamination_confidence", "uncertain"),
+        ]),
+        Some(&reg),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    assert!(
+        r.get("mosaic_reason")
+            .contains("the contamination estimate is uncertain"),
+        "{r:?}"
+    );
+    // Control: a clean sample keeps the call.
+    let r = run(
+        &with(&[
+            ("freemix", "0.0010"),
+            ("contamination", "ok"),
+            ("contamination_confidence", "ok"),
+        ]),
+        Some(&reg),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+    // Another person's DNA lowers the share of sex-chromosome reads, so it
+    // cannot make a gain: an extra Y stays a gain.
+    let xyy = d.put(
+        "xyy.bed",
+        &regions(Genome {
+            y_depth: 30.0,
+            ..MAN
+        }),
+    );
+    let r = run(
+        &with(&[("freemix", "0.1200"), ("contamination", "warn")]),
+        Some(&xyy),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "gain", "{r:?}");
+}
+
+#[test]
+fn contamination_leaves_a_shift_of_the_allele_fractions_alone_inconclusive() {
+    // Foreign DNA shifts chrX allele fractions too. A woman's shift with no
+    // depth loss, or with no depth to read (an exome, whose only positive
+    // call this is), is not called an imbalance of her own cells when step
+    // 33 flags contamination or cannot settle it. The numbers stay.
+    let d = Dir::new("contam-af");
+    let vcf = d.put("shift.vcf", &vcf(0.10, 0.0, 7));
+    let reg = d.put("f.bed", &regions(WOMAN));
+    let shifted = |rows: &[(&str, &str)], reg: Option<&str>| {
+        let mut t = table("female", "female");
+        t.extend(rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+        run(&t, reg, Some(&vcf))
+    };
+    let warn = [("freemix", "0.1200"), ("contamination", "warn")];
+    let uncertain = [
+        ("freemix", "0.0010"),
+        ("contamination", "ok"),
+        ("contamination_confidence", "uncertain"),
+    ];
+    let clean = [
+        ("freemix", "0.0010"),
+        ("contamination", "ok"),
+        ("contamination_confidence", "ok"),
+    ];
+    for reg in [Some(reg.as_str()), None] {
+        for (rows, cause) in [
+            (&warn[..], "possible contamination (FREEMIX 0.1200)"),
+            (&uncertain[..], "the contamination estimate is uncertain"),
+        ] {
+            let r = shifted(rows, reg);
+            assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+            let why = r.get("mosaic_reason");
+            assert!(
+                why.starts_with("inconclusive: chrX allele fractions are shifted")
+                    && why.contains(cause)
+                    && !why.contains("a loss of one X"),
+                "{why}"
+            );
+            assert!(r.near("mosaic_loss_af", 1.0 / 3.0, 0.06), "{r:?}");
+        }
+        // Control: a clean sample keeps the call.
+        let r = shifted(&clean, reg);
+        assert_eq!(r.get("mosaic_call"), "imbalance", "{r:?}");
+    }
+}
