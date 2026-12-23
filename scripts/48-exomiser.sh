@@ -88,26 +88,47 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   validate_sample "$EXOMISER_FAMILY"
   F="${GENOME_DIR}/${EXOMISER_FAMILY}"
   VCF="${F}/family.vcf.gz"
+  not_finished() {
+    echo "ERROR: step 38 is running on this family, or a run of it did not finish (${F}). Run this step again when it has" >&2
+    echo "  ended; if it is not running, run scripts/38-family.sh ${EXOMISER_FAMILY} again first. An earlier ranking is unchanged." >&2
+    exit 1
+  }
+  # The check below writes in the family's folder: steps 38 and 39 take the same lock. It goes before Exomiser starts.
+  FAMILY_LOCK="${GENOME_DIR}/.og-family-lock.${EXOMISER_FAMILY}"
+  lock_acquire "$FAMILY_LOCK"
+  trap 'cleanup_input_validation; lock_release "$FAMILY_LOCK"' EXIT
   for f in "$VCF" "${VCF}.tbi" "${F}/pedigree.tsv"; do
     [ -f "$f" ] || { echo "ERROR: File not found: ${f} (run scripts/38-family.sh ${EXOMISER_FAMILY} first)" >&2; exit 1; }
   done
+  # Exomiser reads for minutes, and step 38 may replace the call meanwhile: the
+  # step ranks on its own link to the call that the check below belongs to.
+  mkdir -p "$OUTDIR"
+  COPY=$(mktemp -d "${OUTDIR}/.family-input.XXXXXX")
+  input_validation_dirs+=("$COPY")
+  family_copy "$F" "$COPY" || not_finished
   rc=0
-  joint_call_checked "$F" || rc=$?
+  joint_call_checked "$F" same-members || rc=$?
+  family_unchanged "$F" "$COPY" || not_finished
+  [ "$rc" -ne 3 ] || family_results_aside "$F"
   # An earlier family ranking of the sample whose PED names other people too
   if [ "$rc" -eq 3 ]; then
     refused_ranking_aside "$S" || echo "ERROR: could not move the files of the earlier family run from ${OUTDIR}/ to ${S}/exomiser.refused-family/ (above), so a report can still show them. The same command tries again." >&2
   fi
   [ "$rc" -eq 0 ] || exit 1
-  ARGS+=(--pedigree "$(cpath "${F}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
+  trap cleanup_input_validation EXIT
+  lock_release "$FAMILY_LOCK"
+  ARGS+=(--pedigree "$(cpath "${COPY}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
          --affected "${EXOMISER_AFFECTED:-}" --unaffected "${EXOMISER_UNAFFECTED:-}")
   echo "Family: ${F} (proband ${SAMPLE})"
+  echo "VCF: ${VCF}"
+  VCF="${COPY}/family.vcf.gz"
 else
   [ -z "${EXOMISER_AFFECTED:-}${EXOMISER_UNAFFECTED:-}" ] \
     || { echo "ERROR: EXOMISER_AFFECTED and EXOMISER_UNAFFECTED name family members: set EXOMISER_FAMILY too." >&2; exit 2; }
   VCF="${S}/vcf/${SAMPLE}.vcf.gz"
   [ -f "$VCF" ] || { echo "ERROR: File not found: ${VCF}" >&2; exit 1; }
+  echo "VCF: ${VCF}"
 fi
-echo "VCF: ${VCF}"
 echo "Exomiser data: ${DATA} (release ${VERSION}, ${ASSEMBLY})"
 echo "HPO ontology: ${OBO:-not found in the phenotype data; the terms are checked for their form only}"
 

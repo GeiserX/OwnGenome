@@ -6,19 +6,18 @@
 # relationship_check DIR [ARG...]: og family check on somalier's tables of the
 # joint call in the family folder DIR. Writes relationships.tsv and
 # sex_check.tsv, and fails when the data disagree with the pedigree, after it
-# wrote both. family_report.md then says so too, and the members' results that
-# rest on this family are set aside. With another pedigree than the joint call's
-# it fails before it compares anything: only family_report.md says so (no_verdict).
+# wrote both. family_report.md then says so too. The caller then sets the
+# members' results that rest on this family aside (family_results_aside). With
+# another pedigree than the joint call's it fails before it compares anything:
+# only family_report.md says so (no_verdict).
 relationship_check() {
-  local d=$1 c rc=0
+  local d=$1 c
   shift
   c=$(cpath "$d") || return 2
   run_in --rw "$d" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family check --members "${c}/members.tsv" --pairs "${c}/somalier/family.pairs.tsv" \
       --samples "${c}/somalier/family.samples.tsv" --out "${c}/relationships.tsv" \
-      --sex-out "${c}/sex_check.tsv" --refused-report "${c}/family_report.md" "$@" || rc=$?
-  [ "$rc" -ne 1 ] || no_verdict "$d" || family_results_aside "$d" || echo "WARNING: could not set aside every earlier result of the family in ${d} (above)." >&2
-  return "$rc"
+      --sex-out "${c}/sex_check.tsv" --refused-report "${c}/family_report.md" "$@"
 }
 
 # family_results_aside DIR: the refused family in DIR has no couple result and no
@@ -27,6 +26,9 @@ relationship_check() {
 # are kept, because a typing error in the pedigree refuses a family too
 # (refused_aside). A result that names a person outside this family stays.
 family_results_aside() {
+  move_family_results "$1" || echo "WARNING: could not set aside every earlier result of the family in ${1} (above)." >&2
+}
+move_family_results() {
   local d=$1 s f kind column aside
   while IFS= read -r s; do
     for kind in couple exomiser; do
@@ -123,7 +125,7 @@ refused_ranking_aside() {
   refused_aside ranking "$aside" "${p}_exomiser.ped" "${p}_exomiser_top.tsv" "${p}_exomiser"* "${p}_analysis.yml"
 }
 
-# other_members_warning DIR: warn when the samples of DIR/family.vcf.gz are not
+# other_members_warning DIR: warn, and return 1, when the samples of DIR/family.vcf.gz are not
 # the sequenced members of DIR/members.tsv. In earlier versions a full run that stopped
 # in GLnexus left its new members.tsv beside the joint call and the somalier
 # tables of the run before, so the check would read the old call by the new
@@ -137,15 +139,17 @@ other_members_warning() {
   if [ -n "$called" ] && [ "$called" != "$named" ]; then
     echo "WARNING: ${d}/family.vcf.gz holds the samples ${called}, but members.tsv names ${named:-nobody} as sequenced:" >&2
     echo "  a family run of an earlier version was probably interrupted. Run step 38 again in full before you use this call." >&2
+    return 1
   fi
 }
 
-# joint_call_checked DIR: whether an analysis may read DIR/family.vcf.gz, which
+# joint_call_checked DIR [same-members]: whether an analysis may read DIR/family.vcf.gz, which
 # an earlier run of step 38 wrote. That run may have stopped at the
 # relationship check, or before it, so the check runs again, from the members
 # and somalier's tables that run left (none of them, when a later run did not
 # finish its own). Older versions left them too, whatever their own check
-# compared. Says why on stderr when the joint call may not be read, and returns
+# compared. With same-members, a call of other samples than members.tsv names is
+# not read. Says why on stderr when the joint call may not be read, and returns
 # 3 when the check refused it (og's exit 1), 1 when the check could not be made.
 joint_call_checked() {
   local d=$1 rc=0
@@ -157,7 +161,7 @@ joint_call_checked() {
     fi
     echo ""
     echo "--- relationships (somalier's tables of the joint call)"
-    other_members_warning "$d"
+    other_members_warning "$d" || [ "${2:-}" != same-members ] || return 1
     relationship_check "$d" --pedigree "$(cpath "$d")/pedigree.tsv" || rc=$?
     [ "$rc" -ne 0 ] || return 0
     if [ "$rc" -ne 1 ]; then
@@ -176,4 +180,35 @@ joint_call_checked() {
     return 1
   fi
   echo "WARNING: ${d}/family.vcf.gz is not a joint call of step 38 (no members.tsv): its samples were not checked against the pedigree." >&2
+}
+
+# family_copy DIR INTO: the joint call of DIR with its index (as hard links, or
+# copies where a link cannot be made), pedigree.tsv and members.tsv, in the
+# folder INTO. Step 38 replaces these files and never writes into them, so INTO
+# keeps one version of each. Fails when a run of step 38 has not finished.
+family_copy() {
+  local d=$1 into=$2 f
+  [ ! -e "${d}/family.bcf" ] || return 1
+  for f in family.vcf.gz family.vcf.gz.tbi; do
+    { [ ! -L "${d}/${f}" ] && ln "${d}/${f}" "${into}/${f}" 2>/dev/null; } || cp -p "${d}/${f}" "${into}/${f}" || return 1
+  done
+  for f in pedigree.tsv members.tsv; do
+    [ ! -e "${d}/${f}" ] || cp "${d}/${f}" "${into}/${f}" || return 1
+  done
+}
+
+# family_unchanged DIR INTO: whether DIR still holds what family_copy put in
+# INTO, with the tables of its check, and no run of step 38 is replacing it.
+# Call it after the check: then the check, the call and its index belong together.
+family_unchanged() {
+  local d=$1 into=$2 f
+  [ ! -e "${d}/family.bcf" ] || return 1
+  for f in family.vcf.gz family.vcf.gz.tbi pedigree.tsv members.tsv; do
+    if [ -e "${into}/${f}" ]; then
+      [ "${into}/${f}" -ef "${d}/${f}" ] || cmp -s "${into}/${f}" "${d}/${f}" || return 1
+    elif [ -e "${d}/${f}" ]; then
+      return 1
+    fi
+  done
+  [ ! -e "${d}/members.tsv" ] || [ -s "${d}/somalier/family.pairs.tsv" ]
 }

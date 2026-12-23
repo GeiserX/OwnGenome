@@ -42,7 +42,7 @@ meet() {
 case "${*:2}" in
   bash\ /pgp-input-validation.sh*) shift 3; fake_input_check "$@"; exit ;;
   glnexus_cli*) echo "${RUN}: first half"; meet; echo "${RUN}: second half"; exit ;;
-  "bcftools view -Oz -o /genome/family_b/family.vcf.gz "*) cp "${GENOME_DIR}/family_b/family.bcf" "${CASE_WORK}/${RUN}.call"; exit 33 ;;
+  "bcftools view -Oz -o /genome/family_b/family.new.vcf.gz "*) cp "${GENOME_DIR}/family_b/family.bcf" "${CASE_WORK}/${RUN}.call"; exit 33 ;;
   /pgp-bin/og\ couple*) meet; cp "${GENOME_DIR}/family_b/pedigree.tsv" "${CASE_WORK}/${RUN}.pedigree" ;;
   /pgp-bin/og\ family*) ;;
   *) exec "${CASE_WORK}/hook-outputs" "$@" ;;

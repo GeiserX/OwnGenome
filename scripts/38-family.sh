@@ -282,7 +282,7 @@ if [ "$IBD_ONLY" = true ]; then
     fi
   done
   rc=0
-  joint_call_checked "$OUT" || rc=1
+  joint_call_checked "$OUT" || rc=$?
   for f in relationships.tsv sex_check.tsv family_report.md; do
     # Still the same as its copy: the check did not write it, so it is not recorded as the step's.
     if [ -n "$KEPT" ] && cmp -s "${KEPT}/${f}" "${OUT}/${f}"; then rm -f "${KEPT}/${f}"; else WRITTEN+=("${OUT}/${f}"); fi
@@ -290,6 +290,7 @@ if [ "$IBD_ONLY" = true ]; then
   if [ -n "$KEPT" ] && ! rmdir "$KEPT" 2>/dev/null; then echo "NOTE: the check replaced files that this step had not written. They are in ${KEPT}/."; fi
   rmdir "${OUT}/previous" 2>/dev/null || true
   wrote ${WRITTEN[@]+"${WRITTEN[@]}"}
+  [ "$rc" -ne 3 ] || family_results_aside "$OUT"
   [ "$rc" -eq 0 ] || exit 1
   rm -rf "$PED_STAGE"
   ibd_segments || exit 1
@@ -362,10 +363,16 @@ run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE"
     --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"
-run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"
-run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools index -f -t "${OUT_C}/family.vcf.gz"
+# The call gets its name only when it is whole, then its index: step 48 may be
+# reading the call before. While family.bcf is here, step 48 does not read it.
+NEW="${OUT}/family.new.vcf.gz"
+input_validation_dirs+=("$NEW" "${NEW}.tbi")   # removed when the step ends early
+run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.new.vcf.gz" "${OUT_C}/family.bcf"
+run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools index -f -t "${OUT_C}/family.new.vcf.gz"
+have_output "$NEW" || { echo "ERROR: no ${NEW}" >&2; exit 1; }
+mv -f "$NEW" "${OUT}/family.vcf.gz"
+mv -f "${NEW}.tbi" "${OUT}/family.vcf.gz.tbi"
 rm -f "${OUT}/family.bcf"
-have_output "${OUT}/family.vcf.gz" || { echo "ERROR: no ${OUT}/family.vcf.gz" >&2; exit 1; }
 
 # --- 3. Relationships (somalier) ----------------------------------------------------------
 echo ""
@@ -394,7 +401,13 @@ run_in --rw "$OUT" --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
 # extract/ goes only now: while it is there, FAMILY_IBD_ONLY takes the tables as not finished.
 rm -rf "${OUT}/somalier/extract" "${OUT}/somalier/gvcf"
 wrote "${OUT}"/somalier/* "${OUT}"/family.vcf.gz "${OUT}"/family.vcf.gz.tbi
-relationship_check "$OUT" || { rc=$?; wrote "${OUT}"/{relationships,sex_check}.tsv "${OUT}/family_report.md"; exit "$rc"; }
+rc=0
+relationship_check "$OUT" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  wrote "${OUT}"/{relationships,sex_check}.tsv "${OUT}/family_report.md"
+  [ "$rc" -ne 1 ] || family_results_aside "$OUT"
+  exit "$rc"
+fi
 
 # --- 4. Phasing by inheritance (WhatsHap), complete trios only -------------------------------
 echo ""

@@ -54,13 +54,13 @@ case "${*:2}" in
     rc=0; "${mapped[@]}" || rc=$?
     if [ "$3" = check ] && [ -n "${STOP_AFTER_CHECK:-}" ]; then kill -TERM "$(cat "${CASE_WORK}/step.pid")"; fi
     exit "$rc" ;;
-  "bcftools index "*" /genome/fam/family.vcf.gz") echo index > "$(host_path /genome/fam/family.vcf.gz).tbi"; exit 0 ;;
+  "bcftools index "*" /genome/fam/family.new.vcf.gz") echo index > "$(host_path /genome/fam/family.new.vcf.gz).tbi"; exit 0 ;;
   *'$2/family.vcf.gz'*) : > "$(host_path /genome/fam/ibd)/chroms.txt"; exit 0 ;;   # too few of the panel's SNVs
   "glnexus_cli "*) printf 'BCF\n'; exit 0 ;;
-  "bcftools view -Oz -o /genome/fam/family.vcf.gz "*)
+  "bcftools view -Oz -o /genome/fam/family.new.vcf.gz "*)
     { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tann\tbob\n' | gzip -c
       printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'
-    } > "$(host_path /genome/fam/family.vcf.gz)"
+    } > "$(host_path /genome/fam/family.new.vcf.gz)"
     exit 0 ;;
   *"/somalier-gvcf-sites.awk"*) while [ "$1" != _ ]; do shift; done
     printf '##fileformat=VCFv4.2\n' | gzip -c > "$(host_path "$4")"; : > "$(host_path "$4").tbi"; exit 0 ;;
