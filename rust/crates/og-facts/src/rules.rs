@@ -81,16 +81,36 @@ pub fn fact_id(category: &str, gene: &str, key: &str) -> String {
     format!("f_{}", &h[..16])
 }
 
-/// An HGNC-shaped symbol: upper-case letters, digits and `-`, at most 20.
-/// OwnHealth takes no other symbol and refuses the whole file for one that
-/// is not, so HGNC's lower-case `orf` symbols (`C9orf72`) do not pass here.
+/// A gene symbol OwnHealth accepts, at most 20 characters: upper-case
+/// letters, digits and `-`, or parts joined by `-` of which HGNC writes some
+/// with a lower-case `orf` (`C9orf72`, `C9orf72-AS1`). OwnHealth refuses the
+/// whole file for any other symbol.
 pub fn gene_ok(g: &str) -> bool {
+    let capitals = |p: &str| {
+        !p.is_empty()
+            && p.bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    };
     let b = g.as_bytes();
     !b.is_empty()
         && b.len() <= 20
-        && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit())
-        && b.iter()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'-')
+        && ((b[0] != b'-' && g.split('-').all(|p| p.is_empty() || capitals(p)))
+            || g.split('-').all(|p| capitals(p) || orf_symbol(p)))
+}
+
+/// HGNC's symbol of an open reading frame: `C`, the chromosome (1-22, X or
+/// Y), `orf`, a number and at most one capital (`C19orf12`, `C2orf27A`).
+fn orf_symbol(p: &str) -> bool {
+    let Some((chrom, n)) = p.strip_prefix('C').and_then(|r| r.split_once("orf")) else {
+        return false;
+    };
+    let number = |t: &str| t.bytes().all(|c| c.is_ascii_digit()) && !t.starts_with('0');
+    let n = n
+        .strip_suffix(|c: char| c.is_ascii_uppercase())
+        .unwrap_or(n);
+    let chrom_ok =
+        matches!(chrom, "X" | "Y") || (number(chrom) && chrom.parse::<u8>().is_ok_and(|c| c <= 22));
+    chrom_ok && !n.is_empty() && number(n)
 }
 
 /// A lower-case drug name of at most 60 characters.
@@ -183,8 +203,47 @@ mod tests {
     fn genes_drugs_and_text() {
         assert!(gene_ok("HLA-B") && gene_ok("MT-RNR1") && gene_ok("CYP2D6"));
         assert!(!gene_ok("cyp2d6") && !gene_ok("") && !gene_ok("A GENE"));
-        // OwnHealth refuses the file for HGNC's lower-case "orf".
-        assert!(!gene_ok("C9orf72") && !gene_ok("C19orf12"));
+        // The names OwnHealth's own test accepts and refuses.
+        for g in [
+            "C9orf72",
+            "C19orf12",
+            "C22orf15",
+            "CXorf38",
+            "CYorf15A",
+            "C2orf27A",
+            "C9orf72-AS1",
+            "C15orf38-AP3S2",
+            "ZHX1-C8orf76",
+            "C9orf12345",
+            "C15orf38-C1orf2",
+            "C9ORF72",
+        ] {
+            assert!(gene_ok(g), "{g}");
+        }
+        for g in [
+            "c9orf72",
+            "C9Orf72",
+            "C9oRF72",
+            "C0orf1",
+            "C23orf1",
+            "C09orf72",
+            "CZorf1",
+            "Corf72",
+            "C9orf",
+            "C9orf0",
+            "C9orf72-",
+            "C9orf72-as1",
+            "C9orf72 ",
+            "C9orf72\n",
+            "C9orf72 AS1",
+            "xC9orf72",
+            "C+9orf72",
+            "Brca1",
+            "MORF4orf1",
+            "C9orf72-AAAAAAAAAAAAA",
+        ] {
+            assert!(!gene_ok(g), "{g:?}");
+        }
         assert!(drug_ok("clopidogrel") && drug_ok("peginterferon alfa-2a"));
         assert!(!drug_ok("Clopidogrel") && !drug_ok(""));
         assert!(text_ok("plain") && !text_ok("bell\x07") && !text_ok(&"x".repeat(2001)));

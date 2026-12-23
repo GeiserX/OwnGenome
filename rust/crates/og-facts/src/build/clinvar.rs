@@ -397,11 +397,12 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             .to_owned();
         if !gene_ok(&gene) {
             let locus = format!("{chrom}:{pos}");
-            ctx.leave_out(
-                &locus,
-                &format!("{sig} {at}"),
-                &format!("no HGNC gene symbol ({gene:?})"),
-            );
+            let reason = if gene.is_empty() {
+                "ClinVar names no gene here".to_owned()
+            } else {
+                format!("OwnHealth does not accept the gene name {gene:?}")
+            };
+            ctx.leave_out(&locus, &format!("{sig} {at}"), &reason);
             continue;
         }
         if genes.contains(&"CYP21A2") && cyp21a2_q318x(chrom, pos, r, a) {
