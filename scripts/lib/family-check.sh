@@ -10,7 +10,7 @@
 relationship_check() {
   local d=$1 c
   shift
-  c=$(cpath "$d") || return 1
+  c=$(cpath "$d") || return 2
   run_in --rw "$d" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family check --members "${c}/members.tsv" --pairs "${c}/somalier/family.pairs.tsv" \
       --samples "${c}/somalier/family.samples.tsv" --out "${c}/relationships.tsv" \
@@ -39,17 +39,27 @@ other_members_warning() {
 # relationship check, or before it, so the check runs again, from the members
 # and somalier's tables that run left (none of them, when a later run did not
 # finish its own). Older versions left them too, whatever their own check
-# compared. Says why on stderr and returns 1 when the joint call may not be read.
+# compared. Says why on stderr when the joint call may not be read, and returns
+# 3 when the check refused it (og's exit 1), 1 when the check could not be made.
 joint_call_checked() {
-  local d=$1
+  local d=$1 rc=0
   if [ ! -e "${d}/somalier/extract" ] && [ -s "${d}/somalier/family.pairs.tsv" ] \
      && [ -s "${d}/somalier/family.samples.tsv" ] && [ -s "${d}/members.tsv" ]; then
+    if [ ! -w "$d" ]; then
+      echo "ERROR: the relationship check writes relationships.tsv and sex_check.tsv in ${d}, which you cannot write to: ${d}/family.vcf.gz is not used." >&2
+      return 1
+    fi
     echo ""
     echo "--- relationships (somalier's tables of the joint call)"
     other_members_warning "$d"
-    relationship_check "$d" --pedigree "$(cpath "$d")/pedigree.tsv" && return 0
+    relationship_check "$d" --pedigree "$(cpath "$d")/pedigree.tsv" || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    if [ "$rc" -ne 1 ]; then
+      echo "ERROR: the relationship check of ${d}/family.vcf.gz did not finish (exit ${rc}, above): it is not used." >&2
+      return 1
+    fi
     echo "ERROR: ${d}/family.vcf.gz did not pass the relationship check (above): it is not used." >&2
-    return 1
+    return 3
   elif [ -e "${d}/members.tsv" ]; then
     echo "ERROR: ${d}/family.vcf.gz was never checked against the pedigree: somalier's tables of it are not in" >&2
     echo "  ${d}/somalier/ (a full run stopped before the check). Run step 38 again without FAMILY_IBD_ONLY." >&2

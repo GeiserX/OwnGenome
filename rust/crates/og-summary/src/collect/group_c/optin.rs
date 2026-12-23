@@ -962,6 +962,29 @@ mod tests {
             .map(|(a, b)| (Value::Str((*a).into()), Value::Str((*b).into())))
             .collect();
         assert_eq!(got, want.iter().map(|(a, b)| (a, b)).collect::<Vec<_>>());
+        // Step 48 moves the ranking of a refused family beside this folder:
+        // there no section reads it.
+        std::fs::rename(
+            d.path("sample/exomiser"),
+            d.path("sample/exomiser.refused-family"),
+        )
+        .unwrap();
+        let index =
+            crate::collect::scan::FolderIndex::walk_within(std::path::Path::new(&root)).unwrap();
+        let moved = Ctx {
+            sample: "S",
+            dir: &root,
+            assets: "",
+            tables: "",
+            index: &index,
+            secondary_findings: true,
+        };
+        assert!(exomiser(&moved).unwrap().is_none());
+        std::fs::rename(
+            d.path("sample/exomiser.refused-family"),
+            d.path("sample/exomiser"),
+        )
+        .unwrap();
         // The control: with no PED, the section has no family key.
         std::fs::remove_file(d.path("sample/exomiser/S_exomiser.ped")).unwrap();
         assert!(text_at(&collect(), "family").is_none());

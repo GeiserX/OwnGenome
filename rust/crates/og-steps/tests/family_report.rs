@@ -997,6 +997,39 @@ fn check_stops_when_the_pedigree_changed_since_the_joint_call() {
         rc == 0,
         "the pedigree prepare took passes (exit {rc}): {out}"
     );
+    // The same with a family column that names no family: nothing to choose
+    let blank: String = named
+        .lines()
+        .enumerate()
+        .map(|(i, l)| format!("{}\t{l}\n", if i == 0 { "family" } else { "." }))
+        .collect();
+    let blank = write(&d2.j("blank.tsv"), &blank);
+    let (rc, out) = run(&[
+        "check",
+        "--members",
+        &d2.j("out/members.tsv"),
+        "--pedigree",
+        &blank,
+        "--pairs",
+        &pairs,
+        "--out",
+        &d2.j("rel.tsv"),
+    ]);
+    assert!(
+        rc == 0,
+        "a family column of '.' only is as no column (exit {rc}): {out}"
+    );
+    // One name in the column is a families file, and every row needs one
+    let (rc, out) = check(
+        "family\tsample\tsex\tfather\tmother\tpartner\n\
+         one\tkid\tmale\tdad\tmum\t.\n\
+         .\tdad\tmale\tgrandpa\t.\tmum\n\
+         .\tmum\tfemale\t.\t.\tdad\n",
+    );
+    assert!(
+        rc == 2 && out.contains("no family name, but other rows have one"),
+        "a column filled in part is refused (exit {rc}): {out}"
+    );
     // A families file holds more than the one family the joint call is of
     let (rc, out) = check(
         "family\tsample\tsex\tfather\tmother\tpartner\n\

@@ -186,9 +186,81 @@ awk -v OFS='\t' 'BEGIN {print "sample", "sex", "father", "mother", "partner"}
   "${F}/Pfeiffer-quartet.ped" > "${GENOME_DIR}/${FAM}/pedigree.tsv"
 check_eq "the pedigree names the four members" "$(awk 'NR > 1' "${GENOME_DIR}/${FAM}/pedigree.tsv" | wc -l | tr -d ' ')" 4
 XF="${GENOME_DIR}/${P}/exomiser"
+# Step 38's members.tsv and somalier's two tables (relatedness, and the reads of
+# chrX and chrY), so that step 48 makes its relationship check. somalier itself
+# runs in family-joint-1; here its tables are written. tables FATHER MOTHER: the
+# reads of the two parents, "as" the pedigree says or swapped with each other.
+FD="${GENOME_DIR}/${FAM}"
+awk -F'\t' -v OFS='\t' 'NR == 1 {print $0, "in_pedigree", "sequenced"; next} {print $0, "yes", "yes"}' "${FD}/pedigree.tsv" > "${FD}/members.tsv"
+mkdir -p "${FD}/somalier"
+printf '#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\n' > "${FD}/somalier/family.pairs.tsv"
+printf '%s\t%s\t%s\t%s\t%s\t12000\n' \
+  ISDBM322016 ISDBM322017 0.5 0 6000  ISDBM322018 ISDBM322017 0.5 0 6000 \
+  ISDBM322016 ISDBM322015 0.5 0 6000  ISDBM322018 ISDBM322015 0.5 0 6000 \
+  ISDBM322015 ISDBM322017 0.5 500 6500  ISDBM322016 ISDBM322018 0.0 1500 5000 >> "${FD}/somalier/family.pairs.tsv"
+tables() {
+  awk -F'\t' -v OFS='\t' -v swap="$1" 'BEGIN {print "#family_id", "sample_id", "gt_depth_mean", "p_middling_ab", "X_n", "X_het", "X_hom_alt", "Y_n", "Y_depth_mean"}
+    NR > 1 {m = ($2 == "male"); if (swap == "swapped" && ($1 == "ISDBM322016" || $1 == "ISDBM322018")) m = !m
+      print "family", $1, 30, 0.01, 350, (m ? 0 : 150), 200, 40, (m ? 15 : 0.1)}' \
+    "${FD}/pedigree.tsv" > "${FD}/somalier/family.samples.tsv"
+}
+# files DIR: the sha256 and name of every file in DIR.
+files() { (cd "$1" 2>/dev/null && find . -type f -exec sha256sum {} + | LC_ALL=C sort -k2); }
+tables declared
 
+HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_AFFECTED=ISDBM322015 EXOMISER_UNAFFECTED=ISDBM322016,ISDBM322018 run_step 48-exomiser.sh "$P"
+check_step_exit 48-exomiser.sh
+check_eq "the sibling without the variant named affected: FGFR2 leaves the dominant ranks" \
+  "$(gene_rows "${XF}/${P}_exomiser_top.tsv" FGFR2 AD)" 0
+check "and rank 1 is another gene" test "$(cell "${XF}/${P}_exomiser_top.tsv" 1 gene)" != FGFR2
+check "the relationship check ran on the family" grep -qF -- '--- relationships' "$STEP_LOG"
+
+# The parents' samples swapped: step 38's check refuses the family. That ranking
+# leaves the folder the reports read, whole, and Exomiser does not start.
+ASIDE="${XF}.refused-family"
+RANKED=$(files "$XF")
+check "the earlier family ranking is there: its table and a PED with members" test -s "${XF}/${P}_exomiser_top.tsv" -a -s "${XF}/${P}_exomiser.ped"
+check "and nothing was set aside before" test ! -e "$ASIDE"
+tables swapped
+HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_UNAFFECTED=ISDBM322015,ISDBM322016,ISDBM322018 run_step 48-exomiser.sh "$P"
+check "swapped parents: the step stops (exit ${STEP_RC})" test "$STEP_RC" -ne 0
+check "and says the check refused the family" grep -q 'did not pass the relationship check' "$STEP_LOG"
+check "swapped parents: Exomiser did not start" lacks '\[[123]/3\]' "$(cat "$STEP_LOG")"
+check_eq "swapped parents: no file is left in exomiser/" "$(files "$XF")" ""
+check_eq "the same files are in exomiser.refused-family/" "$(files "$ASIDE")" "$RANKED"
+check "and the message names that folder" grep -qF "${P}/exomiser.refused-family/" "$STEP_LOG"
+run_step 24-html-report.sh "$P"
+check_step_exit 24-html-report.sh
+check "a report made now shows no ranking" lacks 'Symptoms searched' "$(cat "${GENOME_DIR}/${P}/${P}_report.html")"
+
+# A second refusal has no ranking to move: the one set aside stays.
+HPO=$HPO_PF EXOMISER_FAMILY=$FAM run_step 48-exomiser.sh "$P"
+check "refused again: the step stops (exit ${STEP_RC})" test "$STEP_RC" -ne 0
+check_eq "and the ranking set aside is still whole" "$(files "$ASIDE")" "$RANKED"
+
+# A ranking of the person's own VCF (section 1's files, no PED) is not the
+# refused family's: it stays.
+check "section 1's ranking has no PED" test -s "${X}/${S}_exomiser_top.tsv" -a ! -e "${X}/${S}_exomiser.ped"
+OWN=$(files "$X")
+HPO=$HPO_PF EXOMISER_FAMILY=$FAM run_step 48-exomiser.sh "$S"
+check "swapped parents, a ranking of the own VCF: the step stops (exit ${STEP_RC})" test "$STEP_RC" -ne 0
+check "and says the check refused the family" grep -q 'did not pass the relationship check' "$STEP_LOG"
+check_eq "and that ranking is untouched" "$(files "$X")" "$OWN"
+check "with nothing set aside" test ! -e "${X}.refused-family"
+
+# The right tables: the run below ranks again, with FGFR2 first.
+tables declared
 HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_UNAFFECTED=ISDBM322015,ISDBM322016,ISDBM322018 run_step 48-exomiser.sh "$P"
 check_step_exit 48-exomiser.sh
+check_eq "after the refusal: exomiser/ has every file of a ranking" "$(files "$XF" | awk '{print $2}')" "$(awk '{print $2}' <<< "$RANKED")"
+check "and each of the tables is new" sh -c "! cmp -s '${XF}/${P}_exomiser_top.tsv' '${ASIDE}/${P}_exomiser_top.tsv' && ! cmp -s '${XF}/${P}_exomiser.ped' '${ASIDE}/${P}_exomiser.ped'"
+echo "exomiser.refused-family/ after the good run: $(files "$ASIDE" | wc -l) files, $([ "$(files "$ASIDE")" = "$RANKED" ] && echo unchanged || echo changed)"
+run_step 24-html-report.sh "$P"
+check_step_exit 24-html-report.sh
+HTML=$(cat "${GENOME_DIR}/${P}/${P}_report.html")
+check "the report shows the new ranking" has 'Symptoms searched' "$HTML"
+check "with the de novo variant" has '10:123256215' "$HTML"
+check "and nothing of the folder set aside" lacks 'refused-family' "$HTML"
 check_eq "family, parents and sibling unaffected: rank 1 is FGFR2" "$(cell "${XF}/${P}_exomiser_top.tsv" 1 gene)" FGFR2
 check_eq "with the de novo variant" "$(cell "${XF}/${P}_exomiser_top.tsv" 1 variant)" "10:123256215 T>G"
 check "the PED gives the proband status 2 and the others 1" \
@@ -208,12 +280,6 @@ check "and the words name the proband as the carrier" grep -qF \
   "${XF}/${P}_exomiser.txt"
 rm -rf "${CASE_TMP}/bash-family-out"  # a rerun with the same E2E_WORK must not nest the new copy
 cp -R "$XF" "${CASE_TMP}/bash-family-out"
-
-HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_AFFECTED=ISDBM322015 EXOMISER_UNAFFECTED=ISDBM322016,ISDBM322018 run_step 48-exomiser.sh "$P"
-check_step_exit 48-exomiser.sh
-check_eq "the sibling without the variant named affected: FGFR2 leaves the dominant ranks" \
-  "$(gene_rows "${XF}/${P}_exomiser_top.tsv" FGFR2 AD)" 0
-check "and rank 1 is another gene" test "$(cell "${XF}/${P}_exomiser_top.tsv" 1 gene)" != FGFR2
 
 HPO=$HPO_PF EXOMISER_FAMILY=$FAM EXOMISER_UNAFFECTED=$P run_step 48-exomiser.sh "$P"
 check "the proband named unaffected: the step stops (exit ${STEP_RC})" test "$STEP_RC" -ne 0

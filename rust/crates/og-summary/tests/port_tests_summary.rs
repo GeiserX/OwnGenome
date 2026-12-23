@@ -2696,7 +2696,8 @@ fn a_tab_in_a_quoted_label_keeps_every_prs_column_in_place() {
     );
     let summary = d.collect();
     let row = at(data(&summary, "prs"), "scores.0");
-    expect(row, "condition", r#""Coronary\tartery disease""#);
+    // The label is a name in every table of the step, so its tab is a space there.
+    expect(row, "condition", r#""Coronary artery disease""#);
     expect(row, "pgs_id", r#""PGS000018""#);
     expect(row, "score", r#""0.5""#);
     expect(row, "percentile", r#""81.2""#);

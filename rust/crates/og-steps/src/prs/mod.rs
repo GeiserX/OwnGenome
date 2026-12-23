@@ -478,6 +478,22 @@ mod tests {
         a
     }
 
+    /// Without a label list the name is the file's own: a tab in it would
+    /// shift the columns of the tables that carry it.
+    #[test]
+    fn a_tab_in_the_files_own_trait_becomes_a_space() {
+        let d = Dir::new("tab");
+        fs::create_dir_all(d.0.join("in")).expect("in");
+        gz(
+            &d.0.join("in/PGS1_hmPOS_GRCh38.txt.gz"),
+            "#pgs_id=PGS1\n#trait_reported=Heart\tdisease\n#HmPOS_build=GRCh38\n\
+             hm_chr\thm_pos\teffect_allele\tother_allele\teffect_weight\n10\t5\tA\tG\t0.5\n",
+        );
+        run(&args(&d.0, &[]), &mut Vec::new()).expect("run");
+        let text = ungz(&d.0.join("pgs/PGS1.txt.gz"));
+        assert!(text.contains("#trait_reported=Heart disease\n"), "{text}");
+    }
+
     #[test]
     fn writes_the_score_its_notes_and_the_sorted_alleles() {
         let d = Dir::new("write");
