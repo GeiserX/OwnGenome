@@ -12,7 +12,7 @@ use og_steps::sv::{
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// A structural variant is 50 bp or longer. A shorter Delly deletion is
@@ -24,6 +24,11 @@ pub const COMMON_AF: f64 = 0.01;
 /// A Delly deletion matches a common one when each covers at least half
 /// of the other.
 pub const COMMON_OVERLAP_PERCENT: i64 = 50;
+/// Genes whose deletions are never set aside as common: the -a3.7 deletion is
+/// common (gnomAD-SV v4.1 DEL_chr16_e447ef44, 5.47%) and causes HbH disease
+/// in a child who also has a copy with both genes deleted (GeneReviews
+/// NBK1435).
+const COMMON_KEPT: [&str; 2] = ["HBA1", "HBA2"];
 /// A Delly deletion longer than this needs read depth to show the loss
 /// (`og_steps::sv::depth_contradicts`).
 pub const DEPTH_MIN: i64 = DEPTH_MIN_SIZE;
@@ -754,7 +759,7 @@ impl Benign {
 }
 
 /// The Delly deletions set aside over an exon of a listed gene.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DellySkips {
     /// Shorter than [`SV_MIN_SIZE`].
     pub short: usize,
@@ -762,6 +767,8 @@ pub struct DellySkips {
     pub no_loss: usize,
     /// Matching a common deletion of the benign set.
     pub common: usize,
+    /// The listed genes with an exon in one of the `common` deletions.
+    pub common_genes: BTreeSet<String>,
     /// Counted but flagged: a short deletion that matches one intron of the
     /// gene, the signature of a processed pseudogene or cDNA.
     pub intron: usize,
@@ -812,12 +819,12 @@ pub fn delly(
     // reference gaps in its windows needs read-bearing length correction
     // (`Rdcn::from_format_corrected`).
     let contigs = std::cell::RefCell::new(std::collections::HashMap::<String, i64>::new());
-    let over_exon = |chrom: &str, pos: i64, end: i64| {
-        index
-            .overlapping(chrom, pos + 1, end)
-            .iter()
-            .any(|&(gs, ge, g)| exons.hit(chrom, g, pos.max(gs - 1), end.min(ge)) > 0)
+    let genes_hit = |chrom: &str, pos: i64, end: i64| -> Vec<&str> {
+        let mut genes = index.overlapping(chrom, pos + 1, end);
+        genes.retain(|&(gs, ge, g)| exons.hit(chrom, g, pos.max(gs - 1), end.min(ge)) > 0);
+        genes.into_iter().map(|(_, _, g)| g).collect()
     };
+    let over_exon = |chrom: &str, pos: i64, end: i64| !genes_hit(chrom, pos, end).is_empty();
     let record = |r: &[&str], column: usize| {
         if r[6] != "PASS" {
             return Ok(());
@@ -870,8 +877,13 @@ pub fn delly(
         }
         // The deleted bases POS+1 to END are the 0-based [POS, END).
         if benign.is_some_and(|b| b.matches(chrom, pos, end)) {
-            skip.common += usize::from(over_exon(chrom, pos, end));
-            return Ok(());
+            let genes = genes_hit(chrom, pos, end);
+            if !genes.iter().any(|g| COMMON_KEPT.contains(g)) {
+                skip.common += usize::from(!genes.is_empty());
+                skip.common_genes
+                    .extend(genes.into_iter().map(str::to_owned));
+                return Ok(());
+            }
         }
         for (gs, ge, g) in index.overlapping(chrom, pos + 1, end) {
             let from = pos.max(gs - 1);
