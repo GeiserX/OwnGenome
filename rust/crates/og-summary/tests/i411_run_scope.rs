@@ -395,3 +395,154 @@ fn a_stale_genome_wide_result_never_reads_as_complete() {
         }
     }
 }
+
+/// The sample VCF of `folder` at `rel` (compressed when it ends in `.gz`),
+/// with `meta` added to its header, and a ClinVar screen of it that found
+/// nothing.
+fn chip_folder(tag: &str, meta: &str, rel: &str) -> Dir {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let d = folder(tag, &contigs);
+    let mut vcf = format!(
+        "##fileformat=VCFv4.2\n{meta}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    );
+    for (i, c) in contigs.iter().enumerate() {
+        vcf.push_str(&format!(
+            "{c}\t{}\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+            1_000_000 + i
+        ));
+    }
+    if rel.ends_with(".gz") {
+        d.put_gz(rel, &vcf);
+    } else {
+        // Only the plain VCF, as the chip converter can leave it.
+        fs::remove_file(d.0.join("vcf/S.vcf.gz")).unwrap();
+        d.put(rel, vcf.as_bytes());
+    }
+    d.put(
+        "clinvar/S_clinvar_hits.vcf",
+        format!(
+            "##fileformat=VCFv4.2\n{meta}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        )
+        .as_bytes(),
+    );
+    d
+}
+
+const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
+
+fn says_array(lines: &Value) -> bool {
+    match lines {
+        Value::Array(a) => a.iter().any(|l| {
+            matches!(l, Value::Str(s) if s.starts_with("Variants at positions the genotyping array does not type"))
+        }),
+        _ => panic!("not a list: {lines:?}"),
+    }
+}
+
+#[test]
+fn a_chip_vcf_on_all_autosomes_is_partial_and_its_empty_screen_is_not_a_negative() {
+    for rel in ["vcf/S.vcf.gz", "vcf/S.vcf"] {
+        chip_vcf_is_partial(rel);
+    }
+}
+
+fn chip_vcf_is_partial(rel: &str) {
+    let tag = format!("chip-{}", rel.replace(['/', '.'], "-"));
+    let v = collect(&chip_folder(&tag, "##source=OwnGenome-chip-to-vcf\n", rel));
+    assert!(
+        says_array(at(&v, &["not_assessed"])),
+        "{:?}",
+        at(&v, &["not_assessed"])
+    );
+    let scope = at(&v, &["scope"]);
+    assert_eq!(at(scope, &["autosomes_covered"]), &Value::Int(22), "{rel}");
+    assert_eq!(at(scope, &["partial"]), &Value::Bool(true), "{rel}");
+    assert_eq!(st(at(scope, &["mark"])), ARRAY_MARK, "{rel}");
+    let clinvar = at(&v, &["sections", "clinvar"]);
+    assert_eq!(st(at(clinvar, &["state"])), "ok", "{rel} {clinvar:?}");
+    assert_eq!(st(at(clinvar, &["partial"])), ARRAY_MARK, "{rel}");
+    for key in GENOME_WIDE {
+        assert_eq!(
+            st(at(&v, &["sections", key, "partial"])),
+            ARRAY_MARK,
+            "{rel} {key}"
+        );
+    }
+}
+
+#[test]
+fn the_same_vcf_without_the_array_header_reads_as_a_whole_genome() {
+    let v = collect(&chip_folder("nochip", "", "vcf/S.vcf.gz"));
+    assert!(!says_array(at(&v, &["not_assessed"])));
+    let scope = at(&v, &["scope"]);
+    assert_eq!(at(scope, &["partial"]), &Value::Bool(false));
+    let clinvar = at(&v, &["sections", "clinvar"]);
+    assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
+    assert!(get(clinvar, "partial").is_none());
+}
+
+#[test]
+fn a_chip_vcf_cut_off_after_its_header_still_marks_its_screens() {
+    let d = chip_folder(
+        "chip-cut",
+        "##source=OwnGenome-chip-to-vcf\n",
+        "vcf/S.vcf.gz",
+    );
+    // A whole gzip member with the header, then a member cut off mid-stream:
+    // the header reads, the records do not.
+    let gz = |text: &str| {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        e.write_all(text.as_bytes()).unwrap();
+        e.finish().unwrap()
+    };
+    let mut body = gz("##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n");
+    let records: String = autosomes()
+        .iter()
+        .map(|c| format!("{c}\t1000000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"))
+        .collect();
+    let cut = gz(&records);
+    body.extend_from_slice(&cut[..cut.len() / 2]);
+    d.put("vcf/S.vcf.gz", &body);
+    let v = collect(&d);
+    // The records were not read to their end, so the scope is not known...
+    assert!(get(&v, "scope").is_none(), "{:?}", get(&v, "scope"));
+    // ...but the array header was, so the empty screen is still not a
+    // whole-genome negative.
+    assert!(says_array(at(&v, &["not_assessed"])));
+    let clinvar = at(&v, &["sections", "clinvar"]);
+    assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
+    assert_eq!(st(at(clinvar, &["partial"])), ARRAY_MARK);
+    for key in GENOME_WIDE {
+        let sec = at(&v, &["sections", key]);
+        if st(at(sec, &["state"])) == "ok" {
+            assert_eq!(st(at(sec, &["partial"])), ARRAY_MARK, "{key}");
+        }
+    }
+}
+
+/// ROH on an array reads every autosome, so the array mark alone keeps its
+/// relationship band; intervals still withhold it, as on sequencing input.
+#[test]
+fn a_chip_vcf_keeps_its_roh_band_unless_the_run_was_limited_to_intervals() {
+    let meta = "##source=OwnGenome-chip-to-vcf\n";
+    let d = chip_folder("chip-roh", meta, "vcf/S.vcf.gz");
+    let v = collect(&d);
+    let roh = at(&v, &["sections", "roh"]);
+    assert_eq!(st(at(roh, &["partial"])), ARRAY_MARK);
+    assert!(
+        matches!(at(roh, &["data", "relationship"]), Value::Str(_)),
+        "{roh:?}"
+    );
+    d.put(
+        "run_manifest.tsv",
+        format!("run\tintervals\t{}\n", intervals_each()).as_bytes(),
+    );
+    let v = collect(&d);
+    assert_eq!(st(at(&v, &["sections", "roh", "partial"])), ARRAY_MARK);
+    assert_roh_withheld(&v);
+    // The same without a VCF whose records can be read.
+    fs::write(d.0.join("vcf/S.vcf.gz"), b"").unwrap();
+    assert_roh_withheld(&collect(&d));
+}

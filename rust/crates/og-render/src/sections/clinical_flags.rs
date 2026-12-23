@@ -13,7 +13,7 @@ use crate::chapters::{CHAPTERS, Sec};
 use crate::escape::e;
 use crate::model::{Card, HtmlPart, Line, Malformed, Summary};
 use crate::notes::{KARYOTYPE_NOTE, stale_note};
-use crate::sections::{qc, roh};
+use crate::sections::{coverage, qc, roh};
 
 /// The block's anchor and title. It shows no summary key of its own.
 pub const SEC: Sec = Sec {
@@ -44,7 +44,8 @@ fn stale(s: &Summary, key: &str) -> Result<String, Malformed> {
 /// [`KARYOTYPE_NOTE`] goes with them).
 fn pointers(s: &Summary) -> Result<(Vec<Pointer>, bool), Malformed> {
     let mut out = Vec::new();
-    for f in roh::clinical_flags(&s.section("roh"))? {
+    let roh = s.section("roh");
+    for f in roh::clinical_flags(&roh, coverage::partial_mark(s, &roh))? {
         out.push(Pointer {
             line: f.line,
             sid: "roh",
