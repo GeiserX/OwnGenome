@@ -197,7 +197,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             // caveat follow in mod.rs).
             let sec = summary.section("variants");
             let given = og_render::sections::variants::input(&sec)?;
-            for &(label, k) in og_render::sections::variants::rows(given) {
+            for (label, k) in og_render::sections::variants::rows(given) {
                 if k == "pass_alt_gt" {
                     out.fact(label, og_render::sections::variants::pass_alt_gt(summary)?);
                 } else {

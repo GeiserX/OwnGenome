@@ -151,6 +151,20 @@ else
   bad "a run from reads kept the run input row"
 fi
 
+# A Nextflow run publishes no manifest. The first one a report step writes takes the
+# input from the summary that run left, so its vendor VCF does not become step 03's.
+for source in vendor_vcf other; do
+  rm "${T}/model/s1/run_manifest.tsv"
+  printf '{\n  "sections": {"variants": {"data": {"source": "%s"}}}\n}\n' "$source" > "${T}/model/s1/summary.json"
+  want=""; [ "$source" = other ] || want=vcf
+  if (unset RUN_INPUT; model_manifest) && [ "$(manifest_input)" = "$want" ]; then
+    ok "a first manifest beside a summary of source ${source} has input '${want}'"
+  else
+    bad "a first manifest beside a summary of source ${source} has input '$(manifest_input)', want '${want}'"
+  fi
+done
+rm "${T}/model/s1/summary.json"
+
 # Pause a model-less refresh at its first image inspection. An explicit
 # writer finishes while it is paused, then the refresh finishes last.
 cat > "${T}/fake/model-engine" <<'ENGINE'

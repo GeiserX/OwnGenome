@@ -23,54 +23,74 @@ pub fn pass_alt_gt(s: &Summary) -> Result<String, Malformed> {
     }
 }
 
+/// A given file (a chip or a vendor VCF) as its card shows it.
+#[derive(Debug, Clone, Copy)]
+pub struct Given {
+    pub title: &'static str,
+    /// Its records were filtered.
+    filtered: bool,
+    /// It holds genotypes, not only sites.
+    genotypes: bool,
+}
+
 /// The input's kind when it is not this pipeline's calls (the summary's
-/// `source` is `array` or `vendor_vcf`): the card's title for it, and
-/// whether its records were filtered. `None` for step 03's own calls. The
+/// `source` is `array` or `vendor_vcf`). `None` for step 03's own calls. The
 /// live site's card reads it too, so both name the input the same way.
-pub fn input(sec: &Section<'_>) -> Result<Option<(&'static str, bool)>, Malformed> {
+pub fn input(sec: &Section<'_>) -> Result<Option<Given>, Malformed> {
     let title = match sec.get("source")?.map(py).transpose()?.as_deref() {
         Some("array") => "Input genotypes (genotyping array)",
         Some("vendor_vcf") => "Input genotypes (vendor VCF)",
         _ => return Ok(None),
     };
-    let filtered = sec.get("filtered")?.is_some_and(crate::model::truthy);
-    Ok(Some((title, filtered)))
+    Ok(Some(Given {
+        title,
+        filtered: sec.get("filtered")?.is_some_and(crate::model::truthy),
+        genotypes: !matches!(sec.get("pass_alt_gt")?, Some(pycompat::json::Value::Null)),
+    }))
+}
+
+impl Given {
+    /// The label of the `variant_genotypes` count: genotypes, or the sites of
+    /// a file that has none.
+    const fn alt_label(self) -> &'static str {
+        if self.genotypes {
+            "Non-reference genotypes"
+        } else {
+            "Sites with an ALT allele (the file has no genotypes)"
+        }
+    }
 }
 
 /// The card's rows, `(label, summary key)`, for what [`input`] returned:
 /// step 03's four counts, or the input's records and non-reference
 /// genotypes, with a PASS count only when the file was filtered. The live
 /// site's card shows the same rows.
-pub fn rows(given: Option<(&str, bool)>) -> &'static [(&'static str, &'static str)] {
-    match given {
-        None => &[
+pub fn rows(given: Option<Given>) -> Vec<(&'static str, &'static str)> {
+    let Some(given) = given else {
+        return vec![
             ("VCF records (PASS and filtered)", "total"),
             ("PASS records", "pass"),
             (PASS_ALT_GT, "pass_alt_gt"),
             ("SNP records", "snps"),
             ("Indel records", "indels"),
-        ],
-        Some((_, true)) => &[
-            ("Records in the file", "total"),
-            ("Non-reference genotypes", "variant_genotypes"),
-            ("PASS records", "pass"),
-            ("SNPs", "snps"),
-            ("Indels", "indels"),
-        ],
-        Some((_, false)) => &[
-            ("Records in the file", "total"),
-            ("Non-reference genotypes", "variant_genotypes"),
-            ("SNPs", "snps"),
-            ("Indels", "indels"),
-        ],
+        ];
+    };
+    let mut rows = vec![
+        ("Records in the file", "total"),
+        (given.alt_label(), "variant_genotypes"),
+    ];
+    if given.filtered {
+        rows.push(("PASS records", "pass"));
     }
+    rows.extend([("SNPs", "snps"), ("Indels", "indels")]);
+    rows
 }
 
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let sec = s.section("variants");
     let given = input(&sec)?;
-    let title = given.map_or("Variant Calling (DeepVariant)", |(t, _)| t);
+    let title = given.map_or("Variant Calling (DeepVariant)", |g| g.title);
     let Some(head) = text::head(s, "variants", Some(title))? else {
         return Ok(Vec::new());
     };
@@ -92,13 +112,14 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 ));
                 w.push(format!("  {VARIANTS_NOTE}"));
             }
-            Some((_, filtered)) => {
+            Some(given) => {
                 w.push(format!("  Records in the file: {}", n("total")?));
                 w.push(format!(
-                    "  Non-reference genotypes: {}",
+                    "  {}: {}",
+                    given.alt_label(),
                     n("variant_genotypes")?
                 ));
-                if filtered {
+                if given.filtered {
                     w.push(format!("  PASS records: {}", n("pass")?));
                 }
                 w.push(format!("  SNPs: {}  Indels: {}", n("snps")?, n("indels")?));
@@ -117,16 +138,16 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let given = input(&sec)?;
     let mut body = Vec::new();
     for (label, k) in rows(given) {
-        let v = if *k == "pass_alt_gt" {
+        let v = if k == "pass_alt_gt" {
             pass_alt_gt(s)?
         } else {
             sec.get(k)?.map_or(Ok("None".to_owned()), py)?
         };
-        body.push(Line::Stat((*label).to_owned(), Inline::Text(v)));
+        body.push(Line::Stat(label.to_owned(), Inline::Text(v)));
     }
     let (title, note) = match given {
         None => ("Variant Calling", VARIANTS_NOTE),
-        Some((title, _)) => (title, ARRAY_VARIANTS_NOTE),
+        Some(given) => (given.title, ARRAY_VARIANTS_NOTE),
     };
     let card = html::card(
         &sec,

@@ -289,6 +289,16 @@ fn a_chip_or_vendor_vcf_is_not_shown_as_deepvariant_calls() {
         assert!(report.contains("Input genotypes (vendor VCF)"), "{report}");
         assert!(report.contains("PASS records"), "{report}");
     }
+    // A file without genotypes is not said to have any.
+    let sites = vendor.replace(r#""source""#, r#""pass_alt_gt": null, "source""#);
+    let [text, html] = reports("", &sites);
+    for report in [&text, &html] {
+        assert!(!report.contains("Non-reference genotypes"), "{report}");
+        assert!(
+            report.contains("Sites with an ALT allele (the file has no genotypes)"),
+            "{report}"
+        );
+    }
     // Step 03's own calls are shown as before.
     let calls = r#""variants": {"title": "Variant calling", "state": "ok", "data": {
         "total": 4800000, "pass": 4700000, "snps": 4000000, "indels": 800000}}"#;

@@ -22,7 +22,7 @@
 #                  default sets THREADS=${THREADS:-N} before sourcing this file.
 #   CONTAINER_ENGINE  docker by default.
 # and the helpers validate_sample, require_image, cpath, run_in, require_docker_for_gpu,
-# require_nvidia_gpu, have_output, same_calls, calls_within, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
+# require_nvidia_gpu, have_output, same_calls, depth_filtered, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
@@ -672,23 +672,30 @@ have_output() {
   done
 }
 
-# _calls FILE [vep]: the calls of a VCF, plain or gzip: position, alleles, end
-# and type of a structural variant, and each sample's genotype. With vep, for
-# two files with the same calls: also the VEP annotation, the filter, all the
-# sample fields and the sample names. QUAL is left out, because vcfanno writes
-# it with one decimal (50.04 as 50). Fails on a file cut short and, with vep,
-# on one where no call has a VEP annotation.
+# _calls FILE vep|sv: the calls of a VCF, plain or gzip: position, alleles, end
+# and type of a structural variant, the filter and all the sample fields. With
+# vep also the VEP annotation, the format and the sample names. With sv without
+# the fields duphold adds (DH*), so its copy of Manta's calls reads as Manta's.
+# QUAL is left out, because vcfanno writes it with one decimal (50.04 as 50).
+# Fails on a file cut short and, with vep, on one where no call has a VEP
+# annotation.
 _calls() (
   set -o pipefail
-  case "$1" in *.gz) gzip -cd "$1" ;; *) cat "$1" ;; esac 2>/dev/null | LC_ALL=C awk -F'\t' -v vep="${2:-}" '
+  case "$1" in *.gz) gzip -cd "$1" ;; *) cat "$1" ;; esac 2>/dev/null | LC_ALL=C awk -F'\t' -v mode="$2" '
     function info(key) { if (!match($8, "(^|;)" key "=[^;]*")) return ""; key = substr($8, RSTART, RLENGTH); sub(/^;/, "", key); return key }
-    /^#CHROM/ && vep != "" { print; next }
+    BEGIN { vep = mode == "vep" }
+    /^#CHROM/ && vep { print; next }
     /^#/ { next }
-    { printf "%s\t%s\t%s\t%s\t%s\t%s", $1, $2, $4, $5, info("END"), info("SVTYPE")
-      if (vep != "") { csq = info("CSQ"); if (csq != "") seen = 1; printf "\t%s\t%s\t%s", csq, $7, $9 }
-      for (i = 10; i <= NF; i++) { split($i, g, ":"); printf "\t%s", (vep != "") ? $i : g[1] }
+    { printf "%s\t%s\t%s\t%s\t%s\t%s\t%s", $1, $2, $4, $5, info("END"), info("SVTYPE"), $7
+      if (vep) { csq = info("CSQ"); if (csq != "") seen = 1; printf "\t%s\t%s", csq, $9 }
+      n = split($9, key, ":")
+      for (i = 10; i <= NF; i++) {
+        if (vep) { printf "\t%s", $i; continue }
+        split($i, g, ":"); printf "\t"
+        for (k = 1; k <= n; k++) if (key[k] !~ /^DH/) printf "%s=%s:", key[k], g[k]
+      }
       print "" }
-    END { exit vep != "" && !seen }'
+    END { exit vep && !seen }'
 )
 
 # same_calls A B: true when both VCFs hold the same calls of the same samples,
@@ -699,17 +706,19 @@ same_calls() {
   cmp -s <(_calls "$1" vep || echo "cannot compare $1") <(_calls "$2" vep || echo "cannot compare ${2} with it")
 }
 
-# calls_within SUB ALL: true when every call of SUB is a call of ALL, and SUB has one.
-calls_within() (
+# depth_filtered LIST JUDGED MANTA: true when step 15 made LIST from the calls in
+# MANTA. JUDGED is step 15's copy of the calls with the depth of each. It must hold
+# every call of MANTA and no other, with the same read counts (another BAM gives
+# other ones), and LIST a part of it. A LIST without a call must be a whole file.
+depth_filtered() (
   set -o pipefail
   work=$(mktemp -d) || return 1
   trap 'rm -rf "$work"' EXIT
-  _calls "$1" | LC_ALL=C sort -u > "$work/sub" && _calls "$2" | LC_ALL=C sort -u > "$work/all" || return 1
-  [ -s "$work/sub" ] && [ -z "$(LC_ALL=C comm -23 "$work/sub" "$work/all")" ]
+  _calls "$1" sv | LC_ALL=C sort > "$work/list" && _calls "$2" sv | LC_ALL=C sort > "$work/judged" \
+    && _calls "$3" sv | LC_ALL=C sort > "$work/manta" && cmp -s "$work/judged" "$work/manta" || return 1
+  [ -s "$work/list" ] || have_output "$1" || return 1
+  LC_ALL=C comm -23 "$work/list" "$work/manta" > "$work/other" && [ ! -s "$work/other" ]
 )
-
-# no_calls FILE: true when FILE is a whole VCF without a single record.
-no_calls() ( set -o pipefail; have_output "$1" && gzip -cd "$1" 2>/dev/null | awk '/^[^#]/ { n = 1 } END { exit n }' )
 
 # wrote_vcf FILE: true when FILE is non-empty and starts with a VCF header,
 # plain or gzip-compressed. The check after a tool that exited 0: it catches

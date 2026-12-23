@@ -62,3 +62,36 @@ stops old-folder-other-reads
 chmod -R u+rwX,go-w "$S"; chmod 600 "$V"
 goes old-folder-all-changed
 output_has old-folder-all-changed 'not checked'
+
+# --- the files change while the run goes on, or the VCF alone is another file ---------------
+rm -rf "${S:?}/nextflow" "${S}/logs"; cp -p "${CASE_WORK}/A.bam" "$B"
+goes start-again
+# The calls are of the BAM the run started with, so the record keeps that one and the next run stops.
+mkdir "${CASE_WORK}/calls"
+bam s1 'reads of input B'; mv "$B" "${CASE_WORK}/B.bam"; cp -p "${CASE_WORK}/A.bam" "$B"
+cat > "${CASE_WORK}/calls/nextflow" <<NF
+#!/usr/bin/env bash
+[ "\${1:-}" = -version ] || { cp "${CASE_WORK}/B.bam" "$B"; [ -f "$V" ] || { echo "calls of input A" > "$V"; echo index > "${V}.tbi"; }; }
+exec "$(command -v nextflow)" "\$@"
+NF
+chmod +x "${CASE_WORK}/calls/nextflow"
+goes changed-in-the-run INPUT=bam PATH="${CASE_WORK}/calls:${PATH}"
+output_has changed-in-the-run 'NOTE: .* changed while the run went on'
+stops changed-in-the-run-after
+output_has changed-in-the-run-after 's1_sorted\.bam'
+cp -p "${CASE_WORK}/A.bam" "$B"
+goes changed-in-an-auto-run PATH="${CASE_WORK}/calls:${PATH}"
+stops changed-in-an-auto-run-after
+goes changed-same-person SAME_PERSON=true
+output_lacks changed-same-person 'changed while the run went on|not checked'
+printf 'a VCF from elsewhere\n' > "$V"
+goes other-vcf
+output_has other-vcf 'NOTE: the VCF is another file .*not checked'
+goes other-vcf-after   # the record keeps that nobody checked it, until the calls are made again
+output_has other-vcf-after 'NOTE: nothing says which BAM .*not checked'
+bam s1 'reads of input C'
+stops other-vcf-other-bam
+cp "$B" "${CASE_WORK}/B.bam"
+goes other-vcf-called-again INPUT=bam PATH="${CASE_WORK}/calls:${PATH}"
+goes other-vcf-settled
+output_lacks other-vcf-settled 'not checked'

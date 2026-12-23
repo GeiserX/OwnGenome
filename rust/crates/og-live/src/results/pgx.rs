@@ -168,6 +168,7 @@ const UNREAD_MARK: &str = "[incomplete: positions not read: ";
 const DPWG_ONLY: [&str; 1] = ["CYP3A4"];
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+    let origin = val(data(summary, "pharmcat"), "origin");
     for g in rows(val(data(summary, "cpic"), "genes")) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
@@ -194,7 +195,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                     .gene(gene)
                     .detail(name)
-                    .evidence_fields(g, &[("Status", "status")]),
+                    .evidence_fields(g, &[("Status", "status")])
+                    .evidence("Made from", origin),
                 ));
             }
             if status == "incomplete" {
@@ -211,7 +213,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 return Ok(Some(Finding::new(Level::Review, "cpic", &["pgx", &text_or_null(gene)], format!("{name}: positions not read"),
                     format!("PharmCAT never read {unread} that define {name} alleles, so its call {diplotype} is not established and the CPIC report gives no drug guidance for {name}. Before a drug {name} bears on, ask for a clinical test of the gene."))
                     .gene(gene).detail(format!("{name} {diplotype}"))
-                    .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])));
+                    .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])
+                    .evidence("Made from", origin)));
             }
             let title = if status == "ambiguous" {
                 format!("{name}: more than one possible result")
@@ -265,7 +268,7 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                         ("Status", "status"),
                     ],
                 )
-                .evidence("Made from", val(data(summary, "pharmcat"), "origin")),
+                .evidence("Made from", origin),
             ))
         });
     }
@@ -443,14 +446,18 @@ mod tests {
     #[test]
     fn the_origin_of_the_pharmcat_report_stands_on_its_card_and_findings() {
         let note = "Origin not recorded: why it matters.";
-        for (origin, says) in [
+        for (status, origin, says) in [
             (format!(r#","origin":"{note}""#), true),
             (String::new(), false),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|(origin, says)| {
+            ["non-normal", "ambiguous", "incomplete", "unclear"].map(|s| (s, origin.clone(), says))
+        }) {
             let summary = Summary::parse(&format!(
                 r#"{{"sections":{{"pharmcat":{{"state":"ok","data":{{"version":"3.4.0"{origin}}}}},
                 "cpic":{{"state":"ok","data":{{"genes":[{{"gene":"CYP2C19","diplotype":"*1/*2",
-                "status":"non-normal","phenotype":"Intermediate Metabolizer"}}]}}}}}}}}"#
+                "status":"{status}","phenotype":"Intermediate Metabolizer"}}]}}}}}}}}"#
             ))
             .expect("summary");
             let card = card("pharmcat", &summary).expect("PharmCAT card");
@@ -460,7 +467,8 @@ mod tests {
             findings(&summary, &mut found);
             assert_eq!(
                 found[0].evidence.contains(&strings(["Made from", note])),
-                says
+                says,
+                "{status}"
             );
         }
     }
