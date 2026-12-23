@@ -180,6 +180,10 @@ done
 # as it is.
 PED_STAGE=$(mktemp -d "${GENOME_DIR}/.og-family.XXXXXX")
 trap 'rm -rf "$PED_STAGE"; cleanup_input_validation' EXIT
+# One run at a time writes the family's folder: steps 38 and 39 take the same lock, beside the folder and not in the results.
+FAMILY_LOCK="${GENOME_DIR}/.og-family-lock.${FAMILY}"
+lock_acquire "$FAMILY_LOCK"
+trap 'rm -rf "$PED_STAGE"; cleanup_input_validation; lock_release "$FAMILY_LOCK"' EXIT
 PED_STAGE_C=$(cpath "$PED_STAGE") || exit 2
 PED_INPUT="${PED_STAGE}/input.tsv" FAMILIES_COPY="" PED_FROM=$PEDIGREE
 cp "$PEDIGREE" "$PED_INPUT"

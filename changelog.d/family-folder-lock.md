@@ -1,0 +1,1 @@
+- **Two runs of one family no longer mix their files.** When the runs of two family members reached steps 38 and 39 at the same moment, both wrote the family's folder: a joint call could stop halfway, and the couple carrier screen could read the other run's pedigree without an error. The two steps now take one lock for each family folder, so the second run waits for the first.
