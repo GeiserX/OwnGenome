@@ -195,6 +195,7 @@ for option in "$@"; do
   fi
 done
 case "$NF_OUTDIR" in /*) ;; *) NF_OUTDIR="$S/nextflow/$NF_OUTDIR" ;; esac
+KEPT_ROOT=${NF_OUTDIR%/}  # lib/kept-result.sh: the files this run would write over are there
 SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
 invalid_secondary_findings() {
   echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '$1'" >&2
@@ -390,6 +391,8 @@ write_run_manifest() {
   GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" RUN_INPUT="$RUN_INPUT" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
 }
 LAST_RUN=$(cat "${LOG_DIR}/run_status.tsv" 2>/dev/null || true)
+# It says how the files in the sample's folder were made, unless that run, or this one, publishes elsewhere.
+if [ ! "$NF_OUTDIR" -ef "$G" ] || grep -q '^meta.command.* --outdir[ =]' <<< "$LAST_RUN"; then LAST_RUN=""; fi
 RUN_ALL_STATUS_DIR=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$RUN_ALL_STATUS_DIR/run_status.tsv"
 publish_progress() {
@@ -423,13 +426,16 @@ exome_drops() {
   fi
   [[ " ${EXOME_TOOLS} " == *" $1 "* ]]
 }
-# old_result STEP: true when an earlier run left a file of STEP (assets/output_contract.tsv) in the sample's folder.
+# old_result STEP [ROOT]: true when an earlier run left a file of STEP (assets/output_contract.tsv) in the sample's
+# folder under ROOT (GENOME_DIR without it).
 old_result() {
   local p
-  while IFS= read -r p; do [ ! -s "${G}/${p//\{sample\}/$SAMPLE}" ] || return 0; done < <(awk -F'\t' -v s="$1" \
+  while IFS= read -r p; do [ ! -s "${2:-$G}/${p//\{sample\}/$SAMPLE}" ] || return 0; done < <(awk -F'\t' -v s="$1" \
     '$1 == "file" && $3 == s && index($2, "{sample}/") == 1 && $2 !~ /[*]/ { print $2 }' "${PGP_ROOT}/assets/output_contract.tsv")
   return 1
 }
+# A run that was cut while it kept the results made with the reads: they go to their place before anything looks for them.
+finish_kept || { echo "ERROR: an earlier run stopped while it moved results made with the reads to previous/, and this run could not finish that (see above). They are in the .kept-<step> folder there, under ${KEPT_ROOT}/${SAMPLE}/. Make those folders writable, then run the same command." >&2; exit 1; }
 # The steps that need a BAM this run does not have, and whose earlier result stays.
 KEPT_STEPS=()
 # The steps that run from the VCF and take the reads as an extra, with an earlier result.
@@ -441,7 +447,7 @@ plan() {  # plan "STEP Label" TOOL [REASON]: 0 when TOOL runs
   # An exome does not run the step whatever else it lacks (main.nf drops it before it checks the data).
   if exome_drops "$2" && { [ -z "$t" ] || [[ ",${t// /}," == *",$2,"* ]]; }; then r="not run: exome"; fi
   if [ "$r" = "no BAM" ] && old_result "${1%% *}"; then r+=", old result kept"; KEPT_STEPS+=("${1%% *}"); fi
-  if [ -z "$r" ] && [ -z "$NOBAM" ] && takes_reads "${1%% *}" && old_result "${1%% *}"; then LESS_STEPS+=("${1%% *}"); fi
+  if [ -z "$r" ] && [ -z "$NOBAM" ] && takes_reads "${1%% *}" && old_result "${1%% *}" "$KEPT_ROOT"; then LESS_STEPS+=("${1%% *}"); fi
   if [ -z "$r" ]; then SEL+=("$2") RUNS+=("${1%% *}") TOOL_OF[${1%% *}]=$2; printf '  %-28s runs\n' "$1"; return 0; fi
   printf '  %-28s skipped    (%s)\n' "$1" "$r"; printf 'step\t%s\tskipped (%s)\n' "${1%% *}" "$r" >> "$STATUS"
   evmiss "$1" "$2" "$r"; return 1
@@ -1150,8 +1156,7 @@ if [ -n "$fv" ]; then RUN_READS+=(vcf); else RUN_MAKES+=(vcf); fi
 [ -z "$NOBAM" ] || [ -n "$CALLED_NOW" ] || CALLED_NOW=$(called_from "${RUN_READS[@]}") || CALLED_NOW=""
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 # Without the BAM these steps would write over fuller files of an earlier run.
-ASIDE=() ASIDE_UNSURE=""
-for n in ${LESS_STEPS[@]+"${LESS_STEPS[@]}"}; do if set_aside_step "$n" "$LAST_RUN"; then ASIDE+=("$n"); fi; done
+set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 for n in ${ASIDE[@]+"${ASIDE[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done

@@ -201,6 +201,60 @@ done
 exomiser swap-exomiser-none
 expect_rc swap-exomiser-none 1
 [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 2' ] || fail "a second refusal lost the moved ranking"
+# A family run that stopped before its last part, the table of the top genes, left a PED, and maybe Exomiser's own
+# variants.tsv: its files leave the reports' folder too, and the finished ranking moved before stays whole
+for ranking in 'family run 2' none; do for part in terms.tsv variants.tsv; do
+  [ "$ranking" != none ] || [ ! -e "$ASIDE" ] || mv "$ASIDE" "${CASE_WORK}/kept-aside"
+  sep=_; [ "$part" != variants.tsv ] || sep=.
+  family_ranking 'no ranking yet'
+  mv "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" "${GENOME_DIR}/child/exomiser/child_exomiser${sep}${part}"
+  exomiser swap-exomiser-failed-run
+  expect_rc swap-exomiser-failed-run 1
+  [ -z "$(ls -A "${GENOME_DIR}/child/exomiser")" ] || fail "a failed family run's files are still there: $(ls "${GENOME_DIR}/child/exomiser")"
+  [ -s "${ASIDE}.unfinished/child_exomiser${sep}${part}" ] || fail "the files of a failed family run are gone"
+  output_has swap-exomiser-failed-run 'that did not finish are now in .*/child/exomiser\.refused-family\.unfinished/'
+  if [ "$ranking" = none ]; then [ ! -e "$ASIDE" ] || fail "a failed family run was kept as a ranking"
+  else [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = "$ranking" ] || fail "a failed family run with ${part} replaced the moved ranking"; fi
+done; done
+mv "${CASE_WORK}/kept-aside" "$ASIDE"
+# A move that stopped half-way, wherever it stopped: the next refusal finishes it, and no file of the ranking is lost
+mkdir -p "${CASE_WORK}/mv-stops"
+cat > "${CASE_WORK}/mv-stops/mv" <<'MV'
+#!/usr/bin/env bash
+[ -s "${CASE_WORK:?}/mv-left" ] || exec "${REAL_MV:?}" "$@"
+n=$(cat "${CASE_WORK}/mv-left")
+[ "$n" -gt 0 ] || exit 1
+echo $((n - 1)) > "${CASE_WORK}/mv-left"
+exec "$REAL_MV" "$@"
+MV
+chmod +x "${CASE_WORK}/mv-stops/mv"
+REAL_MV=$(command -v mv); export REAL_MV
+# The three files, then the new folder's own name: mv is called four times, and stops at each of them.
+for n in 0 1 2 3; do
+  family_ranking "stopped at ${n}"
+  # A failed move is rare, so mv is replaced for the moves of this function only: after the family check.
+  echo "$n" > "${CASE_WORK}/mv-left"
+  PATH="${CASE_WORK}/mv-stops:${PATH}" exomiser "stopped-move-${n}"
+  rm -f "${CASE_WORK}/mv-left"
+  expect_rc "stopped-move-${n}" 1
+  output_has "stopped-move-${n}" 'could not move'
+  exomiser "stopped-move-${n}-again"
+  expect_rc "stopped-move-${n}-again" 1
+  [ -z "$(ls -A "${GENOME_DIR}/child/exomiser")" ] || fail "stopped at ${n}: the ranking is still in the reports' folder: $(ls "${GENOME_DIR}/child/exomiser")"
+  [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = "stopped at ${n}" ] && [ -s "${ASIDE}/child_exomiser.ped" ] && [ -s "${ASIDE}/child_analysis.yml" ] \
+    || fail "stopped at ${n}: the ranking was moved in part: $(ls "$ASIDE")"
+done
+# After such a stop, a ranking of the person's own VCF (the pipeline publishes it with an empty PED) is not moved
+family_ranking 'stopped last'
+echo 3 > "${CASE_WORK}/mv-left"
+PATH="${CASE_WORK}/mv-stops:${PATH}" exomiser stopped-last
+rm -f "${CASE_WORK}/mv-left"
+echo 'own ranking' > "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv"; : > "${GENOME_DIR}/child/exomiser/child_exomiser.ped"
+exomiser stopped-last-own
+[ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'own ranking' ] || fail "a ranking of the person's own VCF was moved after a stopped move"
+[ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'stopped last' ] || fail "the stopped move was not finished"
+family_ranking 'family run 2'
+exomiser swap-exomiser-restore
 # A check that does not finish is no refusal: the ranking stays
 family_ranking 'family run 3'
 STOP_CHECK=125 exomiser stopped-exomiser

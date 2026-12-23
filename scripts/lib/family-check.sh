@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # The relationship check of a family's joint call, for the steps that read
-# it: step 38, and step 48 with EXOMISER_FAMILY. Sourced after common.sh.
+# it: step 38, and step 48 with EXOMISER_FAMILY. The end is step 48's own move of
+# a refused family's ranking. Sourced after common.sh.
 : "${PGP_ROOT:?source common.sh first}" "${OG_IMAGE:?source common.sh first}"
 
 # relationship_check DIR [ARG...]: og family check on somalier's tables of the
@@ -66,4 +67,30 @@ joint_call_checked() {
     return 1
   fi
   echo "WARNING: ${d}/family.vcf.gz is not a joint call of step 38 (no members.tsv): its samples were not checked against the pedigree." >&2
+}
+
+# family_ranking_aside DIR ARCHIVE: a refused family's earlier ranking (step 48;
+# its PED names the members) leaves DIR/exomiser/, which the reports read, for
+# the folder ARCHIVE. DIR is the folder of the sample. It is kept, because a
+# typing error in the pedigree refuses a family too. A ranking of one person has
+# no PED, or an empty one, and stays. The files collect in ARCHIVE.moving, the
+# PED last: when the move stops, one of the two is still there, and the next call
+# ends it. The table of the top genes is what step 48 writes last: the files of a
+# family run that stopped before it go to ARCHIVE.unfinished, so they replace no
+# finished ranking. Fails when it cannot move them.
+family_ranking_aside() {
+  local p="$1/exomiser/${1##*/}" new="$2.moving" to=$2 what="The ranking of an earlier family run is" f
+  [ -s "${p}_exomiser.ped" ] || [ -d "$new" ] || return 0
+  mkdir -p "$new" || return 1
+  if [ -s "${p}_exomiser.ped" ]; then
+    for f in "${p}_exomiser"* "${p}_analysis.yml"; do
+      [ ! -e "$f" ] || [ "$f" = "${p}_exomiser.ped" ] || mv -f "$f" "${new}/" || return 1
+    done
+    mv -f "${p}_exomiser.ped" "${new}/" || return 1
+  fi
+  if [ ! -s "${new}/${1##*/}_exomiser_top.tsv" ]; then
+    to="$2.unfinished" what="The files of an earlier family run that did not finish are"
+  fi
+  rm -rf "${to:?}" && mv "$new" "$to" || return 1
+  echo "  ${what} now in ${to}/, so a new report does not show it." >&2
 }

@@ -15,7 +15,12 @@
 # - step 42 needs the gVCF, which a run without the BAM does not read: it is
 #   skipped, and its files stay where they are;
 # - when neither the files nor the last run tell, the files move only while
-#   previous/ has none, and the run says that it moved them without knowing.
+#   previous/ has none, and the run says that it moved them without knowing;
+# - with --outdir the files are kept in the folder Nextflow writes to, and the
+#   last run of the sample's own folder proves nothing about them;
+# - when the files cannot be kept, Nextflow does not start, and every file is
+#   where it was. A run that was cut while it kept them, wherever that was,
+#   loses none: the next run finishes it.
 # A fake nextflow publishes the files of these processes: with the reads or
 # without them, as the samplesheet has a BAM or not. Their names come from
 # assets/output_contract.tsv.
@@ -52,12 +57,14 @@ cat > "${CASE_WORK}/bin/nextflow" <<'NF'
 # publish STEP PROCESS TEXT: the files of that process, with TEXT in them.
 set -euo pipefail
 [[ " $* " == *" run "* ]] || exec "$FAKE_NF" "$@"
-S="${GENOME_DIR}/sample1"
+S="${GENOME_DIR}/sample1" O=$GENOME_DIR
+sed 's/ --outdir[ =]/\n&/g' <<< " $* " | sed -n 's/^ --outdir[ =]\([^ ]*\) .*/\1/p' > "${CASE_WORK}/outdirs"
+O=$(tail -n 1 "${CASE_WORK}/outdirs"); O="${O%/}/sample1"
 publish() {
   local f w
   [[ " ${SILENT} " != *" $1 "* ]] || return 0
   while IFS= read -r f; do
-    f="${S}/${f}"; w="${S}/nextflow/work/$RANDOM$RANDOM"
+    f="${O}/${f}"; w="${S}/nextflow/work/$RANDOM$RANDOM"
     mkdir -p "${f%/*}" "$w"
     printf "$3" > "${w}/${f##*/}"
     rm -f "$f"
@@ -98,7 +105,7 @@ FOLDERS=(clinvar mito cpsr slivar bloodtype)
 sums() {
   local d
   for d in "${FOLDERS[@]}"; do
-    [ ! -d "${S}/${d}/${1}" ] || (cd "${S}/${d}/${1}" && find . -maxdepth 1 -name 'sample1*' \( -type f -o -type l \) -exec sha256sum {} + | sed "s#\./#${d}/#")
+    [ ! -d "${ROOT:-$S}/${d}/${1}" ] || (cd "${ROOT:-$S}/${d}/${1}" && find . -maxdepth 1 -name 'sample1*' \( -type f -o -type l \) -exec sha256sum {} + | sed "s#\./#${d}/#")
   done | LC_ALL=C sort -k 2
 }
 same() { diff "$2" "$3" > "${CASE_WORK}/diff" || fail "$1: $(cat "${CASE_WORK}/diff")"; }
@@ -184,5 +191,157 @@ printf 'second\n' > "$T31"
 run unknown-2
 grep -qx first "${S}/slivar/previous/${T31##*/}" || fail "unknown-2: a table nobody can judge replaced the one in previous/"
 output_lacks unknown-2 'without knowing if'
+
+# --- --outdir: the files Nextflow writes over are there, not in the sample's folder
+bam_comes
+for d in "${FOLDERS[@]}"; do rm -rf "${S:?}/${d}/previous"; done
+sums . > "${CASE_WORK}/own"
+O2="${CASE_WORK}/other"
+mkdir -p "$O2"
+# run_in_other NAME [OPTION...]: a run with these options, such as --outdir "$O2"
+run_in_other() {
+  RUN_NO=$((RUN_NO + 1))
+  run_expect 0 "$1" "${SCRIPTS}/run-all.sh" sample1 male "${@:2}"
+  rm -rf "${S}/nextflow/work"
+}
+# other_sums DIR: as sums, in $O2
+other_sums() { ROOT="${O2}/sample1" sums "$1"; }
+run_in_other other-bam --outdir "$O2"
+other_sums . > "${CASE_WORK}/other-full"
+[ "$(wc -l < "${CASE_WORK}/other-full")" -ge 10 ] || fail "nothing was published in the other folder"
+! cmp -s "${CASE_WORK}/own" "${CASE_WORK}/other-full" || fail "both folders hold the same files: this case tests nothing"
+grep -q '^meta.command.* --outdir ' "${S}/logs/run_status.tsv" || fail "the run did not record its --outdir: $(cat "${S}/logs/run_status.tsv")"
+bam_goes
+run_in_other other-gone --outdir /nowhere "--outdir=${O2}/"
+other_sums previous > "${CASE_WORK}/previous"
+same "other-gone: the fuller results in --outdir were written over" "${CASE_WORK}/other-full" "${CASE_WORK}/previous"
+output_has other-gone "^  step 12: the files of the earlier run are in ${O2}/sample1/mito/previous/\$"
+output_lacks other-gone "earlier run are in ${S}/"
+sums . > "${CASE_WORK}/after"
+same "other-gone: a run with --outdir changed the sample's own folder" "${CASE_WORK}/own" "${CASE_WORK}/after"
+[ -z "$(sums previous)" ] || fail "other-gone: files of the sample's own folder were moved"
+cp -R "${O2}/sample1" "${CASE_WORK}/made-with-reads"
+# A table that nobody can judge, and a better one kept before it. The last run had the BAM and did step 31, which says
+# nothing when it, or this run, published in another folder: the one kept before stays.
+for last in own other; do
+  dir="${O2}/sample1/slivar" to=(--outdir "$O2") command="run-all.sh sample1 male"
+  [ "$last" = own ] || { dir="${S}/slivar" to=() command+=" --outdir ${O2}"; }
+  mkdir -p "${dir}/previous"
+  printf 'nobody can judge\n' > "${dir}/${T31##*/}"; printf 'kept\n' > "${dir}/previous/${T31##*/}"
+  printf 'step\t16\tok\nstep\t31\tok\nmeta\tcommand\t%s\n' "$command" > "${S}/logs/run_status.tsv"
+  run_in_other "judge-${last}" ${to[@]+"${to[@]}"}
+  grep -qx kept "${dir}/previous/${T31##*/}" || fail "judge-${last}: the last run was taken as proof for another folder"
+  [ "$last" = own ] || continue
+  # For the other steps this is a second run without the BAM: it leaves what is in previous/ there.
+  other_sums previous | grep -v ' slivar/' > "${CASE_WORK}/previous"
+  grep -v ' slivar/' "${CASE_WORK}/other-full" | diff - "${CASE_WORK}/previous" > "${CASE_WORK}/diff" || fail "a second run with --outdir changed previous/ there: $(cat "${CASE_WORK}/diff")"
+done
+
+# --- the files cannot be kept: the results of a run with the BAM, and in previous/ those of one before it
+for d in "${FOLDERS[@]}"; do
+  rm -rf "${S:?}/${d}"; mkdir -p "${S}/${d}/previous"
+  for f in "${CASE_WORK}/made-with-reads/${d}/previous/sample1"*; do
+    cp "$f" "${S}/${d}/"
+    { cat "$f"; echo 'of an older run'; } > "${S}/${d}/previous/${f##*/}"
+  done
+done
+sums . > "${CASE_WORK}/second"
+sums previous > "${CASE_WORK}/first"
+starts() { grep -c '^nextflow :: .* run ' "$FAKE_DOCKER_LOG" || true; }
+# whole NAME: every file is where it was, and Nextflow did not start
+whole() {
+  [ "$(starts)" = "$before" ] || fail "$1: Nextflow started although the fuller files were not kept"
+  sums . > "${CASE_WORK}/after"; same "$1: the files of the last run changed" "${CASE_WORK}/second" "${CASE_WORK}/after"
+  sums previous > "${CASE_WORK}/after"; same "$1: the older backup changed" "${CASE_WORK}/first" "${CASE_WORK}/after"
+}
+if [ "$(id -u)" -ne 0 ]; then
+  before=$(starts)
+  chmod 555 "${S}/bloodtype/previous"   # the last of the five steps: the others were kept before it
+  run_rc unwritable "${SCRIPTS}/run-all.sh" sample1 male
+  chmod 755 "${S}/bloodtype/previous"
+  [ "$RC" -ne 0 ] || fail "unwritable: the run went on"
+  whole unwritable
+  output_has unwritable "^ERROR: step 41: the results made with the reads could not be kept in ${S}/bloodtype/previous/"
+fi
+# cp, mv and rm stop the run at their Nth call on the sample's folder, as when the machine goes down: before the
+# command, and for cp also when half of the file is there.
+mkdir -p "${CASE_WORK}/stops"
+cat > "${CASE_WORK}/stops/cut" <<'CUT'
+#!/usr/bin/env bash
+me=${0##*/} real="REAL_${0##*/}"
+real=${!real}
+if [ -s "${CASE_WORK:?}/cut-at" ] && [[ "$*" == *"${GENOME_DIR}/sample1/"* ]]; then
+  read -r at how < "${CASE_WORK}/cut-at"
+  if [ "$at" -eq 1 ]; then
+    : > "${CASE_WORK}/cut-at"; echo "$me $*" >> "${CASE_WORK}/cut-done"
+    if [ "$me" = cp ] && [ "$how" = half ]; then head -c 3 "${@:$#-1:1}" > "${@:$#:1}"; fi
+    kill -9 "$PPID"; exit 1
+  fi
+  echo "$((at - 1)) ${how}" > "${CASE_WORK}/cut-at"
+fi
+exec "$real" "$@"
+CUT
+chmod +x "${CASE_WORK}/stops/cut"
+for c in cp mv rm; do ln -s cut "${CASE_WORK}/stops/${c}"; v="REAL_${c}"; printf -v "$v" '%s' "$(command -v "$c")"; export "${v?}"; done
+# keep DO: the functions of run-all.sh on the folder as it is, in a shell that a stop ends: DO is aside (what a run
+# without the BAM does before Nextflow starts) or back (what it does when a step wrote nothing).
+cat > "${CASE_WORK}/keep.sh" <<'KEEP'
+set -euo pipefail
+PGP_ROOT=$REPO_ROOT SAMPLE=sample1
+. "${REPO_ROOT}/scripts/lib/kept-result.sh"
+finish_kept
+if [ "$1" = aside ]; then set_aside_steps "" 12 41; else for n in 12 41; do put_back "$n" || true; done; fi
+KEEP
+keep() { bash "${CASE_WORK}/keep.sh" "$1" > "${CASE_WORK}/keep.out" 2>&1; }
+# Step 12 has a table that is there only with the reads, and step 41 a file more than without them.
+two() { sums "$1" | grep -E ' (mito|bloodtype)/' || true; }
+# Only their folders: every stop starts from a new copy.
+cp -R "$S" "${CASE_WORK}/whole"
+for f in "$S"/*; do case "${f##*/}" in mito | bloodtype) ;; *) rm -rf "${f:?}" ;; esac; done
+cp -R "$S" "${CASE_WORK}/start-aside"
+keep aside || fail "keep.sh: $(cat "${CASE_WORK}/keep.out")"
+two previous > "${CASE_WORK}/after"
+grep -E ' (mito|bloodtype)/' "${CASE_WORK}/second" | diff - "${CASE_WORK}/after" || fail "keep.sh does not do what run-all.sh does"
+[ -z "$(two .)" ] || fail "keep.sh left files in place: $(two .)"
+cp -R "$S" "${CASE_WORK}/start-back"
+# stop START N HOW: a run that stops at its Nth call, then the next run. After it previous/ is as after a run that was
+# not stopped, and nothing half done is left. False when START has fewer calls.
+stop() {
+  local what="stop $2 ($1, $3)" d
+  rm -rf "$S"; cp -R "${CASE_WORK}/start-$1" "$S"
+  : > "${CASE_WORK}/cut-done"; echo "$2 $3" > "${CASE_WORK}/cut-at"
+  PATH="${CASE_WORK}/stops:${PATH}" keep "$1" || true
+  rm -f "${CASE_WORK}/cut-at"
+  [ -s "${CASE_WORK}/cut-done" ] || return 1
+  keep aside || fail "${what}: the next run failed: $(cat "${CASE_WORK}/cut-done" "${CASE_WORK}/keep.out")"
+  for d in mito bloodtype; do
+    diff -r "${CASE_WORK}/start-back/${d}/previous" "${S}/${d}/previous" > "${CASE_WORK}/diff" \
+      || fail "${what}: the next run did not keep the results made with the reads: $(tr '\n' ' ' < "${CASE_WORK}/cut-done") $(cat "${CASE_WORK}/diff")"
+    for f in "${S}/${d}"/.kept-*; do [ ! -e "$f" ] || fail "${what}: the next run left ${f}"; done
+  done
+  [ ! -e "${S}/mito/sample1_haplocheck.txt" ] || fail "${what}: the old haplocheck table would stand beside a new haplogroup"
+  cut=$((cut + 1))
+}
+cut=0
+for start in aside back; do
+  n=1 copies=()
+  while stop "$start" "$n" whole; do
+    ! grep -q '^cp ' "${CASE_WORK}/cut-done" || copies+=("$n")
+    n=$((n + 1))
+    [ "$n" -lt 99 ] || fail "keep.sh never ended"
+  done
+  for n in "${copies[@]}"; do stop "$start" "$n" half || fail "stop ${n} is not there a second time"; done
+done
+[ "$cut" -ge 40 ] || fail "only ${cut} stops were tried"
+# run-all.sh ends what a cut run began before it plans its steps.
+rm -rf "$S"; cp -R "${CASE_WORK}/whole" "$S"
+echo "9 whole" > "${CASE_WORK}/cut-at"; : > "${CASE_WORK}/cut-done"
+PATH="${CASE_WORK}/stops:${PATH}" keep aside || true
+rm -f "${CASE_WORK}/cut-at"
+[ -n "$(find "$S" -name '.kept-*')" ] || fail "this stop left nothing to finish: $(cat "${CASE_WORK}/cut-done")"
+run after-a-cut-run
+sums previous > "${CASE_WORK}/previous"
+same after-a-cut-run "${CASE_WORK}/second" "${CASE_WORK}/previous"
+[ -z "$(find "$S" -name '.kept-*')" ] || fail "after-a-cut-run: $(find "$S" -name '.kept-*') is left"
 
 echo "Without the BAM, the fuller results of five steps are in previous/, unchanged by later runs."

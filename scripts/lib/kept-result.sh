@@ -6,7 +6,7 @@
 #   (03a-03d, 04a, 04b, 08, 16b, 21, 29).
 # - keep_old_result: a finished VCF of an alternative caller (03a-03d) that
 #   OwnGenome 1.0 made.
-# - set_aside_step: run-all.sh moves the fuller files of the steps that take the
+# - set_aside_steps: run-all.sh moves the fuller files of the steps that take the
 #   reads as an extra before a run without the BAM writes poorer ones.
 #
 # The run record of 1.0 (<sample>.run) names the settings, the BAM and the
@@ -191,7 +191,8 @@ KEPT_READS="06:CLINVAR_CDNA_CHECK 12:MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHEC
 takes_reads() { [[ " ${KEPT_READS}" == *" $1:"* ]]; }
 
 # _kept_files STEP [DIR]: the finished files of these processes in the sample's
-# folder, one per line; with DIR, those in that folder beside them.
+# folder, one per line; with DIR, those in that folder beside them. KEPT_ROOT is
+# the folder Nextflow publishes to (--outdir), GENOME_DIR without it.
 _kept_files() {
   local p=" ${KEPT_READS} " f
   p=${p#* "$1":}
@@ -199,7 +200,7 @@ _kept_files() {
     $1 == "file" && $3 == s && index(procs, "," $4 ",") && index($2, "{sample}/") == 1 && $2 !~ /[*]/ {
       f = substr($2, 10); gsub(/[{]sample[}]/, id, f); print f }' "${PGP_ROOT}/assets/output_contract.tsv" \
     | while IFS= read -r f; do
-        f="${GENOME_DIR}/${SAMPLE}/${f%/*}/${2:+$2/}${f##*/}"
+        f="${KEPT_ROOT:-$GENOME_DIR}/${SAMPLE}/${f%/*}/${2:+$2/}${f##*/}"
         [ ! -s "$f" ] || printf '%s\n' "$f"
       done
 }
@@ -225,15 +226,53 @@ made_with_reads() {
     END { print (r[s] != "ok" ? "unknown" : none ? "no" : r["16"] == "ok" || r["16b"] == "ok" ? "yes" : "unknown") }'
 }
 
-# set_aside_step STEP RECORD: move the files of STEP into previous/ beside them,
-# when they were made with the reads. When nobody can tell, only while
-# previous/ has none of them, so a run without the BAM never replaces the
-# fuller files there with poorer ones; ASIDE_UNSURE then names the step, and
-# the run says so. True when it moved them. A symbolic link becomes a copy,
-# because its target can go with Nextflow's work folder; a hard link holds the
-# content itself.
-set_aside_step() {
-  local f files=() old=() dir
+# _kept_copy FILE NEW: NEW becomes a copy of FILE, whole or not at all. A symbolic link becomes a copy of its content,
+# because its target can go with Nextflow's work folder.
+_kept_copy() { cp -pL "$1" "${2%/*}/.kept-part" && mv -f "${2%/*}/.kept-part" "$2"; }
+
+# _kept_dir STEP: the folder of the files of STEP.
+_kept_dir() {
+  local p=" ${KEPT_READS} " d
+  p=${p#* "$1":}
+  d=$(awk -F'\t' -v s="$1" -v procs=",${p%% *}," '
+    $1 == "file" && $3 == s && index(procs, "," $4 ",") && index($2, "{sample}/") == 1 && $2 !~ /[*]/ {
+      f = substr($2, 10); sub("/[^/]*$", "", f); print f; exit }' "${PGP_ROOT}/assets/output_contract.tsv")
+  printf '%s\n' "${KEPT_ROOT:-$GENOME_DIR}/${SAMPLE}/${d}"
+}
+
+# _kept_finish STEP: the full set in previous/.kept-STEP/ takes the place of what previous/ holds, and the same files
+# leave the step's folder. The set stays whole until all of this is done, so a run cut here does it once more.
+_kept_finish() {
+  local dir f set
+  dir=$(_kept_dir "$1"); set="${dir}/previous/.kept-$1"
+  while IFS= read -r f; do
+    [ -e "${set}/${f##*/}" ] || rm -f "${f:?}" || return 1
+  done < <(_kept_files "$1" previous)
+  for f in "$set"/*; do
+    _kept_copy "$f" "${dir}/previous/${f##*/}" || return 1
+    # A file with that name and other content was made after the run that was cut: it stays.
+    if cmp -s "$f" "${dir}/${f##*/}"; then rm -f "${dir:?}/${f##*/}" || return 1; fi
+  done
+  mv "$set" "${set}.part" && rm -rf "${set:?}.part"
+}
+
+# finish_kept: end what a run that was cut had begun, for every step. A set that is not whole (.part) holds only
+# copies: every file is still where it was.
+finish_kept() {
+  local s dir
+  for s in $KEPT_READS; do
+    s=${s%%:*}; dir=$(_kept_dir "$s")
+    rm -rf "${dir:?}/previous/.kept-${s}.part" "${dir:?}/previous/.kept-part" "${dir:?}/.kept-part" || return 1
+    [ ! -e "${dir}/previous/.kept-${s}" ] || _kept_finish "$s" || return 1
+  done
+}
+
+# _kept_save STEP RECORD: copy the files of STEP to previous/.kept-STEP.part/, when they were made with the reads.
+# When nobody can tell, only while previous/ has none of them, so a run without the BAM never replaces the fuller files
+# there with poorer ones; ASIDE_UNSURE then names the step, and the run says so. 0 when they are copied, 1 when there
+# is nothing to keep, 2 when it failed. It changes no file that was there.
+_kept_save() {
+  local f files=() old=() set unsure="" same=1
   while IFS= read -r f; do files+=("$f"); done < <(_kept_files "$1")
   while IFS= read -r f; do old+=("$f"); done < <(_kept_files "$1" previous)
   [ ${#files[@]} -gt 0 ] || return 1
@@ -241,25 +280,52 @@ set_aside_step() {
     yes) ;;
     unknown)
       [ ${#old[@]} -eq 0 ] || return 1
-      ASIDE_UNSURE+=" $1"
+      unsure=" $1"
       ;;
     *) return 1 ;;
   esac
-  dir="${files[0]%/*}/previous"
-  mkdir -p "$dir" || return 1
-  [ ${#old[@]} -eq 0 ] || rm -f "${old[@]}"
-  for f in "${files[@]}"; do
-    if [ -L "$f" ]; then cp -pL "$f" "${dir}/" && rm -f "$f"; else mv -f "$f" "${dir}/"; fi || return 1
+  # A run cut while it put the files back (put_back) leaves some of them here and all of them in previous/.
+  for f in "${files[@]}"; do cmp -s "$f" "${f%/*}/previous/${f##*/}" || same=""; done
+  [ -z "$same" ] || files=("${old[@]}")
+  set="$(_kept_dir "$1")/previous/.kept-$1.part"
+  mkdir -p "$set" || return 2
+  for f in "${files[@]}"; do _kept_copy "$f" "${set}/${f##*/}" || return 2; done
+  ASIDE_UNSURE+=$unsure
+}
+
+# set_aside_steps RECORD STEP...: move the files of these steps that were made with the reads (_kept_save) into
+# previous/ beside them. ASIDE gets the steps it moved. What previous/ held goes only once the new files of every step
+# are copied. False, with the reason, when it could not: no file is lost then, and Nextflow must not start.
+set_aside_steps() {
+  local record=$1 n rc failed=""
+  shift
+  ASIDE=() ASIDE_UNSURE=""
+  for n in "$@"; do
+    rc=0; _kept_save "$n" "$record" || rc=$?
+    case "$rc" in 0) ASIDE+=("$n") ;; 1) ;; *) failed=$n; break ;; esac
   done
+  if [ -z "$failed" ]; then
+    for n in ${ASIDE[@]+"${ASIDE[@]}"}; do
+      if ! mv "$(_kept_dir "$n")/previous/.kept-${n}.part" "$(_kept_dir "$n")/previous/.kept-${n}" || ! _kept_finish "$n"; then failed=$n; break; fi
+    done
+    [ -n "$failed" ] || return 0
+    for n in "${ASIDE[@]}"; do put_back "$n" || true; done
+  else
+    for n in "$@"; do rm -rf "$(_kept_dir "$n")/previous/.kept-${n:?}.part" || true; done
+  fi
+  echo "ERROR: step ${failed}: the results made with the reads could not be kept in $(_kept_dir "$failed")/previous/ (see above). This run has no BAM and would write over them, so Nextflow was not started. Make that folder writable, or free some space, then run the same command." >&2
+  return 1
 }
 
 # put_back STEP: after a run in which STEP wrote nothing, its files come back
-# from previous/. True when they did.
+# from previous/. True when they did. They leave previous/ once all are back.
 put_back() {
-  local f back=1
+  local f files=()
   [ -z "$(_kept_files "$1")" ] || return 1
-  while IFS= read -r f; do mv -f "$f" "${f%/previous/*}/" && back=0; done < <(_kept_files "$1" previous)
-  return "$back"
+  while IFS= read -r f; do files+=("$f"); done < <(_kept_files "$1" previous)
+  [ ${#files[@]} -gt 0 ] || return 1
+  for f in "${files[@]}"; do _kept_copy "$f" "${f%/previous/*}/${f##*/}" || return 1; done
+  rm -f "${files[@]:?}"
 }
 
 # previous_of_step STEP: the folder with the files of an earlier run.

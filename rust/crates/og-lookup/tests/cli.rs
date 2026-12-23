@@ -1418,6 +1418,17 @@ fn an_apoe_answer_opens_with_the_warning_and_gives_the_apoe_line() {
             "{query}: {pair}"
         );
     }
+    // A summary saved before the note named the limit: the line gets it once, as in the reports.
+    let limit = og_lookup::names::ODDS_RATIO_LIMIT;
+    let saved = std::fs::read_to_string(&s).unwrap();
+    let old = saved.replace(" not a lifetime risk.", " Odds ratios of studies.");
+    assert_ne!(old, saved);
+    for (summary, times) in [(&old, 1), (&saved, 0)] {
+        std::fs::write(&s, summary).unwrap();
+        let (rc, out) = report("site", "rs7412", "chr19", 44_908_822, 44_908_822, &files);
+        assert_eq!((rc, out.matches(limit).count()), (0, times), "{out}");
+        assert_eq!(out.matches("not a lifetime risk").count(), 1, "{out}");
+    }
     // Another gene on the same chromosome gets no APOE warning.
     let (rc, out) = report("gene", "GENEZ", "chr19", 44_000_000, 44_000_100, &files);
     assert_eq!(rc, 0);

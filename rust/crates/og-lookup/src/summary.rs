@@ -7,6 +7,7 @@ use crate::Error;
 use pycompat::json::{JsonError, Value};
 use pycompat::text;
 use pycompat::value::{py_str, truthy};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// Keys of a summary entry that name a gene. "locus" is how the repeat
@@ -115,6 +116,57 @@ fn apoe_pair(obj: &Value) -> Option<Vec<&str>> {
             Some(r.split('+').collect())
         }
         _ => None,
+    }
+}
+
+/// The limit of the APOE genotype line's odds ratios. Summaries saved before
+/// 2026-11-21 hold the older built-in note, which names the studies but not
+/// this limit, so the reports and the live results add it to a note that
+/// lacks it.
+pub const ODDS_RATIO_LIMIT: &str =
+    "These odds ratios come from case-control studies: they are not a lifetime risk.";
+
+/// A row's text field, "" when it has none.
+pub fn text_field<'a>(r: &'a Value, key: &str) -> &'a str {
+    match r {
+        Value::Object(o) => match o.get(key) {
+            Some(Value::Str(text)) => text.trim(),
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+/// The note to show for an APOE row; None when there is none. The genotype
+/// line (both sites read together, an `rsid` with a `+`) whose reading or
+/// note gives odds ratios always says they are not a lifetime risk: a note
+/// saved without that limit gets [`ODDS_RATIO_LIMIT`]. Other rows keep
+/// their saved note.
+pub fn shown_note(r: &Value) -> Option<String> {
+    let saved = text_field(r, "note");
+    let odds = |text: &str| text.to_lowercase().contains("odds");
+    if text_field(r, "rsid").contains('+')
+        && (odds(text_field(r, "reading")) || odds(saved))
+        && !saved.contains("not a lifetime risk")
+    {
+        return Some(if saved.is_empty() {
+            ODDS_RATIO_LIMIT.to_owned()
+        } else {
+            format!("{saved} {ODDS_RATIO_LIMIT}")
+        });
+    }
+    (!saved.is_empty()).then(|| saved.to_owned())
+}
+
+/// The row with the note [`shown_note`] gives.
+pub fn with_shown_note(r: &Value) -> Cow<'_, Value> {
+    match (r, shown_note(r)) {
+        (Value::Object(o), Some(note)) if note != text_field(r, "note") => {
+            let mut o = o.clone();
+            o.insert("note".to_owned(), Value::Str(note));
+            Cow::Owned(Value::Object(o))
+        }
+        _ => Cow::Borrowed(r),
     }
 }
 
@@ -383,7 +435,7 @@ pub fn lines(
                 } else {
                     300
                 };
-                out.push(format!("    - {}", flat(h, limit)));
+                out.push(format!("    - {}", flat(&with_shown_note(h), limit)));
             }
         }
         if hits.len() > 20 {
