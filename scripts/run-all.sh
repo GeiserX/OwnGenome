@@ -875,10 +875,43 @@ rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/dev/null || true; }
 # A copied result has its work file's mode. New tasks set it (nextflow.config); a cached task of an earlier version does not. Links are skipped: the file behind one can be yours.
 # Only this user's files in the folders of tasks are changed (two hex characters, then 30, with Nextflow's script inside): -w can be a folder with other files in it.
-if [[ " ${NF[*]} ${NFO[*]-} " != *" --publish_dir_mode "*link* ]]; then
+# As in Nextflow, the last --publish_dir_mode counts. A task's file that an earlier run published by link is one file with
+# the result: it is replaced by a private copy with the same time, so -resume still knows it and the other link keeps its
+# rights. An aligned BAM or CRAM in the results gets no copy (Nextflow does not publish it again while size and time are the
+# same) and is never changed, because it can be your own file: a warning says how to close it.
+mode=copy prev=""
+for a in ${NF[@]+"${NF[@]}"} ${NFO[@]+"${NFO[@]}"}; do
+  case "$a" in --publish_dir_mode=*) mode=${a#*=} ;; esac
+  [ "$prev" != --publish_dir_mode ] || mode=$a
+  prev=$a
+done
+inode() { stat -c '%d:%i' "$1" 2>/dev/null || stat -f '%d:%i' "$1" 2>/dev/null || true; }
+if [[ "$mode" != *link ]]; then
+  declare -A linked=() whole=()   # this user's results with a second name, by inode
+  for r in "$S" "$SF_DIR"; do
+    for p in "$r"/*; do
+      [ "${p##*/}" != nextflow ] || continue
+      while IFS= read -r -d '' f; do
+        i=$(inode "$f"); [ -n "$i" ] || continue
+        case "$f" in "$r"/aligned/*.bam|"$r"/aligned/*.cram) whole[$i]=$f ;; *) linked[$i]=1 ;; esac
+      done < <(find -H "$p" -type f -links +1 -user "$(id -u)" -print0 2>/dev/null)
+    done
+  done
   for d in "$WD"/[0-9a-f][0-9a-f]/*/; do
-    d=${d%/}; [[ "${d##*/}" =~ ^[0-9a-f]{30}$ && ! -L "$d" && -f "${d}/.command.run" ]] || continue
+    d=${d%/}; [[ "${d##*/}" =~ ^[0-9a-f]{30}$ && ! -L "$d" && ! -L "${d%/*}" && -f "${d}/.command.run" ]] || continue
     find "$d" -user "$(id -u)" "(" -type d -o -type f -links 1 ")" -exec chmod go-rwx {} + 2>/dev/null || true
+    [ $((${#linked[@]} + ${#whole[@]})) -gt 0 ] || continue
+    while IFS= read -r -d '' f; do
+      i=$(inode "$f"); [ -n "$i" ] || continue
+      if [ -n "${whole[$i]+x}" ]; then
+        [ -z "${whole[$i]}" ] || printf 'WARNING: the rights of %s let other users read it. Nothing was changed. To close it: chmod go-rwx %q\n' "${whole[$i]}" "${whole[$i]}" >&2
+        whole[$i]=""; continue
+      fi
+      [ -n "${linked[$i]:-}" ] || continue
+      t=""
+      { t=$(mktemp "${d}/.private-copy.XXXXXXXX") && cp -p "$f" "$t" && chmod go-rwx "$t" && mv -f "$t" "$f"; } \
+        || { [ -z "$t" ] || rm -f "$t"; echo "WARNING: could not make a private copy of ${f}: its result keeps the rights it has now" >&2; }
+    done < <(find "$d" -user "$(id -u)" -type f -links +1 "(" -perm -040 -o -perm -004 ")" -print0 2>/dev/null)
   done
 fi
 # -ansi-log false: Nextflow is in the background of the terminal (run_nextflow gives it its own process group). Its

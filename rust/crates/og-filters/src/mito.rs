@@ -22,9 +22,9 @@
 //! reads or more at every named position. Anything else that makes the answer
 //! unsure holds every call back, with a line saying why ([`Held`]), except a
 //! named allele with an increased risk that nothing at its own site
-//! contradicts. A filtered change to a base PharmCAT does not name is no
-//! contradiction when its AF is known and below the floor. At the floor or
-//! above, without an AF, or with an unknown status of its own, it is.
+//! contradicts. A change to a base PharmCAT does not name is no contradiction
+//! when its AF is known and below the floor, whether it was filtered or its
+//! status is unknown. At the floor or above, or without an AF, it is.
 //!
 //! An increased-risk allele held back by its own site is not left as a bare
 //! No Result: PharmCAT gets a line with no allele, whose phenotype is the
