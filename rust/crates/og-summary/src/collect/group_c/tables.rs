@@ -52,7 +52,7 @@ fn picture(f: Option<Found>, limit: u64) -> Result<Value, String> {
 
 pub fn couple(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("couple/{}_couple_carrier.tsv", c.s())) else {
-        return Ok(None);
+        return c.refused_family("couple", &format!("{}_couple_carrier.tsv", c.s()));
     };
     let t = table(&p.path, true)?;
     let need = [

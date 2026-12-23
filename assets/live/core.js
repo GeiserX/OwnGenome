@@ -612,7 +612,7 @@
     // A couple with a gated partner keeps its names and whether it was screened; its screen is that partner's data.
     f.state.couples = (raw.state.couples || []).map(function (c) {
       if (!gated(c.a) && !gated(c.b)) { return copy(c); }
-      return c.screened ? { a: c.a, b: c.b, closed: true } : { a: c.a, b: c.b, report: null, table: null, screened: false, shared: 0, x_linked: 0 };
+      return c.screened ? { a: c.a, b: c.b, closed: true } : { a: c.a, b: c.b, report: null, table: null, screened: false, held: c.held, shared: 0, x_linked: 0 };
     });
     // The parents' own items stay: the plan rows that name no gated child, and the couple reports of couples with
     // no gated partner. Any other report of the family folder may hold a child's data and stays out.
@@ -624,7 +624,7 @@
     f.ibd_pairs = copy((raw.ibd_pairs || []).filter(free));
     // Whether step 38's check refused the family concerns every member: it stays. A gated child's own row does not.
     var chk = raw.state.check;
-    f.state.check = chk ? { refused: chk.refused, sex: chk.sex ? copy(chk.sex.filter(function (r) { return !gated(r.sample); })) : null } : null;
+    f.state.check = chk ? { state: chk.state, refused: chk.refused, unreadable: chk.unreadable, sex: chk.sex ? copy(chk.sex.filter(function (r) { return !gated(r.sample); })) : null } : null;
     f.couples = {};
     Object.keys(raw.couples || {}).forEach(function (key) { if (!key.split(' ').some(gated)) { f.couples[key] = copy(raw.couples[key]); } });
     ['segments', 'trio_status', 'trio_files', 'trio_file_state'].forEach(function (key) {

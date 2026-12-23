@@ -916,6 +916,7 @@ fn check_keeps_the_sex_verdicts_of_a_refused_family() {
             &d.j("sex.tsv"),
         ])
     };
+    let mark = og_pedigree::run_mark::of_members(&members).unwrap();
     let (rc, out) = check(&[("kid", MALE), ("dad", FEMALE), ("mum", MALE)]);
     assert!(rc == 1, "a parent swap stops the check (exit {rc}): {out}");
     let verdicts: Vec<String> = tsv(&d.j("rel.tsv"))
@@ -929,19 +930,23 @@ fn check_keeps_the_sex_verdicts_of_a_refused_family() {
     );
     assert_eq!(
         read(&d.j("sex.tsv")),
-        "sample\tverdict\treason\n\
-         dad\tmismatch\tdeclared male, but the reads look female\n\
-         kid\tok\tmale, as declared\n\
-         mum\tmismatch\tdeclared female, but the reads look male\n"
+        format!(
+            "sample\tverdict\treason\trun\n\
+         dad\tmismatch\tdeclared male, but the reads look female\t{mark}\n\
+         kid\tok\tmale, as declared\t{mark}\n\
+         mum\tmismatch\tdeclared female, but the reads look male\t{mark}\n"
+        )
     );
     let (rc, out) = check(&[("kid", MALE), ("dad", MALE), ("mum", FEMALE)]);
     assert!(rc == 0, "(exit {rc}) {out}");
     assert_eq!(
         read(&d.j("sex.tsv")),
-        "sample\tverdict\treason\n\
-         dad\tok\tmale, as declared\n\
-         kid\tok\tmale, as declared\n\
-         mum\tok\tfemale, as declared\n"
+        format!(
+            "sample\tverdict\treason\trun\n\
+         dad\tok\tmale, as declared\t{mark}\n\
+         kid\tok\tmale, as declared\t{mark}\n\
+         mum\tok\tfemale, as declared\t{mark}\n"
+        )
     );
 }
 

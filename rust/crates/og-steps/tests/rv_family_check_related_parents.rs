@@ -334,7 +334,7 @@ fn a_family_without_related_parents_is_judged_as_before() {
     let (code, err, table) = check("outbred-ok", OUTBRED, &[("gf", "kid", 0.353, 500)]);
     assert_eq!((code, err.as_str()), (0, ""), "{table}");
     assert!(
-        table.contains("\tok\tsecond degree, as declared\n"),
+        table.contains("\tok\tsecond degree, as declared\t"),
         "{table}"
     );
 }

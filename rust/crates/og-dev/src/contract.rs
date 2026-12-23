@@ -213,14 +213,15 @@ fn read_contract(path: &str) -> Result<Vec<Row>, String> {
     if !header {
         return Err(format!("{path}: no header line"));
     }
-    let mut seen: HashMap<(Kind, &str, &str), usize> = HashMap::new();
+    let mut seen: HashMap<(Kind, &str, &str, &str), usize> = HashMap::new();
     for r in &rows {
-        let legs = if r.kind == Kind::File {
-            r.legs.as_str()
+        // Two processes can publish one file, each in its own case: a row for each.
+        let (legs, process) = if r.kind == Kind::File {
+            (r.legs.as_str(), r.process.as_str())
         } else {
-            ""
+            ("", "")
         };
-        if let Some(first) = seen.insert((r.kind, &r.name, legs), r.line) {
+        if let Some(first) = seen.insert((r.kind, &r.name, legs, process), r.line) {
             return Err(format!(
                 "{path}:{}: {} {} is listed twice (line {first})",
                 r.line,

@@ -38,6 +38,11 @@
 //!     the folder holds no pedigree that names anyone.
 //! ```
 //!
+//! A verdict of the relationship check is shown only when it belongs to the
+//! `members.tsv` beside it ([`og_pedigree::run_mark`]). Without one that
+//! does, and after a refusal, no family result is shown or served: it is
+//! from an earlier run, or nothing says which run it is from.
+//!
 //! It computes nothing about genetics: it reads the files the steps wrote,
 //! counts their rows and draws the pedigree the file declares. A file of
 //! the family folder that links out of it is never read, and the page never
@@ -52,6 +57,7 @@ use std::time::SystemTime;
 use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
 use og_pedigree::layout::{self, People};
+use og_pedigree::run_mark;
 use pycompat::json::{Dump, Value, dumps, loads};
 use pycompat::value::{get, py_str, truthy};
 
@@ -387,13 +393,32 @@ pub fn couple_names(people: &People) -> Vec<(String, String, String)> {
 /// The file names of the family folder the page may open: those that are
 /// there, inside the folder.
 pub fn served_files(d: &Path, people: &People) -> Vec<String> {
+    // a file of the check that cannot be read vouches for nothing
+    served(d, people, &Verdict::of(d).unwrap_or_default())
+}
+
+fn served(d: &Path, people: &People, verdict: &Verdict) -> Vec<String> {
     let opted_out = opted_out_members(d, people);
     let mut names: Vec<String> = FIXED.iter().map(|f| (*f).to_owned()).collect();
+    names.retain(|name| match name.as_str() {
+        "relationships.tsv" => matches!(
+            verdict.check,
+            Check::Refused | Check::Passed | Check::Unreadable
+        ),
+        "family_report.md" => verdict.report,
+        "ibd_report.md" | "ibd_pairs.tsv" => verdict.ibd(),
+        _ => true,
+    });
     if !opted_out.is_empty() {
         names.retain(|name| name != "family_report.md");
     }
-    names.extend(people.keys().map(|s| format!("{s}_segments.svg")));
+    if verdict.results() {
+        names.extend(people.keys().map(|s| format!("{s}_segments.svg")));
+    }
     for (a, b, base) in couple_names(people) {
+        if verdict.check == Check::Refused {
+            break;
+        }
         if opted_out.contains(&a) || opted_out.contains(&b) {
             continue;
         }
@@ -449,26 +474,157 @@ fn people_rows(people: &People) -> Vec<Value> {
         .collect()
 }
 
-/// What step 38's relationship check said: `refused` when a pair or a
-/// member's sex disagrees with the pedigree. The step stops there, so any
-/// other result in the folder is from an earlier run. `sex` holds the members
+/// What the relationship check of the family's current run said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Check {
+    /// No table of the check is here, nor a report it stands before.
+    #[default]
+    NotRun,
+    /// What is here is from an earlier run, or from a version that did not
+    /// say which run: neither a match nor a mismatch.
+    Again,
+    /// A pair or a member's sex disagrees with the pedigree.
+    Refused,
+    /// No pair disagrees, and `sex_check.tsv` is there but cannot be read.
+    Unreadable,
+    /// Nothing disagrees.
+    Passed,
+}
+
+impl Check {
+    fn word(self) -> &'static str {
+        match self {
+            Check::NotRun => "not_run",
+            Check::Again => "again",
+            Check::Refused => "refused",
+            Check::Unreadable => "unreadable",
+            Check::Passed => "passed",
+        }
+    }
+}
+
+/// The check's outcome and its rows, and which reports are the current
+/// run's.
+#[derive(Debug, Default)]
+struct Verdict {
+    check: Check,
+    /// `relationships.tsv`; empty unless it is the current run's.
+    pairs: Vec<Row>,
+    /// `sex_check.tsv`; empty unless it is the current run's.
+    sex: Vec<Row>,
+    report: bool,
+    ibd_report: bool,
+    /// The first of `sex_check.tsv` and the two reports that is there but
+    /// cannot be read. Only what rests on it is left out of the page.
+    unreadable: Option<&'static str>,
+}
+
+impl Verdict {
+    fn of(d: &Path) -> Result<Verdict, Unreadable> {
+        let here = |f: &str| file_state(d, f) == "here";
+        let mark = if here("members.tsv") {
+            Some(run_mark::of_members(d.join("members.tsv")).map_err(|e| Unreadable::of(&e))?)
+        } else {
+            None
+        };
+        let sex = read_tsv(&d.join("sex_check.tsv"));
+        let no_sex = sex.is_err();
+        let mut unreadable = no_sex.then_some("sex_check.tsv");
+        let mut marked = |f: &'static str| {
+            if !here(f) {
+                return false;
+            }
+            let Ok(text) = fs::read(d.join(f)) else {
+                unreadable.get_or_insert(f);
+                return false;
+            };
+            let text = String::from_utf8_lossy(&text);
+            mark.is_some() && run_mark::of_report(&text) == mark.as_deref()
+        };
+        let (report, ibd_report) = (marked("family_report.md"), marked("ibd_report.md"));
+        let mut v = Verdict {
+            pairs: read_tsv(&d.join("relationships.tsv"))?,
+            sex: sex.unwrap_or_default(),
+            report,
+            ibd_report,
+            unreadable,
+            ..Verdict::default()
+        };
+        if v.pairs.is_empty() && v.sex.is_empty() {
+            if no_sex {
+                v.check = Check::Unreadable;
+                return Ok(v);
+            }
+            if ["family_report.md", "ibd_report.md", "de_novo.tsv"]
+                .iter()
+                .any(|f| here(f))
+            {
+                v.check = Check::Again;
+            }
+            return Ok(v);
+        }
+        let current = |r: &Row| mark.is_some() && cell(r, run_mark::COLUMN) == mark.as_deref();
+        if !v.pairs.iter().chain(&v.sex).all(current) {
+            v.check = Check::Again;
+            v.pairs.clear();
+            v.sex.clear();
+        } else if v
+            .pairs
+            .iter()
+            .chain(&v.sex)
+            .any(|r| cell(r, "verdict") == Some("mismatch"))
+        {
+            v.check = Check::Refused;
+        } else if no_sex {
+            v.check = Check::Unreadable;
+        } else {
+            v.check = Check::Passed;
+        }
+        Ok(v)
+    }
+
+    /// Whether the family report's tables and maps are the current run's.
+    fn results(&self) -> bool {
+        self.check == Check::Passed && self.report
+    }
+
+    /// Whether the shared segments are the current run's.
+    fn ibd(&self) -> bool {
+        self.check == Check::Passed && self.ibd_report
+    }
+
+    /// Why no family result is shown.
+    fn why(&self) -> &'static str {
+        match self.check {
+            Check::NotRun => "the family analysis (step 38) has not run",
+            Check::Again => "the relationship check must be run again (step 38)",
+            Check::Refused => "the relationship check refused this family (step 38)",
+            Check::Unreadable => "sex_check.tsv of the relationship check cannot be read (step 38)",
+            Check::Passed if self.unreadable.is_some() => {
+                "a report of the family analysis cannot be read (step 38)"
+            }
+            Check::Passed => "the family analysis stopped after its check: run it again (step 38)",
+        }
+    }
+}
+
+/// What step 38's relationship check said, as state.json has it: `state`
+/// ([`Check::word`]), `refused` when a pair or a
+/// member's sex disagrees with the pedigree. `sex` holds the members
 /// of `sex_check.tsv` whose sex disagrees or could not be checked (empty when
 /// every one matches: no word here reads as an all-clear), null without one: older versions, whose check read only
-/// the pairs or kept no word of the sexes.
-fn check_outcome(d: &Path) -> Result<Value, Unreadable> {
-    let pairs = read_tsv(&d.join("relationships.tsv"))?;
-    let sex = read_tsv(&d.join("sex_check.tsv"))?;
-    let refused = pairs
-        .iter()
-        .chain(&sex)
-        .any(|r| cell(r, "verdict") == Some("mismatch"));
+/// the pairs or kept no word of the sexes. `unreadable` is there only when a
+/// file of the check cannot be read, and names it.
+fn check_outcome(verdict: &Verdict) -> Value {
+    let sex = &verdict.sex;
     let rows = sex
         .iter()
         .filter(|r| cell(r, "verdict") != Some("ok"))
         .map(|r| keep(r, &SEX_KEYS))
         .collect();
-    Ok(obj([
-        ("refused", Value::Bool(refused)),
+    let mut out = obj([
+        ("state", s(verdict.check.word())),
+        ("refused", Value::Bool(verdict.check == Check::Refused)),
         (
             "sex",
             if sex.is_empty() {
@@ -477,7 +633,11 @@ fn check_outcome(d: &Path) -> Result<Value, Unreadable> {
                 Value::Array(rows)
             },
         ),
-    ]))
+    ]);
+    if let Some(f) = verdict.unreadable {
+        as_obj(&mut out).insert("unreadable".into(), s(f));
+    }
+    out
 }
 
 /// state.json's `plugins.family` on the family's page.
@@ -494,7 +654,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ]));
         }
     };
-    let files = served_files(d, &people);
+    let verdict = Verdict::of(d)?;
+    let files = served(d, &people, &verdict);
     let opted_out = opted_out_members(d, &people);
     let url = format!("/family/{name}/");
     let link = |f: &str| {
@@ -516,7 +677,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ])
         })
         .collect();
-    let rel = read_tsv(&d.join("relationships.tsv"))?
+    let rel = verdict
+        .pairs
         .iter()
         .map(|r| {
             obj([
@@ -528,8 +690,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ])
         })
         .collect();
-    let check = check_outcome(d)?;
-    let ibd = read_tsv(&d.join("ibd_pairs.tsv"))?
+    let check = check_outcome(&verdict);
+    let ibd = ibd_rows(d, &verdict)?
         .iter()
         .map(|r| {
             obj([
@@ -543,7 +705,13 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         .collect();
     let mut couples = Vec::new();
     for (a, b, base) in couple_names(&people) {
-        let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
+        // after a refusal the samples may be swapped: no couple screen is shown
+        let held = verdict.check == Check::Refused;
+        let rows = if held {
+            Vec::new()
+        } else {
+            couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?
+        };
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
         couples.push(obj([
@@ -553,8 +721,12 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ("table", link(&format!("{base}.tsv"))),
             (
                 "screened",
-                Value::Bool(!rows.is_empty() || (is_file(&d.join(&md)) && inside(&d.join(&md), d))),
+                Value::Bool(
+                    !held
+                        && (!rows.is_empty() || (is_file(&d.join(&md)) && inside(&d.join(&md), d))),
+                ),
             ),
+            ("held", Value::Bool(held)),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
         ]));
@@ -589,6 +761,15 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         ("reports", Value::Array(reports)),
         ("files", Value::Array(files.iter().map(|f| s(f)).collect())),
     ]))
+}
+
+/// `ibd_pairs.tsv`; none unless it is the current run's.
+fn ibd_rows(d: &Path, verdict: &Verdict) -> Result<Vec<Row>, Unreadable> {
+    if verdict.ibd() {
+        read_tsv(&d.join("ibd_pairs.tsv"))
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 /// The pedigree drawing's geometry as data, so the page draws each person
@@ -677,21 +858,16 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
     let opted_out = opted_out_members(d, &people);
     let o = as_obj(&mut out);
     o.insert("layout".into(), layout_value(&people));
-    let rows = |f: &str, keys: &[&str]| -> Result<Value, Unreadable> {
-        Ok(Value::Array(
-            read_tsv(&d.join(f))?
-                .iter()
-                .map(|r| keep(r, keys))
-                .collect(),
-        ))
-    };
-    o.insert(
-        "relationships".into(),
-        rows("relationships.tsv", &REL_KEYS)?,
-    );
-    o.insert("ibd_pairs".into(), rows("ibd_pairs.tsv", &IBD_KEYS)?);
+    let verdict = Verdict::of(d)?;
+    let rows =
+        |rows: &[Row], keys: &[&str]| Value::Array(rows.iter().map(|r| keep(r, keys)).collect());
+    o.insert("relationships".into(), rows(&verdict.pairs, &REL_KEYS));
+    o.insert("ibd_pairs".into(), rows(&ibd_rows(d, &verdict)?, &IBD_KEYS));
     let mut couples = IndexMap::new();
     for (a, b, base) in couple_names(&people) {
+        if verdict.check == Check::Refused {
+            break;
+        }
         let mut rs = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
         rs.sort_by_key(|r| match cell(r, "result") {
             Some("shared") => 0,
@@ -705,7 +881,7 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
         );
     }
     o.insert("couples".into(), Value::Object(couples));
-    for (k, v) in child_depth(d, &people)? {
+    for (k, v) in child_depth(d, &people, &verdict)? {
         o.insert(k, v);
     }
     o.insert(
@@ -743,13 +919,25 @@ pub fn file_state(d: &Path, f: &str) -> &'static str {
 
 /// Each child's stretches (step 38's `<child>_segments.tsv`) and the trio
 /// tables, as the steps wrote them: the compound-het pairs in trans first.
-fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unreadable> {
+/// None of them unless they are the current run's.
+fn child_depth(
+    d: &Path,
+    people: &People,
+    verdict: &Verdict,
+) -> Result<Vec<(String, Value)>, Unreadable> {
+    let table = |f: &str| {
+        if verdict.results() {
+            read_tsv(&d.join(f))
+        } else {
+            Ok(Vec::new())
+        }
+    };
     let mut segs = IndexMap::new();
     for (c, m) in people {
         if m.father.is_none() && m.mother.is_none() {
             continue;
         }
-        let rows = read_tsv(&d.join(format!("{c}_segments.tsv")))?;
+        let rows = table(&format!("{c}_segments.tsv"))?;
         if !rows.is_empty() {
             segs.insert(
                 c.clone(),
@@ -757,8 +945,14 @@ fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unread
             );
         }
     }
-    let files: IndexMap<&str, &str> = TRIO_FILES.iter().map(|f| (*f, file_state(d, f))).collect();
-    let mut comp = read_tsv(&d.join("compound_het.tsv"))?;
+    let files: IndexMap<&str, &str> = TRIO_FILES
+        .iter()
+        .map(|f| match file_state(d, f) {
+            "here" if !verdict.results() => (*f, "earlier"),
+            state => (*f, state),
+        })
+        .collect();
+    let mut comp = table("compound_het.tsv")?;
     let opted_out = opted_out_members(d, people);
     comp.retain(|row| {
         let from_opted_out = cell(row, "child").is_some_and(|child| {
@@ -777,8 +971,8 @@ fn child_depth(d: &Path, people: &People) -> Result<Vec<(String, Value)>, Unread
         Some("in cis") => 2,
         _ => 1,
     });
-    let de_novo = read_tsv(&d.join("de_novo.tsv"))?;
-    let status = trio_status(d, people, &files)?;
+    let de_novo = table("de_novo.tsv")?;
+    let status = trio_status(d, people, &files, verdict.why())?;
     Ok(vec![
         ("segments".into(), Value::Object(segs)),
         (
@@ -828,6 +1022,7 @@ fn trio_status(
     d: &Path,
     people: &People,
     files: &IndexMap<&str, &str>,
+    earlier: &str,
 ) -> Result<Value, Unreadable> {
     let mut plan: HashMap<Option<String>, Row> = HashMap::new();
     for r in read_tsv(&d.join("family_plan.tsv"))? {
@@ -845,6 +1040,9 @@ fn trio_status(
             return format!(
                 "{f} is a link out of the family folder, so this page does not read it"
             );
+        }
+        if files[f] == "earlier" {
+            return earlier.to_owned();
         }
         let mut why = format!("{f} is not here");
         if let Some(dec) = filled(trio, "decision") {
@@ -1043,6 +1241,93 @@ pub fn with_candidates(status: &mut Value, given: &HashMap<String, Option<Given>
             ),
         };
         st.insert("compound_het".into(), new);
+    }
+}
+
+/// The people of each family under `root` that the relationship check refused.
+pub fn refused_families(root: &Path) -> Vec<People> {
+    family_dirs(root)
+        .iter()
+        .filter(|(_, d)| Verdict::of(d).is_ok_and(|v| v.check == Check::Refused))
+        .filter_map(|(_, d)| members_of(d).ok())
+        .collect()
+}
+
+/// Takes the results of the `refused` families out of a sample's summary: the
+/// couple screen with a partner of that family, and the ranking made from its
+/// joint call. The summary is from the sample's last report, which can be
+/// older than the refusal. The section says why, and so does `not_assessed`.
+pub fn hold_refused(refused: &[People], summary: &mut Value) {
+    if refused.is_empty() {
+        return;
+    }
+    fn at<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
+        path.iter()
+            .fold(v, |v, k| get(v, k).ok().flatten().unwrap_or(&Value::Null))
+    }
+    let text = |v: &Value| match v {
+        Value::Str(s) => Some(s.clone()),
+        _ => None,
+    };
+    let mut named: Vec<(&str, Vec<String>)> = Vec::new();
+    if let Value::Array(members) = at(
+        summary,
+        &["sections", "exomiser", "data", "family", "members"],
+    ) {
+        named.push((
+            "exomiser",
+            members
+                .iter()
+                .filter_map(|m| text(at(m, &["id"])))
+                .collect(),
+        ));
+    }
+    if let Some(partner) = text(at(summary, &["sections", "couple", "data", "partner"])) {
+        named.push((
+            "couple",
+            text(at(summary, &["sample"]))
+                .into_iter()
+                .chain([partner])
+                .collect(),
+        ));
+    }
+    named.retain(|(_, people)| {
+        !people.is_empty()
+            && refused
+                .iter()
+                .any(|f| people.iter().all(|p| f.contains_key(p)))
+    });
+    if named.is_empty() {
+        return;
+    }
+    let Value::Object(o) = summary else { return };
+    let mut lines = Vec::new();
+    if let Some(Value::Object(sections)) = o.get_mut("sections") {
+        for (key, _) in &named {
+            let Some(Value::Object(sec)) = sections.get_mut(*key) else {
+                continue;
+            };
+            let title = sec
+                .get("title")
+                .and_then(text)
+                .unwrap_or_else(|| (*key).to_owned());
+            lines.push(Value::Str(format!(
+                "{title}: {}",
+                og_summary::collect::REFUSED_FAMILY
+            )));
+            for k in ["source", "file_date"] {
+                sec.insert(k.into(), Value::Null);
+            }
+            sec.insert("state".into(), s("unreadable"));
+            sec.insert("note".into(), s(og_summary::collect::REFUSED_FAMILY));
+            sec.insert("data".into(), Value::Object(IndexMap::new()));
+        }
+    }
+    match o.get_mut("not_assessed") {
+        Some(Value::Array(a)) => a.extend(lines),
+        _ => {
+            o.insert("not_assessed".into(), Value::Array(lines));
+        }
     }
 }
 

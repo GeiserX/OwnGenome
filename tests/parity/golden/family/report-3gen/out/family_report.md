@@ -53,3 +53,5 @@ For each child, the stretches of each chromosome that came from each parent, fro
 - kid: from the mother (mum): 4 stretches over 70.0 Mb; no grandparent on this side is sequenced, so the two copies of the mother are not told apart
 
 A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from.
+
+<!-- family run: 701510ef1269e77aa0df645260bd41dce427193591ebf97a456ffee512f42907 -->

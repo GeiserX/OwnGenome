@@ -11,6 +11,10 @@
 #   2b. partner_y again with a plan that cannot be written: steps 38 and 39
 #      are recorded as skipped, and the older plan, which says runs, is
 #      never acted on;
+#   2c. partner_y again with a step 38 that fails: step 39 does not start, is
+#      recorded as skipped with that reason, and the run exits 1;
+#   2d. a step 38 the plan leaves waiting has no check to wait for: step 39
+#      runs as before;
 #   3. partner_x again with the sex the file contradicts: exit 2 before
 #      nextflow starts;
 #   4. the real 39-couple.sh given the families file writes family_b's own
@@ -40,6 +44,7 @@ cp -R "${REPO_ROOT}/bin/.og" "${R}/bin/" || fail "bin/.og is missing: build og f
 for n in 38-family 39-couple; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "${CASE_WORK}/family-steps.log"\n' "${n%%-*}" > "${R}/scripts/${n}.sh"
 done
+echo "exit \"\${FAIL_STEP38:-0}\"" >> "${R}/scripts/38-family.sh"
 STEPS_LOG="${CASE_WORK}/family-steps.log"
 
 use_output_hook
@@ -121,6 +126,26 @@ status partner_y | grep $'^step\t38\tskipped (og family plan failed)$' > /dev/nu
   || fail "step 38 is not recorded as skipped after the failed plan: $(status partner_y)"
 status partner_y | grep $'^step\t39\tskipped (og family plan failed)$' > /dev/null \
   || fail "step 39 is not recorded as skipped after the failed plan: $(status partner_y)"
+
+# --- 2c. a step 38 that fails: the couple screen does not start -----------------------------
+run_rc fail38 env FAIL_STEP38=1 FAMILIES="$FAMS" "${R}/scripts/run-all.sh" partner_y female
+[ "$RC" -eq 1 ] || fail "a failed step 38 exited ${RC}, expected 1"
+[ "$(grep -c '^38 ' "$STEPS_LOG")" -eq 2 ] || fail "step 38 did not run again: $(cat "$STEPS_LOG")"
+[ "$(grep -c '^39 ' "$STEPS_LOG")" -eq 1 ] || fail "step 39 ran after a failed step 38: $(cat "$STEPS_LOG")"
+output_has fail38 '39 Couple carrier screen: skipped: step 38 failed'
+status partner_y | grep $'^step\t38\tfailed$' > /dev/null || fail "step 38 is not recorded as failed: $(status partner_y)"
+status partner_y | grep $'^step\t39\tskipped (step 38 failed' > /dev/null \
+  || fail "step 39 is not recorded as skipped after the failed step 38: $(status partner_y)"
+
+# --- 2d. step 38 waits by the plan: the couple is screened as before ---------------------------
+mv "${G}/partner_x/vcf/partner_x.g.vcf.gz.tbi" "${CASE_WORK}/kept.tbi"
+run_rc waiting env FAMILIES="$FAMS" "${R}/scripts/run-all.sh" partner_y female
+mv "${CASE_WORK}/kept.tbi" "${G}/partner_x/vcf/partner_x.g.vcf.gz.tbi"
+[ "$RC" -le 1 ] || fail "the run with a waiting step 38 exited ${RC}, expected 0 or 1"
+status partner_y | grep $'^step\t38\tskipped (waiting: partner_x has no gVCF yet' > /dev/null \
+  || fail "step 38 does not wait for partner_x: $(status partner_y)"
+status partner_y | grep $'^step\t39\tok$' > /dev/null || fail "step 39 did not run beside a waiting step 38: $(status partner_y)"
+[ "$(sed -n '4,$p' "$STEPS_LOG")" = "39 family_b ${FAMS}" ] || fail "beside a waiting step 38: $(sed -n '4,$p' "$STEPS_LOG")"
 
 # --- 3. a sex the file contradicts stops before nextflow -------------------------------------
 before=$(nf_runs)

@@ -96,10 +96,11 @@ for n in 38 39; do
   cmp -s "${F}/pedigree.tsv" "${CASE_WORK}/own-files/pedigree.tsv" || fail "step ${n} lost the user's pedigree.tsv"
 done
 
-# A full run with FAMILIES set runs both steps: one move, and none on the next run.
+# A full run with FAMILIES set: one move, and none on the next run. Step 38 stops after its joint call here, so step 39
+# does not start.
 own
 run_rc full env FAMILIES="$FAMS" "${SCRIPTS}/run-all.sh" partner_y female
-grep -qE $'^step\t39\tok$' "${G}/partner_y/logs/run_status.tsv" || fail "the full run did not run step 39: $(cat "${G}/partner_y/logs/run_status.tsv")"
+grep -qE $'^step\t39\tskipped .*step 38 failed' "${G}/partner_y/logs/run_status.tsv" || fail "the full run started step 39 after a failed step 38: $(cat "${G}/partner_y/logs/run_status.tsv")"
 kept full 1
 run_rc full-again env FAMILIES="$FAMS" "${SCRIPTS}/run-all.sh" partner_y female; kept full-again 1
 echo "Steps 38 and 39 keep the user's pedigree.tsv and families.tsv."

@@ -13,6 +13,10 @@
 //! `--sex-out` keeps these verdicts in a table of their own, written with
 //! the pairs table, also when the check exits 1.
 //!
+//! Both tables name the run they belong to ([`og_pedigree::run_mark`]).
+//! `--refused-report` is the family's report: when the check exits 1 over
+//! the data, it writes the refusal there, in place of an earlier report.
+//!
 //! `--pedigree` is for a joint call made earlier (`FAMILY_IBD_ONLY`): the
 //! check exits 1 when that pedigree no longer says what `--members`, written
 //! with the joint call, says of the sequenced members and their ancestors.
@@ -26,12 +30,14 @@ use og_pedigree::{
 };
 use pycompat::fmt::fixed;
 
+use og_pedigree::run_mark;
+
 use super::args::{Args, Kind, Spec};
 use super::{Result, print_out, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family check",
-    usage: "usage: og family check [-h] --members MEMBERS --pairs PAIRS [--samples SAMPLES] --out OUT\n                       [--sex-out SEX_OUT] [--pedigree PEDIGREE]\n",
+    usage: "usage: og family check [-h] --members MEMBERS --pairs PAIRS [--samples SAMPLES] --out OUT\n                       [--sex-out SEX_OUT] [--pedigree PEDIGREE] [--refused-report FILE]\n",
     options: &[
         ("--members", Kind::One),
         ("--pairs", Kind::One),
@@ -39,6 +45,7 @@ pub const SPEC: Spec = Spec {
         ("--out", Kind::One),
         ("--sex-out", Kind::One),
         ("--pedigree", Kind::One),
+        ("--refused-report", Kind::One),
     ],
     required: &["--members", "--pairs", "--out"],
 };
@@ -297,7 +304,7 @@ struct SexCheck {
     warn: String,
     /// The mismatches, with their likely swaps.
     bad: Vec<String>,
-    /// The rows of `--sex-out`: sample, verdict, reason.
+    /// The rows of `--sex-out`: sample, verdict, reason, run.
     table: String,
 }
 
@@ -307,6 +314,7 @@ fn sex_check(
     samples_path: &str,
     members: &Members,
     seq: &[&String],
+    mark: &str,
 ) -> std::result::Result<SexCheck, Die> {
     let mut rows = HashMap::new();
     for r in read_table(samples_path, true)? {
@@ -318,7 +326,7 @@ fn sex_check(
         let declared = members.get(x.as_str()).and_then(|m| m.sex.as_deref());
         let (v, why) = sex_verdict(rows.get(x.as_str()), declared);
         out.say.push_str(&format!("{x}: sex {v}; {why}\n"));
-        out.table.push_str(&format!("{x}\t{v}\t{why}\n"));
+        out.table.push_str(&format!("{x}\t{v}\t{why}\t{mark}\n"));
         match v {
             "ok" => {}
             "mismatch" => {
@@ -532,10 +540,29 @@ fn unmeasured(
     None
 }
 
+/// The family's report when the check refuses it: what disagrees, and
+/// nothing of an earlier run.
+fn refused_report(bad: &[String], mark: &str) -> String {
+    let mut s = String::from(
+        "# Family analysis\n\n**Refused.** The data disagree with the pedigree, so the family analysis stopped \
+         at the relationship check. It gives no result for this family.\n\n## What disagrees\n\n",
+    );
+    for b in bad {
+        s.push_str(&format!("- {b}\n"));
+    }
+    s.push_str(
+        "\nA sample swap (at the lab or in the samplesheet), or a wrong line in the pedigree. Check both, then run \
+         the family analysis again. `relationships.tsv` and `sex_check.tsv` hold every verdict.\n\n",
+    );
+    s.push_str(&run_mark::line(mark));
+    s
+}
+
 pub fn run(a: &Args) -> Result<()> {
     let members_path = a.one("--members").unwrap_or_default();
     let pairs_path = a.one("--pairs").unwrap_or_default();
     let members = read_members(members_path)?;
+    let mark = run_mark::of_members(members_path).map_err(|e| Die::io(members_path, &e))?;
     if let Some(p) = a.one("--pedigree") {
         // The rows as they are: family_rows would refuse a person who has
         // the default family name, though this family has another. A families
@@ -643,12 +670,13 @@ pub fn run(a: &Args) -> Result<()> {
                 n.to_string(),
                 v.to_owned(),
                 why,
+                mark.clone(),
             ]);
         }
     }
     let mut sex = SexCheck::default();
     if let Some(samples) = a.one("--samples").filter(|s| !s.is_empty()) {
-        sex = sex_check(samples, &members, &seq)?;
+        sex = sex_check(samples, &members, &seq, &mark)?;
         warn.push_str(&sex.warn);
         bad.append(&mut sex.bad);
     }
@@ -658,8 +686,9 @@ pub fn run(a: &Args) -> Result<()> {
     if !errors.is_empty() {
         return Err(Die::new(errors).into());
     }
-    let mut text = String::from(
-        "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0\tibs0_rate\tibs2\tsites\tverdict\treason\n",
+    let mut text = format!(
+        "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0\tibs0_rate\tibs2\tsites\tverdict\treason\t{}\n",
+        run_mark::COLUMN
     );
     for row in &out {
         text.push_str(&row.join("\t"));
@@ -670,7 +699,11 @@ pub fn run(a: &Args) -> Result<()> {
         text.as_bytes(),
     )?;
     if let Some(p) = a.one("--sex-out") {
-        let text = format!("sample\tverdict\treason\n{}", sex.table);
+        let text = format!(
+            "sample\tverdict\treason\t{}\n{}",
+            run_mark::COLUMN,
+            sex.table
+        );
         write_file(Path::new(p), text.as_bytes())?;
     }
     let mut say = String::new();
@@ -683,6 +716,9 @@ pub fn run(a: &Args) -> Result<()> {
     say.push_str(&sex.say);
     print_out(&say);
     if !bad.is_empty() {
+        if let Some(p) = a.one("--refused-report") {
+            write_file(Path::new(p), refused_report(&bad, &mark).as_bytes())?;
+        }
         let mut lines = vec!["the data disagree with the pedigree:".to_owned()];
         lines.extend(bad.iter().map(|b| format!("  {b}")));
         lines.push(

@@ -76,10 +76,27 @@ workflow FAMILY {
     ch_files   = ch_members.map { rows -> rows.collect { r -> r[1] } }
     ch_indexes = ch_members.map { rows -> rows.collect { r -> r[2] } }
 
+    // What an earlier run published is set aside before any task starts, so a
+    // run that ends early leaves none of it as its own: a refused check stops
+    // the run before GLNEXUS_VCF writes this run's family.vcf.gz. Every task
+    // publishes this run's files again, cached or not. The couple screen stays:
+    // it reads each partner's own calls.
+    def folder   = file("${params.outdir}/${params.family_name ?: 'family'}")
+    def results  = ~/(relationships|sex_check|de_novo|compound_het|trio_sites|ibd_pairs)\.tsv|(family|ibd)_report\.md|family\.(phased\.)?vcf\.gz(\.tbi)?|.+_inheritance\.tsv\.gz|.+_segments\.(tsv|svg)|.+_dnapainter\.csv/
+    def earlier  = folder.exists() && !workflow.preview ? folder.listFiles().findAll { f -> f.name ==~ results } : []
+    def previous = folder.resolve('previous')
+    if (earlier && !previous.exists() && !previous.mkdirs()) {
+        error "Cannot make the folder ${previous} for the results of an earlier run"
+    }
+    earlier.each { f -> f.moveTo(previous.resolve(f.name)) }
+
     FAMILY_PREPARE(ch_pedigree, ch_ids, ch_sexes, ch_files, ch_clinvar_ids)
     // The family's own rows (one family of a families file), for the steps after
     ch_family_ped = FAMILY_PREPARE.out.pedigree
-    GLNEXUS(ch_ids, ch_files, FAMILY_PREPARE.out.members, ch_glnexus_preset)
+    // What only waits gets a value, not the file: members.tsv and the check's
+    // tables name the run, and a new id would run the joint call again
+    ch_prepared = FAMILY_PREPARE.out.members.map { true }
+    GLNEXUS(ch_ids, ch_files, ch_prepared, ch_glnexus_preset)
     GLNEXUS_VCF(GLNEXUS.out.bcf)
     // somalier reads each member's gVCF without the records that would give
     // it reads of another ALT, in the same sorted order as ch_ids
@@ -100,7 +117,8 @@ workflow FAMILY {
     // published before it can stop the run. All that follows reads its table.
     ch_verdict_members = FAMILY_PREPARE.out.members.combine(FAMILY_CHECK.out.relationships).map { members, _rel -> members }.first()
     FAMILY_CHECK_VERDICT(ch_verdict_members, FAMILY_RELATE.out.pairs, FAMILY_RELATE.out.samples, true)
-    WHATSHAP_PED(GLNEXUS_VCF.out.vcf, FAMILY_PREPARE.out.trios, FAMILY_CHECK_VERDICT.out.relationships)
+    ch_checked = FAMILY_CHECK_VERDICT.out.relationships.map { true }
+    WHATSHAP_PED(GLNEXUS_VCF.out.vcf, FAMILY_PREPARE.out.trios, ch_checked)
 
     ch_cands   = ch_candidates.toSortedList { a, b -> a[0].id <=> b[0].id }
     ch_phased  = WHATSHAP_PED.out.vcf.map { vcf, tbi -> vcf }.ifEmpty([])
@@ -116,10 +134,10 @@ workflow FAMILY {
 
     // The shared segments: the joint call phased against the panel, then
     // hap-ibd, after the relationship check has passed.
-    FAMILY_IBD_SITES(GLNEXUS_VCF.out.vcf, ch_ibd_panel, FAMILY_CHECK_VERDICT.out.relationships)
+    FAMILY_IBD_SITES(GLNEXUS_VCF.out.vcf, ch_ibd_panel, ch_checked)
     FAMILY_IBD_PHASE(FAMILY_IBD_SITES.out.sites, ch_ibd_panel)
     FAMILY_IBD_SEGMENTS(FAMILY_IBD_PHASE.out.phased, FAMILY_IBD_SITES.out.sites, ch_ibd_panel)
-    FAMILY_IBD_REPORT(ch_family_ped, FAMILY_IBD_SITES.out.sites, FAMILY_IBD_PHASE.out.phased,
+    FAMILY_IBD_REPORT(ch_family_ped, FAMILY_PREPARE.out.members, FAMILY_IBD_SITES.out.sites, FAMILY_IBD_PHASE.out.phased,
                       FAMILY_IBD_SEGMENTS.out.segments, ch_ibd_panel)
 
     // The couple screen reads each partner's own step outputs, not the joint
@@ -131,7 +149,7 @@ workflow FAMILY {
     def benign = params.annotsv_annotations ?
         file("${params.annotsv_annotations}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/benign_Loss_SV_GRCh38.sorted.bed") : null
     COUPLE_CARRIER(
-        ch_family_ped.combine(FAMILY_CHECK_VERDICT.out.relationships).map { ped, _rel -> ped },
+        ch_family_ped.combine(ch_checked).map { ped, _checked -> ped },
         ch_ids, ch_sexes, ch_couple_outputs.collect(sort: true),
         ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
     )

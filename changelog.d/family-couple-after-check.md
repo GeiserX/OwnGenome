@@ -1,0 +1,2 @@
+- In the Nextflow pipeline, the couple carrier screen did not wait for the family's relationship check, so a run that stopped on a sample mismatch could still write a couple result. It now starts only after the check passes. A couple result of an earlier run stays in the folder.
+- `run-all.sh` with `FAMILIES` no longer starts the couple carrier screen (step 39) after a failed step 38. It records the screen as skipped with the reason. A run where step 38 does not run still starts step 39.

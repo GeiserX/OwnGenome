@@ -3,7 +3,8 @@
 //! `members.tsv` (every person of the pedigree), `family.ped` (somalier
 //! relate's pedigree: every person, the sequenced members first), `trios.ped`
 //! (WhatsHap's: the children whose two parents are sequenced) and
-//! `family_plan.tsv`.
+//! `family_plan.tsv`. `--run` gives this run an id, the last column of
+//! `members.tsv`: see [`og_pedigree::run_mark`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -18,7 +19,7 @@ use super::{Result, print_out, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family prepare",
-    usage: "usage: og family prepare [-h] --pedigree PEDIGREE [--gvcf ID=PATH] [--declared-sex ID=SEX] [--family FAMILY]\n                         [--have-clinvar [ID ...]] [--ibd-panel {yes,no}] [--pedigree-out PEDIGREE_OUT]\n                         --out-dir OUT_DIR\n",
+    usage: "usage: og family prepare [-h] --pedigree PEDIGREE [--gvcf ID=PATH] [--declared-sex ID=SEX] [--family FAMILY]\n                         [--have-clinvar [ID ...]] [--ibd-panel {yes,no}] [--pedigree-out PEDIGREE_OUT]\n                         [--run RUN] --out-dir OUT_DIR\n",
     options: &[
         ("--pedigree", Kind::One),
         ("--gvcf", Kind::Append),
@@ -27,6 +28,7 @@ pub const SPEC: Spec = Spec {
         ("--have-clinvar", Kind::Star),
         ("--ibd-panel", Kind::Choice(&["yes", "no"], "no")),
         ("--pedigree-out", Kind::One),
+        ("--run", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &["--pedigree", "--out-dir"],
@@ -64,6 +66,12 @@ pub fn run(a: &Args) -> Result<()> {
             }
             declared.insert(k.to_owned(), v);
         }
+    }
+    let run = a.one("--run");
+    if let Some(id) = run
+        && (id.is_empty() || id.chars().any(|c| c.is_whitespace() || c.is_control()))
+    {
+        return Err(Die::one("--run: the id of a run is one word").into());
     }
     let family = a.one("--family").filter(|s| !s.is_empty());
     let (name, rows) = family_rows(pedigree, family, None)?;
@@ -125,13 +133,15 @@ pub fn run(a: &Args) -> Result<()> {
 
     let mut names: Vec<&String> = members.keys().collect();
     names.sort();
-    let mut text = String::from("sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n");
+    let mut text = String::from("sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced");
+    let end = run.map_or_else(|| "\n".to_owned(), |id| format!("\t{id}\n"));
+    text.push_str(if run.is_some() { "\trun\n" } else { "\n" });
     for s in names {
         let m = &members[s];
         let o = |v: &Option<String>| v.clone().unwrap_or_default();
         let yn = |b: bool| if b { "yes" } else { "no" };
         text.push_str(&format!(
-            "{s}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{s}\t{}\t{}\t{}\t{}\t{}\t{}{end}",
             o(&m.sex),
             o(&m.father),
             o(&m.mother),

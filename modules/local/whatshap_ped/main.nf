@@ -31,7 +31,7 @@ process WHATSHAP_PED {
     input:
     tuple path(vcf), path(vcf_index)
     path(trios)
-    path(relationships)  // FAMILY_CHECK's: phasing waits for the relationship check
+    val(checked)         // phasing waits for the relationship check
 
     output:
     tuple path("family.phased.vcf.gz"), path("family.phased.vcf.gz.tbi"), emit: vcf, optional: true
