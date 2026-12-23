@@ -109,6 +109,59 @@ fn pointer(n: usize) -> String {
     )
 }
 
+/// The larger rows og cn did not report because a smaller row inside them
+/// holds the change.
+fn nested(iv: Option<&Value>) -> Result<&[Value], Malformed> {
+    let Some(iv) = iv.filter(|v| truthy(v)) else {
+        return Ok(&[]);
+    };
+    match or_empty(iv, "nested")? {
+        None => Ok(&[]),
+        Some(Value::Array(a)) => Ok(a),
+        Some(_) => Err(Malformed(format!("{PATH}.nested is not a list"))),
+    }
+}
+
+/// Why a nested row is not called, in words.
+fn nested_why(r: &Value) -> Result<String, Malformed> {
+    let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
+    let inner = f("inner")?;
+    let why = f("why")?;
+    Ok(match why.as_str() {
+        "explained_by" => format!(
+            "not called: the change in its depth is that of {inner}, a smaller region inside it, \
+             and the rest of it reads no change"
+        ),
+        // outside_<why>: the rest of it was read, but could not say.
+        _ => {
+            let rest = match why.strip_prefix("outside_").unwrap_or(&why) {
+                "between_counts" => "falls between two copy numbers".to_owned(),
+                "other_change" => "reads a change the other way".to_owned(),
+                "not_measured" => {
+                    "was not measured (an older bedcov table; run step 35 again)".to_owned()
+                }
+                other => format!("could not be assessed ({})", other.replace('_', " ")),
+            };
+            format!(
+                "not called: {inner}, a smaller region inside it, has the same change, and the \
+                 rest of it {rest}, so whether the larger region changed too is not known"
+            )
+        }
+    })
+}
+
+/// One nested row as the text report and the live page print it.
+fn nested_line(r: &Value) -> Result<String, Malformed> {
+    let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
+    Ok(format!(
+        "  {} ({}, {}): {}",
+        f("name")?,
+        f("locus")?,
+        place(r)?,
+        nested_why(r)?
+    ))
+}
+
 /// The interval table in one line: rows by status and how many changed.
 pub fn summary(iv: Option<&Value>) -> Result<String, Malformed> {
     let Some(iv) = iv.filter(|v| !matches!(v, Value::Null)) else {
@@ -298,13 +351,17 @@ pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     if n > 0 {
         out.push(format!("  {}", pointer(n)));
     }
+    for r in nested(iv)? {
+        out.push(nested_line(r)?);
+    }
     Ok(out)
 }
 
 /// The live page's lines on step 35's card. The page has no chapter to point
 /// to, so the rows about the person's own health stand here in full, each on
-/// one line with its reading, where [`lines`] has the pointer. A row that
-/// cannot be read costs that row only: one line at the end counts them.
+/// one line with its reading, where [`lines`] has the pointer. The larger
+/// rows a smaller row explains follow, as in [`lines`]. A row that cannot be
+/// read costs that row only: one line at the end counts them.
 pub fn page_lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![summary(iv)?];
     let (mut own, mut own_scored) = (Vec::new(), false);
@@ -330,6 +387,12 @@ pub fn page_lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     out.append(&mut own);
     if own_scored && !scored {
         out.push(note);
+    }
+    for r in nested(iv)? {
+        match nested_line(r) {
+            Ok(line) => out.push(line),
+            Err(_) => unread += 1,
+        }
     }
     match unread {
         0 => {}
@@ -463,12 +526,34 @@ pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
     if n > 0 {
         out.push(Line::Note(pointer(n)));
     }
+    let rows = nested(iv)?;
+    if !rows.is_empty() {
+        let mut cells = Vec::new();
+        for r in rows {
+            let f = |k: &str| need(r, k, "a nested interval row").and_then(py);
+            cells.push(vec![
+                Cell::Text(f("name")?),
+                Cell::Text(f("locus")?),
+                Cell::Text(place(r)?),
+                Cell::Text(nested_why(r)?),
+            ]);
+        }
+        out.push(Line::Table(Table {
+            head: ["Larger region", "Row", "Place", "Why"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows: cells,
+            layout: Layout::OneLine,
+            ..Table::default()
+        }));
+    }
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pycompat::json::loads;
 
     const REGION: &str = r#"{"name":"22q11.2 region","locus":"22q11.2_DGS_proximal_A-D","change":"deletion","copies":"1","expected":"2","chrom":"chr22","start":"18900000","end":"21500000"}"#;
     const AZF: &str = r#"{"name":"AZFa","locus":"AZFa","change":"deletion","copies":"0","expected":"1","chrom":"chrY","start":"12300000","end":"13000000"}"#;
@@ -550,5 +635,145 @@ mod tests {
         // Rows that are no list are not a row problem.
         let iv = pycompat::json::loads(r#"{"changes":{"a":1}}"#).unwrap();
         assert!(page_lines(Some(&iv)).is_err());
+    }
+
+    /// Every scored row is an interval row of the catalog, with scores
+    /// ClinGen's scale has, and is one of ClinGen's rows.
+    #[test]
+    fn clingen_scores_are_catalog_rows_with_known_scores() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin/cn_loci.tsv");
+        let catalog = std::fs::read_to_string(path).expect("bin/cn_loci.tsv");
+        let rows: Vec<Vec<&str>> = CLINGEN_DOSAGE
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .skip(1)
+            .map(|l| l.split('\t').collect())
+            .collect();
+        assert!(rows.len() >= 60, "{}", rows.len());
+        for c in &rows {
+            assert_eq!(c.len(), 6, "{c:?}");
+            let line = catalog
+                .lines()
+                .find(|l| l.starts_with(&format!("{}\tinterval\t", c[0])))
+                .unwrap_or_else(|| panic!("{} is no interval row", c[0]));
+            assert!(
+                line.contains("recurrent") || line.contains("ClinGen ISCA-"),
+                "{} is not a ClinGen row",
+                c[0]
+            );
+            assert!(c[1].starts_with("ISCA-"), "{c:?}");
+            assert!(
+                score_words(c[2]).is_some() && score_words(c[3]).is_some(),
+                "{c:?}"
+            );
+            assert!(matches!(c[5], "coordinates" | "name"), "{c:?}");
+        }
+        assert!(clingen("HBB_619bp_del", "deletion").is_none());
+        assert!(clingen("15q11.2_BP1-BP2", "no change").is_none());
+    }
+
+    #[test]
+    fn a_larger_row_explained_by_a_smaller_one_says_why_it_is_not_called() {
+        let iv = loads(
+            r#"{"rows": 2, "by_status": {"called": 1, "not assessed": 1},
+                "changes": [{"locus": "D-F", "name": "D-F region", "chrom": "chr22", "start": "99",
+                             "end": "200", "copies": "1", "expected": "2", "change": "deletion"}],
+                "nested": [{"locus": "D-G", "name": "D-G region (includes SMARCB1)", "chrom": "chr22",
+                            "start": "99", "end": "300", "why": "explained_by", "inner": "D-F"}]}"#,
+        )
+        .unwrap();
+        let text = lines(Some(&iv)).unwrap();
+        // The D-F deletion itself is in the Clinical chapter; this section
+        // points to it, then says why the larger row is not called.
+        assert_eq!(text[1], format!("  {}", pointer(1)));
+        assert_eq!(
+            text[2],
+            "  D-G region (includes SMARCB1) (D-G, chr22:100-300): not called: the change in its \
+             depth is that of D-F, a smaller region inside it, and the rest of it reads no change"
+        );
+        assert!(
+            !text.iter().any(|l| l.starts_with("  Deletion: D-G")),
+            "{text:?}"
+        );
+        let page = html(Some(&iv)).unwrap();
+        let tables: Vec<_> = page
+            .iter()
+            .filter_map(|l| match l {
+                Line::Table(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].head[0], "Larger region");
+    }
+
+    /// The live page prints the larger row too, and one that cannot be read
+    /// costs that row only.
+    #[test]
+    fn the_live_page_says_why_a_larger_row_is_not_called() {
+        let row = r#"{"locus": "D-G", "name": "D-G region", "chrom": "chr22", "start": "99", "end": "300", "why": "explained_by", "inner": "D-F"}"#;
+        let iv = |nested: &str| {
+            loads(&format!(
+                r#"{{"rows": 2, "by_status": {{"called": 1}}, "changes": [{REGION}], "nested": [{nested}]}}"#
+            ))
+            .unwrap()
+        };
+        let one = page_lines(Some(&iv(row))).unwrap();
+        let want = nested_line(&loads(row).unwrap()).unwrap();
+        assert_eq!(one.last(), Some(&want), "{one:?}");
+        let two = page_lines(Some(&iv(&format!(r#"{{"locus": "D-H"}}, {row}"#)))).unwrap();
+        assert!(two.contains(&want), "{two:?}");
+        assert!(
+            two.last()
+                .unwrap()
+                .contains("1 changed row could not be read"),
+            "{two:?}"
+        );
+    }
+
+    #[test]
+    fn a_larger_row_the_rest_of_which_could_not_say_names_that_reason() {
+        let iv = loads(
+            r#"{"rows": 2, "by_status": {"called": 1, "not assessed": 1},
+                "changes": [{"locus": "D-F", "name": "D-F region", "chrom": "chr22", "start": "99",
+                             "end": "200", "copies": "1", "expected": "2", "change": "deletion"}],
+                "nested": [{"locus": "D-G", "name": "D-G region (includes SMARCB1)", "chrom": "chr22",
+                            "start": "99", "end": "300", "why": "outside_between_counts", "inner": "D-F"},
+                           {"locus": "D-H", "name": "D-H region", "chrom": "chr22",
+                            "start": "99", "end": "400", "why": "outside_not_measured", "inner": "D-F"}]}"#,
+        )
+        .unwrap();
+        let text = lines(Some(&iv)).unwrap();
+        let between = "  D-G region (includes SMARCB1) (D-G, chr22:100-300): not called: D-F, a smaller \
+             region inside it, has the same change, and the rest of it falls between two copy \
+             numbers, so whether the larger region changed too is not known";
+        assert_eq!(text[2], between);
+        assert!(
+            text[3].contains(
+                "the rest of it was not measured (an older bedcov table; run step 35 again)"
+            ),
+            "{text:?}"
+        );
+        assert!(
+            !text.iter().any(|l| l.contains("reads no change")),
+            "{text:?}"
+        );
+        let page = html(Some(&iv)).unwrap();
+        let why: Vec<String> = page
+            .iter()
+            .filter_map(|l| match l {
+                Line::Table(t) if t.head[0] == "Larger region" => Some(
+                    t.rows
+                        .iter()
+                        .map(|r| format!("{:?}", r[3]))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(why.len(), 2);
+        assert!(why[0].contains("falls between two copy numbers"), "{why:?}");
+        assert!(why[1].contains("was not measured"), "{why:?}");
     }
 }

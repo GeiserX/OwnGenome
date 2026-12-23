@@ -1,0 +1,2 @@
+# Nested CN rows: the bed lists the outside of a row that holds smaller ones.
+cn	bed-interval	stdout	og cn bed --kind interval lists the parts of a row outside each smaller row it holds, so og cn intervals measures them (nested CN rows)
