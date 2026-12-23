@@ -120,20 +120,24 @@ static SECONDARY_SPANS: LazyLock<HashMap<&'static str, GeneSpan>> = LazyLock::ne
         .collect()
 });
 
-/// The spans of the listed genes that hold this position.
-pub(crate) fn gene_spans_at(chrom: &str, pos: i128) -> impl Iterator<Item = (i128, i128)> {
+/// The listed genes that hold this position, each with its span.
+pub(crate) fn gene_spans_at(
+    chrom: &str,
+    pos: i128,
+) -> impl Iterator<Item = (&'static str, i128, i128)> {
     let chrom = chrom_key(chrom);
     [SENSITIVE_SPANS, CARRIER_SPANS, OTHER_SF_SPANS]
         .into_iter()
         .flat_map(str::lines)
         .filter(|line| !line.starts_with('#'))
         .filter_map(move |line| {
-            let mut cells = line.split('\t').skip(1);
+            let mut cells = line.split('\t');
+            let gene = cells.next()?;
             let contig = chrom_key(cells.next()?);
             let start = cells.next()?.parse().ok()?;
             let end = cells.next()?.parse().ok()?;
             (contig.eq_ignore_ascii_case(chrom) && start <= pos && pos <= end)
-                .then_some((start, end))
+                .then_some((gene, start, end))
         })
 }
 

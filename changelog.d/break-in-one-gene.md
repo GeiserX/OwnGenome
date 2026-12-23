@@ -1,0 +1,1 @@
+- Summary: a translocation or breakend inside a gene no longer puts a finding of another gene in doubt because the two genes share bases. A break in TOE1 marked a homozygous MUTYH finding as not clear when the variant lay where MUTYH and TOE1 overlap. A break inside the finding's own gene, or exactly at the variant, still does.
