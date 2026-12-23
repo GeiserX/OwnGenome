@@ -69,9 +69,31 @@ check "text: the CYP21A2 deletion" \
 check "text: the three dosage loci" \
   bash -c "grep -q '^  HP (haptoglobin) copies (from depth): 3' <<< \"\$1\" && grep -q '^  LCE3B/LCE3C copies (from depth): 1' <<< \"\$1\" \
     && grep -q '^  CCL3L1/CCL3L3 copies (from depth): not assessed (check_failed)' <<< \"\$1\"" _ "$TXT"
-check "text: the interval counts and the deletion" \
-  bash -c "grep -q 'from depth): 2 rows (2 called); 1 with a deletion or a duplication' <<< \"\$1\" \
-    && grep -q '^    Deletion: 22q11.2 recurrent region (A-D) (22q11.2_LCR_A-LCR_D, chr22:18924718-21111383), 1 of 2 copies' <<< \"\$1\"" _ "$TXT"
+# A change of a ClinGen region concerns the person's own health, so the finding
+# and its reading stand in the Clinical chapter. Step 35's section, in the
+# Carrier chapter, has the counts and points there. Each check reads its own
+# section only.
+counts_and_pointer() {
+  local sec
+  sec=$(sed -n '/^## SMN1\/SMN2 Copy Number (Parascopy/,/^$/p' <<< "$1")
+  grep -q 'from depth): 2 rows (2 called); 1 with a deletion or a duplication' <<< "$sec" \
+    && grep -qxF '    1 with a change that concerns your own health: see Clinical, Structural variants, Recurrent copy-number regions (step 35, from depth)' <<< "$sec"
+}
+deletion_and_reading() {
+  local sec
+  sec=$(sed -n '/^#  2\. CLINICAL: /,/^#  3\. CARRIER: /p' <<< "$1" \
+    | sed -n '/^## Recurrent copy-number regions (step 35, from depth)$/,/^$/p')
+  sec=$(grep -A1 '^  Deletion: 22q11\.2 recurrent region (A-D) (22q11\.2_LCR_A-LCR_D, chr22:18924718-21111383), 1 of 2 copies' <<< "$sec")
+  grep -q '^    Reading: a change of this region can affect your own health; .*confirm with a clinical test (chromosomal microarray or MLPA)' <<< "$sec"
+}
+check "text: step 35's section has the interval counts and points to the Clinical chapter" counts_and_pointer "$TXT"
+check "text: the Clinical chapter has the 22q11.2 deletion and its reading" deletion_and_reading "$TXT"
+NO_POINTER=$(grep -v 'concerns your own health: see Clinical, ' <<< "$TXT")
+NO_DELETION=$(grep -v '^  Deletion: 22q11' <<< "$TXT")
+check_eq "red: a report without the pointer fails the step 35 check only" \
+  "$(counts_and_pointer "$NO_POINTER" || printf 'no pointer, '; deletion_and_reading "$NO_POINTER" && printf 'deletion')" "no pointer, deletion"
+check_eq "red: a report without the deletion line fails the Clinical check only" \
+  "$(counts_and_pointer "$NO_DELETION" && printf 'pointer, '; deletion_and_reading "$NO_DELETION" || printf 'no deletion')" "pointer, no deletion"
 
 mv "${P}/${T}_cyp21a2_psv.tsv" "${CASE_TMP}/cyp.tsv"
 GENOME_DIR="$G" run_step generate-report.sh "$T"
