@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use pycompat::json::{self, Value};
 
 use super::{Ctx, get, list, obj, origin, put, s, same_diplotype, section, site_variant, text};
-use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, term_ok};
+use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, sha256_hex, term_ok};
 
 /// The PGx calls of steps 07, 27, 32 and 36 (summary.json's `cpic` and
 /// `cyp2d6`), with PharmCAT's CPIC and DPWG guidance for the called
@@ -83,6 +83,24 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                 .collect()
         })
         .unwrap_or_default();
+    // The calls as step 27 reads them: an outside call it did not confirm is
+    // not called. A recommendation for several genes together is checked
+    // against these (og_pgx::guidance::unresolved_co_genes_held).
+    let mut step27_calls = calls.clone();
+    for c in &mut step27_calls {
+        let not_called = list(cpic, &["genes"]).iter().any(|row| {
+            text(row, &["gene"]) == Some(c.gene.as_str())
+                && text(row, &["status"]) == Some("not called")
+        });
+        if c.outside && not_called {
+            c.called = false;
+        }
+    }
+    // An outside call of another gene in a combined recommendation gets the
+    // same current step 36 checks as that gene's own fact (the CYP2D6 block
+    // above, hla_facts): step 36 still passes it on with this genotype, and
+    // the saved summary still stands behind it.
+    let co_held = outside_calls_held(sample, dir, summary, &calls);
     for row in list(cpic, &["genes"]) {
         let Some(gene) = text(row, &["gene"]) else {
             continue;
@@ -391,6 +409,20 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                     continue;
                 }
                 let notes = og_pgx::guidance::drug_notes(entries, &g.drug);
+                let unresolved =
+                    og_pgx::guidance::unresolved_co_genes_held(g, &step27_calls, &co_held);
+                if !unresolved.is_empty() {
+                    if omitted.insert((drug.clone(), src)) {
+                        let note = format!(
+                            "{src} guidance for {drug} is for a combined genotype and also depends on {}. See the PharmCAT report.",
+                            unresolved.join("; ")
+                        );
+                        ctx.warn(format!("{gene}: {note}"));
+                        guidance_limits.push(s(&note));
+                        note_limits(&mut guidance_limits, &drug, &notes);
+                    }
+                    continue;
+                }
                 if matching.unscoped_conflict(g) {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(
@@ -648,4 +680,92 @@ fn note_entries(drug: &str, note: &str) -> Vec<String> {
         .enumerate()
         .map(|(i, p)| format!("{}{p}", label(i + 1, n)))
         .collect()
+}
+
+/// Each outside call (step 36) in `calls` that the current step 36 table or
+/// the saved summary does not support, with why.
+fn outside_calls_held(
+    sample: &str,
+    dir: &Path,
+    summary: &Value,
+    calls: &[og_pgx::report::GeneCall],
+) -> HashMap<String, String> {
+    let mut held = HashMap::new();
+    let outside: Vec<&og_pgx::report::GeneCall> =
+        calls.iter().filter(|c| c.step36_outside()).collect();
+    if outside.is_empty() {
+        return held;
+    }
+    let path = dir.join(format!("pgx_consensus/{sample}_pgx_consensus.tsv"));
+    let table = std::fs::read_to_string(&path).ok().and_then(|contents| {
+        og_pgx::tables::parse_consensus(&contents)
+            .ok()
+            .map(|rows| (rows, sha256_hex(contents.as_bytes())))
+    });
+    let Some((rows, digest)) = table else {
+        for c in outside {
+            held.insert(
+                c.gene.clone(),
+                "cannot be checked: step 36's consensus table is missing or unreadable".to_owned(),
+            );
+        }
+        return held;
+    };
+    let mut current = calls.to_vec();
+    for i in og_pgx::sections::unconfirm_outside(&mut current, &rows) {
+        held.insert(
+            calls[i].gene.clone(),
+            "is not the one step 36 now passes on. Rerun step 07, then regenerate the summary"
+                .to_owned(),
+        );
+    }
+    let hla = section(summary, "hla");
+    for c in outside {
+        if held.contains_key(&c.gene) {
+            continue;
+        }
+        let why = if c.gene == "CYP2D6" {
+            let cyp = get(summary, &["cyp2d6"]);
+            let agreed = cyp.and_then(|c| get(c, &["agree"])) == Some(&Value::Bool(true))
+                && cyp.and_then(|c| get(c, &["consensus", "passed_to_pharmcat"]))
+                    == Some(&Value::Bool(true))
+                && cyp
+                    .and_then(|c| text(c, &["consensus", "result"]))
+                    .is_some_and(|r| c.labels.iter().any(|l| same_diplotype(l, r)));
+            (!agreed).then(|| {
+                "is not the agreed, passed-on call the saved summary holds. Regenerate the summary"
+                    .to_owned()
+            })
+        } else if let Some(hla) = hla {
+            if text(hla, &["step36_sha256"]).is_some_and(|saved| saved != digest) {
+                Some(
+                    "comes from a step 36 run other than the one the saved HLA summary read. Regenerate the summary"
+                        .to_owned(),
+                )
+            } else if og_summary::collect::group_c::saved_t1k_rows_conflict(
+                list(hla, &["loci"]),
+                &c.gene,
+            ) {
+                Some("rests on saved T1K rows that conflict".to_owned())
+            } else {
+                let step36 = rows.iter().find(|row| row.gene == c.gene);
+                super::hla::hla_support(
+                    hla,
+                    &c.gene,
+                    step36,
+                    true,
+                    text(hla, &["step36_sha256"]) == Some(digest.as_str()),
+                    None,
+                )
+                .err()
+                .map(|reason| format!("is unresolved because {reason}"))
+            }
+        } else {
+            Some("has no saved HLA summary to check it against. Regenerate the summary".to_owned())
+        };
+        if let Some(why) = why {
+            held.insert(c.gene.clone(), why);
+        }
+    }
+    held
 }
