@@ -29,6 +29,10 @@
 # fixture-v7 added five 200 kb stretches of chrY, so steps 06 and 11 see the
 # calls there: step 06 26255 to 26391 records, step 11 ST 26691 to 26825. Step
 # 14 has no chrY line and nothing else moved.
+#
+# Step 20 then took over GATK's mask of artifact-prone chrM sites: the calls at
+# 302 and 310 have the filter artifact_prone_site in place of PASS, so step 20
+# went from 19 to 17 PASS. The 32 calls and every other filter are the same.
 . "$(dirname "$0")/lib.sh"
 
 BASELINE=$(cat <<'BASE'
@@ -49,8 +53,8 @@ step14 chr20 records 1063
 step14 chr22 records 579
 step14 chrX records 1161
 step20 chrM records 32
-step20 chrM PASS records 19
-step20 chrM call set md5 c9043e04a6f4200ac78212d115d9bdb8
+step20 chrM PASS records 17
+step20 chrM call set md5 378d3b9c69f58fc62ff6bd3551d094d3
 step08 HLA-A HLA-A*01:01 HLA-A*26:01
 step08 HLA-B HLA-B*35:08 HLA-B*38:01
 step08 HLA-C HLA-C*04:01 HLA-C*12:03

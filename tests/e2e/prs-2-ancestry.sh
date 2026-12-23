@@ -104,8 +104,13 @@ check "no raw-score line in the step log" lacks 'Raw score only' "$LOG26"
 # --- the reports ------------------------------------------------------------------
 "${REPO}/bin/og" report render --sample "$SAMPLE" --sample-dir "$D" --json "${CASE_TMP}/summary.json" \
   -o "${CASE_TMP}/report.txt" -o "${CASE_TMP}/report.html" >/dev/null
-check "text report: the percentile with its group" grep -q "percentile ${PCT:-none} (${POP:-none})" "${CASE_TMP}/report.txt"
-check "HTML report: the percentile with its group" grep -q "<td>${PCT:-none} (${POP:-none})</td>" "${CASE_TMP}/report.html"
+# The reports show the table's percentile as a whole number, >99 above 99 and <1
+# below 1: a few hundred reference samples do not carry a decimal.
+SHOWN=$(awk -v p="${PCT:-x}" 'BEGIN {if (p !~ /^[0-9.]+$/) print "none"; else if (p > 99) print ">99"; else if (p < 1) print "<1"; else print int(p + 0.5)}')
+SHOWN_HTML=${SHOWN/>/'&gt;'}
+SHOWN_HTML=${SHOWN_HTML/</'&lt;'}
+check "text report: the percentile with its group" grep -qF "percentile ${SHOWN} (${POP:-none})" "${CASE_TMP}/report.txt"
+check "HTML report: the percentile with its group" grep -qF "<td>${SHOWN_HTML} (${POP:-none})</td>" "${CASE_TMP}/report.html"
 check "neither report has the raw-score line" bash -c '! grep -q "Raw score only" "$1" "$2"' _ "${CASE_TMP}/report.txt" "${CASE_TMP}/report.html"
 printf '#### Ancestry with %s (%s score sites in the fixture slices)\n\npopulation %s, PC1 %s, PRS percentile %s\n\n' \
   "$PANEL_NAME" "$N_SCORE" "${POP:-none}" "$(kv PC1)" "${PCT:-none}" >> "$E2E_NOTES"
