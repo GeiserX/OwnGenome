@@ -32,6 +32,7 @@ set -euo pipefail
 case " $* " in
   *" convert --tsv2vcf "*) printf 'Rows total: \t0\nHet RA:\t0\nHet AA:\t0\n' >&2 ;;
   *" stats "*) printf 'SN\t0\tnumber of records:\t0\n' ;;
+  *"bcftools annotate -x FILTER"*) . "${CASE_WORK:?}/host-path.sh"; echo VCF | tee "$(host_path "${!#}")" > "$(host_path "${!#}").tbi" ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK

@@ -1,0 +1,4 @@
+- Scripts run by hand no longer replace or delete files that they cannot prove they wrote. They record the sha256 of what they write in `.og-written.sha256` beside it. A file that does not match the record is treated as yours, and so is every file from before this version.
+  - Steps 02 and 03 and `chip-to-vcf.sh` stop before any work when such a BAM, VCF, gVCF or index is in the way, and say how to keep both. For step 03 that is `VCF_OUT_DIR=vcf_deepvariant`. Before, a vendor's VCF in `vcf/` was replaced.
+  - Steps 38 and 39 move your own tables, maps and reports to `previous/<UTC time>/` in the family folder, with one line that names them. The first run after the update also moves the results of the version before.
+  - Step 45, and step 37 for a sample that is not male, move an earlier result to `previous/<UTC time>/` instead of deleting it or leaving it for the reports.

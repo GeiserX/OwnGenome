@@ -1,0 +1,90 @@
+# shellcheck shell=bash
+# A step may replace or delete a file only when it can prove that it wrote it:
+# the file's sha256 is in .og-written.sha256 beside it, where the step put it.
+# A name, a header or a record beside the file proves nothing, because the
+# user may have put the file there or edited it. Sourced after common.sh.
+: "${PGP_ROOT:?source common.sh first}"
+
+# ours PATH: whether a step wrote this very file. A link never is. A folder is
+# when every file in it is.
+ours() {
+  local f=$1 s x n=0
+  [ ! -L "$f" ] || return 1
+  if [ -d "$f" ]; then
+    while IFS= read -r -d '' x; do
+      n=$((n + 1))
+      [ "${x##*/}" = .og-written.sha256 ] || ours "$x" || return 1
+    done < <(find "$f" ! -type d -print0)
+    return 0
+  fi
+  [ -f "$f" ] && s=$(_digest sha256 "$f") \
+    && grep -qxF -- "${s}  $(basename "$f")" "$(dirname "$f")/.og-written.sha256" 2>/dev/null
+}
+
+# wrote FILE...: record these files as they are now.
+wrote() {
+  local f
+  for f in "$@"; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    _record "$f" "$f" && _forget_older "$f" || return 1
+  done
+}
+# _record NEW FILE: record what FILE will hold once NEW is renamed to it.
+_record() {
+  local s
+  s=$(_digest sha256 "$1") && [ -n "$s" ] && printf '%s  %s\n' "$s" "$(basename "$2")" >> "$(dirname "$2")/.og-written.sha256"
+}
+# _forget_older FILE: keep only the newest record of FILE.
+_forget_older() {
+  local l b
+  l="$(dirname "$1")/.og-written.sha256" b=$(basename "$1")
+  awk -v b="$b" '{ n = substr($0, 67) } n != b { print; next } { last = $0 } END { if (last != "") print last }' "$l" > "${l}.new" \
+    && mv -f "${l}.new" "$l"
+}
+
+# put_new NEW FILE [NEW FILE]...: rename each NEW to FILE, in this order, and
+# record them. All records come first, so a run killed between two renames
+# leaves files that the next run knows. A rename changes no other name (hard
+# link) of the file that was there.
+put_new() {
+  local i a=("$@")
+  for ((i = 0; i < $#; i += 2)); do _record "${a[i]}" "${a[i + 1]}" || return 1; done
+  for ((i = 0; i < $#; i += 2)); do mv -f "${a[i]}" "${a[i + 1]}" || return 1; done
+  for ((i = 0; i < $#; i += 2)); do _forget_older "${a[i + 1]}" || return 1; done
+}
+
+# refuse_unknown HINT FILE...: stop before any work when one of the files is
+# there and no step is known to have written it. HINT says how to keep both.
+refuse_unknown() {
+  local hint=$1 f found=()
+  shift
+  for f in "$@"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then ours "$f" || found+=("$f"); fi
+  done
+  [ "${#found[@]}" -gt 0 ] || return 0
+  echo "ERROR: this step would replace files that it cannot prove it wrote:" >&2
+  printf '  %s\n' "${found[@]}" >&2
+  echo "  Nothing was changed. ${hint}" >&2
+  return 1
+}
+
+# results_aside PATH...: move the results in one folder out of the way
+# (set_previous_aside, common.sh). own_aside_done then deletes the moved ones
+# that a step wrote; call it when the new results are complete. All others stay.
+OWN_ASIDE=()
+results_aside() {
+  local f own=()
+  for f in "$@"; do if ours "$f"; then own+=("${f##*/}"); fi; done
+  PREVIOUS_DIR=""
+  set_previous_aside "$@" || return 1
+  for f in ${own[@]+"${own[@]}"}; do OWN_ASIDE+=("${PREVIOUS_DIR}/${f}"); done
+}
+own_aside_done() {
+  local f d
+  for f in ${OWN_ASIDE[@]+"${OWN_ASIDE[@]}"}; do
+    rm -rf "$f" || return 1
+    d=$(dirname "$f")
+    rmdir "$d" 2>/dev/null && rmdir "$(dirname "$d")" 2>/dev/null || true
+  done
+  OWN_ASIDE=()
+}

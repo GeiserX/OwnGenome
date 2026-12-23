@@ -124,7 +124,8 @@ indexcov_sex() {
 # set_previous_aside FILE...: move an earlier run's files, which the reports
 # would show as current, together to a new folder previous/<UTC time>/ beside
 # them, with one printed line. Nothing is deleted and no older copy replaced.
-# A link moves as a link. Files that do not exist are passed over.
+# A link moves as a link. Files that do not exist are passed over. PREVIOUS_DIR
+# is then the new folder.
 set_previous_aside() {
   local f d to t n=1 have=()
   for f in "$@"; do if [ -e "$f" ] || [ -L "$f" ]; then have+=("$f"); fi; done
@@ -145,6 +146,8 @@ set_previous_aside() {
       mv "$f" "${to}/" || return 1
     fi
   done
+  # shellcheck disable=SC2034  # keep-user-files.sh reads it
+  PREVIOUS_DIR=$to
   echo "Moved the earlier result to ${to}, so that no report shows it as current: ${have[*]##*/}"
 }
 

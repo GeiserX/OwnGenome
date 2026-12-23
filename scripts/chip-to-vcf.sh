@@ -18,6 +18,8 @@ SEX=${3:-}         # male, female, or empty when not known
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/keep-user-files.sh
+. "$(dirname "$0")/lib/keep-user-files.sh"
 validate_sample "$SAMPLE"
 case "$SEX" in
   ""|male|female) ;;
@@ -62,7 +64,17 @@ for f in "$REF_HG19" "${REF_HG19}.fai" "$REF_HG38" "${REF_HG38}.fai" "$REF_DICT"
   fi
 done
 
+FINAL_VCF="${VCF_DIR}/${SAMPLE}.vcf.gz"
+refuse_unknown "Give the chip data a sample name of its own, for example ${SAMPLE}_chip, with its raw file in ${GENOME_DIR}/${SAMPLE}_chip/raw/. Or move the files away." \
+  "$FINAL_VCF" "${FINAL_VCF}.tbi" "${FINAL_VCF}.csi" || exit 1
+
 mkdir -p "$RAW_DIR" "$VCF_DIR"
+# The working files in raw/ are written in place. One that is a link would send
+# the output to the file behind it, so it moves away first.
+for f in tsv2vcf.tsv tsv2vcf.log unsupported_indels.tsv chrM_blocks.tsv {hg19,hg19_chr,hg19_nuclear,chrM_unlifted,chrM,merged}.vcf.gz \
+  {lifted,liftover_rejected,homref_copies,homref_rescued,homref_unrescued}.vcf.gz {hg19_chr,chrM,lifted,homref_rescued}.vcf.gz.tbi; do
+  [ ! -L "${RAW_DIR}/${SAMPLE}_${f}" ] || set_previous_aside "${RAW_DIR}/${SAMPLE}_${f}"
+done
 
 # --- Step 0: Detect and normalize input format ---
 # All formats become one TSV with the columns bcftools reads (-c ID,CHROM,POS,AA):
@@ -663,18 +675,22 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
+NEW_VCF="${VCF_DIR}/.${SAMPLE}.new.vcf.gz"
+trap 'rm -f "$NEW_VCF" "${NEW_VCF}.tbi"' EXIT
 # shellcheck disable=SC2016 # The container shell expands the two paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '
     bcftools annotate -x FILTER --header-line "##source=OwnGenome-chip-to-vcf" -Ou "$1" \
       | bcftools sort -Oz -o "$2" -
-  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "$(cpath "$NEW_VCF")"
 MT_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
   bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" | wc -l | tr -d ' ')
 
-# --- Step 4: Index the final VCF ---
+# --- Step 4: Index the final VCF, then put both in place ---
 run_in "${BCFTOOLS_IMAGE}" \
-  bcftools index -t -f "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+  bcftools index -t -f "$(cpath "$NEW_VCF")"
+rm -f "${FINAL_VCF}.tbi"
+put_new "$NEW_VCF" "$FINAL_VCF" "${NEW_VCF}.tbi" "${FINAL_VCF}.tbi"
 
 # --- Summary ---
 echo ""

@@ -24,6 +24,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/keep-user-files.sh
+. "$(dirname "$0")/lib/keep-user-files.sh"
 validate_sample "$SAMPLE"
 require_image HIPSTR_IMAGE
 
@@ -41,22 +43,24 @@ if [ ! -s "$PED" ]; then
   echo "ERROR: no sex check for ${SAMPLE} (${PED}): run scripts/16-indexcov.sh ${SAMPLE} first; this step reads the sex it infers." >&2
   exit 1
 fi
-SEX=$(indexcov_sex "$PED" "$SAMPLE") || {
-  set_previous_aside "$TSV" "${OUTDIR}/${SAMPLE}_y_str."{csv,vcf.gz,log} \
-    || echo "ERROR: an earlier result is still in ${OUTDIR}; the reports would show it as current. Move it away." >&2
-  exit 1
+RESULTS=("$TSV" "${OUTDIR}/${SAMPLE}_y_str."{csv,vcf.gz,log})
+# An earlier run's table would reach the reports as current.
+earlier_aside() {
+  results_aside "${RESULTS[@]}" \
+    || { echo "ERROR: an earlier result is still in ${OUTDIR}; the reports would show it as current. Move it away." >&2; return 1; }
 }
+SEX=$(indexcov_sex "$PED" "$SAMPLE") || { earlier_aside; exit 1; }
 if [ "$SEX" != male ]; then
   echo "Step 45 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}); Y-STRs need a Y chromosome."
-  # A table from an earlier run of this sample would reach the reports as current.
-  rm -f "$TSV" "${OUTDIR}/${SAMPLE}_y_str."{csv,vcf.gz,log}
+  earlier_aside || exit 1
   exit 0
 fi
 
 echo "BAM: ${BAM}"
 echo "Reference: ${REF_FASTA}"
 mkdir -p "$OUTDIR"
-rm -f "$TSV" "${OUTDIR}/${SAMPLE}_y_str."{csv,vcf.gz,log} "${OUTDIR}/regions.bed"
+earlier_aside || exit 1
+rm -f "${OUTDIR}/regions.bed"
 O=$(cpath "$OUTDIR")
 # One container: the region file from the panel, HipSTR, then the table. The
 # flags and why: rust/crates/og-reports/src/ystr.rs and docs/45-y-str.md.
@@ -75,6 +79,8 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" -
 rm -f "${OUTDIR}/regions.bed"
 
 [ -s "$TSV" ] || { echo "ERROR: no table written (${TSV})" >&2; exit 1; }
+wrote "${RESULTS[@]}"
+own_aside_done
 echo ""
 echo "Table: ${TSV}"
 echo "CSV in FamilyTreeDNA's order: ${OUTDIR}/${SAMPLE}_y_str.csv"

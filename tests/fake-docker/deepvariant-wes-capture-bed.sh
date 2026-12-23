@@ -16,6 +16,7 @@
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
 seed_sample "$GENOME_DIR" sample1
+rm -f "${GENOME_DIR}/sample1/vcf/"*   # step 03 refuses a VCF it did not write
 
 use_output_hook
 cat > "${CASE_WORK}/tools-hook" <<'HOOK'
