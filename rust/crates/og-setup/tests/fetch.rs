@@ -1449,6 +1449,79 @@ fn a_row_of_many_installed_files_or_a_family_counts_each_file_it_lacks() {
     );
 }
 
+/// The parts of CADD, SpliceAI and Exomiser differ by up to 86 GB: with one
+/// of two there, the plan asks for the size of the other.
+#[test]
+fn a_family_of_unequal_parts_is_sized_part_by_part() {
+    let root = real_checkout(None);
+    let s = Sources::read(&root).unwrap();
+    for (id, part, need, have) in [
+        ("exomiser_data", "hg38", "13.5 GB", "23.6 GB"),
+        ("exomiser_data", "phenotype", "23.6 GB", "13.5 GB"),
+        (
+            "cadd",
+            "gnomad.genomes.r4.0.indel.tsv.gz",
+            "87.5 GB",
+            "1.3 GB",
+        ),
+        (
+            "spliceai_masked",
+            "spliceai_scores.masked.snv.hg38.vcf.gz",
+            "68.8 GB",
+            "28.6 GB",
+        ),
+    ] {
+        let g = tmp("unequal");
+        let c = ctx(&root, &[("GENOME_DIR", g.display().to_string())]);
+        let f = c.path(s.get(id).unwrap(), Some(part)).unwrap();
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, b"x").unwrap();
+        let l = og_setup::plan::lines(&c, &s, &[s.get(id).unwrap()]).unwrap();
+        let mut out = vec![];
+        og_setup::plan::write_plan(&c, &l, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains(&format!(
+                "\t1 of 2 files present\nTo download: 1 source, {need}; already on disk: {have}.\n"
+            )),
+            "{id} with {part}: {out}"
+        );
+    }
+    // One size for a family stays the sum of its parts.
+    assert_eq!(s.get("cadd").unwrap().bytes, Some(88_730_554_976));
+    // A list that does not name every part is refused.
+    let e = Sources::parse(&format!(
+        "{TABLE_HEAD}f\tsetup\t1\tref/{{part}}\ta b c\thttps://h/{{part}}\t\t\t1 2\t\t-\n"
+    ))
+    .unwrap_err();
+    assert!(e.contains("2 sizes in bytes for 3 parts"), "{e}");
+}
+
+/// An empty file is not there: no step can read it.
+#[test]
+fn an_empty_file_is_still_to_download() {
+    let root = checkout(
+        "fam\tscores\t30\tannotations/{part}\ta.gz b.gz\thttps://h/{part}\t\t\t10000\tX\t-\n",
+        "",
+    );
+    let g = root.join("g");
+    fs::create_dir_all(g.join("annotations")).unwrap();
+    fs::write(g.join("annotations/a.gz"), b"x").unwrap();
+    fs::write(g.join("annotations/b.gz"), b"").unwrap();
+    let (rc, out, err) = plan_cli(
+        &root,
+        &["--for", "scores"],
+        &[("GENOME_DIR", g.display().to_string())],
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.contains(
+            "\t1 of 2 files present\nTo download: 1 source, 5.0 kB; already on disk: 5.0 kB."
+        ),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_stamped_install_is_done_only_while_its_stamp_holds_todays_pins() {
     let root = real_checkout(None);

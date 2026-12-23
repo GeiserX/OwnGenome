@@ -836,6 +836,299 @@ fn the_annotsv_data_and_exomiser_data_rows_name_what_their_installers_write() {
     let _ = fs::remove_dir_all(ck);
 }
 
+/// A GENOME_DIR with a small AnnotSV bundle (two rows of each type on every
+/// chromosome) and the gnomAD-SV sites in the downloads folder, and an engine
+/// that merges as AnnotSV 3.5's checkBenignFiles does. The word in `mode`
+/// stops it: `format` kills setup and itself while the formatted Loss file
+/// holds only chr1 to chr9, `sort` kills both while the sorted Loss file is
+/// still empty, `full` loses the writes after chr9 and still exits 0.
+struct Merge {
+    base: PathBuf,
+    ck: PathBuf,
+    genome: PathBuf,
+    benign: PathBuf,
+    sha: String,
+}
+
+const CHROMS: &str = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 X Y";
+
+impl Merge {
+    fn new(name: &str) -> Merge {
+        let base = scratch(name);
+        let genome = base.join("g");
+        let ann = genome.join("annotsv_annotations/Annotations_Human");
+        let benign = ann.join("SVincludedInFt/BenignSV/GRCh38");
+        fs::create_dir_all(ann.join("Genes/GRCh38")).unwrap();
+        fs::create_dir_all(&benign).unwrap();
+        for t in ["Loss", "Gain", "Ins", "Inv"] {
+            let mut rows: Vec<String> = CHROMS
+                .split(' ')
+                .flat_map(|c| [100, 900].map(|p| format!("{c}\t{p}\t{}\tbundle_{t}", p + 50)))
+                .collect();
+            rows.sort();
+            fs::write(
+                benign.join(format!("benign_{t}_SV_GRCh38.sorted.bed")),
+                rows.join("\n") + "\n",
+            )
+            .unwrap();
+        }
+        let v = text(&root().join("versions.env"));
+        let ver = v
+            .lines()
+            .find_map(|l| l.strip_prefix("GNOMAD_SV_VERSION=\""))
+            .and_then(|l| l.split('"').next())
+            .unwrap();
+        let mut sites =
+            String::from("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
+        for c in ["chr1", "chr22"] {
+            sites.push_str(&format!("{c}\t5000\tgnomad_{c}\tN\t<DEL>\t999\tPASS\tEND=6000;SVTYPE=DEL;AN=100000;AC=5000;AF=0.05;N_HOMALT=200\n"));
+        }
+        let sites = gzip(sites.as_bytes());
+        fs::create_dir_all(genome.join("downloads")).unwrap();
+        fs::write(
+            genome.join(format!("downloads/gnomad.v{ver}.sv.sites.vcf.gz")),
+            &sites,
+        )
+        .unwrap();
+        let ck = checkout(&format!("{name}-ck"), "");
+        std::os::unix::fs::symlink(root().join("assets"), ck.join("assets")).unwrap();
+        let engine = format!(
+            r#"#!/bin/sh
+[ "$1" = run ] || exit 0
+cd '{benign}' || exit 9
+mode=$(cat '{mode}' 2>/dev/null)
+rm -f benign_*.tmp.bed
+f=benign_Loss_SV_GRCh38
+gzip -dc gnomad.v4.0.sv.chr*.vcf.gz | awk -v OFS='\t' '!/^#/ {{ sub(/^chr/, "", $1); print $1, $2, $2 + 1000, $3 }}' > $f.tmp.bed
+rm -f gnomad.v4.0.sv.chr*.vcf.gz
+cat $f.sorted.bed >> $f.tmp.bed
+if [ ! -e $f.tmp.formatted.bed ]; then
+  for c in {CHROMS}; do
+    if [ "$c" = 10 ] && [ "$mode" = format ]; then kill -9 $PPID; exit 137; fi
+    if [ "$c" = 10 ] && [ "$mode" = full ]; then break; fi
+    awk -v c="$c" '$1 == c' $f.tmp.bed | sort -u >> $f.tmp.formatted.bed
+  done
+fi
+rm -f $f.tmp.bed
+if [ "$mode" = sort ]; then : > $f.sorted.bed; kill -9 $PPID; exit 137; fi
+LC_ALL=C sort -k1,1 -k2,2n $f.tmp.formatted.bed > $f.sorted.bed
+rm -f $f.tmp.formatted.bed
+"#,
+            benign = benign.display(),
+            mode = base.join("mode").display(),
+        );
+        og_io::write_executable_script(&base.join("engine"), &engine, 0o755).unwrap();
+        Merge {
+            sha: sha256_hex(&sites),
+            base,
+            ck,
+            genome,
+            benign,
+        }
+    }
+
+    fn bed(&self, t: &str) -> PathBuf {
+        self.benign.join(format!("benign_{t}_SV_GRCh38.sorted.bed"))
+    }
+
+    fn stamp(&self) -> PathBuf {
+        self.benign.join("gnomad-sv.installed")
+    }
+
+    /// One `og setup install` of gnomAD-SV: its exit code and its output.
+    fn setup(&self) -> (u8, String) {
+        let r = run_for(
+            &self.ck,
+            &self.genome,
+            "setup.sh",
+            &[
+                (
+                    "OG_DOWNLOADS",
+                    &self.genome.join("downloads").to_string_lossy(),
+                ),
+                (
+                    "CONTAINER_ENGINE",
+                    &self.base.join("engine").to_string_lossy(),
+                ),
+                ("GNOMAD_SV_SHA256", &self.sha),
+                ("FETCH_TRIES", "1"),
+                ("FETCH_WAIT", "0"),
+            ],
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rc = annotation::annotsv_gnomad_sv(&r, &mut out, &mut err);
+        out.extend(err);
+        (rc, String::from_utf8(out).unwrap())
+    }
+
+    /// The same in a process of its own, TEST run again, which MODE kills.
+    fn setup_killed(&self, test: &str, mode: &str) {
+        fs::write(self.base.join("mode"), mode).unwrap();
+        let s = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(
+                MERGE_CHILD,
+                [&self.base, &self.ck, &self.genome, &self.benign]
+                    .map(|p| p.display().to_string())
+                    .join("|")
+                    + "|"
+                    + &self.sha,
+            )
+            .status()
+            .unwrap();
+        fs::remove_file(self.base.join("mode")).unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(s.signal(), Some(9), "{mode}: setup was not killed: {s:?}");
+        assert!(!self.stamp().exists(), "{mode}: a killed merge has a stamp");
+    }
+
+    /// Every row the bundle had is in each benign file, and gnomAD-SV's two
+    /// are in the Loss file; nothing of the merge is left.
+    fn assert_whole(&self, before: &[(&str, String)], what: &str) {
+        for (t, rows) in before {
+            let now = text(&self.bed(t));
+            let lost: Vec<&str> = rows
+                .lines()
+                .filter(|l| !now.lines().any(|n| n == *l))
+                .collect();
+            assert!(
+                lost.is_empty(),
+                "{what}: {t} lost {} rows: {lost:?}",
+                lost.len()
+            );
+        }
+        assert_eq!(
+            text(&self.bed("Loss")).matches("gnomad_chr").count(),
+            2,
+            "{what}"
+        );
+        assert!(self.stamp().exists(), "{what}");
+        self.assert_no_leftovers(what);
+    }
+
+    fn assert_no_leftovers(&self, what: &str) {
+        let left: Vec<String> = [&self.benign, &self.genome.join("annotsv_annotations")]
+            .into_iter()
+            .flat_map(|d| fs::read_dir(d).unwrap().flatten())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| {
+                n.contains(".tmp")
+                    || n.contains(".part")
+                    || n.starts_with(".benign")
+                    || n.contains(".vcf.gz")
+            })
+            .collect();
+        assert!(left.is_empty(), "{what}: left {left:?}");
+    }
+
+    fn beds(&self) -> Vec<(&'static str, String)> {
+        ["Loss", "Gain", "Ins", "Inv"]
+            .map(|t| (t, text(&self.bed(t))))
+            .to_vec()
+    }
+}
+
+impl Drop for Merge {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+        let _ = fs::remove_dir_all(&self.ck);
+    }
+}
+
+const MERGE_CHILD: &str = "OG_TEST_ANNOTSV_MERGE_CHILD";
+
+/// AnnotSV takes a formatted file it finds as complete, so a merge stopped
+/// while writing it used to end, on the next setup, in a benign file without
+/// the chromosomes after the cut, and a stamp that said it was installed.
+#[test]
+fn a_merge_stopped_half_way_is_undone_and_done_again() {
+    if let Ok(spec) = std::env::var(MERGE_CHILD) {
+        let mut f = spec.split('|');
+        let mut next = || f.next().unwrap().to_owned();
+        let m = std::mem::ManuallyDrop::new(Merge {
+            base: next().into(),
+            ck: next().into(),
+            genome: next().into(),
+            benign: next().into(),
+            sha: next(),
+        });
+        std::process::exit(i32::from(m.setup().0));
+    }
+    for mode in ["sort", "format"] {
+        let m = Merge::new(&format!("merge-{mode}"));
+        let before = m.beds();
+        m.setup_killed("a_merge_stopped_half_way_is_undone_and_done_again", mode);
+        let (rc, said) = m.setup();
+        assert_eq!(rc, 0, "{mode}: {said}");
+        m.assert_whole(&before, mode);
+        // Done: the next setup runs nothing.
+        let done = m.beds();
+        let (rc, said) = m.setup();
+        assert!(rc == 0 && said.contains("already present"), "{said}");
+        assert_eq!(m.beds(), done);
+    }
+}
+
+/// AnnotSV exits 0 when a write to the formatted file fails (a full disk).
+#[test]
+fn a_merge_that_lost_rows_is_undone_and_gets_no_stamp() {
+    let m = Merge::new("merge-full");
+    let before = m.beds();
+    fs::write(m.base.join("mode"), "full").unwrap();
+    let (rc, said) = m.setup();
+    assert_eq!(rc, 1, "{said}");
+    assert!(
+        said.contains("left fewer rows on chr10 in benign_Loss_SV_GRCh38.sorted.bed"),
+        "{said}"
+    );
+    assert!(!m.stamp().exists(), "{said}");
+    assert_eq!(m.beds(), before);
+    m.assert_no_leftovers("full");
+    // With room on the disk the next setup merges.
+    fs::remove_file(m.base.join("mode")).unwrap();
+    let (rc, said) = m.setup();
+    assert_eq!(rc, 0, "{said}");
+    m.assert_whole(&before, "after full");
+}
+
+/// An older setup kept no copy. Its two kinds of leftover are told apart: a
+/// cut formatted file goes, a whole one replaces the sorted file it was
+/// being sorted into, also when this setup's merge then fails.
+#[test]
+fn what_an_older_setup_left_of_a_stopped_merge_is_repaired() {
+    for (what, fails_first) in [("cut", false), ("whole", false), ("whole", true)] {
+        let m = Merge::new(&format!("merge-old-{what}-{fails_first}"));
+        let before = m.beds();
+        let formatted = m.benign.join("benign_Loss_SV_GRCh38.tmp.formatted.bed");
+        if what == "cut" {
+            let nine: String = before[0]
+                .1
+                .lines()
+                .filter(|l| {
+                    l.split('\t')
+                        .next()
+                        .unwrap()
+                        .parse::<u8>()
+                        .is_ok_and(|n| n < 10)
+                })
+                .map(|l| format!("{l}\n"))
+                .collect();
+            fs::write(&formatted, nine).unwrap();
+        } else {
+            fs::rename(m.bed("Loss"), &formatted).unwrap();
+            fs::write(m.bed("Loss"), "").unwrap();
+        }
+        if fails_first {
+            fs::write(m.base.join("mode"), "full").unwrap();
+            assert_eq!(m.setup().0, 1);
+            fs::remove_file(m.base.join("mode")).unwrap();
+        }
+        let (rc, said) = m.setup();
+        assert_eq!(rc, 0, "{what}: {said}");
+        m.assert_whole(&before, what);
+    }
+}
+
 fn stage_dirs(dir: &Path, prefix: &str) -> Vec<String> {
     let want = format!(".{prefix}.");
     let mut found = Vec::new();

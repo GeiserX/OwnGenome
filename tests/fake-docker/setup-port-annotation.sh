@@ -47,7 +47,9 @@ for part in hg38 phenotype; do
 done
 
 # The fake container: AnnotSV merges each adapter in BenignSV/GRCh38 into its
-# benign beds and deletes it; og setup unzip is og's, run on the host paths.
+# benign beds and deletes it, through a formatted file that it takes as whole
+# when it finds one, as AnnotSV's checkBed does. FAKE_ANNOTSV_STOP kills setup
+# while that file is still empty. og setup unzip is og's, run on the host paths.
 use_output_hook
 cat > "${CASE_WORK}/tool" <<'TOOL'
 #!/usr/bin/env bash
@@ -73,8 +75,26 @@ case "$1" in
       gzip -dc "$a" | awk -F'\t' -v OFS='\t' -v d="$benign" '
         !/^#/ { t = $5; gsub(/[<>]/, "", t)
                 f = (t == "DEL") ? "Loss" : (t == "DUP") ? "Gain" : (t == "INS") ? "Ins" : "Inv"
-                print $1, $2, $2 + 1, $3 >> (d "/benign_" f "_SV_GRCh38.sorted.bed") }'
+                print $1, $2, $2 + 1, $3 >> (d "/benign_" f "_SV_GRCh38.tmp.bed") }'
       rm -f "$a"
+      for tmp in "${benign}"/benign_*_SV_GRCh38.tmp.bed; do
+        bed=${tmp%.tmp.bed}.sorted.bed formatted=${tmp%.bed}.formatted.bed
+        cat "$bed" >> "$tmp"
+        if [ -n "${FAKE_ANNOTSV_STOP:-}" ]; then
+          : > "$formatted"
+          # setup is the og process above this container
+          pid=$PPID
+          while [ "$pid" -gt 1 ]; do
+            case "$(ps -o comm= -p "$pid")" in og | og-* | */og | */og-*) kill -9 "$pid"; exit 137 ;; esac
+            pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+          done
+          echo "fake AnnotSV: no og process above it" >&2
+          exit 1
+        fi
+        [ -e "$formatted" ] || cp "$tmp" "$formatted"
+        LC_ALL=C sort -u "$formatted" > "$bed"
+        rm -f "$tmp" "$formatted"
+      done
     done
     printf 'AnnotSV_ID\nsetup_probe\n' > "$out" ;;
   /pgp-bin/og)
@@ -139,6 +159,17 @@ output_has annotsv-merge-fails-og "AnnotSV's merge run: exit 3, gnomad[.]v4[.]0[
 output_has annotsv-merge-fails-og '^fake AnnotSV: planted failure$'
 [ ! -e "${CASE_WORK}/annotsv-merge-fails-og/genome/annotsv_annotations/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed" ] \
   || fail "a failed merge run recorded gnomad-sv.installed"
+
+# Setup is killed in the middle of the merge and started again: the benign
+# files hold what an undisturbed setup leaves in them.
+FAKE_ANNOTSV_STOP=1 install_case annotsv-stopped 137 --annotsv-data @G@
+stopped="${CASE_WORK}/annotsv-stopped-og/genome"
+[ ! -e "${stopped}/${benign#"${CASE_WORK}/annotsv-og/genome/"}/gnomad-sv.installed" ] \
+  || fail "a killed merge run recorded gnomad-sv.installed"
+run_expect 0 annotsv-stopped-again "$SETUP" --annotsv-data "$stopped"
+[ "$(side_tree "${stopped}/annotsv_annotations")" = "$(side_tree "$A")" ] \
+  || fail "a setup after a killed merge leaves other AnnotSV data than an undisturbed one: $(diff <(side_tree "$A") <(side_tree "${stopped}/annotsv_annotations"))"
+output_has annotsv-stopped-again "An earlier merge of gnomAD-SV did not finish; putting AnnotSV's benign files back"
 
 # --- Exomiser's data -----------------------------------------------------------------
 install_case exomiser 0 --exomiser-data @G@

@@ -31,6 +31,7 @@ use crate::disk::{SAMPLE_ADVISED_FREE_GB, SAMPLE_MIN_FREE_GB};
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
+use crate::install::annotation::benign_rows;
 use crate::install::keep::{cat, dirname, exists, is_file, newer};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use pycompat::path::basename as basename_any;
@@ -350,6 +351,31 @@ fn is_dir(p: &str) -> bool {
 /// `[ -s P ]`.
 fn s(p: &str) -> bool {
     nonempty(Path::new(p))
+}
+
+/// What AnnotSV's benign loss and gain files in DIR lack: a merge that was
+/// stopped under an older setup left them without the last chromosomes,
+/// under a valid stamp. Both hold rows on chr1 to chr22 and chrX.
+fn benign_gaps(dir: &str) -> Vec<String> {
+    let mut out = vec![];
+    for t in ["Loss", "Gain"] {
+        let name = format!("benign_{t}_SV_GRCh38.sorted.bed");
+        match benign_rows(&Path::new(dir).join(&name)) {
+            Ok(rows) => {
+                let none: Vec<String> = (1..=22)
+                    .map(|n| n.to_string())
+                    .chain(["X".to_owned()])
+                    .filter(|c| !rows.contains_key(c))
+                    .map(|c| format!("chr{c}"))
+                    .collect();
+                if !none.is_empty() {
+                    out.push(format!("{name} has no row on {}", none.join(" ")));
+                }
+            }
+            Err(e) => out.push(format!("{name} cannot be read ({e})")),
+        }
+    }
+    out
 }
 
 fn mtime_path(p: &Path) -> Option<SystemTime> {
@@ -2248,9 +2274,18 @@ impl Check {
             if cat(Path::new(&stamp))
                 == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")?)
             {
-                r.pass(&format!(
-                    "AnnotSV benign set (step 5): gnomAD-SV {sv} common SVs added"
-                ));
+                let cut = benign_gaps(&dirname(&stamp));
+                if cut.is_empty() {
+                    r.pass(&format!(
+                        "AnnotSV benign set (step 5): gnomAD-SV {sv} common SVs added"
+                    ));
+                } else {
+                    r.fail(&format!(
+                        "AnnotSV benign set (step 5): cut short, {}",
+                        cut.join("; ")
+                    ));
+                    r.say(&format!("       Without those rows AnnotSV grades common deletions and duplications there as if no one carried them. Remove {annotsv_dir} and install it again: ./scripts/setup.sh --annotsv-data {g}"));
+                }
             } else {
                 r.fail(&format!("AnnotSV benign set (step 5): gnomAD-SV {sv} not added ({stamp} missing or of another release)"));
                 r.say(&format!("       Without it AnnotSV grades common deletions as if no one carried them. Add it with: ./scripts/setup.sh --annotsv-data {g}"));
@@ -2602,9 +2637,9 @@ impl Check {
                 self.table("annotation-scores", &format!("annotations/{f}"))?,
                 self.table("annotation-scores", &format!("annotations/{f}.tbi"))?,
             );
-            Ok(is_file(&t) && is_file(&i))
+            Ok(s(&t) && s(&i))
         };
-        let own = |f: &str| is_file(&format!("{d}/{f}")) && is_file(&format!("{d}/{f}.tbi"));
+        let own = |f: &str| s(&format!("{d}/{f}")) && s(&format!("{d}/{f}.tbi"));
         let total = 7;
         let mut count = 0;
         let mut missing: Vec<String> = Vec::new();
@@ -2642,7 +2677,7 @@ impl Check {
             "AlphaMissense (AlphaMissense_hg38.tsv.gz + .tbi)".to_owned(),
         );
         one(
-            is_file(&format!("{d}/gnomad_v4.1_constraint.tsv")),
+            s(&format!("{d}/gnomad_v4.1_constraint.tsv")),
             "gnomAD constraint (gnomad_v4.1_constraint.tsv)".to_owned(),
         );
         if count == total {

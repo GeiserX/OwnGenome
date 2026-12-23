@@ -881,3 +881,120 @@ fn sample_section_handles_apostrophe_in_genome_dir() {
     assert_eq!(failures, 0, "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The whole check over GENOME, with no container engine: its output.
+fn check_text(genome: &Path) -> String {
+    let env = BTreeMap::from([
+        ("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
+        ("GENOME_DIR".into(), genome.to_string_lossy().into_owned()),
+        ("CONTAINER_ENGINE".into(), "og-check-test-no-engine".into()),
+    ]);
+    let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
+    let mut out = Vec::new();
+    let mut r = Report::new(&mut out, Colors::default());
+    c.run(&mut r, &mut Vec::new());
+    String::from_utf8(out).unwrap()
+}
+
+/// A merge stopped under an older setup left a valid stamp beside a benign
+/// file without the last chromosomes.
+#[test]
+fn an_annotsv_benign_file_without_a_chromosome_fails() {
+    let g = scratch("benign-cut");
+    let a = g.join("annotsv_annotations");
+    let b = a.join("Annotations_Human/SVincludedInFt/BenignSV/GRCh38");
+    std::fs::create_dir_all(a.join("Annotations_Human/Genes/GRCh38")).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let env = std::fs::read_to_string(root().join("versions.env")).unwrap();
+    let v = |k: &str| {
+        env.lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=\"")))
+            .and_then(|l| l.split('"').next())
+            .unwrap()
+            .to_owned()
+    };
+    std::fs::write(
+        b.join("gnomad-sv.installed"),
+        format!(
+            "gnomAD-SV {} sha256 {}\n",
+            v("GNOMAD_SV_VERSION"),
+            v("GNOMAD_SV_SHA256")
+        ),
+    )
+    .unwrap();
+    let rows = |last: usize, x: bool| {
+        (1..=last)
+            .map(|n| n.to_string())
+            .chain(x.then(|| "X".to_owned()))
+            .map(|c| format!("{c}\t1\t2\trow\n"))
+            .collect::<String>()
+    };
+    let (loss, gain) = (
+        b.join("benign_Loss_SV_GRCh38.sorted.bed"),
+        b.join("benign_Gain_SV_GRCh38.sorted.bed"),
+    );
+    std::fs::write(&loss, rows(22, true)).unwrap();
+    std::fs::write(&gain, rows(22, true)).unwrap();
+    let whole = check_text(&g);
+    assert!(whole.contains("common SVs added"), "{whole}");
+    std::fs::write(&loss, rows(20, false)).unwrap();
+    std::fs::write(&gain, rows(22, false)).unwrap();
+    let cut = check_text(&g);
+    assert!(!cut.contains("common SVs added"), "{cut}");
+    assert!(
+        cut.contains("AnnotSV benign set (step 5): cut short, benign_Loss_SV_GRCh38.sorted.bed has no row on chr21 chr22 chrX; benign_Gain_SV_GRCh38.sorted.bed has no row on chrX\n"),
+        "{cut}"
+    );
+    assert!(
+        cut.contains(&format!(
+            "Remove {} and install it again: ./scripts/setup.sh --annotsv-data {}",
+            a.display(),
+            g.display()
+        )),
+        "{cut}"
+    );
+    let _ = std::fs::remove_dir_all(&g);
+}
+
+#[test]
+fn an_empty_score_table_is_missing() {
+    let g = scratch("empty-scores");
+    let d = g.join("annotations");
+    std::fs::create_dir_all(&d).unwrap();
+    let tables = [
+        "whole_genome_SNVs.tsv.gz",
+        "gnomad.genomes.r4.0.indel.tsv.gz",
+        "spliceai_scores.raw.snv.hg38.vcf.gz",
+        "spliceai_scores.masked.indel.hg38.vcf.gz",
+        "revel_grch38.tsv.gz",
+        "AlphaMissense_hg38.tsv.gz",
+    ];
+    let fill = |body: &str| {
+        for t in tables {
+            std::fs::write(d.join(t), body).unwrap();
+            std::fs::write(d.join(format!("{t}.tbi")), body).unwrap();
+        }
+        std::fs::write(d.join("gnomad_v4.1_constraint.tsv"), body).unwrap();
+    };
+    fill("x\n");
+    let full = check_text(&g);
+    assert!(
+        full.contains("Annotation databases: all 7 present"),
+        "{full}"
+    );
+    fill("");
+    let empty = check_text(&g);
+    assert!(
+        empty.contains("Annotation databases not downloaded"),
+        "{empty}"
+    );
+    // One empty index is enough.
+    fill("x\n");
+    std::fs::write(d.join("revel_grch38.tsv.gz.tbi"), "").unwrap();
+    let one = check_text(&g);
+    assert!(
+        one.contains("Annotation databases: 6/7 present") && one.contains("Missing: REVEL"),
+        "{one}"
+    );
+    let _ = std::fs::remove_dir_all(&g);
+}

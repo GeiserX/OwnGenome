@@ -712,6 +712,11 @@ pipeline despite the match. For piped input, use `grep ... > /dev/null` so
 - **Why:** `fetch` tried a download again only when the transfer itself failed. A transfer that finished with the wrong bytes failed its check, and `fetch` deleted it and returned 1 at once, so one bad transfer ended the run.
 - **Fix:** a download that fails its checksum, `gzip -t` or non-empty check is deleted and downloaded again from the start, up to `FETCH_TRIES` tries `FETCH_WAIT` apart, the same budget as a broken transfer. A broken transfer still keeps its `.part` and the next try resumes it. The Rust tests of `og setup fetch` (`rust/crates/og-setup/tests/fetch.rs`) cover a server that fails the first tries and a download that fails its checksum.
 
+### A stopped AnnotSV merge left the benign files without their last chromosomes
+- **Failed:** `setup.sh` was stopped while AnnotSV merged gnomAD-SV into its benign files. The next `setup.sh` reported success, but a benign file had no row for the chromosomes after the cut, so common deletions there were graded as if no one carried them.
+- **Why:** AnnotSV writes `benign_<type>_SV_GRCh38.tmp.formatted.bed` chromosome by chromosome, and takes that file as complete when it finds one. It also exits 0 when a write to it fails.
+- **Fix:** `og setup install` copies the benign files aside before the merge, puts them back when the merge did not finish, and records the release only when no chromosome of any file lost a row. `og setup check` fails on an install that is already cut.
+
 ## CI flakes (2026-11)
 
 ### AnnotSV's merge run in `setup.sh` failed in two seconds
