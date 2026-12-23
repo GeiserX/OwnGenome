@@ -3103,6 +3103,9 @@ fn compound_line(b: &mut Browser, base: &str) -> String {
     words(&eval(b, COMPOUND_LINE))
 }
 
+/// The card of a shared row with two clear hits.
+const CLEAR_CARD: &str = "<div class=\"mini\" data-shared=\"GENE1\"><h3 class=\"h3\">invented condition one (GENE1)</h3><div class=\"kids4\"><div class=\"grid4\" role=\"img\" aria-label=\"If each parent has one confirmed change for this condition, each pregnancy has a 1 in 4 chance of inheriting both changes, 2 in 4 of inheriting one, and 1 in 4 of inheriting neither.\"><span class=\"aff\" title=\"both changes\"></span><span title=\"one change\"></span><span title=\"one change\"></span><span class=\"non\" title=\"neither change\"></span></div><div class=\"kt\">If each parent has one confirmed change for this condition, each pregnancy has a 1 in 4 chance of inheriting both changes, 2 in 4 of inheriting one, and 1 in 4 of inheriting neither.</div></div><p class=\"soft\">invented</p></div>";
+
 /// The family page of tests/fixtures/families_live: the card, the pedigree,
 /// a child whose results cannot be read, then the couple screen's risk
 /// drawing, a child's trio files (one missing, one linking out of the
@@ -3164,7 +3167,7 @@ fn families_live_page() {
     let fam = root.join("family_a");
     let tsv = fam.join("couple_father_a_mother_a.tsv");
     let mut text = fs::read_to_string(&tsv).unwrap();
-    text.push_str("GENE4\tAR\tACMG\tinvented condition four\tshared\t1 in 2 inherit both changes (conditional)\tfather_a\tinvented finding\tmother_a\tinvented finding\tinvented\t.\n");
+    text.push_str("GENE4\tAR\tACMG\tinvented condition four\tshared\t1 in 2 inherit both changes (conditional)\tfather_a\tinvented finding\tmother_a\tinvented finding\tinvented\t.\tclear\tclear\n");
     fs::write(&tsv, text).unwrap();
     let secret = scratch.path().join("outside-folder-name.tsv");
     fs::write(
@@ -3199,6 +3202,14 @@ fn families_live_page() {
     );
     assert_eq!(four, Value::Int(4));
     pass("browser: a two-heterozygote shared row draws the four children");
+    // Both hits clear: the card is, byte for byte, what it was before the
+    // page knew of step 06's cDNA read check.
+    let card = eval(
+        b,
+        "document.querySelector('div[data-shared=GENE1]').outerHTML",
+    );
+    assert_eq!(card, Value::Str(CLEAR_CARD.into()));
+    pass("browser: a row with two clear hits keeps its card");
     // GENE4 has no two-heterozygote model: no drawing, and its table row
     // gives the screen's chance in words.
     let two = words(&eval(
@@ -3275,6 +3286,83 @@ fn families_live_page() {
         "{chance}"
     );
     pass("browser: a hit without a cDNA read check draws nothing and gives a conditional chance");
+    // A table from before the read check's columns: its ClinVar hits were not
+    // checked. They stay, with a conditional chance and no drawing; a finding
+    // that is not from ClinVar keeps its words.
+    fs::write(
+        &tsv,
+        "gene\tinheritance\tlists\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\tgenotype_model\n\
+         GENE6\tAR\tACMG\tinvented condition six\tshared\t1 in 4 inherit both changes (conditional)\tfather_a\tchr1:10 A>G het, Pathogenic, 2 stars, ClinVar 6\tmother_a\tchr1:20 A>G het, Pathogenic, 1 star, ClinVar 7\tinvented six\tar_het_cross\n\
+         GENE7\tXL\tACMG\tinvented condition seven\tx_linked\tmother_a: each child 1 in 2 to inherit\tfather_a\t.\tmother_a\tchrX:10 A>G het, Pathogenic, 2 stars, ClinVar 8\tinvented seven\t.\n\
+         GENE8\tAR\tACMG\tinvented condition eight\tone_partner\tcondition-specific review\tfather_a\tchr2:10 A>G het, Pathogenic, 0 stars, ClinVar 9\tmother_a\t.\tinvented eight\t.\n\
+         FMR1\tX-repeat\tACMG\tFragile X syndrome\tx_linked\tmother_a: expanded allele transmission, conditional\tfather_a\t.\tmother_a\tFMR1 CGG repeat of 80\tinvented repeat\t.\n",
+    )
+    .unwrap();
+    go(b, &run_url(&base, "family_a"));
+    wait(
+        b,
+        &format!("{FAMILY_READY} && !!document.querySelector('div[data-shared=GENE6]')"),
+    );
+    let old = "not checked: written by an older version, rerun step 39";
+    let card = words(&eval(
+        b,
+        "var d = document.querySelector('div[data-shared=GENE6]'); d ? [!!d.querySelector('.kids4'), d.textContent].join('|') : ''",
+    ));
+    assert!(
+        card.starts_with("false|")
+            && card.ends_with(&format!(
+                "The ClinVar findings here were {old}. What follows holds only if these variants are confirmed. invented six"
+            )),
+        "{card}"
+    );
+    for (gene, chance, why, finding) in [
+        (
+            "GENE6",
+            format!(
+                "if these variants are confirmed: 1 in 4 inherit both changes (conditional); {old}"
+            ),
+            format!(
+                "The ClinVar findings here were {old}. What follows holds only if these variants are confirmed. invented six"
+            ),
+            "chr1:20 A>G het, Pathogenic, 1 star, ClinVar 7",
+        ),
+        (
+            "GENE7",
+            format!("if this variant is confirmed: mother_a: each child 1 in 2 to inherit; {old}"),
+            format!(
+                "The ClinVar findings here were {old}. What follows holds only if this variant is confirmed. invented seven"
+            ),
+            "chrX:10 A>G het, Pathogenic, 2 stars, ClinVar 8",
+        ),
+        (
+            "GENE8",
+            format!("condition-specific review; {old}"),
+            format!(
+                "The ClinVar findings here were {old}. What follows holds only if this variant is confirmed. invented eight"
+            ),
+            "chr2:10 A>G het, Pathogenic, 0 stars, ClinVar 9",
+        ),
+        (
+            "FMR1",
+            "mother_a: expanded allele transmission, conditional".to_owned(),
+            "invented repeat".to_owned(),
+            "FMR1 CGG repeat of 80",
+        ),
+    ] {
+        let mut row = |i: usize| {
+            words(&eval(
+                b,
+                &format!(
+                    "var r = Array.from(document.querySelectorAll('#ch-couples tbody tr')).filter(function (t) {{ return t.cells[1].textContent === '{gene}'; }})[0]; r ? r.cells[{i}].textContent : ''"
+                ),
+            ))
+        };
+        assert_eq!((row(3), row(6)), (chance, why), "{gene}");
+        assert!([row(4), row(5)].contains(&finding.to_owned()), "{gene}");
+    }
+    pass(
+        "browser: a table from before the cDNA read check draws nothing and gives conditional chances",
+    );
     fs::write(&tsv, current).unwrap();
     let de_novo = words(&eval(
         b,
