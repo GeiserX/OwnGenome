@@ -36,6 +36,7 @@ pub mod clinvar;
 pub mod cpsr;
 pub mod group_b;
 pub mod group_c;
+pub mod kept;
 pub mod model;
 pub mod pgx;
 pub mod phase;

@@ -37,6 +37,8 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 THREADS=${THREADS:-4}   # common.sh defaults to 8
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 BAM="${GENOME_DIR}/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
@@ -47,9 +49,18 @@ TYPED_GENES="HLA-A HLA-B HLA-C HLA-DRB1 HLA-DQB1 HLA-DPB1"
 
 echo "=== T1K HLA Typing: ${SAMPLE} ==="
 
-# A run that stops anywhere below, even on a missing input, must not leave
-# the last run's types behind for step 36 to read.
-rm -f "${OUTPUT_DIR}/${SAMPLE}_hla_genotype.tsv"
+# Two cases, in this order:
+# - the BAM is gone (people delete it to save disk space): nothing can type
+#   again, so the types of an earlier run, from this step or from the Nextflow
+#   pipeline (hla/), stay with a note, and step 36's tables with them. With no
+#   such types, the missing BAM stops the step below.
+# - the BAM is there: a run that stops anywhere below, even on another missing
+#   input, must not leave the last run's types behind for step 36 to read.
+GENOTYPE="${OUTPUT_DIR}/${SAMPLE}_hla_genotype.tsv"
+for OLD_DIR in "$OUTPUT_DIR" "${GENOME_DIR}/${SAMPLE}/hla"; do
+  if KEPT_WHY="So the HLA types are those of the earlier run." keep_without_bam 08-hla-typing.sh "" "" "${OLD_DIR}/${SAMPLE}_hla_genotype.tsv"; then exit 0; fi
+done
+rm -f "$GENOTYPE"
 
 # This step feeds step 36's outside calls for PharmCAT. Remove the ones made
 # from an earlier result, so step 07 never reads a call this run has not
@@ -171,7 +182,7 @@ RELEASE_LINE=$(grep -m 1 'IPD-IMGT/HLA Release' "$HLA_DAT" | sed 's/^CC *//') ||
 } > "${OUTPUT_DIR}/database_release.txt"
 
 echo "=== T1K complete ==="
-echo "Results: ${OUTPUT_DIR}/${SAMPLE}_hla_genotype.tsv"
+echo "Results: ${GENOTYPE}"
 echo "Database: ${OUTPUT_DIR}/database_release.txt ($(head -n 1 "${OUTPUT_DIR}/database_release.txt"))"
 
 # --- OptiType, the second HLA caller (opt-in: HLA_QC=true) ------------------------
@@ -191,7 +202,7 @@ if [[ "${HLA_QC:-false}" =~ ^(true|1)$ ]]; then
   # T1K called no allele of HLA-A, -B or -C: its reads (class II only, say)
   # give OptiType nothing to align, which OptiType fails on. A no-call, as
   # with no pairs at all.
-  GENO="${OUTPUT_DIR}/${SAMPLE}_hla_genotype.tsv"
+  GENO="$GENOTYPE"
   [ -s "$GENO" ] || { echo "ERROR: T1K wrote no genotype file ($GENO), so step 08 cannot tell if it called HLA-A, -B or -C" >&2; exit 1; }
   CLASS_I=no
   awk -F'\t' '$1 ~ /^HLA-[ABC]$/ && $2 > 0 {f = 1} END {exit !f}' "$GENO" && CLASS_I=yes
@@ -219,7 +230,7 @@ if [[ "${HLA_QC:-false}" =~ ^(true|1)$ ]]; then
     cp "$OUT" "$OT_RESULT"
     run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" \
       /pgp-bin/og pgx hla-concordance \
-        --t1k "/genome/${SAMPLE}/hla_t1k/${SAMPLE}_hla_genotype.tsv" \
+        --t1k "$(cpath "$GENOTYPE")" \
         --optitype "/genome/${SAMPLE}/hla_optitype/${SAMPLE}_optitype_result.tsv" \
         --out "/genome/${SAMPLE}/hla_optitype/${SAMPLE}_hla_concordance.tsv"
     echo "Concordance: ${QC_DIR}/${SAMPLE}_hla_concordance.tsv"

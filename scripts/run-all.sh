@@ -125,6 +125,8 @@ fi
 . "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/secondary-findings.sh
 . "${SCRIPT_DIR}/lib/secondary-findings.sh"
+# shellcheck source=lib/kept-result.sh
+. "${SCRIPT_DIR}/lib/kept-result.sh"
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
 validate_sample "$SAMPLE"
@@ -387,6 +389,7 @@ mkdir -p "${S}/nextflow" "$LOG_DIR"
 write_run_manifest() {
   GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" RUN_INPUT="$RUN_INPUT" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
 }
+LAST_RUN=$(cat "${LOG_DIR}/run_status.tsv" 2>/dev/null || true)
 RUN_ALL_STATUS_DIR=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$RUN_ALL_STATUS_DIR/run_status.tsv"
 publish_progress() {
@@ -420,12 +423,25 @@ exome_drops() {
   fi
   [[ " ${EXOME_TOOLS} " == *" $1 "* ]]
 }
+# old_result STEP: true when an earlier run left a file of STEP (assets/output_contract.tsv) in the sample's folder.
+old_result() {
+  local p
+  while IFS= read -r p; do [ ! -s "${G}/${p//\{sample\}/$SAMPLE}" ] || return 0; done < <(awk -F'\t' -v s="$1" \
+    '$1 == "file" && $3 == s && index($2, "{sample}/") == 1 && $2 !~ /[*]/ { print $2 }' "${PGP_ROOT}/assets/output_contract.tsv")
+  return 1
+}
+# The steps that need a BAM this run does not have, and whose earlier result stays.
+KEPT_STEPS=()
+# The steps that run from the VCF and take the reads as an extra, with an earlier result.
+LESS_STEPS=() GONE_BAM=""
 plan() {  # plan "STEP Label" TOOL [REASON]: 0 when TOOL runs
   local r=${3:-} t=${TOOLS:-}; KNOWN+=" $2"
   [[ -n "$NOBAM" || " 16 16b 10 20 21 04 19 15 22 08 09 09b 18 05 28 32 33 35 35b 37 45 46 47 49 50 52 53 " != *" ${1%% *} "* ]] || r="no BAM"
   [ -z "$t" ] || [[ ",${t// /}," == *",$2,"* ]] || r=${r:-not in TOOLS}
   # An exome does not run the step whatever else it lacks (main.nf drops it before it checks the data).
   if exome_drops "$2" && { [ -z "$t" ] || [[ ",${t// /}," == *",$2,"* ]]; }; then r="not run: exome"; fi
+  if [ "$r" = "no BAM" ] && old_result "${1%% *}"; then r+=", old result kept"; KEPT_STEPS+=("${1%% *}"); fi
+  if [ -z "$r" ] && [ -z "$NOBAM" ] && takes_reads "${1%% *}" && old_result "${1%% *}"; then LESS_STEPS+=("${1%% *}"); fi
   if [ -z "$r" ]; then SEL+=("$2") RUNS+=("${1%% *}") TOOL_OF[${1%% *}]=$2; printf '  %-28s runs\n' "$1"; return 0; fi
   printf '  %-28s skipped    (%s)\n' "$1" "$r"; printf 'step\t%s\tskipped (%s)\n' "${1%% *}" "$r" >> "$STATUS"
   evmiss "$1" "$2" "$r"; return 1
@@ -730,7 +746,9 @@ fi
 printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex%s\n%s,%s,%s%s\n' "$GCOL" "$SAMPLE" "$row" "$SEX" "$GROW" > "$SHEET"
 # Step 16 (indexcov) reads depth along the whole genome: main.nf runs it on a whole genome's BAM only.
 if [ -n "$EXOME" ]; then printf 'step\t16\tskipped (not run: exome)\n' >> "$STATUS"
-elif [ -n "$NOBAM" ]; then RUNS=(16); else printf 'step\t16\tskipped (no BAM)\n' >> "$STATUS"; fi
+elif [ -n "$NOBAM" ]; then RUNS=(16)
+elif old_result 16; then KEPT_STEPS+=(16); printf 'step\t16\tskipped (no BAM, old result kept)\n' >> "$STATUS"
+else printf 'step\t16\tskipped (no BAM)\n' >> "$STATUS"; fi
 echo "[Steps] ${SAMPLE} (${SEX})"
 for p in "07 PharmCAT:pharmcat" "27 CPIC lookup:cpic" "11 ROH:roh" "12 Mito haplogroup:mito_haplogroup" "16b mosdepth:mosdepth" \
          "10 TelomereHunter:telomere_hunter" "20 Mito variants (Mutect2):mito_variants" "04 Manta:manta" \
@@ -1131,8 +1149,12 @@ if [ -n "$f1" ]; then RUN_MAKES+=(bam); else RUN_READS+=(bam); fi
 if [ -n "$fv" ]; then RUN_READS+=(vcf); else RUN_MAKES+=(vcf); fi
 [ -z "$NOBAM" ] || [ -n "$CALLED_NOW" ] || CALLED_NOW=$(called_from "${RUN_READS[@]}") || CALLED_NOW=""
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
+# Without the BAM these steps would write over fuller files of an earlier run.
+ASIDE=() ASIDE_UNSURE=""
+for n in ${LESS_STEPS[@]+"${LESS_STEPS[@]}"}; do if set_aside_step "$n" "$LAST_RUN"; then ASIDE+=("$n"); fi; done
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
+for n in ${ASIDE[@]+"${ASIDE[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
@@ -1294,16 +1316,35 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
   # The alternative callers call an exome the way the pipeline did: MODEL_TYPE and CAPTURE_BED (Strelka2's exome mode).
   # Nextflow resolves a relative --capture_bed from its launch directory (${S}/nextflow).
+  # OG_RUN_COMMAND: this command, for the note of a step that keeps an old result (lib/kept-result.sh), shown here too.
   cm=()
+  case "$sc" in 03[a-d]-*|04[ab]-*|29-*) cm=(OG_RUN_COMMAND="$RERUN_CMD") ;; esac
   if [[ "$sc" == 03[a-d]-*.sh ]]; then
     cap=$RUN_CAPTURE
     case "$cap" in ''|/*) ;; *) cap="${S}/nextflow/${cap}" ;; esac
-    cm=(MODEL_TYPE="$RUN_MODEL" CAPTURE_BED="$cap")
+    cm+=(MODEL_TYPE="$RUN_MODEL" CAPTURE_BED="$cap")
   fi
   r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; env ${cm[@]+"${cm[@]}"} bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
+  st=$r
+  if [ ${#cm[@]} -gt 0 ]; then
+    sed -n 's/^NOTE: kept, inputs unknown/  &/p' "${LOG_DIR}/${sc%.sh}.log"
+    ! grep -q '^NOTE: kept, inputs unknown: there is no BAM' "${LOG_DIR}/${sc%.sh}.log" || { st="skipped (no BAM, old result kept)"; GONE_BAM=1; }
+  fi
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
-  if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
+  if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$st" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
 done
+if [ ${#KEPT_STEPS[@]} -gt 0 ]; then
+  if [ -f "$B" ]; then how="run without INPUT=vcf"; else how="put the BAM and its index back at ${B}, then run"; fi
+  echo "NOTE: kept, inputs unknown: this run has no BAM, so these steps did not run and their results of an earlier run stay as they are: ${KEPT_STEPS[*]}. To refresh them, ${how}: ${RERUN_CMD/INPUT=vcf /}"
+  GONE_BAM=1
+fi
+# An earlier run had the reads. The steps that take them as an extra ran without.
+for n in ${LESS_STEPS[@]+"${LESS_STEPS[@]}"}; do [ -z "$(previous_of_step "$n")" ] || GONE_BAM=1; done
+if [ -n "$GONE_BAM" ] && [ ${#LESS_STEPS[@]} -gt 0 ]; then
+  echo "NOTE: run without the reads, so their results hold less than those of a run with the BAM: ${LESS_STEPS[*]}. Once the BAM and its index are back, the same command makes them again with the reads."
+  for n in "${LESS_STEPS[@]}"; do d=$(previous_of_step "$n"); [ -z "$d" ] || echo "  step ${n}: the files of the earlier run are in ${d}"; done
+  [ -z "$ASIDE_UNSURE" ] || echo "  moved there in this run without knowing if they were made with the reads, because neither the files nor the last run say it: step${ASIDE_UNSURE}"
+fi
 [ "$rc" -eq 0 ] || exit "$rc"
 [ "$facts" = ok ] && oh=", the OwnHealth file ${S}/facts/${SAMPLE}_genome_facts.json" || oh="; the OwnHealth file was not written (${facts})"
 echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"

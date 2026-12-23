@@ -210,11 +210,48 @@ pub fn karyotype_limit_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
     )])
 }
 
-/// The text report's block, when any of its four keys is in the summary.
+/// The label of the line of results kept from an older release.
+pub const INPUTS_UNKNOWN: &str = "Inputs unknown";
+
+/// The steps whose result stays although nobody can check what it was made
+/// from, in one line, or `None` when there is none: those that lack their BAM
+/// (`kept_without_bam`) and those OwnGenome 1.0 made (`inputs_unknown`).
+fn inputs_unknown(s: &Summary) -> Result<Option<String>, Malformed> {
+    let named = |key: &str| -> Result<Option<String>, Malformed> {
+        let Some(Value::Array(steps)) = s.get(key).filter(|v| truthy(v)) else {
+            return Ok(None);
+        };
+        let names = steps.iter().map(py).collect::<Result<Vec<_>, _>>()?;
+        let word = if names.len() == 1 { "step" } else { "steps" };
+        Ok(Some(format!("{word} {}", names.join(", "))))
+    };
+    let mut parts = Vec::new();
+    if let Some(steps) = named("kept_without_bam")? {
+        parts.push(format!(
+            "{steps}: kept from an earlier run, because the BAM is not there any more"
+        ));
+    }
+    if let Some(steps) = named("inputs_unknown")? {
+        parts.push(format!(
+            "{steps}: kept from OwnGenome 1.0, which did not record the content of the reference"
+        ));
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "{}. The output of run-all.sh has the command that makes them again",
+        parts.join("; ")
+    )))
+}
+
+/// The text report's block, when any of its four keys is in the summary, or a
+/// result was kept from an older release.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let secs = KEYS.map(|k| s.section(k));
     let [_, sexc, sqc, rdc] = secs;
-    if secs.iter().all(|x| x.state == State::Missing) {
+    let unknown = inputs_unknown(s)?;
+    if unknown.is_none() && secs.iter().all(|x| x.state == State::Missing) {
         return Ok(Vec::new());
     }
     let mut w = vec!["## Quality control".to_owned(), "---".to_owned()];
@@ -305,6 +342,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             .into_iter()
             .map(|l| format!("  {l}")),
     );
+    if let Some(line) = unknown {
+        w.push(format!("  {INPUTS_UNKNOWN}: {line}"));
+    }
     w.push(format!("  {}", depth_note(s)?));
     w.push(String::new());
     Ok(w)
@@ -418,6 +458,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let why = line.split_once(": ").map_or("", |(_, b)| b).to_owned();
         body.push(stat("Sex chromosomes", badge(why, Colour::Gray)));
     }
+    if let Some(line) = inputs_unknown(s)? {
+        body.push(stat(INPUTS_UNKNOWN, badge(line, Colour::Yellow)));
+    }
     caveats.push(depth_note(s)?);
     let mut stale = Vec::new();
     for sec in [&cov, &sexc, &sqc, &rdc] {
@@ -497,6 +540,48 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             text::report(&summary).unwrap(),
             html::report(&summary).unwrap(),
         ]
+    }
+
+    #[test]
+    fn results_nobody_can_check_are_one_line_in_both_reports() {
+        let both = |kept: &str| {
+            let summary = Summary::parse(&format!(
+                r#"{{"sample": "S", "generated_utc": "2026-01-02 03:04 UTC",
+                    "run": {{"started_utc": null, "declared_sex": "male"}},
+                    "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}},
+                    "cyp2d6": null, "manifest": [], "not_run": [], "not_assessed": [],{kept}
+                    "sections": {{}}}}"#
+            ))
+            .unwrap();
+            [
+                text::report(&summary).unwrap(),
+                html::report(&summary).unwrap(),
+            ]
+        };
+        for report in both(r#" "inputs_unknown": ["03a (GATK HaplotypeCaller)", "03d (Octopus)"],"#)
+        {
+            assert_eq!(report.matches("Inputs unknown").count(), 1, "{report}");
+            assert!(
+                report.contains(
+                    "steps 03a (GATK HaplotypeCaller), 03d (Octopus): kept from OwnGenome 1.0"
+                ),
+                "{report}"
+            );
+        }
+        for report in both(
+            r#" "inputs_unknown": ["03a (GATK HaplotypeCaller)"], "kept_without_bam": ["16b", "29"],"#,
+        ) {
+            assert_eq!(report.matches("Inputs unknown").count(), 1, "{report}");
+            for want in [
+                "steps 16b, 29: kept from an earlier run",
+                "step 03a (GATK HaplotypeCaller): kept from OwnGenome 1.0",
+            ] {
+                assert!(report.contains(want), "{report}");
+            }
+        }
+        for report in both("") {
+            assert!(!report.contains("Inputs unknown"), "{report}");
+        }
     }
 
     fn stat(label: &str, colour: &str, value: &str) -> String {

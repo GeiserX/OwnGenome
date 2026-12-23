@@ -19,6 +19,8 @@ THREADS=${THREADS:-4}   # common.sh defaults to 8
 TIDDIT_MEM=${TIDDIT_MEM:-16}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 # shellcheck source=lib/resource-preflight.sh
 . "$(dirname "$0")/lib/resource-preflight.sh"
@@ -28,12 +30,15 @@ ALIGN_DIR=${ALIGN_DIR:-aligned}
 BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 REF="$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/sv_tiddit"
+VCF="${SAMPLE}_sv.vcf.gz"
 
 echo "=== TIDDIT SV Calling: ${SAMPLE} ==="
 echo "Input BAM: ${BAM}"
 echo "Reference: ${REF}"
 echo "Output: ${OUTPUT_DIR}"
 
+# People delete the BAM to save disk space: a finished result then stays.
+if keep_without_bam 04a-tiddit.sh "" "" "${OUTPUT_DIR}/${VCF}" "${OUTPUT_DIR}/${VCF}.tbi"; then exit 0; fi
 # Validate inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
   if [ ! -f "$f" ]; then
@@ -136,7 +141,6 @@ if ! have_output "${WORK}/${run_sample}.vcf"; then
   exit 1
 fi
 
-VCF="${run_sample}_sv.vcf.gz"
 echo "[2/3] Compressing VCF with bcftools..."
 run_in -v "$MOUNT" "$BCFTOOLS_IMAGE" \
   bcftools view "${WORK_C}/${run_sample}.vcf" -Oz -o "${WORK_C}/${VCF}"

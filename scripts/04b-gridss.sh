@@ -19,6 +19,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
 validate_sample "$SAMPLE"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
@@ -63,6 +65,8 @@ echo "=== GRIDSS: ${SAMPLE} ==="
 echo "BAM: ${BAM}"
 echo "WARNING: GRIDSS requires ~31 GB memory and 4-8 hours for 30X WGS."
 
+# People delete the BAM to save disk space: a finished result then stays.
+if keep_without_bam 04b-gridss.sh "" "$RAW" "$RAW"; then exit 0; fi
 # Validate inputs
 for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
   if [ ! -f "$f" ]; then
