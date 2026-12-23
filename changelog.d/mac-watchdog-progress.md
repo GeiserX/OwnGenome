@@ -1,0 +1,1 @@
+- On a Mac, `run-all.sh` sees the progress of Nextflow's tasks again. The `awk` of macOS refused one line of the check, so it saw no progress at all, and a long run could be stopped although its tasks went on.
