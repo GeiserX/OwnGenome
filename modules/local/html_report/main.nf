@@ -70,7 +70,8 @@ def report_layout(meta) {
     mkdir -p "\$S"
     if [ -n "${sf_setting}" ]; then printf 'false\\n' > "\$S/.owngenome-secondary-findings"; fi
     place() { mkdir -p "\$S/\$1" && ln -s "\$(readlink -f "\$2")" "\$S/\$1/\$(basename "\$2")"; }
-    place vcf input/sample.vcf.gz && mv "\$S/vcf/sample.vcf.gz" "\$S/vcf/${id}.vcf.gz"
+    mkdir -p "\$S/vcf"
+    ln -s "\$(readlink -f input/sample.vcf.gz)" "\$S/vcf/${id}.vcf.gz"
     gvcf='${gvcf}'; gvcf_index='${gvcf_index}'
     if [ -n "\$gvcf" ]; then
         ln -s "\$(readlink -f "input/\$gvcf")" "\$S/vcf/${id}.g.vcf.gz"

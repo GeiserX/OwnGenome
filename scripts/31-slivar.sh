@@ -476,7 +476,11 @@ COMPHET_PED="${OUTDIR}/${SAMPLE}.ped"
 
 # Generate minimal PED file for single sample (no parents, unaffected)
 # Format: family_id sample_id father mother sex phenotype
-echo -e "${SAMPLE}\t${SAMPLE}\t0\t0\t0\t-9" > "$COMPHET_PED"
+# slivar looks the sample up by its name in the VCF, which can differ from the folder's.
+VCF_SAMPLE=$(run_in --cpus 2 --memory 2g \
+  "${BCFTOOLS_IMAGE}" \
+  bcftools query -l "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz" | awk 'NR == 1')
+printf '%s\t%s\t0\t0\t0\t-9\n' "$VCF_SAMPLE" "$VCF_SAMPLE" > "$COMPHET_PED"
 
 COMPHET_LOG="${OUTDIR}/${SAMPLE}_compound_hets.log"
 # Remove stale outputs from a previous run so a failure cannot leave old results behind
@@ -629,7 +633,7 @@ echo "    rare_moderate_deleterious:          ${MODERATE_DEL_COUNT}"
 if [ -n "$FREQ_NAME" ]; then
 echo "    freq_unknown (HIGH/MODERATE, not rare): ${FREQ_UNKNOWN_COUNT}"
 fi
-if [ "$HAS_CLINVAR" -eq 1 ]; then
+if [ "$HAS_HITS" -eq 1 ] || [ "$HAS_CUSTOM" -eq 1 ] || [ "$HAS_CLINVAR" -eq 1 ]; then
 echo "    clinvar_pathogenic:                 ${CLINVAR_COUNT}"
 fi
 echo "    ────────────────────────────────────"
@@ -663,7 +667,7 @@ echo "    ${OUTDIR}/${SAMPLE}_rare_moderate_del.vcf.gz    (MODERATE + deleteriou
 if [ -n "$FREQ_UNKNOWN_FILE" ]; then
 echo "    ${OUTDIR}/${SAMPLE}_freq_unknown.vcf.gz         (HIGH/MODERATE, frequency unknown)"
 fi
-if [ "$HAS_CLINVAR" -eq 1 ]; then
+if [ -n "$CLINVAR_FILE" ]; then
 echo "    ${OUTDIR}/${SAMPLE}_clinvar_path.vcf.gz         (ClinVar P/LP)"
 fi
 echo "============================================"
