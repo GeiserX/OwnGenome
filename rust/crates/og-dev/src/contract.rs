@@ -639,7 +639,7 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
             "a cached task's copied files would get new times in no fixed order",
         ),
         (
-            "process.afterScript = { params.publish_dir_mode == 'copy' ? 'm=u+r; case $(umask) in ",
+            "process.afterScript = { params.publish_dir_mode in ['copy', 'copyNoFollow'] ? 'm=u+r; case $(umask) in ",
             "copied files would have the container's permissions, not your umask's",
         ),
     ] {

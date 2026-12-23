@@ -978,6 +978,9 @@ pub(super) fn read_sv_overlaps(
                 .get("CHR2")
                 .copied()
                 .filter(|contig| translocation && !matches!(*contig, "" | "."));
+            if chr2.is_some_and(|contig| !contig_name(contig)) {
+                return Err("a translocation has an invalid partner chromosome".into());
+            }
             let mate_contig = mate.map(|(contig, _)| contig);
             // Each position the row names is a break, on whichever
             // chromosome, also when ALT and CHR2 do not agree.
@@ -1042,7 +1045,9 @@ pub(super) fn read_sv_overlaps(
                     .ok_or("a structural breakend has an invalid or unlocated mate")?;
                 records.push(point(contig, pos));
             }
-            if let Some(contig) = partner.filter(|_| junction && translocation) {
+            // Only a translocation row has the partner's position in END.
+            let called = partner.filter(|_| junction && translocation);
+            if let Some(contig) = called {
                 match info_end {
                     // The callers can place the partner differently: keep
                     // this position beside the ALT's.
@@ -1054,13 +1059,11 @@ pub(super) fn read_sv_overlaps(
                     None if mate.is_some() => {}
                     _ => return Err("a translocation has no valid partner position".into()),
                 }
+            }
+            if junction {
                 // A break inside a gene cuts that gene, so none of its
                 // findings is clear, wherever in the gene the variant is.
-                let breaks = [
-                    Some((chrom, start)),
-                    mate,
-                    info_end.map(|pos| (contig, pos)),
-                ];
+                let breaks = [Some((chrom, start)), mate, called.zip(info_end)];
                 for (contig, pos) in breaks.into_iter().flatten() {
                     records.extend(crate::secondary_findings::gene_spans_at(contig, pos).map(
                         |(start, end)| Deletion {
@@ -1100,11 +1103,14 @@ fn breakend_mate(alt: &str) -> Option<(&str, i128)> {
     }
     let (contig, pos) = mate.rsplit_once(':')?;
     let pos = pos.parse::<i128>().ok()?;
-    (!matches!(contig, "" | ".")
+    (contig_name(contig) && pos > 0).then_some((contig, pos))
+}
+
+/// Whether a partner's chromosome can be read as a name.
+fn contig_name(contig: &str) -> bool {
+    !matches!(contig, "" | ".")
         && !contig.contains(['[', ']'])
         && !contig.chars().any(char::is_whitespace)
-        && pos > 0)
-        .then_some((contig, pos))
 }
 
 /// One end of a junction: a position, and no loss of what surrounds it.
@@ -1507,5 +1513,81 @@ mod tests {
             assert_eq!(read("<TRA>", info), [at("chr13", 1000, 5000)], "{info}");
         }
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// One row of a structural VCF: its positions, or why it cannot be read.
+    fn read_row(test: &str, chrom_pos: &str, alt: &str, info: &str) -> Result<Vec<Span>, String> {
+        let p = std::env::temp_dir().join(format!("og-two-hits-{test}-{}.vcf", std::process::id()));
+        std::fs::write(
+            &p,
+            format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 {chrom_pos}\t.\tN\t{alt}\t.\tPASS\t{info}\tGT\t0/1\n"
+            ),
+        )
+        .unwrap();
+        let mut rows = EvidenceRows::default();
+        let found = read_sv_overlaps(&p.to_string_lossy(), false, &mut rows).unwrap();
+        std::fs::remove_file(p).unwrap();
+        match rows.diagnostic() {
+            Some(why) => Err(why),
+            None => Ok(found
+                .into_iter()
+                .map(|r| (r.chrom, r.start, r.end))
+                .collect()),
+        }
+    }
+    type Span = (String, i128, i128);
+
+    #[test]
+    fn a_breakend_row_marks_the_whole_gene_at_each_end() {
+        let atp7b = ("chr13".to_owned(), 51_930_436, 52_012_198);
+        // Delly: END is POS + 1 on the row's own chromosome.
+        let here = read_row(
+            "bnd-pos",
+            "chr13\t51950110",
+            "N[chr7:8000000[",
+            "SVTYPE=BND;CHR2=chr7;POS2=8000000;END=51950111",
+        )
+        .unwrap();
+        assert!(here.contains(&atp7b), "{here:?}");
+        assert!(here.contains(&("chr7".to_owned(), 8_000_000, 8_000_000)));
+        let there = read_row(
+            "bnd-mate",
+            "chr7\t8000000",
+            "N]chr13:51950110]",
+            "SVTYPE=BND;CHR2=chr13;POS2=51950110;END=8000001",
+        )
+        .unwrap();
+        assert!(there.contains(&atp7b), "{there:?}");
+        // END=51950111 is no position on chr13 when the row is on chr7.
+        let own_end = read_row(
+            "bnd-end",
+            "chr7\t51950110",
+            "N[chr13:8000000[",
+            "SVTYPE=BND;CHR2=chr13;POS2=8000000;END=51950111",
+        )
+        .unwrap();
+        assert_eq!(
+            own_end,
+            [
+                ("chr7".to_owned(), 51_950_110, 51_950_110),
+                ("chr13".to_owned(), 8_000_000, 8_000_000)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_translocation_with_an_unreadable_chr2_is_a_malformed_row() {
+        let read = |alt: &str, chr2: &str| {
+            let info = format!("SVTYPE=TRA;CHR2={chr2};END=8000130");
+            read_row("chr2", "chr13\t32000150", alt, &info)
+        };
+        assert!(read("<TRA>", "chr1").is_ok());
+        for chr2 in ["chr1 ", " chr1", "chr 1", "[chr1", "chr1]"] {
+            for alt in ["<TRA>", "N[chr1:8000130["] {
+                assert!(read(alt, chr2).is_err(), "{alt} {chr2:?}");
+            }
+        }
     }
 }
