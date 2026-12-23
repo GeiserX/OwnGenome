@@ -32,11 +32,11 @@ if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
 fi
 case "$*" in
   *" glnexus_cli "*) printf 'BCF\n'; exit 0 ;;
-  *"bcftools view -Oz -o /genome/family/family.vcf.gz "*)
+  *"bcftools view -Oz -o /genome/family/family.new.vcf.gz "*)
     # A finished family VCF: a header and the BGZF end-of-file block.
     { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tchild\tparent1\tparent2\n' | gzip -c
       printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'
-    } > "$(host_path /genome/family/family.vcf.gz)"
+    } > "$(host_path /genome/family/family.new.vcf.gz)"
     exit 0 ;;
   *"/somalier-gvcf-sites.awk"*)
     # The filtered gVCF ($3 after the _) and its index.
@@ -96,12 +96,18 @@ kill_at() {
   exit 1
 }
 COMMAND="${*:2}"
+# Who reads or writes the family folder holds its lock, and Exomiser, which works for minutes, does not.
+LOCK="$(host_path /genome)/.og-family-lock.family"
+case "$COMMAND" in
+  "/pgp-bin/og exomiser "*|"analyse "*) [ ! -e "$LOCK" ] || echo "held: ${COMMAND}" >> "${CASE_WORK}/lock-wrong" ;;
+  *) [ -d "$LOCK" ] || echo "not held: ${COMMAND}" >> "${CASE_WORK}/lock-wrong" ;;
+esac
 case "$COMMAND" in
   glnexus_cli*) [ -z "${FAIL_GLNEXUS:-}" ] || exit 42; kill_at glnexus ;;
-  "bcftools view -Oz -o /genome/family/family.vcf.gz "*)
-    [ "${KILL_AT:-}" != view ] || printf 'half' > "$(host_path /genome/family/family.vcf.gz)"
+  "bcftools view -Oz -o /genome/family/family.new.vcf.gz "*)
+    [ "${KILL_AT:-}" != view ] || printf 'half' > "$(host_path /genome/family/family.new.vcf.gz)"
     kill_at view ;;
-  "bcftools index "*" /genome/family/family.vcf.gz") kill_at index ;;
+  "bcftools index "*" /genome/family/family.new.vcf.gz") kill_at index ;;
   "somalier extract "*) kill_at extract ;;
   "somalier relate "*)
     if [ "${KILL_AT:-}" = relate ]; then
@@ -122,11 +128,21 @@ case "${*:2}" in
     done
     rc=0
     "${mapped[@]}" || rc=$?
-    case "$COMMAND" in "/pgp-bin/og family prepare "*) kill_at prepare ;; esac
+    case "$COMMAND" in
+      "/pgp-bin/og family prepare "*) kill_at prepare ;;
+      "/pgp-bin/og family check "*)   # what a run of step 38 does to the folder while step 48 checks it
+        d=$(host_path /genome/family)
+        case "${DURING_CHECK:-}" in
+          tables) mv "${d}/somalier" "${d}/somalier.earlier" ;;
+          call) cp "${d}/family.vcf.gz" "${d}/n" && echo more >> "${d}/n" && mv "${d}/n" "${d}/family.vcf.gz" ;;
+          index) echo new > "${d}/n" && mv "${d}/n" "${d}/family.vcf.gz.tbi" ;;
+          members|pedigree) echo >> "${d}/${DURING_CHECK}.tsv" ;;
+        esac ;;
+    esac
     exit "$rc" ;;
-  "bcftools index "*" /genome/family/family.vcf.gz")
+  "bcftools index "*" /genome/family/family.new.vcf.gz")
     [ -z "${STOP_AT_INDEX:-}" ] || exit 41
-    echo index > "$(host_path /genome/family/family.vcf.gz).tbi"
+    echo index > "$(host_path /genome/family/family.new.vcf.gz).tbi"
     exit ;;
   "somalier relate "*)
     cp "${SOMALIER_TABLES}"/family.*.tsv "$(host_path /genome/family/somalier)/"
@@ -316,6 +332,58 @@ output_has ok-exomiser 'parent2: sex ok'
 docker_log_has 'og exomiser prepare ' 'step 48 did not go on after the family passed the check'
 [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 3' ] || fail "a good run touched the moved ranking"
 if grep -q 'family run 4' "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" 2>/dev/null; then fail "a good run left the ranking before it"; fi
+docker_log_has 'og exomiser prepare .*/\.family-input\.[^/]*/family\.vcf\.gz ' "step 48 did not rank on its own link to the call"
+no_copy() { [ -z "$(find "${GENOME_DIR}/child/exomiser" -name '.family-input*')" ] || fail "$1: step 48 left its links"; }
+no_copy ok-exomiser
+# While another step holds the family's folder, step 48 waits, and a stop leaves the lock to its owner
+LOCK="${GENOME_DIR}/.og-family-lock.family"
+mkdir "$LOCK"; echo $$ > "${LOCK}/pid"
+: > "$FAKE_DOCKER_LOG"
+HPO=HP:0001250 EXOMISER_DATA="$EX" EXOMISER_FAMILY=family "${SCRIPTS}/48-exomiser.sh" child > "${CASE_WORK}/waits.out" 2>&1 &
+waiter=$!
+for ((i = 0; i < 300; i++)); do ! grep -q 'Waiting for' "${CASE_WORK}/waits.out" || break; sleep 0.1; done
+kill "$waiter"; wait "$waiter" || true
+output_has waits 'Waiting for .*og-family-lock\.family'
+if grep -q 'og family check' "$FAKE_DOCKER_LOG"; then fail "step 48 checked the family while another step held its folder"; fi
+[ "$(cat "${LOCK}/pid")" = $$ ] || fail "a stopped step 48 took the lock away"
+rm -r "$LOCK"
+# Step 38 starts on the family while step 48 checks it, whatever the check said: no
+# ranking, and the earlier one stays, because this is no refusal
+cp -R "$F" "${CASE_WORK}/before"
+rm -rf "$ASIDE"
+for said in ok refused; do
+  if [ "$said" = ok ]; then samples "${AS_DECLARED[@]}"; else samples "${SWAPPED[@]}"; fi > "${CASE_WORK}/before/somalier/family.samples.tsv"
+  for what in tables call index members pedigree; do
+    rm -rf "$F"; cp -R "${CASE_WORK}/before" "$F"
+    family_ranking "before ${what}"
+    DURING_CHECK=$what exomiser "during-${said}-${what}"
+    expect_rc "during-${said}-${what}" 1
+    output_has "during-${said}-${what}" 'step 38 is running on this family'
+    if grep -q 'og exomiser' "$FAKE_DOCKER_LOG"; then fail "during-${said}-${what}: step 48 ranked"; fi
+    [ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = "before ${what}" ] || fail "during-${said}-${what}: the earlier ranking is gone"
+    [ ! -e "$ASIDE" ] || fail "during-${said}-${what}: taken as a refusal"
+    no_copy "during-${said}-${what}"
+  done
+done
+# family.bcf goes only after the call and its index: with it, a run (of an earlier
+# version too) stopped between the two; the same folder without it is ranked
+samples "${AS_DECLARED[@]}" > "${CASE_WORK}/before/somalier/family.samples.tsv"
+rm -rf "$F"; cp -R "${CASE_WORK}/before" "$F"
+family_ranking 'before bcf'
+echo bcf > "${F}/family.bcf"
+exomiser with-bcf
+expect_rc with-bcf 1
+output_has with-bcf 'run scripts/38-family\.sh family again'
+[ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'before bcf' ] || fail "with-bcf: the earlier ranking is gone"
+rm "${F}/family.bcf"
+exomiser without-bcf
+docker_log_has 'og exomiser prepare ' 'step 48 did not rank on a finished folder'
+# No hard links here (another file system): a copy
+mkdir -p "${CASE_WORK}/nolink"
+printf '#!/bin/sh\nexit 1\n' > "${CASE_WORK}/nolink/ln"; chmod +x "${CASE_WORK}/nolink/ln"
+PATH="${CASE_WORK}/nolink:${PATH}" exomiser no-links
+docker_log_has 'og exomiser prepare .*/\.family-input\.' 'step 48 did not rank on a copy'
+no_copy no-links
 ibd_only 0 ok-ibd
 output_has ok-ibd 'parent2: sex ok'
 OTHER_MEMBERS='WARNING: .*family.vcf.gz holds the samples child,parent1,parent2, but members.tsv names'
@@ -333,6 +401,13 @@ cp "${CASE_WORK}/fewer.tsv" "${F}/members.tsv"
 ibd_only 0 older-ibd
 output_has older-ibd "${OTHER_MEMBERS} child,parent1"
 output_has older-ibd 'Run step 38 again in full'
+# Step 48 does not rank on it, and keeps the earlier ranking
+family_ranking 'before other members'
+exomiser older-exomiser
+expect_rc older-exomiser 1
+output_has older-exomiser 'Run step 38 again in full'
+if grep -q 'og exomiser' "$FAKE_DOCKER_LOG"; then fail "older-exomiser: step 48 ranked on a call of other members"; fi
+[ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv")" = 'before other members' ] || fail "older-exomiser: the earlier ranking is gone"
 rm -rf "$F"
 cp -R "${CASE_WORK}/normal" "$F"
 # No somalier tables beside a joint call of this step: a run that stopped before the check
@@ -345,7 +420,13 @@ ibd_only 0 own-ibd
 output_has own-ibd 'WARNING: .*not checked'
 # A new joint call never sits beside the somalier tables of the one before
 mv "${CASE_WORK}/somalier.keep" "${F}/somalier"
+cp "${F}/family.vcf.gz" "${CASE_WORK}/call.before"
+echo 'index before' > "${F}/family.vcf.gz.tbi"
 run_expect 41 killed env STOP_AT_INDEX=1 "${SCRIPTS}/38-family.sh" family
+[ -z "$(find "$F" -maxdepth 1 -name '*.vcf.gz*')" ] || fail "a run that stopped before its index left a call"
+P=$(dirname "$(grep -lx 'index before' "$F"/previous/*/family.vcf.gz.tbi)")
+cmp "${CASE_WORK}/call.before" "${P}/family.vcf.gz" || fail "a run that stopped before its index lost the call before"
+[ -z "$(find "$F" -name 'family.new*')" ] || fail "a run that stopped left its unfinished call"
 [ ! -e "${F}/somalier/family.pairs.tsv" ] || fail "the somalier tables of the joint call before are beside the new one"
 
 # --- a full run that does not finish ------------------------------------------------------
@@ -400,4 +481,6 @@ output_has killed-check-ibd 'parent2: sex ok'
 # A run that finishes its tables leaves none of the call before
 { [ "$(grep -c . "${F}/members.tsv")" -eq 4 ] && ! cmp -s "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv"; } || fail "killed-check: members.tsv is not the new run's"
 
+[ ! -e "${CASE_WORK}/lock-wrong" ] || fail "the family's lock: $(head -n 3 "${CASE_WORK}/lock-wrong")"
+[ ! -e "$LOCK" ] || fail "a step left the family's lock"
 echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments and no family ranking: PASS"

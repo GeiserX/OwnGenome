@@ -201,6 +201,8 @@ mkdir -p "${G}/fam1"
 printf 'sample\tsex\tfather\tmother\nsample1\tmale\t.\t.\n' > "${CASE_WORK}/pedigree.tsv"
 printf 'placeholder\n' > "${G}/fam1/family.vcf.gz"
 printf 'placeholder\n' > "${G}/fam1/family.vcf.gz.tbi"
+cp "${G}/fam1/family.vcf.gz" "${G}/fam1/family.new.vcf.gz"   # the fake bcftools writes none
+cp "${G}/fam1/family.vcf.gz.tbi" "${G}/fam1/family.new.vcf.gz.tbi"
 cat > "${CASE_WORK}/hook-38" <<'HOOK'
 #!/usr/bin/env bash
 case "$*" in *"beagle "*) printf '%s\n' "$@" > "${CASE_WORK}/beagle-args"; exit 0 ;; esac
