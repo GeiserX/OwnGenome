@@ -1,0 +1,1 @@
+- PharmCAT 3.1 and 3.2 write a heterozygous VKORC1 -1639 genotype as `-1639 AG`. Step 27 knew only `-1639 GA`, so it counted the gene as one without a function phenotype and did not list warfarin for it. Both spellings now list warfarin, and the OwnHealth export writes both as `-1639 G/A`. A PharmCAT 3.4.0 report was not affected.

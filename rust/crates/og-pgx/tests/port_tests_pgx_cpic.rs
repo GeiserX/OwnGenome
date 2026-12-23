@@ -614,6 +614,47 @@ fn a_pharmcat_3_4_vkorc1_call_without_a_phenotype_reads_its_genotype() {
     }
 }
 
+/// PharmCAT 3.1 and 3.2 write one A allele at VKORC1 -1639 as `AG`; step 27
+/// writes `GA`. Both count as non-normal and list warfarin with the same
+/// guidance, in PharmCAT 3.2.0's own report of a heterozygous rs9923231.
+#[test]
+fn a_heterozygous_vkorc1_lists_warfarin_in_either_spelling() {
+    let work = Scratch::new("vkorc1-3.2.0");
+    let base = fixture("pharmcat-3.2.0-vkorc1-het.json");
+    let mut blocks = Vec::new();
+    for genotype in ["-1639 AG", "-1639 GA"] {
+        let mut data = base.clone();
+        let first = match at(at(at(&mut data, "genes"), "VKORC1"), "sourceDiplotypes") {
+            Value::Array(v) => &mut v[0],
+            other => panic!("{other:?}"),
+        };
+        if genotype == "-1639 AG" {
+            assert_eq!(
+                at(first, "phenotypes"),
+                &a(vec![s(genotype)]),
+                "the fixture keeps PharmCAT 3.2.0's spelling"
+            );
+        }
+        *at(first, "phenotypes") = a(vec![s(genotype)]);
+        let r = plain(&work, &genotype.replace(' ', ""), &data);
+        assert_eq!(r.rc, 0, "{genotype}: exit 0");
+        assert_eq!(cell(&r.rows, "VKORC1", 2), genotype);
+        assert_eq!(cell(&r.rows, "VKORC1", 3), "non-normal", "{genotype}");
+        let meds = between(&r.rec, "Affected Medications:", "Uncallable Genes:");
+        assert!(
+            meds.contains(&format!("  VKORC1 -- {genotype}:"))
+                && meds.contains("- warfarin [CPIC]"),
+            "{genotype}: warfarin is under Affected Medications: {meds}"
+        );
+        assert!(
+            !r.rec.contains("no function phenotype"),
+            "{genotype}: not listed as a gene without a phenotype"
+        );
+        blocks.push(meds.replace(genotype, "GENOTYPE"));
+    }
+    assert_eq!(blocks[0], blocks[1], "one genotype, one guidance");
+}
+
 #[test]
 fn drug_list_fallbacks() {
     let work = Scratch::new("fallback");

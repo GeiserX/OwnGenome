@@ -83,7 +83,8 @@ fn hedge(s: &str) -> &str {
 /// intermediate, rapid or ultrarapid metabolizer; decreased, increased, poor
 /// or no function; a positive HLA test; a G6PD deficiency; malignant
 /// hyperthermia susceptibility; an increased risk (MT-RNR1); an
-/// ivacaftor-responsive CFTR; a VKORC1 -1639 genotype with the A allele.
+/// ivacaftor-responsive CFTR; a VKORC1 -1639 genotype with the A allele, one
+/// copy of it spelled `AG` (PharmCAT 3.1 and 3.2) or `GA` (step 27).
 fn changed_function(p: &str) -> bool {
     let metabolizer = hedge(p).strip_suffix(" metabolizer").is_some_and(|m| {
         matches!(
@@ -106,6 +107,7 @@ fn changed_function(p: &str) -> bool {
                 | "malignant hyperthermia susceptibility"
                 | "ivacaftor responsive"
                 | "ivacaftor responsive in cf patients"
+                | "1639 ag"
                 | "1639 ga"
                 | "1639 aa"
         )
@@ -156,6 +158,7 @@ mod tests {
             ("Indeterminate", false),
             ("n/a", false),
             ("no phenotype assigned", false),
+            ("-1639 AG", true),
             ("-1639 GA", true),
             ("-1639 AA", true),
             ("-1639 GG", false),

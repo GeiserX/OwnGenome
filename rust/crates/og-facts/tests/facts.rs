@@ -4713,6 +4713,38 @@ fn a_derived_vkorc1_genotype_is_exported_with_its_derivation() {
     );
 }
 
+/// PharmCAT 3.1 and 3.2 spell a heterozygous VKORC1 -1639 genotype `AG`,
+/// step 27 spells it `GA`. The export writes one term for the one genotype.
+#[test]
+fn a_heterozygous_vkorc1_is_one_term_in_either_spelling() {
+    for spelling in ["-1639 AG", "-1639 GA"] {
+        let sections = full_sections().replace(
+            r#""gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 reference (C)","phenotype":"-1639 GG","status":"normal""#,
+            &format!(
+                r#""gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 variant (T)","phenotype":"{spelling}","status":"non-normal""#
+            ),
+        );
+        assert!(sections.contains(spelling), "the VKORC1 row was replaced");
+        let dir = folder(&format!("vkorc1{}", &spelling[6..]), &sections);
+        std::fs::copy(
+            repo().join("tests/fixtures/pharmcat/pharmcat-3.2.0-vkorc1-het.json"),
+            dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+        )
+        .unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+        let vk = fact(&b, "pgx", "VKORC1")[0];
+        assert_eq!(st(vk, &["value", "phenotype"]), "-1639 G/A", "{spelling}");
+        let warfarin: Vec<_> = arr(vk, "drug_guidance")
+            .iter()
+            .filter(|g| st(g, &["drug"]) == "warfarin")
+            .collect();
+        assert!(!warfarin.is_empty(), "{spelling}: {vk:?}");
+        for g in warfarin {
+            assert_eq!(st(g, &["phenotype"]), "-1639 G/A", "{spelling}");
+        }
+    }
+}
+
 /// PharmCAT's drug-level note on phenytoin and fosphenytoin (the CYP2C9 dose
 /// holds only without HLA-B*15:02) goes with each exported recommendation of
 /// those drugs; a recommendation too long to carry it keeps it as a
