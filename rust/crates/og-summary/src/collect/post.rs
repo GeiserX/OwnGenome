@@ -11,10 +11,12 @@
 //!   `selected_no_result`: the ones of those the run selected
 //!   ([`super::sections::selected_no_result`]);
 //! - `not_assessed`: what no step looked at, with the lines that depend on
-//!   the polygenic scores, HBA1/HBA2, mobile elements, VNtyper and MoChA;
+//!   the polygenic scores, HBA1/HBA2, mobile elements, VNtyper and MoChA,
+//!   and on a sample VCF converted from a genotyping array;
 //! - `scope`: what part of the genome the run called, and the `partial`
 //!   mark on each genome-wide section of a run that called less, and on
-//!   each stale one, whose earlier run's scope is not known;
+//!   each stale one, whose earlier run's scope is not known; on array input
+//!   also on the sections whose zero count would read as a negative screen;
 //! - `recheck`: the last database re-check of the sample;
 //! - `new_since`: what changed since the previous run kept in `history/`.
 //!
@@ -147,6 +149,19 @@ no standard caller sees them";
 const MCA_NOT_ASSESSED: &str = "Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share \
 of the blood cells): step 51 (MoChA) did not assess this sample";
 
+/// Added when the sample VCF is a genotyping array's calls (the header the
+/// chip converter writes): an array types only its preselected sites, so a
+/// finding that is not there was mostly never tested.
+const ARRAY_NOT_ASSESSED: &str = "Variants at positions the genotyping array does not type: only the array's \
+preselected sites were tested, so a missing finding is not a negative result";
+
+/// The scope mark of a run on a genotyping array's calls.
+pub const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
+
+/// The sections that list findings at sites, whose zero count reads as a
+/// negative screen. On array input they take [`ARRAY_MARK`] too.
+const ARRAY_SCOPED: [&str; 4] = ["clinvar", "carrier", "acmg_sf", "cpsr"];
+
 /// Reads the whole summary of a sample folder, over one walk of the
 /// folder. An error is a run status or a manifest that is there and cannot
 /// be read.
@@ -160,13 +175,16 @@ pub fn collect_within(input: &Input) -> Result<Value, String> {
 }
 
 fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
+    // One sample VCF, compressed or plain, for both the array header and
+    // the scope scan, so a plain array VCF is not array input and full scope.
     let vcf = folder
         .index
-        .first(&[format!(
-            "vcf/{}.vcf.gz",
-            pycompat::mtime::escape(&input.sample)
-        )])
+        .first(&[
+            format!("vcf/{}.vcf.gz", pycompat::mtime::escape(&input.sample)),
+            format!("vcf/{}.vcf", pycompat::mtime::escape(&input.sample)),
+        ])
         .map(|rel| crate::join(&input.sample_dir, rel));
+    let array = vcf.as_deref().is_some_and(super::clinvar::has_array_header);
     // Group a reads the sample VCF, the input that takes time, on its own
     // thread, and so does the read of its contigs; groups b and c read
     // their sections meanwhile, one at a time, so the peak memory stays
@@ -218,7 +236,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         selected.as_mut(),
     );
     let not_run = not_run(&sections, selected.as_deref().unwrap_or_default());
-    let not_assessed = not_assessed(&sections);
+    let not_assessed = not_assessed(&sections, array);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
@@ -267,16 +285,23 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
             m.insert(key.into(), Value::Array(steps));
         }
     }
-    if let Some(scope) = scope(contigs.as_deref(), intervals.as_deref()) {
-        mark_partial(m, &scope);
-        m.insert("scope".into(), scope);
-    } else if let Some(i) = intervals.as_deref() {
+    // The array header is read on its own, so a chip VCF whose records
+    // cannot be read to their end still marks its sections.
+    let scope = scope(contigs.as_deref(), intervals.as_deref(), array);
+    if scope.is_none()
+        && let Some(i) = intervals.as_deref()
+    {
         // No sample VCF to read, but the manifest says the run was limited
         // to intervals: its genome-wide results are partial all the same.
         let mut only = indexmap::IndexMap::new();
         only.insert("intervals".to_owned(), Value::Str(i.to_owned()));
         only.insert("mark".to_owned(), Value::Str(interval_mark(i)));
-        mark_partial(m, &Value::Object(only));
+        mark_partial(m, Some(&Value::Object(only)), array);
+    } else {
+        mark_partial(m, scope.as_ref(), array);
+    }
+    if let Some(scope) = scope {
+        m.insert("scope".into(), scope);
     }
     let dir = Path::new(&input.sample_dir);
     if let Some(r) = delta::read_recheck_where(&dir.join("recheck/state.json"), |path| {
@@ -315,10 +340,12 @@ pub const GENOME_WIDE: [&str; 9] = [
 /// sample VCF read to its end: the scope is then not known, and only the
 /// intervals the manifest records mark the run.
 ///
-/// The run is partial when the calls cover fewer than the 22 autosomes, or
-/// when the run was limited to intervals. chrX is recorded but makes no run
-/// partial: the genome-wide sections read the autosomes.
-fn scope(contigs: Option<&[String]>, intervals: Option<&str>) -> Option<Value> {
+/// The run is partial when the sample VCF is a genotyping array's calls
+/// (`array`), when the calls cover fewer than the 22 autosomes, or when the
+/// run was limited to intervals. An array has probes on every autosome, so
+/// its calls would otherwise read as a whole genome. chrX is recorded but
+/// makes no run partial: the genome-wide sections read the autosomes.
+fn scope(contigs: Option<&[String]>, intervals: Option<&str>, array: bool) -> Option<Value> {
     let names: Vec<&str> = contigs?
         .iter()
         .map(|c| c.strip_prefix("chr").unwrap_or(c))
@@ -329,7 +356,9 @@ fn scope(contigs: Option<&[String]>, intervals: Option<&str>) -> Option<Value> {
         .map(|n| format!("chr{n}"))
         .collect();
     let n = autosomes.len();
-    let mark = if n < 22 {
+    let mark = if array {
+        Some(ARRAY_MARK.to_owned())
+    } else if n < 22 {
         Some(format!("partial: covers {n} of 22 autosomes"))
     } else {
         intervals.map(interval_mark)
@@ -363,11 +392,32 @@ const STALE_MARK: &str = "partial: not known, from an earlier run";
 /// (ok) takes the scope's mark when the run was partial. A stale result is
 /// from an earlier run, whose scope this run's VCF does not tell: it takes
 /// `STALE_MARK` whatever this run covered, so it never reads as complete.
-fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value) {
-    let mark = match at(Some(scope), "mark") {
-        Some(Value::Str(m)) => Some(m.clone()),
-        _ => None,
+/// On array input (`array`) the sections of [`ARRAY_SCOPED`] that are a
+/// result of this run take the mark too; a stale one is from an earlier
+/// run, whose input this run's VCF does not tell, and is left as it is.
+/// Without a `scope` (a sample VCF not read to its end, and no intervals in
+/// the manifest) nothing is marked, except on array input: the array header
+/// alone says what was typed.
+fn mark_partial(
+    summary: &mut indexmap::IndexMap<String, Value>,
+    scope: Option<&Value>,
+    array: bool,
+) {
+    if scope.is_none() && !array {
+        return;
+    }
+    let mark = if array {
+        Some(ARRAY_MARK.to_owned())
+    } else {
+        match at(scope, "mark") {
+            Some(Value::Str(m)) => Some(m.clone()),
+            _ => None,
+        }
     };
+    // ROH reads an array's calls on every autosome, so the array mark alone
+    // withholds nothing there: missing autosomes or intervals do.
+    let limited = !matches!(at(scope, "intervals"), None | Some(Value::Null));
+    let part = limited || matches!(at(scope, "autosomes_covered"), Some(Value::Int(n)) if *n < 22);
     let Some(Value::Object(sections)) = summary.get_mut("sections") else {
         return;
     };
@@ -385,11 +435,18 @@ fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value) 
         if let Some(text) = text {
             sec.insert("partial".into(), Value::Str(text));
         }
-        if key == "roh" && is(sec.get("state"), "ok") && mark.is_some() {
-            withhold_roh(
-                sec,
-                !matches!(at(Some(scope), "intervals"), None | Some(Value::Null)),
-            );
+        if key == "roh" && is(sec.get("state"), "ok") && part {
+            withhold_roh(sec, limited);
+        }
+    }
+    if !array {
+        return;
+    }
+    for key in ARRAY_SCOPED {
+        if let Some(Value::Object(sec)) = sections.get_mut(key)
+            && is(sec.get("state"), "ok")
+        {
+            sec.insert("partial".into(), Value::Str(ARRAY_MARK.to_owned()));
         }
     }
 }
@@ -544,8 +601,9 @@ fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What no step assessed for this sample.
-fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
+/// What no step assessed for this sample; `array` when the sample VCF is a
+/// genotyping array's calls.
+fn not_assessed(sections: &[Section], array: bool) -> Vec<&'static str> {
     let sec = |k: &str| sections.iter().find(|s| s.spec.key == k);
     let state = |k: &str| sec(k).map_or(State::Missing, |s| s.state);
     // A section's data is there when it is ok or stale; else it reads {}.
@@ -556,6 +614,9 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
         }
     };
     let mut out = NOT_ASSESSED.to_vec();
+    if array {
+        out.push(ARRAY_NOT_ASSESSED);
+    }
     if !field("prs", "adjusted").is_some_and(truthy) {
         let withheld = match field("prs", "scores") {
             Some(Value::Array(rows)) => rows

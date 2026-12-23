@@ -873,6 +873,30 @@ fn a_recurrent_region_brings_its_steps_state_to_structural_variants() {
     );
 }
 
+/// On a genotyping array the line on the parents carries the array mark, as
+/// the band in the Ancestry chapter does.
+#[test]
+fn the_line_on_related_parents_carries_the_array_mark() {
+    let mark = "partial: genotyping array, only its preselected sites were typed";
+    let plain = roh("\"first cousins (F 1/16)\"", "null");
+    let array = plain.replacen(
+        "\"data\":",
+        &format!("\"partial\": \"{mark}\", \"data\":"),
+        1,
+    );
+    assert_ne!(plain, array);
+    let line = "a higher chance of a recessive condition";
+    let (t, h) = clinical_chapter(&summary(&array));
+    for out in [&t, &h] {
+        assert!(out.contains(&format!("{line} ({mark}). See ")), "{out}");
+    }
+    // Control: a whole-genome run has no mark there.
+    let (t, h) = clinical_chapter(&summary(&plain));
+    for out in [&t, &h] {
+        assert!(out.contains(&format!("{line}. See ")), "{out}");
+    }
+}
+
 #[test]
 fn parents_related_as_first_cousins_or_closer_are_pointed_to() {
     for band in [

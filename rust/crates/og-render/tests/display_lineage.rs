@@ -279,6 +279,35 @@ fn roh_of_an_interval_run_gives_its_longest_run_no_ancestry_reading() {
     }
 }
 
+/// An array with sites on every autosome keeps its F_ROH and band, so the
+/// array mark stands in the same ROH block as the band, in both reports.
+#[test]
+fn roh_on_an_array_shows_the_array_mark_beside_its_band() {
+    let mark = "partial: genotyping array, only its preselected sites were typed";
+    let s = summary(
+        r#""roh": {"state": "ok", "title": "Runs of homozygosity", "source": "vcf/TEST_roh.txt",
+          "partial": "partial: genotyping array, only its preselected sites were typed", "data": {
+            "segments": 2, "total_mb": 3.0, "largest_mb": 1.6, "autosomal_over_5mb": [],
+            "masked_mb": 0.0, "sex_chromosome_segments": 0,
+            "long_mb": 8.0, "f_roh": 0.0030, "relationship": "a synthetic band", "upd_flag": null}}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for (out, open, next) in [
+        (&txt, "## Runs of Homozygosity", "\n## "),
+        (&page, "<h2>Runs of Homozygosity</h2>", "<h2>"),
+    ] {
+        let from = out.find(open).unwrap_or_else(|| panic!("no {open}: {out}")) + open.len();
+        let block = &out[from..];
+        let block = &block[..block.find(next).unwrap_or(block.len())];
+        assert!(block.contains("nearest: a synthetic band"), "{block}");
+        assert!(
+            block.contains(mark),
+            "no array mark in the ROH block: {block}"
+        );
+    }
+}
+
 #[test]
 fn roh_long_runs_under_the_lowest_band_still_point_to_related_parents() {
     let s = summary(
