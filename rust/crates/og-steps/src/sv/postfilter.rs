@@ -30,7 +30,9 @@
 //! - `AnnotSV_class`: AnnotSV's own class; `ACMG_class` keeps it too, as
 //!   the checks never reclassify a call (see `Review_status`);
 //! - `Depth_support`: duphold's DHFFC (< 0.7 for a deletion) or DHBFC
-//!   (> 1.3 for a duplication), else for a Delly call over 1,000 bp its
+//!   (> 1.3 for a duplication; > 2.6 for a man's duplication with at least
+//!   half of its bases in the PARs, `not checked` there without a sex:
+//!   `dup_depth`), else for a Delly call over 1,000 bp its
 //!   RDCN by the same rule `og sv add-callers` applies
 //!   ([`depth_contradicts`]); `og sv add-callers` keeps RDCN on each Delly
 //!   call it adds. A Delly call over 1,000 bp with no RDCN value (a VCF not
@@ -180,6 +182,9 @@ const BENIGN_TYPES: [(&str, &str); 4] = [
 ];
 const DHFFC_MAX: f64 = 0.7;
 const DHBFC_MIN: f64 = 1.3;
+/// A man has two copies of the PARs and one of the rest of chrX and chrY,
+/// which DHBFC takes as its reference: normal depth reads about 2 there.
+const PAR_COPIES: f64 = 2.0;
 /// A Manta deletion of at least [`WHOLE_CALL_MIN_LEN`] bp has no depth
 /// support when duphold's DHBFC (against positions of the chromosome with a
 /// similar GC content) and DHFC (against the chromosome's median) both read
@@ -866,6 +871,52 @@ fn whole_call_depth_normal(
     }
 }
 
+/// POS and END of the caller's record. AnnotSV widens the TSV interval with
+/// the CI; its INFO still contains the original END and the left offset from
+/// POS.
+fn record_span(row: &Row) -> (i64, i64) {
+    let (start, end) = row.start_end().unwrap_or((0, 0));
+    let info = row.get("INFO");
+    let left = info_value(info, "CIPOS")
+        .split(',')
+        .next()
+        .and_then(int)
+        .unwrap_or(0)
+        .min(0);
+    (
+        start.saturating_sub(left),
+        int(info_value(info, "END")).unwrap_or(end),
+    )
+}
+
+/// `(yes|no|not checked, detail)` of a duplication's DHBFC. duphold divides
+/// the median depth of the call's bases by that of its chromosome
+/// (duphold.nim, v0.2.3, line 278), so with at least half of the call in the
+/// PARs a man's normal depth reads about 2 and a real gain about 3. With
+/// less than half in them, the median comes from the part outside, where
+/// the usual cut-off holds. Step 15 filters by the same rule.
+fn dup_depth(row: &Row, v: f64, sex: Sex, par: &Par) -> (&'static str, String) {
+    let read = format!("duphold DHBFC {}", general(v, 6));
+    let (pos, end) = record_span(row);
+    let chrom = match chrom_key(row.get("SV_chrom")) {
+        k if k.eq_ignore_ascii_case("X") => "chrX",
+        k if k.eq_ignore_ascii_case("Y") => "chrY",
+        _ => "",
+    };
+    let min = match sex {
+        Sex::Female => DHBFC_MIN,
+        _ if !par.hold_half(chrom, pos, end) => DHBFC_MIN,
+        Sex::Male => DHBFC_MIN * PAR_COPIES,
+        Sex::Unknown => {
+            return (
+                "not checked",
+                format!("{read} in a pseudoautosomal region, and the sex is not given"),
+            );
+        }
+    };
+    (if v > min { "yes" } else { "no" }, read)
+}
+
 /// `(yes|no|unknown|not checked|., detail)` of the read depth of a deletion or
 /// duplication.
 fn depth_support(
@@ -893,19 +944,20 @@ fn depth_support(
         }
         return ("yes", "a read-depth call (CNVpytor)".to_owned());
     }
-    let (key, ok): (&str, fn(f64) -> bool) = if kind == SvKind::Del {
-        ("DHFFC", |v| v < DHFFC_MAX)
+    let key = if kind == SvKind::Del {
+        "DHFFC"
     } else {
-        ("DHBFC", |v| v > DHBFC_MIN)
+        "DHBFC"
     };
     // The record's own reading keeps its old meaning: `inf` and negative
     // values compare as numbers, as the parity goldens pin. Only the two
     // readings of the whole-call check below drop them.
     if let Some(v) = number(fmt.get(key).copied()) {
-        if kind == SvKind::Del
-            && ok(v)
-            && let Some((whole, chrom_fc)) = whole_call_depth_normal(row, caller, fmt, par)
-        {
+        if kind == SvKind::Dup {
+            return dup_depth(row, v, sex, par);
+        }
+        let ok = v < DHFFC_MAX;
+        if ok && let Some((whole, chrom_fc)) = whole_call_depth_normal(row, caller, fmt, par) {
             return (
                 "no",
                 format!(
@@ -917,7 +969,7 @@ fn depth_support(
             );
         }
         return (
-            if ok(v) { "yes" } else { "no" },
+            if ok { "yes" } else { "no" },
             format!("duphold {key} {}", general(v, 6)),
         );
     }
@@ -930,23 +982,10 @@ fn depth_support(
         // The rule of og sv add-callers, so a call reads the same in both
         // places.
         let chrom = row.get("SV_chrom");
-        let (start, end) = row.start_end().unwrap_or((0, 0));
         let (pos, end) = if caller == "delly" {
-            // AnnotSV widens the TSV interval with the CI. Its INFO still
-            // contains the original DEL/DUP END and left offset from POS.
-            let info = row.get("INFO");
-            let left = info_value(info, "CIPOS")
-                .split(',')
-                .next()
-                .and_then(int)
-                .unwrap_or(0)
-                .min(0);
-            (
-                start.saturating_sub(left),
-                int(info_value(info, "END")).unwrap_or(end),
-            )
+            record_span(row)
         } else {
-            (start, end)
+            row.start_end().unwrap_or((0, 0))
         };
         let in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
         let no = depth_contradicts(kind, chrom, len, Rdcn::Copies(n), sex, in_par);

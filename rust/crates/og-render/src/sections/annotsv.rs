@@ -314,6 +314,17 @@ pub fn shows_evidence_note(d: &D<'_>) -> Result<bool, Malformed> {
     Ok(false)
 }
 
+/// What follows a class 4-5 count of 0, in the line the live site shows too:
+/// in a large test cohort 9.8% of the people with a clinically significant
+/// result had a CNV within a gene (Truty et al. 2019,
+/// doi:10.1038/s41436-018-0033-5), and short reads miss some.
+const ZERO_NOTE: &str = "This does not rule out a disease-causing deletion or duplication.";
+
+/// Where the measured recall is. It counts SVs of every type, so it is no
+/// figure for disease-causing deletions and duplications.
+const ZERO_BENCHMARK: &str = "docs/accuracy.md shows how many structural variants of all types Manta found in \
+    a reference sample.";
+
 /// The class 4-5 lines, the same in both reports.
 pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let count = d.at("count")?;
@@ -350,6 +361,8 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
             " (single caller: {single}; deletions on exon edges: {edge}; common: {})",
             d.s("common")?
         );
+    } else {
+        head += &format!(". {ZERO_NOTE}");
     }
     let mut out = vec![head];
     if let Some(n) = same_size_common(d)? {
@@ -368,6 +381,9 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
                      not known."
                 .to_owned(),
         });
+    }
+    if !count.truthy() {
+        out.push(ZERO_BENCHMARK.to_owned());
     }
     Ok(out)
 }

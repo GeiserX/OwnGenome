@@ -208,3 +208,39 @@ fn a_row_without_a_support_key_counts_as_not_known() {
         "Class 4-5 SVs: 1 (single caller: 0, not known: 1; deletions on exon edges: not checked; common: 0)"
     );
 }
+
+/// A completed zero says in its first line, the one the live site shows
+/// alone, that it rules no deletion or duplication out. The benchmark has its
+/// own line. A count above 0 carries neither.
+#[test]
+fn a_completed_zero_rules_nothing_out() {
+    let section = |count: u32| {
+        Summary::parse(&format!(
+            r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {{"count": {count}, "consensus": 1,
+            "single_caller": 0, "exon_edge_checked": true, "exon_edge": 0, "common": 0, "rows": []}}}}}}}}"#
+        ))
+        .expect("a summary")
+    };
+    let zero = section(0);
+    let lines = annotsv::lines(&og_render::sections::clinvar::D::of(
+        &zero.section("annotsv"),
+    ))
+    .unwrap();
+    assert_eq!(
+        lines[0],
+        "Class 4-5 SVs: 0. This does not rule out a disease-causing deletion or duplication."
+    );
+    assert!(lines[1].starts_with("docs/accuracy.md "), "{lines:?}");
+    assert!(annotsv::text(&zero).unwrap().join("\n").contains(&lines[0]));
+    let one = section(1);
+    let lines = annotsv::lines(&og_render::sections::clinvar::D::of(
+        &one.section("annotsv"),
+    ))
+    .unwrap();
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains("rule out") || l.contains("accuracy")),
+        "{lines:?}"
+    );
+}
