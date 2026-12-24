@@ -911,6 +911,7 @@ dependencies = [
  "og-io",
  "og-steps",
  "og-tsv",
+ "og-vcf",
  "pycompat",
  "rust-htslib",
  "rustc-hash",
