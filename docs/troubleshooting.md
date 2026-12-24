@@ -1149,14 +1149,14 @@ RESOURCE CAUTION:
 
 | Metric | Expected Range | Notes |
 |---|---|---|
-| Total variants (SNP + indel) | 4.5-5.5 million | Total rows in VCF |
+| VCF records (SNP + indel) | 4.5-5.5 million | All rows of the VCF, RefCall and filtered ones included |
 | PASS variants | 4.0-4.8 million | After DeepVariant quality filtering |
 | SNPs | 3.8-4.5 million | ~85% of total |
 | Indels | 600K-900K | ~15% of total |
 | Heterozygous | 2.5-3.2 million | ~55-60% of total |
 | Homozygous ALT | 1.8-2.3 million | ~40-45% of total |
 
-**If total variants < 3 million:**
+**If the VCF has fewer than 3 million records:**
 1. **Genome build mismatch.** Your BAM may be hg19, but the reference is hg38. See [Wrong genome build](#wrong-genome-build-hg19-vs-hg38).
 2. **Low coverage.** Check average depth:
    ```bash
@@ -1174,7 +1174,7 @@ RESOURCE CAUTION:
    ```
    Mapped percentage should be > 98%.
 
-**If total variants > 7 million:**
+**If the VCF has more than 7 million records:**
 1. Likely includes many false positives. Filter to PASS only:
    ```bash
    source versions.env   # from the repository root

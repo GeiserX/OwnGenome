@@ -230,7 +230,7 @@ VARIANT_COUNT=$(run_in \
 VARIANT_COUNT=${VARIANT_COUNT:-unknown}
 
 echo "=== Strelka2 complete ==="
-echo "Total variants called: ${VARIANT_COUNT}"
+echo "VCF records (PASS and filtered): ${VARIANT_COUNT}"
 echo "Results: ${OUTPUT_DIR}/results/variants/variants.vcf.gz"
 echo ""
 echo "View PASS variants only:"

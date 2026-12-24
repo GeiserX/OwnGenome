@@ -163,6 +163,6 @@ echo "=== [3/3] Variant statistics ==="
 echo "VCF: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 echo ""
 echo "Quick stats:"
-echo "  Total variants: $(run_in "$BCFTOOLS_IMAGE" bcftools stats "/genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
+echo "  VCF records (PASS and filtered): $(run_in "$BCFTOOLS_IMAGE" bcftools stats "/genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
 
 echo "=== GATK HaplotypeCaller complete ==="

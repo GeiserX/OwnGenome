@@ -1,0 +1,1 @@
+- Steps 03, 03a, 03b, 03c and 03e no longer call their count of VCF records "Total variants". They say "VCF records (PASS and filtered)", as the report does. Step 03 adds that RefCall and filtered records are in the count, and that a variant of the sample is a PASS record whose genotype carries an ALT allele.

@@ -84,7 +84,7 @@ docker_log_has '^run image=[^ ]*strelka.* /genome/sample1/vcf_strelka2/runWorkfl
   "step 03c did not run the configured workflow locally"
 docker_log_has '^run image=[^ ]*bcftools.* bcftools stats /genome/sample1/vcf_strelka2/results/variants/variants\.vcf\.gz' \
   "step 03c did not count the records of Strelka2's VCF"
-output_has strelka 'Total variants called: 4242$'
+output_has strelka 'VCF records \(PASS and filtered\): 4242$'
 
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-again "${SCRIPTS}/03c-strelka2-germline.sh" sample1

@@ -66,7 +66,7 @@ docker run --rm \
 # A second BAM (BWA-MEM2, long reads) into its own directory, so vcf/ is kept:
 # ALIGN_DIR=aligned_bwamem2 VCF_OUT_DIR=vcf_bwamem2 ./scripts/03-deepvariant.sh your_sample male
 
-# Output: ~93MB VCF with ~5.5M total variants (~4.6M PASS), and the gVCF
+# Output: ~93MB VCF with ~5.5M records (~4.6M PASS; the rest are RefCall and other filtered records), and the gVCF
 ```
 
 Settings, all optional:
