@@ -1041,21 +1041,39 @@ fn from_fetch_cache(
     }
 }
 
+/// The lock file of DEST, `.NAME.lock` beside it.
+fn lock_path(dest: &Path) -> PathBuf {
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    dest.with_file_name(format!(".{name}.lock"))
+}
+
+/// True for the name of a file [`lock_path`] makes.
+pub(crate) fn is_lock_name(name: &str) -> bool {
+    name.len() > ".lock".len() + 1 && name.starts_with('.') && name.ends_with(".lock")
+}
+
+fn open_lock(p: &Path) -> io::Result<File> {
+    File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(p)
+}
+
+/// DEST's lock as [`lock`] takes it, without the wait: an error of kind
+/// `WouldBlock` when a fetch of DEST holds it.
+pub(crate) fn try_lock(dest: &Path) -> io::Result<File> {
+    let f = open_lock(&lock_path(dest))?;
+    f.try_lock().map_err(io::Error::from)?;
+    Ok(f)
+}
+
 /// Holds DEST's lock: the hidden file `.NAME.lock` beside it, kept (it is
 /// empty), as removing it would let a third fetch lock another file. In a
 /// folder this user cannot write there is no lock (and nothing to publish).
 pub(crate) fn lock(dest: &Path, label: &str, err: &mut dyn Write) -> Result<Option<File>, ()> {
-    let name = dest
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let p = dest.with_file_name(format!(".{name}.lock"));
-    let f = match File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&p)
-    {
+    let p = lock_path(dest);
+    let f = match open_lock(&p) {
         Ok(f) => f,
         Err(e)
             if matches!(
