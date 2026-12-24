@@ -222,7 +222,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
-    let no_bam = super::kept::without_bam(folder.run.as_ref());
+    let no_bam = super::kept::without_bam(folder.run.as_ref(), input, &folder.index);
     let hits_clinvar_date = super::hits_clinvar_date(input, &folder);
     let summary = Summary {
         sample: input.sample.clone(),
