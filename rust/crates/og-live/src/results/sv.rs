@@ -644,6 +644,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "not_detected" => "not detected above 10%",
                 "gain" => "an extra copy, not a loss",
                 "imbalance" => "chrX allele fractions shifted, copy state unresolved",
+                "inconclusive" => sex_loss::INCONCLUSIVE_LABEL,
                 "not_estimated" => "not estimated",
                 _ => call,
             };

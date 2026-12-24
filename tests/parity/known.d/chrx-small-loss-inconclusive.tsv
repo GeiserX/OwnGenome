@@ -1,0 +1,6 @@
+summary-collect	all-bad	all-bad.json	mosaic_call may also be inconclusive
+report-render	all-bad	all-bad.html	mosaic_call may also be inconclusive
+report-render	all-bad	all-bad.txt	mosaic_call may also be inconclusive
+summary-collect	bad-a	bad-a.json	mosaic_call may also be inconclusive
+report-render	bad-a	bad-a.html	mosaic_call may also be inconclusive
+report-render	bad-a	bad-a.txt	mosaic_call may also be inconclusive

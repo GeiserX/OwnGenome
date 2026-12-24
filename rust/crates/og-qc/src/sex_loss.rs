@@ -29,6 +29,11 @@
 //! estimate a lower bound, and names depth the better guide when the low
 //! end of its range is above the high end of this one.
 //!
+//! A small loss leaves the sites heterozygous, so there the allele
+//! fractions are evidence too. When depth reads a loss whose whole range is
+//! under [`SMALL_LOSS`] and the allele-fraction range lies wholly below
+//! [`FLOOR`], the two disagree and the call is `inconclusive`.
+//!
 //! The same shift has other causes: one X lost and the other copied
 //! (copy-neutral) in a share `f` moves it by `d = f / 2`, and an extra X by
 //! `d = f / (2 (2 + f))`. Allele fractions alone cannot tell these apart,
@@ -67,6 +72,12 @@ pub const FLOOR: f64 = 0.10;
 /// gain in a share of the cells or a depth bias of the library, which moves
 /// a sex chromosome's depth by a few percent.
 pub const WHOLE_COPY: f64 = 0.70;
+/// A loss in fewer of the cells than this leaves the heterozygous chrX sites
+/// heterozygous for the caller (at half the cells the allele fractions are
+/// 1/3 and 2/3), so allele fractions that show no loss are evidence against
+/// one read from depth. Above it the most shifted sites drop out and the
+/// allele-fraction estimate runs low.
+pub const SMALL_LOSS: f64 = 0.50;
 /// bp per block of mosdepth windows.
 const BLOCK: i128 = 10_000;
 /// bp per stretch, for the drift of depth along the genome.
@@ -81,7 +92,9 @@ const MIN_BLOCKS: usize = 10;
 const MIN_STRETCHES: usize = 5;
 /// Reads a heterozygous site needs.
 const MIN_DP: i128 = 10;
-/// Heterozygous chrX sites the allele-fraction estimate needs.
+/// Heterozygous chrX sites the allele-fraction estimate needs. An
+/// `inconclusive` call has no floor of its own: it needs this estimate, with
+/// its whole range below [`FLOOR`], which at 30x takes over a thousand sites.
 const MIN_X_HETS: usize = 100;
 /// Heterozygous autosomal sites it needs for the library's spread.
 const MIN_AUTO_HETS: usize = 1000;
@@ -823,6 +836,7 @@ pub fn estimate(
     set("mosaic_depth_ratio_expected", fmt::fixed(sex.expected(), 1));
     let mut why: Vec<String> = Vec::new();
     let (mut dep_lo, mut dep_hi, mut af_lo, mut af_neutral_lo) = (None, None, None, None);
+    let mut af_refutes = false;
     match regions.filter(|p| !p.is_empty()) {
         None => why.push(
             "no mosdepth windows (step 16b's <sample>.regions.bed.gz): depth not read".to_owned(),
@@ -862,7 +876,10 @@ pub fn estimate(
                          heterozygous are left out, so a large loss reads smaller"
                             .to_owned(),
                     );
-                    if dep_lo.is_some_and(|l| l > a.high) {
+                    af_refutes = a.high < FLOOR
+                        && dep_lo.is_some_and(|l| l > FLOOR)
+                        && dep_hi.is_some_and(|h| h < SMALL_LOSS);
+                    if !af_refutes && dep_lo.is_some_and(|l| l > a.high) {
                         why.push(
                             "the depth estimate is clearly larger and is the better guide to the share"
                                 .to_owned(),
@@ -912,6 +929,18 @@ pub fn estimate(
             );
             "not_detected"
         }
+    } else if af_refutes {
+        why.insert(
+            0,
+            format!(
+                "depth reads a loss of {what} in more than {floor} and less than {} of the cells, but \
+                 the chrX allele fractions put it below {floor}, and a loss that small leaves its sites \
+                 heterozygous, so they would show it: the two disagree and no loss is called (a depth \
+                 bias of this library, or cells that lost different copies of chrX, can read like this)",
+                fmt::percent(SMALL_LOSS, 0)
+            ),
+        );
+        "inconclusive"
     } else if dep_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
