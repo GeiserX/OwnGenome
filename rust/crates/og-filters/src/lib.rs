@@ -9,7 +9,10 @@
 //! - [`mito`] (`og pgx mito-merge`): the MT-RNR1 outside call PharmCAT
 //!   gets from the chrM calls (step 07).
 //!
-//! Each one writes what the Python it replaced wrote, byte for byte
+//! [`repeat_regions`] is the table of the corrected repeat regions, which
+//! the catalog of step 09 and the reports share.
+//!
+//! Each filter writes what the Python it replaced wrote, byte for byte
 //! (`tests/parity`), except where it fixes that Python on purpose; each
 //! module says where. Every input error is a message and the tool's
 //! documented exit code, never a crash.
@@ -18,6 +21,7 @@ pub mod args;
 pub mod inv;
 pub mod mito;
 pub mod refblock;
+pub mod repeat_regions;
 pub mod svlen;
 mod zip;
 

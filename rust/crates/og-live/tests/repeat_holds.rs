@@ -15,6 +15,7 @@ use pycompat::json::{Dump, Value, dumps};
 use std::path::{Path, PathBuf};
 
 const RECORDS: &str = include_str!("../../../../tests/fixtures/strchive-counts/records.tsv");
+const CORRECTED: &str = include_str!("../../../../tests/fixtures/strchive-counts/corrected.tsv");
 const HELD: [&str; 11] = [
     "AFF2", "AR", "COMP", "FAM193B", "FOXL2", "PABPN1", "PHOX2B", "PRDM12", "RUNX2", "XYLT1",
     "ZIC2",
@@ -24,8 +25,11 @@ const WHY: &str =
 
 /// The VCF lines of `genome`, and the two true expansions beside them.
 fn records(genome: &str) -> Vec<&'static str> {
-    RECORDS
-        .lines()
+    records_of(RECORDS, genome)
+}
+
+fn records_of(file: &'static str, genome: &str) -> Vec<&'static str> {
+    file.lines()
         .filter_map(|l| l.split_once('\t'))
         .filter(|(g, _)| *g == genome || *g == "SIM")
         .map(|(_, r)| r)
@@ -261,6 +265,75 @@ fn a_run_without_step_9b_names_no_penetrance_at_a_held_locus() {
         .unwrap();
     assert!(row.contains(WHY), "{row}");
     assert!(!row.contains("penetrance"), "{row}");
+}
+
+/// Every surface of a summary: the text, the page and the live cards.
+fn surfaces(summary: &str) -> [String; 3] {
+    let parsed = Summary::parse(summary).unwrap();
+    [
+        text::report(&parsed).unwrap(),
+        html::report(&parsed).unwrap(),
+        json(&results::build("S", &load_summary(summary).unwrap(), None).unwrap()),
+    ]
+}
+
+#[test]
+fn the_corrected_regions_read_the_seven_genomes_as_normal() {
+    for n in 1..=7 {
+        let genome = format!("HG00{n}");
+        let lines: Vec<&str> = CORRECTED
+            .lines()
+            .filter_map(|l| l.strip_prefix(&genome)?.strip_prefix('\t'))
+            .collect();
+        assert_eq!(lines.len(), 9, "{genome}");
+        let summary = collected(
+            &format!("new-{genome}"),
+            "S_eh_stranger.vcf",
+            &owned(&lines),
+        );
+        assert_eq!(findings(&summary), [], "{genome}");
+        for shown in surfaces(&summary) {
+            assert!(!shown.contains(WHY), "{genome}: a sound count is held");
+            assert!(
+                !shown.contains("count can be a little too high"),
+                "{genome}"
+            );
+            assert!(shown.contains("This step does not find the FGF14 expansion (SCA27B)"));
+        }
+    }
+}
+
+#[test]
+fn a_carrier_at_every_corrected_locus_is_found() {
+    let lines = records_of(CORRECTED, "SIM");
+    assert_eq!(lines.len(), 39);
+    let summary = collected("new-carriers", "S_eh_stranger.vcf", &owned(&lines));
+    let found = findings(&summary);
+    for r in &lines {
+        let locus = info(r, "VARID");
+        let level = found
+            .iter()
+            .find(|(t, _)| {
+                t.split(|c: char| !c.is_alphanumeric() && c != '-')
+                    .any(|w| w == locus)
+            })
+            .map(|(_, l)| *l);
+        // Longer than a read: the step cannot find it, and says so.
+        if locus == "FGF14" {
+            assert_eq!(level, None);
+        } else {
+            assert!(level.is_some(), "{locus}: {found:?}");
+        }
+    }
+    let [txt, ..] = surfaces(&summary);
+    let row = txt
+        .lines()
+        .find(|l| l.trim_start().starts_with("FGF14 "))
+        .unwrap();
+    assert!(
+        row.contains("not sized  this is not a normal result; "),
+        "{row}"
+    );
 }
 
 /// A held locus without a call: the live page counts it as a no call, and says

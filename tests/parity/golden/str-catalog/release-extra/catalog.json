@@ -43,8 +43,9 @@
  },
  {
   "LocusId": "ABCD3",
-  "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chr1:94418421-94418444",
+  "LocusStructure": "(GCC)*",
+  "ReferenceRegion": "chr1:94418421-94418442",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 44,
   "PathologicMin": 118,
@@ -56,8 +57,9 @@
  },
  {
   "LocusId": "NOTCH2NLC",
-  "LocusStructure": "(CGG)*",
-  "ReferenceRegion": "chr1:149390802-149390842",
+  "LocusStructure": "(GGC)*",
+  "ReferenceRegion": "chr1:149390802-149390841",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 37,
   "PathologicMin": 66,
@@ -81,8 +83,9 @@
  },
  {
   "LocusId": "NAXE",
-  "LocusStructure": "(CCGGG)*",
-  "ReferenceRegion": "chr1:156591765-156591783",
+  "LocusStructure": "(GGGCC)*",
+  "ReferenceRegion": "chr1:156591765-156591780",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 7,
   "PathologicMin": 200,
@@ -127,8 +130,9 @@
  },
  {
   "LocusId": "AFF3",
-  "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chr2:100104798-100104824",
+  "LocusStructure": "(GCC)*",
+  "ReferenceRegion": "chr2:100104798-100104822",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 20,
   "PathologicMin": 300,
@@ -153,8 +157,9 @@
  },
  {
   "LocusId": "GLS",
-  "LocusStructure": "(CAG)*",
+  "LocusStructure": "(GCA)*",
   "ReferenceRegion": "chr2:190880872-190880920",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 38,
   "PathologicMin": 680,
@@ -166,22 +171,23 @@
  },
  {
   "LocusId": "ATXN7",
-  "LocusStructure": "(CAG)*(CCG)*",
+  "LocusStructure": "(GCA)*(GCC)+",
   "ReferenceRegion": [
-   "chr3:63912684-63912715",
-   "chr3:63912715-63912727"
+   "chr3:63912684-63912714",
+   "chr3:63912714-63912726"
   ],
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": [
    "Repeat",
    "Repeat"
   ],
   "VariantId": [
    "ATXN7",
-   "ATXN7_CCG"
+   "ATXN7_GCC"
   ],
   "NormalMax": 27,
   "PathologicMin": 37,
-  "PathologicRegion": "chr3:63912684-63912715",
+  "PathologicRegion": "chr3:63912684-63912714",
   "Disease": "SCA7",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -218,7 +224,8 @@
  {
   "LocusId": "FOXL2",
   "LocusStructure": "(NGC)*",
-  "ReferenceRegion": "chr3:138946019-138946062",
+  "ReferenceRegion": "chr3:138946020-138946062",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 14,
   "PathologicMin": 15,
@@ -320,8 +327,9 @@
  },
  {
   "LocusId": "PHOX2B",
-  "LocusStructure": "(NGC)*",
+  "LocusStructure": "(GCN)*",
   "ReferenceRegion": "chr4:41745972-41746032",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 20,
   "PathologicMin": 26,
@@ -396,8 +404,9 @@
  },
  {
   "LocusId": "PPP2R2B",
-  "LocusStructure": "(CTG)*",
-  "ReferenceRegion": "chr5:146878727-146878759",
+  "LocusStructure": "(GCT)*",
+  "ReferenceRegion": "chr5:146878727-146878757",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 32,
   "PathologicMin": 51,
@@ -409,8 +418,9 @@
  },
  {
   "LocusId": "FAM193B",
-  "LocusStructure": "(CCG)*",
+  "LocusStructure": "(CGC)*",
   "ReferenceRegion": "chr5:177554489-177554531",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 50,
   "PathologicMin": 194,
@@ -441,8 +451,9 @@
  },
  {
   "LocusId": "ATXN1",
-  "LocusStructure": "(CTG)*",
-  "ReferenceRegion": "chr6:16327633-16327724",
+  "LocusStructure": "(TGC)*",
+  "ReferenceRegion": "chr6:16327633-16327723",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 35,
   "PathologicMin": 39,
@@ -478,8 +489,9 @@
  },
  {
   "LocusId": "TBP",
-  "LocusStructure": "(CAG)*",
+  "LocusStructure": "(GCA)*",
   "ReferenceRegion": "chr6:170561906-170562017",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 40,
   "PathologicMin": 49,
@@ -539,8 +551,9 @@
  },
  {
   "LocusId": "ZNF713",
-  "LocusStructure": "(CGG)*",
+  "LocusStructure": "(GCG)*",
   "ReferenceRegion": "chr7:55887600-55887639",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 22,
   "PathologicMin": 450,
@@ -555,8 +568,9 @@
  },
  {
   "LocusId": "LRP12",
-  "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chr8:104588970-104588999",
+  "LocusStructure": "(CGC)*",
+  "ReferenceRegion": "chr8:104588970-104588997",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 45,
   "PathologicMin": 85,
@@ -598,8 +612,9 @@
  },
  {
   "LocusId": "C9ORF72",
-  "LocusStructure": "(CCCCGG)*",
-  "ReferenceRegion": "chr9:27573484-27573546",
+  "LocusStructure": "(GGCCCC)*",
+  "ReferenceRegion": "chr9:27573528-27573546",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 23,
   "PathologicMin": 31,
@@ -635,8 +650,9 @@
  },
  {
   "LocusId": "PRDM12",
-  "LocusStructure": "(CCG)*",
+  "LocusStructure": "(CGC)*",
   "ReferenceRegion": "chr9:130681605-130681641",
+  "RegionSource": "GRCh38, the 12 alanine codons that PMID 26005867 counts",
   "VariantType": "Repeat",
   "NormalMax": 14,
   "PathologicMin": 18,
@@ -660,8 +676,9 @@
  },
  {
   "LocusId": "NUTM2B-AS1",
-  "LocusStructure": "(CGG)*",
+  "LocusStructure": "(GGC)*",
   "ReferenceRegion": "chr10:79826383-79826404",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 16,
   "PathologicMin": 161,
@@ -674,7 +691,8 @@
  {
   "LocusId": "CBL",
   "LocusStructure": "(CGG)*",
-  "ReferenceRegion": "chr11:119206289-119206323",
+  "ReferenceRegion": "chr11:119206289-119206322",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 79,
   "PathologicMin": 101,
@@ -687,7 +705,8 @@
  {
   "LocusId": "ATN1",
   "LocusStructure": "(CAG)*",
-  "ReferenceRegion": "chr12:6936716-6936775",
+  "ReferenceRegion": "chr12:6936716-6936773",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 35,
   "PathologicMin": 48,
@@ -717,8 +736,9 @@
  },
  {
   "LocusId": "ATXN2",
-  "LocusStructure": "(CTG)*",
-  "ReferenceRegion": "chr12:111598949-111599019",
+  "LocusStructure": "(GCT)*",
+  "ReferenceRegion": "chr12:111598949-111599018",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 28,
   "PathologicMin": 35,
@@ -730,8 +750,9 @@
  },
  {
   "LocusId": "RILPL1",
-  "LocusStructure": "(CGG)*",
+  "LocusStructure": "(GGC)*",
   "ReferenceRegion": "chr12:123533720-123533750",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 16,
   "PathologicMin": 120,
@@ -762,8 +783,9 @@
   "LocusStructure": "(CTA)*(CTG)*",
   "ReferenceRegion": [
    "chr13:70139353-70139383",
-   "chr13:70139383-70139429"
+   "chr13:70139383-70139428"
   ],
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": [
    "Repeat",
    "Repeat"
@@ -774,7 +796,7 @@
   ],
   "NormalMax": 50,
   "PathologicMin": 71,
-  "PathologicRegion": "chr13:70139383-70139429",
+  "PathologicRegion": "chr13:70139383-70139428",
   "Disease": "SCA8",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -784,7 +806,8 @@
  {
   "LocusId": "ZIC2",
   "LocusStructure": "(GCN)*",
-  "ReferenceRegion": "chr13:99985448-99985494",
+  "ReferenceRegion": "chr13:99985448-99985493",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 15,
   "PathologicMin": 25,
@@ -797,7 +820,8 @@
  {
   "LocusId": "FGF14",
   "LocusStructure": "(AAG)*",
-  "ReferenceRegion": "chr13:102161574-102161726",
+  "ReferenceRegion": "chr13:102161574-102161724",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 179,
   "PathologicMin": 320,
@@ -810,7 +834,8 @@
  {
   "LocusId": "PABPN1",
   "LocusStructure": "(GCN)*",
-  "ReferenceRegion": "chr14:23321472-23321503",
+  "ReferenceRegion": "chr14:23321472-23321502",
+  "RegionSource": "GRCh38, the 10 alanine codons that GeneReviews NBK1126 counts as (GCN)10",
   "VariantType": "Repeat",
   "NormalMax": 10,
   "PathologicMin": 12,
@@ -989,7 +1014,8 @@
  {
   "LocusId": "THAP11",
   "LocusStructure": "(CAG)*",
-  "ReferenceRegion": "chr16:67842862-67842950",
+  "ReferenceRegion": "chr16:67842863-67842950",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 38,
   "PathologicMin": 45,
@@ -1001,8 +1027,9 @@
  },
  {
   "LocusId": "ZFHX3",
-  "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chr16:72787694-72787758",
+  "LocusStructure": "(GCC)*",
+  "ReferenceRegion": "chr16:72787694-72787757",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 26,
   "PathologicMin": 46,
@@ -1015,7 +1042,8 @@
  {
   "LocusId": "JPH3",
   "LocusStructure": "(CTG)*",
-  "ReferenceRegion": "chr16:87604282-87604329",
+  "ReferenceRegion": "chr16:87604287-87604329",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 28,
   "PathologicMin": 40,
@@ -1086,7 +1114,8 @@
  {
   "LocusId": "TCF4",
   "LocusStructure": "(CAG)*",
-  "ReferenceRegion": "chr18:55586153-55586229",
+  "ReferenceRegion": "chr18:55586155-55586227",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 39,
   "PathologicMin": 51,
@@ -1111,7 +1140,8 @@
  {
   "LocusId": "CACNA1A",
   "LocusStructure": "(CTG)*",
-  "ReferenceRegion": "chr19:13207858-13207898",
+  "ReferenceRegion": "chr19:13207858-13207897",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 18,
   "PathologicMin": 21,
@@ -1124,7 +1154,8 @@
  {
   "LocusId": "GIPC1",
   "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chr19:14496041-14496075",
+  "ReferenceRegion": "chr19:14496041-14496074",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 32,
   "PathologicMin": 73,
@@ -1136,8 +1167,9 @@
  },
  {
   "LocusId": "COMP",
-  "LocusStructure": "(CGT)*",
-  "ReferenceRegion": "chr19:18786034-18786050",
+  "LocusStructure": "(GTC)*",
+  "ReferenceRegion": "chr19:18786034-18786049",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 5,
   "PathologicMin": 6,
@@ -1150,7 +1182,8 @@
  {
   "LocusId": "DMPK",
   "LocusStructure": "(CAG)*",
-  "ReferenceRegion": "chr19:45770204-45770266",
+  "ReferenceRegion": "chr19:45770204-45770264",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 34,
   "PathologicMin": 50,
@@ -1164,9 +1197,10 @@
   "LocusId": "NOP56",
   "LocusStructure": "(GGCCTG)*(CGCCTG)*",
   "ReferenceRegion": [
-   "chr20:2652732-2652757",
+   "chr20:2652733-2652757",
    "chr20:2652757-2652775"
   ],
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": [
    "Repeat",
    "Repeat"
@@ -1177,7 +1211,7 @@
   ],
   "NormalMax": 14,
   "PathologicMin": 650,
-  "PathologicRegion": "chr20:2652732-2652757",
+  "PathologicRegion": "chr20:2652733-2652757",
   "Disease": "SCA36",
   "InheritanceMode": "AD",
   "Source": "STRchive",
@@ -1211,7 +1245,8 @@
  {
   "LocusId": "CSTB",
   "LocusStructure": "(CGCGGGGCGGGG)*",
-  "ReferenceRegion": "chr21:43776442-43776479",
+  "ReferenceRegion": "chr21:43776443-43776479",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 3,
   "PathologicMin": 30,
@@ -1239,8 +1274,9 @@
  },
  {
   "LocusId": "CSNK1E",
-  "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chr22:38317282-38317375",
+  "LocusStructure": "(GCC)*",
+  "ReferenceRegion": "chr22:38317282-38317306",
+  "RegionSource": "Broad Institute str-analysis f00a0aa4, variant_catalog_without_offtargets.GRCh38",
   "VariantType": "Repeat",
   "NormalMax": 48,
   "PathologicMin": 745,
@@ -1339,8 +1375,9 @@
  },
  {
   "LocusId": "AR",
-  "LocusStructure": "(CAG)*",
-  "ReferenceRegion": "chrX:67545316-67545419",
+  "LocusStructure": "(GCA)*",
+  "ReferenceRegion": "chrX:67545316-67545385",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 34,
   "PathologicMin": 38,
@@ -1395,7 +1432,8 @@
  {
   "LocusId": "FMR1",
   "LocusStructure": "(CGG)*",
-  "ReferenceRegion": "chrX:147912049-147912111",
+  "ReferenceRegion": "chrX:147912050-147912110",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 44,
   "PathologicMin": 201,
@@ -1407,8 +1445,9 @@
  },
  {
   "LocusId": "AFF2",
-  "LocusStructure": "(CCG)*",
-  "ReferenceRegion": "chrX:148500604-148500753",
+  "LocusStructure": "(GCC)*",
+  "ReferenceRegion": "chrX:148500631-148500691",
+  "RegionSource": "ExpansionHunter v5.0.0, variant_catalog/grch38",
   "VariantType": "Repeat",
   "NormalMax": 39,
   "PathologicMin": 201,

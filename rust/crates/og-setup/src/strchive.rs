@@ -21,7 +21,8 @@
 //! the motif decides, the motifs `og str motif` counts. At RFC1, AAAGG is
 //! kept benign at the sizes short reads see (Cortese et al. 2019, PMID
 //! 30926972), though STRchive lists it pathogenic. `--extra` appends
-//! repeats STRchive leaves out, each checked first. `--ranges` writes the
+//! repeats STRchive leaves out, each checked first. The regions that the
+//! export gives wrong are corrected first (`og_filters::repeat_regions`). `--ranges` writes the
 //! size ranges as a table. `docs/09-str-expansions.md` has the rest.
 //!
 //! The catalog matches the archived `bin/strchive_convert.py` output
@@ -34,7 +35,7 @@
 //! field that is not text where text belongs, is named in the message.
 
 use indexmap::IndexMap;
-use og_filters::{os_error, py_repr};
+use og_filters::{os_error, py_repr, repeat_regions};
 use pycompat::json::{self, Dump, JsonError, Value};
 use std::cmp::Ordering;
 use std::io::Write;
@@ -234,7 +235,7 @@ pub fn motifs_of(structure: &str) -> Vec<&str> {
     let mut i = 0;
     while let Some(open) = structure[i..].find('(').map(|k| k + i) {
         match structure[open + 1..].find(')').map(|k| k + open + 1) {
-            Some(close) if structure[close + 1..].starts_with('*') => {
+            Some(close) if structure[close + 1..].starts_with(['*', '+']) => {
                 out.push(&structure[open + 1..close]);
                 i = close + 2;
             }
@@ -453,6 +454,44 @@ fn strs(v: &[String]) -> Value {
     Value::Array(v.iter().map(|s| Value::Str(s.clone())).collect())
 }
 
+/// Where the corrected region of a locus is published. Step 09 tells by it
+/// that a catalog has the corrected regions.
+const REGION_SOURCE: &str = "RegionSource";
+
+/// The entry on its corrected region (`og_filters::repeat_regions`). Only
+/// the wrong region is replaced: a release that corrects it itself, or that
+/// gives another one, keeps its own.
+fn correct_regions(e: &IndexMap<String, Value>) -> R<IndexMap<String, Value>> {
+    let mut e = e.clone();
+    let Some(fix) = repeat_regions::of_id(text(get(&e, "LocusId")?, "LocusId")?) else {
+        return Ok(e);
+    };
+    let regions: Vec<&str> = as_list(get(&e, "ReferenceRegion")?)
+        .into_iter()
+        .map(|r| text(r, "ReferenceRegion"))
+        .collect::<R<_>>()?;
+    let structure = text(get(&e, "LocusStructure")?, "LocusStructure")?;
+    if !fix.applies(&regions, structure) && !fix.done(&regions, structure) {
+        return Ok(e);
+    }
+    let (to, structure) = fix.to;
+    let to: Vec<Value> = to.iter().map(|r| Value::Str((*r).to_owned())).collect();
+    for (k, v) in [
+        (
+            "ReferenceRegion",
+            match &to[..] {
+                [one] => one.clone(),
+                _ => Value::Array(to),
+            },
+        ),
+        ("LocusStructure", Value::Str(structure.to_owned())),
+        (REGION_SOURCE, Value::Str(fix.source.to_owned())),
+    ] {
+        e.insert(k.to_owned(), v);
+    }
+    Ok(e)
+}
+
 /// The converted catalog: one entry per ExpansionHunter locus.
 pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String, Value>>> {
     let eh: Vec<&IndexMap<String, Value>> = match eh {
@@ -482,9 +521,11 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
         ));
     }
     let ids = names(&eh, &by)?;
+    let corrected: Vec<IndexMap<String, Value>> =
+        eh.into_iter().map(correct_regions).collect::<R<_>>()?;
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    for e in &eh {
+    for e in &corrected {
         let sid = text(get(e, "LocusId")?, "LocusId")?;
         let rec = by[sid];
         let lid = &ids[sid];
@@ -497,6 +538,9 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
             get(e, "LocusStructure")?.clone(),
         );
         entry.insert("ReferenceRegion".to_owned(), rr.clone());
+        if let Some(source) = e.get(REGION_SOURCE) {
+            entry.insert(REGION_SOURCE.to_owned(), source.clone());
+        }
         entry.insert("VariantType".to_owned(), get(e, "VariantType")?.clone());
         let pi = pathogenic_index(e, rec)?;
         let ls = structure_of(e)?;
