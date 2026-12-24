@@ -1035,6 +1035,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
         }
         found.push(finding);
     }
+    // The filters Mutect2 lacked, as the card and the reports say it: without
+    // the contamination estimate another person's DNA can pass as a clone. A
+    // value the card cannot read fails there and does not hide the calls here.
+    let filters = chip::filters_line(&summary.section("chip"))
+        .ok()
+        .flatten()
+        .map_or(Value::Null, |line| s(&line));
     for c in rows(val(data(summary, "chip"), "calls")) {
         add_row(found, "chip", Level::Review, || {
             object_row(c)?;
@@ -1073,7 +1080,8 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .gene(gene)
                 .evidence("VAF", val(c, "vaf"))
                 .evidence("Reads", &s(&format!("{} of {}", text(val(c, "alt_reads")), text(val(c, "depth")))))
-                .evidence("Interpretation", val(c, "note")),
+                .evidence("Interpretation", val(c, "note"))
+                .evidence("Mutect2 filters", &filters),
             ))
         });
     }
@@ -1505,6 +1513,46 @@ mod tests {
                 .any(|line| line
                     .contains("9 of 30 reads also fit an inherited heterozygous variant"))
         );
+    }
+
+    /// The card and the finding of a CHIP call both say that the
+    /// contamination estimate did not run, or that the run does not record
+    /// it. Controls: a run with every filter says nothing, and a value of
+    /// the wrong kind does not hide the call.
+    #[test]
+    fn live_chip_names_the_missing_contamination_estimate() {
+        let with = |filters: &str| {
+            parse(&format!(
+                r#""chip":{{"state":"ok","data":{{{filters}"calls":[
+                  {{"gene":"DNMT3A","protein_change":"R882H","vaf":"0.050","alt_reads":"4","depth":"80",
+                   "status":"chip","note":"possible clonal haematopoiesis (not a diagnosis): hotspot R882"}}
+                ],"genes":[],"other":0,"median_depth":30,"median_limit":0.14,"not_covered":[]}}}}"#
+            ))
+        };
+        let shown = |summary: &Summary| {
+            let found = findings_of(summary);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].title, "Possible CHIP finding in DNMT3A");
+            (
+                card("chip", summary).unwrap().lines.join("\n"),
+                evidence_of(&found[0]).join("\n"),
+            )
+        };
+        let caveat = "the contamination estimate (another person's DNA in the sample can pass as a small clone)";
+        for (filters, want) in [
+            (r#""filters":"gnomad,pon","#, caveat),
+            (r#""filters":"none","#, caveat),
+            ("", "This run does not record whether Mutect2 had"),
+        ] {
+            let (lines, evidence) = shown(&with(filters));
+            assert!(lines.contains(want), "{filters}: {lines}");
+            assert!(evidence.contains(want), "{filters}: {evidence}");
+        }
+        let (lines, evidence) = shown(&with(r#""filters":"gnomad,pon,contamination","#));
+        assert!(!lines.contains("another person's DNA"), "{lines}");
+        assert!(!evidence.contains("Mutect2 filters"), "{evidence}");
+        let found = findings_of(&with(r#""filters":7,"#));
+        assert_eq!(found[0].title, "Possible CHIP finding in DNMT3A");
     }
 
     /// The sentence on where a CHIP call comes from follows og chip
