@@ -182,10 +182,22 @@ cp "${OUT}/fam/members.tsv" "${CASE_TMP}/members.tsv"
 cp "${OUT}/fam/couple_FATHER_MOTHER.tsv" "${CASE_TMP}/couple.tsv"
 
 # The joint call of real genomes ends long after the relationship check. Here it
-# waits, so the check is refused first and this run writes no family.vcf.gz.
-printf "process { withName: '.*:GLNEXUS' { beforeScript = 'sleep 45' } }\n" > "${CASE_TMP}/slow.config"
+# waits until the run's log says that the check stopped the run, so this run
+# writes no family.vcf.gz. GLNEXUS asks for 4 CPUs, all that a CI runner has: the
+# executor counts 8, or the check would wait for the task that waits for it.
+WAIT=600
+cat > "${CASE_TMP}/wait.sh" <<SH
+for ((i = 0; i < ${WAIT}; i++)); do
+  if grep -qF 'Execution cancelled' '${CASE_TMP}/refused.log'; then sleep 2; exit 0; fi
+  sleep 1
+done
+touch '${CASE_TMP}/gave-up'
+exit 1
+SH
+printf "executor.cpus = 8\nprocess { withName: '.*:GLNEXUS' { beforeScript = 'bash %s/wait.sh' } }\n" "$CASE_TMP" > "${CASE_TMP}/slow.config"
 touch "$MARK"; sleep 1
 nf refused "${F}/swapped" "$OUT" "${F}/pedigree_refused.tsv" -resume -c "${CASE_TMP}/slow.config"
+check "refused: the check stopped the run within ${WAIT} s of the joint call's start" test ! -e "${CASE_TMP}/gave-up"
 refused refused "$R"
 check_eq "refused: the check stopped the run before GLNEXUS_VCF" "$(ran refused GLNEXUS_VCF)" 0
 stay refused "${OUT}/fam" "$COUPLE" "${INPUTS} ${CHECKED} versions.yml somalier/versions.yml"
