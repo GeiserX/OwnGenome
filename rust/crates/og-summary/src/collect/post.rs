@@ -159,8 +159,9 @@ preselected sites were tested, so a missing finding is not a negative result";
 pub const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
 
 /// The sections that list findings at sites, whose zero count reads as a
-/// negative screen. On array input they take [`ARRAY_MARK`] too.
-const ARRAY_SCOPED: [&str; 4] = ["clinvar", "carrier", "acmg_sf", "cpsr"];
+/// negative screen. On array input they take [`ARRAY_MARK`] too, and on an
+/// exome [`EXOME_MARK`]; a run limited to intervals does not mark them.
+const SITE_SCREENS: [&str; 4] = ["clinvar", "carrier", "acmg_sf", "cpsr"];
 
 /// Reads the whole summary of a sample folder, over one walk of the
 /// folder. An error is a run status or a manifest that is there and cannot
@@ -216,6 +217,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
+    let exome = super::exome(&folder);
     let declared_sex = declared(input, &folder, qc_declared(&a));
     post_c(input, &folder, &mut c, &others(&b), declared_sex.as_deref());
     let cyp2d6 = group_b::cyp2d6(input, &folder.index, &b);
@@ -287,7 +289,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     }
     // The array header is read on its own, so a chip VCF whose records
     // cannot be read to their end still marks its sections.
-    let scope = scope(contigs.as_deref(), intervals.as_deref(), array);
+    let scope = scope(contigs.as_deref(), intervals.as_deref(), array, exome);
     if scope.is_none()
         && let Some(i) = intervals.as_deref()
     {
@@ -296,9 +298,9 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         let mut only = indexmap::IndexMap::new();
         only.insert("intervals".to_owned(), Value::Str(i.to_owned()));
         only.insert("mark".to_owned(), Value::Str(interval_mark(i)));
-        mark_partial(m, Some(&Value::Object(only)), array);
+        mark_partial(m, Some(&Value::Object(only)), array, exome);
     } else {
-        mark_partial(m, scope.as_ref(), array);
+        mark_partial(m, scope.as_ref(), array, exome);
     }
     if let Some(scope) = scope {
         m.insert("scope".into(), scope);
@@ -334,18 +336,27 @@ pub const GENOME_WIDE: [&str; 9] = [
     "coverage",
 ];
 
+/// The mark of an exome run (`run model_type` WES in the run manifest).
+pub const EXOME_MARK: &str = "partial: exome, limited to the capture targets";
+
 /// `scope`: what part of the genome the run called, from the contigs of
 /// the sample VCF's records (`chr20` and `20` alike) and the intervals the
 /// run manifest records (`run intervals`). `None` (no `scope` key) without a
 /// sample VCF read to its end: the scope is then not known, and only the
-/// intervals the manifest records mark the run.
+/// intervals or the exome the manifest records mark the run.
 ///
 /// The run is partial when the sample VCF is a genotyping array's calls
-/// (`array`), when the calls cover fewer than the 22 autosomes, or when the
-/// run was limited to intervals. An array has probes on every autosome, so
-/// its calls would otherwise read as a whole genome. chrX is recorded but
+/// (`array`), when it is an exome (`exome`), when the calls cover fewer than
+/// the 22 autosomes, or when the run was limited to intervals. An array has probes on every autosome, so
+/// its calls would otherwise read as a whole genome; so would an exome's,
+/// which lie on every autosome but only inside the capture targets. chrX is recorded but
 /// makes no run partial: the genome-wide sections read the autosomes.
-fn scope(contigs: Option<&[String]>, intervals: Option<&str>, array: bool) -> Option<Value> {
+fn scope(
+    contigs: Option<&[String]>,
+    intervals: Option<&str>,
+    array: bool,
+    exome: bool,
+) -> Option<Value> {
     let names: Vec<&str> = contigs?
         .iter()
         .map(|c| c.strip_prefix("chr").unwrap_or(c))
@@ -358,6 +369,8 @@ fn scope(contigs: Option<&[String]>, intervals: Option<&str>, array: bool) -> Op
     let n = autosomes.len();
     let mark = if array {
         Some(ARRAY_MARK.to_owned())
+    } else if exome {
+        Some(EXOME_MARK.to_owned())
     } else if n < 22 {
         Some(format!("partial: covers {n} of 22 autosomes"))
     } else {
@@ -392,22 +405,26 @@ const STALE_MARK: &str = "partial: not known, from an earlier run";
 /// (ok) takes the scope's mark when the run was partial. A stale result is
 /// from an earlier run, whose scope this run's VCF does not tell: it takes
 /// `STALE_MARK` whatever this run covered, so it never reads as complete.
-/// On array input (`array`) the sections of [`ARRAY_SCOPED`] that are a
-/// result of this run take the mark too; a stale one is from an earlier
+/// On array input (`array`) and on an exome (`exome`) the [`SITE_SCREENS`]
+/// that are a result of this run take the mark too; a stale one is from an earlier
 /// run, whose input this run's VCF does not tell, and is left as it is.
 /// Without a `scope` (a sample VCF not read to its end, and no intervals in
 /// the manifest) nothing is marked, except on array input: the array header
-/// alone says what was typed.
+/// alone says what was typed. An exome is the same: the manifest alone says
+/// that only the capture targets were read.
 fn mark_partial(
     summary: &mut indexmap::IndexMap<String, Value>,
     scope: Option<&Value>,
     array: bool,
+    exome: bool,
 ) {
-    if scope.is_none() && !array {
+    if scope.is_none() && !array && !exome {
         return;
     }
     let mark = if array {
         Some(ARRAY_MARK.to_owned())
+    } else if exome {
+        Some(EXOME_MARK.to_owned())
     } else {
         match at(scope, "mark") {
             Some(Value::Str(m)) => Some(m.clone()),
@@ -439,14 +456,18 @@ fn mark_partial(
             withhold_roh(sec, limited);
         }
     }
-    if !array {
+    let text = if array {
+        ARRAY_MARK
+    } else if exome {
+        EXOME_MARK
+    } else {
         return;
-    }
-    for key in ARRAY_SCOPED {
+    };
+    for key in SITE_SCREENS {
         if let Some(Value::Object(sec)) = sections.get_mut(key)
             && is(sec.get("state"), "ok")
         {
-            sec.insert("partial".into(), Value::Str(ARRAY_MARK.to_owned()));
+            sec.insert("partial".into(), Value::Str(text.to_owned()));
         }
     }
 }
