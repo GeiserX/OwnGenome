@@ -18,7 +18,7 @@ if ! command -v nextflow > /dev/null 2>&1; then
     echo "FAIL: nextflow is not on PATH and HUNT_PIPELINE_REQUIRE_NF=1" >&2
     exit 1
   fi
-  echo "SKIP: nextflow is not on PATH"
+  echo "SKIP: nextflow is not on PATH (nextflow.yml runs this test)"
   exit 0
 fi
 
@@ -168,15 +168,15 @@ while [ \$# -gt 0 ]; do
   esac
   shift
 done
-# Track concurrent ibdmix processes using mkdir lock
+# Count the ibdmix processes under a lock file, not a lock folder: the mkdir of Ubuntu 26.04 can say 0 to two processes
 lock="${T}/state/lock"
-while ! mkdir "\$lock" 2>/dev/null; do sleep 0.01; done
+while ! (set -C; : > "\$lock") 2>/dev/null; do sleep 0.01; done
 cur=\$(cat "${T}/state/cur" 2>/dev/null || echo 0)
 max=\$(cat "${T}/state/max" 2>/dev/null || echo 0)
 cur=\$((cur + 1))
 printf '%s\n' "\$cur" > "${T}/state/cur"
 if [ "\$cur" -gt "\$max" ]; then printf '%s\n' "\$cur" > "${T}/state/max"; fi
-rmdir "\$lock"
+rm "\$lock"
 
 sleep_wait() {
   local spid
@@ -189,10 +189,10 @@ sleep_wait() {
 
 if [ -n "\${FAIL_ON_OUT:-}" ] && [[ "\$out" == *"\${FAIL_ON_OUT}"* ]]; then
   sleep_wait "\${FAIL_SLEEP:-0.3}"
-  while ! mkdir "\$lock" 2>/dev/null; do sleep 0.01; done
+  while ! (set -C; : > "\$lock") 2>/dev/null; do sleep 0.01; done
   cur=\$(cat "${T}/state/cur" 2>/dev/null || echo 1)
   printf '%s\n' "\$((cur - 1))" > "${T}/state/cur"
-  rmdir "\$lock"
+  rm "\$lock"
   if [ -n "\${FAIL_TIME_FILE:-}" ]; then date +%s > "\${FAIL_TIME_FILE}"; fi
   exit 1
 fi
@@ -202,10 +202,10 @@ if [ -n "\${SURVIVED_DIR:-}" ]; then
 fi
 printf 'ID\tchrom\tstart\tend\tslod\n' > "\$out"
 
-while ! mkdir "\$lock" 2>/dev/null; do sleep 0.01; done
+while ! (set -C; : > "\$lock") 2>/dev/null; do sleep 0.01; done
 cur=\$(cat "${T}/state/cur" 2>/dev/null || echo 1)
 printf '%s\n' "\$((cur - 1))" > "${T}/state/cur"
-rmdir "\$lock"
+rm "\$lock"
 STANDIN
 chmod +x "${NP}/bin/ibdmix"
 

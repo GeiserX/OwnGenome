@@ -465,6 +465,20 @@ jobs:
           MEDICATIONS_SAMPLE_REQUIRE: '1'
         run: bash tests/test_medications_sample.sh
 
+      # The real scripts of VNTYPER, ARCHAIC_IBDMIX and MANTA, with stand-ins
+      # for their tools. VNTYPER works in /opt/vntyper, which the runner's
+      # user cannot make; without that folder the test fails here instead of
+      # leaving VNTYPER out. The Guard unit-test job has no nextflow and
+      # skips the test.
+      - name: A killed VNtyper is retried, IBDmix runs in parallel and Manta gets its memory
+        if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
+        timeout-minutes: 10
+        env:
+          HUNT_PIPELINE_REQUIRE_NF: '1'
+        run: |
+          sudo mkdir -p /opt/vntyper
+          bash tests/test_hunt_pipeline_nf.sh
+
       # gen-containers-config.sh --check (Guard) proves every process in
       # modules/ has a selector; this proves every one of them ran and got
       # the image versions.env gives it.
