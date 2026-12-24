@@ -20,7 +20,10 @@
 #     (about 0.25 here, as that slice reads 3% above two copies). The depth
 #     range on the fixture's single chrX slice still holds zero, so depth does
 #     not show the loss: the call is imbalance (copy state unresolved), not a
-#     sized loss of one X.
+#     sized loss of one X. With one X lost in 60% of the cells the same slice's
+#     depth range lies above the 10% floor: the call is detected, and the loss
+#     is sized from depth and from the allele fractions
+#     (rust/og/tests/mosaic_woman_fixture.rs runs both shares without Docker).
 # The fixture holds six 200 to 300 kb stretches of chrY (2.70-3.00, 6.80-7.00,
 # 12.60-12.80, 14.60-14.80, 19.60-19.80 and 20.50-20.70 Mb), each in a different
 # piece of the single-copy part the estimate reads (about 120 blocks of 10 kb;
@@ -159,6 +162,18 @@ check "woman, one X lost in 30%: the allele-fraction loss reads about 0.30 ($(tv
 check_eq "woman, one X lost in 30%, depth range holds zero: imbalance" "$(tval "$TW" mosaic_call)" imbalance
 check "woman, one X lost in 30%: the reason says the copy state is unresolved" \
   has 'copy state unresolved' "$(tval "$TW" mosaic_reason)"
+woman 0.6
+F60=$(tval "$TW" mosaic_loss_depth) LO60=$(tval "$TW" mosaic_loss_depth_low) HI60=$(tval "$TW" mosaic_loss_depth_high)
+AF60=$(tval "$TW" mosaic_loss_af)
+WANT60=$(awk -v f="${FW0:-0}" 'BEGIN { printf "%.3f", 2 - 2 * (1 - f / 2) * 0.7 }')
+check "woman, one X lost in 60%: the depth loss reads ${WANT60} (${F60})" \
+  within "$F60" "$(awk -v w="$WANT60" 'BEGIN { print w - 0.05 }')" "$(awk -v w="$WANT60" 'BEGIN { print w + 0.05 }')"
+check "woman, one X lost in 60%: the whole depth range is above the 10% floor (${LO60} to ${HI60})" within "$LO60" 0.1001 1
+check "woman, one X lost in 60%: the allele-fraction loss reads about 0.60 (${AF60})" within "$AF60" 0.50 0.70
+check_eq "woman, one X lost in 60%: detected" "$(tval "$TW" mosaic_call)" detected
+check "woman, one X lost in 60%: the reason says one X was lost" \
+  has 'a share of the cells lost one X' "$(tval "$TW" mosaic_reason)"
+echo "mosaic loss of one X in 60%: depth ${F60} (95% range ${LO60} to ${HI60}), allele fractions ${AF60}" >> "$E2E_NOTES"
 rm -rf "${G:?}/${W}" "${G}/reference/mosaic_fixture"
 
 finish
