@@ -118,29 +118,40 @@ export PATH="${REPO}/tests/e2e/bin:${PATH}"
 # 5xx is tried again, up to PULL_TRIES tries in all. So is a pull cut by the
 # network (a client timeout, a reset or closed connection): on 2026-12-08 about
 # 2% of HTTPS requests from our own runners got no answer after the TLS
-# handshake, and one such quay.io request failed a whole E2E leg. Any other
-# error (a wrong tag, a rate limit) fails at once. The tools' own `docker run`
-# is never retried.
+# handshake, and one such quay.io request failed a whole E2E leg. So is
+# "unauthorized" from ghcr.io: on 2026-12-24 its token service gave that answer
+# for a public image it served without a login before and after. Any other
+# error (a wrong tag, a rate limit, ghcr.io's "denied" for a repository that
+# does not exist) fails at once. The tools' own `docker run` is never retried.
 PULL_TRIES=${PULL_TRIES:-4}
 PULL_WAIT=${PULL_WAIT:-20}   # seconds before the second try; doubles after each
 REGISTRY_5XX='(HTTP status|status code):? 5[0-9][0-9]|50[0-4] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)'
 NETWORK_CUT='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset|(: |unexpected )EOF'
 HUB_AUTH_FLAKE='toomanyrequests: too many failed login attempts|authentication required'
+# passing_fault IMAGE OUTPUT: name the fault in docker's OUTPUT that a new try
+# can get past, or fail when there is none.
+passing_fault() {
+  if [[ "$1" == ghcr.io/* ]] && grep -q 'unauthorized' <<< "$2"; then echo '"unauthorized" from ghcr.io'
+  elif grep -qE "$REGISTRY_5XX" <<< "$2"; then echo "a registry 5xx"
+  elif grep -qE "$NETWORK_CUT" <<< "$2"; then echo "a cut connection"
+  elif grep -qE "$HUB_AUTH_FLAKE" <<< "$2"; then echo "a login error of the registry"
+  else return 1; fi
+}
 # pull_image IMAGE: docker pull with the retry above.
 pull_image() {
-  local image=$1 try=1 wait=$PULL_WAIT out
+  local image=$1 try=1 wait=$PULL_WAIT out fault
   while :; do
     if out=$(docker pull -q "$image" 2>&1); then echo "pulled ${image}"; return 0; fi
     echo "$out" >&2
-    if ! grep -qE "${REGISTRY_5XX}|${NETWORK_CUT}|${HUB_AUTH_FLAKE}" <<< "$out"; then
-      echo "ERROR: pulling ${image} failed, and not with a registry 5xx or a cut connection: not tried again." >&2
+    if ! fault=$(passing_fault "$image" "$out"); then
+      echo "ERROR: pulling ${image} failed, and not with a passing fault of the registry or the network: not tried again." >&2
       return 1
     fi
     if [ "$try" -ge "$PULL_TRIES" ]; then
-      echo "ERROR: pulling ${image}: a registry 5xx or a cut connection on each of ${try} tries." >&2
+      echo "ERROR: pulling ${image} failed on each of ${try} tries, the last time with ${fault}." >&2
       return 1
     fi
-    echo "Registry 5xx or cut connection pulling ${image} (try ${try} of ${PULL_TRIES}); trying again in ${wait}s." >&2
+    echo "Pulling ${image} failed with ${fault} (try ${try} of ${PULL_TRIES}); trying again in ${wait}s." >&2
     sleep "$wait"
     try=$((try + 1)) wait=$((wait * 2))
   done
@@ -673,6 +684,15 @@ case "$img" in
     echo 'Error response from daemon: Head "https://registry-1.docker.io/v2/library/down503/manifests/latest": received unexpected HTTP status: 503 Service Unavailable' >&2 ;;
   notag)
     echo 'Error response from daemon: manifest for notag not found: manifest unknown: manifest unknown' >&2 ;;
+  ghcr.io/example/flaky)
+    [ "$n" -ge 3 ] && exit 0
+    echo 'Error response from daemon: unauthorized' >&2 ;;
+  ghcr.io/example/refused | quay.io/example/refused)
+    echo 'Error response from daemon: unauthorized' >&2 ;;
+  ghcr.io/example/notag)
+    echo 'Error response from daemon: manifest unknown' >&2 ;;
+  ghcr.io/example/norepo)
+    echo 'Error response from daemon: error from registry: denied' >&2 ;;
   ratelimit)
     echo 'Error response from daemon: toomanyrequests: You have reached your unauthenticated pull rate limit. https://www.docker.com/increase-rate-limit' >&2 ;;
 esac
@@ -682,16 +702,16 @@ FAKE
   export FAKE_DIR="$T"
   PATH="${T}:${PATH}" PULL_WAIT=0
   st_failed=0
-  # expect DESC pass|fail PULLS IMAGE
+  # expect DESC pass|fail PULLS IMAGE [TEXT]: TEXT is in pull_image's last line
   expect() {
     local rc=0 got n
     pull_image "$4" > /dev/null 2> "${T}/err" || rc=$?
     got=$([ "$rc" -eq 0 ] && echo pass || echo fail)
     n=$({ cat "${T}/${4//[\/:]/_}.count" 2> /dev/null || true; } | wc -l | tr -d ' ')
-    if [ "$got" = "$2" ] && [ "$n" = "$3" ]; then
+    if [ "$got" = "$2" ] && [ "$n" = "$3" ] && [[ "$(tail -n 1 "${T}/err")" == *"${5:-}"* ]]; then
       echo "ok: $1"
     else
-      echo "FAIL: $1 (${got} after ${n} pulls; want ${2} after ${3})"
+      echo "FAIL: $1 (${got} after ${n} pulls; want ${2} after ${3}${5:+, and a last line with: ${5}})"
       sed 's/^/  /' "${T}/err"
       st_failed=1
     fi
@@ -701,7 +721,12 @@ FAKE
   expect "a cut connection (EOF) on the first pull is tried again and passes" pass 2 eof1
   expect "an auth-required flake on the first pull is tried again and passes" pass 2 authreq
   expect "a shared-IP too-many-login-attempts error on the first pull is tried again and passes" pass 2 toomanylogin
-  expect "a registry 503 on every pull gives up after ${PULL_TRIES} tries" fail "$PULL_TRIES" down503
+  expect "a registry 503 on every pull gives up after ${PULL_TRIES} tries" fail "$PULL_TRIES" down503 "a registry 5xx"
+  expect "\"unauthorized\" from ghcr.io on two pulls is tried again and passes" pass 3 ghcr.io/example/flaky
+  expect "\"unauthorized\" from ghcr.io on every pull gives up and names that answer" fail "$PULL_TRIES" ghcr.io/example/refused '"unauthorized" from ghcr.io'
+  expect "\"unauthorized\" from another registry fails at once" fail 1 quay.io/example/refused
+  expect "a missing tag on ghcr.io fails at once" fail 1 ghcr.io/example/notag
+  expect "\"denied\" from ghcr.io, its answer for a missing repository, fails at once" fail 1 ghcr.io/example/norepo
   expect "a missing tag fails at once" fail 1 notag
   expect "a rate limit (429) fails at once" fail 1 ratelimit
   LIST=$(case_images)

@@ -11,6 +11,9 @@ network='Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|context dead
 
 retry_pull() (
   local delay rc tmp quiet=false
+  # ghcr.io's token service at times answers "unauthorized" for a public image.
+  # From any other registry that answer is final. The image is the last word.
+  if [[ ${*: -1} == ghcr.io/* ]]; then registry+='|unauthorized'; fi
   # Some callers compare combined stdout and stderr to an exact version.
   # Only a terminal pull failure belongs in a run/create result.
   if [[ ${args[0]} == run || ${args[0]} == create ]]; then quiet=true; fi
