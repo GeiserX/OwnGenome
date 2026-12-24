@@ -794,6 +794,41 @@ fn repeat_loci(rows: &[&str]) -> Summary {
     ))
 }
 
+/// chrX repeats sized for the wrong number of X chromosomes: both reports
+/// give the reason once, before the list, and the held row shows neither
+/// "normal" nor a normal maximum. Without the hold neither says so (control).
+#[test]
+fn chrx_repeats_under_a_contradicted_sex_are_not_assessed_in_both_reports() {
+    const WHY: &str = "Not assessed: ExpansionHunter was told to look for one copy of each repeat on the X chromosome, but the sample's sex check reads female (2 X chromosomes).";
+    const NOTE: &str = "Not assessed: the number of X chromosomes used for this count does not match the sample's sex check.";
+    let held = format!(
+        r#"{{"locus": "FMR1", "repeat_count": "30", "status": "", "normal_max": "", "sizing": "sized", "allele_sizing": "sized", "ci": "30-30", "zone": "", "clinical_status": "not_graded", "clinical_note": "{NOTE}", "clinical_citation": ""}}"#
+    );
+    let data = |hold: &str| {
+        summary(&section(
+            "expansions",
+            "Repeat expansions (ExpansionHunter)",
+            "09",
+            &format!(
+                r#"{{"records": 1, "loci": [{held}], "stranger": true, "flagged": []{hold}}}"#
+            ),
+        ))
+    };
+    let (txt, page) = reports(&data(&format!(r#", "chrx_not_assessed": "{WHY}""#)));
+    let card = frame(&page, "expansions");
+    assert_eq!(txt.matches(WHY).count(), 1, "{txt}");
+    assert_eq!(card.matches(&*e(WHY)).count(), 1, "{card}");
+    let line = txt
+        .lines()
+        .find(|l| l.trim_start().starts_with("FMR1"))
+        .unwrap_or_default();
+    assert!(line.contains(NOTE), "{line}");
+    assert!(!line.contains("normal"), "{line}");
+    let (txt, page) = reports(&data(""));
+    assert!(!txt.contains("told to look for"), "{txt}");
+    assert!(!page.contains("told to look for"));
+}
+
 #[test]
 fn repeat_status_shows_a_no_call_without_a_stranger_grade() {
     let (txt, page) = reports(&repeat_loci(&[

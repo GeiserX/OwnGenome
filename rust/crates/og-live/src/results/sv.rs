@@ -398,6 +398,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     .into_iter()
                     .map(str::to_owned),
             );
+            // Held chrX grades are no negative screen either.
+            if let Some(l) = repeats::chrx_line(d)? {
+                out.attention = true;
+                out.lines.push(l);
+            }
             let (lines, flagged) = og_render::sections::str::reading_lines(d)?;
             out.lines.extend(lines.into_iter().flatten());
             out.attention |= flagged;
@@ -1890,6 +1895,52 @@ mod tests {
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
     }
 
+    /// chrX repeats held for a contradicted sex: the card asks for attention
+    /// and gives the reason, so it never sits with the cards that found
+    /// nothing. A usual count makes no finding; an expanded one stays one to
+    /// review, never to act on.
+    #[test]
+    fn chrx_repeats_under_a_contradicted_sex_need_attention_on_the_live_card() {
+        let of = |status: &str, clinical: &str, hold: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                "loci": [{{"locus": "FMR1", "repeat_count": "250", "status": "{status}",
+                    "normal_max": "", "pathologic_min": "", "ci": "250-250", "sizing": "sized",
+                    "allele_sizing": "sized", "zone": "", "clinical_status": "{clinical}",
+                    "clinical_note": "Held note.", "clinical_citation": ""}}],
+                "unsized": [], "intermediate": []{hold}}}}}"#
+            ))
+        };
+        let hold = r#", "chrx_not_assessed": "Not assessed: the reason.""#;
+        let held = of("", "not_graded", hold);
+        let shown = card("expansions", &held).unwrap();
+        assert!(shown.attention);
+        assert!(
+            shown
+                .lines
+                .iter()
+                .any(|l| l == "X chromosome repeats. Not assessed: the reason."),
+            "{:?}",
+            shown.lines
+        );
+        // Control: without the hold this card has nothing to look at.
+        let plain = card("expansions", &of("", "not_graded", "")).unwrap();
+        assert!(
+            !plain.attention && plain.lines.is_empty(),
+            "{:?}",
+            plain.lines
+        );
+        let found = |s: &Summary| {
+            let mut found = Vec::new();
+            findings(s, true, &mut found);
+            found
+        };
+        assert!(found(&held).is_empty());
+        let expanded = found(&of("full_mutation", "uncertain", hold));
+        assert_eq!(expanded.len(), 1);
+        assert_eq!(expanded[0].level, Level::Review);
+    }
+
     #[test]
     fn a_shared_repeat_interval_supports_each_sized_allele() {
         let count = 400;
@@ -2790,8 +2841,8 @@ mod tests {
 
     /// A repeat whose whole count can reach an act range is private, whatever
     /// grade is shown: a tract the bundled catalog counts in part (its Stranger
-    /// status is blank or `normal`), a call that did not pass, and an interval
-    /// that only touches the range.
+    /// status is blank or `normal`), a call that did not pass, an interval that
+    /// only touches the range, and a chrX repeat held for its sex.
     #[test]
     fn a_repeat_that_can_reach_an_act_range_is_closed_whatever_its_grade() {
         let mut wrong = Vec::new();
@@ -2830,6 +2881,23 @@ mod tests {
         let record = repeat_record("chr14\t100", "PASS", info, "0/0", &usual, "6-6/6-6");
         let rows = super::super::findings(&summary_of_records(&record, None)).unwrap();
         assert!(rows.is_empty());
+        // One FMR1 copy counted in a sample whose check reads female.
+        for (n, lo, hi, status, closed) in [
+            (250, 250, 250, "full_mutation", true),
+            (190, 180, 210, "pre_mutation", true),
+            (70, 70, 70, "pre_mutation", false),
+        ] {
+            let info = format!("REPID=FMR1;VARID=FMR1;STR_STATUS={status}");
+            let (count, ci) = (n.to_string(), format!("{lo}-{hi}"));
+            let record = repeat_record("chrX\t147912050", "PASS", &info, "1", &count, &ci);
+            let summary = summary_with_sex(&record, None, Some("female"));
+            let rows = super::super::findings(&summary).unwrap();
+            assert_eq!(rows.len(), 1, "FMR1 {n}");
+            assert_eq!(rows[0].level, "review", "FMR1 {n}: held");
+            if rows[0].closes_with_act() != closed {
+                wrong.push(format!("FMR1 {n} held: closed={}", !closed));
+            }
+        }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 

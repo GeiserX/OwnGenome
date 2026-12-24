@@ -594,6 +594,13 @@ fn not_graded_label(list: &Value) -> &'static str {
     }
 }
 
+/// The one line on chrX repeats sized for the wrong number of X chromosomes
+/// (`og summary collect`): each held row has only a short note.
+pub fn chrx_line(d: &Value) -> Result<Option<String>, Malformed> {
+    let why = text_or_empty(d, "chrx_not_assessed")?;
+    Ok((!why.is_empty()).then(|| format!("X chromosome repeats. {why}")))
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "expansions", Some("Repeat Expansions (ExpansionHunter)"))?
@@ -608,6 +615,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let d = sec.data;
     let g = |k: &str| get(d, k, PATH);
     w.push(format!("  Loci in output: {}", py(sec.need("records")?)?));
+    if let Some(l) = chrx_line(d)? {
+        w.push(format!("  {l}"));
+    }
     let flagged = shown_flags(d)?;
     let stranger_outdated = g("stranger_outdated")?.is_some_and(truthy);
     let stranger = g("stranger")?.is_some_and(truthy);
@@ -751,6 +761,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if shows_body(&sec) {
         let d = sec.data;
         let g = |k: &str| get(d, k, PATH);
+        if let Some(l) = chrx_line(d)? {
+            body.push(Line::Note(l));
+        }
         let flagged = shown_flags(d)?;
         let stranger_outdated = g("stranger_outdated")?.is_some_and(truthy);
         let stranger = g("stranger")?.is_some_and(truthy);
