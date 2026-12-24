@@ -6,6 +6,11 @@
 //! check writes the mark into its two tables (column `run`), and the two
 //! reports carry it as their last line. A reader takes a verdict only when
 //! its mark is the mark of the `members.tsv` beside it.
+//!
+//! One run can write its family report more than once. The report is the
+//! last file it writes, and the line above its mark holds the SHA-256 of the
+//! `de_novo.tsv` and of the `trio_sites.tsv` it wrote ([`screen`]). A reader
+//! uses the count of sites only when both files are still those.
 
 use crate::layout::{self, People, header, record};
 use std::io;
@@ -21,6 +26,7 @@ pub const REFUSED: &str = "**Refused.**";
 pub const NOT_CHECKED: &str = "**Not checked.**";
 
 const OPEN: &str = "<!-- family run: ";
+const OPEN_SCREEN: &str = "<!-- de novo screen: ";
 const CLOSE: &str = " -->";
 
 /// The mark of the run that wrote this `members.tsv`.
@@ -39,6 +45,30 @@ pub fn of_report(text: &str) -> Option<&str> {
         .lines()
         .last()?
         .strip_prefix(OPEN)?
+        .strip_suffix(CLOSE)
+}
+
+/// Which `de_novo.tsv` and `trio_sites.tsv` are in `dir`: their SHA-256.
+pub fn screen(dir: &Path) -> io::Result<String> {
+    Ok(format!(
+        "{} {}",
+        og_io::sha256_file(dir.join("de_novo.tsv"))?,
+        og_io::sha256_file(dir.join("trio_sites.tsv"))?
+    ))
+}
+
+/// The line of a family report, above its mark, that names its [`screen`].
+pub fn screen_line(screen: &str) -> String {
+    format!("{OPEN_SCREEN}{screen}{CLOSE}\n")
+}
+
+/// The [`screen`] a family report names; `None` for one of an older version.
+pub fn screen_of_report(text: &str) -> Option<&str> {
+    of_report(text)?;
+    text.trim_end()
+        .lines()
+        .nth_back(1)?
+        .strip_prefix(OPEN_SCREEN)?
         .strip_suffix(CLOSE)
 }
 
@@ -205,5 +235,10 @@ mod tests {
         assert_eq!(of_report(&format!("{text}More text.\n")), None);
         assert_eq!(of_report("# Family analysis\n"), None);
         assert_eq!(of_report(""), None);
+        assert_eq!(screen_of_report(&text), None);
+        let text = format!("# Family analysis\n\n{}{}", screen_line("d t"), line("abc"));
+        assert_eq!(of_report(&text), Some("abc"));
+        assert_eq!(screen_of_report(&text), Some("d t"));
+        assert_eq!(screen_of_report(&screen_line("d t")), None);
     }
 }

@@ -517,6 +517,9 @@ struct Verdict {
     /// `family_report.md` is the current run's and says only that the check
     /// refused the family or was not made.
     no_result: bool,
+    /// The `de_novo.tsv` and `trio_sites.tsv` that report names
+    /// ([`run_mark::screen`]).
+    screen: Option<String>,
     ibd_report: bool,
     /// The first of `sex_check.tsv` (missing beside the pairs too) and the
     /// two reports that cannot be read. Only what rests on it is left out of the page.
@@ -557,6 +560,10 @@ impl Verdict {
             sex: sex.unwrap_or_default(),
             report: report.is_some() && !no_result,
             no_result,
+            screen: report
+                .as_deref()
+                .and_then(run_mark::screen_of_report)
+                .map(str::to_owned),
             ibd_report,
             unreadable,
             ..Verdict::default()
@@ -983,7 +990,7 @@ fn child_depth(
         _ => 1,
     });
     let de_novo = table("de_novo.tsv")?;
-    let status = trio_status(d, people, &files, verdict.why())?;
+    let status = trio_status(d, people, &files, verdict)?;
     Ok(vec![
         ("segments".into(), Value::Object(segs)),
         (
@@ -1028,12 +1035,14 @@ fn line(assessed: Option<bool>, why: String) -> Value {
 /// report`): de novo candidates need both parents sequenced, compound-het
 /// pairs a sequenced parent; a file that is not here, or is a link out of
 /// the folder, means no child was assessed. A child whose de novo screen
-/// compared no site (`trio_sites.tsv`) was not assessed either.
+/// compared no site (`trio_sites.tsv`) was not assessed either. That count
+/// holds only for the `de_novo.tsv` of the same report; with another one the
+/// page cannot tell.
 fn trio_status(
     d: &Path,
     people: &People,
     files: &IndexMap<&str, &str>,
-    earlier: &str,
+    verdict: &Verdict,
 ) -> Result<Value, Unreadable> {
     let mut plan: HashMap<Option<String>, Row> = HashMap::new();
     for r in read_tsv(&d.join("family_plan.tsv"))? {
@@ -1053,7 +1062,7 @@ fn trio_status(
             );
         }
         if files[f] == "earlier" {
-            return earlier.to_owned();
+            return verdict.why().to_owned();
         }
         let mut why = format!("{f} is not here");
         if let Some(dec) = filled(trio, "decision") {
@@ -1114,6 +1123,17 @@ fn trio_status(
             Some((cell(r, "child")?.to_owned(), n))
         })
         .collect();
+    // Read after the count, so a report that starts meanwhile is seen here.
+    let sites = file_state(d, "trio_sites.tsv");
+    let one_report = match &verdict.screen {
+        Some(named) => {
+            files["de_novo.tsv"] == "here"
+                && sites == "here"
+                && run_mark::screen(d).map_err(|e| Unreadable::of(&e))? == *named
+        }
+        // a step 38 older than the count wrote none
+        None => sites != "here",
+    };
     let mut out = IndexMap::new();
     for (c, m) in people {
         if m.father.is_none() && m.mother.is_none() {
@@ -1123,6 +1143,13 @@ fn trio_status(
             line(Some(false), absent("de_novo.tsv"))
         } else if !seq(Some(c)) {
             line(Some(false), not_called(c))
+        } else if seq(m.father.as_deref()) && seq(m.mother.as_deref()) && !one_report {
+            line(
+                None,
+                "both parents are sequenced, but de_novo.tsv and the count of sites compared \
+                 (trio_sites.tsv) are not shown to be of the same report: run step 38 again"
+                    .into(),
+            )
         } else if seq(m.father.as_deref()) && seq(m.mother.as_deref()) {
             match screened.get(c) {
                 Some(0) => line(
