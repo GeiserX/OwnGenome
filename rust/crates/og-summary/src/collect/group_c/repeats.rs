@@ -825,6 +825,133 @@ const ATXN3_PART_NOTE: &str = "The count shown leaves out the first 3 units of t
 struct Locus {
     json: Obj,
     locus: String,
+    /// The number of counts of a called record on chrX outside the two
+    /// pseudoautosomal regions: ExpansionHunter takes it from the sex it was
+    /// run with, not from the reads.
+    x_copies: Option<usize>,
+}
+
+/// GRCh38 chrX pseudoautosomal regions (1-based, inclusive): a repeat there
+/// has two copies in every sex.
+const PAR_X: [(i128, i128); 2] = [(10_001, 2_781_479), (155_701_383, 156_030_895)];
+
+fn x_nonpar(chrom: &str, pos: &str) -> bool {
+    matches!(chrom, "chrX" | "X")
+        && str_int(pos).is_some_and(|p| !PAR_X.iter().any(|(a, b)| *a <= p && p <= *b))
+}
+
+/// The number of X chromosomes each of the sample's own checks reads, with
+/// the word it uses: a karyotype when one is named (`47,XXY` has two X), else
+/// the inferred sex. Step 33's table, then step 16's indexcov ped; a check
+/// that is missing, unreadable or reads no sex gives nothing.
+fn checked_x(c: &Ctx<'_>) -> Vec<(usize, String)> {
+    use super::super::sections::{SampleQc, SexCheck, read_tsv};
+    let read = |karyotype: Option<&str>, sex: &str| match (karyotype, sex) {
+        (Some(k), _) => Some((k.matches('X').count(), k.to_owned())),
+        (None, "male") => Some((1, "male".to_owned())),
+        (None, "female") => Some((2, "female".to_owned())),
+        _ => None,
+    };
+    let mut seen = Vec::new();
+    if let Some(f) = c.find1(format!("qc/{}_sample_qc.tsv", c.s()))
+        && let Ok(rows) = read_tsv(&f.path)
+        && let Ok(qc) = SampleQc::read(&f.path, &rows)
+    {
+        let sex = qc.rows.get("inferred_sex").and_then(|v| v.as_deref());
+        seen.extend(read(qc.karyotype, sex.unwrap_or("")));
+    }
+    if let Some(f) = c.find(&[
+        "indexcov/indexcov-indexcov.ped".to_owned(),
+        "indexcov/*-indexcov.ped".to_owned(),
+    ]) && let Ok(cn) = SexCheck::read_sample(
+        &f.path,
+        Some(c.sample),
+        &mut super::super::text::EvidenceRows::default(),
+    ) {
+        seen.extend(read(cn.karyotype, cn.inferred_sex));
+    }
+    seen
+}
+
+/// Why chrX repeats sized with `copies` counts are not graded; `None` when
+/// every check reads that many X chromosomes, or none reads any.
+fn chrx_mismatch(copies: usize, checks: &[(usize, String)]) -> Option<String> {
+    let (x, _) = checks.iter().find(|(x, _)| *x != copies)?;
+    let mut names: Vec<String> = Vec::new();
+    for (x, name) in checks {
+        let said = format!(
+            "{name} ({x} X chromosome{})",
+            if *x == 1 { "" } else { "s" }
+        );
+        if !names.contains(&said) {
+            names.push(said);
+        }
+    }
+    let (reads, next) = if checks.iter().any(|(other, _)| other != x) {
+        (
+            format!(
+                "the sample's sex checks do not agree: {}",
+                names.join(" and ")
+            ),
+            "Settle the sex first, then run step 9 again with it.".to_owned(),
+        )
+    } else {
+        let next = match x {
+            1 => "Run step 9 again as `male`.".to_owned(),
+            2 => "Run step 9 again as `female`.".to_owned(),
+            _ => "ExpansionHunter counts at most two copies, so a clinical test is needed here."
+                .to_owned(),
+        };
+        (
+            format!("the sample's sex check reads {}", names.join(" and ")),
+            next,
+        )
+    };
+    Some(format!(
+        "Not assessed: ExpansionHunter was told to look for {} of each repeat on the X chromosome, but {reads}. A count can then hide a copy or join two into one. {next}",
+        if copies == 1 {
+            "one copy"
+        } else {
+            "two copies"
+        },
+    ))
+}
+
+const CHRX_HELD_NOTE: &str = "Not assessed: the number of X chromosomes used for this count does not match the sample's sex check.";
+const CHRX_REVIEW_NOTE: &str = "A count at this locus is or may be outside the usual range, but the number of X chromosomes used for it does not match the sample's sex check, so its size is not settled. A clinical test can confirm the size.";
+
+/// Holds the grade of a chrX repeat; `chrx_not_assessed` says why. A count in
+/// the usual range is not graded. One that was in the list to review stays there as uncertain:
+/// the copy that was seen may be real. The thresholds and ranges go, since
+/// they were read for the wrong number of copies.
+fn hold_chrx(item: &mut Obj, flagged: bool) {
+    for k in [
+        "clinical_allele_status",
+        "penetrance",
+        "penetrance_label",
+        "penetrance_citation",
+        "zone_note",
+    ] {
+        item.0.shift_remove(k);
+    }
+    for k in [
+        "normal_max",
+        "pathologic_min",
+        "zone",
+        "zone_label",
+        "zone_citation",
+    ] {
+        item.put(k, s(""));
+    }
+    let (status, note) = if flagged {
+        ("uncertain", CHRX_REVIEW_NOTE)
+    } else {
+        item.put("status", s(""));
+        ("not_graded", CHRX_HELD_NOTE)
+    };
+    item.put("clinical_status", s(status));
+    item.put("clinical_note", s(note));
+    item.put("clinical_citation", s(""));
 }
 
 /// A missing or partial GT cannot supply a trustworthy REPCN.
@@ -1427,6 +1554,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         loci.push(Locus {
             json: item,
+            x_copies: (called && x_nonpar(&r[0], &r[1])).then_some(counts.len()),
             locus: rep,
         });
     }
@@ -1458,6 +1586,23 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         );
         if st.is_some() && matches!(status, "review" | "uncertain") {
             flagged.push(i);
+        }
+    }
+    // Every chrX record has the same number of counts: the ploidy comes from
+    // the one sex ExpansionHunter was given.
+    let chrx_not_assessed = loci
+        .iter()
+        .find_map(|l| l.x_copies)
+        .and_then(|copies| chrx_mismatch(copies, &checked_x(c)));
+    if chrx_not_assessed.is_some() {
+        for (i, l) in loci.iter_mut().enumerate() {
+            let own_reason = matches!(
+                l.json.0.get("clinical_status"),
+                Some(Value::Str(x)) if x == "not_graded"
+            );
+            if l.x_copies.is_some() && !own_reason {
+                hold_chrx(&mut l.json, flagged.contains(&i));
+            }
         }
     }
     flagged.sort_unstable();
@@ -1526,6 +1671,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .set("unsized", strs(&unsized_))
         .set("intermediate", strs(&intermediate))
         .set("readings", readings);
+    if let Some(why) = chrx_not_assessed {
+        out.put("chrx_not_assessed", s(&why));
+    }
     if st.is_some() {
         out.put("flagged", Value::Array(flagged));
         out.put("no_status", count(no_status));
