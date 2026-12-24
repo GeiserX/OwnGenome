@@ -47,12 +47,10 @@ const CLINVAR_PLP: [&str; 3] = [
     "Likely_pathogenic",
     "Pathogenic/Likely_pathogenic",
 ];
-const CLINVAR_BENIGN: [&str; 4] = [
-    "Benign",
-    "Likely_benign",
-    "Benign/Likely_benign",
-    "not_provided",
-];
+const CLINVAR_BENIGN: [&str; 3] = ["Benign", "Likely_benign", "Benign/Likely_benign"];
+/// ClinVar's CLNSIG when no submitter gave a classification: not a benign class, so a record with nothing
+/// else is listed when it names a condition.
+const CLINVAR_NO_CLASS: &str = "not_provided";
 /// A deletion whose deleted bases start and end this close to a listed
 /// one's, but that is not the same deletion, is near it.
 const MITO_DEL_TOLERANCE: i128 = 50;
@@ -463,6 +461,14 @@ fn mito_annotation(c: &Ctx<'_>, vcf: &Found) -> Result<(Obj, Vec<DictRow>), Stri
     Ok((annotation, rows))
 }
 
+/// Whether a CLNDN value names a condition, not only `not_provided` or `not_specified`.
+fn names_condition(names: Option<&str>) -> bool {
+    names
+        .unwrap_or("")
+        .split('|')
+        .any(|c| !matches!(c, "" | "." | "not_provided" | "not_specified"))
+}
+
 fn clinvar_terms(sig: Option<&str>) -> Vec<&str> {
     sig.unwrap_or("")
         .split(['|', ','])
@@ -698,10 +704,13 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             .flatten()
             .and_then(|x| pycompat::num::parse_float(x).ok());
         let het_row = af.is_some_and(|af| (HET_LOW..HET_HIGH).contains(&af));
-        if is_plp
-            || het_row
-            || (!terms.is_empty() && !terms.iter().all(|t| CLINVAR_BENIGN.contains(t)))
-        {
+        let classed = terms
+            .iter()
+            .any(|t| *t != CLINVAR_NO_CLASS && !CLINVAR_BENIGN.contains(t));
+        let unclassed = !terms.is_empty()
+            && terms.iter().all(|t| *t == CLINVAR_NO_CLASS)
+            && names_condition(r.get("clinvar_condition").flatten());
+        if is_plp || het_row || classed || unclassed {
             let mut o = Obj::new();
             for k in ANNOT_COLS {
                 if k != "chrom" && k != "filter" {
@@ -1329,6 +1338,30 @@ mod tests {
             Value::Object(m) => assert!(!m.contains_key("contamination_note")),
             _ => panic!("not an object"),
         }
+    }
+
+    #[test]
+    fn a_no_class_record_that_names_a_disease_is_listed() {
+        // Homoplasmic, or under 5%: listed only for their ClinVar record.
+        let d = section(
+            "chrM\t14864\t.\tT\tC\t50\tPASS\t.\tGT:AF\t1:1.0\n\
+             chrM\t1644\t.\tG\tT\t50\tPASS\t.\tGT:AF\t0/1:0.03\n\
+             chrM\t263\t.\tA\tG\t50\tPASS\t.\tGT:AF\t1:1.0\n\
+             chrM\t9000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t1:0.99\n\
+             chrM\t9100\t.\tC\tT\t50\tPASS\t.\tGT:AF\t1:0.99\n",
+            "chrM\t14864\tT\tC\tPASS\t1.0\t1\tnot_provided\tno_classification_provided\tMELAS_syndrome\t.\t.\t.\n\
+             chrM\t1644\tG\tT\tPASS\t0.03\t2\tnot_provided\tno_classification_provided\tLeigh_syndrome|not_provided\t.\t.\t.\n\
+             chrM\t263\tA\tG\tPASS\t1.0\t3\tnot_provided\tno_classification_provided\tnot_provided|not_specified\t.\t.\t.\n\
+             chrM\t9000\tC\tT\tPASS\t0.99\t4\tBenign\tcriteria\tMELAS_syndrome\t.\t.\t.\n\
+             chrM\t9100\tC\tT\tPASS\t0.99\t5\tLikely_benign|not_provided\tcriteria\tMELAS_syndrome\t.\t.\t.\n",
+        );
+        let listed: Vec<&Value> = items(at(&d, &["annotation", "variants"]))
+            .iter()
+            .map(|v| at(v, &["pos"]))
+            .collect();
+        // With no condition, or with a benign class, a homoplasmic call stays out.
+        assert_eq!(listed, [&s("14864"), &s("1644")]);
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(0));
     }
 
     #[test]

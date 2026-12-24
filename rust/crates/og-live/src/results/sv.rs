@@ -987,7 +987,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     &["chip", &text_or_null(gene), &text_or_null(change)],
                     format!("Possible CHIP finding in {}", text(gene)),
                     format!(
-                        "The {} {} variant was detected in the sampled DNA. {origin} A CHIP diagnosis requires clinical assessment.",
+                        "The {} {} variant was detected in the sampled DNA. {origin} A CHIP diagnosis requires clinical assessment. In population studies CHIP also went with a higher risk of coronary heart disease; a clinician can review the usual heart risk factors. This screen does not measure that risk.",
                         text(gene),
                         text_or(change, "")
                     ),
@@ -1252,6 +1252,13 @@ mod tests {
         assert_eq!(row.title, "Possible CHIP finding in IDH2");
         assert!(row.text.contains("sampled DNA"));
         assert!(!row.text.contains("blood cells"));
+        assert!(
+            row.text.contains(
+                "In population studies CHIP also went with a higher risk of coronary heart disease"
+            ) && row.text.contains("This screen does not measure that risk."),
+            "{}",
+            row.text
+        );
         assert!(
             evidence_of(row)
                 .iter()

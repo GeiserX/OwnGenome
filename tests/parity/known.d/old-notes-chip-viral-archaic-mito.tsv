@@ -1,0 +1,75 @@
+archaic-report	genes	rep/S_archaic.tsv	the longest-segment lines say "overlapping genes" and the caveat says that a listed gene only overlaps the segment
+archaic-report	genes	rep/S_archaic.txt	the longest-segment lines say "overlapping genes" and the caveat says that a listed gene only overlaps the segment
+archaic-report	genes	stdout	the longest-segment lines say "overlapping genes" and the caveat says that a listed gene only overlaps the segment
+archaic-report	no-genes	rep/S_archaic.tsv	the longest-segment lines say "overlapping genes" and the caveat says that a listed gene only overlaps the segment
+archaic-report	no-genes	rep/S_archaic.txt	the longest-segment lines say "overlapping genes" and the caveat says that a listed gene only overlaps the segment
+archaic-report	no-genes	stdout	the longest-segment lines say "overlapping genes" and the caveat says that a listed gene only overlaps the segment
+report-render	a-escape	a-escape.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-escape	a-escape.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-failed	a-failed.html	the CHIP note names the link with coronary heart disease; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-failed	a-failed.txt	the CHIP note names the link with coronary heart disease; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-full	a-full.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-full	a-full.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-missing	a-missing.html	the CHIP note names the link with coronary heart disease; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-missing	a-missing.txt	the CHIP note names the link with coronary heart disease; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-no-painting	a-no-painting.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-no-painting	a-no-painting.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-numbers	a-numbers.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-painting	a-painting.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-painting	a-painting.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-partial	a-partial.html	the CHIP note names the link with coronary heart disease; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-partial	a-partial.txt	the CHIP note names the link with coronary heart disease; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-prs-raw	a-prs-raw.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-prs-raw	a-prs-raw.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-prs-sex	a-prs-sex.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-prs-sex	a-prs-sex.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-since	a-since.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-since	a-since.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-stale	a-stale.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-stale	a-stale.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-unreadable	a-unreadable.html	the CHIP note names the link with coronary heart disease; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-unreadable	a-unreadable.txt	the CHIP note names the link with coronary heart disease; the chrM list includes a ClinVar record with no class but a named condition
+report-render	a-y-calls	a-y-calls.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	a-y-calls	a-y-calls.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	all-history	all-history.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	all-nf	all-nf.html	the CHIP note names the link with coronary heart disease
+report-render	all-nf	all-nf.txt	the CHIP note names the link with coronary heart disease
+report-render	all	all.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	c-float--inf	c-float--inf.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	c-float-inf	c-float-inf.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	c-float-nan	c-float-nan.txt	the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	c-full	c-full.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	c-nf	c-nf.html	the CHIP note names the link with coronary heart disease
+report-render	c-nf	c-nf.txt	the CHIP note names the link with coronary heart disease
+report-render	m-mito-ok	m-mito-ok.txt	the chrM list includes a ClinVar record with no class but a named condition
+report-render	m-optin-empty	m-optin-empty.html	the CHIP note names the link with coronary heart disease
+report-render	m-optin-empty	m-optin-empty.txt	the CHIP note names the link with coronary heart disease
+report-render	m-optin-odd	m-optin-odd.html	the CHIP note names the link with coronary heart disease; the viral table shows the mode-depth ratio only for HHV-6
+report-render	m-optin-ok	m-optin-ok.html	the CHIP note and the viral table header (checksum golden)
+report-render	m-optin-ok	m-optin-ok.txt	the CHIP note names the link with coronary heart disease
+report-render	m-optin-partial	m-optin-partial.html	the CHIP note and the viral table header (checksum golden)
+report-render	m-optin-partial	m-optin-partial.txt	the CHIP note names the link with coronary heart disease
+report-render	m-optin-since	m-optin-since.html	the CHIP note and the viral table header (checksum golden)
+report-render	m-optin-since	m-optin-since.txt	the CHIP note names the link with coronary heart disease
+report-render	m-optin-stale	m-optin-stale.html	the CHIP note and the viral table header (checksum golden)
+report-render	m-optin-stale	m-optin-stale.txt	the CHIP note names the link with coronary heart disease
+report-render	s-consumer-reasons	s-consumer-reasons.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-consumer-stale	s-consumer-stale.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-consumer-stale	s-consumer-stale.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sexloss-detected	s-sexloss-detected.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sexloss-failed	s-sexloss-failed.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sexloss-odd	s-sexloss-odd.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sv-mixed	s-sv-mixed.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sv-mixed	s-sv-mixed.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition
+report-render	s-sv-stale	s-sv-stale.html	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the viral table shows the mode-depth ratio only for HHV-6
+report-render	s-sv-stale	s-sv-stale.txt	the CHIP note names the link with coronary heart disease; the archaic note says what a listed gene means; the chrM list includes a ClinVar record with no class but a named condition

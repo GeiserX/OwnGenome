@@ -634,3 +634,37 @@ fn ystr_counts_markers_missing_from_the_marker_set_apart_from_short_read_limits(
         "{txt}"
     );
 }
+
+#[test]
+fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
+    let call = |pos: &str, condition: &str| {
+        format!(
+            r#"{{"pos": "{pos}", "ref": "T", "alt": "C", "af": "0.5", "clinvar_significance": "not_provided", "clinvar_review": "no_classification_provided", "clinvar_condition": "{condition}", "gnomad_af_hom": ".", "gnomad_af_het": ".", "polyc": false, "origin_edge": false, "low_af": false}}"#
+        )
+    };
+    let s = summary(&format!(
+        r#""mito": {{"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {{
+            "pass": 30, "heteroplasmic": 2, "heteroplasmy_floor": 0.05,
+            "polyc_tracts": ["m.303-315", "m.16184-16193"],
+            "annotation": {{
+                "source": "mito/TEST_chrM_annotated.tsv", "clinvar": "2026-11-01", "gnomad": "v3.1",
+                "clinvar_plp": 0, "variants": [{}, {}]
+            }}
+        }}}}"#,
+        call("14864", "MELAS_syndrome"),
+        call("9000", "not_provided")
+    ));
+    let txt = text::report(&s).expect("text report");
+    for want in [
+        "Heteroplasmic, or in ClinVar with a class other than benign or with no class but a named condition:",
+        "chrM:14864 T>C  AF 0.5  ClinVar no classification provided (condition: MELAS_syndrome)",
+        "chrM:9000 T>C  AF 0.5  ClinVar no classification provided  not in gnomAD",
+    ] {
+        assert!(txt.contains(want), "{want} not in {txt}");
+    }
+    let page = html::report(&s).expect("HTML report");
+    assert!(
+        page.contains("<td>no classification provided</td>"),
+        "{page}"
+    );
+}
