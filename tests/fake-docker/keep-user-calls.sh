@@ -90,7 +90,7 @@ fresh; bam; ln -s "${CASE_WORK}/master" "${V}/s1.vcf.gz"
 refused 03-link VCF_OUT_DIR=vcf_deepvariant "${V}/s1.vcf.gz" "${STEP03[@]}"
 fresh; bam; echo HAND > "${V}/s1.g.vcf.gz"; printf 'step03\tDeepVariant\n' > "${V}/s1.g.vcf.gz.pair.tsv"
 refused 03-pair-record VCF_OUT_DIR=vcf_deepvariant "${V}/s1.g.vcf.gz" "${STEP03[@]}"
-for f in s1.vcf.gz s1.vcf.gz.tbi s1.vcf.gz.csi; do
+for f in s1.vcf.gz s1.vcf.gz.tbi s1.vcf.gz.csi s1_chip_sites.vcf.gz s1_chip_sites.vcf.gz.tbi; do
   fresh; echo HAND > "${V}/${f}"
   refused "chip-${f}" s1_chip "${V}/${f}" "${CHIP[@]}"
 done

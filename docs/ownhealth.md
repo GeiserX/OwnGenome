@@ -17,12 +17,13 @@ ${GENOME_DIR}/${SAMPLE}/facts/${SAMPLE}_genome_facts.json
    - `facts/${SAMPLE}_genome_facts.json`
    - `vcf/${SAMPLE}.vcf.gz` and `vcf/${SAMPLE}.vcf.gz.tbi`
    - optional: `vcf/${SAMPLE}.g.vcf.gz` and `vcf/${SAMPLE}.g.vcf.gz.tbi`
+   - for a chip file only: `vcf/${SAMPLE}_chip_sites.vcf.gz` and `vcf/${SAMPLE}_chip_sites.vcf.gz.tbi`
 
    **Choose an OwnGenome folder** does the same in one step: pick a folder that holds only these files, and OwnHealth sends every `.json`, `.vcf.gz` and `.tbi` in it.
 3. Wait until the facts file shows **Imported** and the VCF files show **Attached**.
 4. Open **Genome**.
 
-The facts file names each VCF by its SHA-256, and OwnHealth keeps a copy that matches. With the VCF, OwnHealth can answer a variant lookup at any position. With the gVCF too, it can also tell "you match the reference here" from "this position was not read". Without them the import still works, but a lookup can only answer the positions the findings cite.
+The facts file names each VCF by its SHA-256, and OwnHealth keeps a copy that matches. With the VCF, OwnHealth can answer a variant lookup at any position. With the gVCF too, it can also tell "you match the reference here" from "this position was not read". For a chip, the site list lets it tell "your chip does not test this position" from "your chip tests it, but there is no call". `chip-to-vcf.sh` writes that list, so convert an older chip file again to get it. Without these files the import still works, but a lookup can only answer the positions the findings cite.
 
 With secondary findings off, import the newly generated facts JSON on its own. It contains the filtered findings and omits the raw VCF links. A VCF you attach separately still permits raw variant lookups. See [Turn off secondary findings](results/secondary-findings.md#turn-off-secondary-findings).
 
@@ -98,7 +99,7 @@ rm -f "${GENOME_DIR}/${SAMPLE}/facts/${SAMPLE}_genome_facts.json"
 ./scripts/24-html-report.sh "${SAMPLE}" && ./scripts/ownhealth-facts.sh "${SAMPLE}"
 ```
 
-It needs `summary.json` (step 24 or `generate-report.sh` writes it), `og` (`./scripts/setup.sh --og` builds it, see [The Rust core](rust.md)) and the GRCh38 reference FASTA the run used, with its `.fai`. The script runs `og` in Docker, in the image `OG_IMAGE` of `versions.env`. It takes a few seconds for a whole genome: it reads `summary.json`, the PharmCAT report and the ClinVar hits, a few reference bases per variant, and hashes the VCF and gVCF.
+It needs `summary.json` (step 24 or `generate-report.sh` writes it), `og` (`./scripts/setup.sh --og` builds it, see [The Rust core](rust.md)) and the GRCh38 reference FASTA the run used, with its `.fai`. The script runs `og` in Docker, in the image `OG_IMAGE` of `versions.env`. It takes a few seconds for a whole genome: it reads `summary.json`, the PharmCAT report and the ClinVar hits, a few reference bases per variant, and hashes the VCF, the gVCF and a chip's site list.
 
 The variant identifiers in the file are [GA4GH VRS](https://vrs.ga4gh.org/) 2.0 identifiers worked out on that reference. `og facts` refuses a reference that names none of GRCh38's chromosomes (`chr1` to `chrM`) or has one of a length other than GRCh38's. It cannot check every base, so give it the reference the run used.
 

@@ -4,7 +4,8 @@
 # bcftools' two-letter genotype reader skips those rows, and the letters do not
 # give the inserted or deleted bases, so the converter cannot place them. Each
 # I/D row goes to raw/<sample>_unsupported_indels.tsv (rsid, chrom, pos, call),
-# never reaches the TSV bcftools reads, and the log warns and counts it as not
+# never reaches the TSV bcftools reads (its position is on the chip site list,
+# since the chip does probe it), and the log warns and counts it as not
 # assessed. A no-call (--) and the SNP rows go on to bcftools as before. A file
 # with no I/D row gets an empty list (its header only) and a count of 0.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -30,6 +31,8 @@ cat > "${CASE_WORK}/hook-chip" <<'HOOK'
 #!/usr/bin/env bash
 set -euo pipefail
 case " $* " in
+  *"##source=OwnGenome-chip-sites"*)
+    . "${CASE_WORK:?}/host-path.sh"; echo SITES | tee "$(host_path "${!#}")" > "$(host_path "${!#}").tbi" ;;
   *" convert --tsv2vcf "*) printf 'Rows total: \t0\nHet RA:\t0\nHet AA:\t0\n' >&2 ;;
   *" stats "*) printf 'SN\t0\tnumber of records:\t0\n' ;;
   *"bcftools annotate -x FILTER"*) [ -z "${FAIL_SORT:-}" ] || exit 5
@@ -79,6 +82,12 @@ fi
   || fail "23andme: the TSV bcftools reads should keep the SNP rows and the no-call: $(cat "${G}/S1/raw/S1_tsv2vcf.tsv")"
 grep -qx $'rs9000009\tMT\t349\tA' "${G}/S1/raw/S1_tsv2vcf.tsv" \
   || fail "23andme: the MT SNP should move from hg19 chrM 350 to rCRS 349: $(cat "${G}/S1/raw/S1_tsv2vcf.tsv")"
+# The site list starts from every probe of the file, the I/D ones included. MT
+# probes sit on the rCRS (400 becomes 399), and the one in the chain gap has no
+# rCRS position.
+[ "$(cut -f2,3 "${G}/S1/raw/S1_sites_hg19.tsv" | tr '\t' ':' | paste -sd' ' -)" = "1:101 1:202 1:303 1:404 2:505 2:606 MT:349 MT:399 X:707" ] \
+  || fail "23andme: the probed positions differ: $(cat "${G}/S1/raw/S1_sites_hg19.tsv")"
+[ -s "${G}/S1/vcf/S1_chip_sites.vcf.gz" ] && [ -s "${G}/S1/vcf/S1_chip_sites.vcf.gz.tbi" ] || fail "23andme: no chip site list with its index in vcf/"
 output_has 23andme '^WARNING: 6 indel probe\(s\) with I/D genotypes cannot be converted and are NOT assessed'
 output_has 23andme 'Input: 4 genotyped positions'
 output_has 23andme '^  23andMe MT: 1 site\(s\) moved from hg19 chrM to rCRS positions, 0 in a chain gap dropped'

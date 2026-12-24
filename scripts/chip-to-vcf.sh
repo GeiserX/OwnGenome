@@ -65,13 +65,16 @@ for f in "$REF_HG19" "${REF_HG19}.fai" "$REF_HG38" "${REF_HG38}.fai" "$REF_DICT"
 done
 
 FINAL_VCF="${VCF_DIR}/${SAMPLE}.vcf.gz"
+# Every GRCh38 position the chip probes, called or not (og facts, role chip_sites).
+FINAL_SITES="${VCF_DIR}/${SAMPLE}_chip_sites.vcf.gz"
 refuse_unknown "Give the chip data a sample name of its own, for example ${SAMPLE}_chip, with its raw file in ${GENOME_DIR}/${SAMPLE}_chip/raw/. Or move the files away." \
-  "$FINAL_VCF" "${FINAL_VCF}.tbi" "${FINAL_VCF}.csi" || exit 1
+  "$FINAL_VCF" "${FINAL_VCF}.tbi" "${FINAL_VCF}.csi" "$FINAL_SITES" "${FINAL_SITES}.tbi" || exit 1
 
 mkdir -p "$RAW_DIR" "$VCF_DIR"
 # The working files in raw/ are written in place. One that is a link would send
 # the output to the file behind it, so it moves away first.
-for f in tsv2vcf.tsv tsv2vcf.log unsupported_indels.tsv chrM_blocks.tsv {hg19,hg19_chr,hg19_nuclear,chrM_unlifted,chrM,merged}.vcf.gz \
+for f in tsv2vcf.tsv tsv2vcf.log unsupported_indels.tsv indel_sites.tsv chrM_blocks.tsv \
+  sites_{hg19,lifted,grch38}.tsv sites.log sites_{hg19,lifted,rejected}.vcf.gz {hg19,hg19_chr,hg19_nuclear,chrM_unlifted,chrM,merged}.vcf.gz \
   {lifted,liftover_rejected,homref_copies,homref_rescued,homref_unrescued}.vcf.gz {hg19_chr,chrM,lifted,homref_rescued}.vcf.gz.tbi; do
   [ ! -L "${RAW_DIR}/${SAMPLE}_${f}" ] || set_previous_aside "${RAW_DIR}/${SAMPLE}_${f}"
 done
@@ -182,12 +185,15 @@ fi
 # founder deletions, CFTR p.Phe508del), so a clean screen of the VCF says
 # nothing about them.
 INDEL_TSV="${RAW_DIR}/${SAMPLE}_unsupported_indels.tsv"
+INDEL_SITES="${RAW_DIR}/${SAMPLE}_indel_sites.tsv"
 printf 'rsid\tchrom\tpos\tcall\n' > "$INDEL_TSV"
 split_indel_probes() {
   awk -F'\t' -v OFS='\t' -v indels="$INDEL_TSV" '
     $4 ~ /[ID]/ { print $1, $2, $3, $4 >> indels; next }
     { print }' "$CHIP_TSV" > "${CHIP_TSV}.snv"
   mv -f "${CHIP_TSV}.snv" "$CHIP_TSV"
+  # The same rows for the site list, where an MT position moves to the rCRS.
+  tail -n +2 "$INDEL_TSV" > "$INDEL_SITES"
 }
 
 case "$FORMAT" in
@@ -237,7 +243,9 @@ case "$FORMAT" in
     gzip -dc "$CHAIN" | awk -v OFS='\t' '
       $1 == "chain" { inm = ($3 == "chrM" && $8 == "chrM" && $5 == "+" && $10 == "+"); t = $6; q = $11; next }
       inm && $1 ~ /^[0-9]+$/ { print t, q, $1; t += $1 + $2; q += $1 + $3 }' > "$MT_BLOCKS"
-    awk -F'\t' -v OFS='\t' -v blocks="$MT_BLOCKS" -v rcrs="$RCRS" '
+    # mt_to_rcrs FILE: moves the MT rows of FILE and prints the counts.
+    mt_to_rcrs() {
+      awk -F'\t' -v OFS='\t' -v blocks="$MT_BLOCKS" -v rcrs="$RCRS" '
       BEGIN { while ((getline l < blocks) > 0) { split(l, b, "\t"); n++; T[n] = b[1]; Q[n] = b[2]; S[n] = b[3] } }
       $2 == "MT" && rcrs { kept++ }
       $2 == "MT" && !rcrs {
@@ -252,8 +260,11 @@ case "$FORMAT" in
         if (kept) printf "  23andMe MT: written by OwnGenome step 40, %d site(s) already on rCRS positions, kept\n", kept > "/dev/stderr"
         if (mt && !n) printf "  23andMe MT: no chrM chain in the chain file; %d MT site(s) dropped\n", mt > "/dev/stderr"
         else if (mt) printf "  23andMe MT: %d site(s) moved from hg19 chrM to rCRS positions, %d in a chain gap dropped\n", mt - gap, gap > "/dev/stderr"
-      }' "$CHIP_TSV" > "${CHIP_TSV}.rcrs"
-    mv -f "${CHIP_TSV}.rcrs" "$CHIP_TSV"
+      }' "$1" > "${1}.rcrs"
+      mv -f "${1}.rcrs" "$1"
+    }
+    mt_to_rcrs "$CHIP_TSV"
+    mt_to_rcrs "$INDEL_SITES" 2> /dev/null   # the counts above are of the base probes
     ;;
   ancestrydna)
     if [ ! -f "$RAW_TSV" ]; then
@@ -408,6 +419,23 @@ mv -f "${CHIP_TSV}.ploidy" "$CHIP_TSV"
 # pseudoautosomal rows (25) after Y (24).
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$CHIP_TSV" > "${CHIP_TSV}.sorted"
 mv -f "${CHIP_TSV}.sorted" "$CHIP_TSV"
+
+# --- Probed positions ---
+# The site list says which positions the chip tests, so a reader can tell "not
+# on the array" from "on the array, not called". The VCF cannot say that: it
+# has no I/D probe and no no-call at a base that GRCh38 changed. So the list
+# comes from the vendor's rows, before any of them is left out for its
+# genotype. An I/D row on a Y PAR is listed at its X position, as the base rows
+# above. MT rows are on the rCRS already and are not lifted.
+SITES_TSV="${RAW_DIR}/${SAMPLE}_sites_hg19.tsv"
+awk -F'\t' -v OFS='\t' '
+  $3 !~ /^[0-9]+$/ || $3 + 0 == 0 { next }
+  {
+    c = $2; p = $3 + 0
+    if (c == "Y" && p >= 10001 && p <= 2649520) { c = "X"; p += 50000 }
+    else if (c == "Y" && p >= 59034050 && p <= 59363566) { c = "X"; p += 95896994 }
+    print ".", c, p, "--"
+  }' "$CHIP_TSV" "$INDEL_SITES" | LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n -u > "$SITES_TSV"
 
 INDEL_COUNT=$(($(wc -l < "$INDEL_TSV") - 1))
 if [ "$INDEL_COUNT" -gt 0 ]; then
@@ -675,6 +703,43 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
+
+# --- The site list on GRCh38 ---
+# Every probed position goes through the same liftover as a no-call. Where
+# GRCh38 has another base than GRCh37, Picard rejects the record but names the
+# GRCh38 position it reached (INFO/AttemptedLocus, chrom:start-end), and a
+# probed position is all the list needs. A position with no place on GRCh38
+# is not listed. bcftools then reads each REF from the GRCh38 FASTA.
+echo ""
+echo "--- Listing every probed position on GRCh38 ---"
+SITES_LOG="${RAW_DIR}/${SAMPLE}_sites.log"
+# sites_run ARGS...: a run_in call whose messages are shown only when it fails.
+sites_run() {
+  local rc=0
+  run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bash -o pipefail -c "$@" 2> "$SITES_LOG" || rc=$?
+  [ "$rc" -eq 0 ] || cat "$SITES_LOG" >&2
+  return "$rc"
+}
+# shellcheck disable=SC2016 # The container shell expands the arguments.
+sites_run '
+    awk -F "\t" "\$2 != \"MT\"" "$1" > /tmp/nuclear.tsv
+    bcftools convert --tsv2vcf /tmp/nuclear.tsv -f /genome/reference_hg19/human_g1k_v37.fasta \
+      -s "$2" -c ID,CHROM,POS,AA -Ou \
+      | bcftools annotate --rename-chrs /genome/reference_hg19/chr_rename.txt -Oz -o "$3"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_sites_hg19.tsv" "$SAMPLE" "/genome/${SAMPLE}/raw/${SAMPLE}_sites_hg19.vcf.gz"
+liftover sites_hg19 sites_lifted sites_rejected
+# shellcheck disable=SC2016 # The container shell expands the arguments.
+sites_run '
+    bcftools query -f "%CHROM\t%POS\n" "$1"
+    bcftools query -i "FILTER~\"MismatchedRefAllele\"" -f "%INFO/AttemptedLocus\n" "$2" \
+      | sed -E "s/:([0-9]+)-[0-9]+\$/\t\1/"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_sites_lifted.vcf.gz" "/genome/${SAMPLE}/raw/${SAMPLE}_sites_rejected.vcf.gz" \
+  > "${RAW_DIR}/${SAMPLE}_sites_lifted.tsv"
+{
+  awk -F'\t' -v OFS='\t' '{ print ".", $1, $2, "--" }' "${RAW_DIR}/${SAMPLE}_sites_lifted.tsv"
+  awk -F'\t' -v OFS='\t' '$2 == "MT" { $2 = "chrM"; print }' "$SITES_TSV"
+} | LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n -u > "${RAW_DIR}/${SAMPLE}_sites_grch38.tsv"
+
 NEW_DIR=$(mktemp -d "${VCF_DIR}/.chip-to-vcf.XXXXXX")
 trap 'rm -rf "$NEW_DIR"' EXIT
 NEW_VCF="${NEW_DIR}/${SAMPLE}.vcf.gz"
@@ -684,19 +749,34 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
     bcftools annotate -x FILTER --header-line "##source=OwnGenome-chip-to-vcf" -Ou "$1" \
       | bcftools sort -Oz -o "$2" -
   ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "$(cpath "$NEW_VCF")"
+# The list holds positions only: no genotype column.
+NEW_SITES="${NEW_DIR}/${SAMPLE}_chip_sites.vcf.gz"
+# shellcheck disable=SC2016 # The container shell expands the arguments.
+sites_run '
+    bcftools convert --tsv2vcf "$1" -f "$2" -s "$3" -c ID,CHROM,POS,AA -Ou \
+      | bcftools view -G -Ou \
+      | bcftools annotate --header-line "##source=OwnGenome-chip-sites" -Ou \
+      | bcftools sort -Oz -o "$4" -
+    bcftools index -t -f "$4"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_sites_grch38.tsv" "$REF_FASTA_C" "$SAMPLE" "$(cpath "$NEW_SITES")"
 MT_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
   bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" | wc -l | tr -d ' ')
 
-# --- Step 4: Index the final VCF, then put both in place ---
+# --- Step 4: Index the final VCF, then put it and the site list in place ---
 run_in "${BCFTOOLS_IMAGE}" \
   bcftools index -t -f "$(cpath "$NEW_VCF")"
-rm -f "${FINAL_VCF}.tbi"
-put_new "$NEW_VCF" "$FINAL_VCF" "${NEW_VCF}.tbi" "${FINAL_VCF}.tbi"
+# No index until its own file is in place: og facts lists no file without one,
+# so a run killed here never pairs new calls with an older site list.
+rm -f "${FINAL_VCF}.tbi" "${FINAL_SITES}.tbi"
+put_new "$NEW_VCF" "$FINAL_VCF" "${NEW_VCF}.tbi" "${FINAL_VCF}.tbi" \
+  "$NEW_SITES" "$FINAL_SITES" "${NEW_SITES}.tbi" "${FINAL_SITES}.tbi"
 
 # --- Summary ---
 echo ""
 echo "=== Conversion complete ==="
 echo "  Output VCF: ${VCF_DIR}/${SAMPLE}.vcf.gz"
+echo "  Chip site list: ${FINAL_SITES}"
+echo "    $(($(wc -l < "${RAW_DIR}/${SAMPLE}_sites_grch38.tsv"))) GRCh38 position(s) from $(($(wc -l < "$SITES_TSV"))) probed position(s) in the file, called or not"
 
 run_in "${BCFTOOLS_IMAGE}" \
   bcftools stats "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | \

@@ -20,7 +20,9 @@
 #      homozygous ALT call as 0/0, the plink failure the script exists to
 #      avoid, fails here;
 #   6. the build check says these few calls are too few to check, and reads
-#      the positions as GRCh37 because the header names build 37.
+#      the positions as GRCh37 because the header names build 37;
+#   7. vcf/<sample>_chip_sites.vcf.gz (bgzipped, with its .tbi) lists every
+#      probed position on GRCh38, called or not, and holds no genotype.
 # Then a cut AncestryDNA file: the script stops with the line number of the
 # damaged row and writes no VCF.
 # Then the genome build, which the script checks instead of trusting the
@@ -93,6 +95,31 @@ setup_genome() {
 
 bcf() { docker run --rm -v "${1}:/g:ro" "$BCFTOOLS_IMAGE" bcftools "${@:2}"; }
 
+# check_sites NAME WANT: the chip site list of WORK/NAME holds the positions
+# WANT (CHROM:POS lines) with their GRCh38 bases, every position of the calls
+# VCF is on it, a region query through its index answers, and it has no
+# genotype column.
+check_sites() {
+  local name=$1 want=$2 g="${WORK}/${1}" got missing first
+  got=$(bcf "$g" query -f '%CHROM:%POS\n' /g/S1/vcf/S1_chip_sites.vcf.gz || true)
+  if [ "$got" = "$want" ]; then pass "${name}: the site list holds every probed position once"
+  else
+    fail "${name}: the site list differs (want, then got)"
+    printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
+  fi
+  missing=$(bcf "$g" query -f '%CHROM:%POS\n' /g/S1/vcf/S1.vcf.gz | grep -vxF -- "$got" || true)
+  if [ -z "$missing" ]; then pass "${name}: every record of the VCF is on the site list"
+  else fail "${name}: VCF records not on the site list: ${missing}"; fi
+  first=${want%%$'\n'*}
+  if [ "$(bcf "$g" query -r "$first" -f '%CHROM:%POS\n' /g/S1/vcf/S1_chip_sites.vcf.gz || true)" = "$first" ] \
+    && [ -s "${g}/S1/vcf/S1_chip_sites.vcf.gz.tbi" ]; then pass "${name}: the site list answers a region query through its .tbi"
+  else fail "${name}: no answer for ${first} through the site list's index"; fi
+  # norm -c e stops at a REF that is not the base of the GRCh38 FASTA.
+  if bcf "$g" norm -c e -f /g/reference/test38.fasta -o /dev/null /g/S1/vcf/S1_chip_sites.vcf.gz > /dev/null 2>&1 \
+    && [ -z "$(bcf "$g" query -l /g/S1/vcf/S1_chip_sites.vcf.gz)" ]; then pass "${name}: the site list has the GRCh38 bases and no genotype"
+  else fail "${name}: the site list has another REF than GRCh38, or a genotype column"; fi
+}
+
 # run_fixture NAME FIXTURE FORMAT [SEX]
 run_fixture() {
   local name=$1 fixture=$2 format=$3 sex=${4:-} g="${WORK}/${1}" rc=0 vcf
@@ -130,6 +157,7 @@ run_fixture() {
     if [ "$wrong" -eq 0 ]; then pass "${name}: diploid genotypes off the haploid chromosomes, haploid or missing on them"
     else fail "${name}: ${wrong} genotype(s) with the wrong number of copies"; fi
   fi
+  check_sites "$name" "$(cut -f1,2 "${WORK}/${name}.tsv" | tr '\t' ':')"
   # Per-site truth: the alleles and the genotype of every called fixture row.
   # 23andMe reports one allele on X, Y and MT for this (male) fixture.
   local want got
@@ -307,6 +335,9 @@ for par_sex in male female none; do
     fail "par-${par_sex}: the called sites differ (want, then got)"
     printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
   fi
+  # The Y PAR rows, the I/D probe there included, are listed at their X
+  # position; Y:9999 and Y:10000 lie outside the PAR.
+  check_sites "par-${par_sex}" "$(seq 60000 60013 | sed 's/^/chrX:/'; printf 'chrY:9999\nchrY:10000')"
   n_x60001=$(bcf "$par_g" query -r chrX:60001 -f '%POS\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null | grep -c . || true)
   if [ "$n_x60001" -eq 1 ]; then pass "par-${par_sex}: X:60001 and its Y row make one record"
   else fail "par-${par_sex}: ${n_x60001} record(s) at chrX:60001, want 1"; fi
@@ -479,7 +510,9 @@ else fail "het-hit: did not read all 6000 rows"; fi
 # has its own count. Control sites at chr1 2101 and chrX 2101 are unchanged.
 # The chrX control lifts in the first pass, so the lifted file ends with chrX
 # while the rescued file starts again at chr1: the merge must accept a
-# chromosome that comes back in a later file.
+# chromosome that comes back in a later file. An I/D probe (chr1 2201) is in no
+# VCF record. The site list still holds it, and the three sites left out above:
+# the chip probes them.
 refchange_g="${WORK}/refchange"
 setup_genome "$refchange_g"
 awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
@@ -512,6 +545,7 @@ refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i
     printf "rs9200008\tX\t2001\t%s\n", xb
     xc = substr(x, 2101, 1)
     printf "rs9200009\tX\t2101\t%s\n", xc
+    printf "i9200010\t1\t2201\tDI\n"
     # what each should be on GRCh38: the GRCh38 base, then GT with its alleles
     printf "WANT chr1:2001 %s %s/%s 1/1\n", n[2001], b[2001], b[2001]
     printf "WANT chr1:2002 %s %s/%s 1/0\n", n[2002], b[2002], n[2002]
@@ -523,7 +557,7 @@ refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i
 grep -v '^WANT' <<<"$refchange_rows" > "${refchange_g}/S1/raw/S1_raw.txt"
 echo "--- refchange: chip-to-vcf.sh S1 23andme"
 rc=0
-# Nine rows with no build in the header are too few for the build check: say GRCh37.
+# Ten rows with no build in the header are too few for the build check: say GRCh37.
 GENOME_DIR="$refchange_g" REF_FASTA="${refchange_g}/reference/test38.fasta" CHIP_BUILD=GRCh37 \
   "${REPO}/scripts/chip-to-vcf.sh" S1 23andme > "${WORK}/refchange.log" 2>&1 || rc=$?
 sed 's/^/    /' "${WORK}/refchange.log"
@@ -544,6 +578,11 @@ if grep -q '  2 biallelic SNP call(s) kept with REF and ALT swapped$' "${WORK}/r
   && grep -q '  2 reference mismatch(es) not recovered and left out' "${WORK}/refchange.log"; then
   pass "refchange: the summary counts 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"
 else fail "refchange: the summary does not count 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"; fi
+
+check_sites refchange "$(printf 'chr1:%s\n' 2001 2002 2003 2004 2005 2006 2101 2201; printf 'chrX:2001\nchrX:2101')"
+if grep -q '^    10 GRCh38 position(s) from 10 probed position(s) in the file, called or not$' "${WORK}/refchange.log"; then
+  pass "refchange: the summary counts the 10 probed positions"
+else fail "refchange: the summary does not count 10 probed positions"; fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "test_chip_to_vcf: ${FAILS} check(s) failed"
