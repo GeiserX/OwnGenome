@@ -1696,6 +1696,7 @@ workflow {
         .join(BAM_ANALYSIS.out.rfc1_motif.map     { meta, f -> [meta.id, f] }, remainder: true)
         .join(BAM_ANALYSIS.out.str_motifs.map     { meta, f -> [meta.id, f] }, remainder: true)
         .join(BAM_ANALYSIS.out.eh_catalog.map     { meta, f -> [meta.id, f] }, remainder: true)
+        .join(BAM_ANALYSIS.out.eh_json.map        { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.manta_vcf.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.delly_vcf.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.cnvpytor_calls.map           { meta, f -> [meta.id, f] }, remainder: true)

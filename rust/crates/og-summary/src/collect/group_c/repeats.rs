@@ -1023,6 +1023,139 @@ fn hold_chrx(item: &mut Obj, flagged: bool) {
     item.put("clinical_citation", s(""));
 }
 
+/// The most repeat units that one flanking or in-repeat read shows at each
+/// variant, from the JSON that ExpansionHunter writes beside its VCF: the VCF
+/// has only the number of such reads. None without a readable JSON.
+fn units_seen(c: &Ctx<'_>) -> Option<IndexMap<String, i128>> {
+    let p = c.find1(format!("expansion_hunter/{}_eh.json", c.s()))?;
+    let text = String::from_utf8(std::fs::read(&p.path).ok()?).ok()?;
+    let Value::Object(doc) = pycompat::json::loads(&text).ok()? else {
+        return None;
+    };
+    let Some(Value::Object(loci)) = doc.get("LocusResults") else {
+        return None;
+    };
+    let mut out = IndexMap::new();
+    for locus in loci.values() {
+        let Value::Object(locus) = locus else {
+            continue;
+        };
+        let Some(Value::Object(variants)) = locus.get("Variants") else {
+            continue;
+        };
+        for (id, variant) in variants {
+            let Value::Object(variant) = variant else {
+                continue;
+            };
+            let mut most = Some(0);
+            for k in ["CountsOfFlankingReads", "CountsOfInrepeatReads"] {
+                let Some(Value::Str(reads)) = variant.get(k) else {
+                    most = None;
+                    break;
+                };
+                most = most_units(reads).and_then(|n| most.map(|m: i128| m.max(n)));
+            }
+            if let Some(most) = most {
+                out.insert(id.clone(), most);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The highest size of `(units, reads), (units, reads)`, 0 for `()`.
+fn most_units(reads: &str) -> Option<i128> {
+    let mut most = 0;
+    for pair in reads.split('(').skip(1) {
+        let pair = pair.split(')').next()?.trim();
+        if !pair.is_empty() {
+            most = most.max(str_int(pair.split(',').next()?.trim())?);
+        }
+    }
+    Some(most)
+}
+
+/// The sizes of one repeat and the reads behind them, allele by allele.
+struct Tract {
+    counts: Vec<i128>,
+    /// The upper end of each interval, or the count when it has none.
+    high: Vec<i128>,
+    spanning: Vec<String>,
+    /// Flanking and in-repeat reads.
+    partial: Vec<bool>,
+    normal_max: Option<i128>,
+    /// `units_seen` of this repeat.
+    seen: Option<i128>,
+}
+
+impl Tract {
+    fn highest(&self) -> i128 {
+        self.high.iter().copied().max().unwrap_or(0)
+    }
+
+    fn largest_count(&self) -> i128 {
+        self.counts.iter().copied().max().unwrap_or(0)
+    }
+
+    /// The alleles that reach `min` by the count or the end of the interval.
+    fn reaching(&self, min: i128) -> Vec<usize> {
+        (0..self.high.len())
+            .filter(|&i| self.high[i] >= min)
+            .collect()
+    }
+
+    /// Whether the reads show anything of an allele that reaches `min`: a read
+    /// spans it, or the count or one read has more units than the normal
+    /// range. What is not known counts as shown, so that it is never left out.
+    fn shown(&self, min: i128) -> bool {
+        let above = |n: i128| self.normal_max.is_none_or(|max| n > max);
+        let reaching = self.reaching(min);
+        reaching
+            .iter()
+            .any(|&i| str_int(&self.spanning[i]) != Some(0) || above(self.counts[i]))
+            || match self.seen {
+                Some(n) => n > 0 && above(n),
+                None => reaching.iter().any(|&i| self.partial[i]),
+            }
+    }
+}
+
+/// The recessive loci with a threshold (inheritance in STRchive's loci file).
+const RECESSIVE_LOCI: [&str; 8] = [
+    "CSTB", "EIF4A3", "FXN", "GLS", "NAXE", "PRDM12", "RFC1", "XYLT1",
+];
+
+/// The smallest FGF14 count associated with SCA27B at full penetrance
+/// (GeneReviews NBK599589); the catalog's threshold is 320.
+const FGF14_DISEASE_MIN: i128 = 301;
+/// The smallest combined CTA + CTG count reported in people with SCA8.
+const SCA8_DISEASE_MIN: i128 = 54;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Shown,
+    NotShown,
+}
+
+/// Whether the two SCA8 tracts together reach the sizes reported in people
+/// with the disease, and whether the reads show anything of it. Each tract is
+/// read beside the estimate of the other.
+fn sca8_reach(cta: Option<&Tract>, ctg: Option<&Tract>) -> Option<Reach> {
+    let tracts = [cta, ctg];
+    let sum = |of: fn(&Tract) -> i128| tracts.iter().flatten().map(|t| of(t)).sum::<i128>();
+    if sum(Tract::highest) < SCA8_DISEASE_MIN {
+        return None;
+    }
+    let estimate = sum(Tract::largest_count);
+    let mut alone = tracts.iter().flatten().filter_map(|t| {
+        let min = SCA8_DISEASE_MIN - (estimate - t.largest_count());
+        (!t.reaching(min).is_empty()).then(|| t.shown(min))
+    });
+    // None reaches it alone: both are a little uncertain, not unread.
+    let shown = alone.next().is_none_or(|first| first || alone.any(|x| x));
+    Some(if shown { Reach::Shown } else { Reach::NotShown })
+}
+
 /// A missing or partial GT cannot supply a trustworthy REPCN.
 fn called_genotype(gt: &str, ploidy: usize) -> bool {
     let mut alleles = gt.split(['/', '|']);
@@ -1231,8 +1364,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .collect();
     let weak = weak_links(cat);
     let limited = fragment_limited(&catalog);
+    let seen = units_seen(c);
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
+    let (mut sca8_cta_tract, mut sca8_ctg_tract) = (None, None);
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
         Vec::<Locus>::new(),
         Vec::new(),
@@ -1420,6 +1555,26 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             item.put("penetrance_citation", s(&p.citation));
         }
         let abnormal = status.iter().any(|x| *x != "normal");
+        let sizes: Vec<i128> = counts.iter().filter_map(|n| str_int(n)).collect();
+        let tract = Tract {
+            high: sizes
+                .iter()
+                .zip(&intervals)
+                .map(|(n, ci)| {
+                    let end = ci.split_once('-').and_then(|(_, hi)| str_int(hi));
+                    end.map_or(*n, |hi| hi.max(*n))
+                })
+                .collect(),
+            counts: sizes,
+            spanning: sp.clone(),
+            partial: fl
+                .iter()
+                .zip(&ir)
+                .map(|(f, i)| str_int(f) != Some(0) || str_int(i) != Some(0))
+                .collect(),
+            normal_max: info.get("STR_NORMAL_MAX").and_then(|v| str_int(v)),
+            seen: seen.as_ref().and_then(|m| m.get(&rep).copied()),
+        };
         if matches!(rep.as_str(), "ATXN8OS_CTA" | "ATXN8OS") {
             let valid_identity = (lid == rep || lid == "ATXN8OS")
                 && sca8_component_matches_catalog(&rep, &r[0], &r[1], get("END"), get("RU"));
@@ -1613,6 +1768,38 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             item.put("clinical_note", s(FRAGMENT_LIMIT_NOTE));
             item.put("clinical_citation", s(FRAGMENT_LIMIT_CITATION));
         }
+        // Whatever its grade, a record that reaches the disease range is
+        // closed with the act results on the live page; a full mutation in
+        // Stranger's status says so already. One copy of a recessive repeat
+        // beside a clearly normal one is no act result. SCA8 is read from two
+        // records, below.
+        let disease_min = if rep == "FGF14" {
+            Some(path_min.map_or(FGF14_DISEASE_MIN, |n| n.min(FGF14_DISEASE_MIN)))
+        } else {
+            path_min
+        };
+        if withheld.is_none()
+            && rep != "ATXN8OS"
+            && !status.iter().any(|x| x.contains("full"))
+            && let Some(min) = disease_min
+            && let reaching = tract.reaching(min)
+            && !reaching.is_empty()
+        {
+            let zone = matches!(item.0.get("zone"), Some(Value::Str(z)) if !z.is_empty());
+            let ungraded = match clinical_status {
+                None => !abnormal && !zone,
+                Some(x) => matches!(x, "normal" | "not_graded"),
+            };
+            if ungraded && !tract.shown(min) {
+                repeat_holds::hold_item(&mut item.0, repeat_holds::NOT_SIZED);
+                clinical_status = Some("not_graded");
+                withheld = Some(repeat_holds::NOT_SIZED);
+            } else if !RECESSIVE_LOCI.contains(&rep.as_str())
+                || reaching.len() == tract.counts.len()
+            {
+                item.put("clinical_may_act", Value::Bool(true));
+            }
+        }
         // A usual count where short reads can miss the expansion is no
         // negative result. An expansion that was seen keeps its grade.
         if withheld.is_none()
@@ -1668,6 +1855,11 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 no_status += 1;
             }
         }
+        match rep.as_str() {
+            "ATXN8OS_CTA" => sca8_cta_tract = Some(tract),
+            "ATXN8OS" => sca8_ctg_tract = Some(tract),
+            _ => {}
+        }
         loci.push(Locus {
             json: item,
             x_copies: (called && x_nonpar(&r[0], &r[1])).then_some(counts.len()),
@@ -1694,6 +1886,16 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             status = "uncertain";
         }
         let item = &mut loci[i].json;
+        if let Some(why) = sca8_reach(sca8_cta_tract.as_ref(), sca8_ctg_tract.as_ref()) {
+            if why == Reach::NotShown && status == "not_graded" {
+                repeat_holds::hold_item(&mut item.0, repeat_holds::NOT_SIZED);
+                if st.is_some() {
+                    graded_none.insert("ATXN8OS".to_owned(), repeat_holds::NOT_SIZED.to_owned());
+                }
+                continue;
+            }
+            item.put("clinical_may_act", Value::Bool(true));
+        }
         item.put("clinical_status", s(status));
         item.put("clinical_note", s(&note));
         item.put(
@@ -1766,7 +1968,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     };
     let unsized_: Vec<String> = loci
         .iter()
-        .filter(|l| !Sizing::of(&word(l, "sizing")).is_some_and(Sizing::read))
+        .filter(|l| {
+            !Sizing::of(&word(l, "sizing")).is_some_and(Sizing::read)
+                || word(l, "clinical_note") == repeat_holds::NOT_SIZED
+        })
         .map(|l| l.locus.clone())
         .collect();
     let intermediate: Vec<String> = loci

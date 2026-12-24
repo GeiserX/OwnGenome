@@ -105,6 +105,7 @@ const PARTS: [(&str, &[Part]); 29] = [
         "expansions",
         &[
             (OWN, "expansion_hunter/{s}_eh_catalog.json"),
+            (OWN, "expansion_hunter/{s}_eh.json"),
             ("27", "cpic/{s}_phenotypes.tsv"),
             ("42", "traits/{s}_traits.tsv"),
         ],

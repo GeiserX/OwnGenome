@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-19 23:58 UTC",
+ "generated_utc": "2026-12-24 15:05 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -379,7 +379,8 @@
       "clinical_status": "uncertain",
       "clinical_allele_status": "unclassified/uncertain",
       "clinical_note": "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.",
-      "clinical_citation": "https://www.ncbi.nlm.nih.gov/books/NBK1184/"
+      "clinical_citation": "https://www.ncbi.nlm.nih.gov/books/NBK1184/",
+      "clinical_may_act": true
      },
      {
       "locus": "CFTR_T",

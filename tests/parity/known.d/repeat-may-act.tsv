@@ -1,0 +1,7 @@
+summary-collect	c-full	full.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
+summary-collect	c-float-nan	float-nan.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
+summary-collect	c-float-inf	float-inf.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
+summary-collect	c-float--inf	float--inf.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
+summary-collect	all	all.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
+summary-collect	all-history	all-history.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
+summary-collect	all-inf	all-inf.json	The interval of this ATXN1 count reaches the disease threshold of its record, so the collector now sets clinical_may_act and the live page closes the result with the act results.
