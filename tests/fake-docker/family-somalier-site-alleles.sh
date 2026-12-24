@@ -363,8 +363,8 @@ unfinished() {
 never_checked() {
   ibd_only 1 "$1-ibd"
   output_has "$1-ibd" 'was never checked|which an earlier run of this step writes; it is not there'
-  cmp -s "${CASE_WORK}/refused/members.tsv" "${F}"/previous/*/members.tsv \
-    && diff -r "${CASE_WORK}/refused/somalier" "${F}"/previous/*/somalier > /dev/null || fail "$1: the call before has not its own members and tables in previous/"
+  { cmp -s "${CASE_WORK}/refused/members.tsv" "${F}"/previous/*/members.tsv \
+    && diff -r "${CASE_WORK}/refused/somalier" "${F}"/previous/*/somalier > /dev/null; } || fail "$1: the call before has not its own members and tables in previous/"
 }
 for at in glnexus view index extract relate; do
   unfinished 137 "killed-${at}" "$FITS" KILL_AT="$at"
@@ -389,6 +389,6 @@ unfinished 137 killed-check "$FITS" KILL_AT=check
 ibd_only 0 killed-check-ibd
 output_has killed-check-ibd 'parent2: sex ok'
 # A run that finishes its tables leaves none of the call before
-[ "$(grep -c . "${F}/members.tsv")" -eq 4 ] && ! cmp -s "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv" || fail "killed-check: members.tsv is not the new run's"
+{ [ "$(grep -c . "${F}/members.tsv")" -eq 4 ] && ! cmp -s "${CASE_WORK}/refused/members.tsv" "${F}/members.tsv"; } || fail "killed-check: members.tsv is not the new run's"
 
 echo "somalier reads the filtered gVCFs; a refused or unchecked joint call gives no shared segments and no family ranking: PASS"
