@@ -3,7 +3,7 @@
 #[path = "live_demo_perf.rs"]
 mod perf;
 
-use og_browser::{Browser, Scratch, StaticServer, chrome_or_skip, js_str, repo_root};
+use og_browser::{Browser, Scratch, StaticServer, chrome_or_skip, js_str, og_or_skip, repo_root};
 use pycompat::json::{Value, loads};
 use std::fs;
 use std::io::Write;
@@ -19,23 +19,6 @@ const READY: &str = "document.documentElement.dataset.pgpStatus === 'ready'";
 const RESULTS: &str = "document.documentElement.dataset.pgpResults";
 const MAP: &str = "document.getElementById('genome-map')";
 const WAIT: Duration = Duration::from_secs(12);
-
-fn og() -> Option<PathBuf> {
-    let path = std::env::var_os("OG").map(PathBuf::from).or_else(|| {
-        let test = std::env::current_exe().ok()?;
-        Some(test.parent()?.parent()?.join("og"))
-    });
-    if path.as_ref().is_some_and(|p| p.is_file()) {
-        return path;
-    }
-    assert_ne!(
-        std::env::var("CI").as_deref(),
-        Ok("true"),
-        "build og or set OG in CI"
-    );
-    eprintln!("[SKIP] build og or set OG to check the public demo");
-    None
-}
 
 fn build(og: &Path, site: &Path, work: &Path) {
     let built = Command::new(og)
@@ -879,7 +862,9 @@ fn replay_reports_and_map_open_under_a_subpath() {
     let Some(chrome) = chrome_or_skip("open the public demo") else {
         return;
     };
-    let Some(og) = og() else { return };
+    let Some(og) = og_or_skip("check the public demo") else {
+        return;
+    };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "public-demo");
     let demo = scratch.path().join("demo");
     let work = scratch.path().join("run");

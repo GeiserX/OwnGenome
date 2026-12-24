@@ -20,9 +20,10 @@
 //! Every test here fails on the report before this change (no research-only
 //! line, no skip link, bare tables, the contents open); the PR shows that run.
 
+use og_browser::og_or_skip;
 use og_render::model::Summary;
 use og_render::{html, text};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
@@ -294,26 +295,6 @@ fn the_detectors_fail_on_the_old_frame() {
     }
 }
 
-/// The og binary that writes the demo summaries, or `None` after a SKIP line
-/// (a panic in CI).
-fn og_or_skip() -> Option<PathBuf> {
-    let from_env = std::env::var_os("OG")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| Some(e.parent()?.parent()?.join("og")));
-    let found = from_env.or(beside).filter(|p| p.is_file());
-    if found.is_none() {
-        assert!(
-            std::env::var("CI").as_deref() != Ok("true"),
-            "no og binary to write the demo summaries: CI must run this test (set OG)"
-        );
-        println!("[SKIP] no og binary to write the demo summaries (set OG)");
-    }
-    found
-}
-
 fn og(bin: &Path, args: &[&str]) {
     let out = Command::new(bin)
         .args(args)
@@ -374,7 +355,9 @@ fn demo_summaries(bin: &Path, root: &Path) -> Vec<(&'static str, String)> {
 
 #[test]
 fn the_demo_reports_say_research_only_first_and_put_every_table_in_a_region() {
-    let Some(bin) = og_or_skip() else { return };
+    let Some(bin) = og_or_skip("write the demo summaries") else {
+        return;
+    };
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("rv-report-frame-reading-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

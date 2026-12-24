@@ -11,30 +11,20 @@
 //! Red control: with the person.js of the head before the fix, the legend of
 //! a locus without thresholds drops the range, so the first check fails.
 //!
-//! Without Chrome or a built og the test says SKIP, and fails in CI.
+//! Without Chrome the test says SKIP, and fails in CI. Without a built og it
+//! fails (`og_or_skip`).
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json::{dumps, loads};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 const RUN: &str = "DEMO-001";
 const WAIT: Duration = Duration::from_secs(15);
-
-/// The og to build the demo with: OG when set and not empty, else the og
-/// beside this test's own folder (target/<profile>/og, which
-/// `cargo test --workspace` builds).
-fn find_og() -> Option<PathBuf> {
-    if let Some(o) = std::env::var_os("OG").filter(|o| !o.is_empty()) {
-        let p = PathBuf::from(o);
-        return p.is_file().then_some(p);
-    }
-    let me = std::env::current_exe().ok()?;
-    let p = me.parent()?.parent()?.join("og");
-    p.is_file().then_some(p)
-}
 
 fn object(v: &mut Value) -> &mut indexmap::IndexMap<String, Value> {
     let Value::Object(o) = v else {
@@ -67,9 +57,7 @@ fn the_str_gauge_names_reduced_penetrance_without_stranger_thresholds() {
     let Some(chrome) = chrome_or_skip("open the live demo's repeat gauge") else {
         return;
     };
-    let Some(og) = find_og() else {
-        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "build og in CI");
-        println!("[SKIP] no og to build the live demo");
+    let Some(og) = og_or_skip("build the live demo") else {
         return;
     };
     // Declared before the server and the browser: dropped after them, also on a panic.

@@ -14,12 +14,13 @@
 //! 3. Red control: the same demo with a map.js that does not scroll to the
 //!    panel leaves it out of view, so check 2 can fail.
 //!
-//! Without Chrome or a built og the test says SKIP, and fails in CI.
+//! Without Chrome the test says SKIP, and fails in CI. Without a built og it
+//! fails (`og_or_skip`).
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, repo_root};
+use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, og_or_skip, repo_root};
 use pycompat::json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -35,32 +36,6 @@ fn text(v: Option<Value>) -> String {
         Some(v) => format!("{v:?}"),
         None => "None".into(),
     }
-}
-
-/// A tool this test needs, or `None` after a `[SKIP]` line; in CI it panics.
-fn need(found: Option<PathBuf>, what: &str) -> Option<PathBuf> {
-    if found.is_some() {
-        return found;
-    }
-    if std::env::var("CI").is_ok_and(|v| v == "true") {
-        panic!("[FAIL] no {what}: CI must build the demo for this check");
-    }
-    println!("[SKIP] no {what} to build the demo");
-    None
-}
-
-/// The og to build the demo with: OG when set and not empty, else the og
-/// beside this test's own folder (target/<profile>/og, which
-/// `cargo test --workspace` builds).
-fn find_og() -> Option<PathBuf> {
-    let exe = |p: &Path| p.is_file();
-    if let Some(o) = std::env::var_os("OG").filter(|o| !o.is_empty()) {
-        let p = PathBuf::from(o);
-        return exe(&p).then_some(p);
-    }
-    let me = std::env::current_exe().ok()?;
-    let p = me.parent()?.parent()?.join("og");
-    exe(&p).then_some(p)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -182,7 +157,7 @@ fn the_demo_says_it_has_no_reads_and_the_reads_panel_comes_into_view() {
     let Some(chrome) = chrome_or_skip("open the live demo") else {
         return;
     };
-    let Some(og) = need(find_og(), "og (OG, or target/<profile>/og)") else {
+    let Some(og) = og_or_skip("build the live demo") else {
         return;
     };
     // Declared before the server and the browser: dropped after them, also on a panic.

@@ -31,10 +31,12 @@
 //! save a screenshot of each view there. The PR records the failing run on
 //! main's report.
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -51,25 +53,6 @@ const MANIFEST: &str =
 const WIDTHS: [u32; 4] = [320, 360, 390, 720];
 const HEIGHT: u32 = 844;
 const DESKTOP: u32 = 1440;
-
-/// The og binary, or `None` after a SKIP line (a panic in CI).
-fn og_or_skip() -> Option<PathBuf> {
-    let from_env = std::env::var_os("OG")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| Some(e.parent()?.parent()?.join("og")));
-    let found = from_env.or(beside).filter(|p| p.is_file());
-    if found.is_none() {
-        assert!(
-            std::env::var("CI").as_deref() != Ok("true"),
-            "[FAIL] no og binary to write the demo reports: CI must run this test (set OG)"
-        );
-        println!("[SKIP] no og binary to write the demo reports (set OG)");
-    }
-    found
-}
 
 fn og(bin: &Path, args: &[&str]) {
     let out = Command::new(bin)
@@ -315,7 +298,9 @@ fn the_demo_reports_fit_a_phone_and_skip_to_the_results() {
     let Some(chrome) = chrome_or_skip("load the demo reports") else {
         return;
     };
-    let Some(bin) = og_or_skip() else { return };
+    let Some(bin) = og_or_skip("write the demo reports") else {
+        return;
+    };
     // Declared before the server and the browser: dropped after them, also on a panic.
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "report-frame");
     let runs = scratch.path().join("runs");

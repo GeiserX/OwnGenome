@@ -1,7 +1,7 @@
 //! Static-site contract and red controls for the public demo.
 
 use flate2::read::GzDecoder;
-use og_browser::{Scratch, asset_problems, repo_root};
+use og_browser::{Scratch, asset_problems, og_or_skip, repo_root};
 use og_dev::demo::INVENTED_GENES;
 use og_live::{csp, plugins::STATE_HOOK_NAMES, static_files};
 use pycompat::json::{Value, loads};
@@ -15,23 +15,6 @@ use std::process::{Command, Output};
 
 const PEOPLE: [&str; 3] = ["DEMO-001", "DEMO-002", "DEMO-003"];
 const FAMILY: &str = "DEMO-FAMILY";
-
-fn og() -> Option<PathBuf> {
-    let path = std::env::var_os("OG").map(PathBuf::from).or_else(|| {
-        let exe = std::env::current_exe().ok()?;
-        Some(exe.parent()?.parent()?.join("og"))
-    });
-    if path.as_ref().is_some_and(|p| p.is_file()) {
-        return path;
-    }
-    assert_ne!(
-        std::env::var("CI").as_deref(),
-        Ok("true"),
-        "build og or set OG"
-    );
-    eprintln!("[SKIP] build og or set OG to check the public demo");
-    None
-}
 
 fn command(og: &Path, argv: &[&str], paths: &[&Path]) -> Output {
     Command::new(og)
@@ -360,7 +343,9 @@ fn live_charts_render_after_sign_in() {
     let Some(chrome) = chrome_or_skip("read charts on the live page") else {
         return;
     };
-    let Some(og) = og() else { return };
+    let Some(og) = og_or_skip("check the public demo") else {
+        return;
+    };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "demo-live-charts");
     let site = scratch.path().join("site");
     let work = scratch.path().join("work");
@@ -489,7 +474,9 @@ fn live_charts_render_after_sign_in() {
 
 #[test]
 fn the_weblog_matches_its_catalogue() {
-    let Some(og) = og() else { return };
+    let Some(og) = og_or_skip("check the public demo") else {
+        return;
+    };
     pass(command(&og, &["dev", "demo-events", "--check"], &[]));
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "demo-events");
     let path = scratch.path().join("truncated.jsonl");
@@ -506,7 +493,9 @@ fn the_weblog_matches_its_catalogue() {
 
 #[test]
 fn the_built_site_keeps_the_demo_contract() {
-    let Some(og) = og() else { return };
+    let Some(og) = og_or_skip("check the public demo") else {
+        return;
+    };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "live-demo");
     let site = scratch.path().join("site");
     let work = scratch.path().join("run");
