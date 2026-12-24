@@ -1,0 +1,1 @@
+- The report's mtDNA copies caveat now says that in blood the number also depends on the mix of cells: platelets carry mtDNA but no nucleus, so a sample with more platelets reads higher.
