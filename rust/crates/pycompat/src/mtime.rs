@@ -471,6 +471,7 @@ mod tests {
                 std::process::id(),
                 N.fetch_add(1, AtomicOrdering::Relaxed)
             ));
+            let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
             Tree(p)
         }

@@ -2,9 +2,6 @@
 //! the expected ERROR line for each fault planted in a copy of it.
 use og_dev::site_check;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// A scratch folder holding `site/` and `zensical.toml`, removed on drop.
 struct Site(PathBuf);
@@ -83,12 +80,7 @@ impl Site {
     /// The clean site: two pages, a redirect stub, a 404 page, the
     /// Markdown copies, an image, the modern stylesheet and llms.txt.
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "og-site-check-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let s = Site(root);
+        let s = Site(og_io::scratch::new_dir("og-site-check"));
         s.write("zensical.toml", CONFIG);
         s.write("site/index.html", &index_html());
         s.write("site/index.md", "# Intro\n");

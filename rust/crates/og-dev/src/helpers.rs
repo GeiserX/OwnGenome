@@ -899,18 +899,10 @@ mod tests {
 
     mod tempdir {
         use std::path::PathBuf;
-        use std::sync::atomic::{AtomicUsize, Ordering};
         pub struct Dir(pub PathBuf);
-        static N: AtomicUsize = AtomicUsize::new(0);
         impl Dir {
             pub fn new() -> Self {
-                let p = std::env::temp_dir().join(format!(
-                    "og-helpers-{}-{}",
-                    std::process::id(),
-                    N.fetch_add(1, Ordering::SeqCst)
-                ));
-                std::fs::create_dir_all(&p).unwrap();
-                Dir(p)
+                Dir(og_io::scratch::new_dir("og-helpers"))
             }
         }
         impl Drop for Dir {

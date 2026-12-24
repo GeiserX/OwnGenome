@@ -35,19 +35,9 @@ fn repo() -> PathBuf {
 struct Tmp(PathBuf);
 
 impl Tmp {
-    /// A new folder that only this test owns: `create_dir` fails when the
-    /// path exists.
+    /// A new folder that only this test owns.
     fn new(tag: &str) -> Tmp {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let d = std::env::temp_dir().join(format!(
-            "og-str-fragment-{}-{tag}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&d).unwrap();
-        Tmp(d)
+        Tmp(og_io::scratch::new_dir(&format!("og-str-fragment-{tag}")))
     }
 
     fn put(&self, name: &str, text: &str) {

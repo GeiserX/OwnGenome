@@ -6,21 +6,12 @@
 //! and must fail naming both.
 use og_dev::licences;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Temp(PathBuf);
 
 impl Temp {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!(
-            "og-licences-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&p).unwrap();
-        Self(p)
+        Self(og_io::scratch::new_dir("og-licences"))
     }
     fn write(&self, rel: &str, text: &str) {
         let p = self.0.join(rel);
