@@ -239,7 +239,8 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
         ("ATXN1", 39, "uncertain", "CAT interruptions"),
         ("ATXN1", 44, "uncertain", "CAT interruptions"),
         ("ATXN1", 45, "action", "sized allele"),
-        ("PHOX2B", 20, "", ""),
+        // Short reads can miss an expansion here: a usual count is held.
+        ("PHOX2B", 20, "not_graded", "short reads can miss"),
         ("PHOX2B", 21, "uncertain", "21–23"),
         ("PHOX2B", 23, "uncertain", "21–23"),
         ("PHOX2B", 24, "review", "24–25"),
@@ -273,7 +274,12 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
             let Value::Object(fields) = locus else {
                 panic!("expected locus object")
             };
-            assert_eq!(text(at(locus, &["status"])), raw, "{gene} {n}");
+            let shown = if wanted_status == "not_graded" {
+                ""
+            } else {
+                raw
+            };
+            assert_eq!(text(at(locus, &["status"])), shown, "{gene} {n}");
             assert_eq!(
                 fields.get("clinical_status").map_or("", text),
                 wanted_status,
@@ -677,15 +683,19 @@ fn lrp12_uses_the_published_expansion_range_with_sizing_evidence() {
         let v = summary(&d, None);
         let data = at(&v, &["sections", "expansions", "data"]);
         let locus = at(data, &["loci", "0"]);
-        assert_eq!(text(at(locus, &["status"])), raw);
-        assert_eq!(text(at(locus, &["pathologic_min"])), "85");
+        // A usual count is held: short reads can miss an expansion here.
+        let held = clinical.is_empty();
+        assert_eq!(text(at(locus, &["status"])), if held { "" } else { raw });
+        assert_eq!(
+            text(at(locus, &["pathologic_min"])),
+            if held { "" } else { "85" }
+        );
         if n == 84 {
             assert_eq!(text(at(locus, &["allele_sizing"])), "sized/sized");
         }
         if clinical.is_empty() {
-            assert!(
-                matches!(locus, Value::Object(fields) if !fields.contains_key("clinical_status"))
-            );
+            assert_eq!(text(at(locus, &["clinical_status"])), "not_graded");
+            assert!(text(at(data, &["short_read_not_assessed"])).contains("LRP12"));
         } else {
             let flagged = at(data, &["flagged", "0"]);
             for row in [locus, flagged] {

@@ -601,6 +601,13 @@ pub fn chrx_line(d: &Value) -> Result<Option<String>, Malformed> {
     Ok((!why.is_empty()).then(|| format!("X chromosome repeats. {why}")))
 }
 
+/// The one line on the loci whose expansion short reads can miss
+/// (`og summary collect`): each held row has only a short note.
+pub fn short_read_line(d: &Value) -> Result<Option<String>, Malformed> {
+    let why = text_or_empty(d, "short_read_not_assessed")?;
+    Ok((!why.is_empty()).then_some(why))
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "expansions", Some("Repeat Expansions (ExpansionHunter)"))?
@@ -615,7 +622,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let d = sec.data;
     let g = |k: &str| get(d, k, PATH);
     w.push(format!("  Loci in output: {}", py(sec.need("records")?)?));
-    if let Some(l) = chrx_line(d)? {
+    for l in [chrx_line(d)?, short_read_line(d)?].into_iter().flatten() {
         w.push(format!("  {l}"));
     }
     let flagged = shown_flags(d)?;
@@ -761,7 +768,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if shows_body(&sec) {
         let d = sec.data;
         let g = |k: &str| get(d, k, PATH);
-        if let Some(l) = chrx_line(d)? {
+        for l in [chrx_line(d)?, short_read_line(d)?].into_iter().flatten() {
             body.push(Line::Note(l));
         }
         let flagged = shown_flags(d)?;

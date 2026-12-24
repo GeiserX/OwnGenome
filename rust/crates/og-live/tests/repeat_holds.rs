@@ -331,7 +331,8 @@ fn a_carrier_at_every_corrected_locus_is_found() {
         .find(|l| l.trim_start().starts_with("FGF14 "))
         .unwrap();
     assert!(
-        row.contains("not sized  this is not a normal result; "),
+        row.contains("not clinically graded")
+            && row.contains("Not assessed: short reads can miss an expansion of this repeat."),
         "{row}"
     );
 }

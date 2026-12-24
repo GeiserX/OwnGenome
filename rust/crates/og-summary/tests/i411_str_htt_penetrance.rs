@@ -1199,3 +1199,109 @@ fn an_atxn3_count_without_its_first_units_is_graded_with_them() {
         );
     }
 }
+
+/// Loci whose expansion short reads can miss (STRchive v2.28.0 and the
+/// GeneReviews chapters or papers it cites): ExpansionHunter then reports the
+/// usual allele twice, so a usual count is not graded, with either catalog.
+#[test]
+fn a_usual_count_is_not_graded_where_short_reads_can_miss_the_expansion() {
+    let held = [
+        ("ATXN7", "NBK1256"),
+        ("CSTB", "NBK1142"),
+        ("DAB1", "NBK541729"),
+        ("EIF4A3", "29112243"),
+        ("FGF14", "NBK599589"),
+        ("GIPC1", "32413282"),
+        ("HFG_HOXA13-I", "NBK1423"),
+        ("HFG_HOXA13-II", "NBK1423"),
+        ("HFG_HOXA13-III", "NBK1423"),
+        ("LRP12", "40858832"),
+        ("PHOX2B", "NBK1427"),
+        ("TCF4", "32735996"),
+    ];
+    let usual = |name: &str| {
+        let ad = ["12/12", "0/0", "0/0"];
+        rec(name, SPAN2, "3/3", "3-3/3-3", ad, "normal,normal")
+    };
+    let rows: String = held.iter().map(|(name, _)| usual(name)).collect();
+    // Control: HTT has no such limit.
+    let sec = section(
+        "short-read-limit",
+        &(rows + &usual("HTT")),
+        Some(ASSETS),
+        None,
+    );
+    let ls = named_loci(&sec);
+    let line = text(at(&sec, &["data", "short_read_not_assessed"]));
+    for (name, source) in held {
+        let row = locus(&ls, name);
+        assert_eq!(text(at(row, &["clinical_status"])), "not_graded", "{name}");
+        for k in ["status", "normal_max", "pathologic_min"] {
+            assert_eq!(text(at(row, &[k])), "", "{name} {k}");
+        }
+        assert_eq!(text(at(row, &["repeat_count"])), "3/3", "{name}");
+        let note = text(at(row, &["clinical_note"]));
+        assert!(
+            note.starts_with("Not assessed: short reads can miss"),
+            "{note}"
+        );
+        assert!(
+            text(at(row, &["clinical_citation"])).contains(source),
+            "{name}"
+        );
+        assert!(line.contains(name), "{name}: {line}");
+    }
+    assert!(line.contains("clinical test"), "{line}");
+    assert!(!line.contains("HTT"), "{line}");
+    let row = locus(&ls, "HTT");
+    assert_eq!(text(at(row, &["status"])), "normal,normal");
+    assert!(get(row, "clinical_status").is_none(), "{row:?}");
+}
+
+/// The hold is only for a count that would read as usual: an expansion that
+/// was seen keeps its grade, and a no-call stays one. Without either there is
+/// no line.
+#[test]
+fn a_seen_expansion_or_a_no_call_is_not_held_as_a_short_read_limit() {
+    let ad = ["12/12", "0/0", "0/0"];
+    for (tag, row, want) in [
+        (
+            "seen",
+            rec(
+                "ATXN7",
+                SPAN2,
+                "10/40",
+                "10-10/40-40",
+                ad,
+                "normal,full_mutation",
+            ),
+            "action",
+        ),
+        (
+            "other-grade",
+            rec(
+                "GIPC1",
+                SPAN2,
+                "10/80",
+                "10-10/80-80",
+                ad,
+                "normal,full_mutation",
+            ),
+            "",
+        ),
+        (
+            "no-call",
+            rec("ATXN7", ".", ".", ".", [".", ".", "."], "normal"),
+            "",
+        ),
+    ] {
+        let sec = section(&format!("short-read-{tag}"), &row, Some(ASSETS), None);
+        assert!(
+            get(at(&sec, &["data"]), "short_read_not_assessed").is_none(),
+            "{tag}"
+        );
+        let ls = named_loci(&sec);
+        let status = get(&ls[0].1, "clinical_status").map_or("", text);
+        assert_eq!(status, want, "{tag}: {:?}", ls[0].1);
+    }
+}
