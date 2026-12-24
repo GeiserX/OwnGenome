@@ -185,9 +185,9 @@ report_run bare
 html_checks "Nextflow HTML" "${CASE_TMP}/nf-full/results/${T}/${T}_report.html" 1
 html_checks "control: Nextflow HTML without the tables" "${CASE_TMP}/nf-bare/results/${T}/${T}_report.html" 0
 
-# --- 3. main.nf stages the three tables in HTML_REPORT (stub run) ---------------------------
-# PAIRS: each new table and the step output that says the step ran for the sample
-PAIRS="genotype_rules.tsv:traits.tsv str_motifs.tsv:eh_stranger.vcf eh_catalog.json:eh.vcf"
+# --- 3. main.nf stages the four files in HTML_REPORT (stub run) ---------------------------
+# PAIRS: each new file and the step output that says the step ran for the sample
+PAIRS="genotype_rules.tsv:traits.tsv str_motifs.tsv:eh_stranger.vcf eh_catalog.json:eh.vcf eh.json:eh.vcf"
 stub_staged() {
   local d id p new old hits got
   for p in $PAIRS; do
@@ -217,8 +217,8 @@ for n in stub stub-nojoin; do
   mkdir -p "${CASE_TMP}/${n}/tests/fixtures"  # test_all's consumer_sites
   cp -R "${REPO}/tests/fixtures/consumer_export" "${CASE_TMP}/${n}/tests/fixtures/"
 done
-JOINS='BAM_ANALYSIS.out.str_motifs.map|BAM_ANALYSIS.out.eh_catalog.map|ch_genotype_rules.map'
-check_eq "main.nf joins the three tables into the report inputs" "$(grep -cE "$JOINS" "${CASE_TMP}/stub/main.nf")" 3
+JOINS='BAM_ANALYSIS.out.str_motifs.map|BAM_ANALYSIS.out.eh_catalog.map|BAM_ANALYSIS.out.eh_json.map|ch_genotype_rules.map'
+check_eq "main.nf joins the four files into the report inputs" "$(grep -cE "$JOINS" "${CASE_TMP}/stub/main.nf")" 4
 sed -i -E "/${JOINS}/d" "${CASE_TMP}/stub-nojoin/main.nf"
 check_eq "control copy: the joins are gone" "$(grep -cE "$JOINS" "${CASE_TMP}/stub-nojoin/main.nf")" 0
 stub_run stub

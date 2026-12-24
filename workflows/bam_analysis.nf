@@ -73,6 +73,7 @@ workflow BAM_ANALYSIS {
     ch_rfc1_motif       = Channel.empty()   // [meta, <id>_rfc1_motif.tsv] when Stranger flags RFC1
     ch_str_motifs       = Channel.empty()   // [meta, <id>_str_motifs.tsv] when it flags another motif locus
     ch_eh_catalog       = Channel.empty()   // [meta, <id>_eh_catalog.json], the catalog ExpansionHunter ran on
+    ch_eh_json          = Channel.empty()   // [meta, <id>_eh.json], the reads behind each size
     ch_telomere_results = Channel.empty()
     ch_coverage         = Channel.empty()
     ch_mito_vcf         = Channel.empty()
@@ -156,6 +157,10 @@ workflow BAM_ANALYSIS {
             .map { meta, fs -> [meta, (fs instanceof List ? fs : [fs]).find { f -> f.name.endsWith('_eh_catalog.json') }] }
             .filter { _meta, f -> f != null }
             .mix(EXPANSION_HUNTER.out.not_run)
+        // The units each read shows, which the VCF does not have
+        ch_eh_json       = EXPANSION_HUNTER.out.json
+            .map { meta, fs -> [meta, (fs instanceof List ? fs : [fs]).find { f -> f.name.endsWith('_eh.json') }] }
+            .filter { _meta, f -> f != null }
         ch_versions      = ch_versions.mix(EXPANSION_HUNTER.out.versions)
     }
 
@@ -472,6 +477,7 @@ workflow BAM_ANALYSIS {
     rfc1_motif       = ch_rfc1_motif      // [meta, <id>_rfc1_motif.tsv]
     str_motifs       = ch_str_motifs      // [meta, <id>_str_motifs.tsv]
     eh_catalog       = ch_eh_catalog      // [meta, <id>_eh_catalog.json]
+    eh_json          = ch_eh_json         // [meta, <id>_eh.json]
     telomere_results = ch_telomere_results
     coverage         = ch_coverage
     coverage_regions = ch_mosdepth_regions // [meta, <id>.regions.bed.gz]

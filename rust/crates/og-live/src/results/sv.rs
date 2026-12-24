@@ -83,6 +83,35 @@ fn repeat_closes_with_act(locus: &Value, graded_act: bool, full: bool, recessive
         || full && (!recessive || two_copies_may_be_expanded(locus))
 }
 
+/// A repeat without a grade to show whose interval reaches the disease range.
+/// Only a finding closes a result, so this one is there to close the report.
+fn reaching_finding(l: &Value) -> Result<Finding, og_render::model::Malformed> {
+    let locus = val(l, "locus");
+    let name = text(locus);
+    let count = repeats::count(l)?;
+    let filter = if repeats::failed_filter(l)?.is_some() {
+        " ExpansionHunter did not pass this call, so the size is not reliable."
+    } else {
+        ""
+    };
+    let mut finding = Finding::new(
+        Level::Review,
+        "expansions",
+        &["str", &text_or_null(locus)],
+        format!("{name} repeat size to confirm"),
+        format!(
+            "The {name} repeat estimate ({count}) has no disease grade, but its interval reaches the disease range.{filter} A clinical test can settle the size."
+        ),
+    )
+    .gene(locus)
+    .detail(format!("{name} {count} repeats"))
+    .evidence("Repeats", &s(&count))
+    .evidence_fields(l, &[("95% interval", "ci"), ("Sizing", "allele_sizing")])
+    .evidence("ExpansionHunter filter", val(l, "filter"));
+    finding.close_with_act = true;
+    Ok(finding)
+}
+
 /// Whether two alleles are expansion-sized by their estimate or by the upper
 /// end of their interval, supported by the reads or not. Without a threshold
 /// no allele is clearly normal.
@@ -787,9 +816,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
         add_row(found, "expansions", Level::Act, || {
             object_row(l)?;
             let clinical = repeats::clinical_status(l)?;
-            if clinical == "not_graded"
-                || clinical == "normal"
-                || string(l, "sizing") == "no_call"
+            if string(l, "sizing") == "no_call"
                 || repeats::withheld_in_saved_summary(expansions, l)?
                 || benign_rfc1(l)
             {
@@ -797,8 +824,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             }
             let mut flags = repeat_flags(repeat_status(l)?);
             let first = flags.next();
-            if first.is_none() && !truthy(val(l, "zone")) && clinical.is_empty() {
-                return Ok(None);
+            if matches!(clinical.as_str(), "not_graded" | "normal")
+                || first.is_none() && !truthy(val(l, "zone")) && clinical.is_empty()
+            {
+                return if truthy(val(l, "clinical_may_act")) {
+                    reaching_finding(l).map(Some)
+                } else {
+                    Ok(None)
+                };
             }
             let full = first
                 .filter(|s| s.contains("full"))
@@ -2598,6 +2631,16 @@ mod tests {
 
     /// `sex`: what the sample's own check (step 33) reads.
     fn summary_with_sex(records: &str, catalog: Option<&str>, sex: Option<&str>) -> Value {
+        summary_in(records, catalog, sex, None)
+    }
+
+    /// `reads`: the JSON that ExpansionHunter writes beside its VCF.
+    fn summary_in(
+        records: &str,
+        catalog: Option<&str>,
+        sex: Option<&str>,
+        reads: Option<&str>,
+    ) -> Value {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
@@ -2620,6 +2663,9 @@ mod tests {
             std::fs::create_dir_all(&qc).unwrap();
             let table = format!("key\tvalue\ninferred_sex\t{sex}\n");
             std::fs::write(qc.join("S_sample_qc.tsv"), table).unwrap();
+        }
+        if let Some(reads) = reads {
+            std::fs::write(eh.join("S_eh.json"), reads).unwrap();
         }
         std::fs::write(eh.join("S_eh.vcf"), &vcf).unwrap();
         std::fs::write(eh.join("S_eh_stranger.vcf"), &vcf).unwrap();
@@ -2873,6 +2919,426 @@ mod tests {
             wrong.len(),
             loci.len()
         );
+    }
+
+    /// A count just below a locus's disease threshold with an interval that
+    /// crosses it, at every graded locus of the catalog: Stranger's status is
+    /// not "full" there, and the result is private all the same. One such copy
+    /// of a recessive repeat beside a clearly normal one stays open.
+    #[test]
+    fn an_interval_that_crosses_the_disease_threshold_is_closed_at_every_locus() {
+        let catalog = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/parity/golden/str-catalog/release/catalog.json"
+        ))
+        .unwrap();
+        let Value::Array(loci) = pycompat::json::loads(&catalog).unwrap() else {
+            panic!("the catalog is no list")
+        };
+        let (mut wrong, mut seen, mut one_copy) = (Vec::new(), 0, 0);
+        for entry in &loci {
+            let id = string(entry, "LocusId");
+            let Value::Int(min) = val(entry, "PathologicMin") else {
+                continue;
+            };
+            let min = u32::try_from(*min).unwrap();
+            let small = min.saturating_sub(1).min(3);
+            let info = |status: &str| {
+                format!("REPID={id};VARID={id};STR_STATUS={status};STR_PATHOLOGIC_MIN={min}")
+            };
+            let (near, wide) = (min - 1, format!("{}-{}", small.max(1), min + 4));
+            for (status, filter) in [
+                ("normal,pre_mutation", "PASS"),
+                ("normal,pre_mutation", "LowDepth"),
+                ("normal,normal", "PASS"),
+            ] {
+                let call = |a: u32, a_ci: &str| {
+                    let (counts, ci) = (format!("{a}/{near}"), format!("{a_ci}/{wide}"));
+                    let record =
+                        repeat_record("chr1\t100", filter, &info(status), "0/1", &counts, &ci);
+                    super::super::findings(&summary_of_records(&record, Some(&catalog))).unwrap()
+                };
+                let recessive = string(entry, "InheritanceMode") == "AR";
+                one_copy += usize::from(recessive);
+                let rows = call(small, &format!("{small}-{small}"));
+                // Nothing on the page closes a record without a finding.
+                if rows.is_empty() && !recessive {
+                    wrong.push(format!("{id} {status} {filter}: no finding"));
+                }
+                for f in rows {
+                    seen += 1;
+                    if f.closes_with_act() == recessive {
+                        wrong.push(format!("{id} {status} {filter}: open={}", !recessive));
+                    }
+                }
+                if recessive {
+                    let rows = call(near, &wide);
+                    if rows.is_empty() {
+                        wrong.push(format!("{id} {status} {filter}, two copies: no finding"));
+                    }
+                    for f in rows {
+                        if !f.closes_with_act() {
+                            wrong.push(format!("{id} {status} {filter}, two copies: open"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 100, "only {seen} findings");
+        assert_eq!(one_copy, 8 * 3, "recessive loci with a threshold");
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    }
+
+    /// Loci whose top grade is only "review": the size range reported in
+    /// people with the disease is private too. SCA8 is read from both tracts.
+    #[test]
+    fn a_disease_range_without_an_act_grade_is_closed() {
+        let one = |locus: &str, info: &str, filter: &str, n: u32, lo: u32, hi: u32| {
+            let info = format!("REPID={locus};VARID={locus};{info}");
+            let (counts, ci) = (format!("20/{n}"), format!("20-20/{lo}-{hi}"));
+            repeat_record("chr1\t100", filter, &info, "0/1", &counts, &ci)
+        };
+        let mut wrong = Vec::new();
+        let mut check = |name: String, records: &str, closed: bool| {
+            let rows = super::super::findings(&summary_of_records(records, None)).unwrap();
+            assert_eq!(rows.len(), 1, "{name}");
+            if rows[0].closes_with_act() != closed {
+                wrong.push(format!("{name}: closed={}", !closed));
+            }
+        };
+        let gaa = "STR_STATUS=normal,pre_mutation;STR_PATHOLOGIC_MIN=320";
+        for (n, lo, hi, closed) in [
+            (305, 305, 305, true),
+            (290, 280, 310, true),
+            (290, 290, 290, false),
+        ] {
+            for filter in ["PASS", "LowDepth"] {
+                let name = format!("FGF14 {n} {lo}-{hi} {filter}");
+                check(name, &one("FGF14", gaa, filter, n, lo, hi), closed);
+            }
+        }
+        let sca8 = |filter: &str, n: u32, lo: u32, hi: u32, status: &str| {
+            let tract = |site: &str, info: &str, counts: &str, ci: &str| {
+                repeat_record(site, filter, info, "0/1", counts, ci)
+            };
+            let cta = [10, 10].map(|n: u32| n.to_string()).join("/");
+            tract(
+                "chr13\t70139353",
+                "END=70139383;REPID=ATXN8OS;VARID=ATXN8OS_CTA;RU=CTA;STR_STATUS=normal,normal",
+                &cta,
+                "10-10/10-10",
+            ) + &tract(
+                "chr13\t70139383",
+                &format!(
+                    "END=70139429;REPID=ATXN8OS;VARID=ATXN8OS;RU=CTG;STR_STATUS={status};STR_PATHOLOGIC_MIN=80"
+                ),
+                &format!("20/{n}"),
+                &format!("20-20/{lo}-{hi}"),
+            )
+        };
+        for (filter, n, lo, hi, status, closed) in [
+            ("PASS", 60, 60, 60, "normal,normal", true),
+            ("PASS", 42, 40, 46, "normal,normal", true),
+            ("LowDepth", 60, 60, 60, "normal,pre_mutation", true),
+            ("PASS", 42, 42, 42, "normal,normal", false),
+        ] {
+            check(
+                format!("SCA8 {n} {lo}-{hi} {filter}"),
+                &sca8(filter, n, lo, hi, status),
+                closed,
+            );
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// One call: the reads of each allele, and the units they show.
+    struct Case {
+        name: &'static str,
+        info: &'static str,
+        filter: &'static str,
+        counts: &'static str,
+        ci: &'static str,
+        /// Spanning, flanking and in-repeat reads.
+        reads: [&'static str; 3],
+        /// `CountsOfFlankingReads` and `CountsOfInrepeatReads`.
+        units: Option<[&'static str; 2]>,
+        want: Want,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Want {
+        /// A finding that closes the row, the gauge and the search.
+        Closed,
+        /// No finding, and no size anywhere.
+        NotSized,
+        /// No finding: the row stands open with its size.
+        Open,
+    }
+
+    /// A usual count whose interval reaches the disease range, by what the
+    /// reads show of the allele. The whole page is read: only a finding closes
+    /// a row, so a size without one must not be there.
+    #[test]
+    fn a_usual_count_whose_interval_reaches_the_range_is_closed_or_not_sized() {
+        const DMPK: &str = "STR_STATUS=normal,normal;STR_NORMAL_MAX=34;STR_PATHOLOGIC_MIN=50";
+        const DAB1: &str = "STR_STATUS=normal,normal;STR_NORMAL_MAX=30;STR_PATHOLOGIC_MIN=31";
+        const RFC1: &str = "STR_STATUS=normal,normal;STR_NORMAL_MAX=11;STR_PATHOLOGIC_MIN=400";
+        let none = Some(["()", "()"]);
+        let case = |name, info, counts, ci, reads, units, want| Case {
+            name,
+            info,
+            filter: "PASS",
+            counts,
+            ci,
+            reads,
+            units,
+            want,
+        };
+        let mut cases = vec![
+            case(
+                "DMPK",
+                DMPK,
+                "5/33",
+                "5-5/21-54",
+                ["8/2", "0/9", "0/0"],
+                none,
+                Want::Closed,
+            ),
+            case(
+                "DMPK",
+                DMPK,
+                "3/49",
+                "3-3/3-54",
+                ["8/0", "0/9", "0/0"],
+                none,
+                Want::Closed,
+            ),
+            case(
+                "TCF4",
+                DMPK,
+                "3/49",
+                "3-3/3-54",
+                ["8/0", "0/9", "0/0"],
+                none,
+                Want::Closed,
+            ),
+            // A usual count, but one read shows more units than that.
+            case(
+                "DMPK",
+                DMPK,
+                "5/21",
+                "5-5/21-54",
+                ["8/0", "0/0", "0/1"],
+                Some(["()", "(50, 1)"]),
+                Want::Closed,
+            ),
+            case(
+                "DMPK",
+                DMPK,
+                "5/21",
+                "5-5/21-54",
+                ["8/0", "0/9", "0/0"],
+                Some(["(4, 7), (35, 1)", "()"]),
+                Want::Closed,
+            ),
+            case(
+                "DMPK",
+                DMPK,
+                "5/21",
+                "5-5/21-54",
+                ["8/0", "0/9", "0/0"],
+                Some(["(4, 7), (34, 1)", "()"]),
+                Want::NotSized,
+            ),
+            case(
+                "DAB1",
+                DAB1,
+                "0/0",
+                "0-714/0-714",
+                ["0/0", "0/0", "0/0"],
+                none,
+                Want::NotSized,
+            ),
+            // Without the JSON the units are not known, only the reads.
+            case(
+                "DAB1",
+                DAB1,
+                "0/0",
+                "0-714/0-714",
+                ["0/0", "0/0", "0/0"],
+                None,
+                Want::NotSized,
+            ),
+            case(
+                "DMPK",
+                DMPK,
+                "5/21",
+                "5-5/21-54",
+                ["8/0", "0/9", "0/0"],
+                None,
+                Want::Closed,
+            ),
+            // Recessive: two copies, or one beside a clearly normal one.
+            case(
+                "RFC1",
+                RFC1,
+                "0/0",
+                "0-714/0-714",
+                ["0/0", "0/0", "0/0"],
+                none,
+                Want::NotSized,
+            ),
+            case(
+                "RFC1",
+                RFC1,
+                "9/9",
+                "9-714/9-714",
+                ["2/2", "3/3", "0/0"],
+                none,
+                Want::Closed,
+            ),
+            case(
+                "RFC1",
+                RFC1,
+                "9/9",
+                "9-9/9-714",
+                ["9/2", "3/3", "0/0"],
+                none,
+                Want::Open,
+            ),
+            case(
+                "RFC1",
+                RFC1,
+                "9/9",
+                "9-9/9-714",
+                ["9/0", "3/0", "0/0"],
+                none,
+                Want::NotSized,
+            ),
+            // Control: the interval ends below the range.
+            case(
+                "DMPK",
+                DMPK,
+                "5/21",
+                "5-5/21-49",
+                ["8/0", "0/9", "0/0"],
+                none,
+                Want::Open,
+            ),
+            case(
+                "TCF4",
+                DMPK,
+                "5/21",
+                "5-5/21-49",
+                ["8/0", "0/9", "0/0"],
+                none,
+                Want::Open,
+            ),
+        ];
+        let failed = Case {
+            filter: "LowDepth",
+            ..case(
+                "DAB1",
+                DAB1,
+                "0/0",
+                "0-714/0-714",
+                ["0/0", "0/0", "0/0"],
+                none,
+                Want::NotSized,
+            )
+        };
+        cases.push(failed);
+        let mut wrong = Vec::new();
+        for c in &cases {
+            let id = c.name;
+            let record = format!(
+                "chr1\t100\t.\tG\t<STR>\t.\t{}\tREPID={id};VARID={id};{}\t\
+                 GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR\t0/1:SPANNING/SPANNING:{}:{}:{}\n",
+                c.filter,
+                c.info,
+                c.counts,
+                c.ci,
+                c.reads.join(":"),
+            );
+            let reads = c.units.map(|[flanking, in_repeat]| {
+                format!(
+                    r#"{{"LocusResults": {{"{id}": {{"Variants": {{"{id}": {{"CountsOfFlankingReads": "{flanking}", "CountsOfInrepeatReads": "{in_repeat}"}}}}}}}}}}"#
+                )
+            });
+            let root = summary_in(&record, None, None, reads.as_deref());
+            let page = super::super::build("S", &root, None).unwrap();
+            if c.want == Want::NotSized {
+                let data = val(val(val(&root, "sections"), "expansions"), "data");
+                let listed: Vec<String> =
+                    array(data, "unsized").unwrap().iter().map(text).collect();
+                assert_eq!(listed, [id], "{id} {}", c.ci);
+            }
+            let closing = list(val(&page, "findings"))
+                .iter()
+                .filter(|f| string(f, "level") == "act" || truthy(val(f, "close_with_act")))
+                .count();
+            let row = &list(val(val(val(&page, "veil"), "rows"), "expansions"));
+            let row_closed = row.first().is_some_and(truthy);
+            let spans = super::super::closable_of(&root);
+            let line = format!("{id} {} {}", c.counts, c.ci);
+            let search_closed = og_render::index::veil_of(&spans, &line).is_some();
+            let told = [&root, &page].map(|v| {
+                let text = pycompat::json::dumps(v, &pycompat::json::Dump::default()).unwrap();
+                (
+                    text.contains(&format!("\"{}\"", c.counts)) || text.contains(c.ci),
+                    text.contains(og_summary::repeat_holds::NOT_SIZED),
+                )
+            });
+            let got = match (closing, row_closed, search_closed, told) {
+                (1, true, true, [(true, false), (true, false)]) => Some(Want::Closed),
+                (0, false, false, [(false, true), (false, true)]) => Some(Want::NotSized),
+                (0, false, false, [(true, false), (true, false)]) => Some(Want::Open),
+                _ => None,
+            };
+            if got != Some(c.want) {
+                wrong.push(format!(
+                    "{id} {} {} {:?} {:?}: {got:?}, not {:?} ({closing} {row_closed} {search_closed} {told:?})",
+                    c.counts, c.ci, c.reads, c.units, c.want
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// SCA8 is read from two records: with no read of the CTG one, neither
+    /// the size nor a grade is shown.
+    #[test]
+    fn an_unread_sca8_tract_is_not_sized() {
+        let of = |status: &str, reads: &str| {
+            let record = |at: &str, info: &str, sample: &str| {
+                format!(
+                    "chr13\t{at}\t.\tG\t<STR>\t.\tPASS\t{info}\tGT:SO:REPCN:REPCI:ADSP:ADFL:ADIR\t{sample}\n"
+                )
+            };
+            let records = record(
+                "70139353",
+                "END=70139383;REPID=ATXN8OS;VARID=ATXN8OS_CTA;RU=CTA;STR_STATUS=normal,normal",
+                "0/0:SPANNING/SPANNING:10/10:10-10/10-10:9/9:0/0:0/0",
+            ) + &record(
+                "70139383",
+                &format!(
+                    "END=70139428;REPID=ATXN8OS;VARID=ATXN8OS;RU=CTG;STR_STATUS={status};STR_NORMAL_MAX=50;STR_PATHOLOGIC_MIN=71"
+                ),
+                &format!("0/0:SPANNING/SPANNING:0/0:0-714/0-714:{reads}"),
+            );
+            let root = summary_of_records(&records, None);
+            let text = pycompat::json::dumps(&root, &pycompat::json::Dump::default()).unwrap();
+            let rows = super::super::findings(&root).unwrap();
+            (
+                rows.iter().filter(|f| f.closes_with_act()).count(),
+                rows.len(),
+                text.contains("0-714"),
+                text.contains(og_summary::repeat_holds::NOT_SIZED),
+            )
+        };
+        assert_eq!(of("normal,normal", "0/0:0/0:0/0"), (0, 0, false, true));
+        // A flanking read of unknown length closes it with a finding.
+        assert_eq!(of("normal,normal", "0/0:0/4:0/0"), (1, 1, true, false));
     }
 
     /// A repeat whose whole count can reach an act range is private, whatever

@@ -147,6 +147,16 @@ At PPP2R2B (spinocerebellar ataxia type 12), the STRchive catalog has Stranger r
 
 At some loci, short reads can miss an expansion. The expanded copy then gives no usable reads, and ExpansionHunter reports the usual copy twice. So with either catalog, `og summary collect` does not grade a usual count at these loci: ATXN7 ([SCA7](https://www.ncbi.nlm.nih.gov/books/NBK1256/)), CSTB ([EPM1](https://www.ncbi.nlm.nih.gov/books/NBK1142/)), DAB1 ([SCA37](https://www.ncbi.nlm.nih.gov/books/NBK541729/)), EIF4A3 ([Richieri-Costa-Pereira syndrome](https://pubmed.ncbi.nlm.nih.gov/29112243/)), FGF14 ([SCA27B](https://www.ncbi.nlm.nih.gov/books/NBK599589/)), GIPC1 ([OPDM2](https://pubmed.ncbi.nlm.nih.gov/32413282/)), HOXA13, three tracts ([hand-foot-genital syndrome](https://www.ncbi.nlm.nih.gov/books/NBK1423/)), LRP12 ([OPDM1](https://pubmed.ncbi.nlm.nih.gov/40858832/)), PHOX2B ([CCHS](https://www.ncbi.nlm.nih.gov/books/NBK1427/)) and TCF4 ([FECD3](https://pubmed.ncbi.nlm.nih.gov/32735996/)). The list follows the `detection` texts of [STRchive](https://strchive.org/) v2.28.0 and the sources they cite. The reports keep the count, name these loci in one line and say that a clinical test made for the repeat can find an expansion. An expansion that was seen keeps its grade.
 
+### A Usual Count Whose Interval Reaches the Disease Range
+
+ExpansionHunter gives each count an interval. The count can be usual while the interval still reaches the pathogenic minimum. What the reports do then depends on the reads of that copy:
+
+- **A read spans it.** The reports ask for a review of the size.
+- **No read spans it, but the reads show more than the usual length.** That is the case when the count is above the normal maximum, or when one flanking or in-repeat read holds more units than that. The reports ask for a review here too.
+- **The reads show nothing.** For example, DAB1 often has a count of 0 on both copies with an interval of `0-714`. The row then says "Not sized from short reads" and shows no count and no interval. It is not a normal result. ExpansionHunter's own files keep the numbers.
+
+The live page and `og mcp` keep the first two closed until act results are opened. One long copy of a recessive repeat beside a clearly normal one makes no such finding. The units in each read come from `expansion_hunter/<sample>_eh.json`. Without that file, any flanking or in-repeat read of the copy counts as a sign of length.
+
 ## FMR1 Clinical Zones
 
 FMR1 (Fragile X) has four distinct clinical zones — the intermediate zone (45-54 repeats) is often omitted but clinically relevant:
