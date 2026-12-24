@@ -934,7 +934,15 @@ pub fn run(a: &Args) -> Result<()> {
         (None, None) => unreachable!("one of the two builds the map"),
     };
 
-    // Every output is complete: write them.
+    // Every output is complete: write them. The report of an earlier run in
+    // this folder goes first: it says that the tables beside it are its own.
+    let report_path = out_dir.join("family_report.md");
+    match std::fs::remove_file(&report_path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(Die::one(format!("cannot replace {}: {e}", report_path.display())).into());
+        }
+        _ => {}
+    }
     let mut dn = String::from(
         "child\tchrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tchild_dp\tchild_gq\tchild_ab\tfather_dp\tfather_gq\tmother_dp\tmother_gq\tquality\n",
     );
@@ -1029,9 +1037,16 @@ pub fn run(a: &Args) -> Result<()> {
         phased_path.is_some(),
         seg,
     )?;
-    // written last: a report with the run's mark says the tables above are this run's too
-    let marked = format!("{md}\n{}", og_pedigree::run_mark::line(&mark));
-    write_file(&out_dir.join("family_report.md"), marked.as_bytes())?;
+    // written last: a report with the run's mark says the tables above are
+    // this run's too, and names the de novo table its count of sites is of
+    let screen = og_pedigree::run_mark::screen(&out_dir)
+        .map_err(|e| Die::one(format!("cannot read {}: {e}", out_dir.display())))?;
+    let marked = format!(
+        "{md}\n{}{}",
+        og_pedigree::run_mark::screen_line(&screen),
+        og_pedigree::run_mark::line(&mark)
+    );
+    write_file(&report_path, marked.as_bytes())?;
     print_out(&md);
     Ok(())
 }

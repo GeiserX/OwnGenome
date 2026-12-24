@@ -105,7 +105,12 @@ fn check_with(d: &Path, pairs: &Path, more: &[&str]) -> i32 {
 }
 
 fn report(d: &Path) {
-    let out = og(&[
+    let out = try_report(d);
+    assert!(out.status.success(), "{out:?}");
+}
+
+fn try_report(d: &Path) -> Output {
+    og(&[
         "family",
         "report",
         "--members",
@@ -116,8 +121,7 @@ fn report(d: &Path) {
         text(&input("trio.vcf")),
         "--out-dir",
         text(d),
-    ]);
-    assert!(out.status.success(), "{out:?}");
+    ])
 }
 
 /// Somalier's table with the child and the father measured as unrelated.
@@ -282,6 +286,70 @@ fn a_second_run_with_other_parents_that_stops_shows_no_old_match() {
     let p = page(&d);
     assert_eq!(state(&p), "again");
     assert_nothing_shown(&p, "run 2 stopped, the parents changed");
+}
+
+/// The kid's de novo line: `Some(None)` when the page cannot tell.
+fn de_novo_assessed(p: &Value) -> Option<Option<bool>> {
+    match at(p, &["trio_status", "kid", "de_novo", "assessed"]) {
+        Value::Bool(b) => Some(Some(*b)),
+        Value::Null => Some(None),
+        _ => None,
+    }
+}
+
+/// `og family report` runs again on the same `members.tsv` and stops after
+/// `de_novo.tsv`, before `trio_sites.tsv`: the count beside the new table is
+/// the first report's.
+#[test]
+fn a_report_that_stops_between_its_tables_leaves_no_count_of_the_one_before() {
+    let d = finished("mixed-tables");
+    assert_eq!(de_novo_assessed(&page(&d)), Some(Some(true)), "control");
+    let sites = fs::read_to_string(d.join("trio_sites.tsv")).unwrap();
+    // A folder at the path of the table between the two stops the report.
+    fs::remove_file(d.join("compound_het.tsv")).unwrap();
+    fs::create_dir_all(d.join("compound_het.tsv/x")).unwrap();
+    let out = try_report(&d);
+    assert!(!out.status.success(), "control: the report stops: {out:?}");
+    assert_eq!(
+        fs::read_to_string(d.join("trio_sites.tsv")).unwrap(),
+        sites,
+        "control: the old count is still there"
+    );
+    let p = page(&d);
+    assert_eq!(results(&p), (0, 0, false), "a report that did not finish");
+    assert_eq!(de_novo_assessed(&p), Some(Some(false)));
+
+    fs::remove_dir_all(d.join("compound_het.tsv")).unwrap();
+    report(&d);
+    assert_eq!(
+        de_novo_assessed(&page(&d)),
+        Some(Some(true)),
+        "a report that finishes gives the count back"
+    );
+}
+
+/// A count or a table that is not the one the report was written with, as a
+/// step 38 older than the count or a half-copied folder leaves it.
+#[test]
+fn a_count_of_another_report_says_nothing_about_the_child() {
+    for f in ["trio_sites.tsv", "de_novo.tsv"] {
+        let d = finished(&format!("other-{f}"));
+        let old = fs::read_to_string(d.join(f)).unwrap();
+        let head = old.lines().next().unwrap();
+        let other = match f {
+            "trio_sites.tsv" => format!("{head}\nkid\t0\n"),
+            _ => format!("{head}\n"),
+        };
+        assert_ne!(other, old, "control: {f} changes");
+        fs::write(d.join(f), other).unwrap();
+        assert_eq!(de_novo_assessed(&page(&d)), Some(None), "{f}");
+        fs::write(d.join(f), old).unwrap();
+        assert_eq!(
+            de_novo_assessed(&page(&d)),
+            Some(Some(true)),
+            "control: {f} of the same report"
+        );
+    }
 }
 
 #[test]
