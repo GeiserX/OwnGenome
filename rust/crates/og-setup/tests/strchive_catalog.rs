@@ -664,6 +664,59 @@ fn the_converter_corrects_each_wrong_region_once() {
     }
 }
 
+#[test]
+fn fmr1_and_c9orf72_take_the_corrected_region_and_the_off_target_regions() {
+    let w = Scratch::new("both");
+    let eh = load(&files().eh);
+    let cat = converted(&w, list(&eh));
+    let bundled = load(
+        repo()
+            .join("rust/crates/og-setup/data/eh-v5.0.0-grch38-rarerepeat.json")
+            .to_str()
+            .unwrap(),
+    );
+    let bundled = list(&obj(&bundled)["loci"]);
+    assert_eq!(bundled.len(), 2);
+    let chr = |r: &str| format!("chr{r}");
+    for (locus, wrong, right) in [
+        (
+            "FMR1",
+            "chrX:147912049-147912111",
+            "chrX:147912050-147912110",
+        ),
+        (
+            "C9ORF72",
+            "chr9:27573484-27573546",
+            "chr9:27573528-27573546",
+        ),
+    ] {
+        let fix = FIXES.iter().find(|f| f.locus == locus).unwrap();
+        // STRchive's export still has the wrong region, so both changes act.
+        let from = list(&eh).iter().map(obj);
+        let from = from.clone().find(|e| s(&e["LocusId"]) == fix.id).unwrap();
+        assert_eq!(regions(from), [wrong]);
+        assert_eq!(s(&from["VariantType"]), "Repeat");
+
+        let e = &cat[locus];
+        assert_eq!(regions(e), [right]);
+        assert_eq!(e.get("RegionSource").map(s), Some(fix.source));
+        assert_eq!(s(&e["VariantType"]), "RareRepeat");
+        // Region, unit and off-target regions are all those of the one
+        // ExpansionHunter entry.
+        let theirs = bundled.iter().map(obj);
+        let theirs = theirs.clone().find(|b| s(&b["LocusId"]) == locus).unwrap();
+        assert_eq!(regions(e), [chr(s(&theirs["ReferenceRegion"]))]);
+        assert_eq!(s(&e["LocusStructure"]), s(&theirs["LocusStructure"]));
+        let off: Vec<String> = strs(theirs.get("OfftargetRegions"))
+            .unwrap()
+            .into_iter()
+            .map(chr)
+            .collect();
+        assert!(!off.is_empty());
+        assert_eq!(strs(e.get("OfftargetRegions")).unwrap(), off);
+    }
+}
+
 // --- Stranger on the catalog -------------------------------------------------------------
 
 const FMT: &str = "GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC";
@@ -1015,5 +1068,72 @@ fn the_extra_repeats() {
     assert!(
         !region_errors(obj(&extra[1]), 1).is_empty(),
         "control: the UGT1A1 region shifted by one base fails the sequence check"
+    );
+}
+
+// --- FMR1 and C9ORF72 sized past the fragment ------------------------------------------
+
+/// A `.fai` of GRCh38's primary contigs with UCSC names, less `drop`.
+fn fai_without(drop: &str) -> String {
+    let mut s = String::new();
+    for c in (1..=22)
+        .map(|n| n.to_string())
+        .chain(["X", "Y", "M"].map(str::to_owned))
+    {
+        let name = format!("chr{c}");
+        if name != drop {
+            s.push_str(&format!("{name}\t1000\t6\t60\t61\n"));
+        }
+    }
+    s
+}
+
+#[test]
+fn fmr1_and_c9orf72_are_rare_repeats_with_off_target_regions() {
+    if !online("fmr1_and_c9orf72_are_rare_repeats_with_off_target_regions") {
+        return;
+    }
+    let w = Scratch::new("rare");
+    let fai = w.path("ref.fasta.fai");
+    std::fs::write(&fai, fai_without("")).unwrap();
+    let out = w.path("catalog.json");
+    assert_eq!(catalog(&["--out", &out, "--fai", &fai]), 0);
+    let cat_v = load(&out);
+    let mut rare = Vec::new();
+    for e in list(&cat_v).iter().map(obj) {
+        let id = s(&e["LocusId"]);
+        let types: Vec<&str> = match &e["VariantType"] {
+            Value::Array(a) => a.iter().map(s).collect(),
+            one => vec![s(one)],
+        };
+        match types.as_slice() {
+            ["RareRepeat"] => {
+                let off = strs(e.get("OfftargetRegions")).unwrap_or_default();
+                assert!(
+                    off.iter().all(|r| r.starts_with("chr")),
+                    "{id}: off-target regions take UCSC names"
+                );
+                rare.push((id.to_owned(), off.len()));
+            }
+            t if t.iter().all(|t| *t == "Repeat") => assert!(
+                !e.contains_key("OfftargetRegions"),
+                "{id}: a plain Repeat has no off-target regions"
+            ),
+            other => panic!("{id}: VariantType {other:?}"),
+        }
+    }
+    assert_eq!(
+        rare,
+        [("C9ORF72".to_owned(), 75), ("FMR1".to_owned(), 214)],
+        "FMR1 and C9ORF72 take the RareRepeat type and off-target regions of ExpansionHunter v5.0.0's bundled catalog"
+    );
+
+    // A reference without one of their contigs stops the converter.
+    std::fs::write(&fai, fai_without("chr7")).unwrap();
+    let out2 = w.path("catalog2.json");
+    assert_eq!(catalog(&["--out", &out2, "--fai", &fai]), 2);
+    assert!(
+        !Path::new(&out2).exists(),
+        "nothing is written when an off-target contig is missing"
     );
 }

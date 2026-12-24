@@ -1004,3 +1004,107 @@ fn a_zero_findings_pair_can_repeat_and_a_colliding_pair_is_preserved() {
     assert_eq!([read(&tsv), read(&md)], prior);
     assert!(log.contains("belongs to another couple"), "{log}");
 }
+
+/// An FMR1 allele no read spanned, on a catalog copy (beside the VCF) that
+/// lists FMR1 as a plain repeat: ExpansionHunter sized it only up to the
+/// sequencing fragment, so its band is not established and transmission is
+/// not modelled. A RareRepeat catalog, or none, keeps the reading.
+#[test]
+fn an_unspanned_fmr1_allele_on_a_plain_catalog_is_unresolved() {
+    const PLAIN: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "Repeat"}]"#;
+    const RARE: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]}]"#;
+    const NOTE: &str = "a larger expansion cannot be excluded";
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    let record = |call: &str| {
+        format!("chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI:SO\t{call}\n")
+    };
+    for (catalog, capped) in [(Some(PLAIN), true), (Some(RARE), false), (None, false)] {
+        let t = Dir::new("gate-fmr1-fragment");
+        if let Some(c) = catalog {
+            t.put("A_eh_catalog.json", c);
+            t.put("B_eh_catalog.json", c);
+        }
+        let am = format!(
+            "A={}",
+            t.put(
+                "A_eh.vcf",
+                &vcf("A", &record("30/150:29-31/140-160:SPANNING/INREPEAT"))
+            )
+        );
+        let bf = format!(
+            "B={}",
+            t.put("B_eh.vcf", &vcf("B", &record("150:140-160:FLANKING")))
+        );
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am, "--eh", &bf]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        let report = read(&t.path("out/couple_A_B.md"));
+        let (risk, why) = (
+            cell(&rows, "FMR1", "offspring_risk"),
+            cell(&rows, "FMR1", "explanation"),
+        );
+        for side in ["findings_a", "findings_b"] {
+            let found = cell(&rows, "FMR1", side);
+            assert_eq!(found.contains(NOTE), capped, "{catalog:?} {side}: {found}");
+        }
+        assert_eq!(report.contains(NOTE), capped, "{catalog:?}: {report}");
+        if capped {
+            assert!(risk.contains("A: transmission unresolved"), "{risk}");
+            assert!(risk.contains("B: transmission unresolved"), "{risk}");
+            assert!(!why.contains("premutation can expand"), "{why}");
+            assert!(
+                !why.contains("usually stays in the premutation range"),
+                "{why}"
+            );
+            assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+        } else {
+            assert!(
+                risk.contains("A: expanded allele transmission, conditional"),
+                "{risk}"
+            );
+            assert!(
+                why.contains("usually stays in the premutation range"),
+                "{why}"
+            );
+        }
+    }
+}
+
+/// The same limit below the expanded range: an unspanned FMR1 allele that
+/// reads 40 or 50 CGG on a plain catalog can hide a larger expansion, so it is
+/// shown as unresolved once, never as a usual or intermediate count. A
+/// spanned allele, and a RareRepeat catalog, keep the reading.
+#[test]
+fn an_unspanned_fmr1_allele_below_55_on_a_plain_catalog_is_shown_as_unresolved() {
+    const PLAIN: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "Repeat"}]"#;
+    const RARE: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]}]"#;
+    const NOTE: &str = "a larger expansion cannot be excluded";
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    for (catalog, call, held) in [
+        (PLAIN, "30/40:29-31/35-45:SPANNING/FLANKING", true),
+        (PLAIN, "30/50:29-31/48-52:SPANNING/INREPEAT", true),
+        (PLAIN, "30/40:29-31/40-40:SPANNING/SPANNING", false),
+        (RARE, "30/40:29-31/35-45:SPANNING/FLANKING", false),
+    ] {
+        let t = Dir::new("gate-fmr1-fragment-low");
+        t.put("A_eh_catalog.json", catalog);
+        let record =
+            format!("chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI:SO\t{call}\n");
+        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        assert_eq!(report.contains(NOTE), held, "{call}: {report}");
+        assert!(
+            !(held && report.contains("not counted as findings:")),
+            "{report}"
+        );
+        if held {
+            let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+            let risk = cell(&rows, "FMR1", "offspring_risk");
+            assert!(risk.contains("A: transmission unresolved"), "{risk}");
+        }
+    }
+}
