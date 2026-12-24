@@ -404,6 +404,8 @@ mod tests {
         ));
         let deletions = DeletionInputs {
             annotsv: Ok(None),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
             step35: Ok(None),
         };
         let card = Carrier::read_with_context(assets, &hits, &deletions, &context)
@@ -461,6 +463,8 @@ mod tests {
         ));
         let deletions = DeletionInputs {
             annotsv: Ok(None),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
             step35: Ok(None),
         };
         let result = Carrier::read_with_context(assets, &hits, &deletions, &context)

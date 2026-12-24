@@ -1201,7 +1201,15 @@ fn sf_structural(
             });
         }
     }
-    (out, true, None)
+    // A run where AnnotSV gave no class to some SVs: the count is of the
+    // classified ones, and the note says so beside it. A table that may be
+    // from an earlier run says that instead: its status gives no counts.
+    let note = inp
+        .annotsv_unclassified
+        .as_ref()
+        .map(|why| format!("{why}: not in the class 4/5 SV count"))
+        .or_else(|| inp.annotsv_doubt.clone());
+    (out, true, note)
 }
 
 /// The disease ACMG lists a gene for: its name (the `phenotype` column of
@@ -2419,6 +2427,8 @@ mod tests {
                 clinical: clinical.as_ref(),
                 deletions: &DeletionInputs {
                     annotsv: Ok(None),
+                    annotsv_unclassified: None,
+                    annotsv_doubt: None,
                     step35: Ok(None),
                 },
             },
@@ -2757,6 +2767,8 @@ mod tests {
                     deletions: &DeletionInputs {
                         annotsv: Ok(None),
                         step35: Ok(None),
+                        annotsv_unclassified: None,
+                        annotsv_doubt: None,
                     },
                 },
                 &context,
@@ -2839,6 +2851,8 @@ mod tests {
                     deletions: &DeletionInputs {
                         annotsv: Ok(None),
                         step35: Ok(None),
+                        annotsv_unclassified: None,
+                        annotsv_doubt: None,
                     },
                 },
                 &context,
@@ -2944,6 +2958,8 @@ mod tests {
                 deletions: &DeletionInputs {
                     annotsv: Ok(None),
                     step35: Ok(None),
+                    annotsv_unclassified: None,
+                    annotsv_doubt: None,
                 },
             },
             &context,
@@ -3531,6 +3547,8 @@ mod tests {
                 deletions: &DeletionInputs {
                     annotsv,
                     step35: Ok(None),
+                    annotsv_unclassified: None,
+                    annotsv_doubt: None,
                 },
             },
             &context,

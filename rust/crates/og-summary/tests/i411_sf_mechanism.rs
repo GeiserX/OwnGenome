@@ -115,6 +115,8 @@ fn tier_with_assets(assets: &str, hits: Vec<Vec<String>>, records: Option<&[Stri
     let c = records.map(clinical);
     let d = DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     acmg_sf(&Inputs {
@@ -674,6 +676,8 @@ fn a_last_exon_truncating_call_is_marked_for_nonsense_mediated_decay() {
     let h: Result<HitRecords, String> = Ok((Floor::default(), Vec::new()));
     let d = DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     let v = acmg_sf(&Inputs {

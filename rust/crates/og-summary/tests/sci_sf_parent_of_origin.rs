@@ -42,6 +42,8 @@ fn rule_note(chrom: &str, pos: i128, gene: &str) -> Value {
     let h: Result<HitRecords, String> = Ok((Floor::default(), vec![hit(chrom, pos, gene)]));
     let d = DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     let v = acmg_sf(&Inputs {

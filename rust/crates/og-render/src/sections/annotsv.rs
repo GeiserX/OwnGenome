@@ -6,6 +6,7 @@
 //! callers' counts (`sv_callers`): `text` and `html` write the AnnotSV
 //! block and card, and the section's writer puts them after the callers'.
 
+use og_summary::collect::group_c;
 use pycompat::fmt::{general, ljust};
 
 use crate::model::{
@@ -314,6 +315,23 @@ pub fn shows_evidence_note(d: &D<'_>) -> Result<bool, Malformed> {
     Ok(false)
 }
 
+/// Why step 05 has no class 4-5 count, when it has none
+/// ([`group_c::annotsv_unavailable`]).
+pub fn unavailable(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    // A reason that is no string is a malformed section, not a count.
+    if let Some(why) = d.opt("unavailable")? {
+        why.text()?;
+    }
+    Ok(group_c::annotsv_unavailable(d.v))
+}
+
+/// What the class 4-5 count does not cover: the SVs that have no class
+/// ([`group_c::annotsv_unclassified`]). It stands in the sentence of the
+/// count, because the live site's step list shows only the first one.
+pub fn unclassified_line(d: &D<'_>) -> Option<String> {
+    group_c::annotsv_unclassified(d.v).map(|text| format!("{text}: not in this count"))
+}
+
 /// What follows a class 4-5 count of 0, in the line the live site shows too:
 /// in a large test cohort 9.8% of the people with a clinically significant
 /// result had a CNV within a gene (Truty et al. 2019,
@@ -327,8 +345,15 @@ const ZERO_BENCHMARK: &str = "docs/accuracy.md shows how many structural variant
 
 /// The class 4-5 lines, the same in both reports.
 pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
+    if let Some(why) = unavailable(d)? {
+        return Ok(vec![format!("Class 4-5 SVs: unavailable ({why})")]);
+    }
     let count = d.at("count")?;
     let mut head = format!("Class 4-5 SVs: {}", count.text()?);
+    let doubt = d.opt("table_note")?.map(|x| x.text()).transpose()?;
+    if doubt.is_some() {
+        head += &format!(", {}", group_c::EARLIER_RUN);
+    }
     if count.truthy() {
         let consensus = d.at("consensus")?.truthy();
         let single = if consensus {
@@ -361,10 +386,25 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
             " (single caller: {single}; deletions on exon edges: {edge}; common: {})",
             d.s("common")?
         );
-    } else {
+    }
+    // In the sentence of the count: the live site's step list shows only that
+    // one, so the note on a zero comes after it.
+    let without = unclassified_line(d);
+    if let Some(line) = &without {
+        head += &format!("; {line}");
+    }
+    if !count.truthy() {
         head += &format!(". {ZERO_NOTE}");
     }
     let mut out = vec![head];
+    if let Some(doubt) = doubt {
+        out.push(format!(
+            "{doubt}: collect the results of one run, or run step 05 again."
+        ));
+    }
+    if without.is_some() {
+        out.push(format!("{}.", group_c::CLASS_SCOPE));
+    }
     if let Some(n) = same_size_common(d)? {
         out.push(format!(
             "{SAME_SIZE_LABEL}: {n} (the common count above uses the benign-set AF, AnnotSV's \
@@ -399,6 +439,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     let d = D::of(&s.section("annotsv"));
     w.extend(lines(&d)?.iter().map(|l| format!("  {l}")));
+    if unavailable(&d)?.is_some() {
+        w.push(String::new());
+        return Ok(w);
+    }
     let consensus = d.at("consensus")?.truthy();
     let male = male(s);
     let rows = d.at("rows")?.items()?;
@@ -462,8 +506,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         return Ok(HtmlPart::default());
     }
     let d = D::of(&sec);
+    let none = d.truthy() && unavailable(&d)?.is_some();
     let done = if sec.state == State::Stale {
         Inline::Badge("Stale".to_owned(), Colour::Yellow)
+    } else if none {
+        Inline::Badge("Unavailable".to_owned(), Colour::Yellow)
     } else {
         Inline::Badge("Complete".to_owned(), Colour::State)
     };
@@ -471,7 +518,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if d.truthy() {
         body.extend(lines(&d)?.into_iter().map(Line::Note));
     }
-    let rows = d.opt("rows")?;
+    let rows = if none { None } else { d.opt("rows")? };
     if let Some(rows) = &rows {
         let consensus = d.at("consensus")?.truthy();
         let mut cells = Vec::new();
@@ -499,7 +546,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             layout: Layout::OneLine,
         }));
     }
-    let down = d.opt("downgraded")?;
+    let down = if none { None } else { d.opt("downgraded")? };
     if let Some(down) = &down {
         body.push(Line::Raw(format!("    <h3>{MOVED_H3}</h3>")));
         let mut cells = Vec::new();
@@ -652,5 +699,174 @@ mod tests {
         assert!(!p.contains("<table"), "{p}");
         assert!(!p.contains("<p class=\"viewer\">"), "{p}");
         assert!(!p.contains("class=\"caveat\""), "{p}");
+    }
+
+    /// AnnotSV produced no classification: no "Complete" badge and no
+    /// "Class 4-5 SVs: 0", in either report or the live headline.
+    #[test]
+    fn an_unavailable_classification_is_no_zero_and_no_complete() {
+        let data = r#"{"count": null, "consensus": null, "rows": [], "downgraded": [],
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+            "annotsv_status": "unavailable", "input_svs": 12, "unannotated_svs": 12,
+            "unavailable": "AnnotSV gave a class to 0 of 12 SVs; AnnotSV gives a class only to deletions and duplications of 50 bp or more"}"#;
+        let p = page(data);
+        let line = "Class 4-5 SVs: unavailable (AnnotSV gave a class to 0 of 12 SVs; AnnotSV gives a class only to deletions and duplications of 50 bp or more)";
+        assert!(p.contains(line), "{p}");
+        assert!(p.contains("Unavailable"), "{p}");
+        assert!(!p.contains("Complete"), "{p}");
+        assert!(!p.contains("Class 4-5 SVs: 0"), "{p}");
+        assert!(!p.contains("<table>"), "no empty table: {p}");
+        let s = Summary::parse(&format!(
+            r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {data}}}}}}}"#
+        ))
+        .unwrap();
+        let d = super::D::of(&s.section("annotsv"));
+        assert_eq!(super::lines(&d).unwrap(), vec![line.to_owned()]);
+        let text = super::text(&s).unwrap().join("\n");
+        assert!(
+            text.contains(line) && !text.contains("Class 4-5 SVs: 0"),
+            "{text}"
+        );
+    }
+
+    /// A summary saved before the collector kept AnnotSV's status: the
+    /// AnnotSV data of origin/main's saved all-nf summary
+    /// (tests/parity/golden/summary-collect/all-nf), where AnnotSV never
+    /// classified the SVs, reads as unavailable in both reports, never as
+    /// "Class 4-5 SVs: 0" or "Complete". A classified zero stays a 0.
+    #[test]
+    fn a_saved_zero_without_annotsvs_status_is_no_screen_in_both_reports() {
+        let saved = r#"{"count": 0, "rows": [], "downgraded": [],
+            "consensus": "sv_merged/S_sv_consensus.vcf.gz", "consensus_note": null,
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0}"#;
+        let text_of = |data: &str| {
+            let s = Summary::parse(&format!(
+                r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {data}}}}}}}"#
+            ))
+            .unwrap();
+            super::text(&s).unwrap().join("\n")
+        };
+        let line = format!(
+            "Class 4-5 SVs: unavailable ({})",
+            super::group_c::SAVED_WITHOUT_STATUS
+        );
+        let p = page(saved);
+        assert!(p.contains(&crate::escape::e(&line).to_string()), "{p}");
+        assert!(p.contains("Unavailable") && !p.contains("Complete"), "{p}");
+        let t = text_of(saved);
+        assert!(t.contains(&line) && !t.contains("Class 4-5 SVs: 0"), "{t}");
+        // control: the same zero with AnnotSV's status says it classified
+        // every SV, so the 0 is a screen.
+        let classified = saved.replace(
+            r#""common": 0}"#,
+            r#""common": 0, "annotsv_status": "classified", "input_svs": 3,
+            "unannotated_svs": 0, "classified_svs": 3}"#,
+        );
+        let p = page(&classified);
+        assert!(
+            p.contains("Class 4-5 SVs: 0") && p.contains("Complete"),
+            "{p}"
+        );
+        assert!(text_of(&classified).contains("Class 4-5 SVs: 0"));
+        // A saved count above 0 has its rows: a class was given, so it reads
+        // as before.
+        let counted = pycompat::json::loads(r#"{"count": 1, "rows": [{"sv": "x"}]}"#).unwrap();
+        assert!(
+            super::unavailable(&super::D::new(&counted, "data"))
+                .unwrap()
+                .is_none()
+        );
+        // A saved zero with an SV moved out of class 4 or 5: AnnotSV gave
+        // classes, so the 0 is a screen.
+        let moved = pycompat::json::loads(
+            r#"{"count": 0, "rows": [], "downgraded": [{"sv": "x", "annotsv_class": "4"}]}"#,
+        )
+        .unwrap();
+        assert!(
+            super::unavailable(&super::D::new(&moved, "data"))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// A classified run with SVs AnnotSV annotated without a class
+    /// (ACMG_class NA) counts them apart from the class 4-5 count, in both
+    /// reports; a run that classified every SV says nothing.
+    #[test]
+    fn unranked_svs_are_counted_apart_in_both_reports() {
+        let data = |classified: u32| {
+            format!(
+                r#"{{"count": 0, "consensus": null, "rows": [], "downgraded": [],
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+                "annotsv_status": "classified", "input_svs": 5, "unannotated_svs": 1,
+                "classified_svs": {classified}}}"#
+            )
+        };
+        let text_of = |data: &str| {
+            let s = Summary::parse(&format!(
+                r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {data}}}}}}}"#
+            ))
+            .unwrap();
+            super::text(&s).unwrap().join("\n")
+        };
+        let line = "AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 unannotated): \
+                    not in this count";
+        let mixed = data(2);
+        for out in [page(&mixed), text_of(&mixed)] {
+            // in the sentence of the count, which is all the live wire shows
+            assert!(out.contains(&format!("Class 4-5 SVs: 0; {line}")), "{out}");
+            assert!(out.contains(super::group_c::CLASS_SCOPE), "{out}");
+        }
+        // control: every SV has a class
+        let all = data(5);
+        for out in [page(&all), text_of(&all)] {
+            assert!(!out.contains("gave no class"), "{out}");
+        }
+    }
+
+    /// A classified run that left some input SVs unannotated says so.
+    #[test]
+    fn unannotated_input_svs_are_counted_apart() {
+        let s = Summary::parse(&format!(
+            r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {{{HEAD}, {ROWS},
+            "annotsv_status": "classified", "input_svs": 40, "unannotated_svs": 3}}}}}}}}"#
+        ))
+        .unwrap();
+        let d = super::D::of(&s.section("annotsv"));
+        let lines = super::lines(&d).unwrap();
+        assert!(
+            lines[0].ends_with(
+                "; AnnotSV left 3 of 40 SVs unannotated, with no class: not in this count"
+            ),
+            "{lines:?}"
+        );
+        assert_eq!(lines[1], format!("{}.", super::group_c::CLASS_SCOPE));
+    }
+
+    /// Rows whose table may be from an earlier run are shown, and the count,
+    /// the card and the text report say so.
+    #[test]
+    fn rows_that_may_be_an_earlier_runs_are_shown_with_the_doubt() {
+        let note = "AnnotSV's table is older than its input, so the class 4-5 table may be \
+                    from an earlier run";
+        let data = format!(
+            r#"{{{HEAD}, {ROWS}, "annotsv_status": "unverified", "input_svs": null,
+            "unannotated_svs": null, "classified_svs": null, "table_note": "{note}"}}"#
+        );
+        let s = Summary::parse(&format!(
+            r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {data}}}}}}}"#
+        ))
+        .unwrap();
+        let text = super::text(&s).unwrap().join("\n");
+        let p = page(&data);
+        for out in [&text, &p] {
+            assert!(
+                out.contains("Class 4-5 SVs: 2, may be from an earlier run"),
+                "{out}"
+            );
+            assert!(out.contains("chr1:1000-5000"), "{out}");
+        }
+        assert!(text.contains(note), "{text}");
+        assert!(p.contains(&e(note).to_string()), "{p}");
     }
 }

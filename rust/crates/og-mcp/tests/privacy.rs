@@ -799,6 +799,47 @@ fn every_gene_of_a_closed_structural_variant_is_veiled() {
     );
 }
 
+/// og_findings says that a class 5 deletion's table may be from an earlier
+/// run, and gives it for review; the row stays closed with the act results.
+/// Control: the same row without the note is an act result.
+#[test]
+fn a_structural_variant_of_a_table_in_doubt_says_so() {
+    let with_note = |note: Option<&str>| {
+        let mut v = summary(&["CFTR"], &[]);
+        let mut a = fixture()["sections"]["annotsv"].clone();
+        let mut row = a["data"]["rows"][0].clone();
+        row["genes"] = json!(["GENE1"]);
+        row["acmg_class"] = json!("5");
+        row["caller"] = json!("manta");
+        row["support"] = json!(2);
+        a["data"]["rows"] = json!([row]);
+        a["data"]["count"] = json!(1);
+        a["data"]["downgraded"] = json!([]);
+        if let Some(note) = note {
+            a["data"]["table_note"] = json!(note);
+        }
+        v["sections"]["annotsv"] = a;
+        v
+    };
+    let sv = |g: &Genome, open: &[Kind]| {
+        let v = structured(&server(g, open), "og_findings", json!({"limit": 50}));
+        let rows = v["items"].as_array().unwrap().clone();
+        rows.into_iter()
+            .find(|f| f["id"].as_str().is_some_and(|i| i.starts_with("sv-")))
+    };
+    let open = [Kind::Act, Kind::Sensitive];
+    let note = "The class 4-5 table may be from an earlier run";
+    let doubted = genome("sv-doubt", &with_note(Some(note)), SHOWN);
+    let f = sv(&doubted, &open).expect("the deletion shows with act open");
+    assert_eq!(f["level"], "review", "{f}");
+    assert!(f.to_string().contains(note), "{f}");
+    assert!(sv(&doubted, &[Kind::Sensitive]).is_none());
+    let plain = genome("sv-plain", &with_note(None), SHOWN);
+    let f = sv(&plain, &open).expect("control");
+    assert_eq!(f["level"], "act", "{f}");
+    assert!(!f.to_string().contains("earlier run"), "{f}");
+}
+
 #[test]
 fn the_audit_names_the_sample_a_call_defaults_to() {
     let g = genome("audit-default", &summary(&["CFTR"], &[]), SHOWN);

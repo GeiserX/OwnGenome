@@ -260,6 +260,13 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
     put(
         &ctx.path(&format!("annotsv/{s}_sv_class4_5_checked.tsv")),
         &text,
+    )?;
+    // AnnotSV classified every deletion and duplication it was given, so an
+    // empty table is a 0. The insertions and inversions Manta calls have no
+    // class: AnnotSV gives them none.
+    put(
+        &ctx.path(&format!("annotsv/{s}_annotsv_status.tsv")),
+        "status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs\nclassified\t5104\t5104\t0\t5104\n",
     )
 }
 

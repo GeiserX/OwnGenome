@@ -38,6 +38,8 @@ fn card(sv_type: &str, intragenic: Option<Vec<String>>) -> Value {
         clinical: None,
         deletions: &DeletionInputs {
             annotsv: Ok(Some(vec![sv])),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
             step35: Ok(None),
         },
     })

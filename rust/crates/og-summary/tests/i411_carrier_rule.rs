@@ -681,6 +681,8 @@ fn both_cards_follow_the_same_conservative_rule() {
             let h: Result<HitRecords, String> = Ok((Floor::default(), hits));
             let d = DeletionInputs {
                 annotsv: Ok(Some(variants)),
+                annotsv_unclassified: None,
+                annotsv_doubt: None,
                 step35: Ok(None),
             };
             let sf = acmg_sf(&Inputs {

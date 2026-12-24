@@ -1543,3 +1543,43 @@ fn an_unusable_apoe_call_gives_its_reason_and_no_genotype() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A summary filtered before the AnnotSV coordinate guard can still hold an
+/// SV row the opt-out withholds today: the lookup answers as without it.
+/// Control: an SV over an ordinary gene is shown.
+#[test]
+fn a_filtered_summary_keeps_no_withheld_sv_for_the_lookup() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-sv-opt-out-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (gvcf, summary) = (dir.join("S.g.vcf"), dir.join("summary.json"));
+    std::fs::write(
+        &gvcf,
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    )
+    .unwrap();
+    let look = |rows: &str| {
+        std::fs::write(
+            &summary,
+            format!(
+                r#"{{"secondary_findings": false, "sections": {{"annotsv": {{"title": "SVs",
+                "step": "05", "state": "ok", "data": {{"count": 1, "rows": [{rows}],
+                "downgraded": [], "annotsv_status": "classified", "input_svs": 2}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        ["SMAD3", "FIXG1"].map(|gene| {
+            let files = ["--gvcf", gvcf.to_str().unwrap(), "--summary"];
+            let args = [&files[..], &[summary.to_str().unwrap()]].concat();
+            let (rc, out) = report("gene", gene, "chr15", 100, 200, &args);
+            assert_eq!(rc, 0, "{out}");
+            out
+        })
+    };
+    let row = |gene: &str| format!(r#"{{"sv": "chr15:100-200", "genes": ["{gene}"]}}"#);
+    let without = look("");
+    assert_eq!(look(&row("SMAD3")), without);
+    let shown = look(&row("FIXG1"));
+    assert_eq!(shown[0], without[0]);
+    assert!(shown[1].contains("chr15:100-200"), "{}", shown[1]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

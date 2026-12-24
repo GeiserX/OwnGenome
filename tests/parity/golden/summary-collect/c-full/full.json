@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-22 01:19 UTC",
+ "generated_utc": "2026-12-24 03:00 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -886,7 +886,11 @@
     "single_caller": 0,
     "exon_edge": 1,
     "exon_edge_checked": true,
-    "common": 1
+    "common": 1,
+    "annotsv_status": "classified",
+    "input_svs": null,
+    "unannotated_svs": null,
+    "classified_svs": null
    }
   },
   "expansions": {

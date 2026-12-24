@@ -1587,4 +1587,86 @@ mod tests {
         assert_eq!(with_note(&l(&["A", "B"]), "N.").unwrap(), "A");
         assert_eq!(with_note(&[], "N."), None);
     }
+
+    /// The live step headline for AnnotSV comes from the report's line: an
+    /// absent classification reads unavailable, never "Class 4-5 SVs: 0".
+    #[test]
+    fn an_absent_annotsv_classification_heads_as_unavailable() {
+        let sm = Summary::parse(
+            r#"{"sections": {"annotsv": {"state": "ok", "data": {"count": null, "consensus": null, "rows": [], "downgraded": [],
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+            "annotsv_status": "unavailable", "input_svs": 12, "unannotated_svs": 12,
+            "unavailable": "AnnotSV gave a class to 0 of 12 SVs; AnnotSV gives a class only to deletions and duplications of 50 bp or more"}}}}"#,
+        )
+        .unwrap();
+        let (text, attention) = line_of("annotsv", &sm).unwrap().unwrap();
+        assert_eq!(
+            text.as_deref(),
+            Some(
+                "Class 4-5 SVs: unavailable (AnnotSV gave a class to 0 of 12 SVs; AnnotSV gives a class only to deletions and duplications of 50 bp or more)"
+            )
+        );
+        assert!(!attention);
+    }
+
+    /// A summary saved before the collector kept AnnotSV's status (the
+    /// AnnotSV data of origin/main's saved all-nf summary) cannot tell no
+    /// class 4-5 SV from no classification: its headline reads unavailable,
+    /// never "Class 4-5 SVs: 0". The same zero with AnnotSV's status that it
+    /// classified every SV is a plain 0.
+    #[test]
+    fn a_saved_annotsv_zero_without_a_status_heads_as_unavailable() {
+        let sm = Summary::parse(
+            r#"{"sections": {"annotsv": {"state": "ok", "data": {"count": 0, "rows": [], "downgraded": [],
+            "consensus": "sv_merged/S_sv_consensus.vcf.gz", "consensus_note": null,
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0}}}}"#,
+        )
+        .unwrap();
+        let (text, attention) = line_of("annotsv", &sm).unwrap().unwrap();
+        assert_eq!(
+            text.unwrap(),
+            format!(
+                "Class 4-5 SVs: unavailable ({})",
+                og_summary::collect::group_c::SAVED_WITHOUT_STATUS
+            )
+        );
+        assert!(!attention);
+        // control
+        let (text, _) = annotsv_headline(0, 3, 0, 3);
+        assert_eq!(text, format!("Class 4-5 SVs: 0. {ZERO_NOTE}"));
+    }
+
+    const ZERO_NOTE: &str = "This does not rule out a disease-causing deletion or duplication.";
+
+    /// The AnnotSV headline of a summary with `count` and the status counts.
+    fn annotsv_headline(count: u32, input: u32, left: u32, classified: u32) -> (String, bool) {
+        let sm = Summary::parse(&format!(
+            r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {{"count": {count}, "consensus": "c.vcf.gz",
+            "rows": [], "downgraded": [], "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true,
+            "common": 0, "annotsv_status": "classified", "input_svs": {input}, "unannotated_svs": {left},
+            "classified_svs": {classified}}}}}}}}}"#
+        ))
+        .unwrap();
+        let (text, attention) = line_of("annotsv", &sm).unwrap().unwrap();
+        (text.unwrap(), attention)
+    }
+
+    /// A mixed run, 2 of 5 SVs classified and none in class 4 or 5: the
+    /// headline says the other 3 have no class, in its first sentence, so
+    /// the wire shows it too. A fully classified zero stays a plain 0.
+    #[test]
+    fn a_mixed_annotsv_zero_heads_with_the_svs_without_a_class() {
+        let (text, attention) = annotsv_headline(0, 5, 1, 2);
+        assert_eq!(
+            text,
+            format!(
+                "Class 4-5 SVs: 0; AnnotSV gave no class to 3 of 5 SVs (2 annotated without a \
+                 class, 1 unannotated): not in this count. {ZERO_NOTE}"
+            )
+        );
+        assert!(!attention);
+        // control: every SV classified
+        let (text, _) = annotsv_headline(0, 5, 0, 5);
+        assert_eq!(text, format!("Class 4-5 SVs: 0. {ZERO_NOTE}"));
+    }
 }

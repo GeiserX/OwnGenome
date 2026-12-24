@@ -685,7 +685,9 @@ sv-postfilter	bare	fixture:sv-catalog,sv-postfilter/c45.tsv	--class45 c45.tsv --
 sv-postfilter	consensus-gone	fixture:sv-catalog,sv-postfilter/c45.tsv	--class45 c45.tsv --consensus none.vcf --out out.tsv	out.tsv	bytes	sv postfilter
 sv-postfilter	consensus-empty	fixture:sv-catalog,sv-postfilter/c45.tsv,sv-postfilter/consensus_empty.vcf.gz	--class45 c45.tsv --consensus consensus_empty.vcf.gz --out out.tsv	out.tsv	bytes	sv postfilter
 sv-postfilter	consensus-ids	fixture:sv-catalog,sv-postfilter/c45.tsv,sv-postfilter/consensus_ids.vcf	--class45 c45.tsv --consensus consensus_ids.vcf --out out.tsv	out.tsv	bytes	sv postfilter
-sv-postfilter	empty	fixture:sv-catalog,sv-postfilter/empty.tsv,sv-postfilter/genes.bed	--class45 empty.tsv --genes genes.bed --out out.tsv	out.tsv	bytes	sv postfilter
+sv-postfilter	empty	fixture:sv-catalog,sv-postfilter/empty.tsv,sv-postfilter/genes.bed	--class45 empty.tsv --genes genes.bed --out out.tsv	-	bytes	sv postfilter
+sv-postfilter	empty-no-input	fixture:sv-catalog,sv-postfilter/empty.tsv,sv-postfilter/genes.bed,sv-postfilter/status_no_input.tsv	--class45 empty.tsv --status status_no_input.tsv --genes genes.bed --out out.tsv	out.tsv	bytes	sv postfilter
+sv-postfilter	empty-unavailable	fixture:sv-catalog,sv-postfilter/empty.tsv,sv-postfilter/genes.bed,sv-postfilter/status_unavailable.tsv	--class45 empty.tsv --status status_unavailable.tsv --genes genes.bed --out out.tsv	-	bytes	sv postfilter
 sv-postfilter	header-only	fixture:sv-catalog,sv-postfilter/header_only.tsv	--class45 header_only.tsv --rules rules.tsv --out out.tsv	out.tsv	bytes	sv postfilter
 sv-postfilter	rules	fixture:sv-catalog,sv-postfilter/rows7.tsv,sv-postfilter/genes7.bed	--class45 rows7.tsv --genes genes7.bed --rules rules.tsv --out out.tsv	out.tsv	bytes	sv postfilter
 sv-postfilter	no-rules	fixture:sv-catalog,sv-postfilter/rows7.tsv,sv-postfilter/genes7.bed	--class45 rows7.tsv --genes genes7.bed --out out.tsv	out.tsv	bytes	sv postfilter
