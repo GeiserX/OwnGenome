@@ -1584,6 +1584,10 @@
            "type": "boolean",
            "description": "Always true from the current collector, which withholds the grades STRchive does not support (DMD, DIP2B, NIPA1, GOLGA8A) per record. In a summary without it, or with another value, the reports withhold those four loci by name."
           },
+          "repeat_counts_checked": {
+           "type": "boolean",
+           "description": "True from the current collector when a locus is in the output whose count cannot be graded on STRchive's catalog (AFF2, AR, COMP, FAM193B, FOXL2, PABPN1, PHOX2B, PRDM12, RUNX2, XYLT1, ZIC2): the collector took the grade off the records it holds. In a summary without it, every reader does so when it loads the file."
+          },
           "loci": {
            "type": "array",
            "items": {
