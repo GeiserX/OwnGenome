@@ -91,6 +91,18 @@ fn the_chip_limit_sentence() {
     assert!(lines.iter().any(|l| l == want), "{lines:?}");
 }
 
+/// A summary with the hotspot column but no share: the limit sentence says
+/// which bases it is averaged over for a gene counted only at its hotspots.
+#[test]
+fn the_chip_limit_without_shares_names_the_hotspot_bases() {
+    let data = r#"{"calls": [], "other": 0, "median_depth": 30.0, "median_limit": 0.14,
+      "genes": [{"gene": "JAK2", "assessable_fraction": ".", "hotspot_depth": "V617F:30"}], "not_covered": []}"#;
+    let s = parse(&chip_summary(data));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    let want = "averaged over the gene's assessed bases (its coding bases and splice sites, CDS plus 10 bp, or its hotspot codons' bases for a gene counted only at its hotspots), each at its own depth (median gene depth 30x)";
+    assert!(lines.contains(want), "{lines}");
+}
+
 /// With the shares, the limit and the share line name the splice sites the
 /// counted bases include.
 #[test]
