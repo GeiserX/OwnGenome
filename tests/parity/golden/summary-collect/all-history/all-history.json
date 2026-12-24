@@ -22431,7 +22431,7 @@
        "40",
        "nan"
       ],
-      "low_confidence": false,
+      "low_confidence": true,
       "withheld_from_pharmcat": false,
       "candidates": [
        1,
@@ -22461,7 +22461,7 @@
       "status": "derived",
       "reason": "",
       "dq2_5": "present",
-      "dq2_5_phase": "likely cis (DRB1*03 present)",
+      "dq2_5_phase": "phase unknown (HLA-DRB1 low confidence)",
       "dq2_2": "present",
       "dq8": "absent",
       "dqb1_02_dose": 2,
@@ -22539,8 +22539,8 @@
        "association": "multiple sclerosis",
        "pmids": "12557126",
        "citation": "Barcellos 2003, Am J Hum Genet",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       },
       {
        "allele": "DRB1*01:01",
@@ -22548,8 +22548,8 @@
        "association": "rheumatoid arthritis, shared epitope allele",
        "pmids": "2446635",
        "citation": "Gregersen 1987, Arthritis Rheum",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       },
       {
        "allele": "DRB1*04:01",
@@ -22557,8 +22557,8 @@
        "association": "rheumatoid arthritis, shared epitope allele",
        "pmids": "2446635",
        "citation": "Gregersen 1987, Arthritis Rheum",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       },
       {
        "allele": "DRB1*04:04",
@@ -22566,8 +22566,8 @@
        "association": "rheumatoid arthritis, shared epitope allele",
        "pmids": "2446635",
        "citation": "Gregersen 1987, Arthritis Rheum",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       },
       {
        "allele": "DRB1*04:05",
@@ -22575,8 +22575,8 @@
        "association": "rheumatoid arthritis, shared epitope allele",
        "pmids": "2446635",
        "citation": "Gregersen 1987, Arthritis Rheum",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       },
       {
        "allele": "DRB1*04:08",
@@ -22584,8 +22584,8 @@
        "association": "rheumatoid arthritis, shared epitope allele",
        "pmids": "2446635",
        "citation": "Gregersen 1987, Arthritis Rheum",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       },
       {
        "allele": "DRB1*14:02",
@@ -22593,8 +22593,8 @@
        "association": "rheumatoid arthritis, shared epitope allele",
        "pmids": "2446635",
        "citation": "Gregersen 1987, Arthritis Rheum",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "other HLA-DRB1 allele low confidence (T1K quality nan)"
       }
      ]
     },
@@ -23650,7 +23650,7 @@
       "warnings": ".",
       "filter": "pass",
       "reason": ".",
-      "primary": "T1K (step 08): DRB1*03:01:01/DRB1*07:01:01"
+      "primary": "T1K (step 08): DRB1*03:01:01/DRB1*07:01:01 (low confidence)"
      },
      {
       "locus": "KIR",
