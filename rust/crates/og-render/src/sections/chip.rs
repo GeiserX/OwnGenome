@@ -29,6 +29,21 @@ fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
         .ok_or_else(|| Malformed(format!("{PATH}.{key} is not a number")))
 }
 
+/// Whether the summary has the hotspot column: a gene counted only at its
+/// hotspots is then read over its hotspot codons' bases. An older summary
+/// reads every gene over its coding bases.
+fn by_hotspot(d: &Section<'_>) -> Result<bool, Malformed> {
+    Ok(match d.get("genes")? {
+        Some(Value::Array(genes)) => genes.iter().any(|gene| {
+            matches!(
+                get(gene, "hotspot_depth", "sections.chip.data.genes[]"),
+                Ok(Some(_))
+            )
+        }),
+        _ => false,
+    })
+}
+
 /// The read-support sentence: the VAF at which a clone shows 3 reads with
 /// the change 8 times in 10, averaged over the bases of a gene and then the
 /// median over the genes (the caller finds fewer),
@@ -38,21 +53,34 @@ fn read_support_line(
     shares_present: bool,
     n_calls: usize,
 ) -> Result<String, Malformed> {
+    let by_hotspot = by_hotspot(d)?;
     match d.get("median_limit")?.filter(|v| !matches!(v, Value::Null)) {
         Some(l) => {
             let pct = num(Some(l))
                 .ok_or_else(|| Malformed(format!("{PATH}.median_limit is not a number")))?;
             if shares_present {
+                // The share line after this one says which bases are
+                // assessed.
+                let bases = if by_hotspot {
+                    "assessed base ("
+                } else {
+                    "coding base and splice site (CDS plus 10 bp; "
+                };
                 return Ok(format!(
-                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base and splice site (CDS plus 10 bp; median gene depth {}x). The caller and its filters can miss more, and a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.",
+                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each {bases}median gene depth {}x). The caller and its filters can miss more, and a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.",
                     pycompat::fmt::fixed(pct * 100.0, 0),
                     whole(d.need("median_depth")?, "median_depth")?
                 ));
             }
+            let bases = if by_hotspot {
+                "assessed bases (its coding bases and splice sites, CDS plus 10 bp, or its hotspot codons' bases for a gene counted only at its hotspots)"
+            } else {
+                "coding bases and splice sites (CDS plus 10 bp)"
+            };
             Ok(format!(
                 "Read-support limit: in the median CHIP gene, a clone of VAF about {}% or more shows at \
-                 least 3 reads with the change 8 times in 10, averaged over the gene's coding bases and \
-                 splice sites (CDS plus 10 bp), each at its own depth (median gene depth {}x); the \
+                 least 3 reads with the change 8 times in 10, averaged over the gene's {bases}, \
+                 each at its own depth (median gene depth {}x); the \
                  caller and its filters find fewer. CHIP starts at a \
                  VAF of 2%: smaller clones are likely missed, so no call does not rule one out.",
                 pycompat::fmt::fixed(pct * 100.0, 0),
@@ -189,18 +217,8 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     }
     let shares = assessable_shares(d)?;
     out.push(read_support_line(d, !shares.is_empty(), calls.len())?);
+    let by_hotspot = by_hotspot(d)?;
     if !shares.is_empty() {
-        // A summary with the hotspot column reads a gene counted only at its
-        // hotspots there; an older one reads every gene over its coding bases.
-        let by_hotspot = match d.get("genes")? {
-            Some(Value::Array(genes)) => genes.iter().any(|gene| {
-                matches!(
-                    get(gene, "hotspot_depth", "sections.chip.data.genes[]"),
-                    Ok(Some(_))
-                )
-            }),
-            _ => false,
-        };
         out.push(if by_hotspot {
             format!(
                 "Share of each gene's assessed bases (its coding bases and splice sites, CDS plus 10 bp, or its hotspot codons' bases for a gene counted only at its hotspots) assessable at the stated VAF: {}.",
@@ -229,6 +247,8 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
             "{}: {}.",
             if shares.is_empty() {
                 "Too shallow or not on the reference"
+            } else if by_hotspot {
+                "No read-support limit over the gene's assessed bases (too shallow or not on the reference)"
             } else {
                 "No read-support limit for the whole gene (too shallow or not on the reference)"
             },

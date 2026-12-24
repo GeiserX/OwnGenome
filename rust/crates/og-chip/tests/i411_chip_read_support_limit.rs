@@ -290,7 +290,8 @@ fn the_sentence_names_the_splice_sites_in_the_counted_bases() {
     );
     for want in [
         "Read-support limit (median 30x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp):",
-        "the share of each one's assessed bases (its coding bases and splice sites, or its hotspot codons' bases for a gene counted only at its hotspots) read deep enough for that VAF",
+        "8 times in 10, counted over the gene's assessed bases (its coding bases and splice sites, or its hotspot codons' bases for a gene counted only at its hotspots).",
+        "the share of each one's assessed bases read deep enough for that VAF",
     ] {
         assert!(r.stdout.contains(want), "{want:?} not in {}", r.stdout);
     }
