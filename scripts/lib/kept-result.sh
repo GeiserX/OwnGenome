@@ -126,12 +126,23 @@ _kept_remake() {
 # RESULT is a finished file of an earlier run. The step then stops there and
 # touches nothing; it prints the note. FILE as in _kept_remake. False with a
 # BAM, and without a finished result: the step then stops on the missing BAM
-# as it always did. KEPT_TIME says how long the step takes, KEPT_WHY what is
-# wrong with a result that this release would not make like that any more.
+# as it always did. Under run-all.sh, which sets OG_NO_BAM=skip when its run has
+# no BAM, it is true then too: the step says so in one line and does nothing.
+# A result is finished only with the record of its run where every release
+# wrote one last (03a-03d, 29), and not while <sample>.run.part is there, which
+# step 04b removes at its end. KEPT_TIME says how long the step takes, KEPT_WHY
+# what is wrong with a result that this release would not make like that any more.
 keep_without_bam() {
   local step=$1 sex=$2 file=$3
   shift 3
-  [ ! -e "$BAM" ] && have_output "$@" || return 1
+  [ ! -e "$BAM" ] || return 1
+  case "$step" in 03[a-d]-* | 29-*) set -- "$@" "$file" ;; esac
+  if [ -e "${OUTPUT_DIR:-}/${SAMPLE}.run.part" ] || ! have_output "$@"; then
+    [ "${OG_NO_BAM:-}" = skip ] || return 1
+    if [ -e "$1" ]; then echo "SKIPPED: there is no BAM, so step ${step%%-*} did not run. $1 stays as it is, but it is not known to be a finished result."
+    else echo "SKIPPED: there is no BAM, so step ${step%%-*} did not run."; fi
+    return 0
+  fi
   echo "NOTE: kept, inputs unknown: there is no BAM, so step ${step%%-*} did not run. $1 is from an earlier run and stays as it is.${KEPT_WHY:+ ${KEPT_WHY}} To refresh it, put the BAM and its index back at ${BAM}, then run (${KEPT_TIME:-it can take hours}): $(_kept_remake "$file" "$step" "$sex")"
 }
 

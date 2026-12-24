@@ -14,8 +14,13 @@
 #   stop further down still removes them, so step 36 never reads old ones;
 # - an old result that this release would make in another way says so (03d for
 #   a female sample, 03c for an exome);
-# - without a finished result nothing changes: a step stops on the missing
-#   BAM, run-all.sh records it as failed, and with no input at all it stops.
+# - without a finished result run-all.sh skips the step ("no BAM") and exits
+#   0; by hand the step stops on the missing BAM, and with no input at all
+#   run-all.sh stops. A result without its index or its run's record, or with
+#   the mark of a run that was cut short, is not a finished one: the file
+#   stays, and no note calls it kept;
+# - og run state, which og live shows, names both outcomes, and the report's
+#   summary.json lists the steps with a kept result and no other.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../fixtures/results-1.0.1/folder.sh
@@ -59,6 +64,7 @@ put() {
   put "$(path_of 04b-gridss.sh '$RAW')"
   put "$(path_of 04b-gridss.sh '$HIGH')"
   put "$(path_of 29-mutect2-somatic.sh '$FINAL_OUTPUT')"
+  put "$(path_of 29-mutect2-somatic.sh '$RUN_FILE')"
   HLA=$(path_of 08-hla-typing.sh '$GENOTYPE') CYP=$(path_of 21-cyrius.sh '$RESULT_FILE')
   OPTITYPE=$(path_of 08-hla-typing.sh '$OT_RESULT') KIR_TYPES=$(path_of 08-hla-typing.sh '${KIR_DIR}/${SAMPLE}_kir_genotype.tsv')
   CALLS_36=$(path_of 36-pgx-consensus.sh '$CALLS') TABLE_36=$(path_of 36-pgx-consensus.sh '$CONSENSUS')
@@ -84,6 +90,21 @@ output_has run-all '^NOTE: kept, inputs unknown: this run has no BAM, .*: (.* )?
 for s in 03a 03b 03c 03d 04 04a 04b 16b 29; do
   [ "$(status "$s")" = 'skipped (no BAM, old result kept)' ] || fail "step ${s} is recorded as '$(status "$s")'"
 done
+# shown REASON STEP...: og run state gives REASON for each.
+shown() {
+  local why=$1 s; shift
+  "${OG:-${REPO_ROOT}/bin/og}" run state --sample sample1 --sample-dir "$S1" > "${CASE_WORK}/state.out" || fail "og run state failed"
+  for s in "$@"; do grep -qE "^${s} .* skipped \(${why}\)$" "${CASE_WORK}/state.out" || fail "og run state does not say '${why}' for step ${s}: $(cat "${CASE_WORK}/state.out")"; done
+}
+shown 'no BAM, old result kept' 03a 03b 03c 03d 04a 04b 29
+# in_report: the steps the report lists as kept without the BAM. Step 24 makes it in a container, so og runs here.
+in_report() {
+  "${OG:-${REPO_ROOT}/bin/og}" report render --assets "${REPO_ROOT}/assets" --sample sample1 --sample-dir "$S1" \
+    --json "${CASE_WORK}/summary.json" -o "${CASE_WORK}/report.html" > "${CASE_WORK}/render.out" 2>&1 || { cat "${CASE_WORK}/render.out"; return 2; }
+  tr -d ' \n' < "${CASE_WORK}/summary.json" | grep -o '"kept_without_bam":\[[^]]*\]' || [ $? = 1 ]
+}
+kept=$(in_report) || fail "og report render failed: ${kept}"
+for s in 03a 03b 03c 03d 04a 04b 16b 29; do [[ "$kept" == *"\"${s}"* ]] || fail "the report does not list step ${s} as kept: ${kept}"; done
 output_has run-all '^NOTE: run without the reads, so their results hold less than those of a run with the BAM: 12 06\. '
 # A step with no result is a plain skip, and no note names it.
 [ "$(status 19)" = 'skipped (no BAM)' ] || fail "step 19 has no result, and is recorded as '$(status 19)'"
@@ -166,10 +187,47 @@ for s in 03a-gatk-haplotypecaller 03b-freebayes 03c-strelka2-germline 03d-octopu
   output_has "never-${s%%-*}" '^ERROR: (File|BAM|Required file) not found: .*sample1_sorted\.bam$'
   output_lacks "never-${s%%-*}" '^NOTE: kept'
 done
-run_expect 1 never-run-all env SKIP_VALIDATION=true EXTRA_CALLERS=gatk "${SCRIPTS}/run-all.sh" sample1 male
-[ "$(status 03a)" = failed ] || fail "03a without a result is recorded as '$(status 03a)'"
-[ "$(status 16b)" = 'skipped (no BAM)' ] || fail "16b without a result is recorded as '$(status 16b)'"
-output_lacks never-run-all 'step 03a did not run|: (.* )?16b( .*)?\. To refresh'
+run_expect 0 never-run-all env SKIP_VALIDATION=true "${OPTIONAL[@]}" "${SCRIPTS}/run-all.sh" sample1 male
+for s in 03a 03b 03c 03d 04a 04b 16b 29; do
+  [ "$(status "$s")" = 'skipped (no BAM)' ] || fail "${s} without a result is recorded as '$(status "$s")'"
+done
+for s in 03a 03b 03c 04a 04b 29; do output_has never-run-all "^  SKIPPED: there is no BAM, so step ${s} did not run\\.$"; done
+output_has never-run-all '^  SKIPPED: there is no BAM, so step 03d did not run\. .*/vcf_octopus/sample1\.vcf\.gz stays as it is, but '
+output_lacks never-run-all 'NOTE: kept.* step (03|04|29)|: (.* )?16b( .*)?\. To refresh'
+shown 'no BAM' 03a 03b 03c 03d 04a 04b 29
+kept=$(in_report) || fail "og report render failed: ${kept}"
+[[ ! "$kept" =~ \"(03|04[ab]|16b|29) ]] || fail "the report lists a step without a result as kept: ${kept}"
+
+# A result that is there and is not finished: what each step leaves when it is cut short.
+restore
+no_reads
+for f in "${VCFS[@]:0:3}" sv_tiddit/sample1_sv.vcf.gz; do [ -s "${S1}/${f}.tbi" ] || fail "${f} has no index to take away"; done
+# unfinished NAME: no step calls its result kept, every file stays; by hand a step stops on the BAM.
+unfinished() {
+  local n=$1 s; shift
+  sums > "${CASE_WORK}/before"
+  run_expect 0 "$n" env SKIP_VALIDATION=true "${OPTIONAL[@]}" "${SCRIPTS}/run-all.sh" sample1 male
+  sums | cmp - "${CASE_WORK}/before" || fail "${n}: run-all.sh changed a result"
+  for s in "$@"; do
+    [ "$(status "${s%%-*}")" = 'skipped (no BAM)' ] || fail "${n}: step ${s%%-*} is recorded as '$(status "${s%%-*}")'"
+    output_has "$n" "^  SKIPPED: there is no BAM, so step ${s%%-*} did not run\\. .* stays as it is, but it is not known to be a finished result\\.$"
+    output_lacks "$n" "${GONE} ${s%%-*} did not run"
+    run_expect 1 "${n}-${s%%-*}" "${SCRIPTS}/${s}.sh" sample1
+    output_has "${n}-${s%%-*}" '^ERROR: File not found: .*sample1_sorted\.bam$'
+    output_lacks "${n}-${s%%-*}" '^NOTE: kept|^SKIPPED'
+  done
+}
+for f in "${VCFS[@]}" sv_tiddit/sample1_sv.vcf.gz; do rm -f "${S1}/${f}.tbi"; done
+printf 'a run\n' > "${S1}/sv_gridss/sample1.run.part"
+unfinished no-index "${CALLERS[@]}" 04a-tiddit 04b-gridss
+restore
+no_reads
+for d in "${FOLDERS[@]}"; do rm -f "${S1}/${d}/sample1.run"; done
+rm -f "$(path_of 29-mutect2-somatic.sh "\$RUN_FILE")"
+unfinished no-record "${CALLERS[@]}" 29-mutect2-somatic
+restore
+no_reads
+rm -rf "${S1}/mosdepth" "${S1}/sv_tiddit" "${S1}/sv_gridss" "${S1}/somatic"
 rm -f "${S1}/vcf/"*
 run_expect 1 no-input env SKIP_VALIDATION=true "${SCRIPTS}/run-all.sh" sample1 male
 output_has no-input '^ERROR: no input for sample1'

@@ -14,11 +14,15 @@
 #   VCF only                -> a VCF row; the steps that read a BAM are
 #                              skipped ("no BAM"), not recorded ok; pypgx
 #                              (32) too, with its bundle installed, and the
-#                              opt-in BAM steps (46 47 50 52 53) TOOLS names
+#                              opt-in BAM steps (46 47 50 52 53) TOOLS names,
+#                              and the opt-in scripts that read it (03a-03d
+#                              04a 04b 29); the benchmark needs a second VCF
 #   a file without its index is not an input:
 #     VCF without .tbi      -> a BAM row (called again)
 #     BAM without .bai      -> the FASTQ row (aligned again)
 #     neither index, no FASTQ -> exit 1, nextflow not started
+#   a GENOME_DIR the samplesheet cannot hold (a comma, a double quote, a line
+#   break)                  -> exit 2, nextflow not started
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -85,6 +89,26 @@ for s in '46 Lp.a. KIV-2 count' '47 Viral DNA' '50 Mobile element insertions' '5
   output_has vcfonly-optin "^  ${s} +skipped +\(no BAM\)$"
   grep -q $'^step\t'"${s%% *}"$'\tskipped (no BAM)$' <<<"$ST" || fail "step ${s%% *} is not 'skipped (no BAM)': ${ST}"
 done
+# So are the opt-in step scripts, which would end in an error and make a good run exit 1
+callers=(env TIDDIT=true GRIDSS=true SOMATIC=true 'EXTRA_CALLERS=gatk,freebayes,strelka2,octopus' BENCHMARK=true)
+run_expect 0 vcfonly-scripts "${callers[@]}" "${SCRIPTS}/run-all.sh" s4 female
+ST=$(cat "${G}/s4/logs/run_status.tsv")
+for s in 03a 03b 03c 03d 04a 04b 29; do
+  [ "$(grep $'^step\t'"${s}"$'\t' <<<"$ST" | tail -n 1)" = "step"$'\t'"${s}"$'\tskipped (no BAM)' ] || fail "step ${s} is not 'skipped (no BAM)': ${ST}"
+  output_has vcfonly-scripts "^  SKIPPED: there is no BAM, so step ${s} did not run\.$"
+done
+output_has vcfonly-scripts '^  benchmark-variants skipped \(only one caller VCF\)$'
+run_expect 2 vcfonly-unknown env EXTRA_CALLERS=nosuch "${SCRIPTS}/run-all.sh" s4 female
+output_has vcfonly-unknown "ERROR: unknown caller 'nosuch' in EXTRA_CALLERS"
+# With a second caller's VCF from an earlier run the benchmark still runs, and with a BAM so do the scripts
+mkdir -p "${G}/s4/vcf_gatk"
+cp "$V" "${G}/s4/vcf_gatk/s4.vcf.gz"; cp "${V}.tbi" "${G}/s4/vcf_gatk/s4.vcf.gz.tbi"
+run_rc vcfonly-benchmark env BENCHMARK=true "${SCRIPTS}/run-all.sh" s4 female
+output_has vcfonly-benchmark '^\[benchmark-variants\]'
+run_rc bam-scripts "${callers[@]}" "${SCRIPTS}/run-all.sh" s2 male
+for s in 03a-gatk 04a-tiddit 29-mutect2-somatic benchmark-variants; do output_has bam-scripts "^\\[${s}"; done
+output_lacks bam-scripts 'skipped \(no BAM\)$|SKIPPED: there is no BAM'
+
 # The index decides: a BAM or a VCF without its index is not an input
 seed_sample "$G" s5
 mkdir -p "${G}/s5/fastq"
@@ -109,4 +133,12 @@ output_has noindex '^  Missing BAM index: '
 output_has noindex '^  Missing VCF index: '
 [ "$(calls)" -eq "$n" ] || fail "nextflow started on a BAM and a VCF without their indexes"
 
+# A folder name that would shift the samplesheet's columns
+for d in 'a,b' 'a"b' $'a\nb' $'a\rb'; do
+  run_expect 2 badpath env GENOME_DIR="${CASE_WORK}/${d}" "${SCRIPTS}/run-all.sh" s1 female
+  output_has badpath 'ERROR: GENOME_DIR has a comma, a double quote or a line break in its path: '
+done
+seed_reference "${CASE_WORK}/a b's"; seed_clinvar "${CASE_WORK}/a b's"; seed_sample "${CASE_WORK}/a b's" s6
+run_expect 0 goodpath env GENOME_DIR="${CASE_WORK}/a b's" "${SCRIPTS}/run-all.sh" s6 male
+[ "$(calls)" -eq "$((n + 1))" ] || fail "nextflow started for a GENOME_DIR the samplesheet cannot hold: $(calls) calls"
 echo "The samplesheet follows the inputs, and a rerun from the same input keeps it."
