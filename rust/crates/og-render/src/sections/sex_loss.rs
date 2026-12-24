@@ -21,10 +21,15 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
             "chrX allele fractions shifted, copy state unresolved",
             Colour::Yellow,
         )),
+        "inconclusive" => Some((INCONCLUSIVE_LABEL, Colour::Gray)),
         "not_estimated" => Some(("not estimated", Colour::Gray)),
         _ => None,
     }
 }
+
+/// The badge of an `inconclusive` chrX call.
+pub const INCONCLUSIVE_LABEL: &str =
+    "inconclusive: depth reads a small loss, allele fractions do not";
 
 /// The badge of a `not_detected` chrX call that rests on depth alone: depth
 /// sees a lost X, not one lost and the other copied (copy-neutral), which

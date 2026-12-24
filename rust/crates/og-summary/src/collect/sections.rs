@@ -1299,11 +1299,12 @@ impl SampleQc {
 
 // --- mosaic loss of chrY or of one chrX (step 33, og qc sex-loss) -------------------------
 
-pub const MOSAIC_CALLS: [&str; 5] = [
+pub const MOSAIC_CALLS: [&str; 6] = [
     "detected",
     "not_detected",
     "gain",
     "imbalance",
+    "inconclusive",
     "not_estimated",
 ];
 pub const MOSAIC_NUMBERS: [&str; 9] = [
