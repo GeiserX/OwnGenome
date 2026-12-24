@@ -1,0 +1,1 @@
+- Live genome map: a key pressed while the map is still moving now acts on where it is going. Esc pressed right after a click on a chromosome goes back to the whole genome; before, it was lost and the chromosome opened. Several quick Esc presses each step out one level.
