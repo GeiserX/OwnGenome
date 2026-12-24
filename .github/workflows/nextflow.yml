@@ -262,8 +262,14 @@ jobs:
         run: |
           min=$(sed -n "s/^ *nextflowVersion *= *'!>=\([0-9.]*\)'\$/\1/p" nextflow.config)
           [ -n "$min" ] || { echo "FAIL: found no '!>=' version in the manifest"; exit 1; }
-          grep -F "matches('>=${min}')" nextflow.config | grep -qF "needs Nextflow ${min} or newer" \
+          grep -F "matches('>=${min}')" nextflow.config | grep -F "needs Nextflow ${min} or newer" | grep -qF "NXF_VER=${min} " \
             || { echo "FAIL: the mainScript line of nextflow.config names another version than ${min}"; exit 1; }
+          # 26.04.9 starts the pipeline but can hang in it, so it must be refused, and by our message.
+          old=26.04.9 rc=0
+          NXF_VER=$old nextflow run main.nf -profile test_all -stub -ansi-log false > "${RUNNER_TEMP}/refused.log" 2>&1 || rc=$?
+          cat "${RUNNER_TEMP}/refused.log"
+          { [ "$rc" -ne 0 ] && grep -qF "needs Nextflow ${min} or newer, and this is ${old}." "${RUNNER_TEMP}/refused.log"; } \
+            || { echo "FAIL: Nextflow ${old} was not refused with the reason (exit ${rc})"; exit 1; }
           rc=0
           NXF_VER=$min nextflow run main.nf -profile test_all -stub -ansi-log false --outdir "${RUNNER_TEMP}/oldest" \
             -work-dir "${RUNNER_TEMP}/oldest-work" --pedigree assets/stub/pedigree.tsv \
@@ -555,8 +561,8 @@ jobs:
       # this step stopped that way in 22 of 600 loop runs, and twice in this
       # workflow's own runs, silent until the job timeout
       # (docs/lessons-learned.md, "The local executor can lose track of free
-      # memory"). 26.10.0 fixes the race (nextflow-io/nextflow#7816); the
-      # large executor stays so the step cannot hang on an older release.
+      # memory"). 26.10.0, now the oldest release
+      # accepted, fixes the race (nextflow-io/nextflow#7816).
       #
       # The trace can hold the same failed attempt twice. A stub task that
       # exits 137 at once can have its submit or start event handled after
