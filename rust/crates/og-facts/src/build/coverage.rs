@@ -135,6 +135,17 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
 
+/// The limit of an exome's ClinVar screen (og-summary marks it), as a note
+/// for its facts and coverage. An array's screen has its own note per gene.
+pub(super) fn clinvar_scope_note(summary: &Value) -> Option<String> {
+    let mark = text(summary, &["sections", "clinvar", "partial"])?;
+    (mark == og_summary::collect::post::EXOME_MARK).then(|| {
+        format!(
+            "the ClinVar screen covered only part of the genome ({mark}): a variant outside it was not screened"
+        )
+    })
+}
+
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
@@ -188,9 +199,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         )),
         _ => None,
     };
+    let scope_note = clinvar_scope_note(summary);
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let screen = |gene: &str, panel: &str| -> Value {
+    let screen_row = |gene: &str, panel: &str| -> Value {
         if !clinvar {
             return cov(
                 gene,
@@ -221,6 +233,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             ),
             (None, None) => cov(gene, panel, "assessed", None, None, None),
         }
+    };
+    let screen = |gene: &str, panel: &str| -> Value {
+        let mut row = screen_row(gene, panel);
+        // A screen limited to part of the genome (an exome's capture)
+        // assessed no gene in full, whatever its depth.
+        if clinvar && let Some(note) = &scope_note {
+            let old = text(&row, &["note"]).map(str::to_owned);
+            if text(&row, &["state"]) == Some("assessed") {
+                put(&mut row, "state", s("partial"));
+                put(&mut row, "reason", s("assay_cannot_detect"));
+            }
+            let note = old.map_or_else(|| note.clone(), |old| format!("{old}; {note}"));
+            put(&mut row, "note", s(&clean_text(&note)));
+        }
+        row
     };
     // The PGx side of a CPIC gene: HLA typing, PharmCAT's call, or step
     // 36's agreed or probable CYP2D6 call.
@@ -307,19 +334,25 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             let mut row = screen(gene, if hide { "other" } else { ACMG_SF });
             // A gene on both lists (RYR1, CACNA1S) has one row: the ClinVar
             // screen alone does not make it assessed when its PGx call is
-            // missing.
-            if ctx.panels.cpic.contains(gene) && text(&row, &["state"]) == Some("assessed") {
+            // missing. On an exome the screen's own limit stays in the note.
+            let limited = text(&row, &["reason"]) == Some("assay_cannot_detect");
+            if ctx.panels.cpic.contains(gene)
+                && (limited || text(&row, &["state"]) == Some("assessed"))
+            {
                 let pgx = pgx_row(gene);
                 if text(&pgx, &["state"]) != Some("assessed") {
                     let why = text(&pgx, &["note"]).unwrap_or("not assessed");
+                    let screened = if limited {
+                        text(&row, &["note"]).unwrap_or_default().to_owned()
+                    } else {
+                        "the ClinVar screen read this gene".to_owned()
+                    };
                     put(&mut row, "state", s("partial"));
                     put(&mut row, "reason", s("other"));
                     put(
                         &mut row,
                         "note",
-                        s(&clean_text(&format!(
-                            "the ClinVar screen read this gene; for its PGx call, {why}"
-                        ))),
+                        s(&clean_text(&format!("{screened}; for its PGx call, {why}"))),
                     );
                 }
             }

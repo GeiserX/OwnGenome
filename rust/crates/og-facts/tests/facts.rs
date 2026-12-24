@@ -5434,3 +5434,44 @@ HLA-B	indeterminate	no	withheld	T1K
         "expected limitation naming HLA-B outside call: {f:?}"
     );
 }
+
+#[test]
+fn an_exome_clinvar_screen_keeps_its_capture_limit_in_coverage_and_facts() {
+    // An exome: mean depth 31.5x, callability ran and read BRCA1, and the
+    // calls reach every autosome. The screen still read only the capture
+    // targets, so no gene is "assessed" in full and its findings say so.
+    let mark = "partial: exome, limited to the capture targets";
+    let plain = full_sections();
+    let at = r#""clinvar":{"state":"ok","#;
+    assert_eq!(plain.matches(at).count(), 1);
+    let exome = plain.replace(
+        at,
+        &format!(r#""clinvar":{{"state":"ok","partial":"{mark}","#),
+    );
+    let (b, _) = run("exome-clinvar-scope", &exome);
+    let brca1 = coverage(&b, "BRCA1")[0];
+    assert_eq!(
+        (st(brca1, &["state"]), st(brca1, &["reason"])),
+        ("partial", "assay_cannot_detect"),
+        "{brca1:?}"
+    );
+    assert!(st(brca1, &["note"]).contains(mark), "{brca1:?}");
+    // RYR1 is on the CPIC list too: its missing PGx call stays in the note.
+    let ryr1 = st(coverage(&b, "RYR1")[0], &["note"]);
+    assert!(
+        ryr1.contains(mark) && ryr1.contains("PharmCAT does not call this gene"),
+        "{ryr1}"
+    );
+    let brca2 = fact(&b, "acmg_sf", "BRCA2")[0];
+    assert!(
+        arr(brca2, "limitations")
+            .iter()
+            .any(|n| matches!(n, Value::Str(n) if n.contains(mark))),
+        "{brca2:?}"
+    );
+    // The control: the same run as a whole genome.
+    let (b, _) = run("genome-clinvar-scope", &plain);
+    assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
+    let brca2 = fact(&b, "acmg_sf", "BRCA2")[0];
+    assert!(!format!("{brca2:?}").contains(mark), "{brca2:?}");
+}
