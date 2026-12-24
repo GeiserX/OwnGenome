@@ -45,6 +45,8 @@ use pycompat::json::Value;
 const TABLE_HEADER: &str = "chrom\tpos\tref\talt\tAltai\tVindija\tDenisova\tAF_ALL\tAF_AFR\tAF_AMR\tAF_EAS\tAF_EUR\tAF_SAS";
 const VCF_HEAD: &str =
     "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+/// What the step's caveat and the reports' note say of a listed gene.
+const OVERLAP: &str = "A gene listed beside a segment overlaps it; this says nothing about whether you carry an archaic change in that gene or about any health effect.";
 const ARCHAICS: [&str; 3] = ["Altai", "Vindija", "Denisova"];
 
 fn repo() -> PathBuf {
@@ -919,6 +921,14 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     assert!(summ["longest_1"].contains("GENEA"));
     let txt = std::fs::read_to_string(p(&d, "out/S1_archaic.txt")).unwrap();
     assert!(txt.contains("An estimate, not a measurement."), "{txt}");
+    // A gene is listed because it overlaps the segment: no archaic change in it and no health effect.
+    assert!(txt.contains("  overlapping genes: GENEA"), "{txt}");
+    assert!(txt.contains(OVERLAP), "{txt}");
+    assert!(
+        summ["longest_1"].contains("; overlapping genes: GENEA"),
+        "{}",
+        summ["longest_1"]
+    );
     // Altai LOD 40 over 1.0-1.3 Mb and Vindija LOD 50 over 1.2-1.5 Mb: 50
     // is the highest of the merged calls, not the support of 0.5 Mb.
     assert!(
@@ -974,6 +984,8 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     );
     assert!(lines[1].starts_with("Denisovan: 2.00%"), "{lines:?}");
     let (txt, page) = reports(&sd);
+    assert!(txt.contains(OVERLAP), "{txt}");
+    assert!(page.contains(OVERLAP), "{page}");
     let shares = "Neanderthal: 5.00% (0.5 Mb in 1 segments)";
     assert!(txt.contains(shares), "the text report: {txt}");
     for report in [&txt, &page] {

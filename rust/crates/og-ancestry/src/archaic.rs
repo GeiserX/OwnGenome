@@ -85,7 +85,8 @@ included. The numbers move with the cutoffs (LOD 4, 50 kb) and with the frequenc
 Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is \
 larger than their per-person totals by design (2.1 times their median for the benchmark genome \
 HG002): compare it only with other runs of this step, not with the usual figure of about 2%. An \
-estimate, not a measurement.";
+estimate, not a measurement. A gene listed beside a segment overlaps it; this says nothing about \
+whether you carry an archaic change in that gene or about any health effect.";
 
 /// Why a command stopped: its exit code (2 for a wrong option value the
 /// command checks itself, 1 otherwise) and the message after `ERROR: `.
@@ -1767,7 +1768,7 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
     for (i, (c, s, e, anc, who, _)) in longest.iter().enumerate() {
         let g = genes_of(c, *s, *e);
         text += &format!(
-            "longest_{}\t{c}:{s}-{e} {anc} {} Mb ({}); genes: {}\n",
+            "longest_{}\t{c}:{s}-{e} {anc} {} Mb ({}); overlapping genes: {}\n",
             i + 1,
             fixed((e - s) as f64 / 1e6, 2),
             who.join("/"),
@@ -1806,7 +1807,7 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Out<()> {
         for (c, s, e, anc, who, lod) in &longest {
             let g = genes_of(c, *s, *e);
             lines.push(format!(
-                "    {c}:{s}-{e}  {} Mb  {anc} ({}, max LOD {} of the merged calls)  genes: {}",
+                "    {c}:{s}-{e}  {} Mb  {anc} ({}, max LOD {} of the merged calls)  overlapping genes: {}",
                 fixed((e - s) as f64 / 1e6, 2),
                 who.join("/"),
                 fixed(*lod, 0),

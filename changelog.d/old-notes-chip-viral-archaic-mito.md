@@ -1,0 +1,4 @@
+- Mitochondrial calls: a ClinVar record with no classification (`not_provided`) no longer counts as benign. A chrM call whose record names a condition, for example MELAS or Leigh syndrome, is now listed as "no classification provided" with that condition, whatever its AF.
+- The CHIP note and the live CHIP finding say that in population studies CHIP also went with a higher risk of coronary heart disease, and that this screen does not measure that risk.
+- The archaic ancestry report says that a gene listed beside a segment only overlaps it, and that this says nothing about an archaic change in that gene or about any health effect.
+- The HTML viral table shows the mode-depth ratio only for HHV-6, where it measures an integrated genome. Other viruses had a 0.000 there beside a copy number above 0.

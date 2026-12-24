@@ -264,6 +264,39 @@ fn the_viral_lines() {
     );
 }
 
+/// The mode-depth ratio measures an integrated HHV-6 genome. Another virus shows `.` there, never a 0.000
+/// beside copies counted from its mean depth.
+#[test]
+fn the_viral_table_shows_the_mode_depth_ratio_for_hhv6_only() {
+    let data = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 5, "found": [
+      {"virus": "HHV-6B", "call": "below threshold", "reads": "40", "breadth": "0.9000",
+       "relative_depth": "0.020", "copies_per_cell": "0.0400"},
+      {"virus": "EBV", "call": "viral DNA found", "reads": "60", "breadth": "0.1200",
+       "relative_depth": "0.000", "copies_per_cell": "0.0213"}]}"#;
+    let (_, page) = both(&viral_summary(data));
+    let card = frame_of(&page, "viral");
+    assert!(
+        card.contains("<th>Mode depth / human depth (HHV-6)</th>"),
+        "{card}"
+    );
+    assert!(card.contains("<td>0.020</td>"), "{card}");
+    assert!(card.contains("<td>0.0213</td>"), "{card}");
+    assert!(!card.contains("<td>0.000</td>"), "{card}");
+}
+
+/// The note names the link with coronary heart disease beside the blood-cancer one.
+#[test]
+fn the_chip_note_names_the_coronary_heart_disease_link() {
+    let (txt, page) = both(&chip_summary(CHIP_CALL));
+    for out in [&txt, &page] {
+        assert!(
+            out.contains("CHIP also went with a higher risk of coronary heart disease")
+                && out.contains("This screen does not measure that risk."),
+            "{out}"
+        );
+    }
+}
+
 /// Red first: HHV-6 far above one copy per cell is not called inherited, and
 /// both reports give its note (what it can be; inheritance not assessed).
 #[test]
