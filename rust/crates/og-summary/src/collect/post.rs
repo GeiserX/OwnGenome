@@ -145,6 +145,11 @@ not looked for (step 50, MEGAnE, is opt-in)";
 const VNTYPER_NOT_ASSESSED: &str = "MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; \
 no standard caller sees them";
 
+/// Added when step 05 ran and has no class 4 and 5 count that can be shown:
+/// its empty list is no negative screen.
+const ANNOTSV_NOT_ASSESSED: &str = "Class 4 and 5 structural variants: step 05 (AnnotSV) has no classification that can be shown, \
+so an empty list is not a negative result";
+
 /// Added unless step 51 (MoChA) assessed the sample.
 const MCA_NOT_ASSESSED: &str = "Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share \
 of the blood cells): step 51 (MoChA) did not assess this sample";
@@ -716,10 +721,27 @@ fn not_assessed(sections: &[Section], array: bool) -> Vec<&'static str> {
     if !vntyper_read {
         out.push(VNTYPER_NOT_ASSESSED);
     }
+    if let Some(Data::Json(d)) = sec("annotsv").and_then(|s| s.data.as_ref())
+        && super::no_result("annotsv", d).is_some()
+    {
+        out.push(ANNOTSV_NOT_ASSESSED);
+    }
     if !is(field("mosaic", "status"), "assessed") {
         out.push(MCA_NOT_ASSESSED);
     }
     out
+}
+
+/// Adds AnnotSV's entry to a saved summary's `not_assessed` list, where
+/// [`not_assessed`] puts it.
+pub(super) fn add_annotsv_not_assessed(list: &mut Vec<Value>) {
+    if !list.iter().any(|v| is(Some(v), ANNOTSV_NOT_ASSESSED)) {
+        let at = list
+            .iter()
+            .position(|v| is(Some(v), MCA_NOT_ASSESSED))
+            .unwrap_or(list.len());
+        list.insert(at, Value::Str(ANNOTSV_NOT_ASSESSED.into()));
+    }
 }
 
 /// True when `v` is the string `word`.

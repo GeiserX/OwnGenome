@@ -224,6 +224,8 @@ fn evidence(locus: Locus) -> DeletionInputs {
     DeletionInputs {
         annotsv: Ok((locus == Locus::Structural)
             .then(|| vec![deletion("chr1:45329162-45340893", "0/1", ".", "MUTYH")])),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(cn.map(|(n, change)| Step35 {
             intervals: Some(vec![
                 [
@@ -414,6 +416,8 @@ fn named_review_probes() {
     }
     let d = DeletionInputs {
         annotsv: Ok(Some(vec![deletion(DEL, "0/1", ".", "MUTYH")])),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     let (two, _, _) = trace(
@@ -436,6 +440,8 @@ fn named_review_probes() {
             deletion(DEL, "1|0", "18", "MUTYH"),
             deletion(DEL, "1|0", "19", "MUTYH"),
         ])),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     let (two, _, _) = trace(
@@ -707,6 +713,8 @@ fn a_btd_hypomorph_without_quality_stays_in_set_aside() {
     let hits: Result<HitRecords, String> = Ok((Floor::default(), vec![variant]));
     let evidence = DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     let card = Carrier::read(ASSETS, &hits, &evidence).unwrap().to_json();
@@ -741,6 +749,8 @@ fn witness_does_not_attach_to_another_row() {
     let hits: Result<HitRecords, String> = Ok((Floor::default(), rows.clone()));
     let evidence = DeletionInputs {
         annotsv: Ok(Some(vec![deletion(DEL, "1|0", "9", "MUTYH")])),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     };
     trace("witness_attachment", rows, &evidence, "MUTYH");
@@ -787,6 +797,8 @@ fn a_structural_row_names_the_condition_acmg_lists_its_gene_for() {
         clinical: None,
         deletions: &DeletionInputs {
             annotsv: Ok(Some(vec![sv])),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
             step35: Ok(None),
         },
     })
@@ -812,6 +824,8 @@ fn partial_structural_genotype_stays_for_review() {
             clinical: None,
             deletions: &DeletionInputs {
                 annotsv: Ok(Some(vec![sv])),
+                annotsv_unclassified: None,
+                annotsv_doubt: None,
                 step35: Ok(None),
             },
         })

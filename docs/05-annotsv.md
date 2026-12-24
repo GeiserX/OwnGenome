@@ -105,6 +105,32 @@ To annotate another SV VCF (for example Sniffles2 output), set `SV_VCF` to its h
 - `${GENOME_DIR}/${SAMPLE}/annotsv/${SAMPLE}_sv_class4_5.tsv` — the class 4 and 5 SVs: AnnotSV's header and each one's `full` row. The step finds `ACMG_class` and `Annotation_mode` by name. The command it used to print read columns 120 and 16, but AnnotSV leaves out the columns of annotation files a bundle lacks, so those numbers point at other columns on another bundle
 - `${GENOME_DIR}/${SAMPLE}/annotsv/${SAMPLE}_sv_class4_5_checked.tsv` — each class 4 and 5 SV with the checks below (`og sv postfilter`); its `ACMG_class` keeps AnnotSV's class, and `Review_status` names the calls the checks set aside
 - `${GENOME_DIR}/${SAMPLE}/annotsv/${SAMPLE}_annotsv_input.vcf` — the VCF AnnotSV read (see What AnnotSV reads)
+- `${GENOME_DIR}/${SAMPLE}/annotsv/${SAMPLE}_annotsv_status.tsv` — whether AnnotSV gave the SVs of that VCF a class (see [When SVs have no class](#when-svs-have-no-class))
+
+### When SVs have no class
+
+AnnotSV gives a class only to deletions and duplications of 50 bp or more. It annotates an insertion or an inversion without a class (`ACMG_class` NA) and leaves out a call under 50 bp. So an SV without a class is not a fault by itself, but it is not in the class 4-5 count either.
+
+`${SAMPLE}_annotsv_status.tsv` (`bin/annotsv-status`) holds a `status` and four counts: `input_svs`, `annotated_svs`, `unannotated_svs` and `classified_svs` (the `full` rows with a class 1 to 5).
+
+| `status` | Meaning | What the step and the reports say |
+|---|---|---|
+| `classified` | at least one SV has a class | the class 4-5 count, with the number of SVs that have no class when there are any |
+| `no_input` | the VCF holds no SV | 0 |
+| `unavailable` | the VCF holds SVs and none has a class | the class 4-5 screen is unavailable, not 0 |
+
+- With `unavailable`, step 05 leaves the checked table empty and does not print "AnnotSV complete". `og sv postfilter` refuses an empty class 4-5 table unless `--status` names a file that says `classified` or `no_input`.
+- The step and the Nextflow run log give counts only, with no sample name or file path.
+- The step deletes an earlier run's annotated table, class 4-5 tables and status before AnnotSV runs, so an old result never stands in for a missing one, also when a later check fails.
+- The genome chart says how many SVs have no class under its drawing and in its JSON (`limits`). The secondary-findings card says it beside its class 4/5 SV count, and the two-hit check lists those SVs as evidence not read.
+- When the screen is unavailable, `not_assessed` in `summary.json` names it, and `og lookup` lists the section as not read.
+
+**A run from before the status file.** The summary works the status out from the `_annotsv_input.vcf` and `_sv_annotated.tsv` that the run kept:
+
+- A class 4-5 table with rows is always shown. If the files do not fit together (AnnotSV's table is older than its input, or is missing), `annotsv_status` is `unverified` and `table_note` says that the table may be from an earlier run. The live findings of these rows and `og lookup` say it too, and none of them is a result to act on.
+- An empty class 4-5 table is 0 only when the run's AnnotSV table shows classes. Otherwise the screen is unavailable, also for a table with only a header: the old `og sv postfilter` wrote that header when AnnotSV wrote no table.
+- In a folder that the Nextflow pipeline published (it holds the ANNOTSV `versions.yml`), file times are not compared, because one task wrote all the files.
+- A summary saved with a class 4-5 count of 0, no row and no SV set aside shows the screen as unavailable until it is collected again (`og summary collect`): its 0 cannot tell no class 4-5 SV from no classification.
 
 ## Class 4 and 5 checks
 

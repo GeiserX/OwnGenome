@@ -20,7 +20,7 @@ include { MANTA          } from '../modules/local/manta/main'
 include { DELLY; DELLY_BCF2VCF } from '../modules/local/delly/main'
 include { CNVPYTOR; CNVPYTOR_VCF } from '../modules/local/cnvpytor/main'
 include { DUPHOLD; DUPHOLD_FILTER } from '../modules/local/duphold/main'
-include { ANNOTSV        } from '../modules/local/annotsv/main'
+include { ANNOTSV; annotsv_status_lines } from '../modules/local/annotsv/main'
 include { SURVIVOR_PREP; SURVIVOR_MERGE; SURVIVOR_SORT } from '../modules/local/survivor_merge/main'
 include { selected_tools } from './exome'
 
@@ -119,6 +119,7 @@ workflow SV {
     ch_annotsv_raw     = Channel.empty()
     ch_annotsv_tsv     = Channel.empty()
     ch_annotsv_checked = Channel.empty()   // [meta, <id>_sv_class4_5_checked.tsv]
+    ch_annotsv_status  = Channel.empty()   // [meta, <id>_annotsv_status.tsv]
     def exome_sv = params.model_type == 'WES'
     if (tools.contains('annotsv') && !exome_sv && !tools.contains('duphold')) {
         error "Tool 'annotsv' requires 'duphold' (and 'manta') output — add both to --tools or remove 'annotsv'."
@@ -146,6 +147,9 @@ workflow SV {
         ch_annotsv_raw     = ANNOTSV.out.input_vcf
         ch_annotsv_tsv     = ANNOTSV.out.annotated_tsv
         ch_annotsv_checked = ANNOTSV.out.class4_5_checked
+        ch_annotsv_status  = ANNOTSV.out.status
+        // No classification, or only a part, goes to the run log too.
+        ANNOTSV.out.status.subscribe { meta, f -> annotsv_status_lines(f).each { line -> log.warn line } }
         ch_versions    = ch_versions.mix(ANNOTSV.out.versions)
     }
 
@@ -187,6 +191,7 @@ workflow SV {
     annotsv_input    = ch_annotsv_raw
     annotsv_tsv      = ch_annotsv_tsv
     annotsv_class4_5 = ch_annotsv_checked   // [meta, <id>_sv_class4_5_checked.tsv]
+    annotsv_status   = ch_annotsv_status    // [meta, <id>_annotsv_status.tsv]
     merged_sv        = ch_merged_sv
     versions         = ch_versions
 }

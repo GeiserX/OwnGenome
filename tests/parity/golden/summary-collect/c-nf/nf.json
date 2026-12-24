@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-21 22:58 UTC",
+ "generated_utc": "2026-12-24 00:23 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -416,7 +416,7 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "count": 0,
+    "count": null,
     "rows": [],
     "downgraded": [],
     "consensus": "sv_merged/S_sv_consensus.vcf.gz",
@@ -424,7 +424,8 @@
     "single_caller": 0,
     "exon_edge": 0,
     "exon_edge_checked": true,
-    "common": 0
+    "common": 0,
+    "unavailable": "AnnotSV produced no classification table"
    }
   },
   "expansions": {

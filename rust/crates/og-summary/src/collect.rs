@@ -629,5 +629,32 @@ fn read_optional(index: &FolderIndex, p: &Path) -> Result<Option<String>, String
     crate::read_text(p).map(Some)
 }
 
+/// Why a section that ran has no result to read, from its `data`: the step
+/// wrote its file, and the file says that it could not assess the sample. Its
+/// state is `ok`, so a reader that looks at the state alone takes its empty
+/// list for a negative result. Every section says it in one of these ways:
+/// `unavailable` with the reason, a `status` that is no reading, or a `call`
+/// of `not_estimated`. AnnotSV's saved zero without a status is
+/// [`group_c::annotsv_unavailable`]'s.
+pub fn no_result(key: &str, data: &pycompat::json::Value) -> Option<String> {
+    use pycompat::json::Value;
+    if key == "annotsv" {
+        return group_c::annotsv_unavailable(data);
+    }
+    let Value::Object(m) = data else { return None };
+    if let Some(Value::Str(why)) = m.get("unavailable")
+        && !why.is_empty()
+    {
+        return Some(why.clone());
+    }
+    match (m.get("status"), m.get("call")) {
+        (Some(Value::Str(x)), _) if matches!(x.as_str(), "not assessed" | "too little depth") => {
+            Some(x.clone())
+        }
+        (_, Some(Value::Str(x))) if x == "not_estimated" => Some("not estimated".to_owned()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;

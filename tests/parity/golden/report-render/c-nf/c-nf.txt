@@ -37,8 +37,7 @@
 
 ## Structural Variants, Class 4 and 5 (AnnotSV)
 ---
-  Class 4-5 SVs: 0. This does not rule out a disease-causing deletion or duplication.
-  docs/accuracy.md shows how many structural variants of all types Manta found in a reference sample.
+  Class 4-5 SVs: unavailable (AnnotSV produced no classification table)
 
 ## Mobile Element Insertions (step 50)
 ---
@@ -298,6 +297,7 @@
   - HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count (short reads) nor step 35b (Paraphase, PacBio HiFi) made a call
   - CYP21A2 30 kb deletion and gene conversions (congenital adrenal hyperplasia): neither step 35 (Parascopy, short reads, opt-in) nor step 35b (Paraphase, PacBio HiFi) made a usable call
   - MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them
+  - Class 4 and 5 structural variants: step 05 (AnnotSV) has no classification that can be shown, so an empty list is not a negative result
   - Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share of the blood cells): step 51 (MoChA) did not assess this sample
 
 ================================================================================

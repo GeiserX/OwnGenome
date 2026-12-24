@@ -380,9 +380,19 @@ impl LookupSummary {
                 "secondary findings are off. Generate a filtered summary first.",
             ));
         }
+        hide_secondary |= is_filtered;
+        // An older filtered summary can still hold an SV row withheld today.
+        let data = data.map(|s| {
+            s.map(|mut v| {
+                if hide_secondary {
+                    og_summary::collect::group_c::prune_saved_annotsv(&mut v);
+                }
+                v
+            })
+        });
         Ok(Self {
             data,
-            hide_secondary: hide_secondary || is_filtered,
+            hide_secondary,
         })
     }
 }

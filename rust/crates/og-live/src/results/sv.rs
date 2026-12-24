@@ -162,10 +162,29 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ),
             );
             out.fact("Consensus SVs (2+ callers)", cell(val(sv, "consensus")));
-            out.fact("AnnotSV class 4 and 5", cell(val(a, "count")));
-            // Only AnnotSV can add a finding here: without its result the
-            // person page must not name this card as assessed (person.js).
-            if !summary.section("annotsv").state.ran() {
+            let annotsv_data = D::new(a, "sections.annotsv.data");
+            let none = annotsv::unavailable(&annotsv_data)?;
+            // The SVs AnnotSV left without a class are not in that count,
+            // and a table may be from an earlier run: the card says so, as
+            // both reports do. With no count there is nothing to qualify.
+            if none.is_none() {
+                out.lines.extend(annotsv::unclassified_line(&annotsv_data));
+                if let Some(note) = annotsv_data.opt("table_note")? {
+                    out.lines.push(note.text()?);
+                }
+            }
+            let unclassified = none.is_some();
+            out.fact(
+                "AnnotSV class 4 and 5",
+                match none {
+                    Some(why) => format!("unavailable ({why})"),
+                    None => cell(val(a, "count")),
+                },
+            );
+            // Only AnnotSV can add a finding here: without its result, or
+            // with one that gives no class, the person page must not name
+            // this card as assessed (person.js).
+            if !summary.section("annotsv").state.ran() || unclassified {
                 out.extra(
                     "unassessed",
                     s("called, not classified (AnnotSV has no result)"),
@@ -642,7 +661,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 }
 
 pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
-    for x in rows(val(data(summary, "annotsv"), "rows")) {
+    let annotsv = data(summary, "annotsv");
+    // The rows may be from an earlier run (group_c::annotsv_screen): each
+    // finding says so, and none of them is a result to act on yet.
+    let doubt = str_val(val(annotsv, "table_note"));
+    for x in rows(val(annotsv, "rows")) {
         add_row(found, "structural-variants", Level::Act, || {
             object_row(x)?;
             let genes = array(x, "genes")?;
@@ -690,7 +713,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // is unconfirmed, so the finding is a possible one to review.
             let support = annotsv_support(summary, &D::new(x, "AnnotSV row"))?;
             let confirmed = num(get(x, "support")).is_some_and(|n| n >= 2.0);
-            let (title, said) = if confirmed {
+            let (title, mut said) = if confirmed {
                 (
                     format!("{title_kind} over {summary_genes}{size}"),
                     format!(
@@ -707,9 +730,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     ),
                 )
             };
+            if !doubt.is_empty() {
+                said += &format!(" {doubt}.");
+            }
             let class_five = text(class) == "5" && !depth_only;
             let mut finding = Finding::new(
-                if class_five && confirmed {
+                if class_five && confirmed && doubt.is_empty() {
                     Level::Act
                 } else {
                     Level::Review
@@ -1549,6 +1575,35 @@ mod tests {
             "{}",
             found[2].title
         );
+    }
+
+    /// Rows of a table that may be from an earlier run: each finding says it
+    /// and none is a result to act on, while a class 5 one stays closed with
+    /// the act results. Control: the same rows without the note.
+    #[test]
+    fn an_sv_finding_of_a_table_in_doubt_says_so_and_is_not_an_act_result() {
+        let found = |note: &str| {
+            findings_of(&parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 2, "consensus": true, "rows": [
+                {{"type": "DEL", "sv": "chr1:1000-5000", "acmg_class": "5", "length": -4000,
+                 "genes": ["G1"], "caller": "manta", "support": 2,
+                 "support_callers": ["manta", "delly"], "gt": "0/1"}},
+                {{"type": "DEL", "sv": "chr1:6000-10000", "acmg_class": "4", "length": -4000,
+                 "genes": ["G1"], "caller": "manta", "support": 1, "gt": "0/1"}}]{note}}}}}"#
+            )))
+        };
+        let note = "AnnotSV's table is older than its input, so the class 4-5 table may be \
+                    from an earlier run";
+        let doubted = found(&format!(r#", "table_note": "{note}""#));
+        assert_eq!(doubted.len(), 2);
+        for f in &doubted {
+            assert_eq!(f.level, Level::Review);
+            assert!(f.text.ends_with(&format!(" {note}.")), "{}", f.text);
+        }
+        assert!(doubted[0].closes_with_act() && !doubted[1].closes_with_act());
+        let plain = found("");
+        assert_eq!(plain[0].level, Level::Act);
+        assert!(plain.iter().all(|f| !f.text.contains("earlier run")));
     }
 
     /// A legacy row (no per-record evidence, no "no frequency data" marker)
@@ -2759,5 +2814,141 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// AnnotSV produced no classification: the live card says unavailable,
+    /// not "." or 0, and makes no finding and no attention flag.
+    #[test]
+    fn live_sv_card_says_an_absent_classification_is_unavailable() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": null, "consensus": null, "rows": [], "downgraded": [],
+            "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+            "annotsv_status": "unavailable", "input_svs": 12, "unannotated_svs": 12,
+            "unavailable": "AnnotSV gave a class to 0 of 12 SVs; AnnotSV gives a class only to deletions and duplications of 50 bp or more"}}"#,
+        );
+        let shown = card("structural-variants", &summary).unwrap();
+        assert!(
+            shown.facts.contains(&strings([
+                "AnnotSV class 4 and 5",
+                "unavailable (AnnotSV gave a class to 0 of 12 SVs; AnnotSV gives a class only to deletions and duplications of 50 bp or more)"
+            ])),
+            "{:?}",
+            shown.facts
+        );
+        // No count, so nothing is "not in this count".
+        assert!(
+            !shown.lines.iter().any(|l| l.contains("not in this count")),
+            "{:?}",
+            shown.lines
+        );
+        assert!(!shown.attention);
+        assert!(findings_of(&summary).is_empty());
+    }
+
+    /// A summary saved before the collector kept AnnotSV's status: the live
+    /// card says unavailable with the reason, not 0, as the headline and
+    /// both reports do. Control: the same zero with AnnotSV's status that it
+    /// classified every SV is a 0.
+    #[test]
+    fn live_sv_card_says_a_saved_zero_without_a_status_is_unavailable() {
+        let data = |status: &str| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 0, "rows": [], "downgraded": [],
+                "consensus": "sv_merged/S_sv_consensus.vcf.gz", "consensus_note": null,
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0{status}}}}}"#
+            ))
+        };
+        let saved = data("");
+        let shown = card("structural-variants", &saved).unwrap();
+        let why = format!(
+            "unavailable ({})",
+            og_summary::collect::group_c::SAVED_WITHOUT_STATUS
+        );
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["AnnotSV class 4 and 5", why.as_str()])),
+            "{:?}",
+            shown.facts
+        );
+        assert!(!shown.attention);
+        assert!(findings_of(&saved).is_empty());
+        let classified = data(
+            r#", "annotsv_status": "classified", "input_svs": 3, "unannotated_svs": 0, "classified_svs": 3"#,
+        );
+        let shown = card("structural-variants", &classified).unwrap();
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["AnnotSV class 4 and 5", "0"])),
+            "{:?}",
+            shown.facts
+        );
+    }
+
+    /// AnnotSV classified the SVs but left some without a class: those are
+    /// not in the class 4-5 count, and the live card says how many, as both
+    /// reports do; none left, no line.
+    #[test]
+    fn live_sv_card_says_how_many_svs_annotsv_left_unannotated() {
+        let data = |left: u32| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 0, "consensus": null, "rows": [], "downgraded": [],
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+                "annotsv_status": "classified", "input_svs": 12, "unannotated_svs": {left},
+                "unavailable": null}}}}"#
+            ))
+        };
+        let shown = card("structural-variants", &data(2)).unwrap();
+        assert!(
+            shown.lines.contains(
+                &"AnnotSV left 2 of 12 SVs unannotated, with no class: not in this count"
+                    .to_owned()
+            ),
+            "{:?}",
+            shown.lines
+        );
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["AnnotSV class 4 and 5", "0"]))
+        );
+        let none = card("structural-variants", &data(0)).unwrap();
+        assert!(
+            !none.lines.iter().any(|l| l.contains("unannotated")),
+            "{:?}",
+            none.lines
+        );
+    }
+
+    /// SVs AnnotSV annotated without a class (ACMG_class NA) are not in the
+    /// class 4-5 count either: the live card counts them with the ones it
+    /// left out, as both reports do; every SV with a class, no line.
+    #[test]
+    fn live_sv_card_counts_svs_annotated_without_a_class() {
+        let data = |classified: u32| {
+            parse(&format!(
+                r#""annotsv": {{"state": "ok", "data": {{"count": 0, "consensus": null, "rows": [], "downgraded": [],
+                "single_caller": 0, "exon_edge": 0, "exon_edge_checked": true, "common": 0,
+                "annotsv_status": "classified", "input_svs": 5, "unannotated_svs": 1,
+                "classified_svs": {classified}, "unavailable": null}}}}"#
+            ))
+        };
+        let shown = card("structural-variants", &data(2)).unwrap();
+        assert!(
+            shown.lines.contains(
+                &"AnnotSV gave no class to 3 of 5 SVs (2 annotated without a class, 1 unannotated): \
+                  not in this count"
+                    .to_owned()
+            ),
+            "{:?}",
+            shown.lines
+        );
+        let all = card("structural-variants", &data(5)).unwrap();
+        assert!(
+            !all.lines.iter().any(|l| l.contains("no class")),
+            "{:?}",
+            all.lines
+        );
     }
 }
