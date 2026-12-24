@@ -63,8 +63,9 @@
 #   Set GLNEXUS_PRESET for step 38 to DeepVariantWES for verified exome or targeted capture gVCFs, or
 #   DeepVariantWGS for verified WGS gVCFs. The model of this sample cannot tell what the other members used.
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
-#   failed (logs/run_status.tsv). Results are published by hard link when work/ and GENOME_DIR share a filesystem,
-#   you passed no -w, -c or --publish_dir_mode, and you run as root or Linux's fs.protected_hardlinks is 0. Every
+#   failed (logs/run_status.tsv). Results are copied from work/. Only the aligned BAM and CRAM are published by hard link,
+#   when work/ and GENOME_DIR share a filesystem, you passed no -w, -c, --publish_dir_mode or --publish_bam_mode, and
+#   you run as root or Linux's fs.protected_hardlinks is 0. Every
 #   published file is yours (tasks run as you; CNVPYTOR and MITO_VARIANTS, which run as root, give their work files back), but this
 #   condition is kept as it was.
 # logs/run_status.tsv keeps this command with its switches: bin/og recheck --rerun replays it when a newer
@@ -622,7 +623,7 @@ fi
 # A run that aligns writes aligned/<s>_sorted.bam, and one that calls writes vcf/<s>.vcf.gz and <s>.g.vcf.gz, over any file
 # of that name. made_here FILE: true only with proof that an OwnGenome run made this very file. For a VCF or gVCF that is
 # its sha256 in the pair record of the calling step, beside it or in that task's folder in work/. For a BAM it is the
-# alignment task's own copy in work/, the same bytes, last written while the task ran: published files are hard links, so
+# alignment task's own copy in work/, the same bytes, last written while the task ran: a published BAM can be a hard link, so
 # a cp over one changes the copy in work/ too. The folder, the name and a file beside it prove nothing.
 in_pair_record() {
   local n=5; [ "${1##*/}" != "${SAMPLE}.g.vcf.gz" ] || n=7
@@ -660,8 +661,8 @@ half_copied() {
   done < <(find "$WD" -type f -name "${f##*/}" 2>/dev/null)
   return 1
 }
-# run_again FILE: the task in work/ that made a file of this name, and whose copy is this very file, runs again. Published
-# files are hard links (or symlinks), so what was written over this one is in the task's folder too, and a task from the
+# run_again FILE: the task in work/ that made a file of this name, and whose copy is this very file, runs again. A published
+# file can be a hard link (or a symlink). Then what was written over this one is in the task's folder too, and a task from the
 # cache would publish it again. Nextflow takes no task from the cache without its .exitcode and gives it a new folder, so
 # that small file gets another name. No data file is changed or removed.
 run_again() {
@@ -973,19 +974,21 @@ if [ -n "$EX" ]; then
   NF+=(-c "$EXC"); echo "[Resources] the container engine has less than this host: Nextflow books at most ${XCS} and ${XMS} (${EXC})"
   [ "$XC" = "$NC" ] && [ "$XM" = "$M" ] || echo "[Resources] the pool follows a task cap you set above the engine's ${NC} CPUs and ${M} GB, or one not in whole CPUs or GB: a task can then be killed inside the engine (exit 137)"
 else rm -f "$EXC"; fi
-# Publish by hard link when it is sure to work: the BAM and every other output are then stored once, not twice.
+# Publish the BAM and the CRAM by hard link when it is sure to work: the BAM is then stored once, not twice. Every other
+# result is a copy: many steps run by hand write over their results, and through a link that changes the task's file in
+# work/, which -resume would then take for the pipeline's own. Steps 02, 02a, 02b and 34 put a new BAM or CRAM in place.
 # Nextflow does not fall back to a copy when a link fails; the run stops. The docker profile runs tasks as you, and
 # CNVPYTOR and MITO_VARIANTS (which run as root) give their work files back to you when their scripts end, so every
 # published file is yours. Linux lets another user link a file it does not own only when fs.protected_hardlinks is 0;
 # the condition from when tasks ran as root is kept as it was: root or protected_hardlinks 0, and a probe link from
 # work/ to GENOME_DIR that works.
 # The probe only sees the default work/: with -w, -work-dir, NXF_WORK, or a -c/-config that may set workDir, keep the copy.
-if [[ " $* " != *" --publish_dir_mode"* && " $* " != *" -w "* && " $* " != *" -work-dir"* && " $* " != *" -c "* \
+if [[ " $* " != *" --publish_dir_mode"* && " $* " != *" --publish_bam_mode"* && " $* " != *" -w "* && " $* " != *" -work-dir"* && " $* " != *" -c "* \
    && " $* " != *" -config "* ]] && [ -z "${NXF_WORK:-}" ] \
    && { [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; }; then
   LP="${S}/nextflow/work/.pgp-link-probe.$$"
   mkdir -p "${S}/nextflow/work" && : > "$LP" && ln "$LP" "${S}/.pgp-link-probe.$$" 2>/dev/null && ln "$LP" "${G}/.pgp-link-probe.$$" 2>/dev/null \
-    && NF+=(--publish_dir_mode link)
+    && NF+=(--publish_bam_mode link)
   rm -f "$LP" "${S}/.pgp-link-probe.$$" "${G}/.pgp-link-probe.$$"
 fi
 if on SKIP_TRIM; then NF+=(--skip_trim true); fi
@@ -1113,9 +1116,11 @@ nflog_id() { stat -c '%i %s %Y' "$1" 2>/dev/null || stat -f '%i %z %m' "$1" 2>/d
 # A copied result has its work file's mode. New tasks set it (nextflow.config); a cached task of an earlier version does not. Links are skipped: the file behind one can be yours.
 # Only this user's files in the folders of tasks are changed (two hex characters, then 30, with Nextflow's script inside): -w can be a folder with other files in it.
 # As in Nextflow, the last --publish_dir_mode counts. A task's file that an earlier run published by link is one file with
-# the result: it is replaced by a private copy with the same time, so -resume still knows it and the other link keeps its
-# rights. An aligned BAM or CRAM in the results gets no copy (Nextflow does not publish it again while size and time are the
-# same) and is never changed, because it can be your own file: a warning says how to close it.
+# the result, and Nextflow does not publish it again over itself: a step run by hand that writes over the result would
+# change work/ too. So the task's file is replaced by a private copy, whatever its rights, with the same time: -resume still
+# knows it and the other link keeps its rights. An aligned BAM or CRAM in the results gets no copy (Nextflow does not
+# publish it again while size and time are the same) and is never changed, because it can be your own file: a warning says
+# how to close it when others can read it.
 mode=copy prev=""
 for a in ${NF[@]+"${NF[@]}"} ${NFO[@]+"${NFO[@]}"}; do
   case "$a" in --publish_dir_mode=*) mode=${a#*=} ;; esac
@@ -1141,14 +1146,14 @@ if [[ "$mode" != *link ]]; then
     while IFS= read -r -d '' f; do
       i=$(inode "$f"); [ -n "$i" ] || continue
       if [ -n "${whole[$i]+x}" ]; then
-        [ -z "${whole[$i]}" ] || printf 'WARNING: the rights of %s let other users read it. Nothing was changed. To close it: chmod go-rwx %q\n' "${whole[$i]}" "${whole[$i]}" >&2
+        [ -z "${whole[$i]}" ] || [ -z "$(find "$f" "(" -perm -040 -o -perm -004 ")")" ] || printf 'WARNING: the rights of %s let other users read it. Nothing was changed. To close it: chmod go-rwx %q\n' "${whole[$i]}" "${whole[$i]}" >&2
         whole[$i]=""; continue
       fi
       [ -n "${linked[$i]:-}" ] || continue
       t=""
       { t=$(mktemp "${d}/.private-copy.XXXXXXXX") && cp -p "$f" "$t" && chmod go-rwx "$t" && mv -f "$t" "$f"; } \
-        || { [ -z "$t" ] || rm -f "$t"; echo "WARNING: could not make a private copy of ${f}: its result keeps the rights it has now" >&2; }
-    done < <(find "$d" -user "$(id -u)" -type f -links +1 "(" -perm -040 -o -perm -004 ")" -print0 2>/dev/null)
+        || { [ -z "$t" ] || rm -f "$t"; echo "WARNING: could not make a private copy of ${f}: its result stays one file with it, with the rights it has now" >&2; }
+    done < <(find "$d" -user "$(id -u)" -type f -links +1 -print0 2>/dev/null)
   done
 fi
 # -ansi-log false: Nextflow is in the background of the terminal (run_nextflow gives it its own process group). Its

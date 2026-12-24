@@ -37,6 +37,12 @@
                     "default": "copy",
                     "enum": ["symlink", "rellink", "link", "copy", "copyNoFollow", "move"],
                     "fa_icon": "fas fa-copy"
+                },
+                "publish_bam_mode": {
+                    "type": "string",
+                    "description": "The same for the aligned BAM and CRAM alone. Default: as publish_dir_mode. run-all.sh sets link when it can, so the BAM is stored once; every other result is copied.",
+                    "enum": ["symlink", "rellink", "link", "copy", "copyNoFollow", "move"],
+                    "fa_icon": "fas fa-copy"
                 }
             }
         },

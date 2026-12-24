@@ -23,7 +23,7 @@ process CRAM_ARCHIVE {
     label 'process_medium'
 
     // The CRAM is tens of GB: as for the BAM in modules/local/align_minimap2/main.nf
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: 'standard', pattern: '*.cram'
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, overwrite: 'standard', pattern: '*.cram'
     publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: true,
         saveAs: { f -> f.endsWith('.cram') ? null : f }
 

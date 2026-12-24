@@ -12,7 +12,7 @@
 #                  and any other vcf_*/ VCF run-all.sh counts
 #   ALIGN_DIR run  its BAM replaces the plain run's samplesheet row
 #   plain again    back to aligned/: a kept row names this call's BAM only
-#   publish mode   --publish_dir_mode link for root (a fake `id`) when a
+#   publish mode   --publish_bam_mode link for root (a fake `id`) when a
 #                  hard link from the work directory to GENOME_DIR works;
 #                  copy (no flag) when ln fails, when -w names another work
 #                  directory or -c/-config a config that may, for a user who is not root where
@@ -72,7 +72,7 @@ grep -qE $'^step\t04b\t(ok|failed)$' "${G}/sample1/logs/run_status.tsv" || fail 
 run_expect 0 plain2 env TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
 [ "$(row)" = "sample1,,,${A},${A}.bai,,,male" ] || fail "the ALIGN_DIR run's row was kept without ALIGN_DIR: $(row)"
 
-# The publish mode. A fake `id` makes run-all.sh run as root, who may link any
+# The publish mode of the BAM and the CRAM; the other results are always copied. A fake `id` makes run-all.sh run as root, who may link any
 # file; an ln that fails stands for work/ on another filesystem.
 mkdir -p "${CASE_WORK}/root" "${CASE_WORK}/noln"
 printf '#!/bin/sh\n[ "$1" != -u ] || { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n' > "${CASE_WORK}/root/id"
@@ -80,23 +80,27 @@ printf '#!/bin/sh\necho "ln: failed to create hard link: Invalid cross-device li
 chmod +x "${CASE_WORK}/root/id" "${CASE_WORK}/noln/ln"
 ROOTPATH="${CASE_WORK}/root:${PATH}"
 run_expect 0 linkroot env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male
-has_args --publish_dir_mode link
+has_args --publish_bam_mode link
+lacks_arg --publish_dir_mode "for the other results, which a step run by hand can write over"
 run_expect 0 crossdev env TOOLS=pharmcat PATH="${CASE_WORK}/noln:${ROOTPATH}" "${SCRIPTS}/run-all.sh" sample1 male
-lacks_arg --publish_dir_mode "when ln fails"
+lacks_arg --publish_bam_mode "when ln fails"
 run_expect 0 otherwork env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male -w "${CASE_WORK}/elsewhere"
-lacks_arg --publish_dir_mode "with -w"
+lacks_arg --publish_bam_mode "with -w"
+run_expect 0 envwork env TOOLS=pharmcat NXF_WORK="${CASE_WORK}/elsewhere" PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male
+lacks_arg --publish_bam_mode "with NXF_WORK"
 # A config given with -c can set workDir elsewhere, where the probe cannot look
 printf 'workDir = "%s"\n' "${CASE_WORK}/elsewhere" > "${CASE_WORK}/user.config"
 for c in -c -config; do
   run_expect 0 "otherconfig${c}" env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male "$c" "${CASE_WORK}/user.config"
-  lacks_arg --publish_dir_mode "with ${c}"
+  lacks_arg --publish_bam_mode "with ${c}"
 done
 run_expect 0 usermode env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male --publish_dir_mode copy
 has_args --publish_dir_mode copy
+lacks_arg --publish_bam_mode "with a --publish_dir_mode of the user"
 [ "$(grep -o ' --publish_dir_mode ' <<<"$(last)" | wc -l)" -eq 1 ] || fail "--publish_dir_mode passed twice: $(last)"
 if [ "$(id -u)" -ne 0 ] && [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ]; then
   run_expect 0 protected env TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
-  lacks_arg --publish_dir_mode "for a user who is not root, with fs.protected_hardlinks 1"
+  lacks_arg --publish_bam_mode "for a user who is not root, with fs.protected_hardlinks 1"
 else
   echo "(not checked here: this host is not a non-root user with fs.protected_hardlinks 1)"
 fi

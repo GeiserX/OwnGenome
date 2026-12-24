@@ -79,8 +79,10 @@ process ALIGN_MINIMAP2 {
 
     // The BAM is 80-120 GB at 30X: a copy with the task's own size and time
     // stays in place, so a -resume does not write it again. Everything small
-    // is always replaced.
-    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: 'standard', pattern: '*.bam'
+    // is always replaced. run-all.sh links it (publish_bam_mode) and copies the
+    // rest: the steps run by hand replace a BAM or a CRAM by a new file, but
+    // write over other results, and through a link into work/ too.
+    publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_bam_mode ?: params.publish_dir_mode, overwrite: 'standard', pattern: '*.bam'
     publishDir { "${params.outdir}/${meta.id}/aligned" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*.{bai,yml}'
     publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode, overwrite: true, pattern: '*_read_count.tsv'
 
