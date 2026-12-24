@@ -650,7 +650,9 @@ fn acmg_phenotype(gene: &str) -> Option<&'static str> {
 }
 
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
-    use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
+    use og_summary::collect::cpsr::{
+        classifications_disagree, is_pathogenic_class, is_recessive_only,
+    };
 
     const COMPARE_CLASSES: &str = "Compare the classifications before drawing a conclusion.";
 
@@ -665,7 +667,11 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     let disagreement = classifications_disagree(clinvar, cpsr)
         || classifications_disagree(clinvar, final_class)
         || classifications_disagree(cpsr, final_class);
-    let recessive = str_val(val(row, "inheritance")).eq_ignore_ascii_case("AR");
+    let recessive = is_recessive_only(
+        str_val(gene),
+        str_val(variant),
+        str_val(val(row, "inheritance")),
+    );
     let heterozygous = matches!(
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0"
@@ -1475,6 +1481,67 @@ mod tests {
             "{}",
             other.text
         );
+    }
+
+    /// CPSR writes "AR" for its X-linked genes too, and one copy of NBN has a
+    /// reported cancer risk: neither is a carrier finding.
+    #[test]
+    fn a_cpsr_ar_mark_on_x_or_in_a_one_copy_risk_gene_is_no_carrier_finding() {
+        let summary = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[
+              {"gene":"GLA","variant":"X:101398034 C>T","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"het","inheritance":"AR"},
+              {"gene":"NBN","variant":"8:89971213 T>C","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"het","inheritance":"AR"}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        for (f, gene) in found.iter().zip(["GLA", "NBN"]) {
+            assert_eq!(f.title, format!("CPSR P/LP variant ({gene})"));
+            assert_eq!(f.level, Level::Review, "{gene}");
+            assert!(!f.text.contains("carrier"), "{}", f.text);
+        }
+    }
+
+    /// The card names each P/LP row, so every such row, a carrier one too,
+    /// keeps a child's page closed, and each line has the tag of its result.
+    #[test]
+    fn each_cpsr_row_the_card_names_closes_a_childs_page() {
+        for (gene, variant, level) in [
+            ("MUTYH", "1:45331556 C>T", "carrier"),
+            ("GLA", "X:101398034 C>T", "review"),
+        ] {
+            let summary = pycompat::json::loads(&format!(
+                r#"{{"databases":{{}},"sections":{{"cpsr":{{"state":"ok","data":{{"call_floor_dp":10,"low_confidence":0,"classification":{{"Pathogenic":1}},
+                   "classification_column":"CLASSIFICATION","plp":[{{"gene":"{gene}","variant":"{variant}",
+                   "final":"Pathogenic","clinvar":"Pathogenic","cpsr":"Pathogenic","authority":"ClinVar",
+                   "genotype":"het","inheritance":"AR","dp":30,"low_confidence":false}}]}}}}}}}}"#
+            ))
+            .unwrap();
+            let overview = crate::results::overview(&summary).unwrap();
+            assert_eq!(val(&overview, "act_gate_count"), &Value::Int(1), "{gene}");
+            let doc = crate::results::build("S", &summary, None).unwrap();
+            let found = list(val(&doc, "findings"));
+            assert_eq!(found.len(), 1, "{gene}");
+            assert_eq!(str_val(val(&found[0], "level")), level);
+            assert_eq!(val(&found[0], "close_with_act"), &Value::Bool(true));
+            let card = list(val(&doc, "chapters"))
+                .iter()
+                .flat_map(|c| list(val(c, "sections")))
+                .find(|c| str_val(val(c, "id")) == "cpsr")
+                .unwrap();
+            let named: Vec<usize> = list(val(card, "lines"))
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| str_val(l).contains(gene))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(named.len(), 1, "{gene}: {card:?}");
+            let tags = list(val(val(val(&doc, "veil"), "lines"), "cpsr"));
+            assert_eq!(&tags[named[0]], val(&found[0], "id"), "{gene}");
+        }
     }
 
     #[test]

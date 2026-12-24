@@ -1109,6 +1109,61 @@ fn a_demoted_cpsr_finding_stays_closed_with_act() {
     );
 }
 
+/// The CPSR card of the reports names gene, variant and genotype. No answer
+/// carries those lines, and a carrier row, an X-linked row and a row in a
+/// gene with a one-copy risk are each closed with `act`. MUTYH is also closed
+/// with `sensitive`, and the two ACMG SF genes (MUTYH, GLA) while secondary
+/// findings are off or unknown.
+#[test]
+fn a_cpsr_row_the_card_names_leaves_no_trace_while_closed() {
+    let both = [Kind::Act, Kind::Sensitive];
+    let without = summary(&["CFTR"], &[]);
+    for (gene, variant) in [
+        ("MUTYH", "1:45331556 C>T"),
+        ("GLA", "X:101398034 C>T"),
+        ("NBN", "8:89971213 T>C"),
+    ] {
+        let mut with = summary(&["CFTR"], &["APC"]);
+        let row = &mut with["sections"]["cpsr"]["data"]["plp"][0];
+        for (key, value) in [
+            ("gene", gene),
+            ("variant", variant),
+            ("final", "Pathogenic"),
+            ("clinvar", "Pathogenic"),
+            ("cpsr", "Pathogenic"),
+            ("genotype", "het"),
+            ("inheritance", "AR"),
+        ] {
+            row[key] = json!(value);
+        }
+        let pair = |tag: &str, command: &str, open: &[Kind]| {
+            let a = genome(&format!("cpsr-card-{gene}-{tag}-a"), &without, command);
+            let b = genome(&format!("cpsr-card-{gene}-{tag}-b"), &with, command);
+            (answers(&server(&a, open)), answers(&server(&b, open)))
+        };
+        let (a, b) = pair("act", SHOWN, &[Kind::Sensitive]);
+        assert_eq!(a, b, "{gene}: act closed");
+        let (a, b) = pair("none", SHOWN, &[]);
+        assert_eq!(a, b, "{gene}: act and sensitive closed");
+        if gene == "MUTYH" {
+            let (a, b) = pair("sensitive", SHOWN, &[Kind::Act]);
+            assert_eq!(a, b, "{gene}: sensitive closed");
+        }
+        if gene != "NBN" {
+            let (a, b) = pair("sf-off", OPTED_OUT, &both);
+            assert_eq!(a, b, "{gene}: secondary findings off");
+            let (a, b) = pair("sf-unknown", "", &both);
+            assert_eq!(a, b, "{gene}: secondary findings unknown");
+        }
+        // Control: opened, the finding is there, and still no card line.
+        let (a, b) = pair("open", SHOWN, &both);
+        assert_ne!(a, b, "{gene}: control");
+        let open = b.join("\n");
+        assert!(open.contains(gene), "{gene}: control: {open}");
+        assert!(!open.contains("Final P/LP rows"), "{gene}: {open}");
+    }
+}
+
 #[test]
 fn a_filtered_repeat_flag_stays_closed_with_act() {
     // A DMPK full-mutation flag on a call ExpansionHunter did not pass
