@@ -962,3 +962,61 @@ fn stale_sample_qc_does_not_supply_declared_sex() {
     };
     assert_eq!(qc_declared(&[section]), None);
 }
+
+/// The capture's regions file turns into a link out of the sample folder
+/// and back, again and again, while the coverage section is read: the
+/// outside file never sets the mean depth.
+#[cfg(unix)]
+#[test]
+fn a_regions_file_swapped_for_an_outside_link_never_sets_the_mean() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    let d = Dir::new("coverage-regions-swap");
+    let summary = d.put(
+        "S/coverage/S.mosdepth.summary.txt",
+        "chrom\tlength\tbases\tmean\tmin\tmax\n\
+         total_region\t1000\t99000\t99.00\t0\t200\n\
+         total\t100000\t99000\t0.99\t0\t200\n",
+    );
+    let regions = d.put("S/coverage/S.regions.bed.gz", "chr20\t0\t1000\t99.00\n");
+    let outside = d.put("other/regions.bed", "chr20\t0\t2000\t99.00\n");
+    let folder = super::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+    let mean = |index: &super::scan::FolderIndex| {
+        super::sections::Coverage::read_with_index(&summary, index, true).map(|c| c.mean_depth)
+    };
+    assert_eq!(mean(&folder), Ok(Some(99.0)));
+
+    let (file, link) = (d.path("S/coverage/file"), d.path("S/coverage/link"));
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    // Read without a folder to stay in, the outside file does set it.
+    std::fs::rename(&regions, &file).unwrap();
+    std::fs::rename(&link, &regions).unwrap();
+    assert_eq!(
+        mean(&super::scan::FolderIndex::default()),
+        Ok(Some(49.5)),
+        "the outside file is told apart"
+    );
+    std::fs::rename(&regions, &link).unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let swapper = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                std::fs::rename(&file, &regions).unwrap();
+                std::fs::rename(&regions, &file).unwrap();
+                std::fs::rename(&link, &regions).unwrap();
+                std::fs::rename(&regions, &link).unwrap();
+            }
+        })
+    };
+    let start = Instant::now();
+    let mut leaked = 0;
+    while start.elapsed() < Duration::from_secs(2) {
+        leaked += usize::from(mean(&folder) == Ok(Some(49.5)));
+    }
+    stop.store(true, Ordering::Relaxed);
+    swapper.join().unwrap();
+    assert_eq!(leaked, 0, "reads that took the outside file");
+}
