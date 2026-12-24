@@ -57,7 +57,9 @@ use std::path::Path;
 
 /// The note of a couple screen or a family ranking that is not shown.
 pub const REFUSED_FAMILY: &str = "not shown: the relationship check (step 38) refused the family this \
-    result came from, so its samples may be swapped";
+    result came from, so its samples may be swapped. Correct the samples or the pedigree and run the \
+    family check again (step 38, or the pipeline with the pedigree), then make this result and the \
+    report again";
 
 const USAGE: &str = "usage: og summary collect --sample SAMPLE --sample-dir SAMPLE_DIR [--out OUT]
                           [--declared-sex DECLARED_SEX] [--assets ASSETS] [--only {a,b,c}] [--run-id ID]

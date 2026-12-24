@@ -30,8 +30,9 @@
 //! wording check for family.json runs in tests/results_journal.rs.
 
 use og_live::family::{
-    Given, candidates_given, cli, families, family_page, family_state, member_summary, read_tsv,
-    side_by_side, side_by_side_in, site_page, step41_order, with_candidates,
+    Given, candidates_given, cli, families, family_page, family_state, hold_refused,
+    member_summary, read_tsv, refused_families, side_by_side, side_by_side_in, site_page,
+    step41_order, with_candidates,
 };
 use og_pedigree::run_mark;
 use pycompat::json::{Dump, Value, dumps, loads};
@@ -409,6 +410,40 @@ fn a_refused_check_is_in_the_state_and_the_page() {
         r#"{"state": "refused", "refused": true, "sex": null, "unreadable": "sex_check.tsv"}"#,
         "a pair that disagrees, and the missing table is named too",
     );
+}
+
+/// The live site takes a refused couple out of a saved summary, and says what
+/// to do. A second family that accepts the couple does not bring it back; a new
+/// check that accepts the refused one does.
+#[test]
+fn a_refused_couple_has_no_chance_until_a_check_accepts_it() {
+    let root = genome();
+    let rel = |fam: &str| root.join(fam).join("relationships.tsv");
+    mark_as_one_run(&root.join("family_a"));
+    copy_tree(&root.join("family_a"), &root.join("family_z"));
+    let accepted = fs::read_to_string(rel("family_a")).unwrap();
+    let saved = j(
+        r#"{"sample": "father_a", "sections": {"couple": {"title": "Couple", "data": {"partner": "mother_a", "shared": [{"risk": "1 in 4"}]}}}}"#,
+    );
+    let served = || {
+        let mut v = saved.clone();
+        hold_refused(&refused_families(&root), &mut v);
+        v
+    };
+    assert_eq!(served(), saved, "both families accept the couple");
+    fs::write(
+        rel("family_a"),
+        accepted.replacen("\tok\t", "\tmismatch\t", 1),
+    )
+    .unwrap();
+    let text = show(&served());
+    assert!(!text.contains("1 in 4"), "{text}");
+    assert!(
+        text.contains("run the family check again (step 38, or the pipeline with the pedigree)"),
+        "{text}"
+    );
+    fs::write(rel("family_a"), accepted).unwrap();
+    assert_eq!(served(), saved, "the new check accepts it");
 }
 
 /// `sex_check.tsv` or a report of step 38 that cannot be read leaves out only

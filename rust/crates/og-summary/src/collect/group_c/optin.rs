@@ -695,7 +695,7 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
     // them in that order, and it says who was taken as affected.
     let pp = crate::join(dir, &format!("{}_exomiser.ped", c.sample));
     let family = if c.index.is_file(&pp) {
-        exomiser_family(&pp, c.sample)?
+        exomiser_family(&pp, c)?
     } else {
         None
     };
@@ -755,8 +755,8 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
 /// ranking. The proband is the sample the terms describe. An empty PED is what
 /// a run on one person's VCF leaves, to replace the PED of an earlier family run
 /// in the same folder: it is no family.
-fn exomiser_family(path: &str, proband: &str) -> Result<Option<Value>, String> {
-    let mut members = Vec::new();
+fn exomiser_family(path: &str, c: &Ctx<'_>) -> Result<Option<Value>, String> {
+    let (mut members, mut people) = (Vec::new(), Vec::new());
     for line in super::util::lines(path)? {
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
@@ -775,13 +775,15 @@ fn exomiser_family(path: &str, proband: &str) -> Result<Option<Value>, String> {
             _ => "unknown",
         };
         members.push(Obj::new().set("id", s(f[1])).set("status", s(status)).val());
+        people.push(f[1].to_owned());
     }
     if members.is_empty() {
         return Ok(None);
     }
+    c.not_refused(&people)?;
     Ok(Some(
         Obj::new()
-            .set("proband", s(proband))
+            .set("proband", s(c.sample))
             .set("members", Value::Array(members))
             .val(),
     ))
@@ -945,9 +947,22 @@ mod tests {
                 index: &index,
                 secondary_findings: true,
             };
-            exomiser(&c).unwrap().unwrap().1
+            exomiser(&c).map(|x| x.unwrap().1)
         };
-        let data = collect();
+        // A ranking still in its place, of a family whose check refused it.
+        let m = d.put(
+            "fam/members.tsv",
+            "sample\tsequenced\trun\nS\tyes\tr\nF\tyes\tr\nM\tyes\tr\n",
+        );
+        let mark = og_pedigree::run_mark::of_members(m).unwrap();
+        let check = |verdict: &str| {
+            let text = format!("sample_a\tsample_b\tverdict\trun\nS\tF\t{verdict}\t{mark}\n");
+            d.put("fam/relationships.tsv", text);
+        };
+        check("mismatch");
+        assert_eq!(collect().unwrap_err(), crate::collect::REFUSED_FAMILY);
+        check("ok");
+        let data = collect().unwrap();
         let family = text_at(&data, "family").expect("a PED beside the ranking is a family run");
         assert_eq!(text_at(family, "proband"), Some(&Value::Str("S".into())));
         let Some(Value::Array(members)) = text_at(family, "members") else {
@@ -990,11 +1005,11 @@ mod tests {
         .unwrap();
         // The control: with no PED, the section has no family key.
         std::fs::remove_file(d.path("sample/exomiser/S_exomiser.ped")).unwrap();
-        assert!(text_at(&collect(), "family").is_none());
+        assert!(text_at(&collect().unwrap(), "family").is_none());
         // A run on one person's VCF leaves an empty PED over the one of an
         // earlier family run in the same folder: that is no family either.
         d.put("sample/exomiser/S_exomiser.ped", "");
-        assert!(text_at(&collect(), "family").is_none());
+        assert!(text_at(&collect().unwrap(), "family").is_none());
     }
 
     #[test]
