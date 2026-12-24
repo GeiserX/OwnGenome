@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use og_summary::callability::{CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases};
 use pycompat::json::Value;
@@ -153,6 +153,77 @@ pub(super) fn clinvar_scope_note(summary: &Value) -> Option<String> {
 const MEAN_DEPTH_ONLY: &str = "assessed on mean depth only: gene callability (step 16b) \
     checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are \
     not checked one by one, so this gene was not necessarily read well";
+
+/// Adds to a row's note.
+fn add_note(row: &mut Value, note: &str) {
+    let n = match text(row, &["note"]) {
+        Some(old) => format!("{old}; {note}"),
+        None => note.to_owned(),
+    };
+    put(row, "note", s(&clean_text(&n)));
+}
+
+/// What the run could not say of the structural variants of the ACMG SF and
+/// carrier genes: such a gene is partial, never "assessed, no finding". A
+/// gene nothing else read stays `not_assessed`, unless a call was made there.
+fn structural_coverage(ctx: &Ctx<'_>, hide: bool, rows: &mut [Value]) {
+    let mut listed: HashSet<&str> = ctx.panels.acmg.iter().map(|(g, _)| g.as_str()).collect();
+    listed.extend(ctx.panels.carrier.iter().map(|c| c.span.gene.as_str()));
+    // With secondary findings off, such a gene's row is for its PGx call only.
+    listed.retain(|g| !(hide && secondary_findings::hides(g)));
+    let mut noted: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
+    for (gene, note, called) in &ctx.sv.notes {
+        noted.entry(gene).or_default().push((note, *called));
+    }
+    let found: HashSet<&str> = ctx
+        .structural
+        .iter()
+        .filter_map(|f| text(f, &["gene"]))
+        .collect();
+    for row in rows {
+        let Some(gene) = text(row, &["id"]).map(str::to_owned) else {
+            continue;
+        };
+        if !listed.contains(gene.as_str()) {
+            continue;
+        }
+        let gene = gene.as_str();
+        // Said in the row too: an OwnHealth older than the list skips it.
+        if found.contains(gene) {
+            if text(row, &["state"]) == Some("not_assessed") {
+                put(row, "state", s("partial"));
+            }
+            add_note(
+                row,
+                "a deletion or copy loss was found in this gene: see structural_facts, or the HTML report",
+            );
+        }
+        for (note, called) in noted.get(gene).into_iter().flatten() {
+            if *called || text(row, &["state"]) != Some("not_assessed") {
+                put(row, "state", s("partial"));
+                put(row, "reason", s("sv_not_callable"));
+            }
+            add_note(row, note);
+        }
+        for (_, note) in ctx.sv.limits.iter().filter(|(g, _)| g == gene) {
+            add_note(row, note);
+        }
+        if let Some(why) = &ctx.sv.unread
+            && !ctx.sv.counted.contains(gene)
+        {
+            match text(row, &["state"]) {
+                Some("assessed") => {
+                    put(row, "state", s("partial"));
+                    put(row, "reason", s("sv_not_callable"));
+                    add_note(row, why);
+                }
+                // It has a reason of its own, which stays.
+                Some("partial") => add_note(row, why),
+                _ => {}
+            }
+        }
+    }
+}
 
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
@@ -630,6 +701,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             }
         }
     }
+    structural_coverage(ctx, hide, &mut rows);
     // Keep the panel's state and reason. Add the independent coverage facts
     // after the row is built so every panel keeps the same evidence.
     for row in &mut rows {

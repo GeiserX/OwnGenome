@@ -4,7 +4,8 @@
 //!
 //! What goes in, and how each field is decided, is in docs/ownhealth.md. In
 //! short: the ClinVar P/LP hits (as `acmg_sf`, `carrier` or
-//! `monogenic_pathogenic`), the PGx calls with their CPIC and DPWG guidance,
+//! `monogenic_pathogenic`), the structural and copy-number findings of the
+//! same genes (`structural_facts`), the PGx calls with their CPIC and DPWG guidance,
 //! the drug-relevant HLA alleles, the polygenic scores, APOE and Lp(a). A
 //! section the run did not produce adds no fact; the coverage map says
 //! `not_assessed` for what it would have covered.
@@ -27,6 +28,7 @@ mod coverage;
 mod hla;
 mod pgx;
 mod prs;
+mod structural;
 
 use apoe_lpa::{apoe_fact, lpa_fact};
 use clinvar::clinvar_facts;
@@ -35,6 +37,7 @@ use hla::hla_facts;
 pub use pgx::pgx_call_state;
 use pgx::pgx_facts;
 use prs::prs_facts;
+use structural::{SvCoverage, structural_facts};
 
 /// The genome the calls were made on, read for VRS normalisation.
 pub trait Genome {
@@ -193,6 +196,10 @@ struct Ctx<'a> {
     panels: &'a Panels,
     genome: &'a mut dyn Genome,
     facts: Vec<Value>,
+    /// The structural and copy-number findings, kept apart from `facts`; an
+    /// id is unique across both.
+    structural: Vec<Value>,
+    sv: SvCoverage,
     ids: HashSet<String>,
     warnings: Vec<String>,
     /// vcf_only: the run started from a VCF, so no read-level checks.
@@ -200,6 +207,32 @@ struct Ctx<'a> {
     /// What a finding the build left out does to the coverage map: the
     /// gene (or `chrom:pos` locus) and a note naming the call.
     left_out: Vec<(String, String)>,
+}
+
+/// Adds to each fact the note of every section `of` names for it that rests
+/// on a file of an earlier run.
+fn limit_older(
+    facts: &mut [Value],
+    summary: &Value,
+    of: impl Fn(&Value) -> &'static [&'static str],
+) {
+    for fact in facts {
+        let mut limits = list(fact, &["limitations"]).to_vec();
+        let before = limits.len();
+        for name in of(fact) {
+            if !list(summary, &["sections", name, "older_files"]).is_empty()
+                && let Some(note) = text(summary, &["sections", name, "note"])
+            {
+                let note = s(&crate::rules::clean_text(&format!("{note}.")));
+                if !limits.contains(&note) {
+                    limits.push(note);
+                }
+            }
+        }
+        if limits.len() > before {
+            put(fact, "limitations", Value::Array(limits));
+        }
+    }
 }
 
 impl Ctx<'_> {
@@ -220,23 +253,7 @@ impl Ctx<'_> {
         summary: &Value,
         of: fn(&Value) -> &'static [&'static str],
     ) {
-        for fact in &mut self.facts[first..] {
-            let mut limits = list(fact, &["limitations"]).to_vec();
-            let before = limits.len();
-            for name in of(fact) {
-                if !list(summary, &["sections", name, "older_files"]).is_empty()
-                    && let Some(note) = text(summary, &["sections", name, "note"])
-                {
-                    let note = s(&crate::rules::clean_text(&format!("{note}.")));
-                    if !limits.contains(&note) {
-                        limits.push(note);
-                    }
-                }
-            }
-            if limits.len() > before {
-                put(fact, "limitations", Value::Array(limits));
-            }
-        }
+        limit_older(&mut self.facts[first..], summary, of);
     }
 
     fn warn(&mut self, w: String) {
@@ -489,11 +506,32 @@ pub fn build(
         panels,
         genome,
         facts: Vec::new(),
+        structural: Vec::new(),
+        sv: SvCoverage::default(),
         ids: HashSet::new(),
         warnings: Vec::new(),
         vcf_only: !reads,
         left_out: Vec::new(),
     };
+    let manifest = |key: &str| -> Option<String> {
+        list(&summary, &["manifest"]).iter().find_map(|r| match r {
+            Value::Array(c) => match c.as_slice() {
+                [Value::Str(k), Value::Str(n), Value::Str(v)] if k == "run" && n == key => {
+                    Some(v.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    // An exome by og summary's Coverage::read rule: the run manifest says WES
+    // first, else og summary read the mean depth over the capture regions
+    // (`on_target`: mosdepth's regions are a capture). The manifest row alone
+    // counts when no coverage section is ok (mosdepth not in --tools).
+    let exome = manifest("model_type").as_deref() == Some("WES")
+        || section(&summary, "coverage")
+            .is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
+    let chip = !reads && array_input(sample, dir);
     let first_clinvar = ctx.facts.len();
     clinvar_facts(&mut ctx, sample, dir, &summary);
     if let Some(note) = clinvar_scope_note(&summary) {
@@ -509,6 +547,7 @@ pub fn build(
             _ => &["clinvar", "carrier"],
         }
     });
+    structural_facts(&mut ctx, dir, &summary, chip, reads && exome);
     let first = ctx.facts.len();
     pgx_facts(&mut ctx, sample, dir, &summary);
     ctx.limit_older(first, &summary, |fact| match text(fact, &["gene"]) {
@@ -555,17 +594,6 @@ pub fn build(
                 path.display()
             )
         })?;
-    let manifest = |key: &str| -> Option<String> {
-        list(&summary, &["manifest"]).iter().find_map(|r| match r {
-            Value::Array(c) => match c.as_slice() {
-                [Value::Str(k), Value::Str(n), Value::Str(v)] if k == "run" && n == key => {
-                    Some(v.clone())
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-    };
     let mut provenance = obj([
         ("pipeline", s("OwnGenome")),
         (
@@ -578,18 +606,11 @@ pub fn build(
     }
     put(&mut provenance, "generated_utc", s(&generated));
     put(&mut provenance, "db_versions", db_versions(&summary, dir));
-    // An exome by og summary's Coverage::read rule: the run manifest says WES
-    // first, else og summary read the mean depth over the capture regions
-    // (`on_target`: mosdepth's regions are a capture). The manifest row alone
-    // counts when no coverage section is ok (mosdepth not in --tools).
-    let exome = manifest("model_type").as_deref() == Some("WES")
-        || section(&summary, "coverage")
-            .is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
     let mut assay = obj([
         (
             "type",
             s(match (reads, exome) {
-                (false, _) if array_input(sample, dir) => "chip",
+                (false, _) if chip => "chip",
                 (false, _) => "vcf_only",
                 (true, true) => "wes",
                 (true, false) => "wgs",
@@ -600,7 +621,7 @@ pub fn build(
     if let Some(d) = mean_depth(&summary) {
         put(&mut assay, "mean_depth", Value::Float(d));
     }
-    let doc = obj([
+    let mut doc = obj([
         ("schema", s("ownhealth.genome-facts/v1")),
         (
             "subject",
@@ -619,6 +640,13 @@ pub fn build(
         ("coverage", Value::Array(cover)),
         ("facts", Value::Array(std::mem::take(&mut ctx.facts))),
     ]);
+    if !ctx.structural.is_empty() {
+        put(
+            &mut doc,
+            "structural_facts",
+            Value::Array(std::mem::take(&mut ctx.structural)),
+        );
+    }
     Ok(Built {
         doc,
         warnings: ctx.warnings,

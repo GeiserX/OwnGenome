@@ -79,7 +79,7 @@ fn folder(name: &str, sections: &str) -> PathBuf {
 fn folder_with(name: &str, sections: &str, cyp2d6: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("og-facts-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for d in ["vcf", "pharmcat", "clinvar"] {
+    for d in ["vcf", "pharmcat", "clinvar", "annotsv"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     std::fs::copy(
@@ -90,6 +90,11 @@ fn folder_with(name: &str, sections: &str, cyp2d6: &str) -> PathBuf {
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), b"calls").unwrap();
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz.tbi")), b"calls index").unwrap();
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.g.vcf.gz")), b"gvcf").unwrap();
+    std::fs::write(
+        dir.join(format!("annotsv/{SAMPLE}_sv_class4_5_checked.tsv")),
+        "",
+    )
+    .unwrap();
     let (r, a) = snv(117_300_000);
     std::fs::write(
         dir.join(format!("clinvar/{SAMPLE}_clinvar_hits.tsv")),
@@ -123,6 +128,7 @@ fn full_sections() -> String {
     format!(
         r#"
         "read_count":{{"state":"ok","data":{{}}}},
+        "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"count":0,"rows":[],"downgraded":[],"consensus":null}}}},
         "coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
         "pypgx":{{"state":"ok","data":{{
             "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"ok (defining ALT genotypes verified)"}},
@@ -1143,21 +1149,33 @@ fn a_shallow_genome_s_assessed_genes_carry_the_small_variant_caveat() {
         st(&row, &["note"]).starts_with("assessed at a mean depth of 14.9x, under 15x"),
         "{row:?}"
     );
+    // An exome's gene is partial for its structural variants, at any depth.
+    let exome = ("partial", "sv_not_callable");
     let row = at("exome-12", r#"{"mean_depth":12.0,"on_target":true}"#);
-    assert_eq!(st(&row, &["state"]), "assessed", "{row:?}");
+    assert_eq!(
+        (st(&row, &["state"]), st(&row, &["reason"])),
+        exome,
+        "{row:?}"
+    );
     assert!(
         st(&row, &["note"]).contains("assessed at a mean on-target depth of 12.0x, under 15x"),
         "{row:?}"
     );
     for (name, data) in [
         ("depth-31", r#"{"mean_depth":31.5}"#),
-        ("exome-60", r#"{"mean_depth":60.0,"on_target":true}"#),
         ("depth-15", r#"{"mean_depth":15.0}"#),
     ] {
         let row = at(name, data);
         assert_eq!(st(&row, &["state"]), "assessed", "{name}: {row:?}");
         assert!(get(&row, &["note"]).is_none(), "{name}: {row:?}");
     }
+    let row = at("exome-60", r#"{"mean_depth":60.0,"on_target":true}"#);
+    assert_eq!(
+        (st(&row, &["state"]), st(&row, &["reason"])),
+        exome,
+        "{row:?}"
+    );
+    assert!(!st(&row, &["note"]).contains("small-variant"), "{row:?}");
 }
 
 #[test]
@@ -1571,6 +1589,7 @@ fn array_and_untyped_clinvar_matches_do_not_become_health_facts() {
     let sections = |hits: &str| {
         format!(
             r#""coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
+            "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"rows":[]}}}},
             "callability":{{"state":"ok","data":{{"not_read":[]}}}},
             "clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}}"#
         )
@@ -6040,7 +6059,14 @@ fn a_value_of_an_old_file_alone_is_not_exported() {
         get(&b.doc, &["assay", "mean_depth"]),
         Some(&Value::Float(31.5))
     );
-    assert_eq!(mlh1(&b).0, "assessed");
+    // Read well, but an exome sees few structural variants.
+    let (state, note) = mlh1(&b);
+    assert_eq!(state, "partial");
+    assert!(
+        note.contains("breakpoints of a structural variant"),
+        "{note}"
+    );
+    assert!(!note.contains("earlier run"), "{note}");
     let file = format!("coverage/{SAMPLE}.regions.bed.gz");
     let (b, _) = run("older-depth", &with_older(&wes, "coverage", &file));
     assert_eq!(get(&b.doc, &["assay", "mean_depth"]), None);
@@ -6356,4 +6382,958 @@ fn a_cached_pharmcat_report_is_exported_and_an_old_one_is_not() {
     assert!(st(coverage(&b, "CYP2C19")[0], &["note"]).starts_with(OLD_REPORT));
     // The CYP2D6 call of step 32 stays in the summary, which the reports show.
     assert_eq!(st(&summary, &["cyp2d6", "calls", "pypgx"]), "*1/*4");
+}
+
+// ---- structural_facts: structural variants and copy numbers (#2300) ----
+
+const SV_HEAD: &str = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tCommon\tAnnotSV_class\tReview_status\tSource_filter\tDisrupted_genes\tIntragenic_genes\tClinical_common\tClinical_common_exact\tOG_Projected_deletion\tFORMAT\tS1\tAnnotation_mode\n";
+
+/// One row of step 05's checked table.
+#[derive(Clone)]
+struct Sv {
+    at: (&'static str, u64, u64),
+    kind: &'static str,
+    class: &'static str,
+    gene: &'static str,
+    gt: &'static str,
+    filter: &'static str,
+    common: &'static str,
+    exact: &'static str,
+    projected: &'static str,
+    aside: &'static str,
+}
+
+/// A class 5 heterozygous deletion that the report's rule accepts.
+fn del(gene: &'static str, chrom: &'static str, start: u64, end: u64) -> Sv {
+    Sv {
+        at: (chrom, start, end),
+        kind: "DEL",
+        class: "5",
+        gene,
+        gt: "0/1",
+        filter: "PASS",
+        common: "no",
+        exact: "no",
+        projected: "no",
+        aside: "",
+    }
+}
+
+fn pah() -> Sv {
+    del("PAH", "12", 102_840_000, 102_850_000)
+}
+
+fn sv_table(rows: &[Sv]) -> String {
+    rows.iter().enumerate().fold(SV_HEAD.to_owned(), |t, (i, r)| {
+        let (c, a, b) = r.at;
+        t + &format!(
+            "V{i}\t{c}\t{a}\t{b}\t{}\t{}\tmanta\t{g}\tno\t\tno\t{}\t{}\t{}\t{g}\t\t{}\t{}\t{}\tGT\t{}\tfull\n",
+            r.kind, r.class, r.class, r.aside, r.filter, r.common, r.exact, r.projected, r.gt,
+            g = r.gene,
+        )
+    })
+}
+
+fn smn_table(cn: &str, filter: &str) -> String {
+    format!(
+        "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\nchr5\t70925000\t70953000\tSMN1\tPASS\t4\t40\t{filter}\t{cn},2\t33,30\tchr5:70049000-70077000:-\n"
+    )
+}
+
+fn paraphase(smn1: &str) -> String {
+    format!(
+        "region\tgene\tcopy_number\tstatus\tdetail\ttotal_cn\tregion_depth\tgenome_depth\nsmn1\tSMN1\t{smn1}\tcalled\t.\t4\t120\t31\n"
+    )
+}
+
+const CYP_NONE: &str = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nfinding\tnone\n";
+const HBA_4: &str = "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\n";
+
+fn intervals(rows: &[&str]) -> String {
+    format!(
+        "locus\tname\tchrom\tstart\tend\tstatus\tcopies\texpected\tchange\testimate\treason\n{}",
+        rows.concat()
+    )
+}
+
+/// The files of a run whose structural steps all ran and found nothing.
+fn quiet() -> Vec<(&'static str, String)> {
+    vec![
+        ("annotsv/SYN-01_sv_class4_5_checked.tsv", sv_table(&[])),
+        (
+            "paralogs/SYN-01_smn_copy_number.tsv",
+            smn_table("2", "PASS"),
+        ),
+        ("paralogs/SYN-01_cyp21a2_psv.tsv", CYP_NONE.to_owned()),
+        ("paralogs/SYN-01_hba_copy_number.tsv", HBA_4.to_owned()),
+    ]
+}
+
+/// [`quiet`] with some files replaced or added; an empty text takes one out.
+fn but(changes: &[(&'static str, String)]) -> Vec<(&'static str, String)> {
+    let mut files = quiet();
+    for (path, body) in changes {
+        files.retain(|(p, _)| p != path);
+        if !body.is_empty() {
+            files.push((*path, body.clone()));
+        }
+    }
+    files
+}
+
+const ANNOTSV: &str = "annotsv/SYN-01_sv_class4_5_checked.tsv";
+const SMN: &str = "paralogs/SYN-01_smn_copy_number.tsv";
+const PARAPHASE: &str = "paralogs/SYN-01_paraphase_copy_number.tsv";
+const CYP: &str = "paralogs/SYN-01_cyp21a2_psv.tsv";
+const HBA: &str = "paralogs/SYN-01_hba_copy_number.tsv";
+const INTERVALS: &str = "paralogs/SYN-01_cn_intervals.tsv";
+
+/// A sample folder whose structural sections og summary itself reads from
+/// `files`. `edit` changes the finished summary.
+fn sv_folder(
+    name: &str,
+    sections: &str,
+    files: &[(&str, String)],
+    edit: impl Fn(String) -> String,
+) -> PathBuf {
+    use og_summary::collect::{Group, Input, collect};
+    let dir = folder(name, sections);
+    std::fs::remove_dir_all(dir.join("annotsv")).unwrap();
+    for (path, body) in files {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    let group_c = collect(&Input {
+        sample: SAMPLE.into(),
+        sample_dir: dir.to_string_lossy().into_owned(),
+        declared_sex: None,
+        assets: repo().join("assets").to_string_lossy().into_owned(),
+        group: Group::C,
+        tables: repo().join("bin").to_string_lossy().into_owned(),
+    })
+    .unwrap()
+    .to_json();
+    let path = dir.join("summary.json");
+    let mut summary = json::loads(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    if let Value::Object(top) = &mut summary
+        && let Some(Value::Object(sections)) = top.get_mut("sections")
+    {
+        for key in ["annotsv", "parascopy", "paralogs"] {
+            sections.insert(
+                key.to_owned(),
+                get(&group_c, &["sections", key]).unwrap().clone(),
+            );
+        }
+    }
+    let body = json::dumps(&summary, &json::Dump::default()).unwrap();
+    std::fs::write(&path, edit(body)).unwrap();
+    dir
+}
+
+fn sv_run_with(
+    name: &str,
+    sections: &str,
+    files: &[(&str, String)],
+    edit: impl Fn(String) -> String,
+) -> Built {
+    let dir = sv_folder(name, sections, files, edit);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    conforms(name, &b.doc);
+    std::fs::remove_dir_all(dir).unwrap();
+    b
+}
+
+fn sv_run(name: &str, files: &[(&str, String)]) -> Built {
+    sv_run_with(name, &full_sections(), files, |s| s)
+}
+
+fn male(summary: String) -> String {
+    let out = summary.replace(r#""declared_sex": "female""#, r#""declared_sex": "male""#);
+    assert_ne!(out, summary);
+    out
+}
+
+fn structural(b: &Built) -> &[Value] {
+    arr(&b.doc, "structural_facts")
+}
+
+fn only(b: &Built) -> &Value {
+    let f = structural(b);
+    assert_eq!(f.len(), 1, "{f:#?}\n{:?}", b.warnings);
+    &f[0]
+}
+
+fn num(v: &Value, path: &[&str]) -> i128 {
+    match get(v, path) {
+        Some(Value::Int(n)) => *n,
+        other => panic!("{path:?}: {other:?}"),
+    }
+}
+
+/// state, reason and note of a gene's coverage row.
+fn covered<'a>(b: &'a Built, gene: &str) -> (&'a str, &'a str, &'a str) {
+    let rows = coverage(b, gene);
+    assert_eq!(rows.len(), 1, "{gene}");
+    (
+        st(rows[0], &["state"]),
+        st(rows[0], &["reason"]),
+        st(rows[0], &["note"]),
+    )
+}
+
+/// OwnHealth's rules 9 and 10 for `structural_facts`, and the id rules, as
+/// its `schema.rs` states them: every way it would refuse the file.
+fn refusals(doc: &Value) -> Vec<String> {
+    let p = panels();
+    let mut out = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    for key in ["facts", "structural_facts"] {
+        for f in arr(doc, key) {
+            let id = st(f, &["id"]);
+            if !ids.insert(id.to_owned()) {
+                out.push(format!("{id}: twice"));
+            }
+        }
+    }
+    for f in arr(doc, "facts") {
+        for v in arr(f, "variants") {
+            if st(v, &["alt"]).contains('<') || !st(v, &["vrs_id"]).starts_with("ga4gh:VA.") {
+                out.push(format!("{}: structural in facts", st(f, &["id"])));
+            }
+        }
+    }
+    for f in arr(doc, "structural_facts") {
+        let (id, cat, gene) = (st(f, &["id"]), st(f, &["category"]), st(f, &["gene"]));
+        let mut no = |why: &str| out.push(format!("{id} {gene}: {why}"));
+        if st(doc, &["assay", "type"]) == "chip" {
+            no("on a chip");
+        }
+        if arr(f, "variants").is_empty() {
+            no("no variant");
+        }
+        for v in arr(f, "variants") {
+            let (chrom, alt, vrs) = (st(v, &["chrom"]), st(v, &["alt"]), st(v, &["vrs_id"]));
+            let (pos, end) = (num(v, &["pos"]) as u64, num(v, &["end"]) as u64);
+            let copies = num(v, &["copy_number"]);
+            if fact_id(cat, gene, vrs) != id {
+                no("id");
+            }
+            if !vrs.starts_with("ga4gh:CN.") || vrs.len() != 41 {
+                no("vrs_id");
+            }
+            if st(v, &["sv_type"]) != "DEL" || copies >= 2 {
+                no("sv_type and copy_number");
+            }
+            if alt != "<DEL>" && alt != format!("<CN{copies}>") {
+                no("alt");
+            }
+            if pos < 1 || end < pos || end > 248_956_422 {
+                no("extent");
+            }
+            let reaches = |s: &og_facts::panels::Span| s.overlaps(chrom, pos, end);
+            if p.sensitive_group(gene).is_some() && !p.sensitive.iter().any(|(s, _)| reaches(s)) {
+                no("outside the sensitive span");
+            }
+            if cat == "carrier" && !p.carrier.iter().any(|c| reaches(&c.span)) {
+                no("outside the carrier span");
+            }
+        }
+    }
+    out
+}
+
+/// The file meets OwnHealth's schema and [`refusals`]' rules.
+fn conforms(name: &str, doc: &Value) {
+    let text =
+        std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+    let schema = json::loads(&text).unwrap();
+    let errors = og_dev::schema::validate(&schema, doc).unwrap();
+    assert!(errors.is_empty(), "{name}: {errors:?}");
+    assert_eq!(refusals(doc), Vec::<String>::new(), "{name}");
+}
+
+/// Sets a field of the first structural fact's variant.
+fn break_variant(doc: &Value, key: &str, v: Value) -> Value {
+    let mut doc = doc.clone();
+    if let Value::Object(m) = &mut doc
+        && let Some(Value::Array(f)) = m.get_mut("structural_facts")
+        && let Value::Object(f) = &mut f[0]
+        && let Some(Value::Array(vs)) = f.get_mut("variants")
+        && let Value::Object(x) = &mut vs[0]
+    {
+        x.insert(key.to_owned(), v);
+    }
+    doc
+}
+
+#[test]
+fn a_heterozygous_deletion_of_a_recessive_gene_is_a_carrier_finding() {
+    let b = sv_run("sv-carrier", &but(&[(ANNOTSV, sv_table(&[pah()]))]));
+    let f = only(&b);
+    assert_eq!(st(f, &["category"]), "carrier");
+    assert_eq!(st(f, &["gene"]), "PAH");
+    assert_eq!(st(f, &["condition", "name"]), "Phenylketonuria");
+    assert_eq!(st(f, &["condition", "inheritance"]), "AR");
+    let v = &arr(f, "variants")[0];
+    assert_eq!(st(v, &["chrom"]), "chr12");
+    assert_eq!(
+        num(v, &["pos"]),
+        102_840_000,
+        "the base before the deletion"
+    );
+    assert_eq!(num(v, &["end"]), 102_850_000);
+    assert_eq!((st(v, &["ref"]), st(v, &["alt"])), ("N", "<DEL>"));
+    assert_eq!(st(v, &["sv_type"]), "DEL");
+    assert_eq!(num(v, &["copy_number"]), 1);
+    assert_eq!(st(v, &["genotype", "call_state"]), "alt");
+    assert_eq!(st(v, &["genotype", "zygosity"]), "het");
+    assert_eq!(st(v, &["genotype", "gt"]), "0/1");
+    let (refget, _) = &panels().refget["chr12"];
+    assert_eq!(
+        st(v, &["vrs_id"]),
+        og_facts::vrs::copy_number_id(refget, 102_840_000, 102_850_000, 1)
+    );
+    assert_eq!(st(f, &["confidence", "level"]), "low", "one caller");
+    assert_eq!(st(f, &["origin", "step"]), "05");
+    assert_eq!(get(f, &["confirm_clinically"]), Some(&Value::Bool(true)));
+    assert!(st(f, &["summary"]).contains("A deletion of 10000 bases"));
+    // It stays out of `facts`, and the gene was read.
+    assert!(facts(&b).iter().all(|f| st(f, &["gene"]) != "PAH"));
+    assert_eq!(covered(&b, "PAH").0, "assessed");
+}
+
+/// A control for [`conforms`]: each broken field is refused.
+#[test]
+fn the_conformance_check_can_fail() {
+    let b = sv_run("sv-control", &but(&[(ANNOTSV, sv_table(&[pah()]))]));
+    for (key, v) in [
+        ("alt", Value::Str("<CN3>".into())),
+        ("sv_type", Value::Str("DUP".into())),
+        ("copy_number", Value::Int(2)),
+        ("vrs_id", Value::Str("ga4gh:VA.x".into())),
+        ("chrom", Value::Str("chr1".into())),
+        ("end", Value::Int(5)),
+    ] {
+        assert!(
+            !refusals(&break_variant(&b.doc, key, v)).is_empty(),
+            "{key}"
+        );
+    }
+    let schema = json::loads(
+        &std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap(),
+    )
+    .unwrap();
+    for (key, v) in [
+        ("sv_type", Value::Str("LOSS".into())),
+        ("end", Value::Int(0)),
+        ("vrs_id", Value::Str("CN.x".into())),
+    ] {
+        let bad = break_variant(&b.doc, key, v);
+        assert_eq!(
+            og_dev::schema::validate(&schema, &bad).unwrap().len(),
+            1,
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_run_with_no_structural_finding_has_no_structural_facts() {
+    let b = sv_run("sv-quiet", &quiet());
+    assert!(get(&b.doc, &["structural_facts"]).is_none());
+    assert_eq!(covered(&b, "BRCA1").0, "assessed");
+    assert_eq!(covered(&b, "PAH").0, "assessed");
+    assert_eq!(covered(&b, "SMN1").0, "assessed");
+    assert!(
+        arr(&b.doc, "coverage")
+            .iter()
+            .all(|c| st(c, &["reason"]) != "sv_not_callable")
+    );
+}
+
+#[test]
+fn both_copies_deleted_is_a_personal_finding() {
+    let hom = Sv {
+        gt: "1/1",
+        class: "4",
+        ..pah()
+    };
+    let b = sv_run("sv-hom", &but(&[(ANNOTSV, sv_table(&[hom]))]));
+    let f = only(&b);
+    assert_eq!(st(f, &["category"]), "monogenic_pathogenic");
+    assert_eq!(st(f, &["evidence", "level"]), "E3", "class 4");
+    let v = &arr(f, "variants")[0];
+    assert_eq!(num(v, &["copy_number"]), 0);
+    assert_eq!(st(v, &["genotype", "zygosity"]), "hom");
+    assert!(st(f, &["summary"]).contains("your own health"));
+}
+
+/// On a row step 05 projected, SV_start is the first deleted base.
+#[test]
+fn a_projected_deletion_starts_one_base_later() {
+    let row = Sv {
+        projected: "yes",
+        ..pah()
+    };
+    let b = sv_run("sv-projected", &but(&[(ANNOTSV, sv_table(&[row]))]));
+    let v = &arr(only(&b), "variants")[0];
+    assert_eq!(num(v, &["pos"]), 102_839_999);
+    assert!(st(only(&b), &["summary"]).contains("A deletion of 10001 bases"));
+}
+
+#[test]
+fn a_deletion_the_acmg_list_counts_is_acmg_sf_and_sensitive() {
+    let row = del("BRCA2", "13", 32_330_000, 32_340_000);
+    let b = sv_run("sv-acmg", &but(&[(ANNOTSV, sv_table(&[row]))]));
+    let f = only(&b);
+    assert_eq!(st(f, &["category"]), "acmg_sf");
+    assert_eq!(st(f, &["condition", "inheritance"]), "AD");
+    assert_eq!(st(f, &["sensitivity", "level"]), "sensitive");
+    assert_eq!(st(f, &["sensitivity", "reason"]), "acmg_sf_cancer");
+}
+
+/// The list's rule counts no deletion of TP53 on its own: left out by name.
+/// PALB2 is the same, but a recessive condition puts it on the carrier list.
+#[test]
+fn an_acmg_gene_without_a_deletion_rule_is_left_out_unless_a_carrier_gene() {
+    let rows = [
+        del("TP53", "17", 7_670_000, 7_675_000),
+        del("PALB2", "16", 23_610_000, 23_620_000),
+    ];
+    let b = sv_run("sv-acmg-no-rule", &but(&[(ANNOTSV, sv_table(&rows))]));
+    let f = only(&b);
+    assert_eq!(
+        (st(f, &["gene"]), st(f, &["category"])),
+        ("PALB2", "carrier")
+    );
+    assert_eq!(st(f, &["sensitivity", "level"]), "sensitive");
+    assert!(
+        arr(f, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains("ACMG secondary-findings list"))),
+        "{f:?}"
+    );
+    let (state, reason, note) = covered(&b, "TP53");
+    assert_eq!((state, reason), ("partial", "sv_not_callable"));
+    assert!(
+        note.contains("a deletion of TP53 (chr17:7670001-7675000)"),
+        "{note}"
+    );
+}
+
+#[test]
+fn an_x_linked_deletion_is_het_in_a_female_and_hemizygous_in_a_male() {
+    let row = |gt| Sv {
+        gt,
+        ..del("OTC", "X", 38_350_000, 38_360_000)
+    };
+    let b = sv_run("sv-x-het", &but(&[(ANNOTSV, sv_table(&[row("0/1")]))]));
+    let f = only(&b);
+    assert_eq!(st(f, &["category"]), "monogenic_pathogenic");
+    assert_eq!(st(f, &["condition", "inheritance"]), "XL");
+    assert_eq!(st(&arr(f, "variants")[0], &["genotype", "zygosity"]), "het");
+    for (name, gt) in [("sv-x-hom", "1/1"), ("sv-x-hap", "1")] {
+        let files = but(&[(ANNOTSV, sv_table(&[row(gt)]))]);
+        let b = sv_run_with(name, &full_sections(), &files, male);
+        let v = &arr(only(&b), "variants")[0];
+        assert_eq!(st(v, &["genotype", "zygosity"]), "hemi", "{name}");
+        assert_eq!(st(v, &["genotype", "gt"]), "1", "{name}");
+        assert_eq!(num(v, &["copy_number"]), 0, "{name}");
+    }
+    // One of two copies cannot be where a male has one.
+    let files = but(&[(ANNOTSV, sv_table(&[row("0/1")]))]);
+    let b = sv_run_with("sv-x-male-het", &full_sections(), &files, male);
+    assert!(structural(&b).is_empty());
+    assert_eq!(covered(&b, "OTC").1, "sv_not_callable");
+}
+
+/// A call that is there but is no finding: the gene is partial and the note
+/// names the call. The first row of the table is the control.
+#[test]
+fn a_call_that_is_no_finding_is_left_out_by_name() {
+    for (name, row, why) in [
+        (
+            "dup",
+            Sv {
+                kind: "DUP",
+                ..pah()
+            },
+            "not established",
+        ),
+        (
+            "inv",
+            Sv {
+                kind: "INV",
+                ..pah()
+            },
+            "not established",
+        ),
+        (
+            "common",
+            Sv {
+                common: "yes",
+                ..pah()
+            },
+            "common in the population",
+        ),
+        (
+            "unknown",
+            Sv {
+                common: "unknown",
+                ..pah()
+            },
+            "incomplete",
+        ),
+        ("partial", Sv { gt: "./1", ..pah() }, "missing or partial"),
+        (
+            "filter",
+            Sv {
+                filter: "LowQual",
+                ..pah()
+            },
+            "own filter",
+        ),
+    ] {
+        let b = sv_run(
+            &format!("sv-out-{name}"),
+            &but(&[(ANNOTSV, sv_table(&[row]))]),
+        );
+        assert!(structural(&b).is_empty(), "{name}");
+        let (state, reason, note) = covered(&b, "PAH");
+        assert_eq!((state, reason), ("partial", "sv_not_callable"), "{name}");
+        assert!(
+            note.contains("PAH 12:102840000-102850000"),
+            "{name}: {note}"
+        );
+        assert!(note.contains(why), "{name}: {note}");
+        assert!(b.warnings.iter().any(|w| w.contains(why)), "{name}");
+        assert_eq!(
+            covered(&b, "BRCA1").0,
+            "assessed",
+            "{name}: only its own gene"
+        );
+    }
+}
+
+/// No copy has it, it is common at the same breakpoints, or step 05 set it
+/// aside: nothing to say of the gene.
+#[test]
+fn a_call_the_report_drops_says_nothing() {
+    for (name, row) in [
+        ("ref", Sv { gt: "0/0", ..pah() }),
+        (
+            "exact",
+            Sv {
+                exact: "yes",
+                common: "yes",
+                ..pah()
+            },
+        ),
+        (
+            "aside",
+            Sv {
+                aside: "set aside: benign",
+                ..pah()
+            },
+        ),
+    ] {
+        let b = sv_run(
+            &format!("sv-drop-{name}"),
+            &but(&[(ANNOTSV, sv_table(&[row]))]),
+        );
+        assert!(structural(&b).is_empty(), "{name}");
+        assert_eq!(covered(&b, "PAH").0, "assessed", "{name}");
+    }
+}
+
+#[test]
+fn smn1_copies_decide_carrier_affected_or_nothing() {
+    for (cn, want) in [
+        ("0", Some(("monogenic_pathogenic", "hom", "<CN0>"))),
+        ("1", Some(("carrier", "het", "<CN1>"))),
+        ("2", None),
+        ("3", None),
+    ] {
+        let b = sv_run(
+            &format!("sv-smn-{cn}"),
+            &but(&[(SMN, smn_table(cn, "PASS"))]),
+        );
+        let Some((category, zygosity, alt)) = want else {
+            assert!(structural(&b).is_empty(), "{cn}");
+            let (state, _, note) = covered(&b, "SMN1");
+            assert_eq!(state, "assessed", "{cn}");
+            assert!(note.contains("(2+0)"), "{cn}: {note}");
+            continue;
+        };
+        let f = only(&b);
+        assert_eq!((st(f, &["gene"]), st(f, &["category"])), ("SMN1", category));
+        assert_eq!(st(f, &["condition", "name"]), "Spinal muscular atrophy");
+        assert_eq!(st(f, &["confidence", "level"]), "medium");
+        let v = &arr(f, "variants")[0];
+        assert_eq!(st(v, &["alt"]), alt);
+        assert_eq!(st(v, &["genotype", "zygosity"]), zygosity);
+        assert_eq!(
+            (num(v, &["pos"]), num(v, &["end"])),
+            (70_951_940, 70_951_994)
+        );
+    }
+}
+
+#[test]
+fn two_smn1_counts_must_agree() {
+    let files = |long: &str| but(&[(SMN, smn_table("1", "PASS")), (PARAPHASE, paraphase(long))]);
+    let b = sv_run("sv-smn-agree", &files("1"));
+    assert_eq!(st(only(&b), &["confidence", "level"]), "high");
+    let b = sv_run("sv-smn-disagree", &files("2"));
+    assert!(structural(&b).is_empty());
+    let (state, reason, note) = covered(&b, "SMN1");
+    assert_eq!((state, reason), ("partial", "sv_not_callable"));
+    assert!(
+        note.contains("Parascopy counts 1 and Paraphase 2"),
+        "{note}"
+    );
+    // Long reads alone count too.
+    let alone = but(&[(SMN, String::new()), (PARAPHASE, paraphase("1"))]);
+    let b = sv_run("sv-smn-long", &alone);
+    assert_eq!(st(only(&b), &["origin", "step"]), "35b");
+}
+
+/// SMN1, CYP21A2 and the alpha-globin genes have counts of their own: when
+/// one is missing, its gene is partial, whatever the SV callers did.
+#[test]
+fn an_uncounted_gene_is_sv_not_callable() {
+    let unsure = but(&[(SMN, smn_table("1", "LowQual"))]);
+    let missing = but(&[
+        (SMN, String::new()),
+        (CYP, String::new()),
+        (HBA, String::new()),
+    ]);
+    for (name, files, genes) in [
+        ("unsure", unsure, &["SMN1"][..]),
+        ("missing", missing, &["SMN1", "CYP21A2", "HBA1", "HBA2"][..]),
+    ] {
+        let b = sv_run(&format!("sv-count-{name}"), &files);
+        assert!(structural(&b).is_empty(), "{name}");
+        for gene in genes {
+            let (state, reason, note) = covered(&b, gene);
+            assert_eq!(
+                (state, reason),
+                ("partial", "sv_not_callable"),
+                "{name} {gene}"
+            );
+            assert!(note.contains("not ruled out"), "{name} {gene}: {note}");
+        }
+        assert_eq!(covered(&b, "PAH").0, "assessed", "{name}");
+    }
+}
+
+/// An SV call in SMN1 or CYP21A2 can belong to the near-identical copy.
+#[test]
+fn an_sv_call_in_a_counted_gene_is_not_read() {
+    let rows = [
+        del("SMN1", "5", 70_930_000, 70_950_000),
+        del("CYP21A2", "6", 32_038_500, 32_041_000),
+    ];
+    let b = sv_run("sv-counted", &but(&[(ANNOTSV, sv_table(&rows))]));
+    assert!(structural(&b).is_empty());
+}
+
+#[test]
+fn cyp21a2_deletion_is_unconfirmed_and_a_conversion_is_left_out() {
+    let table = |n: &str, finding: &str| {
+        format!("metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{n}\nfinding\t{finding}\n")
+    };
+    let b = sv_run("sv-cyp-del", &but(&[(CYP, table("1", "deletion"))]));
+    let f = only(&b);
+    assert_eq!(
+        (st(f, &["gene"]), st(f, &["category"])),
+        ("CYP21A2", "carrier")
+    );
+    assert_eq!(st(f, &["confidence", "level"]), "unconfirmed");
+    assert_eq!(st(&arr(f, "variants")[0], &["alt"]), "<CN1>");
+    let b = sv_run("sv-cyp-conv", &but(&[(CYP, table("1", "conversion"))]));
+    assert!(structural(&b).is_empty());
+    assert_eq!(covered(&b, "CYP21A2").1, "sv_not_callable");
+    let b = sv_run(
+        "sv-cyp-pseudo",
+        &but(&[(CYP, table("2", "pseudogene_deletion"))]),
+    );
+    assert!(structural(&b).is_empty());
+    assert_eq!(covered(&b, "CYP21A2").0, "assessed");
+}
+
+/// The alpha-globin count is one number for two genes, so it names neither.
+#[test]
+fn a_lost_alpha_globin_gene_marks_both_genes() {
+    let b = sv_run("sv-hba", &but(&[(HBA, HBA_4.replace('4', "3"))]));
+    assert!(structural(&b).is_empty());
+    for gene in ["HBA1", "HBA2"] {
+        let (state, reason, note) = covered(&b, gene);
+        assert_eq!((state, reason), ("partial", "sv_not_callable"));
+        assert!(note.contains("a count of 3 alpha-globin genes"), "{note}");
+    }
+}
+
+#[test]
+fn depth_over_a_named_deletion_is_an_unconfirmed_carrier_finding() {
+    let rows = intervals(&[
+        "GJB6_D13S1830\tGJB6-CRYL1 deletion\tchr13\t20223037\t20531806\tcalled\t1\t2\tdeletion\t1.02\t.\n",
+        "CFTR_dele2_3\tCFTRdele2,3\tchr7\t117498312\t117519392\tcalled\t2\t2\tno change\t1.97\t.\n",
+        "HBB_exon3_del\tHBB deletion of exon 3\tchr11\t5225254\t5225875\tcalled\t1\t2\tdeletion\t1.02\t.\n",
+        "HBD_HBB_Sicilian_del\tSicilian deletion\tchr11\t5219877\t5233280\tcalled\t1\t2\tdeletion\t1.02\t.\n",
+        "1q21.1_distal_BP3-BP4\t1q21.1 region\tchr1\t147105904\t147917509\tcalled\t3\t2\tduplication\t3.0\t.\n",
+    ]);
+    let b = sv_run("sv-named", &but(&[(INTERVALS, rows)]));
+    let genes: Vec<&str> = structural(&b).iter().map(|f| st(f, &["gene"])).collect();
+    assert_eq!(
+        genes,
+        ["GJB6", "HBB"],
+        "overlapping HBB rows are one signal"
+    );
+    for f in structural(&b) {
+        assert_eq!(st(f, &["category"]), "carrier");
+        assert_eq!(st(f, &["confidence", "level"]), "unconfirmed");
+        assert_eq!(st(&arr(f, "variants")[0], &["alt"]), "<CN1>");
+    }
+    let hbb = &structural(&b)[1];
+    assert_eq!(
+        num(&arr(hbb, "variants")[0], &["pos"]),
+        5_219_877,
+        "the widest row"
+    );
+    assert!(
+        arr(hbb, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains("HBB deletion of exon 3")))
+    );
+}
+
+/// A recurrent region counts for the genes whole inside it, and a call with
+/// breakpoints states the gene better than depth does.
+#[test]
+fn a_region_deletion_names_the_genes_inside_and_yields_to_breakpoints() {
+    let row = "16p12.2p11.2\t16p12.2p11.2 region\tchr16\t21558792\t29000000\tcalled\t1\t2\tdeletion\t1.02\t.\n";
+    let files = but(&[
+        (INTERVALS, intervals(&[row])),
+        (
+            ANNOTSV,
+            sv_table(&[del("PALB2", "16", 23_610_000, 23_620_000)]),
+        ),
+    ]);
+    let b = sv_run("sv-region", &files);
+    let of = |gene: &str| -> Vec<&Value> {
+        structural(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == gene)
+            .collect()
+    };
+    assert!(structural(&b).len() > 1, "other genes of the region");
+    assert_eq!(of("PALB2").len(), 1);
+    assert_eq!(st(&arr(of("PALB2")[0], "variants")[0], &["alt"]), "<DEL>");
+    assert!(
+        structural(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) != "PALB2")
+            .all(|f| st(f, &["confidence", "level"]) == "unconfirmed")
+    );
+}
+
+/// One changed copy beside another disease-causing change in the gene is
+/// not a plain carrier.
+#[test]
+fn a_deletion_beside_another_change_is_not_a_plain_carrier() {
+    // The sample's CFTR ClinVar hits are the other change.
+    let cftr = del("CFTR", "7", 117_498_000, 117_519_000);
+    let b = sv_run("sv-second-snv", &but(&[(ANNOTSV, sv_table(&[cftr]))]));
+    let f = only(&b);
+    assert_eq!(st(f, &["category"]), "monogenic_pathogenic");
+    assert!(st(f, &["summary"]).contains("another disease-causing change in CFTR"));
+    let two = [pah(), del("PAH", "12", 102_900_000, 102_910_000)];
+    let b = sv_run("sv-second-sv", &but(&[(ANNOTSV, sv_table(&two))]));
+    assert_eq!(structural(&b).len(), 2);
+    for f in structural(&b) {
+        assert_eq!(st(f, &["category"]), "monogenic_pathogenic");
+    }
+}
+
+/// Nothing read the structural variants: no gene is "assessed, no finding".
+#[test]
+fn unread_structural_variants_make_the_panel_genes_partial() {
+    let old = sv_table(&[pah()]).replace("Source_filter", "Other_filter");
+    for (name, table) in [
+        ("missing", String::new()),
+        ("columns", "ID\tSV_chrom\nV0\t12\n".to_owned()),
+        ("old", old),
+    ] {
+        let b = sv_run(&format!("sv-unread-{name}"), &but(&[(ANNOTSV, table)]));
+        assert!(structural(&b).is_empty(), "{name}");
+        for gene in ["BRCA1", "PAH", "OTC"] {
+            let (state, reason, note) = covered(&b, gene);
+            assert_eq!(
+                (state, reason),
+                ("partial", "sv_not_callable"),
+                "{name} {gene}"
+            );
+            assert!(
+                note.contains("structural variants were not"),
+                "{name}: {note}"
+            );
+            assert!(
+                !note.contains(std::env::temp_dir().to_str().unwrap()),
+                "{note}"
+            );
+        }
+        // Counted on its own; a PGx-only gene has no such claim.
+        assert_eq!(covered(&b, "SMN1").0, "assessed", "{name}");
+        assert_eq!(covered(&b, "CYP2C19").0, "assessed", "{name}");
+        let (state, reason, note) = covered(&b, "PMS2");
+        assert_eq!(
+            (state, reason),
+            ("partial", "paralog"),
+            "{name}: its own reason"
+        );
+        assert!(
+            note.contains("structural variants were not"),
+            "{name}: {note}"
+        );
+    }
+}
+
+/// The table on disk is not the one the summary was made from.
+#[test]
+fn a_table_newer_than_the_summary_is_not_read() {
+    let dir = sv_folder("sv-newer", &full_sections(), &quiet(), |s| s);
+    std::fs::write(dir.join(ANNOTSV), sv_table(&[pah()])).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(structural(&b).is_empty());
+    assert!(covered(&b, "PAH").2.contains("rerun step 24"));
+}
+
+#[test]
+fn an_exome_says_its_structural_variants_are_incomplete() {
+    let sections = swap(
+        "coverage",
+        r#""coverage":{"state":"ok","data":{"mean_depth":99.0,"on_target":true}}"#,
+    );
+    let files = but(&[(ANNOTSV, sv_table(&[pah()]))]);
+    let b = sv_run_with("sv-exome", &sections, &files, |s| s);
+    assert_eq!(st(only(&b), &["gene"]), "PAH");
+    let (state, reason, note) = covered(&b, "BRCA1");
+    assert_eq!((state, reason), ("partial", "sv_not_callable"));
+    assert!(note.contains("an exome"), "{note}");
+}
+
+/// OwnHealth refuses a structural finding in a chip's file.
+#[test]
+fn a_chip_has_no_structural_facts() {
+    let files = but(&[
+        (ANNOTSV, sv_table(&[pah()])),
+        (SMN, smn_table("1", "PASS")),
+        (
+            "vcf/SYN-01.vcf",
+            "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n#CHROM\n".to_owned(),
+        ),
+    ]);
+    let dir = sv_folder("sv-chip", &vcf_only_sections(), &files, |s| s);
+    std::fs::remove_file(dir.join("vcf/SYN-01.vcf.gz")).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
+    assert!(get(&b.doc, &["structural_facts"]).is_none());
+}
+
+/// With secondary findings off, a secondary-only gene has no finding, note
+/// or coverage row; a carrier gene keeps its finding.
+#[test]
+fn the_secondary_findings_opt_out_holds_for_structural_findings() {
+    let rows = [
+        del("LDLR", "19", 11_100_000, 11_110_000),
+        Sv {
+            kind: "DUP",
+            ..del("LDLR", "19", 11_112_000, 11_120_000)
+        },
+        pah(),
+    ];
+    let files = but(&[
+        (ANNOTSV, sv_table(&rows)),
+        ("secondary_findings.txt", "false\n".to_owned()),
+    ]);
+    let files: Vec<(&str, String)> = files
+        .into_iter()
+        .map(|(p, b)| {
+            if p == "secondary_findings.txt" {
+                (og_summary::secondary_findings::PREFERENCE, b)
+            } else {
+                (p, b)
+            }
+        })
+        .collect();
+    let b = sv_run_with("sv-opt-out", &full_sections(), &files, |mut s| {
+        s.insert_str(1, "\"secondary_findings\":false,");
+        s
+    });
+    assert_eq!(st(only(&b), &["gene"]), "PAH");
+    assert!(!format!("{:?}{:?}", b.doc, b.warnings).contains("LDLR "));
+    assert!(coverage(&b, "LDLR").is_empty());
+}
+
+/// The whole `summary` with `file` of `section` marked as an earlier run's.
+fn with_earlier_file(summary: String, section: &str, file: &str) -> String {
+    let mut v = json::loads(&summary).unwrap();
+    if let Value::Object(top) = &mut v
+        && let Some(Value::Object(sections)) = top.get_mut("sections")
+        && let Some(Value::Object(sec)) = sections.get_mut(section)
+    {
+        sec.insert(
+            "older_files".into(),
+            json::loads(&format!(r#"[{{"file":"{file}"}}]"#)).unwrap(),
+        );
+        sec.insert(
+            "note".into(),
+            Value::Str("rests on files of an earlier run".into()),
+        );
+    }
+    json::dumps(&v, &json::Dump::default()).unwrap()
+}
+
+/// A result of an earlier run keeps its finding with a limitation, and its
+/// silence about a gene is not "assessed, no finding".
+#[test]
+fn structural_results_of_an_earlier_run_do_not_clear_a_gene() {
+    let old_note = |f: &Value| {
+        arr(f, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains("earlier run")))
+    };
+    let files = but(&[(ANNOTSV, sv_table(&[pah()])), (SMN, smn_table("1", "PASS"))]);
+    for (name, section, file, finding, unknown, current) in [
+        ("sv", "annotsv", ANNOTSV, "PAH", "BRCA1", "SMN1"),
+        ("smn", "parascopy", SMN, "SMN1", "SMN1", "BRCA1"),
+        ("cyp", "parascopy", CYP, "SMN1", "CYP21A2", "BRCA1"),
+        ("hba", "parascopy", HBA, "SMN1", "HBA2", "BRCA1"),
+    ] {
+        let b = sv_run_with(&format!("sv-older-{name}"), &full_sections(), &files, |s| {
+            with_earlier_file(s, section, file)
+        });
+        for f in structural(&b) {
+            assert_eq!(old_note(f), st(f, &["gene"]) == finding, "{name}: {f:#?}");
+        }
+        let (state, reason, note) = covered(&b, unknown);
+        assert_eq!(
+            (state, reason),
+            ("partial", "sv_not_callable"),
+            "{name}: {note}"
+        );
+        assert!(note.contains("earlier run"), "{name}: {note}");
+        assert_eq!(covered(&b, current).0, "assessed", "{name}: control");
+    }
+}
+
+/// An OwnHealth older than `structural_facts` skips the list, so the gene's
+/// coverage row says there is a finding.
+#[test]
+fn the_coverage_row_names_a_structural_finding() {
+    let b = sv_run("sv-row", &but(&[(SMN, smn_table("1", "PASS"))]));
+    assert!(covered(&b, "SMN1").2.contains("copy loss was found"));
+    assert!(!covered(&b, "PAH").2.contains("copy loss was found"));
 }

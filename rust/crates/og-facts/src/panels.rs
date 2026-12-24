@@ -29,6 +29,14 @@ impl Span {
             && self.start.saturating_sub(SPAN_PAD_BP).max(1) <= pos
             && pos <= self.end + SPAN_PAD_BP
     }
+
+    /// Whether the bases `beg` to `end` (1-based, closed) reach the padded
+    /// span: OwnHealth's test for a structural variant.
+    pub fn overlaps(&self, chrom: &str, beg: u64, end: u64) -> bool {
+        self.chrom == chrom
+            && self.start.saturating_sub(SPAN_PAD_BP).max(1) <= end
+            && beg <= self.end + SPAN_PAD_BP
+    }
 }
 
 /// A gene of the carrier list.
@@ -58,6 +66,8 @@ pub struct Site {
 pub struct Panels {
     /// ACMG SF v3.3 genes and their inheritance.
     pub acmg: Vec<(String, String)>,
+    /// The ACMG SF genes whose rule counts a structural variant (`sv_cn`).
+    pub acmg_sv: HashSet<String>,
     pub(crate) acmg_phenotypes: HashMap<String, Phenotype>,
     pub cpic: Vec<String>,
     pub carrier: Vec<Carrier>,
@@ -144,6 +154,9 @@ impl Panels {
                 col(&r, "gene", &f)?.to_owned(),
                 col(&r, "inheritance", &f)?.to_owned(),
             ));
+            if col(&r, "sv_cn", &f)? == "yes" {
+                p.acmg_sv.insert(col(&r, "gene", &f)?.to_owned());
+            }
         }
         p.acmg_phenotypes = assets
             .to_str()
@@ -273,6 +286,13 @@ impl Panels {
         self.sensitive.iter().any(|(s, _)| s.holds(chrom, pos))
     }
 
+    /// Whether the bases `beg` to `end` reach a sensitive gene span.
+    pub fn overlaps_sensitive_span(&self, chrom: &str, beg: u64, end: u64) -> bool {
+        self.sensitive
+            .iter()
+            .any(|(s, _)| s.overlaps(chrom, beg, end))
+    }
+
     /// Whether the 1-based `pos` on chrX or chrY is outside the PARs, where
     /// a male has one copy.
     pub fn haploid_in_male(&self, chrom: &str, pos: u64) -> bool {
@@ -305,5 +325,9 @@ mod tests {
         assert!(s.holds("chr1", 8_000) && s.holds("chr1", 22_000));
         assert!(!s.holds("chr1", 7_999) && !s.holds("chr1", 22_001));
         assert!(!s.holds("chr2", 15_000));
+        assert!(s.overlaps("chr1", 1, 8_000) && s.overlaps("chr1", 22_000, 30_000));
+        assert!(s.overlaps("chr1", 1, 90_000), "it covers the whole gene");
+        assert!(!s.overlaps("chr1", 1, 7_999) && !s.overlaps("chr1", 22_001, 30_000));
+        assert!(!s.overlaps("chr2", 10_000, 20_000));
     }
 }
