@@ -1,0 +1,1 @@
+- Repeat expansions: a TBP result of 41 to 46 repeats (spinocerebellar ataxia type 17) now says what a variant in a second gene, STUB1, means beside it. Many ill people with such a count also have one, but the disease has been reported without it, so a STUB1 test without a finding does not rule the disease out, and the repeat count alone cannot tell a person's own risk.
