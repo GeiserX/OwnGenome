@@ -46,6 +46,9 @@ output_has report-failed '^\[ownhealth-facts\] skipped: 24-html-report.sh failed
 stale; rm -f "${CASE_WORK}/fail-24"
 run_expect 0 report-ok "${SCRIPTS}/run-all.sh" sample1 male
 grep -q '/pgp-bin/og facts --sample sample1 ' "$FAKE_DOCKER_LOG" || fail "og facts did not run after step 24 worked"
+grep -qF -- "--host-dir ${G}/sample1 " "$FAKE_DOCKER_LOG" || fail "og facts was not told where the sample folder is on the host"
 [ ! -e "$FACTS" ] || fail "og facts wrote nothing and the earlier run's OwnHealth file is still there"
+(cd "$CASE_WORK" && GENOME_DIR=./genome "${SCRIPTS}/ownhealth-facts.sh" sample1) > /dev/null || fail "ownhealth-facts.sh failed with a relative GENOME_DIR"
+grep -qF -- "--host-dir ${CASE_WORK}/./genome/sample1 " "$FAKE_DOCKER_LOG" || fail "a relative GENOME_DIR did not become an absolute --host-dir"
 output_has report-ok 'the OwnHealth file [^ ]*/sample1/facts/sample1_genome_facts\.json'
 echo "run-all.sh removes an earlier run's OwnHealth file before the pipeline starts, and writes none when step 24 fails."

@@ -4,12 +4,16 @@
 //!
 //! ```text
 //! og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]
+//!          [--samplesheet FILE] [--host-dir DIR]
 //! ```
 //!
 //! Reads the sample folder's stable outputs ([`build`]) and writes
 //! `DIR/facts/S_genome_facts.json` (or `--out`). The reference is the
 //! uncompressed GRCh38 FASTA the run used, with its `.fai`: the VRS
-//! identifiers are worked out on it. What is left out, and why, goes to
+//! identifiers are worked out on it. `--samplesheet` is the run's samplesheet
+//! (default `DIR/nextflow/samplesheet.csv`, when it is there), which names the
+//! files the run started from. In a container, `--host-dir` is the sample
+//! folder's absolute path on the host. What is left out, and why, goes to
 //! stderr. Exit 0 written, 1 a missing or unreadable input, 2 bad arguments.
 
 pub mod build;
@@ -23,8 +27,7 @@ use std::path::{Path, PathBuf};
 use og_intervals::fasta::Indexed;
 use pycompat::json::{self, Dump};
 
-const USAGE: &str =
-    "usage: og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]\n";
+const USAGE: &str = "usage: og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]\n                [--samplesheet FILE] [--host-dir DIR]\n";
 
 /// The uncompressed reference FASTA, read through its `.fai`.
 pub struct Fasta(pub Indexed);
@@ -78,10 +81,12 @@ struct Args {
     reference: PathBuf,
     assets: PathBuf,
     out: Option<PathBuf>,
+    source: build::Source,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let (mut sample, mut dir, mut reference, mut assets, mut out) = (None, None, None, None, None);
+    let (mut samplesheet, mut host_dir) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let slot = match a.as_str() {
@@ -90,6 +95,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--reference" => &mut reference,
             "--assets" => &mut assets,
             "--out" => &mut out,
+            "--samplesheet" => &mut samplesheet,
+            "--host-dir" => &mut host_dir,
             other => return Err(format!("unrecognized argument: {other}")),
         };
         *slot = Some(
@@ -99,12 +106,23 @@ fn parse(args: &[String]) -> Result<Args, String> {
         );
     }
     let need = |v: Option<String>, k: &str| v.ok_or_else(|| format!("{k} is required"));
+    let sample = need(sample, "--sample")?;
+    let dir = PathBuf::from(need(dir, "--sample-dir")?);
+    let host_dir = match host_dir.map(PathBuf::from) {
+        Some(d) if d.is_absolute() => d,
+        Some(d) => return Err(format!("--host-dir {}: not an absolute path", d.display())),
+        None => std::path::absolute(&dir).map_err(|e| format!("{}: {e}", dir.display()))?,
+    };
     Ok(Args {
-        sample: need(sample, "--sample")?,
-        dir: need(dir, "--sample-dir")?.into(),
+        sample,
+        dir,
         reference: need(reference, "--reference")?.into(),
         assets: assets.map_or_else(default_assets, PathBuf::from),
         out: out.map(PathBuf::from),
+        source: build::Source {
+            host_dir,
+            samplesheet: samplesheet.map(PathBuf::from),
+        },
     })
 }
 
@@ -113,7 +131,7 @@ fn run(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, St
     let fasta =
         Indexed::open(&a.reference).map_err(|e| format!("{}: {e}", a.reference.display()))?;
     check_build(&fasta, &p)?;
-    let built = build::build(&a.sample, &a.dir, &p, &mut Fasta(fasta))?;
+    let built = build::build_from(&a.sample, &a.dir, &a.source, &p, &mut Fasta(fasta))?;
     for w in &built.warnings {
         let _ = writeln!(err, "og facts: {w}");
     }
