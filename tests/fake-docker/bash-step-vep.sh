@@ -109,7 +109,7 @@ fi
 
 # --- ClinVar for --custom: split and left-aligned, as the sample is ----------------------
 # --custom type=exact matches an allele only as both files write it, so VEP
-# reads ClinVar normalised: step 06's copy when it is newer than the file,
+# reads ClinVar normalised, from the step's own links: step 06's copy when it is newer than the file,
 # else a copy step 13 makes with step 06's commands and removes after.
 # The index the case above removed.
 : > "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz.tbi"
@@ -119,7 +119,7 @@ printf 'clinvar\n' > "${C}/clinvar_pathogenic_chr.vcf.gz"
 printf 'index\n' > "${C}/clinvar_pathogenic_chr.vcf.gz.tbi"
 # The log escapes the comma after the file name (printf %q).
 custom_file() { sed -n 's/^run image=[^ ]*ensembl-vep.* --custom file=\([^,\\]*\)\\*,.*/\1/p' "$FAKE_DOCKER_LOG"; }
-built_copy() { awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/clinvar/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-any/ { n++ } END { print n + 0 }' "$FAKE_DOCKER_LOG"; }
+built_copy() { awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/sample1/vep/sample1.clinvar.tmp/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-any/ { n++ } END { print n + 0 }' "$FAKE_DOCKER_LOG"; }
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-own-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
 [ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
@@ -131,7 +131,7 @@ printf 'index\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
 touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz" "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-step06-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
-[ "$(custom_file)" = /genome/clinvar/clinvar_pathogenic_chr.norm.vcf.gz ] \
+[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar.tmp/clinvar_pathogenic_chr.norm.vcf.gz ] \
   || fail "with a current step 06 copy, vep did not read it: --custom file=$(custom_file)"
 [ "$(built_copy)" -eq 0 ] || fail "step 13 normalised ClinVar again beside a current step 06 copy"
 touch -t 202001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"

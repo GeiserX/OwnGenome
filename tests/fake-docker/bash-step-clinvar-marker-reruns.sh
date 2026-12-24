@@ -40,7 +40,7 @@ mkdir -p "$MITO" "$V"
 # into its own copy (no step 06 copy is beside it here), and gave VEP that
 # copy with --custom.
 custom_used() {
-  awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/clinvar/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-m/ && /-any/ { found = 1 }
+  awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/sample1/vep/sample1.clinvar.tmp/clinvar_pathogenic_chr.vcf.gz") && /norm/ && /-m/ && /-any/ { found = 1 }
     END { exit !found }' "$FAKE_DOCKER_LOG" || fail "$1 (no normalised copy of the custom file)"
   docker_log_has '^run image=[^ ]*ensembl-vep.* --custom file=/genome/sample1/vep/sample1\.clinvar_pathogenic_chr\.norm\.tmp\.vcf\.gz[^ ]*short_name=ClinVar' "$1"
 }

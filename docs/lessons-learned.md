@@ -30,6 +30,17 @@ PGx reads the named sample's genotype and quality fields together. When facts
 export holds back a hit, its reason belongs on the gene's assessment. Saved
 carrier rows with a confirmation reason still appear in the live review list.
 
+## A ClinVar refresh during a VEP run
+
+Step 13 checked the refresh marker once, then gave VEP the shared path in
+`clinvar/` for a run of hours. VEP opens the VCF and its index at different
+times, so a refresh in between paired a new VCF with an old index, or removed
+step 06's copy. A check of a shared path covers only the moment of the check.
+The step now links both files into its own folder before the first tool starts,
+looks at the marker after that, and then compares the links with the shared
+files. That order matters: with the marker looked at first, a refresh that
+starts after the look goes unseen.
+
 ## A failed rerun and the results of the run before
 
 Step 06 refused a VCF with two samples and exited 1, but the hits of an earlier
