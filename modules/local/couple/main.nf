@@ -30,7 +30,8 @@
     its name (<id>_clinvar_hits.vcf, <id>_clinvar_cdna_check.tsv, <id>_sv.vcf.gz, <id>_eh.vcf,
     <id>_smn_copy_number.tsv, <id>_cn_intervals.tsv, <id>_cnvs.vcf.gz,
     <id>_cyp21a2_psv.tsv, <id>_smn1_marker.tsv, <id>_sample_qc.tsv,
-    <id>_indexcov.ped).
+    <id>_indexcov.ped). <id>_eh_catalog.json is no argument: og couple
+    screen reads it beside <id>_eh.vcf.
 
     Equivalent to: scripts/39-couple.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

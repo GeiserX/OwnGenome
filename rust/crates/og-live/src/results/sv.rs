@@ -3139,4 +3139,100 @@ mod tests {
             all.lines
         );
     }
+
+    /// An FMR1 allele no read spanned, on a catalog where FMR1 is a plain
+    /// Repeat, shows in the live table that a larger expansion cannot be
+    /// excluded: with Stranger and when only ExpansionHunter ran. A
+    /// RareRepeat catalog gives no note. Collected from step 09's files.
+    #[test]
+    fn a_live_unspanned_fmr1_allele_on_a_plain_catalog_says_a_larger_expansion_cannot_be_excluded()
+    {
+        const FMR1: &str = concat!(
+            "chrX\t147912049\t.\tC\t<STR30>,<STR150>\t.\tPASS\tREPID=FMR1{status}",
+            "\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t",
+            "1/2:30/150:30-30/140-160:SPANNING/INREPEAT:12/0:4/0:0/30\n",
+        );
+        const C9: &str = concat!(
+            "chr9\t27573484\t.\tC\t<STR6>,<STR55>\t.\tPASS\tREPID=C9ORF72{status}",
+            "\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t",
+            "1/2:6/55:6-6/50-60:SPANNING/INREPEAT:12/0:4/0:0/30\n",
+        );
+        const CATALOG: &str = r#"[{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912049-147912111", "VariantType": "{kind}"{regions}},
+            {"LocusId": "C9ORF72", "LocusStructure": "(CCCCGG)*", "ReferenceRegion": "chr9:27573484-27573546", "VariantType": "{kind}"{regions}}]"#;
+        const NOTE: &str = "a larger expansion cannot be excluded";
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for stranger in [true, false] {
+            for (kind, regions, noted) in [
+                ("Repeat", "", true),
+                (
+                    "RareRepeat",
+                    r#", "OfftargetRegions": ["chr1:1-100"]"#,
+                    false,
+                ),
+            ] {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos();
+                let d = std::env::temp_dir().join(format!(
+                    "og-live-str-fragment-{}-{nanos}",
+                    std::process::id()
+                ));
+                let eh = d.join("expansion_hunter");
+                std::fs::create_dir_all(&eh).unwrap();
+                let (name, status) = if stranger {
+                    ("S_eh_stranger.vcf", ";STR_STATUS=normal,pre_mutation")
+                } else {
+                    ("S_eh.vcf", "")
+                };
+                let c9_status = if stranger {
+                    ";STR_STATUS=normal,full_mutation"
+                } else {
+                    ""
+                };
+                let calls = FMR1.replace("{status}", status) + &C9.replace("{status}", c9_status);
+                std::fs::write(eh.join(name), calls).unwrap();
+                std::fs::write(
+                    eh.join("S_eh_catalog.json"),
+                    CATALOG
+                        .replace("{kind}", kind)
+                        .replace("{regions}", regions),
+                )
+                .unwrap();
+                let input = og_summary::collect::Input {
+                    sample: "S".to_owned(),
+                    sample_dir: d.display().to_string(),
+                    declared_sex: None,
+                    assets: repo.join("assets").display().to_string(),
+                    group: og_summary::collect::Group::All,
+                    tables: repo.join("bin").display().to_string(),
+                };
+                let collected = og_summary::collect::post::collect(&input);
+                let _ = std::fs::remove_dir_all(&d);
+                let json =
+                    pycompat::json::dumps(&collected.unwrap(), &pycompat::json::Dump::default())
+                        .unwrap();
+                let summary = Summary::parse(&json).unwrap();
+                let shown = card("expansions", &summary).unwrap();
+                let table = shown.table.unwrap();
+                let Value::Array(rows) = val(&table, "rows") else {
+                    panic!("{table:?}")
+                };
+                let row = list(&rows[0]);
+                assert_eq!(text(&row[0]), "FMR1");
+                let interpretation = text(&row[2]);
+                assert_eq!(
+                    interpretation.contains(NOTE),
+                    noted,
+                    "stranger {stranger}, {kind}: {interpretation}"
+                );
+                assert!(!interpretation.contains("lower bound"), "{interpretation}");
+                let c9 = list(&rows[1]);
+                assert_eq!(text(&c9[0]), "C9ORF72");
+                let note = text(&c9[2]);
+                assert_eq!(note.contains(NOTE), noted);
+                assert!(!note.contains("a full mutation can read as premutation"));
+            }
+        }
+    }
 }

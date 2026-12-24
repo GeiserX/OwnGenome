@@ -1322,7 +1322,10 @@ workflow {
                      "the couple carrier screen reads each partner's ClinVar hits, so it does not run."
         }
         def ch_couple_outputs = couple_ids && tools_list.contains('clinvar') ? Channel.empty().mix(
-            PGX.out.clinvar_dir, PGX.out.clinvar_cdna, SV.out.delly_vcf, BAM_ANALYSIS.out.expansion_vcf, BAM_ANALYSIS.out.smn_copy_number,
+            // With the VCF, the catalog step 09 ran on (eh_catalog), staged beside
+            // <id>_eh.vcf: og couple screen reads whether it sizes FMR1 past the fragment
+            PGX.out.clinvar_dir, PGX.out.clinvar_cdna, SV.out.delly_vcf, BAM_ANALYSIS.out.expansion_vcf, BAM_ANALYSIS.out.eh_catalog,
+            BAM_ANALYSIS.out.smn_copy_number,
             BAM_ANALYSIS.out.smn1_marker,
             BAM_ANALYSIS.out.cn_intervals, SV.out.cnvpytor_vcf, BAM_ANALYSIS.out.cyp21a2,
             BAM_ANALYSIS.out.sample_qc, UPSTREAM.out.indexcov_ped
