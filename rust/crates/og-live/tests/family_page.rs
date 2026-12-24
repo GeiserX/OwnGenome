@@ -153,6 +153,22 @@ fn mark_as_one_run(d: &Path) {
     }
 }
 
+/// Writes the family report of `d` anew, as the last file of the report that
+/// wrote its `de_novo.tsv` and `trio_sites.tsv`.
+fn seal(d: &Path) {
+    let mark = run_mark::of_members(d.join("members.tsv")).unwrap();
+    let screen = run_mark::screen(d).unwrap();
+    fs::write(
+        d.join("family_report.md"),
+        format!(
+            "# A report\n\n{}{}",
+            run_mark::screen_line(&screen),
+            run_mark::line(&mark)
+        ),
+    )
+    .unwrap();
+}
+
 fn st(v: &Value) -> &str {
     match v {
         Value::Str(s) => s,
@@ -1698,6 +1714,12 @@ fn de_novo_status_by_the_sites_compared() {
     );
     let sites = t.dir.join("trio_sites.tsv");
     fs::write(&sites, "child\tde_novo_sites\nDEMO-003\t0\n").unwrap();
+    let not_known = "not shown to be of the same report";
+    check(
+        &de_novo(None, not_known),
+        "a count beside a report that names none: an older step 38 ran after it",
+    );
+    seal(&t.dir);
     check(
         &de_novo(
             Some(false),
@@ -1707,8 +1729,18 @@ fn de_novo_status_by_the_sites_compared() {
     );
     fs::write(&sites, "child\tde_novo_sites\nDEMO-003\t1234\n").unwrap();
     check(
+        &de_novo(None, not_known),
+        "the count of another report than the one here",
+    );
+    seal(&t.dir);
+    check(
         &de_novo(Some(true), "1234 of the child's variants compared"),
         "assessed, with its scope",
+    );
+    fs::remove_file(&sites).unwrap();
+    check(
+        &de_novo(None, not_known),
+        "the report names a count that is not here",
     );
 }
 

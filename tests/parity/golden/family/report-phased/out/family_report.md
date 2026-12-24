@@ -40,4 +40,5 @@ For each child, the stretches of each chromosome that came from each parent, fro
 
 A stretch starts and ends at its first and last informative site: a crossover lies somewhere between two stretches, not at a base. Short reads give no long-range phase, so without a sequenced grandparent the map says only which parent a stretch came from.
 
+<!-- de novo screen: 6d3de6fa0409705a3a2c79e4459b9fc7485c336e539fa95a001cfa20411a0ef7 a1f1ab599b23b492c47010f0e709c207cdf49ea362ca662a0d0da15759cd0bb8 -->
 <!-- family run: 01efea41eda75de6c8d8e18eb88a7f2568a47a192890c26fd349f0991835f185 -->
