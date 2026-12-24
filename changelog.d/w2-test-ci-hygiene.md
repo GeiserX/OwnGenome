@@ -1,0 +1,2 @@
+- og live: the genome viewer opens each file of a run once and checks what it opened, inside the run folder and the site's root. A file that turns into a link out of them between the check and the send is answered with 404.
+- Setup, `--annotation-scores`: a CADD or SpliceAI file that the disk check had to read in full (a link, or any file on macOS) is not read a second time by the download step. On macOS a file counts as present only when its checksum matches, because a copy made as an APFS clone frees no space when it is replaced.

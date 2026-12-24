@@ -707,12 +707,30 @@ fn viewer_send(req: &mut Req<'_>, code: u16, ctype: &str, body: &[u8]) -> io::Re
     req.body(body)
 }
 
-/// `src`, or the one byte range the request asks for (206, or 416 past the
-/// end), under the viewer's headers.
-fn viewer_file(req: &mut Req<'_>, ctype: &str, src: &Path) -> io::Result<()> {
-    let mut f = File::open(src)?;
-    let size = f.metadata()?.len();
-    viewer_part(req, ctype, &mut f, size)
+/// A file opened to be served, with its metadata.
+type Opened = io::Result<(File, fs::Metadata)>;
+
+/// The file `opened`, or the one byte range the request asks for (206, or
+/// 416 past the end), under the viewer's headers; 404 when it was refused or
+/// is not there. It takes no path: what was checked is what is sent.
+fn viewer_file(req: &mut Req<'_>, ctype: &str, opened: Opened) -> io::Result<()> {
+    match opened {
+        Ok((mut f, m)) => viewer_part(req, ctype, &mut f, m.len()),
+        Err(_) => req.deny(404, None),
+    }
+}
+
+/// The plain file `p` of a run's viewer, one of the `files` of
+/// [`run_config`], opened. The reference and its `.fai` come from any
+/// folder; any other file must lie in the run folder `d` and the root, and
+/// that is checked again as it is opened, because its path can have become
+/// a link out of them since.
+fn open_data(live: &Live, d: &Path, files: &[Option<viewer::Served>], p: &Path) -> Opened {
+    let reference = files.iter().take(2).flatten().any(|f| f.path() == p);
+    match reference {
+        true => og_io::confined::open_regular(p),
+        false => og_io::confined::open_within(p, &[&live.root, d]),
+    }
 }
 
 /// [`viewer_file`] of the `size` bytes `f` reads.
@@ -894,7 +912,8 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
     }
     if rest == "igv.min.js" {
         let igv = live.cfg.viewer_igv_js.clone().unwrap_or_default();
-        return viewer_file(req, "text/javascript; charset=utf-8", &igv);
+        let opened = og_io::confined::open_regular(&igv);
+        return viewer_file(req, "text/javascript; charset=utf-8", opened);
     }
     // A data request needs only the slots: the VCF and index slots build
     // what they serve themselves (open_slot), so a BAM or reference range
@@ -925,7 +944,7 @@ fn viewer_route(req: &mut Req<'_>, raw: &str, rest: &str) -> io::Result<()> {
     {
         let data = "application/octet-stream";
         if let viewer::Served::File(p) = f {
-            return viewer_file(req, data, p);
+            return viewer_file(req, data, open_data(live, &d, &files, p));
         }
         return match viewer::open_slot(f, generation.as_deref(), req.header("range")) {
             Ok(mut b) => viewer_part(req, data, &mut b.reader, b.size),
@@ -1030,6 +1049,85 @@ mod tests {
             "a data request reads no VCF"
         );
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A run with reads, whose BAM turns into a link out of the root after
+    /// the config listed it: the file that is sent is never the other one,
+    /// once and while the two change places again and again. The reference
+    /// may lie anywhere.
+    #[test]
+    fn a_file_that_turns_into_a_link_out_of_the_root_is_not_served() {
+        use std::os::unix::fs::symlink;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let base = og_io::scratch::ScratchDir::new("og-live-slot-swap");
+        let (root, out) = (base.join("gd"), base.join("out"));
+        let d = root.join("S");
+        fs::create_dir_all(d.join("aligned")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let fasta = out.join("ref.fa");
+        fs::write(&fasta, ">chr1\nACGT\n").unwrap();
+        fs::write(out.join("ref.fa.fai"), "chr1\t4\t6\t4\t5\n").unwrap();
+        let bam = d.join("aligned/S_sorted.bam");
+        let (mine, other) = (base.join("mine"), out.join("other.bam"));
+        fs::write(&mine, "own reads").unwrap();
+        fs::write(&other, "someone else's").unwrap();
+        fs::hard_link(&mine, &bam).unwrap();
+        fs::write(d.join("aligned/S_sorted.bam.bai"), "index").unwrap();
+        let mut cfg = crate::server::Config::new(&root);
+        cfg.viewer_fasta = Some(fasta.clone());
+        let access = crate::server::AccessLog::new(&base.join("a.log"), 0.0).unwrap();
+        let live = Live::new(cfg, Vec::new(), access);
+        let (_, files) = run_config(&live, "S", &d, false).unwrap();
+        let slot = files
+            .iter()
+            .flatten()
+            .find(|f| f.name() == "S_sorted.bam")
+            .expect("the BAM is a slot");
+        let read = |p: &Path| {
+            let mut s = String::new();
+            let (mut f, m) = open_data(&live, &d, &files, p)?;
+            f.read_to_string(&mut s)?;
+            assert_eq!(m.len(), s.len() as u64);
+            io::Result::Ok(s)
+        };
+        assert_eq!(read(slot.path()).unwrap(), "own reads");
+        assert!(read(&fasta).unwrap().starts_with(">chr1"));
+        let place = |link: bool| {
+            let next = base.join("next");
+            match link {
+                true => symlink(&other, &next).unwrap(),
+                false => fs::hard_link(&mine, &next).unwrap(),
+            }
+            fs::rename(&next, &bam).unwrap();
+        };
+        place(true);
+        assert_eq!(fs::read_to_string(&bam).unwrap(), "someone else's");
+        assert!(read(slot.path()).is_err(), "the link was followed");
+        assert!(read(&other).is_err());
+        let stop = AtomicBool::new(false);
+        let (mut own, mut refused, mut leaked) = (0, 0, 0);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    place(false);
+                    place(true);
+                }
+            });
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_secs(2) {
+                match read(slot.path()).as_deref() {
+                    Ok("own reads") => own += 1,
+                    Ok(_) => leaked += 1,
+                    Err(_) => refused += 1,
+                }
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(
+            leaked, 0,
+            "sent the other file ({own} own, {refused} refused)"
+        );
+        assert!(own > 0 && refused > 0, "{own} own, {refused} refused");
     }
 
     #[test]

@@ -476,33 +476,26 @@ pub mod apol1 {
     /// up to the end of the window. Any other index beside the VCF is never
     /// read: one that lacks the span would read as no call.
     ///
-    /// The VCF is opened once, by [`FolderIndex::open`], and both ways read
-    /// that open file: a path swapped after its check is never followed.
+    /// The folder's policy is applied to each file as it is opened
+    /// ([`FolderIndex::open`]), never to a path that is opened again later:
+    /// the path can turn into a pipe or a link out of the folder in between.
+    /// An index or marker the policy refuses leaves the VCF to be streamed; a
+    /// VCF it refuses is an error.
     ///
     /// [`FolderIndex::open`]: crate::collect::scan::FolderIndex::open
     fn window(
         path: &str,
         index: &crate::collect::scan::FolderIndex,
     ) -> Result<Vec<Vec<String>>, String> {
-        let tbi = format!("{path}.tbi");
-        let marker = format!("{path}{}", og_io::owned_index::MARKER);
         let mut out = Vec::new();
-        let file = index.open(path)?;
-        // Both sidecars the marker check opens must be ones the folder's
-        // policy allows; otherwise the VCF is streamed. Their type is not
-        // checked on the path here: a path can turn into a pipe after the
-        // check, so `owned_index` checks it on the descriptor.
-        let owned = (index.allows(&tbi) && index.allows(&marker))
-            .then(|| og_io::owned_index::open_file(std::path::Path::new(path), &file))
-            .flatten();
-        if let Some(mut rd) = owned {
+        if let Some(mut rd) = index.open_owned(path) {
             for line in rd.query(CHROM, (SPAN.0 - 1) as u64, SPAN.1 as u64) {
                 let line = line.map_err(|e| e.to_string())?;
                 out.push(super::super::util::cells(&line));
             }
             return Ok(out);
         }
-        let mut rd = crate::file_lines(file, path)?;
+        let mut rd = crate::file_lines(index.open(path)?, path)?;
         window_records(std::iter::from_fn(|| {
             let mut line = String::new();
             match rd.read_line(&mut line) {
@@ -803,6 +796,142 @@ pub mod apol1 {
             // With no folder to stay in, a staged link is followed.
             let staged = window(&path, &crate::collect::scan::FolderIndex::default());
             assert_eq!(staged.unwrap(), vec![call]);
+        }
+
+        /// A sample folder and a file out of it, each a VCF with the index
+        /// og built for it: the folder's has no G2 call, the other has one.
+        /// `(folder, VCF, VCF out of the folder)`.
+        fn own_and_foreign(
+            tag: &str,
+            call: &[String],
+        ) -> (crate::testutil::Dir, String, std::path::PathBuf) {
+            use std::io::Write;
+            let d = crate::testutil::Dir::new(tag);
+            let head =
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+            let put = |name: &str, record: &str| {
+                let mut w =
+                    og_io::bgzf::Writer::new(Vec::new(), std::num::NonZero::<usize>::MIN).unwrap();
+                w.write_all(format!("{head}{record}\n").as_bytes()).unwrap();
+                let path = d.put(name, w.finish().unwrap());
+                og_io::owned_index::own(std::path::Path::new(&path)).unwrap();
+                path
+            };
+            let mine = put(
+                "S/vcf/S.g.vcf.gz",
+                "chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1",
+            );
+            let foreign = put("other/T.g.vcf.gz", &call.join("\t"));
+            (d, mine, foreign.into())
+        }
+
+        /// The VCF turns into a link out of the folder after the folder was
+        /// listed: it is refused, whether its index would be used or it
+        /// would be streamed, and even with the index and marker of the
+        /// other file beside it.
+        #[test]
+        fn a_vcf_that_turns_into_a_link_out_of_the_folder_is_refused() {
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let (d, path, foreign) = own_and_foreign("g2-window-swap", &call);
+            let folder = crate::collect::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+            assert_eq!(window(&path, &folder).unwrap(), Vec::<Vec<String>>::new());
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&foreign, &path).unwrap();
+            // Control: a collection that is not contained follows the link.
+            let anywhere = crate::collect::scan::FolderIndex::default();
+            assert_eq!(window(&path, &anywhere).unwrap(), vec![call]);
+            assert!(window(&path, &folder).is_err(), "streamed");
+            let mine = og_io::owned_index::sidecars(std::path::Path::new(&path));
+            for (from, to) in og_io::owned_index::sidecars(&foreign).iter().zip(&mine) {
+                let body = std::fs::read_to_string(from).ok();
+                match body {
+                    // The marker names its index file.
+                    Some(text) => std::fs::write(to, text.replace("T.g.vcf", "S.g.vcf")).unwrap(),
+                    None => std::fs::copy(from, to).map(drop).unwrap(),
+                }
+            }
+            assert!(
+                og_io::owned_index::open(std::path::Path::new(&path)).is_some(),
+                "control: the planted index and marker match the other file"
+            );
+            assert!(window(&path, &folder).is_err(), "through the index");
+        }
+
+        /// The sample folder itself, its index file or the index's marker
+        /// turns into a link after the folder was listed: none is followed.
+        #[test]
+        fn a_folder_or_an_index_that_turns_into_a_link_is_not_followed() {
+            use std::os::unix::fs::symlink;
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let (d, path, foreign) = own_and_foreign("g2-window-folder", &call);
+            let folder = crate::collect::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+            let kept = d.0.join("other/kept");
+            for side in og_io::owned_index::sidecars(std::path::Path::new(&path)) {
+                assert!(folder.open_owned(&path).is_some(), "control: no link");
+                std::fs::rename(&side, &kept).unwrap();
+                symlink(&kept, &side).unwrap();
+                assert!(
+                    og_io::owned_index::open(std::path::Path::new(&path)).is_some(),
+                    "control: the linked {} matches",
+                    side.display()
+                );
+                assert!(folder.open_owned(&path).is_none(), "{}", side.display());
+                assert_eq!(window(&path, &folder).unwrap(), Vec::<Vec<String>>::new());
+                std::fs::remove_file(&side).unwrap();
+                std::fs::rename(&kept, &side).unwrap();
+            }
+
+            std::fs::rename(d.0.join("S"), d.0.join("S.kept")).unwrap();
+            std::fs::create_dir_all(d.0.join("T/vcf")).unwrap();
+            std::fs::copy(&foreign, d.0.join("T/vcf/S.g.vcf.gz")).unwrap();
+            symlink(d.0.join("T"), d.0.join("S")).unwrap();
+            let anywhere = crate::collect::scan::FolderIndex::default();
+            assert_eq!(window(&path, &anywhere).unwrap(), vec![call], "control");
+            assert!(window(&path, &folder).is_err());
+        }
+
+        /// The same swap again and again while the window is read: each read
+        /// is of the folder's own file or an error, never of the other.
+        #[test]
+        fn a_link_swapped_in_during_the_read_is_never_followed_out() {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let (d, path, foreign) = own_and_foreign("g2-window-race", &call);
+            // Streamed, as by a run whose index og did not build.
+            for side in og_io::owned_index::sidecars(std::path::Path::new(&path)) {
+                std::fs::remove_file(side).unwrap();
+            }
+            let folder = crate::collect::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+            let (file, link) = (d.0.join("file"), d.0.join("link"));
+            std::fs::hard_link(&path, &file).unwrap();
+            let stop = AtomicBool::new(false);
+            let (mut read, mut refused, mut leaked) = (0, 0, 0);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    // Each rename replaces the path in one step.
+                    let next = d.0.join("next");
+                    while !stop.load(Ordering::Relaxed) {
+                        std::os::unix::fs::symlink(&foreign, &link).unwrap();
+                        std::fs::rename(&link, &path).unwrap();
+                        std::fs::hard_link(&file, &next).unwrap();
+                        std::fs::rename(&next, &path).unwrap();
+                    }
+                });
+                let start = std::time::Instant::now();
+                while start.elapsed() < std::time::Duration::from_secs(2) {
+                    match window(&path, &folder) {
+                        Ok(rows) if rows.is_empty() => read += 1,
+                        Ok(_) => leaked += 1,
+                        Err(_) => refused += 1,
+                    }
+                }
+                stop.store(true, Ordering::Relaxed);
+            });
+            assert_eq!(
+                leaked, 0,
+                "read the other file ({read} read, {refused} refused)"
+            );
+            assert!(read > 0 && refused > 0, "{read} read, {refused} refused");
         }
 
         #[test]

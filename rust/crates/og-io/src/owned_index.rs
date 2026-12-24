@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::confined::{open_regular, open_under};
 use crate::{bgzf, tabix, tabix_write, write_atomic};
 
 /// The marker's suffix, after the VCF's own name.
@@ -107,102 +108,51 @@ pub fn own(vcf: &Path) -> io::Result<()> {
     write_atomic(&marker_path, marker(&before, &tbi, &bytes).as_bytes())
 }
 
-/// `path` opened for reading, with its metadata, when it is a regular file
-/// (a link to one counts); anything else is an error. The type is checked
-/// on the descriptor, never on the path first: a path checked and then
-/// opened can be swapped for a pipe in between, and the open of a pipe
-/// with no writer never returns. So the open never waits (`O_NONBLOCK`),
-/// and the flag is cleared again once the file is known to be regular, so
-/// it is read as any file is.
-pub fn open_regular(path: &Path) -> io::Result<(File, fs::Metadata)> {
-    #[cfg(unix)]
-    let file = {
-        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(OFlags::NONBLOCK.bits() as i32)
-            .open(path)?;
-        if file.metadata()?.is_file() {
-            fcntl_setfl(&file, fcntl_getfl(&file)? - OFlags::NONBLOCK)?;
-        }
-        file
-    };
-    #[cfg(not(unix))]
-    let file = File::open(path)?;
-    let m = file.metadata()?;
-    if !m.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} is not a regular file", path.display()),
-        ));
-    }
-    Ok((file, m))
-}
-
-/// The path the kernel gives for the open `file`, with every link resolved.
-/// A caller that confines reads to a folder checks this one: a path checked
-/// before or after the open can name another file by then.
-#[cfg(target_os = "linux")]
-pub fn real_path(file: &File) -> io::Result<PathBuf> {
-    use std::os::fd::AsRawFd;
-    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
-}
-
-/// The path the kernel gives for the open `file`, with every link resolved.
-#[cfg(target_vendor = "apple")]
-pub fn real_path(file: &File) -> io::Result<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let path = rustix::fs::getpath(file)?.into_bytes();
-    Ok(std::ffi::OsString::from_vec(path).into())
-}
-
-/// No way to ask: a caller that confines reads refuses the file.
-#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-pub fn real_path(_: &File) -> io::Result<PathBuf> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
 /// The bytes of `path` when it is a regular file, or `None`, read up to
 /// its size: a device can be endless.
-fn read_regular(path: &Path) -> Option<Vec<u8>> {
-    let (file, m) = open_regular(path).ok()?;
+fn read_regular(path: &Path, open: Open<'_>) -> Option<Vec<u8>> {
+    let (file, m) = open(path).ok()?;
     let mut bytes = Vec::new();
     file.take(m.len()).read_to_end(&mut bytes).ok()?;
     Some(bytes)
 }
 
-/// The bytes and path of the index beside `vcf`, when the marker there
-/// vouches for it and for the open `file`.
-fn checked(vcf: &Path, file: &File) -> Option<(Vec<u8>, PathBuf)> {
-    let written = read_regular(&plus(vcf, MARKER))?;
-    let id = identity(&file.metadata().ok()?)?;
+/// How a file is opened: each once, and checked on its descriptor.
+type Open<'a> = &'a dyn Fn(&Path) -> io::Result<(File, fs::Metadata)>;
+
+/// The data file, opened, and the bytes and path of its index, when the
+/// marker beside `vcf` vouches for both.
+fn checked(vcf: &Path, open: Open<'_>) -> Option<(File, Vec<u8>, PathBuf)> {
+    let written = read_regular(&plus(vcf, MARKER), open)?;
+    let (file, m) = open(vcf).ok()?;
+    let id = identity(&m)?;
     let tbi = plus(vcf, ".tbi");
-    let bytes = read_regular(&tbi)?;
-    (written == marker(&id, &tbi, &bytes).as_bytes()).then_some((bytes, tbi))
+    let bytes = read_regular(&tbi, open)?;
+    (written == marker(&id, &tbi, &bytes).as_bytes()).then_some((file, bytes, tbi))
 }
 
 /// `vcf` opened for region queries through the index og built for it, or
 /// `None`: then read the whole file.
 pub fn open(vcf: &Path) -> Option<tabix::Reader> {
-    open_file(vcf, &open_regular(vcf).ok()?.0)
+    indexed(vcf, &open_regular)
 }
 
-/// [`open`] for a caller that opened `vcf` itself, to check where it lies:
-/// the records come from `file`, and `vcf` only names the index and the
-/// marker beside it. With `None`, `file` is still at its start.
-pub fn open_file(vcf: &Path, file: &File) -> Option<tabix::Reader> {
-    let (bytes, _) = checked(vcf, file)?;
+/// [`open`] for a caller that reads only inside `root`, a resolved path: the
+/// VCF, its index and its marker must each lie there, links followed, and
+/// each is checked as it is opened ([`open_under`]).
+pub fn open_within(vcf: &Path, root: &Path) -> Option<tabix::Reader> {
+    indexed(vcf, &|p| open_under(p, root))
+}
+
+fn indexed(vcf: &Path, open: Open<'_>) -> Option<tabix::Reader> {
+    let (file, bytes, _) = checked(vcf, open)?;
     let mut raw = Vec::new();
     crate::reader(io::Cursor::new(bytes))
         .ok()?
         .read_to_end(&mut raw)
         .ok()?;
     let index = tabix::Index::parse(&raw).ok()?;
-    if index.conf().preset != tabix::Preset::Vcf {
-        return None;
-    }
-    Some(tabix::Reader::from_parts(file.try_clone().ok()?, index))
+    (index.conf().preset == tabix::Preset::Vcf).then(|| tabix::Reader::from_parts(file, index))
 }
 
 /// For a reader that has no whole-file way: `vcf` opened for region
@@ -241,8 +191,7 @@ pub fn sidecars(vcf: &Path) -> [PathBuf; 2] {
 /// The path of the index og built for `vcf`, for a reader outside og (the
 /// genome viewer), or `None`.
 pub fn index_path(vcf: &Path) -> Option<PathBuf> {
-    let (file, _) = open_regular(vcf).ok()?;
-    checked(vcf, &file).map(|(_, tbi)| tbi)
+    checked(vcf, &open_regular).map(|(_, _, tbi)| tbi)
 }
 
 #[cfg(test)]
@@ -281,29 +230,6 @@ mod tests {
         own(&vcf).unwrap();
         assert_eq!(chr2(&vcf), Some(1));
         assert_eq!(index_path(&vcf), Some(d.join("x.vcf.gz.tbi")));
-        fs::remove_dir_all(&d).unwrap();
-    }
-
-    /// The records come from the file the caller opened. When the path has
-    /// come to name another file since, that file is not read.
-    #[test]
-    fn open_file_reads_the_open_file_not_the_path() {
-        let d = dir("open-file");
-        let vcf = d.join("x.vcf.gz");
-        bgzip(&vcf, &format!("{HEAD}{CHR1}"));
-        let (old, _) = open_regular(&vcf).unwrap();
-        let saved = d.join("saved");
-        fs::rename(&vcf, &saved).unwrap();
-        bgzip(&vcf, &format!("{HEAD}{CHR1}{CHR2}"));
-        own(&vcf).unwrap();
-        let (new, _) = open_regular(&vcf).unwrap();
-        assert!(open_file(&vcf, &old).is_none(), "the marker is of the new");
-        let mut r = open_file(&vcf, &new).unwrap();
-        assert_eq!(r.query("chr2", 199, 200).count(), 1);
-        // The real path is of the open file, wherever its first name points.
-        let real = |p: &Path| p.canonicalize().unwrap();
-        assert_eq!(real_path(&old).unwrap(), real(&saved));
-        assert_eq!(real_path(&new).unwrap(), real(&vcf));
         fs::remove_dir_all(&d).unwrap();
     }
 

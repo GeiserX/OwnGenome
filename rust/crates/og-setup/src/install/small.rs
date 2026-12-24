@@ -7,6 +7,7 @@
 //! they leave with bash's.
 
 use super::{Ported, Run, nonempty, sha256};
+use crate::fetch::{self, Kind};
 use crate::images::{self, Engine};
 use crate::lock;
 use std::io::Write;
@@ -467,15 +468,74 @@ fn rows_or_one(rows: &[String]) -> Vec<&str> {
     }
 }
 
+/// The data files a disk check read in full and found to be the pinned ones,
+/// so the download step that follows does not read them again (CADD and
+/// SpliceAI together are about 185 GB).
+#[derive(Debug, Default)]
+pub struct Checked(Vec<(PathBuf, String, FileId)>);
+
+/// What names one version of a file, links followed: device, inode, size,
+/// and modification and change time. A rewrite gets a new change time.
+type FileId = [i64; 7];
+
+#[cfg(unix)]
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some([
+        m.dev() as i64,
+        m.ino() as i64,
+        m.size() as i64,
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    ])
+}
+
+/// Without inodes no file is known to be the one that was checked.
+#[cfg(not(unix))]
+fn file_id(_: &Path) -> Option<FileId> {
+    None
+}
+
+impl Checked {
+    /// Whether `dest` is the file its pin (`kind` and `pin`) names. A pass
+    /// is kept, for the file as it was before the check read it.
+    pub fn check(&mut self, kind: &str, pin: &str, dest: &Path, name: &str) -> bool {
+        let Ok(k) = Kind::parse(kind) else {
+            return false;
+        };
+        let id = file_id(dest);
+        let ok = fetch::check(k, pin, dest, dest, name).is_ok();
+        if ok && let Some(id) = id {
+            self.0.push((dest.to_owned(), format!("{kind} {pin}"), id));
+        }
+        ok
+    }
+
+    /// Whether `dest` passed the check of this pin and is unchanged since.
+    fn holds(&self, kind: &str, pin: &str, dest: &Path) -> bool {
+        let pin = format!("{kind} {pin}");
+        file_id(dest).is_some_and(|id| {
+            self.0
+                .iter()
+                .any(|(p, w, i)| p == dest && *w == pin && *i == id)
+        })
+    }
+}
+
 /// install_indexed_downloads DIR BASE KEYS: published data and index pairs
 /// (rows two by two), under DIR's lock. A pair that is there is kept; an
 /// index without its data is fetched again after the data; a failed index
-/// leaves the data for a retry.
+/// leaves the data for a retry. A data file that `checked` vouches for is
+/// kept without another read.
 pub fn indexed_downloads(
     r: &Run,
     dir: &Path,
     base: &str,
     keys: &str,
+    checked: &Checked,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
@@ -504,7 +564,13 @@ pub fn indexed_downloads(
             let _ = writeln!(err, "rm: cannot remove '{}': {e}", show(&idx));
             return 1;
         }
-        if !r.fetch(&format!("{base}/{file}"), &dest, &kind, &pin, err) {
+        if checked.holds(&kind, &pin, &dest) {
+            let _ = writeln!(
+                err,
+                "  {file}: {} is already here and matches its {kind}; not downloaded.",
+                show(&dest)
+            );
+        } else if !r.fetch(&format!("{base}/{file}"), &dest, &kind, &pin, err) {
             rc = 1;
             continue;
         }
@@ -529,6 +595,7 @@ pub fn somatic_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         &p(&format!("{}/somatic", r.genome)),
         &r.version("SOMATIC_DATA_BASE_URL"),
         &r.version("SOMATIC_DATA_FILES"),
+        &Checked::default(),
         out,
         err,
     )

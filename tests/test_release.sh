@@ -468,9 +468,11 @@ cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
 NAME='other ${{ inputs.tool }}' yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME)' "$contract/lint.yml"
 expect 0 "an unresolvable name that cannot equal a required name keeps the contract" --repo "$T/contract" workflow-contract
 cp "$REPO/.github/workflows/lint.yml" "$contract/lint.yml"
-# The bracket form and a matrix inside a function call also use the matrix:
-# GitHub appends nothing, so the name may be exactly actionlint.
-for NAME in "\${{ matrix['tool'] }}" "\${{matrix['tool']}}" "\${{ format('{0}', matrix.tool) }}" "\${{ toJSON(matrix) }}"; do
+# The bracket form and a matrix inside a function call, on any line of the
+# expression, also use the matrix: GitHub appends nothing, so the name may be
+# exactly actionlint.
+for NAME in "\${{ matrix['tool'] }}" "\${{matrix['tool']}}" "\${{ format('{0}', matrix.tool) }}" "\${{ toJSON(matrix) }}" \
+  "\${{ format('{0}',"$'\n'"  matrix.tool) }}"; do
   NAME="$NAME" yq -i '.jobs.dynamic = .jobs.actionlint | .jobs.dynamic.name = strenv(NAME) | .jobs.dynamic.strategy.matrix = {"tool": ["actionlint"]}' "$contract/lint.yml"
   expect 1 "a job named $NAME breaks the release contract" --repo "$T/contract" workflow-contract
   cause "a job name in lint.yml that cannot be resolved may also report as actionlint"

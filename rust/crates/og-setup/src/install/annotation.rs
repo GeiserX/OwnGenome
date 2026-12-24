@@ -1395,11 +1395,22 @@ pub fn annotation_scores_with(
         }
     }
     let cadd = r.version("CADD_FILES");
-    if !annotation_score_disk_ok(r, probe, &dir, &format!("{cadd} {masked}"), err) {
+    let mut checked = small::Checked::default();
+    let keys = format!("{cadd} {masked}");
+    if !annotation_score_disk_ok(r, probe, &dir, &keys, &mut checked, err) {
         return 1;
     }
     let mut rc = 0;
-    if small::indexed_downloads(r, &dir, &r.version("CADD_BASE_URL"), &cadd, out, err) != 0 {
+    if small::indexed_downloads(
+        r,
+        &dir,
+        &r.version("CADD_BASE_URL"),
+        &cadd,
+        &checked,
+        out,
+        err,
+    ) != 0
+    {
         rc = 1;
     }
     if !masked.is_empty()
@@ -1408,6 +1419,7 @@ pub fn annotation_scores_with(
             &dir,
             &r.version("SPLICEAI_MASKED_BASE_URL"),
             &masked,
+            &checked,
             out,
             err,
         ) != 0
@@ -1425,8 +1437,19 @@ pub fn annotation_scores_with(
     rc
 }
 
-fn single_link_regular_file(path: &Path) -> bool {
-    #[cfg(unix)]
+/// Whether removing `path` is known to free the space of its size: a
+/// regular file with one link. Never on macOS: an APFS clone (`cp -c`, a
+/// Finder copy) shares its blocks with the file it was copied from and
+/// looks like any other file, one link included. Linux has no such copy on
+/// ext4; on Btrfs and XFS a `cp --reflink` copy is not told apart, and the
+/// check can then count space that a removal does not free.
+fn removal_frees_its_size(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = path;
+        false
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::fs::MetadataExt;
         fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file() && m.nlink() == 1)
@@ -1443,12 +1466,14 @@ fn single_link_regular_file(path: &Path) -> bool {
 /// free on DIR's filesystem. CADD's sizes are CADD_SNV_BYTES and
 /// CADD_INDEL_BYTES; a SpliceAI pin starts with its size. A size that is
 /// not a whole number fails the check with an error (bash's arithmetic
-/// stopped there too, less plainly).
+/// stopped there too, less plainly). A file whose checksum was read is kept
+/// in `checked`, for the download that follows.
 pub fn annotation_score_disk_ok(
     r: &Run,
     probe: &dyn Probe,
     dir: &Path,
     keys: &str,
+    checked: &mut small::Checked,
     err: &mut dyn Write,
 ) -> bool {
     let rows = small::pin_rows(r, keys);
@@ -1466,17 +1491,14 @@ pub fn annotation_score_disk_ok(
             _ => pin.split(':').next().unwrap_or("").to_owned(),
         };
         // Credit an existing data file on an index retry by size alone only when
-        // it is a single-link regular file (so removing it in
-        // fetch::OnWrong::Replace actually frees its space before downloading
-        // the replacement, without re-hashing ~185 GB of CADD/SpliceAI files).
-        // For symlinks or hard-linked files (nlink > 1), unlinking frees no
-        // space, so credit only when the pinned checksum also verifies.
+        // removing it is known to free its space: fetch::OnWrong::Replace
+        // then does so before downloading the replacement, and ~185 GB of
+        // CADD/SpliceAI files are not read here. Otherwise (a symlink, a
+        // hard link, any file on macOS) credit it only when the pinned
+        // checksum also verifies.
         if nonempty(&dest)
             && fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == bytes)
-            && (single_link_regular_file(&dest)
-                || fetch::Kind::parse(&kind)
-                    .ok()
-                    .is_some_and(|k| fetch::check(k, &pin, &dest, &dest, &file).is_ok()))
+            && (removal_frees_its_size(&dest) || checked.check(&kind, &pin, &dest, &file))
         {
             continue;
         }
@@ -1658,6 +1680,86 @@ fn stage_copy_from(linked: &Path, src: &mut dyn io::Read) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The disk check of a symlinked data file reads its checksum; the
+    /// download that follows does not read it a second time, unless the
+    /// file changed in between.
+    #[cfg(unix)]
+    #[test]
+    fn a_data_file_the_disk_check_read_is_not_read_again() {
+        struct Full;
+        impl Probe for Full {
+            fn free_kib(&self, _: &Path) -> Option<String> {
+                Some("0".into())
+            }
+            fn used_kib(&self, _: &Path) -> Option<String> {
+                None
+            }
+        }
+        const FILE: &str = "whole_genome_SNVs.tsv.gz";
+        let d = og_io::scratch::ScratchDir::new("og-checked-once");
+        let (root, genome, serve) = (d.join("root"), d.join("genome"), d.join("serve"));
+        let dir = genome.join("annotations");
+        for made in [&root, &dir, &serve] {
+            fs::create_dir_all(made).unwrap();
+        }
+        fs::write(serve.join(FILE), "pinned").unwrap();
+        fs::write(serve.join("index"), "index").unwrap();
+        let md5 = |name: &str| fetch::digest(Kind::Md5, &serve.join(name)).unwrap();
+        fs::write(
+            root.join("versions.env"),
+            format!(
+                "CADD_SNV_BYTES=\"6\"\nDATA=\"{FILE} md5 {}\"\nINDEX=\"index md5 {}\"\n",
+                md5(FILE),
+                md5("index")
+            ),
+        )
+        .unwrap();
+        let r = Run::new(
+            &root,
+            crate::install::Vars::from_map(BTreeMap::new()),
+            "scripts/setup.sh",
+            &genome.to_string_lossy(),
+            false,
+            &mut io::sink(),
+        )
+        .unwrap();
+        let (kept, dest) = (d.join("kept"), dir.join(FILE));
+        fs::write(&kept, "pinned").unwrap();
+        std::os::unix::fs::symlink(&kept, &dest).unwrap();
+        let base = format!("file://{}", serve.display());
+        // The checks of one install: the disk check, then the download step.
+        // The index is downloaded each time, which is one check of its own.
+        let install = |between: &dyn Fn()| {
+            let _ = fs::remove_file(dir.join("index"));
+            let (mut checked, mut err) = (small::Checked::default(), Vec::new());
+            fetch::CHECKS.set(0);
+            let fits =
+                annotation_score_disk_ok(&r, &Full, &dir, "DATA INDEX", &mut checked, &mut err);
+            assert!(fits, "{}", String::from_utf8_lossy(&err));
+            assert_eq!(fetch::CHECKS.get(), 1, "the disk check reads the file");
+            between();
+            let rc = small::indexed_downloads(
+                &r,
+                &dir,
+                &base,
+                "DATA INDEX",
+                &checked,
+                &mut io::sink(),
+                &mut err,
+            );
+            let err = String::from_utf8(err).unwrap();
+            assert_eq!(rc, 0, "{err}");
+            assert_eq!(fs::read_to_string(&dest).unwrap(), "pinned", "{err}");
+            (fetch::CHECKS.get(), err)
+        };
+        let (checks, err) = install(&|| {});
+        assert_eq!(checks, 2, "one for the file and one for its index: {err}");
+        assert!(err.contains("already here and matches its md5"), "{err}");
+        // A file of the same size written over it since is read, and replaced.
+        let (_, err) = install(&|| fs::write(&kept, "broken").unwrap());
+        assert!(err.contains("is not the pinned file"), "{err}");
+    }
     use std::sync::mpsc;
     use std::time::Duration;
 

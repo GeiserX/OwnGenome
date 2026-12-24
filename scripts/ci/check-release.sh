@@ -237,11 +237,11 @@ check_workflow_contract() {
         | (.value.strategy.matrix // null) as $matrix
         # Any reference to the matrix context inside an expression counts:
         # matrix.x, the bracket form, or matrix in a function call, inside
-        # an expression and with or without spaces. Only the
-        # plain ${{ matrix.<axis> }} form resolves below; the rest stays a
-        # pattern and fails closed.
+        # an expression, with or without spaces and on any line of it. Only
+        # the plain ${{ matrix.<axis> }} form resolves below; the rest stays
+        # a pattern and fails closed.
         | any($name | match(expr; "g").string;
-            test("^[$][{][{](?:.*?[^[:alnum:]_.])?matrix[^[:alnum:]_]")) as $uses_matrix
+            test("^[$][{][{](?s:.*?[^[:alnum:]_.])?matrix[^[:alnum:]_]")) as $uses_matrix
         | if $matrix == null then $name | resolved
           elif ($matrix | type == "object" and length == 1)
             and ($matrix | to_entries[0] | .key != "include" and .key != "exclude"
