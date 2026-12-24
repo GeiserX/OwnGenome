@@ -9,15 +9,23 @@
 # wrote both. family_report.md then says so too. The caller then sets the
 # members' results that rest on this family aside (family_results_aside). With
 # another pedigree than the joint call's it fails before it compares anything:
-# only family_report.md says so (no_verdict).
+# only family_report.md says so (no_verdict). Exit 1 is og's verdict only with a
+# report that og has just written: always a new file, with another inode. Without
+# one the check was not made (exit 2), and family_report.md is an earlier run's.
 relationship_check() {
-  local d=$1 c
+  local d=$1 c rc=0 before
   shift
   c=$(cpath "$d") || return 2
+  before=$(ls -diL "${d}/family_report.md" 2>/dev/null || true)
   run_in --rw "$d" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family check --members "${c}/members.tsv" --pairs "${c}/somalier/family.pairs.tsv" \
       --samples "${c}/somalier/family.samples.tsv" --out "${c}/relationships.tsv" \
-      --sex-out "${c}/sex_check.tsv" --refused-report "${c}/family_report.md" "$@"
+      --sex-out "${c}/sex_check.tsv" --refused-report "${c}/family_report.md" "$@" || rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(ls -diL "${d}/family_report.md" 2>/dev/null || true)" = "$before" ]; then
+    echo "ERROR: the relationship check stopped before it gave a verdict (exit 1, above)." >&2
+    return 2
+  fi
+  return "$rc"
 }
 
 # family_results_aside DIR: the refused family in DIR has no couple result and no
