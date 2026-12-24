@@ -904,13 +904,15 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// print, and its note names the reference group's size and coarseness.
 /// Changed on purpose: the PRS strip's title and axis say "percentile among
 /// the reference group", not "risk".
+/// Changed on purpose: the chrM plot says "length-variable tract", which the
+/// AC repeat is too, not "poly-C tract".
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0xfec8_d151_e326_5ee0),
-    ("no-hit", 0xd543_c212_a33b_cd2f),
-    ("no-panel", 0x220e_c942_3a51_e8eb),
-    ("no-sites", 0x3cb8_9c5c_ea7a_b94e),
-    ("sv-mca", 0xab02_d1b5_830a_777d),
-    ("edge", 0x3b9d_17a3_af6f_6289),
+    ("fixture", 0x2cb6_ecce_6cd4_04f2),
+    ("no-hit", 0x1028_575b_ae33_5151),
+    ("no-panel", 0x2365_0e33_c673_bcbd),
+    ("no-sites", 0x87cc_e096_2305_53ac),
+    ("sv-mca", 0xfc6b_6e42_64fa_c447),
+    ("edge", 0xa1ca_9568_3160_fa93),
 ];
 
 #[test]

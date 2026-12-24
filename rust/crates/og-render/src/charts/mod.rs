@@ -24,7 +24,7 @@
 //!   AnnotSV class 4 or 5 SV and a bar under the chromosome for each MoChA
 //!   call. What has no place on them is counted in `not_drawn`.
 //! - `mito` (scatter): the heteroplasmic chrM sites by position and allele
-//!   fraction, the D-loop poly-C length variants marked apart.
+//!   fraction, the length variants of the D-loop marked apart.
 //! - `ancestry-fine` (ranges): each fine-grained ancestry group the report
 //!   lists, its share as a dot and its bootstrap range as a line.
 //! - `prs` (strip): PRS percentiles on a 0 to 100 strip, only when pgsc_calc
