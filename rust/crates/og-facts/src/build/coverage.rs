@@ -146,6 +146,12 @@ pub(super) fn clinvar_scope_note(summary: &Value) -> Option<String> {
     })
 }
 
+/// The note on a gene no step 16b row stands for. Its middle clause is
+/// og-render's COVERAGE_NOTE word for word (a test ties them).
+const MEAN_DEPTH_ONLY: &str = "assessed on mean depth only: gene callability (step 16b) \
+    checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are \
+    not checked one by one, so this gene was not necessarily read well";
+
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
@@ -231,7 +237,19 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 None,
                 Some("the sample VCF is a genotyping array's calls: only the array's preselected sites in this gene were typed".to_owned()),
             ),
-            (None, None) => cov(gene, panel, "assessed", None, None, None),
+            (None, None) if ctx.panels.callability.contains(gene) => {
+                cov(gene, panel, "assessed", None, None, None)
+            }
+            // Off the catalogue only the mean depth stands for the
+            // gene (og-render's COVERAGE_NOTE says the same).
+            (None, None) => cov(
+                gene,
+                panel,
+                "assessed",
+                None,
+                None,
+                Some(MEAN_DEPTH_ONLY.to_owned()),
+            ),
         }
     };
     let screen = |gene: &str, panel: &str| -> Value {
@@ -342,10 +360,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 let pgx = pgx_row(gene);
                 if text(&pgx, &["state"]) != Some("assessed") {
                     let why = text(&pgx, &["note"]).unwrap_or("not assessed");
-                    let screened = if limited {
-                        text(&row, &["note"]).unwrap_or_default().to_owned()
-                    } else {
-                        "the ClinVar screen read this gene".to_owned()
+                    let screened = match text(&row, &["note"]) {
+                        Some(note) if limited => note.to_owned(),
+                        Some(note) => format!("the ClinVar screen read this gene, {note}"),
+                        None => "the ClinVar screen read this gene".to_owned(),
                     };
                     put(&mut row, "state", s("partial"));
                     put(&mut row, "reason", s("other"));
@@ -376,8 +394,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 .get(gene)
                 .map(|e| callability_row(gene, "cpic", e, min_share, on_exons))
         };
-        let rest = rest.filter(|r| text(r, &["state"]) != Some("assessed"));
         let mut row = row;
+        // A rest assessed on the mean depth alone says so in the note only.
+        let (read, rest) = match rest {
+            Some(r) if text(&r, &["state"]) == Some("assessed") => (Some(r), None),
+            r => (None, r),
+        };
+        if let Some(limit) = read.as_ref().and_then(|r| text(r, &["note"]))
+            && matches!(text(&row, &["state"]), Some("assessed" | "partial"))
+        {
+            let call = text(&row, &["note"])
+                .unwrap_or("the PGx call stands on the sites that define it")
+                .to_owned();
+            let note = format!("{call}; the rest of the gene is {limit}");
+            put(&mut row, "note", s(&clean_text(&note)));
+        }
         if let Some(rest) = rest
             && let Some(why) = text(&rest, &["note"])
         {
@@ -478,7 +509,9 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 if text(f, &["value", "call_state"]) == Some("no_call")
                     && text(f, &["confidence", "level"]) != Some("unconfirmed") =>
             {
-                "PharmCAT could not call one allele".to_owned()
+                let why = "PharmCAT could not call one allele";
+                old.as_deref()
+                    .map_or_else(|| why.to_owned(), |old| format!("{why}; {old}"))
             }
             _ => continue,
         };
