@@ -276,4 +276,6 @@ echo "VCF:  ${VCF}"
 echo "gVCF: ${GVCF}"
 echo ""
 echo "Quick stats:"
-echo "  Total variants: $(run_in "${BCFTOOLS_IMAGE}" bcftools stats "${OUT_C}/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
+echo "  VCF records (PASS and filtered): $(run_in "${BCFTOOLS_IMAGE}" bcftools stats "${OUT_C}/${SAMPLE}.vcf.gz" | grep '^SN' | grep 'number of records' | awk '{print $NF}' 2>/dev/null || echo 'run bcftools stats manually')"
+# RefCall and filtered records are in that count (og-render's VARIANTS_NOTE).
+echo "  Not every record is a variant: RefCall records (often 0/0) and other filtered ones count too. A variant of the sample is a PASS record whose genotype carries an ALT allele."

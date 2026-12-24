@@ -10,6 +10,7 @@
 #   with INTERVALS      refused (exit 2): both set the regions
 #   missing BED         refused (exit 1) before DeepVariant runs
 #   MODEL_TYPE=WGS      CAPTURE_BED is not read
+# The step's count of VCF records is not called a count of variants.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -56,6 +57,11 @@ for want in '--model_type=WES ' '--regions /pgp/capture.bed ' "${BED}:/pgp/captu
   grep -qF -- "$want" <<<"$L" || fail "WES with CAPTURE_BED: DeepVariant call lacks '${want}': ${L}"
 done
 output_lacks wes-bed 'WARNING'
+# DeepVariant's VCF holds RefCall (0/0) and filtered records: its record count
+# is not a count of variants.
+output_has wes-bed 'VCF records \(PASS and filtered\): 1$'
+output_has wes-bed 'Not every record is a variant'
+output_lacks wes-bed 'Total variants'
 
 # --- a BED named relative to the current folder: mounted by its absolute path ---
 # docker run -v takes a source without a slash as a named volume.

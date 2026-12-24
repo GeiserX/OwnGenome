@@ -132,7 +132,7 @@ If you have run WGS before, the variant counts from WES will look very different
 
 | Metric | WGS (30X) | WES (100-150X) |
 |---|---|---|
-| Total variants | ~4-5 million | ~30,000-50,000 |
+| VCF records (PASS and filtered) | ~4-5 million | ~30,000-50,000 |
 | PASS variants | ~4.5 million | ~25,000-40,000 |
 | Coding variants | ~20,000-25,000 | ~20,000-25,000 |
 | ClinVar hits (pathogenic + LP) | 0-10 typical | 0-10 typical |
