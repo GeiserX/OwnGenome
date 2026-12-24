@@ -7,7 +7,8 @@
 # joint call in the family folder DIR. Writes relationships.tsv and
 # sex_check.tsv, and fails when the data disagree with the pedigree, after it
 # wrote both. family_report.md then says so too, and the members' results that
-# rest on this family are set aside.
+# rest on this family are set aside. With another pedigree than the joint call's
+# it fails before it compares anything: only family_report.md says so (no_verdict).
 relationship_check() {
   local d=$1 c rc=0
   shift
@@ -16,7 +17,7 @@ relationship_check() {
     /pgp-bin/og family check --members "${c}/members.tsv" --pairs "${c}/somalier/family.pairs.tsv" \
       --samples "${c}/somalier/family.samples.tsv" --out "${c}/relationships.tsv" \
       --sex-out "${c}/sex_check.tsv" --refused-report "${c}/family_report.md" "$@" || rc=$?
-  [ "$rc" -ne 1 ] || family_results_aside "$d" || echo "WARNING: could not set aside every earlier result of the family in ${d} (above)." >&2
+  [ "$rc" -ne 1 ] || no_verdict "$d" || family_results_aside "$d" || echo "WARNING: could not set aside every earlier result of the family in ${d} (above)." >&2
   return "$rc"
 }
 
@@ -50,6 +51,10 @@ family_results_aside() {
     done
   done < <(awk -F'\t' 'NR > 1 && $1 != "" { print $1 }' "${d}/members.tsv")
 }
+
+# no_verdict DIR: whether og family check, which has just exited 1, compared nothing, because the pedigree changed
+# since the joint call. Its report says so. The members' results then stay where they are.
+no_verdict() { grep -qF '**Not checked.**' "${1}/family_report.md" 2>/dev/null; }
 
 # refused_aside WHAT ASIDE PROOF RESULT FILE...: move the FILEs of a refused
 # family's result (WHAT: ranking or couple screen) out of the folder the reports
@@ -157,6 +162,10 @@ joint_call_checked() {
     [ "$rc" -ne 0 ] || return 0
     if [ "$rc" -ne 1 ]; then
       echo "ERROR: the relationship check of ${d}/family.vcf.gz did not finish (exit ${rc}, above): it is not used." >&2
+      return 1
+    fi
+    if no_verdict "$d"; then
+      echo "ERROR: ${d}/family.vcf.gz was not checked against the changed pedigree (above): it is not used." >&2
       return 1
     fi
     echo "ERROR: ${d}/family.vcf.gz did not pass the relationship check (above): it is not used." >&2

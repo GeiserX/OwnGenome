@@ -524,13 +524,19 @@ expect "family: step 38 is done after a pass ($(step38 good || true))" eval 'ste
 CASE=good; family_run good -resume
 # shellcheck disable=SC2016  # eval expands it, after the run
 expect "family: a good run from the cache replaces the refusal" eval '[ "$RC" -eq 0 ] && verdicts ok ok && grep -q "Cached process > FAMILY:FAMILY_CHECK" "${WORK}/fam-good.log"'
+# A report the user wrote over the pipeline's: the next run moves it, and the run after that must not replace it.
+echo 'HAND-REPORT' > "${FO}/family_report.md"
 CASE=pair; family_run pair -resume
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: a run moves the user's own report to a new folder in previous/ (control)" eval 'grep -rqx HAND-REPORT "${FO}/previous"'
 expect "family: a refusal from the cache stops the run again" stopped 'dad and kid: declared parent-child'
 # shellcheck disable=SC2016  # eval expands it, after the run
 expect "family: a refusal from the cache replaces the pass" eval 'verdicts mismatch ok && grep -q "Cached process > FAMILY:FAMILY_CHECK" "${WORK}/fam-pair.log"'
 CASE=sex; family_run sex
 expect "family: a member's sex that disagrees stops the run with og's reason" stopped 'dad: declared male, but the reads look female'
 expect "family: the sex refusal is published" verdicts ok mismatch
+# shellcheck disable=SC2016  # eval expands it, after the run
+expect "family: the user's own report is still in previous/ after a second run" eval 'grep -rqx HAND-REPORT "${FO}/previous"'
 one_stream() { # og's lines are all in .command.err: with two streams the log can lose the reason, about once in 60 refusals
   local f n=0
   for f in "${WORK}/w-family-sex"/*/*/.command.sh; do
@@ -548,7 +554,7 @@ expect "family: a check that cannot be made fails in FAMILY_CHECK" \
 # The run sets the tables of the run before (the sex refusal) aside when it starts, and leaves none of its own.
 # shellcheck disable=SC2016  # eval expands it, after the run
 expect "family: a check that cannot be made publishes no table and leaves no earlier one as its own" \
-  eval '[ ! -e "${FO}/relationships.tsv" ] && [ ! -e "${FO}/sex_check.tsv" ] && (FO="${FO}/previous"; verdicts ok mismatch)'
+  eval '[ ! -e "${FO}/relationships.tsv" ] && [ ! -e "${FO}/sex_check.tsv" ] && (FO=$(ls -d "${FO}"/previous/*/ | sort | tail -n 1); verdicts ok mismatch)'
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "All checks passed."; else echo "${FAILS} check(s) failed."; exit 1; fi

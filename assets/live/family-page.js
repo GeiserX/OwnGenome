@@ -50,14 +50,16 @@
   var REFUSED = 'No inherited stretches, candidates, shared segments or couple screen are shown: the check refused this family.';
   var AGAIN = 'This check must be run again (step 38): what is here is from an earlier run, or from an older version that does not say which run.';
   function unreadable(chk) {
-    return 'The file ' + chk.unreadable + ' of step 38 cannot be read, so the results that rest on it are not shown. ' +
+    return (chk.unreadable === 'sex_check.tsv' ? 'The relationship check is not complete: sex_check.tsv of step 38 is missing or cannot be read'
+      : 'The file ' + chk.unreadable + ' of step 38 cannot be read') + ', so the results that rest on it are not shown. ' +
       'Make the file readable, or run step 38 again.';
   }
   function uncheckedNote(f) {
     var chk = f.state.check || {};
     if (!chk.refused && chk.state !== 'again' && !chk.unreadable) { return null; }
     var p = el('p', { 'class': 'lines', 'data-unchecked': '1' });
-    add(p, el('b', {}, '⚑ ' + (chk.refused ? REFUSED : chk.state === 'again' ? AGAIN : unreadable(chk))));
+    add(p, el('b', {}, '⚑ ' + [chk.refused ? REFUSED : chk.state === 'again' ? AGAIN : '', chk.unreadable ? unreadable(chk) : '']
+      .filter(Boolean).join(' ')));
     return p;
   }
   // The family's lead: what the screen, the relationship check and the children say, in plain words.
@@ -82,15 +84,12 @@
         ' Read chapter II before anything else. ', true]);
     } else if (chk.state === 'again') {
       out.push(['The relationship check of this family must be run again (step 38). ', true]);
-    } else if (chk.state === 'unreadable') {
-      out.push([unreadable(chk) + ' ', true]);
-    } else if (rels.length) {
-      if (chk.unreadable) { out.push([unreadable(chk) + ' ', true]); }
+    }
+    if (chk.unreadable) { out.push([unreadable(chk) + ' ', true]); }
+    if (rels.length && !chk.refused && chk.state !== 'again' && chk.state !== 'unreadable') {
       out.push([flags ? 'Somalier’s relationship check finds a pair that differs from the family tree: read chapter II before anything else. '
         : checked === rels.length ? 'Somalier’s relationship check matches the family tree. '
           : 'Some relationships could not be checked: chapter II says which. ', !!flags]);
-      // The pairs alone cannot show two parents' samples swapped.
-      if (st.check && !chk.sex) { out.push(['This folder does not say whether each member’s sex was checked against the tree. ', false]); }
     }
     // The IBD degree is never compared with the declared relation: say so, so "matches" is not read as covering it.
     if ((f.ibd_pairs || []).length) {

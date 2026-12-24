@@ -41,8 +41,10 @@
     } else if (f.check && f.check.state === 'again') {
       box.appendChild(para('⚑ The relationship check must be run again (step 38): what is here is from an earlier run or an older version.'));
     }
-    if (f.check && f.check.unreadable && !f.check.refused && f.check.state !== 'again') {
-      box.appendChild(para('⚑ The file ' + f.check.unreadable + ' of step 38 cannot be read, so the results that rest on it are not shown.'));
+    if (f.check && f.check.unreadable) {
+      box.appendChild(para('⚑ ' + (f.check.unreadable === 'sex_check.tsv'
+        ? 'The relationship check is not complete: sex_check.tsv of step 38 is missing or cannot be read' : 'The file ' + f.check.unreadable + ' of step 38 cannot be read') +
+        ', so the results that rest on it are not shown. Make the file readable, or run step 38 again.'));
     }
 
     box.appendChild(el('h3', {}, 'Chromosome maps'));

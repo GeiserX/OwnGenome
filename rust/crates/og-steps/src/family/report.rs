@@ -772,6 +772,18 @@ pub fn run(a: &Args) -> Result<()> {
         og_pedigree::run_mark::of_members(members_path).map_err(|e| Die::io(members_path, &e))?;
     let rel_path = a.one("--relationships").unwrap_or_default();
     let rels = read_table(rel_path, false)?;
+    // A table without the column is of an older version or made by hand.
+    let other_run = |r: &IndexMap<String, String>| {
+        r.get(og_pedigree::run_mark::COLUMN)
+            .is_some_and(|m| *m != mark)
+    };
+    if rels.iter().any(other_run) {
+        return Err(Die::one(format!(
+            "--relationships {rel_path} is the check of another run than --members {members_path}: run og family \
+             check again on this run's files"
+        ))
+        .into());
+    }
     let par = Par::read_or_grch38(a.one("--par-bed"))?;
     let out_dir = PathBuf::from(a.one("--out-dir").unwrap_or_default());
     std::fs::create_dir_all(&out_dir)

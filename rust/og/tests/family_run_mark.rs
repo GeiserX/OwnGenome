@@ -66,23 +66,42 @@ fn prepare(d: &Path, pedigree: &Path, run: &str) {
 
 /// The check's exit code, on somalier's `pairs`.
 fn check(d: &Path, pairs: &Path) -> i32 {
-    og(&[
+    check_with(d, pairs, &[])
+}
+
+/// The same with more arguments. Every member's reads show the declared sex.
+fn check_with(d: &Path, pairs: &Path, more: &[&str]) -> i32 {
+    let samples = d.with_extension("samples.tsv");
+    fs::write(
+        &samples,
+        "#family_id\tsample_id\tgt_depth_mean\tp_middling_ab\tX_n\tX_het\tX_hom_alt\tY_n\tY_depth_mean\n\
+         f\tkid\t30\t0.01\t350\t0\t200\t40\t15\nf\tdad\t30\t0.01\t350\t0\t200\t40\t15\n\
+         f\tmum\t30\t0.01\t350\t150\t200\t40\t0.1\n",
+    )
+    .unwrap();
+    let base = [
         "family",
         "check",
         "--members",
         text(&d.join("members.tsv")),
         "--pairs",
         text(pairs),
+        "--samples",
+        text(&samples),
         "--out",
         text(&d.join("relationships.tsv")),
         "--sex-out",
         text(&d.join("sex_check.tsv")),
         "--refused-report",
         text(&d.join("family_report.md")),
-    ])
-    .status
-    .code()
-    .unwrap()
+    ]
+    .map(str::to_owned);
+    let args: Vec<&str> = base
+        .iter()
+        .map(String::as_str)
+        .chain(more.iter().copied())
+        .collect();
+    og(&args).status.code().unwrap()
 }
 
 fn report(d: &Path) {
@@ -294,4 +313,125 @@ fn a_folder_of_an_older_version_must_be_checked_again() {
     let p = page(&d);
     assert_eq!(state(&p), "again");
     assert_nothing_shown(&p, "no run is named");
+}
+
+#[test]
+fn a_check_without_its_sex_table_or_its_pairs_is_no_match() {
+    let d = finished("half-check");
+    let sex = d.join("sex_check.tsv");
+    let whole = fs::read_to_string(&sex).unwrap();
+    assert_eq!(state(&page(&d)), "passed", "control: both tables");
+    let head = format!("{}\n", whole.lines().next().unwrap());
+    for text in [None, Some(head)] {
+        match &text {
+            None => fs::remove_file(&sex).unwrap(),
+            Some(t) => fs::write(&sex, t).unwrap(),
+        }
+        let p = page(&d);
+        assert_eq!(state(&p), "unreadable", "sex_check.tsv: {text:?}");
+        assert_eq!(
+            *at(&p, &["state", "check", "unreadable"]),
+            Value::Str("sex_check.tsv".into()),
+            "the page can name the table"
+        );
+        assert_eq!(verdicts(&p).len(), 3, "the pairs were read");
+        assert_eq!(
+            results(&p),
+            (0, 0, false),
+            "two parents' samples can be swapped"
+        );
+        assert!(!serves(&p, "family_report.md"), "nor in the report");
+    }
+    fs::write(&sex, whole).unwrap();
+    fs::remove_file(d.join("relationships.tsv")).unwrap();
+    let p = page(&d);
+    assert_eq!(state(&p), "again", "no pairs");
+    assert_nothing_shown(&p, "the sexes alone are no match");
+}
+
+/// Whether the page's list of files has `name`.
+fn serves(p: &Value, name: &str) -> bool {
+    list(at(p, &["state", "files"])).contains(&Value::Str(name.into()))
+}
+
+#[test]
+fn a_changed_pedigree_leaves_no_result_in_the_report_or_on_the_page() {
+    let d = finished("changed");
+    assert!(serves(&page(&d), "family_report.md"), "control");
+    let ped = d.with_extension("changed.tsv");
+    let trio = fs::read_to_string(input("trio.tsv")).unwrap();
+    fs::write(&ped, trio.replace("kid\tmale", "kid\tfemale")).unwrap();
+    assert_eq!(
+        check_with(&d, &input("pairs-ok.tsv"), &["--pedigree", text(&ped)]),
+        1
+    );
+    let md = fs::read_to_string(d.join("family_report.md")).unwrap();
+    assert!(
+        md.contains("**Not checked.** The pedigree changed for kid since") && !md.contains("## "),
+        "{md}"
+    );
+    assert!(!md.contains("Refused"), "no verdict was made: {md}");
+    let p = page(&d);
+    assert_eq!(state(&p), "again", "the tables are of the pedigree before");
+    assert_nothing_shown(&p, "the pedigree changed");
+    assert!(
+        serves(&p, "family_report.md"),
+        "it says only why there is no result"
+    );
+}
+
+#[test]
+fn a_refused_family_serves_only_the_report_that_says_so() {
+    let d = finished("refused-report");
+    let full = fs::read_to_string(d.join("family_report.md")).unwrap();
+    assert_eq!(check(&d, &swapped_pairs(&d)), 1);
+    assert!(serves(&page(&d), "family_report.md"), "the refusal");
+    // the check refused and could not write its report
+    fs::write(d.join("family_report.md"), full).unwrap();
+    let p = page(&d);
+    assert_eq!(state(&p), "refused");
+    assert!(!serves(&p, "family_report.md"), "the results of before");
+}
+
+#[test]
+fn the_report_refuses_the_check_of_another_run() {
+    let d = finished("mixed");
+    let rel = d.join("relationships.tsv");
+    let first = fs::read_to_string(&rel).unwrap();
+    prepare(&d, &input("trio.tsv"), "run-2");
+    let run = || {
+        og(&[
+            "family",
+            "report",
+            "--members",
+            text(&d.join("members.tsv")),
+            "--relationships",
+            text(&rel),
+            "--vcf",
+            text(&input("trio.vcf")),
+            "--out-dir",
+            text(&d),
+        ])
+    };
+    let before = fs::read_to_string(d.join("family_report.md")).unwrap();
+    let out = run();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success() && err.contains("--relationships") && err.contains("another run"),
+        "{out:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(d.join("family_report.md")).unwrap(),
+        before
+    );
+    // controls: this run's check, and a table without the column
+    assert_eq!(check(&d, &input("pairs-ok.tsv")), 0);
+    assert_ne!(fs::read_to_string(&rel).unwrap(), first);
+    assert!(run().status.success());
+    let cut: Vec<&str> = first
+        .lines()
+        .map(|l| l.rsplit_once('\t').unwrap().0)
+        .collect();
+    fs::write(&rel, cut.join("\n") + "\n").unwrap();
+    assert!(run().status.success());
 }

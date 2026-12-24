@@ -405,7 +405,7 @@ fn served(d: &Path, people: &People, verdict: &Verdict) -> Vec<String> {
             verdict.check,
             Check::Refused | Check::Passed | Check::Unreadable
         ),
-        "family_report.md" => verdict.report,
+        "family_report.md" => verdict.results() || verdict.no_result,
         "ibd_report.md" | "ibd_pairs.tsv" => verdict.ibd(),
         _ => true,
     });
@@ -485,7 +485,7 @@ enum Check {
     Again,
     /// A pair or a member's sex disagrees with the pedigree.
     Refused,
-    /// No pair disagrees, and `sex_check.tsv` is there but cannot be read.
+    /// No pair disagrees, and `sex_check.tsv` is missing, empty or cannot be read.
     Unreadable,
     /// Nothing disagrees.
     Passed,
@@ -513,9 +513,12 @@ struct Verdict {
     /// `sex_check.tsv`; empty unless it is the current run's.
     sex: Vec<Row>,
     report: bool,
+    /// `family_report.md` is the current run's and says only that the check
+    /// refused the family or was not made.
+    no_result: bool,
     ibd_report: bool,
-    /// The first of `sex_check.tsv` and the two reports that is there but
-    /// cannot be read. Only what rests on it is left out of the page.
+    /// The first of `sex_check.tsv` (missing beside the pairs too) and the
+    /// two reports that cannot be read. Only what rests on it is left out of the page.
     unreadable: Option<&'static str>,
 }
 
@@ -527,25 +530,32 @@ impl Verdict {
         } else {
             None
         };
+        let pairs = read_tsv(&d.join("relationships.tsv"))?;
         let sex = read_tsv(&d.join("sex_check.tsv"));
-        let no_sex = sex.is_err();
+        // The check writes both tables, so pairs without a sex row are not a whole check.
+        let no_sex = sex
+            .as_ref()
+            .map_or(true, |rows| rows.is_empty() && !pairs.is_empty());
         let mut unreadable = no_sex.then_some("sex_check.tsv");
         let mut marked = |f: &'static str| {
             if !here(f) {
-                return false;
+                return None;
             }
             let Ok(text) = fs::read(d.join(f)) else {
                 unreadable.get_or_insert(f);
-                return false;
+                return None;
             };
-            let text = String::from_utf8_lossy(&text);
-            mark.is_some() && run_mark::of_report(&text) == mark.as_deref()
+            let text = String::from_utf8_lossy(&text).into_owned();
+            (mark.is_some() && run_mark::of_report(&text) == mark.as_deref()).then_some(text)
         };
-        let (report, ibd_report) = (marked("family_report.md"), marked("ibd_report.md"));
+        let report = marked("family_report.md");
+        let ibd_report = marked("ibd_report.md").is_some();
+        let no_result = report.as_deref().is_some_and(run_mark::no_result);
         let mut v = Verdict {
-            pairs: read_tsv(&d.join("relationships.tsv"))?,
+            pairs,
             sex: sex.unwrap_or_default(),
-            report,
+            report: report.is_some() && !no_result,
+            no_result,
             ibd_report,
             unreadable,
             ..Verdict::default()
@@ -580,6 +590,13 @@ impl Verdict {
         } else {
             v.check = Check::Passed;
         }
+        // No pair, or a report that says the check gave no result: the tables alone are no match.
+        if matches!(v.check, Check::Passed | Check::Unreadable) && (no_result || v.pairs.is_empty())
+        {
+            v.check = Check::Again;
+            v.pairs.clear();
+            v.sex.clear();
+        }
         Ok(v)
     }
 
@@ -599,7 +616,9 @@ impl Verdict {
             Check::NotRun => "the family analysis (step 38) has not run",
             Check::Again => "the relationship check must be run again (step 38)",
             Check::Refused => "the relationship check refused this family (step 38)",
-            Check::Unreadable => "sex_check.tsv of the relationship check cannot be read (step 38)",
+            Check::Unreadable => {
+                "the relationship check is not complete: sex_check.tsv is missing or cannot be read (step 38)"
+            }
             Check::Passed if self.unreadable.is_some() => {
                 "a report of the family analysis cannot be read (step 38)"
             }
@@ -1282,14 +1301,18 @@ pub fn hold_refused(refused: &[People], summary: &mut Value) {
                 .collect(),
         ));
     }
-    if let Some(partner) = text(at(summary, &["sections", "couple", "data", "partner"])) {
-        named.push((
-            "couple",
-            text(at(summary, &["sample"]))
-                .into_iter()
-                .chain([partner])
-                .collect(),
-        ));
+    if let Some(sample) = text(at(summary, &["sample"])) {
+        let couple = |k: &[&str]| text(at(at(summary, &["sections", "couple"]), k));
+        // A couple table with no finding names no partner: the pedigree does.
+        let has_partner = |f: &People| {
+            f.get(&sample).is_some_and(|m| m.partner.is_some())
+                || f.values().any(|m| m.partner.as_ref() == Some(&sample))
+        };
+        if let Some(partner) = couple(&["data", "partner"]) {
+            named.push(("couple", vec![sample, partner]));
+        } else if couple(&["state"]).as_deref() == Some("ok") && refused.iter().any(has_partner) {
+            named.push(("couple", vec![sample]));
+        }
     }
     named.retain(|(_, people)| {
         !people.is_empty()

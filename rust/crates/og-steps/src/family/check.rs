@@ -543,9 +543,10 @@ fn unmeasured(
 /// The family's report when the check refuses it: what disagrees, and
 /// nothing of an earlier run.
 fn refused_report(bad: &[String], mark: &str) -> String {
-    let mut s = String::from(
-        "# Family analysis\n\n**Refused.** The data disagree with the pedigree, so the family analysis stopped \
+    let mut s = format!(
+        "# Family analysis\n\n{} The data disagree with the pedigree, so the family analysis stopped \
          at the relationship check. It gives no result for this family.\n\n## What disagrees\n\n",
+        run_mark::REFUSED
     );
     for b in bad {
         s.push_str(&format!("- {b}\n"));
@@ -556,6 +557,18 @@ fn refused_report(bad: &[String], mark: &str) -> String {
     );
     s.push_str(&run_mark::line(mark));
     s
+}
+
+/// The family's report when the check compared nothing: the pedigree is not
+/// the one of the joint call. No result of the earlier pedigree is left in it.
+fn unchecked_report(who: &str, mark: &str) -> String {
+    format!(
+        "# Family analysis\n\n{} The pedigree changed for {who} since the joint call was made and checked, so the \
+         check compared nothing, and this report gives no result for this family. Run the whole family step again \
+         with this pedigree.\n\n{}",
+        run_mark::NOT_CHECKED,
+        run_mark::line(mark)
+    )
 }
 
 pub fn run(a: &Args) -> Result<()> {
@@ -579,10 +592,13 @@ pub fn run(a: &Args) -> Result<()> {
         }
         let who = changed(&members, &now);
         if !who.is_empty() {
+            let who = who.join(", ");
+            if let Some(r) = a.one("--refused-report") {
+                write_file(Path::new(r), unchecked_report(&who, &mark).as_bytes())?;
+            }
             let lines = vec![format!(
-                "{p}: the pedigree changed for {} since the joint call was made and checked \
-                 ({members_path}): run the whole family step again with this pedigree",
-                who.join(", ")
+                "{p}: the pedigree changed for {who} since the joint call was made and checked \
+                 ({members_path}): run the whole family step again with this pedigree"
             )];
             return Err(Die { lines, code: 1 }.into());
         }

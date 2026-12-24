@@ -296,8 +296,17 @@ output_has swap-ibd-old 'parent2: declared male, but the reads look female'
 # The pedigree changed to fit: the joint call was not checked, or reported, with it
 cp "${F}/pedigree.tsv" "${CASE_WORK}/pedigree.tsv"
 printf 'sample\tsex\tfather\tmother\nparent1\tmale\t.\t.\nparent2\tfemale\t.\t.\nchild\tfemale\tparent1\tparent2\n' > "${F}/pedigree.tsv"
+# No verdict was made, so nobody's results move: not in step 38 and not in step 48
+family_ranking 'before the change'; couple_table parent2 parent1
 ibd_only 1 changed-ibd
 output_has changed-ibd 'the pedigree changed for .* since'
+exomiser changed-exomiser
+expect_rc changed-exomiser 1
+output_has changed-exomiser 'was not checked against the changed pedigree'
+[ "$(cat "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" 2>/dev/null)" = 'before the change' ] || fail "a changed pedigree moved the ranking, with no verdict made"
+[ -s "${GENOME_DIR}/parent2/couple/parent2_couple_carrier.tsv" ] || fail "a changed pedigree moved the couple table, with no verdict made"
+grep -qF '**Not checked.** The pedigree changed for' "${F}/family_report.md" || fail "the family report does not say that the pedigree changed: $(head -n 3 "${F}/family_report.md")"
+rm -r "${GENOME_DIR}/parent2/couple"
 cp "${CASE_WORK}/pedigree.tsv" "${F}/pedigree.tsv"
 # The samples as declared: the shared segments run
 samples "${AS_DECLARED[@]}" > "${F}/somalier/family.samples.tsv"

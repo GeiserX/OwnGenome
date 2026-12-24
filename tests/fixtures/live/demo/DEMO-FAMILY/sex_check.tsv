@@ -1,0 +1,4 @@
+sample	verdict	reason	run
+DEMO-001	ok	male, as declared	b0933aeabb1997cacd1bc3e9e942257f174a0bbe641b6149cc9248a079ca9456
+DEMO-002	ok	female, as declared	b0933aeabb1997cacd1bc3e9e942257f174a0bbe641b6149cc9248a079ca9456
+DEMO-003	ok	male, as declared	b0933aeabb1997cacd1bc3e9e942257f174a0bbe641b6149cc9248a079ca9456

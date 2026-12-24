@@ -1,1 +1,1 @@
-- Family page: a `sex_check.tsv`, `family_report.md` or `ibd_report.md` that cannot be read no longer takes the whole page away. The page names the file and leaves out only the results that rest on it. A refusal is now said to be of the last run that reached the check.
+- Family page: a `sex_check.tsv`, `family_report.md` or `ibd_report.md` that cannot be read no longer takes the whole page away. The page names the file, also beside a refusal, and leaves out only the results that rest on it. A refusal is now said to be of the last run that reached the check.

@@ -13,6 +13,12 @@ use std::path::Path;
 /// The column of `relationships.tsv` and `sex_check.tsv` with the mark.
 pub const COLUMN: &str = "run";
 
+/// How the family report starts when the check refused the family.
+pub const REFUSED: &str = "**Refused.**";
+/// How it starts when the check compared nothing, because the pedigree
+/// changed since the joint call.
+pub const NOT_CHECKED: &str = "**Not checked.**";
+
 const OPEN: &str = "<!-- family run: ";
 const CLOSE: &str = " -->";
 
@@ -33,6 +39,14 @@ pub fn of_report(text: &str) -> Option<&str> {
         .last()?
         .strip_prefix(OPEN)?
         .strip_suffix(CLOSE)
+}
+
+/// Whether a family report gives no result: it says only that the check
+/// refused the family, or that it was not made.
+pub fn no_result(report: &str) -> bool {
+    report
+        .lines()
+        .any(|l| l.starts_with(REFUSED) || l.starts_with(NOT_CHECKED))
 }
 
 #[cfg(test)]

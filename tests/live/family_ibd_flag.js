@@ -156,13 +156,25 @@ function files() {
     const m = w.document.getElementById('family');
     return { text: m.textContent, notes: m.querySelectorAll('[data-unchecked]').map((n) => n.textContent) };
   }
+  // The family card of a page with live.js (plugins/family.js), on the same state.
+  function card(state, refused) {
+    const box = new Node('div');
+    let plugin = null;
+    const ctx = { document: { createElement: (t) => new Node(t) }, PGP: { register(p) { plugin = p; } } };
+    ctx.window = ctx;
+    vm.runInContext(fs.readFileSync(path.join(REPO, 'assets/live/plugins/family.js'), 'utf8'), vm.createContext(ctx));
+    Object.defineProperty(box, 'firstChild', { get() { return this.kids[0] || null; } });
+    box.removeChild = (k) => k.remove();
+    plugin.panel(box);
+    plugin.onState({ plugins: { family: { kind: 'family', name: 'F', pedigree: '/p.svg', children: [], relationships: [], ibd_pairs: [], couples: [], plan: [], reports: [],
+      check: { state, refused, sex: [], unreadable: 'ibd_report.md' } } } });
+    return box.textContent;
+  }
   const MATCH = /relationship check matches the family tree/;
   const swapped = { sample: 'DEMO-001', verdict: 'mismatch', reason: 'declared male, but the reads look female' };
   const kid = { sample: 'DEMO-003', verdict: 'mismatch', reason: 'declared male, but the reads look female' };
   const good = await withCheck({ refused: false, sex: [] });
   check('a checked family matches, with no note', MATCH.test(good.text) && !good.notes.length && !/sex/.test(good.text), good.text);
-  const old = await withCheck({ refused: false, sex: null });
-  check('a folder with no sex check says so', /does not say whether each member’s sex was checked/.test(old.text) && !old.notes.length, old.text);
   const bad = await withCheck({ refused: true, sex: [swapped] });
   check('a refused family is never called matching', !MATCH.test(bad.text), bad.text);
   check('it names the member and the reason', /DEMO-001: declared male, but the reads look female/.test(bad.text), bad.text);
@@ -190,11 +202,20 @@ function files() {
   const lost = await withCheck({ state: 'unreadable', refused: false, sex: null, unreadable: 'sex_check.tsv' }, false, (f) => { f.ibd_pairs = []; });
   check('an unreadable sex check is no match and no refusal, and the file is named',
     !MATCH.test(lost.text) && !/refused|disagree|Not run yet/.test(lost.text) && lost.notes.length === 2
-      && lost.notes.every((t) => /^⚑ The file sex_check\.tsv of step 38 cannot be read/.test(t)), lost.notes.concat(lost.text));
+      && lost.notes.every((t) => /^⚑ The relationship check is not complete: sex_check\.tsv of step 38 is missing or cannot be read, .*run step 38 again\.$/.test(t)), lost.notes.concat(lost.text));
   check('the pairs that were read are still there', /parent-child|full siblings/.test(lost.text), lost.text);
   const half = await withCheck({ state: 'passed', refused: false, sex: [], unreadable: 'ibd_report.md' }, false, (f) => { f.ibd_pairs = []; });
   check('an unreadable report leaves the match, and is named', MATCH.test(half.text) && half.notes.length === 2
     && half.notes.every((t) => /ibd_report\.md/.test(t)), half.notes.concat(half.text));
+  // The file is named beside a refusal and beside a check that must be run again, in the lead and in both notes.
+  for (const chk of [{ state: 'refused', refused: true, sex: [swapped] }, { state: 'again', refused: false, sex: null }]) {
+    const both = await withCheck(Object.assign({ unreadable: 'ibd_report.md' }, chk), false, none);
+    check('an unreadable file is named beside "' + chk.state + '"', both.notes.length === 2 && both.notes.every((t) =>
+      (chk.refused ? /the check refused this family/ : /must be run again/).test(t) && /The file ibd_report\.md of step 38 cannot be read/.test(t))
+      && (both.text.match(/The file ibd_report\.md/g) || []).length === 3, both.notes.concat(both.text));
+    const said = card(chk.state, chk.refused);
+    check('the family card names it too beside "' + chk.state + '"', /ibd_report\.md of step 38 cannot be read/.test(said), said);
+  }
   // A later run can stop before the check, so the refusal is of the last run that reached it.
   check('a refusal is not said to be of the latest try', /stopped the last family run that reached it/.test(bad.text), bad.text);
   console.log(fails ? fails + ' check(s) failed' : 'All checks passed.');

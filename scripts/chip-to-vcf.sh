@@ -675,8 +675,9 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
   "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
-NEW_VCF="${VCF_DIR}/.${SAMPLE}.new.vcf.gz"
-trap 'rm -f "$NEW_VCF" "${NEW_VCF}.tbi"' EXIT
+NEW_DIR=$(mktemp -d "${VCF_DIR}/.chip-to-vcf.XXXXXX")
+trap 'rm -rf "$NEW_DIR"' EXIT
+NEW_VCF="${NEW_DIR}/${SAMPLE}.vcf.gz"
 # shellcheck disable=SC2016 # The container shell expands the two paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '

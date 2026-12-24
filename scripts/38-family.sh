@@ -272,19 +272,24 @@ if [ "$IBD_ONLY" = true ]; then
     exit 1
   fi
   place_pedigree || exit 1
-  # The check writes these again. A table that was edited, or that no step is known to have written, is kept.
+  # The check may write these again. One that was edited, or that no step is known to have written, is copied to
+  # previous/ first, so a run that is stopped leaves the only copy of nothing in its own temporary folder.
+  KEPT="" WRITTEN=()
   for f in relationships.tsv sex_check.tsv family_report.md; do
-    if [ -f "${OUT}/${f}" ] && ! ours "${OUT}/${f}"; then cp -p "${OUT}/${f}" "${PED_STAGE}/${f}"; fi
+    if [ -f "${OUT}/${f}" ] && ! ours "${OUT}/${f}"; then
+      [ -n "$KEPT" ] || KEPT=$(previous_dir "$OUT") || exit 1
+      cp -p "${OUT}/${f}" "${KEPT}/${f}" || exit 1
+    fi
   done
   rc=0
   joint_call_checked "$OUT" || rc=1
   for f in relationships.tsv sex_check.tsv family_report.md; do
-    if [ -f "${PED_STAGE}/${f}" ] && ! cmp -s "${PED_STAGE}/${f}" "${OUT}/${f}"; then
-      new="${PED_STAGE}/new.${f}"; mv "${OUT}/${f}" "$new"; mv "${PED_STAGE}/${f}" "${OUT}/${f}"
-      set_previous_aside "${OUT}/${f}"; mv "$new" "${OUT}/${f}"
-    fi
+    # Still the same as its copy: the check did not write it, so it is not recorded as the step's.
+    if [ -n "$KEPT" ] && cmp -s "${KEPT}/${f}" "${OUT}/${f}"; then rm -f "${KEPT}/${f}"; else WRITTEN+=("${OUT}/${f}"); fi
   done
-  wrote "${OUT}"/{relationships,sex_check}.tsv
+  if [ -n "$KEPT" ] && ! rmdir "$KEPT" 2>/dev/null; then echo "NOTE: the check replaced files that this step had not written. They are in ${KEPT}/."; fi
+  rmdir "${OUT}/previous" 2>/dev/null || true
+  wrote ${WRITTEN[@]+"${WRITTEN[@]}"}
   [ "$rc" -eq 0 ] || exit 1
   rm -rf "$PED_STAGE"
   ibd_segments || exit 1
