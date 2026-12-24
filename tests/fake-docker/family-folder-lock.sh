@@ -155,9 +155,11 @@ export SCRIPTS_DIR=$SCRIPTS
 # dead_lock: the lock of a run that is gone
 dead_lock() { rm -rf "$LOCK"; mkdir "$LOCK"; (exit 0) & wait $!; echo $! > "${LOCK}/pid"; echo long-ago > "${LOCK}/start"; }
 # A container that a client still starts is not listed yet: the client's own command line names the lock.
+# shellcheck source=../../versions.env
+. "${REPO_ROOT}/versions.env"
 dead_lock
 label="org.owngenome.lock=$(cd "$GENOME_DIR" && pwd -P)/${LOCK##*/}"
-bash -c '/bin/sleep 60; :' docker run --rm --label "$label" some/image:1 &
+bash -c '/bin/sleep 60; :' docker run --rm --label "$label" "$OG_IMAGE" &
 client=$!
 # shellcheck disable=SC2016  # the inner bash expands it
 run_expect 1 starting lib 'CONTAINER_LOCK=$1; lock_acquire "$1"' "$LOCK"
