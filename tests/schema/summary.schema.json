@@ -2147,8 +2147,44 @@
          "type": "object",
          "properties": {
           "count": {
-           "type": "integer",
+           "type": [
+            "integer",
+            "null"
+           ],
            "minimum": 0
+          },
+          "annotsv_status": {
+           "type": "string"
+          },
+          "input_svs": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "minimum": 0
+          },
+          "unannotated_svs": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "minimum": 0
+          },
+          "classified_svs": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "minimum": 0
+          },
+          "unavailable": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "table_note": {
+           "type": "string"
           },
           "single_caller": {
            "type": "integer",

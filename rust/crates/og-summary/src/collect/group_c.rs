@@ -25,7 +25,12 @@ mod traits;
 pub mod util;
 
 pub use optin::normalize_mei_site_status;
-pub use sv::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
+pub(in crate::collect) use sv::annotsv_row_is_withheld;
+pub use sv::{
+    AnnotsvScreen, AnnotsvStatus, CLASS_SCOPE, EARLIER_RUN, NO_STATUS, SAVED_WITHOUT_STATUS,
+    annotsv_screen, annotsv_status, annotsv_unavailable, annotsv_unclassified, prune_saved_annotsv,
+    saved_annotsv_has_withheld_spans,
+};
 
 use super::model::{Spec, State};
 

@@ -16,6 +16,7 @@
 //! step 6 alone, and says the HIGH-impact source was not checked.
 
 use og_summary::collect::acmg::saved_assessment_needs_review;
+use og_summary::collect::group_c;
 use pycompat::fmt::ljust;
 
 use crate::model::{
@@ -552,8 +553,18 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         );
     }
     if sf.flag("structural_checked")? {
+        // A note beside a checked count is AnnotSV's incomplete
+        // classification (the count is of the SVs it gave a class) or a
+        // table that may be from an earlier run.
+        let of = match sf.opt("structural_note")? {
+            None => "",
+            Some(note) if note.text()?.ends_with(group_c::EARLIER_RUN) => {
+                " in a table that may be from an earlier run"
+            }
+            Some(_) => " among the SVs AnnotSV gave a class",
+        };
         line += &format!(
-            ", {} class 4/5 SV(s) (screened only in {ACMG_SV_GENES})",
+            ", {} class 4/5 SV(s){of} (screened only in {ACMG_SV_GENES})",
             sf.at("structural")?.len()?
         );
     }

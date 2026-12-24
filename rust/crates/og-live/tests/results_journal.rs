@@ -698,6 +698,8 @@ fn structural_variants_without_an_annotsv_result_are_marked_unassessed() {
         r#","annotsv":{"state":"missing","data":{}}"#,
         r#","annotsv":{"state":"failed","note":"invented failure","data":{}}"#,
         r#","annotsv":{"state":"unreadable","note":"invented reason","data":{}}"#,
+        // it ran and gave no SV a class
+        r#","annotsv":{"state":"ok","data":{"count":null,"rows":[],"annotsv_status":"unavailable","unavailable":"invented reason"}}"#,
     ] {
         assert_eq!(
             marked(without).as_deref(),
@@ -706,8 +708,8 @@ fn structural_variants_without_an_annotsv_result_are_marked_unassessed() {
         );
     }
     for with in [
-        r#","annotsv":{"state":"ok","data":{"count":0,"rows":[]}}"#,
-        r#","annotsv":{"state":"stale","data":{"count":0,"rows":[]}}"#,
+        r#","annotsv":{"state":"ok","data":{"count":0,"rows":[],"annotsv_status":"classified"}}"#,
+        r#","annotsv":{"state":"stale","data":{"count":0,"rows":[],"annotsv_status":"classified"}}"#,
     ] {
         assert_eq!(marked(with), None, "{with}");
     }

@@ -52,6 +52,8 @@ fn hit(chrom: &str, pos: i128, gene: &str, info: &str) -> Vec<String> {
 fn no_deletions() -> DeletionInputs {
     DeletionInputs {
         annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
         step35: Ok(None),
     }
 }

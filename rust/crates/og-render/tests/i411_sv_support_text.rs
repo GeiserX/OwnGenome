@@ -217,7 +217,8 @@ fn a_completed_zero_rules_nothing_out() {
     let section = |count: u32| {
         Summary::parse(&format!(
             r#"{{"sections": {{"annotsv": {{"state": "ok", "data": {{"count": {count}, "consensus": 1,
-            "single_caller": 0, "exon_edge_checked": true, "exon_edge": 0, "common": 0, "rows": []}}}}}}}}"#
+            "single_caller": 0, "exon_edge_checked": true, "exon_edge": 0, "common": 0, "rows": [],
+            "annotsv_status": "classified"}}}}}}}}"#
         ))
         .expect("a summary")
     };
@@ -232,6 +233,17 @@ fn a_completed_zero_rules_nothing_out() {
     );
     assert!(lines[1].starts_with("docs/accuracy.md "), "{lines:?}");
     assert!(annotsv::text(&zero).unwrap().join("\n").contains(&lines[0]));
+    // no classification: no zero, so neither line
+    let none = Summary::parse(
+        r#"{"sections": {"annotsv": {"state": "ok", "data": {"count": null, "rows": [],
+        "annotsv_status": "unavailable", "unavailable": "no class"}}}}"#,
+    )
+    .expect("a summary");
+    let lines = annotsv::lines(&og_render::sections::clinvar::D::of(
+        &none.section("annotsv"),
+    ))
+    .unwrap();
+    assert_eq!(lines, ["Class 4-5 SVs: unavailable (no class)"]);
     let one = section(1);
     let lines = annotsv::lines(&og_render::sections::clinvar::D::of(
         &one.section("annotsv"),

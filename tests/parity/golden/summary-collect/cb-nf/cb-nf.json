@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-22 15:10 UTC",
+ "generated_utc": "2026-12-24 00:23 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -283,10 +283,10 @@
     "two_hits": {
      "genes": [],
      "deletions_read": [
-      "AnnotSV class 4 and 5 deletions (step 05)",
       "step 35's interval table (read depth)"
      ],
      "deletions_not_read": [
+      "AnnotSV (step 05): AnnotSV produced no classification table",
       "step 35's HBA1/HBA2 count: not called",
       "Parascopy's SMN1 count: not resolved"
      ]
@@ -536,8 +536,8 @@
     "high_impact_frequency_unknown": 0,
     "high_impact_unverified": 1,
     "structural": [],
-    "structural_checked": true,
-    "structural_note": null,
+    "structural_checked": false,
+    "structural_note": "the AnnotSV table could not be read: AnnotSV produced no classification table",
     "not_reported": [
      {
       "gene": "MUTYH",
@@ -832,8 +832,8 @@
      "high_impact_frequency_unknown": 0,
      "high_impact_unverified": 1,
      "structural": [],
-     "structural_checked": true,
-     "structural_note": null,
+     "structural_checked": false,
+     "structural_note": "the AnnotSV table could not be read: AnnotSV produced no classification table",
      "not_reported": [
       {
        "gene": "MUTYH",

@@ -71,16 +71,18 @@ pub fn read_annotsv(
     consensus: Option<String>,
 ) -> Result<Option<Vec<SvRow>>, String> {
     let mut checked = text::EvidenceRows::default();
-    let decoded = read_annotsv_with_rows(at, consensus, &mut checked)?;
+    let decoded = read_annotsv_with_rows(at, consensus, false, &mut checked)?;
     if let Some(reason) = checked.diagnostic() {
         return Err(reason);
     }
     Ok(decoded)
 }
 
+/// `hide` leaves out the rows the opt-out from secondary findings withholds.
 pub(super) fn read_annotsv_with_rows(
     at: Option<(String, String)>,
     consensus: Option<String>,
+    hide: bool,
     checked: &mut text::EvidenceRows,
 ) -> Result<Option<Vec<SvRow>>, String> {
     let Some((p, _)) = at else {
@@ -89,11 +91,14 @@ pub(super) fn read_annotsv_with_rows(
     let size = std::fs::metadata(&p)
         .map_err(|e| crate::os_error(&e, &p))?
         .len();
-    let rows = if size > 0 {
+    let mut rows = if size > 0 {
         rows(&p).map_err(|e| e.text())?
     } else {
         Vec::new()
     };
+    if hide {
+        rows.retain(|row| !super::group_c::annotsv_row_is_withheld(row));
+    }
     const NEED: [&str; 9] = [
         "ACMG_class",
         "Caller",
@@ -790,6 +795,16 @@ pub(super) fn read_step35(
 #[derive(Debug, Clone)]
 pub struct DeletionInputs {
     pub annotsv: Result<Option<Vec<SvRow>>, String>,
+    /// The input SVs AnnotSV gave no class in a run that classified the
+    /// others ([`AnnotsvStatus::unclassified`]): their deletions are in no
+    /// class 4 and 5 table, so they are evidence not read.
+    ///
+    /// [`AnnotsvStatus::unclassified`]: super::group_c::AnnotsvStatus::unclassified
+    pub annotsv_unclassified: Option<String>,
+    /// Why the class 4 and 5 table may be from an earlier run
+    /// (`AnnotsvScreen::doubt`): its deletions are read, and this run's own
+    /// may be missing from it.
+    pub annotsv_doubt: Option<String>,
     pub step35: Result<Option<Step35>, String>,
 }
 
@@ -802,6 +817,12 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
         Ok(None) => unread.push("AnnotSV (step 05): no table".into()),
         Ok(Some(rows)) => {
             read.push("AnnotSV class 4 and 5 deletions (step 05)".into());
+            for why in [&inp.annotsv_unclassified, &inp.annotsv_doubt]
+                .into_iter()
+                .flatten()
+            {
+                unread.push(format!("AnnotSV (step 05): {why}"));
+            }
             for x in rows {
                 let Some((chrom, span)) = x.sv.rsplit_once(':') else {
                     continue;
@@ -1459,6 +1480,8 @@ mod tests {
         );
         let inp = DeletionInputs {
             annotsv: Ok(Some(rows)),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
             step35: Ok(None),
         };
         let (found, _, _) = locus_records(&inp);

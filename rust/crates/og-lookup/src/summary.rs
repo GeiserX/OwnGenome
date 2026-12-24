@@ -4,6 +4,7 @@
 //! the search find the same mentions.
 
 use crate::Error;
+use og_summary::collect::no_result;
 use pycompat::json::{JsonError, Value};
 use pycompat::text;
 use pycompat::value::{py_str, truthy};
@@ -385,6 +386,7 @@ pub fn lines(
     // looked at" never reads as "nothing found", also when another section
     // mentions the gene. A state says nothing about a result.
     let mut unread = Vec::new();
+    let mut notes = Vec::new();
     for (key, sec) in sections {
         let Value::Object(sec_o) = sec else {
             return Err(not_dict());
@@ -396,23 +398,34 @@ pub fn lines(
         let step = sec_o.get("step").map_or_else(|| "None".to_owned(), s);
         let state = sec_o.get("state");
         let stale = matches!(state, Some(Value::Str(x)) if x == "stale");
+        let rank = CLASSIFY
+            .iter()
+            .position(|k| k == key)
+            .unwrap_or(CLASSIFY.len());
         if !(stale || matches!(state, Some(Value::Str(x)) if x == "ok")) {
             let state = state
                 .filter(|v| truthy(v))
                 .map_or_else(|| "no state".to_owned(), s);
-            let rank = CLASSIFY
-                .iter()
-                .position(|k| k == key)
-                .unwrap_or(CLASSIFY.len());
             unread.push((rank, format!("{title} (step {step}, {state})")));
             continue;
         }
         let data = sec_o.get("data").filter(|v| truthy(v));
+        // Its rows may be from an earlier run: said with a match and without.
+        if key == "annotsv"
+            && let Some(Value::Object(d)) = data
+            && let Some(Value::Str(note)) = d.get("table_note")
+        {
+            notes.push(format!("  {title} (step {step}): {note}"));
+        }
         let mut hits = Vec::new();
         if let Some(d) = data {
             walk(d, &want, rsids, &mut hits);
         }
         if hits.is_empty() {
+            // It ran, and its data say it has no result: not read either.
+            if let Some(why) = data.and_then(|d| no_result(key, d)) {
+                unread.push((rank, format!("{title} (step {step}, {why})")));
+            }
             continue;
         }
         let stale = if stale {
@@ -482,9 +495,11 @@ pub fn lines(
             out.push(format!(
                 "  none of the reports mentions {what} in the sections that ran; {not_read}"
             ));
+            out.append(&mut notes);
             return Ok(out);
         }
     }
+    out.append(&mut notes);
     if !unread.is_empty() {
         out.push(format!("  {not_read}"));
     }
@@ -700,5 +715,103 @@ mod tests {
         );
         // Every section read, one from an earlier run: no such line.
         assert_eq!(out(&summary("ok", "stale", "ok")), hit);
+    }
+
+    /// A section that ran without a result (state `ok`, its data say why)
+    /// is not read: "no report mentions the gene" would be a negative
+    /// result nobody has.
+    #[test]
+    fn a_section_that_ran_without_a_result_is_not_read() {
+        let look = |sections: &str| {
+            let summary = pycompat::json::loads(&format!(r#"{{"sections": {{{sections}}}}}"#));
+            let genes = BTreeSet::from(["BRCA1".to_owned()]);
+            super::lines(Some(&Ok(summary.unwrap())), &genes, &[]).unwrap()
+        };
+        let sv = |data: &str| {
+            format!(r#""annotsv": {{"title": "SVs", "step": "05", "state": "ok", "data": {data}}}"#)
+        };
+        assert_eq!(
+            look(&sv(
+                r#"{"count": null, "rows": [], "downgraded": [], "annotsv_status": "unavailable",
+                "unavailable": "AnnotSV gave a class to 0 of 3 SVs"}"#
+            )),
+            [
+                "  none of the reports mentions BRCA1 in the sections that ran; not read: SVs (step \
+              05, AnnotSV gave a class to 0 of 3 SVs)"
+            ]
+        );
+        let other = |key: &str, data: &str| {
+            look(&format!(
+                r#""{key}": {{"title": "T", "step": "9", "state": "ok", "data": {data}}}"#
+            ))
+        };
+        for (key, data, why) in [
+            ("vntyper", r#"{"status": "not assessed"}"#, "not assessed"),
+            (
+                "telomere",
+                r#"{"status": "too little depth"}"#,
+                "too little depth",
+            ),
+            ("carrier", r#"{"unavailable": "no list"}"#, "no list"),
+        ] {
+            assert_eq!(
+                other(key, data),
+                [format!(
+                    "  none of the reports mentions BRCA1 in the sections that ran; not read: T \
+                     (step 9, {why})"
+                )]
+            );
+        }
+        // control: a classified zero and a negative reading are read
+        assert_eq!(
+            look(&sv(
+                r#"{"count": 0, "rows": [], "downgraded": [], "annotsv_status": "classified"}"#
+            )),
+            ["  none of the reports mentions BRCA1"]
+        );
+        assert_eq!(
+            other("vntyper", r#"{"status": "negative"}"#),
+            ["  none of the reports mentions BRCA1"]
+        );
+    }
+
+    /// A class 4 and 5 table that may be from an earlier run: the lookup
+    /// says so beside a matching SV, and when no SV matches. Without the
+    /// note, neither line.
+    #[test]
+    fn an_annotsv_table_in_doubt_is_said_with_and_without_a_match() {
+        let look = |gene: &str, note: &str| {
+            let summary = pycompat::json::loads(&format!(
+                r#"{{"sections": {{"annotsv": {{"title": "SVs", "step": "05", "state": "ok",
+                "data": {{"count": 1, "rows": [{{"sv": "chr1:1-2", "genes": ["{gene}"]}}],
+                "downgraded": []{note}}}}}}}}}"#
+            ));
+            let genes = BTreeSet::from(["BRCA1".to_owned()]);
+            super::lines(Some(&Ok(summary.unwrap())), &genes, &[]).unwrap()
+        };
+        let note = r#", "table_note": "AnnotSV's table is older than its input""#;
+        let said = "  SVs (step 05): AnnotSV's table is older than its input";
+        let hit = look("BRCA1", note);
+        assert!(
+            hit[0] == "  SVs (step 05):" && hit[1].contains("chr1:1-2"),
+            "{hit:?}"
+        );
+        assert_eq!(hit[2..], [said]);
+        assert_eq!(
+            look("BRCA2", note),
+            ["  none of the reports mentions BRCA1", said]
+        );
+        // a section that was not read does not push the note out
+        let unread = r#"}}, "clinvar": {"title": "ClinVar", "step": "06", "state": "unreadable", "data": {"a": 1"#;
+        assert_eq!(
+            look("BRCA2", &format!("{note}{unread}")),
+            [
+                "  none of the reports mentions BRCA1 in the sections that ran; not read: ClinVar \
+                 (step 06, unreadable)",
+                said
+            ]
+        );
+        assert_eq!(look("BRCA1", ""), hit[..2]);
+        assert_eq!(look("BRCA2", ""), ["  none of the reports mentions BRCA1"]);
     }
 }

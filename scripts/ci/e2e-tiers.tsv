@@ -31,6 +31,7 @@ alignment-markdup-gvcf-sex-4-bwamem2	scheduled	Exercise alternate BWA-MEM2 index
 ancestry-fine-grained-1	scheduled	Reserve ancestry painting for full runs because it needs extra panel regions.
 ancient-similarity-1	scheduled	Check optional ancient similarity against synthetic populations and live AADR metadata.
 annotsv-delly-depth-1-chain	scheduled	Check Delly depth contradictions in the specialized AnnotSV input chain.
+annotsv-nextflow-status-1	core	Require Nextflow to report SVs without an AnnotSV class as unavailable, not as zero.
 annotsv-report-section-1-chain	scheduled	Trace high-class AnnotSV events through both reports in the extended SV suite.
 annotsv-sv-inputs-1-manta	core	Reject whole inversions lacking support at both junctions with a small control.
 archaic-ancestry-1	scheduled	Defer the chromosome-wide IBDmix run and archaic panel build due to their cost.

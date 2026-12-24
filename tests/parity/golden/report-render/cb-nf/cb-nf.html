@@ -279,6 +279,7 @@
 <tr><td>MUTYH</td><td>chr1:45332000 G&gt;A</td><td>het</td><td>VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis</td><td><a class="locus" href="http://127.0.0.1:8765/#chr1:45332000" target="_blank" rel="noopener noreferrer">chr1:45332000</a></td></tr>
 <tr><td>MSH2</td><td>chr2:47414000 A&gt;AT</td><td>het</td><td>VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads</td><td><a class="locus" href="http://127.0.0.1:8765/#chr2:47414000" target="_blank" rel="noopener noreferrer">chr2:47414000</a></td></tr>
     </table></div>
+    <p>the AnnotSV table could not be read: AnnotSV produced no classification table</p>
     <p>MUTYH chr1:45331556 C&gt;T unknown (ClinVar): not reported, result unclear; confirm with clinical testing</p>
     <p>HFE chr6:26092913 G&gt;A unknown (ClinVar): not reported, result unclear; confirm with clinical testing</p>
     <p>BTD chr3:15645186 G&gt;C unknown (ClinVar): not reported, p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele; No genotype quality or read depth. Confirm with clinical testing</p>
@@ -353,9 +354,8 @@
   </div>
   <div class="card full-width">
     <h2>Structural Variants, Class 4 and 5 (AnnotSV)</h2>
-    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-state">Complete</span></span></div>
-    <p class="note">Class 4-5 SVs: 0. This does not rule out a disease-causing deletion or duplication.</p>
-    <p class="note">docs/accuracy.md shows how many structural variants of all types Manta found in a reference sample.</p>
+    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-yellow">Unavailable</span></span></div>
+    <p class="note">Class 4-5 SVs: unavailable (AnnotSV produced no classification table)</p>
   </div>
   <div class="card">
     <h2>Recurrent copy-number regions (step 35, from depth)</h2>
@@ -404,7 +404,7 @@
     <p>HBA1 (Alpha-thalassemia; AR): chr16:176700 G&gt;A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA</p>
     <p>SMN1 (Spinal muscular atrophy; AR): chr5:70951946 C&gt;T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA</p>
     <p>Set aside: BTD chr3:15645186 G&gt;C unknown: p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency is a hypomorph allele, shown separately (No genotype quality or read depth. Confirm with clinical testing); reads not checked for spliced cDNA</p>
-    <p>Deletion and sequence findings across callers: none found; deletions read from AnnotSV class 4 and 5 deletions (step 05); step 35&#x27;s interval table (read depth); not read: step 35&#x27;s HBA1/HBA2 count: not called; Parascopy&#x27;s SMN1 count: not resolved</p>
+    <p>Deletion and sequence findings across callers: none found; deletions read from step 35&#x27;s interval table (read depth); not read: AnnotSV (step 05): AnnotSV produced no classification table; step 35&#x27;s HBA1/HBA2 count: not called; Parascopy&#x27;s SMN1 count: not resolved</p>
   </div>
   </section>
   <section class="sec" id="paralogs">
@@ -585,6 +585,7 @@
       <li>CYP21A2 30 kb deletion and gene conversions (congenital adrenal hyperplasia): neither step 35 (Parascopy, short reads, opt-in) nor step 35b (Paraphase, PacBio HiFi) made a usable call</li>
       <li>Mobile element insertions (Alu, L1 and SVA, the FKTN, TAF1 and BBS1 SVA insertions among them): not looked for (step 50, MEGAnE, is opt-in)</li>
       <li>MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them</li>
+      <li>Class 4 and 5 structural variants: step 05 (AnnotSV) has no classification that can be shown, so an empty list is not a negative result</li>
       <li>Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share of the blood cells): step 51 (MoChA) did not assess this sample</li>
     </ul>
   </div>
