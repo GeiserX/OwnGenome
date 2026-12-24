@@ -22,6 +22,7 @@
 pub mod assets;
 pub mod bgzf;
 pub mod owned_index;
+pub mod scratch;
 pub mod tabix;
 pub mod tabix_write;
 pub mod zip;
@@ -669,8 +670,7 @@ mod tests {
 
     #[test]
     fn atomic_commit_rejects_prior_write_and_flush_errors() {
-        let dir = std::env::temp_dir().join(format!("og-io-failure-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = scratch::new_dir("og-io-failure");
         let target = dir.join("out");
         fs::write(&target, b"old").unwrap();
         for capacity in [0, 64] {
@@ -699,8 +699,7 @@ mod tests {
 
     #[test]
     fn atomic_write() {
-        let dir = std::env::temp_dir().join(format!("og-io-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = scratch::new_dir("og-io-test");
         let target = dir.join("out.tsv");
         fs::write(&target, "old").unwrap();
         {

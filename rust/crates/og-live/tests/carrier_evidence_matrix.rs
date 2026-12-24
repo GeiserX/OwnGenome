@@ -919,8 +919,7 @@ fn rollbacks_keep_their_named_controls() {
 
 #[test]
 fn packaging_names_missing_runtime_assets_before_building_or_installing() {
-    let scratch =
-        Scratch(std::env::temp_dir().join(format!("og-runtime-assets-{}", std::process::id())));
+    let scratch = Scratch(og_io::scratch::new_dir("og-runtime-assets"));
     let script = scratch.0.join("rust/og.sh");
     let original = include_str!("../../../og.sh");
     put(&scratch.0, "rust/og.sh", original);

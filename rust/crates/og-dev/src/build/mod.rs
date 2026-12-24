@@ -312,22 +312,16 @@ mod fetch_tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::process::Command;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     const BODY: &str = "hello\n";
     const SHA: &str = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
 
     // Real HTTP responses exercise curl's own retries too. Shorten only the
     // test delays; the production script still supplies its stall limits.
     fn fetch(statuses: &[u16], sha: &str, cached: bool, succeeds: bool, expected: &[u16]) {
-        let dir = std::env::temp_dir().join(format!(
-            "og-fetch-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = og_io::scratch::new_dir("og-fetch");
         if cached {
             std::fs::write(dir.join("asset"), BODY).unwrap();
         }

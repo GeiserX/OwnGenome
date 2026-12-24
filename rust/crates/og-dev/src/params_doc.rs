@@ -343,8 +343,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_exits_2() {
-        let d = std::env::temp_dir().join(format!("og-params-doc-{}-empty", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
+        let d = og_io::scratch::new_dir("og-params-doc-empty");
         let (code, _, err) = run(&["--repo", d.to_str().unwrap()]);
         assert_eq!(code, 2);
         assert!(err.starts_with("ERROR: [Errno 2]"), "{err}");

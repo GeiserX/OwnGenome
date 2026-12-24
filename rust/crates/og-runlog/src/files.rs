@@ -311,9 +311,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("og-files-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        og_io::scratch::new_dir(&format!("og-files-{name}"))
     }
 
     #[test]

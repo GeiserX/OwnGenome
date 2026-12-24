@@ -404,9 +404,7 @@ mod tests {
     }
 
     fn tmp(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("og-roh-af-{}-{name}", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
-        d
+        og_io::scratch::new_dir(&format!("og-roh-af-{name}"))
     }
 
     #[test]

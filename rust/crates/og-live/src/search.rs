@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn the_index_file_or_nothing() {
-        let d = std::env::temp_dir().join(format!("og-live-search-{}", std::process::id()));
+        let d = og_io::scratch::new_dir("og-live-search");
         let run = d.join("S1");
         std::fs::create_dir_all(&run).unwrap();
         assert_eq!(
