@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-24 03:00 UTC",
+ "generated_utc": "2026-12-24 04:30 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -22105,7 +22105,14 @@
     "comparison": {
      "conflicts": 1,
      "one_tool_only": 2,
-     "concordant": 1
+     "concordant": 1,
+     "conflict_genes": [
+      {
+       "gene": "CYP2C19",
+       "pharmcat": "",
+       "pypgx": ""
+      }
+     ]
     }
    }
   },

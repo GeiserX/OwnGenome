@@ -105,6 +105,35 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
     // above, hla_facts): step 36 still passes it on with this genotype, and
     // the saved summary still stands behind it.
     let co_held = outside_calls_held(sample, dir, summary, &calls);
+    // The genes PharmCAT and pypgx (step 32) both called with different
+    // diplotypes, with pypgx's call and its non-normal copy-number call:
+    // PharmCAT's call and guidance for them are not confirmed, unless both
+    // phenotypes are normal without a copy-number change (`true`).
+    let disagree: HashMap<String, (String, bool)> = section(summary, "pypgx")
+        .map(|d| {
+            list(d, &["comparison", "conflict_genes"])
+                .iter()
+                .filter_map(|x| {
+                    let gene = text(x, &["gene"])?;
+                    let pg = text(x, &["pypgx"]).unwrap_or("no call");
+                    let cnv = og_pgx::tables::PypgxCall {
+                        cnv: text(d, &["cnv_call", gene]).unwrap_or_default().to_owned(),
+                        ..Default::default()
+                    };
+                    let cnv = cnv
+                        .structural()
+                        .map_or(String::new(), |c| format!(" (copy-number call {c})"));
+                    Some((
+                        gene.to_owned(),
+                        (
+                            format!("pypgx (step 32) called {gene} {pg}{cnv}"),
+                            matches!(get(x, &["both_normal"]), Some(Value::Bool(true))),
+                        ),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     for row in list(cpic, &["genes"]) {
         let Some(gene) = text(row, &["gene"]) else {
             continue;
@@ -316,6 +345,25 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             }
             basis = format!("{basis}; {}", og_pgx::guidance::INDETERMINATE_NOTE);
         }
+        // The second caller disagrees: not high, and the basis says so.
+        let disagreement = disagree.get(gene).map(|(pg, both_normal)| {
+            if *both_normal {
+                format!("{pg}, a different diplotype; both phenotypes are normal")
+            } else {
+                format!("{pg}, a different diplotype: the two callers disagree, so this call is not confirmed")
+            }
+        });
+        // The callers' phenotypes differ too, or pypgx saw a copy-number
+        // change: the guidance is in doubt with the call.
+        let in_doubt = disagree
+            .get(gene)
+            .and_then(|(pg, both_normal)| (!both_normal).then_some(pg));
+        if let Some(d) = &disagreement {
+            if conf == "high" {
+                conf = "medium";
+            }
+            basis = format!("{basis}; {d}");
+        }
         // genomics.md 2.2 rule 1: a call without variants[] carries its own
         // call_state; a one-site gene also cites its site.
         let call_state = pgx_call_state(gene, &diplotype);
@@ -441,6 +489,13 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                     (scope, "") => format!("Population or indication: {scope}."),
                     (scope, rec) => format!("{scope}: {rec}"),
                 };
+                // Guidance that rests on a call pypgx does not confirm.
+                let recommendation = match in_doubt {
+                    Some(pg) => format!(
+                        "Not confirmed: {pg}, not PharmCAT's diplotype; confirm {gene} with a clinical test first. {recommendation}"
+                    ),
+                    None => recommendation,
+                };
                 let with_notes = notes.iter().fold(recommendation.clone(), |r, n| {
                     format!("{r} PharmCAT note: {n}").trim_start().to_owned()
                 });
@@ -515,6 +570,11 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             && !step36
         {
             guidance_limits.push(s(note));
+        }
+        if let Some(pg) = in_doubt {
+            guidance_limits.insert(0, s(&clean_text(&format!(
+                "{pg}, a different diplotype. PharmCAT's call and its drug guidance are not confirmed: confirm {gene} with a clinical test before acting on it."
+            ))));
         }
         if !guidance_limits.is_empty() {
             put(&mut fact, "limitations", Value::Array(guidance_limits));

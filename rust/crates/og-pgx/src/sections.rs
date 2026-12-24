@@ -308,6 +308,8 @@ pub struct Comparison {
     pub called_by: &'static str,
     pub pharmcat_phenotype: String,
     pub pypgx_phenotype: String,
+    /// pypgx's non-normal copy-number call ([`PypgxCall::structural`]).
+    pub pypgx_structural: Option<String>,
 }
 
 impl Comparison {
@@ -395,6 +397,7 @@ pub(crate) fn compare_with_core_hold(
             called_by,
             pharmcat_phenotype: c.map(GeneCall::shown).unwrap_or_default(),
             pypgx_phenotype: pg_phen,
+            pypgx_structural: pg.and_then(|p| p.structural()).map(str::to_owned),
         });
     }
     rows
@@ -403,9 +406,59 @@ pub(crate) fn compare_with_core_hold(
 /// Said of a normal pypgx call for a gene PharmCAT could not settle.
 pub const PYPGX_NORMAL_UNCONFIRMED: &str = "unconfirmed: pypgx reads a position missing from the VCF as reference, so this call does not rule out a variant where PharmCAT had no genotype.";
 
+/// Whether a disagreement leaves both phenotypes normal with no copy-number
+/// change in pypgx's call: the one rule for step 27's NOTE, the export and
+/// the family table. An empty phenotype is not a normal one.
+pub fn both_normal(pharmcat: &str, pypgx: &str, structural: Option<&str>) -> bool {
+    is_normal(pharmcat) && is_normal(pypgx) && structural.is_none()
+}
+
+/// The line for a gene both tools called with different diplotypes (a
+/// comparison row `No`). PharmCAT's guidance stays PharmCAT's, marked as not
+/// confirmed. A WARNING unless both phenotypes are normal and pypgx saw no
+/// copy-number change (a deletion, duplication or hybrid can sit under a
+/// normal-looking phenotype); the whole warning sits on one line, the one
+/// the summary keeps.
+fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> String {
+    let gene = &r.gene;
+    let phen = |p: &str| {
+        if p.is_empty() {
+            "no phenotype".to_owned()
+        } else {
+            p.to_owned()
+        }
+    };
+    let (pc, pc_phen) = (&r.pharmcat, phen(&r.pharmcat_phenotype));
+    let (pg, pg_phen) = (&r.pypgx, phen(&r.pypgx_phenotype));
+    let structural = r
+        .pypgx_structural
+        .as_deref()
+        .map_or(String::new(), |c| format!(", copy-number call {c}"));
+    if both_normal(
+        &r.pharmcat_phenotype,
+        &r.pypgx_phenotype,
+        r.pypgx_structural.as_deref(),
+    ) {
+        return format!(
+            "  NOTE: PharmCAT called {gene} {pc} ({pc_phen}) and pypgx (step 32) called {pg} ({pg_phen}): the diplotypes differ, both phenotypes are normal."
+        );
+    }
+    let names = gene_drugs(gene, guidance, related);
+    let what = if names.is_empty() {
+        format!("PharmCAT's guidance for {gene}")
+    } else {
+        format!("PharmCAT's guidance for {}", names.join(", "))
+    };
+    format!(
+        "  WARNING: PharmCAT and pypgx (step 32) disagree on {gene}: PharmCAT called {pc} ({pc_phen}), pypgx called {pg} ({pg_phen}{structural}). {what} is not confirmed by pypgx: confirm {gene} with a clinical test before acting on it."
+    )
+}
+
 /// Lines for genes PharmCAT reports on but could not call, or called
 /// `incomplete`, while pypgx did: the medications section is silent on them,
-/// so say so. Genes step 36 held back are left to its section.
+/// so say so. A gene both tools called differently gets a line too: its
+/// guidance follows PharmCAT's call alone. Genes step 36 held back are left
+/// to its section.
 pub fn pypgx_warnings(
     calls: &[GeneCall],
     pypgx: &HashMap<String, PypgxCall>,
@@ -413,14 +466,24 @@ pub fn pypgx_warnings(
     related: &Related,
     held_back: &HashSet<String>,
 ) -> Vec<String> {
+    // The comparison's own rule decides what a conflict is.
+    let conflicts: HashMap<String, Comparison> = compare(calls, pypgx)
+        .into_iter()
+        .filter(|r| r.matched == "No")
+        .map(|r| (r.gene.clone(), r))
+        .collect();
     let mut lines = Vec::new();
     for c in calls {
+        if held_back.contains(&c.gene) {
+            continue;
+        }
         // An incomplete call rests on positions PharmCAT never read and gets
         // no drug guidance. pypgx's call is a second look, but it reads the
         // variants-only VCF, where those positions are missing too.
-        if (c.called && !c.ambiguous() && c.status() != Status::Incomplete)
-            || held_back.contains(&c.gene)
-        {
+        if c.called && !c.ambiguous() && c.status() != Status::Incomplete {
+            if let Some(r) = conflicts.get(&c.gene) {
+                lines.push(conflict_line(r, guidance, related));
+            }
             continue;
         }
         let Some(p) = pypgx.get(&c.gene) else {
@@ -1168,6 +1231,7 @@ mod tests {
                 PypgxCall {
                     diplotype: pypgx.to_owned(),
                     phenotype: String::new(),
+                    cnv: String::new(),
                 },
             )]);
             let rows = compare(&[call(gene, pharmcat)], &p);
@@ -1265,6 +1329,7 @@ mod tests {
             PypgxCall {
                 diplotype: "*38/*38".to_owned(),
                 phenotype: "Normal Metabolizer".to_owned(),
+                cnv: String::new(),
             },
         )]);
         let calls = [call];
@@ -1299,6 +1364,7 @@ mod tests {
             PypgxCall {
                 diplotype: "*1/*2".to_owned(),
                 phenotype: "Intermediate Metabolizer".to_owned(),
+                cnv: String::new(),
             },
         );
         let rows = compare(std::slice::from_ref(&call), &pypgx);
