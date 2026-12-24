@@ -208,7 +208,7 @@ Where a run stands and why a step failed. Input: `{sample?, view?: "steps" | "fa
 
 What changed since the previous run, from the saved `<sample>_delta.json` and `recheck/state.json` only. It makes no network call.
 
-- Every CPSR row (counts per class) is left out while `act` or `sensitive` is closed, or while secondary findings are not `shown`. Those rows name no gene, so the gene rule cannot catch them.
+- Every CPSR row (counts per class) is left out while `act` or `sensitive` is closed, or while secondary findings are not `shown`. Those change rows name no gene, so the gene rule cannot catch them. The CPSR card of the reports is different: it names the gene, variant and genotype of each P/LP row. No tool returns lines of a card or a report. A tool that does so later must leave out the CPSR lines in the same three cases.
 - A polygenic-score row for `PGS000334`, or any APOE-tagged score, is left out while `sensitive` is closed.
 - A ClinVar change row passes the same gene, locus and ACMG SF checks as a finding.
 
