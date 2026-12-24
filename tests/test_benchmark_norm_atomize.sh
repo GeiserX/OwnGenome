@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# og-leg: OG_REQUIRED
 # benchmark-variants.sh splits MNPs before its pairwise comparison.
 #
 # FreeBayes writes two neighbouring changes on one haplotype as one MNP
@@ -10,7 +11,8 @@
 #   1. the command the script runs on each caller's VCF has -a;
 #   2. with a bcftools on PATH (or in BCFTOOLS), that command, run as the
 #      script runs it, makes the MNP and the two SNVs the same two records,
-#      and bcftools isec counts them shared. Without one, this part is skipped.
+#      and bcftools isec counts them shared. Without one, this part is skipped;
+#      the og-musl job of guard.yml runs it with the pinned bcftools.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,13 +26,16 @@ grep -qE '(^| )bcftools norm( [^&]*)? (-a|--atomize)( |$)' <<<"$CMD" \
   || fail "the pairwise normalisation does not split MNPs (no -a): ${CMD}"
 echo "PASS 1: the pairwise normalisation splits MNPs: ${CMD}"
 
-BCF=${BCFTOOLS:-$(command -v bcftools || true)}
-if [ -z "$BCF" ]; then
-  echo "SKIP 2: no bcftools on PATH"
-  exit 0
-fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# shellcheck source=pinned-bcftools.sh
+. "${ROOT}/tests/pinned-bcftools.sh"
+pinned_bcftools "$WORK"
+BCF=${BCFTOOLS:-$(command -v bcftools || true)}
+if [ -z "$BCF" ]; then
+  echo "SKIP 2: no bcftools on PATH (the og-musl job of guard.yml runs this part)"
+  exit 0
+fi
 BIN="${WORK}/bin"
 mkdir -p "$BIN"
 ln -s "$BCF" "${BIN}/bcftools"

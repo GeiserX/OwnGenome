@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# og-leg: OG_REQUIRED
 # shellcheck disable=SC2016 # the patterns name the scripts' literal ${...} and $(...)
 # The ClinVar screen does not pass a sample's own ClinVar tags off as ClinVar's.
 #
@@ -17,7 +18,8 @@
 #      and both screens match those candidates;
 #   3. with a real bcftools on PATH, the chain shows the effect: a stale CLNDN
 #      and ID on the sample survive the copy without the strip, and are gone
-#      with it, while a ClinVar value still arrives.
+#      with it, while a ClinVar value still arrives. The og-musl job of
+#      guard.yml runs this part with the pinned bcftools.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -70,9 +72,14 @@ grep -Fq '| bcftools annotate --no-version -x "\${stale_tags}" -Oz -o candidates
   || fail "CLINVAR_SCREEN: the P/LP and conflicting screens do not both match the candidates"
 
 # --- 3. the effect, with a real bcftools ------------------------------------------------
+# shellcheck source=pinned-bcftools.sh
+. "${ROOT}/tests/pinned-bcftools.sh"
+pinned_bcftools "$WORK"
 BCF=${BCFTOOLS:-$(command -v bcftools || true)}
 if [ -z "$BCF" ] || ! "$BCF" --version 2>/dev/null | grep '^bcftools 1\.' > /dev/null; then
-  echo "OK: both entry points strip the sample's ClinVar tags (no bcftools here for the effect check)"
+  [ -z "${OG_REQUIRED:-}" ] || fail "OG_REQUIRED is set and '${BCF}' is not a bcftools 1.x"
+  echo "SKIP 3: no bcftools here for the effect (the og-musl job of guard.yml runs this part)"
+  echo "OK: both entry points strip the sample's ClinVar tags"
   exit 0
 fi
 C=$'##contig=<ID=chr1,length=1000>'
