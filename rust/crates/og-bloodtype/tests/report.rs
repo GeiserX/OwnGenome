@@ -147,7 +147,7 @@ fn a_reference_genome_with_reads() {
 
 #[test]
 fn a_marker_pair_system_says_null_and_variant_alleles_are_not_read() {
-    // The table has no RHCE, GYPA/GYPB, BCAM, SLC4A1, ART4 or AQP1 null
+    // The table has no RHCE, GYPA/GYPB, BCAM, SLC4A1 or AQP1 null
     // rows: a null allele behind an intact marker (RHCE*CeN.04 on a Ce
     // chromosome, say) would still read as the marker's antigen.
     let d = dir("pair-limits");
@@ -163,7 +163,7 @@ fn a_marker_pair_system_says_null_and_variant_alleles_are_not_read() {
         "{}",
         t["RhCE"][3]
     );
-    for system in ["MNS", "Lutheran", "Diego", "Dombrock", "Colton"] {
+    for system in ["MNS", "Lutheran", "Diego", "Colton"] {
         assert!(
             t[system][3].contains(
                 "a prediction from the antigen markers alone: null and variant alleles are not read"
@@ -172,8 +172,9 @@ fn a_marker_pair_system_says_null_and_variant_alleles_are_not_read() {
             t[system][3]
         );
     }
-    // Systems with null rows keep their own limit, not this one.
-    for system in ["Kell", "Kidd"] {
+    // Systems with null rows keep their own limit, and Dombrock, which reads
+    // Hy- and Jo(a-), its own note: not this one.
+    for system in ["Kell", "Kidd", "Dombrock"] {
         assert!(!t[system][3].contains("antigen markers alone"), "{system}");
     }
 }
@@ -1883,6 +1884,10 @@ fn order(d: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Dombrock's own limit: the variant alleles the step looks for, and those
+/// it does not.
+const DOMBROCK_LIMIT: &str = "a prediction from the antigen markers: of the variant alleles only Hy- (c.323G>T) and Jo(a-) (c.350C>T) are looked for; null alleles (Gy(a-)) and other variant alleles (for example DOYA-, DOMR-, DOLG-) are not read";
+
 /// Hy- (ART4 c.323G>T on both copies) and Jo(a-) (c.350C>T) lose a
 /// high-prevalence Dombrock antigen: the row says so and is listed first.
 /// One copy is named in the note; the reference reads as before.
@@ -1918,10 +1923,36 @@ fn dombrock_reads_hy_and_jo_a() {
 
     let t = run(&d, &reference_records(), dp());
     assert_eq!(t["Dombrock"][..3], ["Do(a-b+)", "Dob/Dob", "high"]);
-    assert_eq!(
-        t["Dombrock"][3],
-        "a prediction from the antigen markers alone: null and variant alleles are not read"
-    );
+    assert_eq!(t["Dombrock"][3], DOMBROCK_LIMIT);
+}
+
+/// The note never contradicts its own row: beside a `Hy-` or `Jo(a-)`
+/// phenotype it does not say variant alleles go unread, and with a site that
+/// has no call it does not say that allele was read.
+#[test]
+fn dombrock_note_agrees_with_the_hy_and_jo_a_calls() {
+    let d = dir("dombrock-note");
+    for (name, antigen, minus) in [("DO_323", "Hy", "Hy-"), ("DO_350", "Joa", "Jo(a-)")] {
+        for (gt, phenotype) in [
+            ("1/1", format!("Do(a-b+) {minus}")),
+            ("0/1", "Do(a-b+)".to_owned()),
+            ("", "Do(a-b+)".to_owned()),
+        ] {
+            let t = run(&d, &reference_with(&[(name, gt)]), None);
+            let row = &t["Dombrock"];
+            assert_eq!(row[0], phenotype, "{name} {gt}: {row:?}");
+            assert_eq!(row[3].matches(DOMBROCK_LIMIT).count(), 1, "{row:?}");
+            assert!(
+                !row[3].contains("null and variant alleles are not read"),
+                "{row:?}"
+            );
+            assert_eq!(
+                row[3].contains(&format!("{antigen} not read; ")),
+                gt.is_empty(),
+                "{row:?}"
+            );
+        }
+    }
 }
 
 /// The reference genotypes with `over` in place of some markers'; the

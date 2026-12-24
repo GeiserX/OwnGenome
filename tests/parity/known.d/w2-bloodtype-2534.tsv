@@ -1,0 +1,2 @@
+bloodtype	vcf-quirks	t.tsv	#2534: Dombrock has its own note: it names the variant alleles the step looks for, Hy- and Jo(a-), and those it does not read, in place of the shared note that no variant allele is read.
+bloodtype	indexed-vcf-quirks	t.tsv	#2534: Dombrock has its own note: it names the variant alleles the step looks for, Hy- and Jo(a-), and those it does not read, in place of the shared note that no variant allele is read.
