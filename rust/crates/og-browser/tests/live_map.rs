@@ -747,6 +747,48 @@ impl Demo {
         bad
     }
 
+    /// A review finding with `close_with_act` that lies over APOE carries APOE's tag, so its own id is
+    /// not in `dict.veil`. Once opened on its page it still has a chip with "Close it again".
+    fn close_with_act_problems(&mut self) -> Vec<String> {
+        let path = self.map_json();
+        let _keep = Keep::new(&path);
+        let mut doc = read_map(&path);
+        let f = at(&mut doc, &["per", S, "findings"]);
+        let col = |f: &Value, k: &str| items(get(f, k)).to_vec();
+        let (ids, levels, gates) = (col(f, "id"), col(f, "level"), col(f, "gate"));
+        let i = (0..ids.len())
+            .find(|&i| st(&levels[i]) != "act" && !truthy(&gates[i]))
+            .expect("DEMO-001 has no open finding");
+        let apoe = gates.iter().position(truthy).expect("DEMO-001 has no gate");
+        let tag = col(f, "veil")[apoe].clone();
+        arr(at(f, &["veil"]))[i] = tag;
+        let mut flags = vec![Value::Bool(false); ids.len()];
+        flags[i] = Value::Bool(true);
+        obj(f).insert("close_with_act".into(), Value::Array(flags));
+        write_map(&path, &doc);
+        self.map_page(S, "");
+        self.ev(&SECOND_JS.replace(
+            "veil: function () { return 'open'; }",
+            &format!(
+                "veil: function (id) {{ return id === {} ? 'opened' : 'open'; }}",
+                js_str(&st(&ids[i]))
+            ),
+        ));
+        self.wait(
+            "document.getElementById('gm-second').dataset.pgpMap === 'drawn'",
+            20,
+        );
+        let chips = strs(&self.jv(
+            "JSON.stringify(Array.prototype.map.call(document.querySelectorAll('#gm-second .gm-chip'), \
+             function (c) { return c.textContent; }))",
+        ));
+        if chips.len() == 1 && chips[0].contains("Close it again") {
+            vec![]
+        } else {
+            vec![format!("chips of the opened {}: {chips:?}", st(&ids[i]))]
+        }
+    }
+
     /// Keys pressed in one task, before the camera draws a frame, act on where the map is going:
     /// Esc on a chromosome still opening goes back to the genome, each Esc steps out one more
     /// level, and `]` steps to the next chromosome.
@@ -1531,9 +1573,9 @@ fn map_levels_search_and_veil() {
     d.r.done();
 }
 
-/// The map's keys while its camera still moves.
+/// The map's keys while its camera still moves, and the chip of a review finding that closes with act.
 #[test]
-fn map_keys_follow_where_the_map_is_going() {
+fn map_keys_follow_where_the_map_is_going_and_close_with_act_has_its_chip() {
     let Some(mut d) = Demo::new("map-keys") else {
         return;
     };
@@ -1550,6 +1592,19 @@ fn map_keys_follow_where_the_map_is_going() {
         );
         let bad = d.key_problems();
         d.r.control("map.js whose keys look at where the camera is now", bad);
+    }
+    let bad = d.close_with_act_problems();
+    d.r.check("map: a review finding that closes with the act ones, opened, can be closed again even under another result's tag", bad);
+    {
+        let _p = plant(
+            &mjs,
+            &[(
+                "if (r.veil && r.act &&",
+                "if (r.veil && r.level === 'act' &&",
+            )],
+        );
+        let bad = d.close_with_act_problems();
+        d.r.control("map.js that closes by level alone", bad);
     }
     d.r.done();
 }
