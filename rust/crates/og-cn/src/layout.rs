@@ -224,13 +224,23 @@ fn lpa(row: &Locus, b: &Block) -> Table {
                     // catalog `cv:SYS`, the error measured against
                     // assembled genomes; without it, it says read sampling
                     // only. The count sums both copies of chr6. The error
-                    // term and the bias were measured on BWA-MEM alignments
-                    // of 30x PCR-free reads (docs/46-lpa.md), so the message
-                    // says where, and that the estimate ran high there.
-                    if row.depth().ci_sys > 0.0 {
+                    // term and the bias of the shipped row were measured on
+                    // BWA-MEM alignments of 30x PCR-free reads
+                    // (docs/46-lpa.md), so the message says where, and that
+                    // the estimate ran high there. Any other term is the
+                    // catalog's own: the message gives it, with no source.
+                    let sys = row.depth().ci_sys;
+                    if sys == LPA_BENCHMARK_SYS {
                         format!(
                             "about {} KIV-2 repeats in total over both copies (95% interval {lo} to {hi}, read sampling plus the error measured against assembled genomes, {LPA_BENCHMARK}): {}",
                             fixed(est, 0),
+                            b.reading
+                        )
+                    } else if sys > 0.0 {
+                        format!(
+                            "about {} KIV-2 repeats in total over both copies (95% interval {lo} to {hi}, read sampling plus the locus catalog's systematic error of {}%): {}",
+                            fixed(est, 0),
+                            pycompat::fmt::general(100.0 * sys, 6),
                             b.reading
                         )
                     } else {
@@ -360,6 +370,9 @@ fn psv(row: &Locus, b: &Block) -> Table {
 /// Where the KIV-2 interval's error term was measured, and the bias the
 /// estimate showed there (docs/46-lpa.md, "How the interval was measured").
 pub const LPA_BENCHMARK: &str = "measured on BWA-MEM alignments of 30x PCR-free reads, not on this pipeline's minimap2 alignments; on those genomes the estimate ran high by about 11% (4.6 repeats) on average, uncorrected";
+/// The systematic term that benchmark gave (`cv:0.035` in the LPA_KIV2 row of
+/// `bin/cn_loci.tsv`). [`LPA_BENCHMARK`] is said of this value only.
+pub const LPA_BENCHMARK_SYS: f64 = 0.035;
 
 /// The interval table's columns.
 pub const INTERVAL_COLUMNS: [&str; 11] = [
@@ -454,6 +467,36 @@ mod tests {
             ),
             "{rows:?}"
         );
+    }
+
+    /// A catalog's own systematic term did not come from the BWA-MEM
+    /// benchmark, so the message names the term and claims no measurement.
+    #[test]
+    fn a_custom_systematic_term_is_not_credited_to_the_benchmark() {
+        let mut row = lpa_row();
+        assert_eq!(
+            row.depth().ci_sys,
+            LPA_BENCHMARK_SYS,
+            "the shipped LPA_KIV2 row carries the benchmark's own term"
+        );
+        let mut b = Block::empty();
+        b.status = Status::Called;
+        b.estimate = Some(37.4);
+        b.ci95 = Some((31.0, 46.5));
+        b.class = Some(Class::Typical);
+        b.reading = "within the usual range".to_owned();
+        for (sys, said) in [(0.1, "10%"), (0.036, "3.6%"), (1.0, "100%")] {
+            row.depth.as_mut().unwrap().ci_sys = sys;
+            let (rows, _) = table(&row, &b);
+            assert_eq!(
+                get(&rows, "message"),
+                format!(
+                    "about 37 KIV-2 repeats in total over both copies (95% interval 31.0 to 46.5, \
+                     read sampling plus the locus catalog's systematic error of {said}): within the \
+                     usual range"
+                )
+            );
+        }
     }
 
     /// The column names and order of the table stay as they were.
