@@ -87,7 +87,7 @@ def report_layout(meta) {
             ${id}_vep.vcf.gz|${id}_vep.vcf.gz.tbi)        place vep "\$f" ;;
             ${id}_clinical.vcf.gz|${id}_clinical_summary.tsv) place clinical "\$f" ;;
             ${id}.cpsr.grch38.html|${id}.cpsr.grch38.classification.tsv.gz|${id}_cpsr_cdna_check.tsv) place cpsr "\$f" ;;
-            ${id}_prioritized.vcf.gz|${id}_compound_het_pairs.tsv|${id}_slivar_summary.tsv) place slivar "\$f" ;;
+            ${id}_prioritized.vcf.gz|${id}_compound_het_pairs.tsv|${id}_same_codon.tsv|${id}_slivar_summary.tsv) place slivar "\$f" ;;
             ${id}_roh.txt)                                place roh "\$f" ;;
             ${id}_haplogroup.txt|${id}_haplocheck.txt)    place mito "\$f" ;;
             ${id}_y_haplogroup.txt|${id}_y_tree.txt|${id}_y_tree_path.tsv) place y_haplogroup "\$f" ;;

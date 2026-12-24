@@ -1650,6 +1650,7 @@ workflow {
         .join(ANNOTATION.out.slivar_vcf.map       { meta, f -> [meta.id, f] }, remainder: true)
         .join(ANNOTATION.out.slivar_summary.map   { meta, f -> [meta.id, f] }, remainder: true)
         .join(ANNOTATION.out.comphet_pairs.map    { meta, f -> [meta.id, f] }, remainder: true)
+        .join(ANNOTATION.out.same_codon.map       { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_html.map          { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_tsv.map           { meta, f -> [meta.id, f] }, remainder: true)
         .join(CLINICAL.out.cpsr_cdna.map          { meta, f -> [meta.id, f] }, remainder: true)

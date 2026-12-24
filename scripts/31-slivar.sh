@@ -18,9 +18,15 @@
 # in <sample>_compound_het_pairs.tsv and the PHASE column of the per-variant
 # table. Without the BAM every pair is unknown.
 #
+# VEP reads each record alone. og comphet codons lists the codons that hold two
+# or more SNVs and what they give together on one copy (a stop neither gives
+# alone, no stop, another amino acid), phased the same way, in
+# <sample>_same_codon.tsv. It reads the whole input VCF, not the tiers: the
+# partner of a rare SNV can be common or synonymous.
+#
 # Input: vcfanno-enriched VCF (step 30) or VEP-annotated VCF (step 13), and
 #   aligned/<sample>_sorted.bam (ALIGN_DIR) with its .bai for the phase
-# Output: prioritized VCF, compound het TSV and pairs TSV, summary TSV
+# Output: prioritized VCF, compound het TSV and pairs TSV, same-codon TSV, summary TSV
 # Requires: VEP-annotated VCF. Step 30 (vcfanno) recommended for full filtering.
 set -euo pipefail
 
@@ -472,6 +478,7 @@ echo "[4/5] Detecting compound heterozygote candidates..."
 COMPHET_VCF="${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz"
 COMPHET_TSV="${OUTDIR}/${SAMPLE}_compound_hets.tsv"
 COMPHET_PAIRS_TSV="${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv"
+CODON_TSV="${OUTDIR}/${SAMPLE}_same_codon.tsv"
 COMPHET_PED="${OUTDIR}/${SAMPLE}.ped"
 
 # Generate minimal PED file for single sample (no parents, unaffected)
@@ -480,7 +487,7 @@ echo -e "${SAMPLE}\t${SAMPLE}\t0\t0\t0\t-9" > "$COMPHET_PED"
 
 COMPHET_LOG="${OUTDIR}/${SAMPLE}_compound_hets.log"
 # Remove stale outputs from a previous run so a failure cannot leave old results behind
-rm -f "$COMPHET_VCF" "$COMPHET_TSV" "$COMPHET_PAIRS_TSV" "${COMPHET_TSV}.unphased"
+rm -f "$COMPHET_VCF" "$COMPHET_TSV" "$COMPHET_PAIRS_TSV" "${COMPHET_TSV}.unphased" "$CODON_TSV"
 
 # A failure here (wrong image, slivar crash, broken input) stops the step with
 # slivar's own error. It must never be reported as "no candidates found".
@@ -576,6 +583,17 @@ PHASE_TRANS=$(awk -F'\t' 'NR > 1 && $10 == "trans"' "$COMPHET_PAIRS_TSV" | wc -l
 PHASE_CIS=$(awk -F'\t' 'NR > 1 && $10 == "cis"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
 PHASE_UNKNOWN=$(awk -F'\t' 'NR > 1 && $10 == "unknown"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
 
+# The SNVs that share a codon, read together (og comphet codons). A VCF whose
+# CSQ has no Codons field gives a note and no table.
+echo "  Reading the SNVs that share a codon together..."
+if ! run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "$PYPGX_IMAGE" \
+  /pgp-bin/og comphet codons --vcf "$CONTAINER_INPUT" --out "${CODON_TSV##*/}" \
+    --evidence-sample "$SAMPLE" "${PHASE_ARGS[@]}"; then
+  echo "ERROR: the SNVs that share a codon could not be read together (og comphet codons)." >&2
+  echo "  Input: ${INPUT} and ${PHASE_ARGS[*]}; would write ${CODON_TSV}." >&2
+  exit 1
+fi
+
 # ── Step 5: Generate summary TSV with gene constraint ─────────────────
 echo ""
 echo "[5/5] Generating summary with gene constraint annotations..."
@@ -657,6 +675,9 @@ echo "    ${OUTDIR}/${SAMPLE}_prioritized.vcf.gz         (all prioritized varian
 echo "    ${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz       (compound het VCF)"
 echo "    ${OUTDIR}/${SAMPLE}_compound_hets.tsv           (compound het candidates, PHASE column)"
 echo "    ${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv      (each pair: cis, trans or unknown, with the reads)"
+if [ -f "$CODON_TSV" ]; then
+echo "    ${OUTDIR}/${SAMPLE}_same_codon.tsv              (SNVs that share a codon, read together)"
+fi
 echo "    ${OUTDIR}/${SAMPLE}_slivar_summary.tsv          (summary + gene constraint)"
 echo "    ${OUTDIR}/${SAMPLE}_rare_high.vcf.gz            (HIGH impact tier)"
 echo "    ${OUTDIR}/${SAMPLE}_rare_moderate_del.vcf.gz    (MODERATE + deleterious)"

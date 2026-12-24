@@ -609,7 +609,10 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
         "ancient":{"state":"ok","data":{"nearest":[],"sites_used":1,"panel_sites":2,"plot_svg":"PHN2Zz48L3N2Zz4="}},
         "slivar":{"state":"ok","data":{"prioritized":2,"compound_het_variants":2,"compound_het_genes":1,
             "compound_het_pairs":1,"compound_het_phase":{"trans":1},
-            "compound_het_trans":[{"gene":"GENE2","variants":"v1 v2","reads":3}]}},
+            "compound_het_trans":[{"gene":"GENE2","variants":"v1 v2","reads":3}],
+            "same_codon":{"codons":2,"changed":1,"changed_if_cis":0},"same_codon_common":0,"same_codon_more":0,
+            "same_codon_shown":[{"gene":"GENE6","protein":"p.Arg141Ter","alone":"p.Arg141Cys + p.Arg141=",
+             "effect":"stop_gained","variants":"v3 + v4","phase":"cis","copies":"one","frequency":"rare"}]}},
         "exomiser":{"state":"ok","data":{"genes":[{"rank":1,"gene":"GENE3",
             "variants":[{"hgvs":"c.1A>G"},{"hgvs":"c.2C>T"}]}]}},
         "clinical":{"state":"ok","data":{"acmg_sf":{"unavailable":"no VEP output"}}},
@@ -653,6 +656,7 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
     assert_eq!(list(field(exomiser, "rows")).len(), 2);
     for (id, phrase) in [
         ("slivar", "in trans on 3 reads"),
+        ("slivar", "p.Arg141Ter: new stop"),
         ("clinical-filter", "not assessed"),
         ("carrier-list", "not made"),
         ("cpic", "could not be parsed"),

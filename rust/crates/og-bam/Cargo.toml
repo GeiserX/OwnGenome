@@ -10,6 +10,7 @@ publish.workspace = true
 indexmap.workspace = true
 og-io.workspace = true
 og-tsv.workspace = true
+og-vcf.workspace = true
 pycompat.workspace = true
 rust-htslib.workspace = true
 rustc-hash.workspace = true

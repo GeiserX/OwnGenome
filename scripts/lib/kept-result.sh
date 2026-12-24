@@ -185,7 +185,7 @@ keep_old_result() {
 # processes of assets/output_contract.tsv whose files hold less without them.
 # Step 42 is not one here: without a BAM run-all.sh gives it no gVCF, so it is
 # skipped and its result stays.
-KEPT_READS="06:CLINVAR_CDNA_CHECK 12:MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHECK 17:CLINVAR_CDNA_CHECK 31:COMPHET_PHASE 41:BLOODTYPE,BLOODTYPE_DEPTH"
+KEPT_READS="06:CLINVAR_CDNA_CHECK 12:MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHECK 17:CLINVAR_CDNA_CHECK 31:COMPHET_PHASE,CODON_PHASE 41:BLOODTYPE,BLOODTYPE_DEPTH"
 
 # takes_reads STEP: true for one of these steps.
 takes_reads() { [[ " ${KEPT_READS}" == *" $1:"* ]]; }
@@ -219,6 +219,7 @@ made_with_reads() {
       */*_haplocheck.txt | */*_bloodtype_depth.tsv) echo yes; return 0 ;;
       */*_cdna_check.tsv) ! awk -F'\t' 'NR > 1 && $9 != "" && $9 != "not_checked" { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; } ;;
       */*_compound_het_pairs.tsv) ! awk -F'\t' 'NR > 1 && $11 ~ /^[0-9]/ { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; } ;;
+      */*_same_codon.tsv) ! awk -F'\t' 'NR > 1 && $14 ~ /^[0-9]/ { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; } ;;
     esac
   done
   printf '%s\n' "$2" | awk -F'\t' -v s="$step" '

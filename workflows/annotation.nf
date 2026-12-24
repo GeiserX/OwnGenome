@@ -4,6 +4,7 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     Sequential pipeline:
       VEP_NORM → VEP → VCFANNO → VCFANNO_INDEX → SLIVAR_PRIORITIZE → SLIVAR → COMPHET_PHASE  (sequential dependency)
+                                    → CODON_PHASE      (branches from VCFANNO output)
                                     → CLINICAL_FILTER  (branches from VCFANNO output)
 
     Each module is gated on params.tools containing the tool name.
@@ -19,6 +20,7 @@ include { VCFANNO_INDEX   } from '../modules/local/vcfanno/main'
 include { SLIVAR_PRIORITIZE } from '../modules/local/slivar/main'
 include { SLIVAR          } from '../modules/local/slivar/main'
 include { COMPHET_PHASE   } from '../modules/local/slivar/main'
+include { CODON_PHASE     } from '../modules/local/slivar/main'
 include { CLINICAL_FILTER } from '../modules/local/clinical_filter/main'
 include { selected_tools } from './exome'
 
@@ -143,6 +145,7 @@ workflow ANNOTATION {
     ch_slivar_vcf    = Channel.empty()
     ch_slivar_summary = Channel.empty()
     ch_comphet_pairs = Channel.empty()   // [meta, <id>_compound_het_pairs.tsv]
+    ch_same_codon = Channel.empty()      // [meta, <id>_same_codon.tsv]
     if (tools.contains('slivar')) {
         if (!tools.contains('vep')) {
             error "slivar requires VEP-annotated input (IMPACT/CSQ fields). Add 'vep' to --tools or remove 'slivar'."
@@ -161,10 +164,21 @@ workflow ANNOTATION {
                 .filter { row -> row[1] != null }
                 .map { row -> tuple(row[1], row[2], row[3] ? row[3][0] : [], row[3] ? row[3][1] : []) }
         )
-        ch_versions  = ch_versions.mix(SLIVAR_PRIORITIZE.out.versions, SLIVAR.out.versions, COMPHET_PHASE.out.versions)
+        // The SNVs that share a codon, read together: from the whole annotated
+        // VCF, not the tiers, with the same BAM or [].
+        CODON_PHASE(
+            ch_current_vcf
+                .map { meta, vcf, _idx -> [meta.id, meta, vcf] }
+                .join(ch_bam.map { meta, bam, bai -> [meta.id, [bam, bai]] }, remainder: true)
+                .filter { row -> row[1] != null }
+                .map { row -> tuple(row[1], row[2], row[3] ? row[3][0] : [], row[3] ? row[3][1] : []) }
+        )
+        ch_versions  = ch_versions.mix(SLIVAR_PRIORITIZE.out.versions, SLIVAR.out.versions, COMPHET_PHASE.out.versions,
+                                       CODON_PHASE.out.versions)
         ch_slivar_vcf    = SLIVAR_PRIORITIZE.out.vcf
         ch_slivar_summary = SLIVAR_PRIORITIZE.out.summary_tsv
         ch_comphet_pairs = COMPHET_PHASE.out.pairs
+        ch_same_codon = CODON_PHASE.out.codons
     }
 
     //
@@ -192,6 +206,7 @@ workflow ANNOTATION {
     slivar_vcf    = ch_slivar_vcf       // channel: [meta, vcf]
     slivar_summary = ch_slivar_summary  // channel: [meta, <id>_slivar_summary.tsv]
     comphet_pairs = ch_comphet_pairs    // channel: [meta, <id>_compound_het_pairs.tsv]
+    same_codon    = ch_same_codon       // channel: [meta, <id>_same_codon.tsv]
     clinical_vcf  = ch_clinical_vcf     // channel: [meta, vcf]
     clinical_summary = ch_clinical_summary // channel: [meta, <id>_clinical_summary.tsv]
     versions      = ch_versions         // channel: versions.yml

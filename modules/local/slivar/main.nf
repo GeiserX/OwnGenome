@@ -15,12 +15,15 @@
     MANE_Consequence, as the script's. This module writes no per-variant
     compound-het TSV (the script does).
 
-    Three processes, each in its own pinned image:
+    Four processes, each in its own pinned image:
       SLIVAR_PRIORITIZE  bcftools image: tiers, prioritized VCF, PED, summary TSV
       SLIVAR             slivar image:   compound-hets on the prioritized VCF
       COMPHET_PHASE      pypgx image:    each compound-het pair cis, trans or
                                          unknown from the sample's BAM, the
                                          pairs table scripts/31 writes
+      CODON_PHASE        pypgx image:    the SNVs that share a codon, read
+                                         together, from the VEP or vcfanno
+                                         VCF and the sample's BAM
 
     Equivalent to: scripts/31-slivar.sh
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -359,6 +362,58 @@ process COMPHET_PHASE {
     stub:
     """
     printf 'GENE\\tCHROM\\tPOS_1\\tREF_1\\tALT_1\\tPOS_2\\tREF_2\\tALT_2\\tDISTANCE\\tPHASE\\tCIS_READS\\tTRANS_READS\\tPHASE_NOTE\\tPGP_READ_PHASE_V2\\n' > ${meta.id}_compound_het_pairs.tsv
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        pypgx: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}
+
+/*
+    CODON_PHASE — the SNVs that share a codon, read together
+    VEP annotates each record alone. og comphet codons (the rule
+    scripts/31-slivar.sh runs) lists each codon with two or more SNVs and what
+    they give on one copy: a stop neither gives alone, no stop where one alone
+    gives one, another amino acid. The reads say which SNVs share a copy, as
+    in COMPHET_PHASE; a homozygous SNV is on both. It reads the whole
+    annotated VCF, because the partner of a rare SNV can be common or
+    synonymous. A VCF whose CSQ has no Codons field gives no table.
+
+    Equivalent to: scripts/31-slivar.sh, the SNVs that share a codon
+*/
+process CODON_PHASE {
+    tag "$meta.id"
+    label 'process_single'
+
+    publishDir { "${params.outdir}/${meta.id}/slivar" }, mode: params.publish_dir_mode, overwrite: true,
+        pattern: "*_same_codon.tsv"
+
+    input:
+    // Fixed names: a samplesheet path may hold any character, and these go on a command line.
+    tuple val(meta), path(vcf, stageAs: 'annotated.vcf.gz'), path(bam, stageAs: 'sample.bam'), path(bai, stageAs: 'sample.bam.bai')
+
+    output:
+    tuple val(meta), path("${meta.id}_same_codon.tsv"), emit: codons, optional: true
+    path "versions.yml",                                emit: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    def reads = bam ? "--bam ${bam}" : "--skip 'no BAM for this sample in the samplesheet'"
+    """
+    og comphet codons --vcf ${vcf} --out ${meta.id}_same_codon.tsv --evidence-sample "${meta.id}" ${reads}
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        pypgx: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+
+    stub:
+    """
+    printf 'GENE\\tTRANSCRIPT\\tTRANSCRIPT_SET\\tPROTEIN_POSITION\\tVARIANTS\\tGENOTYPES\\tCODON_REF\\tPROTEIN_ALONE\\tCODON_TOGETHER\\tPROTEIN_TOGETHER\\tEFFECT\\tCOPIES\\tPHASE\\tCIS_READS\\tTRANS_READS\\tPHASE_NOTE\\tLOWEST_AF\\tFREQ_TIER\\tPGP_READ_PHASE_V2\\n' > ${meta.id}_same_codon.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

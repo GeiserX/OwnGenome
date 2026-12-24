@@ -441,7 +441,7 @@ fn help_marks_bam_commands_on_a_build_without_bam() {
         "og str motif [args]",
         "og cdna check [args]",
         "og cdna scan [args]",
-        "og comphet phase [args]",
+        "og comphet phase|codons [args]",
         "og bam contigs BAM",
         "og bam read-length BAM",
     ];

@@ -10,7 +10,7 @@ use super::acmg::{self, ClinicalVcf};
 use super::model::obj;
 use super::phase::Context;
 use super::text::{self, cell, digits};
-use crate::secondary_findings::{VcfGenes, hides};
+use crate::secondary_findings::{VcfGenes, hides, listed_phenotype};
 use indexmap::IndexMap;
 use og_bam::comphet::PROVENANCE_COLUMN;
 use pycompat::csv::DictRow;
@@ -19,6 +19,9 @@ use std::collections::BTreeSet;
 
 /// The trans pairs the report lists by name; the rest are counted.
 pub const COMPHET_TRANS_SHOWN: usize = 20;
+
+/// The codons with several SNVs the report lists; the rest are counted.
+pub const SAME_CODON_SHOWN: usize = 20;
 
 fn rows_or_note(path: &str) -> Result<Vec<DictRow>, String> {
     text::rows(path).map_err(|e| e.note())
@@ -171,6 +174,8 @@ impl Slivar {
                 hide,
                 index,
             )?;
+            let codons = crate::join(text::dirname(v), &format!("{s}_same_codon.tsv"));
+            same_codon(&codons, s, &mut m, hide, index)?;
             return Ok(Slivar(Value::Object(m)));
         };
         let rows = visible_rows(p, &["SYMBOL", "GENE"], hide)?;
@@ -202,6 +207,8 @@ impl Slivar {
             hide,
             index,
         )?;
+        let codons = crate::join(dir, &format!("{s}_same_codon.tsv"));
+        same_codon(&codons, s, &mut m, hide, index)?;
         Ok(Slivar(Value::Object(m)))
     }
 
@@ -275,5 +282,90 @@ fn comphet_phase(
     m.insert("compound_het_pairs".into(), int(rows.len()));
     m.insert("compound_het_phase".into(), phase);
     m.insert("compound_het_trans".into(), Value::Array(trans));
+    Ok(())
+}
+
+/// The order of the effects `og comphet codons` names, the ones a report must
+/// not miss first; `None` for a codon that reads as VEP says.
+fn effect_order(effect: &str) -> Option<usize> {
+    [
+        "stop_gained",
+        "stop_lost",
+        "stop_removed",
+        "stop_loss_removed",
+        "other_amino_acid",
+        "amino_acid_restored",
+    ]
+    .iter()
+    .position(|e| *e == effect)
+}
+
+/// Step 31's table of the codons with two or more SNVs: how many read
+/// differently on one copy than VEP says of each SNV, how many would if their
+/// unknown phase were cis, and those of them no change makes common. A run
+/// from before the table adds none of these keys.
+fn same_codon(
+    path: &str,
+    sample: &str,
+    m: &mut IndexMap<String, Value>,
+    hide: bool,
+    index: &super::scan::FolderIndex,
+) -> Result<(), String> {
+    if !index.is_file(path) {
+        return Ok(());
+    }
+    let rows = visible_rows(path, &["GENE"], hide)?;
+    // The phase of another sample's reads, or of older checks, says nothing.
+    let phase = |r: &DictRow| match cell(r, "PHASE") {
+        Some(p @ ("cis" | "trans")) if cell(r, PROVENANCE_COLUMN) == Some(sample) => p.to_owned(),
+        _ => "unknown".to_owned(),
+    };
+    let mut differ: Vec<(usize, String, &DictRow)> = rows
+        .iter()
+        .filter_map(|r| Some((effect_order(cell(r, "EFFECT")?)?, phase(r), r)))
+        .filter(|(_, p, _)| p != "trans")
+        .collect();
+    let in_phase = |p: &str| differ.iter().filter(|(_, q, _)| q == p).count();
+    m.insert(
+        "same_codon".into(),
+        obj([
+            ("codons", int(rows.len())),
+            ("changed", int(in_phase("cis"))),
+            ("changed_if_cis", int(in_phase("unknown"))),
+        ]),
+    );
+    let all = differ.len();
+    differ.retain(|(.., r)| cell(r, "FREQ_TIER") != Some("common"));
+    m.insert("same_codon_common".into(), int(all - differ.len()));
+    // Stable: rows of one effect and phase stay in the order of the genome.
+    differ.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    m.insert(
+        "same_codon_more".into(),
+        int(differ.len().saturating_sub(SAME_CODON_SHOWN)),
+    );
+    let shown = differ
+        .iter()
+        .take(SAME_CODON_SHOWN)
+        .map(|(_, phase, r)| {
+            let of = |k: &str| Value::Str(cell(r, k).unwrap_or(".").to_owned());
+            let gene = cell(r, "GENE").unwrap_or(".");
+            let mut row = IndexMap::from([
+                ("gene", of("GENE")),
+                ("transcript", of("TRANSCRIPT")),
+                ("protein", of("PROTEIN_TOGETHER")),
+                ("alone", of("PROTEIN_ALONE")),
+                ("effect", of("EFFECT")),
+                ("variants", of("VARIANTS")),
+                ("phase", Value::Str(phase.clone())),
+                ("copies", of("COPIES")),
+                ("frequency", of("FREQ_TIER")),
+            ]);
+            if !hide && listed_phenotype(gene).is_some() {
+                row.insert("acmg_sf", Value::Bool(true));
+            }
+            obj(row)
+        })
+        .collect();
+    m.insert("same_codon_shown".into(), Value::Array(shown));
     Ok(())
 }

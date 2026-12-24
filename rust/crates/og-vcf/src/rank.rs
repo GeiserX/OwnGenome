@@ -214,7 +214,7 @@ fn is_digits(s: &[u8]) -> bool {
 
 /// A frequency value: `[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?`, so no sign, no
 /// `nan` or `inf`, and at least one digit after a dot.
-fn is_frequency(s: &[u8]) -> bool {
+pub(crate) fn is_frequency(s: &[u8]) -> bool {
     let (mantissa, exp) = match s.iter().position(|&c| c == b'e' || c == b'E') {
         Some(i) => (&s[..i], Some(&s[i + 1..])),
         None => (s, None),
@@ -229,7 +229,7 @@ fn is_frequency(s: &[u8]) -> bool {
 
 /// A number made of ASCII digits and at most one `.` and exponent, already
 /// checked; as `strtod` reads it.
-fn number(s: &[u8]) -> f64 {
+pub(crate) fn number(s: &[u8]) -> f64 {
     std::str::from_utf8(s)
         .ok()
         .and_then(|t| t.parse().ok())
