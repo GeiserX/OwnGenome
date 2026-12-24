@@ -108,6 +108,9 @@ RERUN_CMD+=$(printf '%q ' "${SCRIPT_DIR}/run-all.sh" "$SAMPLE" "$SEX" "$@"); RER
 # With -bg nextflow returns at once, and the steps would be recorded and the reports written before the run ends.
 for a in "$@"; do [ "$a" != -bg ] || { echo "ERROR: run-all.sh does not take -bg: it waits for the pipeline to record each step and write the reports. Run it inside tmux or screen, or with nohup." >&2; exit 2; }; done
 export GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
+# The samplesheet is comma-separated, and each of its readers splits a row at the commas.
+case "$GENOME_DIR" in *[,\"$'\n\r']*)
+  printf 'ERROR: GENOME_DIR has a comma, a double quote or a line break in its path: %q\n  The samplesheet cannot hold such a path. Rename the folder, or use another one.\n' "$GENOME_DIR" >&2; exit 2 ;; esac
 # Without a token, the one of the site's state folder (OWNGENOME_LIVE_STATE_DIR, else GENOME_DIR/.owngenome-live), when
 # this account can read it. It is read here, before the first post, and never written anywhere: a replay (og recheck
 # --rerun) reads it again, or takes OWNGENOME_LIVE_TOKEN from its environment.
@@ -1000,8 +1003,9 @@ elif on DV_GPU; then
 fi
 for v in TIDDIT:04a-tiddit GRIDSS:04b-gridss IMPUTATION:14-imputation-prep SOMATIC:29-mutect2-somatic; do if on "${v%%:*}"; then OPTIN+=("${v#*:}.sh"); fi; done
 for c in ${C//,/ }; do OPTIN+=("$(cd "$SCRIPT_DIR" && compgen -G "03[a-d]-${c}*.sh")") || { echo "ERROR: unknown caller '${c}' in EXTRA_CALLERS (gatk, freebayes, strelka2, octopus)" >&2; exit 2; }; done
-if ! on BENCHMARK; then :; elif [ -n "$C" ] || compgen -G "${S}/vcf_*/${SAMPLE}.vcf.gz" >/dev/null || [ -f "${S}/vcf_strelka2/results/variants/variants.vcf.gz" ]; then OPTIN+=(benchmark-variants.sh)
-else echo "  benchmark-variants skipped (only one caller VCF: set EXTRA_CALLERS, or run a 03a-03d script first)"; fi
+# A caller without a BAM writes no VCF (it is skipped below).
+if ! on BENCHMARK; then :; elif { [ -n "$C" ] && [ -e "$B" ]; } || compgen -G "${S}/vcf_*/${SAMPLE}.vcf.gz" >/dev/null || [ -f "${S}/vcf_strelka2/results/variants/variants.vcf.gz" ]; then OPTIN+=(benchmark-variants.sh)
+else echo "  benchmark-variants skipped (only one caller VCF$([ ! -e "$B" ] || echo ': set EXTRA_CALLERS, or run a 03a-03d script first'))"; fi
 [ -z "${MAX_JOBS:-}" ] || echo "NOTE: MAX_JOBS is no longer read. --max_cpus (THREADS) and --max_memory cap each task; Nextflow fills the machine's CPUs and RAM."
 [ -z "${ANCESTRY:-}" ] || echo "NOTE: ANCESTRY is no longer read: step 26 runs in the pipeline whenever the ancestry panel is installed (setup.sh --ancestry-panel)."
 export NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION}
@@ -1185,15 +1189,20 @@ if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPL
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache
 # (-resume: the same inputs and code, so the result is this run's even when its file is older) and none left
 # unfinished. 'not finished': the pipeline stopped before that. Stranger reads ExpansionHunter's calls, so it does not
-# run when ExpansionHunter failed.
+# run when ExpansionHunter failed. main.nf gives PharmCAT and CPIC no task for a genotyping array VCF without
+# --allow_unfiltered true, and the pipeline still ends well: then steps 07 and 27 are 'skipped', because the reports take
+# the file of an 'ok' step as this run's, and an earlier run's medicines would look current.
 # tool_of PROCESS: the selected tool the process belongs to, by name: the tool's own (PRS: prs) or the tool's plus _<part>
 # (PRS_SUMMARY, CPIC_LOOKUP: cpic). Y_STR is step 45's, Yleaf's three are the other Y_*, the SV merge's SURVIVOR_*, the mito haplogroup's chrM
 # extraction and haplocheck are step 12's, T1K's index build, the KIR pass (KIR=true) and OptiType (HLA_QC=true) are step 08's, somalier's and
-# VerifyBamID2's are step 33's (sample_qc); indexcov is step 16.
+# VerifyBamID2's are step 33's (sample_qc); indexcov is step 16. The mtDNA deletions are step 20's, the phase of the
+# compound-het pairs is step 31's, PGX_CONSENSUS writes the calls PharmCAT reads, and CYP2D6_DEPTH runs for pypgx or Cyrius.
 tool_of() {
   local p=${1##*:} t best=""; p=${p,,}
   case "$p" in y_str) echo y_str; return ;; y_*) echo y_haplogroup; return ;; survivor_*) echo survivor_merge; return ;;
     mito_extract_chrm|haplocheck) echo mito_haplogroup; return ;; t1k_build|kir_build|kir_typing|hla_qc|hla_qc_reads) echo hla_typing; return ;;
+    mito_deletions) echo mito_variants; return ;; comphet_phase) echo slivar; return ;; pgx_consensus) echo pharmcat; return ;;
+    cyp2d6_depth) if [[ " ${SEL[*]} " == *" pypgx "* ]]; then echo pypgx; else echo cyrius; fi; return ;;
     somalier|somalier_relate|verifybamid2) echo sample_qc; return ;; esac
   for t in "${SEL[@]}" indexcov; do if [[ "$p" == "$t" || "$p" == "${t}_"* ]] && [ "${#t}" -gt "${#best}" ]; then best=$t; fi; done
   echo "${best:-$p}"
@@ -1209,7 +1218,7 @@ log_shows_failed() {  # log_shows_failed PROCESS STATUS
   awk -v p="$1" -v st="$2" 'st == "failed" && (index($0, "Error executing process > \047" p "\047") || index($0, "Error executing process > \047" p " (")) ||
     st != "failed" && index($0, " -- Error is ignored") && (index($0, "`" p "`") || index($0, "`" p " (")) {f = 1; exit} END {exit !f}' "$NFLOG"
 }
-declare -A BAD=() FIN=() OPEN=(); failed=0 STOPPED=()
+declare -A BAD=() FIN=() OPEN=() NOTASK=(); failed=0 STOPPED=()
 while IFS=$'\t' read -r p st; do
   [ "$p" != process ] && [ -n "$p" ] || continue
   t=$(tool_of "$p") named=false; ! log_shows_failed "$p" "$st" || named=true
@@ -1224,14 +1233,21 @@ while IFS=$'\t' read -r p st; do
     echo "  ${t} (${p}) failed$([ "$st" != ignored ] || echo ', skipped'): see ${NFLOG}. To run without it: TOOLS=${rest%,}" >&2
   fi
 done < <(cat "$FT" 2>/dev/null)
-# A process with no task had not started, except haplocheck without step 20's Mutect2 calls: it never gets one then.
+# A process with no task had not started, except haplocheck without step 20's Mutect2 calls and MULTIQC_COHORT, the
+# report of two samples or more: they never get one then.
 while IFS=$'\t' read -r p st; do
   t=$(tool_of "$p"); case "$st" in bad) BAD[$t]=1 ;; fin) FIN[$t]=1 ;; open) OPEN[$t]=1 ;;
-    *) [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" ) ]] || OPEN[$t]=1 ;; esac
+    *) [[ "${p##*:}" == MULTIQC_COHORT ]] || [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" ) ]] || OPEN[$t]=1 ;; esac
+  # Each by its own process: PGX_CONSENSUS and the preprocessor write no medicines.
+  case "${st}:${p##*:}" in none:PHARMCAT|none:CPIC_LOOKUP) NOTASK[$t]="skipped (no task ran)" ;; esac
 done < <(awk -F'\t' 'NR > 1 && NF == 6 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT" 2>/dev/null)
 for n in "${RUNS[@]}"; do
   t=${TOOL_OF[$n]:-indexcov}; [ "$t" != ancestry ] || t="prs"  # step 26 is computed inside the PRS run
   r="not finished"; if [ "$rc" -eq 0 ] || { [ -n "${FIN[$t]:-}" ] && [ -z "${OPEN[$t]:-}" ]; }; then r=ok; fi
+  if [ "$rc" -eq 0 ] && [ -n "${NOTASK[$t]:-}" ]; then
+    r=${NOTASK[$t]}
+    if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi
+  fi
   [ -z "${BAD[$t]:-}" ] || r=failed
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"
@@ -1323,8 +1339,9 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   # The alternative callers call an exome the way the pipeline did: MODEL_TYPE and CAPTURE_BED (Strelka2's exome mode).
   # Nextflow resolves a relative --capture_bed from its launch directory (${S}/nextflow).
   # OG_RUN_COMMAND: this command, for the note of a step that keeps an old result (lib/kept-result.sh), shown here too.
+  # OG_NO_BAM: this run has no BAM, so such a step without a finished result is skipped; by hand it stops on the missing BAM.
   cm=()
-  case "$sc" in 03[a-d]-*|04[ab]-*|29-*) cm=(OG_RUN_COMMAND="$RERUN_CMD") ;; esac
+  case "$sc" in 03[a-d]-*|04[ab]-*|29-*) cm=(OG_RUN_COMMAND="$RERUN_CMD"); [ -n "$NOBAM" ] || cm+=(OG_NO_BAM=skip) ;; esac
   if [[ "$sc" == 03[a-d]-*.sh ]]; then
     cap=$RUN_CAPTURE
     case "$cap" in ''|/*) ;; *) cap="${S}/nextflow/${cap}" ;; esac
@@ -1335,6 +1352,7 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   if [ ${#cm[@]} -gt 0 ]; then
     sed -n 's/^NOTE: kept, inputs unknown/  &/p' "${LOG_DIR}/${sc%.sh}.log"
     ! grep -q '^NOTE: kept, inputs unknown: there is no BAM' "${LOG_DIR}/${sc%.sh}.log" || { st="skipped (no BAM, old result kept)"; GONE_BAM=1; }
+    if grep '^SKIPPED: there is no BAM' "${LOG_DIR}/${sc%.sh}.log" | sed 's/^/  /' | grep .; then st="skipped (no BAM)"; fi
   fi
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$st" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$st"; fi

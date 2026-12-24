@@ -19,7 +19,11 @@
 #      'failed'; with no task it is 'ok' only when step 20's Mutect2 calls,
 #      which haplocheck reads, were not made;
 #   6. every tool run-all.sh can select has a process named after it in
-#      modules/local, which is how a row finds its step.
+#      modules/local, which is how a row finds its step;
+#   7. and the reverse: each process assets/steps.tsv lists for a step finds
+#      that step's tool, so a failed part (the mtDNA deletions of step 20, the
+#      outside calls PharmCAT reads) shows on its step. MULTIQC_COHORT gets no
+#      task in a run of one sample, which does not hold step 28 back.
 # A fake nextflow stands in; a wrapper in front of it writes the two files the
 # completion handler would. The reports are the real ones: the hook runs
 # og report render with the host's bin/og (the Guard fake-docker job builds
@@ -314,6 +318,48 @@ for t in $KNOWN; do
   grep -qE "$re" <<<"$PROCS" || miss "tool '${t}' has no process named ${t^^} or ${t^^}_<part> in modules/local: run-all.sh could never record its step ok after a failed run"
 done
 if grep -qE '^NO_SUCH_TOOL(_|$)' <<<"$PROCS"; then fail "control: a made-up tool name found a process"; fi
+
+# --- 7. every process of a step finds the step's tool -------------------------------------
+eval "$(sed -n '/^tool_of() {$/,/^}$/p' "${SCRIPTS}/run-all.sh")"
+[ "$(type -t tool_of)" = function ] || fail "tool_of was not found in run-all.sh"
+read -ra SEL <<<"${KNOWN//,/ }"
+n=0
+while IFS='|' read -r step tool recorded procs; do
+  case "$step" in 16) tool=indexcov ;; 26) tool='prs' ;; 36) tool=pharmcat recorded=yes ;; esac   # 26 is computed inside the PRS run
+  if [ -z "$tool" ] || [ "$recorded" != yes ]; then continue; fi
+  for p in ${procs//,/ }; do
+    # Runs of two samples or more only: run-all.sh starts one, and no task of it can fail.
+    [ "$p" != SOMALIER_RELATE_COHORT ] || continue
+    n=$((n + 1)); got=$(tool_of "WORKFLOW:${p}")
+    [ "$got" = "$tool" ] || miss "process ${p} of step ${step} counts for '${got}', not for '${tool}': its failure would not show on the step"
+  done
+done < <(grep -v '^#' "${REPO_ROOT}/assets/steps.tsv" | awk -F'\t' 'NR > 1 {print $1 "|" $3 "|" $4 "|" $5}')
+[ "$n" -ge 80 ] || fail "only ${n} processes of assets/steps.tsv were checked"
+SEL=("${SEL[@]/pypgx/}")
+[ "$(tool_of PGX:CYP2D6_DEPTH)" = cyrius ] || miss "without pypgx, CYP2D6_DEPTH counts for '$(tool_of PGX:CYP2D6_DEPTH)', not for cyrius"
+
+# parts NAME EXIT NEXTFLOW_EXIT FAILED_ROW ROW...: a run of five tools with the given failed task and process rows
+parts() {
+  local name=$1 code=$2 rc=$3; printf '%b\n' "$4" > "${CASE_WORK}/parts.failed"; shift 4
+  { row CLINICAL:MITO_HAPLOGROUP 1 0 0 0 0; row PGX:PHARMCAT_PREPROCESS 1 0 0 0 0; printf '%s\n' "$@" | tr ' ' '\t'; } > "${CASE_WORK}/parts.tsv"
+  rm -rf "${S}/logs"
+  run_expect "$code" "$name" env PATH="$NFPATH" FAKE_NEXTFLOW_RC="$rc" PROCESS_STATUS="${CASE_WORK}/parts.tsv" \
+    FAILED_TASKS="${CASE_WORK}/parts.failed" TOOLS=roh,pharmcat,hla_typing,mito_variants,multiqc "${SCRIPTS}/run-all.sh" sample1 male
+}
+parts deletions-ignored 1 0 'BAM_ANALYSIS:MITO_DELETIONS\tignored' 'CLINICAL:ROH 1 0 0 0 0' 'PGX:PGX_CONSENSUS 1 0 0 0 0' 'PGX:PHARMCAT 1 0 0 0 0' \
+  'BAM_ANALYSIS:MITO_VARIANTS 1 0 0 0 0' 'BAM_ANALYSIS:MITO_DELETIONS 0 0 0 1 0' 'REPORTING:MULTIQC 1 0 0 0 0' 'REPORTING:MULTIQC_COHORT 0 0 0 0 0'
+want deletions-ignored 20 failed
+for s in 11 07 28; do want deletions-ignored "$s" ok; done
+parts roh-stopped 3 3 'CLINICAL:ROH\tfailed' 'CLINICAL:ROH 0 0 1 0 0' 'PGX:PGX_CONSENSUS 1 0 0 0 0' 'PGX:PHARMCAT 1 0 0 0 0' \
+  'BAM_ANALYSIS:MITO_VARIANTS 1 0 0 0 0' 'BAM_ANALYSIS:MITO_DELETIONS 0 0 0 0 1' 'REPORTING:MULTIQC 1 0 0 0 0' 'REPORTING:MULTIQC_COHORT 0 0 0 0 0'
+want roh-stopped 11 failed
+want roh-stopped 20 'not finished'   # the deletions were still running
+for s in 07 28; do want roh-stopped "$s" ok; done
+parts consensus-stopped 3 3 'PGX:PGX_CONSENSUS\tfailed' 'CLINICAL:ROH 1 0 0 0 0' 'PGX:PGX_CONSENSUS 0 0 1 0 0' 'PGX:PHARMCAT 0 0 0 0 0' \
+  'BAM_ANALYSIS:MITO_VARIANTS 1 0 0 0 0' 'BAM_ANALYSIS:MITO_DELETIONS 1 0 0 0 0' 'REPORTING:MULTIQC 0 0 0 0 0' 'REPORTING:MULTIQC_COHORT 0 0 0 0 0'
+want consensus-stopped 07 failed
+want consensus-stopped 28 'not finished'
+for s in 11 20; do want consensus-stopped "$s" ok; done
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} result(s) above are wrong"
 echo "After a failed pipeline each step is recorded from its own processes: completed and cached steps are ok and current in the reports, and only a step that did not finish is stale."
