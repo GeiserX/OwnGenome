@@ -29,13 +29,37 @@ fn read(lines: &[Line]) -> Scan {
     scan(vcf(FIELDS, lines).as_bytes()).unwrap().unwrap()
 }
 
+/// The record of a `Codons` value on the forward strand, in codon 141, whose
+/// first base is at chr1:100.
+fn snv<'a>(consequence: &str, codons: &'a str, gt: &'a str) -> Line<'a> {
+    let at = codons.find(|c: char| c.is_ascii_uppercase()).unwrap();
+    let csq = entry(consequence, "141", codons, "0.0001");
+    let (r, a) = (&codons[at..=at], &codons[at + 4..=at + 4]);
+    ("chr1", 100 + at as u32, r, a, "PASS", gt, csq)
+}
+
 /// Two SNVs of one codon, with the genotypes given.
 fn two(first: (&str, &str), second: (&str, &str), gts: [&str; 2]) -> Scan {
-    let line = |pos, (consequence, codons): (&str, &str), gt| {
-        let csq = entry(consequence, "141", codons, "0.0001");
-        ("chr1", pos, "A", "G", "PASS", gt, csq)
-    };
-    read(&[line(100, first, gts[0]), line(101, second, gts[1])])
+    read(&[
+        snv(first.0, first.1, gts[0]),
+        snv(second.0, second.1, gts[1]),
+    ])
+}
+
+/// (codon, phase) of each reading, in order; no codon for one in trans.
+fn codons(r: &[Reading]) -> Vec<(String, Phase)> {
+    r.iter()
+        .map(|r| {
+            let codon = r
+                .together
+                .map(|(c, _)| String::from_utf8(c.to_vec()).unwrap());
+            (codon.unwrap_or_default(), r.phase)
+        })
+        .collect()
+}
+
+fn named(want: &[(&str, Phase)]) -> Vec<(String, Phase)> {
+    want.iter().map(|(c, p)| ((*c).to_owned(), *p)).collect()
 }
 
 fn readings(s: &Scan, phase: Phase) -> Vec<Reading> {
@@ -224,28 +248,14 @@ fn only_a_shared_copy_makes_a_new_codon() {
 
 #[test]
 fn three_snvs_are_read_by_the_copies_they_share() {
-    let line = |pos, codons: &str, gt| {
-        let csq = entry("missense_variant", "141", codons, "0.0001");
-        ("chr1", pos, "A", "G", "PASS", gt, csq)
-    };
     let three = |gts: [&'static str; 3]| {
         read(&[
-            line(100, "Cgt/Tgt", gts[0]),
-            line(101, "cGt/cAt", gts[1]),
-            line(102, "cgT/cgA", gts[2]),
+            snv("missense_variant", "Cgt/Tgt", gts[0]),
+            snv("missense_variant", "cGt/cAt", gts[1]),
+            snv("missense_variant", "cgT/cgA", gts[2]),
         ])
     };
     let s = three(["0/1"; 3]);
-    let codons = |r: &[Reading]| {
-        r.iter()
-            .map(|r| {
-                let codon = r
-                    .together
-                    .map(|(c, _)| String::from_utf8(c.to_vec()).unwrap());
-                (codon.unwrap_or_default(), r.phase)
-            })
-            .collect::<Vec<_>>()
-    };
     let got = s.groups[0].readings(&s.snvs, |_, _| Phase::Cis);
     assert_eq!(codons(&got), [("TAA".to_owned(), Phase::Cis)]);
     // The first and the third on one copy, the second on the other.
@@ -286,6 +296,141 @@ fn three_snvs_are_read_by_the_copies_they_share() {
             ("CAA".to_owned(), Phase::Cis)
         ]
     );
+}
+
+/// CCA (Pro) with a homozygous C>T and C>A, and a heterozygous A>C: one copy
+/// holds TAC (Tyr), the other TAA, a stop.
+#[test]
+fn the_copy_without_the_heterozygous_snv_is_read_too() {
+    let s = read(&[
+        snv("missense_variant", "Cca/Tca", "1/1"),
+        snv("missense_variant", "cCa/cAa", "1/1"),
+        snv("synonymous_variant", "ccA/ccC", "0/1"),
+    ]);
+    let got = readings(&s, Phase::Unknown);
+    assert_eq!(
+        codons(&got),
+        named(&[("TAC", Phase::Cis), ("TAA", Phase::Cis)])
+    );
+    assert_eq!(got[1].together, Some((*b"TAA", Effect::StopGained)));
+    assert_eq!(got[1].members, [0, 1]);
+    assert!(got.iter().all(|r| !r.every_copy));
+}
+
+/// CCC (Pro) with a heterozygous change of each base: T, A and A.
+fn three_hets() -> Scan {
+    read(&[
+        snv("missense_variant", "Ccc/Tcc", "0/1"),
+        snv("missense_variant", "cCc/cAc", "0/1"),
+        snv("synonymous_variant", "ccC/ccA", "0/1"),
+    ])
+}
+
+#[test]
+fn three_unphased_snvs_can_all_share_a_copy() {
+    let s = three_hets();
+    let mut got = codons(&readings(&s, Phase::Unknown));
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    // The stop needs all three; CAA, TAC and TCA two of them.
+    let open = ["CAA", "TAA", "TAC", "TCA"].map(|c| (c, Phase::Unknown));
+    assert_eq!(got, named(&open));
+}
+
+#[test]
+fn two_snvs_in_trans_with_a_third_share_the_other_copy() {
+    let s = three_hets();
+    // The first and the third each in trans with the second; the reads do not
+    // say how they lie themselves.
+    let got = s.groups[0].readings(&s.snvs, |a, b| {
+        if (a, b) == (0, 2) {
+            Phase::Unknown
+        } else {
+            Phase::Trans
+        }
+    });
+    assert_eq!(
+        codons(&got),
+        named(&[("TCA", Phase::Cis), ("", Phase::Trans)])
+    );
+}
+
+#[test]
+fn reads_that_contradict_each_other_prove_nothing() {
+    let s = three_hets();
+    // No two copies hold three SNVs that are all in trans, or two in trans
+    // that are both in cis with the third.
+    let all_trans = |_, _| Phase::Trans;
+    let odd = |a, b| {
+        if (a, b) == (1, 2) {
+            Phase::Trans
+        } else {
+            Phase::Cis
+        }
+    };
+    let readings = [
+        s.groups[0].readings(&s.snvs, all_trans),
+        s.groups[0].readings(&s.snvs, odd),
+    ];
+    for got in readings {
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert!(got.iter().all(|r| r.phase == Phase::Unknown), "{got:?}");
+        assert!(codons(&got).contains(&("TAA".to_owned(), Phase::Unknown)));
+    }
+}
+
+/// Genotypes that no two copies can hold give no codon at all.
+#[test]
+fn impossible_genotypes_give_no_codon() {
+    let s = read(&[
+        snv("missense_variant", "Cgt/Tgt", "1/1"),
+        snv("missense_variant", "Cgt/Agt", "0/1"),
+        snv("synonymous_variant", "cgT/cgA", "0/1"),
+    ]);
+    let got = readings(&s, Phase::Unknown);
+    assert_eq!(codons(&got), named(&[("", Phase::Unknown)]));
+}
+
+/// Every true arrangement of three SNVs, each homozygous or on one of the two
+/// copies, with every set of its pairs phased: what is said to be certain is
+/// on a copy, and no codon of a copy is missed.
+#[test]
+fn what_is_certain_is_true_and_no_codon_is_missed() {
+    let changes = ["Ccc/Tcc", "cCc/cAc", "ccC/ccA"];
+    let mut checked = 0;
+    // 0: the first copy, 1: the second, 2: both.
+    for code in 0..27 {
+        let place = [code % 3, code / 3 % 3, code / 9];
+        let gt = |i: usize| if place[i] == 2 { "1/1" } else { "0/1" };
+        let s = read(&[0, 1, 2].map(|i| snv("missense_variant", changes[i], gt(i))));
+        let copy = |c: usize| -> Vec<usize> {
+            (0..3).filter(|&i| place[i] == 2 || place[i] == c).collect()
+        };
+        let truth = [copy(0), copy(1)];
+        for known in 0..8 {
+            let got = s.groups[0].readings(&s.snvs, |a, b| {
+                if known >> (a + b - 1) & 1 == 0 {
+                    Phase::Unknown
+                } else if place[a] == place[b] {
+                    Phase::Cis
+                } else {
+                    Phase::Trans
+                }
+            });
+            let what = format!("{place:?}, pairs {known:03b}: {got:?}");
+            for r in &got {
+                match r.phase {
+                    Phase::Cis => assert!(truth.contains(&r.members), "{what}"),
+                    Phase::Trans => assert!(!truth.contains(&r.members), "{what}"),
+                    Phase::Unknown => assert!(known != 7, "{what}"),
+                }
+            }
+            for t in truth.iter().filter(|t| t.len() > 1) {
+                assert!(got.iter().any(|r| r.members == *t), "{what}");
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 216);
 }
 
 #[test]
@@ -348,8 +493,99 @@ fn only_called_snvs_of_one_codon_are_grouped() {
         assert_eq!(pair(first(), other), 0, "{what}");
     }
     // The mitochondrial code differs.
-    let mito = |pos, csq| ("chrM", pos, "C", "T", "PASS", "1", csq);
-    assert_eq!(pair(mito(100, stop("141")), mito(102, syn("141"))), 0);
+    let on = |chrom| {
+        pair(
+            (chrom, 100, "C", "T", "PASS", "1", stop("141")),
+            (chrom, 102, "T", "A", "PASS", "1", syn("141")),
+        )
+    };
+    assert_eq!((on("chrM"), on("chrX")), (0, 1));
+}
+
+/// The groups of two records whose CSQ entries are on a transcript of gene G.
+fn placed(first: Line, second: Line) -> usize {
+    read(&[first, second]).groups.len()
+}
+
+#[test]
+fn an_entry_that_names_no_codon_is_left_out() {
+    let e = |feature: &str, protein: &str, codons: &str| {
+        format!("X|missense_variant|G|ENSG1|{feature}|NM_1.1|YES|{protein}|{codons}|||")
+    };
+    let pair = |feature: &str, protein: &str, chrom: &'static str| {
+        placed(
+            (
+                "chr1",
+                100,
+                "C",
+                "T",
+                "PASS",
+                "1/1",
+                e(feature, protein, "Cgt/Tgt"),
+            ),
+            (
+                chrom,
+                102,
+                "T",
+                "A",
+                "PASS",
+                "1/1",
+                e(feature, protein, "cgT/cgA"),
+            ),
+        )
+    };
+    assert_eq!(pair("ENST1", "141", "chr1"), 1);
+    // No transcript, on one contig or two.
+    assert_eq!(pair("", "141", "chr1"), 0);
+    assert_eq!(pair("", "141", "chr2"), 0);
+    // A transcript lies on one contig.
+    assert_eq!(pair("ENST1", "141", "chr2"), 0);
+    // Amino acids count from 1.
+    assert_eq!(pair("ENST1", "0", "chr1"), 0);
+}
+
+#[test]
+fn the_codon_must_hold_the_change_of_the_record() {
+    const STRAND: &str = "Allele|Consequence|SYMBOL|Gene|Feature|MANE_SELECT|CANONICAL|Protein_position|Codons|STRAND";
+    let e = |codons: &str, strand: &str| {
+        format!("X|missense_variant|G|ENSG1|ENST1|NM_1.1|YES|141|{codons}|{strand}")
+    };
+    // (position, REF, ALT, Codons, STRAND) of two records.
+    type Change<'a> = (u32, &'a str, &'a str, &'a str, &'a str);
+    let groups = |pair: [Change; 2]| {
+        let lines = pair.map(|(pos, r, a, codons, strand)| {
+            ("chr1", pos, r, a, "PASS", "1/1", e(codons, strand))
+        });
+        scan(vcf(STRAND, &lines).as_bytes())
+            .unwrap()
+            .unwrap()
+            .groups
+    };
+    let forward = (100, "C", "T", "Cgt/Tgt", "1");
+    assert_eq!(groups([forward, (102, "T", "A", "cgT/cgA", "1")]).len(), 1);
+    // The same codon on the reverse strand, and split over two exons.
+    let reverse = (5000, "G", "A", "Cgt/Tgt", "-1");
+    let got = groups([(100, "A", "T", "cgT/cgA", "-1"), reverse]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].with(&[0, 1]), *b"TGA");
+    // Without STRAND the alleles say it.
+    assert_eq!(groups([forward, (102, "T", "A", "cgT/cgA", "")]).len(), 1);
+    for other in [
+        // Another ALT, and another REF.
+        (102, "T", "G", "cgT/cgA", "1"),
+        (102, "C", "A", "cgT/cgA", "1"),
+        // The alleles of the other strand than VEP names, and than the first.
+        (102, "T", "A", "cgT/cgA", "-1"),
+        (102, "A", "T", "cgT/cgA", ""),
+    ] {
+        assert!(groups([forward, other]).is_empty(), "{other:?}");
+    }
+}
+
+#[test]
+fn a_record_given_twice_is_one_change() {
+    let first = || snv("missense_variant", "Cgt/Tgt", "0/1");
+    assert_eq!(placed(first(), first()), 0);
 }
 
 #[test]
@@ -359,15 +595,9 @@ fn a_gene_is_read_on_its_mane_transcript() {
         format!("X|missense_variant|G|ENSG1|{tx}|{mane}|{canon}|{protein}|{codons}|||")
     };
     let line = |pos, mane: String, other: String| {
-        (
-            "chr1",
-            pos,
-            "C",
-            "T",
-            "PASS",
-            "0/1",
-            format!("{other},{mane}"),
-        )
+        let (r, a) = if pos == 100 { ("C", "T") } else { ("T", "A") };
+        let csq = format!("{other},{mane}");
+        ("chr1", pos, r, a, "PASS", "0/1", csq)
     };
     let s = read(&[
         line(
@@ -386,12 +616,12 @@ fn a_gene_is_read_on_its_mane_transcript() {
     let s = read(&[
         line(
             100,
-            e("ENST3", "", "", "9", "acC/acT"),
+            e("ENST3", "", "", "9", "Cct/Tct"),
             e("ENST2", "", "", "9", "Cgt/Tgt"),
         ),
         line(
             102,
-            e("ENST3", "", "", "9", "aCc/aTc"),
+            e("ENST3", "", "", "9", "ccT/ccA"),
             e("ENST2", "", "", "9", "cgT/cgA"),
         ),
     ]);

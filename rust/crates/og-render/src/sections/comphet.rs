@@ -68,17 +68,36 @@ pub fn phase_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
 }
 
 /// What an effect of `og comphet codons` means, against VEP's reading of each
-/// change alone.
-fn effect_words(effect: &str) -> &str {
-    match effect {
-        "stop_gained" => "new stop, which no change gives alone",
-        "stop_lost" => "stop lost, which no change does alone",
-        "stop_removed" => "no stop, though one change alone gives one",
-        "stop_loss_removed" => "stop kept, though one change alone loses it",
-        "other_amino_acid" => "another amino acid than either alone",
-        "amino_acid_restored" => "amino acid unchanged, though one alone changes it",
-        other => other,
+/// change alone. A codon whose phase is unknown is only possible, so it is
+/// worded as a condition.
+fn effect_words(x: &D<'_>) -> Result<String, Malformed> {
+    let effect = x.s("effect")?;
+    if x.s("phase")? == "cis" {
+        return Ok(match effect.as_str() {
+            "stop_gained" => "new stop, which no change gives alone",
+            "stop_lost" => "stop lost, which no change does alone",
+            "stop_removed" => "no stop, though one change alone gives one",
+            "stop_loss_removed" => "stop kept, though one change alone loses it",
+            "other_amino_acid" => "an amino acid no change gives alone",
+            "amino_acid_restored" => "amino acid unchanged, though one alone changes it",
+            other => other,
+        }
+        .to_owned());
     }
+    let what = match effect.as_str() {
+        "stop_gained" => "would be a new stop",
+        "stop_lost" => "would lose the stop",
+        "stop_removed" => "would be no stop, though one change alone gives one,",
+        "stop_loss_removed" => "would keep the stop, though one change alone loses it,",
+        "other_amino_acid" => "would be an amino acid no change gives alone",
+        "amino_acid_restored" => {
+            "would leave the amino acid unchanged, though one alone changes it,"
+        }
+        other => other,
+    };
+    let two = x.s("variants")?.matches(" + ").count() < 2;
+    let changes = if two { "both" } else { "all" };
+    Ok(format!("{what} if {changes} are on one copy"))
 }
 
 /// Whether the changes share a copy, and how sure that is.
@@ -91,9 +110,12 @@ fn copies_words(x: &D<'_>) -> Result<&'static str, Malformed> {
     })
 }
 
+/// How common the changes are. The codon with all of them can be much rarer
+/// than the rarest one.
 fn frequency_words(x: &D<'_>) -> Result<&'static str, Malformed> {
     Ok(match x.s("frequency")?.as_str() {
         "rare" => "rare",
+        "common" => "each change is common alone",
         _ => "frequency unknown",
     })
 }
@@ -110,21 +132,34 @@ fn codon_gene(x: &D<'_>) -> Result<String, Malformed> {
     })
 }
 
-/// The counts of the codons with several SNVs, as (label, value).
-fn codon_counts(d: &D<'_>) -> Result<[(&'static str, String); 3], Malformed> {
+/// Whether the summary has the SNVs of the codons read together: not from a
+/// run before the table, and not when the table says why there are none.
+pub fn codons_read(d: &D<'_>) -> Result<bool, Malformed> {
+    Ok(d.has("same_codon") && !d.at("same_codon")?.flag("unavailable")?)
+}
+
+/// The counts of the codons with several SNVs, as (label, value), or why there
+/// are none.
+fn codon_counts(d: &D<'_>) -> Result<Vec<(&'static str, String)>, Malformed> {
     let c = d.at("same_codon")?;
-    Ok([
+    if c.flag("unavailable")? {
+        return Ok(vec![(
+            "Codons with two or more changes",
+            format!("not read together ({})", c.s("unavailable")?),
+        )]);
+    }
+    Ok(vec![
         ("Codons with two or more changes", count(&c, "codons")?),
         (
-            "Read differently together / if on one copy (phase unknown)",
-            format!(
-                "{} / {}",
-                count(&c, "changed")?,
-                count(&c, "changed_if_cis")?
-            ),
+            "Codons that read differently together",
+            count(&c, "changed")?,
         ),
         (
-            "Of these common, not listed",
+            "Codons that would, if the changes share a copy (phase unknown)",
+            count(&c, "changed_if_cis")?,
+        ),
+        (
+            "Not listed, because each change is common alone",
             d.s_or("same_codon_common", "0")?,
         ),
     ])
@@ -136,7 +171,7 @@ fn more_codons(d: &D<'_>) -> Result<Option<String>, Malformed> {
     Ok((more != "0").then_some(more))
 }
 
-/// The codon lines of the text block.
+/// The codon lines of the text block, without the caveat.
 pub fn codon_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut out: Vec<String> = codon_counts(d)?
         .into_iter()
@@ -147,7 +182,7 @@ pub fn codon_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
             "    {} {}: {} (alone: {}); {}, {}; {}",
             ljust(&codon_gene(x)?, 8),
             x.s("protein")?,
-            effect_words(&x.s("effect")?),
+            effect_words(x)?,
             x.s("alone")?,
             copies_words(x)?,
             frequency_words(x)?,
@@ -157,7 +192,6 @@ pub fn codon_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     if let Some(more) = more_codons(d)? {
         out.push(format!("    ... {more} more in the codon table"));
     }
-    out.push(format!("  ({SAME_CODON_NOTE})"));
     Ok(out)
 }
 
@@ -192,6 +226,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     if d.has("same_codon") {
         w.extend(codon_text(&d)?);
+        if codons_read(&d)? {
+            w.push(format!("  ({SAME_CODON_NOTE})"));
+        }
     }
     w.push(String::new());
     Ok(w)
@@ -245,11 +282,7 @@ fn codon_html(d: &D<'_>) -> Result<Vec<Line>, Malformed> {
         let variants = x.at("variants")?;
         rows.push(vec![
             Cell::Text(codon_gene(x)?),
-            Cell::Text(format!(
-                "{}: {}",
-                x.s("protein")?,
-                effect_words(&x.s("effect")?)
-            )),
+            Cell::Text(format!("{}: {}", x.s("protein")?, effect_words(x)?)),
             Cell::Text(x.s("alone")?),
             Cell::Text(format!("{}, {}", copies_words(x)?, frequency_words(x)?)),
             Cell::Text(variants.text()?),
@@ -258,9 +291,15 @@ fn codon_html(d: &D<'_>) -> Result<Vec<Line>, Malformed> {
     }
     if !rows.is_empty() {
         out.push(Line::Table(Table {
-            head: ["Gene", "Read together", "Each alone", "Where", "Changes"]
-                .map(str::to_owned)
-                .to_vec(),
+            head: [
+                "Gene",
+                "Read together",
+                "Each alone",
+                "Copies and rarity",
+                "Changes",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             rows,
             viewer: true,
             layout: Layout::Indented,
@@ -306,7 +345,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     if d.has("same_codon") {
         body.extend(codon_html(&d)?);
-        caveats.push(SAME_CODON_NOTE);
+        if codons_read(&d)? {
+            caveats.push(SAME_CODON_NOTE);
+        }
     }
     let card = html::card(
         &sec,

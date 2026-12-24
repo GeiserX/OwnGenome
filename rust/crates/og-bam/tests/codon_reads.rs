@@ -41,9 +41,11 @@ fn vcf(s: &Scratch, gts: [&str; 2]) -> String {
     path
 }
 
-/// A BAM of 60-base reads from position 71: `n` of each (base at 101, base at
-/// 103, base quality).
-fn reads(s: &Scratch, kinds: &[(u8, u8, u8, usize)]) -> String {
+/// (base at 101, base at 103, base quality, how many reads)
+type Kind = (u8, u8, u8, usize);
+
+/// A BAM of 60-base reads from position 71, `n` of each kind.
+fn reads(s: &Scratch, kinds: &[Kind]) -> String {
     let path = s.path("reads.bam");
     let mut header = bam::Header::new();
     header.push_record(HeaderRecord::new(b"HD").push_tag(b"SO", "coordinate"));
@@ -120,9 +122,12 @@ const SEEN: [&str; 6] = [
     "TRANS_READS",
 ];
 
+/// The name of a case, its reads and the cells of [`SEEN`].
+type Case<'a> = (&'a str, &'a [Kind], [&'a str; 6]);
+
 #[test]
 fn the_reads_decide_whether_the_codon_is_a_stop() {
-    let cases: [(&str, &[(u8, u8, u8, usize)], [&str; 6]); 4] = [
+    let cases: [Case; 4] = [
         // Twelve reads with both changes and twelve with neither, which say cis too.
         (
             "cis",
@@ -203,18 +208,130 @@ fn without_a_bam_two_hets_are_unknown_with_the_reason() {
     );
 }
 
+/// The VCF's own CSQ, without its Codons field.
+fn drop_codons(path: &str) {
+    let old = fs::read_to_string(path).unwrap();
+    assert!(old.contains("|Codons|"));
+    fs::write(path, old.replace("|Codons|", "|Other|")).unwrap();
+}
+
 #[test]
-fn a_csq_without_codons_gives_a_note_and_no_table() {
+fn a_csq_without_codons_replaces_the_table_of_an_earlier_run() {
     let s = Scratch::new("nocodons");
-    let path = vcf(&s, ["0/1", "0/1"]);
-    let old = fs::read_to_string(&path)
-        .unwrap()
-        .replace("|Codons|", "|Other|");
-    fs::write(&path, old).unwrap();
+    let path = vcf(&s, ["1/1", "1/1"]);
+    let (_, _, first) = run(&s, &path, ["--skip", "no BAM"]);
+    let first = first.unwrap();
+    assert!(first.contains("stop_gained"), "{first}");
+    drop_codons(&path);
     let (code, said, table) = run(&s, &path, ["--skip", "no BAM"]);
-    assert_eq!((code, table), (0, None));
+    assert_eq!(code, 0);
     assert!(
         said.starts_with("NOTE: ") && said.contains("no Codons in the CSQ"),
         "{said}"
     );
+    // The reason, then the header of a table, and no row of the earlier run.
+    let header = first.lines().next().unwrap();
+    let want = format!("#unavailable: no Codons in the CSQ\n{header}\n");
+    assert_eq!(table.unwrap(), want);
+    assert!(want.starts_with(og_bam::codon::UNAVAILABLE));
+}
+
+/// A VCF with the fields and no codon to list is a result: only the header.
+#[test]
+fn no_shared_codon_is_a_table_without_rows() {
+    let s = Scratch::new("none");
+    let (code, said, table) = run(&s, &vcf(&s, ["0/1", "0/0"]), ["--skip", "no BAM"]);
+    let table = table.unwrap();
+    assert_eq!((code, table.lines().count()), (0, 1));
+    assert!(
+        table.starts_with("GENE\t") && said.contains(": 0 codons;"),
+        "{said}"
+    );
+}
+
+/// Three SNVs of one codon: rows are the ways to read it, codons are places.
+#[test]
+fn a_codon_with_several_readings_is_counted_once() {
+    let s = Scratch::new("three");
+    let third = "chr1\t102\t.\tG\tA\t50\tPASS\tCSQ=A|missense_variant|G|ENSG1|ENST1|NM_1.1|YES|141|cGt/cAt|0.0001\tGT\tGT3\n";
+    let add = |gts: [&str; 3]| {
+        let path = vcf(&s, [gts[0], gts[1]]);
+        let text = fs::read_to_string(&path).unwrap() + &third.replace("GT3", gts[2]);
+        fs::write(&path, text).unwrap();
+        run(&s, &path, ["--skip", "no BAM"])
+    };
+    let (_, said, table) = add(["0/1"; 3]);
+    assert_eq!(table.unwrap().lines().count(), 1 + 4);
+    assert!(
+        said.contains(": 1 codons; 0 read differently together, 1 would"),
+        "{said}"
+    );
+    // Two on every copy and one on one: both copies are certain.
+    let (_, said, table) = add(["1/1", "0/1", "1/1"]);
+    let table = table.unwrap();
+    let notes: Vec<&str> = table
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').nth(15).unwrap())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "one of them is homozygous, so it is on every copy",
+            "homozygous: on every copy; the other SNV of this codon is not on this one"
+        ]
+    );
+    assert!(
+        said.contains(": 1 codons; 1 read differently together, 0 would"),
+        "{said}"
+    );
+}
+
+/// The first and the last SNV each in trans with the middle one: they share
+/// the other copy, though no read covers both. The row says how it is known.
+#[test]
+fn two_snvs_apart_from_a_third_are_on_one_copy() {
+    let s = Scratch::new("apart");
+    let path = vcf(&s, ["0/1", "0/1"]);
+    let third = "chr1\t102\t.\tG\tA\t50\tPASS\tCSQ=A|missense_variant|G|ENSG1|ENST1|NM_1.1|YES|141|cGt/cAt|0.0001\tGT\t0/1\n";
+    let text = fs::read_to_string(&path).unwrap() + third;
+    let scan = og_vcf::codon::scan(text.as_bytes()).unwrap().unwrap();
+    let verdicts = og_bam::codon::pairs(&scan)
+        .into_iter()
+        .map(|(gene, v1, v2)| {
+            let apart = v1.1 == 102 || v2.1 == 102;
+            og_bam::comphet::Row {
+                gene,
+                v1,
+                v2,
+                phase: if apart { "trans" } else { "unknown" },
+                counts: Some(if apart { (0, 9) } else { (0, 0) }),
+                note: "from the reads".to_owned(),
+            }
+        });
+    let rows = og_bam::codon::rows(&scan, verdicts.collect());
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let cell = |row: usize, name: &str| {
+        let at = og_bam::codon::COLUMNS.iter().position(|c| *c == name);
+        rows[row][at.unwrap()].as_str()
+    };
+    let first = [
+        "CODON_TOGETHER",
+        "EFFECT",
+        "PHASE",
+        "CIS_READS",
+        "PHASE_NOTE",
+    ];
+    assert_eq!(
+        first.map(|c| cell(0, c)),
+        [
+            "TGA",
+            "stop_gained",
+            "cis",
+            ".",
+            "each is on another copy than a third SNV of this codon, so they share one"
+        ]
+    );
+    let second = ["EFFECT", "PHASE", "TRANS_READS"];
+    assert_eq!(second.map(|c| cell(1, c)), ["as_alone", "trans", "9"]);
 }

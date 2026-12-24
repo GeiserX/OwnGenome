@@ -10,12 +10,16 @@
 //! the row says `unknown`: the codon applies only if the SNVs share a copy.
 //!
 //! The VEP annotation of each record is not changed.
+//!
+//! A VCF without the fields this reads still gives a file, with
+//! [`UNAVAILABLE`] and the reason on its first line and no rows, so the table
+//! of an earlier run never stands for this one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 
 use og_io::AtomicFile;
-use og_vcf::codon::{Group, Phase, Reading, Scan, scan};
+use og_vcf::codon::{Copies, Group, Phase, Reading, Scan, scan};
 
 use crate::args::Args;
 use crate::comphet::{self, PROVENANCE_COLUMN, Pair, Reads, Var};
@@ -42,6 +46,11 @@ pub const COLUMNS: [&str; 18] = [
     "LOWEST_AF",
     "FREQ_TIER",
 ];
+
+/// The start of the first line of a file that holds no result; the reason
+/// follows. A file without it is a table, and one without rows says that no
+/// codon holds two SNVs.
+pub const UNAVAILABLE: &str = "#unavailable: ";
 
 /// The population frequency below which a variant is rare, as
 /// `og vcf csq-rank` has it.
@@ -76,7 +85,8 @@ pub fn pairs(s: &Scan) -> Vec<Pair> {
 }
 
 /// The rare tier of the codon: a copy with every change is at most as common
-/// as the rarest of them.
+/// as the rarest of them. That is an upper bound: `common` says that each
+/// change is common alone, and the copy with all of them can still be rare.
 fn tier(s: &Scan, afs: &[Option<f64>]) -> &'static str {
     let lowest = afs.iter().flatten().copied().fold(f64::INFINITY, f64::min);
     if !s.has_frequency {
@@ -107,6 +117,11 @@ fn cells(s: &Scan, g: &Group, r: &Reading, verdicts: &Verdicts) -> [String; 18] 
         .filter_map(|(a, b)| verdicts.get(&key(var(s, g, a), var(s, g, b))))
         .filter(|v| v.phase == r.phase.as_str())
         .min_by_key(|v| v.counts.map_or(0, |(c, t)| c + t));
+    let hets = r
+        .members
+        .iter()
+        .filter(|&&m| s.snvs[g.members[m].snv].copies == Copies::One)
+        .count();
     let count = |f: fn((u64, u64)) -> u64| {
         read.and_then(|v| v.counts)
             .map_or(".".to_owned(), |c| f(c).to_string())
@@ -114,6 +129,12 @@ fn cells(s: &Scan, g: &Group, r: &Reading, verdicts: &Verdicts) -> [String; 18] 
     let note = match (read, r.phase) {
         (Some(v), _) => v.note.clone(),
         (None, Phase::Cis) if r.every_copy => "homozygous: on every copy".to_owned(),
+        (None, Phase::Cis) if hets == 0 => {
+            "homozygous: on every copy; the other SNV of this codon is not on this one".to_owned()
+        }
+        (None, Phase::Cis) if hets == r.members.len() => {
+            "each is on another copy than a third SNV of this codon, so they share one".to_owned()
+        }
         (None, Phase::Cis) => "one of them is homozygous, so it is on every copy".to_owned(),
         (None, Phase::Trans) => "two alternate alleles of one base".to_owned(),
         (None, Phase::Unknown) => {
@@ -178,18 +199,26 @@ pub fn rows(s: &Scan, verdicts: Vec<comphet::Row>) -> Vec<[String; 18]> {
     out
 }
 
-fn write(path: &str, rows: &[[String; 18]], sample: &str) -> Result<(), String> {
+/// The rows, or why there are none to give.
+type Table = Result<Vec<[String; 18]>, String>;
+
+/// Writes the table in one move, over the file of an earlier run.
+fn write(path: &str, table: &Table, sample: &str) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("cannot write {path}: {e}");
     let mut f = AtomicFile::create(path).map_err(fail)?;
+    if let Err(why) = table {
+        writeln!(f, "{UNAVAILABLE}{why}").map_err(fail)?;
+    }
     writeln!(f, "{}\t{PROVENANCE_COLUMN}", COLUMNS.join("\t")).map_err(fail)?;
-    for r in rows {
+    for r in table.iter().flatten() {
         writeln!(f, "{}\t{sample}", r.join("\t")).map_err(fail)?;
     }
     f.commit().map_err(fail)
 }
 
 /// `og comphet codons ARGS`: the exit code; a refused command line is exit 2.
-/// A VCF without the CSQ fields this reads gives a note, no table and exit 0.
+/// A VCF without the CSQ fields this reads gives a note, a file that says so
+/// ([`UNAVAILABLE`]) and exit 0.
 pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     const USAGE: &str = "usage: og comphet codons --vcf VEP_VCF --out OUT --evidence-sample SAMPLE \
                          [--bam BAM] [--skip SKIP]";
@@ -218,16 +247,17 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if bam.is_some() == skip.is_some() {
         return refuse(err, "give --bam or --skip REASON");
     }
-    let run = || -> Result<Result<Vec<[String; 18]>, String>, String> {
+    let run = || -> Result<Table, String> {
         let input = og_io::open(vcf).map_err(|e| format!("{vcf}: {e}"))?;
-        let s = match scan(input).map_err(|e| format!("{vcf}: {e}"))? {
-            Ok(s) => s,
-            Err(why) => return Ok(Err(why)),
+        let table = match scan(input).map_err(|e| format!("{vcf}: {e}"))? {
+            Ok(s) => {
+                let mut reads = bam.map(|b| Reads::open(b, true)).transpose()?;
+                Ok(rows(&s, comphet::phase(pairs(&s), reads.as_mut(), skip)?))
+            }
+            Err(why) => Err(why),
         };
-        let mut reads = bam.map(|b| Reads::open(b, true)).transpose()?;
-        let rows = rows(&s, comphet::phase(pairs(&s), reads.as_mut(), skip)?);
-        write(path, &rows, sample)?;
-        Ok(Ok(rows))
+        write(path, &table, sample)?;
+        Ok(table)
     };
     let rows = match run() {
         Ok(Ok(r)) => r,
@@ -243,18 +273,20 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 2;
         }
     };
-    let changed = |phase: &str| {
-        rows.iter()
-            .filter(|r| r[12] == phase && r[10] != "as_alone")
-            .count()
+    // A codon can have several rows, one for each way to read it.
+    let codons = |keep: &dyn Fn(&[String; 18]) -> bool| -> BTreeSet<(&str, &str)> {
+        let kept = rows.iter().filter(|r| keep(r));
+        kept.map(|r| (r[1].as_str(), r[3].as_str())).collect()
     };
+    let changed = |phase: &str| codons(&|r| r[12] == phase && r[10] != "as_alone");
+    let certain = changed("cis");
     let tail = skip.map_or(String::new(), |s| format!(" ({s})"));
     match writeln!(
         out,
         "SNVs that share a codon: {} codons; {} read differently together, {} would if on one copy (phase unknown){tail}",
-        rows.len(),
-        changed("cis"),
-        changed("unknown"),
+        codons(&|_| true).len(),
+        certain.len(),
+        changed("unknown").difference(&certain).count(),
     ) {
         Ok(()) => 0,
         Err(e) => {

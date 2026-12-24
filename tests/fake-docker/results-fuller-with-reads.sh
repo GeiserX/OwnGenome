@@ -183,16 +183,32 @@ run bam-3
 bam_goes
 T31=$(awk -F'\t' '$3 == "31" && $4 == "COMPHET_PHASE" { sub(/[{]sample[}]/, "sample1", $2); gsub(/[{]sample[}]/, "sample1", $2); print $2 }' "$CONTRACT")
 T31="${G}/${T31}"
+# The other table of step 31: its reads would tell.
+C31="${T31%/*}/sample1_same_codon.tsv"
+[ -s "$C31" ] || fail "bam-3: no ${C31##*/}"
+rm -f "$C31"
 rm -rf "${S}/slivar/previous" "${S}/logs/run_status.tsv"
 printf 'first\n' > "$T31"
 run unknown-1
 grep -qx first "${S}/slivar/previous/${T31##*/}" || fail "unknown-1: the table is not in previous/"
 output_has unknown-1 '^  moved there in this run without knowing if they were made with the reads, .*: step 31$'
-rm -f "${S}/logs/run_status.tsv"
+rm -f "${S}/logs/run_status.tsv" "$C31"
 printf 'second\n' > "$T31"
 run unknown-2
 grep -qx first "${S}/slivar/previous/${T31##*/}" || fail "unknown-2: a table nobody can judge replaced the one in previous/"
 output_lacks unknown-2 'without knowing if'
+
+# Step 31 has two tables from two processes. One that was read from the BAM is
+# kept, also when the other says that there was none.
+bam_comes
+run bam-4
+bam_goes
+rm -rf "${S}/slivar/previous" "${S}/logs/run_status.tsv"
+printf 'h\nG\tchr1\t1\tA\tC\t9\tA\tC\t8\tunknown\t.\t.\tno BAM\n' > "$T31"
+cp "$C31" "${CASE_WORK}/codons"
+run codons-only
+cmp -s "${CASE_WORK}/codons" "${S}/slivar/previous/${C31##*/}" || fail "codons-only: the codons read from the BAM are not in previous/"
+output_lacks codons-only 'without knowing if'
 
 # --- --outdir: the files Nextflow writes over are there, not in the sample's folder
 bam_comes
@@ -229,6 +245,7 @@ for last in own other; do
   dir="${O2}/sample1/slivar" to=(--outdir "$O2") command="run-all.sh sample1 male"
   [ "$last" = own ] || { dir="${S}/slivar" to=() command+=" --outdir ${O2}"; }
   mkdir -p "${dir}/previous"
+  rm -f "${dir}/${C31##*/}" "${dir}/previous/${C31##*/}"
   printf 'nobody can judge\n' > "${dir}/${T31##*/}"; printf 'kept\n' > "${dir}/previous/${T31##*/}"
   printf 'step\t16\tok\nstep\t31\tok\nmeta\tcommand\t%s\n' "$command" > "${S}/logs/run_status.tsv"
   run_in_other "judge-${last}" ${to[@]+"${to[@]}"}

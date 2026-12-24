@@ -120,6 +120,15 @@ static SECONDARY_SPANS: LazyLock<HashMap<&'static str, GeneSpan>> = LazyLock::ne
         .collect()
 });
 
+/// Whether the position lies in a secondary-only gene. Genes overlap, so a
+/// row under another name can hold the variant of one: it is withheld too.
+pub(crate) fn hides_position(chrom: &str, pos: u64) -> bool {
+    let chrom = chrom_key(chrom);
+    SECONDARY_SPANS
+        .values()
+        .any(|gene| chrom.eq_ignore_ascii_case(gene.chrom) && gene.start <= pos && pos <= gene.end)
+}
+
 /// The listed genes that hold this position, each with its span.
 pub(crate) fn gene_spans_at(
     chrom: &str,

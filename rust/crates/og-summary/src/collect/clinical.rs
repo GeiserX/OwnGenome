@@ -10,8 +10,9 @@ use super::acmg::{self, ClinicalVcf};
 use super::model::obj;
 use super::phase::Context;
 use super::text::{self, cell, digits};
-use crate::secondary_findings::{VcfGenes, hides, listed_phenotype};
+use crate::secondary_findings::{VcfGenes, hides, hides_position, listed_phenotype};
 use indexmap::IndexMap;
+use og_bam::codon::UNAVAILABLE;
 use og_bam::comphet::PROVENANCE_COLUMN;
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
@@ -20,7 +21,8 @@ use std::collections::BTreeSet;
 /// The trans pairs the report lists by name; the rest are counted.
 pub const COMPHET_TRANS_SHOWN: usize = 20;
 
-/// The codons with several SNVs the report lists; the rest are counted.
+/// The codons with several SNVs the report lists; the rest are counted. A stop
+/// gained or lost is listed past this number too.
 pub const SAME_CODON_SHOWN: usize = 20;
 
 fn rows_or_note(path: &str) -> Result<Vec<DictRow>, String> {
@@ -300,10 +302,134 @@ fn effect_order(effect: &str) -> Option<usize> {
     .position(|e| *e == effect)
 }
 
+/// The columns of step 31's same-codon table the summary reads.
+const CODON_COLUMNS: [&str; 10] = [
+    "GENE",
+    "TRANSCRIPT",
+    "PROTEIN_POSITION",
+    "VARIANTS",
+    "PROTEIN_ALONE",
+    "PROTEIN_TOGETHER",
+    "EFFECT",
+    "COPIES",
+    "PHASE",
+    "FREQ_TIER",
+];
+
+/// One checked row of that table.
+struct CodonRow<'a> {
+    /// The cells of [`CODON_COLUMNS`].
+    cells: [&'a str; CODON_COLUMNS.len()],
+    /// The sample the row names, `None` in a table without that column.
+    sample: Option<&'a str>,
+    /// The contig and position of each SNV.
+    loci: Vec<(&'a str, u64)>,
+}
+
+impl<'a> CodonRow<'a> {
+    fn get(&self, column: &str) -> &'a str {
+        let i = CODON_COLUMNS.iter().position(|c| *c == column);
+        self.cells[i.expect("a column of the table")]
+    }
+
+    /// The phase, which holds only for the reads of the sample itself.
+    fn phase(&self) -> &'a str {
+        if self.sample.is_some() {
+            self.get("PHASE")
+        } else {
+            "unknown"
+        }
+    }
+
+    /// Where the codon is: a codon can have several rows.
+    fn codon(&self) -> (&'a str, &'a str) {
+        (self.get("TRANSCRIPT"), self.get("PROTEIN_POSITION"))
+    }
+
+    fn hidden(&self) -> bool {
+        hides(self.get("GENE")) || self.loci.iter().any(|(c, p)| hides_position(c, *p))
+    }
+}
+
+/// `chr1:101 C>T + chr1:103 T>A` as places; `None` for anything else.
+fn codon_loci(variants: &str) -> Option<Vec<(&str, u64)>> {
+    let base = |b: &str| matches!(b, "A" | "C" | "G" | "T");
+    let loci: Vec<_> = variants
+        .split(" + ")
+        .map(|v| {
+            let (place, change) = v.split_once(' ')?;
+            let (chrom, pos) = place.rsplit_once(':')?;
+            let (r, a) = change.split_once('>')?;
+            let pos = pos.parse().ok().filter(|&p: &u64| p > 0)?;
+            (!chrom.is_empty() && base(r) && base(a)).then_some((chrom, pos))
+        })
+        .collect::<Option<_>>()?;
+    (loci.len() > 1).then_some(loci)
+}
+
+/// The rows of the table, or why it says nothing: og's own reason, or what is
+/// wrong with it. One bad row is enough, because a table that is not as og
+/// writes it can hide a finding, or show one of a gene the user opted out of.
+fn codon_rows(lines: &[String]) -> Result<Vec<CodonRow<'_>>, String> {
+    let mut lines = lines.iter().map(String::as_str);
+    let header = lines.next().unwrap_or("");
+    if let Some(why) = header.strip_prefix(UNAVAILABLE) {
+        return Err(why.to_owned());
+    }
+    let header: Vec<&str> = header.split('\t').collect();
+    let find = |name: &str| {
+        let mut at = (0..header.len()).filter(|&i| header[i] == name);
+        at.next().filter(|_| at.next().is_none())
+    };
+    let mut at = [0; CODON_COLUMNS.len()];
+    for (i, name) in CODON_COLUMNS.iter().enumerate() {
+        at[i] = find(name).ok_or_else(|| format!("damaged table: no single {name} column"))?;
+    }
+    let sample = find(PROVENANCE_COLUMN);
+    if sample.is_none() && header.contains(&PROVENANCE_COLUMN) {
+        return Err(format!("damaged table: two {PROVENANCE_COLUMN} columns"));
+    }
+    let mut out = Vec::new();
+    for (n, line) in lines.enumerate() {
+        let row: Vec<&str> = line.split('\t').collect();
+        let bad = |what: &str| format!("damaged table: line {} has {what}", n + 2);
+        if row.len() != header.len() {
+            return Err(bad("another number of cells than the header"));
+        }
+        let row = CodonRow {
+            cells: at.map(|i| row[i]),
+            sample: sample.map(|i| row[i]),
+            loci: codon_loci(row[at[3]]).ok_or_else(|| bad("no list of variants"))?,
+        };
+        let effect = row.get("EFFECT");
+        let known = match (row.get("PHASE"), row.get("COPIES")) {
+            ("cis", "one" | "every") | ("unknown", ".") => {
+                effect == "as_alone" || effect_order(effect).is_some()
+            }
+            // On two copies there is no shared codon.
+            ("trans", ".") => effect == "as_alone",
+            _ => false,
+        };
+        if !known {
+            return Err(bad("an unknown effect, phase or number of copies"));
+        }
+        if !matches!(row.get("FREQ_TIER"), "rare" | "common" | "unknown" | "none") {
+            return Err(bad("an unknown frequency tier"));
+        }
+        let place = row.get("PROTEIN_POSITION").parse::<u64>();
+        if row.get("TRANSCRIPT").is_empty() || !place.is_ok_and(|p| p > 0) {
+            return Err(bad("no codon"));
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
 /// Step 31's table of the codons with two or more SNVs: how many read
-/// differently on one copy than VEP says of each SNV, how many would if their
-/// unknown phase were cis, and those of them no change makes common. A run
-/// from before the table adds none of these keys.
+/// differently on one copy than VEP says of each SNV, how many more would if
+/// their unknown phase were cis, and the ways to read them. A row of another
+/// sample is never this sample's. A run from before the table adds none of
+/// these keys; a table that says nothing adds the reason alone.
 fn same_codon(
     path: &str,
     sample: &str,
@@ -314,58 +440,78 @@ fn same_codon(
     if !index.is_file(path) {
         return Ok(());
     }
-    let rows = visible_rows(path, &["GENE"], hide)?;
-    // The phase of another sample's reads, or of older checks, says nothing.
-    let phase = |r: &DictRow| match cell(r, "PHASE") {
-        Some(p @ ("cis" | "trans")) if cell(r, PROVENANCE_COLUMN) == Some(sample) => p.to_owned(),
-        _ => "unknown".to_owned(),
+    let lines = text::lines(path).map_err(|e| e.note())?;
+    let own = codon_rows(&lines).and_then(|mut rows| {
+        let all = rows.len();
+        rows.retain(|r| r.sample.is_none_or(|s| s == sample));
+        if rows.is_empty() && all > 0 {
+            return Err("the table is of another sample".to_owned());
+        }
+        Ok(rows)
+    });
+    let mut rows = match own {
+        Ok(rows) => rows,
+        Err(why) => {
+            m.insert("same_codon".into(), obj([("unavailable", Value::Str(why))]));
+            return Ok(());
+        }
     };
-    let mut differ: Vec<(usize, String, &DictRow)> = rows
+    if hide {
+        rows.retain(|r| !r.hidden());
+    }
+    let mut differ: Vec<(bool, usize, &CodonRow)> = rows
         .iter()
-        .filter_map(|r| Some((effect_order(cell(r, "EFFECT")?)?, phase(r), r)))
-        .filter(|(_, p, _)| p != "trans")
+        .filter_map(|r| Some((r.phase() != "cis", effect_order(r.get("EFFECT"))?, r)))
         .collect();
-    let in_phase = |p: &str| differ.iter().filter(|(_, q, _)| q == p).count();
+    let codons = |open: bool| -> BTreeSet<_> {
+        let of = differ.iter().filter(|(o, ..)| *o == open);
+        of.map(|(.., r)| r.codon()).collect()
+    };
+    let (certain, open) = (codons(false), codons(true));
+    let all: BTreeSet<_> = rows.iter().map(CodonRow::codon).collect();
     m.insert(
         "same_codon".into(),
         obj([
-            ("codons", int(rows.len())),
-            ("changed", int(in_phase("cis"))),
-            ("changed_if_cis", int(in_phase("unknown"))),
+            ("codons", int(all.len())),
+            ("changed", int(certain.len())),
+            ("changed_if_cis", int(open.difference(&certain).count())),
         ]),
     );
+    // The frequency of the rarest SNV is only the most the codon can have, so
+    // it never hides a stop gained or lost.
+    let is_stop = |effect: usize| effect < 2;
     let all = differ.len();
-    differ.retain(|(.., r)| cell(r, "FREQ_TIER") != Some("common"));
+    differ.retain(|(_, effect, r)| is_stop(*effect) || r.get("FREQ_TIER") != "common");
     m.insert("same_codon_common".into(), int(all - differ.len()));
-    // Stable: rows of one effect and phase stay in the order of the genome.
-    differ.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    m.insert(
-        "same_codon_more".into(),
-        int(differ.len().saturating_sub(SAME_CODON_SHOWN)),
-    );
-    let shown = differ
+    // Stable: rows of one phase and effect stay in the order of the genome.
+    differ.sort_by_key(|(open, effect, _)| (*open, *effect));
+    let all = differ.len();
+    let shown: Vec<Value> = differ
         .iter()
-        .take(SAME_CODON_SHOWN)
-        .map(|(_, phase, r)| {
-            let of = |k: &str| Value::Str(cell(r, k).unwrap_or(".").to_owned());
-            let gene = cell(r, "GENE").unwrap_or(".");
+        .enumerate()
+        .filter(|(i, (_, effect, _))| *i < SAME_CODON_SHOWN || is_stop(*effect))
+        .map(|(_, (.., r))| {
+            let of = |k: &str| Value::Str(r.get(k).to_owned());
+            // The phase right after the effect: a reader that takes the first
+            // cells of a row must not take the effect for a fact without it.
             let mut row = IndexMap::from([
                 ("gene", of("GENE")),
                 ("transcript", of("TRANSCRIPT")),
                 ("protein", of("PROTEIN_TOGETHER")),
-                ("alone", of("PROTEIN_ALONE")),
                 ("effect", of("EFFECT")),
+                ("phase", Value::Str(r.phase().to_owned())),
+                ("alone", of("PROTEIN_ALONE")),
                 ("variants", of("VARIANTS")),
-                ("phase", Value::Str(phase.clone())),
                 ("copies", of("COPIES")),
                 ("frequency", of("FREQ_TIER")),
             ]);
-            if !hide && listed_phenotype(gene).is_some() {
+            if !hide && listed_phenotype(r.get("GENE")).is_some() {
                 row.insert("acmg_sf", Value::Bool(true));
             }
             obj(row)
         })
         .collect();
+    m.insert("same_codon_more".into(), int(all - shown.len()));
     m.insert("same_codon_shown".into(), Value::Array(shown));
     Ok(())
 }

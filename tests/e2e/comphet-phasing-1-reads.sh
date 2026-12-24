@@ -124,7 +124,8 @@ check_eq "COMPHET_PHASE without a BAM: every pair unknown, with the reason" \
 # --- the SNVs that share a codon: step 31 and Nextflow CODON_PHASE ------------
 # The fixture's CSQ has no Codons field, as a VEP output made without it.
 check "step 31 on CHPH: no Codons in the CSQ, so a notice" has 'NOTE: SNVs that share a codon were not read together: no Codons' "$LOG"
-check_eq "step 31 on CHPH: and no table" "$(ls "${GENOME_DIR}/CHPH/slivar/" 2>/dev/null | grep -c same_codon)" 0
+check_eq "step 31 on CHPH: and a table that says so, with no row" \
+  "$(cut -f 1 "${GENOME_DIR}/CHPH/slivar/CHPH_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons in the CSQ\nGENE'
 
 # CODN: CGT (Arg) at 1001 to 1003 with C>T (Cys alone) and T>A (Arg alone), and the
 # same at 3001 to 3003: TGA, a stop, where one copy has both. The reads show both
@@ -177,6 +178,9 @@ workflow {
         [[id: 'NOCODONS'], file('${V}'), [], []]))
 }
 NF
+# The table of an earlier run of that sample, which this run has to replace.
+mkdir -p "${O}/results/NOCODONS/slivar"
+cp "$T" "${O}/results/NOCODONS/slivar/NOCODONS_same_codon.tsv"
 echo "+ nextflow run (CODON_PHASE on CODN, without the BAM, and without Codons)"
 (
   cd "$CASE_TMP" && nextflow run "${NP}/main.nf" -ansi-log false \
@@ -188,6 +192,7 @@ check "CODON_PHASE writes the table step 31 writes, byte for byte" \
 check_eq "CODON_PHASE without a BAM: a stop only if on one copy, with the reason" \
   "$(awk -F'\t' 'NR > 1 {print $11 "|" $13 "|" $16}' "${O}/results/NOBAM/slivar/NOBAM_same_codon.tsv" 2>/dev/null | sort -u)" \
   "stop_gained|unknown|no BAM for this sample in the samplesheet"
-check_eq "CODON_PHASE without Codons in the CSQ: no table" "$(ls "${O}/results/NOCODONS/slivar" 2>/dev/null | wc -l | tr -d ' ')" 0
+check_eq "CODON_PHASE without Codons in the CSQ: the table of the earlier run is replaced by one that says so" \
+  "$(cut -f 1 "${O}/results/NOCODONS/slivar/NOCODONS_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons in the CSQ\nGENE'
 
 finish

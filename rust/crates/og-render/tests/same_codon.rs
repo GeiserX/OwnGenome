@@ -34,10 +34,11 @@ fn both_reports_say_what_the_codon_gives_and_how_sure_the_phase_is() {
     let t = text::report(&s).unwrap();
     for line in [
         "  Codons with two or more changes: 9\n",
-        "  Read differently together / if on one copy (phase unknown): 2 / 1\n",
-        "  Of these common, not listed: 1\n",
+        "  Codons that read differently together: 2\n",
+        "  Codons that would, if the changes share a copy (phase unknown): 1\n",
+        "  Not listed, because each change is common alone: 1\n",
         "    BRCA2 (ACMG list) p.Arg141Ter: new stop, which no change gives alone (alone: p.Arg141Cys + p.Arg141=); one copy, rare; chr1:101 C>T + chr1:103 T>A\n",
-        "    GB       p.Tyr7Ser: no stop, though one change alone gives one (alone: p.Tyr7Ser + p.Tyr7Ter); phase unknown, frequency unknown; chr2:11 A>C + chr2:12 C>A\n",
+        "    GB       p.Tyr7Ser: would be no stop, though one change alone gives one, if both are on one copy (alone: p.Tyr7Ser + p.Tyr7Ter); phase unknown, frequency unknown; chr2:11 A>C + chr2:12 C>A\n",
         "    ... 3 more in the codon table\n",
         "VEP reads each variant alone.",
     ] {
@@ -48,6 +49,8 @@ fn both_reports_say_what_the_codon_gives_and_how_sure_the_phase_is() {
         "p.Arg141Ter: new stop, which no change gives alone",
         "BRCA2 (ACMG list)",
         "one copy, rare",
+        "Copies and rarity",
+        "would be no stop, though one change alone gives one, if both are on one copy",
         "phase unknown, frequency unknown",
         "3 more in the codon table.",
         "chr1:101-103",
@@ -66,4 +69,69 @@ fn a_summary_without_the_codons_says_nothing_of_them() {
         "{t}"
     );
     assert!(!html::report(&s).unwrap().contains("Codons with"));
+}
+
+/// One shown codon with this effect, phase, frequency and changes.
+fn shown(effect: &str, phase: &str, frequency: &str, variants: &str) -> String {
+    let s = summary(&format!(
+        r#", "same_codon": {{"codons": 1, "changed": 1, "changed_if_cis": 0}}, "same_codon_shown": [
+ {{"gene": "GA", "transcript": "ENST1", "protein": "p.X", "alone": "p.Y + p.Z", "effect": "{effect}",
+  "variants": "{variants}", "phase": "{phase}", "copies": "one", "frequency": "{frequency}"}}]"#
+    ));
+    let t = text::report(&s).unwrap();
+    t.lines().find(|l| l.contains("p.X: ")).unwrap().to_owned()
+}
+
+/// What is only possible is never said as a fact, whatever the effect.
+#[test]
+fn a_codon_of_unknown_phase_is_worded_as_a_condition() {
+    let two = "chr1:1 A>C + chr1:2 A>C";
+    for effect in [
+        "stop_gained",
+        "stop_lost",
+        "stop_removed",
+        "stop_loss_removed",
+        "other_amino_acid",
+        "amino_acid_restored",
+    ] {
+        let open = shown(effect, "unknown", "rare", two);
+        assert!(
+            open.contains("p.X: would ") && open.contains(" if both are on one copy"),
+            "{open}"
+        );
+        let sure = shown(effect, "cis", "rare", two);
+        assert!(!sure.contains("would") && !sure.contains(" if "), "{sure}");
+    }
+    let three = format!("{two} + chr1:3 A>C");
+    let open = shown("stop_gained", "unknown", "rare", &three);
+    assert!(
+        open.contains("would be a new stop if all are on one copy"),
+        "{open}"
+    );
+}
+
+/// The frequency is of each change, not of the codon with both.
+#[test]
+fn a_listed_stop_of_common_changes_says_whose_frequency_it_is() {
+    let line = shown("stop_gained", "cis", "common", "chr1:1 A>C + chr1:2 A>C");
+    assert!(
+        line.contains("one copy, each change is common alone;"),
+        "{line}"
+    );
+}
+
+/// A table that could not be made is no table without codons.
+#[test]
+fn an_unavailable_table_says_why_and_counts_nothing() {
+    let s = summary(r#", "same_codon": {"unavailable": "no Codons in the CSQ"}"#);
+    let (t, h) = (text::report(&s).unwrap(), html::report(&s).unwrap());
+    let why = "not read together (no Codons in the CSQ)";
+    assert!(
+        t.contains(&format!("  Codons with two or more changes: {why}\n")),
+        "{t}"
+    );
+    assert!(h.contains(why));
+    for page in [t, h] {
+        assert!(!page.contains("read differently") && !page.contains("VEP reads each variant"));
+    }
 }

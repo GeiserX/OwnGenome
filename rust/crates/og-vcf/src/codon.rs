@@ -299,8 +299,15 @@ impl Group {
     }
 
     /// The codons this genome holds here. `phase` answers for each of
-    /// [`Group::open_pairs`]. A member on every copy joins each reading; two
-    /// changes of the same base are never on one copy.
+    /// [`Group::open_pairs`].
+    ///
+    /// Every way to put the heterozygous members on two copies that fits the
+    /// answers is tried; a member on every copy is on both, and two changes of
+    /// one base are never on one copy. A codon that a copy holds in each of
+    /// these ways is certain (`Cis`), also the one with the homozygous members
+    /// alone; one that a copy holds only in some is `Unknown`. So two members
+    /// in trans with a third are in cis with each other, whatever their own
+    /// reads say. When the answers contradict each other, none of them counts.
     pub fn readings(
         &self,
         snvs: &[Snv],
@@ -314,73 +321,102 @@ impl Group {
             return self.reading(&hom, Phase::Cis, true).into_iter().collect();
         }
         let n = het.len();
-        let mut rel = vec![Phase::Unknown; n * n];
+        let mut said = Vec::new();
         for i in 0..n {
             for j in i + 1..n {
-                let (a, b) = (het[i], het[j]);
-                let p = if self.members[a].at == self.members[b].at {
-                    Phase::Trans
-                } else {
-                    phase(a, b)
-                };
-                rel[i * n + j] = p;
-                rel[j * n + i] = p;
-            }
-        }
-        // The hets joined by a cis verdict, directly or through a third.
-        let mut part: Vec<usize> = (0..n).collect();
-        for i in 0..n {
-            for j in i + 1..n {
-                if rel[i * n + j] == Phase::Cis {
-                    let (from, to) = (part[j], part[i]);
-                    for p in &mut part {
-                        if *p == from {
-                            *p = to;
-                        }
-                    }
+                if self.members[het[i]].at != self.members[het[j]].at {
+                    said.push((i, j, phase(het[i], het[j])));
                 }
             }
         }
-        let mut parts: Vec<Vec<usize>> = Vec::new();
-        for id in 0..n {
-            let of: Vec<usize> = (0..n).filter(|&i| part[i] == id).collect();
-            if !of.is_empty() {
-                parts.push(of);
-            }
-        }
-        let trans = |a: &[usize], b: &[usize]| {
-            a.iter()
-                .any(|&i| b.iter().any(|&j| rel[i * n + j] == Phase::Trans))
-        };
-        let all = |groups: &[&[usize]]| -> Vec<usize> {
+        // A way is a set of bits: bit i puts het i on the second copy. The
+        // first het stays on the first one, since the copies have no names.
+        let apart = |way: u32, i: usize, j: usize| (way >> i ^ way >> j) & 1 == 1;
+        let on = |way: u32, copy: u32| -> Vec<usize> {
             let mut m = hom.clone();
-            m.extend(groups.iter().flat_map(|g| g.iter().map(|&i| het[i])));
+            m.extend((0..n).filter(|i| way >> i & 1 == copy).map(|i| het[i]));
             m.sort_unstable();
             m
         };
-        let mut open = vec![false; parts.len()];
-        let mut out = Vec::new();
-        for i in 0..parts.len() {
-            // Cis with a third, yet trans to each other: the reads contradict.
-            if trans(&parts[i], &parts[i]) {
-                open[i] = true;
-            }
-            for j in i + 1..parts.len() {
-                if !trans(&parts[i], &parts[j]) {
-                    open[i] = true;
-                    open[j] = true;
-                    out.extend(self.reading(&all(&[&parts[i], &parts[j]]), Phase::Unknown, false));
-                } else if hom.is_empty() {
-                    out.extend(self.reading(&all(&[&parts[i], &parts[j]]), Phase::Trans, false));
+        // Three bases on two copies hold six heterozygous SNVs at most.
+        let possible: Vec<u32> = if n > 6 {
+            Vec::new()
+        } else {
+            (0..1 << n)
+                .step_by(2)
+                .filter(|&way| (0..2).all(|copy| self.one_change_a_base(&on(way, copy))))
+                .collect()
+        };
+        let mut ways = possible.clone();
+        ways.retain(|&way| {
+            said.iter().all(|&(i, j, p)| match p {
+                Phase::Cis => !apart(way, i, j),
+                Phase::Trans => apart(way, i, j),
+                Phase::Unknown => true,
+            })
+        });
+        if ways.is_empty() {
+            ways = possible;
+        }
+        let Some(&first) = ways.first() else {
+            // Genotypes that no two copies can hold.
+            return vec![Reading {
+                members: (0..self.members.len()).collect(),
+                phase: Phase::Unknown,
+                every_copy: false,
+                together: None,
+            }];
+        };
+        // Each codon with the number of ways that hold it: a het is on one
+        // copy only, so the two copies of a way always differ.
+        let mut found: Vec<(Vec<usize>, usize)> = Vec::new();
+        for &way in &ways {
+            for copy in 0..2 {
+                let m = on(way, copy);
+                match found.iter_mut().find(|(f, _)| *f == m) {
+                    Some((_, times)) => *times += 1,
+                    None => found.push((m, 1)),
                 }
             }
         }
-        // Without the SNV of unknown phase, an open part is a reading of its own.
-        for (p, open) in parts.iter().zip(open) {
-            let phase = if open { Phase::Unknown } else { Phase::Cis };
-            out.extend(self.reading(&all(&[p]), phase, false));
+        let mut out: Vec<Reading> = found
+            .iter()
+            .filter_map(|(m, times)| {
+                let certain = *times == ways.len();
+                let phase = if certain { Phase::Cis } else { Phase::Unknown };
+                self.reading(m, phase, false)
+            })
+            .collect();
+        // Hets that are surely on different copies, with nothing on both.
+        if hom.is_empty() {
+            let mut done = vec![false; n];
+            for i in 0..n {
+                if done[i] {
+                    continue;
+                }
+                // The hets whose place beside het i is the same in every way.
+                let fixed: Vec<usize> = (i..n)
+                    .filter(|&j| ways.iter().all(|&w| apart(w, i, j) == apart(first, i, j)))
+                    .collect();
+                for &j in &fixed {
+                    done[j] = true;
+                }
+                if fixed.iter().any(|&j| apart(first, i, j)) {
+                    let m: Vec<usize> = fixed.iter().map(|&j| het[j]).collect();
+                    out.extend(self.reading(&m, Phase::Trans, false));
+                }
+            }
         }
         out
+    }
+
+    /// Whether `members` change each base of the codon at most once, so that
+    /// one copy can hold them all.
+    fn one_change_a_base(&self, members: &[usize]) -> bool {
+        let mut at = [false; 3];
+        members
+            .iter()
+            .all(|&m| !std::mem::replace(&mut at[self.members[m].at], true))
     }
 
     fn reading(&self, members: &[usize], phase: Phase, every_copy: bool) -> Option<Reading> {
@@ -391,11 +427,8 @@ impl Group {
             None
         } else {
             // Two changes of one base cannot be read as one codon.
-            let mut at = [false; 3];
-            for &m in members {
-                if std::mem::replace(&mut at[self.members[m].at], true) {
-                    return None;
-                }
+            if !self.one_change_a_base(members) {
+                return None;
             }
             Some((self.with(members), self.effect(members)?))
         };
@@ -418,6 +451,7 @@ struct Fields {
     gene: Option<usize>,
     mane: Option<usize>,
     canonical: Option<usize>,
+    strand: Option<usize>,
 }
 
 /// Field `i` of an entry; empty when the CSQ has no such field.
@@ -462,6 +496,31 @@ fn change(codons: &[u8]) -> Option<([u8; 3], usize, u8)> {
     differ.next().is_none().then_some((ru, at, au[at]))
 }
 
+/// Whether the transcript runs along the genome's forward strand, read from
+/// the alleles: the change of the codon is the record's own REF and ALT there,
+/// and their complements on the reverse strand. `None` when it is neither, or
+/// when VEP's STRAND says otherwise: the entry is not of this change.
+fn forward(alleles: (u8, u8), change: (u8, u8), strand: &[u8]) -> Option<bool> {
+    let complement = |b: u8| match b {
+        b'A' => b'T',
+        b'C' => b'G',
+        b'G' => b'C',
+        _ => b'A',
+    };
+    let forward = if alleles == change {
+        true
+    } else if (complement(alleles.0), complement(alleles.1)) == change {
+        false
+    } else {
+        return None;
+    };
+    match strand {
+        b"1" if !forward => None,
+        b"-1" if forward => None,
+        _ => Some(forward),
+    }
+}
+
 fn string(s: &[u8]) -> String {
     String::from_utf8_lossy(s).into_owned()
 }
@@ -496,6 +555,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             gene: layout.index("Gene"),
             mane: layout.mane,
             canonical: layout.canonical,
+            strand: layout.index("STRAND"),
         },
         (a, b, c, d) => {
             let missing: Vec<&str> = [a, b, c, d].into_iter().filter_map(Result::err).collect();
@@ -504,8 +564,9 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
     };
 
     let mut snvs = Vec::new();
-    // Each codon by gene, transcript and place, in the order first seen.
-    let mut at: HashMap<(String, String, u64), usize> = HashMap::new();
+    // Each codon by contig, gene, transcript, strand and place, in the order
+    // first seen.
+    let mut at: HashMap<(String, String, String, bool, u64), usize> = HashMap::new();
     let mut groups: Vec<Group> = Vec::new();
     while let Some(line) = lines.next_line().map_err(|e| e.to_string())? {
         if line.is_empty() || line.starts_with(b"#") {
@@ -520,6 +581,10 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
         {
             continue;
         }
+        let alleles = (
+            r.ref_()[0].to_ascii_uppercase(),
+            r.alt()[0].to_ascii_uppercase(),
+        );
         let Some(gt) = r.gt(0) else { continue };
         let copies = if gt.alleles.iter().all(|a| *a == Some(1)) {
             Copies::Every
@@ -541,12 +606,17 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             let Some((codon, place, base)) = change(csq_field(e, fields.codons)) else {
                 continue;
             };
-            // `141`, or `141/500` with --total_length.
+            let strand = field(e, fields.strand);
+            let Some(forward) = forward(alleles, (codon[place], base), strand) else {
+                continue;
+            };
+            // `141`, or `141/500` with --total_length. The first is 1.
             let protein = csq_field(e, fields.protein);
             let protein = protein.split(|&c| c == b'/').next().unwrap_or(protein);
             let Some(protein) = std::str::from_utf8(protein)
                 .ok()
                 .and_then(|p| p.parse::<u64>().ok())
+                .filter(|&p| p > 0)
             else {
                 continue;
             };
@@ -557,9 +627,19 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             if entries().any(|o| fields.set(o) < set && fields.gene_key(o) == key) {
                 continue;
             }
+            // Without its transcript an entry names no codon.
             let feature = string(csq_field(e, fields.feature));
+            if feature.is_empty() {
+                continue;
+            }
             let symbol = field(e, fields.symbol);
-            let slot = (string(key), feature.clone(), protein);
+            let slot = (
+                string(r.chrom()),
+                string(key),
+                feature.clone(),
+                forward,
+                protein,
+            );
             let g = *at.entry(slot).or_insert_with(|| {
                 groups.push(Group {
                     gene: string(if symbol.is_empty() { key } else { symbol }),
@@ -572,8 +652,10 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
                 groups.len() - 1
             });
             let g = &mut groups[g];
-            // One reference codon, or the two entries are not one place.
-            if g.codon != codon || g.members.iter().any(|m| m.snv == snv) {
+            // One reference codon, or the two entries are not one place. A
+            // record given twice is one change.
+            let same = |m: &Member| m.snv == snv || (m.at, m.base) == (place, base);
+            if g.codon != codon || g.members.iter().any(same) {
                 continue;
             }
             g.members.push(Member {

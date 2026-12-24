@@ -378,7 +378,8 @@ process COMPHET_PHASE {
     gives one, another amino acid. The reads say which SNVs share a copy, as
     in COMPHET_PHASE; a homozygous SNV is on both. It reads the whole
     annotated VCF, because the partner of a rare SNV can be common or
-    synonymous. A VCF whose CSQ has no Codons field gives no table.
+    synonymous. A VCF whose CSQ has no Codons field gives a file that says so:
+    without one, the table of an earlier run would stay in the results folder.
 
     Equivalent to: scripts/31-slivar.sh, the SNVs that share a codon
 */
@@ -394,7 +395,7 @@ process CODON_PHASE {
     tuple val(meta), path(vcf, stageAs: 'annotated.vcf.gz'), path(bam, stageAs: 'sample.bam'), path(bai, stageAs: 'sample.bam.bai')
 
     output:
-    tuple val(meta), path("${meta.id}_same_codon.tsv"), emit: codons, optional: true
+    tuple val(meta), path("${meta.id}_same_codon.tsv"), emit: codons
     path "versions.yml",                                emit: versions
 
     when:

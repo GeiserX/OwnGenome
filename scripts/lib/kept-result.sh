@@ -210,16 +210,24 @@ _kept_files() {
 # says so, and some files or rows exist only with the reads. Else RECORD, the
 # last run's run_status.tsv, says it when that run did this step.
 made_with_reads() {
-  local step=$1 files=() f
+  local step=$1 files=() f col
   while IFS= read -r f; do files+=("$f"); done < <(_kept_files "$step")
   [ ${#files[@]} -gt 0 ] || { echo unknown; return 0; }
+  # Two processes write the tables of step 31, so one can be from the reads
+  # while the other says that there was no BAM: counted reads say it first.
+  for f in "${files[@]}"; do
+    case "$f" in
+      */*_compound_het_pairs.tsv) col=11 ;;
+      */*_same_codon.tsv) col=14 ;;
+      *) continue ;;
+    esac
+    ! awk -F'\t' -v c="$col" 'NR > 1 && $c ~ /^[0-9]/ { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; }
+  done
   if grep -aqE 'no BAM|_reference_filled' "${files[@]}"; then echo no; return 0; fi
   for f in "${files[@]}"; do
     case "$f" in
       */*_haplocheck.txt | */*_bloodtype_depth.tsv) echo yes; return 0 ;;
       */*_cdna_check.tsv) ! awk -F'\t' 'NR > 1 && $9 != "" && $9 != "not_checked" { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; } ;;
-      */*_compound_het_pairs.tsv) ! awk -F'\t' 'NR > 1 && $11 ~ /^[0-9]/ { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; } ;;
-      */*_same_codon.tsv) ! awk -F'\t' 'NR > 1 && $14 ~ /^[0-9]/ { f = 1 } END { exit !f }' "$f" || { echo yes; return 0; } ;;
     esac
   done
   printf '%s\n' "$2" | awk -F'\t' -v s="$step" '

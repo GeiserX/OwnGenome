@@ -584,7 +584,7 @@ PHASE_CIS=$(awk -F'\t' 'NR > 1 && $10 == "cis"' "$COMPHET_PAIRS_TSV" | wc -l | t
 PHASE_UNKNOWN=$(awk -F'\t' 'NR > 1 && $10 == "unknown"' "$COMPHET_PAIRS_TSV" | wc -l | tr -d ' ')
 
 # The SNVs that share a codon, read together (og comphet codons). A VCF whose
-# CSQ has no Codons field gives a note and no table.
+# CSQ has no Codons field gives a note and a file that says so.
 echo "  Reading the SNVs that share a codon together..."
 if ! run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTDIR")" "$PYPGX_IMAGE" \
   /pgp-bin/og comphet codons --vcf "$CONTAINER_INPUT" --out "${CODON_TSV##*/}" \
@@ -675,9 +675,7 @@ echo "    ${OUTDIR}/${SAMPLE}_prioritized.vcf.gz         (all prioritized varian
 echo "    ${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz       (compound het VCF)"
 echo "    ${OUTDIR}/${SAMPLE}_compound_hets.tsv           (compound het candidates, PHASE column)"
 echo "    ${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv      (each pair: cis, trans or unknown, with the reads)"
-if [ -f "$CODON_TSV" ]; then
 echo "    ${OUTDIR}/${SAMPLE}_same_codon.tsv              (SNVs that share a codon, read together)"
-fi
 echo "    ${OUTDIR}/${SAMPLE}_slivar_summary.tsv          (summary + gene constraint)"
 echo "    ${OUTDIR}/${SAMPLE}_rare_high.vcf.gz            (HIGH impact tier)"
 echo "    ${OUTDIR}/${SAMPLE}_rare_moderate_del.vcf.gz    (MODERATE + deleterious)"

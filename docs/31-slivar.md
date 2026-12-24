@@ -97,22 +97,33 @@ VEP annotates each record alone, against the reference codon. When two SNVs of o
 | `amino_acid_restored` | The reference amino acid, though one SNV alone changes it |
 | `as_alone` | What one of the SNVs gives alone, or, in trans, no shared codon at all |
 
-For example, `CGT` (Arg) with `C>T` in its first base reads as Cys and with `T>A` in its third base as Arg still; with both it is `TGA`, a stop. In gnomAD 2.1 about 60% of the SNV pairs within one codon gave a protein change that neither SNV gives alone, and a person had on average 55 altered codons, 4.4 stops that were none and 0.06 new stops (Wang et al., Nat Commun 2020, PMID 32461613).
+For example, `CGT` (Arg) with `C>T` in its first base reads as Cys and with `T>A` in its third base as Arg still; with both it is `TGA`, a stop. A stop ends the protein there and cuts it short, so a new one often breaks that copy of the gene. In gnomAD 2.1 about 60% of the SNV pairs within one codon gave a protein change that neither SNV gives alone, and a person had on average 55 altered codons, 4.4 stops that were none and 0.06 new stops (Wang et al., Nat Commun 2020, PMID 32461613).
 
 `og comphet codons` lists each codon with two or more called SNVs. It reads the whole annotated VCF, not the tiers above, because the partner of a rare SNV can be common or synonymous. Only calls with FILTER `PASS` or `.` count. The codon comes from VEP's `Codons` field, on the MANE Select transcript, else the canonical one, else any, as in tier 1; a codon split over two exons is read like any other. A homozygous or hemizygous SNV is on every copy, so it needs no reads. Two heterozygous SNVs are phased from the reads with the rules above. Without a verdict the row says `unknown`, and its codon holds only if the SNVs share a copy.
 
-The step writes `${SAMPLE}_same_codon.tsv`: GENE, TRANSCRIPT, TRANSCRIPT_SET, PROTEIN_POSITION, VARIANTS, GENOTYPES, CODON_REF, PROTEIN_ALONE (each SNV alone, in the order of VARIANTS), CODON_TOGETHER, PROTEIN_TOGETHER, EFFECT, COPIES (`one` or `every`), PHASE, CIS_READS, TRANS_READS, PHASE_NOTE, LOWEST_AF, FREQ_TIER. Codons are in the direction of the transcript. LOWEST_AF is the highest population frequency of the rarest SNV: a copy with all of them is at most as common. FREQ_TIER is `rare` when that is below 1%, `unknown` when an SNV has no frequency, else `common`; `none` when VEP wrote no frequency field. The last column, `PGP_READ_PHASE_V2`, holds the sample name, as in the pairs table.
+Each row is one way to read the codon, so a codon can have several rows. The command tries every way to put the SNVs on the two copies of the gene that fits the genotypes and the reads:
 
-The reports count these codons and list the first 20 that read differently and are not common, stops first. A row in trans is in the table only. A gene of the ACMG list is marked.
+- A codon that one copy holds in every way is certain, and its row says `cis`. When two SNVs are homozygous and a third is heterozygous, each copy gets its row: one with all three changes, one with the two.
+- A codon that a copy holds only in some ways says `unknown`. Three heterozygous SNVs that no read phases give four rows: all three together, and each two.
+- Two SNVs that each lie on the other copy from a third share a copy, so their row says `cis`, also when no read covers both.
+- When the reads contradict each other, none of them counts, and every row says `unknown`.
+
+An entry counts only when it names a transcript and a protein position of 1 or more, when both SNVs are on one contig, and when its codon holds the REF and ALT of the record (or their complements on the reverse strand).
+
+The step writes `${SAMPLE}_same_codon.tsv`: GENE, TRANSCRIPT, TRANSCRIPT_SET, PROTEIN_POSITION, VARIANTS, GENOTYPES, CODON_REF, PROTEIN_ALONE (each SNV alone, in the order of VARIANTS), CODON_TOGETHER, PROTEIN_TOGETHER, EFFECT, COPIES (`one` or `every`), PHASE, CIS_READS, TRANS_READS, PHASE_NOTE, LOWEST_AF, FREQ_TIER. Codons are in the direction of the transcript. LOWEST_AF is the highest population frequency of the rarest SNV: a copy with all of them is at most as common, and can be much rarer. FREQ_TIER is `rare` when that is below 1%, `unknown` when an SNV has no frequency, else `common`: each SNV is common alone. It is `none` when VEP wrote no frequency field. The last column, `PGP_READ_PHASE_V2`, holds the sample name, as in the pairs table.
+
+The reports count these codons and list the rows that read differently: the certain ones first, then the ones of unknown phase, stops first in each. The text of a row of unknown phase says "would be ... if both are on one copy". A row whose SNVs are each common alone is counted and not listed, unless it gains or loses a stop. After 20 rows only stops gained or lost are still listed; the rest are counted. A row in trans is in the table only. A gene of the ACMG list is marked. When secondary findings are off, a codon is left out when its gene is on the ACMG list only, and also when one of its SNVs lies inside such a gene but the row names another gene that overlaps it.
+
+The reports read only a table that is whole and of this sample. A row that names another sample is left out. A damaged table is reported as "not read together", with the reason, and none of its rows are shown.
 
 What it does not do:
 
 - It changes no VEP annotation. Steps 6, 17, 23 and 30, the tiers above and the secondary findings still read each record alone, so a stop that `stop_removed` names still shows as HIGH there, and a `stop_gained` codon does not. Read this list beside them.
 - Indels are left out. Two frameshifts that restore the reading frame, or an indel next to an SNV, need the transcript's sequence, which the VCF does not hold.
 - Codons of the mitochondrial genome are left out (another genetic code). A changed start codon, or a natural stop that an SNV alone removes too, is `as_alone`: it is lost either way. A `TGA` that VEP reads as selenocysteine, not as the stop, is left out.
-- It does not grade the result. Look at the reads (the Viewer links) and confirm a finding with a clinical test. ClinVar, REVEL, AlphaMissense and CADD values of the single SNVs do not describe the codon with both.
+- It does not grade the result. Each row is a prediction from the DNA alone. Many rows can come from genes that short reads map badly: HLA genes, mucins and families of near-identical genes. There, reads of one gene can land on its sibling, and two false SNVs side by side look like one new codon. Look at the reads (the Viewer links) and confirm a finding with a clinical test. ClinVar, REVEL, AlphaMissense and CADD values of the single SNVs do not describe the codon with both.
 
-A VCF whose CSQ has no `Codons` field, as from a VEP run without it, gives a notice and no table. In a Nextflow run the `CODON_PHASE` process does the same on the VEP or vcfanno VCF and the sample's BAM, and `HTML_REPORT` gets the table.
+A VCF whose CSQ has no `Codons` field, as from a VEP run without it, gives a notice and a file without rows. Its first line is `#unavailable: ` with the reason, so the table of an earlier run never stands for this one, and the reports say "not read together" instead of 0. In a Nextflow run the `CODON_PHASE` process does the same on the VEP or vcfanno VCF and the sample's BAM, and `HTML_REPORT` gets the table.
 
 ## Gene Constraint Enrichment
 

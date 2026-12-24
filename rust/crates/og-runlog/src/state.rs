@@ -150,8 +150,8 @@ pub(crate) fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
 
 /// Pairs `(first, next)` of one step's processes where a task of `next`
 /// always follows once a task of `first` has ended well: `next` reads
-/// `first`'s output, and nothing in main.nf or workflows/*.nf can leave it
-/// out after that. A trace has a row only for a task that has ended, so
+/// `first`'s output, or, as CODON_PHASE, the VCF that `first` reads too, and
+/// nothing in main.nf or workflows/*.nf can leave it out after that. A trace has a row only for a task that has ended, so
 /// while `next` waits or runs, the trace shows `first` alone; these pairs
 /// keep such a step from reading done before its last process ends. They
 /// apply when the run's tasks come from the trace alone: weblog messages
@@ -180,6 +180,7 @@ pub const FOLLOWS: &[(&str, &str)] = &[
     ("VCFANNO", "VCFANNO_INDEX"),
     ("SLIVAR_PRIORITIZE", "SLIVAR"),
     ("SLIVAR", "COMPHET_PHASE"),
+    ("SLIVAR_PRIORITIZE", "CODON_PHASE"),
     ("SOMALIER", "SOMALIER_RELATE"),
     ("PARAPHASE_CHECK", "PARAPHASE"),
     ("PARAPHASE", "PARAPHASE_REPORT"),
@@ -818,6 +819,32 @@ mod tests {
         let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
         assert_eq!(states(&st), ["done", "not finished"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Step 31 reads the codons from the annotated VCF, beside the tiers: the
+    /// other three processes can be done while CODON_PHASE still runs.
+    #[test]
+    fn slivar_is_not_done_before_its_codons_are_read() {
+        let procs = [
+            "SLIVAR_PRIORITIZE",
+            "SLIVAR",
+            "COMPHET_PHASE",
+            "CODON_PHASE",
+        ];
+        let steps = [step("31", &procs, None)];
+        let mut status = RunStatus::default();
+        status.steps.insert("31".into(), "planned".into());
+        let done = |i: usize| task(&i.to_string(), procs[i], "COMPLETED", Some(150.0));
+        let mut inp = Inputs {
+            status: Some(&status),
+            trace_tasks: (0..3).map(done).collect(),
+            ..Inputs::default()
+        };
+        let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+        assert_eq!(states(&st), ["running"]);
+        inp.trace_tasks.push(done(3));
+        let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+        assert_eq!(states(&st), ["done"]);
     }
 
     /// Each pair of [`FOLLOWS`] names two processes of one step in
