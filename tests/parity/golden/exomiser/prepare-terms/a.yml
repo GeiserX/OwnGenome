@@ -92,7 +92,8 @@
     "outputFormats": [
       "TSV_VARIANT",
       "TSV_GENE",
-      "HTML"
+      "HTML",
+      "JSON"
     ]
   }
 }

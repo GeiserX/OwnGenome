@@ -40,7 +40,7 @@
 # Output: exomiser/<sample>_exomiser_top.tsv   the top 10 ranks, one row per variant
 #         exomiser/<sample>_exomiser.txt       the same in words
 #         exomiser/<sample>_exomiser_terms.tsv the terms searched, with their names
-#         exomiser/<sample>_exomiser.{variants.tsv,genes.tsv,html}  Exomiser's own files (top 50 genes)
+#         exomiser/<sample>_exomiser.{variants.tsv,genes.tsv,html,jsonl}  Exomiser's own files (top 50 genes)
 set -euo pipefail
 
 SAMPLE=${1:?Usage: HPO=HP:0001250,... $0 <sample_name>}
@@ -161,11 +161,13 @@ run_in --cpus "$THREADS" --memory "${MEM}g" --entrypoint /usr/local/bin/exomiser
   -e JAVA_OPTS="$EXOMISER_XMX" -e EXOMISER_DATA_DIRECTORY="$(cpath "$DATA")" \
   -e "EXOMISER_$(echo "$ASSEMBLY" | tr "[:lower:]" "[:upper:]")_DATA_VERSION=${VERSION}" -e EXOMISER_PHENOTYPE_DATA_VERSION="$VERSION" \
   "$EXOMISER_IMAGE" analyse --analysis "${O}/${SAMPLE}_analysis.yml"
-[ -f "${P}.variants.tsv" ] || { echo "ERROR: Exomiser wrote no ${P}.variants.tsv" >&2; exit 1; }
+for f in "${P}.variants.tsv" "${P}.jsonl"; do
+  [ -f "$f" ] || { echo "ERROR: Exomiser wrote no ${f}" >&2; exit 1; }
+done
 echo "[3/3] The top genes in words..."
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 1g "$OG_IMAGE" \
   /pgp-bin/og exomiser report --sample "$SAMPLE" --variants "${O}/${SAMPLE}_exomiser.variants.tsv" \
-    --terms "$(cpath "${P}_terms.tsv")" --out "$(cpath "${P}_top.tsv")" --text "$(cpath "${P}.txt")"
+    --json "${O}/${SAMPLE}_exomiser.jsonl" --terms "$(cpath "${P}_terms.tsv")" --out "$(cpath "${P}_top.tsv")" --text "$(cpath "${P}.txt")"
 
 echo ""
 echo "Top genes: ${P}_top.tsv"

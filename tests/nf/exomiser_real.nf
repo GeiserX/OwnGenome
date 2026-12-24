@@ -31,6 +31,6 @@ workflow {
         EXOMISER.out.variants.join(EXOMISER_PREPARE.out.terms)
             .join(EXOMISER_PREPARE.out.ped, remainder: true)
             .filter { row -> row[1] != null }   // a PED alone: EXOMISER failed and was ignored
-            .map { m, variants, terms, ped -> [m, variants, terms, ped ?: []] }
+            .map { m, variants, json, terms, ped -> [m, variants, json, terms, ped ?: []] }
     )
 }

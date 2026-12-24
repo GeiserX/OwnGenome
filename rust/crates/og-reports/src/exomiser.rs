@@ -8,7 +8,7 @@
 //!                     [--pedigree pedigree.tsv --ped S_exomiser.ped
 //!                      --affected a,b --unaffected c,d]
 //! og exomiser report  --sample S --variants S_exomiser.variants.tsv
-//!                     --terms S_exomiser_terms.tsv
+//!                     [--json S_exomiser.jsonl] --terms S_exomiser_terms.tsv
 //!                     --out S_exomiser_top.tsv --text S_exomiser.txt [--top 10]
 //! ```
 //!
@@ -25,7 +25,9 @@
 //! `report` writes the top `--top` ranks (a gene under one mode of
 //! inheritance is one rank) with each variant that contributes to the
 //! gene's score, in a table and in words. In a family run the PED beside
-//! the variants names each member's genotype.
+//! the variants names each member's genotype. With `--json`, Exomiser's JSON
+//! output of the same run, the linked disease is the same on every run: see
+//! `read_tied`.
 //!
 //! What changes on purpose: the summary `report` prints on stdout is the
 //! "Symptoms searched" line and one line per rank kept; the Python counted
@@ -551,7 +553,10 @@ pub fn prepare(a: &Prepare<'_>) -> Result<String, Error> {
                 ("numGenes", Value::Int(OUTPUT_GENES)),
                 ("outputDirectory", s(a.out_dir)),
                 ("outputFileName", s(&format!("{}_exomiser", a.sample))),
-                ("outputFormats", strs(&["TSV_VARIANT", "TSV_GENE", "HTML"])),
+                (
+                    "outputFormats",
+                    strs(&["TSV_VARIANT", "TSV_GENE", "HTML", "JSON"]),
+                ),
             ]),
         ),
     ]);
@@ -743,6 +748,94 @@ fn read_variants(path: &str) -> Result<Vec<og_tsv::Row>, Error> {
     Ok(rows)
 }
 
+/// A disease's id and name.
+type Disease = (String, String);
+
+/// The diseases tied at the top score, by gene and mode of inheritance.
+type Tied = HashMap<(String, String), Vec<Disease>>;
+
+/// The order the linked disease is chosen in: OMIM ids, then ORPHA ids, then
+/// any other, each by its number.
+fn disease_order(id: &str) -> (u8, &str, u64, &str) {
+    let (source, number) = id.split_once(':').unwrap_or((id, ""));
+    let place = match source {
+        "OMIM" => 0,
+        "ORPHA" => 1,
+        _ => 2,
+    };
+    (place, source, number.parse().unwrap_or(u64::MAX), id)
+}
+
+/// Exomiser's JSON output (JsonResultsWriter, 15.x: one gene per line): the
+/// diseases of each gene that match the terms with the top score, the first
+/// by [`disease_order`] first. Exomiser 15.1.0 sorts a gene's
+/// `compatibleDiseaseMatches` on the score alone and links the first
+/// (AcmgAssignmentCalculator.findTopDiseaseMatch), so which one of the tied
+/// diseases its variants table names changes from run to run.
+fn read_tied(path: &str) -> Result<Tied, Error> {
+    fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
+        match v {
+            Value::Object(m) => m.get(key).unwrap_or(&Value::Null),
+            _ => &Value::Null,
+        }
+    }
+    fn items(v: &Value) -> &[Value] {
+        match v {
+            Value::Array(a) => a,
+            _ => &[],
+        }
+    }
+    fn text(v: &Value) -> &str {
+        match v {
+            Value::Str(s) => s,
+            _ => "",
+        }
+    }
+    let mut out = Tied::new();
+    for (i, line) in crate::lines(path, Utf8::Replace)?.enumerate() {
+        let line = line?;
+        if crate::strip(&line).is_empty() {
+            continue;
+        }
+        let gene = pycompat::json::loads(&line)
+            .map_err(|e| Error(format!("{path} line {} is not JSON: {e}", i + 1)))?;
+        for score in items(field(&gene, "geneScores")) {
+            let moi = match text(field(score, "modeOfInheritance")) {
+                "AUTOSOMAL_DOMINANT" => "AD",
+                "AUTOSOMAL_RECESSIVE" => "AR",
+                "X_DOMINANT" => "XD",
+                "X_RECESSIVE" => "XR",
+                "MITOCHONDRIAL" => "MT",
+                _ => "ANY",
+            };
+            let (mut top, mut tied) = (f64::NEG_INFINITY, Vec::new());
+            for m in items(field(score, "compatibleDiseaseMatches")) {
+                // Exomiser leaves a score of zero out.
+                let points = match field(m, "score") {
+                    Value::Float(x) => *x,
+                    Value::Int(x) => *x as f64,
+                    _ => 0.0,
+                };
+                if points > top {
+                    top = points;
+                    tied.clear();
+                }
+                if points == top {
+                    let model = field(m, "model");
+                    tied.push((
+                        text(field(model, "diseaseId")).to_owned(),
+                        text(field(model, "diseaseName")).to_owned(),
+                    ));
+                }
+            }
+            tied.sort_by(|a, b| disease_order(&a.0).cmp(&disease_order(&b.0)));
+            let gene = text(field(&gene, "geneSymbol")).to_owned();
+            out.insert((gene, moi.to_owned()), tied);
+        }
+    }
+    Ok(out)
+}
+
 /// Whether Exomiser 15.1.0 treats the variant as structural
 /// (VariantDataServiceImpl.isStructural): a symbolic allele, or 50 bp or more
 /// of REF. It then takes the frequency from the best match in its
@@ -775,8 +868,9 @@ fn frequency_text(cell: &str) -> String {
 /// One row of the top table, by [`OUT_HEADER`].
 type TopRow = [String; 16];
 
-/// The contributing variants of the first `top` ranks, in rank order.
-fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
+/// The contributing variants of the first `top` ranks, in rank order. The
+/// disease is the first of `tied`, or Exomiser's own pick without it.
+fn top_rows(rows: &[og_tsv::Row], tied: Option<&Tied>, top: i64) -> Result<Vec<TopRow>, Error> {
     let (mut out, mut ranks) = (Vec::new(), Vec::<i128>::new());
     for r in rows {
         let g = |k: &str| r.get(k).unwrap_or("");
@@ -798,10 +892,22 @@ fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
             }
             ranks.push(rank);
         }
-        let (name, id) = (
+        let (mut name, mut id) = (
             g("EXOMISER_ACMG_DISEASE_NAME"),
             g("EXOMISER_ACMG_DISEASE_ID"),
         );
+        if let Some(tied) = tied.filter(|_| !id.is_empty()) {
+            let (gene, moi) = (g("GENE_SYMBOL"), g("MOI"));
+            let diseases = tied
+                .get(&(gene.to_owned(), moi.to_owned()))
+                .filter(|d| d.iter().any(|d| d.0 == id))
+                .ok_or_else(|| {
+                    Error(format!(
+                        "the variants table links {gene} ({moi}) to {id}, which is not among the best disease matches of Exomiser's JSON: are the two files of the same run?"
+                    ))
+                })?;
+            (id, name) = (&diseases[0].0, &diseases[0].1);
+        }
         let disease = match (name.is_empty(), id.is_empty()) {
             (_, true) => name.to_owned(),
             (false, false) => format!("{name} ({id})"),
@@ -940,6 +1046,8 @@ fn words(
 pub struct Report<'a> {
     pub sample: &'a str,
     pub variants: &'a str,
+    /// Exomiser's JSON output of the same run.
+    pub json: Option<&'a str>,
     pub terms: &'a str,
     pub out: &'a str,
     pub text: &'a str,
@@ -949,7 +1057,8 @@ pub struct Report<'a> {
 /// `og exomiser report`: writes the table and the text; the stdout lines.
 pub fn report(a: &Report<'_>) -> Result<String, Error> {
     let Terms { terms, array } = read_terms(a.terms)?;
-    let rows = top_rows(&read_variants(a.variants)?, a.top)?;
+    let tied = a.json.map(read_tied).transpose()?;
+    let rows = top_rows(&read_variants(a.variants)?, tied.as_ref(), a.top)?;
     let mut tsv = OUT_HEADER.join("\t");
     if array {
         tsv.push('\t');
@@ -1012,10 +1121,11 @@ const PREPARE: Spec = Spec {
 
 const REPORT: Spec = Spec {
     prog: "og exomiser report",
-    usage: "usage: og exomiser report [-h] --sample SAMPLE --variants VARIANTS --terms TERMS --out OUT --text TEXT [--top TOP]\n",
+    usage: "usage: og exomiser report [-h] --sample SAMPLE --variants VARIANTS [--json JSON] --terms TERMS --out OUT --text TEXT [--top TOP]\n",
     options: &[
         "--sample",
         "--variants",
+        "--json",
         "--terms",
         "--out",
         "--text",
@@ -1058,6 +1168,7 @@ pub fn cli(verb: Option<&str>, rest: &[String], out: &mut dyn Write, err: &mut d
             Ok(fail(report(&Report {
                 sample: crate::opt(a, "--sample"),
                 variants: crate::opt(a, "--variants"),
+                json: a.get("--json").filter(|p| !p.is_empty()),
                 terms: crate::opt(a, "--terms"),
                 out: crate::opt(a, "--out"),
                 text: crate::opt(a, "--text"),
@@ -1124,14 +1235,14 @@ mod tests {
                 v(2, "B", "1", 40)
             ),
         );
-        let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
+        let rows = top_rows(&read_variants(&p).unwrap(), None, 10).unwrap();
         assert_eq!(
             rows.iter().map(|r| r[7].as_str()).collect::<Vec<_>>(),
             ["1:10 A>G", "1:20 A>G", "1:40 A>G"]
         );
         assert_eq!(rows[0][14], "PATHOGENIC (2 stars)");
         assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
-        let rows1 = top_rows(&read_variants(&p).unwrap(), 1).unwrap();
+        let rows1 = top_rows(&read_variants(&p).unwrap(), None, 1).unwrap();
         assert_eq!(rows1.len(), 2);
         let (text, ranks) = words(
             &rows,
@@ -1159,7 +1270,7 @@ mod tests {
                 v(1, "A", "1", 20).replace("\tGNOMAD_E_NFE\t0.01\t", "\t\t\t")
             ),
         );
-        let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
+        let rows = top_rows(&read_variants(&p).unwrap(), None, 10).unwrap();
         assert_eq!(rows[0][15], "GNOMAD_E_NFE 0.01%");
         assert_eq!(rows[1][15], "none in the sources searched");
         let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false, "S1");
@@ -1197,7 +1308,7 @@ mod tests {
         let (d, base) = (Dir::new("exo-sv-freq"), "C".repeat(50));
         let read = |line: String| {
             let p = d.put("v.tsv", &format!("{VHEAD}{line}"));
-            let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
+            let rows = top_rows(&read_variants(&p).unwrap(), None, 10).unwrap();
             let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false, "S1");
             (rows[0][15].clone(), text[1].clone())
         };

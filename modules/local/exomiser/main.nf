@@ -115,7 +115,7 @@ process EXOMISER {
     path(exomiser_data)
 
     output:
-    tuple val(meta), path("results/${meta.id}_exomiser.variants.tsv"), emit: variants
+    tuple val(meta), path("results/${meta.id}_exomiser.variants.tsv"), path("results/${meta.id}_exomiser.jsonl"), emit: variants   // the table, and the JSON with every disease match
     path "results/${meta.id}_exomiser.*",                              emit: results
     path "versions.yml",                                               emit: versions
 
@@ -140,6 +140,7 @@ process EXOMISER {
         EXOMISER_${asm}_DATA_VERSION="\$version" EXOMISER_PHENOTYPE_DATA_VERSION="\$version" \\
         exomiser analyse --analysis ${analysis}
     test -f results/${meta.id}_exomiser.variants.tsv
+    test -f results/${meta.id}_exomiser.jsonl
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -151,6 +152,7 @@ process EXOMISER {
     """
     mkdir -p results
     printf '#RANK\\tGENE_SYMBOL\\n' > results/${meta.id}_exomiser.variants.tsv
+    : > results/${meta.id}_exomiser.jsonl
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -168,7 +170,7 @@ process EXOMISER_REPORT {
     publishDir { "${params.outdir}/${meta.id}/exomiser" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
-    tuple val(meta), path(variants), path(terms, stageAs: 'searched_terms.tsv'), path(ped, stageAs: 'members.ped')   // the PED only in the family run
+    tuple val(meta), path(variants), path(json), path(terms, stageAs: 'searched_terms.tsv'), path(ped, stageAs: 'members.ped')   // the PED only in the family run
 
     output:
     tuple val(meta), path("${meta.id}_exomiser_top.tsv"), emit: top
@@ -193,7 +195,7 @@ process EXOMISER_REPORT {
     """
     cp ${terms} ${meta.id}_exomiser_terms.tsv
     if [ -e members.ped ]; then cp members.ped ${meta.id}_exomiser.ped; else : > ${meta.id}_exomiser.ped; fi
-    og exomiser report --sample ${meta.id} --variants ${variants} --terms ${terms} \\
+    og exomiser report --sample ${meta.id} --variants ${variants} --json ${json} --terms ${terms} \\
         --out ${meta.id}_exomiser_top.tsv --text ${meta.id}_exomiser.txt
 
     og_tree=\$(og --tree-hash)
