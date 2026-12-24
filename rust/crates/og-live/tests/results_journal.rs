@@ -3,6 +3,7 @@
 mod util;
 
 use flate2::read::GzDecoder;
+use og_browser::og_or_skip;
 use og_render::{chapters::CHAPTERS, notes};
 use pycompat::json::{Value, dumps, loads};
 use regex::Regex;
@@ -217,17 +218,6 @@ fn live_asset_text_uses_no_all_clear_wording() {
     assert!(checked >= 10);
 }
 
-fn workspace_og() -> Option<PathBuf> {
-    std::env::var_os("OG")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            let exe = std::env::current_exe().unwrap();
-            let og = exe.parent()?.parent()?.join("og");
-            og.is_file().then_some(og)
-        })
-}
-
 fn checked(output: Output) -> Vec<u8> {
     assert!(
         output.status.success(),
@@ -240,9 +230,7 @@ fn checked(output: Output) -> Vec<u8> {
 
 #[test]
 fn demo_results_overviews_and_map_documents_use_no_all_clear_wording() {
-    let Some(og) = workspace_og() else {
-        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "build og in CI");
-        eprintln!("[SKIP] build og to check the demo results and map wording");
+    let Some(og) = og_or_skip("check the demo results and map wording") else {
         return;
     };
     let work = Work::new("wording-demo");

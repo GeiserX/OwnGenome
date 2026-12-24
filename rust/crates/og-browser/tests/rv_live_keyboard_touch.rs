@@ -27,11 +27,14 @@
 //!
 //! Each check was red on main before this change, or on an earlier head of
 //! it for the neighbours' check (the PR says where).
-//! Without Chrome or a built og the test says SKIP, and fails in CI.
+//! Without Chrome the test says SKIP, and fails in CI. Without a built og it
+//! fails (`og_or_skip`).
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -57,31 +60,6 @@ fn num(v: &Value) -> f64 {
         Value::Float(f) => *f,
         _ => f64::NAN,
     }
-}
-
-/// A tool this test needs, or `None` after a `[SKIP]` line; in CI it panics.
-fn need(found: Option<PathBuf>, what: &str) -> Option<PathBuf> {
-    if found.is_some() {
-        return found;
-    }
-    if std::env::var("CI").is_ok_and(|v| v == "true") {
-        panic!("[FAIL] no {what}: CI must build the demo for this check");
-    }
-    println!("[SKIP] no {what} to build the demo");
-    None
-}
-
-/// The og to build the demo with: OG when set and not empty, else the og
-/// beside this test's own folder (target/<profile>/og, which
-/// `cargo test --workspace` builds).
-fn find_og() -> Option<PathBuf> {
-    if let Some(o) = std::env::var_os("OG").filter(|o| !o.is_empty()) {
-        let p = PathBuf::from(o);
-        return p.is_file().then_some(p);
-    }
-    let me = std::env::current_exe().ok()?;
-    let p = me.parent()?.parent()?.join("og");
-    p.is_file().then_some(p)
 }
 
 /// The page's size, as a reader's window; on a phone with touch.
@@ -435,7 +413,7 @@ fn a_keyboard_skips_to_the_results_and_a_finger_hits_the_controls() {
     let Some(chrome) = chrome_or_skip("open the live demo") else {
         return;
     };
-    let Some(og) = need(find_og(), "og (OG, or target/<profile>/og)") else {
+    let Some(og) = og_or_skip("build the live demo") else {
         return;
     };
     // Declared before the server and the browser: dropped after them, also on a panic.

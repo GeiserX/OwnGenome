@@ -17,7 +17,9 @@
 //! tests/test_owngenome_live_family.py; every check whose Python had a
 //! planted mistake runs again on it here and must fail ("[RED] control").
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json::{dumps, loads};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -54,7 +56,7 @@ struct Fixture {
 impl Fixture {
     fn build(label: &str) -> Option<Self> {
         let chrome = chrome_or_skip(label)?;
-        let og = og_binary()?;
+        let og = og_or_skip("build the live demo")?;
         let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), label);
         let site = scratch.path().join("site");
         let work = scratch.path().join("work");
@@ -86,21 +88,6 @@ impl Fixture {
             work,
         })
     }
-}
-
-/// The og binary built beside this test, or `$OG`; None (a skip) when it is
-/// missing outside CI.
-fn og_binary() -> Option<PathBuf> {
-    let og = std::env::var_os("OG").map(PathBuf::from).or_else(|| {
-        let exe = std::env::current_exe().ok()?;
-        Some(exe.parent()?.parent()?.join("og"))
-    })?;
-    if !og.is_file() {
-        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "build og in CI");
-        eprintln!("[SKIP] build og or set OG");
-        return None;
-    }
-    Some(og)
 }
 
 fn call(b: &mut Browser, method: &str, params: &str) -> Value {
@@ -3127,7 +3114,9 @@ fn families_live_page() {
     let Some(chrome) = chrome_or_skip("open the family page") else {
         return;
     };
-    let Some(og) = og_binary() else { return };
+    let Some(og) = og_or_skip("build the live demo") else {
+        return;
+    };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "families-live");
     let root = scratch.path().join("genome");
     copy_tree(

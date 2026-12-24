@@ -10,7 +10,9 @@
 //! fails in CI.
 
 use og_browser::synthetic::{sequence, write_bam, write_fasta, write_vcf};
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json::{Dump, dumps, loads};
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -232,23 +234,6 @@ fn sleep(ms: u64) {
     thread::sleep(Duration::from_millis(ms));
 }
 
-fn og() -> Option<PathBuf> {
-    let path = std::env::var_os("OG").map(PathBuf::from).or_else(|| {
-        let test = std::env::current_exe().ok()?;
-        Some(test.parent()?.parent()?.join("og"))
-    });
-    if path.as_ref().is_some_and(|p| p.is_file()) {
-        return path;
-    }
-    assert_ne!(
-        std::env::var("CI").as_deref(),
-        Ok("true"),
-        "build og or set OG in CI"
-    );
-    println!("[SKIP] build og or set OG");
-    None
-}
-
 /// `n` written as Python's `f"{n:,}"`.
 fn commas(n: usize) -> String {
     let d = n.to_string();
@@ -307,7 +292,7 @@ impl Demo {
     /// Chrome at 1440 x 900 that caches nothing (the controls change files under it).
     fn new(label: &str) -> Option<Demo> {
         let chrome = chrome_or_skip(label)?;
-        let og = og()?;
+        let og = og_or_skip("build the live demo")?;
         let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), label);
         let (site, work) = (scratch.path().join("site"), scratch.path().join("work"));
         let built = Command::new(&og)
@@ -3621,7 +3606,9 @@ fn live_site_genome_viewer() {
     let Some(chrome) = chrome_or_skip("open the live site's genome viewer") else {
         return;
     };
-    let Some(og) = og() else { return };
+    let Some(og) = og_or_skip("build the live demo") else {
+        return;
+    };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "live-viewer");
     let work = scratch.path();
     let gd = work.join("genome");
