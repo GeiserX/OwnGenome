@@ -1263,6 +1263,7 @@ dependencies = [
  "og-clinvar",
  "og-cn",
  "og-io",
+ "og-pedigree",
  "og-pgx",
  "og-runlog",
  "og-steps",

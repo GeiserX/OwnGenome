@@ -573,30 +573,21 @@ impl Verdict {
             }
             return Ok(v);
         }
-        let current = |r: &Row| mark.is_some() && cell(r, run_mark::COLUMN) == mark.as_deref();
-        if !v.pairs.iter().chain(&v.sex).all(current) {
-            v.check = Check::Again;
-            v.pairs.clear();
-            v.sex.clear();
-        } else if v
-            .pairs
-            .iter()
-            .chain(&v.sex)
-            .any(|r| cell(r, "verdict") == Some("mismatch"))
-        {
-            v.check = Check::Refused;
-        } else if no_sex {
-            v.check = Check::Unreadable;
-        } else {
-            v.check = Check::Passed;
-        }
+        let rows = v.pairs.iter().chain(&v.sex);
+        let rows = rows.map(|r| (cell(r, run_mark::COLUMN), cell(r, "verdict")));
+        let refused = mark.and_then(|m| run_mark::refused_rows(&m, rows));
         // No pair, or a report that says the check gave no result: the tables alone are no match.
-        if matches!(v.check, Check::Passed | Check::Unreadable) && (no_result || v.pairs.is_empty())
-        {
-            v.check = Check::Again;
-            v.pairs.clear();
-            v.sex.clear();
-        }
+        let no_result = no_result || v.pairs.is_empty();
+        v.check = match refused {
+            Some(true) => Check::Refused,
+            Some(false) if !no_result && no_sex => Check::Unreadable,
+            Some(false) if !no_result => Check::Passed,
+            _ => {
+                v.pairs.clear();
+                v.sex.clear();
+                Check::Again
+            }
+        };
         Ok(v)
     }
 
@@ -1267,7 +1258,7 @@ pub fn with_candidates(status: &mut Value, given: &HashMap<String, Option<Given>
 pub fn refused_families(root: &Path) -> Vec<People> {
     family_dirs(root)
         .iter()
-        .filter(|(_, d)| Verdict::of(d).is_ok_and(|v| v.check == Check::Refused))
+        .filter(|(_, d)| run_mark::refused(d))
         .filter_map(|(_, d)| members_of(d).ok())
         .collect()
 }

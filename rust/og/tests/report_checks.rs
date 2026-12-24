@@ -1853,6 +1853,29 @@ fn the_blood_group_and_couple_cards() {
             && txt.contains("## Couple Carrier Screen (step 39)"),
         "couple: the text report says the same:\n{txt}"
     );
+    // The check of the couple's family refuses it, then accepts it.
+    let fam = format!("{c}/family");
+    put(
+        &format!("{fam}/members.tsv"),
+        "sample\tsequenced\trun\nP1\tyes\tr\nP2\tyes\tr\n",
+    );
+    let mark = og_io::sha256_file(format!("{fam}/members.tsv")).unwrap();
+    for (verdict, shown) in [("mismatch", false), ("ok", true)] {
+        put(
+            &format!("{fam}/relationships.tsv"),
+            &format!("sample_a\tsample_b\tverdict\trun\nP1\tP2\t{verdict}\t{mark}\n"),
+        );
+        let (txt, html) = reports(&summary_of("P2", &d));
+        for r in [&txt, &html] {
+            assert_eq!(
+                r.contains("1 in 4 inherit both changes"),
+                shown,
+                "{verdict}: {r}"
+            );
+            let why = "run the family check again (step 38, or the pipeline with the pedigree)";
+            assert_eq!(r.contains(why), !shown, "{verdict}: {r}");
+        }
+    }
     std::fs::remove_file(&table).unwrap();
     let (txt, html) = reports(&summary_of("P2", &d));
     assert!(
