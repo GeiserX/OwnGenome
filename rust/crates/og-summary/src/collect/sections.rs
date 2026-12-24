@@ -1109,7 +1109,7 @@ pub fn karyotype(x: Option<f64>, y: Option<f64>) -> Option<&'static str> {
         return None;
     }
     let (rx, ry) = (x.round_ties_even(), y.round_ties_even());
-    if (x - rx).abs() > KARYOTYPE_TOL || (y - ry).abs() > KARYOTYPE_TOL {
+    if !(og_qc::sex_infer::near(x, rx) && og_qc::sex_infer::near(y, ry)) {
         return None;
     }
     KARYOTYPES
@@ -1127,6 +1127,10 @@ pub struct SexCheck {
     pub cn_chrx: String,
     pub cn_chry: String,
     pub karyotype: Option<&'static str>,
+    /// One chrX and a chrY in part of the cells (`og_qc::sex_infer`).
+    pub chry_reduced: bool,
+    /// One chrX and about two chrY, called male (`og_qc::sex_infer`).
+    pub chry_two: bool,
 }
 
 impl SexCheck {
@@ -1208,7 +1212,17 @@ impl SexCheck {
             row.insert(k, v);
         }
         let cell = |k: &str| row.get(k).copied();
+        let bins = |k: &str| cell(k).and_then(|v| v.trim().parse().ok());
+        let coverage = og_qc::sex_infer::Coverage {
+            cn_x: cell("CNchrX").unwrap_or("").trim().to_owned(),
+            cn_y: cell("CNchrY").unwrap_or("").trim().to_owned(),
+            bins_in: bins("bins.in"),
+            bins_out: bins("bins.out"),
+            bins_lo: bins("bins.lo"),
+        };
         Ok(SexCheck {
+            chry_reduced: og_qc::sex_infer::reduced_y(&coverage),
+            chry_two: og_qc::sex_infer::two_y(&coverage),
             inferred_sex: match cell("sex") {
                 Some("1") => "male",
                 Some("2") => "female",
@@ -1221,12 +1235,23 @@ impl SexCheck {
     }
 
     fn to_json(&self) -> Value {
-        obj([
+        let mut o = obj([
             ("inferred_sex", Value::Str(self.inferred_sex.into())),
             ("cn_chrX", Value::Str(self.cn_chrx.clone())),
             ("cn_chrY", Value::Str(self.cn_chry.clone())),
             ("karyotype", opt_s(self.karyotype)),
-        ])
+        ]);
+        if let Value::Object(m) = &mut o {
+            for (key, on) in [
+                ("chry_reduced", self.chry_reduced),
+                ("chry_two", self.chry_two),
+            ] {
+                if on {
+                    m.insert(key.into(), Value::Bool(true));
+                }
+            }
+        }
+        o
     }
 }
 

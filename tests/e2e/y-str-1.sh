@@ -67,12 +67,14 @@ check "HG002's reads at the Y-STR regions download" retry fetch_reads
 dk "$SAMTOOLS_IMAGE" samtools index "${T}/win.bam"
 check_ge "reads fetched" "$(dk "$SAMTOOLS_IMAGE" samtools view -c "${T}/win.bam" 2>/dev/null || echo 0)" 20000
 
-PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY'
+PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in'
 # sample NAME BAM SEX_CODE: a sample folder with that BAM and an indexcov row of that sex.
 sample() {
   rm -rf "${G:?}/$1"; mkdir -p "${G}/$1/aligned" "${G}/$1/indexcov"
   cp "$2" "${G}/$1/aligned/$1_sorted.bam"; cp "$2.bai" "${G}/$1/aligned/$1_sorted.bam.bai"
-  printf '%s\n%s\t%s\t-9\t-9\t%s\t-9\t1.0\t1.0\n' "$PED_HEAD" "$1" "$1" "$3" > "${G}/$1/indexcov/indexcov-indexcov.ped"
+  local cn='1.0\t1.0'
+  [ "$3" = 1 ] || cn='2.0\t0.0'
+  printf '%s\n%s\t%s\t-9\t-9\t%s\t-9\t%b\t18602\t9291\t3053\t156808\n' "$PED_HEAD" "$1" "$1" "$3" "$cn" > "${G}/$1/indexcov/indexcov-indexcov.ped"
 }
 # col NAME MARKER COLUMN: one cell of the sample's table.
 col() {

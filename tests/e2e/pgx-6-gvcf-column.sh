@@ -5,8 +5,8 @@
 # given gVCF, so a PGx or score position where the sample matches the
 # reference is a 0/0 call instead of missing.
 #
-# --sex_check warn: on the fixture's slices indexcov reads HG002 (male) as
-# female (see case nextflow-from-fastq-2-nextflow).
+# On the fixture's slices indexcov reads no sex, so the declared one is not
+# checked (see case nextflow-from-fastq-2-nextflow).
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }

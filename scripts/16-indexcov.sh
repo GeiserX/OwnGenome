@@ -5,9 +5,10 @@
 # Instant (~5 seconds, reads only the BAM index)
 #
 # Usage: ./scripts/16-indexcov.sh <sample_name> [declared_sex: male|female]
-# With a declared sex, the step exits non-zero when the sex inferred from X/Y
-# coverage differs (a sample swap or a sex-chromosome aneuploidy). SEX_CHECK=warn
-# prints the mismatch and exits 0.
+# With a declared sex, the step exits non-zero when the chrX and chrY copy numbers
+# do not fit it (a sample swap or a sex-chromosome aneuploidy). SEX_CHECK=warn
+# prints the mismatch and exits 0. A BAM that is not a whole genome (a slice, a
+# panel) has no copy numbers to trust: the step warns that the sex is not checked.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name> [declared_sex: male|female]}
@@ -64,39 +65,24 @@ if [ ! -f "$PED" ]; then
   exit 1
 fi
 
-# goleft's .ped columns: #family_id sample_id paternal_id maternal_id sex phenotype CNchrX CNchrY ...
-# sex is PED coding (1 male, 2 female, anything else unknown); phenotype is always -9.
-# Columns are found by header name, so a reordered file cannot be misread.
+# og qc infer-sex reads the sex from the chrX and chrY copy numbers. The .ped's
+# own sex column is chrX's, rounded: it calls 45,X male and 47,XXY female.
 echo "Sex check (from X/Y coverage):"
 echo "  .ped row: $(grep -v '^#' "$PED" | tail -1)"
-read -r SEX_CODE CN_X CN_Y < <(awk '
-  /^#/ { for(i=1;i<=NF;i++) { h=$i; sub(/^#/,"",h); col[h]=i } next }
-  { split($0,f) }
-  END {
-    if(!("sex" in col)) { print "NOCOL NA NA"; exit }
-    x=("CNchrX" in col) ? f[col["CNchrX"]] : "NA"
-    y=("CNchrY" in col) ? f[col["CNchrY"]] : "NA"
-    print f[col["sex"]], x, y
-  }' "$PED")
-if [ "$SEX_CODE" = "NOCOL" ]; then
-  echo "ERROR: ${PED} has no 'sex' column in its header" >&2
-  exit 1
-fi
-case "$SEX_CODE" in
-  1) INFERRED_SEX=male ;;
-  2) INFERRED_SEX=female ;;
-  *) INFERRED_SEX=unknown ;;
-esac
+SEX_ROW=$(indexcov_sex "$PED" "$SAMPLE" "$GOLEFT_IMAGE") || exit 1
+IFS=$'\t' read -r INFERRED_SEX CN_X CN_Y ASSESSED WHY <<<"$SEX_ROW"
 echo "  CNchrX: ${CN_X}  CNchrY: ${CN_Y}"
-echo "  Predicted sex: ${INFERRED_SEX}"
+echo "  Predicted sex: ${INFERRED_SEX} (${WHY})"
 
 if [ -n "$DECLARED_SEX" ]; then
   echo "  Declared sex:  ${DECLARED_SEX}"
   if [ "$INFERRED_SEX" = "$DECLARED_SEX" ]; then
     echo "  Sex check: OK"
+  elif [ "$ASSESSED" = no ]; then
+    echo "WARNING: the declared sex (${DECLARED_SEX}) is not checked: ${WHY}" >&2
   else
     echo "" >&2
-    echo "!!! SEX CHECK MISMATCH: declared ${DECLARED_SEX}, inferred ${INFERRED_SEX} (CNchrX=${CN_X}, CNchrY=${CN_Y})" >&2
+    echo "!!! SEX CHECK MISMATCH: declared ${DECLARED_SEX}, inferred ${INFERRED_SEX} (CNchrX=${CN_X}, CNchrY=${CN_Y}): ${WHY}" >&2
     echo "!!! Either the sample is not who you think it is, the declared sex is wrong, or the chromosomes" >&2
     echo "!!! really differ from the declared sex: a sex-chromosome aneuploidy, or a 46,XY or 46,XX difference" >&2
     echo "!!! of sex development. If the sample and the declared sex are right, discuss it with a clinician;" >&2

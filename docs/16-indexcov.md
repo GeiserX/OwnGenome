@@ -38,10 +38,23 @@ docker run --rm \
 
 ### Sex check
 
-goleft writes the inferred sex to `indexcov-indexcov.ped`, whose columns are `#family_id sample_id paternal_id maternal_id sex phenotype CNchrX CNchrY ...`. The `sex` column uses PED coding: `1` male, `2` female, anything else unknown. The `phenotype` column is always `-9`. The script finds the columns by header name, prints the raw row, CNchrX, CNchrY and the inferred sex, and then compares it with the sex you declared:
+goleft writes the copy numbers to `indexcov-indexcov.ped`, whose columns are `#family_id sample_id paternal_id maternal_id sex phenotype CNchrX CNchrY ...`. `og qc infer-sex` finds them by header name and reads the sex from them:
+
+| Inferred sex | CNchrX | CNchrY |
+|---|---|---|
+| `male` | 1 | 1 or 2, or between 0.3 and 0.7 |
+| `female` | 2 | 0 |
+| `unknown` | anything else, such as 45,X, 47,XXY or 48,XXYY | |
+
+Each number must lie within 0.3 of the whole number. A chrY between 0.3 and 0.7 beside one chrX is still male: with age, some blood cells of many men lose the Y. A 45,X/46,XY mosaic gives the same numbers and is not excluded. The reports say so in the quality section, and [step 33](33-sample-qc.md) measures the loss. One chrX and about two chrY fit 47,XYY, and only a karyotype can confirm it. That is male too, so the steps that use the sex go on, and the reports say so. A chrY between 1.3 and 1.7 fits neither one copy nor two, and is `unknown`. goleft's own `sex` column is not used: it is CNchrX rounded, so it calls a 45,X sample male and a 47,XXY sample female.
+
+The copy numbers count only for a whole genome with even coverage: at least 100,000 autosome bins of 16 kb with reads, and no more bins off the median depth (`bins.out`) than on it (`bins.in`). A slice, a panel or an exome does not pass, and a very shallow genome may not. Its sex is `unknown` too.
+
+The script prints the raw row, CNchrX, CNchrY, the inferred sex and the reason, and then compares the sex with the one you declared:
 
 - **Match:** prints `Sex check: OK`.
-- **Mismatch:** prints both values and exits non-zero. A mismatch means a sample swap, a wrong declared sex, or a sex-chromosome aneuploidy. Steps that take the declared sex (DeepVariant's chrX and chrY ploidy, step 3; ExpansionHunter, step 9; Delly, step 19) would otherwise use a wrong value without warning.
+- **Mismatch:** prints both values and exits non-zero, also when the copy numbers fit neither sex. A mismatch means a sample swap, a wrong declared sex, or a sex-chromosome aneuploidy. Steps that take the declared sex (DeepVariant's chrX and chrY ploidy, step 3; ExpansionHunter, step 9; Delly, step 19) would otherwise use a wrong value without warning.
+- **Not a whole genome:** warns that the declared sex is not checked, and goes on.
 - `SEX_CHECK=warn ./scripts/16-indexcov.sh your_name female` prints the mismatch and exits 0, for when you know why they differ (for example 47,XXY).
 
 ## Output Files
@@ -71,6 +84,7 @@ goleft writes the inferred sex to `indexcov-indexcov.ped`, whose columns are `#f
 1 to 3 seconds per sample, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)).
 
 ## Notes
+- The sex check runs `og`: install it with `./scripts/setup.sh --og`.
 - Should be run as an early QC step after alignment (step 2). It only reads the `.bai` index, not the full BAM.
 - Requires the BAM index (`.bai`) to exist alongside the BAM file.
 - Works on any number of samples simultaneously — useful for batch QC.
