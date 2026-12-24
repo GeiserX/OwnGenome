@@ -1258,8 +1258,7 @@ pub fn with_candidates(status: &mut Value, given: &HashMap<String, Option<Given>
 pub fn refused_families(root: &Path) -> Vec<People> {
     family_dirs(root)
         .iter()
-        .filter(|(_, d)| run_mark::refused(d))
-        .filter_map(|(_, d)| members_of(d).ok())
+        .filter_map(|(_, d)| run_mark::refused_people(d))
         .collect()
 }
 
@@ -1295,13 +1294,11 @@ pub fn hold_refused(refused: &[People], summary: &mut Value) {
     if let Some(sample) = text(at(summary, &["sample"])) {
         let couple = |k: &[&str]| text(at(at(summary, &["sections", "couple"]), k));
         // A couple table with no finding names no partner: the pedigree does.
-        let has_partner = |f: &People| {
-            f.get(&sample).is_some_and(|m| m.partner.is_some())
-                || f.values().any(|m| m.partner.as_ref() == Some(&sample))
-        };
         if let Some(partner) = couple(&["data", "partner"]) {
             named.push(("couple", vec![sample, partner]));
-        } else if couple(&["state"]).as_deref() == Some("ok") && refused.iter().any(has_partner) {
+        } else if couple(&["state"]).as_deref() == Some("ok")
+            && refused.iter().any(|f| layout::has_partner(f, &sample))
+        {
             named.push(("couple", vec![sample]));
         }
     }

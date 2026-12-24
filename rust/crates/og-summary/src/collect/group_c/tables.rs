@@ -73,6 +73,9 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             need.join(", ")
         ));
     }
+    if t.rows.is_empty() {
+        c.partner_not_refused()?;
+    }
     let sample = c.sample;
     let cell = |r: &pycompat::csv::DictRow, k: &str| r.get(k).flatten().unwrap_or("").to_owned();
     for (i, r) in t.rows.iter().enumerate() {
@@ -1179,6 +1182,47 @@ mod tests {
         assert_eq!(chance().unwrap(), shown, "a new check accepts it");
         family("fam1", ["A", "C"], "mismatch");
         assert_eq!(chance().unwrap(), shown, "a family without the partner");
+    }
+
+    /// A screen with no finding is a header only: the pedigree of the refused
+    /// family names the partner, on either one's row.
+    #[test]
+    fn a_couple_table_with_no_finding_is_refused_with_its_family() {
+        let d = crate::testutil::Dir::new("couple-refused-empty");
+        d.put(
+            "A/couple/A_couple_carrier.tsv",
+            "gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n",
+        );
+        let root = d.path("A");
+        let result = |partner_of_a: &str, partner_of_b: &str, verdict: &str| {
+            let m = d.put(
+                "fam/members.tsv",
+                format!(
+                    "sample\tpartner\tsequenced\nA\t{partner_of_a}\tyes\nB\t{partner_of_b}\tyes\n"
+                ),
+            );
+            let mark = og_pedigree::run_mark::of_members(m).unwrap();
+            d.put(
+                "fam/relationships.tsv",
+                format!("sample_a\tsample_b\tverdict\trun\nA\tB\t{verdict}\t{mark}\n"),
+            );
+            let index = crate::collect::scan::FolderIndex::walk_within(std::path::Path::new(&root))
+                .unwrap();
+            let c = Ctx {
+                sample: "A",
+                dir: &root,
+                assets: "",
+                tables: "",
+                index: &index,
+                secondary_findings: true,
+            };
+            couple(&c).map(|x| x.is_some())
+        };
+        let refused = Err(crate::collect::REFUSED_FAMILY.to_owned());
+        assert_eq!(result("B", ".", "mismatch"), refused);
+        assert_eq!(result(".", "A", "mismatch"), refused, "named by the other");
+        assert_eq!(result("B", "A", "ok"), Ok(true), "the check accepts them");
+        assert_eq!(result(".", ".", "mismatch"), Ok(true), "no partner there");
     }
 
     #[test]

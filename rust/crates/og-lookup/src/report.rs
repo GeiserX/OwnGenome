@@ -376,7 +376,9 @@ const TWO_COPIES_ASSUMED: &str = "copy number: not checked; the genotype is read
 
 /// Whether a carried ALT of `r` changes the base at `pos`, and whether it
 /// deletes it. The bases REF and ALT share are trimmed first, so a deletion
-/// does not touch its anchor base or a base its REF only pads. A symbolic
+/// does not touch its anchor base or a base its REF only pads. `trimmed`
+/// keeps one base of each allele, so that base can be a shared one too: the
+/// anchor before the change, or the first base kept after it. A symbolic
 /// `<DEL>` deletes the bases after POS up to its INFO/END.
 fn change_at(r: &Rec, pos: u64) -> Option<bool> {
     let real = r.real_alts();
@@ -390,9 +392,11 @@ fn change_at(r: &Rec, pos: u64) -> Option<bool> {
                 return (r.pos < pos && pos <= r.end).then_some(true);
             }
             let (start, ref_, alt) = trimmed(r.pos, &r.ref_, alt);
-            let anchored = ref_.as_bytes().first() == alt.as_bytes().first();
-            let first = start + u64::from(anchored);
-            (first <= pos && pos < start + ref_.len() as u64).then_some(ref_.len() > alt.len())
+            let (r, a) = (ref_.as_bytes(), alt.as_bytes());
+            let before = r.first() == a.first();
+            let after = !before && r.last() == a.last();
+            let changed = start + u64::from(before)..start + (r.len() - usize::from(after)) as u64;
+            changed.contains(&pos).then_some(r.len() > a.len())
         })
         .max()
 }
@@ -1616,6 +1620,24 @@ mod tests {
         assert_eq!(clinvar_text("a , b,c "), "a, b, c");
         assert_eq!(clinvar_text("a, ,b"), "a, , b");
         assert_eq!(clinvar_text(""), "");
+    }
+
+    #[test]
+    fn a_base_both_alleles_keep_is_not_changed() {
+        // A deletion of the first base of a contig is written with the base after it.
+        for (ref_, alt, want) in [
+            ("AC", "C", [Some(true), None, None]),
+            ("ACG", "G", [Some(true), Some(true), None]),
+            ("AC", "A", [None, Some(true), None]),
+            ("A", "CA", [None, None, None]),
+            ("A", "AC", [None, None, None]),
+            ("A", "C", [Some(false), None, None]),
+            ("AC", "GT", [Some(false), Some(false), None]),
+        ] {
+            let line = format!("chr7\t1\t.\t{ref_}\t{alt}\t50\tPASS\t.\tGT\t0/1");
+            let r = Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+            assert_eq!([1, 2, 3].map(|p| change_at(&r, p)), want, "{ref_}>{alt}");
+        }
     }
 
     #[test]

@@ -427,6 +427,15 @@ pub fn lines(
     Ok(out)
 }
 
+/// A gene where both partners carry a change once the read-depth alleles count.
+pub struct SharedCn {
+    pub label: &'static str,
+    /// Held for a clinical review: not said to be a possible shared risk.
+    pub held: bool,
+    /// What each partner carries, and what has to come next.
+    pub text: String,
+}
+
 /// The genes where both partners carry a change once the read-depth alleles
 /// count: one has a present allele and the other a present allele or a
 /// finding in the same gene. The gene table leaves these alleles out, so
@@ -440,7 +449,7 @@ pub fn shared(
     intervals: &HashMap<String, Intervals>,
     found: &HashMap<String, Vec<Finding>>,
     list: &CarrierList,
-) -> Vec<String> {
+) -> Vec<SharedCn> {
     let names: HashMap<&str, &str> = CN_ALLELES.iter().copied().collect();
     let mut out = Vec::new();
     let empty = Intervals::new();
@@ -489,23 +498,28 @@ pub fn shared(
         if have.len() < 2 || !by_depth {
             continue;
         }
-        if let Some(who) = held {
-            out.push(format!(
+        let text = if let Some(who) = held {
+            format!(
                 "**{label}**: {a}: {}; {b}: {}. Condition-specific review: ClinVar lists the finding of {who} for a \
                  dominant condition, which one changed copy can cause, and not for the recessive hearing loss of the \
                  read-depth allele. This screen cannot tell whether the two together also cause hearing loss in a \
                  child. A clinical review of the finding and a clinical test of the read-depth allele have to come \
                  before the chance for a child can be given.",
                 have[a], have[b]
-            ));
+            )
         } else {
-            out.push(format!(
+            format!(
                 "**{label}**: {a}: {}; {b}: {}. Both partners may carry a change in {label}: the gene table does not \
                  count read-depth alleles, so a clinical test has to confirm them before the chance for a child can \
                  be given.",
                 have[a], have[b]
-            ));
-        }
+            )
+        };
+        out.push(SharedCn {
+            label,
+            held: held.is_some(),
+            text,
+        });
     }
     out
 }

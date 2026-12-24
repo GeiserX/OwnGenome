@@ -154,6 +154,19 @@ impl Ctx<'_> {
     /// and its check refused them. Another family that accepts them does not
     /// change that; the live site has the same rule.
     pub fn not_refused(&self, people: &[String]) -> Result<(), String> {
+        self.no_refused_family(|family| people.iter().all(|p| family.contains_key(p)))
+    }
+
+    /// The same for a couple table with no finding, which names no partner:
+    /// an error when the pedigree of a refused family gives the sample one.
+    pub fn partner_not_refused(&self) -> Result<(), String> {
+        self.no_refused_family(|family| og_pedigree::layout::has_partner(family, self.sample))
+    }
+
+    fn no_refused_family(
+        &self,
+        concerns: impl Fn(&og_pedigree::layout::People) -> bool,
+    ) -> Result<(), String> {
         let folder = std::path::absolute(self.dir).ok();
         let Some(folders) = folder
             .as_deref()
@@ -163,9 +176,7 @@ impl Ctx<'_> {
             return Ok(());
         };
         let refused = |d: &std::path::Path| {
-            og_pedigree::run_mark::refused(d)
-                && og_pedigree::layout::load(d)
-                    .is_ok_and(|(family, _)| people.iter().all(|p| family.contains_key(p)))
+            og_pedigree::run_mark::refused_people(d).is_some_and(|family| concerns(&family))
         };
         if folders.flatten().any(|e| refused(&e.path())) {
             return Err(super::REFUSED_FAMILY.to_owned());

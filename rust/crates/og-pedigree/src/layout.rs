@@ -208,6 +208,14 @@ pub fn load(path: &Path) -> Result<(People, PathBuf), String> {
     Ok((people, path.to_path_buf()))
 }
 
+/// Whether the pedigree names a partner of `sample`, on either one's row.
+pub fn has_partner(people: &People, sample: &str) -> bool {
+    people.get(sample).is_some_and(|m| m.partner.is_some())
+        || people
+            .values()
+            .any(|m| m.partner.as_deref() == Some(sample))
+}
+
 /// The pairs drawn joined: partners, and the two parents of a child, in
 /// file order, each pair once.
 pub fn couples(people: &People) -> Vec<(String, String)> {

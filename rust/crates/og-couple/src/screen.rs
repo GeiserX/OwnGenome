@@ -762,12 +762,13 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 .filter(|r| r.outcome == Outcome::Shared)
                 .map(|r| format!("  shared: {} ({}): {}", r.gene, r.condition, r.risk)),
         );
-        lines.extend(shared_cn.iter().map(|l| {
-            let head = l.split(':').next().unwrap_or("");
-            format!(
-                "  possibly shared, from read depth: {}",
-                head.trim_matches('*')
-            )
+        lines.extend(shared_cn.iter().map(|x| {
+            let what = if x.held {
+                "for clinical review"
+            } else {
+                "possibly shared"
+            };
+            format!("  {what}, from read depth: {}", x.label)
         }));
         // A placeholder keeps "not screened" lines in their place.
         said.push(String::new());

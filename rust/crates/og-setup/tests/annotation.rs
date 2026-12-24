@@ -839,7 +839,8 @@ fn the_annotsv_data_and_exomiser_data_rows_name_what_their_installers_write() {
 /// A GENOME_DIR with a small AnnotSV bundle (two rows of each type on every
 /// chromosome) and the gnomAD-SV sites in the downloads folder, and an engine
 /// that merges as AnnotSV 3.5's checkBenignFiles does. The word in `mode`
-/// stops it: `format` kills setup and itself while the formatted Loss file
+/// stops it: `start` kills setup and itself before AnnotSV reads anything,
+/// `format` kills setup and itself while the formatted Loss file
 /// holds only chr1 to chr9, `sort` kills both while the sorted Loss file is
 /// still empty, `full` loses the writes after chr9 and still exits 0.
 struct Merge {
@@ -847,6 +848,7 @@ struct Merge {
     ck: PathBuf,
     genome: PathBuf,
     benign: PathBuf,
+    ver: String,
     sha: String,
 }
 
@@ -878,18 +880,7 @@ impl Merge {
             .find_map(|l| l.strip_prefix("GNOMAD_SV_VERSION=\""))
             .and_then(|l| l.split('"').next())
             .unwrap();
-        let mut sites =
-            String::from("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
-        for c in ["chr1", "chr22"] {
-            sites.push_str(&format!("{c}\t5000\tgnomad_{c}\tN\t<DEL>\t999\tPASS\tEND=6000;SVTYPE=DEL;AN=100000;AC=5000;AF=0.05;N_HOMALT=200\n"));
-        }
-        let sites = gzip(sites.as_bytes());
         fs::create_dir_all(genome.join("downloads")).unwrap();
-        fs::write(
-            genome.join(format!("downloads/gnomad.v{ver}.sv.sites.vcf.gz")),
-            &sites,
-        )
-        .unwrap();
         let ck = checkout(&format!("{name}-ck"), "");
         std::os::unix::fs::symlink(root().join("assets"), ck.join("assets")).unwrap();
         let engine = format!(
@@ -897,6 +888,7 @@ impl Merge {
 [ "$1" = run ] || exit 0
 cd '{benign}' || exit 9
 mode=$(cat '{mode}' 2>/dev/null)
+if [ "$mode" = start ]; then kill -9 $PPID; exit 137; fi
 rm -f benign_*.tmp.bed
 f=benign_Loss_SV_GRCh38
 gzip -dc gnomad.v4.0.sv.chr*.vcf.gz | awk -v OFS='\t' '!/^#/ {{ sub(/^chr/, "", $1); print $1, $2, $2 + 1000, $3 }}' > $f.tmp.bed
@@ -918,12 +910,52 @@ rm -f $f.tmp.formatted.bed
             mode = base.join("mode").display(),
         );
         og_io::write_executable_script(&base.join("engine"), &engine, 0o755).unwrap();
-        Merge {
-            sha: sha256_hex(&sites),
+        let mut m = Merge {
+            ver: ver.to_owned(),
+            sha: String::new(),
             base,
             ck,
             genome,
             benign,
+        };
+        m.pin(ver, 5000);
+        m
+    }
+
+    /// Pins gnomAD-SV release `ver`, with two deletions at `pos`.
+    fn pin(&mut self, ver: &str, pos: u32) {
+        let mut sites =
+            String::from("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n");
+        for c in ["chr1", "chr22"] {
+            sites.push_str(&format!("{c}\t{pos}\tgnomad_{c}\tN\t<DEL>\t999\tPASS\tEND={};SVTYPE=DEL;AN=100000;AC=5000;AF=0.05;N_HOMALT=200\n", pos + 1000));
+        }
+        let sites = gzip(sites.as_bytes());
+        fs::write(
+            self.genome
+                .join(format!("downloads/gnomad.v{ver}.sv.sites.vcf.gz")),
+            &sites,
+        )
+        .unwrap();
+        let v = text(&root().join("versions.env"));
+        fs::write(
+            self.ck.join("versions.env"),
+            format!("{v}\nGNOMAD_SV_VERSION=\"{ver}\"\n"),
+        )
+        .unwrap();
+        self.ver = ver.to_owned();
+        self.sha = sha256_hex(&sites);
+    }
+
+    /// The copy a merge leaves when it is stopped: `beds`, and the merge it
+    /// was made for. A copy of an older version names none.
+    fn leave_copy(&self, beds: &[(&str, String)], merge: Option<&str>) {
+        let copy = self.genome.join("annotsv_annotations/.benign-before-merge");
+        fs::create_dir(&copy).unwrap();
+        for (t, rows) in beds {
+            fs::write(copy.join(self.bed(t).file_name().unwrap()), rows).unwrap();
+        }
+        if let Some(merge) = merge {
+            fs::write(copy.join("merge"), merge).unwrap();
         }
     }
 
@@ -963,6 +995,7 @@ rm -f $f.tmp.formatted.bed
 
     /// The same in a process of its own, TEST run again, which MODE kills.
     fn setup_killed(&self, test: &str, mode: &str) {
+        let stamp = fs::read(self.stamp()).ok();
         fs::write(self.base.join("mode"), mode).unwrap();
         let s = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test, "--nocapture"])
@@ -979,7 +1012,11 @@ rm -f $f.tmp.formatted.bed
         fs::remove_file(self.base.join("mode")).unwrap();
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(s.signal(), Some(9), "{mode}: setup was not killed: {s:?}");
-        assert!(!self.stamp().exists(), "{mode}: a killed merge has a stamp");
+        assert_eq!(
+            fs::read(self.stamp()).ok(),
+            stamp,
+            "{mode}: a killed merge changed the stamp"
+        );
     }
 
     /// Every row the bundle had is in each benign file, and gnomAD-SV's two
@@ -1050,6 +1087,7 @@ fn a_merge_stopped_half_way_is_undone_and_done_again() {
             ck: next().into(),
             genome: next().into(),
             benign: next().into(),
+            ver: String::new(),
             sha: next(),
         });
         std::process::exit(i32::from(m.setup().0));
@@ -1067,6 +1105,76 @@ fn a_merge_stopped_half_way_is_undone_and_done_again() {
         assert!(rc == 0 && said.contains("already present"), "{said}");
         assert_eq!(m.beds(), done);
     }
+}
+
+/// Release A is installed and the merge of B is stopped. Setup with A's pins
+/// again finds A's stamp: the files are put back as A left them, and nothing
+/// of B stays for AnnotSV to merge in a sample's run.
+#[test]
+fn a_stopped_merge_of_another_release_is_undone_when_the_first_is_asked_again() {
+    let kills = "a_merge_stopped_half_way_is_undone_and_done_again";
+    for mode in ["start", "sort", "format"] {
+        let mut m = Merge::new(&format!("merge-aba-{mode}"));
+        let (a, before) = (m.ver.clone(), m.beds());
+        assert_eq!(m.setup().0, 0);
+        let with_a = m.beds();
+        m.pin("9.9", 7000);
+        m.setup_killed(kills, mode);
+        m.pin(&a, 5000);
+        let (rc, said) = m.setup();
+        assert!(
+            rc == 0 && said.contains("already present"),
+            "{mode}: {said}"
+        );
+        assert_eq!(m.beds(), with_a, "{mode}: {said}");
+        m.assert_whole(&before, mode);
+        // B itself is merged on top of A when it is asked for again.
+        m.pin("9.9", 7000);
+        let (rc, said) = m.setup();
+        assert_eq!(rc, 0, "{mode}: {said}");
+        assert_eq!(text(&m.bed("Loss")).matches("gnomad_chr").count(), 4);
+    }
+}
+
+/// A setup stopped after its stamp leaves only the copy. The merge is
+/// complete, so its rows stay, also when the next setup merges another
+/// release and that fails.
+#[test]
+fn the_copy_of_a_complete_merge_is_only_removed() {
+    let mut m = Merge::new("merge-stamped");
+    let before = m.beds();
+    assert_eq!(m.setup().0, 0);
+    let (with_a, stamp) = (m.beds(), text(&m.stamp()));
+    m.leave_copy(&before, Some(&stamp));
+    let (rc, said) = m.setup();
+    assert!(rc == 0 && said.contains("already present"), "{said}");
+    assert!(!said.contains("did not finish"), "{said}");
+    assert_eq!(m.beds(), with_a);
+    m.assert_whole(&before, "stamped");
+    m.leave_copy(&before, Some(&stamp));
+    m.pin("9.9", 7000);
+    fs::write(m.base.join("mode"), "full").unwrap();
+    let (rc, said) = m.setup();
+    assert_eq!(rc, 1, "{said}");
+    assert_eq!(m.beds(), with_a, "{said}");
+    assert_eq!(text(&m.stamp()), stamp);
+}
+
+/// A copy of an older version does not say which merge it is of. The files
+/// beside it may be cut short under a valid stamp, so the merge is done again.
+#[test]
+fn a_copy_that_names_no_merge_is_put_back_and_the_merge_done_again() {
+    let m = Merge::new("merge-no-name");
+    let before = m.beds();
+    assert_eq!(m.setup().0, 0);
+    let with_a = m.beds();
+    m.leave_copy(&with_a, None);
+    fs::write(m.bed("Loss"), "").unwrap();
+    let (rc, said) = m.setup();
+    assert_eq!(rc, 0, "{said}");
+    assert!(said.contains("common SVs merged"), "{said}");
+    m.assert_whole(&before, "no name");
+    assert_eq!(m.beds(), with_a);
 }
 
 /// AnnotSV exits 0 when a write to the formatted file fails (a full disk).

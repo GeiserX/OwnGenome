@@ -666,6 +666,25 @@ fn benign_copy(dir: &Path) -> PathBuf {
     dir.join(".benign-before-merge")
 }
 
+/// The file in the copy that names the merge it was made for, in the words
+/// of that merge's stamp.
+const MERGE_OF: &str = "merge";
+
+/// The start of the name of the adapter, the file a merge gives AnnotSV.
+const ADAPTER: &str = "gnomad.v4.0.sv.chrAll.from-v";
+
+/// Removes the adapters a stopped merge left: AnnotSV merges any it finds,
+/// also in a sample's run.
+fn remove_adapters(benign: &Path) -> io::Result<()> {
+    for f in fs::read_dir(benign)? {
+        let f = f?;
+        if f.file_name().to_string_lossy().starts_with(ADAPTER) {
+            remove_if_there(&f.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies FROM to TO: written beside it, then renamed into place.
 fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     let part = p(&format!("{}.part", show(to)));
@@ -706,12 +725,13 @@ fn remove_if_there(f: &Path) -> io::Result<()> {
     }
 }
 
-/// Copies the benign files aside for [`restore_benign`]. A merge stopped
+/// Copies the benign files aside for [`restore_benign`], with the name of the
+/// merge that is about to run ([`MERGE_OF`]). A merge stopped
 /// under an older setup left no copy: when AnnotSV was sorting, its
 /// formatted file holds every row and the sorted one is cut, so the
 /// formatted one takes its place; when it was still writing the formatted
 /// file, that one is cut and goes.
-fn save_benign(benign: &Path, copy: &Path) -> io::Result<()> {
+fn save_benign(benign: &Path, copy: &Path, merge: &str) -> io::Result<()> {
     let part = p(&format!("{}.part", show(copy)));
     match fs::remove_dir_all(&part) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -731,6 +751,7 @@ fn save_benign(benign: &Path, copy: &Path) -> io::Result<()> {
             copy_whole(&bed, &benign_bed(&part, t))?;
         }
     }
+    fs::write(part.join(MERGE_OF), format!("{merge}\n"))?;
     fs::rename(&part, copy)
 }
 
@@ -749,13 +770,51 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
     let url = format!("{GNOMAD_SV_URL_BASE}/{ver}/genome_sv/gnomad.v{ver}.sv.sites.vcf.gz");
     let dl = r.vars.nonempty("OG_DOWNLOADS").unwrap_or("").to_owned();
     let src = p(&format!("{dl}/gnomad.v{ver}.sv.sites.vcf.gz"));
-    let adapter = benign.join(format!("gnomad.v4.0.sv.chrAll.from-v{ver}-sites.vcf.gz"));
+    let adapter = benign.join(format!("{ADAPTER}{ver}-sites.vcf.gz"));
     let copy = benign_copy(&dir);
-    if cat(&stamp) == want {
-        // A setup stopped after its stamp left the copy.
-        if copy.is_dir() {
-            let _ = drop_benign_copy(&copy);
+    if !keep::mkdir_p(&show(&benign), err) {
+        return 1;
+    }
+    let put_back = |out: &mut dyn Write, err: &mut dyn Write| match restore_benign(&benign, &copy) {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = writeln!(err, "og setup install: {}: {e}", show(&benign));
+            let _ = writeln!(
+                out,
+                "[WARN] Could not put AnnotSV's benign files back as they were; the copy stays in {}. Free some disk if it is full, and run setup.sh again.",
+                show(&copy)
+            );
+            false
         }
+    };
+    if let Err(e) = remove_adapters(&benign) {
+        let _ = writeln!(err, "og setup install: {}: {e}", show(&benign));
+        return 1;
+    }
+    if copy.is_dir() {
+        let merge = cat(&copy.join(MERGE_OF));
+        if !merge.is_empty() && merge == cat(&stamp) {
+            // The merge wrote its stamp, so it is complete: only its copy is left.
+            let _ = drop_benign_copy(&copy);
+        } else {
+            // The files of a copy that names no merge can be older than the
+            // stamp, so the stamp goes first and the merge is done again.
+            if merge.is_empty()
+                && let Err(e) = remove_if_there(&stamp)
+            {
+                let _ = writeln!(err, "og setup install: {}: {e}", show(&stamp));
+                return 1;
+            }
+            let _ = writeln!(
+                out,
+                "  An earlier merge of gnomAD-SV did not finish; putting AnnotSV's benign files back as they were before it."
+            );
+            if !put_back(out, err) {
+                return 1;
+            }
+        }
+    }
+    if cat(&stamp) == want {
         let _ = writeln!(
             out,
             "[OK] gnomAD-SV {ver} frequencies for AnnotSV already present."
@@ -773,30 +832,6 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
             out,
             "  The rows of the earlier release stay in AnnotSV's benign files; reinstall the bundle to drop them."
         );
-    }
-    if !keep::mkdir_p(&show(&benign), err) {
-        return 1;
-    }
-    let put_back = |out: &mut dyn Write, err: &mut dyn Write| match restore_benign(&benign, &copy) {
-        Ok(()) => true,
-        Err(e) => {
-            let _ = writeln!(err, "og setup install: {}: {e}", show(&benign));
-            let _ = writeln!(
-                out,
-                "[WARN] Could not put AnnotSV's benign files back as they were; the copy stays in {}. Free some disk if it is full, and run setup.sh again.",
-                show(&copy)
-            );
-            false
-        }
-    };
-    if copy.is_dir() {
-        let _ = writeln!(
-            out,
-            "  An earlier merge of gnomAD-SV did not finish; putting AnnotSV's benign files back as they were before it."
-        );
-        if !put_back(out, err) {
-            return 1;
-        }
     }
     keep::adopt(
         r,
@@ -855,7 +890,7 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
     if !keep::mv(&show(&part), &show(&adapter), err) {
         return 1;
     }
-    if let Err(e) = save_benign(&benign, &copy) {
+    if let Err(e) = save_benign(&benign, &copy, &want) {
         keep::rm_rf(&[&show(&adapter)], err);
         let _ = writeln!(err, "og setup install: {}: {e}", show(&copy));
         let _ = writeln!(

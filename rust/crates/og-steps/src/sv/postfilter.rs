@@ -873,7 +873,10 @@ fn whole_call_depth_normal(
 
 /// POS and END of the caller's record. AnnotSV widens the TSV interval with
 /// the CI; its INFO still contains the original END and the left offset from
-/// POS.
+/// POS. It sets a start below 1 to 1 (AnnotSV-vcf.tcl, v3.5.11), so for a call
+/// nearer to the start of the chromosome than its CI is wide the POS here is
+/// too high. That changes no PAR reading: chrX and chrY start with 10,000 N,
+/// where no caller places a call.
 fn record_span(row: &Row) -> (i64, i64) {
     let (start, end) = row.start_end().unwrap_or((0, 0));
     let info = row.get("INFO");
@@ -890,8 +893,9 @@ fn record_span(row: &Row) -> (i64, i64) {
 }
 
 /// `(yes|no|not checked, detail)` of a duplication's DHBFC. duphold divides
-/// the median depth of the call's bases by that of its chromosome
-/// (duphold.nim, v0.2.3, line 278), so with at least half of the call in the
+/// the median depth of the call's bases by that of the positions of its
+/// chromosome with a like GC content, or of the whole chromosome when there
+/// are too few (duphold.nim, v0.2.3), so with at least half of the call in the
 /// PARs a man's normal depth reads about 2 and a real gain about 3. With
 /// less than half in them, the median comes from the part outside, where
 /// the usual cut-off holds. Step 15 filters by the same rule.
