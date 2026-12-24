@@ -137,6 +137,10 @@ const FREQUENCY_SEARCHED: &str = "UK10K; gnomAD AFR, AMR, EAS, NFE, SAS";
 const FREQUENCY_NOT_SEARCHED: &str = "gnomAD ASJ, FIN, AMI, MID and remaining not searched";
 /// The `max_frequency` of a variant with no frequency in [`FREQUENCY_SOURCES`].
 const NO_FREQUENCY: &str = "none in the sources searched";
+/// The `max_frequency` of a [`structural`] variant Exomiser gives no frequency for.
+const NO_SV_FREQUENCY: &str = "none in the structural-variant sources";
+/// The sources of Exomiser's structural-variant database, in words.
+const SV_SOURCES: &str = "gnomAD-SV, dbVar, DGV, GoNL, DECIPHER";
 const PATHOGENICITY_SOURCES: [&str; 4] = ["REVEL", "MVP", "ALPHA_MISSENSE", "SPLICE_AI"];
 const REMOVED_EFFECTS: [&str; 11] = [
     "FIVE_PRIME_UTR_EXON_VARIANT",
@@ -739,6 +743,35 @@ fn read_variants(path: &str) -> Result<Vec<og_tsv::Row>, Error> {
     Ok(rows)
 }
 
+/// Whether Exomiser 15.1.0 treats the variant as structural
+/// (VariantDataServiceImpl.isStructural): a symbolic allele, or 50 bp or more
+/// of REF. It then takes the frequency from the best match in its
+/// structural-variant database (SvFrequencyDao) and never reads
+/// [`FREQUENCY_SOURCES`]. An insertion has a short REF, so it is not one.
+fn structural(refa: &str, alt: &str) -> bool {
+    refa.len() >= 50 || alt.starts_with('<')
+}
+
+/// The words for a `max_frequency` cell: where the frequency comes from.
+fn frequency_text(cell: &str) -> String {
+    let source = cell.split(' ').next().unwrap_or_default();
+    if cell == NO_FREQUENCY {
+        format!(
+            "no frequency in the populations searched ({FREQUENCY_SEARCHED}; {FREQUENCY_NOT_SEARCHED})"
+        )
+    } else if cell == NO_SV_FREQUENCY {
+        format!(
+            "no frequency in Exomiser's structural-variant database ({SV_SOURCES}; the populations searched for shorter variants are not read)"
+        )
+    } else if FREQUENCY_SOURCES.contains(&source) {
+        format!("highest frequency in the populations searched ({FREQUENCY_SEARCHED}) {cell}")
+    } else {
+        format!(
+            "frequency of the best match in Exomiser's structural-variant database (not in the populations searched for shorter variants) {cell}"
+        )
+    }
+}
+
 /// One row of the top table, by [`OUT_HEADER`].
 type TopRow = [String; 16];
 
@@ -785,10 +818,12 @@ fn top_rows(rows: &[og_tsv::Row], top: i64) -> Result<Vec<TopRow>, Error> {
                 if stars == "1" { "" } else { "s" }
             )
         };
-        let freq = if g("MAX_FREQ").is_empty() {
-            NO_FREQUENCY.to_owned()
-        } else {
+        let freq = if !g("MAX_FREQ").is_empty() {
             format!("{} {}%", g("MAX_FREQ_SOURCE"), g("MAX_FREQ"))
+        } else if structural(g("REF"), g("ALT")) {
+            NO_SV_FREQUENCY.to_owned()
+        } else {
+            NO_FREQUENCY.to_owned()
         };
         out.push([
             rank.to_string(),
@@ -882,16 +917,7 @@ fn words(
                         pycompat::text::lower(&v[14].replace('_', " "))
                     ));
                 }
-                if v[15] == NO_FREQUENCY {
-                    p.push_str(&format!(
-                        ", no frequency in the populations searched ({FREQUENCY_SEARCHED}; {FREQUENCY_NOT_SEARCHED})"
-                    ));
-                } else {
-                    p.push_str(&format!(
-                        ", highest frequency in the populations searched ({FREQUENCY_SEARCHED}) {}",
-                        v[15]
-                    ));
-                }
+                p.push_str(&format!(", {}", frequency_text(&v[15])));
                 p
             })
             .collect();
@@ -1153,6 +1179,59 @@ mod tests {
             "{}",
             text[1]
         );
+    }
+
+    /// Exomiser looks a variant of 50 bp or more up in its structural-variant
+    /// database, never in the populations of the analysis: the report names
+    /// the source it used, and says so too when that gave no frequency. An
+    /// insertion's length is its REF's, so a long one stays with the
+    /// populations.
+    #[test]
+    fn a_deletion_of_50_bp_or_more_names_the_structural_variant_source() {
+        const POPULATIONS: &str = "in the populations searched";
+        let row = |refa: &str, alt: &str, source: &str, freq: &str| {
+            v(1, "A", "1", 10)
+                .replace("\tGNOMAD_E_NFE\t0.01\t", &format!("\t{source}\t{freq}\t"))
+                .replace("\tA\tG\t0/1", &format!("\t{refa}\t{alt}\t0/1"))
+        };
+        let (d, base) = (Dir::new("exo-sv-freq"), "C".repeat(50));
+        let read = |line: String| {
+            let p = d.put("v.tsv", &format!("{VHEAD}{line}"));
+            let rows = top_rows(&read_variants(&p).unwrap(), 10).unwrap();
+            let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false, "S1");
+            (rows[0][15].clone(), text[1].clone())
+        };
+        for source in ["GNOMAD_SV", "DBVAR", "DGV", "GONL", "DECIPHER", "UNKNOWN"] {
+            let (cell, text) = read(row(&base, "C", source, "0.4"));
+            assert_eq!(cell, format!("{source} 0.4%"));
+            assert!(
+                text.ends_with(&format!(", frequency of the best match in Exomiser's structural-variant database (not in the populations searched for shorter variants) {source} 0.4%.")),
+                "{text}"
+            );
+        }
+        for (refa, alt) in [(base.as_str(), "C"), ("N", "<DEL>")] {
+            let (cell, text) = read(row(refa, alt, "", ""));
+            assert_eq!(cell, "none in the structural-variant sources");
+            assert!(
+                text.ends_with(", no frequency in Exomiser's structural-variant database (gnomAD-SV, dbVar, DGV, GoNL, DECIPHER; the populations searched for shorter variants are not read)."),
+                "{text}"
+            );
+        }
+        // Below 50 bp, and an insertion of any length: the populations, as before.
+        for (refa, alt) in [(&base[..49], "C"), ("C", base.as_str())] {
+            let (cell, text) = read(row(refa, alt, "", ""));
+            assert_eq!(cell, "none in the sources searched");
+            assert!(
+                text.contains(&format!("no frequency {POPULATIONS} (")),
+                "{text}"
+            );
+            let (cell, text) = read(row(refa, alt, "UK10K", "0.4"));
+            assert_eq!(cell, "UK10K 0.4%");
+            assert!(
+                text.contains(&format!("highest frequency {POPULATIONS} (")),
+                "{text}"
+            );
+        }
     }
 
     /// Red first: two heterozygous variants under a recessive mode are a
