@@ -1149,6 +1149,30 @@ fn a_gene_pharmcat_and_pypgx_disagree_on_reads_as_not_confirmed() {
         values(&sb, "Medicines", "CYP2D6"),
         ["*1/*4 \"Intermediate Metabolizer\"", ".", "no summary yet"]
     );
+    // Step 27 read a file of an earlier run too: the cell says both.
+    for (normal, said) in [("false", ": not confirmed"), ("true", "")] {
+        let a = members.get_mut("A").unwrap().as_mut().unwrap();
+        set(
+            a,
+            &["sections", "cpic", "older_files"],
+            j(r#"[{"file": "pypgx/A_pypgx_summary.tsv"}]"#),
+        );
+        set(
+            a,
+            &["sections", "pypgx"],
+            j(&format!(
+                r#"{{"state": "ok", "data": {{"comparison": {{"conflicts": 1, "conflict_genes": [
+                {{"gene": "CYP2C19", "pharmcat": "*1/*2", "pypgx": "*2/*2", "both_normal": {normal}}}]}}}}}}"#
+            )),
+        );
+        let sb = side_by_side(&names(&["A", "B", "C"]), &members);
+        assert_eq!(
+            values(&sb, "Medicines", "CYP2C19")[0],
+            format!(
+                "*1/*2 \"Intermediate Metabolizer\" (pypgx *2/*2{said}) (in part from an earlier run)"
+            )
+        );
+    }
 }
 
 #[test]
@@ -1946,4 +1970,23 @@ fn the_family_hla_cells_keep_the_reports_caveats() {
     );
     // A locus with no allele and no conflict is still "not typed".
     assert_eq!(cell("HLA-C"), "not typed");
+}
+
+#[test]
+fn a_value_beside_an_older_file_says_so_in_its_own_cell() {
+    let cells = |older: &str| -> Vec<String> {
+        let mut s = source_summary("haplogroup", "ok");
+        set(&mut s, &["sections", "haplogroup", "older_files"], j(older));
+        let sb = side_by_side(&names(&["A"]), &sums(&[("A", Some(s))]));
+        list(at(&sb, &["rows"]))
+            .iter()
+            .filter(|r| st(at(r, &["values", "0"])).ends_with(" (in part from an earlier run)"))
+            .map(|r| st(at(r, &["label"])).to_owned())
+            .collect()
+    };
+    assert_eq!(
+        cells(r#"[{"file": "mito/A_haplocheck.txt"}]"#),
+        ["Mitochondrial"]
+    );
+    assert!(cells("[]").is_empty());
 }

@@ -100,6 +100,17 @@ pub const GROUP_A: [Spec; 7] = [
     },
 ];
 
+/// A file from an earlier run beside a section's new main file.
+#[derive(Debug, Clone)]
+pub struct OlderFile {
+    /// Relative to the sample folder.
+    pub file: String,
+    pub date: String,
+    /// The step that writes it, and that step's result in the last run.
+    pub step: String,
+    pub result: String,
+}
+
 /// One section of the summary.
 #[derive(Debug)]
 pub struct Section {
@@ -109,6 +120,9 @@ pub struct Section {
     pub source: Option<String>,
     pub file_date: Option<String>,
     pub note: Option<String>,
+    /// The files of an `ok` section that are from an earlier run; `note` then
+    /// names them. `stale` is for the main file alone.
+    pub older_files: Vec<OlderFile>,
     /// Present for `ok` and `stale` only.
     pub data: Option<Data>,
 }
@@ -127,6 +141,7 @@ impl Section {
             source: None,
             file_date: None,
             note: None,
+            older_files: Vec::new(),
             data: None,
         };
         match read {
@@ -189,7 +204,13 @@ impl Section {
         self.state = State::Unreadable;
         self.source = None;
         self.file_date = None;
+        self.older_files.clear();
         self.data = None;
+    }
+
+    /// Whether the section reads an older file whose name ends in `end`.
+    pub fn has_older(&self, end: &str) -> bool {
+        self.older_files.iter().any(|f| f.file.ends_with(end))
     }
 
     pub fn to_json(&self) -> Value {
@@ -200,6 +221,17 @@ impl Section {
         m.insert("source".into(), opt_s(self.source.as_deref()));
         m.insert("file_date".into(), opt_s(self.file_date.as_deref()));
         m.insert("note".into(), opt_s(self.note.as_deref()));
+        if !self.older_files.is_empty() {
+            let files = self.older_files.iter().map(|f| {
+                obj([
+                    ("file", Value::Str(f.file.clone())),
+                    ("date", Value::Str(f.date.clone())),
+                    ("step", Value::Str(f.step.clone())),
+                    ("result", Value::Str(f.result.clone())),
+                ])
+            });
+            m.insert("older_files".into(), Value::Array(files.collect()));
+        }
         m.insert(
             "data".into(),
             self.data

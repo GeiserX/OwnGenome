@@ -3,7 +3,9 @@ use std::path::Path;
 
 use pycompat::json::{self, Value};
 
-use super::{Ctx, get, list, obj, origin, put, s, same_diplotype, section, site_variant, text};
+use super::{
+    Ctx, get, list, obj, old_report, origin, put, s, same_diplotype, section, site_variant, text,
+};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, sha256_hex, term_ok};
 
 /// The PGx calls of steps 07, 27, 32 and 36 (summary.json's `cpic` and
@@ -13,6 +15,10 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
     let Some(cpic) = section(summary, "cpic") else {
         return;
     };
+    if let Some(why) = old_report(summary) {
+        ctx.warn(why.to_owned());
+        return;
+    }
     let report_path = get(summary, &["sections", "pharmcat"])
         .and_then(|p| text(p, &["source"]))
         .map(|p| dir.join(p));
@@ -109,7 +115,11 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
     // diplotypes, with pypgx's call and its non-normal copy-number call:
     // PharmCAT's call and guidance for them are not confirmed, unless both
     // phenotypes are normal without a copy-number change (`true`).
-    let disagree: HashMap<String, (String, bool)> = section(summary, "pypgx")
+    // A disagreement is a warning, so it stays when pypgx's call is from an
+    // earlier run: step 27 read that call for its own table.
+    let disagree: HashMap<String, (String, bool)> = get(summary, &["sections", "pypgx"])
+        .filter(|p| matches!(text(p, &["state"]), Some("ok" | "stale")))
+        .and_then(|p| get(p, &["data"]))
         .map(|d| {
             list(d, &["comparison", "conflict_genes"])
                 .iter()
@@ -811,6 +821,7 @@ fn outside_calls_held(
                     step36,
                     true,
                     text(hla, &["step36_sha256"]) == Some(digest.as_str()),
+                    super::hla::old_optitype(summary),
                     None,
                 )
                 .err()

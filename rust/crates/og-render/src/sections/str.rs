@@ -13,7 +13,7 @@ use crate::model::{
     need, py, truthy,
 };
 use crate::notes::{EH_NOTE, NOT_GRADED_NOTE, RFC1_NOTE};
-use crate::sections::paralogs::{done_badge, shows_body};
+use crate::sections::paralogs::shows_body;
 use crate::sections::rfc1::{motif_text, rfc1_text};
 use crate::text;
 
@@ -740,7 +740,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
 /// is not in the summary.
 pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let sec = s.section("expansions");
-    let mut body = vec![Line::Stat("Status".to_owned(), done_badge(&sec))];
+    let mut body = vec![Line::Stat("Status".to_owned(), sec.done())];
     let mut caveats = Vec::new();
     if shows_body(&sec) {
         let d = sec.data;

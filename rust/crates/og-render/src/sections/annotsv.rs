@@ -507,12 +507,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     let d = D::of(&sec);
     let none = d.truthy() && unavailable(&d)?.is_some();
-    let done = if sec.state == State::Stale {
-        Inline::Badge("Stale".to_owned(), Colour::Yellow)
-    } else if none {
+    let done = if none && sec.state != State::Stale {
         Inline::Badge("Unavailable".to_owned(), Colour::Yellow)
     } else {
-        Inline::Badge("Complete".to_owned(), Colour::State)
+        sec.done()
     };
     let mut body = vec![Line::Stat("Status".to_owned(), done)];
     if d.truthy() {

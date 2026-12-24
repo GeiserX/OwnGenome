@@ -129,6 +129,30 @@ fn section<'a>(summary: &'a Value, name: &str) -> Option<&'a Value> {
     (text(sec, &["state"]) == Some("ok")).then(|| get(sec, &["data"]))?
 }
 
+/// Whether an `ok` section read a file of an earlier run whose name ends in
+/// `end`. Such a file never raises the trust in a fact and gives none of its
+/// values; a warning it holds stays.
+fn has_older(summary: &Value, name: &str, end: &str) -> bool {
+    list(summary, &["sections", name, "older_files"])
+        .iter()
+        .any(|f| text(f, &["file"]).is_some_and(|file| file.ends_with(end)))
+}
+
+/// Why no PharmCAT result is exported, when its report is from an earlier run.
+/// Step 27 can have read that report again since, so its own table is new.
+fn old_report(summary: &Value) -> Option<&'static str> {
+    (get(summary, &["sections", "pharmcat"]).and_then(|p| text(p, &["state"])) == Some("stale"))
+        .then_some("the PharmCAT report (step 07) is from an earlier run, so no call or drug guidance that rests on it is exported; run steps 07 and 27 again")
+}
+
+/// The mean depth, unless an exome's rests on the target lengths of an
+/// earlier run.
+fn mean_depth(summary: &Value) -> Option<f64> {
+    section(summary, "coverage")
+        .filter(|_| !has_older(summary, "coverage", ".regions.bed.gz"))
+        .and_then(|c| number(get(c, &["mean_depth"])))
+}
+
 /// `2026-11-16 04:19 UTC` (summary.json) as `2026-11-16T04:19:00Z`.
 pub fn iso_utc(t: &str) -> Option<String> {
     let t = t.trim().strip_suffix("UTC")?.trim();
@@ -186,6 +210,33 @@ impl Ctx<'_> {
         }
         self.facts.push(fact);
         true
+    }
+
+    /// Names the files of an earlier run on the facts from `first` on that
+    /// rest on a section with one.
+    fn limit_older(
+        &mut self,
+        first: usize,
+        summary: &Value,
+        of: fn(&Value) -> &'static [&'static str],
+    ) {
+        for fact in &mut self.facts[first..] {
+            let mut limits = list(fact, &["limitations"]).to_vec();
+            let before = limits.len();
+            for name in of(fact) {
+                if !list(summary, &["sections", name, "older_files"]).is_empty()
+                    && let Some(note) = text(summary, &["sections", name, "note"])
+                {
+                    let note = s(&crate::rules::clean_text(&format!("{note}.")));
+                    if !limits.contains(&note) {
+                        limits.push(note);
+                    }
+                }
+            }
+            if limits.len() > before {
+                put(fact, "limitations", Value::Array(limits));
+            }
+        }
     }
 
     fn warn(&mut self, w: String) {
@@ -352,6 +403,7 @@ fn db_versions(summary: &Value, dir: &Path) -> Value {
         put(&mut m, "pharmcat", s(v));
     }
     let report = get(summary, &["sections", "pharmcat", "source"])
+        .filter(|_| old_report(summary).is_none())
         .and_then(|p| match p {
             Value::Str(p) => std::fs::read_to_string(dir.join(p)).ok(),
             _ => None,
@@ -451,11 +503,30 @@ pub fn build(
             put(fact, "limitations", Value::Array(limits));
         }
     }
+    ctx.limit_older(first_clinvar, &summary, |fact| {
+        match text(fact, &["category"]) {
+            Some("acmg_sf") => &["clinvar", "clinical", "acmg_sf"],
+            _ => &["clinvar", "carrier"],
+        }
+    });
+    let first = ctx.facts.len();
     pgx_facts(&mut ctx, sample, dir, &summary);
+    ctx.limit_older(first, &summary, |fact| match text(fact, &["gene"]) {
+        Some("CYP2D6") => &["cpic", "pypgx", "cyrius"],
+        _ => &["cpic"],
+    });
+    let first = ctx.facts.len();
     hla_facts(&mut ctx, sample, dir, &summary);
+    ctx.limit_older(first, &summary, |_| &["hla"]);
+    let first = ctx.facts.len();
     prs_facts(&mut ctx, &summary);
+    ctx.limit_older(first, &summary, |_| &["prs"]);
+    let first = ctx.facts.len();
     let apoe = apoe_fact(&mut ctx, &summary);
+    ctx.limit_older(first, &summary, |_| &["traits"]);
+    let first = ctx.facts.len();
     let lpa = lpa_fact(&mut ctx, &summary);
+    ctx.limit_older(first, &summary, |_| &["lpa"]);
     let mut cover = coverage(&ctx, &summary);
     if !apoe {
         cover.push(locus(
@@ -526,7 +597,7 @@ pub fn build(
         ),
         ("build", s("GRCh38")),
     ]);
-    if let Some(d) = section(&summary, "coverage").and_then(|c| number(get(c, &["mean_depth"]))) {
+    if let Some(d) = mean_depth(&summary) {
         put(&mut assay, "mean_depth", Value::Float(d));
     }
     let doc = obj([

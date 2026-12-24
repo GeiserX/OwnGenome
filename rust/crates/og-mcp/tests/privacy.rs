@@ -1387,3 +1387,51 @@ fn a_refused_family_hides_its_ranking_and_says_why() {
     );
     assert!(!text.contains("S2"), "the partner is named: {text}");
 }
+
+/// A finding of a section with a file of an earlier run names the file, with
+/// the sample's alias in place of its folder's name.
+#[test]
+fn a_finding_names_an_older_file_under_the_alias() {
+    let mut v = summary(&[], &[]);
+    v["sections"]["clinvar"]["data"]["hits"] = json!([synthetic_hit(
+        "GENEA",
+        "chr10",
+        43_610_000,
+        ["C", "T"],
+        "het"
+    )]);
+    v["sections"]["clinvar"]["data"]["count"] = json!(1);
+    let ask = |v: &Value, name: &str| {
+        call(
+            &server(&genome(name, v, SHOWN), &[Kind::Act, Kind::Sensitive]),
+            "og_findings",
+            json!({}),
+        )
+        .0
+    };
+    assert!(!ask(&v, "older-none").contains("earlier run"));
+    v["sections"]["clinvar"]["older_files"] =
+        json!([{"file": "clinvar/S1_clinvar_cdna_check.tsv"}]);
+    v["sections"]["clinvar"]["note"] = json!(
+        "In part from an earlier run: clinvar/S1_clinvar_cdna_check.tsv (2023-11-14 21:13 UTC), step 06 was failed"
+    );
+    let got = ask(&v, "older-one");
+    assert!(got.contains("In part from an earlier run"), "{got}");
+    assert!(
+        got.contains(
+            "clinvar/me_clinvar_cdna_check.tsv (2023-11-14 21:13 UTC), step 06 was failed"
+        ),
+        "{got}"
+    );
+    assert!(!got.contains("S1_"), "{got}");
+    // After the folder was renamed, the files keep the sample's first name.
+    v["sample"] = json!("Given-Name");
+    for key in ["note", "older_files"] {
+        let text = v["sections"]["clinvar"][key].to_string();
+        let text = text.replace("clinvar/S1_", "clinvar/Given-Name_");
+        v["sections"]["clinvar"][key] = serde_json::from_str(&text).unwrap();
+    }
+    let got = ask(&v, "older-renamed");
+    assert!(got.contains("clinvar/me_clinvar_cdna_check.tsv"), "{got}");
+    assert!(!got.contains("Given-Name"), "{got}");
+}

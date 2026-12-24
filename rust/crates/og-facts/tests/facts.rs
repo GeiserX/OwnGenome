@@ -5136,47 +5136,55 @@ fn hla_facts_keep_a_risk_allele_typed_beside_a_quality_0_partner() {
                 {optitype}{snapshot}
             }}}}"#
         );
-        let dir = folder(name, &sections);
-        if let Some(contents) = contents {
-            std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
-            std::fs::write(
-                dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
-                contents,
-            )
-            .unwrap();
-        }
-        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
-        let hla = fact(&b, "hla", "HLA-B");
-        assert_eq!(hla.len(), if keep { 1 } else { 0 }, "{name}: {hla:?}");
-        // The partner is unresolved either way: HLA-B is never assessed.
-        assert!(
-            coverage(&b, "HLA-B")
-                .iter()
-                .all(|c| st(c, &["state"]) != "assessed"),
-            "{name}"
-        );
-        if let Some(f) = hla.first() {
-            assert_eq!(st(f, &["value", "marker"]), "HLA-B*57:01", "{name}");
-            assert_eq!(st(f, &["value", "call_state"]), "alt", "{name}");
-            assert_eq!(
-                get(f, &["value", "alleles"]),
-                Some(&Value::Array(vec![Value::Str("HLA-B*57:01:01".into())])),
-                "{name}"
-            );
-            assert!(st(f, &["summary"]).contains("second allele is unresolved"));
-            assert!(
-                st(f, &["confidence", "basis"]).contains("quality 0 or below"),
-                "{name}"
-            );
-            assert!(arr(f, "drug_guidance").is_empty(), "{name}");
+        // An OptiType result of an earlier run changes none of it: it can
+        // still speak against the marker.
+        let file = format!("hla_optitype/{SAMPLE}_hla_concordance.tsv");
+        let dirs = [
+            folder(name, &sections),
+            folder(&format!("{name}-old"), &with_older(&sections, "hla", &file)),
+        ];
+        for dir in dirs {
+            if let Some(contents) = &contents {
+                std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+                std::fs::write(
+                    dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+                    contents,
+                )
+                .unwrap();
+            }
+            let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+            let hla = fact(&b, "hla", "HLA-B");
+            assert_eq!(hla.len(), if keep { 1 } else { 0 }, "{name}: {hla:?}");
+            // The partner is unresolved either way: HLA-B is never assessed.
             assert!(
                 coverage(&b, "HLA-B")
                     .iter()
-                    .any(|c| st(c, &["state"]) == "partial"
-                        && st(c, &["note"]).contains("quality 0 or below")),
-                "{name}: {:?}",
-                coverage(&b, "HLA-B")
+                    .all(|c| st(c, &["state"]) != "assessed"),
+                "{name}"
             );
+            if let Some(f) = hla.first() {
+                assert_eq!(st(f, &["value", "marker"]), "HLA-B*57:01", "{name}");
+                assert_eq!(st(f, &["value", "call_state"]), "alt", "{name}");
+                assert_eq!(
+                    get(f, &["value", "alleles"]),
+                    Some(&Value::Array(vec![Value::Str("HLA-B*57:01:01".into())])),
+                    "{name}"
+                );
+                assert!(st(f, &["summary"]).contains("second allele is unresolved"));
+                assert!(
+                    st(f, &["confidence", "basis"]).contains("quality 0 or below"),
+                    "{name}"
+                );
+                assert!(arr(f, "drug_guidance").is_empty(), "{name}");
+                assert!(
+                    coverage(&b, "HLA-B")
+                        .iter()
+                        .any(|c| st(c, &["state"]) == "partial"
+                            && st(c, &["note"]).contains("quality 0 or below")),
+                    "{name}: {:?}",
+                    coverage(&b, "HLA-B")
+                );
+            }
         }
     }
 }
@@ -5789,4 +5797,418 @@ fn a_gene_the_two_pgx_callers_disagree_on_is_exported_as_not_confirmed() {
         st(fact(&b, "pgx", "CYP3A4")[0], &["confidence", "level"]),
         st(fact(&plain, "pgx", "CYP3A4")[0], &["confidence", "level"])
     );
+}
+
+/// `sections` with `file` of an earlier run beside the main file of `name`.
+fn with_older(sections: &str, name: &str, file: &str) -> String {
+    let start = format!(r#""{name}":{{"state":"ok","#);
+    assert_eq!(sections.matches(&start).count(), 1, "{name}");
+    sections.replace(
+        &start,
+        &format!(
+            r#"{start}"note":"{}","older_files":[{{"file":"{file}"}}],"#,
+            older_note(file)
+        ),
+    )
+}
+
+fn older_note(file: &str) -> String {
+    format!("In part from an earlier run: {file} (2023-11-14 21:13 UTC), step 1 was failed")
+}
+
+/// The facts whose limitations name `file`.
+fn limited<'a>(b: &'a Built, file: &str) -> Vec<&'a Value> {
+    let note = Value::Str(older_note(file) + ".");
+    facts(b)
+        .iter()
+        .filter(|f| arr(f, "limitations").contains(&note))
+        .collect()
+}
+
+/// A new ClinVar hit beside the cDNA read check of an earlier run: the hit is
+/// in the facts and names the file. An old `clear` is no check of this hit; an
+/// old flag keeps its warning.
+#[test]
+fn a_new_clinvar_hit_beside_an_old_read_check_is_kept_and_limited() {
+    let file = format!("clinvar/{SAMPLE}_clinvar_cdna_check.tsv");
+    let clean = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    for (check, status, level) in [
+        ("clear", "not_checked", "high"),
+        ("flagged", "flagged", "low"),
+    ] {
+        let h = clean.replacen(
+            "\"clinvar_condition\"",
+            &format!(r#""cdna":{{"check":"{check}","note":""}},"clinvar_condition""#),
+            1,
+        );
+        let now = full_sections().replacen(&clean, &h, 1);
+        let (b, _) = run(&format!("older-now-{check}"), &now);
+        assert!(limited(&b, &file).is_empty(), "every file is new: no mark");
+        let n = facts(&b).len();
+        let (b, _) = run(
+            &format!("older-cdna-{check}"),
+            &with_older(&now, "clinvar", &file),
+        );
+        assert_eq!(facts(&b).len(), n, "no fact is lost");
+        let hits: Vec<&Value> = facts(&b)
+            .iter()
+            .filter(|f| st(f, &["origin", "step"]) == "06")
+            .collect();
+        assert_eq!(limited(&b, &file), hits, "each ClinVar fact, and no other");
+        let f = hits
+            .iter()
+            .find(|f| get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(117_300_000)))
+            .unwrap();
+        assert_eq!(st(f, &["read_check", "status"]), status);
+        assert_eq!(st(f, &["confidence", "level"]), level);
+        if check == "clear" {
+            assert_eq!(
+                st(f, &["read_check", "reason"]),
+                "the read check is from an earlier run"
+            );
+        }
+    }
+}
+
+/// The VariationIDs come from the hits table alone.
+#[test]
+fn no_variation_id_comes_from_an_old_hits_table() {
+    let file = format!("clinvar/{SAMPLE}_clinvar_hits.tsv");
+    let ids = |b: &Built| {
+        facts(b)
+            .iter()
+            .flat_map(|f| arr(f, "variants"))
+            .filter(|v| get(v, &["clinvar_variation_id"]).is_some())
+            .count()
+    };
+    let (now, _) = run("hits-now", &full_sections());
+    assert!(ids(&now) > 0, "control");
+    let (old, _) = run("hits-old", &with_older(&full_sections(), "clinvar", &file));
+    assert_eq!(ids(&old), 0);
+    assert_eq!(facts(&old).len(), facts(&now).len(), "no fact is lost");
+}
+
+/// The carrier list and the ACMG card read more files than the hits.
+#[test]
+fn a_fact_names_the_old_file_behind_its_carrier_or_acmg_row() {
+    let file = format!("annotsv/{SAMPLE}_sv_class4_5_checked.tsv");
+    let (b, _) = run(
+        "older-clinical",
+        &with_older(&full_sections(), "clinical", &file),
+    );
+    let got = limited(&b, &file);
+    assert_eq!(got.len(), 1);
+    assert_eq!(st(got[0], &["category"]), "acmg_sf");
+    let sections = full_sections() + r#","carrier":{"state":"ok","data":{}}"#;
+    let (b, _) = run("older-carrier", &with_older(&sections, "carrier", &file));
+    assert!(!limited(&b, &file).is_empty());
+    assert!(
+        limited(&b, &file)
+            .iter()
+            .all(|f| st(f, &["category"]) != "acmg_sf")
+    );
+}
+
+/// A number that comes from the old file alone is never exported as current,
+/// and the coverage rows that rested on it say why.
+#[test]
+fn a_value_of_an_old_file_alone_is_not_exported() {
+    let wes = full_sections().replace(
+        r#""data":{"mean_depth":31.5}"#,
+        r#""data":{"mean_depth":31.5,"on_target":true}"#,
+    );
+    let mlh1 = |b: &Built| {
+        let row = coverage(b, "MLH1")[0];
+        (
+            st(row, &["state"]).to_owned(),
+            st(row, &["note"]).to_owned(),
+        )
+    };
+    let (b, _) = run("older-depth-now", &wes);
+    assert_eq!(
+        get(&b.doc, &["assay", "mean_depth"]),
+        Some(&Value::Float(31.5))
+    );
+    assert_eq!(mlh1(&b).0, "assessed");
+    let file = format!("coverage/{SAMPLE}.regions.bed.gz");
+    let (b, _) = run("older-depth", &with_older(&wes, "coverage", &file));
+    assert_eq!(get(&b.doc, &["assay", "mean_depth"]), None);
+    assert_eq!(st(&b.doc, &["assay", "type"]), "wes");
+    let (state, note) = mlh1(&b);
+    assert_eq!(state, "not_assessed");
+    assert!(
+        note.contains("mean depth (step 16b) rests on a file from an earlier run"),
+        "{note}"
+    );
+
+    // An exome's genes are judged on the exon table.
+    let exons = wes.replace(
+        r#""callability":{"state":"ok","data":{"#,
+        r#""callability":{"state":"ok","data":{"on_exons":true,"#,
+    );
+    assert_ne!(exons, wes);
+    let file = format!("callability/{SAMPLE}_callability_exons.bed.gz");
+    let (b, _) = run("older-exons", &with_older(&exons, "callability", &file));
+    let (state, note) = mlh1(&b);
+    assert_eq!(state, "not_assessed");
+    assert!(
+        note.contains("the exon table of gene callability (step 16b) is from an earlier run"),
+        "{note}"
+    );
+
+    // The two LPA genotypes are step 42's; the count is step 46's own.
+    let file = format!("traits/{SAMPLE}_traits.tsv");
+    let (b, _) = run("older-lpa", &with_older(&full_sections(), "lpa", &file));
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    assert!(arr(lpa, "variants").is_empty());
+    assert_eq!(get(lpa, &["value", "risk_alleles"]), None);
+    assert_eq!(
+        get(lpa, &["value", "kiv2_copies"]),
+        Some(&Value::Float(37.0))
+    );
+    assert_eq!(limited(&b, &file), [lpa]);
+}
+
+/// An old file raises no confidence: the reference-group check behind a
+/// percentile, and OptiType's agreement with T1K.
+#[test]
+fn an_old_file_raises_no_confidence() {
+    let file = format!("ancestry/{SAMPLE}_ancestry.tsv");
+    let (b, _) = run("older-prs", &with_older(&full_sections(), "prs", &file));
+    let got = limited(&b, &file);
+    assert_eq!(got.len(), 2);
+    for f in got {
+        assert_eq!(st(f, &["confidence", "level"]), "low");
+        assert!(st(f, &["confidence", "basis"]).contains("is from an earlier run"));
+    }
+    let file = format!("hla_optitype/{SAMPLE}_hla_concordance.tsv");
+    let step36 = "Gene\tResult\tOutside_call\tReason\nHLA-B\t*07:02/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields\n";
+    for (name, agree, old, want) in [
+        ("older-hla-now", "yes", false, Some(true)),
+        ("older-hla", "yes", true, Some(false)),
+        ("older-hla-no", "no", true, None),
+    ] {
+        let mut sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":["HLA-B*07:02:01","HLA-B*08:01:01"],"low_confidence":false}}],
+                "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"absent"}}]}},
+                "optitype":{{"genes":[{{"gene":"HLA-B","agree":"{agree}","optitype":"*07:02/*08:01"}}]}},
+                "step36_sha256":"{}"}}}}"#,
+            sha256_hex(step36.as_bytes())
+        );
+        if old {
+            sections = with_older(&sections, "hla", &file);
+        }
+        let dir = folder(name, &sections);
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            step36,
+        )
+        .unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let hla = fact(&b, "hla", "HLA-B");
+        let optitype = hla.first().map(|f| {
+            arr(get(f, &["evidence"]).unwrap(), "tools").contains(&Value::Str("OptiType".into()))
+        });
+        assert_eq!(optitype, want, "{name}");
+        assert_eq!(
+            limited(&b, &file).len(),
+            usize::from(old && want.is_some()),
+            "{name}"
+        );
+    }
+}
+
+/// The sections with a pypgx call of CYP2C19 that is not PharmCAT's.
+fn with_disagreement() -> String {
+    let sections = full_sections();
+    let got = sections.replacen(
+        r#""depth_check":{"status":"ok"}"#,
+        r#""depth_check":{"status":"ok"},"comparison":{"conflicts":1,"one_tool_only":0,"concordant":0,
+            "conflict_genes":[{"gene":"CYP2C19","pharmcat":"*38/*38","pypgx":"*1/*2"}]}"#,
+        1,
+    );
+    assert_ne!(got, sections);
+    got
+}
+
+/// pypgx's call comes from an earlier run, PharmCAT's from this one: the
+/// disagreement is a warning, so it stays, and the fact names the old file.
+#[test]
+fn a_disagreement_with_an_old_pypgx_call_still_lowers_the_fact() {
+    let file = format!("pypgx/{SAMPLE}_pypgx_summary.tsv");
+    let now = with_disagreement();
+    let old = with_older(&now, "cpic", &file).replacen(
+        r#""pypgx":{"state":"ok""#,
+        r#""pypgx":{"state":"stale""#,
+        1,
+    );
+    let said = "pypgx (step 32) called CYP2C19 *1/*2";
+    for (name, sections, limits) in [("disagree-now", &now, 0), ("disagree-old", &old, 1)] {
+        let (b, _) = run(name, sections);
+        let c19 = fact(&b, "pgx", "CYP2C19")[0];
+        assert_eq!(st(c19, &["confidence", "level"]), "medium", "{name}");
+        assert!(st(c19, &["confidence", "basis"]).contains(said), "{name}");
+        for g in arr(c19, "drug_guidance") {
+            assert!(
+                st(g, &["recommendation"]).starts_with("Not confirmed: "),
+                "{name}"
+            );
+        }
+        let named = limited(&b, &file).iter().filter(|f| **f == c19).count();
+        assert_eq!(named, limits, "{name}");
+    }
+}
+
+const OLD_REPORT: &str = "the PharmCAT report (step 07) is from an earlier run";
+
+/// An old PharmCAT report and a pypgx call that disagrees with it: neither
+/// the call, nor the comparison, nor a word of the disagreement is exported.
+#[test]
+fn an_old_pharmcat_report_exports_no_disagreement_with_pypgx() {
+    let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *38/*38 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer). PharmCAT's guidance for clopidogrel is not confirmed by pypgx";
+    let now = with_disagreement().replacen(
+        r#""data":{"genes":["#,
+        &format!(r#""data":{{"warnings":["{warning}"],"genes":["#),
+        1,
+    );
+    assert!(now.contains(warning));
+    let old = now.replacen(
+        r#""pharmcat":{"state":"ok""#,
+        r#""pharmcat":{"state":"stale""#,
+        1,
+    );
+    assert_ne!(old, now);
+    let words = ["disagree", "not confirmed", "Not confirmed", "*38/*38"];
+    let shown = |b: &Built| format!("{:?} {:?}", b.doc, b.warnings);
+    let (b, _) = run("disagree-report-now", &now);
+    for w in words {
+        assert!(shown(&b).contains(w), "control: {w}");
+    }
+    let (o, _) = run("disagree-report-old", &old);
+    for w in words {
+        assert!(!shown(&o).contains(w), "{w}");
+    }
+    assert!(fact(&o, "pgx", "CYP2C19").is_empty());
+    let note = st(coverage(&o, "CYP2C19")[0], &["note"]);
+    assert!(note.contains(OLD_REPORT), "{note}");
+}
+
+/// Nothing of PharmCAT's old report is exported, although step 27's table is
+/// new. The HLA facts are step 08's and stay.
+#[test]
+fn an_old_pharmcat_report_exports_no_call_and_no_guidance() {
+    let now = full_sections();
+    let (b, _) = run("pharmcat-now", &now);
+    let old = now.replacen(
+        r#""pharmcat":{"state":"ok""#,
+        r#""pharmcat":{"state":"stale""#,
+        1,
+    );
+    assert_ne!(old, now);
+    let (o, _) = run("pharmcat-old", &old);
+    let of = |b: &Built, category: &str| -> Vec<Value> {
+        facts(b)
+            .iter()
+            .filter(|f| st(f, &["category"]) == category)
+            .cloned()
+            .collect()
+    };
+    assert!(!of(&b, "pgx").is_empty(), "control");
+    assert!(of(&o, "pgx").is_empty());
+    assert!(!of(&b, "hla").is_empty(), "control");
+    assert_eq!(of(&o, "hla"), of(&b, "hla"));
+    for f in facts(&o) {
+        assert!(get(f, &["drug_guidance"]).is_none(), "{f:?}");
+    }
+    let versions = |b: &Built| {
+        ["pharmcat", "pharmcat_data", "cpic"]
+            .map(|k| get(&b.doc, &["provenance", "db_versions", k]).is_some())
+    };
+    assert_eq!(versions(&b), [true; 3]);
+    assert_eq!(versions(&o), [false; 3]);
+    // Each gene with a call says why it is not here. CYP2D6 has a probable
+    // call of step 32: the reason is the old report, not a missing call.
+    for f in of(&b, "pgx") {
+        let gene = st(&f, &["gene"]);
+        let rows = coverage(&o, gene);
+        assert_eq!(rows.len(), 1, "{gene}");
+        assert_ne!(st(rows[0], &["state"]), "assessed", "{gene}");
+        let note = st(rows[0], &["note"]);
+        assert_eq!(note.matches(OLD_REPORT).count(), 1, "{gene}: {note}");
+    }
+    assert_eq!(
+        of(&b, "pgx")
+            .iter()
+            .filter(|f| st(f, &["gene"]) == "CYP2D6")
+            .count(),
+        1
+    );
+    assert!(o.warnings.iter().any(|w| w.starts_with(OLD_REPORT)));
+}
+
+/// From the files of the steps to the export: step 27 made again on a report
+/// of an earlier run. A report of the same age that step 07 took from the
+/// cache is current, and everything in it is exported.
+#[test]
+fn a_cached_pharmcat_report_is_exported_and_an_old_one_is_not() {
+    let export = |name: &str, step07: &str| {
+        let dir = folder(name, "");
+        for d in ["cpic", "logs", "pypgx"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(
+            dir.join("logs/run_status.tsv"),
+            format!(
+                "meta\tstarted_epoch\t1577836800\nmeta\tdeclared_sex\tfemale\nstep\t07\t{step07}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("cpic/{SAMPLE}_phenotypes.tsv")),
+            "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*38/*38\tNormal Metabolizer\tnormal\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
+            "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*4\tIntermediate Metabolizer\tcalled\n",
+        )
+        .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(format!("pharmcat/{SAMPLE}.report.json")))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_559_347_200))
+            .unwrap();
+        let summary = og_summary::collect::post::collect(&og_summary::collect::Input {
+            sample: SAMPLE.into(),
+            sample_dir: dir.display().to_string(),
+            declared_sex: None,
+            assets: repo().join("assets").display().to_string(),
+            group: og_summary::collect::Group::All,
+            tables: String::new(),
+        })
+        .unwrap();
+        let text = pycompat::json::dumps(&summary, &pycompat::json::Dump::default()).unwrap();
+        std::fs::write(dir.join("summary.json"), text).unwrap();
+        (
+            summary,
+            build(SAMPLE, &dir, &panels(), &mut genome()).unwrap(),
+        )
+    };
+    let older = |v: &Value| !arr(get(v, &["sections", "cpic"]).unwrap(), "older_files").is_empty();
+    let (summary, b) = export("pharmcat-cached", "ok");
+    assert!(!older(&summary));
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["value", "diplotype"]), "*38/*38");
+    assert!(!arr(c19, "drug_guidance").is_empty());
+    assert!(!format!("{c19:?}").contains("earlier run"), "{c19:?}");
+    assert!(get(&b.doc, &["provenance", "db_versions", "pharmcat_data"]).is_some());
+    let (summary, b) = export("pharmcat-failed", "failed (exit 1)");
+    assert!(older(&summary));
+    assert!(facts(&b).iter().all(|f| st(f, &["category"]) != "pgx"));
+    assert!(st(coverage(&b, "CYP2C19")[0], &["note"]).starts_with(OLD_REPORT));
+    // The CYP2D6 call of step 32 stays in the summary, which the reports show.
+    assert_eq!(st(&summary, &["cyp2d6", "calls", "pypgx"]), "*1/*4");
 }

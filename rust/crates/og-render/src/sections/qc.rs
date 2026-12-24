@@ -252,13 +252,32 @@ fn inputs_unknown(s: &Summary) -> Result<Option<String>, Malformed> {
     )))
 }
 
+/// One line that names every section of the summary with a file from an
+/// earlier run: each says which one under its own title.
+fn older_line(s: &Summary) -> Result<Option<String>, Malformed> {
+    let titles = s
+        .sections()
+        .iter()
+        .filter(|sec| sec.older)
+        .map(|sec| py(sec.title))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((!titles.is_empty()).then(|| {
+        format!(
+            "{} (each section names the files): {}",
+            og_summary::collect::older::LEAD,
+            titles.join("; ")
+        )
+    }))
+}
+
 /// The text report's block, when any of its four keys is in the summary, or a
 /// result was kept from an older release.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let secs = KEYS.map(|k| s.section(k));
     let [_, sexc, sqc, rdc] = secs;
     let unknown = inputs_unknown(s)?;
-    if unknown.is_none() && secs.iter().all(|x| x.state == State::Missing) {
+    let older = older_line(s)?;
+    if unknown.is_none() && older.is_none() && secs.iter().all(|x| x.state == State::Missing) {
         return Ok(Vec::new());
     }
     let mut w = vec!["## Quality control".to_owned(), "---".to_owned()];
@@ -277,6 +296,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             w.push(format!("  [{}: {note}]", py(sec.title)?));
         }
     }
+    w.extend(older.map(|line| format!("  [{line}]")));
     let label = depth_label(s)?;
     w.push(match mean_depth(s)? {
         Some(md) => format!("  {label}: {md}"),
@@ -485,6 +505,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             stale.push(format!("{}: {note}", py(sec.title)?));
         }
     }
+    stale.extend(older_line(s)?);
     Ok(HtmlPart {
         cards: vec![Card {
             title: "Quality Control".to_owned(),

@@ -564,9 +564,15 @@ pub fn headline(
         .ok()
         .flatten()
         .unwrap_or((None, false));
-    let text = text
+    let mut text = text
         .unwrap_or_else(|| format!("{title}: finished, see the report"))
         .replace("**", "");
+    let older = summary.section(key).older;
+    // AnnotSV's line already says it of its whole table.
+    if older && !text.contains(og_summary::collect::group_c::EARLIER_RUN) {
+        text.push_str(" (in part from an earlier run)");
+    }
+    let attention = attention || older;
     Some((text, if attention { "attention" } else { "info" }))
 }
 
@@ -1637,6 +1643,31 @@ mod tests {
     }
 
     const ZERO_NOTE: &str = "This does not rule out a disease-causing deletion or duplication.";
+
+    /// A table in doubt that also reads an old file: the headline says
+    /// "from an earlier run" once.
+    #[test]
+    fn a_headline_says_an_earlier_run_once() {
+        let head = |note: &str| {
+            let sm = Summary::parse(&format!(
+                r#"{{"sections": {{"annotsv": {{"state": "ok", "older_files": [{{"file": "F"}}],
+                "data": {{"count": 1, "consensus": "c.vcf.gz", "rows": [], "downgraded": [], "single_caller": 0,
+                "exon_edge": 0, "exon_edge_checked": true, "common": 0, "annotsv_status": "classified",
+                "input_svs": 1, "unannotated_svs": 0, "classified_svs": 1{note}}}}}}}}}"#
+            ))
+            .unwrap();
+            let sections = sm.get("sections").unwrap();
+            headline("annotsv", get(sections, "annotsv"), &sm).unwrap()
+        };
+        for note in [
+            "",
+            r#", "table_note": "T, so it may be from an earlier run""#,
+        ] {
+            let (text, tone) = head(note);
+            assert_eq!(text.matches("earlier run").count(), 1, "{text}");
+            assert_eq!(tone, "attention");
+        }
+    }
 
     /// The AnnotSV headline of a summary with `count` and the status counts.
     fn annotsv_headline(count: u32, input: u32, left: u32, classified: u32) -> (String, bool) {

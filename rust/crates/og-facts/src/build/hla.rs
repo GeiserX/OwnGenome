@@ -2,7 +2,9 @@ use std::path::Path;
 
 use pycompat::json::Value;
 
-use super::{Ctx, get, list, number, obj, origin, put, s, same_diplotype, section, text};
+use super::{
+    Ctx, get, has_older, list, number, obj, origin, put, s, same_diplotype, section, text,
+};
 use crate::rules::{clean_text, fact_id, gene_ok, sha256_hex};
 
 /// What every HLA drug fact says about its own reach (docs/08-hla-typing.md).
@@ -16,6 +18,13 @@ pub(super) struct HlaSupport {
     pub(super) weak_partner: bool,
 }
 
+/// Whether the OptiType result beside T1K's is from an earlier run.
+pub(super) fn old_optitype(summary: &Value) -> bool {
+    ["_hla_concordance.tsv", "_optitype_result.tsv"]
+        .iter()
+        .any(|end| has_older(summary, "hla", end))
+}
+
 /// An observed marker can establish presence with one allele. Absence and
 /// combined drug guidance both require a supported pair.
 pub(super) fn hla_support(
@@ -24,6 +33,7 @@ pub(super) fn hla_support(
     step36: Option<&og_pgx::tables::ConsensusRow>,
     has_consensus: bool,
     same_consensus: bool,
+    old_optitype: bool,
     positive: Option<&str>,
 ) -> Result<HlaSupport, String> {
     let loci = list(hla, &["loci"]);
@@ -38,13 +48,18 @@ pub(super) fn hla_support(
             .iter()
             .find(|row| text(row, &["gene"]) == Some(gene))
     });
-    let agrees = comparison.and_then(|row| text(row, &["agree"])) == Some("yes");
+    // An OptiType result of an earlier run supports nothing; its
+    // disagreement still counts.
+    let said = comparison.and_then(|row| text(row, &["agree"]));
+    let optitype = optitype.filter(|_| !old_optitype || said == Some("no"));
+    let agrees = !old_optitype && said == Some("yes");
     // Legacy agreement rows could duplicate one OptiType call.
     // The current producer explicitly records two OptiType copies.
     let agreement =
         step36.filter(|row| row.passed && row.reason.starts_with("T1K and OptiType (step 08)"));
     let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
-    let suffix_agrees = positive.is_some()
+    let suffix_agrees = !old_optitype
+        && positive.is_some()
         && same_consensus
         && comparison.and_then(|row| text(row, &["agree"])) == Some("no")
         && comparison
@@ -153,7 +168,7 @@ pub(super) fn hla_support(
                 && row.result == "indeterminate"
                 && row.reason == og_steps::pgx_rules::UNUSABLE_T1K_ALLELE
         })
-        && (optitype.is_none()
+        && (get(hla, &["optitype"]).is_none()
             || comparison
                 .and_then(|row| text(row, &["optitype"]))
                 .is_some_and(|pair| {
@@ -259,6 +274,7 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
     let same_consensus = consensus
         .as_ref()
         .is_some_and(|(_, digest)| saved_digest == Some(digest.as_str()));
+    let old_optitype = old_optitype(summary);
     for a in list(hla, &["derived", "alleles"]) {
         if text(a, &["kind"]) != Some("drug") {
             continue;
@@ -303,6 +319,7 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             step36,
             consensus.is_some(),
             same_consensus,
+            old_optitype,
             (state == "present").then_some(allele),
         ) {
             Ok(support) => support,

@@ -21438,7 +21438,21 @@
    "state": "ok",
    "source": "clinvar/S_clinvar_hits.vcf",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)",
+   "older_files": [
+    {
+     "file": "sv_merged/S_sv_consensus.vcf.gz",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "22",
+     "result": "failed (exit 1)"
+    },
+    {
+     "file": "cnvpytor/S_cnvs.txt",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "18",
+     "result": "skipped (opt-in)"
+    }
+   ],
    "data": {
     "genes_on_list": 3292,
     "list": "assets/carrier_genes.tsv",
@@ -21653,7 +21667,21 @@
    "state": "ok",
    "source": "clinvar/S_clinvar_hits.vcf",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)",
+   "older_files": [
+    {
+     "file": "sv_merged/S_sv_consensus.vcf.gz",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "22",
+     "result": "failed (exit 1)"
+    },
+    {
+     "file": "cnvpytor/S_cnvs.txt",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "18",
+     "result": "skipped (opt-in)"
+    }
+   ],
    "data": {
     "version": "ACMG SF v3.3",
     "genes_on_list": 84,
@@ -22336,7 +22364,15 @@
    "state": "ok",
    "source": "annotsv/S_sv_class4_5_checked.tsv",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1)",
+   "older_files": [
+    {
+     "file": "sv_merged/S_sv_consensus.vcf.gz",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "22",
+     "result": "failed (exit 1)"
+    }
+   ],
    "data": {
     "count": null,
     "rows": [],
@@ -22356,7 +22392,15 @@
    "state": "ok",
    "source": "expansion_hunter/S_eh.vcf",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
+   "note": "In part from an earlier run: cpic/S_phenotypes.tsv (2019-06-01 12:30 UTC), step 27 was not run",
+   "older_files": [
+    {
+     "file": "cpic/S_phenotypes.tsv",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "27",
+     "result": "not run"
+    }
+   ],
    "data": {
     "records": 3,
     "key_loci": [
@@ -22989,7 +23033,21 @@
    "state": "ok",
    "source": "clinical/S_clinical.vcf.gz",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)",
+   "older_files": [
+    {
+     "file": "sv_merged/S_sv_consensus.vcf.gz",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "22",
+     "result": "failed (exit 1)"
+    },
+    {
+     "file": "cnvpytor/S_cnvs.txt",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "18",
+     "result": "skipped (opt-in)"
+    }
+   ],
    "data": {
     "variants": 6,
     "acmg_sf": {

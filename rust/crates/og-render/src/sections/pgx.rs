@@ -172,7 +172,9 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     // Never green: a report that was written is not a finding.
     let mut body = vec![stat(
         "PharmCAT report",
-        if sec.state.ran() {
+        if sec.older {
+            sec.done()
+        } else if sec.state.ran() {
             Inline::Badge("Complete".into(), Colour::State)
         } else {
             Inline::Badge("Not run".into(), Colour::Gray)
@@ -317,8 +319,7 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
         match (parse_failed, sec.state == State::Stale) {
             (true, true) => Inline::Badge("Not parsed (stale)".into(), Colour::Red),
             (true, false) => Inline::Badge("Not parsed".into(), Colour::Red),
-            (false, true) => Inline::Badge("Stale".into(), Colour::Yellow),
-            (false, false) => Inline::Badge("Complete".into(), Colour::State),
+            (false, _) => sec.done(),
         },
     )];
     if parse_failed {
@@ -833,7 +834,7 @@ pub fn cyp2d6_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let mut stale = Vec::new();
     for k in ["cpic", "pypgx", "cyrius"] {
         let sec = s.section(k);
-        if matches!(sec.state, State::Stale | State::Failed) {
+        if matches!(sec.state, State::Stale | State::Failed) || sec.older {
             stale.push(format!(
                 "{}: {}",
                 text_of(sec.title, &format!("sections.{k}.title"))?,

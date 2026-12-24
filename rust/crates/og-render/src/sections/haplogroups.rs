@@ -7,21 +7,11 @@
 
 use pycompat::json::Value;
 
-use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, py};
+use crate::model::{Card, HtmlPart, Inline, Line, Malformed, Section, State, Summary, py};
 use crate::notes::{EXPLORE_NOTE, HAPLOCHECK_NOTE, MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};
 use crate::sections::ancestry::{explore_html, explore_lines, get_text, need_text};
 use crate::sections::{y_tree, ystr};
 use crate::{html, text};
-
-/// The Status badge of a section that ran: Stale for an earlier run's
-/// result, else Complete.
-pub fn done_badge(sec: &Section<'_>) -> Inline {
-    if sec.state == State::Stale {
-        Inline::Badge("Stale".to_owned(), Colour::Yellow)
-    } else {
-        Inline::Badge("Complete".to_owned(), Colour::State)
-    }
-}
 
 /// Whether a card's lines are shown: the card says Not run, Failed or
 /// Unreadable in their place otherwise.
@@ -169,7 +159,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if shows_body(&sec) {
         let p = path(&sec);
         c.body = vec![
-            Line::Stat("Status".to_owned(), done_badge(&sec)),
+            Line::Stat("Status".to_owned(), sec.done()),
             Line::Stat(
                 "Haplogroup".to_owned(),
                 Inline::Text(with_warning(

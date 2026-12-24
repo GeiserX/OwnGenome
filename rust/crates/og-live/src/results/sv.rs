@@ -665,6 +665,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
     // The rows may be from an earlier run (group_c::annotsv_screen): each
     // finding says so, and none of them is a result to act on yet.
     let doubt = str_val(val(annotsv, "table_note"));
+    // The second caller of a row comes from step 22's file alone: one of an
+    // earlier run confirms nothing. The finding names the file.
+    let current = doubt.is_empty() && !summary.section("annotsv").older;
     for x in rows(val(annotsv, "rows")) {
         add_row(found, "structural-variants", Level::Act, || {
             object_row(x)?;
@@ -735,7 +738,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             }
             let class_five = text(class) == "5" && !depth_only;
             let mut finding = Finding::new(
-                if class_five && confirmed && doubt.is_empty() {
+                if class_five && confirmed && current {
                     Level::Act
                 } else {
                     Level::Review
@@ -1582,9 +1585,9 @@ mod tests {
     /// the act results. Control: the same rows without the note.
     #[test]
     fn an_sv_finding_of_a_table_in_doubt_says_so_and_is_not_an_act_result() {
-        let found = |note: &str| {
+        let found_in = |older: &str, note: &str| {
             findings_of(&parse(&format!(
-                r#""annotsv": {{"state": "ok", "data": {{"count": 2, "consensus": true, "rows": [
+                r#""annotsv": {{"state": "ok", {older} "data": {{"count": 2, "consensus": true, "rows": [
                 {{"type": "DEL", "sv": "chr1:1000-5000", "acmg_class": "5", "length": -4000,
                  "genes": ["G1"], "caller": "manta", "support": 2,
                  "support_callers": ["manta", "delly"], "gt": "0/1"}},
@@ -1592,6 +1595,7 @@ mod tests {
                  "genes": ["G1"], "caller": "manta", "support": 1, "gt": "0/1"}}]{note}}}}}"#
             )))
         };
+        let found = |note: &str| found_in("", note);
         let note = "AnnotSV's table is older than its input, so the class 4-5 table may be \
                     from an earlier run";
         let doubted = found(&format!(r#", "table_note": "{note}""#));
@@ -1603,6 +1607,13 @@ mod tests {
         assert!(doubted[0].closes_with_act() && !doubted[1].closes_with_act());
         let plain = found("");
         assert_eq!(plain[0].level, Level::Act);
+        // The table is new, and the second caller is from an old file.
+        let old = found_in(
+            r#""note": "In part from an earlier run: F (D), step 22 was failed", "older_files": [{"file": "F"}],"#,
+            "",
+        );
+        assert_eq!(old[0].level, Level::Review);
+        assert!(old[0].closes_with_act());
         assert!(plain.iter().all(|f| !f.text.contains("earlier run")));
     }
 

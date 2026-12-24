@@ -3,7 +3,7 @@ use std::path::Path;
 
 use pycompat::json::Value;
 
-use super::{Ctx, get, int, list, obj, origin, put, s, section, text};
+use super::{Ctx, get, has_older, int, list, obj, origin, put, s, section, text};
 use crate::panels::Carrier;
 use crate::rules::{clean_text, fact_id, gene_ok};
 use og_summary::collect::{
@@ -144,10 +144,11 @@ fn clinvar_review_stars(stars: i128) -> String {
 /// `notes` are the construct-site notes of the two hits, kept in the basis.
 /// What step 06's cDNA read check says of a hit: `clear`, `flagged` or
 /// `not_checked`, and why it is not clear. Only an explicit `clear` is a
-/// checked hit, so a summary without the check gives `not_checked`.
-fn read_check(hit: &Value, unread: Option<&str>) -> Value {
+/// checked hit, so a summary without the check gives `not_checked`, and so
+/// does a `clear` of an earlier run (`old`). A flag stays.
+fn read_check(hit: &Value, unread: Option<&str>, old: bool) -> Value {
     let status = match text(hit, &["cdna", "check"]) {
-        Some("clear") => "clear",
+        Some("clear") if !old => "clear",
         Some("flagged") => "flagged",
         _ => "not_checked",
     };
@@ -155,6 +156,7 @@ fn read_check(hit: &Value, unread: Option<&str>) -> Value {
     if status != "clear" {
         let reason = text(hit, &["cdna", "note"])
             .filter(|note| !note.is_empty())
+            .or((old && status == "not_checked").then_some("the read check is from an earlier run"))
             .or(unread)
             .unwrap_or("the summary holds no read check of this hit");
         put(&mut out, "reason", s(&clean_text(reason)));
@@ -301,7 +303,9 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     // ClinVar VariationIDs, from the hits table (its clinvar_id column).
     let mut variation: BTreeMap<String, i128> = BTreeMap::new();
     let table = dir.join(format!("clinvar/{sample}_clinvar_hits.tsv"));
-    if let Ok(t) = std::fs::read_to_string(&table) {
+    if !has_older(summary, "clinvar", "_clinvar_hits.tsv")
+        && let Ok(t) = std::fs::read_to_string(&table)
+    {
         for line in t.lines().skip(1) {
             let c: Vec<&str> = line.split('\t').collect();
             if let (Some(k), Some(Ok(id))) = (c.get(..4), c.get(5).map(|x| x.parse::<i128>())) {
@@ -365,6 +369,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     let cdna_unread = text(data, &["cdna_unread"]);
+    let old_check = has_older(summary, "clinvar", "_clinvar_cdna_check.tsv");
     for h in list(data, &["hits"]) {
         let (Some(chrom), Some(pos), Some(r), Some(a)) = (
             text(h, &["chrom"]),
@@ -737,7 +742,11 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             "confidence",
             obj([("level", s(conf)), ("basis", s(&clean_text(&basis)))]),
         );
-        put(&mut fact, "read_check", read_check(h, cdna_unread));
+        put(
+            &mut fact,
+            "read_check",
+            read_check(h, cdna_unread, old_check),
+        );
         let sens = match &group {
             Some(g) => obj([
                 ("level", s("sensitive")),
