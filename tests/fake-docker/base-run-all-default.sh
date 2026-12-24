@@ -8,7 +8,7 @@
 # annotation, --mito_clinvar). The host CPU count and the smaller RAM cap
 # from the host or engine limit Nextflow. Where the user may hard-link the
 # tasks' files (root, or fs.protected_hardlinks 0), the launcher passes
-# --publish_dir_mode link. Then the two reports
+# --publish_bam_mode link. Then the two reports
 # run. prs_scores/ exists but holds no scoring file, as after a failed first
 # download: PRS is skipped, not started on nothing.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -62,7 +62,7 @@ want="nextflow :: cwd=$(cd "${G}/sample1/nextflow" && pwd) :: NXF_VER=${NV} :: $
   --input "$SHEET" --reference "${G}/reference/GRCh38_no_alt_analysis_set.fasta" --outdir "$G" --tools "$TOOLS" \
   --clinvar "$CV" --clinvar_index "${CV}.tbi" --expansion_catalog "${G}/reference/expansionhunter_variant_catalog-${EXPANSIONHUNTER_IMAGE##*:}.json" \
   --mito_clinvar "${G}/clinvar/clinvar_chr.vcf.gz" --max_cpus "$(host_cpus)" --max_memory "${memory}.GB" "${executor_args[@]}")"
-if [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; then want+="--publish_dir_mode link "; fi
+if [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; then want+="--publish_bam_mode link "; fi
 [ "$NFLOG" = "$want" ] || fail "nextflow arguments differ:
   got:  ${NFLOG}
   want: ${want}"

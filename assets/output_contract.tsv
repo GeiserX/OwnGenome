@@ -300,6 +300,7 @@ param	input	-	-	-	-	stable	-	-
 param	outdir	-	-	-	-	stable	-	-
 param	allow_unfiltered	-	-	-	-	stable	-	-
 param	publish_dir_mode	-	-	-	-	stable	-	-
+param	publish_bam_mode	-	-	-	-	experimental	-	-
 param	skip_trim	-	-	-	-	stable	-	-
 param	minimap2_index	-	-	-	-	stable	-	-
 param	intervals	-	-	-	-	stable	-	-
