@@ -135,12 +135,26 @@ pub struct Section<'a> {
     pub title: &'a Value,
     pub state: State,
     pub note: &'a Value,
+    /// The section is `ok` and one of its files is from an earlier run: its
+    /// note names the file.
+    pub older: bool,
     pub data: &'a Value,
     pub file_date: Option<&'a Value>,
     pub source: Option<&'a Value>,
 }
 
 impl<'a> Section<'a> {
+    /// The Status badge of a section that ran. Never green: a section that ran
+    /// is not a finding.
+    pub fn done(&self) -> Inline {
+        let (text, colour) = match self.state {
+            State::Stale => ("Stale", Colour::Yellow),
+            _ if self.older => ("In part older", Colour::Yellow),
+            _ => ("Complete", Colour::State),
+        };
+        Inline::Badge(text.to_owned(), colour)
+    }
+
     /// `data.get(key)`.
     pub fn get(&self, key: &str) -> Result<Option<&'a Value>, Malformed> {
         get(self.data, key, &format!("sections.{}.data", self.key))
@@ -232,6 +246,7 @@ impl Summary {
             title: field("title").unwrap_or(&self.blank),
             state: sec.map_or(State::Missing, |_| State::parse(field("state"))),
             note: field("note").unwrap_or(&self.null),
+            older: field("older_files").is_some_and(truthy),
             data: field("data").unwrap_or(&self.empty),
             file_date: field("file_date"),
             source: field("source"),

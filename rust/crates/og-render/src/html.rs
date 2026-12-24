@@ -544,6 +544,8 @@ fn terms_appendix(index: &Value, shown: &[&str]) -> Result<Vec<String>, Malforme
                     let mut label = e(&py(need("title")?)?).into_owned();
                     if crate::model::is_str(Some(need("state")?), "stale") {
                         label.push_str(" (stale)");
+                    } else if crate::model::is_str(Some(need("state")?), "older") {
+                        label.push_str(" (in part older)");
                     }
                     let anchor = crate::model::get(it, "anchor", &ipath)?
                         .filter(|a| crate::model::truthy(a))
@@ -692,7 +694,10 @@ pub fn report_using(
                 FrameState::Failed
             } else {
                 let states: Vec<State> = keys.iter().map(|k| s.section(k).state).collect();
-                FrameState::of(&states)
+                match FrameState::of(&states) {
+                    FrameState::Ok if keys.iter().any(|k| s.section(k).older) => FrameState::Older,
+                    state => state,
+                }
             };
             toc.push(format!(
                 "        <li><a href=\"#{}\"><span class=\"dot dot-{}\" title=\"{}\"></span>{}</a></li>",

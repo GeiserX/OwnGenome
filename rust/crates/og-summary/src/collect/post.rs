@@ -180,7 +180,7 @@ pub fn collect_within(input: &Input) -> Result<Value, String> {
     collect_folder(input, Folder::open_within(input)?)
 }
 
-fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
+pub(super) fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     // One sample VCF, compressed or plain, for both the array header and
     // the scope scan, so a plain array VCF is not array input and full scope.
     let vcf = folder

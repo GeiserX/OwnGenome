@@ -663,11 +663,13 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
     ];
-    GROUP_B
+    let mut sections: Vec<Section> = GROUP_B
         .iter()
         .zip(reads)
         .map(|(spec, r)| Section::new(*spec, r, folder.run.as_ref()))
-        .collect()
+        .collect();
+    super::older::mark(&mut sections, input, folder);
+    sections
 }
 
 /// The `cyp2d6` block: CPIC, pypgx and Cyrius side by side, with step 36's

@@ -1,0 +1,7 @@
+summary-collect	c-nf	nf.json	each section that still reads a file of an earlier run names it (in the last run, step 22 failed and others did not run)
+summary-collect	all-nf	all-nf.json	each section that still reads a file of an earlier run names it (in the last run, step 22 failed and others did not run)
+report-render	c-nf	c-nf.html	each section that still reads a file of an earlier run names it (in the last run, step 22 failed and others did not run)
+report-render	c-nf	c-nf.txt	each section that still reads a file of an earlier run names it (in the last run, step 22 failed and others did not run)
+report-render	all-nf	all-nf.html	each section that still reads a file of an earlier run names it (in the last run, step 22 failed and others did not run)
+report-render	all-nf	all-nf.txt	each section that still reads a file of an earlier run names it (in the last run, step 22 failed and others did not run)
+report-render	m-clinical-stale	m-clinical-stale.html	the badge of a stale CPSR card reads Stale, not Complete

@@ -263,8 +263,9 @@ fn report_links(kinds: &[&str], paths: Option<&BTreeSet<String>>) -> Value {
     strings(links)
 }
 
-fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet<String>>) -> Obj {
-    let raw_sections = summary.get("sections").unwrap_or(&Value::Null);
+/// The sections a card shows: its own, and on the clinical filter's card the
+/// ACMG card that stands in for it.
+fn shown_sections<'a>(section: &Sec, summary: &'a Summary) -> Vec<og_render::model::Section<'a>> {
     let mut sections: Vec<_> = section
         .keys
         .iter()
@@ -275,9 +276,16 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
     {
         sections.push(standalone);
     }
+    sections
+}
+
+fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet<String>>) -> Obj {
+    let raw_sections = summary.get("sections").unwrap_or(&Value::Null);
+    let sections = shown_sections(section, summary);
     let keys: Vec<_> = sections.iter().map(|sec| sec.key).collect();
     let states: Vec<_> = sections.iter().map(|sec| sec.state).collect();
     let state = match FrameState::of(&states) {
+        FrameState::Ok if sections.iter().any(|sec| sec.older) => "older",
         FrameState::Ok => "ran",
         other => other.class(),
     };
@@ -322,7 +330,7 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         if step != s("?") && !steps.contains(&step) {
             steps.push(step);
         }
-        if matches!(sec.state, State::Failed | State::Unreadable | State::Stale) {
+        if sec.older || matches!(sec.state, State::Failed | State::Unreadable | State::Stale) {
             state_notes.push(format!(
                 "{}: {}",
                 text_or(sec.title, sec.key),
@@ -1146,6 +1154,23 @@ fn push_evidence_unique(target: &mut Vec<Value>, label: &str, value: &str) {
     }
 }
 
+/// The evidence line of a finding whose section has a file of an earlier run.
+pub const OLDER: &str = og_summary::collect::older::LEAD;
+
+/// Adds [`OLDER`] with the files to each finding of such a section, so a
+/// finding read away from its card carries the mark too.
+fn mark_older(summary: &Summary, rows: &mut [Finding]) {
+    for f in rows {
+        let shown = og_render::chapters::section(f.card)
+            .map_or_else(Vec::new, |section| shown_sections(section, summary));
+        for sec in shown.iter().filter(|s| s.older) {
+            let note = notes::stale_note(sec).unwrap_or_default();
+            let files = note.strip_prefix(OLDER).unwrap_or(&note);
+            push_evidence_unique(&mut f.evidence, OLDER, files.trim_start_matches(": "));
+        }
+    }
+}
+
 fn has_evidence_label(target: &[Value], label: &str) -> bool {
     target
         .iter()
@@ -1154,7 +1179,16 @@ fn has_evidence_label(target: &[Value], label: &str) -> bool {
 
 /// Fold a secondary source's evidence and genes into the finding that
 /// shows the same variant or event.
-fn merge_secondary(winner: &mut Finding, other: Finding) {
+fn merge_secondary(winner: &mut Finding, mut other: Finding) {
+    other
+        .evidence
+        .retain(|item| match evidence_label_value(item) {
+            Some((OLDER, files)) => {
+                push_evidence_unique(&mut winner.evidence, OLDER, files);
+                false
+            }
+            _ => true,
+        });
     winner.close_with_act |= other.close_with_act;
     for gene in str_val(&winner.gene)
         .split(',')
@@ -1317,7 +1351,7 @@ fn card_rank(summary: &Summary, id: &str) -> u8 {
     og_render::chapters::section(id).map_or(0, |sec| {
         let states: Vec<_> = sec.keys.iter().map(|k| summary.section(k).state).collect();
         match FrameState::of(&states) {
-            FrameState::Ok => 0,
+            FrameState::Ok | FrameState::Older => 0,
             FrameState::Part | FrameState::Incomplete => 1,
             FrameState::Failed | FrameState::Stale => 2,
             FrameState::Missing => 3,
@@ -1477,6 +1511,7 @@ fn source_findings(summary: &Summary, page: bool) -> Vec<Finding> {
     clinical::family_findings(summary, &mut rows);
     pgx::findings(summary, &mut rows);
     qc::findings(summary, &mut rows);
+    mark_older(summary, &mut rows);
     rows
 }
 

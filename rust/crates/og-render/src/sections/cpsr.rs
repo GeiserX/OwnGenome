@@ -267,7 +267,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let sec = s.section("cpsr");
     let d = D::of(&sec);
     let report = if d.flag("html_report")? {
-        Inline::Badge("Complete".to_owned(), Colour::State)
+        sec.done()
     } else {
         Inline::Badge("No HTML".to_owned(), Colour::Gray)
     };

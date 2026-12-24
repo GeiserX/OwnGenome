@@ -1,6 +1,6 @@
 use pycompat::json::Value;
 
-use super::{Ctx, get, list, number, obj, origin, put, s, section, site_variant, text};
+use super::{Ctx, get, has_older, list, number, obj, origin, put, s, section, site_variant, text};
 use crate::rules::{clean_text, fact_id, term_ok};
 
 /// APOE from step 42's rule (traits section): the e2/e3/e4 pair.
@@ -149,7 +149,15 @@ pub(super) fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static st
     };
     let mut variants = Vec::new();
     let mut called = Vec::new();
-    for site in ctx.panels.lpa.clone() {
+    // Step 42's genotypes and step 46's splice variant come from files of
+    // their own: one of an earlier run gives no value here.
+    let old_sites = has_older(summary, "lpa", "_traits.tsv");
+    let sites = if old_sites {
+        Vec::new()
+    } else {
+        ctx.panels.lpa.clone()
+    };
+    for site in sites {
         let Some(row) = list(lpa, &["variants"])
             .iter()
             .find(|r| text(r, &["rsid"]) == Some(site.rsid.as_str()))
@@ -177,8 +185,14 @@ pub(super) fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static st
     // present or uncertain goes in, with its reads and the copies that
     // carry it; not seen, too little depth and not assessed do not.
     let splice = get(lpa, &["null_allele"])
-        .filter(|m| matches!(text(m, &["status"]), Some("present" | "uncertain")));
+        .filter(|m| matches!(text(m, &["status"]), Some("present" | "uncertain")))
+        .filter(|_| !has_older(summary, "lpa", "_lpa_kiv2_4925.tsv"));
     if copies.is_none() && called.is_empty() && splice.is_none() {
+        if old_sites {
+            return Some(
+                "the KIV-2 count (step 46) could not be read, and the two LPA sites (step 42) are from an earlier run",
+            );
+        }
         return Some(
             "neither the KIV-2 count (step 46) nor the two LPA sites (step 42) could be read",
         );
@@ -191,7 +205,9 @@ pub(super) fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static st
     }
     let mut value = obj([]);
     let mut parts = Vec::new();
-    let g_copies = og_summary::lpa::evidence(lpa).g_copies;
+    let g_copies = (!old_sites)
+        .then(|| og_summary::lpa::evidence(lpa).g_copies)
+        .flatten();
     if let Some(n) = g_copies {
         put(&mut value, "risk_alleles", Value::Int(n));
         parts.push(format!(

@@ -1,6 +1,6 @@
 use pycompat::json::Value;
 
-use super::{Ctx, get, list, number, obj, origin, put, s, section, text};
+use super::{Ctx, get, has_older, list, number, obj, origin, put, s, section, text};
 use crate::rules::{clean_text, fact_id};
 
 /// The polygenic scores of step 25.
@@ -12,6 +12,7 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
     // a sample between two groups (og summary collect sets it then too):
     // the percentile may rank the person among the wrong group.
     let low_match = text(prs, &["ancestry", "low_confidence"]) == Some("True");
+    let old_match = has_older(summary, "prs", "_ancestry.tsv");
     for row in list(prs, &["scores"]) {
         let (Some(pgs), Some(pct)) = (text(row, &["pgs_id"]), number(get(row, &["percentile"])))
         else {
@@ -34,7 +35,8 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             (Some(m), Some(t)) if t > 0.0 => Some((m / t * 1000.0).round() / 10.0),
             _ => None,
         };
-        let conf = if matched.is_some_and(|m| m >= 90.0) && effect_shown && !low_match {
+        let conf = if matched.is_some_and(|m| m >= 90.0) && effect_shown && !low_match && !old_match
+        {
             "medium"
         } else {
             "low"
@@ -52,6 +54,9 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             limitations.push(s(&format!(
                 "The match to the {group} reference group is low confidence, so the percentile may rank you among the wrong group."
             )));
+        }
+        if old_match {
+            basis += "; the check of the reference-group match is from an earlier run";
         }
         let mut value = obj([
             ("condition", s(&clean_text(condition))),

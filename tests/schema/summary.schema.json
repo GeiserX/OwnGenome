@@ -48,6 +48,20 @@
       "null"
      ]
     },
+    "older_files": {
+     "description": "On an ok section only: the files it reads beside its main one that are from an earlier run. The note names them too. A stale section has none: its main file is old.",
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": ["file", "date", "step", "result"],
+      "properties": {
+       "file": {"type": "string"},
+       "date": {"type": "string"},
+       "step": {"type": "string"},
+       "result": {"type": "string"}
+      }
+     }
+    },
     "data": {
      "type": "object"
     },

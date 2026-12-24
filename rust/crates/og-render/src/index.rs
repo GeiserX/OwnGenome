@@ -513,7 +513,12 @@ pub fn build(
                             .cloned()
                             .unwrap_or_else(|| Value::Str(key.clone())),
                         step: field("step"),
-                        state: field("state"),
+                        // The index's own word for a section with a file of an earlier run.
+                        state: if s.get("older_files").is_some_and(truthy) {
+                            Value::Str("older".to_owned())
+                        } else {
+                            field("state")
+                        },
                         source: field("source"),
                         count: 0,
                         mentions: Vec::new(),
@@ -744,10 +749,10 @@ pub fn query_lines(a: &Answer) -> Vec<String> {
     } else {
         out.push(format!("{term} is in {} section(s):", a.items.len()));
         for it in &a.items {
-            let stale = if field(it, "state") == "stale" {
-                " (stale: from an earlier run)"
-            } else {
-                ""
+            let stale = match field(it, "state").as_str() {
+                "stale" => " (stale: from an earlier run)",
+                "older" => " (in part from an earlier run)",
+                _ => "",
             };
             out.push(format!(
                 "  {} (step {}){stale}: {} mention(s)",
