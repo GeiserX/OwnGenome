@@ -18,6 +18,8 @@ pub(crate) struct Snapshot {
     pub hash: String,
     pub active: bool,
     pub results: Value,
+    /// The scope of the summary `results` was built from.
+    pub scope: Value,
 }
 
 impl Snapshot {
@@ -30,6 +32,7 @@ impl Snapshot {
         let run_id = publication.map(Publication::run_id);
         let (st, events) = live.published_state(run, publication);
         let summary = live.summary_for_snapshot(&run.name, &d, &st, publication);
+        let scope = plugins::scope(&summary);
         let producer = if matches!(summary, Ok(Some(_))) {
             run_id.map_or(Value::Null, s)
         } else {
@@ -114,6 +117,7 @@ impl Snapshot {
             hash,
             active: st.run == RunState::Running,
             results,
+            scope,
         })
     }
 }

@@ -1,5 +1,6 @@
 //! What the caller passes on stdin: `{"results": <the results body the page
-//! gets>}`, and the person's sex.
+//! gets>, "scope": <the scope of the summary those results were built from>}`,
+//! and the person's sex.
 //!
 //! - Sex: the sex step 16 (indexcov) infers, from `{run}/{run}_sex_check.tsv`,
 //!   when it is male or female, or unknown from a whole genome (`assessed` is
@@ -12,6 +13,9 @@
 //!   `results.findings`, so the map adds it as one finding, `apoe`, with
 //!   `gate` set, on the APOE gene. Only that the card holds it is read: the
 //!   hidden text, which names the genotype, never enters the map.
+//! - The run's intervals: `scope.intervals`. They come with the results and
+//!   never from the run's `summary.json`, which another run can rewrite
+//!   between the read that gave the results and this one.
 
 use pycompat::json::{self, Value};
 use std::io::BufRead;
@@ -87,6 +91,8 @@ pub struct Facts {
     /// The sex the results body gives (the TSV is read apart: [`sex_file`]).
     pub sex: Sex,
     pub findings: Findings,
+    /// `scope.intervals`: the regions the run was limited to, as written.
+    pub intervals: Option<String>,
 }
 
 fn text(v: Option<&Value>) -> Option<String> {
@@ -199,6 +205,7 @@ pub fn parse(bytes: &[u8]) -> Result<Facts, String> {
         return Ok(Facts {
             sex: Sex::Unknown,
             findings: Findings::Missing,
+            intervals: None,
         });
     }
     let v = json::loads(text).map_err(|e| format!("stdin is not JSON: {e}"))?;
@@ -235,7 +242,15 @@ pub fn parse(bytes: &[u8]) -> Result<Facts, String> {
         }
         Some((_, Some(_))) => Findings::Unreadable("results.findings is not a list".to_owned()),
     };
-    Ok(Facts { sex, findings })
+    let intervals = match top.get("scope") {
+        Some(Value::Object(scope)) => self::text(scope.get("intervals")),
+        _ => None,
+    };
+    Ok(Facts {
+        sex,
+        findings,
+        intervals,
+    })
 }
 
 /// The sex in `{run}/{run}_sex_check.tsv` under `root`, when the file is

@@ -506,16 +506,29 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
 
 /// What `GET /runs/<run>/results.json` sends, built the same way for the
 /// map: the run summary results, a saved cutoff error, or a note while no step is done.
-pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, String> {
+/// With it, the scope of the summary it was built from (`scope`).
+pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<(Value, Value), String> {
     let d = run.folder(&live.root);
     let (st, events) = live.base_state(run);
     let v = live.base_json(&st, events.len());
-    results_from(
-        run,
-        fns,
-        live.summary_with_error(&run.name, &d, &st),
-        get(&v, "steps"),
-    )
+    let summary = live.summary_with_error(&run.name, &d, &st);
+    let scope = scope(&summary);
+    Ok((results_from(run, fns, summary, get(&v, "steps"))?, scope))
+}
+
+/// The `scope` of a summary (the chromosomes and intervals its run was
+/// limited to), null when it has none.
+pub(crate) fn scope(summary: &crate::state::SummaryRead) -> Value {
+    match summary {
+        Ok(Some(sm)) => get(sm, "scope").cloned().unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+/// The stdin of `og map build`: the results and the scope of the one summary
+/// both were read from, so the map never pairs them with another run's.
+pub(crate) fn map_input(results: Value, scope: Value) -> Value {
+    obj([("results", results), ("scope", scope)])
 }
 
 fn results_from(
