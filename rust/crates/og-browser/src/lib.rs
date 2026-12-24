@@ -26,7 +26,7 @@ pub use cdp::{Browser, js_str};
 pub use pycompat::json::Value;
 pub use serve::StaticServer;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -107,6 +107,53 @@ fn without_chrome(found: Option<PathBuf>, ci: bool, what: &str) -> Result<Option
     }
 }
 
+/// The og binary for a test that runs it to `what`: `$OG` when set and not
+/// empty, else the one `cargo build -p og` puts beside the tests
+/// (`target/<profile>/og`). No og there fails the test, so a check of the
+/// demo never passes on nothing. Only `OG_TESTS_SKIP=1`, outside CI and with
+/// `OG` unset, skips it: `None`, after a `[SKIP]` line.
+pub fn og_or_skip(what: &str) -> Option<PathBuf> {
+    let is = |k: &str, want: &str| std::env::var(k).is_ok_and(|v| v == want);
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|me| Some(me.parent()?.parent()?.join("og")));
+    let skip = is("OG_TESTS_SKIP", "1") && !is("CI", "true");
+    match og_for_test(std::env::var_os("OG"), beside, skip, what) {
+        Ok(og) => og,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// The decision of [`og_or_skip`]: the og found, `Ok(None)` after a `[SKIP]`
+/// line, or why the test fails.
+fn og_for_test(
+    set: Option<OsString>,
+    beside: Option<PathBuf>,
+    skip: bool,
+    what: &str,
+) -> Result<Option<PathBuf>, String> {
+    if let Some(og) = set.filter(|o| !o.is_empty()).map(PathBuf::from) {
+        return match og.is_file() {
+            true => Ok(Some(og)),
+            false => Err(format!(
+                "[FAIL] OG is {}, which is not a file: no og to {what}",
+                og.display()
+            )),
+        };
+    }
+    match beside.filter(|og| og.is_file()) {
+        Some(og) => Ok(Some(og)),
+        None if skip => {
+            println!("[SKIP] no og to {what} (OG_TESTS_SKIP=1)");
+            Ok(None)
+        }
+        None => Err(format!(
+            "[FAIL] no og to {what}: run cargo build -p og, or set OG to one \
+             (outside CI, OG_TESTS_SKIP=1 skips the tests that need it)"
+        )),
+    }
+}
+
 /// A fresh, empty folder for one test, removed when it is dropped, also
 /// when the test panics. Declare it before the [`Browser`] and
 /// [`StaticServer`] that use it, so it is dropped after them.
@@ -179,6 +226,33 @@ mod tests {
         let plain = d.join("plain");
         executable(&plain, 0o644);
         assert_eq!(find_chrome_in(Some(plain.as_os_str()), None), None);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_missing_og_fails_unless_the_caller_opts_out() {
+        let d = scratch("og");
+        let (og, none) = (d.join("og"), d.join("not-built"));
+        fs::write(&og, "").unwrap();
+        let find = |set: Option<&Path>, beside: &Path, skip: bool| {
+            let set = set.map(|p| p.as_os_str().to_owned());
+            og_for_test(set, Some(beside.to_owned()), skip, "check the demo")
+        };
+        // OG names a file that was never built: a failure, opted out or not,
+        // also when an og sits beside the tests.
+        for skip in [false, true] {
+            let e = find(Some(&none), &og, skip).unwrap_err();
+            assert!(e.contains("not-built"), "{e}");
+        }
+        // Not set and not built: a failure, and a skip only when asked for.
+        assert!(find(None, &none, false).is_err());
+        assert_eq!(find(None, &none, true), Ok(None));
+        // An empty OG counts as not set.
+        assert!(find(Some(Path::new("")), &none, false).is_err());
+        // Controls: a built og is used, OG before the one beside the tests.
+        assert_eq!(find(Some(&og), &none, false), Ok(Some(og.clone())));
+        assert_eq!(find(None, &og, true), Ok(Some(og.clone())));
+        assert_eq!(find(Some(Path::new("")), &og, false), Ok(Some(og)));
         fs::remove_dir_all(&d).unwrap();
     }
 

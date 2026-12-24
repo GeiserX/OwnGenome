@@ -2,9 +2,11 @@
 //! builds. Check what Chrome presents on the person, finding, home and
 //! family pages, including when an unopened result's data changes.
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json::{dumps, loads};
-use std::{fs, path::Path, path::PathBuf, process::Command, time::Duration};
+use std::{fs, path::Path, process::Command, time::Duration};
 
 const CHILD: &str = "/runs/DEMO-003/";
 const FAMILY: &str = "/runs/DEMO-FAMILY/";
@@ -151,13 +153,7 @@ fn child_results_stay_closed_until_every_finding_is_opened() {
     let Some(chrome) = chrome_or_skip("check the live results veil") else {
         return;
     };
-    let Some(og) = std::env::var_os("OG").map(PathBuf::from).or_else(|| {
-        let test = std::env::current_exe().ok()?;
-        let og = test.parent()?.parent()?.join("og");
-        og.is_file().then_some(og)
-    }) else {
-        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "build og in CI");
-        println!("[SKIP] no og to build the live demo");
+    let Some(og) = og_or_skip("build the live demo") else {
         return;
     };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "results-veil");

@@ -25,13 +25,15 @@
 //!    leaves no opening for the reader's own reload either.
 //!
 //! Each check runs again with the fix taken out of the demo's copy of the
-//! asset and must fail ("[RED]"). Without Chrome or a built og the test
-//! says SKIP, and fails in CI.
+//! asset and must fail ("[RED]"). Without Chrome the test says SKIP,
+//! and fails in CI. Without a built og it fails (`og_or_skip`).
 
-use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, repo_root};
+use og_browser::{
+    Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str, og_or_skip, repo_root,
+};
 use pycompat::json::loads;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -42,24 +44,6 @@ const CLOSED: &str = "[data-opening^=closed]";
 const GATED: &str = "document.documentElement.dataset.pgpGated === 'true'";
 const OPEN: &str = "!document.documentElement.dataset.pgpGated && !!document.documentElement.dataset.pgpResults && !!document.querySelector('#results .finding')";
 const WAIT: Duration = Duration::from_secs(20);
-
-/// The og to build the demo with: OG when set and not empty, else the og
-/// beside this test's own folder.
-fn find_og() -> Option<PathBuf> {
-    let og = std::env::var_os("OG")
-        .filter(|o| !o.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            let me = std::env::current_exe().ok()?;
-            Some(me.parent()?.parent()?.join("og"))
-        })?;
-    if og.is_file() {
-        return Some(og);
-    }
-    assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "build og in CI");
-    println!("[SKIP] no og to build the live demo");
-    None
-}
 
 fn eval(b: &mut Browser, js: &str) -> Value {
     b.eval(js).unwrap_or_else(|e| panic!("{js}: {e}"))
@@ -464,7 +448,7 @@ fn a_closed_child_page_keeps_a_way_back_and_opens_in_place() {
     let Some(chrome) = chrome_or_skip("check the closed page of a child's report") else {
         return;
     };
-    let Some(og) = find_og() else {
+    let Some(og) = og_or_skip("build the live demo") else {
         return;
     };
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "gate-way-back");
