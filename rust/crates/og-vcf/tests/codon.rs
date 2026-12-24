@@ -172,14 +172,6 @@ fn each_effect_is_read_against_the_snvs_alone() {
             "p.Ter141Trp",
             Effect::StopLost,
         ),
-        // A changed start codon is lost, whatever else changes.
-        (
-            ("start_lost", "Atg/Gtg"),
-            ("start_lost", "aTg/aCg"),
-            "GCG",
-            "p.Met141Ala",
-            Effect::AsAlone,
-        ),
     ] {
         let s = two(first, second, HET);
         assert_eq!(
@@ -188,6 +180,20 @@ fn each_effect_is_read_against_the_snvs_alone() {
             "{first:?} {second:?}"
         );
     }
+}
+
+/// A changed start codon is lost, whatever else changes.
+#[test]
+fn a_lost_start_codon_reads_as_each_snv_alone() {
+    let start = [("Atg/Gtg", 100, "A", "G"), ("aTg/aCg", 101, "T", "C")];
+    let lines = start.map(|(codons, pos, r, a)| {
+        let csq = entry("start_lost", "1", codons, "0.0001");
+        ("chr1", pos, r, a, "PASS", "0/1", csq)
+    });
+    assert_eq!(
+        together(&read(&lines)),
+        ("GCG".to_owned(), "p.Met1Ala".to_owned(), Effect::AsAlone)
+    );
 }
 
 #[test]
@@ -541,6 +547,8 @@ fn an_entry_that_names_no_codon_is_left_out() {
     // The marks for a missing value name none either.
     assert_eq!(pair(".", "141", "chr1"), 0);
     assert_eq!(pair("-", "141", "chr1"), 0);
+    // Nor does text that holds more than a name.
+    assert_eq!(pair("ENST1 chr1:5", "141", "chr1"), 0);
     // A transcript lies on one contig.
     assert_eq!(pair("ENST1", "141", "chr2"), 0);
     // Amino acids count from 1.
@@ -583,6 +591,90 @@ fn the_codon_must_hold_the_change_of_the_record() {
     ] {
         assert!(groups([forward, other]).is_empty(), "{other:?}");
     }
+}
+
+/// A gene goes by its symbol, else its ID, else its transcript, each only when
+/// it is a name; a contig without one is left out.
+#[test]
+fn a_gene_and_a_contig_have_a_name() {
+    let gene = |chrom: &'static str, symbol: &str, id: &str| {
+        let e = |protein: &str, codons: &str| {
+            format!("X|missense_variant|{symbol}|{id}|ENST1|NM_1.1|YES|{protein}|{codons}|||")
+        };
+        let s = read(&[
+            (chrom, 100, "C", "T", "PASS", "1/1", e("141", "Cgt/Tgt")),
+            (chrom, 102, "T", "A", "PASS", "1/1", e("141", "cgT/cgA")),
+        ]);
+        s.groups.first().map(|g| g.gene.clone()).unwrap_or_default()
+    };
+    for symbol in ["HLA-A", "AC012345.1", "Y_RNA", "7SK"] {
+        assert_eq!(gene("chr1", symbol, "ENSG1"), symbol);
+    }
+    for symbol in ["", ".", "-", "A/B", "A B", "A:5"] {
+        assert_eq!(gene("chr1", symbol, "ENSG1"), "ENSG1", "{symbol}");
+        assert_eq!(gene("chr1", symbol, ""), "ENST1", "{symbol}");
+    }
+    assert_eq!(gene("chr14_KI270846v1_alt", "G", "ENSG1"), "G");
+    assert_eq!(gene("HLA-A*01:01", "G", "ENSG1"), "");
+}
+
+/// The bases of a codon lie along the contig in the direction of the strand,
+/// so another order is no codon.
+#[test]
+fn the_bases_of_a_codon_are_in_the_order_of_the_strand() {
+    let c = |r: &'static str, a: &'static str, pos, codons: &str| {
+        let csq = entry("missense_variant", "141", codons, "0.0001");
+        ("chr1", pos, r, a, "PASS", "1/1", csq)
+    };
+    assert_eq!(
+        placed(c("C", "T", 100, "Cgt/Tgt"), c("T", "A", 900, "cgT/cgA")),
+        1
+    );
+    assert_eq!(
+        placed(c("G", "A", 900, "Cgt/Tgt"), c("A", "T", 100, "cgT/cgA")),
+        1
+    );
+    assert_eq!(
+        placed(c("C", "T", 900, "Cgt/Tgt"), c("T", "A", 100, "cgT/cgA")),
+        0
+    );
+    assert_eq!(
+        placed(c("G", "A", 100, "Cgt/Tgt"), c("A", "T", 900, "cgT/cgA")),
+        0
+    );
+    // One position is one base, and one base one position.
+    assert_eq!(
+        placed(c("C", "T", 100, "Cgt/Tgt"), c("C", "A", 100, "Cgt/Agt")),
+        1
+    );
+    assert_eq!(
+        placed(c("C", "T", 100, "Cgt/Tgt"), c("C", "A", 101, "Cgt/Agt")),
+        0
+    );
+    assert_eq!(
+        placed(c("G", "A", 100, "cGg/cAg"), c("G", "A", 100, "cgG/cgA")),
+        0
+    );
+}
+
+/// A share of a population is 1 at most.
+#[test]
+fn a_frequency_above_one_is_not_one() {
+    let af = |af: &str| {
+        let line = |pos, r, a, codons: &str| {
+            let csq = entry("missense_variant", "141", codons, af);
+            ("chr1", pos, r, a, "PASS", "1/1", csq)
+        };
+        read(&[
+            line(100, "C", "T", "Cgt/Tgt"),
+            line(102, "T", "A", "cgT/cgA"),
+        ])
+        .snvs[0]
+            .af
+    };
+    assert_eq!(af("1"), Some(1.0));
+    assert_eq!(af("2"), None);
+    assert_eq!(af("1e999"), None);
 }
 
 #[test]

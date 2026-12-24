@@ -106,6 +106,63 @@ fn tier(s: &Scan, afs: &[Option<f64>]) -> &'static str {
     }
 }
 
+/// Whether LOWEST_AF and FREQ_TIER are a pair the table can hold.
+pub fn is_frequency(lowest: &str, tier: &str) -> bool {
+    let af = lowest
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_sign_positive() && *v <= 1.0 && v.to_string() == lowest);
+    match (tier, af) {
+        ("none" | "unknown", None) => lowest == ".",
+        ("rare", Some(v)) => v < RARE_AF,
+        ("common" | "unknown", Some(v)) => v >= RARE_AF,
+        _ => false,
+    }
+}
+
+/// The note of a row whose phase rests on no count of reads: `hets` of its
+/// `snvs` SNVs are heterozygous.
+fn note_without_reads(phase: Phase, every_copy: bool, hets: usize, snvs: usize) -> &'static str {
+    match phase {
+        Phase::Cis if every_copy => "homozygous: on every copy",
+        Phase::Cis if hets == 0 => {
+            "homozygous: on every copy; the other SNV of this codon is not on this one"
+        }
+        Phase::Cis if hets == snvs => {
+            "each is on another copy than a third SNV of this codon, so they share one"
+        }
+        Phase::Cis => "one of them is homozygous, so it is on every copy",
+        Phase::Trans => "two alternate alleles of one base",
+        Phase::Unknown => {
+            "the phase of another SNV of this codon is unknown, or the pairs contradict"
+        }
+    }
+}
+
+/// Whether a row of `phase` can have these CIS_READS, TRANS_READS and
+/// PHASE_NOTE: two counts that give the phase and its note, or no count and the
+/// note for that. Where the reads were not asked, the note is the free text of
+/// `--skip`.
+pub fn is_evidence(
+    [cis, trans, note]: [&str; 3],
+    phase: Phase,
+    every_copy: bool,
+    hets: usize,
+    snvs: usize,
+) -> bool {
+    if (cis, trans) == (".", ".") {
+        let free = phase == Phase::Unknown && hets > 1 && !note.is_empty();
+        return note == note_without_reads(phase, every_copy, hets, snvs)
+            || (free && !note.chars().any(char::is_control));
+    }
+    let count = |s: &str| s.parse::<u32>().ok().filter(|n| n.to_string() == s);
+    let (Some(cis), Some(trans)) = (count(cis), count(trans)) else {
+        return false;
+    };
+    let (says, why) = comphet::verdict(cis.into(), trans.into());
+    hets > 1 && says == phase.as_str() && why == note
+}
+
 /// One row of the table.
 fn cells(s: &Scan, g: &Group, r: &Reading, verdicts: &Verdicts) -> [String; 18] {
     let snvs: Vec<_> = r
@@ -132,20 +189,9 @@ fn cells(s: &Scan, g: &Group, r: &Reading, verdicts: &Verdicts) -> [String; 18] 
         read.and_then(|v| v.counts)
             .map_or(".".to_owned(), |c| f(c).to_string())
     };
-    let note = match (read, r.phase) {
-        (Some(v), _) => v.note.clone(),
-        (None, Phase::Cis) if r.every_copy => "homozygous: on every copy".to_owned(),
-        (None, Phase::Cis) if hets == 0 => {
-            "homozygous: on every copy; the other SNV of this codon is not on this one".to_owned()
-        }
-        (None, Phase::Cis) if hets == r.members.len() => {
-            "each is on another copy than a third SNV of this codon, so they share one".to_owned()
-        }
-        (None, Phase::Cis) => "one of them is homozygous, so it is on every copy".to_owned(),
-        (None, Phase::Trans) => "two alternate alleles of one base".to_owned(),
-        (None, Phase::Unknown) => {
-            "the phase of another SNV of this codon is unknown, or the pairs contradict".to_owned()
-        }
+    let note = match read {
+        Some(v) => v.note.clone(),
+        None => note_without_reads(r.phase, r.every_copy, hets, r.members.len()).to_owned(),
     };
     let afs: Vec<Option<f64>> = snvs.iter().map(|v| v.af).collect();
     let lowest = afs.iter().flatten().copied().reduce(f64::min);
@@ -252,6 +298,13 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (bam, skip) = (given("--bam"), given("--skip"));
     if bam.is_some() == skip.is_some() {
         return refuse(err, "give --bam or --skip REASON");
+    }
+    // Both are cells of the table.
+    if [sample, skip.unwrap_or_default()]
+        .iter()
+        .any(|s| s.chars().any(char::is_control))
+    {
+        return refuse(err, "a tab or a line break in SAMPLE or REASON");
     }
     let run = || -> Result<Table, String> {
         let input = og_io::open(vcf).map_err(|e| format!("{vcf}: {e}"))?;

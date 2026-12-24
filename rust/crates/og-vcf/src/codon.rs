@@ -35,6 +35,17 @@ pub enum Copies {
     Every,
 }
 
+impl Copies {
+    /// The copies of the alternate allele; `None` when it is not called.
+    pub fn of(gt: &Gt) -> Option<Copies> {
+        if gt.alleles.iter().all(|a| *a == Some(1)) {
+            Some(Copies::Every)
+        } else {
+            gt.alleles.contains(&Some(1)).then_some(Copies::One)
+        }
+    }
+}
+
 /// One called SNV that changes a codon.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snv {
@@ -243,7 +254,7 @@ impl Group {
                 .any(|&m| self.members[m].consequence.contains(what))
         };
         // Any change of a start codon loses it, alone or together.
-        if says("start_lost") {
+        if self.protein_position == 1 && says("start_lost") {
             return Some(Effect::AsAlone);
         }
         let stop = |aa: u8| aa == b'*';
@@ -496,17 +507,21 @@ fn change(codons: &[u8]) -> Option<([u8; 3], usize, u8)> {
     differ.next().is_none().then_some((ru, at, au[at]))
 }
 
+/// The base on the other strand.
+pub fn complement(base: u8) -> u8 {
+    match base {
+        b'A' => b'T',
+        b'C' => b'G',
+        b'G' => b'C',
+        _ => b'A',
+    }
+}
+
 /// Whether the transcript runs along the genome's forward strand, read from
 /// the alleles: the change of the codon is the record's own REF and ALT there,
 /// and their complements on the reverse strand. `None` when it is neither, or
 /// when VEP's STRAND says otherwise: the entry is not of this change.
 fn forward(alleles: (u8, u8), change: (u8, u8), strand: &[u8]) -> Option<bool> {
-    let complement = |b: u8| match b {
-        b'A' => b'T',
-        b'C' => b'G',
-        b'G' => b'C',
-        _ => b'A',
-    };
     let forward = if alleles == change {
         true
     } else if (complement(alleles.0), complement(alleles.1)) == change {
@@ -544,6 +559,15 @@ pub fn is_reason(why: &str) -> bool {
         })
 }
 
+/// Whether `text` can name a gene, a transcript or a contig in the table of
+/// `og comphet codons`: letters, digits, `.`, `_` and `-`, and not the `.` or
+/// `-` that stands for none. A name with more could hold a second name or a
+/// position.
+pub fn is_name(text: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    !matches!(text, "" | "." | "-") && text.bytes().all(plain)
+}
+
 /// Whether `chrom` is the mitochondrial genome.
 fn mitochondrial(chrom: &[u8]) -> bool {
     let bare = chrom.strip_prefix(b"chr").unwrap_or(chrom);
@@ -576,7 +600,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
         }
     };
 
-    let mut snvs = Vec::new();
+    let mut snvs: Vec<Snv> = Vec::new();
     // Each codon by contig, gene, transcript, strand and place, in the order
     // first seen.
     let mut at: HashMap<(String, String, String, bool, u64), usize> = HashMap::new();
@@ -591,6 +615,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             || !base(r.alt())
             || !matches!(r.filter(), b"PASS" | b".")
             || mitochondrial(r.chrom())
+            || !is_name(&string(r.chrom()))
         {
             continue;
         }
@@ -599,11 +624,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             r.alt()[0].to_ascii_uppercase(),
         );
         let Some(gt) = r.gt(0) else { continue };
-        let copies = if gt.alleles.iter().all(|a| *a == Some(1)) {
-            Copies::Every
-        } else if gt.alleles.contains(&Some(1)) {
-            Copies::One
-        } else {
+        let Some(copies) = Copies::of(&gt) else {
             continue;
         };
         let Some(Some(csq)) = r.info_get(b"CSQ") else {
@@ -611,6 +632,11 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
         };
         let entries = || csq.split(|&c| c == b',');
         if entries().all(|e| csq_field(e, fields.codons).is_empty()) {
+            continue;
+        }
+        let pos = i64::from(r.pos().map_err(|e| e.to_string())?);
+        // Position 0 is before the first base.
+        if pos == 0 {
             continue;
         }
         let snv = snvs.len();
@@ -641,12 +667,13 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
                 continue;
             }
             // Without its transcript an entry names no codon.
-            let feature = csq_field(e, fields.feature);
-            if matches!(feature, b"" | b"." | b"-") {
+            let feature = string(csq_field(e, fields.feature));
+            if !is_name(&feature) {
                 continue;
             }
-            let feature = string(feature);
-            let symbol = field(e, fields.symbol);
+            // A gene without a name goes by its transcript.
+            let names = [field(e, fields.symbol), key].map(string);
+            let gene = names.into_iter().find(|n| is_name(n));
             let slot = (
                 string(r.chrom()),
                 string(key),
@@ -656,7 +683,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             );
             let g = *at.entry(slot).or_insert_with(|| {
                 groups.push(Group {
-                    gene: string(if symbol.is_empty() { key } else { symbol }),
+                    gene: gene.unwrap_or_else(|| feature.clone()),
                     transcript: feature,
                     set,
                     protein_position: protein,
@@ -669,7 +696,12 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             // One reference codon, or the two entries are not one place. A
             // record given twice is one change.
             let same = |m: &Member| m.snv == snv || (m.at, m.base) == (place, base);
-            if g.codon != codon || g.members.iter().any(same) {
+            // Its bases lie along the contig in the direction of the strand.
+            let astray = |m: &Member| {
+                let along = pos.cmp(&snvs[m.snv].pos);
+                place.cmp(&m.at) != if forward { along } else { along.reverse() }
+            };
+            if g.codon != codon || g.members.iter().any(|m| same(m) || astray(m)) {
                 continue;
             }
             g.members.push(Member {
@@ -685,8 +717,9 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             for e in entries() {
                 for &k in &layout.freq {
                     for v in csq_field(e, k).split(|&c| c == b'&') {
-                        if is_frequency(v) {
-                            let v = number(v);
+                        // No share of a population is more than all of it.
+                        let v = Some(v).filter(|v| is_frequency(v)).map(number);
+                        if let Some(v) = v.filter(|v| *v <= 1.0) {
                             af = Some(af.map_or(v, |a| a.max(v)));
                         }
                     }
@@ -694,7 +727,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             }
             snvs.push(Snv {
                 chrom: string(r.chrom()),
-                pos: i64::from(r.pos().map_err(|e| e.to_string())?),
+                pos,
                 ref_: string(r.ref_()).to_ascii_uppercase(),
                 alt: string(r.alt()).to_ascii_uppercase(),
                 gt: gt_text(&gt),
@@ -712,7 +745,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
 }
 
 /// The genotype as text, so a VCF 4.4 prefix reads the same.
-fn gt_text(gt: &Gt) -> String {
+pub fn gt_text(gt: &Gt) -> String {
     let sep = if gt.phased { "|" } else { "/" };
     gt.alleles
         .iter()

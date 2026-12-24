@@ -14,6 +14,10 @@ use crate::secondary_findings::{VcfGenes, hides, hides_position, listed_phenotyp
 use indexmap::IndexMap;
 use og_bam::codon;
 use og_bam::comphet::PROVENANCE_COLUMN;
+use og_vcf::Gt;
+use og_vcf::codon::{
+    Copies, Effect, Group, Member, Phase, TxSet, complement, gt_text, is_name, translate,
+};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -302,14 +306,22 @@ fn effect_order(effect: &str) -> Option<usize> {
     .position(|e| *e == effect)
 }
 
-/// One checked row of step 31's same-codon table.
+/// One checked row of step 31's same-codon table: every cell is one that
+/// `og comphet codons` writes, and says the same as the others.
 struct CodonRow<'a> {
     /// The cells of [`codon::COLUMNS`], then the sample.
     cells: Vec<&'a str>,
     /// The contig of the codon.
     contig: &'a str,
-    /// The position of each SNV.
-    places: Vec<u64>,
+    snvs: Vec<CodonSnv>,
+}
+
+/// One SNV of a row.
+struct CodonSnv {
+    pos: u64,
+    ref_: u8,
+    alt: u8,
+    copies: Copies,
 }
 
 impl<'a> CodonRow<'a> {
@@ -322,44 +334,38 @@ impl<'a> CodonRow<'a> {
         let mut row = CodonRow {
             cells,
             contig: "",
-            places: Vec::new(),
+            snvs: Vec::new(),
         };
-        // They are shown as they are, so they may hold a name and no more.
-        let name = |cell: &str| cell.bytes().all(|b| b.is_ascii_graphic());
-        let (gene, transcript) = (row.get("GENE"), row.get("TRANSCRIPT"));
-        if !name(gene) || !name(transcript) || matches!(transcript, "" | "." | "-") {
+        if !is_name(row.get("GENE")) || !is_name(row.get("TRANSCRIPT")) {
             return Err("no gene or transcript");
         }
-        let effect = row.get("EFFECT");
-        let known = match (row.get("PHASE"), row.get("COPIES")) {
-            ("cis", "one" | "every") | ("unknown", ".") => {
-                effect == "as_alone" || effect_order(effect).is_some()
-            }
-            // On two copies there is no shared codon.
-            ("trans", ".") => effect == "as_alone",
-            _ => false,
-        };
-        if !known {
-            return Err("an unknown effect, phase or number of copies");
+        let set = row.get("TRANSCRIPT_SET");
+        if ![TxSet::Mane, TxSet::Canonical, TxSet::Any]
+            .iter()
+            .any(|s| s.as_str() == set)
+        {
+            return Err("an unknown transcript set");
         }
-        if !matches!(row.get("FREQ_TIER"), "rare" | "common" | "unknown" | "none") {
-            return Err("an unknown frequency tier");
+        (row.contig, row.snvs) = codon_snvs(row.get("VARIANTS"), row.get("GENOTYPES"))
+            .ok_or("no list of variants of one codon and their genotypes")?;
+        let phase = row
+            .phase()
+            .ok_or("a phase or number of copies its genotypes do not give")?;
+        if !row.codon_fits(phase) {
+            return Err("a codon, protein change or effect its variants do not give");
         }
-        let at = row.get("PROTEIN_POSITION");
-        let alone: Vec<&str> = row.get("PROTEIN_ALONE").split(" + ").collect();
-        // Only SNVs that share no copy, or that no two copies can hold, give
-        // no codon.
-        let together = match row.get("PROTEIN_TOGETHER") {
-            "." if row.get("PHASE") != "cis" && effect == "as_alone" => false,
-            protein if protein_change(protein, at) => true,
-            _ => return Err("no protein change of its codon"),
-        };
-        if positive(at).is_none() || !alone.iter().all(|p| protein_change(p, at)) {
-            return Err("no protein change of its codon");
+        let hets = row.on(Copies::One);
+        let reads = ["CIS_READS", "TRANS_READS", "PHASE_NOTE"].map(|c| row.get(c));
+        let every = row.get("COPIES") == "every";
+        if !codon::is_evidence(reads, phase, every, hets, row.snvs.len()) {
+            return Err("counts of reads or a note that do not give its phase");
         }
-        (row.contig, row.places) = codon_places(row.get("VARIANTS"), together)
-            .filter(|(_, places)| places.len() == alone.len())
-            .ok_or("no list of variants of one codon")?;
+        if !codon::is_frequency(row.get("LOWEST_AF"), row.get("FREQ_TIER")) {
+            return Err("no frequency with its tier");
+        }
+        if row.sample().is_empty() {
+            return Err("no sample");
+        }
         Ok(row)
     }
 
@@ -376,15 +382,120 @@ impl<'a> CodonRow<'a> {
         self.get("VARIANTS").split(" + ")
     }
 
+    /// How many SNVs are on that many copies.
+    fn on(&self, copies: Copies) -> usize {
+        self.snvs.iter().filter(|s| s.copies == copies).count()
+    }
+
+    /// The most changes one base of the codon has.
+    fn changes_of_a_base(&self) -> usize {
+        let of = |pos| self.snvs.iter().filter(|s| s.pos == pos).count();
+        self.snvs.iter().map(|s| of(s.pos)).max().unwrap_or(0)
+    }
+
+    /// The phase, when these genotypes can have it with these COPIES.
+    fn phase(&self) -> Option<Phase> {
+        let (hets, homs) = (self.on(Copies::One), self.on(Copies::Every));
+        let most = self.changes_of_a_base();
+        // Two copies hold two changes of one base, one each, so a change on
+        // both leaves no room for another.
+        let of_a_hom = |s: &CodonSnv| {
+            let twin = |o: &&CodonSnv| o.pos == s.pos;
+            s.copies == Copies::Every && self.snvs.iter().filter(twin).count() > 1
+        };
+        let impossible = most > 2 || self.snvs.iter().any(of_a_hom);
+        match (self.get("PHASE"), self.get("COPIES")) {
+            ("cis", "every") if hets == 0 && most == 1 => Some(Phase::Cis),
+            ("cis", "one") if most == 1 => Some(Phase::Cis),
+            ("unknown", ".") if hets > 0 && (most == 1 || impossible) => Some(Phase::Unknown),
+            ("trans", ".") if homs == 0 && !impossible => Some(Phase::Trans),
+            _ => None,
+        }
+    }
+
+    /// Whether the variants give the codons, the protein changes and the effect
+    /// of the row. It does not say the strand nor which bases of the codon
+    /// change, so each way to lay the variants on the codon is tried.
+    fn codon_fits(&self, phase: Phase) -> bool {
+        let Ok(codon) = <[u8; 3]>::try_from(self.get("CODON_REF").as_bytes()) else {
+            return false;
+        };
+        let Some(protein_position) = positive(self.get("PROTEIN_POSITION")) else {
+            return false;
+        };
+        if translate(codon).is_none() {
+            return false;
+        }
+        let places: BTreeSet<u64> = self.snvs.iter().map(|s| s.pos).collect();
+        let alone: Vec<&str> = self.get("PROTEIN_ALONE").split(" + ").collect();
+        let all: Vec<usize> = (0..self.snvs.len()).collect();
+        // SNVs on two copies, or that no two copies can hold, share no codon.
+        let together = phase != Phase::Trans && self.changes_of_a_base() == 1;
+        let given = ["CODON_TOGETHER", "PROTEIN_TOGETHER", "EFFECT"].map(|c| self.get(c));
+        let fits = |forward: bool, bases: &[usize]| {
+            let strand = |b: u8| if forward { b } else { complement(b) };
+            let member = |(snv, s): (usize, &CodonSnv)| {
+                let along = places.iter().position(|p| *p == s.pos)?;
+                let i = if forward {
+                    along
+                } else {
+                    bases.len() - 1 - along
+                };
+                let at = bases[i];
+                (codon[at] == strand(s.ref_)).then(|| Member {
+                    snv,
+                    at,
+                    base: strand(s.alt),
+                    // og lists a changed stop codon only where VEP says so.
+                    consequence: "stop_lost".to_owned(),
+                })
+            };
+            let Some(members) = self.snvs.iter().enumerate().map(member).collect() else {
+                return false;
+            };
+            let group = Group {
+                gene: String::new(),
+                transcript: String::new(),
+                set: TxSet::Any,
+                protein_position,
+                codon,
+                members,
+            };
+            let each = all.iter().map(|&m| group.protein(group.with(&[m])));
+            if !each.eq(alone.iter().copied()) {
+                return false;
+            }
+            if !together {
+                return given == [".", ".", Effect::AsAlone.as_str()];
+            }
+            let read = group.with(&all);
+            // A changed start codon is lost whatever it reads.
+            let start = protein_position == 1 && given[2] == Effect::AsAlone.as_str();
+            given[0].as_bytes() == read
+                && given[1] == group.protein(read)
+                && (start || group.effect(&all).is_some_and(|e| e.as_str() == given[2]))
+        };
+        (1..8u8).any(|set| {
+            let bases: Vec<usize> = (0..3).filter(|b| set >> b & 1 == 1).collect();
+            bases.len() == places.len() && (fits(true, &bases) || fits(false, &bases))
+        })
+    }
+
     /// Which codon it is: a codon can have several rows.
     fn codon(&self) -> [&'a str; 4] {
-        let [gene, transcript, at] =
-            ["GENE", "TRANSCRIPT", "PROTEIN_POSITION"].map(|c| self.get(c));
-        [self.contig, gene, transcript, at]
+        let [contig, transcript, at] = self.place();
+        [contig, self.get("GENE"), transcript, at]
+    }
+
+    /// The codon under any name of its gene.
+    fn place(&self) -> [&'a str; 3] {
+        let [transcript, at] = ["TRANSCRIPT", "PROTEIN_POSITION"].map(|c| self.get(c));
+        [self.contig, transcript, at]
     }
 
     fn hidden(&self) -> bool {
-        hides(self.get("GENE")) || self.places.iter().any(|p| hides_position(self.contig, *p))
+        let inside = |s: &CodonSnv| hides_position(self.contig, s.pos);
+        hides(self.get("GENE")) || self.snvs.iter().any(inside)
     }
 }
 
@@ -394,45 +505,38 @@ fn positive(text: &str) -> Option<u64> {
     plain.then(|| text.parse().ok())?
 }
 
-/// Whether `text` is a protein change at `at`: `p.Arg141Ter` or `p.Arg141=`.
-fn protein_change(text: &str, at: &str) -> bool {
-    let amino_acid = |s: &str| {
-        let b = s.as_bytes();
-        b.len() == 3 && b[0].is_ascii_uppercase() && b[1..].iter().all(u8::is_ascii_lowercase)
+/// The contig and the SNVs of `chr1:101 C>T + chr1:103 T>A` with the genotypes
+/// `0/1 + 0/1`: two or more different SNVs of one contig, at three positions at
+/// most, each with a genotype that calls it. `None` for anything else.
+fn codon_snvs<'a>(variants: &'a str, genotypes: &str) -> Option<(&'a str, Vec<CodonSnv>)> {
+    let base = |b: &str| match b.as_bytes() {
+        [b] if b"ACGT".contains(b) => Some(*b),
+        _ => None,
     };
-    text.strip_prefix("p.")
-        .and_then(|s| s.split_at_checked(3))
-        .filter(|(from, _)| amino_acid(from))
-        .and_then(|(_, rest)| rest.strip_prefix(at))
-        .is_some_and(|to| to == "=" || amino_acid(to))
-}
-
-/// The contig and the positions of `chr1:101 C>T + chr1:103 T>A`: two or more
-/// different SNVs of one contig, and when they stand `together` in one codon,
-/// at most three and each of another base. `None` for anything else.
-fn codon_places(variants: &str, together: bool) -> Option<(&str, Vec<u64>)> {
-    let base = |b: &str| matches!(b, "A" | "C" | "G" | "T");
     let mut contig = "";
-    let mut seen: Vec<(u64, &str, &str)> = Vec::new();
+    let mut snvs: Vec<CodonSnv> = Vec::new();
+    let mut genotypes = genotypes.split(" + ");
     for v in variants.split(" + ") {
         let (place, change) = v.split_once(' ')?;
         let (chrom, pos) = place.split_once(':')?;
         let (r, a) = change.split_once('>')?;
-        let pos = positive(pos)?;
-        let name = !chrom.is_empty() && chrom.bytes().all(|b| b.is_ascii_graphic());
-        if !name || !base(r) || !base(a) || r == a || (!contig.is_empty() && chrom != contig) {
-            return None;
-        }
-        // Two changes of one position are of one base, and not the same.
-        let clash = |s: &(u64, &str, &str)| s.0 == pos && (together || s.1 != r || s.2 == a);
-        if seen.iter().any(clash) {
+        let (pos, ref_, alt) = (positive(pos)?, base(r)?, base(a)?);
+        let text = genotypes.next()?;
+        let gt = Gt::parse(text.as_bytes()).filter(|gt| gt_text(gt) == text)?;
+        let twice = |s: &CodonSnv| (s.pos, s.alt) == (pos, alt);
+        let elsewhere = !contig.is_empty() && chrom != contig;
+        if !is_name(chrom) || elsewhere || ref_ == alt || snvs.iter().any(twice) {
             return None;
         }
         contig = chrom;
-        seen.push((pos, r, a));
+        snvs.push(CodonSnv {
+            pos,
+            ref_,
+            alt,
+            copies: Copies::of(&gt)?,
+        });
     }
-    let fits = seen.len() > 1 && (!together || seen.len() < 4);
-    fits.then(|| (contig, seen.iter().map(|s| s.0).collect()))
+    (snvs.len() > 1 && genotypes.next().is_none()).then_some((contig, snvs))
 }
 
 /// The rows of the table, or why it says nothing: og's own reason, or what is
@@ -496,13 +600,20 @@ fn same_codon(
             return Ok(());
         }
     };
+    if hide {
+        // The whole codon: a row of some of its changes would tell that there
+        // is one more, in a gene the user opted out of.
+        let withheld: BTreeSet<_> = rows
+            .iter()
+            .filter(|r| r.hidden())
+            .map(CodonRow::place)
+            .collect();
+        rows.retain(|r| !withheld.contains(&r.place()));
+    }
     // Every change of each codon: a row can be a way to read some of them.
     let mut changes: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
     for r in &rows {
         changes.entry(r.codon()).or_default().extend(r.variants());
-    }
-    if hide {
-        rows.retain(|r| !r.hidden());
     }
     let mut differ: Vec<(bool, usize, &CodonRow)> = rows
         .iter()
@@ -553,7 +664,7 @@ fn same_codon(
             if !hide && listed_phenotype(r.get("GENE")).is_some() {
                 row.insert("acmg_sf", Value::Bool(true));
             }
-            let others = changes[&r.codon()].len() - r.places.len();
+            let others = changes[&r.codon()].len() - r.snvs.len();
             if others > 0 {
                 row.insert("other_changes", int(others));
             }
