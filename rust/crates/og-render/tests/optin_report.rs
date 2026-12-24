@@ -320,6 +320,38 @@ fn hhv6_above_the_inherited_level_shows_its_note() {
     assert!(frame_of(&page, "viral").contains("above the 1.30 an inherited integration explains"));
 }
 
+/// Red first (#2153): HHV-6 above the inherited level whose reads all failed
+/// the count keeps its row and its note in both reports; an ordinary genome
+/// without reads stays out.
+#[test]
+fn hhv6_above_the_inherited_level_without_counted_reads_keeps_its_row() {
+    let (lines, card) = viral_reports_of(
+        "above-zero",
+        &[
+            (
+                "HHV-6B",
+                "NC_000898.1",
+                "0",
+                "HHV-6 DNA above the inherited level",
+            ),
+            ("EBV", "NC_007605.1", "0", "not found"),
+        ],
+    );
+    assert!(
+        lines.contains("HHV-6B: HHV-6 DNA above the inherited level (0 reads"),
+        "{lines}"
+    );
+    assert!(
+        card.contains("<td>HHV-6 DNA above the inherited level</td>"),
+        "{card}"
+    );
+    for shown in [&lines, &card] {
+        assert!(shown.contains("inheritance not assessed"), "{shown}");
+        assert!(!shown.contains("EBV"), "{shown}");
+        assert!(!shown.contains("No read met"), "{shown}");
+    }
+}
+
 /// Follow-up 454: a BAM with no unplaced unmapped read had nothing to look
 /// in, so the report says the genomes were not assessed, never that none
 /// had a read, in both reports.

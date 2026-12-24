@@ -188,11 +188,13 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools index -f -t "$RANKED"
 RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
 # --- Filter 1: rare_high ---
-# PASS + HIGH VEP impact on the MANE Select transcript (else the canonical
-# one, PGP_IMPACT, as step 23's HIGH tier) + rare. A HIGH consequence only on
-# another transcript (NMD, retained intron, non-coding) does not count: VEP
-# gives HIGH by consequence alone, whatever the transcript.
-echo "  [a] rare_high: PASS + HIGH impact on the MANE/canonical transcript + ${FREQ_NAME:-no frequency filter}..."
+# PASS + HIGH VEP impact on the gene's MANE Select transcript, else its
+# canonical one, else (a gene with neither) its most severe one of any kind
+# (PGP_IMPACT, as step 23's HIGH tier) + rare. Where the gene has a MANE Select
+# or canonical transcript, a HIGH consequence only on another one (NMD,
+# retained intron, non-coding) does not count: VEP gives HIGH by consequence
+# alone, whatever the transcript.
+echo "  [a] rare_high: PASS + HIGH impact on the MANE Select, else canonical, else most severe transcript + ${FREQ_NAME:-no frequency filter}..."
 run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c "bcftools view -i 'INFO/PGP_IMPACT=\"HIGH\" && ${RARE_FREQ}' ${RANKED} \

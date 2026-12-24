@@ -348,6 +348,27 @@ mod tests {
     }
 
     #[test]
+    fn shows_hhv6_above_the_inherited_level_without_counted_reads() {
+        let summary = Summary::parse(
+            r#"{"sections": {"viral": {"data": {"hhv6": "HHV-6B DNA above the inherited level (inheritance not assessed)", "genomes": 24, "found": [
+                {"virus": "HHV-6B", "call": "HHV-6 DNA above the inherited level", "reads": "0",
+                 "breadth": "0.0000", "copies_per_cell": "6.0000",
+                 "note": "Whether HHV-6 is inherited is not assessed here."}
+            ]}}}}"#,
+        )
+        .unwrap();
+        let viral = card("viral", &summary).unwrap();
+        assert!(viral.facts.contains(&strings([
+            "HHV-6",
+            "HHV-6B DNA above the inherited level (inheritance not assessed)"
+        ])));
+        assert_eq!(
+            viral.lines,
+            ["HHV-6B: Whether HHV-6 is inherited is not assessed here."]
+        );
+    }
+
+    #[test]
     fn the_abo_and_rhd_facts_carry_a_low_confidence() {
         let bloodtype = card("bloodtype", &summary()).unwrap();
         assert_eq!(

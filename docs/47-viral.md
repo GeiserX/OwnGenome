@@ -79,7 +79,7 @@ Per genome, `og viral report` writes:
 | `mean_depth`, `mode_depth` | the mean depth, and the most common depth over the genome's bases, from every primary alignment |
 | `relative_depth` | `mode_depth` / human depth |
 | `copies_per_cell` | copies per diploid genome, a depth ratio: for an integration and for HHV-6 above the inherited level, 2 x `mode_depth` / human depth (for an integration a cell holds two copies of each autosome, so this is per cell; DNA above the inherited level can be shed virus or contamination, so there it stays a depth ratio); for viral DNA found, 2 x `mean_depth` / human depth, which does not show the DNA is inside cells; `.` for phiX, a spike-in the lab adds, and for the other calls, where the depth is a pile on a few bases |
-| `call` | see below |
+| `call` | see below; the column is named `call_v2` when a row reads "HHV-6 DNA above the inherited level" |
 
 The calls:
 
@@ -96,18 +96,20 @@ For HBV, HIV-1 and HTLV-1, a row with viral DNA found or a few reads gets a note
 
 The 10 reads and 10% are this pipeline's choices, not published values. They count reads, not DNA fragments: on paired-end data, 10 counted reads can be 5 fragments read from both ends. The breadth counts each covered base once, so the two reads of a short fragment that overlap add no breadth twice. The 10% is a share of each genome's own length, so the reads it takes grow with the genome. With 150-base reads that do not overlap, 10 reads cover 10% of a genome up to 15 kb: HPV, HBV, HIV-1, the polyomaviruses, parvovirus B19 and TTV need only the 10 reads. Adenovirus 5 (36 kb) needs about 24, and the herpesviruses (125 to 236 kb) about 84 (VZV) to 158 (CMV). On a herpesvirus, "a few reads" can therefore stand for over a hundred reads; its `reads` and `breadth` columns say how many.
 
+The summary keeps the HHV-6 result right when a table and a report come from different releases. A release that does not know "HHV-6 DNA above the inherited level" would read it as no integrated HHV-6. So a table that holds that call names its call column `call_v2`, and such a release marks the section unreadable instead. The current release reads both names. It refuses an HHV-6 call that it does not know, and a table of an older release that calls a `relative_depth` above 1.30 inherited: run step 47 again to replace that table.
+
 The step prints one line per sample: each genome with a call other than not found, with its count when it is below the threshold, or "no reads above the threshold at this depth".
 
 ## Output
 
 | File | Contents |
 |---|---|
-| `viral/${SAMPLE}_viral.tsv` | one row per viral genome: `virus`, `accession`, `length`, `reads`, `breadth`, `mean_depth`, `mode_depth`, `human_depth`, `relative_depth`, `copies_per_cell`, `call`, `note` |
+| `viral/${SAMPLE}_viral.tsv` | one row per viral genome: `virus`, `accession`, `length`, `reads`, `breadth`, `mean_depth`, `mode_depth`, `human_depth`, `relative_depth`, `copies_per_cell`, `call` (or `call_v2`, above), `note` |
 | `viral/${SAMPLE}_viral_reads.bam` (`.bai`) | the realigned reads, on the viral genomes; open it in IGV with the viral FASTA |
 | `viral/${SAMPLE}_viral_coverage.tsv` | `samtools coverage` of that BAM |
 | `viral/${SAMPLE}_human_coverage.tsv` | `samtools coverage` of the sample's BAM |
 
-Both reports show the HHV-6 call and every genome with reads in their "Viral DNA in the unmapped reads" section.
+Both reports show the HHV-6 call and every genome with counted reads in their "Viral DNA in the unmapped reads" section. An HHV-6 genome called inherited or above the inherited level is listed also when none of its reads counted, because those calls read the depth of every primary alignment.
 
 ## Runtime
 

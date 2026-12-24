@@ -82,6 +82,11 @@ pub const HEADER: [&str; 12] = [
     "call",
     "note",
 ];
+/// The name of the `call` column in a table that holds an
+/// [`ViralCall::AboveInherited`] row. A release that does not know that call
+/// reads it as "no integrated HHV-6"; without a `call` column it refuses the
+/// table instead. og-summary reads both names.
+pub const CALL_V2: &str = "call_v2";
 
 /// The call of one viral genome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -812,7 +817,9 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
     }
     let mut w = pycompat::csv::Writer::new(Vec::new(), '\t');
     let io = |e: std::io::Error| Error::io(&e, f.out);
-    w.write_row(HEADER).map_err(io)?;
+    let above = rows.iter().any(|r| r.call == ViralCall::AboveInherited);
+    w.write_row(HEADER.map(|h| if above && h == "call" { CALL_V2 } else { h }))
+        .map_err(io)?;
     for r in &rows {
         // Copies per diploid genome where the call stands on depth: the
         // mode for an integration or HHV-6 above it (two copies per cell

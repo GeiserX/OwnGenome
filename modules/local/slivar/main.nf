@@ -79,9 +79,11 @@ process SLIVAR_PRIORITIZE {
     RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
     # --- Filter 1: rare_high (PASS + HIGH impact + rare) ---
-    # HIGH on the MANE Select transcript, else the canonical one (PGP_IMPACT),
-    # as scripts/31 and step 23: a HIGH consequence only on another transcript
-    # (NMD, retained intron, non-coding) does not count.
+    # HIGH on the gene's MANE Select transcript, else its canonical one, else
+    # (a gene with neither) its most severe one of any kind (PGP_IMPACT), as
+    # scripts/31 and step 23. Where the gene has a MANE Select or canonical
+    # transcript, a HIGH consequence only on another one (NMD, retained intron,
+    # non-coding) does not count.
     bcftools view -i "INFO/PGP_IMPACT=\\"HIGH\\" && \${RARE_FREQ}" ranked.vcf.gz -Oz -o ${meta.id}_rare_high.vcf.gz
     bcftools index -t ${meta.id}_rare_high.vcf.gz
 
