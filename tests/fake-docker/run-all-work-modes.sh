@@ -46,9 +46,10 @@ closed() { local o; o=$(find "$task" ! -name input.txt \( -perm -040 -o -perm -0
 
 open; run_expect 0 ends "${SCRIPTS}/run-all.sh" s1 male --publish_dir_mode copy -w "$G"; same ends; closed ends
 
-# The copy pass follows the mode Nextflow uses: the last --publish_dir_mode, in both of its forms.
+# The copy pass follows the mode Nextflow uses: the last --publish_dir_mode, in both of its forms. The mode of the BAM alone
+# does not count: the other results are still copies.
 is_open() { [ -n "$(find "${task}/s1.txt" -perm -004)" ] || fail "$1: the task's file was closed, but this mode makes no copy"; }
-for args in "copy --outdir ${CASE_WORK}/linked-results" copyNoFollow "link --publish_dir_mode=copy"; do
+for args in "copy --outdir ${CASE_WORK}/linked-results" copyNoFollow "link --publish_dir_mode=copy" "copy --publish_bam_mode link"; do
   a="--publish_dir_mode ${args}"; read -ra opts <<< "${a/ =/=}"
   open; run_expect 0 mode "${SCRIPTS}/run-all.sh" s1 male "${opts[@]}" -w "$G"; closed "$args"
 done
@@ -70,6 +71,8 @@ private() { [ -z "$(find "$1" \( -perm -040 -o -perm -004 \))" ] || fail "a resu
 warnings() { grep '^WARNING: the rights of' "${CASE_WORK}/$1.out" || true; }
 sam="${G}/s1/aligned"; staged="${G}/ab/${hex%0}1"; mkdir -p "${staged}/in"
 result "${task}/s1 two.vcf" "${G}/s1/vcf/s1 two.vcf" "a b"
+result "${task}/shut.tsv" "${G}/s1/mito/shut.tsv" shut; chmod 0600 "${task}/shut.tsv"   # og writes its results like this
+result "${task}/shut.bam" "${sam}/shut.bam" shut; chmod 0600 "${task}/shut.bam"
 result "${task}/s1.bam" "${sam}/s1.bam" bam
 result "${task}/s1.cram" "${sam}/s1.cram" cram; ln "${task}/s1.cram" "${G}/s1/third.cram"
 result "${staged}/in/my own.bam" "${sam}/my own.bam" mine
@@ -86,7 +89,7 @@ case "\${*: -1}" in */noinode.vcf|*/input.txt) exit 1 ;; esac
 exec "$(command -v stat)" "\$@"
 ST
 chmod +x "${CASE_WORK}/nostat/stat"
-vcf=$(state "${G}/s1/vcf/s1 two.vcf") two=$(state "${sam}/s1.bam") three=$(state "${sam}/s1.cram") own=$(state "${sam}/my own.bam")
+vcf=$(state "${G}/s1/vcf/s1 two.vcf") two=$(state "${sam}/s1.bam") three=$(state "${sam}/s1.cram") own=$(state "${sam}/my own.bam") shut=$(state "${G}/s1/mito/shut.tsv")
 unchanged() {
   [ "$(state "${sam}/s1.bam")" = "$two" ] || fail "$1: the aligned BAM with two names was changed"
   [ "$(state "${sam}/s1.cram")" = "$three" ] || fail "$1: the aligned CRAM with three names was changed"
@@ -95,12 +98,18 @@ unchanged() {
 }
 open; run_expect 0 link-mode "${SCRIPTS}/run-all.sh" s1 male --publish_dir_mode link -w "$G"; unchanged link-mode
 [ "${task}/s1 two.vcf" -ef "${G}/s1/vcf/s1 two.vcf" ] || fail "link mode: the task's file is no longer the published one"
+[ "${task}/shut.tsv" -ef "${G}/s1/mito/shut.tsv" ] || fail "link mode: a closed result is no longer one file with the task's"
 [ -z "$(warnings link-mode)" ] || fail "link mode: there is a warning about an aligned file"
 open; PATH="${CASE_WORK}/nostat:${PATH}" run_expect 0 after-link "${SCRIPTS}/run-all.sh" s1 male --publish_dir_mode copy -w "$G"; unchanged after-link
 private "${task}/s1 two.vcf"
 [ "$(cat "${task}/s1 two.vcf")" = "a b" ] || fail "the private copy has other content"
 [ "$(state "${G}/s1/vcf/s1 two.vcf")" = "$vcf" ] || fail "the file behind the other link was changed"
 now=$(state "${task}/s1 two.vcf"); [ "$(tail -n 1 <<< "$now" | cut -d' ' -f2-)" = "$(tail -n 1 <<< "$vcf" | cut -d' ' -f2-)" ] || fail "the private copy has another time or size, so -resume would run later steps again: $vcf, $now"
+# A result that is closed already is copied too, or a step run by hand that writes over it would change the task's file.
+[ ! "${task}/shut.tsv" -ef "${G}/s1/mito/shut.tsv" ] || fail "a closed result published by link before is still one file with the task's"
+[ "$(cat "${task}/shut.tsv")" = shut ] && [ "$(state "${G}/s1/mito/shut.tsv")" = "$shut" ] || fail "the closed result or its copy was changed"
+now=$(state "${task}/shut.tsv"); [ "$(tail -n 1 <<< "$now" | cut -d' ' -f2-)" = "$(tail -n 1 <<< "$shut" | cut -d' ' -f2-)" ] || fail "the copy of the closed result has another time or size: $shut, $now"
+[ "${task}/shut.bam" -ef "${sam}/shut.bam" ] || fail "the closed aligned BAM was copied"
 warned=$(warnings after-link)
 [ "$(grep -c 'Nothing was changed\. To close it: chmod go-rwx ' <<< "$warned")" -eq 3 ] && [[ "$warned" == *"go-rwx ${sam}/s1.bam"* && "$warned" == *"go-rwx ${sam}/s1.cram"* && "$warned" == *'/my\ own.bam'* ]] \
   || fail "want one warning for each open aligned file, got: ${warned}"
@@ -108,7 +117,7 @@ warned=$(warnings after-link)
 [ -z "$(find "$task" -name '.private-copy.*')" ] || fail "a temporary copy is left"
 [ -n "$(find "${CASE_WORK}/outside/${hex}/far" -perm 0644)" ] || fail "a file outside -w was closed, through a two-character link"
 [ "${task}/input.txt" -ef "${G}/lab/ab/${hex}/lab.txt" ] || fail "a file with no known inode was taken for a result"
-rm -rf "$staged" "${G}/ba" "${task}/s1 two.vcf" "${task}/s1.bam" "${task}/s1.cram" "${task}/.private-copy"; same after-link
+rm -rf "$staged" "${G}/ba" "${task}/s1 two.vcf" "${task}/s1.bam" "${task}/s1.cram" "${task}/shut.tsv" "${task}/shut.bam" "${task}/.private-copy"; same after-link
 
 # The same for the results in another --outdir, here with a sample folder and an aligned folder that are links.
 out="${CASE_WORK}/other"; mkdir -p "$out" "${CASE_WORK}/store/s1" "${CASE_WORK}/bams"

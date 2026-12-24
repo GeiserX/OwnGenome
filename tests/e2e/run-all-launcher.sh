@@ -17,10 +17,12 @@
 #      the 8-CPU and 32 GB tasks capped to them instead of refusing them.
 #   5. Hard-link publishing. The tasks' files are root's (the docker profile),
 #      and this runner's user may link them only while fs.protected_hardlinks
-#      is 0. The first run sets it to 0: run-all.sh then publishes by hard link,
-#      the BAM is one file with two names (work/ and aligned/), and no published
-#      file is a symbolic link the direct (copy) run lacks. The second run has
-#      the runner's own setting back (1): run-all.sh passes no link mode.
+#      is 0. The first run sets it to 0: run-all.sh then publishes the BAM by
+#      hard link, one file with two names (work/ and aligned/), and every other
+#      result as a file of its own, so a step run by hand cannot change what
+#      -resume takes from work/. No published file is a symbolic link the direct
+#      (copy) run lacks. The second run has the runner's own setting back (1):
+#      run-all.sh passes no link mode.
 #   6. A container engine with less memory and fewer CPUs than the host, as
 #      Docker Desktop and colima have (a docker shim that reports 8 GB and
 #      2 CPUs, and a stand-in nextflow that records its arguments): run-all.sh
@@ -203,12 +205,19 @@ check "nextflow got --max_cpus with the runner's CPU count" has " --max_cpus $(g
 check "nextflow got --max_memory with the runner's RAM" has " --max_memory $(awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo)\.GB " "${NFCMD} "
 
 # --- 5. published by hard link ------------------------------------------------------------
-check "nextflow got --publish_dir_mode link" has " --publish_dir_mode link " "${NFCMD} "
+check "nextflow got --publish_bam_mode link" has " --publish_bam_mode link " "${NFCMD} "
 PBAM="${G2}/${P}/aligned/${P}_sorted.bam"
 check_eq "the published BAM has two links (work/ and aligned/)" "$(stat -c %h "$PBAM" 2>/dev/null)" 2
 cp "$PBAM" "${CASE_TMP}/copied.bam" 2>/dev/null
 check_eq "negative control: a copy of it has one link" "$(stat -c %h "${CASE_TMP}/copied.bam" 2>/dev/null)" 1
 rm -f "${CASE_TMP}/copied.bam"
+# Steps 02, 02a and 34 touch the index where it is, so it must not be the task's file in work/.
+TBAI=$(find "${G2}/${P}/nextflow/work" -name "${P}_sorted.bam.bai" -type f 2>/dev/null | head -n 1)
+check "the task's BAM index is in work/" test -s "${TBAI:-/dev/null}"
+check "the published BAM index is a file of its own" test ! "${PBAM}.bai" -ef "${TBAI:-${PBAM}.bai}"
+# two_names: the results that are one file with a task's file in work/. fastq/ is the input, which this case linked (ln, above)
+two_names() { (cd "${G2}/${P}" && find . -path ./nextflow -prune -o -path ./fastq -prune -o -type f -links +1 -print | LC_ALL=C sort); }
+check_eq "the results that are one file with work/: the BAM alone" "$(two_names)" "./aligned/${P}_sorted.bam"
 # symlinks DIR: the symbolic links under DIR (not its nextflow/ launch directory), relative
 symlinks() { (cd "$1" 2>/dev/null && find . -path ./nextflow -prune -o -type l -print | LC_ALL=C sort); }
 SYMLINKS=$(LC_ALL=C comm -13 <(symlinks "$DIRECT") <(symlinks "${G2}/${P}"))
@@ -243,7 +252,7 @@ check "run_status.tsv records step 13 skipped" has $'^step\t13\tskipped ' "$STAT
 launch second
 NFCMD2=$(grep -m1 -F '$> nextflow run' "${G2}/${P}/nextflow/.nextflow.log" 2>/dev/null || true)
 if [ "$PH" = 1 ]; then
-  check "the second run, with fs.protected_hardlinks ${PH}, passes no link mode" lacks " --publish_dir_mode link " "${NFCMD2} "
+  check "the second run, with fs.protected_hardlinks ${PH}, passes no link mode" lacks " --publish_bam_mode link " "${NFCMD2} "
 fi
 check_eq "the second run exits 0" "$RC" 0
 SECOND_TRACE=$(latest_trace)

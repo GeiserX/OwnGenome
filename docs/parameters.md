@@ -13,7 +13,8 @@ Define where the pipeline should find input data and save output data.
 | `--input` | none | Path to comma-separated samplesheet: sample, then fastq_1,fastq_2 (aligned and called), or bam,bam_index (called), or vcf,vcf_index (a VCF with one sample) with an optional bam,bam_index; sex (male or female) is required on every row that is called and when expansion_hunter is enabled. A row can also give cram,crai instead of the BAM, and gvcf,gvcf_index beside the VCF; every column: [Samplesheet Format](nextflow.md#samplesheet-format). |
 | `--outdir` | `./results` | The output directory where results will be saved. |
 | `--allow_unfiltered` | `false` | Treat FILTER `.` as PASS in a working copy of a VCF with no PASS records. Unfiltered `chip-to-vcf.sh` exports get an automatic PASS copy for clinical filter and slivar. Nextflow PGx on these exports requires this option. |
-| `--publish_dir_mode` | `copy` | Method used to save pipeline results to output directory. One of: `symlink`, `rellink`, `link`, `copy`, `copyNoFollow`, `move`. |
+| `--publish_dir_mode` | `copy` | Method used to save pipeline results to output directory. One of: `symlink`, `rellink`, `link`, `copy`, `copyNoFollow`, `move`. With `link`, `symlink` or `rellink`, a result and the pipeline's stored file in `work/` are the same file: a step you then run by hand changes both, and the next run with `-resume` takes the changed file for the pipeline's own result. |
+| `--publish_bam_mode` | none | The same for the aligned BAM and CRAM alone. Default: as `--publish_dir_mode`. `run-all.sh` sets `link` when it can, so the BAM is stored once; every other result is copied. |
 
 ## Reads to VCF
 
