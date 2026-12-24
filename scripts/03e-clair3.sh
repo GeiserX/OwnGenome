@@ -159,12 +159,12 @@ VARIANT_COUNT=$(run_in \
   bcftools stats "/genome/${SAMPLE}/vcf_clair3/${SAMPLE}.vcf.gz" \
   | grep '^SN' | grep 'number of records' | awk '{print $NF}')
 VARIANT_COUNT=${VARIANT_COUNT:-unknown}
-echo "  Total variants: ${VARIANT_COUNT}"
+echo "  VCF records (PASS and filtered): ${VARIANT_COUNT}"
 PASS_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \
   bcftools view -f PASS "/genome/${SAMPLE}/vcf_clair3/${SAMPLE}.vcf.gz" \
   | grep -vc '^#' || echo "unknown")
-echo "  PASS variants: ${PASS_COUNT}"
+echo "  PASS records: ${PASS_COUNT}"
 echo ""
 echo "Next steps:"
 echo "  - Run downstream VCF steps (ClinVar, PharmCAT, VEP) pointing at vcf_clair3/"
