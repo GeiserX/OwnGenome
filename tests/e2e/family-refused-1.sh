@@ -142,6 +142,8 @@ EARLIER=(relationships.tsv sex_check.tsv family.vcf.gz family.vcf.gz.tbi family.
   CHILD_dnapainter.csv ibd_pairs.tsv ibd_segments.tsv ibd_report.md)
 left() { local f; for f in "${EARLIER[@]}"; do [ ! -e "${1}/${f}" ] || printf '%s ' "$f"; done; }
 differ() { local f; for f in "${EARLIER[@]}"; do cmp -s "${CASE_TMP}/first/${f}" "${1}/${f}" || printf '%s ' "$f"; done; }
+# newest DIR: the folder that the last run made in DIR/previous/
+newest() { find "${1}/previous" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1; }
 # stay NAME DIR LEFT WRITTEN: every file a refused run leaves in the family folder,
 # apart from previous/. LEFT: from the earlier run, on purpose. WRITTEN: by this
 # run (newer than the marker). A new output nobody listed here fails: set it aside
@@ -187,7 +189,7 @@ nf refused "${F}/swapped" "$OUT" "${F}/pedigree_refused.tsv" -resume -c "${CASE_
 refused refused "$R"
 check_eq "refused: the check stopped the run before GLNEXUS_VCF" "$(ran refused GLNEXUS_VCF)" 0
 stay refused "${OUT}/fam" "$COUPLE" "${INPUTS} ${CHECKED} versions.yml somalier/versions.yml"
-check_eq "refused: the earlier results are in previous/, all as they were" "$(differ "${OUT}/fam/previous")" ""
+check_eq "refused: the earlier results are in previous/, all as they were" "$(differ "$(newest "${OUT}/fam")")" ""
 check "the family report says that the check refused the family" grep -qF '**Refused.**' "${OUT}/fam/family_report.md"
 check "the earlier couple table is still there" cmp -s "${CASE_TMP}/couple.tsv" "${OUT}/fam/couple_FATHER_MOTHER.tsv"
 check "the report has no section of the earlier run" sh -c '! grep -q "^## CHILD" "$1"' _ "${OUT}/fam/family_report.md"
@@ -208,7 +210,8 @@ nf ends-early "$F" "$OUT" "${F}/pedigree_broken.tsv" -resume
 check "a run that ends before the check fails (exit ${RC})" test "$RC" -ne 0
 check_eq "and has no FAMILY_CHECK task" "$(ran ends-early FAMILY_CHECK)" 0
 check_eq "and leaves no verdict and no other earlier result" "$(left "${OUT}/fam")" ""
-check_eq "and keeps them in previous/" "$(differ "${OUT}/fam/previous")" ""
+check_eq "and keeps them in previous/" "$(differ "$(newest "${OUT}/fam")")" ""
+check_eq "and the four runs that moved results made a folder each" "$(find "${OUT}/fam/previous" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" 4
 
 OUT="${CASE_TMP}/out-empty"
 R="${OUT}/fam/relationships.tsv"

@@ -253,6 +253,15 @@ fn an_absent_unsequenced_member_keeps_the_family_report() {
     )
     .unwrap();
     fs::write(family.join("family_report.md"), "Fixture report\n").unwrap();
+    for (f, text) in [
+        (
+            "relationships.tsv",
+            "sample_a\tsample_b\tverdict\nx\ty\tok\n",
+        ),
+        ("sex_check.tsv", "sample\tverdict\treason\nx\tok\tr\n"),
+    ] {
+        fs::write(family.join(f), text).unwrap();
+    }
     mark_as_one_run(&family);
     assert!(!root.join("absent").exists());
     let page = family_state("family", &family).unwrap();
@@ -353,8 +362,8 @@ fn family_a_state_is_what_the_steps_wrote() {
 
 /// Step 38's checks say whether the family's results are ones it checked:
 /// a pair or a member's sex that disagrees with the pedigree stopped it, and
-/// what the folder still holds is not from a checked run. A folder with no
-/// `sex_check.tsv` (an older version) says the sexes were not checked.
+/// what the folder still holds is not from a checked run. Pairs with no
+/// `sex_check.tsv` beside them are not a whole check.
 #[test]
 fn a_refused_check_is_in_the_state_and_the_page() {
     let root = genome();
@@ -365,11 +374,12 @@ fn a_refused_check_is_in_the_state_and_the_page() {
         let page = family_page("family_a", &d).unwrap();
         assert_eq!(*at(&page, &["state", "check"]), j(want), "{why}, the page");
     };
-    check(
-        r#"{"state": "passed", "refused": false, "sex": null}"#,
-        "every pair ok and no sex check: not refused, the sexes unchecked",
-    );
     let sex = d.join("sex_check.tsv");
+    fs::remove_file(&sex).unwrap();
+    check(
+        r#"{"state": "unreadable", "refused": false, "sex": null, "unreadable": "sex_check.tsv"}"#,
+        "every pair ok and no sex check: neither refused nor passed",
+    );
     fs::write(
         &sex,
         "sample\tverdict\treason\nfather_a\tok\tmale, as declared\n",
@@ -396,8 +406,8 @@ fn a_refused_check_is_in_the_state_and_the_page() {
     assert!(text.contains("\tok\t"));
     fs::write(&rel, text.replacen("\tok\t", "\tmismatch\t", 1)).unwrap();
     check(
-        r#"{"state": "refused", "refused": true, "sex": null}"#,
-        "a pair that disagrees",
+        r#"{"state": "refused", "refused": true, "sex": null, "unreadable": "sex_check.tsv"}"#,
+        "a pair that disagrees, and the missing table is named too",
     );
 }
 
@@ -780,12 +790,69 @@ fn a_family_without_the_trio_files_says_so() {
     let bare = tmp("bare");
     fs::copy(demo().join("members.tsv"), bare.join("members.tsv")).unwrap();
     assert!(bare_ok(&family_page("bare", &bare).unwrap()));
-    for f in ["de_novo.tsv", "relationships.tsv", "family_report.md"] {
+    for f in [
+        "de_novo.tsv",
+        "relationships.tsv",
+        "sex_check.tsv",
+        "family_report.md",
+    ] {
         fs::copy(demo().join(f), bare.join(f)).unwrap();
     }
     assert!(
         !bare_ok(&family_page("bare", &bare).unwrap()),
         "control: a planted de_novo.tsv"
+    );
+}
+
+// --- a refused family's results in a member's summary -----------------------------------------
+
+/// A couple table with no finding names no partner, so the pedigree of the
+/// refused family does.
+#[test]
+fn a_refused_couple_with_no_finding_is_held_too() {
+    let people = |partner: &str| {
+        let d = tmp("couple-people");
+        fs::write(
+            d.join("members.tsv"),
+            format!("sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\nS1\tfemale\t\t\t{partner}\tyes\tyes\nS2\tmale\t\t\t\tyes\tyes\n"),
+        )
+        .unwrap();
+        vec![og_live::family::members_of(&d).unwrap()]
+    };
+    let state = |sample: &str, section: &str, refused: &[og_pedigree::layout::People]| {
+        let mut v = j(&format!(
+            r#"{{"sample": "{sample}", "sections": {{"couple": {section}}}, "not_assessed": []}}"#
+        ));
+        og_live::family::hold_refused(refused, &mut v);
+        st(at(&v, &["sections", "couple", "state"])).to_owned()
+    };
+    let empty = r#"{"title": "Couple", "state": "ok", "data": {"partner": null, "shared": []}}"#;
+    let couple = people("S2");
+    assert_eq!(state("S1", empty, &couple), "unreadable");
+    assert_eq!(
+        state("S2", empty, &couple),
+        "unreadable",
+        "named by the other"
+    );
+    // controls: no partner in that family, a person outside it, no couple
+    // screen, and the table of a partner outside it
+    assert_eq!(state("S1", empty, &people("")), "ok");
+    assert_eq!(state("S9", empty, &couple), "ok");
+    assert_eq!(
+        state(
+            "S1",
+            r#"{"title": "Couple", "state": "not_run", "data": {}}"#,
+            &couple
+        ),
+        "not_run"
+    );
+    assert_eq!(
+        state(
+            "S1",
+            r#"{"title": "Couple", "state": "ok", "data": {"partner": "S7"}}"#,
+            &couple
+        ),
+        "ok"
     );
 }
 

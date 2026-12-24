@@ -36,10 +36,13 @@ _record() {
 }
 # _forget_older FILE: keep only the newest record of FILE.
 _forget_older() {
-  local l b
+  local l b t rc=0
   l="$(dirname "$1")/.og-written.sha256" b=$(basename "$1")
-  awk -v b="$b" '{ n = substr($0, 67) } n != b { print; next } { last = $0 } END { if (last != "") print last }' "$l" > "${l}.new" \
-    && mv -f "${l}.new" "$l"
+  t=$(mktemp -d "${l}.XXXXXX") || return 1   # a folder: mktemp would give the file itself mode 600
+  { awk -v b="$b" '{ n = substr($0, 67) } n != b { print; next } { last = $0 } END { if (last != "") print last }' "$l" > "${t}/new" \
+    && mv -f "${t}/new" "$l"; } || rc=1
+  rm -rf "$t"
+  return "$rc"
 }
 
 # put_new NEW FILE [NEW FILE]...: rename each NEW to FILE, in this order, and
@@ -70,20 +73,27 @@ refuse_unknown() {
 
 # results_aside PATH...: move the results in one folder out of the way
 # (set_previous_aside, common.sh). own_aside_done then deletes the moved ones
-# that a step wrote; call it when the new results are complete. All others stay.
+# that a step wrote; call it when the new results are complete. All others stay,
+# and so does one that was edited after the move: the records go along with the
+# results, and each one is compared again before it is deleted.
 OWN_ASIDE=()
 results_aside() {
   local f own=()
   for f in "$@"; do if ours "$f"; then own+=("${f##*/}"); fi; done
   PREVIOUS_DIR=""
   set_previous_aside "$@" || return 1
-  for f in ${own[@]+"${own[@]}"}; do OWN_ASIDE+=("${PREVIOUS_DIR}/${f}"); done
+  [ "${#own[@]}" -gt 0 ] || return 0
+  cp "$(dirname "$1")/.og-written.sha256" "${PREVIOUS_DIR}/" 2>/dev/null || true   # none: only folders, which hold their own
+  for f in "${own[@]}"; do OWN_ASIDE+=("${PREVIOUS_DIR}/${f}"); done
 }
 own_aside_done() {
   local f d
   for f in ${OWN_ASIDE[@]+"${OWN_ASIDE[@]}"}; do
-    rm -rf "$f" || return 1
+    if ours "$f"; then rm -rf "$f" || return 1; fi
+  done
+  for f in ${OWN_ASIDE[@]+"${OWN_ASIDE[@]}"}; do
     d=$(dirname "$f")
+    rm -f "${d}/.og-written.sha256"
     rmdir "$d" 2>/dev/null && rmdir "$(dirname "$d")" 2>/dev/null || true
   done
   OWN_ASIDE=()

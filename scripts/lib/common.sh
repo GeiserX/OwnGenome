@@ -121,6 +121,19 @@ indexcov_sex() {
     }'
 }
 
+# make_new_dir DIR: make DIR, and be true for exactly one of the runs that try at the same moment. mkdir alone is not:
+# the one of Ubuntu 26.04 (uutils) can say 0 to two of them. So the run first makes DIR.claim, which bash refuses when it
+# is there (noclobber), and only the run that has it looks for DIR and makes it. A killed run can leave DIR.claim: for a
+# lock, lock_acquire removes it, and a dated folder in previous/ gets the next number.
+make_new_dir() {
+  local rc=1
+  if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
+  (set -C; echo "$$" > "${1}.claim") 2>/dev/null || return 1
+  if [ ! -e "$1" ] && [ ! -L "$1" ] && mkdir "$1" 2>/dev/null; then rc=0; fi
+  rm -f "${1}.claim"
+  return "$rc"
+}
+
 # set_previous_aside FILE...: move an earlier run's files, which the reports
 # would show as current, together to a new folder previous/<UTC time>/ beside
 # them, with one printed line. Nothing is deleted and no older copy replaced.
@@ -133,9 +146,9 @@ set_previous_aside() {
   d=$(dirname "${have[0]}") t="${d}/previous/$(date -u +%Y%m%dT%H%M%SZ)"
   to=$t
   mkdir -p "${d}/previous" || return 1
-  # mkdir fails on a folder that is there, so two runs never share one.
-  until mkdir "$to" 2>/dev/null; do
-    if [ ! -e "$to" ] && [ ! -L "$to" ]; then echo "ERROR: cannot make ${to}" >&2; return 1; fi
+  until make_new_dir "$to"; do   # two runs never share one
+    # The claim first: the run that has it makes the folder before it drops it.
+    if [ ! -e "${to}.claim" ] && [ ! -e "$to" ] && [ ! -L "$to" ]; then echo "ERROR: cannot make ${to}" >&2; return 1; fi
     n=$((n + 1)) to="${t}-${n}"
   done
   for f in "${have[@]}"; do
@@ -434,7 +447,7 @@ previous_dir() {
     || { echo "ERROR: ${parent}/previous is on another disk." >&2; return 1; }
   t="${parent}/previous/$(date -u +%Y%m%dT%H%M%SZ)"
   while [ "$n" -le 9 ]; do
-    if mkdir "${t}-${n}" 2>/dev/null; then printf '%s' "${t}-${n}"; return 0; fi
+    if make_new_dir "${t}-${n}"; then printf '%s' "${t}-${n}"; return 0; fi
     n=$((n + 1))
   done
   echo "ERROR: cannot make a folder in ${parent}/previous." >&2
@@ -885,9 +898,9 @@ install_vep_cache() {
 # lock_acquire DIR / lock_release DIR: a lock shared by concurrent runs. The
 # lock is a directory holding the owner's PID. It is stale when that PID is
 # gone (a killed run), or when it has no PID a minute after it was made (a run
-# killed between mkdir and writing the PID). A PID counts only with the start
-# time recorded beside it, since the system gives the PID of an ended process
-# to a new one.
+# killed between make_new_dir's claim and writing the PID). A PID counts only
+# with the start time recorded beside it, since the system gives the PID of an
+# ended process to a new one.
 # Only the run that made DIR.takeover removes a stale lock, and it reads the
 # owner again first: another waiter may have taken the lock over since. A run
 # killed in that moment leaves DIR.takeover behind. No run removes it on its
@@ -900,18 +913,15 @@ install_vep_cache() {
 # leaves it when the step itself ends before its container.
 CONTAINER_LOCK=""
 lock_acquire() {
-  local lock=$1 owner pid group left tries=0
-  until mkdir "$lock" 2>/dev/null; do
-    if [ ! -d "$lock" ]; then
-      # A holder can release the directory between mkdir and this check.
-      if mkdir "$lock" 2>/dev/null; then
-        break
-      fi
-      if [ ! -d "$lock" ]; then
-        printf 'ERROR: Cannot create lock directory %s.\n' "$lock" >&2
-        return 1
-      fi
+  local lock=$1 owner pid group left tries=0 none=0
+  until make_new_dir "$lock"; do
+    if [ ! -e "${lock}.claim" ] && [ ! -d "$lock" ]; then
+      # A holder can release the directory between make_new_dir and this check.
+      [ "$((none += 1))" -gt 5 ] || continue
+      printf 'ERROR: Cannot create lock directory %s.\n' "$lock" >&2
+      return 1
     fi
+    none=0
     owner=$(lock_owner "$lock")
     pid=${owner%% *}
     if ! lock_stale "$lock" "$owner"; then
@@ -929,17 +939,25 @@ lock_acquire() {
       printf 'ERROR: An earlier run (process %s) was killed, but %s\n  Then run the same command again. The lock is %s.\n' "$pid" "$left" "$lock" >&2
       return 1
     fi
-    if mkdir "${lock}.takeover" 2>/dev/null; then
-      if [ "$(lock_owner "$lock")" = "$owner" ] && lock_stale "$lock" "$owner" && mv "$lock" "${lock}.stale.$$" 2>/dev/null; then
+    if make_new_dir "${lock}.takeover"; then
+      # A claim goes only when it is old itself: a new one can be of a run that looks at this lock now.
+      if [ "$(lock_owner "$lock")" = "$owner" ] && lock_stale "$lock" "$owner" &&
+        { { [ -d "$lock" ] && mv "$lock" "${lock}.stale.$$" 2>/dev/null; } || older_than_a_minute "${lock}.claim"; }; then
         if [ -n "$pid" ]; then
           echo "  Removing stale lock ${lock} (process ${pid} is gone)."
         else
           echo "  Removing stale lock ${lock} (no owner after a minute)."
         fi
       fi
+      if older_than_a_minute "${lock}.claim"; then rm -f "${lock}.claim"; fi
       rmdir "${lock}.takeover" 2>/dev/null || true
       rm -rf "${lock}.stale.$$"
     elif [ "$((tries += 1))" -gt 30 ]; then
+      if [ ! -e "${lock}.takeover" ] && [ -e "${lock}.takeover.claim" ]; then
+        printf 'ERROR: The stale lock %s cannot be removed: %s is there.\n' "$lock" "${lock}.takeover.claim" >&2
+        printf '  A run killed while it removed the lock leaves it. When no other run is active, remove it with: rm "%s"\n' "${lock}.takeover.claim" >&2
+        return 1
+      fi
       printf 'ERROR: The stale lock %s cannot be removed: %s is there, or cannot be made.\n' "$lock" "${lock}.takeover" >&2
       printf '  A run killed while it removed the lock leaves it. When no other run is active, remove it with: rmdir "%s"\n' "${lock}.takeover" >&2
       return 1
@@ -958,12 +976,14 @@ lock_owner() {
 lock_stale() {
   local pid=${2%% *} start=${2#* }
   if [ -z "$pid" ]; then
-    [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]
+    # The folder can be missing, when the run was killed with its claim alone.
+    if [ -e "${1}.claim" ]; then older_than_a_minute "${1}.claim"; else older_than_a_minute "$1"; fi
     return
   fi
   kill -0 "$pid" 2>/dev/null || return 0
   [ -n "$start" ] && [ "$start" != "$(process_start "$pid")" ]
 }
+older_than_a_minute() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
 # lock_label LOCK: the label of the containers that write under LOCK, one name for the folder however it was reached.
 lock_label() {
   printf 'org.owngenome.lock=%s/%s' "$(cd "${1%/*}" && pwd -P)" "${1##*/}"

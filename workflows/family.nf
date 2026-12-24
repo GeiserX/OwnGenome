@@ -85,10 +85,17 @@ workflow FAMILY {
     def results  = ~/(relationships|sex_check|de_novo|compound_het|trio_sites|ibd_pairs)\.tsv|(family|ibd)_report\.md|family\.(phased\.)?vcf\.gz(\.tbi)?|.+_inheritance\.tsv\.gz|.+_segments\.(tsv|svg)|.+_dnapainter\.csv/
     def earlier  = folder.exists() && !workflow.preview ? folder.listFiles().findAll { f -> f.name ==~ results } : []
     def previous = folder.resolve('previous')
-    if (earlier && !previous.exists() && !previous.mkdirs()) {
-        error "Cannot make the folder ${previous} for the results of an earlier run"
+    if (earlier) {
+        // A new folder for each run, <UTC time> as in scripts/lib/common.sh: moveTo replaces a file of the same
+        // name, and what is in previous/ can be a file the user edited or put there. mkdir makes no folder twice.
+        previous.mkdirs()
+        def stamp = java.time.Instant.now().toString().replaceAll(/[-:]|\.\d+/, '')
+        def aside = (1..99).collect { n -> previous.resolve(n == 1 ? stamp : "${stamp}-${n}".toString()) }.find { d -> d.mkdir() }
+        if (!aside) {
+            error "Cannot make a folder in ${previous} for the results of an earlier run"
+        }
+        earlier.each { f -> f.moveTo(aside.resolve(f.name)) }
     }
-    earlier.each { f -> f.moveTo(previous.resolve(f.name)) }
 
     FAMILY_PREPARE(ch_pedigree, ch_ids, ch_sexes, ch_files, ch_clinvar_ids)
     // The family's own rows (one family of a families file), for the steps after

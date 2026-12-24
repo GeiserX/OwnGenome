@@ -35,9 +35,15 @@ set -euo pipefail
 . "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
 if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then shift 3; fake_input_check "$@"; exit; fi
 case "${*:2}" in
-  "/pgp-bin/og family report "*) echo '# family report' > "$(host_path /genome/fam/family_report.md)"
+  "/pgp-bin/og family report "*)
+    if [ -n "${EDIT_ASIDE:-}" ]; then   # the user edits what this run has just moved away
+      echo EDITED-ASIDE >> "$(ls -d "$(host_path /genome/fam)"/previous/*/family_report.md)"
+      echo NEW-NOTE > "$(ls -d "$(host_path /genome/fam)"/previous/*/somalier)/note.txt"
+    fi
+    echo '# family report' > "$(host_path /genome/fam/family_report.md)"
     echo 'made' > "$(host_path /genome/fam/ann_segments.tsv)"; exit "${FAKE_REPORT_RC:-0}" ;;
   "/pgp-bin/og family "*|"/pgp-bin/og couple "*)
+    if [ "$4" = check ] && [ -n "${FAKE_CHECK_RC:-}" ]; then exit "$FAKE_CHECK_RC"; fi
     shift
     mapped=()
     for a in "$@"; do
@@ -45,7 +51,11 @@ case "${*:2}" in
       case "$a" in [A-Za-z0-9]*=/*) k="${a%%=*}=" a=${a#*=} ;; esac
       if [[ "$a" == /* ]] && h=$(host_path "$a"); then mapped+=("${k}${h}"); else mapped+=("${k}${a}"); fi
     done
-    exec "${mapped[@]}" ;;
+    rc=0; "${mapped[@]}" || rc=$?
+    if [ "$3" = check ] && [ -n "${STOP_AFTER_CHECK:-}" ]; then kill -TERM "$(cat "${CASE_WORK}/step.pid")"; fi
+    exit "$rc" ;;
+  "bcftools index "*" /genome/fam/family.vcf.gz") echo index > "$(host_path /genome/fam/family.vcf.gz).tbi"; exit 0 ;;
+  *'$2/family.vcf.gz'*) : > "$(host_path /genome/fam/ibd)/chroms.txt"; exit 0 ;;   # too few of the panel's SNVs
   "glnexus_cli "*) printf 'BCF\n'; exit 0 ;;
   "bcftools view -Oz -o /genome/fam/family.vcf.gz "*)
     { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tann\tbob\n' | gzip -c
@@ -134,6 +144,50 @@ rm -rf "${F}/previous"
 echo 'FIRST' >> "${F}/family_report.md"
 run_rc stops env FAKE_REPORT_RC=1 "${SCRIPTS}/38-family.sh" fam "$PED"
 if [ "$RC" != 0 ] && grep -rqF FIRST "${F}/previous" && [ "$(find "${F}/previous" -name family.vcf.gz | wc -l)" -eq 1 ]; then good "a stopped run keeps the earlier results"; else bad "a stopped run (exit ${RC}) lost the earlier results"; fi
+
+# The shared segments alone (FAMILY_IBD_ONLY). The check does not write its tables when the joint call is not step 38's
+# (no members.tsv) or when og stops first. Then tables of the user must not become the step's own, which the next full
+# run would delete.
+PANEL="${G}/reference/ancestry_fine/test"
+mkdir -p "${PANEL}/panel" "${PANEL}/maps"; echo installed > "${PANEL}/panel/DONE"
+ibd_only() { env FAMILY_IBD_ONLY=true ANCESTRY_FINE_DIR="$PANEL" "${@:2}" bash -c 'echo "$$" > "${CASE_WORK}/step.pid"; exec "$0" fam' "${SCRIPTS}/38-family.sh" > "${CASE_WORK}/$1.out" 2>&1; }
+own_tables() { for f in relationships.tsv sex_check.tsv family_report.md; do echo "HAND-${f}" > "${F}/${f}"; done; }
+for case in no-members og-stops; do
+  fresh
+  run_expect 0 "${case}-first" "${SCRIPTS}/38-family.sh" fam "$PED"
+  [ "$case" = og-stops ] || rm "${F}/members.tsv"
+  own_tables
+  for n in 1 2; do
+    rc=0; ibd_only "${case}-${n}" FAKE_CHECK_RC="$([ "$case" = no-members ] || echo 125)" || rc=$?
+    if [ "$rc" -eq "$([ "$case" = no-members ] && echo 0 || echo 1)" ]; then good "${case}: shared segments alone, try ${n}: exit ${rc}"; else bad "${case}, try ${n}: exit ${rc}: $(grep ERROR "${CASE_WORK}/${case}-${n}.out")"; fi
+  done
+  if [ ! -e "${F}/previous" ]; then good "${case}: files that were not written leave no copy"; else bad "${case}: previous/ holds $(find "${F}/previous" -type f | tr '\n' ' ')"; fi
+  run_expect 0 "${case}-full" "${SCRIPTS}/38-family.sh" fam "$PED"
+  for f in relationships.tsv sex_check.tsv family_report.md; do kept "${case}: the user's ${f} after a full run" "HAND-${f}"; done
+done
+# The check refuses the family and writes all three, and the run is stopped at once: the user's own are in previous/.
+fresh
+run_expect 0 stopped-first "${SCRIPTS}/38-family.sh" fam "$PED"
+own_tables
+sed 's/\t0\.0\t/\t0.5\t/' "${TABLES}/family.pairs.tsv" > "${F}/somalier/family.pairs.tsv"
+rc=0; ibd_only stopped-check STOP_AFTER_CHECK=1 || rc=$?
+if [ "$rc" -eq 143 ] && grep -qF '**Refused.**' "${F}/family_report.md"; then good "the run stopped after the check had written (control)"; else bad "the run did not stop after the check: exit ${rc}: $(grep ERROR "${CASE_WORK}/stopped-check.out")"; fi
+for f in relationships.tsv sex_check.tsv family_report.md; do kept "a stopped check: the user's ${f}" "HAND-${f}"; done
+
+# A result that the user edits after the run moved it is no longer only the step's: it stays when the run ends.
+fresh
+run_expect 0 aside-first "${SCRIPTS}/38-family.sh" fam "$PED"
+run_expect 0 aside-edited env EDIT_ASIDE=1 "${SCRIPTS}/38-family.sh" fam "$PED"
+kept "a report edited in previous/ during the run" EDITED-ASIDE
+kept "a note put into previous/*/somalier/ during the run" NEW-NOTE
+if [ -z "$(find "${F}/previous" -name family.vcf.gz -o -name .og-written.sha256 -path '*/previous/*/.og-*' ! -path '*/somalier/*')" ]; then good "what nobody edited is gone"; else bad "previous/ still holds $(find "${F}/previous" -type f | tr '\n' ' ')"; fi
+
+# The record is written anew in a file of its own, never in one that is there.
+fresh
+echo '# MASTER' > "${CASE_WORK}/master.tsv"; ln -s "${CASE_WORK}/master.tsv" "${F}/.og-written.sha256.new"
+run_expect 0 record "${SCRIPTS}/38-family.sh" fam "$PED"
+if [ "$(cat "${CASE_WORK}/master.tsv")" = '# MASTER' ]; then good "a file named like the record's old temporary file"; else bad "the record was written over a file of the user"; fi
+if [ -z "$(find "$F" -name '.og-written.sha256.??????')" ]; then good "no temporary record is left"; else bad "a temporary record was left"; fi
 
 # previous/ itself is never written over, a moved link still finds its file, and each file gets one line.
 fresh

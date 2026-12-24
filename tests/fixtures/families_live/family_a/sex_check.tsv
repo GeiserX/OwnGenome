@@ -1,0 +1,7 @@
+sample	verdict	reason	run
+child_a	ok	female, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+child_b	ok	male, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+father_a	ok	male, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+gf_a	ok	male, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+gm_a	ok	female, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec
+mother_a	ok	female, as declared	6d3b940a0213d350455063300e733d7381efb7e080179caec39868ccbb1a29ec

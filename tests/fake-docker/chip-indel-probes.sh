@@ -32,7 +32,8 @@ set -euo pipefail
 case " $* " in
   *" convert --tsv2vcf "*) printf 'Rows total: \t0\nHet RA:\t0\nHet AA:\t0\n' >&2 ;;
   *" stats "*) printf 'SN\t0\tnumber of records:\t0\n' ;;
-  *"bcftools annotate -x FILTER"*) . "${CASE_WORK:?}/host-path.sh"; echo VCF | tee "$(host_path "${!#}")" > "$(host_path "${!#}").tbi" ;;
+  *"bcftools annotate -x FILTER"*) [ -z "${FAIL_SORT:-}" ] || exit 5
+    . "${CASE_WORK:?}/host-path.sh"; echo VCF | tee "$(host_path "${!#}")" > "$(host_path "${!#}").tbi" ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK
@@ -109,4 +110,14 @@ run_expect 0 no-indels "${SCRIPTS}/chip-to-vcf.sh" S1 23andme
   || fail "no-indels: the list should hold its header only, got: $(cat "${G}/S1/raw/S1_unsupported_indels.tsv")"
 output_has no-indels '^  Indel probes \(I/D genotypes\): 0 not assessed'
 output_lacks no-indels 'WARNING: .* indel probe'
+
+# --- A conversion that fails at its last step deletes no file it did not make, and leaves nothing of its own.
+before=$(ls -A "${G}/S1/vcf")
+echo 'MY NOTES' > "${G}/S1/vcf/.S1.new.vcf.gz"
+run_expect 5 fails-late env FAIL_SORT=1 "${SCRIPTS}/chip-to-vcf.sh" S1 23andme
+[ "$(cat "${G}/S1/vcf/.S1.new.vcf.gz" 2>/dev/null)" = 'MY NOTES' ] || fail "fails-late: a file of the user with a temporary name is gone"
+run_expect 0 fails-late-again "${SCRIPTS}/chip-to-vcf.sh" S1 23andme
+[ "$(cat "${G}/S1/vcf/.S1.new.vcf.gz" 2>/dev/null)" = 'MY NOTES' ] || fail "a good run replaced a file of the user with a temporary name"
+rm "${G}/S1/vcf/.S1.new.vcf.gz"
+[ "$(ls -A "${G}/S1/vcf")" = "$before" ] || fail "fails-late: vcf/ holds $(ls -A "${G}/S1/vcf")"
 echo "chip-indel-probes: all checks passed"

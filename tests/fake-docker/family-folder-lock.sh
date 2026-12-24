@@ -151,6 +151,8 @@ done
 
 # --- The lock helper ------------------------------------------------------------------------
 lib() { SAMPLE='' bash -c 'set -euo pipefail; . "${SCRIPTS_DIR:?}/lib/common.sh"; '"$1" lib "${@:2}"; }
+# lib_exec: the same in the background, where $! must be the process that waits for the lock
+lib_exec() { export SAMPLE=''; exec bash -c 'set -euo pipefail; . "${SCRIPTS_DIR:?}/lib/common.sh"; '"$1" lib "${@:2}"; }
 export SCRIPTS_DIR=$SCRIPTS
 # dead_lock: the lock of a run that is gone
 dead_lock() { rm -rf "$LOCK"; mkdir "$LOCK"; (exit 0) & wait $!; echo $! > "${LOCK}/pid"; echo long-ago > "${LOCK}/start"; }
@@ -173,29 +175,95 @@ cat > "${CASE_WORK}/bin/mv" <<'MV'
 #!/usr/bin/env bash
 case "${2:-}" in
   *.og-family-lock.*.stale.*)
-    if mkdir "${CASE_WORK:?}/mv-1" 2>/dev/null; then want=mv-2; else mkdir -p "${CASE_WORK}/mv-2"; want=holder; fi
-    for ((i = 0; i < 10; i++)); do [ ! -d "${CASE_WORK}/${want}" ] || break; /bin/sleep 0.05; done ;;
+    if (set -C; : > "${CASE_WORK:?}/mv-1") 2>/dev/null; then want=mv-2; else : > "${CASE_WORK}/mv-2"; want=holder; fi
+    for ((i = 0; i < 10; i++)); do [ ! -e "${CASE_WORK}/${want}" ] || break; /bin/sleep 0.05; done ;;
 esac
 exec /bin/mv "$@"
 MV
 chmod +x "${CASE_WORK}/bin/mv"
-for round in 1 2 3; do
+# From round 3 on, mkdir is that of Ubuntu 26.04 (uutils) when two runs make one folder at the same moment: it looks,
+# makes the folder, and says 0 when the folder is there by then. A folder that was there from the start is refused.
+cat > "${CASE_WORK}/uutils-mkdir" <<'MKDIR'
+#!/usr/bin/env bash
+if [ $# -ne 1 ]; then exec /bin/mkdir "$@"; fi
+[ ! -d "$1" ] || exit 1
+/bin/sleep "${MKDIR_GAP:-0.3}"
+/bin/mkdir "$1" 2>/dev/null || [ -d "$1" ]
+MKDIR
+chmod +x "${CASE_WORK}/uutils-mkdir"
+for round in 1 2 3 4 5; do
   dead_lock
+  [ "$round" -lt 3 ] || cp "${CASE_WORK}/uutils-mkdir" "${CASE_WORK}/bin/mkdir"
+  # Round 5: no lock at all when the three start.
+  [ "$round" -lt 5 ] || rm -r "$LOCK"
   rm -rf "${CASE_WORK}/mv-1" "${CASE_WORK}/mv-2"
   pids=()
   for w in 1 2 3; do
     # shellcheck disable=SC2016  # the inner bash expands it
     PATH="${CASE_WORK}/bin:${PATH}" lib 'lock_acquire "$1"
-      mkdir "${CASE_WORK}/holder" || { echo "TWO HOLDERS"; exit 9; }
-      /bin/sleep 0.6; rmdir "${CASE_WORK}/holder"; lock_release "$1"' "$LOCK" > "${CASE_WORK}/w${w}.out" 2>&1 &
+      (set -C; : > "${CASE_WORK}/holder") || { echo "TWO HOLDERS"; exit 9; }
+      /bin/sleep 0.6; rm "${CASE_WORK}/holder"; lock_release "$1"' "$LOCK" > "${CASE_WORK}/w${w}.out" 2>&1 &
     pids+=($!)
   done
   for w in 1 2 3; do
     wait "${pids[w - 1]}" || { cat "${CASE_WORK}"/w?.out; fail "round ${round}: waiter ${w} of one dead lock failed: two held it, or it gave up"; }
   done
-  [ "$(cat "${CASE_WORK}"/w?.out | grep -c 'Removing stale lock')" -eq 1 ] || fail "round ${round}: the dead lock was not removed once"
-  no_lock "round ${round}"
-  [ ! -e "${LOCK}.takeover" ] || fail "round ${round}: the takeover folder stays"
+  [ "$(cat "${CASE_WORK}"/w?.out | grep -c 'Removing stale lock')" -eq "$((round < 5))" ] || fail "round ${round}: the dead lock was not removed once"
+  left=$(find "$GENOME_DIR" -maxdepth 1 -name '.og-family-lock*')
+  [ -z "$left" ] || fail "round ${round} leaves ${left}"
+done
+
+# The same mkdir and two runs in the same second: each moves its files to a folder of its own in previous/, and nothing
+# else stays there.
+mkdir "${CASE_WORK}/clock"
+printf '#!/bin/sh\necho 20260102T030405Z\n' > "${CASE_WORK}/clock/date"
+chmod +x "${CASE_WORK}/clock/date"
+P=${CASE_WORK}/aside
+mkdir -p "$P/previous"
+pids=()
+for w in 1 2 3 4; do
+  echo "$w" > "${P}/aside-${w}"
+  # shellcheck disable=SC2016  # the inner bash expands it
+  if [ "$w" -le 2 ]; then body='set_previous_aside "$1"'; else body='d=$(previous_dir "${1%/*}"); mv "$1" "$d/"'; fi
+  PATH="${CASE_WORK}/clock:${CASE_WORK}/bin:${PATH}" lib "$body" "${P}/aside-${w}" > "${CASE_WORK}/aside-${w}.out" 2>&1 &
+  pids+=($!)
+done
+for pid in "${pids[@]}"; do wait "$pid" || { cat "${CASE_WORK}"/aside-?.out; fail 'a run could not move its files to previous/'; }; done
+[ "$(find "${P}/previous" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 4 ] && [ "$(find "${P}/previous" -type f | wc -l)" -eq 4 ] &&
+  [ "$(find "${P}/previous" -mindepth 1 -maxdepth 1 ! -type d | wc -l)" -eq 0 ] ||
+  fail "runs in the same second share a folder in previous/, or leave more there: $(find "${P}/previous" | sort | tr '\n' ' ')"
+
+# A folder that is there is never a new one, also when mkdir says 0 for it.
+mkdir "${CASE_WORK}/says-0"
+# shellcheck disable=SC2016  # the text of a script
+printf '#!/usr/bin/env bash\n/bin/mkdir "$@" 2>/dev/null || [ -d "${!#}" ]\n' > "${CASE_WORK}/says-0/mkdir"
+chmod +x "${CASE_WORK}/says-0/mkdir"
+mkdir "$LOCK"; echo $$ > "${LOCK}/pid"   # as an older version makes it, with a run that is active
+# shellcheck disable=SC2016  # the inner bash expands it
+PATH="${CASE_WORK}/says-0:${PATH}" lib_exec 'lock_acquire "$1"; echo TAKEN' "$LOCK" > "${CASE_WORK}/held.out" 2>&1 &
+PID=$!
+for ((i = 0; i < 100; i++)); do ! grep -qE 'TAKEN|Waiting for' "${CASE_WORK}/held.out" || break; sleep 0.1; done
+kill "$PID" 2>/dev/null || true; wait "$PID" || true
+output_has held 'Waiting for .*family_b'
+[ "$(cat "${LOCK}/pid")" = $$ ] || fail 'a run took a lock that another run holds'
+rm -r "$LOCK"
+
+# A run killed while it made the lock leaves its claim, with or without the folder. The next run waits while the claim
+# is new, and takes the lock when it is older than a minute.
+for left in claim folder both; do
+  if [ "$left" != folder ]; then echo 1 > "${LOCK}.claim"; fi
+  if [ "$left" != claim ]; then mkdir "$LOCK"; fi
+  # shellcheck disable=SC2016  # the inner bash expands it
+  lib_exec 'lock_acquire "$1"; echo TAKEN' "$LOCK" > "${CASE_WORK}/new-${left}.out" 2>&1 &
+  PID=$!
+  until_line "new-${left}" 'Waiting for .*starting'
+  kill "$PID"; wait "$PID" || true
+  touch -t 202601010000 "$LOCK"* 2>/dev/null
+  # shellcheck disable=SC2016  # the inner bash expands it
+  run_expect 0 "old-${left}" lib 'lock_acquire "$1"; [ "$(cat "$1/pid")" = $$ ]; lock_release "$1"' "$LOCK"
+  output_has "old-${left}" 'Removing stale lock .*no owner after a minute'
+  stays=$(find "$GENOME_DIR" -maxdepth 1 -name '.og-family-lock*')
+  [ -z "$stays" ] || fail "a lock left with its ${left}: ${stays} stays"
 done
 
 # A run killed while it took a lock over: the next ones stop, and say what to remove.
@@ -206,6 +274,11 @@ run_expect 1 crashed lib 'lock_acquire "$1"' "$LOCK"
 output_has crashed "remove it with: rmdir \"${LOCK}.takeover\""
 [ -d "$LOCK" ] && [ -d "${LOCK}.takeover" ] || fail 'a second run went on with a takeover that another began'
 rmdir "${LOCK}.takeover"
+: > "${LOCK}.takeover.claim"
+# shellcheck disable=SC2016  # the inner bash expands it
+run_expect 1 crashed-claim lib 'lock_acquire "$1"' "$LOCK"
+output_has crashed-claim "remove it with: rm \"${LOCK}.takeover.claim\""
+rm "${LOCK}.takeover.claim"
 
 # lock_release removes this run's lock, also from a subshell and before its process number is there, and no other's.
 # shellcheck disable=SC2016  # the inner bash expands it
