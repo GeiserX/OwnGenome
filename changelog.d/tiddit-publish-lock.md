@@ -1,0 +1,1 @@
+- Two TIDDIT calls (step 04a) for one sample at the same time can no longer publish the VCF of one with the index of the other on Ubuntu 26.04, whose `mkdir` can report success to both. If a killed call leaves a part of its lock, the next call stops before TIDDIT runs and names what to remove.

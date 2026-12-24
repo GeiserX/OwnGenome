@@ -65,18 +65,28 @@ if [ -L sv_tiddit ] || ! cd -P -- sv_tiddit || [ "$PWD" != "${genome_root}/${SAM
   exit 2
 fi
 publish_lock=.tiddit-publish.lock
+# make_new_dir's claim on the lock directory. It is there only while a call makes the directory, or after a killed one.
+publish_claim="${publish_lock}.claim"
 publish_lock_error() {
-  echo "ERROR: cannot acquire TIDDIT publication lock ${OUTPUT_DIR}/${publish_lock}. Remove this lock directory only if no other TIDDIT call is running." >&2
+  local remove="this lock directory"
+  if [ -e "$publish_claim" ] || [ -L "$publish_claim" ]; then
+    if [ -e "$publish_lock" ] || [ -L "$publish_lock" ]; then remove+=" and"; else remove="the file"; fi
+    remove+=" ${OUTPUT_DIR}/${publish_claim}"
+  fi
+  echo "ERROR: cannot acquire TIDDIT publication lock ${OUTPUT_DIR}/${publish_lock}. Remove ${remove} only if no other TIDDIT call is running." >&2
   return 1
 }
 check_publish_lock() {
-  local attempt owner pid_file="${publish_lock}/pid"
+  local attempt owner pid_file
   # Give a publisher time to record its PID after mkdir. A live publisher
   # can finish while this call is still working in its private directory.
   for ((attempt=0; attempt<=10; attempt++)); do
-    if [ -L "$publish_lock" ]; then break; fi
-    if [ ! -e "$publish_lock" ]; then return 0; fi
-    if [ ! -d "$publish_lock" ]; then break; fi
+    if [ -L "$publish_lock" ] || [ -L "$publish_claim" ]; then break; fi
+    pid_file="${publish_lock}/pid"
+    if [ ! -e "$publish_lock" ]; then
+      if [ ! -e "$publish_claim" ]; then return 0; fi
+      pid_file=$publish_claim
+    elif [ ! -d "$publish_lock" ]; then break; fi
     if [ -f "$pid_file" ] && [ ! -L "$pid_file" ] && IFS= read -r owner 2>/dev/null < "$pid_file" \
       && [[ "$owner" =~ ^[1-9][0-9]*$ ]] && kill -0 "$owner" 2>/dev/null; then
       return 0
@@ -156,7 +166,8 @@ SV_COUNT=${SV_COUNT:-unknown}
 # and concurrent publishers cannot mix a VCF and index from different calls.
 publish_tiddit() (
   for ((attempt=0; attempt<100; attempt++)); do
-    if mkdir -m 700 -- "$publish_lock" 2>/dev/null; then
+    # Not mkdir alone: that of Ubuntu 26.04 can say 0 to two calls. common.sh's umask keeps the directory private.
+    if make_new_dir "$publish_lock"; then
       trap 'rm -f -- "${publish_lock}/pid"; rmdir -- "$publish_lock"' EXIT
       printf '%s\n' "$BASHPID" > "${publish_lock}/pid"
       files=("${run_sample}.vcf" "${run_sample}.ploidies.tab" "${run_sample}.signals.tab" "${run_sample}_tiddit.log" "$VCF" "${VCF}.tbi")
