@@ -120,7 +120,7 @@ The reports read only a table with exactly the columns above, and only the rows 
 
 - An `#unavailable: ` line gives one of the reasons above, word for word.
 - GENE and TRANSCRIPT are names, and TRANSCRIPT_SET is one of the three sets.
-- VARIANTS are different SNVs of one contig, each with a genotype in GENOTYPES that calls it.
+- VARIANTS are different SNVs of one contig, each with a genotype in GENOTYPES that calls it. Each record has one ALT, so a genotype with an allele above 1 is not accepted, and the step leaves out such a call.
 - CODON_REF, PROTEIN_ALONE, CODON_TOGETHER, PROTEIN_TOGETHER and EFFECT are what these SNVs give. The reports work this out again from the variants. Only a changed start codon can say `as_alone` whatever its codon reads.
 - PHASE and COPIES are possible with the genotypes, and CIS_READS and TRANS_READS give the phase and the note of the row.
 - LOWEST_AF is a share from 0 to 1 that belongs to its FREQ_TIER.
@@ -131,7 +131,7 @@ What it does not do:
 
 - It changes no VEP annotation. Steps 6, 17, 23 and 30, the tiers above and the secondary findings still read each record alone, so a stop that `stop_removed` names still shows as HIGH there, and a `stop_gained` codon does not. Read this list beside them.
 - Indels are left out. Two frameshifts that restore the reading frame, or an indel next to an SNV, need the transcript's sequence, which the VCF does not hold.
-- Codons of the mitochondrial genome are left out (another genetic code). A changed start codon, or a natural stop that an SNV alone removes too, is `as_alone`: it is lost either way. A `TGA` that VEP reads as selenocysteine, not as the stop, is left out.
+- Codons of the mitochondrial genome (`M` or `MT`, with or without `chr`, in any case) are left out: it has another genetic code. The reports do not accept a row of one either. A changed start codon, or a natural stop that an SNV alone removes too, is `as_alone`: it is lost either way. A `TGA` that VEP reads as selenocysteine, not as the stop, is left out.
 - It does not grade the result. Each row is a prediction from the DNA alone. Many rows can come from genes that short reads map badly: HLA genes, mucins and families of near-identical genes. There, reads of one gene can land on its sibling, and two false SNVs side by side look like one new codon. Look at the reads (the Viewer links) and confirm a finding with a clinical test. ClinVar, REVEL, AlphaMissense and CADD values of the single SNVs do not describe the codon with both.
 
 A VCF whose CSQ has no `Codons` field, as from a VEP run without it, gives a notice and a file without rows. Its first line is `#unavailable: ` with the reason, so the table of an earlier run never stands for this one, and the reports say "not read together" instead of 0. In a Nextflow run the `CODON_PHASE` process does the same on the VEP or vcfanno VCF and the sample's BAM, and `HTML_REPORT` gets the table.

@@ -14,9 +14,11 @@ use crate::secondary_findings::{VcfGenes, hides, hides_position, listed_phenotyp
 use indexmap::IndexMap;
 use og_bam::codon;
 use og_bam::comphet::PROVENANCE_COLUMN;
+use og_steps::sv::chrom_key;
 use og_vcf::Gt;
 use og_vcf::codon::{
-    Copies, Effect, Group, Member, Phase, TxSet, complement, gt_text, is_name, translate,
+    Copies, Effect, Group, Member, Phase, TxSet, complement, gt_text, is_mitochondrial, is_name,
+    translate,
 };
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
@@ -483,14 +485,16 @@ impl<'a> CodonRow<'a> {
 
     /// Which codon it is: a codon can have several rows.
     fn codon(&self) -> [&'a str; 4] {
-        let [contig, transcript, at] = self.place();
-        [contig, self.get("GENE"), transcript, at]
+        let [gene, transcript, at] =
+            ["GENE", "TRANSCRIPT", "PROTEIN_POSITION"].map(|c| self.get(c));
+        [self.contig, gene, transcript, at]
     }
 
-    /// The codon under any name of its gene.
-    fn place(&self) -> [&'a str; 3] {
-        let [transcript, at] = ["TRANSCRIPT", "PROTEIN_POSITION"].map(|c| self.get(c));
-        [self.contig, transcript, at]
+    /// The codon under any name of its gene and of its contig.
+    fn place(&self) -> [String; 3] {
+        let contig = chrom_key(self.contig).to_ascii_uppercase();
+        let [transcript, at] = ["TRANSCRIPT", "PROTEIN_POSITION"].map(|c| self.get(c).to_owned());
+        [contig, transcript, at]
     }
 
     fn hidden(&self) -> bool {
@@ -525,7 +529,8 @@ fn codon_snvs<'a>(variants: &'a str, genotypes: &str) -> Option<(&'a str, Vec<Co
         let gt = Gt::parse(text.as_bytes()).filter(|gt| gt_text(gt) == text)?;
         let twice = |s: &CodonSnv| (s.pos, s.alt) == (pos, alt);
         let elsewhere = !contig.is_empty() && chrom != contig;
-        if !is_name(chrom) || elsewhere || ref_ == alt || snvs.iter().any(twice) {
+        let nuclear = is_name(chrom) && !is_mitochondrial(chrom);
+        if !nuclear || elsewhere || ref_ == alt || snvs.iter().any(twice) {
             return None;
         }
         contig = chrom;

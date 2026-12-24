@@ -498,14 +498,35 @@ fn only_called_snvs_of_one_codon_are_grouped() {
         let what = format!("{other:?}");
         assert_eq!(pair(first(), other), 0, "{what}");
     }
-    // The mitochondrial code differs.
-    let on = |chrom| {
-        pair(
-            (chrom, 100, "C", "T", "PASS", "1", stop("141")),
-            (chrom, 102, "T", "A", "PASS", "1", syn("141")),
-        )
-    };
-    assert_eq!((on("chrM"), on("chrX")), (0, 1));
+}
+
+/// Two records of one codon on `chrom`, with these genotypes.
+fn on(chrom: &'static str, gts: [&str; 2]) -> usize {
+    let stop = entry("missense_variant", "141", "Cgt/Tgt", "0.0001");
+    let syn = entry("synonymous_variant", "141", "cgT/cgA", "0.0001");
+    placed(
+        (chrom, 100, "C", "T", "PASS", gts[0], stop),
+        (chrom, 102, "T", "A", "PASS", gts[1], syn),
+    )
+}
+
+/// The mitochondrial code reads TGA as an amino acid.
+#[test]
+fn a_mitochondrial_codon_is_left_out_under_each_name() {
+    for chrom in ["chrM", "MT", "M", "chrMT", "ChrM", "CHRMT", "mt", "chrm"] {
+        assert_eq!(on(chrom, ["1", "1"]), 0, "{chrom}");
+    }
+    assert_eq!(on("chrX", ["1", "1"]), 1);
+}
+
+/// A record has one ALT, so another allele than 0 and 1 is not of it.
+#[test]
+fn a_genotype_with_an_allele_the_record_lacks_is_no_call() {
+    assert_eq!(on("chr1", ["0/1", "0/1"]), 1);
+    for gt in ["1/99", "99/1", "1/2", "1|2", "0/2/1", "2"] {
+        assert_eq!(on("chr1", ["0/1", gt]), 0, "{gt}");
+        assert_eq!(on("chr1", [gt, "0/1"]), 0, "{gt}");
+    }
 }
 
 /// The groups of two records whose CSQ entries are on a transcript of gene G.

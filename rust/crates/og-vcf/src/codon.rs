@@ -36,9 +36,12 @@ pub enum Copies {
 }
 
 impl Copies {
-    /// The copies of the alternate allele; `None` when it is not called.
+    /// The copies of the alternate allele; `None` when it is not called, or
+    /// when the genotype names an allele that a record with one ALT lacks.
     pub fn of(gt: &Gt) -> Option<Copies> {
-        if gt.alleles.iter().all(|a| *a == Some(1)) {
+        if gt.alleles.iter().flatten().any(|a| *a > 1) {
+            None
+        } else if gt.alleles.iter().all(|a| *a == Some(1)) {
             Some(Copies::Every)
         } else {
             gt.alleles.contains(&Some(1)).then_some(Copies::One)
@@ -568,10 +571,12 @@ pub fn is_name(text: &str) -> bool {
     !matches!(text, "" | "." | "-") && text.bytes().all(plain)
 }
 
-/// Whether `chrom` is the mitochondrial genome.
-fn mitochondrial(chrom: &[u8]) -> bool {
-    let bare = chrom.strip_prefix(b"chr").unwrap_or(chrom);
-    bare == b"M" || bare == b"MT"
+/// Whether `chrom` is the mitochondrial genome: `M` or `MT`, with or without
+/// `chr`, in any case.
+pub fn is_mitochondrial(chrom: &str) -> bool {
+    ["M", "MT", "chrM", "chrMT"]
+        .iter()
+        .any(|name| chrom.eq_ignore_ascii_case(name))
 }
 
 /// Reads a VEP VCF (one ALT per record, as step 13 writes it; the first
@@ -614,7 +619,7 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
         if !base(r.ref_())
             || !base(r.alt())
             || !matches!(r.filter(), b"PASS" | b".")
-            || mitochondrial(r.chrom())
+            || is_mitochondrial(&string(r.chrom()))
             || !is_name(&string(r.chrom()))
         {
             continue;

@@ -347,7 +347,7 @@ fn changed(table: &str, column: &str, cell: &str) -> String {
 
 /// A cell og does not write in the row of GC: a proven stop gained by
 /// `chr1:5 C>T + chr1:7 T>A` in `CGT`, with 9 of 10 reads.
-const CELLS: [(&str, &str); 76] = [
+const CELLS: [(&str, &str); 79] = [
     // A name with a second name or a position in it.
     ("GENE", ""),
     ("GENE", "."),
@@ -375,6 +375,10 @@ const CELLS: [(&str, &str); 76] = [
     ("GENOTYPES", "0/1 + 0/0"),
     ("GENOTYPES", "0/1 + ./."),
     ("GENOTYPES", "0/1 + 0/01"),
+    // An allele that a record with one ALT does not have.
+    ("GENOTYPES", "0/1 + 1/99"),
+    ("GENOTYPES", "1/99 + 0/1"),
+    ("GENOTYPES", "0/1 + 1/2"),
     ("GENOTYPES", "0/1 + /1"),
     ("GENOTYPES", "0/1+0/1"),
     // The reads phase two heterozygous SNVs only.
@@ -880,6 +884,63 @@ fn opting_out_hides_every_row_of_a_codon_that_reaches_into_a_listed_gene() {
         assert!(all.contains("p.Arg140Ter"), "{all}");
         for hint in ["141", "51930434", "51930435", "51930436", "other_changes"] {
             assert!(!all.contains(hint), "{hint}: {all}");
+        }
+    }
+}
+
+/// Two rows of one codon can write its contig in two ways. They are still of
+/// one codon, so both are withheld.
+#[test]
+fn opting_out_hides_a_codon_whatever_its_contig_is_called() {
+    let d = Sample::new("codon-contig-names", "S");
+    put_comphet(&d, false);
+    let c = |pos, r, a, codons| ["GENEX", "chr13", pos, r, a, "0/1", "141", codons];
+    let text = written(
+        &d,
+        &[
+            c("51930434", "C", "T", "Cca/Tca"),
+            c("51930435", "C", "A", "cCa/cAa"),
+            c("51930436", "A", "C", "ccA/ccC"),
+        ],
+    );
+    d.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+    for contig in ["chr13:", "13:", "CHR13:", "chR13:", "Chr13:"] {
+        // Only the row that names no change inside of the gene.
+        let row = |l: &str| match l.contains("51930436") {
+            true => l.to_owned() + "\n",
+            false => l.replace("chr13:", contig) + "\n",
+        };
+        d.put(TABLE, text.lines().map(row).collect::<String>());
+        let got = slivar(&d);
+        assert_eq!(
+            json(&get(&got, "same_codon")),
+            r#"{"codons": 0, "changed": 0, "changed_if_cis": 0}"#,
+            "{contig}"
+        );
+        assert!(!json(&got).contains("5193043"), "{contig}");
+    }
+}
+
+/// The mitochondrial code reads TGA as an amino acid, so og writes no codon of
+/// that genome, and none is read, with secondary findings on or off.
+#[test]
+fn a_mitochondrial_codon_is_damage() {
+    for (i, contig) in ["chrM", "MT", "M", "chrMT", "ChrM", "mt"]
+        .iter()
+        .enumerate()
+    {
+        let d = Sample::new(&format!("codon-mito{i}"), "S");
+        put_comphet(&d, false);
+        let row = line("S", 7, &format!("{contig}:5"), &ROWS[2]);
+        d.put(TABLE, HEADER.to_owned() + &row);
+        for hide in [false, true] {
+            if hide {
+                d.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+            }
+            let got = slivar(&d);
+            let why = unavailable(&got);
+            assert!(why.starts_with("damaged table: "), "{contig}: {why}");
+            assert!(!json(&got).contains("p.Arg7Ter"), "{contig}");
         }
     }
 }
