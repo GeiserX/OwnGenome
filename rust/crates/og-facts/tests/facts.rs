@@ -3236,6 +3236,56 @@ fn a_chip_vcf_is_assay_type_chip() {
 }
 
 #[test]
+fn a_chip_run_lists_its_probed_sites() {
+    const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let sites = format!("vcf/{SAMPLE}_chip_sites.vcf.gz");
+    let with_sites = |name: &str, sections: &str, vcf: &str| {
+        let dir = folder(name, sections);
+        std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), vcf).unwrap();
+        std::fs::write(dir.join(&sites), b"sites").unwrap();
+        std::fs::write(dir.join(format!("{sites}.tbi")), b"sites index").unwrap();
+        dir
+    };
+    let roles = |b: &Built| -> Vec<String> {
+        arr(&b.doc, "files")
+            .iter()
+            .map(|f| st(f, &["role"]).to_owned())
+            .collect()
+    };
+    let dir = with_sites("chip-sites", &vcf_only_sections(), CHIP);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(roles(&b), ["calls_vcf", "chip_sites"]);
+    assert_eq!(chip_rule_errors(&b.doc), Vec::<String>::new());
+    let f = &arr(&b.doc, "files")[1];
+    assert_eq!(st(f, &["path"]), sites);
+    assert_eq!(st(f, &["sha256"]), sha256_hex(b"sites"));
+    assert_eq!(st(f, &["index_path"]), format!("{sites}.tbi"));
+    assert_eq!(st(f, &["index_sha256"]), sha256_hex(b"sites index"));
+    assert_eq!(get(f, &["bytes"]), Some(&Value::Int(5)));
+    let schema_text =
+        std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
+    let schema = json::loads(&schema_text).unwrap();
+    let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    // OwnHealth refuses a site list without its index, so it is not listed.
+    std::fs::remove_file(dir.join(format!("{sites}.tbi"))).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(roles(&b), ["calls_vcf"]);
+    // A list an earlier chip left says nothing about calls that are not a chip's.
+    let dir = with_sites(
+        "chip-sites-stale",
+        &vcf_only_sections(),
+        &CHIP.replace("OwnGenome-chip-to-vcf", "DeepVariant"),
+    );
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(roles(&b), ["calls_vcf"]);
+    let dir = with_sites("chip-sites-reads", &full_sections(), CHIP);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    assert_eq!(roles(&b), ["calls_vcf"]);
+}
+
+#[test]
 fn an_exome_is_assay_type_wes() {
     // og summary marks an exome's coverage section `on_target` (the run
     // manifest says WES, or mosdepth's regions are a capture), so the mean

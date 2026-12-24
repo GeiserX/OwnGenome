@@ -1,7 +1,8 @@
 //! The facts document of one finished sample folder, from its stable
 //! contract files (docs/output-contract.md): `summary.json`, the ClinVar hits
-//! table, PharmCAT's report, and the calls VCF and gVCF it lists by hash. The
-//! run's samplesheet gives the paths of the files it started from (`inputs`).
+//! table, PharmCAT's report, and the calls VCF, gVCF and chip site list it
+//! lists by hash. The run's samplesheet gives the paths of the files it
+//! started from (`inputs`).
 //!
 //! What goes in, and how each field is decided, is in docs/ownhealth.md. In
 //! short: the ClinVar P/LP hits (as `acmg_sf`, `carrier` or
@@ -464,13 +465,20 @@ fn db_versions(summary: &Value, dir: &Path) -> Value {
     m
 }
 
-/// The calls VCF and gVCF with their tabix indexes, by hash.
-fn files(sample: &str, dir: &Path) -> Result<Vec<Value>, String> {
+/// The calls VCF and gVCF with their tabix indexes, by hash. For a `chip` run
+/// also the site list `chip-to-vcf.sh` keeps beside the calls: every GRCh38
+/// position the array probes. A folder whose calls are now a sequenced
+/// sample's can still hold the list of an earlier chip, so no other run gets it.
+fn files(sample: &str, dir: &Path, chip: bool) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
-    for (role, rel) in [
+    let mut listed = vec![
         ("calls_vcf", format!("vcf/{sample}.vcf.gz")),
         ("gvcf", format!("vcf/{sample}.g.vcf.gz")),
-    ] {
+    ];
+    if chip {
+        listed.push(("chip_sites", format!("vcf/{sample}_chip_sites.vcf.gz")));
+    }
+    for (role, rel) in listed {
         let (path, index) = (dir.join(&rel), dir.join(format!("{rel}.tbi")));
         if !path.is_file() || !index.is_file() {
             continue;
@@ -691,7 +699,7 @@ pub fn build_from(
             Value::Array(if hide {
                 Vec::new()
             } else {
-                files(sample, dir)?
+                files(sample, dir, chip)?
             }),
         ),
         ("coverage", Value::Array(cover)),
