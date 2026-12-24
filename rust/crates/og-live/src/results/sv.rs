@@ -74,10 +74,13 @@ fn benign_rfc1(locus: &Value) -> bool {
 /// Whether a repeat finding stays closed until the reader opens act results.
 /// It follows the call's own grade, not the level it is shown at: a locus
 /// policy, a failed filter or a wide interval lowers how sure the call is,
-/// not how private it is. Only one expanded copy of a recessive repeat beside
+/// not how private it is. The collector's `clinical_may_act` says that a count
+/// or its interval reaches the range to act on. Only one expanded copy of a recessive repeat beside
 /// a clearly normal one is no act result, whatever its grade.
 fn repeat_closes_with_act(locus: &Value, graded_act: bool, full: bool, recessive: bool) -> bool {
-    graded_act || full && (!recessive || two_copies_may_be_expanded(locus))
+    graded_act
+        || truthy(val(locus, "clinical_may_act"))
+        || full && (!recessive || two_copies_may_be_expanded(locus))
 }
 
 /// Whether two alleles are expansion-sized by their estimate or by the upper
@@ -2492,6 +2495,11 @@ mod tests {
     /// The summary `og summary collect` writes for these repeat records,
     /// with the catalog step 09 ran on beside them when given.
     fn summary_of_records(records: &str, catalog: Option<&str>) -> Value {
+        summary_with_sex(records, catalog, None)
+    }
+
+    /// `sex`: what the sample's own check (step 33) reads.
+    fn summary_with_sex(records: &str, catalog: Option<&str>, sex: Option<&str>) -> Value {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
@@ -2508,6 +2516,12 @@ mod tests {
         );
         if let Some(catalog) = catalog {
             std::fs::write(eh.join("S_eh_catalog.json"), catalog).unwrap();
+        }
+        if let Some(sex) = sex {
+            let qc = root.join("S/qc");
+            std::fs::create_dir_all(&qc).unwrap();
+            let table = format!("key\tvalue\ninferred_sex\t{sex}\n");
+            std::fs::write(qc.join("S_sample_qc.tsv"), table).unwrap();
         }
         std::fs::write(eh.join("S_eh.vcf"), &vcf).unwrap();
         std::fs::write(eh.join("S_eh_stranger.vcf"), &vcf).unwrap();
@@ -2761,6 +2775,51 @@ mod tests {
             wrong.len(),
             loci.len()
         );
+    }
+
+    /// A repeat whose whole count can reach an act range is private, whatever
+    /// grade is shown: a tract the bundled catalog counts in part (its Stranger
+    /// status is blank or `normal`), a call that did not pass, and an interval
+    /// that only touches the range.
+    #[test]
+    fn a_repeat_that_can_reach_an_act_range_is_closed_whatever_its_grade() {
+        let mut wrong = Vec::new();
+        for (locus, small, large, lo, hi, closed) in [
+            ("PABPN1", 6, 8, 8, 8, true),
+            ("PABPN1", 6, 11, 11, 11, true),
+            ("PABPN1", 6, 7, 7, 8, true),
+            ("ATXN3", 20, 57, 57, 57, true),
+            ("ATXN3", 20, 55, 54, 57, true),
+            // Controls: the whole count stays below the act range.
+            ("PABPN1", 6, 7, 7, 7, false),
+            ("ATXN3", 20, 55, 55, 55, false),
+        ] {
+            let unit = match locus {
+                "PABPN1" => "RU=GCG;REF=6",
+                _ => "RU=GCT;REF=11",
+            };
+            for filter in ["PASS", "LowDepth"] {
+                let info = format!("REPID={locus};VARID={locus};{unit};STR_STATUS=normal,normal");
+                let (counts, ci) = (
+                    format!("{small}/{large}"),
+                    format!("{small}-{small}/{lo}-{hi}"),
+                );
+                let record = repeat_record("chr14\t100", filter, &info, "0/1", &counts, &ci);
+                let rows = super::super::findings(&summary_of_records(&record, None)).unwrap();
+                let name = format!("{locus} {large} {lo}-{hi} {filter}");
+                assert_eq!(rows.len(), 1, "{name}");
+                if rows[0].closes_with_act() != closed {
+                    wrong.push(format!("{name}: closed={}", !closed));
+                }
+            }
+        }
+        // The usual count is held, with no finding to close.
+        let info = "REPID=PABPN1;VARID=PABPN1;RU=GCG;REF=6;STR_STATUS=normal";
+        let usual = [6, 6].map(|n: u32| n.to_string()).join("/");
+        let record = repeat_record("chr14\t100", "PASS", info, "0/0", &usual, "6-6/6-6");
+        let rows = super::super::findings(&summary_of_records(&record, None)).unwrap();
+        assert!(rows.is_empty());
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// A size below the full range is no act result: it stays open.
