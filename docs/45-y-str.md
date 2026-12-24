@@ -49,7 +49,7 @@ Two single-region markers come back as `no call` on HG002's 60x reads, and the n
 ## Input
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps), and the reference with its `.fai`
-- `${SAMPLE}/indexcov/indexcov-indexcov.ped` from step 16: the sex indexcov infers from the reads. The step runs only when it is male, and stops on a file with several samples, as step 37 does: the earlier result moves to `y_str/previous/<UTC time>/`. It moves there too when a new run starts or the sample is skipped, so the reports do not show it as current. A new run that finishes deletes from there the files it can prove an earlier run of the step wrote. A female or undetermined sample is skipped with one line and exit 0.
+- `${SAMPLE}/indexcov/indexcov-indexcov.ped` from step 16: the chrX and chrY copy numbers, from which `og qc infer-sex` reads the sex ([step 16](16-indexcov.md#sex-check)). The step runs only when they say male, and stops on a file with several samples, as step 37 does: the earlier result moves to `y_str/previous/<UTC time>/`. It moves there too when a new run starts or the sample is skipped, so the reports do not show it as current. A new run that finishes deletes from there the files it can prove an earlier run of the step wrote. Any other sample, 45,X and 47,XXY included, is skipped with one line that says why and exit 0. A man with one X and about two Y (47,XYY) counts as male, so the step runs for him. We have not checked its result on data with two Y: if the two copies differ, a value can be wrong.
 
 In the Nextflow pipeline (`y_str` in `--tools`) the `Y_STR` process runs for the rows whose samplesheet sex is male; `INDEXCOV` has checked that sex against the reads.
 

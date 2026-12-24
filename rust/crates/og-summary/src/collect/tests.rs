@@ -401,6 +401,11 @@ fn callability_errors_name_the_file() {
 fn karyotypes_from_whole_copy_numbers_only() {
     assert_eq!(karyotype(Some(1.0), Some(0.0)), Some("45,X"));
     assert_eq!(karyotype(Some(2.2), Some(0.8)), Some("47,XXY"));
+    // The limit of 0.3 counts, as in step 16's sex call.
+    assert_eq!(karyotype(Some(1.0), Some(1.69)), None);
+    assert_eq!(karyotype(Some(1.0), Some(1.70)), Some("47,XYY"));
+    assert_eq!(karyotype(Some(1.0), Some(2.30)), Some("47,XYY"));
+    assert_eq!(karyotype(Some(1.0), Some(2.31)), None);
     assert_eq!(karyotype(Some(2.0), Some(0.0)), None);
     assert_eq!(karyotype(Some(1.0), Some(1.0)), None);
     // Half to even, then 0.5 from the whole number: none.
@@ -408,6 +413,39 @@ fn karyotypes_from_whole_copy_numbers_only() {
     assert_eq!(karyotype(Some(6.0), Some(0.0)), None);
     assert_eq!(karyotype(Some(f64::INFINITY), Some(0.0)), None);
     assert_eq!(karyotype(None, Some(0.0)), None);
+}
+
+#[test]
+fn sex_check_marks_a_chry_in_part_of_the_cells_of_a_whole_genome() {
+    let head = "#family_id\tsample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\n";
+    let wgs = "18602\t9291\t3053\t156808";
+    for (cn, bins, marked) in [
+        ("1.00\t0.50", wgs, "chry_reduced"),
+        ("1.00\t0.95", wgs, ""),
+        ("2.00\t0.10", wgs, ""),
+        ("1.00\t1.70", wgs, "chry_two"),
+        ("1.00\t2.30", wgs, "chry_two"),
+        ("2.00\t2.00", wgs, ""),
+        ("1.00\t0.50", "10\t5\t0\t900", ""),
+        ("1.00\t2.00", "10\t5\t0\t900", ""),
+    ] {
+        let d = Dir::new("collect-sex-y");
+        d.put(
+            "S/indexcov/S-indexcov.ped",
+            format!("{head}f\tS\t1\t{cn}\t{bins}\n"),
+        );
+        let v = summary(&d, "S");
+        let data = get(section(&v, "sex_check"), "data");
+        let Value::Object(m) = data else {
+            panic!("{data:?}")
+        };
+        for key in ["chry_reduced", "chry_two"] {
+            assert_eq!(m.contains_key(key), key == marked, "{key}: {cn} {bins}");
+        }
+        if marked == "chry_two" {
+            assert_eq!(m["karyotype"], Value::Str("47,XYY".into()), "{cn}");
+        }
+    }
 }
 
 #[test]

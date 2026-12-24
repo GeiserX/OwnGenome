@@ -419,6 +419,50 @@ mod tests {
         );
     }
 
+    /// A man with a chrY in part of the cells reads male; the card says what
+    /// that can be, once, and only for a reduced chrY.
+    #[test]
+    fn a_reduced_chry_is_said_on_the_card() {
+        let of = |mark: &str| {
+            let s = Summary::parse(&format!(
+                r#"{{"sections":{{"sex_check":{{"state":"ok","data":{{
+                    "inferred_sex":"male","cn_chrX":"1.00","cn_chrY":"0.50","karyotype":null{mark}
+                }}}}}}}}"#
+            ))
+            .unwrap();
+            card("qc", &s).unwrap().lines
+        };
+        let lines = of(r#","chry_reduced":true"#);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("loss of Y in blood cells, common with age"));
+        assert!(lines[0].contains("A 45,X/46,XY mosaic is not excluded"));
+        assert!(of("").is_empty());
+    }
+
+    /// A man with two chrY reads male; the card names 47,XYY and says once
+    /// what the steps that use the sex did.
+    #[test]
+    fn two_chry_are_said_on_the_card() {
+        let of = |mark: &str| {
+            let s = Summary::parse(&format!(
+                r#"{{"sections":{{"sex_check":{{"state":"ok","data":{{
+                    "inferred_sex":"male","cn_chrX":"1.00","cn_chrY":"1.95","karyotype":"47,XYY"{mark}
+                }}}}}}}}"#
+            ))
+            .unwrap();
+            card("qc", &s).unwrap().lines
+        };
+        let lines = of(r#","chry_two":true"#);
+        let said: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("one chrX and about two chrY"))
+            .collect();
+        assert_eq!(said.len(), 1, "{lines:?}");
+        assert!(said[0].contains("This fits 47,XYY") && said[0].contains("go on as male"));
+        assert!(lines[0].contains("consistent with 47,XYY"), "{lines:?}");
+        assert!(!of("").iter().any(|l| l.contains("about two chrY")));
+    }
+
     /// Step 33's own table for S with these pairs, as a summary with only
     /// the `sample_qc` identity rows.
     fn from_step_33(tag: &str, pairs: &str) -> Summary {

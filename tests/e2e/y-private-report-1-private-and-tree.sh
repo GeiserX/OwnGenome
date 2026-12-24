@@ -39,14 +39,14 @@ check "the tree folder has both position tables and the callable mask" \
 MASK="${YT}/callable_mask_chrY.fasta.gz"
 
 # A male copy of the sample: the BAM and the VCF hard-linked, a male indexcov
-# row (indexcov reads the fixture's slices as female).
+# row (indexcov reads no sex from the fixture's slices).
 M="${SAMPLE}yp"
 mkdir -p "${GENOME_DIR}/${M}/aligned" "${GENOME_DIR}/${M}/indexcov" "${GENOME_DIR}/${M}/vcf"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${M}/aligned/${M}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${M}/aligned/${M}_sorted.bam.bai"
 ln -f "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" "${GENOME_DIR}/${M}/vcf/${M}.vcf.gz"
 ln -f "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi" "${GENOME_DIR}/${M}/vcf/${M}.vcf.gz.tbi"
-printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\n' \
+printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\t18602\t9291\t3053\t156808\n' \
   "$M" "$M" > "${GENOME_DIR}/${M}/indexcov/indexcov-indexcov.ped"
 
 run_step 37-y-haplogroup.sh "$M"

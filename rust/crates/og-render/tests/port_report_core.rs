@@ -695,3 +695,58 @@ fn an_exome_mean_depth_is_labelled_on_target_in_both_reports() {
     assert!(frame_of(&page, "qc").contains("Mean depth</span><span class=\"value\">31."));
     assert!(!page.contains("on-target"));
 }
+
+/// One chrX with a chrY in part of the cells reads male (step 16), so both
+/// reports say what that can be; a man with a whole chrY gets no such line.
+#[test]
+fn a_reduced_chry_is_said_in_both_reports() {
+    let of = |mark: &str| {
+        let plain = summary("", &base_manifest(), "");
+        let json = plain.replacen(
+            r#""data": {"inferred_sex": "male"}"#,
+            &format!(
+                r#""data": {{"inferred_sex": "male", "cn_chrX": "1.00", "cn_chrY": "0.50"{mark}}}"#
+            ),
+            1,
+        );
+        assert_ne!(json, plain);
+        let (html, txt) = render_both(&json);
+        [html, txt]
+    };
+    for report in of(r#","chry_reduced":true"#) {
+        assert!(report.contains("loss of Y in blood cells, common with age"));
+        assert!(report.contains("A 45,X/46,XY mosaic is not excluded"));
+    }
+    for report in of("") {
+        assert!(!report.contains("loss of Y in blood cells"));
+    }
+}
+
+/// Two chrY: the karyotype line and the note name the same thing, 47,XYY.
+#[test]
+fn two_chry_are_said_in_both_reports() {
+    let of = |mark: &str| {
+        let plain = summary("", &base_manifest(), "");
+        let json = plain.replacen(
+            r#""data": {"inferred_sex": "male"}"#,
+            &format!(
+                r#""data": {{"inferred_sex": "male", "cn_chrX": "1.00", "cn_chrY": "1.95", "karyotype": "47,XYY"{mark}}}"#
+            ),
+            1,
+        );
+        assert_ne!(json, plain);
+        let (html, txt) = render_both(&json);
+        [html, txt]
+    };
+    for report in of(r#","chry_two":true"#) {
+        assert!(report.contains("read depth consistent with 47,XYY, not a confirmed karyotype"));
+        assert!(report.contains("one chrX and about two chrY"));
+        assert!(report.contains("This fits 47,XYY, and only a karyotype can confirm it"));
+        assert!(report.contains("go on as male"));
+        assert!(report.contains("a Y-STR value can be wrong"));
+        assert!(!report.contains("loss of Y in blood cells"));
+    }
+    for report in of("") {
+        assert!(!report.contains("about two chrY"));
+    }
+}

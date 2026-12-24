@@ -28,9 +28,9 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tag.
 
 - `${SAMPLE}/aligned/${SAMPLE}_sorted.bam` with its `.bai` (`ALIGN_DIR` as for the other BAM steps)
 - `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` from step 03, for the private-SNP list only. Without it the rest of the step runs and that one file is skipped with a line saying so.
-- `${SAMPLE}/indexcov/indexcov-indexcov.ped` from step 16: the sex indexcov infers from the reads. The step runs only when it is male, and asks for no sex of its own. A female or undetermined sample is skipped with one line and exit 0. A file with several samples stops the step with an error that names them, because the sex could be another person's. In both cases the result tables of an earlier run move to `y_haplogroup/previous/<UTC time>/`, so the reports do not show them as current. Nothing is deleted.
+- `${SAMPLE}/indexcov/indexcov-indexcov.ped` from step 16: the chrX and chrY copy numbers, from which `og qc infer-sex` reads the sex ([step 16](16-indexcov.md#sex-check)). The step runs only when they say male (one X and a Y), and asks for no sex of its own. Any other sample, 45,X and 47,XXY included, is skipped with one line that says why and exit 0. A man with one X and about two Y (47,XYY) counts as male, so the step runs for him. We have not checked its result on data with two Y. A file with several samples stops the step with an error that names them, because the sex could be another person's. In both cases the result tables of an earlier run move to `y_haplogroup/previous/<UTC time>/`, so the reports do not show them as current. Nothing is deleted.
 
-In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the rows whose samplesheet sex is male. `INDEXCOV` has checked that sex against the reads before any BAM step starts, and a mismatch stops the run (unless `--sex_check warn`).
+In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the rows whose samplesheet sex is male. `INDEXCOV` has checked that sex against the copy numbers before any BAM step starts, and a mismatch stops the run (unless `--sex_check warn`). For a BAM that is not a whole genome the run warns that the sex is not checked.
 
 ## Command
 
@@ -211,4 +211,4 @@ Not measured on a full genome; the end test runs the step on the fixture's chrY 
 - Yleaf 4 places the sample on the YFull tree v14.01 and names the haplogroup by clade and defining marker, for example `R-M269`. Its `QC-score` (0 to 1) is how consistently the markers on the path to that branch agree; the default acceptance threshold is 0.95.
 - Short reads cover only the unique parts of the Y; that is enough for a haplogroup at 30x.
 - The two results can differ in depth and in name: YFull renames and splits branches between releases, and the two use different position tables. When they disagree on the lineage itself, not just the depth, look at `Conflict` and the per-level table: the lineage with less support (derived minus ancestral calls from the common branch), an outvoted one included, is the weaker one.
-- On the e2e fixture (six stretches of chrY, 1.3 Mb in all) the step runs on a copy of HG002 with a male indexcov row, because indexcov reads the fixture's slices as female.
+- On the e2e fixture (six stretches of chrY, 1.3 Mb in all) the step runs on a copy of HG002 with a male indexcov row, because the fixture's slices are not a whole genome and indexcov reads no sex from them.
