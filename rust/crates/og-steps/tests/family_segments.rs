@@ -544,6 +544,23 @@ fn trio_duo_no_par_and_report() {
             && md.contains("unless they are lifted over to GRCh37 first"),
         "the section says the DNA Painter CSV is GRCh38 and DNA Painter maps on build 37"
     );
+    // The liftover advice names the text the Notes field really holds.
+    assert!(
+        md.contains(
+            "replace Start and End in the CSV, and change `GRCh38 positions` to `GRCh37 positions` \
+             in each row's Notes field"
+        ),
+        "the liftover advice covers Notes as well as Start and End"
+    );
+    let csv = fs::read_to_string(outs[0].join("kid_dnapainter.csv")).unwrap();
+    assert!(
+        csv.lines().count() > 1
+            && csv
+                .lines()
+                .skip(1)
+                .all(|x| x.matches("GRCh38 positions; ").count() == 1),
+        "every CSV row's Notes field names the build the advice tells the reader to change"
+    );
     let line = md
         .lines()
         .find(|x| x.starts_with("- kid: from the father (dad)"))
