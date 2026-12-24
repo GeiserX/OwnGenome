@@ -214,6 +214,14 @@ fn findings_columns(m: &Model) -> Value {
         ("id", strs(rows.iter().map(|r| r.finding.id.as_str()))),
         ("level", strs(rows.iter().map(|r| r.finding.level.as_str()))),
         (
+            "close_with_act",
+            Value::Array(
+                rows.iter()
+                    .map(|r| Value::Bool(r.finding.close_with_act))
+                    .collect(),
+            ),
+        ),
+        (
             "gate",
             Value::Array(
                 rows.iter()

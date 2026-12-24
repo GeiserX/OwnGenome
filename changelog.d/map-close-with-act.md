@@ -1,0 +1,1 @@
+- Live genome map: a finding for review that its page closes with the results to act on, such as an unconfirmed class 5 structural variant, now closes on the map as well. The map keeps its level at review, tags every row over it, leaves it out of the counts and offers "Close it again" once it is open.

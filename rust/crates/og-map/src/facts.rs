@@ -62,6 +62,9 @@ pub struct Finding {
     pub id: String,
     /// `act`, `medicine`, `review`, `carrier`, `trust` or `info`.
     pub level: String,
+    /// True for a finding below `act` that the page closes with the act ones
+    /// (an unconfirmed class 5 structural variant, a held CPSR match).
+    pub close_with_act: bool,
     /// Set for a finding the page keeps behind its own warning (`apoe`).
     pub gate: Option<String>,
     /// `chrom:pos` or `chrom:start-end`, 1-based, as the page's reads link.
@@ -134,6 +137,7 @@ fn finding(v: &Value) -> Option<Finding> {
     Some(Finding {
         id,
         level: text(f.get("level")).unwrap_or_else(|| "info".to_owned()),
+        close_with_act: f.get("close_with_act") == Some(&Value::Bool(true)),
         gate: text(f.get("gate")),
         viewer: text(f.get("viewer")),
         gene: text(f.get("gene")),

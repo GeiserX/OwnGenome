@@ -117,16 +117,18 @@
     var rows = [];
     (f.id || []).forEach(function (fid, i) {
       if (!(f.chrom[i] in by)) { return; }
-      rows.push({ id: fid, level: f.level[i], gate: f.gate[i], chrom: f.chrom[i], pos: f.pos[i], s: f.s[i], e: f.e[i],
+      rows.push({ id: fid, level: f.level[i], act: f.level[i] === 'act' || (f.close_with_act || [])[i] === true,
+        gate: f.gate[i], chrom: f.chrom[i], pos: f.pos[i], s: f.s[i], e: f.e[i],
         gene: f.gene[i], title: f.title[i], href: f.href[i], phrase: f.phrase[i], veil: f.veil[i] >= 0 ? veilIds[f.veil[i]] : null,
         hgvs: (f.hgvs || [])[i] || '', zyg: (f.zyg || [])[i] || '', steps: (f.steps || [])[i] || [] });
     });
     var gated = {};
     rows.forEach(function (r) { if (r.gate) { gated[r.id] = r; } });
-    // What can be closed: each veil tag, and each result to act on that carries another result's tag (a row
-    // over two of them carries only the first one's tag, and one over APOE carries APOE's): its own id too.
+    // What can be closed: each veil tag, and each result to act on (or that closes with those) that carries
+    // another result's tag (a row over two of them carries only the first one's tag, and one over APOE carries
+    // APOE's): its own id too.
     var closable = veilIds.slice();
-    rows.forEach(function (r) { if (r.veil && r.level === 'act' && !r.gate && closable.indexOf(r.id) < 0) { closable.push(r.id); } });
+    rows.forEach(function (r) { if (r.veil && r.act && !r.gate && closable.indexOf(r.id) < 0) { closable.push(r.id); } });
     return { doc: d, id: id, label: person.label || id, chroms: chroms, by: by, bands: bands, roh: roh, bins: bins,
       binSize: (per.roh_bins && per.roh_bins.size) || 1e6, findings: rows, gated: gated, veilIds: veilIds, closable: closable,
       layers: d.layers || {}, text: d.text || {}, art: (d.dict && d.dict.art) || [], gencode: (d.ref && d.ref.gencode) || null };

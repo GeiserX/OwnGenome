@@ -118,6 +118,73 @@ fn every_row_over_a_closable_finding_carries_its_id() {
 }
 
 #[test]
+fn a_review_finding_that_closes_with_act_is_veiled_and_stays_review() {
+    // An unconfirmed class 5 deletion is Review, but its page closes it with
+    // the act results: it veils its span, is in no count, and the document
+    // carries the flag beside its own level.
+    let root = genome_dir("close-with-act");
+    let build = |flag: &str| {
+        let stdin = format!(
+            r#"{{"results":{{"findings":[
+                {{"id":"sv-del","level":"review","title":"Class 5 deletion",
+                  "viewer":"chr2:1001-2000","evidence":[]{flag}}},
+                {{"id":"clinvar-in-it","level":"review","title":"Open change",
+                  "viewer":"chr2:1500","evidence":[]}},
+                {{"id":"no-place","level":"review","title":"No place"{flag}}}]}}}}"#
+        );
+        let req = og_map::Request {
+            root: &root,
+            run: "DEMO-005",
+            assets: &assets(),
+            made_by: "test",
+            stdin: stdin.as_bytes(),
+        };
+        let m = og_map::build_person(&req).unwrap();
+        let doc = og_map::doc::to_value(&m);
+        let at = |path: &[&str]| {
+            path.iter().fold(&doc, |v, k| match v {
+                pycompat::json::Value::Object(o) => &o[*k],
+                _ => panic!("not an object at {k}"),
+            })
+        };
+        let text = |path: &[&str]| pycompat::json::dumps(at(path), &Default::default()).unwrap();
+        [
+            text(&["dict", "veil"]),
+            text(&["per", "DEMO-005", "findings", "level"]),
+            text(&["per", "DEMO-005", "findings", "close_with_act"]),
+            text(&["per", "DEMO-005", "findings", "veil"]),
+            text(&["layers", "findings", "totals"]),
+        ]
+    };
+    let closed = build(r#","close_with_act":true"#);
+    // Without the flag, or with one that is not true, the same rows are open.
+    let open = [build(""), build(r#","close_with_act":"yes""#)];
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(
+        closed,
+        [
+            r#"["sv-del"]"#,
+            r#"["review", "review"]"#,
+            "[true, false]",
+            "[0, 0]",
+            r#"{"all": 0, "kept": 0}"#,
+        ]
+    );
+    for o in open {
+        assert_eq!(
+            o,
+            [
+                "[]",
+                r#"["review", "review"]"#,
+                "[false, false]",
+                "[-1, -1]",
+                r#"{"all": 3, "kept": 2}"#,
+            ]
+        );
+    }
+}
+
+#[test]
 fn apoe_is_closable_on_an_adult_page() {
     // DEMO-005 is an adult with no family: nothing about the page closes
     // its act findings, but the APOE result is still tagged, because the
