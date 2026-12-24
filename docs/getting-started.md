@@ -89,7 +89,7 @@ sudo apt-get install -y openjdk-17-jre-headless git curl
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"
 # 3. Nextflow, the release versions.env pins
-curl -s https://get.nextflow.io | NXF_VER=26.10.5 bash
+curl -s https://get.nextflow.io | NXF_VER=26.10.9 bash
 sudo mv nextflow /usr/local/bin/
 ```
 
@@ -116,7 +116,7 @@ brew install bash
 brew install --cask temurin@17 docker-desktop
 open -a Docker
 # 3. Nextflow, the release versions.env pins
-curl -s https://get.nextflow.io | NXF_VER=26.10.5 bash
+curl -s https://get.nextflow.io | NXF_VER=26.10.9 bash
 sudo mkdir -p /usr/local/bin
 sudo mv nextflow /usr/local/bin/
 ```
@@ -149,7 +149,7 @@ brew install bash
 brew install --cask temurin@17 docker-desktop
 open -a Docker
 # 5. Nextflow, the release versions.env pins
-curl -s https://get.nextflow.io | NXF_VER=26.10.5 bash
+curl -s https://get.nextflow.io | NXF_VER=26.10.9 bash
 sudo mkdir -p /usr/local/bin
 sudo mv nextflow /usr/local/bin/
 ```
@@ -183,7 +183,7 @@ The pipeline runs inside Linux on WSL2, and Docker Desktop gives that Linux its 
     ```bash
     sudo apt-get update
     sudo apt-get install -y openjdk-17-jre-headless git curl
-    curl -s https://get.nextflow.io | NXF_VER=26.10.5 bash
+    curl -s https://get.nextflow.io | NXF_VER=26.10.9 bash
     sudo mv nextflow /usr/local/bin/
     ```
 
@@ -305,7 +305,7 @@ One command runs every step of a default run for one sample. `run-all.sh` checks
 It needs Docker, bash 4.4 or later, Java 17 or later and the Nextflow release CI validates, `NEXTFLOW_VERSION` in `versions.env`. Pin the version when you install, because the plain installer fetches the newest release:
 
 ```bash
-curl -s https://get.nextflow.io | NXF_VER=26.10.5 bash
+curl -s https://get.nextflow.io | NXF_VER=26.10.9 bash
 sudo mv nextflow /usr/local/bin/
 ```
 
