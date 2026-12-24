@@ -206,6 +206,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         _ => None,
     };
     let scope_note = clinvar_scope_note(summary);
+    // Between that floor and og-summary's LOW_DEPTH_WARN a gene keeps its
+    // state (the floor is unchanged), but small-variant calls there are less
+    // accurate, so each such row carries the reports' caveat.
+    let shallow = depth
+        .and_then(|d| og_summary::qc::low_depth(Some(d)))
+        .map(|d| {
+            let on_target = section(summary, "coverage")
+                .is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
+            format!(
+                "assessed at a mean {}depth of {}x, under {}x, where small-variant calls (SNVs and small indels) are less accurate, so a negative result in this gene is weaker",
+                if on_target { "on-target " } else { "" },
+                pycompat::fmt::fixed(d, 1),
+                pycompat::fmt::general(og_summary::qc::LOW_DEPTH_WARN, 6)
+            )
+        });
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let screen_row = |gene: &str, panel: &str| -> Value {
@@ -238,7 +253,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 Some("the sample VCF is a genotyping array's calls: only the array's preselected sites in this gene were typed".to_owned()),
             ),
             (None, None) if ctx.panels.callability.contains(gene) => {
-                cov(gene, panel, "assessed", None, None, None)
+                cov(gene, panel, "assessed", None, None, shallow.clone())
             }
             // Off the catalogue only the mean depth stands for the
             // gene (og-render's COVERAGE_NOTE says the same).
@@ -248,7 +263,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 "assessed",
                 None,
                 None,
-                Some(MEAN_DEPTH_ONLY.to_owned()),
+                Some(match &shallow {
+                    Some(shallow) => format!("{MEAN_DEPTH_ONLY}; {shallow}"),
+                    None => MEAN_DEPTH_ONLY.to_owned(),
+                }),
             ),
         }
     };
