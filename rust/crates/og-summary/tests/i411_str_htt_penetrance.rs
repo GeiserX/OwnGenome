@@ -1036,3 +1036,52 @@ fn tbp_41_to_46_says_what_a_stub1_variant_does_and_does_not_mean() {
         }
     }
 }
+
+/// JPH3 (Huntington disease-like 2): GeneReviews NBK1529 lists 29-39 repeats
+/// as alleles of questionable significance and 40 or more as disease-causing.
+/// Stranger alone reads 29-39 as a bare `pre_mutation`. No source gives that
+/// range a penetrance, so it gets no reduced-penetrance mark either.
+#[test]
+fn jph3_29_to_39_reads_as_a_range_of_unknown_meaning() {
+    for (n, ci, st, want) in [
+        (28, "28-28", "normal", ""),
+        (29, "29-29", "pre_mutation", "uncertain"),
+        (39, "39-39", "pre_mutation", "uncertain"),
+        // The interval reaches 40, or starts in the usual range.
+        (39, "37-41", "pre_mutation", "uncertain"),
+        (28, "26-30", "normal", "uncertain"),
+        (40, "40-40", "full_mutation", "action"),
+        (45, "43-50", "full_mutation", "action"),
+    ] {
+        let row = rec(
+            "JPH3",
+            SPAN2,
+            &format!("14/{n}"),
+            &format!("14-14/{ci}"),
+            ["12/12", "0/0", "0/0"],
+            st,
+        );
+        let ls = loci(&format!("jph3-{n}-{ci}"), &row);
+        let row = locus(&ls, "JPH3");
+        let status = get(row, "clinical_status").map_or("", text);
+        assert_eq!(status, want, "{n} {ci}: {row:?}");
+        assert!(get(row, "penetrance").is_none(), "{n}: {row:?}");
+        if want.is_empty() {
+            continue;
+        }
+        assert!(
+            text(at(row, &["clinical_citation"])).contains("NBK1529"),
+            "{row:?}"
+        );
+        let note = text(at(row, &["clinical_note"]));
+        if want == "action" {
+            assert!(note.contains("40 or more"), "{note}");
+        } else if ci == "29-29" || ci == "39-39" {
+            for part in ["not known", "not in a person with fewer", "clinical test"] {
+                assert!(note.contains(part), "{part}: {note}");
+            }
+        } else {
+            assert!(note.contains("does not resolve"), "{ci}: {note}");
+        }
+    }
+}

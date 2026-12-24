@@ -1,0 +1,1 @@
+- Repeat expansions: a JPH3 count of 29 to 39 repeats (Huntington disease-like 2) now says that the meaning of such a count is not known, and that the disease has been reported from 40 repeats and not below. Before, it showed only Stranger's `pre_mutation`. A count of 40 or more now asks for a clinical test to confirm the size.
