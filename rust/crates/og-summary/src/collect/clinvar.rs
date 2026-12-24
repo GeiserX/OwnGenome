@@ -16,7 +16,8 @@ use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
 use og_clinvar::hap::unphased_by_psl;
-use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
+use og_clinvar::text::info_flag;
+use og_clinvar::{ReviewStatus, SHARED_COPY, combined_note, unverified_call, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -450,6 +451,7 @@ impl Hit {
                 get("PGP_JOINED_FROM").as_bytes(),
                 get("PGP_PART_OF").as_bytes(),
                 get("PGP_ONE_ALLELE").as_bytes(),
+                info_flag(r[7].as_bytes(), SHARED_COPY),
                 phase_gt.as_bytes(),
             ))
             .into_owned(),
@@ -1434,6 +1436,16 @@ mod tests {
         assert!(note("GT:PSL", "0|1:.,7").ends_with(caveat));
         assert!(!note("GT:PS", "0|1:7").ends_with(caveat));
         assert!(!note("GT:PSL", "0|1:.,.").ends_with(caveat));
+        // A hom alt part shares a copy with its het neighbour, phased or not.
+        assert!(note("GT", "0/1").ends_with(caveat));
+        let mut shared = row("GT", "0/1");
+        shared[7].push_str(";PGP_SHARED_COPY");
+        assert_eq!(
+            Hit::parse(&shared, Floor::default())
+                .unwrap()
+                .combined_allele,
+            "part of a combined allele: chr1:101 GCCAT>ACCATGGG"
+        );
         assert_eq!(
             Hit::parse(&row("GT:PSL", "0|1:.,7"), Floor::default())
                 .unwrap()

@@ -241,6 +241,13 @@ impl Hap {
         }
     }
 
+    /// Whether one of two parts that can be one allele ([`Hap::joins`]) is a
+    /// complete hom alt. Its ALT is on every copy, so the two ALTs share one
+    /// whatever the phase of the other part.
+    pub fn shares_a_copy(&self, other: &Hap) -> bool {
+        self.ploidy() == other.ploidy() && (self.hom_alt().is_some() || other.hom_alt().is_some())
+    }
+
     /// The GT of the record joining parts with GTs `g1` and `g2`: the
     /// signature's alleles, with `.` on a haplotype where either part is
     /// missing (not called there, or the other ALT of a split record).
