@@ -176,6 +176,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let mut rows = Vec::new();
         for x in found {
             let mut row = Vec::new();
+            // The mode depth is the measure of an integrated HHV-6 genome. A genome covered only in part has
+            // mode 0 whatever its reads, so the rows of other viruses show `.` there.
+            let hhv6 = matches!(need(x, "virus", PATH)?, Value::Str(v) if v.starts_with("HHV-6"));
             for k in [
                 "virus",
                 "call",
@@ -184,7 +187,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "relative_depth",
                 "copies_per_cell",
             ] {
-                row.push(Cell::Text(py(need(x, k, PATH)?)?));
+                let v = need(x, k, PATH)?;
+                row.push(Cell::Text(if k == "relative_depth" && !hhv6 {
+                    ".".to_owned()
+                } else {
+                    py(v)?
+                }));
             }
             rows.push(row);
         }
@@ -202,7 +210,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     "Call",
                     "Reads",
                     "Breadth",
-                    "Depth / human",
+                    "Mode depth / human depth (HHV-6)",
                     "Copies per diploid genome (depth ratio)",
                 ]
                 .map(str::to_owned)

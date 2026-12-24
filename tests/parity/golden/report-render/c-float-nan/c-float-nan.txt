@@ -138,7 +138,7 @@
   Length heteroplasmy in the D-loop poly-C tracts (m.303-315, m.16184-16193; common, usually technical): 0
   Annotation (mito/S_chrM_annotated.tsv): ClinVar 2026-10-01; gnomAD not annotated: no file
   ClinVar pathogenic or likely pathogenic: 1
-  Heteroplasmic, or in ClinVar with a class other than benign:
+  Heteroplasmic, or in ClinVar with a class other than benign or with no class but a named condition:
     chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria; MELAS)  gnomAD AF hom 0, het 0
     chrM:302 A>AC  AF 0.3  not in ClinVar  not in gnomAD  poly-C tract; origin edge; artifact-prone site
     chrM:500 C>T  AF 0.99  ClinVar Uncertain_significance (.; .)  not in gnomAD  origin edge
@@ -334,7 +334,7 @@
     a
     b
     j
-  An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan: the share is of the analysed span, and a segment counts when either copy carries it. A match is not always DNA from them: part of what any person gets is sequence the archaic genomes share with modern humans for other reasons, including gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction (Africans get some too). It joins the Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is larger than the published per-person totals by design (2.1 times their median for the benchmark genome HG002): compare it only with other runs of this step, not with the usual figure of about 2%. Every segment: archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end.
+  An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan: the share is of the analysed span, and a segment counts when either copy carries it. A match is not always DNA from them: part of what any person gets is sequence the archaic genomes share with modern humans for other reasons, including gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction (Africans get some too). It joins the Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is larger than the published per-person totals by design (2.1 times their median for the benchmark genome HG002): compare it only with other runs of this step, not with the usual figure of about 2%. Every segment: archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end. A gene listed beside a segment overlaps it; this says nothing about whether you carry an archaic change in that gene or about any health effect.
 ## Ancient Populations (AADR PCA, step 44)
 ---
   [partial: covers 1 of 22 autosomes]

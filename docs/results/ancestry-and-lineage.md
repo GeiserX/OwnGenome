@@ -78,7 +78,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 
 **When to investigate further:**
 - A known pathogenic variant at any fraction, homoplasmic ones included: the report lists each call ClinVar classes as anything but benign, whatever its AF. At a multiallelic site that passes, it leaves out an allele that fails its own filter. It also leaves out an allele whose own filter is unresolved (Mutect2's `AS_FilterStatus` gives it no status, as in `PASS|.`) unless ClinVar classes it pathogenic or likely pathogenic, so such an allele classed as a VUS is missing too. A missing row is not proof that the VCF has no such call: check the VCF itself
-- Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, and each call ClinVar classes as anything but benign, with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
+- Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, each call ClinVar classes as anything but benign, and each call whose ClinVar record names a condition but gives no classification (`not_provided`), with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
 - m.3243A>G (MELAS) or m.8344A>G (MERRF) at detectable heteroplasmy levels
 - Any position in MT-ATP6, MT-ND genes with AF >0.10
 

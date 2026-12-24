@@ -308,7 +308,7 @@
     chrM:16189 T>C  AF 0.5  (substitution, not a length change; not counted as heteroplasmy)
   Annotation (mito/S_chrM_annotated.tsv): ClinVar 2026-10-01; gnomAD not annotated: no file
   ClinVar pathogenic or likely pathogenic: 1
-  Heteroplasmic, or in ClinVar with a class other than benign:
+  Heteroplasmic, or in ClinVar with a class other than benign or with no class but a named condition:
     chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria; MELAS)  gnomAD AF hom 0, het 0
     chrM:302 A>AC  AF 0.3  not in ClinVar  not in gnomAD  poly-C tract; origin edge; artifact-prone site
     chrM:500 C>T  AF 0.99  ClinVar Uncertain_significance (.; .)  not in gnomAD  origin edge
@@ -348,7 +348,7 @@
   Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: DNMT3A 60%, TET2 90%, ASXL1 0%, JAK2 55%, TP53 40%, SRSF2 65%.
   No read-support limit for the whole gene (too shallow or not on the reference): ASXL1, SRSF2.
   1 other protein changes listed, not counted: chip/S_chip.tsv.
-  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. docs/49-chip.md says how to read it.
+  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
 
 ## Mosaic loss of chromosome Y or X
 ---
@@ -602,7 +602,7 @@
     a
     b
     j
-  An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan: the share is of the analysed span, and a segment counts when either copy carries it. A match is not always DNA from them: part of what any person gets is sequence the archaic genomes share with modern humans for other reasons, including gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction (Africans get some too). It joins the Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is larger than the published per-person totals by design (2.1 times their median for the benchmark genome HG002): compare it only with other runs of this step, not with the usual figure of about 2%. Every segment: archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end.
+  An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan: the share is of the analysed span, and a segment counts when either copy carries it. A match is not always DNA from them: part of what any person gets is sequence the archaic genomes share with modern humans for other reasons, including gene flow from early modern humans into Neanderthals, and IBDmix cannot tell the direction (Africans get some too). It joins the Altai and Vindija segments and skips the call-set filters and CpG mask of Chen et al. 2020, so it is larger than the published per-person totals by design (2.1 times their median for the benchmark genome HG002): compare it only with other runs of this step, not with the usual figure of about 2%. Every segment: archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end. A gene listed beside a segment overlaps it; this says nothing about whether you carry an archaic change in that gene or about any health effect.
 ## Ancient Populations (AADR PCA, step 44)
 ---
   [New since 2021-01-01 00:00 UTC]
