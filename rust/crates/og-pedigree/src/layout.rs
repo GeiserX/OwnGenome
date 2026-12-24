@@ -85,7 +85,7 @@ fn sex_of(v: &str) -> String {
 
 /// The header of a tab-separated file: its first line, a leading `#`
 /// dropped.
-fn header(line: &str) -> Vec<String> {
+pub(crate) fn header(line: &str) -> Vec<String> {
     line.trim_start_matches('#')
         .split('\t')
         .map(str::to_owned)
@@ -93,7 +93,7 @@ fn header(line: &str) -> Vec<String> {
 }
 
 /// A line's values by column, short lines padded with empty values.
-fn record<'a>(head: &'a [String], line: &'a str) -> HashMap<&'a str, &'a str> {
+pub(crate) fn record<'a>(head: &'a [String], line: &'a str) -> HashMap<&'a str, &'a str> {
     let vals: Vec<&str> = line.split('\t').collect();
     let mut out = HashMap::new();
     for (i, h) in head.iter().enumerate() {

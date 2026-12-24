@@ -148,6 +148,31 @@ impl Ctx<'_> {
         }
     }
 
+    /// The same for a result that is still in its place: the Nextflow pipeline
+    /// moves none, and step 39 run by hand after a refusal writes a new one.
+    /// An error when a family folder beside the sample's holds all `people`
+    /// and its check refused them. Another family that accepts them does not
+    /// change that; the live site has the same rule.
+    pub fn not_refused(&self, people: &[String]) -> Result<(), String> {
+        let folder = std::path::absolute(self.dir).ok();
+        let Some(folders) = folder
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .and_then(|root| std::fs::read_dir(root).ok())
+        else {
+            return Ok(());
+        };
+        let refused = |d: &std::path::Path| {
+            og_pedigree::run_mark::refused(d)
+                && og_pedigree::layout::load(d)
+                    .is_ok_and(|(family, _)| people.iter().all(|p| family.contains_key(p)))
+        };
+        if folders.flatten().any(|e| refused(&e.path())) {
+            return Err(super::REFUSED_FAMILY.to_owned());
+        }
+        Ok(())
+    }
+
     /// A table of the `bin/` folder ([`util::default_tables`]).
     pub fn table(&self, name: &str) -> String {
         crate::join(self.tables, name)

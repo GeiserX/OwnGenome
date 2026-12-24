@@ -15,6 +15,8 @@ og-steps.workspace = true
 og-ancestry.workspace = true
 og-chip.workspace = true
 og-cn.workspace = true
+# Whether the relationship check refused a family, from its one source.
+og-pedigree.workspace = true
 og-pgx.workspace = true
 og-runlog.workspace = true
 og-vcf.workspace = true
