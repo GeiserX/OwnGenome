@@ -6,9 +6,9 @@
 # --tools list of a default run minus the steps whose data is missing, and
 # the database parameters it found (ClinVar for step 06 and for the chrM
 # annotation, --mito_clinvar). The host CPU count and the smaller RAM cap
-# from the host or engine limit Nextflow. Where the user may hard-link the
-# tasks' files (root, or fs.protected_hardlinks 0), the launcher passes
-# --publish_bam_mode link. Then the two reports
+# from the host or engine limit Nextflow. The user may hard-link the
+# tasks' files (the check's container leaves a file that is the user's), so
+# the launcher passes --publish_bam_mode link. Then the two reports
 # run. prs_scores/ exists but holds no scoring file, as after a failed first
 # download: PRS is skipped, not started on nothing.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -27,6 +27,7 @@ cat > "${CASE_WORK}/tools-hook" <<'HOOK'
 #!/usr/bin/env bash
 case "${*:2}" in
   "cat /usr/local/share/ExpansionHunter/variant_catalog/grch38/variant_catalog.json") echo '[{"LocusId": "HTT"}]' ;;
+  *pgp-link-probe*) . "${CASE_WORK}/host-path.sh"; c=${4#*\'}; : > "$(host_path "${c%%\'*}")"; exit 0 ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK
@@ -62,7 +63,7 @@ want="nextflow :: cwd=$(cd "${G}/sample1/nextflow" && pwd) :: NXF_VER=${NV} :: $
   --input "$SHEET" --reference "${G}/reference/GRCh38_no_alt_analysis_set.fasta" --outdir "$G" --tools "$TOOLS" \
   --clinvar "$CV" --clinvar_index "${CV}.tbi" --expansion_catalog "${G}/reference/expansionhunter_variant_catalog-${EXPANSIONHUNTER_IMAGE##*:}.json" \
   --mito_clinvar "${G}/clinvar/clinvar_chr.vcf.gz" --max_cpus "$(host_cpus)" --max_memory "${memory}.GB" "${executor_args[@]}")"
-if [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; then want+="--publish_bam_mode link "; fi
+want+="--publish_bam_mode link "
 [ "$NFLOG" = "$want" ] || fail "nextflow arguments differ:
   got:  ${NFLOG}
   want: ${want}"

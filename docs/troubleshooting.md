@@ -528,14 +528,15 @@ ls -la ${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai
 ```bash
 source versions.env   # from the repository root
 # Sort the BAM (if not already sorted)
-# This writes over ${SAMPLE}_sorted.bam, or over the file it points to: delete it first if it is a link
+# The sorted BAM gets its name only when it is complete, so a sort that fails keeps the BAM you had
 docker run --rm --user root \
   --cpus 4 --memory 8g \
   -v ${GENOME_DIR}:/genome \
   "${SAMTOOLS_IMAGE}" \
-  samtools sort -@ 4 \
-    -o /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam \
-    /genome/${SAMPLE}/aligned/${SAMPLE}_unsorted.bam
+  bash -c "samtools sort -@ 4 \
+    -o /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.new.bam \
+    /genome/${SAMPLE}/aligned/${SAMPLE}_unsorted.bam &&
+    mv -f /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.new.bam /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 
 # Create index (always needed)
 docker run --rm --user root \

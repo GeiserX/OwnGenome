@@ -64,10 +64,9 @@
 #   DeepVariantWGS for verified WGS gVCFs. The model of this sample cannot tell what the other members used.
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
 #   failed (logs/run_status.tsv). Results are copied from work/. Only the aligned BAM and CRAM are published by hard link,
-#   when work/ and GENOME_DIR share a filesystem, you passed no -w, -c, -params-file, --publish_dir_mode or --publish_bam_mode, and
-#   you run as root or Linux's fs.protected_hardlinks is 0. Every
-#   published file is yours (tasks run as you; CNVPYTOR and MITO_VARIANTS, which run as root, give their work files back), but this
-#   condition is kept as it was.
+#   when work/ and aligned/ share a filesystem, you passed no -w, -c, -params-file, --publish_dir_mode or --publish_bam_mode, and the
+#   tasks' files are yours. Unless you are root or Linux's fs.protected_hardlinks is 0, a small container checks that
+#   before the run. Else they are copied too.
 # logs/run_status.tsv keeps this command with its switches: bin/og recheck --rerun replays it when a newer
 #   ClinVar or catalog changes a result (docs/recheck.md).
 set -euo pipefail
@@ -977,20 +976,35 @@ else rm -f "$EXC"; fi
 # Publish the BAM and the CRAM by hard link when it is sure to work: the BAM is then stored once, not twice. Every other
 # result is a copy: many steps run by hand write over their results, and through a link that changes the task's file in
 # work/, which -resume would then take for the pipeline's own. Steps 02, 02a, 02b and 34 put a new BAM or CRAM in place.
-# Nextflow does not fall back to a copy when a link fails; the run stops. The docker profile runs tasks as you, and
-# CNVPYTOR and MITO_VARIANTS (which run as root) give their work files back to you when their scripts end, so every
-# published file is yours. Linux lets another user link a file it does not own only when fs.protected_hardlinks is 0;
-# the condition from when tasks ran as root is kept as it was: root or protected_hardlinks 0, and a probe link from
-# work/ to GENOME_DIR that works.
+# Nextflow does not fall back to a copy when a link fails; the run stops. So a link from work/ to the folder of the BAM is
+# tried first. Linux by default lets a normal user link only their own files (fs.protected_hardlinks is 1): then
+# bam_can_link must hold too, unless you are root.
 # The probe only sees the default work/: with -w, -work-dir, NXF_WORK, or a -c/-config that may set workDir, keep the copy.
 # A -params-file may set either publish mode, and Nextflow puts a -- option above it: with one, add nothing.
+#
+# bam_can_link FOLDER: true when a file that a task writes in work/ is yours and can be linked into FOLDER. It is false on
+# any doubt: an engine that maps users to other accounts (rootless Docker), a BAM or CRAM of somebody else in work/ from
+# an earlier run, or a Nextflow config of yours, which can move work/ or change the user of the tasks.
+bam_can_link() (
+  w="${S}/nextflow/work" to=$1; shift
+  [ -z "${NXF_CONFIG_FILE:-}" ] && [ ! -e "${NXF_HOME:-${HOME:-}/.nextflow}/config" ] \
+    && [ ! -e "${S}/nextflow/nextflow.config" ] && [[ " $* " != *" -C "* ]] || exit 1
+  other=$(find "$w" -type f "(" -name '*.bam' -o -name '*.cram' ")" ! -user "$(id -u)" -print -quit 2>/dev/null) && [ -z "$other" ] || exit 1
+  p=$(mktemp -d "${w}/.pgp-link-probe.XXXXXX") || exit 1
+  trap 'rm -rf "$p"' EXIT
+  CONTAINER_ENGINE=docker
+  run_in "$OG_IMAGE" sh -c ": > '/genome/${SAMPLE}/nextflow/work/${p##*/}/bam'" >/dev/null 2>&1 || exit 1
+  ln "${p}/bam" "${to}/.pgp-link-probe.$$" 2>/dev/null || exit 1
+  rm -f "${to}/.pgp-link-probe.$$"
+)
 if [[ " $* " != *" --publish_dir_mode"* && " $* " != *" --publish_bam_mode"* && " $* " != *" -w "* && " $* " != *" -work-dir"* && " $* " != *" -c "* \
-   && " $* " != *" -config "* && " $* " != *" -params-file "* ]] && [ -z "${NXF_WORK:-}" ] \
-   && { [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; }; then
-  LP="${S}/nextflow/work/.pgp-link-probe.$$"
-  mkdir -p "${S}/nextflow/work" && : > "$LP" && ln "$LP" "${S}/.pgp-link-probe.$$" 2>/dev/null && ln "$LP" "${G}/.pgp-link-probe.$$" 2>/dev/null \
+   && " $* " != *" -config "* && " $* " != *" -params-file "* ]] && [ -z "${NXF_WORK:-}" ]; then
+  LP="${S}/nextflow/work/.pgp-link-probe.$$" BAM_TO="${NF_OUTDIR%/}/${SAMPLE}/aligned"
+  while [ ! -d "$BAM_TO" ]; do BAM_TO=${BAM_TO%/*}; BAM_TO=${BAM_TO:-/}; done   # not made yet: the folder it will be in
+  mkdir -p "${S}/nextflow/work" && : > "$LP" && ln "$LP" "${BAM_TO}/.pgp-link-probe.$$" 2>/dev/null && rm -f "${BAM_TO}/.pgp-link-probe.$$" \
+    && { [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ] || bam_can_link "$BAM_TO" "$@"; } \
     && NF+=(--publish_bam_mode link)
-  rm -f "$LP" "${S}/.pgp-link-probe.$$" "${G}/.pgp-link-probe.$$"
+  rm -f "$LP"
 fi
 if on SKIP_TRIM; then NF+=(--skip_trim true); fi
 # DV_GPU=1: the check pulls the GPU image and stops here (exit 2) when Docker cannot give it a GPU, not hours into the
