@@ -370,6 +370,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         .to_owned(),
                 );
             }
+            out.lines
+                .extend(og_summary::repeat_holds::count_note(d).map(str::to_owned));
             let (lines, flagged) = og_render::sections::str::reading_lines(d)?;
             out.lines.extend(lines.into_iter().flatten());
             out.attention |= flagged;
@@ -2594,6 +2596,7 @@ mod tests {
             v => vec![text(v)],
         };
         let mut wrong = Vec::new();
+        let planted = std::cell::RefCell::new(Vec::new());
         for entry in &loci {
             let id = string(entry, "LocusId");
             // The graded repeat of a locus with several has the locus's name.
@@ -2601,7 +2604,8 @@ mod tests {
             let region = words(val(entry, "ReferenceRegion"))[at.unwrap_or(0)].clone();
             let (chrom, span) = region.split_once(':').unwrap();
             let (start, end) = span.split_once('-').unwrap();
-            let graded = !truthy(val(entry, "NoThresholds"));
+            let held = og_summary::repeat_holds::has_held_locus([id].into_iter());
+            let graded = !truthy(val(entry, "NoThresholds")) && !held;
             let min = match val(entry, "PathologicMin") {
                 Value::Int(n) => u32::try_from(*n).unwrap(),
                 _ => 30,
@@ -2636,7 +2640,16 @@ mod tests {
                     );
                 }
                 records += &repeat_record(&site, filter, &info, "0/1", &counts, &ci);
-                super::super::findings(&summary_of_records(&records, Some(&catalog))).unwrap()
+                let summary = summary_of_records(&records, Some(&catalog));
+                // A held locus gives no finding that could close its row, so
+                // the summary itself must not tell the count.
+                let told = pycompat::json::dumps(&summary, &pycompat::json::Dump::default());
+                if held && told.unwrap().contains(&counts) {
+                    planted
+                        .borrow_mut()
+                        .push(format!("{id} {filter}: the count is open"));
+                }
+                super::super::findings(&summary).unwrap()
             };
             let (tight, wide) = (format!("{0}-{0}", min + 5), format!("1-{}", min + 9));
             for (filter, ci) in [
@@ -2665,6 +2678,7 @@ mod tests {
                 }
             }
         }
+        wrong.extend(planted.into_inner());
         assert!(
             wrong.is_empty(),
             "{} wrong calls over {} loci: {wrong:#?}",

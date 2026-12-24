@@ -27,10 +27,12 @@ pub fn load(path: &str) -> Summary {
     let bytes = std::fs::read(path).map_err(|e| Error::io(&e, path))?;
     let text =
         String::from_utf8(bytes).map_err(|_| Error::value(format!("{path}: not UTF-8 text")))?;
-    pycompat::json::loads(&text).map_err(|e| match e {
+    let mut summary = pycompat::json::loads(&text).map_err(|e| match e {
         JsonError::Decode(msg, at) => Error::value(decode_error(&text, msg, at)),
         other => Error::value(other.to_string()),
-    })
+    })?;
+    og_summary::repeat_holds::hold_saved(&mut summary);
+    Ok(summary)
 }
 
 /// A JSONDecodeError as Python words it: `MSG: line L column C (char N)`,
@@ -495,6 +497,26 @@ mod tests {
 
     fn v(t: &str) -> Value {
         pycompat::json::loads(t).unwrap()
+    }
+
+    /// A lookup reads summary.json itself: a repeat whose count is known to
+    /// be wrong loses the grade an older version saved.
+    #[test]
+    fn a_saved_repeat_grade_at_a_held_locus_is_not_read() {
+        let p = std::env::temp_dir().join(format!("og-lookup-held-{}.json", std::process::id()));
+        std::fs::write(
+            &p,
+            r#"{"sections": {"expansions": {"data": {"stranger": true, "loci": [
+                {"locus": "COMP", "repeat_count": "6/6", "status": "full_mutation", "pathologic_min": "6"},
+                {"locus": "HTT", "repeat_count": "47", "status": "full_mutation", "pathologic_min": "36"}]}}}}"#,
+        )
+        .unwrap();
+        let read = load(p.to_str().unwrap()).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        let text = pycompat::json::dumps(&read, &pycompat::json::Dump::default()).unwrap();
+        assert_eq!(text.matches("full_mutation").count(), 1, "{text}");
+        assert!(!text.contains("6/6"), "{text}");
+        assert!(text.contains("neither shown nor graded."), "{text}");
     }
 
     #[test]

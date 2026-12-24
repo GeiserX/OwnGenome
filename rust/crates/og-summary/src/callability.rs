@@ -18,13 +18,16 @@ const DISPLAY_STEP_SHARE: f64 = DISPLAY_STEP / 100.0;
 pub const CALLABLE_SHARE: f64 = MIN_NUMERATOR as f64 / MIN_DENOMINATOR as f64;
 
 /// Read a saved summary. Check the original cutoff token before converting
-/// it to a float can conceal unsupported precision.
+/// it to a float can conceal unsupported precision. A repeat count that
+/// cannot be graded loses the grade an older version gave it.
 pub fn load_summary(text: &str) -> Result<Value, JsonError> {
-    json::loads_with_field_check(
+    let mut summary = json::loads_with_field_check(
         text,
         &["sections", "callability", "data", "min_share"],
         check_cutoff,
-    )
+    )?;
+    crate::repeat_holds::hold_saved(&mut summary);
+    Ok(summary)
 }
 
 fn check_cutoff(token: &str, value: &Value) -> Result<(), &'static str> {
