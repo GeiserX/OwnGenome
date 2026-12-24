@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! GET /runs/<run>/map.json        `og map build` of a person's run: stdin is {"results": the
-//!                                 body /runs/<run>/results.json sends}, the answer is og's
+//!                                 body /runs/<run>/results.json sends, "scope": the scope
+//!                                 of the summary it was built from}, the answer is og's
 //!                                 stdout (gzip)
 //! GET /map/genes/<chrom>.json     `og map genes --chrom <chrom>`: one chromosome's genes (gzip)
 //! GET /map/genes/names.json       `og map genes --names`: every gene's name and place (gzip)
@@ -24,7 +25,6 @@
 
 use crate::server::Req;
 use crate::state::dumps;
-use pycompat::json::Value;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -207,7 +207,7 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
     };
     let body = if let Some(hash) = crate::static_files::query_value(&req.query, "snapshot") {
         match crate::snapshot::Snapshot::read(live, &run) {
-            Ok(snapshot) if snapshot.hash == hash => Ok(snapshot.results),
+            Ok(snapshot) if snapshot.hash == hash => Ok((snapshot.results, snapshot.scope)),
             Ok(_) => {
                 req.log("map", &run.name, "-", 409);
                 return req.send_body(
@@ -221,7 +221,7 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
     } else {
         crate::plugins::results_body(live, &run, &fns)
     };
-    let body = match body {
+    let (results, scope) = match body {
         Ok(b) => b,
         Err(e) => {
             eprintln!(
@@ -232,9 +232,7 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
             return req.send_body(500, TEXT, FAILED);
         }
     };
-    let mut o = indexmap::IndexMap::new();
-    o.insert("results".to_owned(), body);
-    let stdin = dumps(&Value::Object(o));
+    let stdin = dumps(&crate::plugins::map_input(results, scope));
     let args: Vec<String> = [
         "map",
         "build",

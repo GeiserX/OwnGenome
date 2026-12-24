@@ -16,18 +16,13 @@
 //! - `zyg` comes from the finding's own `Genotype` evidence, else `unknown`:
 //!   no VCF is read for a label.
 
-use crate::facts::{self, Finding};
+use crate::facts::{self, Facts, Finding};
 use crate::genes;
 use crate::reference::{CHROMS, Reference, chrom_index};
 use crate::veil::{self, Veil};
 use crate::{Layer, State, text};
-use pycompat::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-
-/// The run's summary, whose `scope.intervals` (from the `run intervals` row
-/// of `run_manifest.tsv`) says which regions the run was limited to.
-pub const SUMMARY_PATH: &str = "{sample}/summary.json";
 
 /// One finding on the map.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,31 +107,12 @@ pub fn locus(v: &str) -> Option<(usize, u64, u64, Option<u64>)> {
     }
 }
 
-/// The intervals a run was limited to, from its `scope.intervals`: the
-/// regions as DeepVariant's `--regions` takes them, separated by spaces
-/// (`chr17`, `chr17:7,661,779-7,687,538`, 1-based and inclusive). `None`
-/// when the summary is missing or unreadable, when it records no intervals
-/// (a whole-genome run), or when one region is not a chromosome of the map
-/// or a span on one (a BED file, another contig): then the map cannot tell
-/// which stretches were called. The mitochondrion is left out, as it has no
-/// row on the map.
-pub fn intervals(root: &Path, run: &str, reference: &Reference) -> Option<Vec<(usize, u64, u64)>> {
-    let path = root.join(SUMMARY_PATH.replace("{sample}", run));
-    let text = std::fs::read_to_string(path).ok()?;
-    let Value::Object(top) = json::loads(&text).ok()? else {
-        return None;
-    };
-    let Some(Value::Object(scope)) = top.get("scope") else {
-        return None;
-    };
-    let Some(Value::Str(list)) = scope.get("intervals") else {
-        return None;
-    };
-    parse_intervals(list, reference)
-}
-
-/// The regions of a `--regions` value on the map, or `None` when one of
-/// them is not a chromosome of the map or a span on one, or there are none.
+/// The regions of a `scope.intervals` on the map, as DeepVariant's
+/// `--regions` takes them, separated by spaces (`chr17`,
+/// `chr17:7,661,779-7,687,538`, 1-based and inclusive). `None` when there
+/// are none, or when one is not a chromosome of the map or a span on one (a
+/// BED file, another contig): then the map cannot tell which stretches were
+/// called. The mitochondrion is left out, as it has no row on the map.
 pub fn parse_intervals(list: &str, reference: &Reference) -> Option<Vec<(usize, u64, u64)>> {
     let mut out = Vec::new();
     for region in list.split_whitespace() {
@@ -207,12 +183,13 @@ fn gene_spans(root: &Path, names: &HashSet<&str>) -> HashMap<String, (usize, u64
     out
 }
 
-/// Places the findings of the results body on the map.
-pub fn read(findings: &facts::Findings, root: &Path, run: &str, reference: &Reference) -> Placed {
+/// Places the findings of the results body on the map, with the intervals
+/// of the scope given beside them.
+pub fn read(facts: &Facts, root: &Path, run: &str, reference: &Reference) -> Placed {
     let mut layer = Layer::new("24", "Findings");
     layer.caveat = text::FINDINGS_CAVEAT.to_owned();
     layer.source = "{sample}/summary.json".replace("{sample}", run);
-    let list = match findings {
+    let list = match &facts.findings {
         facts::Findings::Missing => {
             layer.note = Some(text::FINDINGS_MISSING.to_owned());
             return Placed {
@@ -285,7 +262,10 @@ pub fn read(findings: &facts::Findings, root: &Path, run: &str, reference: &Refe
     layer.count = kept;
     layer.totals = Some((kept + open_unplaced, kept));
     layer.empty = Some(text::FINDINGS_EMPTY.to_owned());
-    layer.intervals = intervals(root, run, reference);
+    layer.intervals = facts
+        .intervals
+        .as_deref()
+        .and_then(|list| parse_intervals(list, reference));
     if layer.intervals.is_some() {
         layer.outside = Some(text::FINDINGS_OUTSIDE.to_owned());
     }

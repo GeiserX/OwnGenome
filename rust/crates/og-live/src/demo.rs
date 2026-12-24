@@ -674,7 +674,7 @@ impl Demo<'_> {
         let dst = out.join("runs").join(name);
         let files = runs::run_files(name, Some(&src));
         let (base, _) = self.live.base_state(run);
-        let mut results = plugins::results_body(&self.live, run, &results::FNS)?;
+        let (mut results, scope) = plugins::results_body(&self.live, run, &results::FNS)?;
         let result = fields(&mut results)?;
         result.insert("generated_utc".into(), s(&checked.to_string()));
         if self.live.gated(name, &src, &base, None) {
@@ -756,7 +756,7 @@ impl Demo<'_> {
              The demo has no reads to show.</p><p><a href=\"../\">Back to the run</a></p></main></body></html>\n".into(),
             "../../../",
         ))?;
-        let input = dumps_compact(&obj([("results", results)]));
+        let input = dumps_compact(&plugins::map_input(results, scope));
         let cache = self.live.cfg.state_dir.join("map");
         let doc = og(
             self.args,

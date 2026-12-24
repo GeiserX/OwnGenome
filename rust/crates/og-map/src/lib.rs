@@ -19,7 +19,7 @@ pub mod svg;
 pub mod text;
 pub mod veil;
 
-use facts::{Facts, Sex};
+use facts::Sex;
 use findings::Placed;
 use layers::roh::{self, Roh};
 use reference::Reference;
@@ -31,12 +31,7 @@ pub const VERSION: u32 = 1;
 
 /// Every path under GENOME_DIR the map reads, as written in
 /// `assets/output_contract.tsv` (`{sample}` is the run).
-pub const INPUT_PATHS: &[&str] = &[
-    roh::PATHS[0],
-    roh::PATHS[1],
-    facts::SEX_PATH,
-    findings::SUMMARY_PATH,
-];
+pub const INPUT_PATHS: &[&str] = &[roh::PATHS[0], roh::PATHS[1], facts::SEX_PATH];
 
 /// A layer's state: three answers, never two. A missing input is
 /// `missing`; an input that cannot be read is `unreadable`; a read input
@@ -75,7 +70,7 @@ pub struct Layer {
     /// The sentence for a read file with no rows.
     pub empty: Option<String>,
     /// The intervals the run was limited to, as (chromosome index, 0-based
-    /// start, end), when the summary records them and each one can be read.
+    /// start, end), when the caller's scope records them and each one can be read.
     /// `None` for a whole-genome run and for intervals that cannot be read.
     pub intervals: Option<Vec<(usize, u64, u64)>>,
     /// The words of a stretch none of `intervals` reaches.
@@ -178,10 +173,6 @@ impl Request<'_> {
             self.assets.join(reference::BAND_FILE),
             self.root
                 .join(facts::SEX_PATH.replace("{sample}", self.run)),
-            // The run's intervals (scope.intervals) mark the stretches the
-            // run did not call.
-            self.root
-                .join(findings::SUMMARY_PATH.replace("{sample}", self.run)),
             // The genes file that places gene-only findings; while none is
             // installed, the folder setup installs it in, so its arrival
             // changes the stamp.
@@ -210,10 +201,10 @@ pub fn build_person(req: &Request<'_>) -> Result<Model, BuildError> {
 /// [`build_person`] with the stamp already taken, so a cached document
 /// carries the stamp it is stored under. The caller has run `req.check()`.
 fn build_with_stamp(req: &Request<'_>, stamp: String) -> Result<Model, BuildError> {
-    let Facts { sex, findings } = facts::parse(req.stdin).map_err(BuildError::Usage)?;
-    let sex = facts::sex_file(req.root, req.run).unwrap_or(sex);
+    let facts = facts::parse(req.stdin).map_err(BuildError::Usage)?;
+    let sex = facts::sex_file(req.root, req.run).unwrap_or(facts.sex);
     let reference = Reference::load(req.assets).map_err(|e| BuildError::Internal(e.to_string()))?;
-    let findings = findings::read(&findings, req.root, req.run, &reference);
+    let findings = findings::read(&facts, req.root, req.run, &reference);
     let gencode = genes::locate(req.root).ok().map(|i| i.release);
     let roh = roh::read(req.root, req.run, &reference, sex);
     Ok(Model {

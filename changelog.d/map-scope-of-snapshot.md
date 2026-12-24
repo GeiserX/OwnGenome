@@ -1,0 +1,1 @@
+- Live genome map: a stretch is called "not assessed" only from the intervals of the run whose results are on the page. The map read them from `summary.json` on its own, so a report refreshed at that moment could lend it another run's intervals. The site now sends them with the results, and `og map build` takes them as `scope` on stdin and no longer reads `summary.json`.
