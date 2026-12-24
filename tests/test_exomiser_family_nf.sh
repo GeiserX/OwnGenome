@@ -285,11 +285,15 @@ else
 fi
 mkdir -p results
 cp "$EXOMISER_STANDIN_TABLE" "results/${out}.variants.tsv"
+# Two diseases tie at the top score; the table links the second by id.
+printf '%s\n' '{"geneSymbol":"GENEA","geneScores":[{"modeOfInheritance":"AUTOSOMAL_DOMINANT","compatibleDiseaseMatches":[{"score":0.8,"model":{"diseaseId":"ORPHA:7","diseaseName":"Tied two"}},{"score":0.8,"model":{"diseaseId":"OMIM:9","diseaseName":"Tied one"}}]}]}' > "results/${out}.jsonl"
 STANDIN
 chmod +x "${WORK}/bin/exomiser"
-cp "${IN}/family.tsv" "${WORK}/in/family.tsv"
+awk -F'\t' -v OFS='\t' 'NR == 1 {for (i = 1; i <= NF; i++) k[$i] = i}
+  NR > 1 {$k["EXOMISER_ACMG_DISEASE_ID"] = "ORPHA:7"; $k["EXOMISER_ACMG_DISEASE_NAME"] = "Tied two"} {print}' \
+  "${IN}/family.tsv" > "${WORK}/in/family.tsv"
 # What Exomiser writes for one person: the same row with one genotype
-sed 's#0/0:0/1:0/1#0/1#' "${IN}/family.tsv" > "${WORK}/in/one.tsv"
+sed 's#0/0:0/1:0/1#0/1#' "${WORK}/in/family.tsv" > "${WORK}/in/one.tsv"
 # The tasks run og on Bash, so they take the image versions.env gives og.
 # shellcheck source=../versions.env
 . "${REPO}/versions.env"
@@ -327,6 +331,11 @@ if grep -q "S1 does not carry it, SIB heterozygous, DAD heterozygous" "${out}/S1
   pass "real family run: the report names each member's genotype"
 else
   fail "real family run: genotypes not named"; head -4 "${out}/S1_exomiser.txt" 2> /dev/null || true
+fi
+if grep -q "linked disease Tied one (OMIM:9)" "${out}/S1_exomiser.txt" 2> /dev/null && [ -s "${out}/S1_exomiser.jsonl" ]; then
+  pass "real family run: the report reads the tied diseases from Exomiser's JSON, which is published"
+else
+  fail "real family run: the linked disease is Exomiser's own pick, or its JSON is not published"
 fi
 if grep -q "^family: fam.vcf.gz S1_exomiser.ped" "${WORK}"/w-rfam/*/*/exomiser-standin.log 2> /dev/null; then
   pass "real family run: Exomiser read the family VCF, its index and the PED"

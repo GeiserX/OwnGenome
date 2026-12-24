@@ -1,0 +1,1 @@
+- The Exomiser report (step 48) links the same disease to a gene on every run of the same input. When several of the gene's diseases match the terms with the same top score, Exomiser picks one in arbitrary order. The report now reads all of them from Exomiser's JSON output (`<sample>_exomiser.jsonl`, a new file beside the ranking) and names the first by id, OMIM before ORPHA.

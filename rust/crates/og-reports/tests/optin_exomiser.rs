@@ -411,7 +411,7 @@ fn prepare_checks_the_terms_and_writes_the_analysis() {
         (
             "S1_exomiser",
             "results",
-            strings(&["HTML", "TSV_GENE", "TSV_VARIANT"])
+            strings(&["HTML", "JSON", "TSV_GENE", "TSV_VARIANT"])
         )
     );
     let terms: Vec<(String, String)> = read_rows(&d.p("terms.tsv"))
@@ -547,28 +547,143 @@ fn tsv(variants: &[Variant], header: &[&str]) -> String {
 }
 
 fn report(d: &Dir, raw: &str) -> (u8, String) {
+    report_with(d, raw, None)
+}
+
+/// `report`, with Exomiser's JSON of the same run when given.
+fn report_with(d: &Dir, raw: &str, json: Option<&str>) -> (u8, String) {
     let v = d.put("v.tsv", raw);
     let t = d.put(
         "terms.tsv",
         "hpo_id\tlabel\tgiven_as\nHP:0001156\tBrachydactyly\tHP:0001156\n",
     );
-    og(
-        "report",
-        &strings(&[
-            "--sample",
-            "S1",
-            "--variants",
-            &v,
-            "--terms",
-            &t,
-            "--out",
-            &d.p("top.tsv"),
-            "--text",
-            &d.p("words.txt"),
-            "--top",
-            "3",
-        ]),
+    let mut args = strings(&[
+        "--sample",
+        "S1",
+        "--variants",
+        &v,
+        "--terms",
+        &t,
+        "--out",
+        &d.p("top.tsv"),
+        "--text",
+        &d.p("words.txt"),
+        "--top",
+        "3",
+    ]);
+    if let Some(j) = json {
+        args.extend(strings(&["--json", &d.put("v.jsonl", j)]));
+    }
+    og("report", &args)
+}
+
+/// A disease match: the score as JSON, the id and the name.
+type Match = (&'static str, &'static str, &'static str);
+
+/// One line of Exomiser's JSON (JsonResultsWriter, 15.x): a gene with its
+/// disease matches under each mode of inheritance.
+fn gene_json(gene: &str, modes: &[(&str, &[Match])]) -> String {
+    let scores: Vec<String> = modes
+        .iter()
+        .map(|(moi, matches)| {
+            let each: Vec<String> = matches
+                .iter()
+                .map(|(score, id, name)| {
+                    format!(
+                        r#"{{"score":{score},"model":{{"diseaseId":"{id}","diseaseName":"{name}"}}}}"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"geneIdentifier":{{"geneSymbol":"{gene}"}},"modeOfInheritance":"{moi}","compatibleDiseaseMatches":[{}]}}"#,
+                each.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"geneSymbol\":\"{gene}\",\"geneScores\":[{}]}}\n",
+        scores.join(",")
     )
+}
+
+/// Exomiser links one of the diseases that tie at a gene's top score, in an
+/// order that changes from run to run. The report links the first by id
+/// (OMIM, then ORPHA, by number), whichever one Exomiser took and in
+/// whatever order it lists them.
+#[test]
+fn tied_diseases_give_the_same_linked_disease_in_any_order() {
+    const TIED: [Match; 4] = [
+        ("0.5391", "ORPHA:217390", "Immunodeficiency"),
+        ("0.5391", "OMIM:1243700", "Late number"),
+        ("0.5391", "OMIM:243700", "Hyper-IgE syndrome 2"),
+        ("0.539", "OMIM:100", "Below the top score"),
+    ];
+    let mut backwards = TIED;
+    backwards.reverse();
+    let mut seen = Vec::new();
+    for (order, picked) in [(TIED, TIED[0]), (backwards, TIED[1]), (TIED, TIED[2])] {
+        let d = Dir::new("tied");
+        let mut v = rows();
+        v.truncate(1);
+        v[0].insert("EXOMISER_ACMG_DISEASE_ID", picked.1.into());
+        v[0].insert("EXOMISER_ACMG_DISEASE_NAME", picked.2.into());
+        // Another mode's match is not this rank's.
+        let other: &[Match] = &[("0.9", "OMIM:1", "Another mode")];
+        let json = gene_json("OTHER", &[("AUTOSOMAL_DOMINANT", other)])
+            + &gene_json(
+                "GENEA",
+                &[
+                    ("AUTOSOMAL_RECESSIVE", other),
+                    ("AUTOSOMAL_DOMINANT", &order),
+                ],
+            );
+        let (code, err) = report_with(&d, &tsv(&v, &HEADER), Some(&json));
+        assert_eq!(code, 0, "{err}");
+        let top = fs::read_to_string(d.p("top.tsv")).unwrap();
+        let words = fs::read_to_string(d.p("words.txt")).unwrap();
+        assert_eq!(
+            read_rows(&d.p("top.tsv"))[0]["disease"],
+            "Hyper-IgE syndrome 2 (OMIM:243700)"
+        );
+        assert!(
+            words.contains("linked disease Hyper-IgE syndrome 2 (OMIM:243700),"),
+            "{words}"
+        );
+        seen.push((top, words));
+    }
+    assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+}
+
+/// The JSON is of the run that wrote the variants table: the disease named
+/// there is one of the tied ones. A variant with no disease stays without.
+#[test]
+fn a_json_that_does_not_fit_the_table_stops_the_report() {
+    let d = Dir::new("json-misfit");
+    let table = tsv(&rows(), &HEADER);
+    let fits = gene_json(
+        "GENEA",
+        &[(
+            "AUTOSOMAL_DOMINANT",
+            &[("1", "OMIM:100001", "Synthetic syndrome one")],
+        )],
+    );
+    let (code, err) = report_with(&d, &table, Some(&fits));
+    assert_eq!(code, 0, "{err}");
+    let top = read_rows(&d.p("top.tsv"));
+    assert_eq!(top[0]["disease"], "Synthetic syndrome one (OMIM:100001)");
+    assert_eq!(top[1]["disease"], ".");
+    let other = gene_json(
+        "GENEA",
+        &[("AUTOSOMAL_DOMINANT", &[("1", "OMIM:5", "Five")])],
+    );
+    for (json, want) in [
+        ("", "GENEA (AD)"),
+        (other.as_str(), "OMIM:100001"),
+        ("{\"geneSymbol\": \"GENEA\"", "line 1 is not JSON"),
+    ] {
+        let (code, err) = report_with(&d, &table, Some(json));
+        assert!(code == 1 && err.contains(want), "{want}: {code} {err}");
+    }
 }
 
 /// The analysis keeps variants whatever their predicted damage
