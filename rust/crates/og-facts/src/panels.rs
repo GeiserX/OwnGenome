@@ -3,10 +3,11 @@
 //! sensitive gene spans, the GRCh38 refget identifiers, the APOE sites, the
 //! two LPA sites of the traits panel and the site of each one-site PGx gene.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use og_summary::collect::acmg::{Phenotype, phenotypes};
+use og_summary::collect::sections::read_catalog;
 
 /// OwnHealth pads every gene span by this many bases on each side
 /// (`SPAN_PAD_BP` of its `sensitive.rs`).
@@ -76,6 +77,10 @@ pub struct Panels {
     /// GRCh38's pseudoautosomal regions (`assets/par_grch38.bed`), where a
     /// male has two copies of chrX and chrY as on an autosome.
     pub par: og_intervals::sets::Sets,
+    /// The genes of `assets/callability_genes.tsv`, the only ones step 16b
+    /// checks one by one. Empty when the catalogue cannot be read, so no
+    /// gene is taken as checked.
+    pub callability: HashSet<String>,
 }
 
 /// The PGx genes PharmCAT calls from one site, GRCh38 (PharmCAT's allele
@@ -143,6 +148,11 @@ impl Panels {
         p.acmg_phenotypes = assets
             .to_str()
             .and_then(|path| phenotypes(path).ok())
+            .unwrap_or_default();
+        p.callability = assets
+            .to_str()
+            .and_then(|path| read_catalog(path).ok())
+            .map(|rows| rows.into_iter().map(|r| r.gene).collect())
             .unwrap_or_default();
         let f = oh.join("cpic_genes.tsv");
         for r in rows(&f)? {

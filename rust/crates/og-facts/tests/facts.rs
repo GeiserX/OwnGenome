@@ -1058,6 +1058,55 @@ fn a_gene_is_assessed_only_with_evidence_that_it_was_read() {
     assert!(st(brca1, &["note"]).contains("mean depth"), "{brca1:?}");
     let (b, _) = run("read", &full_sections());
     assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
+    // TP53 is not in assets/callability_genes.tsv: step 16b never checked
+    // it, only the mean depth stands for it, and its row says so.
+    let tp53 = coverage(&b, "TP53")[0];
+    assert_eq!(st(tp53, &["state"]), "assessed");
+    let limit = "not necessarily read well";
+    assert!(st(tp53, &["note"]).contains(limit), "{tp53:?}");
+    // A gene with a PGx side keeps the limit: on both lists with its call
+    // (CACNA1S) or without one (RYR1).
+    for gene in ["CACNA1S", "RYR1"] {
+        let row = coverage(&b, gene)[0];
+        assert!(st(row, &["note"]).contains(limit), "{gene}: {row:?}");
+    }
+    // PTEN is in the catalogue and step 16b did not list it as unread.
+    let pten = coverage(&b, "PTEN")[0];
+    assert_eq!(
+        (st(pten, &["state"]), st(pten, &["note"])),
+        ("assessed", "")
+    );
+}
+
+/// The report's QC caveat (og-render's COVERAGE_NOTE), as its source holds it.
+fn coverage_note() -> String {
+    let src = std::fs::read_to_string(repo().join("rust/crates/og-render/src/notes.rs")).unwrap();
+    let start = src.find("pub const COVERAGE_NOTE: &str = \"").unwrap();
+    let body = &src[start..];
+    let body = &body[body.find('"').unwrap() + 1..];
+    let body = &body[..body.find("\";").unwrap()];
+    // A backslash at a line end drops the newline and the next line's indent.
+    body.split("\\\n")
+        .map(str::trim_start)
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+#[test]
+fn a_gene_off_the_callability_catalogue_carries_the_reports_coverage_scope() {
+    let (b, _) = run("read-scope", &full_sections());
+    let note = st(coverage(&b, "TP53")[0], &["note"]).to_owned();
+    let report = coverage_note();
+    for part in [
+        "checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are not checked one by one",
+        "not necessarily read well",
+    ] {
+        assert!(
+            report.contains(part),
+            "COVERAGE_NOTE lost {part:?}: {report}"
+        );
+        assert!(note.contains(part), "the TP53 row lost {part:?}: {note}");
+    }
 }
 
 #[test]
@@ -2474,14 +2523,20 @@ fn a_carrier_or_unread_gene_with_a_pgx_call_is_partly_assessed() {
         note.contains("PGx call") && note.contains("41.0%"),
         "{note}"
     );
-    // Read at full depth, VKORC1 is assessed, and CFTR's row names only the
-    // hit the file left out.
+    // Read at full depth, VKORC1 is assessed. CFTR's row names the hit the
+    // file left out, and that only its PGx sites were checked one by one.
     let (b, _) = run(
         "carrier-pgx-read",
         &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{cftr}"), 1),
     );
     assert_eq!(st(coverage(&b, "VKORC1")[0], &["state"]), "assessed");
-    assert!(!st(coverage(&b, "CFTR")[0], &["note"]).contains("PGx call"));
+    let note = st(coverage(&b, "CFTR")[0], &["note"]);
+    assert!(
+        note.contains("was left out of this file")
+            && note.contains("the rest of the gene is assessed on mean depth only")
+            && !note.contains("PGx call only"),
+        "{note}"
+    );
 }
 
 #[test]
