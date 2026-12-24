@@ -14,6 +14,7 @@ const TABLE: &str = "# a table\n\
     id\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\n\
     raw\tsetup\t13\tdownloads/raw.tar.gz\t\thttps://h/raw.tar.gz\t\t\t\t\traw.done\n\
     fam\tsetup\t43\tdownloads/f/{part}.gz\t1..2\thttps://h/{part}.gz\t\t\t\t\tf{part}.done\n\
+    dir\tsetup\t43\tdownloads/dir/\t\t-\t\t\t\t\tdir.done\n\
     inst\tsetup\t33\treference/inst.vcf.gz\t\thttps://h/inst.vcf.gz\t\t\t\t\t-\n";
 
 /// The kept downloads of the table, and two files prune must never touch.
@@ -183,6 +184,134 @@ fn setup_without_kept_downloads_still_deletes_with_no_question() {
         String::from_utf8(out).unwrap(),
         format!("  Deleted the raw download {name} (SETUP_KEEP_DOWNLOADS=false).\n")
     );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A terminal whose person answers yes after CHANGE has run, as a fetch in
+/// another shell would while the question is open.
+struct YesAfter<F: FnMut()>(F);
+
+impl<F: FnMut()> std::io::Read for YesAfter<F> {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl<F: FnMut()> std::io::BufRead for YesAfter<F> {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        Ok(&[])
+    }
+    fn consume(&mut self, _: usize) {}
+    fn read_line(&mut self, buf: &mut String) -> std::io::Result<usize> {
+        (self.0)();
+        buf.push_str("y\n");
+        Ok(2)
+    }
+}
+
+/// The lock a fetch of downloads/raw.tar.gz holds.
+fn fetch_lock(d: &Path) -> fs::File {
+    let f = fs::File::create(d.join("g/downloads/.raw.tar.gz.lock")).unwrap();
+    f.lock().unwrap();
+    f
+}
+
+#[test]
+fn a_file_a_fetch_changed_while_prune_asked_stays_and_so_does_the_rest() {
+    // The size stays 4 bytes in each case, so the size alone cannot tell.
+    type Change = fn(&Path);
+    let cases: [(&str, Change, &str); 3] = [
+        (
+            "replaced",
+            |part| {
+                let new = part.with_file_name("new");
+                fs::write(&new, b"more").unwrap();
+                fs::rename(&new, part).unwrap();
+            },
+            "raw.tar.gz.part changed after it was listed",
+        ),
+        (
+            "resumed",
+            |part| {
+                fs::write(part, b"more").unwrap();
+                let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+                let f = fs::File::options().write(true).open(part).unwrap();
+                f.set_modified(later).unwrap();
+            },
+            "raw.tar.gz.part changed after it was listed",
+        ),
+        (
+            "finished",
+            |part| fs::remove_file(part).unwrap(),
+            "raw.tar.gz.part is gone since it was listed",
+        ),
+    ];
+    for (name, change, want) in cases {
+        let (d, ctx) = setup(name);
+        let part = d.join("g/downloads/raw.tar.gz.part");
+        let mut input = YesAfter(|| change(&part));
+        let (code, out, err) = prune(&ctx, false, Ask::Terminal(&mut input));
+        assert_eq!(code, 1, "{name}: {err}");
+        assert!(err.contains(want), "{name}: {err}");
+        assert!(err.ends_with("; nothing was removed\n"), "{name}: {err}");
+        assert!(!out.contains("\nremoved "), "{name}: {out}");
+        let kept = left(&d, &KEPT);
+        assert_eq!(kept.len(), if name == "finished" { 2 } else { 3 }, "{name}");
+        let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[test]
+fn a_running_fetch_stops_prune_with_or_without_the_question() {
+    for yes in [false, true] {
+        let (d, ctx) = setup("busy");
+        let mut held = None;
+        let mut input = YesAfter(|| held = Some(fetch_lock(&d)));
+        let (code, _, err) = if yes {
+            let _held = fetch_lock(&d);
+            prune(&ctx, false, Ask::Yes)
+        } else {
+            prune(&ctx, false, Ask::Terminal(&mut input))
+        };
+        assert_eq!(code, 1, "yes={yes}: {err}");
+        assert!(
+            err.contains("another setup is downloading")
+                && err.contains("downloads/raw.tar.gz now")
+                && err.ends_with("; nothing was removed\n"),
+            "yes={yes}: {err}"
+        );
+        assert_eq!(left(&d, &KEPT), KEPT, "yes={yes}");
+        drop(held);
+        // Once the fetch has ended, prune works again.
+        let (code, _, err) = prune(&ctx, false, Ask::Yes);
+        assert_eq!(code, 0, "yes={yes}: {err}");
+        assert!(left(&d, &KEPT).is_empty(), "yes={yes}");
+        let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[test]
+fn a_folder_rows_files_go_under_their_download_and_its_locks_stay() {
+    let files = ["a.gz", "b.gz.part", "b.gz.checksum"];
+    let (d, ctx) = setup("folder");
+    let dir = d.join("g/downloads/dir");
+    fs::create_dir_all(&dir).unwrap();
+    for f in files {
+        fs::write(dir.join(f), b"data").unwrap();
+    }
+    // A fetch of b.gz guards its .part and .checksum too.
+    let held = fs::File::create(dir.join(".b.gz.lock")).unwrap();
+    held.lock().unwrap();
+    let (code, out, err) = prune(&ctx, false, Ask::Yes);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("downloads/dir/b.gz now"), "{err}");
+    assert!(!out.contains(".lock"), "{out}");
+    assert!(files.iter().all(|f| dir.join(f).exists()));
+    drop(held);
+    let (code, _, err) = prune(&ctx, false, Ask::Yes);
+    assert_eq!(code, 0, "{err}");
+    assert!(files.iter().all(|f| !dir.join(f).exists()));
+    assert!(dir.join(".b.gz.lock").exists());
     let _ = fs::remove_dir_all(&d);
 }
 

@@ -1699,7 +1699,7 @@ fn prune_removes_only_downloads() {
     let t = og_setup::prune::targets(&c, &rows).unwrap();
     let names: Vec<String> = t
         .iter()
-        .map(|(p, _)| p.strip_prefix(&g).unwrap().display().to_string())
+        .map(|x| x.path.strip_prefix(&g).unwrap().display().to_string())
         .collect();
     assert_eq!(
         names,
