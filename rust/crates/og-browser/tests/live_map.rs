@@ -425,6 +425,10 @@ const MAP_JS: &str = r#"JSON.stringify((function () {
     hash: location.hash };
 }()))"#;
 
+/// How long a poll waits for the camera to settle. The camera moves a bounded step per frame, so
+/// slow frames on a busy machine stretch its usual 0.6 s.
+const SETTLE_MS: u64 = 6000;
+
 const MAP_READY: &str = "document.documentElement.dataset.pgpResults && (function () { var f = document.getElementById('genome-map'); \
     return f && /^(drawn|failed|nodecompress)$/.test(f.dataset.pgpMap || '') \
     && (f.dataset.pgpMap !== 'drawn' || !!f.dataset.level); }())";
@@ -694,7 +698,7 @@ impl Demo {
             bad.push(format!("genome: {}", show(&g)));
         }
         self.click_canvas(200.0, f64::from(9 + 2 * 22 + 11));
-        let c = self.map_when("f.dataset.chrom === 'chr3'", 1500);
+        let c = self.map_when("f.dataset.chrom === 'chr3'", SETTLE_MS);
         if !(st(get(&c, "level")) == "chromosome"
             && st(get(&c, "chrom")) == "chr3"
             && st(get(&c, "hash")) == "#chr3")
@@ -707,7 +711,7 @@ impl Demo {
             ));
         }
         self.map_key("Escape", true);
-        let c = self.map_when("f.dataset.level === 'genome'", 1500);
+        let c = self.map_when("f.dataset.level === 'genome'", SETTLE_MS);
         if st(get(&c, "level")) != "genome" || st(get(&c, "hash")) != "#genome" {
             bad.push(format!(
                 "Esc: {} {}",
@@ -740,7 +744,7 @@ impl Demo {
             }
         }
         self.ev("location.hash = '#genome'; true");
-        let c = self.map_when("f.dataset.level === 'genome'", 1500);
+        let c = self.map_when("f.dataset.level === 'genome'", SETTLE_MS);
         if st(get(&c, "level")) != "genome" {
             bad.push(format!("#genome after a place: {}", st(get(&c, "level"))));
         }
@@ -754,6 +758,41 @@ impl Demo {
                 st(get(&c, "toast")),
                 st(get(&c, "level"))
             ));
+        }
+        bad
+    }
+
+    /// Keys pressed in one task, before the camera draws a frame, act on where the map is going:
+    /// Esc on a chromosome still opening goes back to the genome, each Esc steps out one more
+    /// level, and `]` steps to the next chromosome.
+    fn key_problems(&mut self) -> Vec<String> {
+        let mut bad = vec![];
+        for (start, keys, level, hash) in [
+            ("", &["Enter", "Escape"][..], "genome", "#genome"),
+            ("", &["Enter", "0"], "genome", "#genome"),
+            ("", &["]", "]"], "chromosome", "#chr2"),
+            (
+                "#chr11:5.150-5.350M",
+                &["Escape", "Escape", "Escape"],
+                "genome",
+                "#genome",
+            ),
+        ] {
+            self.map_page(S, start);
+            let list: Vec<String> = keys.iter().map(|k| js_str(k)).collect();
+            self.ev(&format!(
+                "[{}].forEach(function (k) {{ document.querySelector('.gm-canvas').dispatchEvent(\
+                 new KeyboardEvent('keydown', {{key: k, bubbles: true}})); }}); true",
+                list.join(",")
+            ));
+            let c = self.map_now();
+            if st(get(&c, "level")) != level || st(get(&c, "hash")) != hash {
+                bad.push(format!(
+                    "{keys:?} at once from {start:?}: {} {}, want {level} {hash}",
+                    st(get(&c, "level")),
+                    st(get(&c, "hash"))
+                ));
+            }
         }
         bad
     }
@@ -1034,7 +1073,7 @@ impl Demo {
         let mut steps = vec![];
         for level in ["region", "chromosome", "genome"] {
             self.map_key("Escape", true);
-            let c = self.map_when(&format!("f.dataset.level === '{level}'"), 1500);
+            let c = self.map_when(&format!("f.dataset.level === '{level}'"), SETTLE_MS);
             steps.push(st(get(&c, "level")));
         }
         if steps != ["region", "chromosome", "genome"] {
@@ -1045,7 +1084,7 @@ impl Demo {
             self.ev(&format!(
                 "document.querySelector('.gm-gauge [data-stop={stop}]').click(); true"
             ));
-            let c = self.map_when(&format!("f.dataset.level === '{stop}'"), 1500);
+            let c = self.map_when(&format!("f.dataset.level === '{stop}'"), SETTLE_MS);
             if st(get(&c, "level")) != stop {
                 bad.push(format!(
                     "the {stop} stop from the genome: level {}",
@@ -1055,9 +1094,9 @@ impl Demo {
         }
         self.map_page(S, "#chr11:100.0-120.0M");
         self.map_key("+", true);
-        let z = self.map_when("f.dataset.view === 'chr11:105.0-115.0M'", 1500);
+        let z = self.map_when("f.dataset.view === 'chr11:105.0-115.0M'", SETTLE_MS);
         self.map_key("ArrowRight", true);
-        let r = self.map_when("f.dataset.view === 'chr11:106.0-116.0M'", 1500);
+        let r = self.map_when("f.dataset.view === 'chr11:106.0-116.0M'", SETTLE_MS);
         if st(get(&z, "view")) != "chr11:105.0-115.0M"
             || st(get(&r, "view")) != "chr11:106.0-116.0M"
         {
@@ -1126,7 +1165,7 @@ impl Demo {
                 continue;
             }
             self.enter_find();
-            let c = self.map_when(&format!("f.dataset.chrom === '{chrom}'"), 1500);
+            let c = self.map_when(&format!("f.dataset.chrom === '{chrom}'"), SETTLE_MS);
             let n = self.near();
             if st(get(&c, "chrom")) != chrom || !lv.contains(&st(get(&c, "level")).as_str()) {
                 bad.push(format!(
@@ -1504,6 +1543,29 @@ fn map_levels_search_and_veil() {
         );
     }
     d.viewport(1440, 900, 1);
+    d.r.done();
+}
+
+/// The map's keys while its camera still moves.
+#[test]
+fn map_keys_follow_where_the_map_is_going() {
+    let Some(mut d) = Demo::new("map-keys") else {
+        return;
+    };
+    let mjs = d.site.join("assets/map.js");
+    let bad = d.key_problems();
+    d.r.check("map: keys pressed while the camera still moves act on where it is going: Esc on a chromosome still opening goes back to the genome", bad);
+    {
+        let _p = plant(
+            &mjs,
+            &[(
+                "var open = levelOf(tgt) !== 'genome', span",
+                "var open = level() !== 'genome', span",
+            )],
+        );
+        let bad = d.key_problems();
+        d.r.control("map.js whose keys look at where the camera is now", bad);
+    }
     d.r.done();
 }
 
