@@ -994,8 +994,9 @@ jobs:
             mkdir -p "${G}/${s}/aligned" "${G}/${s}/indexcov"
             slice "$url" "$s"
             # A chrY slice has no autosomes for indexcov to read the sex from:
-            # the men are men in the 1000 Genomes panel, so the row says male.
-            printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\n' \
+            # the men are men in the 1000 Genomes panel, so the row holds a man's
+            # copy numbers and a whole genome's bin counts.
+            printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\t18602\t9291\t3053\t156808\n' \
               "$s" "$s" > "${G}/${s}/indexcov/indexcov-indexcov.ped"
             scripts/37-y-haplogroup.sh "$s"
             O="${G}/${s}/y_haplogroup"

@@ -9,7 +9,8 @@
 # pileup in a second one), and Yleaf's own command line reads it (-rp, reuse
 # the pileup). Runs only when step 16 (indexcov) infers male from
 # the reads: the sex comes from indexcov/indexcov-indexcov.ped, not from an
-# argument. A female sample, or one with no Y to read, is skipped with one line.
+# argument. Any other sample (female, or copy numbers that fit neither one X and
+# one Y nor two X and no Y) is skipped with one line that says why.
 #
 # Output: y_haplogroup/<sample>_y_haplogroup.txt, Yleaf's prediction table
 # (Hg, Hg_marker, Total_reads, Valid_markers, QC-score). Hg NA means too few
@@ -63,9 +64,10 @@ earlier_aside() {
   set_previous_aside "$OUT" "${OUTDIR}/${SAMPLE}_y_tree.txt" "${OUTDIR}/${SAMPLE}_y_tree_path.tsv" "${OUTDIR}/${SAMPLE}_y_private_snps.tsv" \
     || { echo "ERROR: an earlier result is still in ${OUTDIR}; the reports would show it as current. Move it away." >&2; return 1; }
 }
-SEX=$(indexcov_sex "$PED" "$SAMPLE") || { earlier_aside; exit 1; }
+SEX_ROW=$(indexcov_sex "$PED" "$SAMPLE" "$YLEAF_IMAGE") || { earlier_aside; exit 1; }
+IFS=$'\t' read -r SEX CN_X CN_Y _ WHY <<<"$SEX_ROW"
 if [ "$SEX" != male ]; then
-  echo "Step 37 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}); a Y haplogroup needs a Y chromosome."
+  echo "Step 37 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}: CNchrX ${CN_X}, CNchrY ${CN_Y}; ${WHY}). It runs for a sample with one chrX and a chrY."
   earlier_aside || exit 1
   exit 0
 fi

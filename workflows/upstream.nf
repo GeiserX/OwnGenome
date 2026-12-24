@@ -8,9 +8,10 @@
 
     Every BAM, also the one of a VCF+BAM row, then goes through INDEXCOV,
     and nothing downstream sees a BAM before its sex check passed: a sample
-    whose declared sex disagrees with the sex indexcov infers stops the run
-    here (--sex_check warn logs it and goes on), before DeepVariant or
-    ExpansionHunter use the declared sex. An exome (--model_type WES) skips
+    whose chrX and chrY copy numbers do not fit the declared sex stops the
+    run here (--sex_check warn logs it and goes on), before DeepVariant or
+    ExpansionHunter use the declared sex. A BAM that is not a whole genome (a
+    slice) goes on with a warning that its sex is not checked. An exome (--model_type WES) skips
     INDEXCOV: indexcov reads depth along the whole genome from the BAM index,
     and an exome has none outside its capture. Its sex check is somalier's,
     from the reads (sample_qc, which main.nf requires with WES), in
@@ -90,9 +91,11 @@ workflow UPSTREAM {
             def fields   = tsv.text.readLines()[1].split('\t')
             def inferred = fields[0]
             def cn       = "CNchrX=${fields[1]}, CNchrY=${fields[2]}"
-            if (meta.sex && inferred != meta.sex) {
+            if (meta.sex && fields[3] == 'no') {
+                log.warn "Sample '${meta.id}': the declared sex ${meta.sex} is not checked: indexcov infers ${inferred} (${cn}): ${fields[4]}."
+            } else if (meta.sex && inferred != meta.sex) {
                 def msg = "Sample '${meta.id}': the samplesheet says sex ${meta.sex}, but indexcov infers ${inferred} " +
-                          "from the BAM index (${cn}). Either the sample is not the one you think, the declared sex " +
+                          "from the BAM index (${cn}): ${fields[4]}. Either the sample is not the one you think, the declared sex " +
                           "is wrong, or the chromosomes really differ from the declared sex: a sex-chromosome " +
                           "aneuploidy, or a 46,XY or 46,XX difference of sex development. If the sample and the " +
                           "samplesheet are right, discuss it with a clinician; a karyotype confirms it. DeepVariant's " +
@@ -103,7 +106,7 @@ workflow UPSTREAM {
                     error "${msg} If the sex column is wrong, correct it; if not, rerun with --sex_check warn to go on with the declared sex."
                 }
             } else {
-                log.info "Sample '${meta.id}': indexcov infers ${inferred} (${cn}); declared ${meta.sex ?: 'nothing'}."
+                log.info "Sample '${meta.id}': indexcov infers ${inferred} (${cn}: ${fields[4]}); declared ${meta.sex ?: 'nothing'}."
             }
             [meta.id, inferred]
         }

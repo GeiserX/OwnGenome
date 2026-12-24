@@ -11,9 +11,9 @@
 # nextflow-from-fastq-1-bash ran the bash steps under; the E2E workflow
 # compares the two with scripts/ci/parity-diff.sh.
 #
-# --sex_check warn: on the fixture's slices indexcov reads HG002 (male) as
-# female (CNchrX and CNchrY near 2, see case 34), so the declared sex would
-# stop the run. Case nextflow-from-fastq-3-sexcheck checks that stop.
+# The fixture's slices are not a whole genome, so indexcov infers no sex (case
+# 34) and the run warns that the declared one is not checked. Case
+# nextflow-from-fastq-3-sexcheck checks the stop on copy numbers that disagree.
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -131,8 +131,8 @@ check_eq "trimmed reads published (they stay in the work directory)" \
 
 # --- sex check ---------------------------------------------------------------------------
 check "INDEXCOV wrote the sex check" nonempty "${R}/${P}_sex_check.tsv"
-check "the run warns that declared and inferred sex differ, with both" \
-  has "says sex male, but indexcov infers (female|unknown) from the BAM index \\(CNchrX=" "$(cat "$STEP_LOG")"
+check "the run warns that the declared sex is not checked, with the copy numbers" \
+  has "the declared sex male is not checked: indexcov infers unknown \\(CNchrX=" "$(cat "$STEP_LOG")"
 
 # --- calling -------------------------------------------------------------------------------
 VCF="${R}/vcf/${P}.vcf.gz"

@@ -12,8 +12,8 @@
 #   - versions.yml has one line per tool, also for the version probes;
 #   - SURVIVOR's consensus of the Manta and Delly calls has records, each
 #     with SUPP 2; Yleaf read the chrY markers and wrote one prediction row.
-# HG002 is male, so the samplesheet says so; indexcov reads the slices as
-# female (case 34), hence --sex_check warn. Then the bash steps 22 and 37 run
+# HG002 is male, so the samplesheet says so; indexcov cannot read a sex from
+# the slices (case 34), so the run warns that it is not checked. Then the bash steps 22 and 37 run
 # on the same calls and BAM in a GENOME_DIR of their own (step 37 reads the
 # sex from a male indexcov .ped there), and the E2E workflow compares
 # sv_merged/ and y_haplogroup/ with scripts/ci/parity-diff.sh.
@@ -163,7 +163,7 @@ cat "$YT" 2>/dev/null
 check_eq "Yleaf's table has a header and one sample row" "$(grep -c . "$YT" 2>/dev/null || true)" 2
 check_ge "Y markers Yleaf read (the stub writes 0)" \
   "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} NR == 2 {print $c["Valid_markers"]}' "$YT" 2>/dev/null)" 1
-check "the declared sex goes on with a warning" has "indexcov infers .* --sex_check warn is set: going on with male" "$(cat "$STEP_LOG" "${CASE_TMP}/.nextflow.log" 2>/dev/null)"
+check "the declared sex goes on with a warning" has "the declared sex male is not checked: indexcov infers unknown .*not a whole genome" "$(cat "$STEP_LOG" "${CASE_TMP}/.nextflow.log" 2>/dev/null)"
 
 # --- HTML_REPORT on the outputs of this run ---------------------------------------------------
 # Each output goes through one case arm of modules/local/html_report/main.nf
@@ -198,7 +198,7 @@ check "the Steps Not Run list names none of the SV callers" \
 # --- The bash steps 22 and 37 on the same calls and BAM, for parity-diff --------------------
 # A GENOME_DIR of hard links: the reference, Yleaf's tables, step 04's Manta
 # calls, step 19's Delly calls, the BAM and a male indexcov .ped (step 37
-# reads the sex from it; the sample's own .ped says female).
+# reads the sex from it; the slices' own .ped gives none).
 B="${E2E_WORK}/genome-hardening"
 rm -rf "$B"
 mkdir -p "${B}/reference" "${B}/${SAMPLE}/aligned" "${B}/${SAMPLE}/indexcov" \
@@ -209,7 +209,7 @@ ln -fL "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${G}/${SAMPLE}/aligned/${S
 ln -fL "${G}/${SAMPLE}/manta/results/variants/diploidSV.vcf.gz" "${G}/${SAMPLE}/manta/results/variants/diploidSV.vcf.gz.tbi" \
   "${B}/${SAMPLE}/manta/results/variants/"
 ln -fL "${G}/${SAMPLE}/delly/${SAMPLE}_sv.vcf.gz" "${G}/${SAMPLE}/delly/${SAMPLE}_sv.vcf.gz.tbi" "${B}/${SAMPLE}/delly/"
-printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\n' \
+printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\t18602\t9291\t3053\t156808\n' \
   "$SAMPLE" "$SAMPLE" > "${B}/${SAMPLE}/indexcov/indexcov-indexcov.ped"
 for step in 22-survivor-merge.sh 37-y-haplogroup.sh; do
   echo "+ GENOME_DIR=${B} scripts/${step} ${SAMPLE}"

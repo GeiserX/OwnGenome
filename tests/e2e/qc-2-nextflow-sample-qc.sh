@@ -3,12 +3,12 @@
 # SAMPLE_QC) on the VCF+BAM row of cases 20 and 21, with the sites case qc-1
 # wrote (somalier's on the fixture's contigs, plus the slice's own chrX
 # calls) and the panel qc-1 cut to those contigs:
-#   - declared female: INDEXCOV reads the slices as female (case 34) and lets
-#     the row through, but somalier finds HG002 male from the reads and stops
+#   - declared female: INDEXCOV reads no sex from the slices (case 34) and lets
+#     the row through with a warning, but somalier finds HG002 male from the reads and stops
 #     the run, naming both sexes; the report is never written; somalier's own
 #     table holds the samplesheet's female as the pedigree's sex, in the
 #     sample's own qc/somalier (one sample: no shared somalier/ folder);
-#   - declared male with --sex_check warn (for INDEXCOV's reading): the run
+#   - declared male with --sex_check warn: the run
 #     ends, and the report, rendered by og report render, shows somalier's
 #     sex, FREEMIX and the ROH and haplogroup cards, with the numbers of the
 #     summary it was rendered from. The same BAM is given a second time under
@@ -17,7 +17,7 @@
 #     runs too (the bundle case nextflow-hardening-2-nf cloned), with
 #     PharmCAT and the CPIC lookup, and the report fills the pypgx section,
 #     the PharmCAT vs pypgx comparison (CPIC_LOOKUP's table) and the indexcov
-#     sex check (INDEXCOV's folder), with the sex INDEXCOV's own table holds.
+#     sex check (INDEXCOV's folder), with the sex goleft wrote in its .ped.
 #     With two rows SOMALIER_RELATE_COHORT's tables (both rows, every pair)
 #     go to the shared somalier/ folder and each row keeps its own in its
 #     qc/somalier; MultiQC writes each sample's report in its folder and one
@@ -73,7 +73,7 @@ nf_run female female
 check "declared female: the run stops (exit ${RC})" test "$RC" -ne 0
 check "the message names the sample and both sexes" \
   has "Sample '${SAMPLE}': the samplesheet says sex female, but somalier infers male from the reads" "$(cat "$LOG")"
-check "INDEXCOV let the row through first" has "Sample '${SAMPLE}': indexcov infers female" "$(cat "$LOG")"
+check "INDEXCOV let the row through first" has "Sample '${SAMPLE}': the declared sex female is not checked: indexcov infers unknown" "$(cat "$LOG")"
 check "the message says how to go on" has 'rerun with --sex_check warn' "$(cat "$LOG")"
 check_eq "declared female: SAMPLE_QC tasks" "$(ran SAMPLE_QC)" 1
 check_eq "declared female: no HTML_REPORT task" "$(ran HTML_REPORT)" 0
@@ -168,13 +168,14 @@ check_eq "pypgx ran: its section is filled" "$(section "$JSON" pypgx)" ok
 check "the Steps Not Run list does not name pypgx" lacks '<li>pypgx( \([^)]*\))?</li>' "$(cat "$HTML" 2>/dev/null)"
 
 # The indexcov sex check: HTML_REPORT gets INDEXCOV's folder from UPSTREAM.
-# The report must show the sex INDEXCOV's own table holds, not "not available".
-IXS=$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} {print $c["inferred_sex"]}' \
-  "${R}/${SAMPLE}_sex_check.tsv" 2>/dev/null)
-echo "INDEXCOV infers: ${IXS:-nothing}"
-check "INDEXCOV published its sex check" test -n "$IXS"
+# The report must show the sex of goleft's .ped there, not "not available".
+check_eq "INDEXCOV published its sex check: unknown and not assessed on the slices" \
+  "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} {print $c["inferred_sex"], $c["assessed"]}' \
+    "${R}/${SAMPLE}_sex_check.tsv" 2>/dev/null)" "unknown no"
+IXS=$(awk -F'\t' 'NR == 1 {sub(/^#/, ""); for (i = 1; i <= NF; i++) c[$i] = i; next}
+  {s = $c["sex"]; print (s == 1 ? "male" : s == 2 ? "female" : "unknown")}' "${R}/indexcov/indexcov-indexcov.ped" 2>/dev/null)
 check_eq "the summary.json section sex_check is ok" "$(section "$JSON" sex_check)" ok
-check "the QC card shows the sex INDEXCOV inferred (${IXS:-none})" \
+check "the QC card shows the sex of goleft's .ped (${IXS:-none})" \
   has "Inferred sex \\(indexcov\\)</span><span class=\"value\"><span class=\"badge badge-(green|red)\">${IXS:-none}<" "$(cat "$HTML" 2>/dev/null)"
 
 # The PharmCAT vs pypgx comparison: HTML_REPORT gets CPIC_LOOKUP's table

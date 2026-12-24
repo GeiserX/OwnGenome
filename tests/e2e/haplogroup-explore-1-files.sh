@@ -68,13 +68,15 @@ check "control: the FASTA with the BAM is not" lacks 'reference_filled' "$(head 
 rm -rf "${G:?}/${NB}"
 
 # --- 2. the chrY BAM -----------------------------------------------------------------------
-PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY'
+PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in'
 copy() {  # copy NAME SEX_CODE: a copy of the sample with an indexcov .ped of that sex
   local t=$1
   mkdir -p "${G}/${t}/aligned" "${G}/${t}/indexcov"
   ln -f "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${G}/${t}/aligned/${t}_sorted.bam"
   ln -f "${G}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${G}/${t}/aligned/${t}_sorted.bam.bai"
-  printf '%s\n%s\t%s\t-9\t-9\t%s\t-9\t1.0\t1.0\n' "$PED_HEAD" "$t" "$t" "$2" > "${G}/${t}/indexcov/indexcov-indexcov.ped"
+  local cn='1.0\t1.0'
+  [ "$2" = 1 ] || cn='2.0\t0.0'
+  printf '%s\n%s\t%s\t-9\t-9\t%s\t-9\t%b\t18602\t9291\t3053\t156808\n' "$PED_HEAD" "$t" "$t" "$2" "$cn" > "${G}/${t}/indexcov/indexcov-indexcov.ped"
 }
 # other_contigs BAM: reads mapped to a contig other than chrY (idxstats, through the index)
 other_contigs() { sam idxstats "$1" 2>/dev/null | awk -F'\t' '$1 != "chrY" { n += $3 } END { print n + 0 }'; }

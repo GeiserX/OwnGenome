@@ -12,8 +12,8 @@
 # read-length).
 # The same commands as the Y_STR Nextflow process.
 # Runs only when step 16 (indexcov) infers male from the reads: the sex comes
-# from indexcov/indexcov-indexcov.ped, as for step 37. A female sample, or one
-# with no Y to read, is skipped with one line.
+# from indexcov/indexcov-indexcov.ped, as for step 37. Any other sample is
+# skipped with one line that says why.
 #
 # Output: y_str/<sample>_y_str.tsv     one row per marker: count, confidence, reads, note
 #         y_str/<sample>_y_str.csv     marker,value,confidence,scale in FamilyTreeDNA's order
@@ -49,9 +49,10 @@ earlier_aside() {
   results_aside "${RESULTS[@]}" \
     || { echo "ERROR: an earlier result is still in ${OUTDIR}; the reports would show it as current. Move it away." >&2; return 1; }
 }
-SEX=$(indexcov_sex "$PED" "$SAMPLE") || { earlier_aside; exit 1; }
+SEX_ROW=$(indexcov_sex "$PED" "$SAMPLE" "$HIPSTR_IMAGE") || { earlier_aside; exit 1; }
+IFS=$'\t' read -r SEX CN_X CN_Y _ WHY <<<"$SEX_ROW"
 if [ "$SEX" != male ]; then
-  echo "Step 45 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}); Y-STRs need a Y chromosome."
+  echo "Step 45 skipped: indexcov infers ${SEX} from the reads (${PED#"$S"/}: CNchrX ${CN_X}, CNchrY ${CN_Y}; ${WHY}). It runs for a sample with one chrX and a chrY."
   earlier_aside || exit 1
   exit 0
 fi

@@ -20,8 +20,8 @@
 #     partner's HTML report has the card. somalier gets 20 sites, so the pair
 #     is "not checked" rather than measured. HG002's row also gives his BAM
 #     and --tools leaves out the opt-in sample_qc, as the default does: the pipeline's
-#     INDEXCOV and step 39 (base case 34's .ped) read the same sex check, which
-#     on the fixture's slices reads him female, so both leave his X-linked
+#     INDEXCOV and step 39 (base case 34's .ped) read the same .ped, whose sex
+#     column says female on the fixture's slices, so both leave his X-linked
 #     lines unresolved and the parity covers that check (red without it: the
 #     pipeline says his sex was not checked).
 #   - a stub run with partners and without clinvar in --tools schedules no
@@ -220,7 +220,7 @@ SHEET="${CASE_TMP}/samplesheet.csv"
 } > "$SHEET"
 OUT="${CASE_TMP}/nf-out"
 rm -rf "$OUT"
-# --sex_check warn: indexcov reads HG002 female on the slices (case 34), which would stop the run
+# indexcov reads no sex from the slices (case 34), so HG002's declared sex is not checked
 echo "+ nextflow run main.nf --pedigree (HG002 and PARTNER) --tools clinvar,html_report --sex_check warn"
 ( cd "$CASE_TMP" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${E2E_WORK}/nf-work-couple" \
     --input "$SHEET" --reference "${C}/reference/${REF_NAME}.fasta" --tools clinvar,html_report \

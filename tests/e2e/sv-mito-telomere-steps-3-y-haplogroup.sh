@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Step 37 (Yleaf) reads the sex step 16 infers. On the fixture's slices
-# indexcov reads HG002 as female (case 34), so the step skips HG002 with one
+# Step 37 (Yleaf) reads the sex step 16 infers. The fixture's slices are not a
+# whole genome, so it is unknown (case 34) and the step skips HG002 with one
 # line. Two copies of the sample (the BAM hard-linked) carry an indexcov .ped
 # of a male and of a female sample: the male one runs Yleaf on the chrY slices
 # (six stretches from 2.7 to 20.7 Mb) and must write a haplogroup or say "insufficient
@@ -15,15 +15,17 @@ check_ge "Yleaf GRCh38 marker positions" \
 run_step 37-y-haplogroup.sh "$SAMPLE"
 check_step_exit 37-y-haplogroup.sh
 check "HG002 is skipped on the sex indexcov infers from the slices" \
-  has '^Step 37 skipped: indexcov infers (female|unknown) from the reads' "$(cat "$STEP_LOG")"
+  has '^Step 37 skipped: indexcov infers unknown from the reads .*not a whole genome' "$(cat "$STEP_LOG")"
 
-PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY'
+PED_HEAD=$'#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in'
 copy() {  # copy NAME SEX_CODE: a copy of the sample with an indexcov .ped of that sex
   local t=$1
   mkdir -p "${GENOME_DIR}/${t}/aligned" "${GENOME_DIR}/${t}/indexcov"
   ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${t}/aligned/${t}_sorted.bam"
   ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${t}/aligned/${t}_sorted.bam.bai"
-  printf '%s\n%s\t%s\t-9\t-9\t%s\t-9\t1.0\t1.0\n' "$PED_HEAD" "$t" "$t" "$2" > "${GENOME_DIR}/${t}/indexcov/indexcov-indexcov.ped"
+  local cn='1.0\t1.0'
+  [ "$2" = 1 ] || cn='2.0\t0.0'
+  printf '%s\n%s\t%s\t-9\t-9\t%s\t-9\t%b\t18602\t9291\t3053\t156808\n' "$PED_HEAD" "$t" "$t" "$2" "$cn" > "${GENOME_DIR}/${t}/indexcov/indexcov-indexcov.ped"
 }
 
 M="${SAMPLE}ym"

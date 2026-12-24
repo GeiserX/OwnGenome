@@ -1266,6 +1266,7 @@ dependencies = [
  "og-io",
  "og-pedigree",
  "og-pgx",
+ "og-qc",
  "og-runlog",
  "og-steps",
  "og-vcf",

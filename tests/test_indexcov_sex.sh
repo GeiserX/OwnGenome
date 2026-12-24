@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# scripts/16-indexcov.sh: inferred sex comes from the .ped 'sex' column, and a
-# declared sex that disagrees stops the step.
+# og-leg: OG_REQUIRED
+# scripts/16-indexcov.sh: the sex comes from the chrX and chrY copy numbers of
+# the .ped (og qc infer-sex), and a declared sex they do not fit stops the step.
 #
 # goleft writes "#family_id sample_id paternal_id maternal_id sex phenotype
-# CNchrX CNchrY ...". The old parser tested column 6 (phenotype, always -9), so
-# every sample was printed as female, and the declared sex was never compared.
+# CNchrX CNchrY ...". Its sex column is CNchrX rounded, so 45,X read as male and
+# 47,XXY as female, and a slice of the genome read as either.
 #
 # A fake `docker` on PATH stands in for goleft and writes a synthetic .ped, so
-# the real script runs end to end without containers.
+# the real script runs end to end without containers. It runs the step's og
+# with the host's bin/og, so the test needs og built (the og-musl job of
+# guard.yml sets OG_REQUIRED) and is skipped otherwise.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+if ! "${REPO}/bin/og" version > /dev/null 2>&1; then
+  if [ -n "${OG_REQUIRED:-}" ]; then echo "FAIL: og is not built (scripts/setup.sh --og)"; exit 1; fi
+  echo "[SKIP] og is not built for this machine, and step 16 runs it (scripts/setup.sh --og): the og-musl job of guard.yml runs this test"
+  exit 0
+fi
+export REPO
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -23,6 +32,13 @@ mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 dir=""
+args=("$@")
+for i in "${!args[@]}"; do
+  if [ "${args[i]}" = /pgp-bin/og ]; then
+    args=("${args[@]:i + 1}")
+    exec "${REPO}/bin/og" "${args[@]/#\/genome\//${GENOME_DIR}/}"
+  fi
+done
 while [ $# -gt 0 ]; do
   if [ "$1" = "--directory" ]; then dir=$2; fi
   last=$1
@@ -57,16 +73,16 @@ run_case() {
 
 run_case "${HEADER}${MALE_ROW}"
 if [ "$RC" -eq 0 ] && grep -q 'Predicted sex: male' <<<"$OUT"; then
-  pass ".ped sex=1 prints male"
+  pass "one X and one Y print male"
 else
-  fail ".ped sex=1 did not print male (rc=${RC}): $(grep -i 'sex' <<<"$OUT" | tr '\n' '|')"
+  fail "one X and one Y did not print male (rc=${RC}): $(grep -i 'sex' <<<"$OUT" | tr '\n' '|')"
 fi
 
 run_case "${HEADER}${FEMALE_ROW}"
 if [ "$RC" -eq 0 ] && grep -q 'Predicted sex: female' <<<"$OUT"; then
-  pass ".ped sex=2 prints female"
+  pass "two X and no Y print female"
 else
-  fail ".ped sex=2 did not print female (rc=${RC}): $(grep -i 'sex' <<<"$OUT" | tr '\n' '|')"
+  fail "two X and no Y did not print female (rc=${RC}): $(grep -i 'sex' <<<"$OUT" | tr '\n' '|')"
 fi
 
 run_case "${HEADER}${MALE_ROW}" female
@@ -82,6 +98,35 @@ if [ "$RC" -eq 0 ] && grep -q 'Sex check: OK' <<<"$OUT"; then
 else
   fail "declared male vs inferred male: rc=${RC}"
 fi
+
+# expect NAME WANT_RC REGEX: the last run_case exited WANT_RC and its output has REGEX.
+expect() {
+  if [ "$RC" -eq "$2" ] && grep -Eq "$3" <<<"$OUT"; then pass "$1"; else fail "$1: rc=${RC}, output: $(tail -8 <<<"$OUT" | tr '\n' '|')"; fi
+}
+# row GOLEFT_SEX CNX CNY [BINS]: a .ped with those copy numbers.
+row() { printf '%s' "${HEADER}unknown\\tS1_sorted\\t-9\\t-9\\t$1\\t-9\\t$2\\t$3\\t${4:-18602\\t9291\\t3053\\t156808}\\t116.794\\t0.12\\t1\\t1\\n"; }
+# goleft's own column says male for 45,X and female for 47,XXY.
+run_case "$(row 1 1.01 0.00)" male
+expect "45,X declared male stops, as unknown" 1 'declared male, inferred unknown'
+run_case "$(row 1 1.01 0.00)" female
+expect "45,X declared female stops, as unknown" 1 'declared female, inferred unknown'
+run_case "$(row 2 1.98 0.97)" female
+expect "47,XXY declared female stops, as unknown" 1 'declared female, inferred unknown'
+run_case "$(row 2 1.98 0.97)"
+expect "47,XXY with no declared sex is only reported" 0 'Predicted sex: unknown .*47,XXY'
+run_case "$(row 1 1.00 1.95)" male
+expect "47,XYY declared male passes" 0 'Sex check: OK'
+expect "47,XYY prints the reason" 0 'Predicted sex: male \(one chrX and about two chrY: this fits 47,XYY, and only a karyotype can confirm it'
+run_case "$(row 1 1.00 1.95)" female
+expect "47,XYY declared female stops" 1 'declared female, inferred male'
+run_case "$(row 2 2.00 2.00)" male
+expect "48,XXYY declared male stops, as unknown" 1 'declared male, inferred unknown'
+run_case "$(row 2 1.00 1.00)" male
+expect "goleft's own sex column is not read" 0 'Sex check: OK'
+run_case "$(row 2 1.95 1.90 '10\t5\t0\t900')" male
+expect "a slice does not check the declared sex, and says so" 0 'WARNING: the declared sex \(male\) is not checked: the BAM is not a whole genome'
+run_case "${HEADER}${MALE_ROW}${FEMALE_ROW}" male
+expect "a .ped of two samples is refused" 1 'holds 2 samples \(S1_sorted, S1_sorted\)'
 
 mkdir -p "${GD}/S1/aligned_longread"
 : > "${GD}/S1/aligned_longread/S1_sorted.bam"

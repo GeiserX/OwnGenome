@@ -44,7 +44,7 @@ M="${SAMPLE}yt"
 mkdir -p "${GENOME_DIR}/${M}/aligned" "${GENOME_DIR}/${M}/indexcov"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${M}/aligned/${M}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${M}/aligned/${M}_sorted.bam.bai"
-printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\n' \
+printf '#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.hi\tbins.in\n%s\t%s\t-9\t-9\t1\t-9\t1.0\t1.0\t18602\t9291\t3053\t156808\n' \
   "$M" "$M" > "${GENOME_DIR}/${M}/indexcov/indexcov-indexcov.ped"
 
 run_step 37-y-haplogroup.sh "$M"

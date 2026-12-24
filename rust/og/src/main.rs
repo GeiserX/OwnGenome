@@ -96,6 +96,7 @@ Pipeline helpers (the steps run these):
   og comphet phase [args]
   og bam contigs BAM
   og bam read-length BAM
+  og qc infer-sex --indexcov PED --sample SAMPLE [--out OUT]
   og qc sex-loss --table TABLE [--regions REGIONS] [--vcf VCF]
   og qc sample [args]
   og prs format [args]
@@ -249,7 +250,7 @@ const OWN_HELP: &[&str] = &[
     "table constraint-join",
     "sv svlen-fix|inv-filter|add-callers|postfilter",
     "str catalog",
-    "qc sex-loss",
+    "qc sex-loss|infer-sex",
     "report render",
     "report publish",
     "couple screen|genes",
@@ -483,6 +484,7 @@ fn main() -> ExitCode {
             None => usage_error("the following arguments are required: setup tool"),
         },
         "qc" => match rest.first().map(String::as_str) {
+            Some("infer-sex") => ExitCode::from(og_qc::sex_infer::cli(&rest[1..])),
             Some("sex-loss") => ExitCode::from(og_qc::sex_loss::cli(&rest[1..])),
             Some("sample") => ExitCode::from(og_summary::qc::cli(
                 &rest[1..],

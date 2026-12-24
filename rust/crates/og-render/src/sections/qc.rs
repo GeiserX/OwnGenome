@@ -196,25 +196,51 @@ pub fn karyotype_sources(s: &Summary) -> Result<Vec<(&'static str, String)>, Mal
     Ok(out)
 }
 
-/// What step 33 could not name: its depth ratios point to a sex-chromosome
+/// What no step names. First, one chrX with a chrY in part of the cells (step
+/// 16, `chry_reduced`): the sex reads male, and why chrY is low is open.
+/// Or one chrX with about two chrY (`chry_two`): [`karyotype_lines`] names
+/// 47,XYY, and this line says what the steps that use the sex did.
+/// Then what step 33 could not name: its depth ratios point to a sex-chromosome
 /// pattern, but too few of somalier's chrY sites had reads to read chrY's
 /// copy number (`karyotype_sparse_y`), so nothing is named.
 pub fn karyotype_limit_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
+    let mut out = Vec::new();
+    let sc = s.section("sex_check");
+    if sc.state.ran() && sc.get("chry_reduced")?.is_some_and(truthy) {
+        out.push(format!(
+            "Sex chromosomes: one chrX and less than one chrY (indexcov copy number chrX {}, chrY \
+             {}). This can be loss of Y in blood cells, common with age. A 45,X/46,XY mosaic is \
+             not excluded by this",
+            or_none(sc.get("cn_chrX")?)?,
+            or_none(sc.get("cn_chrY")?)?
+        ));
+    }
+    if sc.state.ran() && sc.get("chry_two")?.is_some_and(truthy) {
+        out.push(format!(
+            "Sex chromosomes: one chrX and about two chrY (indexcov copy number chrX {}, chrY {}). \
+             This fits 47,XYY, and only a karyotype can confirm it. The steps that use the sex go \
+             on as male. The Y haplogroup and Y-STR steps have not been checked on data with two \
+             chrY: if the two copies differ, a Y-STR value can be wrong",
+            or_none(sc.get("cn_chrX")?)?,
+            or_none(sc.get("cn_chrY")?)?
+        ));
+    }
     let sq = s.section("sample_qc");
     if !(sq.state.ran() && sq.get("karyotype_sparse_y")?.is_some_and(truthy)) {
-        return Ok(Vec::new());
+        return Ok(out);
     }
     let sites = match sq.get("y_sites")? {
         Some(v) if truthy(v) => py(v)?,
         _ => "no count of".to_owned(),
     };
-    Ok(vec![format!(
+    out.push(format!(
         "Sex chromosomes: no pattern named from somalier's depth: {sites} of its chrY sites had \
          reads (7 or more each), and 11 are needed to read chrY's copy number (chrX {}, chrY {}; \
          one copy reads 0.5)",
         or_none(sq.get("x_depth_ratio")?)?,
         or_none(sq.get("y_depth_ratio")?)?
-    )])
+    ));
+    Ok(out)
 }
 
 /// The label of the line of results kept from an older release.

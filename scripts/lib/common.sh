@@ -103,22 +103,18 @@ clinvar_read_lock() {
 # status of $(cpath ...). run_in rejects it before starting an engine.
 CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'
 
-# indexcov_sex PED SAMPLE: the sex goleft indexcov reads, male, female or
-# unknown: PED coding (1 male, 2 female) under the header name 'sex'. Its rows
-# carry the BAM's names, so with several samples the row of SAMPLE is not known:
-# the file is refused, with their names.
+# indexcov_sex PED SAMPLE IMAGE: the sex goleft indexcov's copy numbers say, one
+# tab-separated line: male, female or unknown, CNchrX, CNchrY, yes or no (the
+# copy numbers could be read) and the reason. og qc infer-sex reads it in IMAGE,
+# one the step runs anyway. goleft names the rows after the BAM, so with several
+# samples the row of SAMPLE is not known: the file is refused, with their names.
 indexcov_sex() {
-  tr '\r' '\n' < "$1" | awk -F'\t' -v file="$1" -v sample="$2" '
-    /^[[:space:]]*$/ { next }
-    !head { head = 1; for (i = 1; i <= NF; i++) { h = $i; sub(/^#+/, "", h); if (h == "sex") c = i; if (h == "sample_id") id = i }; next }
-    { n++; who = who (n > 1 ? ", " : "") (id && $id != "" ? $id : "?"); s = c ? $c : "" }
-    END {
-      if (n > 1) {
-        printf "ERROR: %s holds %d samples (%s); this step needs the sex check of %s alone: run scripts/16-indexcov.sh %s\n", file, n, who, sample, sample > "/dev/stderr"
-        exit 1
-      }
-      print (s == 1 ? "male" : s == 2 ? "female" : "unknown")
-    }'
+  local table
+  table=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 1g "$3" \
+    /pgp-bin/og qc infer-sex --indexcov "$(cpath "$1")" --sample "$2") || return 1
+  table=$(awk 'NR == 2' <<<"$table")
+  [ -n "$table" ] || { echo "ERROR: og qc infer-sex wrote no sex for ${1}" >&2; return 1; }
+  printf '%s\n' "$table"
 }
 
 # make_new_dir DIR: make DIR, and be true for exactly one of the runs that try at the same moment. mkdir alone is not:
