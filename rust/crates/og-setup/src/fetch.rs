@@ -437,8 +437,8 @@ pub enum Out<'a> {
 /// no transfer could start, `Ok(false)` when it failed. To stdout, the body
 /// is returned.
 pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String> {
-    let (code, body) = transfer(url, out, knobs, Stdio::inherit)?;
-    Ok((code == Some(0), body))
+    let ran = transfer(url, out, knobs, Stdio::inherit)?;
+    Ok((ran.code == Some(0), ran.body))
 }
 
 /// Whether an exit code of curl, or else of wget, is a connection that failed:
@@ -457,26 +457,35 @@ fn no_connection(curl: bool, code: i32) -> bool {
 /// is tried again, up to `FETCH_TRIES` times: a release that does not exist
 /// answers 404, and asking again would only wait.
 pub(crate) fn get_quiet(url: &str, knobs: &Knobs) -> Option<Vec<u8>> {
-    // The program transfer takes.
-    let curl = on_path("curl").is_some();
     for i in 1..=knobs.tries {
-        let (code, body) = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
-        match code {
-            Some(0) => return Some(body),
-            Some(c) if no_connection(curl, c) && i < knobs.tries => knobs.pause(i),
+        let ran = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
+        match ran.code {
+            Some(0) => return Some(ran.body),
+            Some(c) if no_connection(ran.curl, c) && i < knobs.tries => knobs.pause(i),
             _ => return None,
         }
     }
     None
 }
 
-/// The exit code of one curl or wget, and the body when OUT is stdout.
+/// One curl or wget that ran.
+struct Ran {
+    /// curl, else wget: each try looks for the program anew, and the two number
+    /// their failures apart.
+    curl: bool,
+    code: Option<i32>,
+    /// The body when OUT is stdout.
+    body: Vec<u8>,
+}
+
+/// One transfer with curl, or with wget where there is no curl.
 fn transfer(
     url: &str,
     out: Out<'_>,
     knobs: &Knobs,
     stdout_mode_stderr: fn() -> Stdio,
-) -> Result<(Option<i32>, Vec<u8>), String> {
+) -> Result<Ran, String> {
+    let ran = |curl, code, body| Ran { curl, code, body };
     let stall = knobs.stall.to_string();
     if on_path("curl").is_some() {
         let bound = [
@@ -498,7 +507,7 @@ fn transfer(
                         .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run curl: {e}"))?;
-                Ok((o.status.code(), o.stdout))
+                Ok(ran(true, o.status.code(), o.stdout))
             }
             Out::File(p) => {
                 let run = |resume: bool| -> Result<Option<i32>, String> {
@@ -517,9 +526,9 @@ fn transfer(
                 if code == Some(33) {
                     // The server cannot resume: one fresh download.
                     let _ = fs::remove_file(p);
-                    return Ok((run(false)?, vec![]));
+                    return Ok(ran(true, run(false)?, vec![]));
                 }
-                Ok((code, vec![]))
+                Ok(ran(true, code, vec![]))
             }
         }
     } else if on_path("wget").is_some() {
@@ -540,7 +549,7 @@ fn transfer(
                         .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run wget: {e}"))?;
-                Ok((o.status.code(), o.stdout))
+                Ok(ran(false, o.status.code(), o.stdout))
             }
             Out::File(p) => {
                 let s = crate::child::status(
@@ -554,7 +563,7 @@ fn transfer(
                         .stdout(Stdio::null()),
                 )
                 .map_err(|e| format!("ERROR: cannot run wget: {e}"))?;
-                Ok((s.code(), vec![]))
+                Ok(ran(false, s.code(), vec![]))
             }
         }
     } else {
@@ -2042,6 +2051,63 @@ mod tests {
         let (url, n) = every_second("404 Not Found");
         assert_eq!(get_quiet(&url, &knobs(5)), None);
         assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
+
+    /// curl appears during the pause after wget's failure. Its 7 (refused) is
+    /// then a failed connection, which wget's list does not hold, so a third
+    /// try follows. The programs are fakes on the PATH of a copy of this test,
+    /// because PATH belongs to the whole process.
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_reads_the_code_of_the_program_of_that_try() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "OG_TEST_FETCH_PROGRAM_CHANGES";
+        if std::env::var_os(CHILD).is_some() {
+            let knobs = Knobs {
+                tries: 3,
+                wait: Some("0".into()),
+                stall: 5,
+                cache: None,
+            };
+            let body = get_quiet("http://127.0.0.1:9/md5checksum.txt", &knobs);
+            assert_eq!(body.as_deref(), Some(&b"list\n"[..]));
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("og-fetch-program-{}", std::process::id()));
+        fs::create_dir(&d).unwrap();
+        let dir = d.display();
+        for (name, body) in [
+            ("wget", format!("echo wget >> '{dir}/ran'; exit 4")),
+            (
+                "curl.off",
+                format!(
+                    "echo curl >> '{dir}/ran'\n\
+                     [ -e '{dir}/refused' ] || {{ : > '{dir}/refused'; exit 7; }}\n\
+                     echo list"
+                ),
+            ),
+            (
+                "sleep",
+                format!("[ ! -e '{dir}/curl.off' ] || /bin/mv '{dir}/curl.off' '{dir}/curl'"),
+            ),
+        ] {
+            let p = d.join(name);
+            fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let o = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "fetch::tests::a_retry_reads_the_code_of_the_program_of_that_try",
+            ])
+            .env(CHILD, "1")
+            .env("PATH", &d)
+            .output()
+            .unwrap();
+        let ran = fs::read_to_string(d.join("ran"));
+        fs::remove_dir_all(&d).unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        assert_eq!(ran.unwrap(), "wget\ncurl\ncurl\n");
     }
 
     #[test]
