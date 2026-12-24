@@ -1267,21 +1267,21 @@ fn mito_reports_show_polyc_and_annotation_status() {
         has(
             txt,
             &[
-                "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 1",
-                "Calls in the D-loop poly-C tracts (m.303-315, m.16184-16193; length variants and substitutions, common and artefact-prone): 2",
+                "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop length-variable tracts): 1",
+                "Calls in the D-loop length-variable tracts (m.303-315, m.514-524, m.568-573, m.16184-16193; length variants and substitutions, common and artefact-prone): 2",
                 "chrM:16189 T>C  AF 0.3  (substitution, not a length change; not counted as heteroplasmy)",
                 "ClinVar and gnomAD: not annotated (no annotation table",
                 "MITO_VARIANTS",
             ],
         );
         assert!(
-            !txt.contains("Length heteroplasmy in the D-loop poly-C tracts (m."),
+            !txt.contains("Length heteroplasmy in the D-loop length-variable tracts (m."),
             "{txt}"
         );
         has(
             html,
             &[
-                "Calls in the D-loop poly-C tracts (length variants and substitutions)",
+                "Calls in the D-loop length-variable tracts (length variants and substitutions)",
                 "substitution, not a length change",
             ],
         );

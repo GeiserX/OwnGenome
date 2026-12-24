@@ -847,7 +847,7 @@ fn mito(s: &Summary) -> Result<Option<Spec>, Malformed> {
         let af = need(x, "af", &pc_at)?;
         let mut m = Mark::new(
             format!("polyc-{pos}"),
-            format!("{variant} (D-loop poly-C tract)"),
+            format!("{variant} (D-loop length-variable tract)"),
             Value::Float(need_float(af, &format!("{pc_at}.af"))?),
         );
         m.chrom = Some("chrM".into());
@@ -857,7 +857,7 @@ fn mito(s: &Summary) -> Result<Option<Spec>, Malformed> {
         m.locus = Some(format!("chrM:{pos}"));
         m.kind = Some(MarkKind::Polyc);
         m.detail = format!(
-            "{} in a D-loop poly-C tract, allele fraction {}; not counted as heteroplasmic",
+            "{} in a D-loop length-variable tract, allele fraction {}; not counted as heteroplasmic",
             if crate::sections::mito::polyc_substitution(x)? {
                 "substitution"
             } else {
