@@ -75,7 +75,7 @@ These are the simulated carriers that the report called "not sized". Every other
 
 The simulation has limits: women only, one expanded copy beside a usual one, and 150-base reads at 30x. A man with an X-linked repeat, a lower depth or an interrupted repeat can give another result. If the report says "not sized" and you have symptoms or a family history, ask for a clinical test.
 
-A report made before this change can still show a result at the eleven loci. Make the report again (`./scripts/generate-report.sh <sample>`). The live page, the search and `og mcp` read the saved `summary.json` and need nothing. No step has to run again.
+A report made before this change can still show a result at the eleven loci. Make both reports again: first `./scripts/24-html-report.sh <sample>`, which writes the HTML report, then `./scripts/generate-report.sh <sample>`, which writes the text report. The live page, the search and `og mcp` read the saved `summary.json` and need nothing. No step has to run again.
 
 ## Repeats STRchive Leaves Out (opt-in)
 

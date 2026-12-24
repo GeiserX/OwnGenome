@@ -965,7 +965,7 @@ fn field<'a>(d: &'a Obj, k: &str) -> &'a Value {
 /// What [`compare`] looks at. Every delta names it, because a result outside
 /// this list can change without a line here.
 const COMPARED: &str = "the tracked inputs, which sections ran, ClinVar, the CPSR counts, \
-     pharmacogenomics and PRS (percentile moves under 5 points are left out)";
+     pharmacogenomics and PRS (percentile moves under 5 points within the same reference group are left out)";
 const NOT_COMPARED: &str = "Other results, such as repeat expansions, structural variants, HLA alleles, \
      mitochondrial results and quality control values, are not compared.";
 

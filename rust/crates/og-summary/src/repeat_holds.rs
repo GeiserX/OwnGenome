@@ -182,7 +182,12 @@ pub fn is_hold(why: &str) -> bool {
 /// bound and read count that tells them. A held locus gives no finding, so
 /// nothing closes its row on a page that keeps act results closed: a true
 /// expansion must not stand there to be read. The step's VCF keeps the count.
+/// A locus without a call stays a no call, which the reports count and name.
 pub fn hold_item(item: &mut IndexMap<String, Value>, why: &str) {
+    let sizing = match item.get("sizing") {
+        Some(Value::Str(s)) if s == "no_call" => "no_call",
+        _ => "unknown",
+    };
     for k in [
         "status",
         "normal_max",
@@ -198,8 +203,8 @@ pub fn hold_item(item: &mut IndexMap<String, Value>, why: &str) {
         ("support", "."),
         ("adsp", "."),
         ("ci", "."),
-        ("sizing", "unknown"),
-        ("allele_sizing", "unknown"),
+        ("sizing", sizing),
+        ("allele_sizing", sizing),
     ] {
         item.insert(k.to_owned(), Value::Str(v.to_owned()));
     }

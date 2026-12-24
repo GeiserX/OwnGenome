@@ -71,23 +71,35 @@ fn gnomad_filtered(v: &Value) -> Result<Option<String>, Malformed> {
 const CLINVAR_NO_CLASS: &str = "not_provided";
 const NO_CLASS_TEXT: &str = "no classification provided";
 
+/// The conditions of a CLNDN list, without the placeholders ClinVar puts beside
+/// a named one; `None` when it names none.
+fn named_conditions(list: &str) -> Option<String> {
+    let named: Vec<&str> = list
+        .split('|')
+        .filter(|c| !matches!(*c, "" | "." | "not_provided" | "not_specified"))
+        .collect();
+    (!named.is_empty()).then(|| named.join("|"))
+}
+
 /// One annotated chrM call as a line.
 pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.annotation.variants[]";
     let g = |k: &str| get(v, k, p);
     let cv = val(g("clinvar_significance")?)?;
+    let listed = val(g("clinvar_condition")?)?;
+    let condition = named_conditions(&listed);
     let cv = if cv == "." {
         "not in ClinVar".to_owned()
     } else if cv == CLINVAR_NO_CLASS {
-        match val(g("clinvar_condition")?)?.as_str() {
-            "." | "not_provided" | "not_specified" => format!("ClinVar {NO_CLASS_TEXT}"),
-            condition => format!("ClinVar {NO_CLASS_TEXT} (condition: {condition})"),
-        }
+        condition.map_or_else(
+            || format!("ClinVar {NO_CLASS_TEXT}"),
+            |c| format!("ClinVar {NO_CLASS_TEXT} (condition: {c})"),
+        )
     } else {
         format!(
             "ClinVar {cv} ({}; {})",
             val(g("clinvar_review")?)?,
-            val(g("clinvar_condition")?)?
+            condition.unwrap_or(listed)
         )
     };
     let gn = if val(g("gnomad_af_hom")?)? == "." {
@@ -698,7 +710,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                         g("clinvar_significance")?
                     },
                     g("clinvar_review")?,
-                    g("clinvar_condition")?,
+                    match g("clinvar_condition")? {
+                        Cell::Text(list) => Cell::Text(named_conditions(&list).unwrap_or(list)),
+                        other => other,
+                    },
                     match (gnomad_filtered(v)?, g("gnomad_af_hom")?) {
                         (Some(f), Cell::Text(hom)) => {
                             Cell::Text(format!("{hom} (gnomAD filtered: {f})"))
