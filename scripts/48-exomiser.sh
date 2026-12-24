@@ -95,6 +95,7 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   }
   # The check below writes in the family's folder: steps 38 and 39 take the same lock. It goes before Exomiser starts.
   FAMILY_LOCK="${GENOME_DIR}/.og-family-lock.${EXOMISER_FAMILY}"
+  CONTAINER_LOCK=$FAMILY_LOCK
   lock_acquire "$FAMILY_LOCK"
   trap 'cleanup_input_validation; lock_release "$FAMILY_LOCK"' EXIT
   for f in "$VCF" "${VCF}.tbi" "${F}/pedigree.tsv"; do
@@ -117,6 +118,7 @@ if [ -n "${EXOMISER_FAMILY:-}" ]; then
   [ "$rc" -eq 0 ] || exit 1
   trap cleanup_input_validation EXIT
   lock_release "$FAMILY_LOCK"
+  CONTAINER_LOCK=""   # the containers below write nothing in the family's folder
   ARGS+=(--pedigree "$(cpath "${COPY}/pedigree.tsv")" --ped "$(cpath "${P}.ped")"
          --affected "${EXOMISER_AFFECTED:-}" --unaffected "${EXOMISER_UNAFFECTED:-}")
   echo "Family: ${F} (proband ${SAMPLE})"

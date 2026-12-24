@@ -1,6 +1,7 @@
 //! The couple table and report: what two partners' findings in one gene
 //! mean for a child, gene by gene, then in words.
 
+use crate::cn::SharedCn;
 use crate::findings::{Cdna, DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
@@ -894,7 +895,7 @@ pub struct Report<'a> {
     pub genes: usize,
     pub common: &'a str,
     pub cn: &'a [String],
-    pub shared_cn: &'a [String],
+    pub shared_cn: &'a [SharedCn],
     /// One line per partner with an FMR1 allele in or possibly in the
     /// intermediate range, paired with whether the intermediate band is confirmed.
     pub fmr1_intermediate: &'a [(String, bool)],
@@ -961,14 +962,23 @@ impl Report<'_> {
             Outcome::Shared,
             shared_none,
         );
-        if !self.shared_cn.is_empty() {
-            out.push(
-                "Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):"
-                    .to_owned(),
-            );
-            out.push(String::new());
-            out.extend(self.shared_cn.iter().map(|x| format!("- {x}")));
-            out.push(String::new());
+        for (held, head) in [
+            (
+                false,
+                "Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):",
+            ),
+            (
+                true,
+                "For clinical review, not counted as a possible shared risk (step 35's carrier deletion alleles, not in the gene table):",
+            ),
+        ] {
+            let mut pairs = self.shared_cn.iter().filter(|x| x.held == held).peekable();
+            if pairs.peek().is_some() {
+                out.push(head.to_owned());
+                out.push(String::new());
+                out.extend(pairs.map(|x| format!("- {}", x.text)));
+                out.push(String::new());
+            }
         }
         // An empty X-linked list says only that the inputs screened hold no
         // qualifying finding; name the X-linked checks a partner lacks.

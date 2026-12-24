@@ -333,6 +333,9 @@ docker_log_has 'og exomiser prepare ' 'step 48 did not go on after the family pa
 [ "$(cat "${ASIDE}/child_exomiser_top.tsv")" = 'family run 3' ] || fail "a good run touched the moved ranking"
 if grep -q 'family run 4' "${GENOME_DIR}/child/exomiser/child_exomiser_top.tsv" 2>/dev/null; then fail "a good run left the ranking before it"; fi
 docker_log_has 'og exomiser prepare .*/\.family-input\.[^/]*/family\.vcf\.gz ' "step 48 did not rank on its own link to the call"
+# The check's container has the label of the family's lock. The ones after it do not: step 48 has given the lock back.
+docker_log_has ' --label org\.owngenome\.lock=[^ ]*/\.og-family-lock\.family .*og family check ' "the check of step 48 has no label of the family's lock"
+if grep -q 'org\.owngenome\.lock=.*og exomiser' "$FAKE_DOCKER_LOG"; then fail "step 48 ranked in a container with the label of a lock it no longer holds"; fi
 no_copy() { [ -z "$(find "${GENOME_DIR}/child/exomiser" -name '.family-input*')" ] || fail "$1: step 48 left its links"; }
 no_copy ok-exomiser
 # While another step holds the family's folder, step 48 waits, and a stop leaves the lock to its owner

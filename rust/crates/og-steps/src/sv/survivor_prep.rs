@@ -201,6 +201,7 @@ pub fn unstranded_info(info: &str) -> String {
 
 /// `info` with `STRANDS` when the record has neither `CT` nor `STRANDS` and
 /// its orientation is known (see the module notes). An insertion has none.
+/// `.` says that INFO is empty, so it goes.
 fn with_strands(alt: &str, info: String) -> String {
     let has = |key: &str| {
         info.split(';')
@@ -221,6 +222,9 @@ fn with_strands(alt: &str, info: String) -> String {
         }
         None => return info,
     };
+    if matches!(info.as_str(), "" | ".") {
+        return format!("STRANDS={strands}");
+    }
     format!("{info};STRANDS={strands}")
 }
 

@@ -2047,6 +2047,7 @@ fn read_depth_alleles_add_a_shared_risk() {
 
 /// The shared part of couple C and D's report: C has the read-depth deletion
 /// `locus`, D the ClinVar `hits`.
+/// The screen's log has to put the pair in the same class.
 fn beside_a_deletion(f: &Fixture, t: &Dir, name: &str, locus: &str, hits: &str) -> String {
     let ped = t.put(
         "ped.tsv",
@@ -2083,9 +2084,27 @@ fn beside_a_deletion(f: &Fixture, t: &Dir, name: &str, locus: &str, hits: &str) 
         ],
     );
     assert_eq!(rc, 0, "{log}");
-    shared_head(&read(&format!("{out}/couple_C_D.md")))
+    let head = shared_head(&read(&format!("{out}/couple_C_D.md")));
+    let held = head.contains("Condition-specific review");
+    for (text, risk, review) in [
+        (&head, "Possible shared risk from read depth", REVIEW),
+        (
+            &log,
+            "  possibly shared, from read depth: ",
+            "  for clinical review, from read depth: GJB2/GJB6 (DFNB1)\n",
+        ),
+    ] {
+        assert_eq!(
+            (text.contains(risk), text.contains(review)),
+            (!held, held),
+            "{text}"
+        );
+    }
+    head
 }
 
+/// The heading of the held pairs.
+const REVIEW: &str = "For clinical review, not counted as a possible shared risk";
 /// The base text of a pair, and the one of a held pair.
 const PAIR: &str = "the gene table does not count read-depth alleles, so a clinical test has to confirm them before \
                     the chance for a child can be given.";

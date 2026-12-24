@@ -2,7 +2,7 @@
 # The depth filter of step 15 (scripts/15-duphold.sh and DUPHOLD_FILTER) on
 # duplications in the pseudoautosomal regions (PARs), run with real bcftools.
 #
-# duphold's DHBFC divides the median depth of a call by that of its chromosome.
+# duphold's DHBFC divides the median depth of a call by that of the positions of its chromosome with a like GC content.
 # A man has two copies of the PARs and one of the rest of chrX, so with at
 # least half of a call in a PAR normal depth reads about 2 and a real gain
 # about 3 (cut-off 2.6). With less than half in it, normal depth reads about 1

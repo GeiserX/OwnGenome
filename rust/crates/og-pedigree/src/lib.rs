@@ -912,14 +912,19 @@ impl Par {
     }
 
     /// Whether the regions hold at least half of the bases of `start..end`
-    /// on `chrom` (BED: 0-based start, end exclusive). An empty interval has
-    /// no base in them.
+    /// on `chrom` (BED: 0-based start, end exclusive), a base in two of them
+    /// counted once. An empty interval has no base in them.
     pub fn hold_half(&self, chrom: &str, start: i64, end: i64) -> bool {
-        let held: i64 = self.0.get(chrom).map_or(0, |v| {
-            v.iter()
-                .map(|&(s, e)| (e.min(end) - s.max(start)).max(0))
-                .sum()
-        });
+        let mut regions = self.0.get(chrom).cloned().unwrap_or_default();
+        regions.sort_unstable();
+        let (mut held, mut done) = (0i64, start);
+        for (s, e) in regions {
+            let (s, e) = (s.max(done), e.min(end));
+            if s < e {
+                held += e - s;
+                done = e;
+            }
+        }
         end > start && held.saturating_mul(2) >= end - start
     }
 }

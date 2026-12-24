@@ -1020,7 +1020,8 @@ fn whole_call_depth_leaves_out_a_call_over_a_quarter_of_its_chromosome() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// duphold's DHBFC is the median of a call's bases against its chromosome's.
+/// duphold's DHBFC is the median depth of a call's bases against that of the
+/// positions of its chromosome with a like GC content.
 /// A man's PARs have two copies and the rest of his chrX one, so with at
 /// least half of a duplication in a PAR normal depth reads about 2 and a real
 /// gain about 3; with less than half, about 1 and about 2.
@@ -1120,6 +1121,29 @@ fn a_mans_duplication_in_the_pars_is_judged_on_two_copies() {
         assert_eq!(unknown[id].0, want, "no sex, {id}");
         assert!(!in_par || !unknown[id].1, "no sex, {id} is set aside");
     }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A BED file may name a region twice, or in parts that overlap: a base in
+/// two of them is one base.
+#[test]
+fn a_par_named_twice_holds_its_bases_once() {
+    let d = scratch("par-twice");
+    let held = |bed: &str, start: i64, end: i64| {
+        let p = put(&d, "par.bed", bed);
+        let par = og_pedigree::Par::read(Some(&p)).unwrap();
+        par.hold_half("chrX", start, end)
+    };
+    let twice = "chrX\t10000\t2781479\nchrX\t10000\t2781479\n";
+    assert!(
+        !held(twice, 2_700_000, 3_000_000),
+        "81,479 of 300,000 bases"
+    );
+    assert!(held(twice, 2_681_479, 2_881_479), "half of them");
+    let parts = "chrX\t50\t100\nchrX\t0\t60\nchrX\t10\t20\n";
+    assert!(held(parts, 0, 200) && !held(parts, 0, 201), "100 bases");
+    // Two regions with a gap both count.
+    assert!(held("chrX\t0\t10\nchrX\t20\t30\n", 0, 40));
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -2013,6 +2037,7 @@ fn survivor_prep_states_the_strands_a_record_only_implies() {
             "END=900;SVTYPE=INV;INV5",
             "END=900;SVTYPE=INV;INV5;STRANDS=--",
         ),
+        ("G[chr9:500[", ".", "STRANDS=+-"),
         // Stated already, not known, or without any orientation.
         ("G[chr9:500[", "SVTYPE=BND;CT=3to5", "SVTYPE=BND;CT=3to5"),
         (

@@ -151,11 +151,20 @@ fn every_answer_names_the_sections_not_read() {
 /// the deletion the line is the usual one.
 #[test]
 fn a_site_inside_a_deletion_on_the_other_copy_names_it() {
-    let path = std::env::temp_dir().join(format!("og-lookup-inside-{}.vcf", std::process::id()));
+    /// Removed when the test ends, also when it fails.
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let file =
+        Temp(std::env::temp_dir().join(format!("og-lookup-inside-{}.vcf", std::process::id())));
+    let path = &file.0;
     let del = "chr1\t998\t.\tCTAG\tC,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n";
     let site = |del: &str| {
         std::fs::write(
-            &path,
+            path,
             format!(
                 "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{del}\
                  chr1\t1000\t.\tA\tG,<*>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n"
@@ -180,7 +189,6 @@ fn a_site_inside_a_deletion_on_the_other_copy_names_it() {
         out.contains("  genotype: A/G (heterozygous; REF A, ALT G)\n"),
         "{out}"
     );
-    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]

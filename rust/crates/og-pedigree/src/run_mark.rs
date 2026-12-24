@@ -7,7 +7,7 @@
 //! reports carry it as their last line. A reader takes a verdict only when
 //! its mark is the mark of the `members.tsv` beside it.
 
-use crate::layout::{header, record};
+use crate::layout::{self, People, header, record};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -67,16 +67,37 @@ pub fn refused_rows<'a>(
     refused
 }
 
-/// Whether the relationship check refused the family in `dir`, as its files
-/// say now. A folder without a check of its own run is not refused, and a
-/// file that links out of the folder is not read.
-pub fn refused(dir: &Path) -> bool {
-    let own = |f: &str| -> Option<PathBuf> {
-        let p = dir.join(f).canonicalize().ok()?;
-        (p.is_file() && p.starts_with(dir.canonicalize().ok()?)).then_some(p)
-    };
+/// The people of the family in `dir` when the relationship check refused it,
+/// as its files say now. A folder without a check of its own run is not
+/// refused, and a file that links out of the folder is not read.
+pub fn refused_people(dir: &Path) -> Option<People> {
+    refused_with(dir, |d| layout::load(d).ok().map(|(people, _)| people))
+}
+
+/// [`refused_people`] with the reader of the people given. A run of step 38
+/// that starts between the verdict and `read` writes another `members.tsv`:
+/// the verdict is not of the people read then, so there is none.
+fn refused_with(dir: &Path, read: impl FnOnce(&Path) -> Option<People>) -> Option<People> {
+    let mark = refused_mark(dir)?;
+    let people = read(dir)?;
+    (own_mark(dir)? == mark).then_some(people)
+}
+
+/// `dir/f` when it is a file that does not link out of the folder.
+fn own(dir: &Path, f: &str) -> Option<PathBuf> {
+    let p = dir.join(f).canonicalize().ok()?;
+    (p.is_file() && p.starts_with(dir.canonicalize().ok()?)).then_some(p)
+}
+
+/// The mark of the run whose `members.tsv` is in `dir`.
+fn own_mark(dir: &Path) -> Option<String> {
+    of_members(own(dir, "members.tsv")?).ok()
+}
+
+/// The mark of the run in `dir` when its check refused the family.
+fn refused_mark(dir: &Path) -> Option<String> {
     let rows = |f: &str| -> io::Result<Vec<[Option<String>; 2]>> {
-        let Some(p) = own(f) else {
+        let Some(p) = own(dir, f) else {
             return Ok(Vec::new());
         };
         let bytes = std::fs::read(p)?;
@@ -91,15 +112,12 @@ pub fn refused(dir: &Path) -> bool {
             })
             .collect())
     };
-    let Some(Ok(mark)) = own("members.tsv").map(of_members) else {
-        return false;
-    };
-    let Ok(mut all) = rows("relationships.tsv") else {
-        return false;
-    };
+    let mark = own_mark(dir)?;
+    let mut all = rows("relationships.tsv").ok()?;
     // A pair that disagrees is a refusal, also when the sexes cannot be read.
     all.extend(rows("sex_check.tsv").unwrap_or_default());
-    refused_rows(&mark, all.iter().map(|[r, v]| (r.as_deref(), v.as_deref()))) == Some(true)
+    let refused = refused_rows(&mark, all.iter().map(|[r, v]| (r.as_deref(), v.as_deref())));
+    (refused == Some(true)).then_some(mark)
 }
 
 #[cfg(test)]
@@ -121,10 +139,13 @@ mod tests {
                 "sex_check.tsv",
                 &format!("sample\tverdict\trun\nA\t{sex}\t{mark}\n"),
             );
-            refused(&d)
+            refused_people(&d).is_some()
         };
         assert!(!check("mismatch", "ok", "x"), "no members.tsv");
-        put("members.tsv", "sample\trun\nA\tr1\nB\tr1\n");
+        put(
+            "members.tsv",
+            "sample\tsequenced\trun\nA\tyes\tr1\nB\tyes\tr1\n",
+        );
         let mark = of_members(d.join("members.tsv")).unwrap();
         assert!(!check("ok", "ok", &mark));
         assert!(check("mismatch", "ok", &mark), "a pair");
@@ -135,7 +156,45 @@ mod tests {
             "relationships.tsv",
             "sample_a\tsample_b\tverdict\nA\tB\tmismatch\n",
         );
-        assert!(!refused(&d), "a table of an older version has no run");
+        assert!(
+            refused_people(&d).is_none(),
+            "a table of an older version has no run"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A successor run in the same folder names other people. Its members are
+    /// not the ones the verdict of the run before was about.
+    #[test]
+    fn a_refusal_is_not_given_to_the_people_of_the_next_run() {
+        let d = std::env::temp_dir().join(format!("og-run-mark-next-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let members = |other: &str| {
+            let text = format!("sample\tsequenced\trun\nA\tyes\t{other}\n{other}\tyes\t{other}\n");
+            std::fs::write(d.join("members.tsv"), text).unwrap();
+        };
+        members("B");
+        let mark = of_members(d.join("members.tsv")).unwrap();
+        std::fs::write(
+            d.join("relationships.tsv"),
+            format!("sample_a\tsample_b\tverdict\trun\nA\tB\tmismatch\t{mark}\n"),
+        )
+        .unwrap();
+        let load = |d: &Path| layout::load(d).ok().map(|(people, _)| people);
+        let names = |p: Option<People>| p.map(|p| p.into_keys().collect::<Vec<_>>());
+        assert_eq!(
+            names(refused_with(&d, load)),
+            Some(vec!["A".into(), "B".into()])
+        );
+        let next = names(refused_with(&d, |d| {
+            members("C");
+            load(d)
+        }));
+        assert_eq!(
+            next, None,
+            "the next run started before the people were read"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

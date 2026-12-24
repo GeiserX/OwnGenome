@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Steps 38 and 39 write one folder per family, and the runs of two members can reach them at the same moment. Both steps
-# take one lock for that folder: the second waits, so no run's files are mixed with or replaced by the other's.
+# Steps 38 and 39 and the family check of step 48 write one folder per family, and the runs of two members can reach
+# them at the same moment. Each takes one lock for that folder: the second waits, so no run's files are mixed with or
+# replaced by the other's.
 # The lock goes when the step has ended, failed or was stopped, but never before its container has ended. One left by a
 # killed step does not block the next, and only one of the runs that find it takes it over.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -108,6 +109,8 @@ exec docker "$@"
 ENGINE
 chmod +x "${CASE_WORK}/engine"
 export CONTAINER_ENGINE="${CASE_WORK}/engine"
+EX="${CASE_WORK}/exomiser-data"
+mkdir -p "${EX}/1_hg38" "${EX}/1_phenotype"
 until_line() {  # until_line NAME REGEX: wait until the output of NAME has the line
   for ((i = 0; i < 600; i++)); do ! grep -qsE -- "$2" "${CASE_WORK}/$1.out" || return 0; sleep 0.1; done
   cat "${CASE_WORK}/$1.out"; fail "$1 never said: $2"
@@ -141,6 +144,11 @@ for step in "39-couple.sh 0" "38-family.sh 33"; do
   RUN=refused run_expect 1 "unknown-${script}" "${SCRIPTS}/${script}" family_b "$FAMS"
   output_has "unknown-${script}" 'does not say whether its container still runs'
   rm "${CASE_WORK}/no-answer"
+  # Step 48 on that family neither takes the lock nor removes it.
+  run_expect 1 "exomiser-${script}" env HPO=HP:0001250 EXOMISER_DATA="$EX" EXOMISER_FAMILY=family_b "${SCRIPTS}/48-exomiser.sh" partner_x
+  output_has "exomiser-${script}" 'its container still runs and writes results'
+  output_lacks "exomiser-${script}" 'Removing stale lock'
+  [ "$(cat "${LOCK}/pid" 2>/dev/null)" = "$PID" ] || fail "step 48 took or removed the lock of the killed ${script}"
   : > "${CASE_WORK}/never.in"
   for f in "${CASE_WORK}"/containers/*; do while kill -0 "${f##*/}" 2>/dev/null; do sleep 0.1; done; done
   RUN=after run_expect "$end" "after-${script}" "${SCRIPTS}/${script}" family_b "$FAMS"
