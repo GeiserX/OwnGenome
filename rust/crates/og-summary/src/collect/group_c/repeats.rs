@@ -49,6 +49,9 @@ const TBP_STUB1_CITATION: &str =
     "https://www.ncbi.nlm.nih.gov/books/NBK1438/; PMID 34906452, PMID 36422518 and PMID 39950762";
 const ATN1_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1491/";
 const PPP2R2B_CITATION: &str = "https://academic.oup.com/brain/article/140/1/27/2670174";
+/// 29-39 is "of questionable significance" here, and no source gives it a
+/// penetrance: it stays out of `assets/str_penetrance_ranges.tsv`.
+const JPH3_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1529/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 /// HTT 34-35: the catalog counts the CAG run before a fixed CAA
@@ -487,6 +490,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Clinical testing can confirm the repeat length and check for interruptions. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
         ),
+        "JPH3" if (29..=39).contains(&n) => (
+            "uncertain",
+            "The meaning of 29–39 JPH3 repeats is not known. Huntington disease-like 2 has been reported from 40 repeats, and not in a person with fewer. Such a count might grow when it is passed on, or might cause the disease in some people: neither is settled. A clinical test can confirm the size.",
+            JPH3_CITATION,
+        ),
         _ => return None,
     };
     Some(ClinicalBand {
@@ -582,6 +590,11 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             46,
             "Short-read estimates in this range have been reported in people with SCA4. Confirm the repeat length and check for interruptions with a clinical test. The estimate alone cannot predict whether symptoms will develop.",
             ZFHX3_CITATION,
+        ),
+        "JPH3" => (
+            40,
+            "This is in the range of 40 or more repeats, which is associated with Huntington disease-like 2. Confirm the repeat size with a clinical test.",
+            JPH3_CITATION,
         ),
         _ => return None,
     };
@@ -1248,6 +1261,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "AR"
                     | "ATN1"
                     | "PPP2R2B"
+                    | "JPH3"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.
