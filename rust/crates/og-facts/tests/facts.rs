@@ -7337,3 +7337,48 @@ fn the_coverage_row_names_a_structural_finding() {
     assert!(covered(&b, "SMN1").2.contains("copy loss was found"));
     assert!(!covered(&b, "PAH").2.contains("copy loss was found"));
 }
+
+/// Parascopy counts GBA1 and STRC with their near copies, and the file does
+/// not hold that count: a caller that ran must not read as evidence. PMS2 is
+/// the control, whose row does not change.
+#[test]
+fn gba1_and_strc_say_the_caller_result_is_not_in_the_file() {
+    let row = |gene: &str, status: &str, reasons: &str, share: f64| {
+        let owned = format!(
+            r#""not_read_owned":[{{"gene":"{gene}","owner":"parascopy","owner_step":"35","owner_status":"{status}",{reasons}"share":{share},"status":"not read"}}]"#
+        );
+        let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
+        let (b, _) = run(&format!("left-out-{gene}"), &sections);
+        let row = coverage(&b, gene)[0];
+        (
+            st(row, &["state"]).to_owned(),
+            st(row, &["reason"]).to_owned(),
+            st(row, &["note"]).to_owned(),
+        )
+    };
+    let near_copy = r#""reasons":["segdup","segdup_exon"],"#;
+    for gene in ["GBA1", "STRC"] {
+        for reasons in ["", near_copy] {
+            for status in ["ran", "from an earlier run"] {
+                let (state, reason, note) = row(gene, status, reasons, 0.0);
+                assert_eq!(
+                    (state.as_str(), reason.as_str()),
+                    ("not_assessed", "paralog"),
+                    "{gene}, {status}: {note}"
+                );
+                assert!(
+                    note.contains("not part of this file: see the HTML report"),
+                    "{gene}, {status}: {note}"
+                );
+            }
+        }
+        // Reads of its own still count, and a caller that did not run has no
+        // result to look for.
+        assert_eq!(row(gene, "ran", near_copy, 0.4).0, "partial", "{gene}");
+        let (state, _, note) = row(gene, "not run", near_copy, 0.0);
+        assert_eq!(state, "not_assessed", "{gene}");
+        assert!(note.ends_with("(parascopy, step 35) did not run"), "{note}");
+    }
+    let (_, _, note) = row("PMS2", "ran", near_copy, 0.0);
+    assert!(note.ends_with("(parascopy, step 35) ran"), "{note}");
+}

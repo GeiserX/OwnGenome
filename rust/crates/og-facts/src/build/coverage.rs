@@ -46,6 +46,13 @@ fn unread_exon_note(e: &Value, min_share: f64, limit: usize) -> Option<String> {
     Some(format!("Exon {name}{suffix}"))
 }
 
+/// GBA1 and STRC: Parascopy (step 35) counts each together with its near copy,
+/// and no fact or limit of this file holds that count. That the caller ran is
+/// then no evidence about the gene here.
+fn caller_result_left_out(e: &Value) -> bool {
+    text(e, &["owner"]) == Some("parascopy") && matches!(text(e, &["gene"]), Some("GBA1" | "STRC"))
+}
+
 fn dedicated_caller_note(e: &Value) -> Option<String> {
     let owner = text(e, &["owner"])?;
     let caller = match text(e, &["owner_step"]) {
@@ -53,9 +60,17 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
         None => owner.to_owned(),
     };
     let (prefix, suffix) = match OwnerStatus::from_row(e) {
+        OwnerStatus::Ran if caller_result_left_out(e) => (
+            "the dedicated caller (",
+            ") ran, but its result is not part of this file: see the HTML report",
+        ),
         OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
         OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
         OwnerStatus::NoCall => ("the dedicated caller (", ") gave no call for this gene"),
+        OwnerStatus::Earlier if caller_result_left_out(e) => (
+            "the dedicated caller (",
+            ") has a result from an earlier run, which is not part of this file: see the HTML report",
+        ),
         OwnerStatus::Earlier => (
             "the dedicated caller (",
             ") has a result from an earlier run",
@@ -101,8 +116,9 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
             _ => None,
         })
         .collect();
+    let left_out = caller_result_left_out(e);
     let current_owner_run =
-        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
+        !left_out && text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
     let state = if share.is_some_and(has_callable_bases) || current_owner_run {
         "partial"
     } else {
@@ -116,7 +132,8 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
         };
         return cov(id, panel, state, Some("other"), None, Some(note.to_owned()));
     };
-    let reason = if paralog_reasons(e) {
+    // A summary of an older version has no reasons for these two genes.
+    let reason = if paralog_reasons(e) || (left_out && reasons.is_empty()) {
         "paralog"
     } else if reasons.contains(&"ALT-only") {
         "other"
