@@ -77,6 +77,8 @@ A stopped run's page says so under the name and in the summary line, with the da
 
 While the run goes, the page still opens on the report being written. A short band under the name says how far the run is ("23 of 27 are done, about 8–13 hours remain"), with the steps done as a number and a bar, the time elapsed, the time to go from the usual step times and the retries, and links to the step timeline. Each section and each line of the contents says whether it is written, being written or waiting. The run itself, below, closes the page after section 10, folded until opened (or reached through `#progress`, the band or the contents); a page with no results yet keeps it open.
 
+Every time on the pages is in your browser's time zone. The home page, the band and the timeline name that zone.
+
 **A child's report gate.** A child's report stays closed while any of the child's results to act on (the findings of level `act`) is unopened. Some of them, such as a KCNH2 result, can matter in childhood, so the gate does not call them adult-onset. A child is a person any family lists with a father or a mother, whatever the other families that list them say. While a family folder cannot be read, a person it might list is treated as a child too, so the gate fails closed: everyone while its members cannot be read (a members file that names no one counts as one that cannot be read), and the people it lists while another of its files cannot be read (then `family.json` answers 500 with a fixed line). The server works this out from the files on each request, so once the files read again the people open again, with no other request needed. A person whose state cannot be read is treated as a child, and a child whose results cannot be read stays closed too. The server gives the answer to the person page in `state.json` (the family plugin's `child`, or `unknown` for a person no readable family lists), and the home page, the family page and the finding addresses decide by the same rule. That answer alone decides whether a page keeps results closed: an adult's page is their normal page even while `family.json` has not answered or fails. While the gate is shut, the page shows only:
 
 - a fixed explanation and the number of results to act on ("1 result to act on", "2 results to act on");
@@ -235,8 +237,11 @@ OWNGENOME_LIVE_BIND=0.0.0.0 OWNGENOME_LIVE_ALLOWED_HOSTS="genome.example.org" ./
 . ./versions.env
 docker run --rm --user "$(id -u):$(id -g)" --network host \
   -v "$PWD":/pgp:ro -v "$GENOME_DIR":/genome:ro -v "$HOME/.owngenome-live":/state \
+  -v /etc/localtime:/etc/localtime:ro \
   "$OG_IMAGE" /pgp/bin/og live serve --root /genome --state-dir /state --password-file /state/password
 ```
+
+Keep the `/etc/localtime` line. Nextflow writes the times of a run's trace in the machine's time zone, and the container is in UTC without that file, so the steps would start and end at the wrong hour. `-e TZ=...` does not help: the image has no time zone data.
 
 The ingest token is then in `~/.owngenome-live/ingest-token`, not in `GENOME_DIR`, so start runs with `OWNGENOME_LIVE_STATE_DIR="$HOME/.owngenome-live"` beside `OWNGENOME_LIVE_URL`; `run-all.sh` reads the token there. `og live serve` refuses `--ingest-bind 0.0.0.0`, so the container shares the host's network (`--network host`; on Docker Desktop that needs version 4.34 or later, with host networking turned on in its settings) and both listeners stay on 127.0.0.1. Write the hash first: `mkdir -p -m 700 ~/.owngenome-live`, then `(umask 077; bin/og live serve hash-password > ~/.owngenome-live/password)`, so the file is mode 600 from the moment it exists.
 
