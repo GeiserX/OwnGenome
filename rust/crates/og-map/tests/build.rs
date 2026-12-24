@@ -217,7 +217,7 @@ fn layer_states() {
             0
         )
     );
-    let tmp = std::env::temp_dir().join(format!("og-map-states-{}", std::process::id()));
+    let tmp = og_io::scratch::new_dir("og-map-states");
     std::fs::create_dir_all(tmp.join("DEMO-004")).unwrap();
     let m = og_map::build_person(&request(&tmp, &assets, "DEMO-004", b"")).unwrap();
     assert_eq!(m.roh.layer.state, State::Missing);
@@ -249,7 +249,7 @@ fn layer_states() {
 #[test]
 fn cache_hit_and_a_changed_input() {
     let (root, assets) = (data(), assets());
-    let cache = std::env::temp_dir().join(format!("og-map-cache-{}", std::process::id()));
+    let cache = og_io::scratch::new_dir("og-map-cache");
     let req = request(&root, &assets, "DEMO-001", MALE);
     let first = og_map::build_cached(&req, &cache).unwrap();
     let path = og_map::stamp::cache_path(&cache, "DEMO-001", &req.stamp());

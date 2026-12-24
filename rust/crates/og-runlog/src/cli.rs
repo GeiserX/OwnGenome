@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn state_without_out_also_prints_the_table() {
-        let dir = std::env::temp_dir().join(format!("og-run-state-table-{}", std::process::id()));
+        let dir = og_io::scratch::new_dir("og-run-state-table");
         let s = dir.join("S1");
         std::fs::create_dir_all(s.join("logs")).unwrap();
         std::fs::write(

@@ -2,18 +2,10 @@
 //! a changed or unreadable input that must fail.
 use og_dev::{nf_trace, pharmcat, smoke};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!(
-            "og-ci-readers-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&p).unwrap();
-        Self(p)
+        Self(og_io::scratch::new_dir("og-ci-readers"))
     }
     fn file(&self, name: &str, text: &str) -> String {
         let p = self.0.join(name);

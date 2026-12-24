@@ -1946,7 +1946,7 @@ mod tests {
 
     #[test]
     fn access_rows() {
-        let dir = std::env::temp_dir().join(format!("og-live-log-{}", std::process::id()));
+        let dir = og_io::scratch::new_dir("og-live-log");
         let log = AccessLog::new(&dir.join("a.log"), 0.0).unwrap();
         log.write(&["127.0.0.1", "", "file", "S1", "a\tb\nc", "200"]);
         let text = fs::read_to_string(dir.join("a.log")).unwrap();
@@ -1968,7 +1968,7 @@ mod tests {
 
     #[test]
     fn access_log_failures_are_reported_once_per_run() {
-        let dir = std::env::temp_dir().join(format!("og-live-log-fail-{}", std::process::id()));
+        let dir = og_io::scratch::new_dir("og-live-log-fail");
         let path = dir.join("a.log");
         let log = AccessLog::new(&path, 0.0).unwrap();
         let mut err = Vec::new();

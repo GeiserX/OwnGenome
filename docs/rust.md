@@ -153,7 +153,7 @@ The file tests/python-allow.tsv stores the count already reviewed for each path,
 
 Legacy third-party invocations run in pinned images, including PharmCAT, eKLIPse, Cyrius, HipSTR and the Zensical docs builder. The docs workflow installs its packages from the hash-locked docs/requirements-docs.txt. No count can allow an owned Python file or a Python shebang.
 
-Run og dev python-gate --list to inspect the counted lines. For new tests, use Cargo or a tests/test_*.sh script.
+Run og dev python-gate --list to inspect the counted lines. For new tests, use Cargo or a tests/test_*.sh script. A Rust test takes its temp folder from `og_io::scratch`, which makes a new one: a folder named by the process ID alone can hold the files of an earlier run.
 
 ## CI
 

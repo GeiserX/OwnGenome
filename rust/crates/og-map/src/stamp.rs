@@ -119,8 +119,7 @@ mod tests {
 
     #[test]
     fn stamp_follows_every_input() {
-        let dir = std::env::temp_dir().join(format!("og-map-stamp-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = og_io::scratch::new_dir("og-map-stamp");
         let f = dir.join("in.txt");
         let inputs = [f.clone()];
         let absent = stamp(1, "t", b"{}", &inputs);

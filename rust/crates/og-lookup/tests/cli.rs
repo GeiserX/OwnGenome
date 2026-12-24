@@ -590,7 +590,7 @@ fn a_site_names_its_strand_and_warns_at_an_a_t_site() {
 
 #[test]
 fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
-    let dir = std::env::temp_dir().join(format!("og-lookup-opt-out-{}", std::process::id()));
+    let dir = og_io::scratch::new_dir("og-lookup-opt-out");
     std::fs::create_dir_all(dir.join("vcf")).unwrap();
     std::fs::create_dir_all(dir.join("vep")).unwrap();
     let gvcf = dir.join("vcf/S.g.vcf");

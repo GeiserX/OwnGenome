@@ -709,8 +709,7 @@ esac
             assert!(!dir.join("running").exists());
             return;
         }
-        let dir = std::env::temp_dir().join(format!("og-child-container-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = og_io::scratch::new_dir("og-child-container");
         let engine = dir.join("engine");
         og_io::write_executable_script(
             &engine,

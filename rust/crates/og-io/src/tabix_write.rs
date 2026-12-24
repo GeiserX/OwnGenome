@@ -1072,18 +1072,13 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
     use crate::tabix::Reader;
     use std::process::{Command, Stdio};
 
     /// The repository root.
     fn repo() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-    }
-
-    fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("og-tabix-write-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        d.join(name)
     }
 
     /// Inflates a BGZF or gzip file.
@@ -1250,7 +1245,8 @@ mod tests {
     /// How many regions a reader over `tbi` answers differently from a
     /// scan of the text, and how many lines the scan found.
     fn wrong_regions(text: &[u8], gz: &Path, tbi: &[u8], name: &str) -> (usize, usize) {
-        let idx = temp(&format!("{name}.tbi"));
+        let dir = ScratchDir::new("og-tabix-write");
+        let idx = dir.join(format!("{name}.tbi"));
         let mut w = bgzf::Writer::new(File::create(&idx).unwrap(), NonZero::<usize>::MIN).unwrap();
         w.write_all(tbi).unwrap();
         w.finish().unwrap();
@@ -1474,8 +1470,9 @@ mod tests {
     /// and the same check must then find a wrong region.
     #[test]
     fn region_queries_through_the_index_equal_a_scan() {
+        let dir = ScratchDir::new("og-tabix-write");
         let (text, gz) = synthetic(7);
-        let path = temp("synthetic.vcf.gz");
+        let path = dir.join("synthetic.vcf.gz");
         std::fs::write(&path, &gz).unwrap();
         let tbi = build(&gz[..]).unwrap().into_bytes();
         let (wrong, hits) = wrong_regions(&text, &path, &tbi, "good");
@@ -1496,8 +1493,9 @@ mod tests {
 
     #[test]
     fn region_queries_through_a_csi_build_equal_a_scan() {
+        let dir = ScratchDir::new("og-tabix-write");
         let (text, gz) = synthetic(7);
-        let path = temp("synthetic-csi.vcf.gz");
+        let path = dir.join("synthetic-csi.vcf.gz");
         std::fs::write(&path, &gz).unwrap();
         let csi = build_decimal_csi(&gz[..]).unwrap().into_bytes();
         assert_eq!(&csi[..4], b"CSI\x01");
@@ -1593,6 +1591,7 @@ mod tests {
 
     #[test]
     fn the_verb_names_no_record_of_a_vcf_it_refuses() {
+        let dir = ScratchDir::new("og-tabix-write");
         // Each class of refusal, with the marker as the sequence name (and
         // as the position where a position is unreadable): the verb's
         // stderr gives the line and the category, never the marker.
@@ -1626,7 +1625,7 @@ mod tests {
             ),
         ];
         for (what, body, want) in cases {
-            let vcf = temp(&format!("marker-{}.vcf.gz", what.replace(' ', "-")));
+            let vcf = dir.join(format!("marker-{}.vcf.gz", what.replace(' ', "-")));
             std::fs::write(&vcf, bgzip(&[format!("{head}{body}").as_bytes()])).unwrap();
             let (code, _, err) = run(&[vcf.to_str().unwrap()]);
             assert_eq!(code, 1, "{what}");
@@ -1636,7 +1635,7 @@ mod tests {
         }
         // Not BGZF, and a damaged block: fixed reasons too.
         let mut plain = format!("{head}{m}\t5\t.\tA\n").into_bytes();
-        let vcf = temp("marker-plain.vcf.gz");
+        let vcf = dir.join("marker-plain.vcf.gz");
         std::fs::write(&vcf, &plain).unwrap();
         let (_, _, err) = run(&[vcf.to_str().unwrap()]);
         assert!(err.contains("not BGZF") && !err.contains(m), "{err}");
@@ -1652,11 +1651,11 @@ mod tests {
 
     #[test]
     fn the_verb_writes_the_index_beside_the_vcf() {
+        let dir = ScratchDir::new("og-tabix-write");
         let src = repo().join("tests/parity/inputs/bloodtype/abo.vcf.gz");
-        let vcf = temp("abo.vcf.gz");
+        let vcf = dir.join("abo.vcf.gz");
         std::fs::copy(&src, &vcf).unwrap();
-        let tbi = temp("abo.vcf.gz.tbi");
-        let _ = std::fs::remove_file(&tbi);
+        let tbi = dir.join("abo.vcf.gz.tbi");
         let v = vcf.to_str().unwrap();
         assert_eq!(run(&[v]).0, 0);
         let mut want = src.into_os_string();
@@ -1675,31 +1674,32 @@ mod tests {
         }
         assert_eq!(run(&["--help"]).1, USAGE);
         // A failed build writes nothing.
-        let broken = temp("broken.vcf.gz");
+        let broken = dir.join("broken.vcf.gz");
         std::fs::write(&broken, b"not bgzf").unwrap();
         let (code, _, err) = run(&[broken.to_str().unwrap()]);
         assert_eq!(code, 1);
         assert!(err.contains("not BGZF"), "{err}");
-        assert!(!temp("broken.vcf.gz.tbi").exists());
+        assert!(!dir.join("broken.vcf.gz.tbi").exists());
         // An empty file is not BGZF; an empty BGZF stream is a VCF with no
         // lines.
-        let empty = temp("empty.vcf.gz");
+        let empty = dir.join("empty.vcf.gz");
         std::fs::write(&empty, b"").unwrap();
         let (code, _, err) = run(&[empty.to_str().unwrap()]);
         assert_eq!(code, 1);
         assert!(err.contains("not BGZF"), "{err}");
-        assert!(!temp("empty.vcf.gz.tbi").exists());
-        let eof = temp("eof.vcf.gz");
+        assert!(!dir.join("empty.vcf.gz.tbi").exists());
+        let eof = dir.join("eof.vcf.gz");
         std::fs::write(&eof, bgzf::EOF_BLOCK).unwrap();
         assert_eq!(run(&[eof.to_str().unwrap()]).0, 0);
-        assert!(temp("eof.vcf.gz.tbi").exists());
+        assert!(dir.join("eof.vcf.gz.tbi").exists());
     }
 
     #[test]
     fn without_force_an_index_that_appeared_meanwhile_stays() {
+        let dir = ScratchDir::new("og-tabix-write");
         let src = repo().join("tests/parity/inputs/bloodtype/abo.vcf.gz");
         let index = build(BufReader::new(File::open(&src).unwrap())).unwrap();
-        let tbi = temp("raced.vcf.gz.tbi");
+        let tbi = dir.join("raced.vcf.gz.tbi");
         std::fs::write(&tbi, b"another writer").unwrap();
         let e = index.write_tbi(&tbi, false).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
