@@ -172,13 +172,13 @@ SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$S
 # Every sample shares the normalised copy, so one run builds it while the others
 # wait, then test it again and find it built. Every run that builds takes the same
 # lock, lock_acquire's folder clinvar/.norm.lock.d, whether flock is on its PATH or
-# not. Where flock is installed, a run first takes flock on clinvar/.norm.lock, so
-# only one run at a time tries to make the folder: a mkdir lock is not exclusive
-# with the uutils mkdir of Ubuntu 26.04 (two runs that make the folder at once can
-# both succeed). The build goes to a .part file only the lock holder writes. The
-# old VCF is removed first and the new index goes in place before the new VCF, so
-# a VCF that is newer than the source always has the index of the same write
-# beside it, even when a run stops halfway.
+# not. Where flock is installed, a run first takes flock on clinvar/.norm.lock: in
+# earlier versions the folder alone did not keep two runs apart on Ubuntu 26.04,
+# where mkdir can succeed for both. lock_acquire's folder now does (make_new_dir).
+# The build goes to a .part file only the lock holder writes. The old VCF is
+# removed first and the new index goes in place before the new VCF, so a VCF that
+# is newer than the source always has the index of the same write beside it, even
+# when a run stops halfway.
 # Each pipeline below runs in bash with pipefail: under sh a failed first
 # bcftools would go unnoticed when the second one exits 0.
 # A copy older than the reference's .fai was made against another reference: it

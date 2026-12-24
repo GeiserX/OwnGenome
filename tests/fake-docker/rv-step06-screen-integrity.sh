@@ -10,8 +10,7 @@
 #   - two samples screened at the same time against a normalised ClinVar
 #     older than its source build it once, and the published VCF and its
 #     .tbi come from that one write (with flock, which every Linux runner
-#     has; a mkdir lock is not exclusive with the uutils mkdir of Ubuntu
-#     26.04);
+#     has; case family-folder-lock tests lock_acquire's folder alone);
 #   - every build holds lock_acquire's folder clinvar/.norm.lock.d, and flock
 #     on clinvar/.norm.lock too where flock is installed, so a run with flock
 #     and a run without it exclude each other; the folder is removed after;
@@ -350,9 +349,8 @@ done
 echo "two screens at once build the normalised ClinVar once, VCF and .tbi of one write: PASS"
 
 # --- Without flock: lock_acquire's folder, taken and removed ---------------------------
-# One run only: the folder lock is exclusive with a POSIX mkdir (macOS, GNU),
-# but not with the uutils mkdir of Ubuntu 26.04, so two runs here would test
-# the runner's mkdir, not the step.
+# One run only: that two runs never both get the folder is tested in case
+# family-folder-lock.
 touch -t 202001010000 "$NORM" "${NORM}.tbi"
 rm -rf "${GENOME_DIR}/sample1/clinvar"
 : > "$FAKE_TOOL_LOG"
@@ -367,8 +365,8 @@ grep -q '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG"
 echo "without flock the step builds under lock_acquire's folder and removes it: PASS"
 
 # --- A run with flock and a run without it, one after the other starts ----------------
-# The second run starts once the first holds the folder lock, so the two never
-# make the folder at the same moment (that would test the runner's mkdir).
+# The second run starts once the first holds the folder lock, so it always has
+# to wait for it.
 # Either order must build once. Needs flock, as on the CI runner.
 if ! command -v flock >/dev/null 2>&1; then
   echo "flock and no-flock runs together: not checked without flock"

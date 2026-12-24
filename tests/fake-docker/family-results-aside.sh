@@ -4,6 +4,9 @@
 # table set aside before is replaced only by a complete one, and a move that is
 # interrupted before any of its commands is finished by the next refusal, and by
 # the next normal run of step 48 before it removes the files in exomiser/.
+# Only a report that the check itself has just written is its verdict: an exit 1
+# without one (the container did not start) refuses nobody, whatever report an
+# earlier run left (relationship_check).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -138,5 +141,40 @@ for before in none old; do
   done
   [ $((n - begun)) -le 1 ] || wrong "normal run, ${before} before: $((n - begun)) stops left no trace"
   echo "normal run, ${before} before: interrupted at $((n - 1)) places"
+done
+
+# relationship_check reads the report its own check wrote, never an earlier run's
+cpath() { printf '/genome%s' "${1#"$GENOME_DIR"}"; }
+# run_in ... --refused-report FILE: a check that exits 1. It writes SAYS there first, or nothing when SAYS is empty
+run_in() {
+  while [ "$1" != --refused-report ]; do shift; done
+  [ -z "$SAYS" ] || { printf '%s\n' "$SAYS" > "${F}/part"; mv "${F}/part" "${GENOME_DIR}${2#/genome}"; }   # as og writes it
+  return 1
+}
+# What the callers do with it: full_run as step 38 after its own joint call, joint_call as step 48 and FAMILY_IBD_ONLY
+full_run() { local rc=0; relationship_check "$F" || rc=$?; [ "$rc" -ne 1 ] || family_results_aside "$F"; return "$rc"; }
+joint_call() { local rc=0; joint_call_checked "$F" || rc=$?; [ "$rc" -ne 3 ] || family_results_aside "$F"; return "$rc"; }
+# verdict CALLER EARLIER SAYS RC REPORT MOVED TEXT: the exit code, the report after it, whether the ranking left, and a line of the output
+verdict() {
+  local rc=0 moved=no at="$1, earlier report '$2', the check says '$3'"
+  SAYS=$3
+  reset
+  put exomiser one
+  mkdir "${F}/somalier"; echo x | tee "${F}/somalier/family.pairs.tsv" > "${F}/somalier/family.samples.tsv"
+  [ -z "$2" ] || printf '%s\n' "$2" > "${F}/family_report.md"
+  "$1" > "${CASE_WORK}/out" 2>&1 || rc=$?
+  [ -e "${C}/exomiser/child_exomiser_top.tsv" ] || moved=yes
+  [ "$rc" -eq "$4" ] || wrong "${at}: exit ${rc}, expected $4"
+  [ "$(cat "${F}/family_report.md" 2>/dev/null)" = "$5" ] || wrong "${at}: the report is '$(cat "${F}/family_report.md" 2>/dev/null)'"
+  [ "$moved" = "$6" ] || wrong "${at}: ranking moved: ${moved}, expected $6"
+  grep -qF -- "$7" "${CASE_WORK}/out" || wrong "${at}: the output does not say '$7'"
+}
+REFUSED='**Refused.** x' UNCHECKED='**Not checked.** x'
+for earlier in '' "$REFUSED" "$UNCHECKED"; do
+  verdict full_run "$earlier" '' 2 "$earlier" no 'stopped before it gave a verdict'
+  verdict full_run "$earlier" "$REFUSED" 1 "$REFUSED" yes 'is now in'
+  verdict joint_call "$earlier" '' 1 "$earlier" no 'did not finish (exit 2'
+  verdict joint_call "$earlier" "$REFUSED" 3 "$REFUSED" yes 'did not pass the relationship check'
+  verdict joint_call "$earlier" "$UNCHECKED" 1 "$UNCHECKED" no 'was not checked against the changed pedigree'
 done
 [ "$bad" -eq 0 ] || fail "see WRONG above"
