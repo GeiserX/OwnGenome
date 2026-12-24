@@ -26,6 +26,32 @@ pub fn is_pathogenic_class(class: &str) -> bool {
     PLP.contains(&norm_class(Some(class)).as_str())
 }
 
+/// Genes CPSR's panel (bundle 20260620) marks AR alone in which one changed
+/// copy has a reported cancer risk of its own: MBD4 for uveal melanoma
+/// (doi:10.1093/jnci/djaa047), MC1R for melanoma (doi:10.1002/ijc.23396) and
+/// NBN for aggressive prostate cancer, from its Slavic founder allele
+/// (doi:10.1038/bjc.2012.486).
+const ONE_COPY_RISK: [&str; 3] = ["MBD4", "MC1R", "NBN"];
+
+/// Whether one heterozygous P/LP variant of this CPSR row can be read as
+/// carrier status. `CPG_MOI` alone does not say it: cpsr 2.3.0 writes "AR"
+/// for every gene of its panel that is neither AD nor mosaic, so the 18
+/// X-linked genes (GLA, WAS, DKC1 and others) read "AR" too, and a gene that
+/// is AD/AR reads "AD". So the variant must also lie on an autosome.
+pub fn is_recessive_only(gene: &str, variant: &str, inheritance: &str) -> bool {
+    let autosome = variant
+        .split_once(':')
+        .and_then(|(chrom, _)| {
+            chrom
+                .strip_prefix("chr")
+                .unwrap_or(chrom)
+                .parse::<u8>()
+                .ok()
+        })
+        .is_some_and(|n| (1..=22).contains(&n));
+    inheritance == "AR" && autosome && !ONE_COPY_RISK.contains(&gene)
+}
+
 /// Whether two available classifications disagree on pathogenicity.
 pub fn classifications_disagree(a: &str, b: &str) -> bool {
     let a = norm_class(Some(a));

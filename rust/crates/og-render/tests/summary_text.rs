@@ -533,6 +533,118 @@ fn cpsr_separates_confirmation_from_numeric_depth_failures() {
 }
 
 #[test]
+fn cpsr_names_each_final_plp_row_and_a_recessive_carrier() {
+    use og_render::sections::{clinvar::D, cpsr};
+
+    let data = loads(
+        r#"{"call_floor_dp":10,"low_confidence":0,"plp":[
+            {"gene":"MUTYH","variant":"1:45331556 C>T","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"BRCA2","variant":"13:32340300 G>A","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AD","dp":30,"low_confidence":false},
+            {"gene":"NTHL1","variant":"16:2046000 G>A","final":"Likely_Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"NTHL1","variant":"16:2047000 C>T","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"APC","variant":"5:112800000 T>C","final":"Benign","cpsr":"Pathogenic",
+             "genotype":"heterozygous","inheritance":"AD","dp":30,"low_confidence":false}
+        ]}"#,
+    )
+    .unwrap();
+    let databases = loads("{}").unwrap();
+    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+    let text = lines.join("\n");
+    has(
+        &text,
+        &[
+            "Final P/LP rows (gene, variant, genotype, inheritance): 4",
+            "MUTYH 1:45331556 C>T (heterozygous; inheritance AR): final Pathogenic; one heterozygous variant in a recessive gene, and no second P/LP row in it: compatible with carrier status, not with the recessive condition on its own; in some genes, such as MUTYH, one copy may still matter, above all with a family history of the cancer",
+            "BRCA2 13:32340300 G>A (heterozygous; inheritance AD): final Pathogenic; a variant classification; personal cancer risk depends on the condition",
+            "NTHL1 16:2046000 G>A (heterozygous; inheritance AR): final Likely_Pathogenic; recessive gene: the genotype and phase need review",
+        ],
+    );
+    // Only CPSR's own class calls APC P/LP; its final class is Benign.
+    assert!(!text.contains("APC 5:112800000 T>C ("), "{text}");
+    assert_eq!(text.matches("carrier status").count(), 1, "{text}");
+}
+
+/// What a CPSR row may say, by gene, position, genotype and mode. CPSR 2.3
+/// writes "het", "hom_alt" or "undefined", "AR" for its X-linked genes and
+/// "AD" for AD/AR ones.
+#[test]
+fn a_cpsr_row_reads_as_a_carrier_only_when_one_recessive_autosomal_copy_is_all_it_shows() {
+    use og_render::sections::{clinvar::D, cpsr};
+
+    const CARRIER: &str = "compatible with carrier status";
+    const REVIEW: &str = "recessive gene: the genotype and phase need review";
+    const HELD: &str = "recessive gene: another variant of this class in the gene needs confirmation; review the combined genotype after confirmation";
+    const CLASS: &str = "a variant classification; personal cancer risk depends on";
+    let row = |gene: &str, variant: &str, genotype: &str, mode: &str| {
+        format!(
+            r#"{{"gene":"{gene}","variant":"{variant}","final":"Pathogenic","genotype":"{genotype}","inheritance":"{mode}","dp":30,"low_confidence":false}}"#
+        )
+    };
+    let first = |plp: &[String], disputed: &str| {
+        let json = format!(
+            r#"{{"call_floor_dp":10,"low_confidence":0,"own_class_column":true,"final_plp_own_benign":0,"plp":[{}],"disagreements":[{disputed}]}}"#,
+            plp.join(",")
+        );
+        let data = loads(&json).unwrap();
+        let databases = loads("{}").unwrap();
+        let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("Final P/LP rows (gene"))
+            .unwrap();
+        lines[at + 1].clone()
+    };
+    for (gene, variant, genotype, mode, says) in [
+        ("MUTYH", "1:45331556 C>T", "het", "AR", CARRIER),
+        ("MUTYH", "chr1:45331556 C>T", "het", "AR", CARRIER),
+        ("MUTYH", "1:45331556 C>T", "hom_alt", "AR", REVIEW),
+        ("MUTYH", "1:45331556 C>T", "undefined", "AR", REVIEW),
+        ("MUTYH", "1:45331556 C>T", "hemizygous", "AR", REVIEW),
+        // The mode must be exactly AR.
+        ("ATM", "11:108227849 C>T", "het", "AD", CLASS),
+        ("ATM", "11:108227849 C>T", "het", "AD/AR", CLASS),
+        ("SPINK1", "5:147828115 T>C", "het", "NA", CLASS),
+        // One copy has a reported cancer risk of its own.
+        ("NBN", "8:89971213 T>C", "het", "AR", CLASS),
+        ("MBD4", "3:129433223 G>A", "het", "AR", CLASS),
+        ("MC1R", "16:89919709 C>T", "het", "AR", CLASS),
+        // X-linked, in a woman and in a man with one X.
+        ("GLA", "X:101398034 C>T", "het", "AR", CLASS),
+        ("GLA", "chrX:101398034 C>T", "hemizygous", "AR", CLASS),
+        ("WAS", "X:48684000 C>T", "hom_alt", "AR", CLASS),
+        // No position to read the chromosome from.
+        ("GLA", ".", "het", "AR", CLASS),
+    ] {
+        let line = first(&[row(gene, variant, genotype, mode)], "");
+        assert!(
+            line.contains(says),
+            "{gene} {variant} {genotype} {mode}: {line}"
+        );
+        assert_eq!(line.contains("carrier"), says == CARRIER, "{line}");
+    }
+
+    let nthl1 = row("NTHL1", "16:2046000 G>A", "het", "AR");
+    // A second P/LP row whose call needs confirmation.
+    let held = r#"{"gene":"NTHL1","variant":"16:2047000 C>T","final":"Pathogenic","genotype":"het","inheritance":"AR","dp":30,"low_confidence":true,"call_evidence":"The call needs confirmation"}"#;
+    assert!(first(&[nthl1.clone(), held.to_owned()], "").contains(HELD));
+    // A second row that only CPSR's own rules call P/LP.
+    let own_only = |gene: &str| {
+        format!(
+            r#"{{"gene":"{gene}","variant":"16:2047000 C>T","final":"VUS","cpsr":"Likely Pathogenic"}}"#
+        )
+    };
+    assert!(first(std::slice::from_ref(&nthl1), &own_only("NTHL1")).contains(REVIEW));
+    assert!(first(std::slice::from_ref(&nthl1), &own_only("GEN1")).contains(CARRIER));
+    // An uncertain or filtered-out second variant never reaches these rows,
+    // so the carrier line says what it looked at.
+    assert!(first(&[nthl1], "").contains("and no second P/LP row in it"));
+}
+
+#[test]
 fn export_and_mosaic_sections_validate_with_the_same_summary_schema() {
     let sample = Sample::new("report-export-mosaic", "S");
     put_export(&sample);
@@ -2379,6 +2491,96 @@ fn a_shown_summary_is_refused_once_the_sample_opts_out() {
             "was collected with secondary findings shown, but the sample now withholds them"
         ),
         "{err}"
+    );
+}
+
+/// The CPSR card names each P/LP row, so a gene the sample withholds must be
+/// in no report and in no search index, also when the summary was saved
+/// before the opt-out. A primary CPSR gene (BRCA1) stays in both.
+#[test]
+fn a_withheld_cpsr_gene_is_in_no_report_and_no_search_index_after_the_opt_out() {
+    let d = Sample::new("report-cpsr-opt-out", "S");
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        "SYMBOL\tCLASSIFICATION\tVAR_ID\tGENOTYPE\tCPG_MOI\n\
+         MYH7\tPathogenic\t14_23400000_G_A\thet\tAD\n\
+         BRCA1\tPathogenic\t17_43045700_A_C\thet\tAD\n",
+    );
+    let index = |value: &Value| {
+        let dir = d.path("").display().to_string();
+        let built = og_render::index::build(value, Some(&dir), &[], &mut std::io::sink()).unwrap();
+        dumps(&built, &Dump::default()).unwrap()
+    };
+    let save = || {
+        let value = d.collect();
+        d.put("summary.json", dumps(&value, &Dump::default()).unwrap());
+        value
+    };
+    let render = || {
+        let report = d.path("S_report.txt");
+        let _ = fs::remove_file(&report);
+        let args = [
+            "--summary".into(),
+            d.path("summary.json").display().to_string(),
+            "--sample-dir".into(),
+            d.path("").display().to_string(),
+            "-o".into(),
+            report.display().to_string(),
+        ];
+        let mut err = Vec::new();
+        let rc = og_render::render::cli(&args, &mut std::io::sink(), &mut err);
+        let err = String::from_utf8(err).unwrap();
+        (rc, err, fs::read_to_string(report).ok())
+    };
+
+    d.put(SF_MARKER, "true\n");
+    let shown = save();
+    let (rc, err, report) = render();
+    assert_eq!(rc, 0, "{err}");
+    has(
+        &report.unwrap(),
+        &["MYH7 14:23400000 G>A (het;", "BRCA1 17:43045700 A>C (het;"],
+    );
+    assert!(index(&shown).contains("MYH7"));
+
+    // The saved summary still holds the row: no report, and no name on stderr.
+    d.put(SF_MARKER, "false\n");
+    let (rc, err, report) = render();
+    assert_eq!((rc, report), (3, None), "{err}");
+    assert!(!err.contains("MYH7"), "{err}");
+    let index_file = d.path("search_index.json");
+    let args = [
+        "build".into(),
+        "--summary".into(),
+        d.path("summary.json").display().to_string(),
+        "--sample-dir".into(),
+        d.path("").display().to_string(),
+        "-o".into(),
+        index_file.display().to_string(),
+    ];
+    let mut err = Vec::new();
+    let rc = og_render::index::cli(&args, &mut std::io::sink(), &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_ne!(rc, 0);
+    assert!(err.contains("Generate a filtered summary first."), "{err}");
+    assert!(!err.contains("MYH7") && !index_file.exists(), "{err}");
+
+    let withheld = save();
+    let (rc, err, report) = render();
+    assert_eq!(rc, 0, "{err}");
+    let report = report.unwrap();
+    has(
+        &report,
+        &[
+            "Final P/LP rows (gene, variant, genotype, inheritance): 1",
+            "BRCA1 17:43045700 A>C (het;",
+        ],
+    );
+    assert!(!report.contains("MYH7"), "{report}");
+    let index = index(&withheld);
+    assert!(
+        index.contains("BRCA1") && !index.contains("MYH7"),
+        "{index}"
     );
 }
 

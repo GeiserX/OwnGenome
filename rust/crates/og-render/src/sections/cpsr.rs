@@ -42,6 +42,85 @@ fn release(dbs: &D<'_>, key: &str) -> Result<String, Malformed> {
     }
 }
 
+/// `x.get(key)` as text, or `None` when missing, empty, `.` or `NA`.
+fn field(x: &D<'_>, key: &str) -> Result<Option<String>, Malformed> {
+    Ok(x.opt(key)?
+        .map(|v| v.text())
+        .transpose()?
+        .filter(|v| !matches!(v.as_str(), "" | "." | "NA")))
+}
+
+fn heterozygous(genotype: Option<&str>) -> bool {
+    matches!(
+        genotype.map(str::to_ascii_lowercase).as_deref(),
+        Some("heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0")
+    )
+}
+
+/// Each final P/LP row with its genotype and mode of inheritance. A P/LP
+/// class describes the allele: one heterozygous P/LP variant in a recessive
+/// gene is compatible with carrier status, not with the recessive condition,
+/// so it says so, as the live report does. Whether one MUTYH copy raises the
+/// risk of bowel cancer is not settled, and any effect is small: parents of
+/// patients had twice the usual rate (SIR 2.12, 95% CI 1.30-3.28; Jones 2009,
+/// doi:10.1053/j.gastro.2009.04.047), and so had carriers in families with
+/// that cancer (SIR 2.04, 1.56-2.70; Win 2011, doi:10.1002/ijc.25870).
+fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed> {
+    use og_summary::collect::cpsr::{is_pathogenic_class, is_recessive_only};
+    let final_plp: Vec<&D<'_>> = plp
+        .iter()
+        .filter(|x| field(x, "final").is_ok_and(|f| f.is_some_and(|f| is_pathogenic_class(&f))))
+        .collect();
+    let mut out = vec![format!(
+        "Final P/LP rows (gene, variant, genotype, inheritance): {}",
+        final_plp.len()
+    )];
+    for x in &final_plp {
+        let gene = x.s("gene")?;
+        let variant = x.s("variant")?;
+        let genotype = field(x, "genotype")?;
+        let inheritance = field(x, "inheritance")?;
+        let held = x.flag("call_evidence")?;
+        let needs_check = held
+            || x.flag("low_confidence")?
+            || x.opt("cdna")?
+                .map(|c| c.get("check"))
+                .transpose()?
+                .flatten()
+                .is_some_and(|c| c.is("flagged"));
+        let other = |o: &D<'_>| {
+            o.s("gene").is_ok_and(|g| g == gene) && o.s("variant").is_ok_and(|v| v != variant)
+        };
+        let meaning = if needs_check {
+            "the call needs confirmation (below)"
+        } else if is_recessive_only(&gene, &variant, inheritance.as_deref().unwrap_or("")) {
+            let mut others = final_plp.iter().filter(|o| other(o));
+            let held_partner = others
+                .clone()
+                .any(|o| o.flag("call_evidence").unwrap_or(false));
+            let alone = others.next().is_none();
+            if !heterozygous(genotype.as_deref()) || (alone && disputed.iter().any(other)) {
+                "recessive gene: the genotype and phase need review"
+            } else if alone {
+                "one heterozygous variant in a recessive gene, and no second P/LP row in it: compatible with carrier status, not with the recessive condition on its own; in some genes, such as MUTYH, one copy may still matter, above all with a family history of the cancer"
+            } else if held_partner {
+                "recessive gene: another variant of this class in the gene needs confirmation; review the combined genotype after confirmation"
+            } else {
+                "recessive gene: the genotype and phase need review"
+            }
+        } else {
+            "a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence"
+        };
+        out.push(format!(
+            "  {gene} {variant} ({}; inheritance {}): final {}; {meaning}",
+            genotype.as_deref().unwrap_or("genotype not recorded"),
+            inheritance.as_deref().unwrap_or("not recorded"),
+            x.s("final")?,
+        ));
+    }
+    Ok(out)
+}
+
 /// The lines both reports share beyond the breakdown.
 pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = Vec::new();
@@ -53,6 +132,11 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
         release(dbs, "cpsr_clinvar_release")?,
         release(dbs, "clinvar_release")?
     ));
+    let disputed = d.opt("disagreements")?.map(|x| x.items()).transpose()?;
+    out.extend(plp_rows(
+        &d.at("plp")?.items()?,
+        &disputed.unwrap_or_default(),
+    )?);
     if d.flag("own_class_column")? {
         out.push(format!(
             "Final P/LP rows that CPSR's own rules class benign or likely benign: {}",
@@ -135,7 +219,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     if let Some(cls) = d.opt("classification")? {
         w.push(format!(
-            "  Classification breakdown ({}):",
+            "  Variant rows by final class ({}):",
             d.s("classification_column")?
         ));
         for (k, v) in cls.pairs()? {
@@ -182,6 +266,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     };
     let mut body = vec![Line::Stat("CPSR report".to_owned(), report)];
     if let Some(cls) = d.opt("classification")? {
+        body.push(Line::Note("Variant rows by final class:".to_owned()));
         for (k, v) in cls.pairs()? {
             body.push(Line::Stat(k.to_owned(), Inline::Text(v.text()?)));
         }
