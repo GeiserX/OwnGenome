@@ -168,12 +168,23 @@ fn a_chip_call_says_which_filters_mutect2_ran_without() {
     ] {
         assert!(lines.contains(want), "{want} not in {lines}");
     }
+    // The estimate without gnomAD changes few calls: its caveat stays.
+    let unweighed = "Without gnomAD the contamination estimate removes few calls, so another person's DNA in the sample can still pass as a small clone.";
+    assert!(!lines.contains(unweighed), "{lines}");
+    let s = parse(&chip_summary(&with(r#""filters": "pon,contamination", "#)));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    assert!(lines.contains(unweighed), "{lines}");
+    assert!(
+        !lines.contains("without the contamination estimate"),
+        "{lines}"
+    );
     // All three: nothing to say.
     let s = parse(&chip_summary(&with(
         r#""filters": "gnomad,pon,contamination", "#,
     )));
     let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
     assert!(!lines.contains("Mutect2 ran without") && !lines.contains("does not record"));
+    assert!(!lines.contains("another person's DNA"), "{lines}");
     // A summary that does not say, beside a call.
     let s = parse(&chip_summary(CHIP_CALL));
     let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");

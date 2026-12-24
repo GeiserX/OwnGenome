@@ -129,7 +129,9 @@ So at the depth of a usual 30x genome, a clone has to hold about 14% of the alle
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |
 | `chip/${SAMPLE}_chip_contamination.table` | CalculateContamination's estimate, with the common-sites VCF (the bash step) |
 
-Both reports show a "Clonal Haematopoiesis (CHIP)" section: the calls, the stated read-support limit, the genes that are not covered, and how many other changes were listed. Beside a call, the section names each of gnomAD, the panel of normals and the contamination estimate that the run lacked, or says that the run does not record them.
+Both reports show a "Clonal Haematopoiesis (CHIP)" section: the calls, the stated read-support limit, the genes that are not covered, and how many other changes were listed. Beside a call, the section names each of gnomAD, the panel of normals and the contamination estimate that the run lacked, or says that the run does not record them. When the estimate ran without gnomAD, it says that the estimate removes few calls. The live site shows the same line on the CHIP card and with each call's finding. With no call there is no such line: a missing filter lets more calls through and never hides one.
+
+`summary.json` records the resources as `sections.chip.data.filters`, from the `filters` column: `gnomad` is the germline resource, `contamination` is the estimate from the common-sites VCF, and a name that is not in the list was missing. A summary of a table without that column has no `filters`, which means not recorded, not missing.
 
 ## Runtime
 

@@ -137,8 +137,9 @@ const FILTERS: [(&str, &str); 3] = [
 ];
 
 /// The filters the run lacked, or that it does not say, beside a call:
-/// a missing filter lets more calls through and never hides one.
-fn filters_line(d: &Section<'_>) -> Result<Option<String>, Malformed> {
+/// a missing filter lets more calls through and never hides one. The live
+/// site's finding of a call shows the same line.
+pub fn filters_line(d: &Section<'_>) -> Result<Option<String>, Malformed> {
     let used = match d.get("filters")? {
         None | Some(Value::Null) => {
             return Ok(Some(
@@ -153,10 +154,17 @@ fn filters_line(d: &Section<'_>) -> Result<Option<String>, Malformed> {
         .filter(|(k, _)| !used.contains(k))
         .map(|(_, what)| *what)
         .collect();
+    // FilterMutectCalls weighs the estimate by gnomAD's population frequency
+    // (docs/49-chip.md, "How it decides", step 2).
+    let unweighed = if used.contains(&"contamination") && !used.contains(&"gnomad") {
+        " Without gnomAD the contamination estimate removes few calls, so another person's DNA in the sample can still pass as a small clone."
+    } else {
+        ""
+    };
     Ok(match missing.len() {
         0 => None,
         n => Some(format!(
-            "Mutect2 ran without {}. scripts/setup.sh --somatic-data installs {}.",
+            "Mutect2 ran without {}.{unweighed} scripts/setup.sh --somatic-data installs {}.",
             missing.join("; without "),
             if n == 1 { "it" } else { "them" }
         )),
