@@ -2085,6 +2085,44 @@ mod tests {
         assert!(!long.contains("short QT"), "{long}");
     }
 
+    /// A HIGH-impact record and a deletion in KCNH2 carry no disease of their
+    /// own in an older `summary.json`: each finding opens with the disease
+    /// ACMG lists the gene for, not the short QT of the gene's first hit.
+    #[test]
+    fn an_sf_finding_without_a_disease_never_borrows_a_short_qt_hits() {
+        let summary = parse(
+            r#""clinical": {"state": "ok", "data": {"variants": 2, "acmg_sf": {
+            "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": true,
+            "clinvar_hits": [{"gene": "KCNH2", "variant": "chr7:150950000 G>A", "genotype": "het",
+                "significance": "Pathogenic", "stars": 2, "low_confidence": false,
+                "clinvar_condition": "Short QT syndrome 1", "clinvar_condition_ids": [],
+                "acmg_phenotype": "short QT syndrome", "condition_not_acmg": false,
+                "rule": "All P and LP", "rule_note": null, "severity": null}],
+            "high_impact": [{"gene": "KCNH2", "variant": "chr7:150950100 G>A", "genotype": "het",
+                "consequence": "stop_gained"}],
+            "structural": [{"gene": "KCNH2", "variant": "DEL chr7:150960000-150970000",
+                "acmg_class": "5", "support": 2, "caller": null, "via": null}]}}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        for (variant, disease) in [
+            ("chr7:150950000 G>A", "(short QT syndrome)"),
+            ("chr7:150950100 G>A", "(long QT syndrome type 2)"),
+            ("DEL chr7:150960000-150970000", "(long QT syndrome type 2)"),
+        ] {
+            let row = format!("Variant: {variant}");
+            let finding = found
+                .iter()
+                .find(|f| evidence_of(f).contains(&row))
+                .unwrap_or_else(|| panic!("no finding for {variant}"));
+            assert!(
+                finding.text.contains(disease),
+                "{variant}: {}",
+                finding.text
+            );
+        }
+    }
+
     /// A carrier row below the call floor, and two heterozygous hits of one
     /// recessive gene, show the mark and the pair on the carrier finding; a
     /// row with neither gains no evidence line.
