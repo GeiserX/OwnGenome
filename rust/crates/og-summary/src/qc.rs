@@ -52,6 +52,17 @@ pub const MIN_IDENTITY_SITES: i128 = 1000;
 /// the 1,000 its own marker check asks for, and half of the 10% of the
 /// 100,000-marker panel that check also asks for.
 pub const MIN_CONTAMINATION_MARKERS: u64 = 5000;
+/// Mean depth (step 16b) under which the reports warn that small-variant
+/// calls lose accuracy (docs/16b-mosdepth.md). A warning, not a pass or
+/// fail cutoff: clinical genomes aim for 30x. An exome's mean in the
+/// summary is already the mean over its capture regions, never the
+/// genome-wide mean ([`crate::collect::sections::Coverage::read`]).
+pub const LOW_DEPTH_WARN: f64 = 15.0;
+
+/// The mean depth when it is under [`LOW_DEPTH_WARN`].
+pub fn low_depth(mean_depth: Option<f64>) -> Option<f64> {
+    mean_depth.filter(|d| *d < LOW_DEPTH_WARN)
+}
 
 const USAGE: &str =
     "usage: og qc sample --sample S --somalier-samples F [--somalier-pairs F] [--somalier-id ID]
