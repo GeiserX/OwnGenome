@@ -644,21 +644,31 @@ fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
     };
     let s = summary(&format!(
         r#""mito": {{"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {{
-            "pass": 30, "heteroplasmic": 2, "heteroplasmy_floor": 0.05,
+            "pass": 30, "heteroplasmic": 5, "heteroplasmy_floor": 0.05,
             "polyc_tracts": ["m.303-315", "m.16184-16193"],
             "annotation": {{
                 "source": "mito/TEST_chrM_annotated.tsv", "clinvar": "2026-11-01", "gnomad": "v3.1",
-                "clinvar_plp": 0, "variants": [{}, {}]
+                "clinvar_plp": 0, "variants": [{}, {}, {}, {}, {}]
             }}
         }}}}"#,
         call("14864", "MELAS_syndrome"),
-        call("9000", "not_provided")
+        call("9000", "not_provided"),
+        // ClinVar lists a placeholder beside a named condition.
+        call("1644", "Leigh_syndrome|not_provided"),
+        call("263", "not_provided|not_specified"),
+        call("3243", "not_specified|MELAS_syndrome|not_provided|Diabetes").replace(
+            r#""clinvar_significance": "not_provided""#,
+            r#""clinvar_significance": "Pathogenic""#
+        )
     ));
     let txt = text::report(&s).expect("text report");
     for want in [
         "Heteroplasmic, or in ClinVar with a class other than benign or with no class but a named condition:",
         "chrM:14864 T>C  AF 0.5  ClinVar no classification provided (condition: MELAS_syndrome)",
         "chrM:9000 T>C  AF 0.5  ClinVar no classification provided  not in gnomAD",
+        "chrM:1644 T>C  AF 0.5  ClinVar no classification provided (condition: Leigh_syndrome)",
+        "chrM:263 T>C  AF 0.5  ClinVar no classification provided  not in gnomAD",
+        "chrM:3243 T>C  AF 0.5  ClinVar Pathogenic (no_classification_provided; MELAS_syndrome|Diabetes)",
     ] {
         assert!(txt.contains(want), "{want} not in {txt}");
     }
@@ -667,4 +677,7 @@ fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
         page.contains("<td>no classification provided</td>"),
         "{page}"
     );
+    for cell in ["Leigh_syndrome", "MELAS_syndrome|Diabetes", "not_provided"] {
+        assert!(page.contains(&format!("<td>{cell}</td>")), "{cell}: {page}");
+    }
 }

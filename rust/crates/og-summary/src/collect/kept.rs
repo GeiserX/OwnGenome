@@ -24,15 +24,38 @@ pub const NO_BAM: &str = "skipped (no BAM, old result kept)";
 
 /// The main results that `assets/output_contract.tsv` does not name: a row
 /// there is a promise to keep the path (a test keeps them in step with the
-/// scripts).
-const RESULTS: [(&str, &str); 6] = [
-    ("03b", "vcf_freebayes/{sample}.vcf.gz"),
-    ("03c", "vcf_strelka2/results/variants/variants.vcf.gz"),
-    ("03d", "vcf_octopus/{sample}.vcf.gz"),
-    ("04a", "sv_tiddit/{sample}_sv.vcf.gz"),
-    ("04b", "sv_gridss/{sample}_gridss.vcf.gz"),
-    ("29", "somatic/{sample}_somatic_filtered.vcf.gz"),
+/// scripts, and another one finds a step without any). With who writes it, as
+/// in the contract: the script (bash) or the pipeline (nextflow).
+const RESULTS: [(&str, &str, &str); 10] = [
+    ("03b", "vcf_freebayes/{sample}.vcf.gz", "bash"),
+    (
+        "03c",
+        "vcf_strelka2/results/variants/variants.vcf.gz",
+        "bash",
+    ),
+    ("03d", "vcf_octopus/{sample}.vcf.gz", "bash"),
+    ("04a", "sv_tiddit/{sample}_sv.vcf.gz", "bash"),
+    ("04b", "sv_gridss/{sample}_gridss.vcf.gz", "bash"),
+    ("09", "expansion_hunter/{sample}_eh.vcf", "bash"),
+    (
+        "10",
+        "telomere/{sample}/{sample}/{sample}_summary.tsv",
+        "bash",
+    ),
+    ("10", "telomere/{sample}/{sample}_summary.tsv", "nextflow"),
+    ("15", "duphold/{sample}_sv_filtered.vcf.gz", "bash"),
+    ("29", "somatic/{sample}_somatic_filtered.vcf.gz", "bash"),
 ];
+
+/// GRIDSS writes every call first and the high-confidence ones from them. A
+/// run that stopped in between left one of the two, so it did not finish.
+const GRIDSS: (&str, [&str; 2]) = (
+    "04b",
+    [
+        "sv_gridss/{sample}_gridss.vcf.gz",
+        "sv_gridss/{sample}_gridss.high.vcf.gz",
+    ],
+);
 
 /// The steps the last run skipped for want of the BAM, with an earlier
 /// result that stays, in the order of the pipeline. A step that was made again
@@ -63,6 +86,10 @@ pub fn without_bam(
 /// Whether every result file of STEP that is there was written since the run
 /// STARTED, which itself wrote none. One old file is enough for "no": the step
 /// was made again in part. No file, or one without a time, is a "no" as well.
+///
+/// The script of a step writes some results under another name than the
+/// pipeline. The reports then read the script's file, so the old one of the
+/// pipeline beside it does not count.
 fn made_again(
     step: &str,
     started: f64,
@@ -70,16 +97,25 @@ fn made_again(
     input: &Input,
     index: &FolderIndex,
 ) -> bool {
+    let sample = pycompat::mtime::escape(&input.sample);
+    let files = |path: &str| index.all(&path.replace("{sample}", &sample));
+    if step == GRIDSS.0 && GRIDSS.1.iter().any(|path| files(path).is_empty()) {
+        return false;
+    }
+    // The path, and who writes it: the script (bash), the pipeline (nextflow)
+    // or both.
     let named = contract.lines().filter_map(|l| {
-        let mut c = l.split('\t');
-        let row = (c.next()?, c.next()?, c.next()?);
-        (row.0 == "file" && row.2 == step)
-            .then(|| row.1.strip_prefix("{sample}/"))
-            .flatten()
+        let c: Vec<&str> = l.split('\t').collect();
+        let path = c.get(1)?.strip_prefix("{sample}/")?;
+        (c[0] == "file" && c.get(2) == Some(&step))
+            .then(|| (path, c.get(4).copied().unwrap_or("both")))
     });
-    let own = RESULTS.iter().filter(|(s, _)| *s == step).map(|(_, p)| *p);
-    let mut found = false;
-    for path in named.chain(own) {
+    let own = RESULTS
+        .iter()
+        .filter(|(s, _, _)| *s == step)
+        .map(|(_, path, writer)| (*path, *writer));
+    let mut found: Vec<(&str, bool)> = Vec::new();
+    for (path, writer) in named.chain(own) {
         // An index or a run record can be new beside a result that is not.
         if [".tbi", ".csi", ".bai", ".run"] // index-gate: not-an-open
             .iter()
@@ -87,16 +123,17 @@ fn made_again(
         {
             continue;
         }
-        let path = path.replace("{sample}", &pycompat::mtime::escape(&input.sample));
-        for rel in index.all(&path) {
+        for rel in files(path) {
             let file = crate::join(&input.sample_dir, rel);
-            match pycompat::mtime::mtime(std::path::Path::new(&file)) {
-                Ok(t) if !is_stale(t, started) => found = true,
-                _ => return false,
-            }
+            let new = pycompat::mtime::mtime(std::path::Path::new(&file))
+                .is_ok_and(|t| !is_stale(t, started));
+            found.push((writer, new));
         }
     }
-    found
+    if found.iter().any(|(writer, _)| *writer == "bash") {
+        found.retain(|(writer, _)| *writer != "nextflow");
+    }
+    !found.is_empty() && found.iter().all(|(_, new)| *new)
 }
 
 /// The last line of the record of a kept result: `KEPT_MARK` of
@@ -207,7 +244,14 @@ mod tests {
         let (octopus, record) = ("vcf_octopus/S.vcf.gz", "vcf_octopus/S.run");
         // The step, its files with their times, and whether it stays listed.
         type Case<'a> = (&'a str, &'a [(&'a str, u64)], bool);
-        let cases: [Case; 14] = [
+        let telomere = "telomere/S/S/S_summary.tsv";
+        let piped = "telomere/S/S_summary.tsv";
+        let (raw, high) = (
+            "sv_gridss/S_gridss.vcf.gz",
+            "sv_gridss/S_gridss.high.vcf.gz",
+        );
+        let bash = "mosdepth/S.mosdepth.summary.txt";
+        let cases: [Case; 28] = [
             ("16b", &[], true),
             ("16b", &[(coverage, OLD), (summary, OLD)], true),
             ("16b", &[(coverage, NEW), (summary, NEW)], false),
@@ -228,6 +272,31 @@ mod tests {
             // One old file of a row whose name varies.
             ("35", &[(hba, NEW), (pms2, OLD)], true),
             ("35", &[(hba, NEW), (pms2, NEW)], false),
+            // The contract names only the folder.
+            ("10", &[(telomere, OLD)], true),
+            ("10", &[(telomere, NEW)], false),
+            // The pipeline has one folder less.
+            ("10", &[(piped, OLD)], true),
+            ("10", &[(piped, NEW)], false),
+            ("10", &[(piped, OLD), (telomere, NEW)], false),
+            ("10", &[(piped, NEW), (telomere, OLD)], true),
+            // GRIDSS writes the high-confidence calls last.
+            ("04b", &[(raw, NEW), (high, NEW)], false),
+            ("04b", &[(raw, NEW)], true),
+            ("04b", &[(high, NEW)], true),
+            ("04b", &[(raw, NEW), (high, OLD)], true),
+            // The script's file is read before the old one of the pipeline.
+            ("16b", &[(coverage, OLD), (bash, NEW)], false),
+            ("16b", &[(coverage, OLD), (bash, OLD)], true),
+            ("09", &[("expansion_hunter/S.vcf", OLD)], true),
+            (
+                "09",
+                &[
+                    ("expansion_hunter/S.vcf", OLD),
+                    ("expansion_hunter/S_eh.vcf", NEW),
+                ],
+                false,
+            ),
             // The new file of another step.
             ("03d", &[(octopus, OLD), ("vcf_gatk/S.vcf.gz", NEW)], true),
         ];
@@ -263,23 +332,125 @@ mod tests {
             let d = Dir::new("kept-index");
             d.put(&format!("S/calls/{name}"), "x\n");
             let (input, index) = folder(&d);
-            let row = format!("file\t{{sample}}/calls/{name}\t04b\n");
+            let row = format!("file\t{{sample}}/calls/{name}\t04a\n");
             assert_eq!(
-                made_again("04b", 1.0, &row, &input, &index),
+                made_again("04a", 1.0, &row, &input, &index),
                 again,
                 "{name}"
             );
         }
     }
 
+    /// Every step that run-all.sh can record as [`NO_BAM`] leaves the list once
+    /// its script wrote its results again. A step whose rows in the contract are
+    /// folders, or files of the pipeline only, needs its result in [`RESULTS`].
+    #[test]
+    fn every_step_without_its_bam_can_be_made_again() {
+        const START: u64 = 1_700_000_000;
+        let run_all = std::fs::read_to_string(repo("scripts/run-all.sh")).unwrap();
+        // The steps of the plan, and the scripts that keep a result by themselves.
+        let plan = run_all
+            .split_once(r#"[[ -n "$NOBAM" || " "#)
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
+        let mut steps: Vec<String> = plan.split_whitespace().map(str::to_owned).collect();
+        for e in std::fs::read_dir(repo("scripts")).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "sh")
+                && std::fs::read_to_string(&p)
+                    .unwrap()
+                    .contains("if keep_without_bam ")
+            {
+                let name = p.file_name().unwrap().to_str().unwrap();
+                steps.push(name.split_once('-').unwrap().0.to_owned());
+            }
+        }
+        for s in ["10", "16b", "35", "35b", "03a", "04b", "29"] {
+            assert!(steps.iter().any(|x| x == s), "{s} is not in {steps:?}");
+        }
+        let contract = std::fs::read_to_string(repo("assets/output_contract.tsv")).unwrap();
+        // Step 33 first removes what the pipeline alone keeps there.
+        let qc = std::fs::read_to_string(repo("scripts/33-sample-qc.sh")).unwrap();
+        let removed = [
+            r#"rm -f "${OUT}/somalier/"*.somalier "#,
+            r#" "${OUT}/verifybamid2/${SAMPLE}".* "#,
+        ];
+        for step in &steps {
+            let rows: Vec<Vec<&str>> = contract
+                .lines()
+                .map(|l| l.split('\t').collect())
+                // An internal file is never published.
+                .filter(|c: &Vec<&str>| {
+                    c[0] == "file" && c[2] == step && c[5] != "dir" && c[6] != "internal"
+                })
+                .collect();
+            let own = RESULTS.iter().filter(|(s, _, w)| s == step && *w == "bash");
+            assert!(
+                own.clone().count() > 0
+                    || rows
+                        .iter()
+                        .any(|c| c[4] != "nextflow" && !["text", "index"].contains(&c[5])),
+                "step {step}: the contract names no file its script writes; add its main result to RESULTS"
+            );
+            let files: Vec<(String, bool)> = rows
+                .iter()
+                .filter_map(|c| Some((c[1].strip_prefix("{sample}/")?, c[4] != "nextflow")))
+                .chain(own.map(|(_, p, _)| (*p, true)))
+                .map(|(p, script)| (p.replace("{sample}", "S").replace('*', "x"), script))
+                .collect();
+            for again in [false, true] {
+                let d = Dir::new("kept-every");
+                for (name, script) in &files {
+                    if again && !script && step == "33" {
+                        let dir = name.split('/').nth(1).unwrap();
+                        assert!(
+                            removed
+                                .iter()
+                                .any(|r| r.contains(&format!("/{dir}/")) && qc.contains(r)),
+                            "step 33 leaves {name}"
+                        );
+                        continue;
+                    }
+                    d.put(&format!("S/{name}"), "x\n");
+                    let at = if again && *script {
+                        START + 60
+                    } else {
+                        START - 60
+                    };
+                    std::fs::File::options()
+                        .write(true)
+                        .open(d.path(&format!("S/{name}")))
+                        .unwrap()
+                        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+                        .unwrap();
+                }
+                let (input, index) = folder(&d);
+                assert_eq!(
+                    made_again(step, START as f64, &contract, &input, &index),
+                    again,
+                    "step {step}: {files:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_results_outside_the_contract_are_those_the_scripts_write() {
         let contract = std::fs::read_to_string(repo("assets/output_contract.tsv")).unwrap();
-        for (step, path) in RESULTS {
+        for (step, path, writer) in RESULTS {
             assert!(
                 !contract.contains(&format!("\t{{sample}}/{path}\t")),
                 "{path} is in the contract now"
             );
+            if writer == "nextflow" {
+                // The reader looks for the pipeline's file by the same name.
+                let reader = include_str!("group_c/tables.rs");
+                assert!(reader.contains(&path.replace("{sample}", "{s_}")), "{path}");
+                continue;
+            }
             let script = std::fs::read_dir(repo("scripts"))
                 .unwrap()
                 .map(|e| e.unwrap().path())
@@ -289,12 +460,14 @@ mod tests {
                 })
                 .unwrap();
             let text = std::fs::read_to_string(script).unwrap();
-            let (dir, name) = path.split_once('/').unwrap();
-            let name = name.replace("{sample}", "${SAMPLE}");
+            let path = path.replace("{sample}", "${SAMPLE}");
             assert!(
-                text.contains(&format!("OUTPUT_DIR=\"${{SAMPLE_DIR}}/{dir}\"\n"))
-                    && (text.contains(&format!("=\"${{OUTPUT_DIR}}/{name}\"\n"))
-                        || text.contains(&format!("=\"{name}\"\n"))),
+                path.match_indices('/').any(|(i, _)| {
+                    let (dir, name) = (&path[..i], &path[i + 1..]);
+                    text.contains(&format!("OUTPUT_DIR=\"${{SAMPLE_DIR}}/{dir}\"\n"))
+                        && (text.contains(&format!("\"${{OUTPUT_DIR}}/{name}\""))
+                            || text.contains(&format!("=\"{name}\"\n")))
+                }),
                 "step {step} does not write {path}"
             );
         }

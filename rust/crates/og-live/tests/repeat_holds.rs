@@ -262,3 +262,56 @@ fn a_run_without_step_9b_names_no_penetrance_at_a_held_locus() {
     assert!(row.contains(WHY), "{row}");
     assert!(!row.contains("penetrance"), "{row}");
 }
+
+/// A held locus without a call: the live page counts it as a no call, and says
+/// so when no locus was sized at all.
+#[test]
+fn a_held_locus_without_a_call_stays_a_no_call() {
+    let lines: Vec<&str> = records("HG001")
+        .into_iter()
+        .filter(|r| matches!(info(r, "VARID"), "COMP" | "HTT"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    let uncalled: Vec<String> = lines
+        .iter()
+        .map(|r| {
+            let mut c: Vec<&str> = r.split('\t').collect();
+            c[9] = "./.:./.:./.:./.:./.:./.:./.:0";
+            c.join("\t")
+        })
+        .collect();
+    let mut old = saved(&lines, "");
+    for r in &lines {
+        let count = r.split('\t').nth(9).unwrap().split(':').nth(2).unwrap();
+        old = old.replace(
+            &format!(r#""repeat_count": "{count}""#),
+            r#""repeat_count": ".""#,
+        );
+    }
+    let old = old
+        .replace(r#""sizing": "sized""#, r#""sizing": "no_call""#)
+        .replace("sized/sized", "no_call/no_call");
+    for (at, summary) in [
+        (
+            "fresh",
+            collected("no-call", "S_eh_stranger.vcf", &uncalled),
+        ),
+        ("saved", old),
+    ] {
+        let summary = load_summary(&summary).unwrap();
+        let live = json(&results::build("S", &summary, None).unwrap());
+        let read = json(&summary);
+        let comp = read.split(r#""locus": "COMP""#).nth(1).unwrap();
+        let comp = &comp[..comp.find('}').unwrap()];
+        assert!(comp.contains(r#""sizing": "no_call""#), "{at}: {comp}");
+        for gone in ["full_mutation", "sized", "6/6", "24/24"] {
+            assert!(!comp.contains(gone), "{at} {gone}: {comp}");
+        }
+        assert!(comp.contains(WHY), "{at}: {comp}");
+        assert!(
+            live.contains("ExpansionHunter sized no repeat at any locus"),
+            "{at}: {live}"
+        );
+        assert!(live.contains(r#"["No call", "2"]"#), "{at}: {live}");
+    }
+}

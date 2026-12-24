@@ -16,7 +16,8 @@
 #                              (32) too, with its bundle installed, and the
 #                              opt-in BAM steps (46 47 50 52 53) TOOLS names,
 #                              and the opt-in scripts that read it (03a-03d
-#                              04a 04b 29); the benchmark needs a second VCF
+#                              04a 04b 29); the benchmark needs a second VCF,
+#                              which a FASTQ run with EXTRA_CALLERS makes
 #   a file without its index is not an input:
 #     VCF without .tbi      -> a BAM row (called again)
 #     BAM without .bai      -> the FASTQ row (aligned again)
@@ -40,6 +41,14 @@ for r in R1 R2; do printf 'placeholder\n' > "${G}/s1/fastq/s1_${r}.fastq.gz"; do
 run_expect 0 fastq "${SCRIPTS}/run-all.sh" s1 female
 want="s1,${G}/s1/fastq/s1_R1.fastq.gz,${G}/s1/fastq/s1_R2.fastq.gz,,,,,female"
 [ "$(row s1)" = "$want" ] || fail "FASTQ row: $(row s1)"
+# The run makes the BAM the callers read, so the benchmark is queued before there is one
+mkdir -p "${G}/s6/fastq"
+for r in R1 R2; do printf 'placeholder\n' > "${G}/s6/fastq/s6_${r}.fastq.gz"; done
+run_expect 0 fastq-onecaller env BENCHMARK=true "${SCRIPTS}/run-all.sh" s6 female
+output_has fastq-onecaller '^  benchmark-variants skipped \(only one caller VCF: set EXTRA_CALLERS, or run a 03a-03d script first\)$'
+run_rc fastq-benchmark env EXTRA_CALLERS=gatk BENCHMARK=true "${SCRIPTS}/run-all.sh" s6 female
+output_has fastq-benchmark '^\[benchmark-variants\]'
+output_lacks fastq-benchmark 'benchmark-variants skipped'
 seed_sample "$G" s1
 # the first run ended: main.nf writes this as a run ends (the fake nextflow does not)
 printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nALIGN_MINIMAP2\t1\t0\t0\t0\t0\n' > "${G}/s1/nextflow/process_status.tsv"
@@ -47,7 +56,7 @@ run_expect 0 rerun "${SCRIPTS}/run-all.sh" s1 female
 B="${G}/s1/aligned/s1_sorted.bam" V="${G}/s1/vcf/s1.vcf.gz"
 [ "$(row s1)" = "s1,,,${B},${B}.bai,${V},${V}.tbi,female" ] || fail "the rerun kept the FASTQ row over the BAM and VCF: $(row s1)"
 grep -q -- '-resume' <<<"$(grep '^nextflow :: ' "$FAKE_DOCKER_LOG" | tail -1)" || fail "the rerun has no -resume"
-[ "$(calls)" -eq 2 ] || fail "nextflow calls: $(calls), expected 2"
+[ "$(calls)" -eq 4 ] || fail "nextflow calls: $(calls), expected 4"
 
 # BAM and VCF; then the VCF removed
 seed_sample "$G" s2
@@ -63,7 +72,7 @@ output_lacks bamonly 'starting from the existing VCF'
 mkdir -p "${G}/s3"
 run_expect 1 none "${SCRIPTS}/run-all.sh" s3 male
 output_has none 'ERROR: no input for s3'
-[ "$(calls)" -eq 4 ] || fail "nextflow started without an input: $(calls) calls"
+[ "$(calls)" -eq 6 ] || fail "nextflow started without an input: $(calls) calls"
 
 # VCF only, with the pypgx bundle installed: step 32 reads the BAM, so it is
 # skipped for the missing BAM, not for the missing data
@@ -97,7 +106,7 @@ for s in 03a 03b 03c 03d 04a 04b 29; do
   [ "$(grep $'^step\t'"${s}"$'\t' <<<"$ST" | tail -n 1)" = "step"$'\t'"${s}"$'\tskipped (no BAM)' ] || fail "step ${s} is not 'skipped (no BAM)': ${ST}"
   output_has vcfonly-scripts "^  SKIPPED: there is no BAM, so step ${s} did not run\.$"
 done
-output_has vcfonly-scripts '^  benchmark-variants skipped \(only one caller VCF\)$'
+output_has vcfonly-scripts '^  benchmark-variants skipped \(only one caller VCF: EXTRA_CALLERS need a BAM\)$'
 run_expect 2 vcfonly-unknown env EXTRA_CALLERS=nosuch "${SCRIPTS}/run-all.sh" s4 female
 output_has vcfonly-unknown "ERROR: unknown caller 'nosuch' in EXTRA_CALLERS"
 # With a second caller's VCF from an earlier run the benchmark still runs, and with a BAM so do the scripts

@@ -1003,9 +1003,11 @@ elif on DV_GPU; then
 fi
 for v in TIDDIT:04a-tiddit GRIDSS:04b-gridss IMPUTATION:14-imputation-prep SOMATIC:29-mutect2-somatic; do if on "${v%%:*}"; then OPTIN+=("${v#*:}.sh"); fi; done
 for c in ${C//,/ }; do OPTIN+=("$(cd "$SCRIPT_DIR" && compgen -G "03[a-d]-${c}*.sh")") || { echo "ERROR: unknown caller '${c}' in EXTRA_CALLERS (gatk, freebayes, strelka2, octopus)" >&2; exit 2; }; done
-# A caller without a BAM writes no VCF (it is skipped below).
-if ! on BENCHMARK; then :; elif { [ -n "$C" ] && [ -e "$B" ]; } || compgen -G "${S}/vcf_*/${SAMPLE}.vcf.gz" >/dev/null || [ -f "${S}/vcf_strelka2/results/variants/variants.vcf.gz" ]; then OPTIN+=(benchmark-variants.sh)
-else echo "  benchmark-variants skipped (only one caller VCF$([ ! -e "$B" ] || echo ': set EXTRA_CALLERS, or run a 03a-03d script first'))"; fi
+# A caller without a BAM writes no VCF (it is skipped below). A run from FASTQ makes the BAM first; with INPUT=vcf the
+# callers still read a BAM that is there.
+CALLERS_RUN=""; if [ -n "$NOBAM" ] || [ -e "$B" ]; then CALLERS_RUN=1; fi
+if ! on BENCHMARK; then :; elif [ -n "$C" ] && [ -n "$CALLERS_RUN" ] || compgen -G "${S}/vcf_*/${SAMPLE}.vcf.gz" >/dev/null || [ -f "${S}/vcf_strelka2/results/variants/variants.vcf.gz" ]; then OPTIN+=(benchmark-variants.sh)
+else echo "  benchmark-variants skipped (only one caller VCF$(if [ -n "$CALLERS_RUN" ]; then echo ': set EXTRA_CALLERS, or run a 03a-03d script first'; elif [ -n "$C" ]; then echo ': EXTRA_CALLERS need a BAM'; fi))"; fi
 [ -z "${MAX_JOBS:-}" ] || echo "NOTE: MAX_JOBS is no longer read. --max_cpus (THREADS) and --max_memory cap each task; Nextflow fills the machine's CPUs and RAM."
 [ -z "${ANCESTRY:-}" ] || echo "NOTE: ANCESTRY is no longer read: step 26 runs in the pipeline whenever the ancestry panel is installed (setup.sh --ancestry-panel)."
 export NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION}
