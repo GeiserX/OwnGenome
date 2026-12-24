@@ -70,6 +70,22 @@ def publish_run(publisher, String action, sample, String id, stage = null) {
     }
 }
 
+// One family folder holds one family. members.tsv there names the people of the
+// last run that wrote it. When this run's pedigree leaves one of them out and
+// also names somebody new, it is another family, or the same one with a person
+// exchanged, and this run would replace those results. A family that only lost
+// people, or only gained some, goes into its folder again.
+// Returns the message to stop with, or null when the run can use the folder.
+def family_folder_error(folder, people) {
+    def members = folder.resolve('members.tsv')
+    def before  = members.exists() ? members.readLines().drop(1).collect { l -> l.split('\t')[0].trim() }.findAll { s -> s } : []
+    def gone    = before.findAll { s -> !people.contains(s) }
+    def added   = people.findAll { s -> !before.contains(s) }.sort()
+    gone && added ? "${folder} holds the results of a family with ${gone.join(', ')}, not in --pedigree, which names " +
+        "${added.join(', ')} instead. Give this family a folder of its own with --family_name, or, if it is the same " +
+        "family with a person exchanged or renamed, move that folder away first." : null
+}
+
 workflow {
     // ─── Validate inputs ────────────────────────────────────────────────
     // Every parameter must be one nextflow_schema.json declares: Nextflow
@@ -513,6 +529,7 @@ workflow {
     def family_dir = params.family_name ?: 'family'
     def family_ids = []
     def couple_ids = []
+    def family_people = []
     def glnexus_preset = params.glnexus_preset
     if (pedigree) {
         def ped_lines = file(pedigree, checkIfExists: true).readLines().findAll { l -> l.trim() }
@@ -563,6 +580,16 @@ workflow {
         if (seen_samples.contains(family_dir)) {
             error "A sample is named '${family_dir}', the folder of <outdir> where --pedigree writes the family " +
                   "results. Rename the sample, or give the family another name with --family_name."
+        }
+        // Everybody the pedigree names, with a row or not, as in members.tsv.
+        // '.', '0', '-9' and an empty cell name nobody (og-pedigree's missing).
+        family_people = ped_rows.collectMany { v ->
+            ['sample', 'father', 'mother', 'partner'].collect { c -> ped_cols.indexOf(c) }
+                .findAll { i -> i >= 0 && i < v.size() }.collect { i -> v[i] }
+        }.findAll { s -> !(s in ['', '.', '0', '-9']) }.toSet()
+        def taken = family_folder_error(file("${params.outdir}/${family_dir}"), family_people)
+        if (taken) {
+            error taken
         }
         if (glnexus_preset != null && !(glnexus_preset in ['DeepVariantWGS', 'DeepVariantWES'])) {
             error "--glnexus_preset must be DeepVariantWGS or DeepVariantWES, got '${glnexus_preset}'."
@@ -1328,7 +1355,15 @@ workflow {
             BAM_ANALYSIS.out.sample_qc, UPSTREAM.out.indexcov_ped
         ).filter { meta, f -> couple_ids.contains(meta.id) }.map { meta, f -> f } : Channel.empty()
         FAMILY(
-            ch_gvcf.filter { meta, g, idx -> family_ids.contains(meta.id) },
+            // The folder is checked again once every member has its gVCF: another
+            // family's run may have written it while the samples were called
+            ch_gvcf.filter { meta, g, idx -> family_ids.contains(meta.id) }.toList().flatMap { rows ->
+                def taken = family_folder_error(file("${params.outdir}/${family_dir}"), family_people)
+                if (taken) {
+                    error taken
+                }
+                rows
+            },
             ANNOTATION.out.clinical_vcf.filter { meta, f -> family_ids.contains(meta.id) },
             Channel.value(file(pedigree, checkIfExists: true)),
             // The partners with ClinVar hits this run (family_plan.tsv's couple row)
