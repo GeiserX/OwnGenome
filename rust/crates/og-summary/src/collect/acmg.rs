@@ -147,6 +147,9 @@ pub struct CsqEntry {
     pub consequence: String,
     /// VEP's `EXON`, `n/total`; empty without the field.
     pub exon: String,
+    /// The transcript set of its gene it was picked from: MANE, CANONICAL
+    /// or ANY.
+    pub transcript: &'static str,
 }
 
 fn consequence_impact(impact: &str) -> u8 {
@@ -158,11 +161,11 @@ fn consequence_impact(impact: &str) -> u8 {
     }
 }
 
-/// `csq_rank`: the transcript class (MANE, CANONICAL or ANY), its entries,
+/// `csq_rank`: the ranked entry of each gene, with its transcript class,
 /// and the frequency word (rare, common, unknown, or none when the CSQ has
 /// no frequency field) from MAX_AF, else gnomADe_AF and gnomADg_AF, over
 /// every entry.
-pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'static str) {
+pub fn csq_rank(fmt: &[String], csq: &str) -> (Vec<CsqEntry>, &'static str) {
     let ix: HashMap<&str, usize> = fmt
         .iter()
         .enumerate()
@@ -194,11 +197,6 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
         by_gene.entry(gene).or_default().push(i);
     }
     let mut selected = Vec::new();
-    let class_rank = |c: &str| match c {
-        "MANE" => 2,
-        "CANONICAL" => 1,
-        _ => 0,
-    };
     for indexes in by_gene.values() {
         let name = if indexes
             .iter()
@@ -263,29 +261,20 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
             Some(_) => "common",
         }
     };
-    let mut class = "ANY";
-    let mut class_impact = 0;
-    for &(i, name) in &selected {
-        let impact = consequence_impact(&get(&entries[i], "IMPACT"));
-        if impact > class_impact || (impact == class_impact && class_rank(name) > class_rank(class))
-        {
-            class = name;
-            class_impact = impact;
-        }
-    }
     let out = selected
         .into_iter()
-        .map(|(i, _)| {
+        .map(|(i, transcript)| {
             let v = &entries[i];
             CsqEntry {
                 impact: get(v, "IMPACT"),
                 gene: get(v, "SYMBOL"),
                 consequence: get(v, "Consequence").replace('&', ","),
                 exon: get(v, "EXON"),
+                transcript,
             }
         })
         .collect();
-    (class, out, freq)
+    (out, freq)
 }
 /// The genotype check of one call: weak, the reasons, GQ, DP and AD.
 pub fn call_check(
@@ -366,7 +355,8 @@ pub struct HighRecord {
     /// The genes whose first HIGH entry lies in the last exon of its
     /// transcript (VEP's `EXON` is `n/n`).
     pub last_exon: Vec<String>,
-    pub transcript: &'static str,
+    /// Gene to the transcript class of that consequence.
+    pub transcript: IndexMap<String, &'static str>,
     pub frequency: &'static str,
     pub weak: bool,
     pub why: Vec<String>,
@@ -978,14 +968,16 @@ fn high_record(
     if r.len() < 8 {
         return Ok(());
     }
-    let (cls, entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
+    let (entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
     let mut genes: IndexMap<String, String> = IndexMap::new();
+    let mut transcript = IndexMap::new();
     let mut last_exon = Vec::new();
     for e in entries.into_iter().filter(|e| e.impact == "HIGH") {
         if !genes.contains_key(&e.gene) {
             if in_last_exon(&e.exon) {
                 last_exon.push(e.gene.clone());
             }
+            transcript.insert(e.gene.clone(), e.transcript);
             genes.insert(e.gene, e.consequence);
         }
     }
@@ -1009,7 +1001,7 @@ fn high_record(
             ps: gt_field(&r, "PS"),
             genes,
             last_exon,
-            transcript: cls,
+            transcript,
             frequency: freq,
             weak,
             why,
@@ -1756,7 +1748,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("gene".into(), Value::Str(g.clone()));
                 f.insert("variant".into(), Value::Str(format!("{ch}:{pos} {r}>{a}")));
                 f.insert("consequence".into(), Value::Str(cons.clone()));
-                f.insert("transcript".into(), Value::Str(x.transcript.into()));
+                let class = x.transcript.get(g).copied().unwrap_or("ANY");
+                f.insert("transcript".into(), Value::Str(class.into()));
                 f.insert("frequency".into(), Value::Str(x.frequency.into()));
                 f.insert(
                     "frequency_unknown".into(),
@@ -1884,10 +1877,11 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     }
     // DES: ClinVar names most dominant DES variants for desmin-related
     // myofibrillar myopathy, whose carriers have the cardiomyopathy ACMG
-    // lists DES for. A variant with a known non-truncating DES consequence
-    // in the clinical VCF counts for it. A truncating one stays apart (DES
+    // lists DES for. A variant the clinical VCF gives as missense or in-frame
+    // counts for it. A truncating one stays apart (DES
     // null alleles cause a recessive myopathy), and so do one whose
-    // consequence is not known here and a missense one that truncates or
+    // consequence is not known here, one that is neither missense nor
+    // in-frame, and a missense one that truncates or
     // removes another transcript (no transcript speaks for the others);
     // each says why.
     for x in clinvar
@@ -1943,10 +1937,17 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                  variant counts for {listed}"
             )
         } else {
+            let gives = match consequence {
+                Some(c) => format!(
+                    "the clinical VCF gives this variant as {}, which is neither, so check it",
+                    c.replace(['&', ','], ", ")
+                ),
+                None => "the clinical VCF does not give this variant's consequence, so check it"
+                    .to_owned(),
+            };
             format!(
                 "ClinVar names {named}. A missense or in-frame {gene} variant that causes \
-                 it also causes {listed}, a truncating one does not; the clinical VCF does \
-                 not give this variant's consequence, so check it"
+                 it also causes {listed}, a truncating one does not; {gives}"
             )
         };
         x.fields.insert("mechanism_note".into(), Value::Str(note));
@@ -2670,8 +2671,15 @@ mod tests {
         for (consequence, says) in [
             (Some("stop_gained"), "recessive myopathy"),
             (Some("frameshift_variant"), "recessive myopathy"),
-            (Some("transcript_ablation"), "check it"),
-            (None, "check it"),
+            (
+                Some("transcript_ablation"),
+                "the clinical VCF gives this variant as transcript_ablation, which is neither, \
+                 so check it",
+            ),
+            (
+                None,
+                "the clinical VCF does not give this variant's consequence, so check it",
+            ),
         ] {
             let summary = sf_case_with_consequence(
                 SF_CASE_ASSETS,
@@ -3324,34 +3332,82 @@ mod tests {
     #[test]
     fn mane_then_canonical_then_any() {
         let f = fmt("Allele|IMPACT|SYMBOL|Consequence|CANONICAL|MANE_SELECT|gnomADe_AF");
-        let (c, e, q) = csq_rank(
+        let (e, q) = csq_rank(
             &f,
             "T|HIGH|A|stop_gained|YES||0.5,T|LOW|A|synonymous_variant||NM_1|0.001",
         );
-        assert_eq!((c, q), ("MANE", "common"));
         assert_eq!(e.len(), 1);
+        assert_eq!((e[0].transcript, q), ("MANE", "common"));
         assert_eq!(e[0].impact, "LOW");
-        let (c, _, q) = csq_rank(&f, "T|HIGH|A|stop_gained&splice|YES||");
-        assert_eq!((c, q), ("CANONICAL", "unknown"));
+        let (e, q) = csq_rank(&f, "T|HIGH|A|stop_gained&splice|YES||");
+        assert_eq!((e[0].transcript, q), ("CANONICAL", "unknown"));
         let f2 = fmt("Allele|IMPACT|SYMBOL|Consequence");
-        let (c, e, q) = csq_rank(&f2, "T|HIGH|A|a&b");
-        assert_eq!((c, q), ("ANY", "none"));
+        let (e, q) = csq_rank(&f2, "T|HIGH|A|a&b");
+        assert_eq!((e[0].transcript, q), ("ANY", "none"));
         assert_eq!(e[0].consequence, "a,b");
     }
 
     #[test]
     fn csq_rank_picks_a_severe_entry_for_each_gene() {
         let f = fmt("Allele|IMPACT|SYMBOL|Consequence|CANONICAL|MANE_SELECT");
-        let (class, entries, _) = csq_rank(
+        let (entries, _) = csq_rank(
             &f,
             "T|MODIFIER|NEIGHBOUR|upstream_gene_variant||NM_N,T|HIGH|BRCA2|frameshift_variant||",
         );
-        assert_eq!(class, "ANY");
         assert!(
             entries
                 .iter()
-                .any(|e| e.gene == "BRCA2" && e.impact == "HIGH")
+                .any(|e| e.gene == "BRCA2" && e.impact == "HIGH" && e.transcript == "ANY")
         );
+    }
+
+    /// One record, HIGH in two ACMG genes: on the MANE transcript of one, on
+    /// a transcript of no set in the other. Each row names its own gene's
+    /// class, whichever entry comes first.
+    #[test]
+    fn a_high_row_names_the_transcript_class_of_its_own_gene() {
+        let dir = crate::testutil::Dir::new("acmg-transcript-class");
+        let mane = "T|stop_gained|HIGH|LDLR|ENSG1|ENST1|NM_1.1|YES";
+        let any = "T|frameshift_variant|HIGH|BRCA2|ENSG2|ENST2||";
+        for csq in [format!("{mane},{any}"), format!("{any},{mane}")] {
+            let vcf = dir.put(
+                "S.vcf",
+                format!(
+                    "##fileformat=VCFv4.2\n\
+                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Gene|Feature|MANE_SELECT|CANONICAL\">\n\
+                     #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                     chr19\t11100000\t.\tC\tT\t50\tPASS\tCSQ={csq}\tGT:GQ:DP:AD\t0/1:60:35:17,18\n"
+                ),
+            );
+            let clinical = ClinicalVcf::read(&vcf);
+            let hits: Result<HitRecords, String> = Ok((Floor::default(), Vec::new()));
+            let mut context = Context::production(SF_CASE_ASSETS);
+            context.copies = (Some(2.0), Some(0.0));
+            let summary = acmg_sf_with_context(
+                &Inputs {
+                    assets: SF_CASE_ASSETS,
+                    hits: Some(&hits),
+                    clinical: Some(&clinical),
+                    deletions: &DeletionInputs {
+                        annotsv: Ok(None),
+                        annotsv_unclassified: None,
+                        annotsv_doubt: None,
+                        step35: Ok(None),
+                    },
+                },
+                &context,
+            )
+            .unwrap();
+            for (gene, class) in [("LDLR", "MANE"), ("BRCA2", "ANY")] {
+                let row = clinvar_row(&summary, "high_impact", gene)
+                    .unwrap_or_else(|| panic!("{gene}: {summary:?}"));
+                assert_eq!(
+                    field(row, "transcript"),
+                    Some(&Value::Str(class.into())),
+                    "{gene} in {csq}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3490,7 +3546,7 @@ mod tests {
             ps: None,
             genes: IndexMap::new(),
             last_exon: Vec::new(),
-            transcript: "MANE",
+            transcript: IndexMap::new(),
             frequency: "rare",
             weak: false,
             why: Vec::new(),

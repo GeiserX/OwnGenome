@@ -37,8 +37,9 @@
 //!   so a short one could fail on the longer one's bases, or be filled on
 //!   the longer one's success. Each position now has its own;
 //! - a record after a last line without a newline was glued onto it;
-//! - a malformed record on stdin, or a gVCF record without its 8 columns,
-//!   was a traceback (exit 1); now a message naming the line, exit 2.
+//! - a malformed record on stdin or in the gVCF, such as one without the 8
+//!   columns every VCF record has, was a traceback (exit 1); now a message
+//!   naming the line, exit 2.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -384,6 +385,8 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<BlockDepth>) ->
 struct Coverage {
     /// One bit per base of the REF span.
     covered: Vec<u64>,
+    /// The covered bases a reference block covers.
+    blocks: Vec<u64>,
     bad: bool,
     gt_at_start: Option<String>,
     min_gq: Option<i128>,
@@ -394,6 +397,7 @@ impl Coverage {
     fn new(span: usize) -> Self {
         Coverage {
             covered: vec![0; span.div_ceil(64)],
+            blocks: vec![0; span.div_ceil(64)],
             bad: false,
             gt_at_start: None,
             min_gq: None,
@@ -401,15 +405,18 @@ impl Coverage {
         }
     }
 
-    fn cover(&mut self, from: usize, to: usize) -> bool {
-        let mut overlap = false;
+    /// Marks the bases a record covers. Two records over one base are an
+    /// overlap when either is a reference block, whichever comes first.
+    fn cover(&mut self, from: usize, to: usize, block: bool) {
         for k in from..=to {
-            let word = &mut self.covered[k / 64];
-            let bit = 1 << (k % 64);
-            overlap |= *word & bit != 0;
-            *word |= bit;
+            let (i, bit) = (k / 64, 1 << (k % 64));
+            let before = if block { &self.covered } else { &self.blocks };
+            self.overlap |= before[i] & bit != 0;
+            self.covered[i] |= bit;
+            if block {
+                self.blocks[i] |= bit;
+            }
         }
-        overlap
     }
 
     fn count(&self) -> usize {
@@ -562,10 +569,7 @@ fn scan_calls(
             if lo <= hi {
                 // Both inside the span: lo >= start and hi <= end.
                 let off = |x: i128| usize::try_from(x - t.start).unwrap_or(0);
-                let overlapping = s.cover(off(lo), off(hi));
-                if reference_block && overlapping {
-                    s.overlap = true;
-                }
+                s.cover(off(lo), off(hi), reference_block);
             }
             if lo == t.start {
                 s.gt_at_start = Some(gt.to_owned());
@@ -745,15 +749,12 @@ fn filter(
             continue;
         }
         let c: Vec<&str> = line.trim_end_matches(['\n', '\r']).split('\t').collect();
-        let short = |need: usize| {
-            RefblockError::Line(
+        if c.len() < 8 {
+            return Err(RefblockError::Line(
                 stdin_name.to_owned(),
                 number,
-                format!("a record with {} columns, not {need} or more", c.len()),
-            )
-        };
-        if c.len() < 2 {
-            return Err(short(2));
+                format!("a record with {} columns, not 8 or more", c.len()),
+            ));
         }
         let key = (
             rank.get(c[0]).copied().unwrap_or(rank.len()),
@@ -762,9 +763,6 @@ fn filter(
         while i < fills.len() && fills[i].key < key {
             emit(&fills[i], kept_key, &mut open_line, &mut out, &mut outcome).map_err(w)?;
             i += 1;
-        }
-        if i < fills.len() && fills[i].key == key && c.len() < 5 {
-            return Err(short(5));
         }
         let block = (c[6] != "RefCall")
             .then(|| block_depth(&blocks, c[0], key.1, &depth_mark(&c)))
@@ -1011,8 +1009,8 @@ mod tests {
     #[test]
     fn coverage_counts_each_base_once() {
         let mut c = Coverage::new(70);
-        c.cover(0, 9);
-        c.cover(5, 69);
+        c.cover(0, 9, false);
+        c.cover(5, 69, false);
         assert_eq!(c.count(), 70);
     }
 }
