@@ -45,6 +45,8 @@ validate_sample "$SAMPLE"
 OUTDIR="${GENOME_DIR}/${SAMPLE}/cpic"
 OUTPUT="${OUTDIR}/${SAMPLE}_cpic_recommendations.txt"
 COMPARISON="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pharmcat_comparison.tsv"
+RUN_FILE="${OUTDIR}/${SAMPLE}_cpic.run"
+withdraw_results "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON" "$RUN_FILE"
 
 # Match the standalone summary: compare both output layouts. An older
 # report cannot resolve a tie between different reports at the newest time.
@@ -83,7 +85,6 @@ done
 if [ -n "$OTHER_CALLS" ]; then
   echo "NOTE: ${OTHER_CALLS} was made from other calls than the VCF there now, and is left out."
   if [ -z "$PHARMCAT_JSON" ]; then
-    rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
     echo "ERROR: The PharmCAT report in vcf/ was made from other calls than the VCF there now. Run steps 07 and 27 again." >&2
     exit 1
   fi
@@ -94,7 +95,6 @@ if [ -z "$PHARMCAT_JSON" ]; then
   exit 1
 fi
 if [ -n "$CONFLICT" ]; then
-  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
   echo "ERROR: Conflicting PharmCAT reports have the same newest modification time. Run step 7 again." >&2
   printf '  %s\n' "$PHARMCAT_JSON" "$CONFLICT" >&2
   exit 1
@@ -110,7 +110,6 @@ if select_companion_gvcf "$GVCF"; then
 fi
 for INPUT in "${PHARMCAT_INPUTS[@]}"; do
   if [[ -f "$INPUT" && "$INPUT" -nt "$PHARMCAT_JSON" ]]; then
-    rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
     echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input ${INPUT}." >&2
     echo "  Run step 07 again before step 27. If steps 32 or 36 need a refresh, run them first." >&2
     exit 1
@@ -166,7 +165,9 @@ for f in "$VCF" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"; do
     break
   fi
 done
-if [ -n "$HITS_NEWER_INPUT" ]; then
+if hits_of_other_calls "$SAMPLE" "$CLINVAR_HITS"; then
+  echo "WARNING: ClinVar hits (step 06) ${CLINVAR_HITS} were made from other calls than those in the folder now: run step 06 again; the disease-gene contraindications are not checked." >&2
+elif [ -n "$HITS_NEWER_INPUT" ]; then
   echo "WARNING: ClinVar hits (step 06) ${CLINVAR_HITS} are older than ${HITS_NEWER_INPUT}: run step 06 again; the disease-gene contraindications are not checked." >&2
 elif [ -f "$CLINVAR_HITS" ]; then
   echo "ClinVar hits (step 06): ${CLINVAR_HITS} (drug contraindications of disease genes)"
@@ -195,7 +196,6 @@ for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "$VCF"; do
     break
   fi
 done
-rm -f "$COMPARISON"
 if [ ! -f "$PYPGX_SUMMARY" ]; then
   echo "pypgx summary not found (step 32 not run): no PharmCAT/pypgx comparison."
   if [ "${MODEL_TYPE:-}" = WES ]; then
@@ -203,7 +203,6 @@ if [ ! -f "$PYPGX_SUMMARY" ]; then
     PYPGX_ARGS=(--marker-vcf "$(cpath "$VCF")")
   fi
 elif [ -n "$PYPGX_NEWER_INPUT" ]; then
-  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv"
   echo "ERROR: the PyPGx summary ${PYPGX_SUMMARY} is older than its input ${PYPGX_NEWER_INPUT}." >&2
   echo "  Run step 32 again, then step 27. If step 36 ran, run steps 36 and 07 again between them." >&2
   exit 1
@@ -243,9 +242,7 @@ fi
 # report that says so.
 # <sample>_cpic.run says which report the table is from. When a newer report in
 # vcf/ is left out, the summary shows the table only if it is from the other one.
-RUN_FILE="${OUTDIR}/${SAMPLE}_cpic.run"
 echo "Parsing PharmCAT results..."
-rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$RUN_FILE"
 REPORT_STAMP=$(input_stamp "$PHARMCAT_JSON")
 RC=0
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" \

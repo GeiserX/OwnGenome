@@ -122,6 +122,9 @@ The command writes its reports under `cpsr/report` so the sorter can create a te
 | 43 | DNA repair genes pertinent cancer susceptibility (GEP) |
 
 ## Output
+
+A rerun removes the earlier `${SAMPLE}.cpsr.*` files and the cDNA check before it checks its input, so a run that fails leaves none of them.
+
 - `${SAMPLE}.cpsr.grch38.html` — Interactive HTML report with classified variants
 - `${SAMPLE}.cpsr.grch38.classification.tsv.gz` — Tab-separated variant classifications (gzipped; read it with `zcat`)
 - Each variant CPSR reports in the panel genes gets one of the five ACMG/AMP classes: Pathogenic, Likely pathogenic, VUS, Likely benign, Benign. CPSR's default filters, which step 17 keeps, leave some variants out of its table: a variant without a ClinVar record whose highest gnomAD population frequency is above 90%, and a ClinVar record whose conditions are all outside cancer. A variant missing from the table was not necessarily absent from the sample or found benign.

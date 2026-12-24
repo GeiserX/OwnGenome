@@ -113,7 +113,7 @@ if awk '/^run / { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; then
   fail "step 11 started a container without versions.env (a fallback image is hidden somewhere)"
 fi
 
-# --- invalid sample counts leave the earlier run intact ------------------------
+# --- an invalid sample count starts no ROH work and leaves no earlier result ---
 PANEL=${ROH_AF_PANEL_URL##*/}
 mkdir -p "${GENOME_DIR}/roh_af" "${GENOME_DIR}/sample1/ancestry"
 printf 'panel\n' > "${GENOME_DIR}/roh_af/${PANEL}"
@@ -136,7 +136,11 @@ reject_roh_vcf() {
     fail "step 11 started ROH work for $name"
   fi
   for f in "${OLD_ROH[@]}"; do
-    [ -f "$f" ] && [ "$(cat "$f")" = "$f" ] || fail "step 11 changed ${f##*/} for $name"
+    case "$f" in
+      *_roh_af.tsv.gz*) [ -f "$f" ] && [ "$(cat "$f")" = "$f" ] || fail "step 11 changed ${f##*/} for $name" ;;
+      *) [ ! -e "$f" ] || fail "step 11 left the earlier run's ${f##*/} for $name" ;;
+    esac
+    printf '%s\n' "$f" > "$f"
   done
 }
 

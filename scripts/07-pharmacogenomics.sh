@@ -22,6 +22,12 @@ echo "=== PharmCAT: ${SAMPLE} ==="
 echo "Input VCF: ${VCF}"
 echo "Outputs: ${OUTPUT_DIR}/${SAMPLE}.report.html and ${OUTPUT_DIR}/${SAMPLE}.report.json"
 
+# <sample>.pharmcat_run.tsv: the calls this report is made from. Step 27 and the
+# reports leave a report out when the VCF beside it is another one (og pgx origin).
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.pharmcat_run.tsv"
+withdraw_results "${OUTPUT_DIR}/${SAMPLE}.report.json" "${OUTPUT_DIR}/${SAMPLE}.report.html" "$RUN_FILE" \
+  "${OUTPUT_DIR}/${SAMPLE}.match.json" "${OUTPUT_DIR}/${SAMPLE}.phenotype.json" "${OUTPUT_DIR}/${SAMPLE}.missing_pgx_var.vcf"
+
 # Validate inputs (PharmCAT requires both VCF and its tabix index)
 for f in "$VCF" "${VCF}.tbi" "$REF"; do
   if [ ! -f "$f" ]; then
@@ -52,10 +58,6 @@ if [ -n "$CHECKED_GVCF" ]; then
 else
   echo "Input: ${VCF} (no gVCF: only explicit genotypes are available)"
 fi
-# <sample>.pharmcat_run.tsv: the calls this report is made from. Step 27 and the
-# reports leave a report out when the VCF beside it is another one (og pgx origin).
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.pharmcat_run.tsv"
-calls_row() { local st; st=$(input_stamp "$2") && printf '%s\t%s\n' "$1" "$(cut -f1,2,4,5 <<< "$st")"; }
 MADE_FROM=$(calls_row vcf "$VCF")
 if [ -n "$CHECKED_GVCF" ]; then MADE_FROM+=$'\n'$(calls_row gvcf "$GVCF"); fi
 # shellcheck disable=SC2016  # $1 to $4 belong to the inner bash

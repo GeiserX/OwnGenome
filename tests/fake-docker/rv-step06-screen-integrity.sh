@@ -19,8 +19,8 @@
 #   - a .norm.lock the user can read but not write does not stop a rebuild,
 #     and one they cannot read stops it with an error that names the file;
 #   - a stale copy in a clinvar/ folder the user cannot write stops the step;
-#   - a rerun that stops while it publishes never leaves the cDNA read check of
-#     the earlier run beside the new hits: the hits have their own check, or none;
+#   - a rerun that stops leaves no file of the earlier run, and never a cDNA
+#     read check without its hits: the hits have their own check, or none;
 #   - the sample's contigs come from its records, not its index, so an index
 #     older than the VCF (one that misses chr17) does not drop chr17 from
 #     the screen.
@@ -234,9 +234,8 @@ cp -R "$D" "$FIRST"
 first_id=$(write_id "${FIRST}/sample1_clinvar_hits.vcf")
 # name|the command it stops after|hits VCF, hits table and check table then there
 for stop in \
-  "built||first first first" \
-  "old-check-removed|^rm -f sample1_clinvar_cdna_check\.tsv$|first first none" \
-  "hits-vcf-published|^mv sample1_clinvar_hits\.vcf\.part sample1_clinvar_hits\.vcf$|second first none" \
+  "built||none none none" \
+  "hits-vcf-published|^mv sample1_clinvar_hits\.vcf\.part sample1_clinvar_hits\.vcf$|second none none" \
   "hits-table-published|^mv sample1_clinvar_hits\.tsv\.part sample1_clinvar_hits\.tsv$|second second none" \
   "check-published|^mv sample1_clinvar_cdna_check\.tsv\.part sample1_clinvar_cdna_check\.tsv$|second second second"; do
   IFS='|' read -r name after want <<<"$stop"
@@ -247,8 +246,7 @@ for stop in \
   PATH="${STOPS}:${PATH}" FAKE_RESULT=second FAKE_STOP_AFTER=$after FAKE_SCAN_FAIL=$scan_fail \
     run_rc "stop-${name}" "${SCRIPTS}/06-clinvar-screen.sh" sample1
   [ "$RC" -ne 0 ] || fail "${name}: the planted stop never happened"
-  vcf=second
-  [ "$(write_id "${D}/sample1_clinvar_hits.vcf")" != "$first_id" ] || vcf=first
+  case "$(write_id "${D}/sample1_clinvar_hits.vcf")" in none) vcf=none ;; "$first_id") vcf=first ;; *) vcf=second ;; esac
   table=$(files_of "${D}/sample1_clinvar_hits.tsv")
   check=$(files_of "${D}/sample1_clinvar_cdna_check.tsv")
   [ "$check" = none ] || [ "$check $check" = "$vcf $table" ] ||

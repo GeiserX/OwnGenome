@@ -119,6 +119,7 @@ docker run --rm \
 - HTML report with drug recommendations per gene, including HLA-A, HLA-B and CYP2D6 when [step 36](36-pgx-consensus.md) passed them as outside calls, and MT-RNR1 (aminoglycosides) when step 20's chrM calls gave it a call
 - JSON report used by step 27 (`${SAMPLE}.report.json`)
 - `${SAMPLE}.pharmcat_run.tsv`: the VCF and gVCF the report was made from (size and partial checksum). Step 27 and the reports use it to leave out a report made from other calls
+- A rerun removes the earlier report, this record and `${SAMPLE}.missing_pgx_var.vcf` before it checks its input. When it refuses the VCF or fails, there is no report, and step 27 stops until step 7 completes
 - Preprocessed VCF (`${SAMPLE}.preprocessed.vcf.bgz`) generated as an intermediate
 - `${SAMPLE}.missing_pgx_var.vcf` lists required PGx positions with no usable call. With a gVCF, these include uncovered sites, rejected calls, and multi-base positions whose REF span lacks confident reference evidence. With a variants-only VCF, sites absent from the file also remain missing. Step 07 leaves it in `${SAMPLE}/vcf/`; the Nextflow pipeline publishes it in `<outdir>/<sample>/pharmcat/` beside the reports. When PharmCAT read every position, the file can be absent.
 - Covers CYP2C19, CYP2D6, CYP2B6, CYP3A4/5, UGT1A1, DPYD, NAT2, TPMT, etc.

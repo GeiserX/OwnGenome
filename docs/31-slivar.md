@@ -52,6 +52,7 @@ Tier 1 takes the impact from one transcript, by the rule of [step 23](23-clinica
 
 ### Tier 3: clinvar_pathogenic
 - PASS variants with ClinVar pathogenic or likely_pathogenic, from the first source present, as in step 23: step 6's hits (the current ClinVar file, matched by allele), else `ClinVar_CLNSIG` (step 13's `--custom` ClinVar file), else VEP's cached `CLIN_SIG`, which is frozen at the cache release. The Nextflow module has no step 6 hits and starts at `ClinVar_CLNSIG`. The log names the source
+- Step 6 hits made from other calls than those in `vcf/` now are left out with a warning, as in step 23
 - Excludes `conflicting_interpretations_of_pathogenicity` (the substring match `~"pathogenic"` would otherwise include these)
 - No frequency filter (pathogenic variants can be common carriers)
 

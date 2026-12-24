@@ -21,8 +21,10 @@ OUTPUT="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_roh.txt"
 PANEL="${GENOME_DIR}/roh_af/${ROH_AF_PANEL_URL##*/}"
 ANCESTRY="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
 GROUP_AF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_roh_af.tsv.gz"
+SUMMARY="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_roh_summary.txt"
 
 echo "=== ROH Analysis: ${SAMPLE} ==="
+withdraw_results "$OUTPUT" "$SUMMARY"
 
 for f in "$VCF" "${VCF}.tbi"; do
   if [ ! -f "$f" ]; then
@@ -167,7 +169,6 @@ mv -f "${OUTPUT}.tmp" "$OUTPUT"
 # cytoBand.hg38.txt, merged; MASKED_BANDS in og's step 11 code, the one copy),
 # the threshold of docs/11-roh-analysis.md and of the reports; length_bp and
 # length_mb are of that part. The Nextflow module runs the same command.
-SUMMARY="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}_roh_summary.txt"
 run_in \
   --cpus 1 --memory 1g \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
