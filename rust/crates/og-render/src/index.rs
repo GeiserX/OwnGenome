@@ -268,7 +268,7 @@ fn vcf_records(
         let genes = match (tagged, &fmt) {
             (Some(g), _) => BTreeSet::from([text::upper(g)]),
             (None, Some(f)) => {
-                let picks = csq_rank(f, csq).1;
+                let picks = csq_rank(f, csq).0;
                 let severity = |impact: &str| match impact {
                     "HIGH" => 3,
                     "MODERATE" => 2,
