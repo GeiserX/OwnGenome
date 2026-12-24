@@ -473,9 +473,11 @@ if [ "$rc" -ne 0 ]; then
   else
     echo "ERROR: pgsc_calc failed (exit ${rc}); see ${LOG} and ${WORK}/nextflow.log" >&2
     # A task killed by its container's memory limit: exit 137, or Python's
-    # BrokenProcessPool when the kernel killed a worker of pgscatalog-format.
+    # BrokenProcessPool when the kernel killed a worker of pgscatalog-format,
+    # or bash's own "Killed" line: when the kernel also kills the memory watcher
+    # Nextflow's trace runs beside the program, the task ends in 1, not 137.
     # A retry pgsc_calc made itself is not the cause.
-    if awk '/Execution is retried/ { next } /terminated with an error exit status \(137\)|BrokenProcessPool/ { f = 1 } END { exit !f }' "$LOG"; then
+    if awk '/Execution is retried/ { next } /terminated with an error exit status \(137\)|BrokenProcessPool|\.command\.(run|sh): line [0-9]+: +[0-9]+ Killed/ { f = 1 } END { exit !f }' "$LOG"; then
       echo "  One of its tasks was killed for memory under --max_memory ${PGSC_MAX_MEMORY}. Run the step again with more," >&2
       echo "  for example PGSC_MAX_MEMORY=24.GB (docs/25-prs.md, Memory)." >&2
     fi

@@ -368,10 +368,13 @@ process PRS {
             echo "Every score matched under pgsc_calc's minimum overlap; no score." > pgsc_calc/BELOW_THRESHOLD
         elif grep -qE 'ZeroMatchesError|No match candidates found for any scoring files' pgsc_calc/pgsc_calc*.log; then
             echo "None of the score variants is in this input; no score." > pgsc_calc/ZERO_MATCHES
-        elif awk '/Execution is retried/ { next } /terminated with an error exit status \\(137\\)|BrokenProcessPool/ { f = 1 } END { exit !f }' pgsc_calc/pgsc_calc.log; then
+        elif awk '/Execution is retried/ { next } /terminated with an error exit status \\(137\\)|BrokenProcessPool|\\.command\\.(run|sh): line [0-9]+: +[0-9]+ Killed/ { f = 1 } END { exit !f }' pgsc_calc/pgsc_calc.log; then
             # One of pgsc_calc's tasks was killed for memory: its container
             # is limited to --max_memory, and a killed worker of
-            # pgscatalog-format shows as Python's BrokenProcessPool. pgsc_calc
+            # pgscatalog-format shows as Python's BrokenProcessPool. With its
+            # trace on, Nextflow runs a memory watcher beside the program: when
+            # the kernel kills both, the task ends in 1, not 137, and only
+            # bash's own line in the task's error output says Killed. pgsc_calc
             # then exits 1, which is not retried. Exit 137 is, with twice the
             # memory (conf/base.config), so pgsc_calc gets twice the cap. A
             # kill pgsc_calc retried itself is not the cause.

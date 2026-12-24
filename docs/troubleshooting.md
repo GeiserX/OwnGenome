@@ -969,7 +969,7 @@ Possible causes:
 
 ### Step 25: pgsc_calc killed for memory
 
-**Symptom:** the PRS step stops after pgsc_calc's first task, `FORMAT_SCOREFILES`, with exit 137, or with `concurrent.futures.process.BrokenProcessPool` in `pgsc_calc.log` (the kernel killed one of its worker processes).
+**Symptom:** the PRS step stops after pgsc_calc's first task, `FORMAT_SCOREFILES`, with exit 137, or with `concurrent.futures.process.BrokenProcessPool` in `pgsc_calc.log` (the kernel killed one of its worker processes), or with exit 1 and a line such as `.command.run: line 171: 45 Killed` there (the kernel also killed the memory watcher Nextflow runs beside the program, so the task did not end in 137).
 
 **Cause:** that task reads every scoring file whole. On the nine scores measured (the four lipid and blood-pressure scores added since hold about 1,200 rows together) it needs about 14 to 18 GB on one thread, more on more threads ([step 25, Memory](25-prs.md#memory)). Its container gets pgsc_calc's `--max_memory`.
 

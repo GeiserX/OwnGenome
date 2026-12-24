@@ -1,0 +1,1 @@
+- PRS keeps its retry with twice the memory when the kernel kills a pgsc_calc task together with the memory watcher Nextflow runs beside it. Such a task ends in exit 1, not 137, so the pipeline took it for an ordinary failure and did not retry. Step 25 run by hand now names the memory kill in this case too, and how to give it more memory.
