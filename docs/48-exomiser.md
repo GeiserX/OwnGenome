@@ -2,7 +2,7 @@
 
 ## What This Does
 
-Ranks the genes and variants of one person's genome by how well they could explain a list of symptoms. You give the symptoms as Human Phenotype Ontology (HPO) terms; [Exomiser](https://github.com/exomiser/Exomiser) scores each rare coding or splice variant by how damaging it looks, scores each gene by how closely its known diseases and animal models match the terms, and ranks the genes under each mode of inheritance. The step reports the top 10 ranks: gene, score, mode of inheritance, the variants behind the score, Exomiser's ACMG class for each, and the same in plain words.
+Ranks the genes and variants of one person's genome by how well they could explain a list of symptoms. You give the symptoms as Human Phenotype Ontology (HPO) terms; [Exomiser](https://github.com/exomiser/Exomiser) scores each rare coding or splice variant, and each variant on its [ClinVar whitelist](#what-the-clinvar-whitelist-keeps), by how damaging it looks, scores each gene by how closely its known diseases and animal models match the terms, and ranks the genes under each mode of inheritance. The step reports the top 10 ranks: gene, score, mode of inheritance, the variants behind the score, Exomiser's ACMG class for each, and the same in plain words.
 
 Opt-in: it runs only when you give HPO terms.
 
@@ -14,7 +14,7 @@ The other steps report what is known to be pathogenic (ClinVar, CPSR) or what lo
 
 ## Tool
 
-- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: calls whose FILTER is `PASS` or `.` (no filter applied); variants with a UTR, intronic or intergenic effect removed (canonical splice-site variants stay); a 2% ceiling on the highest frequency in the populations searched (UK10K, and the AFR, AMR, EAS, NFE and SAS populations of gnomAD exomes and genomes; as in the preset, gnomAD's ASJ, FIN, AMI, MID and remaining groups are not searched, so a variant common only in one of them can pass as rare); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter, whose configured maximum frequency is lower for most modes: at most 0.1% under a dominant mode or for a homozygous variant under a recessive mode, at most 0.2% under the mitochondrial mode, and up to 2% only for each variant of a compound-heterozygous pair; then the OMIM and hiPHIVE prioritisers.
+- Exomiser 15.1.0 (AGPL-3.0), command `exomiser analyse`, with Exomiser's exome preset: calls whose FILTER is `PASS` or `.` (no filter applied); variants with a UTR, intronic or intergenic effect removed (canonical splice-site variants stay); a 2% ceiling on the highest frequency in the populations searched (UK10K, and the AFR, AMR, EAS, NFE and SAS populations of gnomAD exomes and genomes; as in the preset, gnomAD's ASJ, FIN, AMI, MID and remaining groups are not searched, so a variant common only in one of them can pass as rare); REVEL, MVP, AlphaMissense and SpliceAI for pathogenicity; the inheritance filter, whose configured maximum frequency is lower for most modes: at most 0.1% under a dominant mode or for a homozygous variant under a recessive mode, at most 0.2% under the mitochondrial mode, and up to 2% only for each variant of a compound-heterozygous pair (a variant on the [ClinVar whitelist](#what-the-clinvar-whitelist-keeps) passes the effect, frequency and inheritance filters whatever its effect and frequency); then the OMIM and hiPHIVE prioritisers.
 - `og exomiser prepare` and `og exomiser report` (OwnGenome's Rust binary, [og](rust.md)): check the terms against the HPO release inside Exomiser's data, write the analysis file, and read Exomiser's variants table into the report.
 
 The genome preset of Exomiser also scores non-coding variants, but it needs the separate REMM data and its regulatory features; this step does not install them.
@@ -108,6 +108,14 @@ The ACMG class is Exomiser's automatic, partial use of the ACMG/AMP variant clas
 
 Both reports show the top ranks as their "Symptom-Driven Ranking (Exomiser)" section, with the terms and the note.
 
+## What the ClinVar whitelist keeps
+
+Exomiser has a whitelist of ClinVar variants, and the default settings of its image switch it on. OwnGenome does not change them. A variant is on the list when the ClinVar data of Exomiser's own release has it as pathogenic or likely pathogenic with 1 star or more. Pathogenic records with 0 stars and records with conflicting classifications are not on it.
+
+A listed variant passes the effect, frequency and inheritance filters. So a deep-intronic, UTR or intergenic variant can appear in the ranking, and so can one above the frequency maxima. Its own variant score is 1. It is still removed when its FILTER is a failed one, or when its allele balance does not fit its genotype.
+
+This was tested with Exomiser 15.1.0 and the ClinVar data of release 2602: ABCA4 chr1:94018445 C>T (deep intronic, pathogenic, 3 stars) is ranked, and C>A at the same position (pathogenic, 0 stars) is removed. Another image version can differ.
+
 ## Runtime
 
 Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_MEM=6`), one run of step 48 on Exomiser's test release took 24 to 30 seconds, for the Pfeiffer exome alone and for its family of four alike (see Notes). The full hg38 release reads far more data, so expect longer.
@@ -115,7 +123,7 @@ Not measured on a whole genome here. In CI (a 4-core GitHub runner, `EXOMISER_ME
 ## Notes
 
 - A VCF made from consumer-chip data ([chip data guide](chip-data-guide.md)) is ranked too: its calls have FILTER `.`, which the preset keeps, and no read depths. A rare variant called on a genotyping array is often a false positive ([Weedon et al. 2021, BMJ](https://doi.org/10.1136/bmj.n214)). On such a VCF `prepare` adds a `call_evidence` column to the terms file, `report` adds a `call_evidence` column to the top table with "Genotyping array call. Confirm with clinical testing" on every row, and the text and both reports add a note that the calls need clinical confirmation.
-- What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Variants with an intronic effect (including deep-intronic splice changes, whatever their SpliceAI score), in UTRs and between genes are removed before scoring; those at the canonical splice sites, such as c.10+1G>A, stay. Steps 4, 9 and 20 cover the first three.
+- What it does not see: structural variants, repeat expansions, mitochondrial heteroplasmy, and variants outside coding and splice regions. Variants with an intronic effect (including deep-intronic splice changes, whatever their SpliceAI score), in UTRs and between genes are removed before scoring, unless Exomiser's ClinVar data lists the variant as pathogenic or likely pathogenic with 1 star or more; those at the canonical splice sites, such as c.10+1G>A, stay. Steps 4, 9 and 20 cover the first three.
 - The result depends on the terms. Different terms give a different ranking; try a second set if the first is unsure.
 - The bash step runs Exomiser with no network: the terms and the results stay on your computer.
 - CI runs Exomiser for real, on Exomiser's own test release (hg19, 2.8 GB) and the Pfeiffer syndrome exome from its repository, with the four terms its documentation gives for it (`EXOMISER_DATA` and `EXOMISER_ASSEMBLY=hg19` point the step at that release; only CI sets them). The full hg38 release is too large for a CI runner. The case checks that FGFR2 ranks first with the planted variant, that unrelated terms lower FGFR2's symptom match, that in the family run marking the sibling without the variant as affected removes FGFR2 from the dominant ranks, and that the Nextflow modules write the same files as the bash step.
