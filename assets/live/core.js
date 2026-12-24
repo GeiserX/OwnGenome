@@ -56,7 +56,15 @@
     add(a, el('span', { 'class': 'glyph' }));
     return a;
   }
-  function day(utc) { return utc ? String(utc).slice(0, 10) : ''; }
+  // The pages show every time in the reader's own zone and name that zone (zone()). A value with no time of
+  // day ("2026-01-02") is a day already and stays that day.
+  function local(utc) { return new Date(/^\d{4}-\d\d-\d\d$/.test(utc) ? utc + 'T00:00' : utc); }
+  function zone() { return Intl.DateTimeFormat().resolvedOptions().timeZone; }
+  function two(n) { return ('0' + n).slice(-2); }
+  function day(utc) {
+    var d = local(utc);
+    return !utc ? '' : isFinite(d) ? d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) : String(utc).slice(0, 10);
+  }
   function firstSentence(t) {
     var m = /^(.+?[.!?])(\s+[A-Z(]|$)/.exec(t || '');
     return m ? m[1] : t;
@@ -143,10 +151,10 @@
   }
   // A finding's level: a data-quality finding is always a problem with the data, so its mark is red.
   function findingLevel(lv, words) { return level(lv, words, lv === 'trust' ? 'problem' : undefined); }
-  // A plain time: "14:22" in UTC, "4 Nov" for a day.
+  // A plain time in the reader's zone: "14:22", "4 Nov" for a day.
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  function hm(utc) { var d = new Date(utc); return isFinite(d) ? ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2) : ''; }
-  function dm(utc) { var d = new Date(utc); return isFinite(d) ? d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] : ''; }
+  function hm(utc) { var d = local(utc); return isFinite(d) ? two(d.getHours()) + ':' + two(d.getMinutes()) : ''; }
+  function dm(utc) { var d = local(utc); return isFinite(d) ? d.getDate() + ' ' + MONTHS[d.getMonth()] : ''; }
   function hours(a, b) {
     var x = Date.parse(a), y = Date.parse(b);
     return isFinite(x) && isFinite(y) && y > x ? (y - x) / 3600e3 : null;
@@ -168,7 +176,7 @@
   window.PGPUI = { el: el, reportLink: reportLink, filteredResults: filteredResults, svg: svg, add: add, getJSON: getJSON, avatar: avatar, day: day, caveat: caveat,
     facts: facts, table: table, tablist: tablist, firstSentence: firstSentence, level: level, findingLevel: findingLevel,
     LEVEL_WORDS: LEVEL_WORDS, LEVEL_SHORT: LEVEL_SHORT, LEVEL_ORDER: LEVEL_ORDER,
-    hm: hm, dm: dm, hours: hours, findingNames: findingNames };
+    hm: hm, dm: dm, zone: zone, hours: hours, findingNames: findingNames };
   // --- the report gate ----------------------------------------------------------------------------------
   // A child's report stays closed while any of the child's results to act on (findings of level "act") is
   // unopened. The page is then a function of the opened results alone and of how many are closed: no view (person.js,

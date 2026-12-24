@@ -52,6 +52,8 @@ const OPENED: &str = "document.documentElement.dataset.pgpFrame && JSON.stringif
      document.querySelector('g.box[data-step=\"11\"]').dataset.state, \
      document.getElementById('replay-time').textContent, document.getElementById('replay-time').title])";
 
+const ZONED: &str = r#"[" · times in Australia/Eucla","2 Jan 18:50 (Australia/Eucla)","2 Jan 18:50 (Australia/Eucla)","19:00 19:30"]"#;
+
 #[test]
 fn replay_plays_frames_json() {
     let Some(chrome) = chrome_or_skip("load the replay page") else {
@@ -96,13 +98,30 @@ fn replay_plays_frames_json() {
     };
     let secs = Duration::from_secs;
 
+    // A reader 8 h 45 min ahead of UTC: the page shows that reader's clock, not the server's.
+    b.call(
+        "Emulation.setTimezoneOverride",
+        json::loads(r#"{"timezoneId":"Australia/Eucla"}"#).unwrap(),
+    )
+    .unwrap();
     b.go(&srv.url("/index.html")).unwrap();
     // A finished run opens at its last frame, its moment short with the full time in the title.
     let opened = text(b.wait(OPENED, secs(20)));
     check(
-        "browser: replay of a finished run opens at its end, its time short ('2 Jan 10:05') with the full time in the title",
-        opened == r#"["2","done","2 Jan 10:05","2026-01-02T10:05:40Z"]"#,
+        "browser: replay of a finished run opens at its end, its time short and in the reader's zone ('2 Jan 18:50') with the full time in the title",
+        opened == r#"["2","done","2 Jan 18:50","2026-01-02T10:05:40Z"]"#,
         opened,
+    );
+    let zoned = text(b.eval(
+        "document.querySelector('g.box[data-step=\"11\"]').dispatchEvent(new MouseEvent('click')); \
+         var dd = {}; Array.prototype.forEach.call(document.querySelectorAll('#detail dt'), function (k) { dd[k.textContent] = k.nextSibling.textContent; }); \
+         JSON.stringify([document.getElementById('map-zone').textContent, dd.Started || '', dd.Ended || '', \
+         Array.prototype.map.call(document.querySelectorAll('#map .axis text'), function (t) { return t.textContent; }).join(' ')])",
+    ).ok());
+    check(
+        "browser: the timeline names the reader's zone, and its hours and the step's start and end are in it",
+        zoned == ZONED,
+        zoned,
     );
     // Play from the end starts again at the first frame: every frame shown is recorded with step 11's state.
     b.eval(
