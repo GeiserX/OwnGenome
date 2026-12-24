@@ -479,7 +479,11 @@ fn build_of_open(vcf: &Path, o: &Opened) -> Arc<Build> {
     }
     // The age when the read starts: a build that ends 2 s after the change
     // may still have read the file in the tick of that change.
-    let settled = o.key.age() >= SETTLED;
+    #[cfg(not(test))]
+    let age = o.key.age();
+    #[cfg(test)]
+    let age = tests::age(&o.key);
+    let settled = age >= SETTLED;
     count_build(vcf);
     let s = match snapshot::build(o) {
         Ok(s) => s,
@@ -1537,6 +1541,13 @@ mod tests {
         /// Run by a build after the index parser stops, before the digests
         /// are sealed.
         static AFTER_PARSE: Hook<()> = RefCell::new(None);
+        /// The age every file has for a build, for a test that must not
+        /// depend on how fast the machine is; else its real age.
+        static AGE: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn age(key: &Key) -> Duration {
+        AGE.get().unwrap_or_else(|| key.age())
     }
 
     pub(super) fn after_parse() {
@@ -1733,6 +1744,10 @@ mod tests {
         // The digests and the generation cover exactly the bytes the index
         // parser consumed: bytes appended after it stopped must not be
         // hashed into a build whose index never saw them.
+        // Every file here counts as just written. By the real clock, a
+        // machine slow for SETTLED after a write would keep the header's
+        // control index, and the build under test would come from the cache.
+        AGE.set(Some(Duration::ZERO));
         let dir = scratch("append-after-parse");
         let vcf = dir.join("S.vcf.gz");
         let bgzf = |text: &str| {
@@ -1802,10 +1817,7 @@ mod tests {
         // The build is tried again and names the whole file.
         assert_eq!(g, gw, "{i:?}");
         assert!(matches!(&i, Index::Built(b) if **b == *whole), "{i:?}");
-        BUILDS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(p, _, _)| p != &vcf);
+        AGE.set(None);
         fs::remove_dir_all(&dir).unwrap();
     }
 
