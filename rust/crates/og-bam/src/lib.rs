@@ -14,6 +14,7 @@ use rust_htslib::bam::{self, FetchDefinition, Read as _};
 
 mod args;
 pub mod cdna;
+pub mod codon;
 pub mod comphet;
 pub mod cyp2d6;
 pub mod motif;

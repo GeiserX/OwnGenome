@@ -99,7 +99,7 @@ Pipeline helpers (the steps run these):
   og str catalog [args]
   og cdna check [args]
   og cdna scan [args]
-  og comphet phase [args]
+  og comphet phase|codons [args]
   og bam contigs BAM
   og bam read-length BAM
   og qc infer-sex --indexcov PED --sample SAMPLE [--out OUT]
@@ -174,7 +174,7 @@ const BAM_ONLY: &[&str] = &[
     "str motif",
     "cdna check",
     "cdna scan",
-    "comphet phase",
+    "comphet phase|codons",
     "bam contigs",
     "bam read-length",
 ];
@@ -698,6 +698,7 @@ fn main() -> ExitCode {
                     "cdna check" => ExitCode::from(og_bam::cdna::check_cli(args, out, err)),
                     "cdna scan" => ExitCode::from(og_bam::cdna::scan_cli(args, out, err)),
                     "comphet phase" => ExitCode::from(og_bam::comphet::cli(args, out, err)),
+                    "comphet codons" => ExitCode::from(og_bam::codon::cli(args, out, err)),
                     "bam contigs" => ExitCode::from(og_bam::contigs_cli(args, out, err)),
                     "bam read-length" => ExitCode::from(og_bam::read_length_cli(args, out, err)),
                     _ => usage_error(&format!("unknown tool '{}'", words.trim_end())),
@@ -705,7 +706,7 @@ fn main() -> ExitCode {
             }
             #[cfg(not(feature = "bam"))]
             match words.as_str() {
-                "cdna check" | "cdna scan" | "comphet phase" | "bam contigs"
+                "cdna check" | "cdna scan" | "comphet phase" | "comphet codons" | "bam contigs"
                 | "bam read-length" => no_bam(&words),
                 _ => usage_error(&format!("unknown tool '{}'", words.trim_end())),
             }

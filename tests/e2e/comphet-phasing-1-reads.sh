@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Step 31 phases each compound-het pair from the reads, and the Nextflow
-# COMPHET_PHASE process writes the same pairs table.
+# COMPHET_PHASE process writes the same pairs table. It also reads the SNVs that
+# share a codon together, as the Nextflow CODON_PHASE process does.
 #
 # The fixture is og dev fixture comphet (tests/fixtures/comphet): read pairs on a
 # made-up contig (chrP) and a VEP VCF with three pairs, all rare and HIGH:
@@ -119,5 +120,74 @@ check_eq "COMPHET_PHASE: GENET is trans" "$(pair "$NFP" GENET)" "trans 0 20"
 check_eq "COMPHET_PHASE without a BAM: every pair unknown, with the reason" \
   "$(awk -F'\t' 'NR > 1 {print $10 "|" $13}' "${O}/results/NOBAM/slivar/NOBAM_compound_het_pairs.tsv" 2>/dev/null | sort -u)" \
   "unknown|no BAM for this sample in the samplesheet"
+
+# --- the SNVs that share a codon: step 31 and Nextflow CODON_PHASE ------------
+# The fixture's CSQ has no Codons field, as a VEP output made without it.
+check "step 31 on CHPH: no Codons in the CSQ, so a notice" has 'NOTE: SNVs that share a codon were not read together: no Codons' "$LOG"
+check_eq "step 31 on CHPH: and no table" "$(ls "${GENOME_DIR}/CHPH/slivar/" 2>/dev/null | grep -c same_codon)" 0
+
+# CODN: CGT (Arg) at 1001 to 1003 with C>T (Cys alone) and T>A (Arg alone), and the
+# same at 3001 to 3003: TGA, a stop, where one copy has both. The reads show both
+# on one copy at 1001 and one on each copy at 3001. Only the first is a stop.
+C="${GENOME_DIR}/CODN"
+rm -rf "$C"
+mkdir -p "${C}/vep" "${C}/aligned"
+awk 'BEGIN {
+  OFS = "\t"
+  print "##fileformat=VCFv4.2\n##contig=<ID=chrP,length=80000>\n##FILTER=<ID=PASS,Description=\"All filters passed\">"
+  print "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|CANONICAL|MANE_SELECT|Existing_variation|MAX_AF|gnomADe_AF|gnomADg_AF|CLIN_SIG|Protein_position|Codons\">"
+  print "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"Genotype quality\">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allele depths\">"
+  print "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", "CODN"
+  split("1001 3001", at, " "); split("GENEX GENEY", gene, " ")
+  for (i = 1; i <= 2; i++) {
+    t = "ENSG" i "|Transcript|ENST" i "|protein_coding|YES|NM_" i ".1||0.0001|0.0001|0.0001||141|"
+    print "chrP", at[i], ".", "C", "T", 50, "PASS", "CSQ=T|missense_variant|MODERATE|" gene[i] "|" t "Cgt/Tgt", "GT:GQ:DP:AD", "0/1:50:20:10,10"
+    print "chrP", at[i] + 2, ".", "T", "A", 50, "PASS", "CSQ=A|synonymous_variant|LOW|" gene[i] "|" t "cgT/cgA", "GT:GQ:DP:AD", "0/1:50:20:10,10"
+  }
+}' > "${C}/vep/CODN_vep.vcf"
+awk 'BEGIN {
+  OFS = "\t"
+  print "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrP\tLN:80000\n@RG\tID:CODN\tSM:CODN"
+  for (i = 0; i < 50; i++) { left = left "ACGTG"; q = q "II" }
+  left = substr(left, 1, 50); right = substr(left, 1, 47); q = substr(q, 1, 100)
+  split("TGA CGT TGT CGA", codon, " ")
+  for (k = 1; k <= 4; k++) for (n = 1; n <= 10; n++)
+    print "r" k "_" n, 0, "chrP", (k <= 2 ? 951 : 2951), 60, "100M", "*", 0, 0, left codon[k] right, q, "RG:Z:CODN"
+}' > "${C}/aligned/CODN.sam"
+sam sort -o CODN/aligned/CODN_sorted.bam CODN/aligned/CODN.sam
+sam index CODN/aligned/CODN_sorted.bam
+OG_CLINICAL_INPUT=vep run_step 31-slivar.sh CODN
+check_step_exit 31-slivar.sh
+T="${C}/slivar/CODN_same_codon.tsv"
+cat "$T" 2>/dev/null
+# codon FILE GENE: "CODON_TOGETHER PROTEIN_TOGETHER EFFECT PHASE CIS_READS TRANS_READS" of the gene's codon.
+codon() { awk -F'\t' -v g="$2" '$1 == g {print $9, $10, $11, $13, $14, $15}' "$1" 2>/dev/null; }
+check_eq "step 31: GENEX (both SNVs on one copy) is a stop neither gives alone" "$(codon "$T" GENEX)" "TGA p.Arg141Ter stop_gained cis 20 0"
+check_eq "step 31: GENEY (one SNV on each copy) is not" "$(codon "$T" GENEY)" ". . as_alone trans 0 20"
+
+bgzip -c "${C}/vep/CODN_vep.vcf" > "${CASE_TMP}/CODN.vcf.gz" 2>/dev/null || gzip -c "${C}/vep/CODN_vep.vcf" > "${CASE_TMP}/CODN.vcf.gz"
+B="${C}/aligned/CODN_sorted.bam"
+cat > "${NP}/main.nf" <<NF
+include { CODON_PHASE } from '${REPO}/modules/local/slivar/main'
+
+workflow {
+    CODON_PHASE(channel.of(
+        [[id: 'CODN'], file('${CASE_TMP}/CODN.vcf.gz'), file('${B}'), file('${B}.bai')],
+        [[id: 'NOBAM'], file('${CASE_TMP}/CODN.vcf.gz'), [], []],
+        [[id: 'NOCODONS'], file('${V}'), [], []]))
+}
+NF
+echo "+ nextflow run (CODON_PHASE on CODN, without the BAM, and without Codons)"
+(
+  cd "$CASE_TMP" && nextflow run "${NP}/main.nf" -ansi-log false \
+    -c "${REPO}/conf/containers.config" -work-dir "${CASE_TMP}/work"
+) 2>&1 | tee "$STEP_LOG"
+check_eq "nextflow run of CODON_PHASE exits 0" "${PIPESTATUS[0]}" 0
+check "CODON_PHASE writes the table step 31 writes, byte for byte" \
+  cmp -s "$T" "${O}/results/CODN/slivar/CODN_same_codon.tsv"
+check_eq "CODON_PHASE without a BAM: a stop only if on one copy, with the reason" \
+  "$(awk -F'\t' 'NR > 1 {print $11 "|" $13 "|" $16}' "${O}/results/NOBAM/slivar/NOBAM_same_codon.tsv" 2>/dev/null | sort -u)" \
+  "stop_gained|unknown|no BAM for this sample in the samplesheet"
+check_eq "CODON_PHASE without Codons in the CSQ: no table" "$(ls "${O}/results/NOCODONS/slivar" 2>/dev/null | wc -l | tr -d ' ')" 0
 
 finish
