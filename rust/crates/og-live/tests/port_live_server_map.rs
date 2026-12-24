@@ -8,7 +8,8 @@
 //!    application/gzip with the site's headers;
 //! 3. og gets `map build --root ROOT --run RUN --assets <repo>/assets
 //!    --cache-dir STATE/map`, and its stdin is `{"results": the body
-//!    /runs/<run>/results.json sends}`;
+//!    /runs/<run>/results.json sends, "scope": the scope of the summary it
+//!    was built from}`;
 //! 4. the gene files are og's bytes of `og map genes --chrom` and
 //!    `--names`;
 //! 5. og exit 3 is 404 with og's reason, 127 or no og 503 with the setup
@@ -95,7 +96,7 @@ impl Map {
         store(&w, RUN, &[STEP06_OK]);
         write(
             &d.join("summary.json"),
-            r#"{"sections": {}, "planted": true}"#,
+            r#"{"sections": {}, "planted": true, "scope": {"intervals": "chr17:7668402-7687550"}}"#,
         );
         let fam = w.root().join("FAM-A");
         fs::create_dir_all(&fam).unwrap();
@@ -235,10 +236,14 @@ fn the_map_is_ogs_bytes_with_the_sites_headers() {
     let body = results.json();
     let mut o = indexmap::IndexMap::new();
     o.insert("results".to_owned(), body.clone());
+    o.insert(
+        "scope".to_owned(),
+        loads(r#"{"intervals": "chr17:7668402-7687550"}"#).unwrap(),
+    );
     assert_eq!(
         loads(&calls[0].1).unwrap(),
         Value::Object(o),
-        "og's stdin is not results.json's body"
+        "og's stdin is not results.json's body and its summary's scope"
     );
     let text = og_live::state::dumps(&body);
     assert!(
@@ -416,7 +421,7 @@ fn the_map_only_uses_results_from_the_requested_snapshot() {
     let before = hash(&get(server.port(), &route));
     write(
         &m.w.root().join(RUN).join("summary.json"),
-        r#"{"sections": {}, "planted": false}"#,
+        r#"{"sections": {}, "planted": false, "scope": {"intervals": "chr17"}}"#,
     );
     let request_map = |hash: &str| {
         get(
@@ -443,4 +448,9 @@ fn the_map_only_uses_results_from_the_requested_snapshot() {
         panic!("invalid snapshot");
     };
     assert_eq!(sent.get("results"), want.get("results"));
+    assert_eq!(
+        sent.get("scope"),
+        Some(&loads(r#"{"intervals": "chr17"}"#).unwrap()),
+        "the map did not get the accepted snapshot's scope"
+    );
 }

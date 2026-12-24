@@ -196,18 +196,32 @@ fn findings_land_on_their_place_and_the_rest_are_counted() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// The findings layer of DEMO-005's document with `scope` written to its
-/// summary.json (none when `scope` is `None`).
+/// DEMO-005's stdin with `scope` beside its results (none when `None`).
+fn stdin_with_scope(scope: Option<&str>) -> Vec<u8> {
+    let mut v = js(&fs::read_to_string(data().join("DEMO-005.json")).unwrap());
+    if let (Value::Object(top), Some(scope)) = (&mut v, scope) {
+        top.insert("scope".into(), js(scope));
+    }
+    json::dumps(&v, &json::Dump::default())
+        .unwrap()
+        .into_bytes()
+}
+
+/// Writes a `summary.json` with `scope` in DEMO-005's folder under `root`.
+fn write_summary(root: &Path, scope: &str) {
+    fs::write(
+        root.join("DEMO-005/summary.json"),
+        format!(r#"{{"sample":"DEMO-005","scope":{scope}}}"#),
+    )
+    .unwrap();
+}
+
+/// The findings layer of DEMO-005's document built with `scope` on stdin.
+/// Its summary.json is another run's, limited to chr1: no layer may show it.
 fn layer_with_scope(name: &str, scope: Option<&str>) -> Value {
     let (root, assets) = (genome_dir(name, true), assets());
-    if let Some(scope) = scope {
-        fs::write(
-            root.join("DEMO-005/summary.json"),
-            format!(r#"{{"sample":"DEMO-005","scope":{scope}}}"#),
-        )
-        .unwrap();
-    }
-    let stdin = fs::read(data().join("DEMO-005.json")).unwrap();
+    write_summary(&root, r#"{"intervals":"chr1"}"#);
+    let stdin = stdin_with_scope(scope);
     let req = request(&root, &assets, &stdin);
     let doc = js(&text(
         &og_map::doc::write(&og_map::build_person(&req).unwrap()).unwrap(),
@@ -244,7 +258,7 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
         get(&layer, &["intervals"]),
         &js(r#"[["chr20",0,64444167],["chr22",0,50818468]]"#)
     );
-    // A whole-genome run, a run with no summary, and intervals the map
+    // A whole-genome run, a caller with no scope, and intervals the map
     // cannot read (a BED file) give no intervals: the page then says only
     // that the map does not show which sites were assessed.
     let whole = layer_with_scope("whole", Some(r#"{"intervals":null}"#));
@@ -252,7 +266,7 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
     let bed = layer_with_scope("bed", Some(r#"{"intervals":"/data/panel.bed"}"#));
     for (what, l) in [
         ("whole genome", &whole),
-        ("no summary", &none),
+        ("no scope", &none),
         ("a BED file", &bed),
     ] {
         assert!(
@@ -268,26 +282,19 @@ fn a_run_limited_to_intervals_marks_the_stretches_it_did_not_call() {
 }
 
 #[test]
-fn the_summarys_intervals_are_part_of_the_stamp() {
-    // One root and one request: only scope.intervals in summary.json
-    // changes between the two stamps.
+fn the_scopes_intervals_are_part_of_the_stamp_and_summary_json_is_not() {
     let (root, assets) = (genome_dir("stamp", true), assets());
-    let stdin = fs::read(data().join("DEMO-005.json")).unwrap();
-    let req = request(&root, &assets, &stdin);
-    let summary = root.join("DEMO-005/summary.json");
-    let stamp_with = |scope: &str| {
-        fs::write(
-            &summary,
-            format!(r#"{{"sample":"DEMO-005","scope":{scope}}}"#),
-        )
-        .unwrap();
-        req.stamp()
-    };
-    let limited = stamp_with(r#"{"intervals":"chr17:7,661,779-7,687,538"}"#);
-    assert_eq!(limited, req.stamp(), "an unchanged summary keeps the stamp");
-    let whole = stamp_with(r#"{"intervals":null}"#);
+    let limited = stdin_with_scope(Some(r#"{"intervals":"chr17:7,661,779-7,687,538"}"#));
+    let whole = stdin_with_scope(Some(r#"{"intervals":null}"#));
+    let stamp = |stdin: &[u8]| request(&root, &assets, stdin).stamp();
+    write_summary(&root, r#"{"intervals":"chr17"}"#);
+    let before = stamp(&limited);
+    assert_ne!(before, stamp(&whole), "other intervals give another stamp");
+    // A newer run's summary.json is no input: the map never reads it.
+    write_summary(&root, r#"{"intervals":"chr1 chr2 chr3"}"#);
+    let after = stamp(&limited);
     fs::remove_dir_all(&root).unwrap();
-    assert_ne!(limited, whole, "the intervals changing changes the stamp");
+    assert_eq!(before, after);
 }
 
 #[test]
