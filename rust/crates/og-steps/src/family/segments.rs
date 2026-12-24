@@ -1088,7 +1088,8 @@ impl Map {
              `<child>_dnapainter.csv` is the same list in DNA Painter's import format, `<child>_segments.svg` \
              draws it. The CSV holds GRCh38 positions and no cM, and DNA Painter draws its chromosome map on \
              build 37 (GRCh37), so the segments land in the wrong place there unless they are lifted over to \
-             GRCh37 first."
+             GRCh37 first. After the liftover, replace Start and End in the CSV, and change `GRCh38 positions` \
+             to `GRCh37 positions` in each row's Notes field, so the note names the build the row is on."
                 .to_owned(),
         );
         l.push(String::new());
