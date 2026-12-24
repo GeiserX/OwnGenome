@@ -11,13 +11,87 @@
 //! Without `--dry-run` it lists the files first, then asks on a terminal,
 //! and with no terminal deletes only with `--yes`. Setup's own deletes under
 //! `SETUP_KEEP_DOWNLOADS=false` do not come here (`install::keep`).
+//!
+//! The answer is for the files listed, not for whatever holds their names
+//! later: a fetch may replace or resume one while the question is open. So
+//! each file is checked again under its download's fetch lock, all of them
+//! before the first goes and each one right before it goes.
 
-use crate::fetch::{Ctx, Source, Sources, flag, root_of, take};
+use crate::fetch::{Ctx, Source, Sources, flag, is_lock_name, root_of, take, try_lock};
 use crate::plan::human;
 use std::fs;
 use std::io::ErrorKind;
 use std::io::{BufRead, IsTerminal, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+/// A file prune would remove, as it was when it was listed.
+#[derive(Debug)]
+pub struct Target {
+    pub path: PathBuf,
+    pub size: u64,
+    /// The download it belongs to, whose fetch lock guards it.
+    dest: PathBuf,
+    id: Id,
+}
+
+/// Device, inode, size and modification time (seconds, nanoseconds): a file
+/// that was replaced or written to since has another one.
+type Id = (u64, u64, u64, i64, i64);
+
+fn id(m: &fs::Metadata) -> Id {
+    (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec())
+}
+
+impl Target {
+    fn new(path: PathBuf, dest: PathBuf, m: &fs::Metadata) -> Self {
+        Self {
+            path,
+            size: m.len(),
+            dest,
+            id: id(m),
+        }
+    }
+
+    /// Takes the fetch lock of the download and checks that the file is
+    /// still the one listed, inside DL. The file may go while the returned
+    /// lock is held.
+    fn hold(&self, dl: &Path) -> Result<fs::File, String> {
+        let p = self.path.display();
+        // Before the lock, which makes a file beside the download.
+        if !inside(&self.path, dl) {
+            return Err(format!(
+                "{p} resolves outside the downloads folder {}",
+                dl.display()
+            ));
+        }
+        let held = try_lock(&self.dest).map_err(|e| match e.kind() {
+            ErrorKind::WouldBlock => format!(
+                "another setup is downloading {} now; run prune again when it has finished",
+                self.dest.display()
+            ),
+            _ => format!("cannot lock the download {}: {e}", self.dest.display()),
+        })?;
+        match fs::symlink_metadata(&self.path) {
+            Ok(m) if id(&m) == self.id => Ok(held),
+            Ok(_) => Err(format!("{p} changed after it was listed; run prune again")),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                Err(format!("{p} is gone since it was listed; run prune again"))
+            }
+            Err(e) => Err(format!("cannot read {p}: {e}")),
+        }
+    }
+}
+
+/// The download a file of a folder row belongs to: its name without the
+/// `.part` or `.checksum` a fetch adds.
+fn download_of(file: &Path) -> PathBuf {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let base = [".part", ".checksum"]
+        .iter()
+        .find_map(|x| name.strip_suffix(x).filter(|b| !b.is_empty()));
+    base.map_or_else(|| file.to_owned(), |b| file.with_file_name(b))
+}
 
 /// True when the folder that holds FILE resolves inside DL (the resolved
 /// downloads folder). The leaf itself is not followed: a symlink there is
@@ -50,8 +124,10 @@ pub fn rows<'a>(s: &'a Sources, ids: &[String]) -> Result<Vec<&'a Source>, Strin
 }
 
 /// The files prune would remove for ROWS: each existing download, its
-/// `.part` and its saved `.checksum`, with its size.
-pub fn targets(ctx: &Ctx, rows: &[&Source]) -> Result<Vec<(PathBuf, u64)>, String> {
+/// `.part` and its saved `.checksum`. The lock files in a folder row's folder
+/// stay: a fetch may hold one, and a new file of that name would not be the
+/// one it locked.
+pub fn targets(ctx: &Ctx, rows: &[&Source]) -> Result<Vec<Target>, String> {
     let mut out = vec![];
     let dl = ctx.downloads()?;
     let dl = match dl.canonicalize() {
@@ -86,11 +162,11 @@ pub fn targets(ctx: &Ctx, rows: &[&Source]) -> Result<Vec<(PathBuf, u64)>, Strin
                     let m = e
                         .metadata()
                         .map_err(|x| format!("ERROR: cannot read {}: {x}", e.path().display()))?;
-                    if m.is_file() {
+                    if m.is_file() && !is_lock_name(&e.file_name().to_string_lossy()) {
                         if !inside(&e.path(), &dl) {
                             return Err(outside(&e.path()));
                         }
-                        out.push((e.path(), m.len()));
+                        out.push(Target::new(e.path(), download_of(&e.path()), &m));
                     }
                 }
                 continue;
@@ -109,13 +185,13 @@ pub fn targets(ctx: &Ctx, rows: &[&Source]) -> Result<Vec<(PathBuf, u64)>, Strin
                     if !inside(&c, &dl) {
                         return Err(outside(&c));
                     }
-                    out.push((c, m.len()));
+                    out.push(Target::new(c, f.clone(), &m));
                 }
             }
         }
     }
     let mut seen = std::collections::HashSet::new();
-    out.retain(|(p, _)| seen.insert(p.clone()));
+    out.retain(|t: &Target| seen.insert(t.path.clone()));
     Ok(out)
 }
 
@@ -220,11 +296,11 @@ pub fn run(
         let s = Sources::read(&ctx.root)?;
         let rows = rows(&s, ids)?;
         let t = targets(ctx, &rows)?;
-        let total: u64 = t.iter().map(|(_, n)| n).sum();
+        let total: u64 = t.iter().map(|t| t.size).sum();
         let files = |n: usize| format!("{n} file{}", if n == 1 { "" } else { "s" });
         // The list first, with or without --dry-run.
-        for (p, n) in &t {
-            writeln!(out, "would remove {} ({})", p.display(), human(*n))
+        for x in &t {
+            writeln!(out, "would remove {} ({})", x.path.display(), human(x.size))
                 .map_err(|e| e.to_string())?;
         }
         if dry || t.is_empty() {
@@ -268,20 +344,21 @@ pub fn run(
         let dl = dl
             .canonicalize()
             .map_err(|e| format!("ERROR: cannot read {}: {e}", dl.display()))?;
-        for (p, _) in &t {
-            if !inside(p, &dl) {
-                return Err(format!(
-                    "ERROR: {} resolves outside the downloads folder {}; nothing was removed",
-                    p.display(),
-                    dl.display()
-                ));
-            }
+        // One lock at a time, not all at once: a source of many files would
+        // pass the open-file limit.
+        for x in &t {
+            x.hold(&dl)
+                .map_err(|m| format!("ERROR: {m}; nothing was removed"))?;
         }
         let mut freed = 0u64;
-        for (p, n) in &t {
-            fs::remove_file(p).map_err(|e| format!("ERROR: cannot remove {}: {e}", p.display()))?;
-            writeln!(out, "removed {} ({})", p.display(), human(*n)).map_err(|e| e.to_string())?;
-            freed += n;
+        for x in &t {
+            let p = x.path.display();
+            let _held = x.hold(&dl).map_err(|m| {
+                format!("ERROR: {m}; it stays, and so does every file not listed as removed")
+            })?;
+            fs::remove_file(&x.path).map_err(|e| format!("ERROR: cannot remove {p}: {e}"))?;
+            writeln!(out, "removed {p} ({})", human(x.size)).map_err(|e| e.to_string())?;
+            freed += x.size;
         }
         writeln!(out, "{}, freed {}.", files(t.len()), human(freed)).map_err(|e| e.to_string())?;
         Ok(0)
