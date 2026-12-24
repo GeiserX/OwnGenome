@@ -1,0 +1,1 @@
+- The summary and the reports now mark an HLA or KIR gene as low confidence when the T1K quality of one of its alleles is not a finite number (`nan` or `inf`). Before, the gene read as a good call although step 36 withholds it from PharmCAT. T1K itself writes whole numbers from 0 to 60, or -1 for no allele, so only a damaged or edited file is affected.

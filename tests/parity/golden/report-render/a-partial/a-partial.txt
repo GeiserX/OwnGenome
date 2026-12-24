@@ -247,21 +247,21 @@
     HLA-C    C*07:01:01 (quality 40); one allele type reported (homozygous or a copy not detected)
     HLA-DQA1 DQA1*05:01:01 (quality 40) / DQA1*02:01 (quality 30)
     HLA-DQB1 DQB1*02:01:01 (quality 40) / DQB1*02:02:01 (quality 30)
-    HLA-DRB1 DRB1*03:01:01 (quality 40) / DRB1*07:01:01 (quality nan)
+    HLA-DRB1 DRB1*03:01:01 (quality 40) / DRB1*07:01:01 (quality nan); low confidence (T1K quality 0 or below)
     HFE      HFE*001 (quality 20); one allele type reported (homozygous or a copy not detected) [T1K sequence allele, not the HFE C282Y/H63D genotype: that genotype comes from the variant calls (ClinVar section)]
-  Coeliac DQ: DQ2.5 present, likely cis (DRB1*03 present); DQ2.2 present; DQ8 absent
+  Coeliac DQ: DQ2.5 present, phase unknown (HLA-DRB1 low confidence); DQ2.2 present; DQ8 absent
   DQB1*02 copies: 2
   DQA1*05 copies: 1 (the other half of DQ2.5; DQA1*05 alone is common and carries little risk)
   C*06:02 uncertain (T1K reported one allele type: homozygous, or a second copy not detected): psoriasis (Nair 2006, Am J Hum Genet)
+  DRB1*15:01 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): multiple sclerosis (Barcellos 2003, Am J Hum Genet)
+  DRB1*01:01 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:01 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:04 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:05 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
+  DRB1*04:08 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
+  DRB1*14:02 uncertain (other HLA-DRB1 allele low confidence (T1K quality nan)): rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
   A*31:01 absent: carbamazepine hypersensitivity reactions (found in Japanese and in Europeans; CPIC applies to any carrier, whatever the ancestry) (Ozeki 2011, Hum Mol Genet; McCormack 2011, N Engl J Med; Phillips 2018, Clin Pharmacol Ther)
   DQB1*06:02 absent: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
-  DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)
-  DRB1*01:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:04 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:05 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*04:08 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DRB1*14:02 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
   B*15:02 not determined (HLA-B low confidence): carbamazepine, oxcarbazepine, phenytoin and fosphenytoin Stevens-Johnson syndrome and toxic epidermal necrolysis (found for carbamazepine in Han Chinese; CPIC applies to any carrier, whatever the ancestry) (Chung 2004, Nature; Phillips 2018, Clin Pharmacol Ther; Karnes 2021, Clin Pharmacol Ther)
   B*57:01 not determined (HLA-B low confidence): abacavir hypersensitivity; flucloxacillin liver injury (rare even in carriers; routine testing before flucloxacillin is not recommended) (Mallal 2008, N Engl J Med; Daly 2009, Nat Genet)
   B*58:01 not determined (HLA-B low confidence): allopurinol severe skin reactions (Hung 2005, Proc Natl Acad Sci U S A)
@@ -281,7 +281,7 @@
 ---
   Loci called: 4 of 5; passing the authors' filter: 3
   HLA-DRB1  Locityper: h1 + h2 (quality 30, 1 of 100 reads unexplained, weighted distance 0.1; filter pass)
-            primary:   T1K (step 08): DRB1*03:01:01/DRB1*07:01:01
+            primary:   T1K (step 08): DRB1*03:01:01/DRB1*07:01:01 (low confidence)
   KIR       Locityper: k1 + k2 (quality 20, 1 of 100 reads unexplained, weighted distance 0.1; filter pass)
             primary:   T1K KIR pass (step 08): 1 genes typed
   CYP2D6    Locityper: not called: low depth
