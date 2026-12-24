@@ -1,1 +1,1 @@
-- Blood groups: the notes of RhCE, MNS, Lutheran, Diego, Dombrock and Colton now say the prediction comes from the antigen markers alone and that null and variant alleles (such as Rhnull, D-- or RHCE*CeN) are not read, so an intact marker on a silenced copy can still read as its antigen.
+- Blood groups: the notes of RhCE, MNS, Lutheran, Diego and Colton now say the prediction comes from the antigen markers alone and that null and variant alleles (such as Rhnull, D-- or RHCE*CeN) are not read, so an intact marker on a silenced copy can still read as its antigen.

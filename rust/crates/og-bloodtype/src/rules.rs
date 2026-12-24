@@ -34,8 +34,13 @@ fn marker_limit(system: &str) -> Option<&'static str> {
         "RhCE" => Some(
             "a prediction from c.307C>T and c.676G>C alone: RHCE null and variant alleles (for example Rhnull, D--, RHCE*CeN) are not read",
         ),
-        "MNS" | "Lutheran" | "Diego" | "Dombrock" | "Colton" => Some(
+        "MNS" | "Lutheran" | "Diego" | "Colton" => Some(
             "a prediction from the antigen markers alone: null and variant alleles are not read",
+        ),
+        // The alleles of `DOMBROCK_HIGH`: "looked for", since a site can have
+        // no call, and the row then says that antigen is not read.
+        "Dombrock" => Some(
+            "a prediction from the antigen markers: of the variant alleles only Hy- (c.323G>T) and Jo(a-) (c.350C>T) are looked for; null alleles (Gy(a-)) and other variant alleles (for example DOYA-, DOMR-, DOLG-) are not read",
         ),
         _ => None,
     }

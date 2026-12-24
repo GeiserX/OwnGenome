@@ -1,0 +1,1 @@
+- Blood groups: Dombrock has its own note. It names the variant alleles the step looks for (Hy- and Jo(a-)) and says that null alleles (Gy(a-)) and other variant alleles (such as DOYA-, DOMR- and DOLG-) are not read, so a row that shows `Hy-` no longer sits beside a note that says variant alleles are not read.
