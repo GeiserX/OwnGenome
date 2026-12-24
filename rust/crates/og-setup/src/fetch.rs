@@ -273,9 +273,17 @@ fn sha256_range(f: &mut File, from: SeekFrom, len: u64) -> io::Result<String> {
     Ok(hex(&h.finalize()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many files [`check`] read on this thread.
+    pub(crate) static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The check of one file: `Ok` when FILE is good. NAME is the download's
 /// name in messages; DEST decides the gzip check when there is no checksum.
 pub fn check(kind: Kind, want: &str, file: &Path, dest: &Path, name: &str) -> Result<(), Bad> {
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     match kind {
         Kind::GzipEnds => {
             const MIB: u64 = 1 << 20;

@@ -120,23 +120,32 @@ impl FolderIndex {
     }
 
     /// Opens a regular file the folder's policy allows. The policy is
-    /// checked on the open file, so a path swapped for a link out of the
+    /// checked on what was opened, so a path swapped for a link out of the
     /// folder after [`FolderIndex::is_file`] is refused. Read what this
     /// returns; do not open the path again.
     pub(super) fn open(&self, path: &str) -> Result<fs::File, String> {
-        let fail = |e: io::Error| crate::os_error(&e, path);
-        let (file, _) = og_io::owned_index::open_regular(Path::new(path)).map_err(fail)?;
-        if let Some(root) = &self.canonical_root
-            && !og_io::owned_index::real_path(&file)
-                .map_err(fail)?
-                .starts_with(root)
-        {
-            return Err(format!(
-                "{}: outside the sample folder",
-                crate::basename(path)
-            ));
+        let file = Path::new(path);
+        match self.canonical_root.as_deref() {
+            Some(root) => og_io::confined::open_under(file, root),
+            None => og_io::confined::open_regular(file),
         }
-        Ok(file)
+        .map(|(file, _)| file)
+        .map_err(|e| {
+            if og_io::confined::is_outside(&e) {
+                format!("{}: outside the sample folder", crate::basename(path))
+            } else {
+                crate::os_error(&e, path)
+            }
+        })
+    }
+
+    /// The VCF `path` opened through the index og built for it, under the
+    /// same policy for the VCF, the index and its marker.
+    pub(super) fn open_owned(&self, path: &str) -> Option<og_io::tabix::Reader> {
+        match self.canonical_root.as_deref() {
+            Some(root) => og_io::owned_index::open_within(Path::new(path), root),
+            None => og_io::owned_index::open(Path::new(path)),
+        }
     }
 
     /// `first_existing(base, patterns)`: the first file the patterns name,

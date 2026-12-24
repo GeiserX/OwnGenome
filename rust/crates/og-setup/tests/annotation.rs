@@ -339,6 +339,7 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
             &Free(Some(free.to_owned())),
             &dir,
             &keys,
+            &mut Default::default(),
             &mut err,
         );
         let _ = name;
@@ -386,6 +387,7 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
         &Free(None),
         &dir,
         &keys,
+        &mut Default::default(),
         &mut err
     ));
     let _ = fs::remove_dir_all(root);
@@ -424,13 +426,15 @@ fn cadd_preflight_credits_matching_size_without_reading_contents() {
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
+        &mut Default::default(),
         &mut err,
     );
     assert!(!ok_short, "preflight credited a short CADD file");
 
     // Matching-size file (even unreadable / non-matching contents) IS credited
     // by size alone without reading contents; fetch's OnWrong::Replace frees
-    // the mismatched file before downloading its replacement.
+    // the mismatched file before downloading its replacement. Not on macOS,
+    // where the file can be a clone, whose removal frees nothing.
     fs::write(&snv, vec![b'x'; 4096]).unwrap();
     #[cfg(unix)]
     {
@@ -443,6 +447,7 @@ fn cadd_preflight_credits_matching_size_without_reading_contents() {
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
+        &mut Default::default(),
         &mut err,
     );
     #[cfg(unix)]
@@ -450,9 +455,10 @@ fn cadd_preflight_credits_matching_size_without_reading_contents() {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&snv, fs::Permissions::from_mode(0o644));
     }
-    assert!(
+    assert_eq!(
         ok_size,
-        "preflight read or rejected a size-matching CADD file instead of crediting by size: {}",
+        cfg!(not(target_os = "macos")),
+        "a size-matching CADD file is credited by its size, except on macOS: {}",
         String::from_utf8_lossy(&err)
     );
 
@@ -501,6 +507,7 @@ fn cadd_preflight_does_not_credit_wrong_content_symlink() {
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
+        &mut Default::default(),
         &mut err,
     );
     let _ = fs::remove_dir_all(root);
@@ -526,6 +533,7 @@ fn cadd_preflight_does_not_credit_wrong_content_hard_link() {
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
+        &mut Default::default(),
         &mut err,
     );
     let _ = fs::remove_dir_all(root);
@@ -533,6 +541,40 @@ fn cadd_preflight_does_not_credit_wrong_content_hard_link() {
         !ok,
         "preflight credited a multi-link (nlink=2) wrong-content file of matching size"
     );
+}
+
+/// An APFS clone has one link, as any file, and shares its blocks with the
+/// file it was copied from: removing it frees nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn cadd_preflight_does_not_credit_a_wrong_content_clone() {
+    use std::os::unix::fs::MetadataExt;
+    let (root, dir, r, keys, zero_buf) = cadd_preflight_fixture("clone");
+    const MARGIN: u64 = 5 * 1_048_576;
+    let other = dir.join("other.tsv.gz");
+    let snv = dir.join("whole_genome_SNVs.tsv.gz");
+    let credited = |body: &[u8]| {
+        let _ = fs::remove_file(&snv);
+        fs::write(&other, body).unwrap();
+        let cp = Command::new("/bin/cp")
+            .arg("-c")
+            .args([&other, &snv])
+            .status();
+        assert!(cp.unwrap().success());
+        assert_eq!(fs::metadata(&snv).unwrap().nlink(), 1);
+        annotation::annotation_score_disk_ok(
+            &r,
+            &Free(Some(MARGIN.to_string())),
+            &dir,
+            &keys,
+            &mut Default::default(),
+            &mut Vec::new(),
+        )
+    };
+    let (wrong, right) = (credited(&[b'x'; 4096]), credited(&zero_buf));
+    let _ = fs::remove_dir_all(root);
+    assert!(!wrong, "preflight credited a clone with the wrong content");
+    assert!(right, "preflight refused a clone of the pinned file");
 }
 
 #[cfg(unix)]
@@ -551,6 +593,7 @@ fn cadd_preflight_credits_valid_checksum_symlink() {
         &Free(Some(MARGIN.to_string())),
         &dir,
         &keys,
+        &mut Default::default(),
         &mut err,
     );
     let _ = fs::remove_dir_all(root);

@@ -10,6 +10,8 @@
 //!   writes is owner-only (0600) whatever the umask.
 //! - [`bgzf`]: the same reading with BGZF inflated on many cores, and a
 //!   BGZF writer that compresses on many cores.
+//! - [`confined`]: a file opened once and checked on its descriptor: a
+//!   regular file, and inside the folders it must lie in.
 //! - [`tabix`]: the lines of a region of a bgzipped file, through its
 //!   `.tbi` or `.csi` index, as `tabix FILE seq:beg-end` prints them.
 //! - [`owned_index`]: the only way og reads a VCF through an index: one og
@@ -21,6 +23,7 @@
 
 pub mod assets;
 pub mod bgzf;
+pub mod confined;
 pub mod owned_index;
 pub mod scratch;
 pub mod tabix;

@@ -60,7 +60,7 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/og-summary/src/collect/clinvar.rs", 1),
     ("crates/og-summary/src/collect/group_b.rs", 2),
     ("crates/og-summary/src/collect/group_c/roh.rs", 3),
-    ("crates/og-summary/src/collect/group_c/traits.rs", 2),
+    ("crates/og-summary/src/collect/group_c/traits.rs", 1),
     ("crates/og-summary/src/mito.rs", 2),
     ("crates/og-summary/src/mito/tests.rs", 2),
     ("crates/og-vcf/src/shift.rs", 2),
