@@ -59,6 +59,11 @@ fn reports(s: &Summary) -> (String, String) {
 /// The clinical section of a run whose SF card holds `clinvar` and `high`
 /// (JSON arrays of rows).
 fn clinical(clinvar: &str, high: &str) -> Summary {
+    clinical_with_sv(clinvar, high, "[]")
+}
+
+/// [`clinical`] with the structural rows `sv` too.
+fn clinical_with_sv(clinvar: &str, high: &str, sv: &str) -> Summary {
     summary(&section(
         "clinical",
         "Clinical Variant Filter",
@@ -70,7 +75,7 @@ fn clinical(clinvar: &str, high: &str) -> Summary {
                   "clinvar_hits": {clinvar}, "clinvar_checked": true,
                   "high_impact": {high}, "high_impact_checked": true,
                   "high_impact_rare": 0, "high_impact_weak": 0, "high_impact_frequency_unknown": 0,
-                  "structural": [], "structural_checked": false, "structural_note": null,
+                  "structural": {sv}, "structural_checked": false, "structural_note": null,
                   "not_reported": [], "two_hit_note": null}}}}"#
         ),
     ))
@@ -206,6 +211,42 @@ fn a_saved_short_qt_row_is_not_named_long_qt() {
             h.contains(&format!("ACMG lists {gene} for short QT syndrome")),
             "{h}"
         );
+    }
+}
+
+/// A structural row of KCNH2 or KCNQ1 has no disease of its own either: it
+/// gets the listed one, not the short QT of the gene's first ClinVar hit.
+#[test]
+fn a_structural_row_never_takes_a_short_qt_hits_disease() {
+    for (gene, long) in [
+        ("KCNH2", "long QT syndrome type 2"),
+        ("KCNQ1", "long QT syndrome type 1"),
+    ] {
+        let s = clinical_with_sv(
+            &format!(
+                "[{}]",
+                hit(
+                    gene,
+                    "chr7:101 G>A",
+                    r#", "acmg_phenotype": "short QT syndrome""#
+                )
+            ),
+            "[]",
+            &format!(
+                r#"[{{"gene": "{gene}", "variant": "DEL chr7:200-900", "acmg_class": "5",
+                    "support": 2, "caller": null, "via": null, "rule_note": null, "severity": null}}]"#
+            ),
+        );
+        let (t, h) = reports(&s);
+        let line = t
+            .lines()
+            .find(|l| l.contains("DEL chr7:200-900"))
+            .unwrap_or_else(|| panic!("no structural row: {t}"));
+        assert!(
+            line.ends_with(&format!("ACMG lists {gene} for {long}")),
+            "{line}"
+        );
+        assert!(h.contains(&format!("ACMG lists {gene} for {long}")), "{h}");
     }
 }
 
