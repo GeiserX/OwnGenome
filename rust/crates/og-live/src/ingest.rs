@@ -59,8 +59,14 @@ pub const TRACE_KEYS: [&str; 18] = [
 ];
 /// The run parameters kept.
 pub const PARAM_KEYS: [&str; 3] = ["outdir", "max_memory", "max_cpus"];
-/// The states of a `pgp_step` message.
-pub const STEP_STATES: [&str; 3] = ["started", "ok", "failed"];
+/// The states of a `pgp_step` message, in the words of `run_status.tsv`.
+pub const STEP_STATES: [&str; 5] = [
+    "started",
+    "ok",
+    "failed",
+    "skipped (no BAM)",
+    "skipped (no BAM, old result kept)",
+];
 
 /// The first `n` characters of `s`.
 fn cut_str(s: &str, n: usize) -> String {
@@ -191,8 +197,7 @@ pub fn cut(ev: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
-const STEP_NEEDS: &str =
-    "pgp_step needs 'step' (like 14 or 04b) and 'state' (started, ok or failed)";
+const STEP_NEEDS: &str = "pgp_step needs 'step' (like 14 or 04b) and 'state' (started, ok, failed, or skipped with its reason as run_status.tsv has it)";
 
 /// Two digits and an optional lower-case letter (`14`, `04b`).
 fn step_ok(s: &str) -> bool {
@@ -1100,9 +1105,17 @@ mod tests {
             dumps_compact(&ok),
             r#"{"event":"pgp_step","step":"04b","state":"ok"}"#
         );
+        for idle in [
+            r#"{"event":"pgp_step","step":"04b","state":"skipped (no BAM, old result kept)"}"#,
+            r#"{"event":"pgp_step","step":"04b","state":"skipped (no BAM)"}"#,
+        ] {
+            assert_eq!(dumps_compact(&cut(&obj(idle)).unwrap()), idle);
+        }
         for bad in [
             r#"{"event":"pgp_step","step":"4","state":"ok"}"#,
             r#"{"event":"pgp_step","step":"04","state":"done"}"#,
+            r#"{"event":"pgp_step","step":"04","state":"skipped"}"#,
+            r#"{"event":"pgp_step","step":"04","state":"skipped (another reason)"}"#,
             r#"{"event":"pgp_run_finished","exit":true}"#,
             r#"{"event":"pgp_run_finished","exit":"0"}"#,
             r#"{"event":"Bad"}"#,

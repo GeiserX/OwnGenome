@@ -6,7 +6,8 @@
 #      and -c <sample>/nextflow/live.config (mode 600), which loads the pinned nf-weblog
 #      plugin, points the weblog at OWNGENOME_LIVE_URL/ingest/sample1 and names the token
 #      only as env('OWNGENOME_LIVE_TOKEN'), its HTTP Basic password;
-#      the script step 04b (GRIDSS=true) posts 'started' and its result, and
+#      the script step 04b (GRIDSS=true) posts 'started' and its result (without its
+#      BAM: that it kept the old one), and
 #      the run ends with a pgp_run_finished message carrying the exit code, each with
 #      the token in a curl config on fd 3 and never in an argument; the site
 #      takes every one of those posts, and refuses a post without the token, with
@@ -113,6 +114,27 @@ case "$(ls -l "$LC")" in -rw-------*) ;; *) fail "live.config is not mode 600: $
 if meta_command | grep -F -- "$TOK" > /dev/null; then fail "meta command holds the token"; fi
 # The state folder that holds the token is recorded too, so a replay reads the token from the same place.
 [ "$(meta_command | grep -cF "OWNGENOME_LIVE_STATE_DIR=${STATE} ")" -eq 1 ] || fail "meta command does not name OWNGENOME_LIVE_STATE_DIR: $(meta_command)"
+# A step that did not run is not ok: its post gives the words of run_status.tsv. Without the BAM, 04b keeps the finished
+# result of an earlier run, and then has none to keep.
+# recorded: the state of step 04b in run_status.tsv. posted: its states on the way to the site.
+recorded() { awk -F'\t' '$1 == "step" && $2 == "04b" { r = $3 } END { print r }' "${G}/sample1/logs/run_status.tsv"; }
+posted() { sed -n 's/^post .*"step":"04b","state":"\([^"]*\)".*/\1/p' "$LOG" | paste -sd '|' -; }
+RAW="${G}/sample1/sv_gridss/sample1_gridss.vcf.gz"
+mkdir -p "${RAW%/*}" "${CASE_WORK}/reads"
+mv "${G}/sample1/aligned/"* "${CASE_WORK}/reads/"
+{ printf '##fileformat=VCFv4.2\n' | gzip -nc
+  printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "$RAW"
+for how in kept none; do
+  mv "$LOG" "${CASE_WORK}/before.log"
+  run_rc "$how" env PATH="$P" GRIDSS=true OWNGENOME_LIVE_URL="$URL" OWNGENOME_LIVE_STATE_DIR="$STATE" "${SCRIPTS}/run-all.sh" sample1 male
+  case "${how}:$(recorded)" in "kept:skipped (no BAM, old result kept)" | "none:failed" | "none:skipped (no BAM)") ;;
+    *) fail "step 04b (${how}) is recorded as '$(recorded)'" ;; esac
+  [ "$(posted)" = "started|$(recorded)" ] || fail "step 04b (${how}) is recorded as '$(recorded)' and posted as '$(posted)'"
+  cat "$LOG" >> "${CASE_WORK}/before.log"
+  mv "${CASE_WORK}/before.log" "$LOG"
+  rm -rf "${RAW%/*}"
+done
+mv "${CASE_WORK}/reads/"* "${G}/sample1/aligned/"
 # Every post is a message the site takes: each body, posted again with the real curl to og live serve.
 sed -n 's/^post [^ ]* //p' "$LOG" > "${CASE_WORK}/bodies.jsonl"
 n=0

@@ -1337,7 +1337,7 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
     ! grep -q '^NOTE: kept, inputs unknown: there is no BAM' "${LOG_DIR}/${sc%.sh}.log" || { st="skipped (no BAM, old result kept)"; GONE_BAM=1; }
   fi
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
-  if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$st" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
+  if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$st" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$st"; fi
 done
 if [ ${#KEPT_STEPS[@]} -gt 0 ]; then
   if [ -f "$B" ]; then how="run without INPUT=vcf"; else how="put the BAM and its index back at ${B}, then run"; fi

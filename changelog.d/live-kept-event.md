@@ -1,0 +1,1 @@
+- Live site: a step that did not run because there is no BAM is no longer sent to the site as `ok`. The message now gives the words of `run_status.tsv`: `skipped (no BAM, old result kept)` or `skipped (no BAM)`. The page already showed them.
