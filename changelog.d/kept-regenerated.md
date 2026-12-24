@@ -1,0 +1,1 @@
+- Report: a step that did not run because there was no BAM is no longer named as "old result kept" after you run it again by hand with the BAM back. It leaves the list when all its result files are newer than that run. Before, the note stayed until the next full run.
