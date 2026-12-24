@@ -1,0 +1,1 @@
+- OwnHealth export: when Parascopy ran for GBA1 or STRC, the coverage row now says that its result is not part of the file and that the HTML report has it. Before, the row said only that the caller ran. Such a run alone no longer makes a gene without readable bases partly assessed, and the reason is always the near copy elsewhere in the genome, never low depth.
