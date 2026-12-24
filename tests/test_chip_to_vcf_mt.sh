@@ -22,6 +22,8 @@
 #      inside the chain's gap), give the same chrM records: each MT position
 #      moves to the rCRS through the chrM chain and the gap site is dropped
 #      with its count printed.
+#      The chip site list holds the same chrM positions, plus the one of an
+#      I/D probe (hg19 chrM 1602, 1600 on the rCRS), which is in no record.
 #   4. The output declares its source and all probes have FILTER '.', including
 #      a nuclear ALT call and the m.1555 ALT call.
 #
@@ -219,6 +221,8 @@ mkdir -p "$g/S1/raw"
     { print $1, $2, $3, $4 }'
   # a site inside the chain's gap: no rCRS position, dropped
   printf 'rs9000099\tMT\t301\tA\n'
+  # an I/D probe: not in the VCF, on the site list at its rCRS position
+  printf 'i9000100\tMT\t1602\tD\n'
 } > "$g/S1/raw/S1_raw.txt"
 echo "--- 23andme: chip-to-vcf.sh S1 23andme"
 run_script "$g" 23andme
@@ -233,6 +237,10 @@ if [ "$rc" -eq 0 ] && records "$g"; then
   st=0
   [ "$got" = "73 1555 3243 " ] || st=1
   check "23andme: chrM holds 73, 1555 and 3243 only (nothing left at 301, 1557 or 3245)" "$st" "$got"
+  got=$(docker run --rm -v "$g:/g:ro" "$IMG" bcftools query -r chrM -f '%POS\n' /g/S1/vcf/S1_chip_sites.vcf.gz | tr '\n' ' ')
+  st=0
+  [ "$got" = "73 1555 1600 3243 " ] || st=1
+  check "23andme: the site list holds the chrM probes at their rCRS positions, the I/D probe too" "$st" "$got"
 else
   check "23andme: the VCF reads back" 1
 fi
