@@ -18,6 +18,7 @@ use crate::tables::{
     read_medications, read_pypgx_with_marker,
 };
 use og_io::write_atomic;
+use og_steps::pypgx_summary::{Cyp2c19Marker, DEFAULT_GQ_FLOOR, cyp2c19_vcf_marker};
 use pycompat::csv::Writer;
 use pycompat::json::Value;
 use std::collections::HashSet;
@@ -25,7 +26,8 @@ use std::io;
 use std::path::Path;
 
 const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outdir DIR
-                          [--pypgx S_pypgx_summary.tsv --comparison OUT.tsv]
+                          [--pypgx S_pypgx_summary.tsv --comparison OUT.tsv
+                           | --marker-vcf S.vcf.gz]
                           [--consensus S_pgx_consensus.tsv]
                           [--medications LIST --inhibitors pgx_inhibitors.tsv]
                           [--contraindications pgx_contraindications.tsv
@@ -38,7 +40,9 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
 const VERBS: &str = "
   cpic-report     writes DIR/S_phenotypes.tsv and DIR/S_cpic_recommendations.txt from
                   PharmCAT's report, and with --pypgx and --comparison the PharmCAT/pypgx
-                  comparison; --medications, --consensus and --contraindications add sections
+                  comparison; --medications, --consensus and --contraindications add sections;
+                  --marker-vcf, for an exome (PyPGx does not run), checks CYP2C19 against
+                  rs4244285 in the VCF as PyPGx's summary would, or says it was not done
   step36-outside  prints the step 36 genes (CYP2D6, HLA-A, HLA-B) the report calls from an
                   outside call, one per line
   origin          prints whether step 07's report in SAMPLE_DIR/vcf was made from the VCF
@@ -60,6 +64,9 @@ pub struct CpicArgs {
     pub inhibitors: Option<String>,
     pub contraindications: Option<String>,
     pub clinvar_hits: Option<String>,
+    /// The VCF whose rs4244285 genotype stands in for the marker evidence
+    /// of a pypgx summary, when the run skipped pypgx.
+    pub marker_vcf: Option<String>,
     /// The `Date:` line (`YYYY-MM-DD`); today in UTC when `None`. Hidden:
     /// for fixed test outputs.
     pub date: Option<String>,
@@ -110,7 +117,7 @@ pub fn main(args: &[String]) -> u8 {
     }
     match args.first().map(String::as_str) {
         Some("cpic-report") => {
-            const NAMES: [&str; 11] = [
+            const NAMES: [&str; 12] = [
                 "--sample",
                 "--report",
                 "--outdir",
@@ -122,6 +129,7 @@ pub fn main(args: &[String]) -> u8 {
                 "--contraindications",
                 "--clinvar-hits",
                 "--date",
+                "--marker-vcf",
             ];
             let v = match options(&args[1..], &NAMES) {
                 Ok(v) => v,
@@ -152,7 +160,13 @@ pub fn main(args: &[String]) -> u8 {
                 contraindications: given(8),
                 clinvar_hits: given(9),
                 date: given(10),
+                marker_vcf: given(11),
             };
+            if a.marker_vcf.is_some() && a.pypgx.is_some() {
+                return usage_error(
+                    "--marker-vcf goes without --pypgx: the summary holds the marker evidence",
+                );
+            }
             if a.medications.is_some() && a.inhibitors.is_none() {
                 return usage_error("--medications needs --inhibitors (assets/pgx_inhibitors.tsv)");
             }
@@ -441,6 +455,50 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
     out
 }
 
+/// The section of a run that skipped pypgx: what the VCF's rs4244285 says
+/// about CYP2C19, or that nothing checked it, and what else was not done.
+fn marker_section(marker: &Result<Cyp2c19Marker, String>, calls: &[GeneCall]) -> Vec<String> {
+    let cyp2c19 = calls.iter().find(|c| c.gene == "CYP2C19");
+    let outcome = match cyp2c19 {
+        Some(c) if !c.called && c.phenotype == CYP2C19_REVIEW => {
+            "CYP2C19 is held for review (Uncallable Genes, above)."
+        }
+        Some(c) if c.called => "PharmCAT's CYP2C19 result agrees with it.",
+        _ => "PharmCAT has no CYP2C19 result to check against it.",
+    };
+    let mut out = vec![
+        "CYP2C19 Marker Check Without pypgx:".to_owned(),
+        rule(),
+        String::new(),
+    ];
+    out.push(match marker {
+        Ok(Cyp2c19Marker::Dosage(n)) => format!(
+            "  The VCF has {n} rs4244285-A {} (the *2 variant). {outcome}",
+            if *n == 1 { "copy" } else { "copies" }
+        ),
+        Ok(Cyp2c19Marker::Unresolved) => format!(
+            "  The VCF's rs4244285 genotype (the *2 variant) is incomplete, conflicting or of low quality. {outcome}"
+        ),
+        Ok(Cyp2c19Marker::NotRead) => {
+            "  NOT DONE: the VCF has no usable genotype at rs4244285 (the *2 variant), so nothing but PharmCAT itself checked CYP2C19."
+                .to_owned()
+        }
+        Err(e) => format!(
+            "  NOT DONE: could not read the VCF ({e}), so nothing but PharmCAT itself checked CYP2C19."
+        ),
+    });
+    out.extend(
+        [
+            "  pypgx (step 32) did not run: its copy-number model needs a whole genome. Its own",
+            "  star-allele and copy-number calls were not made, so no gene's PharmCAT result here",
+            "  was compared with a second caller.",
+            "",
+        ]
+        .map(str::to_owned),
+    );
+    out
+}
+
 /// `og pgx cpic-report`: `DIR/S_phenotypes.tsv`, `DIR/S_cpic_recommendations.txt`
 /// and, with `--pypgx` and `--comparison`, the PharmCAT/pypgx comparison.
 /// Exit 1 when the report cannot be read or yields no gene, after writing a
@@ -547,9 +605,21 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
     }
-    let pypgx_review = pypgx
+    let mut pypgx_review = pypgx
         .get("CYP2C19")
         .is_some_and(|p| p.phenotype == CYP2C19_REVIEW);
+    // Without a pypgx summary the VCF's marker takes its place in the check.
+    let marker = a.marker_vcf.as_deref().map(|path| {
+        cyp2c19_vcf_marker(path, DEFAULT_GQ_FLOOR).map_err(|e| {
+            eprintln!("WARNING: could not read CYP2C19 rs4244285 in {path} ({e})");
+            e.to_string()
+        })
+    });
+    match marker {
+        Some(Ok(Cyp2c19Marker::Dosage(copies))) => pypgx_core_dosage = Some(copies),
+        Some(Ok(Cyp2c19Marker::Unresolved)) => pypgx_review = true,
+        _ => {}
+    }
     // Zero verified A copies leave nothing for a PharmCAT no-call to explain.
     let zero_only = !pypgx_review && pypgx_core_dosage == Some(0);
     if pypgx_core_dosage.is_some() || pypgx_review {
@@ -948,6 +1018,10 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
         lines.push(String::new());
+    }
+
+    if let Some(marker) = &marker {
+        lines.extend(marker_section(marker, &calls));
     }
 
     lines.extend(

@@ -113,7 +113,7 @@ These steps require genome-wide data and produce incorrect or meaningless result
 | **25** | PRS | pgsc_calc scores a polygenic score only when at least 75% of its variants match the input (its default minimum overlap, which this pipeline keeps). Most scoring files are genome-wide, and an exome matches only about 5-15% of their variants, so the step writes no score for them. A score built from exome sites can still pass. |
 | **26** | Ancestry projection | pgsc_calc places the sample on a reference panel's principal components from common SNVs spread over the whole genome. An exome covers few of them, and its coding variants are biased toward conserved regions, so the placement is unreliable. |
 | **26b** | Fine-grained ancestry | Paints the genome against a reference panel from common SNVs spread over every chromosome. An exome covers few of them, so the painted shares rest on the few captured sites. |
-| **32** | PyPGx | PyPGx calls copy number from depth with its whole-genome model; the pipeline runs it with no capture BED and no targeted normalization, so an exome's capture depth gives wrong copy numbers for the BAM genes (CYP2B6, G6PD, CYP4F2 and others). It also reads a defining site the capture did not read as reference, so a star allele defined there can be missed. |
+| **32** | PyPGx | PyPGx calls copy number from depth with its whole-genome model; the pipeline runs it with no capture BED and no targeted normalization, so an exome's capture depth gives wrong copy numbers for the BAM genes (CYP2B6, G6PD, CYP4F2 and others). It also reads a defining site the capture did not read as reference, so a star allele defined there can be missed. Its CYP2C19 marker check reads the VCF alone, so step 27 makes it on an exome ([below](#drug-gene-answers-on-an-exome)). |
 | **35** | Parascopy (SMN1/SMN2 and other paralogs) | Parascopy weighs the depth of each duplicated gene against background windows spread across GRCh38, which an exome does not read. The copy numbers, among them SMN1's for spinal muscular atrophy carrier status, would rest on that missing background. |
 | **43** | Archaic ancestry (IBDmix) | IBDmix finds Neanderthal and Denisovan segments from runs of sites along the genome; an exome holds too few of them per segment. |
 | **44** | Ancient populations | Projects the sample onto principal components built from about 1.15 million sites spread over the genome. An exome covers few of them, and a projection from few sites is less precise (step 44 uses smartpca's `lsqproject`, which projects from the sites the sample has), so the nearest ancient groups are not reliable. |
@@ -192,7 +192,7 @@ The pipeline refuses `--model_type WES` without `--capture_bed`, `--capture_bed`
 
 ### Or Run the Scripts One by One
 
-`MODEL_TYPE=WES` and `CAPTURE_BED` are the only settings the scripts read for exome data: step 03 calls only the regions of `CAPTURE_BED`, step 16b measures coverage over them, and step 33 reads either one to pick VerifyBamID2's exome panel when it is installed.
+`MODEL_TYPE=WES` and `CAPTURE_BED` are the only settings the scripts read for exome data: step 03 calls only the regions of `CAPTURE_BED`, step 27 with `MODEL_TYPE=WES` checks CYP2C19 against the VCF, step 16b measures coverage over them, and step 33 reads either one to pick VerifyBamID2's exome panel when it is installed.
 
 `scripts/setup.sh --sample-qc-data` installs only the genome-wide panel. VerifyBamID2 ships a GRCh38 exome panel of 10,000 markers in exons with its release ([`resource/exome`](https://github.com/Griffan/VerifyBamID/tree/v2.0.3/resource/exome), the `1000g.phase3.10k.b38.exome.vcf.gz.dat` files). Put its `.UD`, `.mu`, `.bed` and `.V` files in `${GENOME_DIR}/reference/verifybamid2/exome/`. Step 33 with `MODEL_TYPE=WES` or `CAPTURE_BED`, and the pipeline with `--model_type WES` and `--verifybamid2_panel "${GENOME_DIR}/reference/verifybamid2"`, then use it. `VERIFYBAMID2_PANEL` (the prefix) or `--verifybamid2_panel` (the folder) can also name it directly. FREEMIX from fewer than 5,000 markers is still called uncertain.
 
@@ -213,17 +213,17 @@ MODEL_TYPE=WES ./scripts/03-deepvariant.sh $SAMPLE male   # or female: sets the 
 
 ### 5. Run VCF-Based Analysis
 
-These steps run with no exome setting:
+These steps run with no exome setting, except step 27:
 
 ```bash
 ./scripts/06-clinvar-screen.sh $SAMPLE     # ClinVar pathogenic variants
 ./scripts/07-pharmacogenomics.sh $SAMPLE   # PharmCAT drug-gene interactions
 ./scripts/13-vep-annotation.sh $SAMPLE     # Functional annotation
 ./scripts/17-cpsr.sh $SAMPLE               # Cancer predisposition screening
-./scripts/27-cpic-lookup.sh $SAMPLE        # Drug recommendations
+MODEL_TYPE=WES ./scripts/27-cpic-lookup.sh $SAMPLE   # Drug recommendations, with the CYP2C19 check of an exome
 ```
 
-Steps 7 and 27 run as they are, but some of their answers are incomplete on an exome: read [Drug-Gene Answers on an Exome](#drug-gene-answers-on-an-exome) first.
+Steps 7 and 27 run on an exome, but some of their answers are incomplete there: read [Drug-Gene Answers on an Exome](#drug-gene-answers-on-an-exome) first.
 
 ### 6. Run BAM-Based Steps (with Adjustments)
 
@@ -262,6 +262,8 @@ These are the PharmCAT 3.4.0 positions that a capture of the coding exons with 5
 Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. rs12777823, the one PharmCAT position of no gene, is not among them: warfarin dosing for an African American reader is incomplete on an exome even when CYP2C9, CYP4F2 and VKORC1 are called. CPIC reads this position in African American patients only, and the data behind it come from African Americans, who are largely of West African descent; whether the same association holds in people from other parts of Africa is not known, and CPIC says not to use the position in people who are not African American. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
 
 Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes or positions above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
+
+On a whole genome, PyPGx (step 32) gives a second reading of rs4244285, the variant of CYP2C19 \*2, and step 27 holds a PharmCAT result that this reading contradicts. PyPGx does not run on an exome, so step 27 reads the position from the VCF itself and holds the result by the same rule. When the VCF has no usable genotype there, the recommendations say that the check was not done. PyPGx's other calls have no replacement on an exome. See [step 27](27-cpic-lookup.md#what-the-script-does-internally).
 
 ---
 
