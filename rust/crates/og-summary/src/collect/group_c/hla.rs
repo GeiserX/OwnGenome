@@ -268,12 +268,12 @@ fn one_allele_reason(l: &Locus, group: &str) -> String {
 }
 
 /// A table allele at a locus held back as low confidence, judged on the
-/// alleles T1K typed with quality above 0 (T1K's authors say to ignore an
+/// alleles T1K typed with a finite quality above 0 (T1K's authors say to ignore an
 /// allele of quality 0 or below, not the gene). One such allele of the
 /// group is present: one copy is enough for a drug-risk allele. Otherwise
 /// the weak allele leaves the group uncertain. The locus comes back with
 /// those alleles only, so a subtype is named from them alone. None when no
-/// allele has quality above 0.
+/// allele has a finite quality above 0.
 fn confident_alleles(l: &Locus, group: &str) -> Option<(&'static str, Locus)> {
     let mut good = l.clone();
     (good.alleles, good.quality) = l
@@ -281,7 +281,7 @@ fn confident_alleles(l: &Locus, group: &str) -> Option<(&'static str, Locus)> {
         .iter()
         .cloned()
         .zip(l.quality.iter().cloned())
-        .filter(|(_, q)| quality(q) > 0.0)
+        .filter(|(_, q)| quality(q).is_finite() && quality(q) > 0.0)
         .unzip();
     if good.alleles.is_empty() {
         return None;
@@ -855,6 +855,24 @@ mod tests {
             b57_state(&format!("{last}{first}")),
             super::s("not_determined")
         );
+    }
+
+    /// At a low-confidence locus the call rests on the alleles of good
+    /// quality alone, and an infinite quality is no evidence, as in step 36.
+    #[test]
+    fn an_infinite_quality_is_not_the_good_allele_of_a_weak_locus() {
+        let d = Dir::new("hla-quality-finite");
+        for (q, expect) in [
+            ("inf", "not_determined"),
+            ("1e999", "not_determined"),
+            ("60", "present"),
+        ] {
+            let sec = hla(
+                &d,
+                &format!("HLA-B\t2\tHLA-B*57:01:01\t10\t{q}\tHLA-B*08:01:01\t9\t0\n"),
+            );
+            assert_eq!(state(&sec, "B*57:01").0, super::s(expect), "{q}");
+        }
     }
 
     /// KIR rows follow the HLA confidence rule: an allele of quality 0 or

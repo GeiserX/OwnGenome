@@ -217,7 +217,12 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_owned);
-    let exome = super::exome(&folder);
+    // The manifest's row, or a capture in the coverage of this run: run-all.sh
+    // writes no row. A stale coverage section is an earlier run's.
+    let exome = super::exome(&folder)
+        || a.iter().any(|s| {
+            s.state == State::Ok && matches!(&s.data, Some(Data::Coverage(c)) if c.on_target)
+        });
     let declared_sex = declared(input, &folder, qc_declared(&a));
     post_c(input, &folder, &mut c, &others(&b), declared_sex.as_deref());
     let cyp2d6 = group_b::cyp2d6(input, &folder.index, &b);
@@ -336,14 +341,15 @@ pub const GENOME_WIDE: [&str; 9] = [
     "coverage",
 ];
 
-/// The mark of an exome run (`run model_type` WES in the run manifest).
+/// The mark of an exome run: `run model_type` WES in the run manifest, or a
+/// capture in mosdepth's summary (`Coverage::on_target`).
 pub const EXOME_MARK: &str = "partial: exome, limited to the capture targets";
 
 /// `scope`: what part of the genome the run called, from the contigs of
 /// the sample VCF's records (`chr20` and `20` alike) and the intervals the
 /// run manifest records (`run intervals`). `None` (no `scope` key) without a
 /// sample VCF read to its end: the scope is then not known, and only the
-/// intervals or the exome the manifest records mark the run.
+/// intervals the manifest records or the exome (`exome`) mark the run.
 ///
 /// The run is partial when the sample VCF is a genotyping array's calls
 /// (`array`), when it is an exome (`exome`), when the calls cover fewer than
@@ -410,8 +416,8 @@ const STALE_MARK: &str = "partial: not known, from an earlier run";
 /// run, whose input this run's VCF does not tell, and is left as it is.
 /// Without a `scope` (a sample VCF not read to its end, and no intervals in
 /// the manifest) nothing is marked, except on array input: the array header
-/// alone says what was typed. An exome is the same: the manifest alone says
-/// that only the capture targets were read.
+/// alone says what was typed. An exome is the same: the manifest or
+/// mosdepth's summary alone says that only the capture targets were read.
 fn mark_partial(
     summary: &mut indexmap::IndexMap<String, Value>,
     scope: Option<&Value>,

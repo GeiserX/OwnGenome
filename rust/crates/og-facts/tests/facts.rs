@@ -5091,6 +5091,50 @@ fn thiopurine_export_of(
     (tpmt, tpmt_function): (&str, &str),
     (nudt15, nudt15_function): (&str, &str),
 ) -> Built {
+    let nudt15_phenotype = format!("{nudt15_function} Metabolizer");
+    let row = thiopurine_annotation(
+        &format!(
+            "Synthetic joint recommendation for TPMT {} and NUDT15 {}.",
+            tpmt_function.to_lowercase(),
+            nudt15_function.to_lowercase()
+        ),
+        (tpmt, tpmt_function),
+        (nudt15, nudt15_function),
+    );
+    thiopurine_export_with(
+        name,
+        nudt15_read,
+        (tpmt, tpmt_function),
+        (nudt15, nudt15_function),
+        &nudt15_phenotype,
+        &row,
+    )
+}
+
+/// One CPIC azathioprine annotation for the two genes together.
+fn thiopurine_annotation(
+    text: &str,
+    (tpmt, tpmt_function): (&str, &str),
+    (nudt15, nudt15_function): (&str, &str),
+) -> String {
+    format!(
+        r#"{{"classification":"Strong","drugRecommendation":"{text}",
+            "phenotypes":{{"NUDT15":"{nudt15_function} Metabolizer","TPMT":"{tpmt_function} Metabolizer"}},
+            "genotypes":[{{"diplotypes":[
+                {{"gene":"NUDT15","label":"{nudt15}"}},{{"gene":"TPMT","label":"{tpmt}"}}]}}]}}"#
+    )
+}
+
+/// As [`thiopurine_export_of`], with NUDT15's phenotype in PharmCAT's gene
+/// table and the azathioprine annotations given.
+fn thiopurine_export_with(
+    name: &str,
+    nudt15_read: bool,
+    (tpmt, tpmt_function): (&str, &str),
+    (nudt15, nudt15_function): (&str, &str),
+    nudt15_phenotype: &str,
+    annotations: &str,
+) -> Built {
     let status = |function: &str, read: bool| match (function, read) {
         ("Normal", true) => "normal",
         ("Normal", false) => "incomplete",
@@ -5118,20 +5162,75 @@ fn thiopurine_export_of(
     let report = format!(
         r#"{{"genes":{{
             "TPMT":{{"sourceDiplotypes":[{{"label":"{tpmt}","phenotypes":["{tpmt_function} Metabolizer"]}}]}},
-            "NUDT15":{{"sourceDiplotypes":[{{"label":"{nudt15}","phenotypes":["{nudt15_function} Metabolizer"]}}],
+            "NUDT15":{{"sourceDiplotypes":[{{"label":"{nudt15}","phenotypes":["{nudt15_phenotype}"]}}],
                 "variants":[{{"position":1,"dbSnpId":"rs116855232","call":{call},"alleles":["*3"]}}]}}
         }},"drugs":{{"CPIC Guideline Annotation":{{"azathioprine":{{
-            "guidelines":[{{"annotations":[{{"classification":"Strong",
-                "drugRecommendation":"Synthetic joint recommendation for TPMT {} and NUDT15 {}.",
-                "phenotypes":{{"NUDT15":"{nudt15_function} Metabolizer","TPMT":"{tpmt_function} Metabolizer"}},
-                "genotypes":[{{"diplotypes":[
-                    {{"gene":"NUDT15","label":"{nudt15}"}},{{"gene":"TPMT","label":"{tpmt}"}}]}}]}}]}}]
-        }}}}}}}}"#,
-        tpmt_function.to_lowercase(),
-        nudt15_function.to_lowercase()
+            "guidelines":[{{"annotations":[{annotations}]}}]
+        }}}}}}}}"#
     );
     std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
     build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn a_combined_recommendation_is_exported_when_any_row_with_its_text_fits() {
+    // CPIC can give two TPMT and NUDT15 combinations the same words. The
+    // row for a NUDT15 genotype this sample does not have must not hide the
+    // row for the one it has, whichever PharmCAT lists first.
+    let normal = ("*1/*1", "Normal");
+    let export = |name: &str, rows: [&str; 2]| {
+        let rows = rows.map(|nudt15| {
+            thiopurine_annotation("Synthetic shared text.", normal, (nudt15, "Normal"))
+        });
+        let all = rows.join(",");
+        thiopurine_export_with(name, true, normal, normal, "Normal Metabolizer", &all)
+    };
+    for (name, rows) in [
+        ("thiopurine-fits-last", ["*1/*2", "*1/*1"]),
+        ("thiopurine-fits-first", ["*1/*1", "*1/*2"]),
+    ] {
+        let b = export(name, rows);
+        let tpmt = fact(&b, "pgx", "TPMT")[0];
+        assert!(get(tpmt, &["drug_guidance"]).is_some(), "{name}: {tpmt:?}");
+        let rows = arr(tpmt, "drug_guidance");
+        assert_eq!(rows.len(), 1, "{name}: {tpmt:?}");
+        assert_eq!(st(&rows[0], &["recommendation"]), "Synthetic shared text.");
+        assert!(get(tpmt, &["limitations"]).is_none(), "{name}: {tpmt:?}");
+    }
+    // The control: no row fits, so the export names the drug and holds it.
+    let b = export("thiopurine-fits-none", ["*1/*2", "*1/*3"]);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    assert!(get(tpmt, &["drug_guidance"]).is_none(), "{tpmt:?}");
+    assert_eq!(arr(tpmt, "limitations").len(), 1, "{tpmt:?}");
+}
+
+#[test]
+fn a_combined_recommendation_reads_the_other_gene_as_the_report_does() {
+    // PharmCAT's gene table can leave NUDT15 Indeterminate while its drug
+    // annotations give it a phenotype. Step 27 takes that phenotype, so a
+    // row that names NUDT15 by phenotype only shows there, and the export
+    // keeps it too.
+    let normal = ("*1/*1", "Normal");
+    let row = |function: &str| {
+        let row = thiopurine_annotation("Synthetic joint text.", normal, ("*1/*1", function));
+        let named = r#"{"gene":"NUDT15","label":"*1/*1"},"#;
+        assert!(row.contains(named), "{row}");
+        row.replace(named, "")
+    };
+    let export = |name: &str, rows: &str| {
+        thiopurine_export_with(name, true, normal, normal, "Indeterminate", rows)
+    };
+    let b = export("thiopurine-indet", &row("Normal"));
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    assert!(get(tpmt, &["drug_guidance"]).is_some(), "{tpmt:?}");
+    let rows = arr(tpmt, "drug_guidance");
+    assert_eq!(st(&rows[0], &["recommendation"]), "Synthetic joint text.");
+    // The control: the annotations disagree on NUDT15, so it stays
+    // Indeterminate and the recommendation is held.
+    let both = format!("{},{}", row("Normal"), row("Poor"));
+    let b = export("thiopurine-indet-held", &both);
+    let tpmt = fact(&b, "pgx", "TPMT")[0];
+    assert!(get(tpmt, &["drug_guidance"]).is_none(), "{tpmt:?}");
 }
 
 #[test]

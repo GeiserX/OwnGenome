@@ -418,6 +418,76 @@ fn an_exome_without_its_sample_vcf_still_marks_its_clinvar_screen() {
     }
 }
 
+/// run-all.sh writes no `run model_type` row, so only mosdepth's summary
+/// tells its exome: a capture's `total_region` is far shorter than `total`.
+/// The run is marked as the manifest would mark it, from a coverage section
+/// of this run only.
+#[test]
+fn an_exome_only_mosdepth_recognises_is_marked_too() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mark = "partial: exome, limited to the capture targets";
+    let depth = |region: u64| {
+        format!(
+            "chrom\tlength\tbases\tmean\tmin\tmax\ntotal\t3000000\t9000000\t3.00\t0\t60\n\
+             total_region\t{region}\t9000000\t90.00\t0\t60\n"
+        )
+    };
+    for (tag, region, stale, vcf, expect) in [
+        ("cap", 60_000, false, true, Some(mark)),
+        ("cap-novcf", 60_000, false, false, Some(mark)),
+        // 500 bp windows tile the genome: no capture.
+        ("cap-windows", 3_000_000, false, true, None),
+        // An earlier run's coverage says nothing about this run.
+        ("cap-stale", 60_000, true, true, None),
+    ] {
+        let d = folder(tag, &contigs);
+        if !vcf {
+            fs::remove_file(d.0.join("vcf/S.vcf.gz")).unwrap();
+        }
+        let summary = "mosdepth/S.mosdepth.summary.txt";
+        d.put(summary, depth(region).as_bytes());
+        d.put(
+            "clinvar/S_clinvar_hits.vcf",
+            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        );
+        d.put_gz(
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "SAMPLE_ID\tGENOMIC_CHANGE\tCPSR_CLASSIFICATION\tCLASSIFICATION\nS\ta\tB\tVUS\n",
+        );
+        if stale {
+            let now = std::time::SystemTime::now();
+            let started = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 60;
+            d.put(
+                "logs/run_status.tsv",
+                format!("meta\tstarted_epoch\t{started}\nstep\t16b\tfailed (exit 1)\n").as_bytes(),
+            );
+            fs::File::options()
+                .write(true)
+                .open(d.0.join(summary))
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(3600))
+                .unwrap();
+        }
+        let v = collect(&d);
+        let coverage = at(&v, &["sections", "coverage"]);
+        let state = if stale { "stale" } else { "ok" };
+        assert_eq!(st(at(coverage, &["state"])), state, "{tag}: {coverage:?}");
+        if vcf {
+            let want = expect.map_or(Value::Null, |m| Value::Str(m.into()));
+            assert_eq!(at(&v, &["scope", "mark"]), &want, "{tag}");
+        }
+        for key in SITE_SCREENS {
+            let sec = at(&v, &["sections", key]);
+            if !vcf && key != "clinvar" {
+                continue;
+            }
+            assert_eq!(st(at(sec, &["state"])), "ok", "{tag} {key}: {sec:?}");
+            assert_eq!(get(sec, "partial").map(st), expect, "{tag} {key}");
+        }
+    }
+}
+
 /// A run limited to intervals marks the genome-wide sections only: the
 /// ClinVar screen is marked on an exome alone.
 #[test]

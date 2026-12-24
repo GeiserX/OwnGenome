@@ -452,13 +452,8 @@ fn unknown(value: &str) -> bool {
 /// is for a TPMT and a NUDT15 genotype together, so it must not stand under
 /// TPMT while NUDT15 is incomplete, unresolved, not called or another
 /// genotype. An empty list means every applicable co-gene matches.
-pub fn unresolved_co_genes(entry: &Guidance, calls: &[GeneCall]) -> Vec<String> {
-    unresolved_co_genes_held(entry, calls, &HashMap::new())
-}
-
-/// As [`unresolved_co_genes`], with `held` naming the applicable co-genes
-/// whose outside call the current step 36 table or saved summary does not
-/// verify, and why.
+/// `held` names the applicable co-genes whose outside call the current step
+/// 36 table or saved summary does not verify, and why.
 pub fn unresolved_co_genes_held(
     entry: &Guidance,
     calls: &[GeneCall],
@@ -671,7 +666,34 @@ pub fn gene_drugs(
     out
 }
 
-impl MatchedGuidance<'_> {
+impl<'a> MatchedGuidance<'a> {
+    /// The common rows, each text once, with what holds it back
+    /// ([`unresolved_co_genes_held`]; empty when it applies). Rows that read
+    /// the same can depend on different co-gene genotypes: the first that
+    /// applies stands for them, and the first of all only when none does.
+    pub fn common_rows(
+        &self,
+        calls: &[GeneCall],
+        held: &HashMap<String, String>,
+    ) -> Vec<(&'a Guidance, Vec<String>)> {
+        let mut rows: Vec<(&'a Guidance, Vec<String>)> = Vec::new();
+        for &entry in &self.common {
+            let same = rows
+                .iter_mut()
+                .find(|(row, _)| row.shown() == entry.shown());
+            if same.as_ref().is_some_and(|(_, why)| why.is_empty()) {
+                continue;
+            }
+            let why = unresolved_co_genes_held(entry, calls, held);
+            match same {
+                Some(row) if why.is_empty() => *row = (entry, why),
+                Some(_) => {}
+                None => rows.push((entry, why)),
+            }
+        }
+        rows
+    }
+
     /// An unscoped row must also be checked against recommendations that
     /// apply to only some of the possible diplotypes.
     pub fn unscoped_conflict(&self, entry: &Guidance) -> bool {
@@ -735,12 +757,11 @@ pub fn drug_lines(
         // PharmCAT's caveats on a drug, from every source, each once per drug.
         let mut shown_messages: BTreeSet<(String, &str)> = BTreeSet::new();
         let mut shown_drugs = BTreeSet::new();
-        let mut shown_rows = BTreeSet::new();
         let mut unscoped_drugs = BTreeSet::new();
         let mut held = BTreeSet::new();
         let mut has_recommendation = false;
-        for e in entries {
-            if e.source != Source::Cpic || !shown_rows.insert(e.shown()) {
+        for (e, unresolved) in matched.common_rows(calls, &HashMap::new()) {
+            if e.source != Source::Cpic {
                 continue;
             }
             shown_drugs.insert(e.drug.as_str());
@@ -754,7 +775,6 @@ pub fn drug_lines(
                 }
                 continue;
             }
-            let unresolved = unresolved_co_genes(e, calls);
             if !unresolved.is_empty() {
                 let line = format!(
                     "      - {} [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on {}. See the PharmCAT HTML report.",
@@ -965,7 +985,9 @@ mod tests {
         let call = |phenotype: &str| {
             GeneCall::single("NUDT15".into(), "*1/*1".into(), phenotype.into(), true)
         };
-        let held = |phenotype: &str, c: GeneCall| unresolved_co_genes(&entry(phenotype), &[c]);
+        let held = |phenotype: &str, c: GeneCall| {
+            unresolved_co_genes_held(&entry(phenotype), &[c], &HashMap::new())
+        };
         // Control: the genotype the row is for.
         assert!(held(normal, call(normal)).is_empty());
         // No label to compare: the phenotype decides, and with none in the

@@ -3557,6 +3557,62 @@ fn a_combined_recommendation_is_held_while_the_other_gene_is_incomplete() {
 }
 
 #[test]
+fn a_combined_recommendation_shows_when_any_row_with_its_text_fits() {
+    // CPIC can give two TPMT and NUDT15 combinations the same words. The
+    // row for a NUDT15 genotype this sample does not have must not hide the
+    // row for the one it has, whichever PharmCAT lists first.
+    let annotation = |nudt15: &str| {
+        format!(
+            r#"{{"classification": "Strong", "drugRecommendation": "Synthetic shared recommendation.",
+                "phenotypes": {{"NUDT15": "Normal Metabolizer", "TPMT": "Intermediate Metabolizer"}},
+                "genotypes": [{{"diplotypes": [
+                    {{"gene": "NUDT15", "label": "{nudt15}"}},
+                    {{"gene": "TPMT", "label": "*1/*3A"}}]}}]}}"#
+        )
+    };
+    let report = |rows: [&str; 2]| {
+        loads(&format!(
+            r#"{{"pharmcatVersion": "3.4.0", "genes": {{
+                "TPMT": {{"callSource": "MATCHER", "sourceDiplotypes": [{{
+                    "allele1": {{"name": "*1"}}, "allele2": {{"name": "*3A"}},
+                    "label": "*1/*3A", "phenotypes": ["Intermediate Metabolizer"]}}]}},
+                "NUDT15": {{"callSource": "MATCHER", "sourceDiplotypes": [{{
+                    "allele1": {{"name": "*1"}}, "allele2": {{"name": "*1"}},
+                    "label": "*1/*1", "phenotypes": ["Normal Metabolizer"]}}]}}
+            }}, "drugs": {{"CPIC Guideline Annotation": {{"azathioprine": {{"name": "azathioprine",
+                "guidelines": [{{"annotations": [{}]}}]}}}}}}}}"#,
+            rows.map(annotation).join(",")
+        ))
+        .unwrap()
+    };
+    let work = Scratch::new("cogene-same-text");
+    for (name, rows) in [
+        ("FITS_LAST", ["*1/*2", "*1/*1"]),
+        ("FITS_FIRST", ["*1/*1", "*1/*2"]),
+    ] {
+        let r = plain(&work, name, &report(rows));
+        assert_eq!(r.rc, 0);
+        let b = block(&r.rec, "TPMT");
+        assert_eq!(
+            b.matches("azathioprine [CPIC, Strong]: Synthetic shared recommendation.")
+                .count(),
+            1,
+            "{name}: {b}"
+        );
+        assert!(!b.contains("Not given here"), "{name}: {b}");
+    }
+    // The control: no row fits, so the recommendation is held, once.
+    let r = plain(&work, "FITS_NONE", &report(["*1/*2", "*1/*3"]));
+    let b = block(&r.rec, "TPMT");
+    assert!(!b.contains("Synthetic shared recommendation"), "{b}");
+    assert_eq!(
+        b.matches("azathioprine [CPIC]: Not given here.").count(),
+        1,
+        "{b}"
+    );
+}
+
+#[test]
 fn applicable_unresolved_cogene_holds_guidance_while_non_applicable_does_not() {
     // PharmCAT can list an undetermined HLA-A diplotype beside HLA-B on a
     // carbamazepine annotation. When HLA-A has no applicable implication
