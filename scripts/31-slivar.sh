@@ -114,7 +114,12 @@ has_csq() { printf '%s\n' "$VEP_FIELDS" | awk -F'\t' -v f="$1" '$2 == f {x = 1} 
 # else ClinVar_CLNSIG (step 13's --custom ClinVar file), else VEP's cached
 # CLIN_SIG, which is frozen at the cache release.
 CLINVAR_HITS="${SAMPLE_DIR}/clinvar/${SAMPLE}_clinvar_hits.vcf"
-HAS_HITS=0; [ -f "$CLINVAR_HITS" ] && HAS_HITS=1
+HAS_HITS=0
+if hits_of_other_calls "$SAMPLE" "$CLINVAR_HITS"; then
+  echo "WARNING: the ClinVar hits (step 06) ${CLINVAR_HITS} were made from other calls than those in ${SAMPLE}'s folder now, and are left out. Run step 06 again." >&2
+elif [ -f "$CLINVAR_HITS" ]; then
+  HAS_HITS=1
+fi
 HAS_CUSTOM=0; has_csq ClinVar_CLNSIG && HAS_CUSTOM=1
 FREQ_NAME=""
 if has_csq MAX_AF; then

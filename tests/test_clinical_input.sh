@@ -19,7 +19,7 @@ run_in() {
   exit 0
 }
 HOOK
-sed -n '/^_digest()/,/^}/p; /^_calls()/,/^)/p; /^same_calls()/,/^}/p' "$repo/scripts/lib/common.sh" >> "$work/lib/common.sh"
+sed -n '/^_digest()/,/^}/p; /^_calls()/,/^)/p; /^same_calls()/,/^}/p; /^withdraw_results()/,/^}/p; /^hits_of_other_calls()/,/^}/p' "$repo/scripts/lib/common.sh" >> "$work/lib/common.sh"
 vcf() { printf '##fileformat=VCFv4.2\nchr1\t%s\t.\tA\tG\t50\tPASS\t%sCSQ=G|HIGH\tGT\t0/1\n' "$1" "${2:-}"; }
 plain=$dir/synthetic_vep.vcf
 compressed=$plain.gz

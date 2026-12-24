@@ -136,6 +136,11 @@ for s in ${NAMED[@]+"${NAMED[@]}"}; do
     exit 2
   fi
   [ -d "${GENOME_DIR}/${s}" ] || continue
+  other_hits=false
+  if hits_of_other_calls "$s" "${GENOME_DIR}/${s}/clinvar/${s}_clinvar_hits.vcf"; then
+    other_hits=true
+    echo "WARNING: ${s}: the ClinVar hits were made from other calls than those in ${s}'s folder now, and are left out. Run step 06 for ${s} again." >&2
+  fi
   for kind in "clinvar:06:clinvar/${s}_clinvar_hits.vcf" "cdna:06:clinvar/${s}_clinvar_cdna_check.tsv" \
               "delly:19:delly/${s}_sv.vcf.gz" \
               "eh:09:expansion_hunter/${s}_eh.vcf" "smn:35:paralogs/${s}_smn_copy_number.tsv" \
@@ -143,6 +148,7 @@ for s in ${NAMED[@]+"${NAMED[@]}"}; do
               "cnvpytor:18:cnvpytor/${s}_cnvs.vcf.gz" "smn1-marker:35:paralogs/${s}_smn1_marker.tsv" \
               "sample-qc:33:qc/${s}_sample_qc.tsv" "sex-check:16:indexcov/indexcov-indexcov.ped"; do
     IFS=: read -r k step rel <<< "$kind"
+    if $other_hits && [ "$step" = 06 ]; then continue; fi
     if [ -f "${GENOME_DIR}/${s}/${rel}" ]; then
       ARGS+=("--${k}" "${s}=/genome/${s}/${rel}")
       echo "  ${s}: ${rel} (step ${step})"

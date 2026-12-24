@@ -134,6 +134,7 @@ The [runtime table](hardware-requirements.md#runtime-per-step) gives the measure
 | `clinvar/${SAMPLE}_clinvar_cdna_scan.tsv` | The cDNA scan: a `# cdna_scan:` line, then one row per listed locus: `chrom`, `start` and `end` (the first junction's exon end and the last junction's exon start, 1-based), `junctions`, `reads` (distinct reads, so a read across two junctions counts once) and `junction_list` (`end-start:reads` per junction) |
 | `clinvar/${SAMPLE}_clinvar_conflicting.tsv` | The conflicting ClinVar records you carry that at least one lab calls P/LP, apart from the hits: `chrom`, `pos`, `ref`, `alt`, `genotype`, `gene`, `clinvar_id`, `stars`, `review_status`, `submissions` (the submitter split), `plp_submissions`, `condition`, `condition_ids`, `dp`, `gq`, `low_confidence`, `call_evidence` (`.` or why a call needs clinical confirmation), `combined_allele` (`.` for a single call, or the combined-allele note). Without the subset its first line is `# not checked: run setup.sh --refresh clinvar` and it has no row |
 | `clinvar/${SAMPLE}_clinvar_deep_intronic.tsv` | The always-report list, one row per site: the site's `chrom`, `pos`, `ref`, `alt`, `gene`, `hgvs` and `clinvar_id`, then `call` and `detail` |
+| `clinvar/${SAMPLE}_clinvar_run.tsv` | What the hits were made from: the VCF, and the gVCF when the step read one (size and partial checksum), then the hits files themselves. Steps 23, 27, 31 and 39 use it to leave out hits made from other calls than those in the folder now |
 | `clinvar/${SAMPLE}_pass.vcf.gz` | Filtered, split and left-aligned sample VCF (intermediate). It holds the records on the contigs shared with ClinVar and the reference only; versions before the shared-contig restriction kept every contig |
 | `clinvar/clinvar_pathogenic_chr.norm.vcf.gz` (in `${GENOME_DIR}`) | Normalised ClinVar, shared by every sample |
 
@@ -149,6 +150,8 @@ docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
   bcftools query -f '%CHROM:%POS %REF>%ALT [%GT] %INFO/GENEINFO %INFO/CLNSIG %INFO/CLNREVSTAT\n' \
   /genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf
 ```
+
+A rerun of this script removes these per-sample files before it checks its input. When it refuses the VCF or fails, there are no hits, and the reports do not show the earlier run's result. A step 6 that fails in a `run-all.sh` run leaves the earlier files, and the reports mark them [stale](24-html-report.md#results-from-an-earlier-run).
 
 ## Interpreting Results
 

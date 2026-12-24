@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# A rerun that is refused or fails leaves no result of the earlier run for a
+# later step or a report (withdraw_results in scripts/lib/common.sh):
+#   - step 06 refuses a VCF of two samples: its earlier hits, their tables and
+#     the PASS copy are gone, and steps 27 and 39 do not read them;
+#   - step 07 stops on a preprocessed VCF cut short: its earlier report is gone
+#     and step 27 says so, without its own earlier drug table;
+#   - steps 06, 07, 11, 17, 23 and 27 leave nothing of the earlier run when an
+#     input is missing;
+#   - a result that cannot go stops the step.
+# And a hits file of other calls than those in the folder now is left out by
+# steps 23, 27, 31 and 39, whatever the file times say (hits_of_other_calls);
+# the same calls, a copy with a new time and hits without a record are read.
+# shellcheck source=../../scripts/ci/fake-docker/lib.sh
+. "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+
+export GENOME_DIR="${CASE_WORK}/genome"
+G=$GENOME_DIR
+S="${G}/sample1"
+seed_reference "$G"
+seed_clinvar "$G"
+seed_sample "$G" sample1
+use_output_hook
+
+cat > "${CASE_WORK}/tools-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+. "${CASE_WORK:?}/host-path.sh"
+S="${CASE_WORK}/genome/sample1"
+case "${*:2}" in
+  *"/pgp-bin/og pgx origin "*) echo same; exit 0 ;;
+  *pharmcat_vcf_preprocessor*)
+    out=$(host_path /data/sample1.preprocessed.vcf.bgz)
+    { printf '##fileformat=VCFv4.2\n'; seq 1 20000; } | gzip -c > "$out"
+    if [ -e "${CASE_WORK}/cut" ]; then head -c 2000 "$out" > "${out}.cut"; mv "${out}.cut" "$out"; fi
+    exit 0 ;;
+  *"gzip -dc"*)
+    shift
+    cmd=()
+    for a in "$@"; do case "$a" in /data/*) cmd+=("$(host_path "$a")") ;; *) cmd+=("$a") ;; esac; done
+    exec "${cmd[@]}" ;;
+  *pharmcat.jar*) printf '{"genes":{}}\n' > "$(host_path /data/sample1.report.json)"; exit 0 ;;
+  *"+split-vep -l "*) printf '0\tIMPACT\n1\tSYMBOL\n2\tConsequence\n3\tCLIN_SIG\n'; exit 0 ;;
+esac
+"${CASE_WORK}/hook-outputs" "$@"
+case "${*:2}" in
+  *"query -f '%CHROM"*) echo chr1 ;;
+  *"index -s "*) printf 'chr1\t248956422\t3\n' ;;
+  *"index -n "*) echo 3 ;;
+  *"view -H -f PASS "*) echo 1 ;;
+  *"view --no-version -h "*)
+    printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$(cat "${CASE_WORK}/samples")" ;;
+  *"cdna check "*) : > "${S}/clinvar/sample1_clinvar_cdna_check.tsv.part" ;;
+  *"cdna scan "*) : > "${S}/clinvar/sample1_clinvar_cdna_scan.tsv.part" ;;
+esac
+exit 0
+HOOK
+chmod +x "${CASE_WORK}/tools-hook"
+export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
+
+# plant FILE...: a result of an earlier run.
+plant() { local f; for f in "$@"; do mkdir -p "${f%/*}"; echo 'the earlier run' > "$f"; done; }
+gone() { local n=$1 f; shift; for f in "$@"; do [ ! -e "$f" ] || fail "${n} left the earlier run's ${f#"$S"/}"; done; }
+no_hits_read() { if grep -qE -- '--clinvar(-hits)? |sample1_clinvar_hits' "$FAKE_DOCKER_LOG"; then fail "$1 read the ClinVar hits"; fi; }
+C="${S}/clinvar/sample1"
+R06=("${C}_clinvar_hits.vcf" "${C}_clinvar_hits.tsv" "${C}_clinvar_conflicting.tsv" "${C}_clinvar_cdna_check.tsv"
+  "${C}_clinvar_cdna_scan.tsv" "${C}_clinvar_deep_intronic.tsv" "${C}_pass.vcf.gz" "${C}_pass.vcf.gz.tbi" "${C}_clinvar_run.tsv")
+R07=("${S}/vcf/sample1.report.json" "${S}/vcf/sample1.report.html" "${S}/vcf/sample1.pharmcat_run.tsv")
+# shellcheck disable=SC2034 # R06 to R27 are read by name (${!n}) below
+{
+R11=("${S}/vcf/sample1_roh.txt" "${S}/vcf/sample1_roh_summary.txt")
+R17=("${S}/cpsr/sample1.cpsr.grch38.html" "${S}/cpsr/sample1.cpsr.grch38.classification.tsv.gz" "${S}/cpsr/sample1_cpsr_cdna_check.tsv")
+R23=("${S}/clinical/sample1_clinical.vcf.gz" "${S}/clinical/sample1_clinical.vcf.gz.tbi" "${S}/clinical/sample1_clinical_summary.tsv"
+  "${S}/clinical/sample1_clinvar_pathogenic.vcf.gz" "${S}/clinical/sample1_cadd_high.vcf.gz")
+R27=("${S}/cpic/sample1_cpic_recommendations.txt" "${S}/cpic/sample1_phenotypes.tsv" "${S}/cpic/sample1_cpic.run"
+  "${S}/pypgx/sample1_pharmcat_comparison.tsv")
+}
+printf 'sample\tfather\tmother\tsex\tphenotype\tpartner\nsample1\t0\t0\tmale\t1\tsample2\nsample2\t0\t0\tfemale\t1\tsample1\n' > "${G}/pedigree.tsv"
+
+# --- a first good run of steps 06 and 07, read by step 27 ---------------------------------
+printf 'sample1' > "${CASE_WORK}/samples"
+run_expect 0 screen "${SCRIPTS}/06-clinvar-screen.sh" sample1
+[ "$(cut -f1,2 "${C}_clinvar_run.tsv" | tr '\t\n' ' ;')" = "vcf vcf/sample1.vcf.gz;hits sample1_clinvar_hits.vcf;hits sample1_clinvar_hits.tsv;" ] \
+  || fail "step 06 did not write down its calls: $(cat "${C}_clinvar_run.tsv")"
+run_expect 0 pharmcat "${SCRIPTS}/07-pharmacogenomics.sh" sample1
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 drugs "${SCRIPTS}/27-cpic-lookup.sh" sample1
+grep -q -- '--clinvar-hits' "$FAKE_DOCKER_LOG" || fail "step 27 did not read the hits of these calls"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 couple "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+grep -q 'sample1_clinvar_hits' "$FAKE_DOCKER_LOG" || fail "step 39 did not read the hits of these calls"
+
+# --- the VCF is replaced and no step ran since: its old hits are left out -----------------
+# The new VCF keeps an old time, so only its content shows the change.
+V="${S}/vcf/sample1.vcf.gz"
+cp "$V" "${CASE_WORK}/A"
+swap() { cp "$1" "${V}.new"; touch -t 202001010000 "${V}.new"; mv -f "${V}.new" "$V"; }
+echo 'other calls' > "${CASE_WORK}/B"
+swap "${CASE_WORK}/B"
+VEP="${S}/vep/sample1_vep.vcf.gz"
+mkdir -p "${VEP%/*}"; printf '##fileformat=VCFv4.2\n#CHROM\n' | gzip -c > "$VEP"; : > "${VEP}.tbi"
+for step in 23-clinical-filter 31-slivar 27-cpic-lookup 39-couple; do
+  : > "$FAKE_DOCKER_LOG"
+  args=(sample1); [ "$step" != 39-couple ] || args=(fam "${G}/pedigree.tsv")
+  run_rc "other-${step}" "${SCRIPTS}/${step}.sh" "${args[@]}"
+  output_has "other-${step}" 'WARNING: .*made from other calls than those in .*[Rr]un step 06'
+  no_hits_read "step ${step}"
+done
+# The same calls again, and a copy with a new time: read.
+swap "${CASE_WORK}/A"
+touch "$V" "${R06[@]}" "${C}_clinvar_run.tsv" "${R07[@]}"
+run_expect 0 same-calls "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_lacks same-calls 'WARNING: ClinVar hits'
+# Hits written after the record are not step 06's, so it says nothing of them.
+swap "${CASE_WORK}/B"
+touch -t 203001010000 "${C}_clinvar_hits.vcf"
+run_expect 0 later-hits "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_lacks later-hits 'WARNING: ClinVar hits'
+
+# --- step 06 refuses a VCF of two samples -------------------------------------------------
+plant "${R06[@]}"
+printf 'sample1\tsample2' > "${CASE_WORK}/samples"
+run_expect 1 refused "${SCRIPTS}/06-clinvar-screen.sh" sample1
+output_has refused 'holds 2 samples'
+gone "the refused step 06" "${R06[@]}"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 drugs-after-refusal "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has drugs-after-refusal 'disease-gene contraindications are not checked'
+no_hits_read "step 27 after the refusal"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 couple-after-refusal "${SCRIPTS}/39-couple.sh" fam "${G}/pedigree.tsv"
+no_hits_read "step 39 after the refusal"
+
+# --- step 07 stops before PharmCAT --------------------------------------------------------
+[ -e "${R07[0]}" ] || fail "no earlier report to test with"
+touch "${CASE_WORK}/cut"
+run_expect 1 cut "${SCRIPTS}/07-pharmacogenomics.sh" sample1
+gone "the failed step 07" "${R07[@]}"
+plant "${R27[@]}"
+run_expect 1 drugs-after-cut "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has drugs-after-cut 'PharmCAT output not found'
+gone "step 27 without a report" "${R27[@]}"
+
+# --- an input is missing ------------------------------------------------------------------
+rm -f "$V" "$VEP"
+for step in 06-clinvar-screen 07-pharmacogenomics 11-roh-analysis 17-cpsr 23-clinical-filter; do
+  n="R${step%%-*}[@]"
+  plant "${!n}"
+  run_expect 1 "missing-${step}" "${SCRIPTS}/${step}.sh" sample1
+  gone "step ${step} without its input" "${!n}"
+done
+
+# --- a result that cannot go stops the step -----------------------------------------------
+mkdir -p "${C}_clinvar_hits.vcf/kept"
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 stuck "${SCRIPTS}/06-clinvar-screen.sh" sample1
+output_has stuck 'ERROR: cannot remove the earlier run.s .*sample1_clinvar_hits\.vcf'
+if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 06 went on with an earlier result in place"; fi
+echo "PASS: a refused or failed rerun leaves no earlier result behind"
