@@ -133,8 +133,8 @@ pub const CDNA_SCAN_NOTE: &str = "A locus with reads that jump from one exon to 
 pub const DEEP_INTRONIC_NOTE: &str = "Known pathogenic deep intronic sites, reported on every run: they lie far from any \
     exon, so most filters miss them. Each row is one listed position: 'ref' with a GQ is a \
     reference call at that position only, not a result for the gene; 'ref (low confidence)' \
-    is one below the call floor, and 'ref (shallow)' one below the depth floor; 'no call' \
-    says nothing either way.";
+    is one below the call floor, and 'ref (shallow)' one below the depth floor or at a \
+    depth that is not known; 'no call' says nothing either way.";
 pub const HLA_DERIVED_NOTE: &str = "Information about alleles, not a diagnosis: each line is an association reported in the \
     cited study. Carrying an allele does not mean the condition or reaction will happen, \
     and not carrying it does not rule it out. The genotypes are unphased.";

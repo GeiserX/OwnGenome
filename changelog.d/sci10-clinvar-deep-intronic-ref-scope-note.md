@@ -1,1 +1,1 @@
-- The note under the known deep intronic sites now says that each row is one listed position: 'ref' is a reference call at that position only, not a result for the gene, and 'ref (shallow)' is one below the depth floor.
+- The note under the known deep intronic sites now says that each row is one listed position: 'ref' is a reference call at that position only, not a result for the gene, and 'ref (shallow)' is one below the depth floor or at a depth that is not known.

@@ -731,7 +731,9 @@ fn the_deep_intronic_note_scopes_a_ref_to_its_listed_position() {
             "{report}"
         );
         assert!(
-            report.contains("'ref (shallow)' one below the depth floor"),
+            report.contains(
+                "'ref (shallow)' one below the depth floor or at a depth that is not known"
+            ),
             "{report}"
         );
     }
