@@ -84,8 +84,9 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         })
         .unwrap_or_default();
     // The calls as step 27 reads them: an outside call it did not confirm is
-    // not called. A recommendation for several genes together is checked
-    // against these (og_pgx::guidance::unresolved_co_genes_held).
+    // not called, and a gene PharmCAT left Indeterminate has the phenotype
+    // its drug annotations give. A recommendation for several genes together
+    // is checked against these (og_pgx::guidance::unresolved_co_genes_held).
     let mut step27_calls = calls.clone();
     for c in &mut step27_calls {
         let not_called = list(cpic, &["genes"]).iter().any(|row| {
@@ -94,6 +95,9 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         });
         if c.outside && not_called {
             c.called = false;
+        }
+        if let Some(p) = og_pgx::guidance::drug_level_phenotype(c, &guidance) {
+            c.phenotype = p;
         }
     }
     // An outside call of another gene in a combined recommendation gets the
@@ -362,7 +366,6 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         // is the call this fact holds: none for a CYP2D6 call PharmCAT did
         // not make, and none from an outside call step 27 did not confirm.
         let mut dg = Vec::new();
-        let mut seen = HashSet::new();
         let mut omitted = HashSet::new();
         let mut guidance_limits = Vec::new();
         if derived.is_some() {
@@ -390,27 +393,17 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         }) && let Some(entries) = guidance.get(gene)
         {
             let matching = og_pgx::guidance::matching(call, entries);
-            for g in &matching.common {
+            for (g, unresolved) in matching.common_rows(&step27_calls, &co_held) {
                 let src = match g.source {
                     og_pgx::guidance::Source::Cpic => "CPIC",
                     og_pgx::guidance::Source::Dpwg => "DPWG",
                     _ => continue,
                 };
                 let drug = g.drug.to_lowercase();
-                if !drug_ok(&drug)
-                    || !seen.insert((
-                        drug.clone(),
-                        src,
-                        g.class.as_str(),
-                        g.population.as_str(),
-                        g.rec.as_str(),
-                    ))
-                {
+                if !drug_ok(&drug) {
                     continue;
                 }
                 let notes = og_pgx::guidance::drug_notes(entries, &g.drug);
-                let unresolved =
-                    og_pgx::guidance::unresolved_co_genes_held(g, &step27_calls, &co_held);
                 if !unresolved.is_empty() {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(

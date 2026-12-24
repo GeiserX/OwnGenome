@@ -639,6 +639,26 @@ fn a_cpsr_row_reads_as_a_carrier_only_when_one_recessive_autosomal_copy_is_all_i
     };
     assert!(first(std::slice::from_ref(&nthl1), &own_only("NTHL1")).contains(REVIEW));
     assert!(first(std::slice::from_ref(&nthl1), &own_only("GEN1")).contains(CARRIER));
+    // ClinVar and CPSR's own class disagree on the row itself: its class is
+    // open, so it reads as neither a carrier result nor a settled class.
+    const OPEN: &str = "review the classification";
+    for (gene, variant, mode) in [
+        ("MUTYH", "1:45331556 C>T", "AR"),
+        ("BRCA2", "13:32340300 G>A", "AD"),
+    ] {
+        let own = row(gene, variant, "het", mode);
+        let line = first(std::slice::from_ref(&own), &own);
+        assert!(line.contains(OPEN), "{line}");
+        assert!(!line.contains("carrier"), "{line}");
+        assert!(!line.contains(CLASS), "{line}");
+        // A call that is not certain either is confirmed first.
+        let held = own.replace(r#""low_confidence":false"#, r#""low_confidence":true"#);
+        let line = first(std::slice::from_ref(&held), &held);
+        assert!(
+            line.ends_with("the call needs confirmation (below)"),
+            "{line}"
+        );
+    }
     // An uncertain or filtered-out second variant never reaches these rows,
     // so the carrier line says what it looked at.
     assert!(first(&[nthl1], "").contains("and no second P/LP row in it"));

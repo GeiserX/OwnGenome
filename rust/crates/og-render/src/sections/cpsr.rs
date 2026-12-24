@@ -60,9 +60,11 @@ fn heterozygous(genotype: Option<&str>) -> bool {
 /// Each final P/LP row with its genotype and mode of inheritance. A P/LP
 /// class describes the allele: one heterozygous P/LP variant in a recessive
 /// gene is compatible with carrier status, not with the recessive condition,
-/// so it says so, as the live report does. Whether one MUTYH copy raises the
-/// risk of bowel cancer is not settled, and any effect is small: parents of
-/// patients had twice the usual rate (SIR 2.12, 95% CI 1.30-3.28; Jones 2009,
+/// so it says so, as the live report does. A row whose own class ClinVar and
+/// CPSR disagree on says that the classification needs review, once its call
+/// is certain. Whether one MUTYH copy raises the risk of bowel cancer is not
+/// settled, and any effect is small: parents of patients had twice the usual
+/// rate (SIR 2.12, 95% CI 1.30-3.28; Jones 2009,
 /// doi:10.1053/j.gastro.2009.04.047), and so had carriers in families with
 /// that cancer (SIR 2.04, 1.56-2.70; Win 2011, doi:10.1002/ijc.25870).
 fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed> {
@@ -91,8 +93,13 @@ fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed>
         let other = |o: &D<'_>| {
             o.s("gene").is_ok_and(|g| g == gene) && o.s("variant").is_ok_and(|v| v != variant)
         };
+        let open = disputed.iter().any(|o| {
+            o.s("gene").is_ok_and(|g| g == gene) && o.s("variant").is_ok_and(|v| v == variant)
+        });
         let meaning = if needs_check {
             "the call needs confirmation (below)"
+        } else if open {
+            "ClinVar and CPSR's own class disagree on it (below): review the classification"
         } else if is_recessive_only(&gene, &variant, inheritance.as_deref().unwrap_or("")) {
             let mut others = final_plp.iter().filter(|o| other(o));
             let held_partner = others
