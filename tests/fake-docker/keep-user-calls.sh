@@ -109,7 +109,7 @@ run_expect 0 03-both env VCF_OUT_DIR=vcf_deepvariant "${STEP03[@]}"
 if [ "$(cat "${V}/s1.vcf.gz")" = HAND ] && [ -s "${S}/vcf_deepvariant/s1.vcf.gz" ]; then good "VCF_OUT_DIR keeps both"; else wrong "VCF_OUT_DIR does not keep both"; fi
 
 # has FILE TEXT, also in a gzip file
-has() { if [[ "$1" == *.gz ]]; then gzip -dc "$1" 2>/dev/null | grep -qF -- "$2"; else grep -qF -- "$2" "$1"; fi; }
+has() { if [[ "$1" == *.gz ]]; then grep -qF -- "$2" < <(gzip -dc "$1" 2>/dev/null); else grep -qF -- "$2" "$1"; fi; }
 for s in 02 03; do
   fresh
   if [ "$s" = 02 ]; then cmd=("${STEP02[@]}") files=("${A}/s1_sorted.bam" "${A}/s1_sorted.bam.bai")
@@ -122,6 +122,7 @@ for s in 02 03; do
   if [ "$(cksum < "${CASE_WORK}/hard-${s}.gz")" = "$was" ]; then good "${s}: a hard link keeps the earlier output"; else wrong "${s}: the rerun wrote into a hard link"; fi
   # Killed after the first rename: mv stops the run, so the first new file stands beside the older ones.
   mkdir -p "${CASE_WORK}/killbin"
+  # shellcheck disable=SC2016 # the planted mv expands its own "$@", "$*" and $PPID
   printf '#!/usr/bin/env bash\n%s "$@" || exit\ncase "$*" in *s1*.bam|*s1.g.vcf.gz) kill -9 "$PPID" ;; esac\n' "$(command -v mv)" > "${CASE_WORK}/killbin/mv"; chmod +x "${CASE_WORK}/killbin/mv"
   run_rc "${s}-killed" env FAKE_TAG=3 PATH="${CASE_WORK}/killbin:${PATH}" "${cmd[@]}"
   [ "$RC" != 0 ] || wrong "${s}: the run was not killed"
