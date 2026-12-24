@@ -1,6 +1,7 @@
 //! The facts document of one finished sample folder, from its stable
 //! contract files (docs/output-contract.md): `summary.json`, the ClinVar hits
-//! table, PharmCAT's report, and the calls VCF and gVCF it lists by hash.
+//! table, PharmCAT's report, and the calls VCF and gVCF it lists by hash. The
+//! run's samplesheet gives the paths of the files it started from (`inputs`).
 //!
 //! What goes in, and how each field is decided, is in docs/ownhealth.md. In
 //! short: the ClinVar P/LP hits (as `acmg_sf`, `carrier` or
@@ -26,6 +27,7 @@ mod apoe_lpa;
 mod clinvar;
 mod coverage;
 mod hla;
+mod inputs;
 mod pgx;
 mod prs;
 mod structural;
@@ -34,6 +36,7 @@ use apoe_lpa::{apoe_fact, lpa_fact};
 use clinvar::clinvar_facts;
 use coverage::{clinvar_scope_note, coverage};
 use hla::hla_facts;
+pub use inputs::Source;
 pub use pgx::pgx_call_state;
 use pgx::pgx_facts;
 use prs::prs_facts;
@@ -486,10 +489,26 @@ fn files(sample: &str, dir: &Path) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-/// The facts document of the sample folder `dir`.
+/// The facts document of the sample folder `dir`, read on the machine that
+/// ran OwnGenome and with the folder's own samplesheet.
 pub fn build(
     sample: &str,
     dir: &Path,
+    panels: &Panels,
+    genome: &mut dyn Genome,
+) -> Result<Built, String> {
+    let source = Source {
+        host_dir: std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
+        samplesheet: None,
+    };
+    build_from(sample, dir, &source, panels, genome)
+}
+
+/// [`build`], with `source` naming where the run's inputs are.
+pub fn build_from(
+    sample: &str,
+    dir: &Path,
+    source: &Source,
     panels: &Panels,
     genome: &mut dyn Genome,
 ) -> Result<Built, String> {
@@ -652,6 +671,13 @@ pub fn build(
     if let Some(d) = mean_depth(&summary) {
         put(&mut assay, "mean_depth", Value::Float(d));
     }
+    // With secondary findings off the file points at no raw data, as `files`.
+    let (inputs, unnamed) = if hide {
+        (Vec::new(), Vec::new())
+    } else {
+        inputs::inputs(sample, dir, source, chip)?
+    };
+    ctx.warnings.extend(unnamed);
     let mut doc = obj([
         ("schema", s("ownhealth.genome-facts/v1")),
         (
@@ -677,6 +703,9 @@ pub fn build(
             "structural_facts",
             Value::Array(std::mem::take(&mut ctx.structural)),
         );
+    }
+    if !inputs.is_empty() {
+        put(&mut doc, "inputs", Value::Array(inputs));
     }
     Ok(Built {
         doc,

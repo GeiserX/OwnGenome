@@ -111,6 +111,7 @@ Pipeline helpers (the steps run these):
   og couple screen [args]
   og couple genes [args]
   og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]
+           [--samplesheet FILE] [--host-dir DIR]
   og roh summary --sample SAMPLE --roh ROH [--out OUT]
   og roh af-file --panel PANEL --group GROUP --out OUT
   og chip prepare|report|check-table [args]
