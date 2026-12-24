@@ -1423,6 +1423,18 @@ fn stale(summary: &Value, key: &str) -> Got<bool> {
     Ok(matches!(at(sec, "state")?, Value::Str(x) if x == "stale"))
 }
 
+/// What a cell says when a section it reads is current and one of that
+/// section's files is not.
+fn older(summary: &Value, keys: &[&str]) -> Got<&'static str> {
+    for key in keys {
+        let sec = or_obj(at(or_obj(at(summary, "sections")?), key)?);
+        if truthy(at(sec, "older_files")?) {
+            return Ok(" (in part from an earlier run)");
+        }
+    }
+    Ok("")
+}
+
 /// One cell of the side-by-side table: group, label, value, stale.
 type Cell = (String, Value, Value, bool);
 
@@ -1460,7 +1472,7 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         out.push((
             "Medicines".into(),
             s("CYP2D6 (callers)"),
-            Value::Str(calls + words),
+            Value::Str(calls + words + older(summary, &["cpic", "pypgx", "cyrius"])?),
             old,
         ));
     }
@@ -1499,7 +1511,7 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         out.push((
             "Medicines".into(),
             label,
-            Value::Str(dip + &ph + &other_call),
+            Value::Str(dip + &ph + &other_call + older(summary, &["cpic"])?),
             stale(summary, "cpic")?,
         ));
     }
@@ -1521,7 +1533,10 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         let value = if names.is_empty() && !conflicting {
             s("not typed")
         } else {
-            Value::Str(og_render::sections::hla::hla_text(&l).map_err(|_| Malformed)?)
+            Value::Str(
+                og_render::sections::hla::hla_text(&l).map_err(|_| Malformed)?
+                    + older(summary, &["hla"])?,
+            )
         };
         out.push((
             "HLA".into(),
@@ -1536,7 +1551,7 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         out.push((
             "Haplogroups".into(),
             s("Mitochondrial"),
-            or_dot(at(&mt, "haplogroup")?),
+            Value::Str(text(&or_dot(at(&mt, "haplogroup")?))? + older(summary, &["haplogroup"])?),
             stale(summary, "haplogroup")?,
         ));
     }
@@ -1554,7 +1569,7 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         out.push((
             "Haplogroups".into(),
             s("Y chromosome"),
-            or_dot(at(&y, "haplogroup")?),
+            Value::Str(text(&or_dot(at(&y, "haplogroup")?))? + older(summary, &[ykey])?),
             stale(summary, ykey)?,
         ));
     }

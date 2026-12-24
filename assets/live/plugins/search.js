@@ -93,7 +93,7 @@
     var card = live ? '#s/' + (it.anchor || it.section) : 'report.html#' + (it.anchor || '');
     head.appendChild(root.PGPUI.reportLink({ href: card, 'class': 'report' }, it.title,
       !live && root.PGP.state.report_pending));
-    head.appendChild(document.createTextNode(' (step ' + it.step + ')' + (it.state === 'stale' ? ', stale: from an earlier run' : '')
+    head.appendChild(document.createTextNode(' (step ' + it.step + ')' + (it.state === 'stale' ? ', stale: from an earlier run' : it.state === 'older' ? ', in part from an earlier run' : '')
       + ': ' + it.count + (it.count === 1 ? ' mention' : ' mentions')));
     li.appendChild(head);
     var ul = el('ul', {});

@@ -1288,3 +1288,133 @@ fn extra_phase_extra_column() {
     assert_eq!(outcomes, ["unclear+phase"; 6]);
     assert_eq!(diagnostics, [true; 6]);
 }
+
+/// ClinVar's carrier list, the ACMG card and the clinical filter also read
+/// files of steps 05, 06 and 35. One of an earlier run is named in every
+/// view, and the new result stays.
+#[test]
+fn a_new_result_beside_an_older_file_stays_and_names_it() {
+    const LEAD: &str = "In part from an earlier run: ";
+    let scratch = Scratch(std::env::temp_dir().join(format!("og-older-{}", std::process::id())));
+    let (start, sv, hba, cdna) = (
+        1_700_000_000_u64,
+        "annotsv/S_sv_class4_5_checked.tsv",
+        "paralogs/S_hba_copy_number.tsv",
+        "clinvar/S_clinvar_cdna_check.tsv",
+    );
+    for (n, (old, step, sections)) in [
+        (sv, "05", &["carrier", "acmg_sf", "clinical"][..]),
+        (hba, "35", &["carrier", "acmg_sf", "clinical"]),
+        (cdna, "06", &["clinvar", "carrier", "acmg_sf", "clinical"]),
+        ("", "", &[]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = scratch.0.join(n.to_string());
+        let input = fixture(&root, "Auto", "HomSnv");
+        put(
+            &root,
+            "run_manifest.tsv",
+            "run\ttools\tclinvar slivar annotsv\n",
+        );
+        put(&root, "annotsv/S_annotsv_input.vcf", HEADER);
+        put(
+            &root,
+            sv,
+            "ACMG_class\tCaller\tCommon\tExon_edge\tPopulation_AF\tSV_chrom\tSV_start\tSV_end\tSV_type\tGene_name\n",
+        );
+        put(
+            &root,
+            hba,
+            "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\n",
+        );
+        put(
+            &root,
+            cdna,
+            "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\nchr1\t45331560\tA\tT\t40\t0\t0\t0\tclear\t\n",
+        );
+        put(
+            &root,
+            "logs/run_status.tsv",
+            &format!("meta\tstarted_epoch\t{start}\nstep\t{step}\tfailed (exit 1)\n"),
+        );
+        let mut folders = vec![root.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let at = if path == root.join(old) {
+                    start - 3600
+                } else {
+                    start + 3600
+                };
+                let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+                fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(time)
+                    .unwrap();
+            }
+        }
+        let summary = post::collect(&input).unwrap();
+        let line = format!("{LEAD}{old} (2023-11-14 21:13 UTC), step {step} was failed (exit 1)");
+        for key in ["clinvar", "carrier", "acmg_sf", "clinical"] {
+            let section = get(&summary, &["sections", key]);
+            assert_eq!(
+                get(section, &["state"]),
+                &Value::Str("ok".into()),
+                "{old} {key}"
+            );
+            let want = if sections.contains(&key) {
+                Value::Str(line.clone())
+            } else {
+                Value::Null
+            };
+            assert_eq!(get(section, &["note"]), &want, "{old} {key}");
+        }
+        let [_, carrier, text, html, card, findings] = observe(&summary, true);
+        // A step 05 or 35 that failed makes the verdict unclear, as before.
+        for view in [&carrier, &text, &html, &findings] {
+            assert!(view.contains("MUTYH"), "{old}: the hit stays");
+            assert!(!old.is_empty() || view.contains(TWO), "control");
+        }
+        if old.is_empty() {
+            for view in [&text, &html, &card, &findings] {
+                assert!(!view.contains("n part from an earlier run"), "{view}");
+                assert!(!view.contains("n part older"), "{view}");
+            }
+            continue;
+        }
+        assert!(text.contains(&line) && html.contains(&line), "{old}");
+        assert!(text.contains("In part from an earlier run (each section names the files): "));
+        assert!(html.contains("In part older"));
+        assert!(findings.contains(old), "{old}: {findings}");
+        assert_eq!(
+            card.contains(&line),
+            sections.contains(&"clinical"),
+            "{old}: {card}"
+        );
+        assert_eq!(
+            card.contains(r#""state": "older""#),
+            sections.contains(&"clinical"),
+            "{old}: {card}"
+        );
+        // Without step 23, the ACMG card of step 06 stands on that card.
+        let mut alone = summary.clone();
+        if let Value::Object(m) = &mut alone
+            && let Some(Value::Object(all)) = m.get_mut("sections")
+        {
+            all.retain(|key, _| key == "acmg_sf");
+        }
+        let [_, _, _, _, card, findings] = observe(&alone, false);
+        assert!(findings.contains("MUTYH"), "{findings}");
+        let named = sections.contains(&"acmg_sf");
+        assert_eq!(findings.contains(old), named, "{old}: {findings}");
+        assert_eq!(card.contains(&line), named, "{old}: {card}");
+    }
+}

@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, HashSet};
 use og_summary::callability::{CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases};
 use pycompat::json::Value;
 
-use super::{ACMG_SF, Ctx, get, list, number, obj, put, s, section, text};
-use crate::rules::{MAX_TEXT, clean_text};
+use super::{
+    ACMG_SF, Ctx, get, has_older, list, mean_depth, number, obj, old_report, put, s, section, text,
+};
+use crate::rules::{MAX_TEXT, clean_text, gene_ok};
 use og_summary::secondary_findings;
 
 /// One coverage row.
@@ -155,7 +157,10 @@ const MEAN_DEPTH_ONLY: &str = "assessed on mean depth only: gene callability (st
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
-    let call = section(summary, "callability");
+    // An exome's genes are judged on the exon table of the same step.
+    let old_exons = has_older(summary, "callability", "_callability_exons.bed.gz");
+    let call = section(summary, "callability")
+        .filter(|c| !old_exons || get(c, &["on_exons"]) != Some(&Value::Bool(true)));
     let mut unread: BTreeMap<String, &Value> = BTreeMap::new();
     if let Some(c) = call {
         for e in list(c, &["not_read"])
@@ -180,6 +185,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         Some(Value::Str(m)) if m == og_summary::collect::post::ARRAY_MARK
     );
     let cpic = section(summary, "cpic");
+    let old_report = old_report(summary);
     let hla = section(summary, "hla");
     // A gene counts as assessed by the ClinVar screen only with evidence
     // that its reads were there: the callability catalogue ran, and the
@@ -187,11 +193,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let min_depth = call
         .and_then(|c| number(get(c, &["min_depth"])))
         .unwrap_or(10.0);
-    let depth = section(summary, "coverage").and_then(|c| number(get(c, &["mean_depth"])));
+    let depth = mean_depth(summary);
     let unproven: Option<(&str, String)> = match (call, depth) {
+        (None, _) if old_exons => Some((
+            "other",
+            "the exon table of gene callability (step 16b) is from an earlier run, so whether this gene was read is not known"
+                .to_owned(),
+        )),
         (None, _) => Some((
             "not_run",
             "gene callability (step 16b) did not run, so whether this gene was read is not known"
+                .to_owned(),
+        )),
+        (_, None) if has_older(summary, "coverage", ".regions.bed.gz") => Some((
+            "other",
+            "the exome's mean depth (step 16b) rests on a file from an earlier run, so whether this gene was read is not known"
                 .to_owned(),
         )),
         (_, None) => Some((
@@ -306,6 +322,15 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                     Some("HLA typing (step 08) did not type this gene".to_owned()),
                 )
             }
+        } else if let Some(why) = old_report {
+            cov(
+                gene,
+                "cpic",
+                "not_assessed",
+                Some("other"),
+                None,
+                Some(why.to_owned()),
+            )
         } else if let Some(c) = cpic {
             let r = list(c, &["genes"])
                 .iter()
@@ -479,6 +504,38 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     for (gene, e) in &unread {
         if seen.insert(gene.clone()) {
             rows.push(callability_row(gene, "callability", e, min_share, on_exons));
+        }
+    }
+    // Each gene that PharmCAT's old report calls says why its call is not here,
+    // also one that no panel names or whose row has a reason of its own.
+    for gene in old_report
+        .and(cpic)
+        .map_or(&[][..], |c| list(c, &["genes"]))
+        .iter()
+        .filter(|r| text(r, &["status"]) != Some("not called"))
+        .filter_map(|r| text(r, &["gene"]))
+        .filter(|g| !g.starts_with("HLA-") && gene_ok(g))
+    {
+        let why = old_report.unwrap_or_default();
+        match rows.iter_mut().find(|r| text(r, &["id"]) == Some(gene)) {
+            Some(r) => match text(r, &["note"]).map(str::to_owned) {
+                Some(note) if note.contains(why) => {}
+                note => {
+                    let note = note.map_or_else(String::new, |n| format!("{n}; "));
+                    put(r, "note", s(&clean_text(&format!("{note}{why}"))));
+                }
+            },
+            None => {
+                seen.insert(gene.to_owned());
+                rows.push(cov(
+                    gene,
+                    "other",
+                    "not_assessed",
+                    Some("other"),
+                    None,
+                    Some(why.to_owned()),
+                ));
+            }
         }
     }
     // A gene with a PGx or HLA call that no panel names (CYP3A4 has DPWG

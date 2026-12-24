@@ -927,8 +927,10 @@ impl Cyp2d6 {
                 &p.cyp2d6,
                 p.cyp2d6_evidence.as_ref(),
                 cy,
+                // A depth check of an earlier run says nothing of this call.
                 p.depth_check
                     .as_ref()
+                    .filter(|_| !pypgx.has_older("_depth_check.tsv"))
                     .and_then(|d| d.get("status"))
                     .map(String::as_str),
             ),

@@ -615,7 +615,7 @@ pub fn section_notes(sid: &str) -> &'static [&'static str] {
 }
 
 /// The note of a section whose result is not this run's own: from an
-/// earlier run, unreadable or failed; `""` for the others. A note that says
+/// earlier run, in whole or in part, unreadable or failed; `""` for the others. A note that says
 /// itself why the result is not shown (a refused family) gets no lead.
 pub fn stale_note(sec: &Section<'_>) -> Result<String, Malformed> {
     let lead = match sec.state {
@@ -625,6 +625,7 @@ pub fn stale_note(sec: &Section<'_>) -> Result<String, Malformed> {
         }
         State::Unreadable => "could not be read: ",
         State::Failed => "FAILED: ",
+        _ if sec.older => "",
         _ => return Ok(String::new()),
     };
     Ok(format!("{lead}{}", py(sec.note)?))

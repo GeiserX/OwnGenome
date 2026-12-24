@@ -429,9 +429,11 @@ pub fn lines(
             continue;
         }
         let stale = if stale {
-            " (stale: from an earlier run)"
+            " (stale: from an earlier run)".to_owned()
+        } else if sec_o.get("older_files").is_some_and(truthy) {
+            format!(" ({})", sec_o.get("note").map_or_else(String::new, s))
         } else {
-            ""
+            String::new()
         };
         out.push(format!("  {title} (step {step}){stale}:"));
         // Without a read-check table the ClinVar hits say nothing of it. An
@@ -577,6 +579,31 @@ mod tests {
     fn genea(s: &Summary) -> Vec<String> {
         let genes = BTreeSet::from(["GENEA".to_owned()]);
         lines(Some(s), &genes, &[]).unwrap()
+    }
+
+    #[test]
+    fn a_section_with_an_older_file_names_it() {
+        let s = clinvar_hit(r#"{"check": "clear"}"#, "");
+        assert_eq!(genea(&s)[0], "  ClinVar (step 06):");
+        let Ok(Value::Object(mut top)) = s else {
+            panic!("an object")
+        };
+        if let Some(Value::Object(sections)) = top.get_mut("sections")
+            && let Some(Value::Object(clinvar)) = sections.get_mut("clinvar")
+        {
+            clinvar.insert(
+                "older_files".into(),
+                v(r#"[{"file": "clinvar/S_clinvar_cdna_check.tsv"}]"#),
+            );
+            clinvar.insert(
+                "note".into(),
+                Value::Str("In part from an earlier run: F (D), step 06 was failed".into()),
+            );
+        }
+        assert_eq!(
+            genea(&Ok(Value::Object(top)))[0],
+            "  ClinVar (step 06) (In part from an earlier run: F (D), step 06 was failed):"
+        );
     }
 
     #[test]

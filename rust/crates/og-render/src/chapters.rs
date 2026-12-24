@@ -400,6 +400,8 @@ pub fn key_problems(chapters: &[Chapter], keys: &[&str]) -> Vec<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameState {
     Ok,
+    /// Every key ran, and one shows a value of an older file.
+    Older,
     Stale,
     Failed,
     Part,
@@ -435,6 +437,7 @@ impl FrameState {
     pub fn class(self) -> &'static str {
         match self {
             FrameState::Ok => "ok",
+            FrameState::Older => "incomplete",
             FrameState::Stale => "stale",
             FrameState::Failed => "failed",
             FrameState::Part => "part",
@@ -447,6 +450,7 @@ impl FrameState {
     pub fn badge(self) -> (&'static str, Colour) {
         match self {
             FrameState::Ok => ("Complete", Colour::State),
+            FrameState::Older => ("In part older", Colour::Yellow),
             FrameState::Stale => ("Stale", Colour::Yellow),
             FrameState::Failed => ("Failed", Colour::Red),
             FrameState::Part => ("Part failed", Colour::Red),

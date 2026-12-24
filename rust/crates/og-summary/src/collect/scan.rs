@@ -33,9 +33,17 @@ pub struct FolderIndex {
     /// The same paths, sorted as Python sorts them, for wildcard patterns.
     sorted: Vec<String>,
     canonical_root: Option<PathBuf>,
+    /// Every name a reader asked for, for the test that no file is missed.
+    #[cfg(test)]
+    pub asked: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl FolderIndex {
+    #[cfg(test)]
+    fn ask(&self, name: &str) {
+        self.asked.lock().unwrap().insert(name.to_owned());
+    }
+
     /// Walks `root`. A folder that cannot be read counts as empty, as it
     /// does for `glob`; a missing root gives an empty index, so
     /// `og summary collect` refuses a root it cannot list before it walks.
@@ -106,6 +114,8 @@ impl FolderIndex {
     }
 
     pub(super) fn is_file(&self, path: impl AsRef<Path>) -> bool {
+        #[cfg(test)]
+        self.ask(&path.as_ref().to_string_lossy());
         self.allows(&path) && path.as_ref().is_file()
     }
 
@@ -116,6 +126,8 @@ impl FolderIndex {
     /// name starting with `.`.
     pub fn first(&self, patterns: &[String]) -> Option<&str> {
         for p in patterns {
+            #[cfg(test)]
+            self.ask(p);
             if !has_magic(p) {
                 if let Some(f) = self.files.get(p.as_str()) {
                     return Some(f);
@@ -136,6 +148,8 @@ impl FolderIndex {
     /// Every file of one pattern, sorted (`sorted(glob(pattern))`, files
     /// only).
     pub fn all(&self, pattern: &str) -> Vec<&str> {
+        #[cfg(test)]
+        self.ask(pattern);
         if !has_magic(pattern) {
             return self
                 .files

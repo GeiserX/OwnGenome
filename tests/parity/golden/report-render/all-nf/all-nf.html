@@ -146,13 +146,13 @@
     <li><a href="#ch-clinical">Clinical</a>
       <ol>
         <li><a href="#clinvar"><span class="dot dot-ok" title="Complete"></span>ClinVar screen and hits</a></li>
-        <li><a href="#clinical-filter"><span class="dot dot-ok" title="Complete"></span>Clinical filter and secondary findings</a></li>
+        <li><a href="#clinical-filter"><span class="dot dot-incomplete" title="In part older"></span>Clinical filter and secondary findings</a></li>
         <li><a href="#cpsr"><span class="dot dot-ok" title="Complete"></span>Cancer predisposition</a></li>
         <li><a href="#slivar"><span class="dot dot-ok" title="Complete"></span>Variant prioritization</a></li>
         <li><a href="#exomiser"><span class="dot dot-ok" title="Complete"></span>Symptom-driven ranking</a></li>
         <li><a href="#structural-variants"><span class="dot dot-stale" title="Stale"></span>Structural variants</a></li>
         <li><a href="#mei"><span class="dot dot-ok" title="Complete"></span>Mobile element insertions</a></li>
-        <li><a href="#expansions"><span class="dot dot-ok" title="Complete"></span>Repeat expansions</a></li>
+        <li><a href="#expansions"><span class="dot dot-incomplete" title="In part older"></span>Repeat expansions</a></li>
         <li><a href="#vntyper"><span class="dot dot-ok" title="Complete"></span>MUC1 repeat (ADTKD)</a></li>
         <li><a href="#mito"><span class="dot dot-ok" title="Complete"></span>Mitochondrial variants</a></li>
         <li><a href="#lpa"><span class="dot dot-ok" title="Complete"></span>Lp(a)</a></li>
@@ -163,7 +163,7 @@
     </li>
     <li><a href="#ch-carrier">Carrier</a>
       <ol>
-        <li><a href="#carrier-list"><span class="dot dot-ok" title="Complete"></span>Carrier list</a></li>
+        <li><a href="#carrier-list"><span class="dot dot-incomplete" title="In part older"></span>Carrier list</a></li>
         <li><a href="#paralogs"><span class="dot dot-ok" title="Complete"></span>Paralog genes and SMN1</a></li>
       </ol>
     </li>
@@ -227,6 +227,7 @@
     <h2>Quality Control</h2>
     <p class="sec-meta">Steps 16b, 16, 33, 02 &middot; <span class="badge badge-yellow">Part not run</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#qc">link to this section</a></p>
     <p class="caveat">Mean depth is an average over the genome: some genes get far fewer reads. The gene callability card checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are not checked one by one, so a gene missing from the card was not necessarily read well. The sex, identity and contamination checks flag a sex mismatch, contamination, and a duplicate or unexpected match within the run. They cannot confirm the sample is the named person: a swap with someone of the same sex passes them. That needs an independent sample from the same person, or an expected relationship checked in the family step.</p>
+    <div class="stale">In part from an earlier run (each section names the files): Carrier list; ACMG secondary findings; Structural variants, class 4 and 5 (AnnotSV); Repeat expansions (ExpansionHunter); Clinical variant filter</div>
     <div class="stat"><span class="label">Mean depth</span><span class="value">nanx</span></div>
     <div class="stat"><span class="label">Inferred sex (indexcov)</span><span class="value"><span class="badge badge-green">female</span></span></div>
     <div class="stat"><span class="label">Declared sex</span><span class="value">female</span></div>
@@ -300,12 +301,14 @@
   <section class="sec full-width" id="clinical-filter">
   <div class="card">
     <h2>Clinical Variant Filter</h2>
-    <p class="sec-meta">Step 23 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#clinical-filter">link to this section</a></p>
+    <p class="sec-meta">Step 23 &middot; <span class="badge badge-yellow">In part older</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#clinical-filter">link to this section</a></p>
+    <div class="stale">In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)</div>
     <div class="stat"><span class="label">Total interesting variants</span><span class="value">6</span></div>
   </div>
   <div class="card full-width">
     <h2>Secondary-Findings Genes (ACMG SF v3.3)</h2>
     <p class="caveat">A list to review with a clinician, not a diagnosis. Each gene&#x27;s ACMG SF v3.3 reporting rule (assets/acmg_sf.tsv) is applied: one variant in a dominant gene; two in a recessive gene such as MUTYH, BTD or ATP7B, even when their phase is unknown; HFE only as homozygous p.C282Y. A variant the rule does not report is listed apart with the reason. A rare HIGH-impact record is not a ClinVar classification, and it is not checked against ClinVar&#x27;s other classes: the ClinVar screen reads only records with a pathogenic or likely pathogenic class, so an uncertain or benign class for the same allele, an expert panel&#x27;s among them, is not shown. Look the allele up in ClinVar before acting on it. A reported finding raises the chance of the disease; many people with one never develop it, and how often they do depends on the gene, the variant and sometimes sex. Structural variants are screened here only in BRCA1, BRCA2, MLH1, MSH2 (with a deletion of the 3&#x27; end of EPCAM) and LDLR; for the other genes, read the AnnotSV structural-variant section. No finding here does not rule out a disease-causing variant in these genes: a variant not yet classified in ClinVar, a copy-number change outside the structural-variant screen, a repeat expansion or a change in a region short reads map poorly can be missed.</p>
+    <div class="stale">In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)</div>
     <div class="tscroll" role="region" aria-label="Secondary-Findings Genes (ACMG SF v3.3)" tabindex="0"><table>
       <tr><th>Gene</th><th>Variant</th><th>Genotype</th><th>Evidence</th><th>Viewer</th></tr>
 <tr><td>BRCA1</td><td>chr17:43057100 C&gt;T</td><td>unknown</td><td>ClinVar Pathogenic; reads not checked for spliced cDNA; ACMG lists BRCA1 for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing</td><td><a class="locus" href="http://127.0.0.1:8765/#chr17:43057100" target="_blank" rel="noopener noreferrer">chr17:43057100</a></td></tr>
@@ -402,6 +405,7 @@
   </div>
   <div class="card full-width">
     <h2>Structural Variants, Class 4 and 5 (AnnotSV)</h2>
+    <div class="stale">In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1)</div>
     <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-yellow">Unavailable</span></span></div>
     <p class="note">Class 4-5 SVs: unavailable (AnnotSV produced no classification table)</p>
   </div>
@@ -422,9 +426,10 @@
   <section class="sec" id="expansions">
   <div class="card">
     <h2>Repeat Expansions</h2>
-    <p class="sec-meta">Step 09 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#expansions">link to this section</a></p>
+    <p class="sec-meta">Step 09 &middot; <span class="badge badge-yellow">In part older</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#expansions">link to this section</a></p>
     <p class="caveat">Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion cannot be sized. Disease thresholds: docs/results/structural-and-repeats.md.</p>
-    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-state">Complete</span></span></div>
+    <div class="stale">In part from an earlier run: cpic/S_phenotypes.tsv (2019-06-01 12:30 UTC), step 27 was not run</div>
+    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-yellow">In part older</span></span></div>
     <div class="stat"><span class="label">Stranger grades</span><span class="value"><span class="badge badge-yellow">older than ExpansionHunter&#x27;s result: rerun step 9b</span></span></div>
     <div class="stat"><span class="label">CFTR intron 9 (legacy IVS8) TG and poly-T tract</span><span class="value"><span class="badge badge-yellow">TG12-5T/TG12-5T</span></span></div>
     <p class="note">5T: 2 copys with the 5T poly-T tract, TG12 on the 5T copies. 5T lowers the splicing of exon 10 and is a variable-penetrance allele: with TG12 or TG13 on the same copy it more often causes CBAVD or another CFTR-related disorder when the other copy carries a CF-causing variant. R117H was not read (no step 42 traits row for rs78655421 was called), so whether it sits on the 5T copy is not known. (Deignan et al. 2020, PMID 32404922)</p>
@@ -518,8 +523,9 @@
   <section class="sec full-width" id="carrier-list">
   <div class="card full-width">
     <h2>Carrier List (this sample)</h2>
-    <p class="sec-meta">Step 06 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#carrier-list">link to this section</a></p>
+    <p class="sec-meta">Step 06 &middot; <span class="badge badge-yellow">In part older</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#carrier-list">link to this section</a></p>
     <p class="caveat">Carrier list: the ClinVar P/LP hits of this sample in the genes of assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no partner needed. In an autosomal recessive gene, a carrier of one change is usually healthy; a child is at risk when both partners carry a disease-causing change for the same condition (step 39). In an X-linked gene, a woman with one changed copy passes it to each child with a 1 in 2 chance: a son who inherits it can be affected whatever her partner carries, and the risk for a daughter also depends on the X she gets from her father. Some women with one changed copy have signs themselves, so a clinician should review it. A hypomorph or pseudodeficiency allele is set aside. No finding does not rule out being a carrier: a variant not classified P/LP in ClinVar is not listed, and copy-number or repeat changes (such as one SMN1 copy, an alpha-globin deletion or an FMR1 expansion) need their own sections or a clinical test.</p>
+    <div class="stale">In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1); cnvpytor/S_cnvs.txt (2019-06-01 12:30 UTC), step 18 was skipped (opt-in)</div>
     <p>Carrier list (3292 genes): 0 finding(s), 8 requiring confirmation, 1 set aside</p>
     <p>MUTYH (MUTYH-related polyposis; AR): chr1:45331556 C&gt;T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA</p>
     <p>HFE (Symptomatic form of HFE-related hemochromatosis; AR): chr6:26092913 G&gt;A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA</p>
@@ -969,7 +975,7 @@
       <li><strong>ATP1B1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>ATP6V0E2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>ATPAF2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>ATXN1</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>ATXN1</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>ATXN7L3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>AXIN1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>B3GAT3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -997,13 +1003,13 @@
       <li><strong>BPY2B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BPY2C</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BRAF</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>BRCA1</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#clinical-filter">Clinical variant filter</a></li>
+      <li><strong>BRCA1</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#clinical-filter">Clinical variant filter (in part older)</a></li>
       <li><strong>BRWD1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BSG</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BTBD10</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BTBD6</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BTBD7</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>BTD</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#clinical-filter">Clinical variant filter</a></li>
+      <li><strong>BTD</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#clinical-filter">Clinical variant filter (in part older)</a></li>
       <li><strong>BTRC</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>BZW1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>C11ORF58</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1018,7 +1024,7 @@
       <li><strong>C4A</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>C4B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>C4B_2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>C9ORF72</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>C9ORF72</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>CA5A</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>CALM1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>CALR3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1096,10 +1102,10 @@
       <li><strong>CFHR3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>CFHR4</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>CFL1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>CFTR</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>CFTR</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>CFTR_DEL</strong>: <a href="#paralogs">SMN1/SMN2 copy number (Parascopy, short reads)</a></li>
-      <li><strong>CFTR_T</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
-      <li><strong>CFTR_TG</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>CFTR_T</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
+      <li><strong>CFTR_TG</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>CGB1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>CGB2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>CGB3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1282,7 +1288,7 @@
       <li><strong>DLST</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>DMAC1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>DMBT1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>DMPK</strong>: <a href="#callability">Gene callability (mosdepth)</a>, <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>DMPK</strong>: <a href="#callability">Gene callability (mosdepth)</a>, <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>DMRTC1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>DMRTC1B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>DNAH11</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1450,7 +1456,7 @@
       <li><strong>FLT1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>FLT4</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>FMN2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>FMR1</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>FMR1</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>FNBP1L</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>FOLH1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>FOSL1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1523,11 +1529,11 @@
       <li><strong>GH2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>GIPC3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>GJA1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>GJB2</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a></li>
+      <li><strong>GJB2</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a></li>
       <li><strong>GJB6</strong>: <a href="#paralogs">SMN1/SMN2 copy number (Parascopy, short reads)</a></li>
       <li><strong>GK</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>GK3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>GLA</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#clinical-filter">Clinical variant filter</a></li>
+      <li><strong>GLA</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#clinical-filter">Clinical variant filter (in part older)</a></li>
       <li><strong>GLG1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>GLUD1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>GLYATL1B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1629,7 +1635,7 @@
       <li><strong>H4C15</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HAUS6</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HAVCR1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>HBA1</strong>: <a href="#callability">Gene callability (mosdepth)</a>, <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a></li>
+      <li><strong>HBA1</strong>: <a href="#callability">Gene callability (mosdepth)</a>, <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a></li>
       <li><strong>HBA2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HBG1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HBG2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1641,7 +1647,7 @@
       <li><strong>HEMK2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HERC2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HES7</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>HFE</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#clinical-filter">Clinical variant filter</a> (2)</li>
+      <li><strong>HFE</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#clinical-filter">Clinical variant filter (in part older)</a> (2)</li>
       <li><strong>HIC2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HIGD1A</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HLA-A</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1691,7 +1697,7 @@
       <li><strong>HTN1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HTN3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HTR7</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>HTT</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>HTT</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>HYAL1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>HYDIN</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>ICE2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1944,7 +1950,7 @@
       <li><strong>MS4A6E</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MSANTD2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MSANTD3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>MSH2</strong>: <a href="#clinical-filter">Clinical variant filter</a></li>
+      <li><strong>MSH2</strong>: <a href="#clinical-filter">Clinical variant filter (in part older)</a></li>
       <li><strong>MSN</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MST1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MSTO1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -1964,10 +1970,10 @@
       <li><strong>MUC5AC</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MUC5B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MUSK</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>MUTYH</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#clinical-filter">Clinical variant filter</a> (2)</li>
+      <li><strong>MUTYH</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#clinical-filter">Clinical variant filter (in part older)</a> (2)</li>
       <li><strong>MXRA5</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MXRA7</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>MYBPC3</strong>: <a href="#clinical-filter">Clinical variant filter</a></li>
+      <li><strong>MYBPC3</strong>: <a href="#clinical-filter">Clinical variant filter (in part older)</a></li>
       <li><strong>MYLK</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MYO9B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>MYOT</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -2559,7 +2565,7 @@
       <li><strong>SLC6A14</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SLC6A18</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SLC6A3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>SLC6A4</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter)</a></li>
+      <li><strong>SLC6A4</strong>: <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a></li>
       <li><strong>SLC71A2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SLC7A5</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SLC9B1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -2575,7 +2581,7 @@
       <li><strong>SMIM10L3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SMIM15</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SMIM34</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>SMN1</strong>: <a href="#callability">Gene callability (mosdepth)</a>, <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#paralogs">Paralog genes (Paraphase, PacBio HiFi)</a></li>
+      <li><strong>SMN1</strong>: <a href="#callability">Gene callability (mosdepth)</a>, <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list (in part older)</a>, <a href="#paralogs">Paralog genes (Paraphase, PacBio HiFi)</a></li>
       <li><strong>SMN2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SMOC2</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>SMPD4</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
@@ -2877,7 +2883,7 @@
       <li><strong>UBQLN4</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>UBTFL1</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>UBXN2B</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
-      <li><strong>UGT1A1</strong>: <a href="#cyp2d6">pypgx</a>, <a href="#expansions">Repeat expansions (ExpansionHunter)</a> (2)</li>
+      <li><strong>UGT1A1</strong>: <a href="#cyp2d6">pypgx</a>, <a href="#expansions">Repeat expansions (ExpansionHunter) (in part older)</a> (2)</li>
       <li><strong>UGT1A3</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>UGT1A4</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>
       <li><strong>UGT1A6</strong>: <a href="#callability">Gene callability (mosdepth)</a></li>

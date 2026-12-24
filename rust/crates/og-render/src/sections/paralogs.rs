@@ -190,16 +190,6 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     Ok(w)
 }
 
-/// The Status badge of a section that ran: Complete, or Stale for a result
-/// from an earlier run.
-pub fn done_badge(sec: &Section<'_>) -> Inline {
-    if sec.state == State::Stale {
-        Inline::Badge("Stale".to_owned(), Colour::Yellow)
-    } else {
-        Inline::Badge("Complete".to_owned(), Colour::State)
-    }
-}
-
 /// Whether a card shows its own lines: the step ran, or its state is one no
 /// collector writes.
 pub fn shows_body(sec: &Section<'_>) -> bool {
@@ -211,7 +201,7 @@ pub fn shows_body(sec: &Section<'_>) -> bool {
 
 /// Paraphase's card.
 fn paraphase_card(d: &Section<'_>) -> Result<Card, Malformed> {
-    let mut body = vec![Line::Stat("Status".to_owned(), done_badge(d))];
+    let mut body = vec![Line::Stat("Status".to_owned(), d.done())];
     let mut caveats = Vec::new();
     if shows_body(d) {
         let path = format!("{PATH}.genes[]");
@@ -271,7 +261,7 @@ fn paraphase_card(d: &Section<'_>) -> Result<Card, Malformed> {
 
 /// Parascopy's card.
 fn parascopy_card(d: &Section<'_>) -> Result<Card, Malformed> {
-    let mut body = vec![Line::Stat("Status".to_owned(), done_badge(d))];
+    let mut body = vec![Line::Stat("Status".to_owned(), d.done())];
     let mut caveats = Vec::new();
     if shows_body(d) {
         let (lines, loci_caveats) = parascopy::html_lines(d)?;

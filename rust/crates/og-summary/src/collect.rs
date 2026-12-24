@@ -38,6 +38,7 @@ pub mod group_b;
 pub mod group_c;
 pub mod kept;
 pub mod model;
+pub mod older;
 pub mod pgx;
 pub mod phase;
 pub mod post;
@@ -370,6 +371,7 @@ pub fn read_a(input: &Input, folder: &Folder) -> Vec<Section> {
         .zip(reads)
         .map(|(spec, r): (&Spec, _)| Section::new(*spec, r, folder.run.as_ref()))
         .collect();
+    older::mark(&mut sections, input, folder);
     let declared_sex = declared(input, folder, qc_declared(&sections));
     without_y(&mut sections, declared_sex.as_deref(), input);
     sections
@@ -476,7 +478,7 @@ pub fn declared(input: &Input, folder: &Folder, qc: Option<&str>) -> Option<Stri
 /// Reads the sections of group c, in [`group_c::GROUP_C`] order.
 pub fn read_c(input: &Input, folder: &Folder) -> Vec<Section> {
     let c = ctx_c(input, folder);
-    group_c::read_all(&c)
+    let mut sections: Vec<Section> = group_c::read_all(&c)
         .into_iter()
         .zip(group_c::GROUP_C.iter())
         .map(|(r, spec)| {
@@ -486,7 +488,9 @@ pub fn read_c(input: &Input, folder: &Folder) -> Vec<Section> {
             });
             Section::new(*spec, r, folder.run.as_ref())
         })
-        .collect()
+        .collect();
+    older::mark(&mut sections, input, folder);
+    sections
 }
 
 /// The parts of the post pass that change group c's sections: the repeat

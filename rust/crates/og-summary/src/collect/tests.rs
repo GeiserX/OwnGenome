@@ -800,6 +800,7 @@ fn stale_sample_qc_does_not_supply_declared_sex() {
         source: None,
         file_date: None,
         note: None,
+        older_files: Vec::new(),
         data: Some(Data::SampleQc(SampleQc {
             rows,
             karyotype: None,

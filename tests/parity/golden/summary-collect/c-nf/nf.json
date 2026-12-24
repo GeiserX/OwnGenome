@@ -414,7 +414,15 @@
    "state": "ok",
    "source": "annotsv/S_sv_class4_5_checked.tsv",
    "file_date": "2021-03-04 05:06 UTC",
-   "note": null,
+   "note": "In part from an earlier run: sv_merged/S_sv_consensus.vcf.gz (2019-06-01 12:30 UTC), step 22 was failed (exit 1)",
+   "older_files": [
+    {
+     "file": "sv_merged/S_sv_consensus.vcf.gz",
+     "date": "2019-06-01 12:30 UTC",
+     "step": "22",
+     "result": "failed (exit 1)"
+    }
+   ],
    "data": {
     "count": null,
     "rows": [],
