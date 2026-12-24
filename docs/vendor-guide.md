@@ -178,10 +178,11 @@ REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see 00-reference-setup.
 docker run --rm \
   -v ${GENOME_DIR}:/genome \
   "${SAMTOOLS_IMAGE}" \
-  samtools view -b \
-    -T "/genome/${REF_FASTA}" \
-    -o /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam \
-    /genome/${SAMPLE}/aligned/${SAMPLE}.cram
+  bash -c "samtools view -b \
+    -T '/genome/${REF_FASTA}' \
+    -o /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.new.bam \
+    /genome/${SAMPLE}/aligned/${SAMPLE}.cram &&
+    mv -f /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.new.bam /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 
 # Index the BAM
 docker run --rm \
