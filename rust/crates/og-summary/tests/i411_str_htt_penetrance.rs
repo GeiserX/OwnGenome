@@ -1085,3 +1085,117 @@ fn jph3_29_to_39_reads_as_a_range_of_unknown_meaning() {
         }
     }
 }
+
+/// One record of a tract that ExpansionHunter's bundled catalog (`bundled`)
+/// counts in part, or as the STRchive catalog counts it. RU and REF are what
+/// ExpansionHunter writes for each. The counts are invented.
+fn tract(locus: &str, bundled: bool, cn: &str, st: &str) -> String {
+    let (ru, reference) = match (locus, bundled) {
+        ("PABPN1", true) => ("GCG", 6),
+        ("PABPN1", false) => ("GCN", 10),
+        ("ATXN3", true) => ("GCT", 11),
+        ("ATXN3", false) => ("CTG", 14),
+        _ => panic!("{locus}"),
+    };
+    let (a, b) = cn.split_once('/').unwrap();
+    let ci = format!("{a}-{a}/{b}-{b}");
+    rec(locus, SPAN2, cn, &ci, ["12/12", "0/0", "0/0"], st)
+        .replace("REPID=", &format!("RU={ru};REF={reference};REPID="))
+}
+
+/// PABPN1 is (GCG)6(GCA)3GCG on GRCh38, 10 units, and the thresholds count
+/// all of them. The bundled catalog counts the 6 GCG alone. Some people with
+/// oculopharyngeal muscular dystrophy have (GCG)6 and an insertion after it
+/// (PMID 16619122), so a count of 6 is not graded. The 4 other units are added
+/// to the rest: (GCG)7 is the allele now called 11, and (GCG)8 to 13 the
+/// dominant range (Brais et al. 1998, PMID 9462747).
+#[test]
+fn a_pabpn1_count_of_the_gcg_part_alone_never_reads_as_normal() {
+    let (usual, whole) = ("6/6", "10/10");
+    let sec = section(
+        "pabpn1-part-6",
+        &tract("PABPN1", true, usual, "normal"),
+        Some(ASSETS),
+        None,
+    );
+    let ls = named_loci(&sec);
+    let row = locus(&ls, "PABPN1");
+    assert_eq!(text(at(row, &["clinical_status"])), "not_graded");
+    for k in ["status", "normal_max", "pathologic_min"] {
+        assert_eq!(text(at(row, &[k])), "", "{k}");
+    }
+    let why = text(at(&sec, &["data", "not_graded", "PABPN1"]));
+    assert_eq!(why, text(at(row, &["clinical_note"])));
+    for part in ["6 of its 10 units", "--strchive-data"] {
+        assert!(why.contains(part), "{why}");
+    }
+    for (cn, want) in [
+        ("6/7", "review"),
+        ("6/8", "action"),
+        ("6/11", "action"),
+        ("6/13", "action"),
+    ] {
+        let tag = format!("pabpn1-part-{}", cn.replace('/', "-"));
+        let ls = loci(&tag, &tract("PABPN1", true, cn, "normal"));
+        let row = locus(&ls, "PABPN1");
+        assert_eq!(text(at(row, &["clinical_status"])), want, "{cn}");
+        assert_eq!(text(at(row, &["status"])), "", "{cn}");
+        let note = text(at(row, &["clinical_note"]));
+        for part in ["last 4 units", "clinical test"] {
+            assert!(note.contains(part), "{cn}: {note}");
+        }
+    }
+    // Control: all 10 units counted.
+    let ls = loci("pabpn1-whole", &tract("PABPN1", false, whole, "normal"));
+    let row = locus(&ls, "PABPN1");
+    assert_eq!(text(at(row, &["status"])), "normal");
+    assert!(get(row, "clinical_status").is_none(), "{row:?}");
+}
+
+/// The ATXN3 tract starts CAG CAG CAA, and the bundled catalog leaves those 3
+/// units out, while the published ranges count them. They are added, so a
+/// count of 42 is graded as 45, and 57 as 60.
+#[test]
+fn an_atxn3_count_without_its_first_units_is_graded_with_them() {
+    for (n, bundled, want) in [
+        (41, true, ""),
+        (42, true, "review"),
+        (44, true, "review"),
+        (45, true, "review"),
+        (56, true, "review"),
+        (57, true, "action"),
+        (60, true, "action"),
+        // Control: the whole tract counted.
+        (42, false, ""),
+        (44, false, ""),
+        (57, false, "review"),
+    ] {
+        let row = tract(
+            "ATXN3",
+            bundled,
+            &format!("20/{n}"),
+            if n > 44 {
+                "normal,pre_mutation"
+            } else {
+                "normal"
+            },
+        );
+        let ls = loci(&format!("atxn3-part-{n}-{bundled}"), &row);
+        let row = locus(&ls, "ATXN3");
+        let status = get(row, "clinical_status").map_or("", text);
+        assert_eq!(status, want, "{n} {bundled}: {row:?}");
+        let note = get(row, "clinical_note").map_or("", text);
+        if want == "action" {
+            let whole = n + 3;
+            assert!(
+                note.contains(&format!("interval {whole}–{whole}")),
+                "{note}"
+            );
+        }
+        assert_eq!(
+            note.contains("first 3 units"),
+            bundled && !want.is_empty(),
+            "{n} {bundled}: {note}"
+        );
+    }
+}
