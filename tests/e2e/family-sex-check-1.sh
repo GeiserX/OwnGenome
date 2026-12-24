@@ -162,9 +162,9 @@ nf_family() {  # nf_family NAME [ARG...]: a run with pedigree NAME, every run in
   grep -vE 'Pulling|Waiting|Verifying|Download complete|Pull complete|Already exists' "${dir}/run.log" | tail -n 40
 }
 C_WANT="XY1=ok XY2=ok XX1=ok XX2=ok"
-# cached PROCESS: whether the last run took the process from the cache
+# cached PROCESS: whether the last run took the process from the cache. PROCESS is the whole name: GLNEXUS is not GLNEXUS_VCF
 # shellcheck disable=SC2329  # check runs it
-cached() { awk -F'\t' -v p="$1" 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["name"] ~ p {n++; if ($c["status"] != "CACHED") bad = 1} END {exit !(n && !bad)}' "${CASE_TMP}/nf/trace.tsv"; }
+cached() { awk -F'\t' -v p="$1" 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["name"] ~ ("(^|:)" p "( |$)") {n++; if ($c["status"] != "CACHED") bad = 1} END {exit !(n && !bad)}' "${CASE_TMP}/nf/trace.tsv"; }
 trace=(-with-trace "${CASE_TMP}/nf/trace.tsv")
 rows() { cut -f1-3 "$1" 2>/dev/null; }   # the table without its run
 nf_family c "${trace[@]}"
@@ -175,7 +175,7 @@ check_eq "pipeline, C: the page" "$(page "$OUT")" passed
 
 rm -f "${CASE_TMP}/nf/trace.tsv"; nf_family c -resume "${trace[@]}"
 check_eq "pipeline, C again with -resume: exit" "$RC" 0
-for p in GLNEXUS FAMILY_CHECK FAMILY_PREPARE; do check "pipeline, C again: ${p} comes from the cache" cached "$p"; done
+for p in GLNEXUS GLNEXUS_VCF FAMILY_CHECK FAMILY_CHECK_VERDICT FAMILY_PREPARE; do check "pipeline, C again: ${p} comes from the cache" cached "$p"; done
 check "pipeline, C again: the verdict still belongs to the run" one_run "$OUT"
 check_eq "pipeline, C again: the page" "$(page "$OUT")" passed
 

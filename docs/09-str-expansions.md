@@ -57,13 +57,13 @@ The report shows no count at these loci. A wrong count helps nobody, and a true 
 - **C9ORF72 is about 8 repeats too high.** Healthy genomes read 10 where the usual count is 2. A true count of 12 to 19 can read as uncertain.
 - **JPH3 is about 3 repeats too high.** A true count of 26 to 28 can read as above normal.
 
-A normal result at these loci does not rule out an expansion. With symptoms or a family history, ask for a clinical test. They keep their grade, because a hold would also hide a true expansion, and this fault gave no wrong grade in the seven genomes or the simulated carriers.
+A normal result at these loci does not rule out an expansion. With symptoms or a family history, ask for a clinical test. They keep their grade, because a hold would also hide a true expansion, and this fault gave no wrong grade in the seven genomes. It can still hide an expansion: in a second simulation, 1 of 102 THAP11 carriers read as sized and normal (29/30 where one copy had 46).
 
 **Not sized is not normal.** Some repeats of a disease size are longer than a short read, so ExpansionHunter cannot measure them. The report then says "not sized".
 
 **This step does not find the FGF14 expansion (SCA27B).** It found none of our 132 simulated carriers. If SCA27B is a question for you, ask for a clinical or a long-read test of FGF14, whatever this report says.
 
-These are the simulated carriers that the report called "not sized". Every other carrier at a graded locus was found, and none read as sized and normal.
+These are the simulated carriers that the report called "not sized". Every other one of these 132 carriers at a graded locus was found.
 
 | Locus | Just past the disease threshold (120 carriers) | About a quarter past it (12 carriers) |
 |---|---|---|
