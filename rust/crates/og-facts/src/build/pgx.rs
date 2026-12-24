@@ -358,7 +358,7 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         let mut note_limits = |limits: &mut Vec<Value>, drug: &str, notes: &[&str]| {
             for n in notes {
                 if noted.insert((drug.to_owned(), (*n).to_owned())) {
-                    limits.push(s(&clean_text(&format!("{drug}: PharmCAT note: {n}"))));
+                    limits.extend(note_entries(drug, n).iter().map(|t| s(&clean_text(t))));
                 }
             }
         };
@@ -444,10 +444,12 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                     _ => continue,
                 };
                 let drug = g.drug.to_lowercase();
-                if drug_ok(&drug) && omitted.insert((drug, src)) {
+                if drug_ok(&drug) && omitted.insert((drug.clone(), src)) {
                     let note = og_pgx::guidance::varying_guidance_note(g);
                     ctx.warn(format!("{gene}: {note}"));
                     guidance_limits.push(s(&note));
+                    let notes = og_pgx::guidance::drug_notes(entries, &g.drug);
+                    note_limits(&mut guidance_limits, &drug, &notes);
                 }
             }
         }
@@ -621,4 +623,29 @@ fn agreed_consensus<'a>(cyp: Option<&'a Value>, status: &str, diplotype: &str) -
 /// copy as `*36x2+*10` and the other as `*36+*36+*10` (step 36's rule).
 fn same_cyp2d6(a: &str, b: &str) -> bool {
     og_steps::pgx_rules::same_diplotype(a, b)
+}
+
+/// PharmCAT's note on `drug` as limitation texts. The importer takes at most
+/// [`MAX_TEXT`] characters in each, so a longer note is split between words
+/// into numbered parts, and none of it is lost.
+fn note_entries(drug: &str, note: &str) -> Vec<String> {
+    let whole = format!("{drug}: PharmCAT note: {note}");
+    if whole.chars().count() <= MAX_TEXT {
+        return vec![whole];
+    }
+    let label = |i: usize, n: usize| format!("{drug}: PharmCAT note (part {i} of {n}): ");
+    let room = MAX_TEXT - label(999, 999).chars().count();
+    let (mut parts, mut rest) = (Vec::new(), note.trim());
+    while let Some((end, _)) = rest.char_indices().nth(room) {
+        let cut = rest[..end].rfind(' ').filter(|i| *i > 0).unwrap_or(end);
+        parts.push(rest[..cut].trim_end());
+        rest = rest[cut..].trim_start();
+    }
+    parts.push(rest);
+    let n = parts.len();
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("{}{p}", label(i + 1, n)))
+        .collect()
 }

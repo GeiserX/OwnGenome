@@ -315,13 +315,23 @@ fn smn1_and_cyp21a2_need_a_usable_call_from_step_35_or_35b() {
                       {"region": "rccx", "gene": "CYP21A2 (RCCX)", "status": "no call"}]}"#,
     );
     assert_eq!(has(&[paralogs]), [false, true]);
-    // SMN2 alone is not SMN1; the RCCX region called covers CYP21A2.
-    let paralogs = section(
-        "paralogs",
-        r#"{"genes": [{"region": "smn1", "gene": "SMN2", "status": "called"},
-                      {"region": "rccx", "gene": "CYP21A2 (RCCX)", "status": "called"}]}"#,
-    );
-    assert_eq!(has(&[paralogs]), [true, false]);
+    // SMN2 alone is not SMN1. The RCCX region covers CYP21A2 only when the row
+    // names the alleles, not with a copy number alone.
+    let module = "RCCX module copies (each carries CYP21A2 or its pseudogene CYP21A1P)";
+    for (detail, cyp_missing) in [
+        (module.to_owned(), true),
+        (format!("{module}; CYP21A2 alleles: WT / WT"), false),
+    ] {
+        let paralogs = section(
+            "paralogs",
+            &format!(
+                r#"{{"genes": [{{"region": "smn1", "gene": "SMN2", "status": "called"}},
+                    {{"region": "rccx", "gene": "CYP21A2 (RCCX)", "copy_number": "4",
+                      "status": "called", "detail": "{detail}"}}]}}"#
+            ),
+        );
+        assert_eq!(has(&[paralogs]), [true, cyp_missing], "{detail}");
+    }
 }
 
 #[test]

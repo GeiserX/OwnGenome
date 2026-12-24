@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Steps 38 and 39 write one folder per family, and the runs of two members can reach them at the same moment. Both steps
 # take one lock for that folder: the second waits, so no run's files are mixed with or replaced by the other's.
-# The lock goes when the step ends, fails or is stopped, and one left by a killed step does not block the next.
+# The lock goes when the step has ended, failed or was stopped, but never before its container has ended. One left by a
+# killed step does not block the next, and only one of the runs that find it takes it over.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=variant-pair-fixture.bash
@@ -88,19 +89,128 @@ if grep -q old_dad "${CASE_WORK}/couple.pedigree"; then fail 'step 39 screened w
 grep -q old_dad "${F}/pedigree.tsv" || fail 'step 38 did not run with its own pedigree'
 no_lock 'step 39'
 
-# --- A stopped step releases the lock; one left by a killed step is taken over --------------
-for sig in TERM KILL; do
-  start "$sig" never 39-couple.sh "$FAMS"
-  [ -d "$LOCK" ] || fail 'step 39 runs without the lock'
-  kill -s "$sig" "$PID"
-  ended "$sig" $((128 + $(kill -l "$sig")))
+# --- The lock stays while a container still writes ------------------------------------------
+# The engine: the fake one, which also lists the containers that still run with a label. A container is its hook's
+# process, so it outlives a step that is killed.
+mkdir "${CASE_WORK}/containers"
+cat > "${CASE_WORK}/engine" <<'ENGINE'
+#!/usr/bin/env bash
+C="${CASE_WORK:?}/containers"
+if [ "${1:-}" = ps ]; then
+  [ ! -e "${CASE_WORK}/no-answer" ] || exit 1
+  for f in "$C"/*; do
+    [ -e "$f" ] && kill -0 "${f##*/}" 2>/dev/null && [[ " $* " == *" label=$(cat "$f") "* ]] && echo "box${f##*/}"
+  done
+  exit 0
+fi
+while [ "${1:-}" = run ] && read -r label; do printf '%s\n' "$label" > "${C}/$$"; break; done < <(printf '%s\n' "$@" | grep -A1 -x -e --label | tail -n 1)
+exec docker "$@"
+ENGINE
+chmod +x "${CASE_WORK}/engine"
+export CONTAINER_ENGINE="${CASE_WORK}/engine"
+until_line() {  # until_line NAME REGEX: wait until the output of NAME has the line
+  for ((i = 0; i < 600; i++)); do ! grep -qsE -- "$2" "${CASE_WORK}/$1.out" || return 0; sleep 0.1; done
+  cat "${CASE_WORK}/$1.out"; fail "$1 never said: $2"
+}
+for step in "39-couple.sh 0" "38-family.sh 33"; do
+  read -r script end <<< "$step"
+  # TERM to the step's shell alone: the step waits for its container, and the next run for the step.
+  start "TERM-${script}" never "$script" "$FAMS"
+  first=$PID
+  kill -s TERM "$first"
+  RUN=next "${SCRIPTS}/${script}" family_b "$FAMS" > "${CASE_WORK}/next.out" 2>&1 &
+  next=$!
+  until_line next 'Waiting for .*family_b'
+  kill -0 "$first" 2>/dev/null || fail "${script} ended before its container"
+  [ "$(cat "${LOCK}/pid")" = "$first" ] || fail "${script} gave its lock away while its container wrote"
   : > "${CASE_WORK}/never.in"   # its tool ends
-  [ "$sig" = KILL ] || no_lock 'a stopped step'
-  RUN=after run_expect 0 "after-${sig}" "${SCRIPTS}/39-couple.sh" family_b "$FAMS"
-  no_lock "the step after ${sig}"
+  PID=$first; ended "TERM-${script}" 143
+  PID=$next; ended next "$end"
+  no_lock "a stopped ${script}"
+  rm -f "${CASE_WORK}/never.in"
+
+  # KILL: the step is gone and its container still writes, so the next run stops and names the container.
+  start "KILL-${script}" never "$script" "$FAMS"
+  kill -s KILL "$PID"
+  ended "KILL-${script}" 137
+  RUN=refused run_expect 1 "refused-${script}" "${SCRIPTS}/${script}" family_b "$FAMS"
+  output_has "refused-${script}" 'its container still runs and writes results'
+  output_has "refused-${script}" "stop it with: ${CONTAINER_ENGINE} stop box[0-9]+\$"
+  [ "$(cat "${LOCK}/pid")" = "$PID" ] || fail "the lock of the killed ${script} is gone"
+  : > "${CASE_WORK}/no-answer"
+  RUN=refused run_expect 1 "unknown-${script}" "${SCRIPTS}/${script}" family_b "$FAMS"
+  output_has "unknown-${script}" 'does not say whether its container still runs'
+  rm "${CASE_WORK}/no-answer"
+  : > "${CASE_WORK}/never.in"
+  for f in "${CASE_WORK}"/containers/*; do while kill -0 "${f##*/}" 2>/dev/null; do sleep 0.1; done; done
+  RUN=after run_expect "$end" "after-${script}" "${SCRIPTS}/${script}" family_b "$FAMS"
+  output_has "after-${script}" 'Removing stale lock .*family_b'
+  no_lock "the ${script} after the killed one"
   rm -f "${CASE_WORK}/never.in"
 done
-output_has after-KILL 'Removing stale lock .*family_b'
+
+# --- The lock helper ------------------------------------------------------------------------
+lib() { SAMPLE='' bash -c 'set -euo pipefail; . "${SCRIPTS_DIR:?}/lib/common.sh"; '"$1" lib "${@:2}"; }
+export SCRIPTS_DIR=$SCRIPTS
+# dead_lock: the lock of a run that is gone
+dead_lock() { rm -rf "$LOCK"; mkdir "$LOCK"; (exit 0) & wait $!; echo $! > "${LOCK}/pid"; echo long-ago > "${LOCK}/start"; }
+# A container that a client still starts is not listed yet: the client's own command line names the lock.
+dead_lock
+label="org.owngenome.lock=$(cd "$GENOME_DIR" && pwd -P)/${LOCK##*/}"
+bash -c '/bin/sleep 60; :' docker run --rm --label "$label" some/image:1 &
+client=$!
+# shellcheck disable=SC2016  # the inner bash expands it
+run_expect 1 starting lib 'CONTAINER_LOCK=$1; lock_acquire "$1"' "$LOCK"
+output_has starting "stop it with: kill ${client}\$"
+kill "$client"; wait "$client" || true
+
+# Three runs find one dead lock. The first to rename it waits until a second one wants to as well, and that one until a
+# run holds the lock: with nothing between the judgement and the rename, it would take the new lock away.
+mkdir "${CASE_WORK}/bin"
+cat > "${CASE_WORK}/bin/mv" <<'MV'
+#!/usr/bin/env bash
+case "${2:-}" in
+  *.og-family-lock.*.stale.*)
+    if mkdir "${CASE_WORK:?}/mv-1" 2>/dev/null; then want=mv-2; else mkdir -p "${CASE_WORK}/mv-2"; want=holder; fi
+    for ((i = 0; i < 10; i++)); do [ ! -d "${CASE_WORK}/${want}" ] || break; /bin/sleep 0.05; done ;;
+esac
+exec /bin/mv "$@"
+MV
+chmod +x "${CASE_WORK}/bin/mv"
+for round in 1 2 3; do
+  dead_lock
+  rm -rf "${CASE_WORK}/mv-1" "${CASE_WORK}/mv-2"
+  pids=()
+  for w in 1 2 3; do
+    # shellcheck disable=SC2016  # the inner bash expands it
+    PATH="${CASE_WORK}/bin:${PATH}" lib 'lock_acquire "$1"
+      mkdir "${CASE_WORK}/holder" || { echo "TWO HOLDERS"; exit 9; }
+      /bin/sleep 0.6; rmdir "${CASE_WORK}/holder"; lock_release "$1"' "$LOCK" > "${CASE_WORK}/w${w}.out" 2>&1 &
+    pids+=($!)
+  done
+  for w in 1 2 3; do
+    wait "${pids[w - 1]}" || { cat "${CASE_WORK}"/w?.out; fail "round ${round}: waiter ${w} of one dead lock failed: two held it, or it gave up"; }
+  done
+  [ "$(cat "${CASE_WORK}"/w?.out | grep -c 'Removing stale lock')" -eq 1 ] || fail "round ${round}: the dead lock was not removed once"
+  no_lock "round ${round}"
+  [ ! -e "${LOCK}.takeover" ] || fail "round ${round}: the takeover folder stays"
+done
+
+# A run killed while it took a lock over: the next ones stop, and say what to remove.
+dead_lock
+mkdir "${LOCK}.takeover"
+# shellcheck disable=SC2016  # the inner bash expands it
+run_expect 1 crashed lib 'lock_acquire "$1"' "$LOCK"
+output_has crashed "remove it with: rmdir \"${LOCK}.takeover\""
+[ -d "$LOCK" ] && [ -d "${LOCK}.takeover" ] || fail 'a second run went on with a takeover that another began'
+rmdir "${LOCK}.takeover"
+
+# lock_release removes this run's lock, also from a subshell and before its process number is there, and no other's.
+# shellcheck disable=SC2016  # the inner bash expands it
+run_expect 0 release lib 'lock_acquire "$1"; (lock_release "$1"); [ ! -e "$1" ]; mkdir "$1"; lock_release "$1"; [ ! -e "$1" ]
+  mkdir "$1"; echo 1 > "$1/pid"; lock_release "$1"; [ -e "$1/pid" ]' "$LOCK"
+rm -r "$LOCK"
+
 # A step stopped while it waits leaves the lock to the run that holds it.
 mkdir "$LOCK"; echo $$ > "${LOCK}/pid"
 "${SCRIPTS}/39-couple.sh" family_b "$FAMS" > "${CASE_WORK}/waiter.out" 2>&1 &

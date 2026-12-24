@@ -89,8 +89,13 @@ PED_STAGE=$(mktemp -d "${GENOME_DIR}/.og-couple.XXXXXX")
 trap 'rm -rf "$PED_STAGE"' EXIT
 # One run at a time writes the family's folder: step 38 takes the same lock.
 FAMILY_LOCK="${GENOME_DIR}/.og-family-lock.${FAMILY}"
+CONTAINER_LOCK=$FAMILY_LOCK
 lock_acquire "$FAMILY_LOCK"
 trap 'rm -rf "$PED_STAGE"; lock_release "$FAMILY_LOCK"' EXIT
+# bash runs these once the container it waits for has ended, so the lock stays while that container writes.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 PED_STAGE_C=$(cpath "$PED_STAGE") || exit 2
 PED_INPUT="${PED_STAGE}/input.tsv"
 cp -f "$PEDIGREE" "$PED_INPUT"

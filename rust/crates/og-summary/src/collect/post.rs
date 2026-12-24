@@ -604,7 +604,17 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
         out.push(SMN1_NOT_ASSESSED);
     }
     let parascopy_cyp = is(at(field("parascopy", "cyp21a2"), "status"), "called");
-    let paraphase_rccx = !called("rccx").is_empty();
+    // RCCX copies alone say nothing about the 30 kb deletion or a conversion:
+    // step 35b must also have named the CYP21A2 alleles
+    // (`og_steps::paraphase`, rccx_row).
+    let paraphase_rccx = match field("paralogs", "genes") {
+        Some(Value::Array(genes)) => genes.iter().any(|g| {
+            is(at(Some(g), "region"), "rccx")
+                && is(at(Some(g), "status"), "called")
+                && matches!(at(Some(g), "detail"), Some(Value::Str(d)) if d.contains("CYP21A2 alleles: "))
+        }),
+        _ => false,
+    };
     if !(parascopy_cyp || paraphase_rccx) {
         out.push(CYP21A2_NOT_ASSESSED);
     }

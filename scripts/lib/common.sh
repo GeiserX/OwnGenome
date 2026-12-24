@@ -211,6 +211,7 @@ fi
 #              as root (--user 0:0), also when the image names another user.
 #   --rw DIR   DIR (inside GENOME_DIR) is writable too, e.g. a shared index.
 # Everything after the opt-outs goes to `docker run` unchanged.
+# While a step holds CONTAINER_LOCK (below), each container also gets a label that names that lock.
 # When an unprivileged run fails and the sample directory holds a path the
 # caller does not own (versions before this library ran every container as
 # root), run_in says how to take the directory back.
@@ -235,6 +236,7 @@ run_in() {
     esac
   done
   local -a args=(run --rm)
+  if [ -n "${CONTAINER_LOCK:-}" ]; then args+=(--label "$(lock_label "$CONTAINER_LOCK")"); fi
   if $isolate; then args+=(--network none --hostname localhost); fi
   # --root is explicit: the container runs as root (--user 0:0) even when
   # the image names another user. It is for an image that has not been shown
@@ -880,14 +882,22 @@ install_vep_cache() {
 # lock_acquire DIR / lock_release DIR: a lock shared by concurrent runs. The
 # lock is a directory holding the owner's PID. It is stale when that PID is
 # gone (a killed run), or when it has no PID a minute after it was made (a run
-# killed between mkdir and writing the PID). A stale lock is renamed before it
-# is removed, so of two waiters that judged it stale only one takes it over.
+# killed between mkdir and writing the PID). A PID counts only with the start
+# time recorded beside it, since the system gives the PID of an ended process
+# to a new one.
+# Only the run that made DIR.takeover removes a stale lock, and it reads the
+# owner again first: another waiter may have taken the lock over since. A run
+# killed in that moment leaves DIR.takeover behind. No run removes it on its
+# own, which would be the same race again: the next ones stop and name it.
 # When the killed run's Nextflow still runs (run_nextflow records its process
 # group in the lock), the lock is not taken: the results would have two writers.
-# A PID counts only with the start time recorded beside it, since the system
-# gives the PID of an ended process to a new one.
+# A step whose lock guards what its containers write sets CONTAINER_LOCK=DIR
+# before lock_acquire: run_in then labels the containers with the lock. While
+# one of a killed run still runs the lock is not taken, and lock_release
+# leaves it when the step itself ends before its container.
+CONTAINER_LOCK=""
 lock_acquire() {
-  local lock=$1 pid start stale group
+  local lock=$1 owner pid group left tries=0
   until mkdir "$lock" 2>/dev/null; do
     if [ ! -d "$lock" ]; then
       # A holder can release the directory between mkdir and this check.
@@ -899,36 +909,78 @@ lock_acquire() {
         return 1
       fi
     fi
-    pid=$(cat "${lock}/pid" 2>/dev/null || true)
-    stale=false
-    if [ -n "$pid" ]; then
-      kill -0 "$pid" 2>/dev/null || stale=true
-      start=$(cat "${lock}/start" 2>/dev/null || true)
-      [ -z "$start" ] || [ "$start" = "$(process_start "$pid")" ] || stale=true
-    elif [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-      stale=true
+    owner=$(lock_owner "$lock")
+    pid=${owner%% *}
+    if ! lock_stale "$lock" "$owner"; then
+      tries=0
+      echo "  Waiting for ${lock} (held by process ${pid:-starting})..."
+      sleep 5
+      continue
     fi
-    if $stale && group=$(lock_nextflow_group "$lock"); then
+    if group=$(lock_nextflow_group "$lock"); then
       printf 'ERROR: An earlier run (process %s) was killed, but its Nextflow (process group %s) still runs and writes results.\n' "$pid" "$group" >&2
       printf '  Wait until it ends, or stop it with: kill -- -%s\n  Then run the same command again. The lock is %s.\n' "$group" "$lock" >&2
       return 1
     fi
-    if $stale; then
-      if mv "$lock" "${lock}.stale.$$" 2>/dev/null; then
+    if [ "$lock" = "${CONTAINER_LOCK:-}" ] && left=$(lock_containers "$lock"); then
+      printf 'ERROR: An earlier run (process %s) was killed, but %s\n  Then run the same command again. The lock is %s.\n' "$pid" "$left" "$lock" >&2
+      return 1
+    fi
+    if mkdir "${lock}.takeover" 2>/dev/null; then
+      if [ "$(lock_owner "$lock")" = "$owner" ] && lock_stale "$lock" "$owner" && mv "$lock" "${lock}.stale.$$" 2>/dev/null; then
         if [ -n "$pid" ]; then
           echo "  Removing stale lock ${lock} (process ${pid} is gone)."
         else
           echo "  Removing stale lock ${lock} (no owner after a minute)."
         fi
-        rm -rf "${lock}.stale.$$"
       fi
-      continue
+      rmdir "${lock}.takeover" 2>/dev/null || true
+      rm -rf "${lock}.stale.$$"
+    elif [ "$((tries += 1))" -gt 30 ]; then
+      printf 'ERROR: The stale lock %s cannot be removed: %s is there, or cannot be made.\n' "$lock" "${lock}.takeover" >&2
+      printf '  A run killed while it removed the lock leaves it. When no other run is active, remove it with: rmdir "%s"\n' "${lock}.takeover" >&2
+      return 1
+    else
+      sleep 1
     fi
-    echo "  Waiting for ${lock} (held by process ${pid:-starting})..."
-    sleep 5
   done
   process_start "$$" > "${lock}/start"
   echo "$$" > "${lock}/pid"
+}
+# lock_owner LOCK: "PID START" as the lock records them, each empty when it is not there.
+lock_owner() {
+  printf '%s %s\n' "$(cat "$1/pid" 2>/dev/null || true)" "$(cat "$1/start" 2>/dev/null || true)"
+}
+# lock_stale LOCK OWNER: true when OWNER (lock_owner's line) is gone.
+lock_stale() {
+  local pid=${2%% *} start=${2#* }
+  if [ -z "$pid" ]; then
+    [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]
+    return
+  fi
+  kill -0 "$pid" 2>/dev/null || return 0
+  [ -n "$start" ] && [ "$start" != "$(process_start "$pid")" ]
+}
+# lock_label LOCK: the label of the containers that write under LOCK, one name for the folder however it was reached.
+lock_label() {
+  printf 'org.owngenome.lock=%s/%s' "$(cd "${1%/*}" && pwd -P)" "${1##*/}"
+}
+# lock_containers LOCK: true while a container labelled with LOCK runs or starts, or the engine gives no answer; prints
+# which, and what to do. A client that still pulls the image has no container yet, so the clients are read first.
+lock_containers() {
+  local label ids client
+  label=$(lock_label "$1")
+  client=$(ps -A -ww -o pid= -o args= 2>/dev/null |
+    LABEL="--label ${label} " awk 'index($0 " ", ENVIRON["LABEL"]) && !pid { pid = $1 } END { print pid }') || client=""
+  if ! ids=$("$CONTAINER_ENGINE" ps --quiet --filter "label=${label}" 2>/dev/null); then
+    printf '%s does not say whether its container still runs.\n  Start %s again.' "$CONTAINER_ENGINE" "$CONTAINER_ENGINE"
+  elif [ -n "$ids" ]; then
+    printf 'its container still runs and writes results.\n  Wait until it ends, or stop it with: %s stop %s' "$CONTAINER_ENGINE" "${ids//$'\n'/ }"
+  elif [ -n "$client" ]; then
+    printf 'its container is still starting (process %s).\n  Wait until it ends, or stop it with: kill %s' "$client" "$client"
+  else
+    return 1
+  fi
 }
 # process_start PID: when the process started, as one word; nothing when it is gone.
 process_start() {
@@ -950,7 +1002,15 @@ lock_nextflow_group() {
   ! kill -0 "$group" 2>/dev/null || [ "$(process_start "$group")" = "$start" ] || return 1
   echo "$group"
 }
+# lock_release LOCK: remove it when it is this run's own, or has no PID yet.
 lock_release() {
+  local pid left
+  pid=$(cat "$1/pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && [ "$pid" != "$$" ]; then return 0; fi
+  if [ "$1" = "${CONTAINER_LOCK:-}" ] && [ -d "$1" ] && left=$(lock_containers "$1"); then
+    printf 'WARNING: This step ends, but %s\n  The lock %s stays, and the next run looks again.\n' "$left" "$1" >&2
+    return 0
+  fi
   rm -rf "$1"
 }
 
