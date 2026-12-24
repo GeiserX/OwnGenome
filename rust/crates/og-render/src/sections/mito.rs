@@ -1,5 +1,5 @@
-//! Mitochondrial variants (step 20): the Mutect2 chrM calls with the D-loop
-//! poly-C tracts, ClinVar and gnomAD on each call, the confirmed disease
+//! Mitochondrial variants (step 20): the Mutect2 chrM calls with the
+//! D-loop length-variable tracts, ClinVar and gnomAD on each call, the confirmed disease
 //! variants of assets/mito_confirmed.tsv, eKLIPse's large deletions and the
 //! mtDNA copies per cell.
 
@@ -114,7 +114,7 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     };
     let mut flags = Vec::new();
     if g("polyc")?.is_some_and(truthy) {
-        flags.push("poly-C tract");
+        flags.push("length-variable tract");
     }
     if g("origin_edge")?.is_some_and(truthy) {
         flags.push("origin edge");
@@ -215,17 +215,17 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             "sections.mito.data.polyc_tracts",
         )?
         .iter()
-        .map(|t| text_of(t, "a poly-C tract"))
+        .map(|t| text_of(t, "a length-variable tract"))
         .collect();
         lines.push(if has_substitution(pc)? {
             format!(
-                "Calls in the D-loop poly-C tracts ({}; length variants and substitutions, common and artefact-prone): {}",
+                "Calls in the D-loop length-variable tracts ({}; length variants and substitutions, common and artefact-prone): {}",
                 tracts?.join(", "),
                 pc.len()
             )
         } else {
             format!(
-                "Length heteroplasmy in the D-loop poly-C tracts ({}; common, usually technical): {}",
+                "Length heteroplasmy in the D-loop length-variable tracts ({}; common, usually technical): {}",
                 tracts?.join(", "),
                 pc.len()
             )
@@ -279,7 +279,7 @@ fn numt_text(n: &Value) -> Result<String, Malformed> {
     ))
 }
 
-/// One poly-C length heteroplasmy: `variant  AF af`.
+/// One length heteroplasmy in a length-variable tract: `variant  AF af`.
 fn polyc_text(x: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.polyc_heteroplasmic[]";
     Ok(format!(
@@ -577,7 +577,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         let d = s.section("mito");
         w.push(format!("  PASS variants: {}", py(d.need("pass")?)?));
         w.push(format!(
-            "  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): {}",
+            "  Heteroplasmic (AF 0.05 to 0.95, outside the D-loop length-variable tracts): {}",
             py(d.need("heteroplasmic")?)?
         ));
         w.extend(mito_lines(&d)?.into_iter().map(|l| format!("  {l}")));
@@ -616,14 +616,14 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Inline::Text(or_none(mi.get("pass")?)?),
         ),
         stat(
-            "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts)",
+            "Heteroplasmic (AF 0.05 to 0.95, outside the D-loop length-variable tracts)",
             Inline::Text(or_none(mi.get("heteroplasmic")?)?),
         ),
         stat(
             if has_substitution(pc)? {
-                "Calls in the D-loop poly-C tracts (length variants and substitutions)"
+                "Calls in the D-loop length-variable tracts (length variants and substitutions)"
             } else {
-                "Length heteroplasmy in the D-loop poly-C tracts"
+                "Length heteroplasmy in the D-loop length-variable tracts"
             },
             Inline::Text(pc.len().to_string()),
         ),
@@ -761,7 +761,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "Condition",
                 "gnomAD AF hom",
                 "gnomAD AF het",
-                "Poly-C tract",
+                "Length-variable tract",
             ]
             .map(str::to_owned)
             .to_vec();

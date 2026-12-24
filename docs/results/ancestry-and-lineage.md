@@ -74,7 +74,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 **What to expect:**
 - Homoplasmic variants mark your haplogroup. Their number depends on how far your maternal line is from the reference mitochondrial sequence, so it differs a lot between haplogroups.
 - Low-level heteroplasmic calls (mostly under 5%) range from none to dozens. Their number depends on read depth on chrM, the caller's allele-fraction floor and the age of the person. We have no measured range for them.
-- Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193) in most samples: the reports list them apart and do not count them as heteroplasmy
+- Length variants in the D-loop length-variable tracts (the poly-C tracts m.303-315 and m.16184-16193, the AC repeat m.514-524 and the C run m.568-573) are common: the reports list them apart and do not count them as heteroplasmy
 
 **When to investigate further:**
 - A known pathogenic variant at any fraction, homoplasmic ones included: the report lists each call ClinVar classes as anything but benign, whatever its AF. At a multiallelic site that passes, it leaves out an allele that fails its own filter. It also leaves out an allele whose own filter is unresolved (Mutect2's `AS_FilterStatus` gives it no status, as in `PASS|.`) unless ClinVar classes it pathogenic or likely pathogenic, so such an allele classed as a VUS is missing too. A missing row is not proof that the VCF has no such call: check the VCF itself
