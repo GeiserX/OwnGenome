@@ -7,6 +7,10 @@
 # Nextflow pipeline on the same reads under the same sample name; the E2E
 # workflow then compares the two.
 #
+# It reads what the base stage leaves: without the HLA database and the GENCODE
+# genes that case bash-step-08-hla installs, steps 06 and 08 leave work out and
+# still exit 0, and only the comparison at the end of the chain would differ.
+#
 # PRS scores a synthetic file (the PGS ids of assets/pgs_scores.tsv so nothing
 # is downloaded): five chr20 sites where HG002 matches the reference (GIAB
 # v4.2.1 truth, no variant within 200 bp; effect allele = reference base) and
@@ -32,10 +36,12 @@ INTERVALS="$INTERVALS" run_step 03-deepvariant.sh "$P" male
 check_step_exit 03-deepvariant.sh
 run_step 06-clinvar-screen.sh "$P"
 check_step_exit 06-clinvar-screen.sh
+check "step 06 ran its cDNA scan" has '^cDNA scan: [0-9]+ loci' "$(cat "$STEP_LOG")"
 # HLA types first: PharmCAT reads them as outside calls (step 36), as the
 # pipeline's PHARMCAT reads PGX_CONSENSUS's.
 run_step 08-hla-typing.sh "$P"
 check_step_exit 08-hla-typing.sh
+check "step 08 typed HLA" nonempty "${P}/hla_t1k/${P}_hla_genotype.tsv"
 run_step 36-pgx-consensus.sh "$P"
 check_step_exit 36-pgx-consensus.sh
 run_step 20-mtoolbox.sh "$P"
