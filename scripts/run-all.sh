@@ -1159,7 +1159,7 @@ rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
-for n in ${ASIDE[@]+"${ASIDE[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
+for n in ${ASIDE_STEPS[@]+"${ASIDE_STEPS[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then

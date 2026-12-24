@@ -294,22 +294,22 @@ _kept_save() {
 }
 
 # set_aside_steps RECORD STEP...: move the files of these steps that were made with the reads (_kept_save) into
-# previous/ beside them. ASIDE gets the steps it moved. What previous/ held goes only once the new files of every step
+# previous/ beside them. ASIDE_STEPS gets the steps it moved. What previous/ held goes only once the new files of every step
 # are copied. False, with the reason, when it could not: no file is lost then, and Nextflow must not start.
 set_aside_steps() {
   local record=$1 n rc failed=""
   shift
-  ASIDE=() ASIDE_UNSURE=""
+  ASIDE_STEPS=() ASIDE_UNSURE=""
   for n in "$@"; do
     rc=0; _kept_save "$n" "$record" || rc=$?
-    case "$rc" in 0) ASIDE+=("$n") ;; 1) ;; *) failed=$n; break ;; esac
+    case "$rc" in 0) ASIDE_STEPS+=("$n") ;; 1) ;; *) failed=$n; break ;; esac
   done
   if [ -z "$failed" ]; then
-    for n in ${ASIDE[@]+"${ASIDE[@]}"}; do
+    for n in ${ASIDE_STEPS[@]+"${ASIDE_STEPS[@]}"}; do
       if ! mv "$(_kept_dir "$n")/previous/.kept-${n}.part" "$(_kept_dir "$n")/previous/.kept-${n}" || ! _kept_finish "$n"; then failed=$n; break; fi
     done
     [ -n "$failed" ] || return 0
-    for n in "${ASIDE[@]}"; do put_back "$n" || true; done
+    for n in "${ASIDE_STEPS[@]}"; do put_back "$n" || true; done
   else
     for n in "$@"; do rm -rf "$(_kept_dir "$n")/previous/.kept-${n:?}.part" || true; done
   fi
