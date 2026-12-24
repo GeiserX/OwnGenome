@@ -64,6 +64,10 @@ const UNSTABLE: &str = why!(
 const NOT_IN_REFERENCE: &str = why!(
     "Short reads cannot size this repeat here: the reference genome lacks most of it, and the program counts only the few bases that are left."
 );
+/// A usual count that no read supports, with an interval that reaches the
+/// disease range: the row shows neither, since nothing there is a result.
+pub const NOT_SIZED: &str = "Not sized from short reads: no read here shows how long this repeat is. This is not a normal result. With symptoms or a family history, ask for a clinical test of this repeat.";
+
 const fn wrong_region(locus: &'static str, why: &'static str) -> Hold {
     Hold {
         locus,
@@ -178,7 +182,7 @@ pub fn always_held(locus: &str) -> bool {
 
 /// Whether `why` is a reason of this module, not a locus without thresholds.
 pub fn is_hold(why: &str) -> bool {
-    HELD.iter().any(|h| h.why == why)
+    why == NOT_SIZED || HELD.iter().any(|h| h.why == why)
 }
 
 /// Takes the count and the grade off one locus of the section, and every
