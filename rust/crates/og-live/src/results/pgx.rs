@@ -76,11 +76,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     rows,
                 );
             }
-            out.lines.extend(
-                array(d, "warnings")?
-                    .iter()
-                    .map(|w| format!("WARNING: {}", text(w))),
-            );
+            let warnings = array(d, "warnings")?;
+            out.lines
+                .extend(warnings.iter().map(|w| format!("WARNING: {}", text(w))));
+            // A gene the two callers disagree on: its guidance is not confirmed.
+            if warnings
+                .iter()
+                .any(|w| text(w).starts_with("PharmCAT and pypgx (step 32) disagree on "))
+            {
+                out.attention = true;
+            }
         }
         "cyp2d6" => {
             let d = summary.get("cyp2d6").unwrap_or(&Value::Null);
@@ -169,18 +174,30 @@ const DPWG_ONLY: [&str; 1] = ["CYP3A4"];
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     let origin = val(data(summary, "pharmcat"), "origin");
-    for g in rows(val(data(summary, "cpic"), "genes")) {
+    let cpic = data(summary, "cpic");
+    let warnings = rows(val(cpic, "warnings"));
+    // pypgx's diplotype of each gene the two callers disagree on.
+    let conflicts = rows(val(
+        val(data(summary, "pypgx"), "comparison"),
+        "conflict_genes",
+    ));
+    for g in rows(val(cpic, "genes")) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
             let status = string(g, "status");
+            let gene = val(g, "gene");
+            let name = text(gene);
+            // Step 27's WARNING for a gene PharmCAT and pypgx disagree on.
+            let disagree = warnings.iter().map(text).find(|w| {
+                w.starts_with(&format!("PharmCAT and pypgx (step 32) disagree on {name}:"))
+            });
             if !matches!(
                 status,
                 "non-normal" | "ambiguous" | "incomplete" | "unclear"
-            ) {
+            ) && disagree.is_none()
+            {
                 return Ok(None);
             }
-            let gene = val(g, "gene");
-            let name = text(gene);
             let diplotype = text(val(g, "diplotype"));
             let phenotype = text(val(g, "phenotype"));
             if status == "unclear" {
@@ -216,10 +233,10 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])
                     .evidence("Made from", origin)));
             }
-            let title = if status == "ambiguous" {
-                format!("{name}: more than one possible result")
-            } else {
-                format!("{name}: {phenotype}")
+            let title = match (status, &disagree) {
+                ("ambiguous", _) => format!("{name}: more than one possible result"),
+                ("non-normal", _) => format!("{name}: {phenotype}"),
+                _ => format!("{name}: PharmCAT and pypgx disagree"),
             };
             // Step 27 gives no drug guidance for an ambiguous gene, so the
             // body must not send the reader to the CPIC report for it.
@@ -250,6 +267,13 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             if name == "G6PD" && (phenotype == "Variable" || phenotype.starts_with("Variable [")) {
                 body.push_str(" Variable means the genotype cannot tell whether G6PD activity is normal or low (X-inactivation); CPIC bases drug choices on a measured G6PD activity test.");
             }
+            if let Some(w) = &disagree {
+                body = format!("{body} {w}");
+            }
+            let pypgx = conflicts
+                .iter()
+                .find(|c| text(val(c, "gene")) == name)
+                .map_or(&Value::Null, |c| val(c, "pypgx"));
             Ok(Some(
                 Finding::new(
                     Level::Medicine,
@@ -268,7 +292,8 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                         ("Status", "status"),
                     ],
                 )
-                .evidence("Made from", origin),
+                .evidence("Made from", origin)
+                .evidence("pypgx (step 32)", pypgx),
             ))
         });
     }
@@ -395,6 +420,50 @@ mod tests {
             !f.title.contains("Normal"),
             "the heading does not repeat the normal-looking phenotype"
         );
+    }
+
+    /// Step 27's WARNING for CYP2C19 (PharmCAT *1/*1 Normal, pypgx *1/*2
+    /// Intermediate) and the comparison's conflict: the CPIC card asks for
+    /// attention and shows it, and CYP2C19, normal in PharmCAT's call, gets
+    /// a finding that names the disagreement and pypgx's call.
+    #[test]
+    fn a_gene_the_two_callers_disagree_on_is_flagged_on_the_cpic_result() {
+        let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer). PharmCAT's guidance for clopidogrel is not confirmed by pypgx: confirm CYP2C19 with a clinical test before acting on it.";
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"warnings":["{warning}"],
+            "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}},
+                     {{"gene":"CYP2C9","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}}]}}}},
+            "pypgx":{{"state":"ok","data":{{"comparison":{{"conflicts":1,
+                "conflict_genes":[{{"gene":"CYP2C19","pharmcat":"*1/*1","pypgx":"*1/*2"}}]}}}}}}}}}}"#
+        ))
+        .expect("summary");
+        let out = card("cpic", &summary).expect("CPIC card");
+        assert!(out.attention);
+        assert!(
+            out.lines.contains(&format!("WARNING: {warning}")),
+            "{:?}",
+            out.lines
+        );
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
+        assert_eq!(titles, ["CYP2C19: PharmCAT and pypgx disagree"]);
+        assert!(found[0].text.contains(warning), "{}", found[0].text);
+        let evidence = format!("{:?}", found[0].evidence);
+        assert!(
+            evidence.contains("pypgx (step 32)") && evidence.contains("*1/*2"),
+            "{evidence}"
+        );
+        // Without the warning, a normal call stays without a finding.
+        let calm = Summary::parse(
+            r#"{"sections":{"cpic":{"state":"ok","data":{"warnings":[],
+            "genes":[{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal","phenotype":"Normal Metabolizer"}]}}}}"#,
+        )
+        .expect("summary");
+        assert!(!card("cpic", &calm).expect("card").attention);
+        let mut none = Vec::new();
+        findings(&calm, &mut none);
+        assert!(none.is_empty());
     }
 
     #[test]

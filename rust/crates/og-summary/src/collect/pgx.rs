@@ -394,6 +394,9 @@ pub struct Pypgx {
     /// conflicts, one_tool_only, concordant.
     pub comparison: Option<[usize; 3]>,
     unresolved_comparisons: usize,
+    /// gene, PharmCAT's and pypgx's diplotype of each conflict, and whether
+    /// both phenotypes are normal without a copy-number change.
+    pub conflict_genes: Vec<([String; 3], bool)>,
 }
 
 /// Whether the gene depth check is the one the summary was written from.
@@ -478,9 +481,27 @@ impl Pypgx {
 
     fn count_comparison(&mut self, rows: &[DictRow]) {
         let (mut conflicts, mut one_tool, mut concordant, mut unresolved) = (0, 0, 0, 0);
+        self.conflict_genes.clear();
         for row in rows {
             match cell(row, "Match") {
-                Some("No") => conflicts += 1,
+                Some("No") => {
+                    conflicts += 1;
+                    let gene = stripped(row, "Gene");
+                    let cnv = og_pgx::tables::PypgxCall {
+                        cnv: self.cnv_call.get(gene).cloned().unwrap_or_default(),
+                        ..Default::default()
+                    };
+                    let both_normal = og_pgx::sections::both_normal(
+                        stripped(row, "PharmCAT_phenotype"),
+                        stripped(row, "pypgx_phenotype"),
+                        cnv.structural(),
+                    );
+                    self.conflict_genes.push((
+                        ["Gene", "PharmCAT_diplotype", "pypgx_diplotype"]
+                            .map(|k| stripped(row, k).to_owned()),
+                        both_normal,
+                    ));
+                }
                 Some("pypgx only" | "PharmCAT only") => one_tool += 1,
                 Some("Yes") => concordant += 1,
                 Some("unresolved") => unresolved += 1,
@@ -607,6 +628,7 @@ impl Pypgx {
             gene_depth_check,
             comparison: None,
             unresolved_comparisons: 0,
+            conflict_genes: Vec::new(),
         })
     }
 
@@ -669,6 +691,28 @@ impl Pypgx {
                 counts.push((
                     "unresolved",
                     Value::Int(self.unresolved_comparisons as i128),
+                ));
+            }
+            // Which genes disagree: a count alone names no gene or drug.
+            if !self.conflict_genes.is_empty() {
+                counts.push((
+                    "conflict_genes",
+                    Value::Array(
+                        self.conflict_genes
+                            .iter()
+                            .map(|([gene, pharmcat, pypgx], both_normal)| {
+                                let mut c = vec![
+                                    ("gene", Value::Str(gene.clone())),
+                                    ("pharmcat", Value::Str(pharmcat.clone())),
+                                    ("pypgx", Value::Str(pypgx.clone())),
+                                ];
+                                if *both_normal {
+                                    c.push(("both_normal", Value::Bool(true)));
+                                }
+                                obj(c)
+                            })
+                            .collect(),
+                    ),
                 ));
             }
             m.insert("comparison".into(), obj(counts));
