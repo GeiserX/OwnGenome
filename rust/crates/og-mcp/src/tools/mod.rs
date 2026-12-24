@@ -124,6 +124,7 @@ pub fn summary(env: &Env, folder: &str) -> Result<Value, ReadError> {
     let mut value = pycompat::json::loads(text).map_err(|_| ReadError::Malformed)?;
     let refused = og_live::family::refused_families(&env.settings.genome_dir);
     og_live::family::hold_refused(&refused, &mut value);
+    og_live::family::hold_saved(&mut value);
     Ok(value)
 }
 
@@ -178,6 +179,41 @@ pub fn sf_of(env: &Env, folder: &str) -> Sf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every tool reads summary.json through [`summary`]: a repeat whose
+    /// count is known to be wrong loses the grade an older version saved.
+    #[test]
+    fn a_saved_repeat_grade_at_a_held_locus_reaches_no_tool() {
+        let dir = std::env::temp_dir().join(format!("og-mcp-held-{}", std::process::id()));
+        for d in ["genomes/S1", "state"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(
+            dir.join("genomes/S1/summary.json"),
+            r#"{"sections": {"expansions": {"data": {"stranger": true, "loci": [
+                {"locus": "COMP", "repeat_count": "6/6", "status": "full_mutation"},
+                {"locus": "HTT", "repeat_count": "47", "status": "full_mutation"}]}}}}"#,
+        )
+        .unwrap();
+        let settings = crate::config::Settings {
+            genome_dir: std::fs::canonicalize(dir.join("genomes")).unwrap(),
+            state_dir: std::fs::canonicalize(dir.join("state")).unwrap(),
+            assets: None,
+            share: crate::config::Share::Status,
+            samples: std::collections::BTreeMap::new(),
+            open: std::collections::BTreeMap::new(),
+        };
+        let env = crate::env(settings, "0123456789abcdef0123456789abcdef01234567")
+            .map_err(|e| e.0)
+            .unwrap();
+        let read = summary(&env, "S1");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let text =
+            pycompat::json::dumps(&read.ok().unwrap(), &pycompat::json::Dump::default()).unwrap();
+        assert_eq!(text.matches("full_mutation").count(), 1, "{text}");
+        assert!(!text.contains("6/6"), "{text}");
+        assert!(text.contains("neither shown nor graded."), "{text}");
+    }
 
     #[test]
     fn clean_strips_controls_and_caps() {

@@ -834,7 +834,9 @@ fn options(
 
 fn read_json(path: &str) -> Result<Value, String> {
     let t = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    loads(&t).map_err(|e| format!("{path}: {e}"))
+    let mut v = loads(&t).map_err(|e| format!("{path}: {e}"))?;
+    og_summary::repeat_holds::hold_saved(&mut v);
+    Ok(v)
 }
 
 /// `og report index build|query ARGS`: 0 when the index is written or a

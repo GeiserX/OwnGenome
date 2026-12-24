@@ -35,7 +35,47 @@ What the converter writes for each locus:
 - **Stranger's thresholds** (`NormalMax`, `PathologicMin`) come from STRchive's `benign_max` and `pathogenic_min`. If STRchive gives no benign maximum, the converter leaves both thresholds out and records the reason in `NoThresholds` and `str_ranges.tsv`. The reference allele alone cannot establish a benign maximum. For example, the [v2.30.0 interval for FAME8](https://github.com/dashnowlab/STRchive/pull/548) includes TTTTA repeats, while the threshold counts TTTCA insertions.
 - **A weak disease link is named.** STRchive rates some links only Limited (few reports) or Provisional (proposed, not yet evaluated), such as ZIC3, TBX1, SOX3 and CSNK1E. The catalog records the tier in `Evidence` and keeps the size thresholds when both bounds are available. When Stranger flags such a locus, the summary marks it uncertain with a note that the count is not an established diagnosis, and the live view shows it for review, never as an action. [STRchive evidence levels](https://strchive.org/critria/).
 - **Twenty loci get no thresholds in v2.28.0.** STRchive gives no benign maximum for seven FAME loci (SAMD12, STARD7, YEATS2, MARCHF6, RAPGEF2, TNRC6A and RAI1) and SCA31 (BEAN1). Step 9b leaves MUC1, CEL, TYMS and PLIN4 ungraded because their reference repeats are longer than 300 bases. STRchive gives no pathogenic size for VWA1 and POLG, and the disease association at MIR7-2 involves a contraction. DMD, DIP2B, NIPA1 and GOLGA8A are ungraded because STRchive classifies their repeat association as refuted, disputed or a risk association. The TAF1 reference repeat is outside the disease-associated SVA insertion. ExpansionHunter still writes these records. [STRchive evidence curation](https://strchive.org/loci/), [TAF1 SVA study](https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/).
+- **Eleven loci have thresholds but get no grade.** STRchive's ExpansionHunter export gives some loci a region that is not a whole number of repeats, or that takes in DNA beside the repeat. ExpansionHunter then counts wrong. The report lists these loci without the count and says why. See [Counts that are not graded](#counts-that-are-not-graded).
 - **Motif definitions** help interpret a repeat-size flag at RFC1 and SCA37 (DAB1). For the seven FAME loci and SCA31, `MotifOnly` tells [step 9b](09b-stranger.md) to count motifs in the reads without a size flag. GOLGA8A retains its motif definition for research and stays outside this count.
+
+## Counts That Are Not Graded
+
+We compared ExpansionHunter's counts on this catalog with the reads themselves, in seven public genomes (HG001 to HG007, 30x). We also simulated 132 carriers of an expansion at every graded locus.
+
+| Locus | What goes wrong |
+|---|---|
+| COMP, FOXL2, PABPN1, PHOX2B, ZIC2 | The region is one or two bases too long, so the count is one or two too high. All seven genomes read COMP 6 and FOXL2 15, the disease thresholds, where the reads show 5 and 14. PHOX2B also missed the expansion in 1 of 120 simulated carriers. |
+| AR, AFF2 | The region takes in DNA beside the repeat, so the count is much too high. AR read 32 to 40 where the reads show 19 to 26. |
+| RUNX2 | Two different repeats lie side by side. One genome read 17/50 where the reads show 17. |
+| PRDM12, FAM193B | The longer allele can be missed. PRDM12 read as normal in 7 of 120 simulated carriers of 19 repeats. FAM193B read 14/15 in two genomes where the reads show 14/17. |
+| XYLT1 | The reference genome lacks most of the repeat, so short reads cannot size it here. |
+
+The report shows no count at these loci. A wrong count helps nobody, and a true expansion must not stand open on a page that keeps such results closed. ExpansionHunter's own files keep the count. "Not graded" is not "normal". With symptoms or a family history of one of these diseases, ask for a clinical test of that repeat. Step 9b's VCF still has Stranger's raw label for these loci (`STR_STATUS`); do not use it. The bundled catalog of 31 loci has other regions for AR, AFF2, PABPN1 and PHOX2B, and those are graded.
+
+**At 30 more loci, treat the count with care.** ABCD3, AFF3, ATN1, ATXN1, ATXN2, ATXN7, ATXN8OS, C9ORF72, CACNA1A, CBL, CSNK1E, CSTB, DMPK, FGF14, FMR1, GIPC1, GLS, JPH3, LRP12, NAXE, NOP56, NOTCH2NLC, NUTM2B-AS1, PPP2R2B, RILPL1, TBP, TCF4, THAP11, ZFHX3 and ZNF713 have a region with the same fault. The count can be a little too high, and in rare cases a longer allele can be missed. Two counts are further off:
+
+- **C9ORF72 is about 8 repeats too high.** Healthy genomes read 10 where the usual count is 2. A true count of 12 to 19 can read as uncertain.
+- **JPH3 is about 3 repeats too high.** A true count of 26 to 28 can read as above normal.
+
+A normal result at these loci does not rule out an expansion. With symptoms or a family history, ask for a clinical test. They keep their grade, because a hold would also hide a true expansion, and this fault gave no wrong grade in the seven genomes or the simulated carriers.
+
+**Not sized is not normal.** Some repeats of a disease size are longer than a short read, so ExpansionHunter cannot measure them. The report then says "not sized".
+
+**This step does not find the FGF14 expansion (SCA27B).** It found none of our 132 simulated carriers. If SCA27B is a question for you, ask for a clinical or a long-read test of FGF14, whatever this report says.
+
+These are the simulated carriers that the report called "not sized". Every other carrier at a graded locus was found, and none read as sized and normal.
+
+| Locus | Just past the disease threshold (120 carriers) | About a quarter past it (12 carriers) |
+|---|---|---|
+| FGF14 | 120 | 12 |
+| EIF4A3 | 79 | 7 |
+| TBC1D7 | 57 | 0 |
+| DAB1 | 17 | 0 |
+| CBL | 4 | 0 |
+
+The simulation has limits: women only, one expanded copy beside a usual one, and 150-base reads at 30x. A man with an X-linked repeat, a lower depth or an interrupted repeat can give another result. If the report says "not sized" and you have symptoms or a family history, ask for a clinical test.
+
+A report made before this change can still show a result at the eleven loci. Make the report again (`./scripts/generate-report.sh <sample>`). The live page, the search and `og mcp` read the saved `summary.json` and need nothing. No step has to run again.
 
 ## Repeats STRchive Leaves Out (opt-in)
 

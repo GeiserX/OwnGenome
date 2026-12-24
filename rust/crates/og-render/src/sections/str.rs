@@ -3,6 +3,7 @@
 //! grade, the readings of the repeats STRchive leaves out, and every locus
 //! with its count, status and notes, the key loci first.
 
+use og_summary::repeat_holds;
 use pycompat::fmt::ljust;
 use pycompat::json::Value;
 
@@ -567,6 +568,26 @@ fn len(v: &Value, key: &str) -> Result<usize, Malformed> {
     }
 }
 
+/// Whether the list of ungraded loci names one whose count is wrong, and
+/// one without thresholds.
+fn why_not_graded(list: &Value) -> (bool, bool) {
+    let Value::Object(o) = list else {
+        return (false, true);
+    };
+    let held = |v: &Value| matches!(v, Value::Str(x) if repeat_holds::is_hold(x));
+    (o.values().any(held), o.values().any(|v| !held(v)))
+}
+
+fn not_graded_label(list: &Value) -> &'static str {
+    match why_not_graded(list) {
+        (false, _) => "Not graded (no thresholds in the catalog)",
+        (true, false) => "Not graded (the count cannot be relied on)",
+        (true, true) => {
+            "Not graded (no thresholds in the catalog, or a count that cannot be relied on)"
+        }
+    }
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "expansions", Some("Repeat Expansions (ExpansionHunter)"))?
@@ -643,11 +664,14 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             .map(|(k, v)| py(v).map(|v| format!("{k}: {v}")))
             .collect::<Result<_, _>>()?;
         w.push(format!(
-            "  Not graded (no thresholds in the catalog): {} ({})",
+            "  {}: {} ({})",
+            not_graded_label(ng),
             o.len(),
             items.join("; ")
         ));
-        w.push(format!("  {NOT_GRADED_NOTE}"));
+        if why_not_graded(ng).1 {
+            w.push(format!("  {NOT_GRADED_NOTE}"));
+        }
     }
     for [head, reading] in reading_lines(d)?.0 {
         w.push(format!("  {head}"));
@@ -704,6 +728,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }) {
         w.push(format!("  {RFC1_NOTE}"));
     }
+    if let Some(note) = repeat_holds::count_note(d) {
+        w.push(format!("  {note}"));
+    }
     w.push(format!("  {EH_NOTE}"));
     w.push(String::new());
     Ok(w)
@@ -759,10 +786,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         }
         if let Some(n) = g("not_graded")?.filter(|v| truthy(v)) {
             body.push(Line::Stat(
-                "Not graded (no thresholds in the catalog)".to_owned(),
+                not_graded_label(n).to_owned(),
                 Inline::Badge(joined(n, "not_graded")?, Colour::Gray),
             ));
-            caveats.push(NOT_GRADED_NOTE);
+            if why_not_graded(n).1 {
+                caveats.push(NOT_GRADED_NOTE);
+            }
         }
         for r in list(d, "readings")? {
             let path = format!("{PATH}.readings[]");
@@ -820,6 +849,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 ..Table::default()
             }));
         }
+        caveats.extend(repeat_holds::count_note(d));
         caveats.push(EH_NOTE);
     }
     let card = html::card(

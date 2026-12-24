@@ -1,0 +1,264 @@
+//! A repeat whose count is known to be wrong is not graded, in any reader.
+//!
+//! `tests/fixtures/strchive-counts` holds what ExpansionHunter and Stranger write for
+//! seven public genomes on STRchive v2.28.0: every one of them has COMP
+//! 6/6 and FOXL2 15/15, a "full mutation" by the catalog, where the reads
+//! show 5 and 14. The test reads those records as a fresh run and as a
+//! summary.json that an older version saved.
+
+use og_live::results;
+use og_render::model::Summary;
+use og_render::{html, text};
+use og_summary::callability::load_summary;
+use og_summary::collect::{Group, Input, post};
+use pycompat::json::{Dump, Value, dumps};
+use std::path::{Path, PathBuf};
+
+const RECORDS: &str = include_str!("../../../../tests/fixtures/strchive-counts/records.tsv");
+const HELD: [&str; 11] = [
+    "AFF2", "AR", "COMP", "FAM193B", "FOXL2", "PABPN1", "PHOX2B", "PRDM12", "RUNX2", "XYLT1",
+    "ZIC2",
+];
+const WHY: &str =
+    "The count of this repeat cannot be relied on, so it is neither shown nor graded. ";
+
+/// The VCF lines of `genome`, and the two true expansions beside them.
+fn records(genome: &str) -> Vec<&'static str> {
+    RECORDS
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(g, _)| *g == genome || *g == "SIM")
+        .map(|(_, r)| r)
+        .collect()
+}
+
+fn info<'a>(record: &'a str, key: &str) -> &'a str {
+    record
+        .split('\t')
+        .nth(7)
+        .unwrap()
+        .split(';')
+        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+        .unwrap_or("")
+}
+
+fn json(v: &Value) -> String {
+    dumps(v, &Dump::default()).unwrap()
+}
+
+/// summary.json of a run whose step 9 or 9b wrote `lines` to `file`.
+fn collected(name: &str, file: &str, lines: &[String]) -> String {
+    let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("repeat-holds-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("expansion_hunter")).unwrap();
+    std::fs::write(
+        dir.join("expansion_hunter").join(file),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let v = post::collect(&Input {
+        sample: "S".into(),
+        sample_dir: dir.to_str().unwrap().to_owned(),
+        declared_sex: None,
+        assets: repo.join("assets").to_str().unwrap().to_owned(),
+        group: Group::All,
+        tables: repo.join("bin").to_str().unwrap().to_owned(),
+    })
+    .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    json(&v)
+}
+
+fn owned(records: &[&str]) -> Vec<String> {
+    records.iter().map(|r| (*r).to_owned()).collect()
+}
+
+/// The section an older version saved: Stranger's grade on every locus.
+fn saved(records: &[&str], key: &str) -> String {
+    let mut loci = Vec::new();
+    for r in records {
+        let format: Vec<&str> = r.split('\t').nth(8).unwrap().split(':').collect();
+        let sample: Vec<&str> = r.split('\t').nth(9).unwrap().split(':').collect();
+        let of = |k: &str| sample[format.iter().position(|f| *f == k).unwrap()];
+        loci.push(format!(
+            r#"{{"locus": "{}", "repeat_count": "{}", "status": "{}", "normal_max": "{}", "pathologic_min": "{}",
+                "support": "{}", "adsp": "{}", "ci": "{}", "sizing": "sized", "allele_sizing": "sized/sized",
+                "zone": "", "zone_label": "", "zone_citation": "", "penetrance": "36-37",
+                "penetrance_label": "reduced penetrance", "penetrance_citation": "x"}}"#,
+            info(r, "VARID"),
+            of("REPCN"),
+            info(r, "STR_STATUS"),
+            info(r, "STR_NORMAL_MAX"),
+            info(r, "STR_PATHOLOGIC_MIN"),
+            of("SO"),
+            of("ADSP"),
+            of("REPCI"),
+        ));
+    }
+    let loci = loci.join(",");
+    format!(
+        r#"{{"schema_version": 2, "sample": "S", "generated_utc": "2026-11-24 12:00 UTC",
+  "run": {{"started_utc": "2026-11-24 10:00 UTC", "declared_sex": "female"}},
+  "databases": {{"clinvar_release": null, "cpsr_clinvar_release": null, "hla_database": null}}, "manifest": [],
+  "sections": {{"expansions": {{"title": "Repeat Expansions (ExpansionHunter)", "state": "ok", "step": "09",
+    "source": "x.vcf", "file_date": "2026-11-24 11:00:00", "note": null, "data": {{"records": {}, "key_loci": [],
+    "loci": [{loci}], "stranger": true, "stranger_outdated": false, "unsized": ["XYLT1"], "intermediate": ["AR"],
+    "readings": [], "flagged": [{loci}], "no_status": 0, "withheld_by_source": true{key}}}}}}},
+  "cyp2d6": null, "not_run": [], "not_assessed": []}}"#,
+        records.len()
+    )
+}
+
+/// The titles of the repeat findings, with their level.
+fn findings(summary: &str) -> Vec<(String, &'static str)> {
+    results::findings(&load_summary(summary).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.section == "expansions")
+        .map(|f| (f.title, f.level))
+        .collect()
+}
+
+/// No reader may grade a held locus; the two true expansions stay act.
+fn check(at: &str, summary: &str, records: &[&str]) {
+    let found = findings(summary);
+    for gene in HELD {
+        assert!(
+            !found.iter().any(|(t, _)| t.contains(gene)),
+            "{at} {gene}: {found:?}"
+        );
+    }
+    for gene in ["HTT", "DMPK"] {
+        assert!(
+            found.iter().any(|(t, l)| t.contains(gene) && *l == "act"),
+            "{at} {gene}: {found:?}"
+        );
+    }
+    let parsed = Summary::parse(summary).unwrap();
+    let txt = text::report(&parsed).unwrap();
+    let page = html::report(&parsed).unwrap();
+    let live = json(&results::build("S", &load_summary(summary).unwrap(), None).unwrap());
+    let rows = txt
+        .split_once("Every locus (key loci first)")
+        .unwrap()
+        .1
+        .lines();
+    for gene in HELD {
+        let row = rows
+            .clone()
+            .find(|l| l.split_whitespace().next() == Some(gene))
+            .unwrap();
+        // A record that failed ExpansionHunter's filter says that first.
+        assert!(
+            row.contains("not clinically graded")
+                || row.contains("not assessed (ExpansionHunter filter"),
+            "{at} {row}"
+        );
+        assert!(row.contains(WHY), "{at} {row}");
+        assert!(row.contains("This is not a normal result."), "{at} {row}");
+        // No count and no interval stands open, in the text, the page's
+        // table, its gauge or the summary behind them.
+        let record = records.iter().find(|r| info(r, "VARID") == gene).unwrap();
+        let sample: Vec<&str> = record.split('\t').nth(9).unwrap().split(':').collect();
+        let (count, interval) = (sample[2], sample[3]);
+        assert!(row.starts_with(&format!("    {gene:<8} .  ")), "{at} {row}");
+        assert!(!row.contains(interval), "{at} {interval}: {row}");
+        let read = json(&load_summary(summary).unwrap());
+        for shown in [&read, &live] {
+            for at_locus in shown.split(&format!("\"{gene}\"")).skip(1) {
+                let item = &at_locus[..at_locus.find(['}', ']']).unwrap_or(at_locus.len())];
+                assert!(
+                    !item.contains(&format!("\"{count}\"")),
+                    "{at} {gene}: {item}"
+                );
+                assert!(
+                    !item.contains(&format!("\"{interval}\"")),
+                    "{at} {gene}: {item}"
+                );
+            }
+        }
+        for grade in ["_mutation", "Stranger", "normal max", "penetrance"] {
+            assert!(!row.contains(grade), "{at} {grade}: {row}");
+        }
+    }
+    assert!(page.matches(WHY).count() >= HELD.len(), "{at}");
+    assert!(live.matches(WHY).count() >= HELD.len(), "{at}");
+    for shown in [&txt, &page, &live] {
+        for said in [
+            "A normal result there does not rule out an expansion.",
+            "at any repeat is not a normal result",
+            "This step does not find the FGF14 expansion (SCA27B)",
+        ] {
+            assert!(shown.contains(said), "{at}: {said}");
+        }
+    }
+}
+
+#[test]
+fn seven_public_genomes_get_no_grade_where_the_count_is_wrong() {
+    for n in 1..=7 {
+        let genome = format!("HG00{n}");
+        let lines = records(&genome);
+        assert_eq!(lines.len(), HELD.len() + 2, "{genome}");
+        check(
+            &genome,
+            &collected(&genome, "S_eh_stranger.vcf", &owned(&lines)),
+            &lines,
+        );
+    }
+}
+
+#[test]
+fn a_summary_saved_by_an_older_version_loses_the_wrong_grades() {
+    for n in 1..=7 {
+        let genome = format!("HG00{n}");
+        let lines = records(&genome);
+        check(&format!("{genome} saved"), &saved(&lines, ""), &lines);
+    }
+}
+
+#[test]
+fn a_saved_summary_of_the_bundled_catalog_keeps_its_grades() {
+    // ExpansionHunter's own catalog has none of STRchive's other loci, and
+    // its AR region is sound.
+    let ar: Vec<&str> = records("HG005")
+        .into_iter()
+        .filter(|r| matches!(info(r, "VARID"), "AR" | "HTT"))
+        .collect();
+    let found = findings(&saved(&ar, ""));
+    assert!(found.iter().any(|(t, _)| t.contains("AR")), "{found:?}");
+}
+
+#[test]
+fn a_record_on_another_region_keeps_its_grade() {
+    // The same count on the bundled region, without STRchive as its source.
+    let lines: Vec<String> = records("HG005")
+        .into_iter()
+        .filter(|r| info(r, "VARID") == "AR")
+        .map(|r| {
+            r.replace("\t67545316\t", "\t67545318\t")
+                .replace("END=67545419", "END=67545384")
+                .replace("Source=STRchive", "Source=GeneReviews")
+        })
+        .collect();
+    let found = findings(&collected("bundled", "S_eh_stranger.vcf", &lines));
+    assert!(found.iter().any(|(t, _)| t.contains("AR")), "{found:?}");
+}
+
+#[test]
+fn a_run_without_step_9b_names_no_penetrance_at_a_held_locus() {
+    // ExpansionHunter's own VCF names no source: the region tells.
+    let lines: Vec<String> = records("HG003")
+        .into_iter()
+        .map(|r| r.replace("Source=STRchive;", ""))
+        .collect();
+    let summary = collected("no-stranger", "S_eh.vcf", &lines);
+    let txt = text::report(&Summary::parse(&summary).unwrap()).unwrap();
+    let row = txt
+        .lines()
+        .find(|l| l.trim_start().starts_with("AR "))
+        .unwrap();
+    assert!(row.contains(WHY), "{row}");
+    assert!(!row.contains("penetrance"), "{row}");
+}

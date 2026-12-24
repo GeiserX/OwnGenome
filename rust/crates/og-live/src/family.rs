@@ -58,6 +58,7 @@ use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
 use og_pedigree::layout::{self, People};
 use og_pedigree::run_mark;
+pub use og_summary::repeat_holds::hold_saved;
 use pycompat::json::{Dump, Value, dumps, loads};
 use pycompat::value::{get, py_str, truthy};
 
@@ -1353,10 +1354,11 @@ pub fn member_summary(root: &Path, d: Option<&Path>) -> Option<Value> {
     let mut text = String::new();
     fs::File::open(&p).ok()?.read_to_string(&mut text).ok()?;
     match loads(&text) {
-        Ok(v @ Value::Object(_))
+        Ok(mut v @ Value::Object(_))
             if crate::state::secondary_findings_enabled(d)
                 || og_summary::secondary_findings::filtered(&v) =>
         {
+            hold_saved(&mut v);
             Some(v)
         }
         _ => None,

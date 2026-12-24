@@ -9,6 +9,7 @@ use super::util::{
     Obj, asset_rows, bin_rows, cells, count, get_default, s, strs, table, vcf_lines,
 };
 use super::{Ctx, Out};
+use crate::repeat_holds;
 use indexmap::IndexMap;
 use pycompat::json::Value;
 
@@ -1044,7 +1045,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
-        let mut sizing = sized_against(if rep == "LRP12" {
+        let held = repeat_holds::for_record(&rep, get("Source"), &r[0], &r[1], get("END"));
+        let mut sizing = sized_against(if held.is_some() {
+            None
+        } else if rep == "LRP12" {
             Some(LRP12_REVIEW_MIN)
         } else {
             path_min
@@ -1173,7 +1177,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         let taf1_reference =
             matches!(rep.as_str(), "TAF1" | "XDP_TAF1") || get("SourceId") == Some("XDP_TAF1");
-        let withheld = taf1_reference.then_some(TAF1_REFERENCE_NOTE).or_else(|| {
+        let reference_only = taf1_reference.then_some(TAF1_REFERENCE_NOTE);
+        let withheld = held.or(reference_only).or_else(|| {
             get("SourceId")
                 .filter(|_| get("Source") == Some("STRchive"))
                 .and_then(withheld_strchive_grade)
@@ -1189,10 +1194,13 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             item.put("clinical_note", s(TAF1_REFERENCE_NOTE));
             item.put("clinical_citation", s(TAF1_CITATION));
         }
+        if let Some(why) = held {
+            repeat_holds::hold_item(&mut item.0, why);
+        }
         let mut clinical_status = None;
         if st.is_some() {
             if let Some(why) = withheld {
-                if !taf1_reference {
+                if !taf1_reference && held.is_none() {
                     item.put("clinical_status", s("not_graded"));
                     item.put("clinical_note", s(why));
                     item.put("clinical_citation", s("https://strchive.org/"));
@@ -1394,6 +1402,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .map(|l| l.locus.clone())
         .collect();
     let readings = readings(c, &by_unsorted, State::Ok, State::Ok)?;
+    let checked = repeat_holds::has_held_locus(loci.iter().map(|l| l.locus.as_str()));
     let mut out = Obj::new()
         .set("records", count(tested))
         .set("key_loci", Value::Array(key_loci))
@@ -1422,6 +1431,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     // The grades STRchive does not support are withheld above, per record.
     // The reports withhold them by locus name only in a summary without this.
     out.put("withheld_by_source", Value::Bool(true));
+    if checked {
+        out.put(repeat_holds::CHECKED, Value::Bool(true));
+    }
 
     Ok(Some((p, out.val())))
 }
@@ -1911,4 +1923,19 @@ pub fn post(c: &Ctx<'_>, v: &mut Value, traits: State, cpic: State) -> Result<()
     let r = readings(c, &by, traits, cpic)?;
     m.insert("readings".into(), r);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `key_loci` has its own copy of the count, and `hold_saved` takes the
+    /// count off `loci` only. A key locus that gets held needs both.
+    #[test]
+    fn no_key_locus_is_held() {
+        for locus in EH_LOCI {
+            let why = repeat_holds::for_record(locus, Some("STRchive"), "chr1", "1", Some("2"));
+            assert_eq!(why, None, "{locus}: hold_saved must clean `key_loci` first");
+        }
+    }
 }
