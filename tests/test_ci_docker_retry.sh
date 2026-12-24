@@ -49,6 +49,8 @@ export PATH="$dir:$PATH"
 test "$(command -v docker)" = "$dir/docker"
 img=$(awk -F'"' '/^SAMTOOLS_IMAGE=/{print $2}' "$repo/versions.env")
 builder=$(awk -F'"' '/^OG_BUILDER=/{print $2}' "$repo/versions.env")
+ghcr=$(awk -F'"' '/^PGSC_REPORT_IMAGE=/{print $2}' "$repo/versions.env")
+[[ $ghcr == ghcr.io/* && $img != ghcr.io/* ]]
 printf 'payload\0with spaces\n' > "$tmp/input"
 export FAILS=2 FAILURE='auth.docker.io/token: 504 Gateway Timeout'
 
@@ -95,6 +97,15 @@ grep -Fxq 'dial tcp: i/o timeout' "$tmp/err"
 for failure in 'manifest unknown' 'unauthorized' '429 Too Many Requests' 'no space left on device'; do
   FAILURE=$failure check 17 'pull' pull "$img"
   grep -Fxq "$failure" "$tmp/err"
+done
+# ghcr.io's token service answers "unauthorized" for an image anyone may pull.
+# Only that registry and only that answer: "denied" is a missing repository.
+FAILURE='Error response from daemon: unauthorized' check 0 'pull,sleep 5,pull,sleep 10,pull' pull -q "$ghcr"
+FAILURE='Error response from daemon: unauthorized' check 0 'inspect,pull,sleep 5,pull,sleep 10,pull,run' run "$ghcr"
+FAILS=9 FAILURE='Error response from daemon: unauthorized' check 17 'pull,sleep 5,pull,sleep 10,pull,sleep 20,pull' pull "$ghcr"
+grep -Fxq 'Error response from daemon: unauthorized' "$tmp/err"
+for failure in 'manifest unknown' 'error from registry: denied'; do
+  FAILURE=$failure check 17 'pull' pull "$ghcr"
 done
 check 0 create create --pull=never "$img"
 check 0 run run --pull always "$img"
