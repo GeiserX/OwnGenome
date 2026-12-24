@@ -256,6 +256,34 @@ fn a_pile_up_has_no_copies_per_cell() {
     assert_eq!(cell(&o, B, "copies_per_cell"), ".");
 }
 
+/// Red first (#2153): a release that does not know the above-level call reads
+/// it as "no integrated HHV-6", so the table then names its call column
+/// `call_v2` and that release refuses it. Every other table keeps `call`.
+#[test]
+fn a_table_with_the_above_level_call_renames_the_call_column() {
+    let at = |tag: &str, level: u32| {
+        run(
+            tag,
+            Case {
+                depth: HashMap::from([(B, depth(move |_| level))]),
+                aligned: HashMap::from([(B, 4000)]),
+                ..Case::default()
+            },
+        )
+    };
+    let o = at("above", 90);
+    assert_eq!(
+        cell(&o, B, "call_v2"),
+        "HHV-6 DNA above the inherited level"
+    );
+    assert_eq!(cell(&o, B, "reads"), "0");
+    assert_eq!(cell(&o, A, "call_v2"), "not found");
+    assert!(!o.rows[B].contains_key("call"));
+    let o = at("level", 15);
+    assert_eq!(cell(&o, B, "call"), "inherited integrated HHV-6 likely");
+    assert!(!o.rows[B].contains_key("call_v2"));
+}
+
 /// Both species pass: both are called, and neither note claims the other
 /// has the higher depth.
 #[test]
