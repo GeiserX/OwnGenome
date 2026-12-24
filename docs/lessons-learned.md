@@ -30,6 +30,16 @@ PGx reads the named sample's genotype and quality fields together. When facts
 export holds back a hit, its reason belongs on the gene's assessment. Saved
 carrier rows with a confirmation reason still appear in the live review list.
 
+## A task killed for memory that exits 1
+
+`PRS` retries with twice the memory when a pgsc_calc task ends in 137. With its
+trace on, Nextflow runs a memory watcher beside the program in the same
+container, and its wrapper stops the watcher in an ERR trap (`kill $mem_proc`).
+When the kernel kills the watcher too, that `kill` fails, and under `set -e`
+the task ends in 1 in place of 137. The retry then never ran. The exit status
+alone does not show a kill for memory: `PRS` and step 25 now also read the
+`Killed` line bash writes to the task's error output.
+
 ## A ClinVar refresh during a VEP run
 
 Step 13 checked the refresh marker once, then gave VEP the shared path in
