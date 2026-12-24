@@ -52,6 +52,11 @@ fn json(v: &Value) -> String {
 
 /// summary.json of a run whose step 9 or 9b wrote `lines` to `file`.
 fn collected(name: &str, file: &str, lines: &[String]) -> String {
+    collected_on(None, name, file, lines)
+}
+
+/// The same, with the catalog that step 9 copies beside its VCF.
+fn collected_on(catalog: Option<&str>, name: &str, file: &str, lines: &[String]) -> String {
     let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("repeat-holds-{name}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("expansion_hunter")).unwrap();
@@ -60,6 +65,9 @@ fn collected(name: &str, file: &str, lines: &[String]) -> String {
         lines.join("\n") + "\n",
     )
     .unwrap();
+    if let Some(c) = catalog {
+        std::fs::write(dir.join("expansion_hunter/S_eh_catalog.json"), c).unwrap();
+    }
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let v = post::collect(&Input {
         sample: "S".into(),
@@ -387,5 +395,47 @@ fn a_held_locus_without_a_call_stays_a_no_call() {
             "{at}: {live}"
         );
         assert!(live.contains(r#"["No call", "2"]"#), "{at}: {live}");
+    }
+}
+
+#[test]
+fn fmr1_and_c9orf72_on_the_corrected_and_off_target_regions_carry_no_limit() {
+    // ExpansionHunter's own records on the catalog that has both changes.
+    let lines: Vec<&str> = records_of(CORRECTED, "SIM")
+        .into_iter()
+        .filter(|r| matches!(info(r, "VARID"), "FMR1" | "C9ORF72"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    let catalog = |kind: &str| {
+        format!(
+            r#"[{{"LocusId": "FMR1", "LocusStructure": "(CGG)*", "ReferenceRegion": "chrX:147912050-147912110", "RegionSource": "x", {kind}}},
+                {{"LocusId": "C9ORF72", "LocusStructure": "(GGCCCC)*", "ReferenceRegion": "chr9:27573528-27573546", "RegionSource": "x", {kind}}}]"#
+        )
+    };
+    let both = catalog(r#""VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]"#);
+    // Control: the corrected region alone does not lift the limit.
+    let region_only = catalog(r#""VariantType": "Repeat""#);
+    for (name, catalog, limited) in [("both", both, false), ("region-only", region_only, true)] {
+        let summary = collected_on(
+            Some(&catalog),
+            &format!("rare-{name}"),
+            "S_eh_stranger.vcf",
+            &owned(&lines),
+        );
+        let found = findings(&summary);
+        for locus in ["FMR1", "C9ORF72"] {
+            assert!(
+                found.iter().any(|(t, _)| t.contains(locus)),
+                "{name} {locus}: {found:?}"
+            );
+        }
+        for shown in surfaces(&summary) {
+            assert_eq!(
+                shown.contains("a larger expansion cannot be excluded"),
+                limited,
+                "{name}"
+            );
+            assert!(!shown.contains(WHY), "{name}: a sound count is held");
+        }
     }
 }

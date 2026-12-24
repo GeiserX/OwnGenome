@@ -272,12 +272,16 @@ fn motif_row(r: &pycompat::csv::DictRow) -> Value {
 }
 
 /// The entries of the catalog step 09 ran on, from the copy beside its
-/// VCF; none when it is missing or unreadable.
-fn catalog_copy(c: &Ctx<'_>) -> Vec<Value> {
-    let Some(p) = c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s())) else {
-        return Vec::new();
-    };
-    let Ok(text) = std::fs::read(&p.path).map(String::from_utf8) else {
+/// VCF; none for the catalog inside the image, which step 09 does not copy.
+fn eh_catalog(c: &Ctx<'_>) -> Vec<Value> {
+    c.find1(format!("expansion_hunter/{}_eh_catalog.json", c.s()))
+        .map_or_else(Vec::new, |p| catalog_entries(std::path::Path::new(&p.path)))
+}
+
+/// The entries of an ExpansionHunter catalog file; none when it is
+/// missing or is not a JSON list.
+pub fn catalog_entries(path: &std::path::Path) -> Vec<Value> {
+    let Ok(text) = std::fs::read(path).map(String::from_utf8) else {
         return Vec::new();
     };
     match text.map(|t| pycompat::json::loads(&t)) {
@@ -287,7 +291,7 @@ fn catalog_copy(c: &Ctx<'_>) -> Vec<Value> {
 }
 
 /// `{locus: reason}` of the loci the catalog step 09 ran on gives no
-/// thresholds (its NoThresholds field), from the copy beside its VCF.
+/// thresholds (its NoThresholds field).
 fn not_graded(cat: &[Value]) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
     for e in cat {
@@ -333,6 +337,39 @@ fn weak_links(cat: &[Value]) -> IndexMap<String, &'static str> {
                 PROVISIONAL_LINK_NOTE
             };
             out.insert(id.clone(), n);
+        }
+    }
+    out
+}
+
+/// The loci that ExpansionHunter sizes past the fragment length only as a
+/// `RareRepeat` with off-target regions, as its bundled catalog has them.
+const RARE_REPEAT_LOCI: [&str; 2] = ["FMR1", "C9ORF72"];
+// The pipeline measures no fragment length, so it cannot tell whether an
+// estimate sits at the cap: the note says what cannot be excluded, never
+// that the estimate is a lower bound.
+const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used has no off-target regions for this locus, so ExpansionHunter cannot size an expansion longer than the sequencing fragment. No read spanned this allele, so a larger expansion cannot be excluded. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
+const FRAGMENT_LIMIT_CITATION: &str =
+    "https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/04_VariantCatalogFiles.md";
+
+/// Of FMR1 and C9ORF72, those the catalog step 09 ran on lists as a plain
+/// repeat or without off-target regions (STRchive catalogs that older
+/// versions of og str catalog wrote, or an EH_CATALOG of the user's):
+/// ExpansionHunter sizes them only up to the sequencing fragment.
+pub fn fragment_limited(cat: &[Value]) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in cat {
+        let Value::Object(m) = e else { continue };
+        let Some(Value::Str(id)) = m.get("LocusId") else {
+            continue;
+        };
+        if !RARE_REPEAT_LOCI.contains(&id.as_str()) {
+            continue;
+        }
+        let rare = m.get("VariantType") == Some(&Value::Str("RareRepeat".to_owned()))
+            && matches!(m.get("OfftargetRegions"), Some(Value::Array(a)) if !a.is_empty());
+        if !rare {
+            out.push(id.clone());
         }
     }
     out
@@ -1179,12 +1216,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             }
         }
     }
-    let cat = if st.is_some() {
-        catalog_copy(c)
-    } else {
-        Vec::new()
-    };
-    let ungraded = not_graded(&cat);
+    let catalog = eh_catalog(c);
+    let cat = if st.is_some() { &catalog[..] } else { &[] };
+    let ungraded = not_graded(cat);
     let motif_only: std::collections::HashSet<&str> = cat
         .iter()
         .filter_map(|entry| {
@@ -1195,7 +1229,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             }
         })
         .collect();
-    let weak = weak_links(&cat);
+    let weak = weak_links(cat);
+    let limited = fragment_limited(&catalog);
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let (mut loci, mut flagged, mut no_status, mut graded_none) = (
@@ -1537,6 +1572,27 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                         item.put("clinical_note", s(&note));
                     }
                 }
+                // An allele not spanned by reads was sized against the
+                // fragment: on such a catalog its estimate is capped there.
+                if limited.contains(&rep)
+                    && clinical_status != Some("action")
+                    && clinical_sizing
+                        .iter()
+                        .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+                {
+                    let note = match item.0.get("clinical_note") {
+                        Some(Value::Str(n)) if !n.is_empty() => {
+                            format!("{n} {FRAGMENT_LIMIT_NOTE}")
+                        }
+                        _ => FRAGMENT_LIMIT_NOTE.to_owned(),
+                    };
+                    item.put("clinical_note", s(&note));
+                    if clinical_status.is_none() {
+                        item.put("clinical_status", s("uncertain"));
+                        item.put("clinical_citation", s(FRAGMENT_LIMIT_CITATION));
+                        clinical_status = Some("uncertain");
+                    }
+                }
             } else if abnormal && let Some(note) = weak.get(&lid) {
                 // Stranger's thresholds stand, but a weak disease link
                 // cannot make a count in range a diagnosis.
@@ -1545,6 +1601,17 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 item.put("clinical_citation", s(STRCHIVE_CITATION));
                 clinical_status = Some("uncertain");
             }
+        }
+        // Without Stranger the row grades nothing, but its estimate has the
+        // same limit: the raw row carries the note.
+        if st.is_none()
+            && limited.contains(&rep)
+            && sized_against(None)
+                .iter()
+                .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+        {
+            item.put("clinical_note", s(FRAGMENT_LIMIT_NOTE));
+            item.put("clinical_citation", s(FRAGMENT_LIMIT_CITATION));
         }
         // A usual count where short reads can miss the expansion is no
         // negative result. An expansion that was seen keeps its grade.
