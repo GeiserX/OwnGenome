@@ -104,10 +104,13 @@ impl Locus {
     }
 }
 
-/// T1K's quality as a number; one that is not a number counts as -1, as in
-/// step 36.
+/// T1K's quality as a number; one that is not a finite number counts as -1:
+/// step 36 withholds its gene too.
 pub fn quality(q: &str) -> f64 {
-    pycompat::num::parse_float(q).unwrap_or(-1.0)
+    pycompat::num::parse_float(q)
+        .ok()
+        .filter(|q| q.is_finite())
+        .unwrap_or(-1.0)
 }
 
 /// `HLA-DQB1*02:01:01` or `DQB1*02:01:01` is `DQB1*02:01:01`.
@@ -281,7 +284,7 @@ fn confident_alleles(l: &Locus, group: &str) -> Option<(&'static str, Locus)> {
         .iter()
         .cloned()
         .zip(l.quality.iter().cloned())
-        .filter(|(_, q)| quality(q).is_finite() && quality(q) > 0.0)
+        .filter(|(_, q)| quality(q) > 0.0)
         .unzip();
     if good.alleles.is_empty() {
         return None;
@@ -417,7 +420,7 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
                 .quality
                 .iter()
                 .map(|q| pycompat::num::py_strip(q))
-                .find(|q| !quality(q).is_finite() || quality(q) <= 0.0)
+                .find(|q| quality(q) <= 0.0)
                 .unwrap_or_default();
             why = if weak_quality.is_empty() {
                 format!("other HLA-{gene} allele low confidence (no T1K quality)")
@@ -872,6 +875,33 @@ mod tests {
                 &format!("HLA-B\t2\tHLA-B*57:01:01\t10\t{q}\tHLA-B*08:01:01\t9\t0\n"),
             );
             assert_eq!(state(&sec, "B*57:01").0, super::s(expect), "{q}");
+        }
+    }
+
+    /// A quality that is not a finite number is no quality, as in step 36:
+    /// it marks its gene low confidence beside a good allele too, and the
+    /// allele that carries it is not present.
+    #[test]
+    fn a_quality_that_is_not_finite_marks_its_gene_low_confidence() {
+        let d = Dir::new("hla-quality-not-finite");
+        for (q, low, expect) in [
+            ("nan", true, "uncertain"),
+            ("inf", true, "uncertain"),
+            ("60", false, "present"),
+        ] {
+            let row = |gene: &str, a: &str, b: &str| {
+                format!("{gene}\t2\t{gene}*{a}\t10\t{q}\t{gene}*{b}\t9\t60\n")
+            };
+            d.put("S/kir_t1k/S_kir_genotype.tsv", row("KIR2DL1", "001", "002"));
+            let sec = hla(&d, &row("HLA-B", "57:01:01", "08:01:01"));
+            let data = get(&sec, "data");
+            let locus = &list(get(data, "loci"))[0];
+            assert_eq!(get(locus, "low_confidence"), &Value::Bool(low), "{q}");
+            assert_eq!(state(&sec, "B*57:01").0, super::s(expect), "{q}");
+            let Value::Object(kir) = &list(get(get(data, "kir"), "typed"))[0] else {
+                panic!("not an object")
+            };
+            assert_eq!(kir.contains_key("low_confidence"), low, "{q}");
         }
     }
 

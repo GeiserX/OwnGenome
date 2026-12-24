@@ -16,11 +16,14 @@ use crate::text;
 /// private, so tests/port_report_pgx.rs checks the two caps agree).
 pub const MAX_CANDIDATES: f64 = 3.0;
 
-/// T1K's quality as a number; one that is not a number counts as -1, as in
-/// step 36.
+/// T1K's quality as a number; one that is not a finite number counts as -1,
+/// as in og summary collect.
 fn quality(q: &Value) -> Result<f64, Malformed> {
     match q {
-        Value::Str(s) => Ok(pycompat::num::parse_float(s).unwrap_or(-1.0)),
+        Value::Str(s) => Ok(pycompat::num::parse_float(s)
+            .ok()
+            .filter(|q| q.is_finite())
+            .unwrap_or(-1.0)),
         _ => num(Some(q)).ok_or_else(|| Malformed("an HLA quality is not a number".into())),
     }
 }

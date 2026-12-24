@@ -173,6 +173,23 @@ fn a_tied_hla_call_with_good_quality_can_still_be_ambiguous_for_pharmcat() {
     assert!(line.contains("not passed to PharmCAT"), "{line}");
 }
 
+/// The summary keeps three of the tied candidates of an allele whose quality
+/// is not a finite number, so the line gives their count, as at quality 0.
+#[test]
+fn a_tied_hla_allele_without_a_finite_quality_is_no_confident_call() {
+    for q in ["nan", "inf", "0"] {
+        let locus = loads(&format!(
+            r#"{{"gene": "HLA-B", "alleles": ["B*57:01,B*57:02,B*57:03", "B*07:02"],
+            "quality": ["{q}", "60"], "candidates": [5, 1],
+            "low_confidence": true, "withheld_from_pharmcat": true}}"#
+        ))
+        .expect("locus");
+        let line = hla::hla_text(&locus).expect("HLA report line");
+        let want = format!("no confident call (5 candidates, quality {q})");
+        assert!(line.contains(&want), "{line}");
+    }
+}
+
 #[test]
 fn conflicting_t1k_rows_have_their_own_withhold_reason() {
     let locus = loads(

@@ -271,8 +271,8 @@
        "inf",
        "inf"
       ],
-      "low_confidence": false,
-      "withheld_from_pharmcat": false,
+      "low_confidence": true,
+      "withheld_from_pharmcat": true,
       "candidates": [
        1,
        1
@@ -299,8 +299,8 @@
        "association": "carbamazepine hypersensitivity reactions (found in Japanese and in Europeans; CPIC applies to any carrier, whatever the ancestry)",
        "pmids": "21149285,21428769,29392710",
        "citation": "Ozeki 2011, Hum Mol Genet; McCormack 2011, N Engl J Med; Phillips 2018, Clin Pharmacol Ther",
-       "state": "absent",
-       "reason": ""
+       "state": "not_determined",
+       "reason": "HLA-A low confidence"
       },
       {
        "allele": "B*15:02",
