@@ -48,7 +48,8 @@
 #   always 100 bootstrap replicates; none: skip), ARCHAIC_DIR and ARCHAIC_POP (--archaic_data and --archaic_pop,
 #   step 43; ARCHAIC_DIR=none: skip), PGSC_CALC_DIR (--pgsc_calc), LOCITYPER_DATA (--locityper_data, step 53's
 #   database) and LOCITYPER_BG_REGION (--locityper_bg_region) as for the single steps; the panels, the databases and
-#   pgsc_calc are passed when installed.
+#   pgsc_calc are passed when installed. When step 25 runs, a PGSC_CALC_DIR without main.nf, or without its Nextflow
+#   plugin when that cannot be installed, stops the run with exit 2.
 # Run as scripts after the pipeline: TIDDIT=true (04a), GRIDSS=true (04b), IMPUTATION=true (14),
 #   SOMATIC=true (29), EXTRA_CALLERS=gatk,freebayes,strelka2,octopus (03a-03d), BENCHMARK=true (needs
 #   EXTRA_CALLERS or a second caller VCF); then the HTML report (24) and the text report, also after a failed pipeline.
@@ -816,18 +817,36 @@ plan "35b Paraphase (PacBio HiFi)" paraphase "$(optin paraphase || hifi)" && { [
 # With --pgsc_calc the PRS task runs pgsc_calc offline, so Nextflow cannot fetch the nf-schema plugin pgsc_calc names:
 # it must already be in the plugins folder of Nextflow's home. setup.sh installs it; when setup could not (Nextflow not
 # installed yet, no network then, another NXF_HOME), it is installed here, before the run, as scripts/25-prs.sh does.
-# If that fails too, --pgsc_calc is left out and the PRS task fetches the release and the plugin itself.
+# If that fails too, --pgsc_calc is left out and the PRS task fetches the release and the plugin itself. That is for the
+# copy setup.sh makes: a checkout chosen with PGSC_CALC_DIR runs or stops the run, and is never swapped for the release.
 pgsc_plugin() {
   local root="${NXF_PLUGINS_DIR:-${NXF_HOME:-${HOME}/.nextflow}/plugins}" d
   d="${root}/nf-schema-${PGSC_CALC_NF_SCHEMA}"
   [ ! -d "$d" ] || return 0
   echo "    Installing the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin pgsc_calc needs into ${d%/*} ..."
-  NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION} nextflow plugin install "nf-schema@${PGSC_CALC_NF_SCHEMA}" > /dev/null && [ -d "$d" ] && return 0
+  NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION} nextflow plugin install "nf-schema@${PGSC_CALC_NF_SCHEMA}" > /dev/null && [ -d "$d" ]
+}
+# The checkout PGSC_CALC_DIR chose; empty when it is not set, or when a --pgsc_calc option, which wins, names another.
+PGSC_CHOSEN=${PGSC_CALC_DIR:-}
+for a in ${NFO[@]+"${NFO[@]}"}; do case "$a" in --pgsc_calc|--pgsc_calc=*) PGSC_CHOSEN="" ;; esac; done
+pgsc_checkout() {  # pass --pgsc_calc when the checkout and its plugin are there
+  local pc=${PGSC_CALC_DIR:-${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}}
+  if [ ! -f "${pc}/main.nf" ]; then
+    [ -n "$PGSC_CHOSEN" ] || return 0
+    echo "ERROR: PGSC_CALC_DIR=${pc} holds no main.nf, so it is not a pgsc_calc checkout (Nextflow did not start). Correct it, or unset it to use the release OwnGenome pins." >&2
+    exit 2
+  fi
+  if pgsc_plugin; then NF+=(--pgsc_calc "$pc"); return 0; fi
+  if [ -n "$PGSC_CHOSEN" ]; then
+    printf '%s\n' "ERROR: PGSC_CALC_DIR=${pc} runs offline and needs the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin, which could not be installed (Nextflow did not start)." \
+      "  Install it with a network connection:  NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION} nextflow plugin install nf-schema@${PGSC_CALC_NF_SCHEMA}" \
+      "  Or unset PGSC_CALC_DIR to use the release OwnGenome pins." >&2
+    exit 2
+  fi
   echo "    WARNING: could not install the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin; the PRS task fetches pgsc_calc and the plugin itself." >&2
-  return 1
 }
 plan "25 PRS" prs "$(need "$(compgen -G "${G}/prs_scores/*.txt.gz" | head -n 1 || echo "${G}/prs_scores/<PGS id>.txt.gz")")" && NF+=(--pgs_scoring "${G}/prs_scores") \
-  && { PC=${PGSC_CALC_DIR:-${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}}; [ ! -f "${PC}/main.nf" ] || ! pgsc_plugin || NF+=(--pgsc_calc "$PC"); }
+  && pgsc_checkout
 # PRS_ACADEMIC=true scores the academic-only files that are installed.
 # Everything requires each of them before the pipeline starts.
 if [[ " ${SEL[*]} " == *" prs "* ]] && on PRS_ACADEMIC; then
