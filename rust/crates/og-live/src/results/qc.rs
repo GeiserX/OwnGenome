@@ -1,7 +1,8 @@
 use super::*;
 use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
-use pycompat::fmt::fixed;
+use og_summary::qc::{LOW_DEPTH_WARN, low_depth};
+use pycompat::fmt::{fixed, general};
 
 /// indexcov's inferred sex (step 16) and the declared sex, when both are
 /// `male` or `female` and differ. The reports flag the same pair.
@@ -33,10 +34,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sex = summary.section("sex_check");
             let sample = summary.section("sample_qc");
             let reads = summary.section("read_count");
+            let low_depth = low_depth(num(coverage.get("mean_depth")?));
             if let Some(n) = num(coverage.get("mean_depth")?) {
                 let label =
                     og_render::sections::coverage::depth_label_of(coverage.get("on_target")?);
-                out.fact(label, format!("{}x", fixed(n, 1)));
+                let tail = if low_depth.is_some() {
+                    format!(" (under {}x: see the warning)", general(LOW_DEPTH_WARN, 6))
+                } else {
+                    String::new()
+                };
+                out.fact(label, format!("{}x{tail}", fixed(n, 1)));
             }
             if reads.state.ran() {
                 let tail = if string(reads.data, "read_count_check") == "mismatch" {
@@ -106,7 +113,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || possible.is_some();
             }
             out.lines = qc::karyotype_lines(summary)?;
-            out.attention |= !out.lines.is_empty() || indexcov_sex_differs(summary);
+            out.attention |=
+                !out.lines.is_empty() || indexcov_sex_differs(summary) || low_depth.is_some();
             if !out.lines.is_empty() {
                 // As both reports: what the name rests on, and to confirm it,
                 // beside the line. The card leaves out a line that repeats a
@@ -229,6 +237,31 @@ pub(super) const SAME_PERSON_PLAN: &[&str] = &[
 ];
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+    let coverage = data(summary, "coverage");
+    if let Some(depth) = low_depth(num(get(coverage, "mean_depth"))) {
+        let label = og_render::sections::coverage::depth_label_of(get(coverage, "on_target"));
+        // Malformed parts of the summary read as "not measured" here: the
+        // card shows the error.
+        let callable = og_render::sections::coverage::callable_coverage(summary)
+            .unwrap_or_else(|_| "Callable coverage was not measured".to_owned());
+        found.push(
+            Finding::new(
+                Level::Trust,
+                "qc",
+                &["low-depth"],
+                format!(
+                    "{label} {}x is under {}x",
+                    fixed(depth, 1),
+                    general(LOW_DEPTH_WARN, 6)
+                ),
+                format!(
+                    "Below {}x, small-variant calls (SNVs and small indels) are less accurate, so a negative small-variant result is weaker: a variant that is there can go uncalled. Copy-number, repeat and typing results have their own read checks. Clinical genomes aim for 30x. {callable}.",
+                    general(LOW_DEPTH_WARN, 6)
+                ),
+            )
+            .evidence(label, val(coverage, "mean_depth")),
+        );
+    }
     let d = data(summary, "sample_qc");
     if string(d, "sex_check") == "mismatch" {
         found.push(Finding::new(Level::Trust, "qc", &["sex"], "Declared and measured sex differ",
