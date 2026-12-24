@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# og-leg: OG_REQUIRED
 # Step 41 reads blood-group genotypes from the companion gVCF when the primary
 # VCF has one. One phased heterozygous call in the primary VCF, anywhere within
 # 100 bp of a marker, used to switch the step to the primary VCF alone. A
@@ -11,7 +12,8 @@
 #     modules/local/bloodtype/main.nf) is the same program in both launchers,
 #     and on a text VCF it phases only a record that matches in position,
 #     alleles and genotype;
-#   - with bcftools on PATH (else that part is skipped): the step's bcftools
+#   - with bcftools on PATH (else that part is skipped; the og-musl job of
+#     guard.yml runs it with the pinned bcftools): the step's bcftools
 #     commands from both launchers, on a phased variant-only VCF and a gVCF
 #     with reference blocks at two markers, keep the reference blocks and
 #     write the phased call with its PS; a primary '|' call without PS is not
@@ -107,8 +109,11 @@ else
 fi
 
 # --- the step's bcftools commands, from both launchers ----------------------------------
+# shellcheck source=pinned-bcftools.sh
+. "${REPO}/tests/pinned-bcftools.sh"
+pinned_bcftools "$WORK"
 if ! command -v bcftools > /dev/null 2>&1; then
-  echo "skip: bcftools is not on PATH, so the launchers' commands are not run here"
+  echo "SKIP: bcftools is not on PATH, so the launchers' commands are not run here (the og-musl job of guard.yml runs them)"
 else
   D="${WORK}/data"
   mkdir -p "${D}/companion"
