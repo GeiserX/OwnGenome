@@ -24,7 +24,8 @@ pub const LPA_NULL_CAVEAT: &str = "This splice variant lowers, but does not abol
 /// What step 46's message says its 95% interval covers, as the label the
 /// count is shown with: read sampling only (no catalog error term), or read
 /// sampling plus the error measured against assembled genomes, with where
-/// that error was measured. `None` for
+/// that error was measured, or read sampling plus a custom catalog's own
+/// systematic term. `None` for
 /// a message from before step 46 said it, which keeps its old label.
 pub fn interval_label(message: &str) -> Option<&'static str> {
     if message.contains("(95% interval for read sampling,") {
@@ -38,6 +39,8 @@ pub fn interval_label(message: &str) -> Option<&'static str> {
         )
     } else if message.contains("read sampling plus the error measured against assembled genomes") {
         Some("95% interval for read sampling and the error measured against assembled genomes")
+    } else if message.contains("read sampling plus the locus catalog's systematic error of ") {
+        Some("95% interval for read sampling and the locus catalog's systematic error")
     } else {
         None
     }

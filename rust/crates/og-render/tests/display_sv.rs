@@ -742,6 +742,10 @@ const CALIBRATED_BWA: &str = "about 29 KIV-2 repeats in total over both copies (
     the estimate ran high by about 11% (4.6 repeats) on average, uncorrected): within or \
     overlapping the range most people have";
 
+const CUSTOM: &str = "about 29 KIV-2 repeats in total over both copies (95% interval 23.8 to 35.8, \
+    read sampling plus the locus catalog's systematic error of 10%): within or overlapping the range \
+    most people have";
+
 #[test]
 fn the_kiv2_headline_says_the_interval_is_read_sampling() {
     let head = "KIV-2 repeats (both chromosomes): 29.4 (95% interval for read sampling only, 23.8 \
@@ -769,6 +773,16 @@ fn the_kiv2_headline_says_the_interval_is_read_sampling() {
              measured against assembled genomes on BWA-MEM alignments of 30x PCR-free reads, not on \
              minimap2 alignments, 23.8 to 35.8), typical"
         ),
+        "{txt}"
+    );
+
+    // A custom catalog's own term: named, and credited to no benchmark.
+    let (txt, _) = reports(&lpa_summary(CUSTOM));
+    assert!(
+        txt.contains(
+            "KIV-2 repeats (both chromosomes): 29.4 (95% interval for read sampling and the locus \
+             catalog's systematic error, 23.8 to 35.8), typical"
+        ) && !txt.contains("BWA-MEM"),
         "{txt}"
     );
 
