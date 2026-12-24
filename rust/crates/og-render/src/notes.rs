@@ -48,7 +48,8 @@ pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, no
     variant is damaging or causes them (judge the variant by its ACMG class: the \
     variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its \
     variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only: \
-    deep-intronic splice changes are removed before scoring (docs/48-exomiser.md). A recessive rank on two \
+    deep-intronic splice changes are removed before scoring, unless Exomiser's ClinVar data lists them as \
+    pathogenic or likely pathogenic with 1 star or more (docs/48-exomiser.md). A recessive rank on two \
     heterozygous variants does not show that they are on different copies of the gene.";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group resembles it on these axes, which neither shows nor rules out that you descend from \

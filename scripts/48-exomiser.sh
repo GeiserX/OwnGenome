@@ -5,7 +5,8 @@
 # Opt-in: runs only with HPO terms, the person's symptoms written as Human
 # Phenotype Ontology ids (find them at https://hpo.jax.org; docs/48-exomiser.md
 # says how to pick them). Exomiser (EXOMISER_IMAGE) scores each rare coding or
-# splice variant of the VCF by how damaging it looks and each gene by how well
+# splice variant of the VCF, and each one on its ClinVar whitelist, by how
+# damaging it looks and each gene by how well
 # its known diseases and animal models match the terms, and ranks the genes
 # under each mode of inheritance. og exomiser (bin/og) checks the terms
 # against the HPO release of Exomiser's data, writes the analysis (Exomiser's
