@@ -27,6 +27,11 @@
 # drug. The table's genotype rule determines whether it is a WARNING or a
 # NOTE. Without step 06 the report lists those genes as unchecked.
 #
+# Exome: with MODEL_TYPE=WES, step 03's setting, and no pypgx output (step 32
+# is for whole genomes), the CYP2C19 marker rs4244285 is read from the VCF, so
+# a PharmCAT result it contradicts is still held for review. The report says
+# what it found, or that the check was not done.
+#
 # Requires: PharmCAT output from step 7. No internet connection needed.
 set -euo pipefail
 
@@ -193,6 +198,10 @@ done
 rm -f "$COMPARISON"
 if [ ! -f "$PYPGX_SUMMARY" ]; then
   echo "pypgx summary not found (step 32 not run): no PharmCAT/pypgx comparison."
+  if [ "${MODEL_TYPE:-}" = WES ]; then
+    echo "Exome: checking CYP2C19 against rs4244285 in ${VCF}."
+    PYPGX_ARGS=(--marker-vcf "$(cpath "$VCF")")
+  fi
 elif [ -n "$PYPGX_NEWER_INPUT" ]; then
   rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv"
   echo "ERROR: the PyPGx summary ${PYPGX_SUMMARY} is older than its input ${PYPGX_NEWER_INPUT}." >&2

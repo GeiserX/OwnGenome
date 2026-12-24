@@ -321,6 +321,27 @@ run_expect 0 cpic-current-pypgx "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 dropped a current PyPGx summary"
 
+# An exome (MODEL_TYPE=WES) has no PyPGx summary: step 27 reads the CYP2C19
+# marker from the VCF instead. A whole genome without step 32 does not, and a
+# summary that is there still comes first.
+: > "$FAKE_DOCKER_LOG"
+MODEL_TYPE=WES run_expect 0 cpic-wes-summary "${SCRIPTS}/27-cpic-lookup.sh" sample1
+if grep -q -- '--marker-vcf' "$FAKE_DOCKER_LOG"; then
+  fail "step 27 passed the exome marker beside a PyPGx summary"
+fi
+mv "$summary" "${summary}.aside"
+: > "$FAKE_DOCKER_LOG"
+MODEL_TYPE=WES run_expect 0 cpic-wes-marker "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_has cpic-wes-marker 'Exome: checking CYP2C19 against rs4244285'
+docker_log_has 'og pgx cpic-report .*--marker-vcf /genome/sample1/vcf/sample1\.vcf\.gz' \
+  "step 27 on an exome did not pass the VCF for the CYP2C19 marker"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-wgs-no-summary "${SCRIPTS}/27-cpic-lookup.sh" sample1
+if grep -q -- '--marker-vcf' "$FAKE_DOCKER_LOG"; then
+  fail "step 27 passed the exome marker on a whole genome"
+fi
+mv "${summary}.aside" "$summary"
+
 # Step 06's ClinVar hits older than the VCF come from another call set:
 # step 27 leaves them out of the contraindication screen and says to run
 # step 06 again. Hits newer than the VCF are passed.

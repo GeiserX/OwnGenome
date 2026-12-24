@@ -21,7 +21,8 @@
     two callers. docs/wes-guide.md lists them with the reason.
 
     main.nf takes them out of its tool list, and the workflows ask
-    selected_tools(), so both read the same rule.
+    selected_tools(), so both read the same rule. PyPGx's CYP2C19 marker
+    check reads the VCF alone, so CPIC_LOOKUP still makes it (pgx.nf).
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 

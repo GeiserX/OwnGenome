@@ -73,7 +73,7 @@ pub const LOW_GQ: &str = "low-confidence: check the reads";
 /// The quality flag of a call resting on a variant the VCF gives no GQ.
 pub(crate) const NO_GQ: &str = "GQ not in the VCF: check the reads";
 /// The GQ below which a defining variant flags the call.
-pub(crate) const DEFAULT_GQ_FLOOR: i64 = 20;
+pub const DEFAULT_GQ_FLOOR: i64 = 20;
 
 /// The cells pandas' `read_csv` reads as missing (pandas 2.3, the pypgx
 /// 0.26.0 image).
@@ -399,6 +399,32 @@ fn cyp2c19_core_explained(
         })
     };
     matches!((has_core(first), has_core(second)), (Some(a), Some(b)) if usize::from(a) + usize::from(b) == copies)
+}
+
+/// What a VCF says about the rs4244285-A marker of CYP2C19 `*2`, read
+/// without PyPGx: the evidence its summary holds a CPIC result with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cyp2c19Marker {
+    /// Passing records agree on this many A copies.
+    Dosage(usize),
+    /// A partial, conflicting, filtered or low-quality genotype that leaves
+    /// an A copy possible: the diplotype needs review.
+    Unresolved,
+    /// No record gives evidence for or against an A copy.
+    NotRead,
+}
+
+/// Reads the marker by the rule `og pgx pypgx-summary` applies, for a run
+/// whose copy-number calls were not made (an exome): the marker needs the
+/// VCF alone, not a depth or a results archive.
+pub fn cyp2c19_vcf_marker(vcf: &str, gq_floor: i64) -> io::Result<Cyp2c19Marker> {
+    let rows =
+        Vcf::open(vcf)?.observations(CYP2C19_STAR2_CORE, false, ObservationSearch::AllMatching)?;
+    Ok(match cyp2c19_marker(&rows, gq_floor) {
+        None => Cyp2c19Marker::NotRead,
+        Some((_, Some(copies))) => Cyp2c19Marker::Dosage(copies),
+        Some((_, None)) => Cyp2c19Marker::Unresolved,
+    })
 }
 
 /// `chr22:42128945 C>T` for pypgx's `22-42128945-C-T`.
