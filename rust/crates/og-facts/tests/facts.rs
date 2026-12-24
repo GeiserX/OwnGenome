@@ -6160,6 +6160,74 @@ fn a_gene_the_two_pgx_callers_disagree_on_is_exported_as_not_confirmed() {
     );
 }
 
+/// CPIC's thiopurine recommendations rest on TPMT and NUDT15 together. When
+/// PharmCAT and pypgx disagree on one of them, the joint row under the other
+/// is marked too: it stays, and the other gene's own call is not in doubt.
+#[test]
+fn a_joint_recommendation_is_not_confirmed_when_the_callers_disagree_on_the_other_gene() {
+    let normal = ("*1/*1", "Normal");
+    let text = "Synthetic joint recommendation for TPMT normal and NUDT15 normal.";
+    let export = |name: &str, conflicts: &str| {
+        thiopurine_export(name, true);
+        let dir = std::env::temp_dir().join(format!("og-facts-{}-{name}", std::process::id()));
+        let summary = std::fs::read_to_string(dir.join("summary.json")).unwrap();
+        let ok = r#""depth_check":{"status":"ok"}"#;
+        assert_eq!(summary.matches(ok).count(), 1);
+        let comparison = format!(
+            r#"{ok},"comparison":{{"conflicts":1,"one_tool_only":0,"concordant":0,"conflict_genes":[{conflicts}]}}"#
+        );
+        std::fs::write(dir.join("summary.json"), summary.replace(ok, &comparison)).unwrap();
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let conflict = |gene: &str| {
+        format!(
+            r#"{{"gene":"{gene}","pharmcat":"{}","pypgx":"*1/*3"}}"#,
+            normal.0
+        )
+    };
+    let mark = |gene: &str| {
+        format!(
+            "Not confirmed: pypgx (step 32) called {gene} *1/*3, not PharmCAT's diplotype; confirm {gene} with a clinical test first. "
+        )
+    };
+    let shown = |b: &Built, gene: &str| {
+        let f = fact(b, "pgx", gene)[0];
+        assert!(get(f, &["drug_guidance"]).is_some(), "{gene}: {f:?}");
+        let rows = arr(f, "drug_guidance");
+        assert_eq!(rows.len(), 1, "{gene}: {f:?}");
+        st(&rows[0], &["recommendation"]).to_owned()
+    };
+    for (name, gene, other) in [
+        ("thiopurine-nudt15-differs", "NUDT15", "TPMT"),
+        ("thiopurine-tpmt-differs", "TPMT", "NUDT15"),
+    ] {
+        let b = export(name, &conflict(gene));
+        let marked = format!("{}{text}", mark(gene));
+        assert_eq!(shown(&b, gene), marked, "{name}");
+        assert_eq!(shown(&b, other), marked, "{name}");
+        let f = fact(&b, "pgx", other)[0];
+        assert_eq!(st(f, &["confidence", "level"]), "high", "{name}: {f:?}");
+        assert!(get(f, &["limitations"]).is_none(), "{name}: {f:?}");
+    }
+    // Both genes differ: each fact names its own gene first.
+    let both = format!("{},{}", conflict("NUDT15"), conflict("TPMT"));
+    let b = export("thiopurine-both-differ", &both);
+    for (gene, other) in [("TPMT", "NUDT15"), ("NUDT15", "TPMT")] {
+        assert_eq!(
+            shown(&b, gene),
+            format!("{}{}{text}", mark(gene), mark(other))
+        );
+    }
+    // Controls: two normal phenotypes, or a gene the row does not rest on.
+    let calm = conflict("NUDT15").replace('}', r#","both_normal":true}"#);
+    for (name, conflicts) in [
+        ("thiopurine-both-normal", calm),
+        ("thiopurine-other-gene", conflict("CYP2C19")),
+    ] {
+        assert_eq!(shown(&export(name, &conflicts), "TPMT"), text, "{name}");
+    }
+}
+
 /// `sections` with `file` of an earlier run beside the main file of `name`.
 fn with_older(sections: &str, name: &str, file: &str) -> String {
     let start = format!(r#""{name}":{{"state":"ok","#);
