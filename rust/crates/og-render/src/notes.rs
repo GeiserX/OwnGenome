@@ -155,7 +155,7 @@ pub const SAME_CODON_NOTE: &str = "VEP reads each variant alone. Three bases, a 
     be another amino acid, a stop neither gives alone, or no stop where one alone gives one. A \
     stop ends the protein there and cuts it short. Every other list of this report still shows \
     each change alone, so read this one beside them. A row whose phase is unknown holds only \
-    if the changes share a copy. Each row is a prediction: confirm it with a clinical test \
+    if one copy has the changes it names and no other change of that codon. Each row is a prediction: confirm it with a clinical test \
     before you act on it. Many rows can come from genes that short reads map badly (HLA genes, \
     mucins, families of near-identical genes), where a call can be a mapping error. Small \
     insertions and deletions are not read together, so two that restore the reading frame \

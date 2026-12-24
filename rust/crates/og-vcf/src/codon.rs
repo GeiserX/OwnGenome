@@ -525,6 +525,25 @@ fn string(s: &[u8]) -> String {
     String::from_utf8_lossy(s).into_owned()
 }
 
+/// The CSQ fields [`scan`] needs, in the order it names the missing ones.
+const NEEDED: [&str; 4] = ["Codons", "Protein_position", "Feature", "Consequence"];
+
+const NO_CSQ: &str = "no CSQ annotation";
+
+fn lacks(missing: &[&str]) -> String {
+    format!("no {} in the CSQ", missing.join(", "))
+}
+
+/// Whether `why` is, word for word, a reason [`scan`] gives. A file that holds
+/// one can be damaged, and then its text must not reach a report.
+pub fn is_reason(why: &str) -> bool {
+    why == NO_CSQ
+        || (1..1 << NEEDED.len()).any(|set| {
+            let missing = (0..NEEDED.len()).filter(|i| set >> i & 1 == 1);
+            lacks(&missing.map(|i| NEEDED[i]).collect::<Vec<_>>()) == why
+        })
+}
+
 /// Whether `chrom` is the mitochondrial genome.
 fn mitochondrial(chrom: &[u8]) -> bool {
     let bare = chrom.strip_prefix(b"chr").unwrap_or(chrom);
@@ -537,16 +556,10 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
     let mut lines = Lines::new(input);
     let header = Header::read(&mut lines).map_err(|e| e.to_string())?;
     let Some(layout) = header.csq_layout() else {
-        return Ok(Err("no CSQ annotation".to_owned()));
+        return Ok(Err(NO_CSQ.to_owned()));
     };
-    let find = |name: &'static str| layout.index(name).ok_or(name);
-    let fields = match (
-        find("Codons"),
-        find("Protein_position"),
-        find("Feature"),
-        find("Consequence"),
-    ) {
-        (Ok(codons), Ok(protein), Ok(feature), Ok(consequence)) => Fields {
+    let fields = match NEEDED.map(|name| layout.index(name).ok_or(name)) {
+        [Ok(codons), Ok(protein), Ok(feature), Ok(consequence)] => Fields {
             codons,
             protein,
             feature,
@@ -557,9 +570,9 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
             canonical: layout.canonical,
             strand: layout.index("STRAND"),
         },
-        (a, b, c, d) => {
-            let missing: Vec<&str> = [a, b, c, d].into_iter().filter_map(Result::err).collect();
-            return Ok(Err(format!("no {} in the CSQ", missing.join(", "))));
+        found => {
+            let missing: Vec<&str> = found.into_iter().filter_map(Result::err).collect();
+            return Ok(Err(lacks(&missing)));
         }
     };
 
@@ -628,10 +641,11 @@ pub fn scan(input: impl BufRead) -> Result<Result<Scan, String>, String> {
                 continue;
             }
             // Without its transcript an entry names no codon.
-            let feature = string(csq_field(e, fields.feature));
-            if feature.is_empty() {
+            let feature = csq_field(e, fields.feature);
+            if matches!(feature, b"" | b"." | b"-") {
                 continue;
             }
+            let feature = string(feature);
             let symbol = field(e, fields.symbol);
             let slot = (
                 string(r.chrom()),

@@ -47,9 +47,15 @@ pub const COLUMNS: [&str; 18] = [
     "FREQ_TIER",
 ];
 
+/// The first line of the table.
+pub fn header() -> String {
+    format!("{}\t{PROVENANCE_COLUMN}", COLUMNS.join("\t"))
+}
+
 /// The start of the first line of a file that holds no result; the reason
-/// follows. A file without it is a table, and one without rows says that no
-/// codon holds two SNVs.
+/// follows ([`og_vcf::codon::is_reason`]), then the header and no row. A file
+/// without it is a table, and one without rows says that no codon holds two
+/// SNVs.
 pub const UNAVAILABLE: &str = "#unavailable: ";
 
 /// The population frequency below which a variant is rare, as
@@ -209,7 +215,7 @@ fn write(path: &str, table: &Table, sample: &str) -> Result<(), String> {
     if let Err(why) = table {
         writeln!(f, "{UNAVAILABLE}{why}").map_err(fail)?;
     }
-    writeln!(f, "{}\t{PROVENANCE_COLUMN}", COLUMNS.join("\t")).map_err(fail)?;
+    writeln!(f, "{}", header()).map_err(fail)?;
     for r in table.iter().flatten() {
         writeln!(f, "{}\t{sample}", r.join("\t")).map_err(fail)?;
     }
@@ -273,17 +279,22 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 2;
         }
     };
-    // A codon can have several rows, one for each way to read it.
-    let codons = |keep: &dyn Fn(&[String; 18]) -> bool| -> BTreeSet<(&str, &str)> {
+    // A codon can have several rows, one for each way to read it. It is one
+    // place: contig, gene, transcript and position, as `scan` groups them.
+    let codons = |keep: &dyn Fn(&[String; 18]) -> bool| -> BTreeSet<[&str; 4]> {
         let kept = rows.iter().filter(|r| keep(r));
-        kept.map(|r| (r[1].as_str(), r[3].as_str())).collect()
+        kept.map(|r| {
+            let contig = r[4].split(':').next().unwrap_or_default();
+            [contig, &r[0], &r[1], &r[3]]
+        })
+        .collect()
     };
     let changed = |phase: &str| codons(&|r| r[12] == phase && r[10] != "as_alone");
     let certain = changed("cis");
     let tail = skip.map_or(String::new(), |s| format!(" ({s})"));
     match writeln!(
         out,
-        "SNVs that share a codon: {} codons; {} read differently together, {} would if on one copy (phase unknown){tail}",
+        "SNVs that share a codon: {} codons; {} read differently together, {} may (phase unknown){tail}",
         codons(&|_| true).len(),
         certain.len(),
         changed("unknown").difference(&certain).count(),

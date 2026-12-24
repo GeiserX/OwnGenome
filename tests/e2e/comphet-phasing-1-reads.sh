@@ -122,10 +122,11 @@ check_eq "COMPHET_PHASE without a BAM: every pair unknown, with the reason" \
   "unknown|no BAM for this sample in the samplesheet"
 
 # --- the SNVs that share a codon: step 31 and Nextflow CODON_PHASE ------------
-# The fixture's CSQ has no Codons field, as a VEP output made without it.
-check "step 31 on CHPH: no Codons in the CSQ, so a notice" has 'NOTE: SNVs that share a codon were not read together: no Codons' "$LOG"
+# The fixture's CSQ has neither a Codons nor a Protein_position field, as a VEP
+# output made without them.
+check "step 31 on CHPH: no Codons in the CSQ, so a notice" has 'NOTE: SNVs that share a codon were not read together: no Codons, Protein_position in the CSQ' "$LOG"
 check_eq "step 31 on CHPH: and a table that says so, with no row" \
-  "$(cut -f 1 "${GENOME_DIR}/CHPH/slivar/CHPH_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons in the CSQ\nGENE'
+  "$(cut -f 1 "${GENOME_DIR}/CHPH/slivar/CHPH_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons, Protein_position in the CSQ\nGENE'
 
 # CODN: CGT (Arg) at 1001 to 1003 with C>T (Cys alone) and T>A (Arg alone), and the
 # same at 3001 to 3003: TGA, a stop, where one copy has both. The reads show both
@@ -193,6 +194,6 @@ check_eq "CODON_PHASE without a BAM: a stop only if on one copy, with the reason
   "$(awk -F'\t' 'NR > 1 {print $11 "|" $13 "|" $16}' "${O}/results/NOBAM/slivar/NOBAM_same_codon.tsv" 2>/dev/null | sort -u)" \
   "stop_gained|unknown|no BAM for this sample in the samplesheet"
 check_eq "CODON_PHASE without Codons in the CSQ: the table of the earlier run is replaced by one that says so" \
-  "$(cut -f 1 "${O}/results/NOCODONS/slivar/NOCODONS_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons in the CSQ\nGENE'
+  "$(cut -f 1 "${O}/results/NOCODONS/slivar/NOCODONS_same_codon.tsv" 2>/dev/null)" $'#unavailable: no Codons, Protein_position in the CSQ\nGENE'
 
 finish

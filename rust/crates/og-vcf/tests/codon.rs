@@ -1,7 +1,7 @@
 //! What two SNVs in one codon give together (`og_vcf::codon`), on made-up
 //! records with the CSQ fields VEP writes.
 
-use og_vcf::codon::{Copies, Effect, Phase, Reading, Scan, TxSet, scan, translate};
+use og_vcf::codon::{Copies, Effect, Phase, Reading, Scan, TxSet, is_reason, scan, translate};
 
 const FIELDS: &str = "Allele|Consequence|SYMBOL|Gene|Feature|MANE_SELECT|CANONICAL|Protein_position|Codons|MAX_AF|gnomADe_AF|gnomADg_AF";
 
@@ -538,6 +538,9 @@ fn an_entry_that_names_no_codon_is_left_out() {
     // No transcript, on one contig or two.
     assert_eq!(pair("", "141", "chr1"), 0);
     assert_eq!(pair("", "141", "chr2"), 0);
+    // The marks for a missing value name none either.
+    assert_eq!(pair(".", "141", "chr1"), 0);
+    assert_eq!(pair("-", "141", "chr1"), 0);
     // A transcript lies on one contig.
     assert_eq!(pair("ENST1", "141", "chr2"), 0);
     // Amino acids count from 1.
@@ -642,4 +645,32 @@ fn a_vcf_without_the_fields_says_so() {
         without.unwrap().unwrap_err(),
         "no Codons, Protein_position in the CSQ"
     );
+}
+
+/// What a file may repeat as the reason: each one [`scan`] gives, and no other
+/// text.
+#[test]
+fn only_the_reasons_a_scan_gives_are_known() {
+    let needed = ["Codons", "Protein_position", "Feature", "Consequence"];
+    for kept in 0..1 << needed.len() {
+        let fields: Vec<&str> = (0..needed.len())
+            .map(|i| if kept >> i & 1 == 1 { needed[i] } else { "X" })
+            .collect();
+        if let Err(why) = scan(vcf(&fields.join("|"), &[]).as_bytes()).unwrap() {
+            assert!(is_reason(&why), "{why}");
+        } else {
+            assert_eq!(kept, 15);
+        }
+    }
+    assert!(is_reason("no CSQ annotation"));
+    for other in [
+        "",
+        "no  in the CSQ",
+        "no Gene in the CSQ",
+        "no Feature, Codons in the CSQ",
+        "no Codons in the CSQ ",
+        "no Codons in the CSQ, chr1:5 A>G",
+    ] {
+        assert!(!is_reason(other), "{other:?}");
+    }
 }

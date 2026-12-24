@@ -35,7 +35,7 @@ fn both_reports_say_what_the_codon_gives_and_how_sure_the_phase_is() {
     for line in [
         "  Codons with two or more changes: 9\n",
         "  Codons that read differently together: 2\n",
-        "  Codons that would, if the changes share a copy (phase unknown): 1\n",
+        "  Codons that may, as it is unknown which changes share a copy: 1\n",
         "  Not listed, because each change is common alone: 1\n",
         "    BRCA2 (ACMG list) p.Arg141Ter: new stop, which no change gives alone (alone: p.Arg141Cys + p.Arg141=); one copy, rare; chr1:101 C>T + chr1:103 T>A\n",
         "    GB       p.Tyr7Ser: would be no stop, though one change alone gives one, if both are on one copy (alone: p.Tyr7Ser + p.Tyr7Ter); phase unknown, frequency unknown; chr2:11 A>C + chr2:12 C>A\n",
@@ -105,9 +105,38 @@ fn a_codon_of_unknown_phase_is_worded_as_a_condition() {
     let three = format!("{two} + chr1:3 A>C");
     let open = shown("stop_gained", "unknown", "rare", &three);
     assert!(
-        open.contains("would be a new stop if all are on one copy"),
+        open.contains("would be a new stop if all three are on one copy"),
         "{open}"
     );
+}
+
+/// `CCA` with C>T, C>A and A>C: the first two give `TAA`, a stop, and all three
+/// `TAC`. So a row of two of them holds only without the third.
+#[test]
+fn two_of_three_changes_are_worded_without_the_third() {
+    let row = |protein: &str, effect: &str, variants: &str, more: &str| {
+        format!(
+            r#"{{"gene": "GA", "transcript": "ENST1", "protein": "{protein}", "effect": "{effect}", "phase": "unknown",
+  "alone": "p.Y", "variants": "{variants}", "copies": ".", "frequency": "rare"{more}}}"#
+        )
+    };
+    let two = "chr1:1 C>T + chr1:2 C>A";
+    let all = format!("{two} + chr1:3 A>C");
+    let s = summary(&format!(
+        r#", "same_codon": {{"codons": 1, "changed": 0, "changed_if_cis": 1}}, "same_codon_shown": [{}, {}]"#,
+        row("p.Pro1Ter", "stop_gained", two, r#", "other_changes": 1"#),
+        row("p.Pro1Tyr", "other_amino_acid", &all, "")
+    ));
+    for page in [text::report(&s).unwrap(), html::report(&s).unwrap()] {
+        for part in [
+            "p.Pro1Ter: would be a new stop if only these two changes are on one copy",
+            "p.Pro1Tyr: would be an amino acid no change gives alone if all three are on one copy",
+            "no other change of that codon",
+        ] {
+            assert!(page.contains(part), "no {part:?} in\n{page}");
+        }
+        assert!(!page.contains("if both"));
+    }
 }
 
 /// The frequency is of each change, not of the codon with both.

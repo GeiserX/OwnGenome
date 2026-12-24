@@ -193,7 +193,7 @@ fn a_homozygous_change_needs_no_reads_and_the_rarest_one_sets_the_frequency() {
         ]
     );
     assert!(
-        said.contains("1 codons; 1 read differently together, 0 would"),
+        said.contains("1 codons; 1 read differently together, 0 may"),
         "{said}"
     );
 }
@@ -234,6 +234,27 @@ fn a_csq_without_codons_replaces_the_table_of_an_earlier_run() {
     let want = format!("#unavailable: no Codons in the CSQ\n{header}\n");
     assert_eq!(table.unwrap(), want);
     assert!(want.starts_with(og_bam::codon::UNAVAILABLE));
+    assert_eq!(header, og_bam::codon::header());
+}
+
+/// One transcript and position on two contigs is two codons.
+#[test]
+fn a_codon_is_counted_on_each_contig() {
+    let s = Scratch::new("contigs");
+    let path = vcf(&s, ["1/1", "1/1"]);
+    let text = fs::read_to_string(&path).unwrap();
+    let second: String = text
+        .lines()
+        .filter(|l| l.starts_with("chr1\t"))
+        .map(|l| l.replace("chr1\t", "chr2\t") + "\n")
+        .collect();
+    fs::write(&path, text + &second).unwrap();
+    let (_, said, table) = run(&s, &path, ["--skip", "no BAM"]);
+    assert_eq!(table.unwrap().lines().count(), 1 + 2);
+    assert!(
+        said.contains(": 2 codons; 2 read differently together, 0 may"),
+        "{said}"
+    );
 }
 
 /// A VCF with the fields and no codon to list is a result: only the header.
@@ -263,7 +284,7 @@ fn a_codon_with_several_readings_is_counted_once() {
     let (_, said, table) = add(["0/1"; 3]);
     assert_eq!(table.unwrap().lines().count(), 1 + 4);
     assert!(
-        said.contains(": 1 codons; 0 read differently together, 1 would"),
+        said.contains(": 1 codons; 0 read differently together, 1 may"),
         "{said}"
     );
     // Two on every copy and one on one: both copies are certain.
@@ -282,7 +303,7 @@ fn a_codon_with_several_readings_is_counted_once() {
         ]
     );
     assert!(
-        said.contains(": 1 codons; 1 read differently together, 0 would"),
+        said.contains(": 1 codons; 1 read differently together, 0 may"),
         "{said}"
     );
 }

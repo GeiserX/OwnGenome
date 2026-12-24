@@ -69,7 +69,8 @@ pub fn phase_text(d: &D<'_>) -> Result<Vec<String>, Malformed> {
 
 /// What an effect of `og comphet codons` means, against VEP's reading of each
 /// change alone. A codon whose phase is unknown is only possible, so it is
-/// worded as a condition.
+/// worded as a condition: the copy has these changes, and no other one of the
+/// codon.
 fn effect_words(x: &D<'_>) -> Result<String, Malformed> {
     let effect = x.s("effect")?;
     if x.s("phase")? == "cis" {
@@ -95,8 +96,13 @@ fn effect_words(x: &D<'_>) -> Result<String, Malformed> {
         }
         other => other,
     };
-    let two = x.s("variants")?.matches(" + ").count() < 2;
-    let changes = if two { "both" } else { "all" };
+    let more = x.get("other_changes")?.is_some_and(|v| v.truthy());
+    let changes = match (x.s("variants")?.split(" + ").count(), more) {
+        (2, false) => "both",
+        (2, true) => "only these two changes",
+        // Three fill the codon.
+        _ => "all three",
+    };
     Ok(format!("{what} if {changes} are on one copy"))
 }
 
@@ -155,7 +161,7 @@ fn codon_counts(d: &D<'_>) -> Result<Vec<(&'static str, String)>, Malformed> {
             count(&c, "changed")?,
         ),
         (
-            "Codons that would, if the changes share a copy (phase unknown)",
+            "Codons that may, as it is unknown which changes share a copy",
             count(&c, "changed_if_cis")?,
         ),
         (
