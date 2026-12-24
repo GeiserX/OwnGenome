@@ -1,0 +1,1 @@
+- The ClinVar caveat in the report, the live site and the step 6 guides now says that some variants once reported as pathogenic were later found to be benign and common in groups that had been studied less, and to check the condition-specific record and the variant's frequency in the matching population.
