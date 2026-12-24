@@ -1151,7 +1151,7 @@ fn repeat_reports_show_the_sizing_limits_and_extra_tract_readings() {
         assert_ne!(flanking.split_whitespace().nth(2), Some("normal"));
         has(
             flanking,
-            &["not sized  size not determined (flanking reads only)"],
+            &["not sized  this is not a normal result; size not determined (flanking reads only)"],
         );
         let spanning = report_row(txt, "LOCUS_SP");
         assert_eq!(spanning.split_whitespace().nth(2), Some("normal"));

@@ -16,6 +16,8 @@
 #   2. The real files: setup.sh --strchive-data writes catalog.json with 82
 #      loci through og str catalog in OG_IMAGE, run from the catalog's
 #      folder with relative paths. A second run downloads and converts nothing.
+#   2a. Catalogs of older converters are converted again. On one with
+#      STRchive's own wrong regions step 09 prints a note first.
 #   2b. A catalog whose stamp no longer matches, with a refetch that fails
 #      its sha256 check: setup.sh exits 1 and removes the old catalog.json
 #      and str_ranges.tsv, so step 09 does not run on a catalog setup.sh
@@ -186,6 +188,19 @@ cmp "${CASE_WORK}/fresh.json" "${DIR}/catalog.json" || fail "upgraded catalog di
 cmp "${CASE_WORK}/fresh.tsv" "${DIR}/str_ranges.tsv" || fail "upgraded ranges differ from a fresh install"
 cmp "${CASE_WORK}/current.stamp" "${DIR}/catalog.stamp" || fail "upgrade left the version 4 stamp"
 
+# Version 5 kept STRchive's own regions, which count wrong at 39 loci. Step 09
+# says so on such a catalog, setup.sh rebuilds it, and the note is gone.
+jq 'map(if .LocusId == "COMP" then .LocusStructure = "(CGT)*" | .ReferenceRegion = "chr19:18786034-18786050" else . end | del(.RegionSource))' \
+  "${CASE_WORK}/fresh.json" > "${DIR}/catalog.json"
+sed -E 's/converter=og-str-catalog-[0-9]+ /converter=og-str-catalog-5 /' "${CASE_WORK}/current.stamp" > "${DIR}/catalog.stamp"
+grep -Fq 'converter=og-str-catalog-5 ' "${DIR}/catalog.stamp" || fail "could not seed the version 5 stamp"
+run_expect 0 eh-old-regions "${SCRIPTS}/09-expansion-hunter.sh" sample1 male
+output_has eh-old-regions "NOTE: .*catalog\.json is an old repeat catalog: .* setup\.sh --strchive-data, then steps 09 and 9b again"
+: > "$FAKE_DOCKER_LOG"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-v5 "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+[ "$(converts)" -eq 1 ] || fail "setup.sh reused the version 5 regions"
+cmp "${CASE_WORK}/fresh.json" "${DIR}/catalog.json" || fail "the catalog rebuilt from version 5 differs from a fresh install"
+
 # --- 2b. a stale catalog whose refetch fails: setup.sh removes it --------------------------
 echo stale > "${DIR}/catalog.stamp"
 rm -f "${DIR}/${EH_FILE}"
@@ -201,6 +216,7 @@ eh_call() { grep -e '--variant-catalog' "$FAKE_DOCKER_LOG" | tail -n 1; }  # the
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 eh-strchive "${SCRIPTS}/09-expansion-hunter.sh" sample1 male
 output_has eh-strchive "Variant catalog: STRchive ${STRCHIVE_VERSION//./\\.}, "
+output_lacks eh-strchive "is an old repeat catalog"
 output_has eh-strchive "Not graded \(no call from this count\): MUC1: the reference repeat is 3734 bases"
 docker_log_has "--variant-catalog /genome/reference/strchive-${STRCHIVE_VERSION//./\\.}/catalog\\.json " \
   "step 09 did not run ExpansionHunter on the STRchive catalog"

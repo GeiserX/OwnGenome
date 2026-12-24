@@ -799,7 +799,7 @@ fn sca8_component_matches_catalog(
 ) -> bool {
     // ExpansionHunter writes the catalog start as POS (the 1-based left
     // anchor), the catalog end as END, and the reference-oriented unit as RU.
-    // STRchive extends the CTG interval by one base compared with bundled EH.
+    // STRchive's own CTG interval is one base longer than the corrected one.
     matches!(chrom, "chr13" | "13")
         && matches!(
             (variant, pos, end, motif),
@@ -987,6 +987,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     let mut tested = 0;
     let (mut sca8_cta, mut sca8_ctg) = (Vec::new(), Vec::new());
     let mut sca8_identity_verified = true;
+    let (mut strchive, mut wrong_region) = (false, false);
     for r in &records {
         if r.len() < 10 {
             continue;
@@ -1045,7 +1046,17 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
-        let held = repeat_holds::for_record(&rep, get("Source"), &r[0], &r[1], get("END"));
+        let record = repeat_holds::Record {
+            locus: &rep,
+            source: get("Source"),
+            chrom: &r[0],
+            pos: &r[1],
+            end: get("END"),
+            unit: get("RU"),
+        };
+        let held = record.held();
+        wrong_region |= record.on_wrong_region();
+        strchive |= repeat_holds::from_strchive(&rep);
         let mut sizing = sized_against(if held.is_some() {
             None
         } else if rep == "LRP12" {
@@ -1402,7 +1413,6 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .map(|l| l.locus.clone())
         .collect();
     let readings = readings(c, &by_unsorted, State::Ok, State::Ok)?;
-    let checked = repeat_holds::has_held_locus(loci.iter().map(|l| l.locus.as_str()));
     let mut out = Obj::new()
         .set("records", count(tested))
         .set("key_loci", Value::Array(key_loci))
@@ -1431,8 +1441,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     // The grades STRchive does not support are withheld above, per record.
     // The reports withhold them by locus name only in a summary without this.
     out.put("withheld_by_source", Value::Bool(true));
-    if checked {
-        out.put(repeat_holds::CHECKED, Value::Bool(true));
+    if strchive && !wrong_region {
+        out.put(repeat_holds::CORRECTED, Value::Bool(true));
     }
 
     Ok(Some((p, out.val())))
@@ -1934,7 +1944,15 @@ mod tests {
     #[test]
     fn no_key_locus_is_held() {
         for locus in EH_LOCI {
-            let why = repeat_holds::for_record(locus, Some("STRchive"), "chr1", "1", Some("2"));
+            let why = repeat_holds::Record {
+                locus,
+                source: Some("STRchive"),
+                chrom: "chr1",
+                pos: "1",
+                end: Some("2"),
+                unit: None,
+            }
+            .held();
             assert_eq!(why, None, "{locus}: hold_saved must clean `key_loci` first");
         }
     }

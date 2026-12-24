@@ -88,6 +88,7 @@ case "${EH_CATALOG:-}" in
 esac
 if [ -n "$CATALOG" ]; then
   CATALOG_C=$(cpath "$CATALOG") || exit 2
+  old_strchive_note "$CATALOG"
   # og str catalog leaves Stranger's thresholds off a locus whose
   # repeat short reads cannot size, or that STRchive gives no pathogenic size
   # (NoThresholds, one field per line as it writes them): its count is not a call.

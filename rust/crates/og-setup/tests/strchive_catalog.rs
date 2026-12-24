@@ -22,6 +22,11 @@
 //!    the bases beside it do not continue; controls: an extra catalog
 //!    without UGT1A1 is caught, four planted bad entries each stop the
 //!    converter, and a region shifted by one base fails the sequence check.
+//! 5. The regions that the converter corrects: each one is a whole repeat in
+//!    GRCh38 and STRchive's own is not; a release that corrects them itself
+//!    is not corrected twice; and only four graded repeats, each with its
+//!    reason, have a region of broken units. These run offline,
+//!    on the checked-in files.
 //!
 //! The tests download (GitHub and NCBI) and run docker, so they run where
 //! `CI` is set (every CI job) or with `OG_NET_TESTS=1`; elsewhere each says
@@ -35,6 +40,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use indexmap::IndexMap;
+use og_filters::repeat_regions::{FIXES, Fix};
+use og_setup::strchive::motifs_of;
 use pycompat::json::{self, Dump, Value};
 
 fn repo() -> PathBuf {
@@ -490,6 +497,171 @@ fn the_converter_on_the_pinned_files() {
         "control: a planted ExpansionHunter locus with no STRchive record stops the converter (exit 2, no catalog \
          and no ranges table): exit {rc}"
     );
+}
+
+// --- The corrected regions ----------------------------------------------------------------
+
+/// GRCh38 at each corrected repeat: the locus, the region and its bases.
+const GRCH38: &str = include_str!("../../../../tests/fixtures/strchive-counts/grch38.tsv");
+
+/// `chr1:10-20` as its contig, start and end.
+fn span(region: &str) -> (&str, usize, usize) {
+    let (chrom, at) = region.split_once(':').unwrap();
+    let (start, end) = at.split_once('-').unwrap();
+    (chrom, start.parse().unwrap(), end.parse().unwrap())
+}
+
+/// Whether the region holds whole units, starts and ends with one, and at
+/// least four of five of them are the unit (`N` is any base).
+fn whole_repeat(seq: &str, at: (&str, usize, usize), region: &str, unit: &str) -> bool {
+    let (chrom, start, end) = span(region);
+    assert!(chrom == at.0 && at.1 <= start && end <= at.2, "{region}");
+    let bases = &seq.as_bytes()[start - at.1..end - at.1];
+    let is = |c: &[u8]| {
+        c.iter()
+            .zip(unit.bytes())
+            .all(|(b, u)| u == b'N' || *b == u)
+    };
+    let units: Vec<&[u8]> = bases.chunks(unit.len()).collect();
+    bases.len().is_multiple_of(unit.len())
+        && is(units[0])
+        && is(units[units.len() - 1])
+        && units.iter().filter(|c| is(c)).count() * 5 >= units.len() * 4
+}
+
+#[test]
+fn every_corrected_region_is_a_whole_repeat_in_grch38() {
+    let rows: Vec<Vec<&str>> = GRCH38
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), FIXES.len());
+    for fix in &FIXES {
+        let row = rows.iter().find(|r| r[0] == fix.locus).unwrap();
+        let sound = |(regions, structure): (&[&str], &str)| {
+            let unit = motifs_of(structure)[fix.graded];
+            whole_repeat(row[2], span(row[1]), regions[fix.graded], unit)
+        };
+        assert!(sound(fix.to), "{}: the corrected region", fix.locus);
+        // Control: the region that STRchive gives fails the same check.
+        assert!(!sound(fix.from), "{}: STRchive's region", fix.locus);
+    }
+}
+
+/// The catalog that the converter makes of `eh`, by locus name.
+fn converted(w: &Scratch, eh: &[Value]) -> IndexMap<String, IndexMap<String, Value>> {
+    let (path, out) = (w.path("eh.json"), w.path("out.json"));
+    dump(&path, &Value::Array(eh.to_vec()));
+    let f = files();
+    let args = ["--eh", &path, "--loci", &f.loci, "--release", "t", "--out"];
+    let mut args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    args.push(out.clone());
+    assert_eq!(og_setup::strchive::cli(&args), 0);
+    list(&load(&out))
+        .iter()
+        .map(|e| (s(&obj(e)["LocusId"]).to_owned(), obj(e).clone()))
+        .collect()
+}
+
+fn regions(e: &IndexMap<String, Value>) -> Vec<&str> {
+    match &e["ReferenceRegion"] {
+        Value::Array(a) => a.iter().map(s).collect(),
+        one => vec![s(one)],
+    }
+}
+
+/// STRchive's entries, with each wrong region replaced by what `with` gives.
+fn release(eh: &[Value], with: impl Fn(&Fix) -> (Vec<String>, String)) -> Vec<Value> {
+    eh.iter()
+        .map(|e| {
+            let mut e = obj(e).clone();
+            if let Some(fix) = FIXES.iter().find(|f| f.id == s(&e["LocusId"])) {
+                let (to, structure) = with(fix);
+                let mut to: Vec<Value> = to.into_iter().map(Value::Str).collect();
+                let to = if to.len() == 1 {
+                    to.remove(0)
+                } else {
+                    Value::Array(to)
+                };
+                e.insert("ReferenceRegion".into(), to);
+                e.insert("LocusStructure".into(), Value::Str(structure));
+            }
+            Value::Object(e)
+        })
+        .collect()
+}
+
+#[test]
+fn the_converter_corrects_each_wrong_region_once() {
+    let w = Scratch::new("regions");
+    let eh = load(&files().eh);
+    let eh = list(&eh);
+    for fix in &FIXES {
+        let e = obj(eh
+            .iter()
+            .find(|e| s(&obj(e)["LocusId"]) == fix.id)
+            .unwrap_or_else(|| panic!("{} left the release", fix.id)));
+        let (at, structure) = (regions(e), s(&e["LocusStructure"]));
+        // Red when a new release changes the region: check it, then change or
+        // drop the row.
+        assert!(
+            fix.applies(&at, structure) || fix.done(&at, structure),
+            "{}: STRchive gives a new region, {at:?} {structure}",
+            fix.id
+        );
+    }
+    let cat = converted(&w, eh);
+    let (mut corrected, mut broken) = (0, Vec::new());
+    for (locus, e) in &cat {
+        let source = e.get("RegionSource").map(s);
+        if let Some(fix) = FIXES.iter().find(|f| f.locus == locus) {
+            assert_eq!((&regions(e)[..], s(&e["LocusStructure"])), fix.to);
+            assert_eq!(source, Some(fix.source));
+            corrected += 1;
+        } else {
+            assert_eq!(source, None, "{locus}");
+        }
+        // So that a new release cannot bring the fault back at another locus.
+        if e.contains_key("PathologicMin") {
+            let graded = strs(e.get("VariantId"))
+                .and_then(|ids| ids.iter().position(|id| id == locus))
+                .unwrap_or(0);
+            let (region, unit) = (
+                regions(e)[graded],
+                motifs_of(s(&e["LocusStructure"]))[graded],
+            );
+            let (_, start, end) = span(region);
+            if !(end - start).is_multiple_of(unit.len()) {
+                broken.push(locus.as_str());
+            }
+        }
+    }
+    assert_eq!(corrected, FIXES.len());
+    broken.sort_unstable();
+    // No published region of whole units fits the thresholds of these four:
+    // GRCh38 lacks the disease motif at DAB1 and RFC1, the published sizes of
+    // TBC1D7 count its whole mixed tract, and EIF4A3's unit varies in length.
+    assert_eq!(broken, ["DAB1", "EIF4A3", "RFC1", "TBC1D7"]);
+
+    // A release that corrects them itself is not corrected a second time.
+    let owned = |v: &[&str]| v.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+    let fixed = release(eh, |f| (owned(f.to.0), f.to.1.to_owned()));
+    assert!(converted(&w, &fixed) == cat, "corrected twice");
+
+    // One that gives another region keeps it, and nobody vouches for it.
+    let other = |f: &Fix| {
+        let (chrom, start, end) = span(f.to.0[0]);
+        let mut at = owned(f.to.0);
+        at[0] = format!("{chrom}:{start}-{}", end + 100);
+        (at, f.to.1.to_owned())
+    };
+    let cat = converted(&w, &release(eh, other));
+    for fix in &FIXES {
+        let e = &cat[fix.locus];
+        assert_eq!(owned(&regions(e)), other(fix).0, "{}", fix.locus);
+        assert!(!e.contains_key("RegionSource"), "{}", fix.locus);
+    }
 }
 
 // --- Stranger on the catalog -------------------------------------------------------------
