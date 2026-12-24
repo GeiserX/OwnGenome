@@ -1,0 +1,8 @@
+clinvar-join-adjacent	build	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	build-synthetic	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	build-window-3	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	prepare	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	prepare-edge	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	prepare-synthetic	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	prepare-window-0	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line
+clinvar-join-adjacent	prepare-window-3	stdout	#2309: a combined allele with a hom alt part carries the flag PGP_SHARED_COPY, so its notes leave out the phase caveat; every output has its INFO header line

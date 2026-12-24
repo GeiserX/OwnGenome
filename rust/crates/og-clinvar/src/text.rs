@@ -113,6 +113,11 @@ pub fn info_get<'a>(info: &'a [u8], key: &[u8]) -> &'a [u8] {
         .unwrap_or(b"")
 }
 
+/// Whether a `;` list has the flag `key`: an item that is the key alone.
+pub fn info_flag(info: &[u8], key: &[u8]) -> bool {
+    info.split(|&c| c == b';').any(|item| item == key)
+}
+
 /// `info` with `item` added: the item alone when INFO is empty or `.`.
 pub fn info_add(info: &[u8], item: &[u8]) -> Vec<u8> {
     if info.is_empty() || info == b"." {

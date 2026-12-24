@@ -38,6 +38,11 @@
 //! - [`tag`] marks the hits: each part of a matched combined allele gets
 //!   `PGP_PART_OF`, and two hits in one gene that can be one allele but
 //!   matched no combined record get `PGP_ONE_ALLELE`.
+//!
+//! Next to an unphased het part, a hom alt part gives a combined record whose
+//! own GT is an unphased het, as two unphased hets do, though its ALTs do
+//! share a copy. The combined record and the tagged hits keep the difference
+//! as the flag [`SHARED_COPY`], which the notes read.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -45,8 +50,9 @@ use std::io::{self, BufRead, Write};
 
 use og_intervals::fasta::{FastaError, Indexed};
 
+use crate::SHARED_COPY;
 use crate::hap::{Declared, Hap, gt_of, metric, unphased_by_psl, weakest};
-use crate::text::{info_add, info_get, nth, same, set_column, split, upper, whole};
+use crate::text::{info_add, info_flag, info_get, nth, same, set_column, split, upper, whole};
 
 /// The default distance: the second part starts at most this many bases
 /// after the first ends.
@@ -54,10 +60,11 @@ pub const WINDOW: u64 = 10;
 
 /// The INFO header lines step 06 adds, in the order it writes them.
 const JOIN_SEQ_LINE: &[u8] = b"##INFO=<ID=PGP_JOIN_SEQ,Number=1,Type=String,Description=\"Step 06, temporary: the reference bases under REF\">";
-const HEADER_LINES: [&[u8]; 3] = [
+const HEADER_LINES: [&[u8]; 4] = [
     b"##INFO=<ID=PGP_JOINED_FROM,Number=1,Type=String,Description=\"Step 06: the combined allele of these two neighbouring sample records, CHROM:POS:REF:ALT joined by |\">",
     b"##INFO=<ID=PGP_PART_OF,Number=1,Type=String,Description=\"Step 06: this hit is part of a combined allele that also matched ClinVar, CHROM:POS:REF:ALT (several joined by |)\">",
     b"##INFO=<ID=PGP_ONE_ALLELE,Number=1,Type=String,Description=\"Step 06: this hit and the one named, CHROM:POS:REF:ALT, are in one gene and can be one allele, but no combined ClinVar record matched: check ClinVar for one\">",
+    b"##INFO=<ID=PGP_SHARED_COPY,Number=0,Type=Flag,Description=\"Step 06: in every pair the combined-allele tag names, one part is a complete hom alt call, so the two ALT alleles share a copy even when GT is an unphased het\">",
 ];
 const PASS_LINE: &[u8] = b"##FILTER=<ID=PASS,Description=\"All filters passed\">";
 
@@ -210,11 +217,18 @@ struct Pair {
     second: (i64, Vec<u8>, Vec<u8>),
     /// Bases from the first part's end to the second's start.
     d: i64,
+    /// One part is a hom alt, so the ALTs share a copy ([`SHARED_COPY`]).
+    shared: bool,
     fmt: Vec<u8>,
     smp: Vec<u8>,
 }
 
 impl Pair {
+    /// The combined record's INFO.
+    fn info(&self) -> Vec<u8> {
+        joined_info(&self.joined_from(), self.shared)
+    }
+
     fn joined_from(&self) -> Vec<u8> {
         let (p1, r1, a1) = &self.first;
         let (p2, r2, a2) = &self.second;
@@ -264,7 +278,7 @@ impl Pair {
         let n = vec![b'N'; (self.d - 1) as usize];
         let ref_ = [&self.first.1[..], &n, &self.second.1].concat();
         let alt = [&self.first.2[..], &n, &self.second.2].concat();
-        let info = [&b"PGP_JOIN_SEQ=.;PGP_JOINED_FROM="[..], &self.joined_from()].concat();
+        let info = [&b"PGP_JOIN_SEQ=.;"[..], &self.info()].concat();
         self.line(&ref_, &alt, &info)
     }
 
@@ -273,11 +287,19 @@ impl Pair {
     /// disagrees with the reference, the reference is shorter, or ALT would
     /// equal REF.
     fn finish(&self, seq: &[u8]) -> Option<Vec<u8>> {
-        let from = self.joined_from();
         let (p1, r1, a1) = &self.first;
         let (p2, r2, a2) = &self.second;
-        combine(*p1, r1, a1, *p2, r2, a2, seq)
-            .map(|(seq, alt)| self.line(&seq, &alt, &[&b"PGP_JOINED_FROM="[..], &from].concat()))
+        combine(*p1, r1, a1, *p2, r2, a2, seq).map(|(seq, alt)| self.line(&seq, &alt, &self.info()))
+    }
+}
+
+/// The INFO of the combined record of the parts `from` names.
+fn joined_info(from: &[u8], shared: bool) -> Vec<u8> {
+    let info = [&b"PGP_JOINED_FROM="[..], from].concat();
+    if shared {
+        info_add(&info, SHARED_COPY)
+    } else {
+        info
     }
 }
 
@@ -335,6 +357,7 @@ fn is_pgp_info(line: &[u8]) -> bool {
         b"JOINED_FROM,",
         b"PART_OF,",
         b"ONE_ALLELE,",
+        b"SHARED_COPY,",
     ]
     .iter()
     .any(|t| {
@@ -539,6 +562,7 @@ pub fn join(
                     first: (b.pos, b.ref_.clone(), b.alt.clone()),
                     second: (pos, ref_.to_vec(), alt.to_vec()),
                     d,
+                    shared: b.hap.shares_a_copy(&hap),
                     fmt,
                     smp,
                 },
@@ -570,7 +594,8 @@ pub fn join(
 }
 
 /// `bcftools +fill-from-fasta`'s filled candidates in, the combined records
-/// out: REF from INFO/PGP_JOIN_SEQ, ALT built, INFO only PGP_JOINED_FROM.
+/// out: REF from INFO/PGP_JOIN_SEQ, ALT built, INFO only PGP_JOINED_FROM
+/// and its PGP_SHARED_COPY flag.
 pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
     let mut line = Vec::new();
     while read_line(&mut input, &mut line)? {
@@ -607,7 +632,7 @@ pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
         let mut rec = set_column(&line, 2, p1.to_string().as_bytes());
         rec = set_column(&rec, 4, &seq);
         rec = set_column(&rec, 5, &alt);
-        rec = set_column(&rec, 8, &[&b"PGP_JOINED_FROM="[..], from].concat());
+        rec = set_column(&rec, 8, &joined_info(from, info_flag(info, SHARED_COPY)));
         put(out, &rec)?;
     }
     Ok(())
@@ -637,7 +662,8 @@ fn genes(info: &[u8]) -> Vec<Vec<u8>> {
 /// file order), and `PGP_ONE_ALLELE` on a hit with another hit in the same
 /// gene that can be one allele with it ([`Hap::joins`]), at most `window`
 /// bases away, when neither is a combined record or a part of one (naming
-/// those hits in file order).
+/// those hits in file order). A tagged hit also gets the flag
+/// `PGP_SHARED_COPY` when, in every pair its tag names, one part is a hom alt.
 pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result<()> {
     let window = window as i64;
     let mut lines = Vec::new();
@@ -645,17 +671,22 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
         lines.push(l?);
     }
     let mut hits = Vec::new();
-    let mut part_of: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+    // The combined records each part is in, and whether all are PGP_SHARED_COPY.
+    let mut part_of: HashMap<Vec<u8>, (Vec<u8>, bool)> = HashMap::new();
     for line in lines.iter().filter(|l| !l.starts_with(b"#")) {
         let f = split(line, b'\t');
         let (c, p, r, a) = (nth(&f, 1), nth(&f, 2), nth(&f, 4), nth(&f, 5));
         let key = [c, b":", p, b":", r, b":", a].concat();
         let from = info_get(nth(&f, 8), b"PGP_JOINED_FROM");
+        let shared = info_flag(nth(&f, 8), SHARED_COPY);
         for part in split(from, b'|') {
             part_of
                 .entry(part.to_vec())
-                .and_modify(|v| v.extend([&b"|"[..], &key].concat()))
-                .or_insert_with(|| key.clone());
+                .and_modify(|(of, all)| {
+                    of.extend([&b"|"[..], &key].concat());
+                    *all &= shared;
+                })
+                .or_insert_with(|| (key.clone(), shared));
         }
         hits.push(Hit {
             key,
@@ -679,26 +710,26 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
         let h = &hits[r];
         let f = split(line, b'\t');
         let info = nth(&f, 8);
-        if let Some(of) = part_of.get(&h.key) {
-            put(
-                out,
-                &set_column(
-                    line,
-                    8,
-                    &info_add(info, &[&b"PGP_PART_OF="[..], of].concat()),
-                ),
-            )?;
+        let tagged = |tag: &[u8], names: &[u8], shared: bool| {
+            let mut info = info_add(info, &[tag, b"=", names].concat());
+            if shared {
+                info = info_add(&info, SHARED_COPY);
+            }
+            set_column(line, 8, &info)
+        };
+        if let Some((of, shared)) = part_of.get(&h.key) {
+            put(out, &tagged(b"PGP_PART_OF", of, *shared))?;
         } else if let (false, Some(hap), Some((pos, end))) = (h.combined, &h.hap, h.span) {
             let mut other = Vec::new();
+            let mut shared = true;
             for (j, o) in hits.iter().enumerate() {
-                if j == r
-                    || o.combined
-                    || part_of.contains_key(&o.key)
-                    || !same(&o.chrom, &h.chrom)
-                    || o.hap.as_ref().and_then(|x| x.joins(hap)).is_none()
+                if j == r || o.combined || part_of.contains_key(&o.key) || !same(&o.chrom, &h.chrom)
                 {
                     continue;
                 }
+                let Some(ohap) = o.hap.as_ref().filter(|x| x.joins(hap).is_some()) else {
+                    continue;
+                };
                 let Some((opos, oend)) = o.span else { continue };
                 let d = if opos > end {
                     opos - end
@@ -714,18 +745,12 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
                     other.push(b'|');
                 }
                 other.extend_from_slice(&o.key);
+                shared &= ohap.shares_a_copy(hap);
             }
             if other.is_empty() {
                 put(out, line)?;
             } else {
-                put(
-                    out,
-                    &set_column(
-                        line,
-                        8,
-                        &info_add(info, &[&b"PGP_ONE_ALLELE="[..], &other].concat()),
-                    ),
-                )?;
+                put(out, &tagged(b"PGP_ONE_ALLELE", &other, shared))?;
             }
         } else {
             put(out, line)?;
@@ -919,5 +944,89 @@ mod tests {
                 "GENEINFO=H:1;PGP_ONE_ALLELE=c:300:A:G",
             ]
         );
+    }
+
+    /// The notes `og clinvar hits` gives the records of `text`, tagged.
+    fn notes(text: &str) -> Vec<String> {
+        let (mut tagged, mut rows) = (Vec::new(), Vec::new());
+        tag(text.as_bytes(), WINDOW, &mut tagged).unwrap();
+        crate::hits::hits(&tagged[..], &mut rows).unwrap();
+        String::from_utf8(rows)
+            .unwrap()
+            .lines()
+            .map(|l| l.split('\t').nth(9).unwrap().to_owned())
+            .collect()
+    }
+
+    /// A hom alt call is on every copy, so with a het neighbour the combined
+    /// allele exists: the join says so, the tags of the three hits keep it,
+    /// and no note says the parts may sit apart. Two unphased hets keep it.
+    #[test]
+    fn a_hom_alt_part_and_a_het_part_share_a_copy_in_every_note() {
+        const CAVEAT: &str = "unphased, so the parts may sit on different haplotypes";
+        for (tag, g1, g2, shared) in [
+            ("hom-het", "1/1", "0/1", true),
+            ("het-hom", "1/0", "1/1", true),
+            ("het-het", "0/1", "0/1", false),
+        ] {
+            let parts = [
+                format!("t\t4\t.\tT\tA\t50\tPASS\t.\tGT\t{g1}"),
+                format!("t\t9\t.\tT\tC\t50\tPASS\t.\tGT\t{g2}"),
+            ];
+            let sample = vcf("S", &[&parts[0], &parts[1]]);
+            let built = build(tag, &sample).unwrap();
+            let joined = records(&built);
+            assert_eq!(joined.len(), 1, "{built}");
+            assert_eq!(joined[0].contains(";PGP_SHARED_COPY\t"), shared, "{built}");
+            assert!(joined[0].ends_with("\tGT\t0/1"), "{built}");
+            // prepare and finish carry the flag as build does.
+            let mut prepared = Vec::new();
+            join(Mode::Prepare, WINDOW, sample.as_bytes(), &mut prepared).unwrap();
+            let filled = String::from_utf8(prepared)
+                .unwrap()
+                .replace("PGP_JOIN_SEQ=.", "PGP_JOIN_SEQ=TGTAAT");
+            let mut finished = Vec::new();
+            finish(filled.as_bytes(), &mut finished).unwrap();
+            assert_eq!(records(&String::from_utf8(finished).unwrap()), joined);
+
+            let hits = notes(&vcf("S", &[&parts[0], joined[0], &parts[1]]));
+            assert!(hits[1].starts_with("combined allele of t:4 T>A + t:9 T>C"));
+            assert!(hits[0].starts_with("part of a combined allele: t:4 TGTAAT>AGTAAC"));
+            for (note, gt) in hits.iter().zip([g1, "0/1", g2]) {
+                assert_eq!(note.ends_with(CAVEAT), !shared && gt != "1/1", "{note}");
+            }
+        }
+    }
+
+    /// Without a combined record, the pair's hits say "possibly one allele"
+    /// and not that they may be on opposite copies. A het hit near a hom alt
+    /// and another het keeps the caveat, as the other het may be apart.
+    #[test]
+    fn a_possible_single_allele_with_a_hom_alt_part_needs_no_phasing() {
+        let hit =
+            |pos: u32, gt: &str| format!("c\t{pos}\t.\tA\tG\t.\tPASS\tGENEINFO=H:1\tGT\t{gt}");
+        let of = |gts: &[&str]| {
+            let recs: Vec<String> = (0..).zip(gts).map(|(i, g)| hit(300 + 3 * i, g)).collect();
+            notes(&vcf(
+                "S",
+                &recs.iter().map(String::as_str).collect::<Vec<_>>(),
+            ))
+        };
+        assert_eq!(
+            of(&["1/1", "0/1"]),
+            [
+                "possibly one allele with c:303 A>G: check ClinVar for a combined record",
+                "possibly one allele with c:300 A>G: check ClinVar for a combined record",
+            ]
+        );
+        assert!(
+            of(&["0/1", "0/1"])
+                .iter()
+                .all(|n| n.starts_with("unphased: "))
+        );
+        let mixed = of(&["1/1", "0/1", "0/1"]);
+        assert!(!mixed[0].starts_with("unphased: "), "{mixed:?}");
+        assert!(mixed[1].starts_with("unphased: "), "{mixed:?}");
+        assert!(mixed[2].starts_with("unphased: "), "{mixed:?}");
     }
 }

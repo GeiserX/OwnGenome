@@ -25,8 +25,10 @@
 use std::io::{self, BufRead, Write};
 
 use crate::hap::note_gt;
-use crate::text::{is_digits, is_quality, nth, split, underscores_as_spaces};
-use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
+use crate::text::{info_flag, is_digits, is_quality, nth, split, underscores_as_spaces};
+use crate::{
+    CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, unverified_call, zygosity,
+};
 
 /// The row of one hit record, under `floor`.
 pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
@@ -87,7 +89,13 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
         &gene,
         &underscores_as_spaces(clnsig),
         &underscores_as_spaces(rev),
-        &combined_note(joined, part_of, one, &note_gt(nth(&f, 9), nth(&f, 10))),
+        &combined_note(
+            joined,
+            part_of,
+            one,
+            info_flag(nth(&f, 8), SHARED_COPY),
+            &note_gt(nth(&f, 9), nth(&f, 10)),
+        ),
         dp,
         gq,
         if low { b"yes" } else { b"no" },

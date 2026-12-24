@@ -97,21 +97,34 @@ pub fn half_call(gt: &[u8]) -> bool {
     )
 }
 
+/// The INFO flag of step 06 on a record with a combined-allele tag: in every
+/// pair the tag names, one part is a complete hom alt call, so the two ALTs
+/// share a copy even when the GT is an unphased het.
+pub const SHARED_COPY: &[u8] = b"PGP_SHARED_COPY";
+
 /// The note on a hit from step 06's combined-allele tags: a combined
 /// record, a part of one, or one that may be one allele with another hit;
 /// `.` when none. On an unphased het (`0/1`) the first two say the parts
 /// may sit on different haplotypes, and the third says the two hits may
-/// instead sit on the two copies of the gene.
-pub fn combined_note(joined: &[u8], part_of: &[u8], one: &[u8], gt: &[u8]) -> Vec<u8> {
-    let unphased_het = match gt.iter().position(|&c| c == b'/') {
-        Some(i) => {
-            text::is_digits(&gt[..i])
-                && text::is_digits(&gt[i + 1..])
-                && text::cmp_digits(&gt[..i], &gt[i + 1..]).is_ne()
-        }
-        None => false,
-    };
-    let phase: &[u8] = if unphased_het {
+/// instead sit on the two copies of the gene. Neither is said of a record
+/// with `shared_copy` (its [`SHARED_COPY`] flag): the ALTs share a copy.
+pub fn combined_note(
+    joined: &[u8],
+    part_of: &[u8],
+    one: &[u8],
+    shared_copy: bool,
+    gt: &[u8],
+) -> Vec<u8> {
+    let may_be_apart = !shared_copy
+        && match gt.iter().position(|&c| c == b'/') {
+            Some(i) => {
+                text::is_digits(&gt[..i])
+                    && text::is_digits(&gt[i + 1..])
+                    && text::cmp_digits(&gt[..i], &gt[i + 1..]).is_ne()
+            }
+            None => false,
+        };
+    let phase: &[u8] = if may_be_apart {
         b"; unphased, so the parts may sit on different haplotypes"
     } else {
         b""
@@ -125,7 +138,7 @@ pub fn combined_note(joined: &[u8], part_of: &[u8], one: &[u8], gt: &[u8]) -> Ve
             phase,
         ]
         .concat()
-    } else if !one.is_empty() && unphased_het {
+    } else if !one.is_empty() && may_be_apart {
         [
             b"unphased: may be one allele with ",
             &variants(one, b", ")[..],
@@ -276,33 +289,53 @@ mod tests {
     fn notes_say_when_an_unphased_het_may_be_two_haplotypes() {
         let j = b"chr1:10:C:T|chr1:15:G:A";
         assert_eq!(
-            combined_note(j, b"", b"", b"0/1"),
+            combined_note(j, b"", b"", false, b"0/1"),
             b"combined allele of chr1:10 C>T + chr1:15 G>A; unphased, so the parts may sit on different haplotypes"
         );
         assert_eq!(
-            combined_note(j, b"", b"", b"0|1"),
+            combined_note(j, b"", b"", false, b"0|1"),
             b"combined allele of chr1:10 C>T + chr1:15 G>A"
         );
         assert_eq!(
-            combined_note(b"", j, b"", b"01/1"),
+            combined_note(b"", j, b"", false, b"01/1"),
             b"part of a combined allele: chr1:10 C>T, chr1:15 G>A"
         );
         let one = b"chr1:15:G:A";
         assert_eq!(
-            combined_note(b"", b"", one, b"0/1"),
+            combined_note(b"", b"", one, false, b"0/1"),
             b"unphased: may be one allele with chr1:15 G>A (check ClinVar for a combined record), \
               or on the other copy of the gene (both copies hit); phasing from reads or parents \
               settles it"
         );
         assert_eq!(
-            combined_note(b"", b"", one, b"0|1"),
+            combined_note(b"", b"", one, false, b"0|1"),
             b"possibly one allele with chr1:15 G>A: check ClinVar for a combined record"
         );
         assert_eq!(
-            combined_note(b"", b"", b"x", b"1/1"),
+            combined_note(b"", b"", b"x", false, b"1/1"),
             b"possibly one allele with x: >: check ClinVar for a combined record"
         );
-        assert_eq!(combined_note(b"", b"", b"", b"0/1"), b".");
+        assert_eq!(combined_note(b"", b"", b"", false, b"0/1"), b".");
+    }
+
+    /// A hom alt part sits on every copy, so the ALTs of a hom alt + het pair
+    /// share one: no note says they may be apart.
+    #[test]
+    fn notes_of_a_shared_copy_have_no_phase_caveat() {
+        let j = b"chr1:10:C:T|chr1:15:G:A";
+        assert_eq!(
+            combined_note(j, b"", b"", true, b"0/1"),
+            b"combined allele of chr1:10 C>T + chr1:15 G>A"
+        );
+        assert_eq!(
+            combined_note(b"", b"chr1:10:CAAAAG:TAAAAA", b"", true, b"0/1"),
+            b"part of a combined allele: chr1:10 CAAAAG>TAAAAA"
+        );
+        assert_eq!(
+            combined_note(b"", b"", b"chr1:15:G:A", true, b"0/1"),
+            b"possibly one allele with chr1:15 G>A: check ClinVar for a combined record"
+        );
+        assert_eq!(combined_note(b"", b"", b"", true, b"0/1"), b".");
     }
 
     #[test]

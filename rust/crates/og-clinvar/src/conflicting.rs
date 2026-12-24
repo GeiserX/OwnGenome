@@ -21,8 +21,10 @@
 
 use std::io::{self, BufRead, Write};
 
-use crate::text::{info_get, is_digits, is_quality, nth, split, underscores_as_spaces};
-use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
+use crate::text::{info_flag, info_get, is_digits, is_quality, nth, split, underscores_as_spaces};
+use crate::{
+    CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, unverified_call, zygosity,
+};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
 pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\tcall_evidence\tcombined_allele";
@@ -238,7 +240,13 @@ pub fn row(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
         gq,
         if low { b"yes" } else { b"no" },
         evidence.unwrap_or(".").as_bytes(),
-        &combined_note(get(b"PGP_JOINED_FROM"), b"", b"", gt),
+        &combined_note(
+            get(b"PGP_JOINED_FROM"),
+            b"",
+            b"",
+            info_flag(info, SHARED_COPY),
+            gt,
+        ),
     ]
     .join(&b'\t')
 }
@@ -601,6 +609,13 @@ CLNREVSTAT=criteria_provided,_conflicting_classifications\tGT:GQ:DP\t{gt}:40:30"
         assert_eq!(
             note("0|1"),
             "combined allele of chr22:30000203 T>A + chr22:30000208 T>C"
+        );
+        // A hom alt part and a het part share a copy: nothing to phase.
+        let shared = line("0/1").replace(";GENEINFO=", ";PGP_SHARED_COPY;GENEINFO=");
+        let got = String::from_utf8(row(shared.as_bytes(), &CallFloor::default(), false)).unwrap();
+        assert!(
+            got.ends_with("\tcombined allele of chr22:30000203 T>A + chr22:30000208 T>C"),
+            "{got}"
         );
         let plain =
             line("0/1").replace("PGP_JOINED_FROM=chr22:30000203:T:A|chr22:30000208:T:C;", "");
