@@ -1,0 +1,4 @@
+exomiser	prepare-terms	a.yml	#2064: Exomiser also writes its JSON output, where the report reads every disease that ties at a gene's top score
+exomiser	prepare-no-obo	a.yml	#2064: Exomiser also writes its JSON output, where the report reads every disease that ties at a gene's top score
+exomiser	prepare-hg19	a.yml	#2064: Exomiser also writes its JSON output, where the report reads every disease that ties at a gene's top score
+exomiser	prepare-family	a.yml	#2064: Exomiser also writes its JSON output, where the report reads every disease that ties at a gene's top score

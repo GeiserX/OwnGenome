@@ -122,6 +122,7 @@ file	{sample}/delly/{sample}_sv.vcf.gz	19	DELLY_BCF2VCF	both	vcf	stable	nextflow
 file	{sample}/delly/{sample}_sv.vcf.gz.tbi	19	DELLY_BCF2VCF	nextflow	index	stable	nextflow	-
 file	{sample}/exomiser/{sample}_exomiser.txt	48	EXOMISER_REPORT	both	text	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser.variants.tsv	48	EXOMISER	both	tsv	experimental	-	-
+file	{sample}/exomiser/{sample}_exomiser.jsonl	48	EXOMISER	both	json	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser.ped	48	EXOMISER_REPORT	both	tsv	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser_terms.tsv	48	EXOMISER_REPORT	both	tsv	experimental	-	-
 file	{sample}/exomiser/{sample}_exomiser_top.tsv	48	EXOMISER_REPORT	both	tsv	experimental	-	-
