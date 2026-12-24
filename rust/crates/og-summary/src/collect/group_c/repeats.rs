@@ -650,6 +650,7 @@ fn apply_clinical_policy(
     let mut notes = Vec::new();
     let mut higher_notes = Vec::new();
     let mut higher_citation = None;
+    let mut may_act = false;
     for ((allele, interval), size) in alleles.iter().zip(intervals).zip(sizing) {
         let limits = interval.split_once('-').and_then(|(lo, hi)| {
             let (lo, hi) = (str_int(lo)?, str_int(hi)?);
@@ -659,6 +660,7 @@ fn apply_clinical_policy(
             allele_status.push("unresolved");
             continue;
         };
+        may_act |= higher_range(locus, limits.map_or(n, |(_, hi)| hi.max(n))).is_some();
         if passed
             && matches!(size, Sizing::Sized | Sizing::InRepeat)
             && let Some((lo, hi)) = limits
@@ -766,6 +768,11 @@ fn apply_clinical_policy(
     } else {
         "action"
     };
+    // The live page closes such a result with the act results, whatever grade
+    // it shows and whatever Stranger's status says.
+    if may_act {
+        item.put("clinical_may_act", Value::Bool(true));
+    }
     item.put("clinical_status", s(status));
     item.put("clinical_allele_status", s(&allele_status.join("/")));
     item.put("clinical_note", s(&notes.join(" ")));
@@ -784,6 +791,35 @@ fn withheld_strchive_grade(source_id: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// The units of a repeat tract that ExpansionHunter's bundled GRCh38 catalog
+/// leaves out of its count, while the thresholds count them. The record's
+/// unit and its count on the reference say which catalog sized it.
+/// PABPN1 is (GCG)6(GCA)3GCG and only the GCG run is counted; ATXN3 starts
+/// CAG CAG CAA (interruptions at units 3, 4 and 6: PMID 41155132), read on
+/// the other strand. The bundled spans of TBP, ATN1 and ATXN1 hold the same
+/// units as STRchive's, and AFF2's is longer than its thresholds need, so
+/// none of those can hide an expansion.
+///
+/// The published counts hold these units. (GCG)7 is the PABPN1 allele of 2% of
+/// people now called 11, and (GCG)8 to 13 the dominant range now called 12 to
+/// 17 (PMID 9462747). The ATXN3 interruptions, the first at unit 3 of the
+/// published count, were typically preserved in 44 patients (PMID 41155132).
+fn units_left_out(locus: &str, unit: Option<&str>, reference: Option<&str>) -> i128 {
+    match (locus, unit, reference) {
+        ("PABPN1", Some("GCG"), Some("6")) => 4,
+        ("ATXN3", Some("GCT"), Some("11")) => 3,
+        _ => 0,
+    }
+}
+
+/// Four unrelated people of a series of 30 with OPMD had (GCG)6 and an
+/// insertion after it: the count of the GCG run alone is the usual 6.
+const PABPN1_PART_CITATION: &str =
+    "https://www.ncbi.nlm.nih.gov/books/NBK1126/; PMID 9462747; PMID 16619122";
+const PABPN1_PART_HELD: &str = "Not assessed: this run counted only the GCG part of the PABPN1 repeat, 6 of its 10 units on the reference. An expansion can sit in the part that was not counted. The repeat catalog of scripts/setup.sh --strchive-data counts all 10: install it and run steps 9 and 9b again.";
+const PABPN1_PART_NOTE: &str = "The count shown leaves out the last 4 units of the PABPN1 repeat. The grade adds them, so 8 here means 12 in all. An expansion inside those 4 units would not show, so a clinical test must settle the size.";
+const ATXN3_PART_NOTE: &str = "The count shown leaves out the first 3 units of the ATXN3 repeat. The grade adds them, so 57 here means 60 in all.";
 
 /// One locus as the reports read it.
 struct Locus {
@@ -1214,7 +1250,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         let taf1_reference =
             matches!(rep.as_str(), "TAF1" | "XDP_TAF1") || get("SourceId") == Some("XDP_TAF1");
         let reference_only = taf1_reference.then_some(TAF1_REFERENCE_NOTE);
-        let withheld = held.or(reference_only).or_else(|| {
+        let mut withheld = held.or(reference_only).or_else(|| {
             get("SourceId")
                 .filter(|_| get("Source") == Some("STRchive"))
                 .and_then(withheld_strchive_grade)
@@ -1294,14 +1330,53 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                         && get("REF") == Some("4")
                         && get("RU") == Some("CCTCATGGTGGTGGCTGGGGGCAG");
                 }
+                // The units left out are in the ranges, so each count and both
+                // ends of its interval are graded with them.
+                let left_out = units_left_out(&rep, get("RU"), get("REF"));
+                let whole = |n: &str| {
+                    str_int(n).map_or_else(|| n.to_owned(), |n| (n + left_out).to_string())
+                };
+                let whole_counts: Vec<String> = cn_list.iter().map(|n| whole(n)).collect();
+                let whole_counts: Vec<&str> = whole_counts.iter().map(String::as_str).collect();
+                let whole_intervals: Vec<String> = intervals
+                    .iter()
+                    .map(|ci| match ci.split_once('-') {
+                        Some((lo, hi)) => format!("{}-{}", whole(lo), whole(hi)),
+                        None => ci.clone(),
+                    })
+                    .collect();
                 clinical_status = apply_clinical_policy(
                     &rep,
-                    &cn_list,
-                    &intervals,
+                    &whole_counts,
+                    &whole_intervals,
                     &clinical_sizing,
                     passed,
                     &mut item,
                 );
+                if left_out > 0 && called {
+                    if rep == "PABPN1" {
+                        for k in ["status", "normal_max", "pathologic_min"] {
+                            item.put(k, s(""));
+                        }
+                        item.put("clinical_citation", s(PABPN1_PART_CITATION));
+                        if clinical_status.is_none() {
+                            item.put("clinical_status", s("not_graded"));
+                            item.put("clinical_note", s(PABPN1_PART_HELD));
+                            withheld = Some(PABPN1_PART_HELD);
+                        }
+                    }
+                    if clinical_status.is_some()
+                        && let Some(Value::Str(note)) = item.0.get("clinical_note")
+                    {
+                        let part = if rep == "PABPN1" {
+                            PABPN1_PART_NOTE
+                        } else {
+                            ATXN3_PART_NOTE
+                        };
+                        let note = format!("{note} {part}");
+                        item.put("clinical_note", s(&note));
+                    }
+                }
             } else if abnormal && let Some(note) = weak.get(&lid) {
                 // Stranger's thresholds stand, but a weak disease link
                 // cannot make a count in range a diagnosis.
