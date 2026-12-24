@@ -53,7 +53,7 @@
 //! written VAF reaches the power. The stated limit of the run is the median
 //! of the covered genes' written limits, the figure every reader of the
 //! table takes, and the shares are counted at that same figure.
-//! Each gene also gets the share of its coding bases with
+//! Each gene also gets the share of its assessed bases with
 //! [`CALLABLE_DEPTH`] reads or more, and the share where a clone at the
 //! stated limit shows its reads. Each gene with a named hotspot codon gets
 //! the fewest reads over each hotspot codon's bases (`hotspot_depth`).
@@ -1285,14 +1285,14 @@ pub fn summary_line(depth: &[DepthRow], calls: usize) -> String {
         String::new()
     } else {
         format!(
-            " Too few reads for any limit in {} gene{}; the share of each one's assessed bases (its coding bases and splice sites, or its hotspot codons' bases for a gene counted only at its hotspots) read deep enough for that VAF: {}.",
+            " Too few reads for any limit in {} gene{}; the share of each one's assessed bases read deep enough for that VAF: {}.",
             short.len(),
             if short.len() == 1 { "" } else { "s" },
             short.join(", ")
         )
     };
     format!(
-        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that, and a call at a VAF of {}% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
+        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted over the gene's assessed bases (its coding bases and splice sites, or its hotspot codons' bases for a gene counted only at its hotspots). Mutect2 and its filters call fewer than that, and a call at a VAF of {}% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
         fixed(med, 0),
         fixed(lim * 100.0, 0),
         (DETECT_POWER * 10.0) as i64,

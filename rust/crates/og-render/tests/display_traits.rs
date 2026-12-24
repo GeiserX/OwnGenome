@@ -263,6 +263,19 @@ fn chip_shows_the_reads_at_each_hotspot_codon() {
             "{report}"
         );
         assert!(!report.contains("TET2 ."));
+        // The limit is over the assessed bases too, and a hotspot gene
+        // without one is not said to lack it over the whole gene.
+        for want in [
+            "calculated from the depth at each assessed base (median gene depth 30x)",
+            "No read-support limit over the gene's assessed bases (too shallow or not on the reference): SRSF2, U2AF1.",
+        ] {
+            assert!(
+                report.replace("&#x27;", "'").contains(want),
+                "{want}: {report}"
+            );
+        }
+        assert!(!report.contains("each coding base"), "{report}");
+        assert!(!report.contains("whole gene"), "{report}");
         // The shares name their denominator: hotspot bases for a gene
         // counted only at its hotspots.
         assert!(
@@ -278,6 +291,12 @@ fn chip_shows_the_reads_at_each_hotspot_codon() {
     "genes": [{"gene": "SRSF2", "assessable_fraction": "0.950"}]}"#;
     for report in reports("chip", old) {
         assert!(!report.contains("hotspot codon"), "{report}");
+        assert!(
+            report.contains(
+                "at each coding base and splice site (CDS plus 10 bp; median gene depth 30x)"
+            ),
+            "{report}"
+        );
         assert!(
             report.replace("&#x27;", "'").contains(
                 "Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: SRSF2 95%."
