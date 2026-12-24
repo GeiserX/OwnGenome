@@ -39,6 +39,9 @@
 # While a ClinVar refresh is incomplete (clinvar/.refresh-incomplete), the
 # step stops when that file or its index is there, and runs on the cache
 # alone, with a warning, when neither is.
+# A run takes hours and a refresh can replace those files under it, so the step
+# reads its own links (or copies) of the VCF and its index, taken before the
+# first engine starts and checked to be of one release.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -139,7 +142,50 @@ NORM_VCF="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.vcf.gz"
 REF_TARGETS="${OUTPUT_DIR}/${SAMPLE}.ref_contigs.tmp.tsv"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}.norm.tmp.log"
 CLINVAR_TMP="${OUTPUT_DIR}/${SAMPLE}.$(basename "${CLINVAR%.vcf.gz}").norm.tmp.vcf.gz"
-trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG" "$CLINVAR_TMP" "${CLINVAR_TMP}.tbi"; cleanup_input_validation' EXIT
+PINNED="${OUTPUT_DIR}/${SAMPLE}.clinvar.tmp"
+rm -rf "$PINNED"
+trap 'rm -f "$PASS_VCF" "$NORM_VCF" "$REF_TARGETS" "$NORM_LOG" "$CLINVAR_TMP" "${CLINVAR_TMP}.tbi"; rm -rf "$PINNED"; cleanup_input_validation' EXIT
+
+# pin_pair VCF: link (or copy) VCF and its .tbi into PINNED.
+pin_pair() {
+  local f
+  for f in "$1" "${1}.tbi"; do
+    rm -f "${PINNED}/${f##*/}" && stage_variant_input "$f" "${PINNED}/${f##*/}" 2>/dev/null || return 1
+  done
+}
+# still_pinned VCF: true when the pair in clinvar/ is still the pinned one.
+still_pinned() {
+  local f
+  for f in "$1" "${1}.tbi"; do
+    [ "${PINNED}/${f##*/}" -ef "$f" ] || cmp -s "${PINNED}/${f##*/}" "$f" || return 1
+  done
+}
+# The refresh writes its marker, replaces the VCF, then the index, then removes
+# the marker. So the marker is looked at after the links are made, and the files
+# are compared after that: no marker and no change means one release. A refresh
+# that ended in between gives a changed file, and the pair is taken again.
+CLINVAR_NORM="${CLINVAR%.vcf.gz}.norm.vcf.gz"
+USE_NORM=false
+if $USE_CLINVAR; then
+  mkdir -p "$PINNED"
+  pinned=false
+  for _ in 1 2 3; do
+    taken=true
+    pin_pair "$CLINVAR" || taken=false
+    USE_NORM=false
+    if [ -f "$CLINVAR_NORM" ] && pin_pair "$CLINVAR_NORM"; then USE_NORM=true; fi
+    require_clinvar_ready "$GENOME_DIR" || exit 1
+    if $USE_NORM && ! still_pinned "$CLINVAR_NORM"; then USE_NORM=false; fi
+    if $taken && still_pinned "$CLINVAR"; then pinned=true; break; fi
+  done
+  if ! $pinned; then
+    echo "ERROR: ${CLINVAR} or its index changed each time this step read them. Run the step again when the ClinVar refresh has ended." >&2
+    exit 1
+  fi
+  CLINVAR_LIVE=$CLINVAR
+  CLINVAR="${PINNED}/${CLINVAR_LIVE##*/}"
+  CLINVAR_NORM="${PINNED}/${CLINVAR_NORM##*/}"
+fi
 # Steps 23, 30 and 31 read this step's output and trust its PGP_ keys.
 own_names_copy "$VCF" "$OUTPUT_DIR"
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
@@ -190,14 +236,13 @@ rm -f "$NORM_VCF"
 # The own copy is sorted after norm: left-alignment can move a record behind
 # one bcftools norm has already written, and bcftools index refuses that.
 if $USE_CLINVAR; then
-  CLINVAR_NORM="${CLINVAR%.vcf.gz}.norm.vcf.gz"
-  if [ -f "$CLINVAR_NORM" ] && [ -f "${CLINVAR_NORM}.tbi" ] && [ "$CLINVAR_NORM" -nt "$CLINVAR" ] \
+  if $USE_NORM && [ "$CLINVAR_NORM" -nt "$CLINVAR" ] \
     && [ "$CLINVAR_NORM" -nt "${REF_FASTA}.fai" ]; then
     VEP_CLINVAR=$CLINVAR_NORM
-    echo "ClinVar for VEP: ${CLINVAR_NORM} (step 06's normalised copy)"
+    echo "ClinVar for VEP: ${CLINVAR_LIVE%.vcf.gz}.norm.vcf.gz (step 06's normalised copy)"
   else
     VEP_CLINVAR=$CLINVAR_TMP
-    echo "ClinVar for VEP: ${CLINVAR}, split and left-aligned into a temporary copy"
+    echo "ClinVar for VEP: ${CLINVAR_LIVE}, split and left-aligned into a temporary copy"
     run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$REF_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
         | bcftools norm -m -any -c w -f '${REF_FASTA_C}' -Ou - \
