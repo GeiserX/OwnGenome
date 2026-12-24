@@ -7,7 +7,8 @@
 //! page's rule alone; this module decides only what could be revealed.
 //!
 //! 1. Closable findings: level `act` (closed on a child's page and while
-//!    the family's answers are not known), and every gated finding (`gate`
+//!    the family's answers are not known), a finding of another level that
+//!    closes with them (`close_with_act`), and every gated finding (`gate`
 //!    set, APOE), which the page keeps behind its warning on every page,
 //!    an adult's too.
 //! 2. Veiled spans: each closable finding's place on the map: its position,
@@ -17,7 +18,7 @@
 //!    veiled span gets that finding's index in `dict.veil`, else -1. A row
 //!    holds one tag: when several spans overlap it, the first in
 //!    `dict.veil`, where gated findings come first (closed on every page),
-//!    then the act ones in the page's order. A finding's own row is tagged
+//!    then the others in the page's order. A finding's own row is tagged
 //!    the same way, so an open finding over a closable one's span is
 //!    tagged. Runs of homozygosity and bands are never a finding's source
 //!    and carry no tag.
@@ -32,7 +33,7 @@ pub const NONE: i64 = -1;
 
 /// True for a finding a page can keep closed.
 pub fn closable(f: &Finding) -> bool {
-    f.level == "act" || f.gate.is_some()
+    f.level == "act" || f.close_with_act || f.gate.is_some()
 }
 
 /// A row on the map: its chromosome and its 0-based, end-exclusive span.
