@@ -6,6 +6,7 @@ mod util;
 
 use og_browser::{Browser, Value, chrome_or_skip, js_str};
 use og_live::server::{Config, Server};
+use og_live::state::dumps_compact;
 use pycompat::json::loads;
 use std::fs;
 use std::thread;
@@ -203,6 +204,62 @@ fn step_detail_hides_its_report_link_when_the_snapshot_has_no_report() {
           return detail.textContent.includes('Step 06:') && !detail.querySelector('a[href^="report.html#"]');
         })()"#
     ));
+}
+
+/// The step detail of the timeline as text, after a click on STEP.
+fn step_detail(b: &mut Browser, step: &str) -> String {
+    let button = format!(r#"document.querySelector('#map g.box[data-step="{step}"]')"#);
+    assert!(
+        wait(b, &format!("{READY} && Boolean({button})")),
+        "no timeline button for step {step}: {:?}",
+        b.page_errors()
+    );
+    let text = b.eval(&format!(
+        "{button}.dispatchEvent(new MouseEvent('click')), document.getElementById('detail').textContent"
+    ));
+    let Ok(Value::Str(text)) = text else {
+        panic!("no detail of step {step}: {text:?}")
+    };
+    text
+}
+
+/// run-all.sh writes the row of run_status.tsv and posts the same words. The
+/// open page takes them up while the run goes on, and a reload shows them too.
+#[test]
+fn a_step_that_kept_its_old_result_says_so_during_the_run_and_after_a_reload() {
+    let w = Work::new("kept-step");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    let status = w.root().join(RUN).join("logs/run_status.tsv");
+    let rows = fs::read_to_string(&status).unwrap();
+    write(&status, &format!("{rows}step\t04b\tplanned\n"));
+    b.go(&path(&server)).unwrap();
+    let before = step_detail(&mut b, "04b");
+    assert!(!before.contains("old result kept"), "{before}");
+
+    let kept = "skipped (no BAM, old result kept)";
+    write(&status, &format!("{rows}step\t04b\t{kept}\n"));
+    let post = format!(
+        r#"{{"event":"pgp_step","step":"04b","state":"{kept}","utcTime":"2026-01-02T10:06:50Z"}}"#
+    );
+    let taken = og_live::ingest::parse(post.as_bytes()).expect("the site takes the message");
+    store(&w, RUN, &[&dumps_compact(&taken)]);
+    assert!(
+        wait(
+            &mut b,
+            "sessionStorage.r8Navigations === '2' && window.PGP?.state?.steps?.some(s => s.step === '04b' && s.reason === 'no BAM, old result kept')"
+        ),
+        "the open page did not take up the new state: {:?}",
+        b.page_errors()
+    );
+    let during = step_detail(&mut b, "04b");
+    assert!(during.contains("(no BAM, old result kept)"), "{during}");
+
+    b.go(&path(&server)).unwrap();
+    assert_eq!(step_detail(&mut b, "04b"), during);
+    assert!(b.page_errors().is_empty());
 }
 
 #[test]
