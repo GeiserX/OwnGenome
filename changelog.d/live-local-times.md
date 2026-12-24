@@ -1,0 +1,2 @@
+- The live site shows every time in your browser's time zone and names that zone. Until now the timeline, the step details, the home page and the replay showed UTC, and only the step details said so. The date on the home page is your local date too.
+- `docs/live-site.md`: the Docker command mounts `/etc/localtime`. Without it the container read the times of a run's trace as UTC, so steps started and ended at the wrong hour on a machine in another zone.

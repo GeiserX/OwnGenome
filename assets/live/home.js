@@ -164,7 +164,7 @@
     // The dateline and the headline sentence.
     var dl = el('div', { 'class': 'dateline' });
     var today = new Date();
-    add(dl, el('span', { 'class': 'd' }, today.toUTCString().slice(0, 16)),
+    add(dl, el('span', { 'class': 'd' }, today.toDateString().slice(0, 3) + ', ' + U.dm(today) + ' ' + today.getFullYear()), el('span', { id: 'times-zone' }, 'Times in ' + U.zone()),
       el('span', {}, runs.length + ' genome' + (runs.length === 1 ? '' : 's') + ' · ' + fams.length + ' famil' + (fams.length === 1 ? 'y' : 'ies') +
         ' · ' + going.length + ' report' + (going.length === 1 ? '' : 's') + ' being written'));
     add(main, dl);

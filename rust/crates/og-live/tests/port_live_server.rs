@@ -1408,12 +1408,18 @@ fn completion(state: &Value) -> String {
     s(get_key(step, "ended_utc")).to_owned()
 }
 
+/// `submit` is a UTC time of 2026-01-02. Nextflow writes the trace in the machine's zone, and the server reads it so.
 fn cutoff_snapshot_trace(w: &Work, id: u32, attempt: u32, submit: &str, duration: &str) {
+    let submit = format!("2026-01-02T{submit}Z")
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M:%S%.3f");
     write(
         &w.root().join("pipeline_info/trace_snapshot.txt"),
         &format!(
             "task_id\thash\tnative_id\tname\tstatus\texit\tsubmit\tduration\trealtime\tattempt\n\
-         {id}\tab/000019\t1\tCLINICAL:CLINVAR_SCREEN ({RUN})\tCOMPLETED\t0\t2026-01-02 {submit}\t{duration}\t{duration}\t{attempt}\n"
+         {id}\tab/000019\t1\tCLINICAL:CLINVAR_SCREEN ({RUN})\tCOMPLETED\t0\t{submit}\t{duration}\t{duration}\t{attempt}\n"
         ),
     );
 }

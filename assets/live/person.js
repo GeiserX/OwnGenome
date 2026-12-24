@@ -1059,7 +1059,7 @@
     timing.textContent = '';
     var started = state.run.started_utc || (planned.map(function (s) { return s.started_utc; }).filter(Boolean).sort()[0]);
     var el3 = U.hours(started, state.generated_utc);
-    [['Elapsed', el3 !== null ? el3.toFixed(1) + ' h' : 'not known', started ? 'since ' + U.hm(started) : ''],
+    [['Elapsed', el3 !== null ? el3.toFixed(1) + ' h' : 'not known', started ? 'since ' + U.hm(started) + ' (' + U.zone() + ')' : ''],
       ['To go', span !== null ? span : 'not known', span !== null ? 'from usual step times' : 'no usual times yet'],
       ['Retries', String(retries), retries ? 'recovered unless a step failed' : 'none']].forEach(function (x) {
       add(timing, add(el('div', {}), el('span', { 'class': 'k' }, x[0]), el('span', { 'class': 'v' }, x[1]), el('span', { 'class': 'r' }, x[2])));

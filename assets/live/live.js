@@ -46,7 +46,10 @@
   // it; a step still waiting has no bar yet. Steps are ordered by start, the waiting ones last, in the
   // order assets/steps.tsv plans them. Each line is a button (g.box) that opens the step's detail.
   function ms(t) { var v = t ? Date.parse(t) : NaN; return isFinite(v) ? v : null; }
-  function clock(v) { var d = new Date(v); return ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2); }
+  // Every time is in the reader's own zone, which the chart's caption names. A replay may load this file alone, so
+  // it has its own clock beside core.js.
+  function clock(v) { var d = new Date(v); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function zone() { return Intl.DateTimeFormat().resolvedOptions().timeZone; }
   function timeline(steps, nowText, running) {
     // A finished run ends at its last step, not at the moment the page was asked for.
     var now = running ? ms(nowText) : null;
@@ -83,7 +86,9 @@
     var axis = svg('g', { 'class': 'axis' });
     if (T.t0 !== null) {
       var stepH = span > 36 * 3600e3 ? 6 : span > 12 * 3600e3 ? 3 : span > 4 * 3600e3 ? 1 : 0.5;
-      for (var t = Math.ceil(T.t0 / (stepH * 3600e3)) * stepH * 3600e3; t <= T.t1; t += stepH * 3600e3) {
+      // The marks fall on the reader's round hours (00:00, 06:00), whatever the zone's offset.
+      var off = new Date(T.t0).getTimezoneOffset() * 60e3;
+      for (var t = Math.ceil((T.t0 - off) / (stepH * 3600e3)) * stepH * 3600e3 + off; t <= T.t1; t += stepH * 3600e3) {
         axis.appendChild(svg('line', { x1: x(t), x2: x(t), y1: TOP - 4, y2: h - AXIS_H + 2 }));
         // No hour label under the "now" label of a running run.
         if (T.now !== null && last && last.run && last.run.state === 'running' && Math.abs(x(t) - x(T.now)) < 56) { continue; }
@@ -127,6 +132,8 @@
     }
     map.textContent = '';
     map.appendChild(s);
+    var named = document.getElementById('map-zone');
+    if (named) { named.textContent = T.t0 === null ? '' : ' · times in ' + zone(); }
     steps.forEach(function (st) { paint(st.step, st.state, st.label); });
   }
 
@@ -173,8 +180,8 @@
     function row(k, v) { if (v === null || v === undefined || v === '') { return; } dl.appendChild(el('dt', {}, k)); dl.appendChild(el('dd', {}, v)); }
     row('State', stateOf(st.state)[1] + (st.reason ? ' (' + st.reason + ')' : ''));
     row('Note', st.note);
-    row('Started', st.started_utc);
-    row('Ended', st.ended_utc);
+    row('Started', st.started_utc ? frameTime(st.started_utc) + ' (' + zone() + ')' : '');
+    row('Ended', st.ended_utc ? frameTime(st.ended_utc) + ' (' + zone() + ')' : '');
     row('Usual hours', st.hours);
     box.appendChild(dl);
     var procs = Object.keys(st.processes || {});
@@ -398,13 +405,13 @@
   }
 
   // --- replay: frames.json on a timer ---
-  // A frame's moment, short enough for a phone's line: "3 Jan 06:46", in UTC as every time on the page; the
-  // full time stays in the title.
+  // A moment, short enough for a phone's line: "3 Jan 06:46", in the reader's zone as every time on the page. A
+  // frame keeps its full UTC time in the title.
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function frameTime(t) {
     var d = new Date(t || '');
     if (!t || !isFinite(d)) { return t || ''; }
-    return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2);
+    return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + clock(d);
   }
   function replay() {
     var bar = document.getElementById('replay');
