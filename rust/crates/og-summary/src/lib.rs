@@ -111,6 +111,15 @@ pub(crate) fn text_lines(path: &str) -> Result<og_io::Lines<Box<dyn io::BufRead>
     Ok(og_io::Lines::new(r, og_io::Utf8::Replace))
 }
 
+/// [`text_lines`] of a file already open; `path` names it in an error.
+pub(crate) fn file_lines(
+    file: std::fs::File,
+    path: &str,
+) -> Result<og_io::Lines<Box<dyn io::BufRead>>, String> {
+    let r = og_io::reader(file).map_err(|e| os_error(&e, path))?;
+    Ok(og_io::Lines::new(r, og_io::Utf8::Replace))
+}
+
 /// The whole text of `path`, as `open(path, errors="replace").read()`.
 pub(crate) fn read_text(path: &str) -> Result<String, String> {
     let mut out = String::new();
