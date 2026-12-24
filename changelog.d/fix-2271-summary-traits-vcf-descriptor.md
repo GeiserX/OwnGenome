@@ -1,0 +1,1 @@
+- `og summary`, when it reads one sample folder, opens the VCF behind the APOL1 G2 reading once and checks on the open file that it lies inside the folder. Before, the path was checked and then opened again, so a VCF swapped for an outside link in between could put a call from another file into the summary. Such a VCF now reads as "could not be read".

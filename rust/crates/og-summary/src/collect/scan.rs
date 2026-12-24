@@ -119,6 +119,26 @@ impl FolderIndex {
         self.allows(&path) && path.as_ref().is_file()
     }
 
+    /// Opens a regular file the folder's policy allows. The policy is
+    /// checked on the open file, so a path swapped for a link out of the
+    /// folder after [`FolderIndex::is_file`] is refused. Read what this
+    /// returns; do not open the path again.
+    pub(super) fn open(&self, path: &str) -> Result<fs::File, String> {
+        let fail = |e: io::Error| crate::os_error(&e, path);
+        let (file, _) = og_io::owned_index::open_regular(Path::new(path)).map_err(fail)?;
+        if let Some(root) = &self.canonical_root
+            && !og_io::owned_index::real_path(&file)
+                .map_err(fail)?
+                .starts_with(root)
+        {
+            return Err(format!(
+                "{}: outside the sample folder",
+                crate::basename(path)
+            ));
+        }
+        Ok(file)
+    }
+
     /// `first_existing(base, patterns)`: the first file the patterns name,
     /// relative to the folder. A pattern is a relative path whose parts may
     /// hold `*`, `?` and `[...]`; a part that is exactly `**` stands for any

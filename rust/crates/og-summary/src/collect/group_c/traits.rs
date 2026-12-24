@@ -475,6 +475,11 @@ pub mod apol1 {
     /// file when there is one ([`og_io::owned_index`]), otherwise streaming
     /// up to the end of the window. Any other index beside the VCF is never
     /// read: one that lacks the span would read as no call.
+    ///
+    /// The VCF is opened once, by [`FolderIndex::open`], and both ways read
+    /// that open file: a path swapped after its check is never followed.
+    ///
+    /// [`FolderIndex::open`]: crate::collect::scan::FolderIndex::open
     fn window(
         path: &str,
         index: &crate::collect::scan::FolderIndex,
@@ -482,12 +487,13 @@ pub mod apol1 {
         let tbi = format!("{path}.tbi");
         let marker = format!("{path}{}", og_io::owned_index::MARKER);
         let mut out = Vec::new();
+        let file = index.open(path)?;
         // Both sidecars the marker check opens must be ones the folder's
         // policy allows; otherwise the VCF is streamed. Their type is not
         // checked on the path here: a path can turn into a pipe after the
-        // check, so `owned_index::open` checks it on the descriptor.
+        // check, so `owned_index` checks it on the descriptor.
         let owned = (index.allows(&tbi) && index.allows(&marker))
-            .then(|| og_io::owned_index::open(std::path::Path::new(path)))
+            .then(|| og_io::owned_index::open_file(std::path::Path::new(path), &file))
             .flatten();
         if let Some(mut rd) = owned {
             for line in rd.query(CHROM, (SPAN.0 - 1) as u64, SPAN.1 as u64) {
@@ -496,7 +502,7 @@ pub mod apol1 {
             }
             return Ok(out);
         }
-        let mut rd = crate::text_lines(path)?;
+        let mut rd = crate::file_lines(file, path)?;
         window_records(std::iter::from_fn(|| {
             let mut line = String::new();
             match rd.read_line(&mut line) {
@@ -737,6 +743,66 @@ pub mod apol1 {
                     .unwrap_or_else(|_| panic!("inside {inside}: still reading the marker"));
                 assert_eq!(got.unwrap(), vec![call.clone()], "inside {inside}");
             }
+        }
+
+        /// The VCF turns into a link out of the sample folder after the
+        /// folder was checked: its call never enters the summary, neither
+        /// streamed nor through an index that vouches for the outside file.
+        /// A link that stays inside the folder is read.
+        #[test]
+        fn a_vcf_swapped_for_a_link_out_of_the_folder_is_never_read() {
+            use std::io::Write;
+            use std::os::unix::fs::symlink;
+            let d = crate::testutil::Dir::new("g2-window-swap");
+            let out = crate::testutil::Dir::new("g2-window-swap-out");
+            let call = rec(POS, REF, ALT, "0/1", ".");
+            let bgzip = |path: &str| {
+                let mut w = og_io::bgzf::Writer::new(
+                    std::fs::File::create(path).unwrap(),
+                    std::num::NonZero::<usize>::MIN,
+                )
+                .unwrap();
+                w.write_all(
+                    format!(
+                        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{}\n",
+                        call.join("\t")
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+                w.finish().unwrap();
+            };
+            let path = d.put("S/vcf/S.g.vcf.gz", "");
+            bgzip(&path);
+            let folder = crate::collect::scan::FolderIndex::walk_within(&d.0.join("S")).unwrap();
+            assert_eq!(window(&path, &folder).unwrap(), vec![call.clone()]);
+
+            let kept = d.0.join("S/vcf/kept.vcf.gz");
+            std::fs::rename(&path, &kept).unwrap();
+            symlink("kept.vcf.gz", &path).unwrap();
+            assert_eq!(window(&path, &folder).unwrap(), vec![call.clone()]);
+
+            let outside = out.put("other.vcf.gz", "");
+            bgzip(&outside);
+            std::fs::remove_file(&path).unwrap();
+            symlink(&outside, &path).unwrap();
+            for indexed in [false, true] {
+                if indexed {
+                    // The index and marker of the outside file, copied to
+                    // where the checked paths are looked for.
+                    og_io::owned_index::own(std::path::Path::new(&path)).unwrap();
+                    assert!(og_io::owned_index::open(std::path::Path::new(&path)).is_some());
+                }
+                let got = window(&path, &folder);
+                assert!(
+                    got.as_ref()
+                        .is_err_and(|e| e.contains("outside the sample folder")),
+                    "indexed {indexed}: {got:?}"
+                );
+            }
+            // With no folder to stay in, a staged link is followed.
+            let staged = window(&path, &crate::collect::scan::FolderIndex::default());
+            assert_eq!(staged.unwrap(), vec![call]);
         }
 
         #[test]
