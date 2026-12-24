@@ -895,6 +895,15 @@ install_vep_cache() {
     og_setup install --part vep-cache "$@"
 }
 
+# old_strchive_note CATALOG: says so when CATALOG is a STRchive catalog that
+# og str catalog wrote before it corrected STRchive's wrong repeat regions
+# (it has no RegionSource). The reports hold or qualify the counts from it.
+old_strchive_note() {
+  if grep -q '"Source": "STRchive"' "$1" 2>/dev/null && ! grep -q '"RegionSource"' "$1"; then
+    echo "NOTE: ${1} is an old repeat catalog: at 39 loci it counts the wrong region. Run setup.sh --strchive-data, then steps 09 and 9b again (docs/09-str-expansions.md)."
+  fi
+}
+
 # lock_acquire DIR / lock_release DIR: a lock shared by concurrent runs. The
 # lock is a directory holding the owner's PID. It is stale when that PID is
 # gone (a killed run), or when it has no PID a minute after it was made (a run

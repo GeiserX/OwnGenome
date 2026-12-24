@@ -19,6 +19,9 @@ use crate::text;
 
 const PATH: &str = "sections.expansions.data";
 
+/// What the reports say at a locus that reads `not sized`.
+pub const NOT_SIZED: &str = "this is not a normal result";
+
 /// What the report says of an allele that was not sized from spanning
 /// reads.
 fn sizing_text(sizing: &str) -> Option<&'static str> {
@@ -392,6 +395,9 @@ fn flagged_label(loci: &[Value], flagged: &[&Value]) -> &'static str {
 /// thresholds, the motif count.
 pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
     let mut out = Vec::new();
+    if reading_status(d, l)? == "not sized" {
+        out.push(NOT_SIZED.to_owned());
+    }
     if let Some(Value::Str(z)) = at(l, "sizing")?
         && let Some(t) = sizing_text(z)
     {
@@ -728,7 +734,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }) {
         w.push(format!("  {RFC1_NOTE}"));
     }
-    if let Some(note) = repeat_holds::count_note(d) {
+    for note in repeat_holds::notes(d) {
         w.push(format!("  {note}"));
     }
     w.push(format!("  {EH_NOTE}"));
@@ -849,7 +855,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 ..Table::default()
             }));
         }
-        caveats.extend(repeat_holds::count_note(d));
+        caveats.extend(repeat_holds::notes(d));
         caveats.push(EH_NOTE);
     }
     let card = html::card(

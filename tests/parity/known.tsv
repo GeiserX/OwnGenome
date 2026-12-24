@@ -270,13 +270,13 @@ pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx ref
 pgx-refblock-fill	min-gq-51	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	no-final-newline	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	same-start	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
-str-catalog	release	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier
+str-catalog	release	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier; 39 wrong repeat regions of the STRchive export are corrected and name their source
 str-catalog	release	stdout	the count includes only loci with both thresholds
 str-catalog	release	str_ranges.tsv	the header names og str catalog and missing benign maxima have an explanation
-str-catalog	release-extra	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier
+str-catalog	release-extra	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier; 39 wrong repeat regions of the STRchive export are corrected and name their source
 str-catalog	release-extra	stdout	the count includes only loci with both thresholds
 str-catalog	release-extra	str_ranges.tsv	the header names og str catalog and missing benign maxima have an explanation
-str-catalog	release-no-ranges	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier
+str-catalog	release-no-ranges	catalog.json	missing benign maxima leave loci ungraded and Limited or Provisional links retain their evidence tier; 39 wrong repeat regions of the STRchive export are corrected and name their source
 str-catalog	release-no-ranges	stdout	the count includes only loci with both thresholds
 str-catalog	mix	catalog.json	missing benign maxima leave loci ungraded
 str-catalog	mix	stdout	the count includes only loci with both thresholds

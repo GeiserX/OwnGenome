@@ -330,7 +330,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" | "no call" => status.clone(),
+                    "not graded" | "no call" => status.clone(),
+                    "not sized" => format!("not sized; {}", repeats::NOT_SIZED),
                     s if s.starts_with("not assessed") => status.clone(),
                     _ => format!("\"{status}\""),
                 };
@@ -389,8 +390,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         .to_owned(),
                 );
             }
-            out.lines
-                .extend(og_summary::repeat_holds::count_note(d).map(str::to_owned));
+            out.lines.extend(
+                og_summary::repeat_holds::notes(d)
+                    .into_iter()
+                    .map(str::to_owned),
+            );
             let (lines, flagged) = og_render::sections::str::reading_lines(d)?;
             out.lines.extend(lines.into_iter().flatten());
             out.attention |= flagged;
@@ -2664,9 +2668,15 @@ mod tests {
             // The graded repeat of a locus with several has the locus's name.
             let at = words(val(entry, "VariantId")).iter().position(|v| v == id);
             let region = words(val(entry, "ReferenceRegion"))[at.unwrap_or(0)].clone();
+            // The unit tells a corrected region from STRchive's own.
+            let unit = string(entry, "LocusStructure")
+                .split('(')
+                .nth(at.unwrap_or(0) + 1)
+                .and_then(|s| s.split(')').next())
+                .unwrap();
             let (chrom, span) = region.split_once(':').unwrap();
             let (start, end) = span.split_once('-').unwrap();
-            let held = og_summary::repeat_holds::has_held_locus([id].into_iter());
+            let held = og_summary::repeat_holds::always_held(id);
             let graded = !truthy(val(entry, "NoThresholds")) && !held;
             let min = match val(entry, "PathologicMin") {
                 Value::Int(n) => u32::try_from(*n).unwrap(),
@@ -2674,12 +2684,12 @@ mod tests {
             };
             let mut info = format!(
                 "END={end};REPID={id};VARID={id};STR_STATUS=normal,full_mutation;\
-                 STR_PATHOLOGIC_MIN={min};Source=STRchive;SourceId={}",
+                 STR_PATHOLOGIC_MIN={min};Source=STRchive;SourceId={};RU={unit}",
                 string(entry, "SourceId")
             );
             if id == "PRNP" {
-                // Its policy also reads the repeat unit and its reference count.
-                info += ";REF=4;RU=CCTCATGGTGGTGGCTGGGGGCAG";
+                // Its policy also reads the reference count.
+                info += ";REF=4";
             }
             let call = |filter: &str, small: u32, small_ci: &str, large_ci: &str| {
                 let (counts, ci) = (
@@ -2688,10 +2698,8 @@ mod tests {
                 );
                 let site = format!("{chrom}\t{start}");
                 let mut records = String::new();
-                let mut info = info.clone();
                 if id == "ATXN8OS" {
                     // SCA8 is graded on this tract with the CTA one before it.
-                    info += ";RU=CTG";
                     records += &repeat_record(
                         "chr13\t70139353",
                         filter,
@@ -2702,6 +2710,12 @@ mod tests {
                     );
                 }
                 records += &repeat_record(&site, filter, &info, "0/1", &counts, &ci);
+                if id == "XYLT1" {
+                    // The export counts the same repeat in a second record.
+                    let second = "END=17470907;REPID=XYLT1;VARID=XYLT1_GCC;RU=GCC;REF=0";
+                    let at = "chr16\t17470907";
+                    records += &repeat_record(at, filter, second, "0/1", &counts, &ci);
+                }
                 let summary = summary_of_records(&records, Some(&catalog));
                 // A held locus gives no finding that could close its row, so
                 // the summary itself must not tell the count.

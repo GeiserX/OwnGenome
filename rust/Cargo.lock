@@ -1262,6 +1262,7 @@ dependencies = [
  "og-chip",
  "og-clinvar",
  "og-cn",
+ "og-filters",
  "og-io",
  "og-pedigree",
  "og-pgx",

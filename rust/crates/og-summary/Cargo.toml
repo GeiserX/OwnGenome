@@ -14,6 +14,7 @@ og-clinvar.workspace = true
 og-steps.workspace = true
 og-ancestry.workspace = true
 og-chip.workspace = true
+og-filters.workspace = true
 og-cn.workspace = true
 # Whether the relationship check refused a family, from its one source.
 og-pedigree.workspace = true

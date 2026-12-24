@@ -840,7 +840,7 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     }
     assert_ne!(text(field(&loci[1], "status")), "normal");
     let rows = list(field(field(expansions, "table"), "rows"));
-    assert!(list(&rows[1]).contains(&Value::Str("not sized".into())));
+    assert!(list(&rows[1]).contains(&Value::Str("not sized; this is not a normal result".into())));
 
     let chip = field(card(&doc, "chip"), "widget");
     let genes = list(field(chip, "genes"));
