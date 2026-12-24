@@ -1,0 +1,1 @@
+- The summary collector now reads a table of conflicting ClinVar records that a later version wrote with extra columns, and ignores those columns. It used to reject the whole table and show "not checked", for example after a rollback.

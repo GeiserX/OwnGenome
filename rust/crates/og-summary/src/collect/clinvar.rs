@@ -864,7 +864,8 @@ fn conflicting_order(
 /// line `# not checked: ...` (no subset was installed) gives `checked` false
 /// with that note and a null count, so it never reads as zero records. So
 /// does a table without the header line both producers write (an empty or cut
-/// copy): zero rows there are no evidence of zero records.
+/// copy): zero rows there are no evidence of zero records. Columns a later
+/// step 06 adds after the known ones are ignored, so a rollback reads its table.
 fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
     let lines = text::lines(path).map_err(|e| e.unreadable(path))?;
     let header = lines.iter().find(|l| !l.starts_with('#'));
@@ -879,6 +880,7 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
                     .strip_suffix("\tcall_evidence\tcombined_allele")
                     .unwrap_or(og_clinvar::conflicting::COLUMNS);
                 h == og_clinvar::conflicting::COLUMNS
+                    || h.starts_with(&format!("{}\t", og_clinvar::conflicting::COLUMNS))
                     || h == format!("{base}\tcall_evidence")
                     || h == format!("{base}\tcombined_allele")
                     || h == base
@@ -1719,6 +1721,31 @@ mod tests {
             Value::Str(og_clinvar::MISSING_READ_QUALITY.into())
         );
         assert!(!sure.contains_key("call_evidence"));
+    }
+
+    /// A later step 06 may add columns after the ones known here. After a
+    /// rollback this collector reads such a table by its known columns.
+    #[test]
+    fn a_table_with_columns_added_later_is_read_by_the_known_ones() {
+        let row = "chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\t.\t.\t30\t40\tno\t.\t.";
+        let d = Dir::new("conflicting-later-columns");
+        let known = d.put(
+            "known.tsv",
+            format!("{}\n{row}\n", og_clinvar::conflicting::COLUMNS),
+        );
+        let later = d.put(
+            "later.tsv",
+            format!(
+                "{}\tadded_later\n{row}\tx\n",
+                og_clinvar::conflicting::COLUMNS
+            ),
+        );
+        let want = conflicting(&known, false).unwrap();
+        let Value::Object(v) = &want else {
+            panic!("not an object")
+        };
+        assert_eq!(v["count"], Value::Int(1));
+        assert_eq!(conflicting(&later, false).unwrap(), want);
     }
 
     #[test]
