@@ -15,7 +15,7 @@
 //! read depth of 10 or more (MIN_DP for a block, else DP), the floor of the
 //! PRS and imputation sites. A GQ 25 block over 3 reads is left out.
 
-use og_filters::refblock::{MIN_DP, MIN_GQ, Outcome, run};
+use og_filters::refblock::{MIN_DP, MIN_GQ, Outcome, RefblockError, run};
 
 const HEADER: &str = "##fileformat=VCFv4.2\n\
 ##INFO=<ID=END,Number=1,Type=Integer,Description=\"End position\">\n\
@@ -45,6 +45,10 @@ struct Run {
 /// writes them with `bcftools view -R`) and `stream` (the expanded records
 /// on stdin), with `min_gq`.
 fn fill(records: &str, stream: &str, min_gq: i128) -> Run {
+    try_fill(records, stream, min_gq).unwrap()
+}
+
+fn try_fill(records: &str, stream: &str, min_gq: i128) -> Result<Run, RefblockError> {
     let dir = std::env::temp_dir().join(format!(
         "og-i411-refblock-gq-{}-{}",
         std::process::id(),
@@ -59,19 +63,18 @@ fn fill(records: &str, stream: &str, min_gq: i128) -> Run {
     std::fs::write(&positions, POSITIONS).unwrap();
     std::fs::write(&gvcf, format!("{HEADER}{records}")).unwrap();
     let mut out = Vec::new();
-    let (_, outcome) = run(
+    let result = run(
         positions.to_str().unwrap(),
         gvcf.to_str().unwrap(),
         min_gq,
         format!("{HEADER}{stream}").as_bytes(),
         &mut out,
-    )
-    .unwrap();
+    );
     std::fs::remove_dir_all(&dir).unwrap();
-    Run {
+    result.map(|(_, outcome)| Run {
         out: String::from_utf8(out).unwrap(),
         outcome,
-    }
+    })
 }
 
 /// The one record the output holds at rs4244285, if any.
@@ -560,4 +563,51 @@ chr10\t94781857\t.\tT\t<*>\t0\t.\tEND=94781861\tGT:GQ:MIN_DP\t0/0:50:30\n";
         vec!["CYP2C19 chr10:94781859".to_owned()]
     );
     assert_eq!(r.outcome.shallow, 0);
+}
+
+/// A deep block and a deep one-site RefCall over one base of a multi-base
+/// position leave it unclear which record speaks for the base: the position
+/// is not filled, whichever of the two the gVCF lists first.
+#[test]
+fn a_block_and_a_refcall_over_one_base_fill_nothing_in_either_order() {
+    let refcall = "chr10\t94942205\t.\tC\tA,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:50:40\n";
+    for start in [94_942_200, 94_942_205] {
+        let block =
+            format!("chr10\t{start}\t.\tN\t<*>\t0\t.\tEND=94942206\tGT:GQ:MIN_DP\t0/0:50:30\n");
+        let alone = fill(&block, "", MIN_GQ);
+        assert_eq!(
+            alone.outcome.filled,
+            ["CYP2C9 chr10:94942205"],
+            "the block alone fills the position"
+        );
+        for records in [format!("{block}{refcall}"), format!("{refcall}{block}")] {
+            let r = fill(&records, "", MIN_GQ);
+            assert!(
+                r.outcome.filled.is_empty(),
+                "filled {:?} from:\n{records}",
+                r.outcome.filled
+            );
+        }
+    }
+}
+
+/// A stream record cut before its FILTER column is an error that names its
+/// line, not a panic.
+#[test]
+fn a_stream_record_without_a_filter_column_is_an_error() {
+    let line = HEADER.lines().count() + 1;
+    for (record, columns) in [
+        ("chr10\t94781859", 2),
+        ("chr10\t94781859\t.\tG\t.\t0", 6),
+        ("chr10\t94942205\t.\tC", 4),
+    ] {
+        let block = "chr10\t94942205\t.\tC\t<*>\t0\t.\tEND=94942206\tGT:GQ:MIN_DP\t0/0:50:30\n";
+        let e = try_fill(block, &format!("{record}\n"), MIN_GQ)
+            .err()
+            .unwrap_or_else(|| panic!("{record:?} was accepted"));
+        assert_eq!(
+            e.to_string(),
+            format!("<stdin>:{line}: a record with {columns} columns, not 8 or more")
+        );
+    }
 }

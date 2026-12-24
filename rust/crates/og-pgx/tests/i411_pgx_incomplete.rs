@@ -549,6 +549,39 @@ fn an_incomplete_gene_gets_no_all_clear_in_the_uncallable_section() {
     );
 }
 
+/// The uncallable section of a report whose only gene is ambiguous, or
+/// unclassified, names that group: no all-clear, and no group that is not
+/// listed.
+#[test]
+fn a_lone_ambiguous_or_unclassified_gene_gets_a_notice_that_fits_it() {
+    for (tag, dips, group) in [
+        (
+            "ambiguous",
+            &[NM, ("*1/*2", "Intermediate Metabolizer")][..],
+            "with more than one possible result",
+        ),
+        (
+            "unclassified",
+            &[("*1/*1", "n/a")][..],
+            "without a function phenotype",
+        ),
+    ] {
+        let report = one_gene("MATCHER", dips, &[READ]);
+        let (rc, text, table) = run(&format!("lone-{tag}"), &report);
+        assert_eq!(rc, 0, "{text}");
+        assert_eq!(row(&table, "CYP2C19")[3], tag);
+        let sec = section(&text, "Uncallable Genes:").expect("the uncallable section");
+        assert!(
+            sec.contains(&format!(
+                "  None in this category. The genes above {group} get no drug guidance either."
+            )),
+            "{sec}"
+        );
+        assert!(!sec.contains("successfully called"), "{sec}");
+        assert!(!sec.contains("marked incomplete"), "{sec}");
+    }
+}
+
 #[test]
 fn a_normal_pypgx_call_of_an_incomplete_gene_is_unconfirmed() {
     // PharmCAT never read DPYD c.1905+1G>A (*2A, rs3918290), so DPYD is
