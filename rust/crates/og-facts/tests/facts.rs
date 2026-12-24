@@ -4782,3 +4782,113 @@ fn the_phenytoin_hla_b_note_goes_with_its_exported_recommendation() {
         "{limits:?}"
     );
 }
+
+/// A CYP2C9 fact whose PharmCAT report calls `labels`, with one phenytoin
+/// recommendation per label and `note` on the drug.
+fn phenytoin_limits(
+    name: &str,
+    labels: &[&str],
+    recs: &[&str],
+    note: &str,
+) -> (Value, Vec<String>) {
+    let shown = match labels.len() {
+        1 => labels[0].to_owned(),
+        n => format!("{} (1 of {n} possible)", labels[0]),
+    };
+    let row = format!(
+        r#"{{"gene":"CYP2C9","diplotype":"{shown}","phenotype":"Intermediate Metabolizer","status":"non-normal"}},"#
+    );
+    let sections = full_sections().replacen("\"genes\":[", &format!("\"genes\":[{row}"), 1);
+    let dir = folder(name, &sections);
+    let called: Vec<String> = labels
+        .iter()
+        .map(|l| format!(r#"{{"label":"{l}","phenotypes":["Intermediate Metabolizer"]}}"#))
+        .collect();
+    let rows: Vec<String> = labels
+        .iter()
+        .zip(recs)
+        .map(|(l, rec)| {
+            format!(
+                r#"{{"classification":"Moderate","drugRecommendation":"{rec}",
+                    "genotypes":[{{"diplotypes":[{{"gene":"CYP2C9","label":"{l}"}}]}}]}}"#
+            )
+        })
+        .collect();
+    let report = format!(
+        r#"{{"genes":{{"CYP2C9":{{"sourceDiplotypes":[{}]}}}},
+          "drugs":{{"CPIC Guideline Annotation":{{"phenytoin":{{
+            "messages":[{{"rule_name":"n","exception_type":"note","matches":{{"gene":null}},"message":"{note}"}}],
+            "guidelines":[{{"annotations":[{}]}}]}}}}}}}}"#,
+        called.join(","),
+        rows.join(",")
+    );
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let c9 = fact(&b, "pgx", "CYP2C9")[0].clone();
+    let limits = arr(&c9, "limitations")
+        .iter()
+        .filter_map(|l| match l {
+            Value::Str(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    (c9, limits)
+}
+
+/// The importer takes 2,000 characters per limitation: a note that does not
+/// fit with its drug's name goes into numbered parts, and no word of it is lost.
+#[test]
+fn a_long_drug_note_is_split_and_kept_whole() {
+    let words: Vec<String> = (0..900).map(|i| format!("w{i}")).collect();
+    // 2,000 characters fit alone, but not after "phenytoin: PharmCAT note: ".
+    let just = format!("{}ab", "x ".repeat(999));
+    assert_eq!(just.chars().count(), 2000);
+    for (name, note, parts) in [
+        ("pgx-note-2000", just, 2),
+        ("pgx-note-parts", words.join(" "), 3),
+        ("pgx-note-one-word", "y".repeat(4500), 3),
+    ] {
+        let (_, limits) = phenytoin_limits(name, &["*1/*3"], &["Lower the dose."], &note);
+        let mut whole = String::new();
+        for i in 1..=parts {
+            let label = format!("phenytoin: PharmCAT note (part {i} of {parts}): ");
+            let part = limits
+                .iter()
+                .find_map(|l| l.strip_prefix(&label))
+                .unwrap_or_else(|| panic!("{name}: no part {i} of {parts}"));
+            whole += part;
+        }
+        assert!(limits.iter().all(|l| l.chars().count() <= 2000), "{name}");
+        assert_eq!(whole.replace(' ', ""), note.replace(' ', ""), "{name}");
+    }
+}
+
+/// Two possible diplotypes of one phenotype whose recommendations differ:
+/// the recommendations stay out, the drug's note does not.
+#[test]
+fn guidance_that_differs_between_diplotypes_keeps_the_drug_note() {
+    let note = "ONLY valid for non-carriers of HLA-B*15:02.";
+    let (c9, limits) = phenytoin_limits(
+        "pgx-varying-note",
+        &["*1/*3", "*2/*2"],
+        &["Lower the dose.", "Halve the dose."],
+        note,
+    );
+    assert!(
+        limits
+            .iter()
+            .any(|l| l.contains("differs among the possible diplotypes")),
+        "{limits:?}"
+    );
+    let want = format!("phenytoin: PharmCAT note: {note}");
+    assert_eq!(
+        limits.iter().filter(|l| **l == want).count(),
+        1,
+        "{limits:?}"
+    );
+    let all = format!("{c9:?}");
+    assert!(
+        !all.contains("Lower the dose") && !all.contains("Halve the dose"),
+        "{all}"
+    );
+}
