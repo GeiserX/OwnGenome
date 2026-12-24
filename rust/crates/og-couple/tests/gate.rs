@@ -868,6 +868,53 @@ fn failed_sample_filter_keeps_the_finding_out_of_the_model() {
     }
 }
 
+/// ClinVar names OMIM:220290 "Autosomal recessive nonsyndromic hearing loss
+/// 1A" now. Two such carriers have a chance of 1 in 4, as with its old name.
+#[test]
+fn the_current_clinvar_name_of_dfnb1a_models_the_couple() {
+    let t = Dir::new("gate-dfnb1a-name");
+    let current =
+        "Autosomal_recessive_nonsyndromic_hearing_loss_1A;CLNDISDB=MONDO:MONDO:0009076,OMIM:220290";
+    let site = "chr13\t20189500\t.\tAG\tA";
+    let known = hit(site, "GJB2", current, "0/1:60:30");
+    let screen = |a: &str| {
+        let (rc, log) = run(&t, &vcf("A", a), &vcf("B", &known), &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        (
+            cell(&rows, "GJB2", "genotype_model").to_owned(),
+            cell(&rows, "GJB2", "offspring_risk").to_owned(),
+        )
+    };
+    let (model, risk) = screen(&known);
+    assert_eq!(model, "ar_het_cross");
+    assert!(risk.contains("1 in 4"), "{risk}");
+    let named = |condition: &str| hit(site, "GJB2", condition, "0/1:60:30");
+    for (what, a) in [
+        (
+            "DFNA3A",
+            named("Autosomal_dominant_nonsyndromic_hearing_loss_3A;CLNDISDB=OMIM:601544"),
+        ),
+        ("KID", named("Senter_syndrome;CLNDISDB=OMIM:148210")),
+        (
+            "two conditions",
+            named(
+                "Autosomal_recessive_nonsyndromic_hearing_loss_1A|Senter_syndrome;\
+                 CLNDISDB=OMIM:220290|OMIM:148210",
+            ),
+        ),
+        (
+            "p.Arg75Trp",
+            hit("chr13\t20189359\t17011\tG\tA", "GJB2", current, "0/1:60:30"),
+        ),
+        ("low quality", hit(site, "GJB2", current, "0/1:5:4")),
+    ] {
+        let (model, risk) = screen(&a);
+        assert_eq!(model, ".", "{what}");
+        assert_eq!(risk, "condition-specific review", "{what}");
+    }
+}
+
 #[test]
 fn an_id_cannot_model_a_conflicting_disease_name() {
     let t = Dir::new("gate-name-id-conflict");

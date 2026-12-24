@@ -2207,7 +2207,13 @@ fn any_other_finding_beside_a_deletion_keeps_the_warning() {
         (
             "GJB2/GJB6 (DFNB1)",
             gjb6,
-            one("GJB2", &format!("{kid}|Deafness,_autosomal_recessive_1A")),
+            named(
+                &f,
+                "GJB2",
+                0,
+                &format!("{kid}|Deafness,_autosomal_recessive_1A"),
+                "OMIM:148210|OMIM:220290",
+            ),
         ),
         // One of the partner's two findings is a DFNB1 allele, or has no name.
         (
