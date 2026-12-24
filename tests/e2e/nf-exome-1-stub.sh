@@ -12,6 +12,10 @@
 #      "not run: exome"; AnnotSV runs on Manta's calls; mito_variants runs,
 #      MITO_DELETIONS (the mtDNA copy number) does not;
 #      survivor_merge keeps its two callers, Manta and Delly;
+#   1b. WES with cpic: CPIC_LOOKUP reads the CYP2C19 marker from the VCF in
+#      place of PyPGx's summary, also when pypgx is not in --tools
+#      (run-all.sh leaves it out of an exome's); a whole genome still gets
+#      the summary;
 #   2. WES with Manta and CNVpytor as the only callers: survivor_merge goes
 #      with CNVpytor, and the run still starts; WES with duphold and no Manta
 #      starts too, since duphold is not run on an exome;
@@ -104,6 +108,29 @@ check "WES: ANNOTSV reads Manta's diploidSV.vcf.gz, not a duphold-filtered VCF" 
 check "WES: SURVIVOR_MERGE still runs" test -n "$(grep -E '[ :>]SURVIVOR_MERGE ' "${DIR}/run.log")"
 check "WES: the mito line says what is not run" has 'mito_variants: not run: exome: the mtDNA copy number' "$LOG"
 check "WES: no mtDNA copy number is published" test -z "$(find "${DIR}/out/ex1" -name '*_mtdna_copies.tsv' 2>/dev/null)"
+
+# --- 1b. an exome with the CPIC lookup ----------------------------------------------------
+# PyPGx does not run, so CPIC_LOOKUP gets the VCF, with its index, to read the
+# CYP2C19 marker PyPGx would have held a result with (#2215).
+CPIC_TOOLS=mosdepth,sample_qc,hla_typing,pharmcat,cpic
+stub_run wes-cpic --model_type WES --capture_bed "$BED" --tools "${CPIC_TOOLS},pypgx"
+check_eq "WES, cpic: the run exits 0" "$RC" 0
+CP_SH=$(task_sh 'cpic-report options:')
+check "WES, cpic: CPIC_LOOKUP gets the VCF for the CYP2C19 marker" \
+  grep -qE -- 'cpic-report options: --marker-vcf [^ ]+[.]vcf[.]gz"' "${CP_SH:-/dev/null}"
+MV=$(sed -nE 's/.*cpic-report options: --marker-vcf ([^ "]+)".*/\1/p' "${CP_SH:-/dev/null}" | head -n 1)
+check "WES, cpic: the VCF and its index are staged" \
+  test -n "$MV" -a -e "$(dirname "${CP_SH:-/x}")/${MV}" -a -e "$(dirname "${CP_SH:-/x}")/${MV}.tbi"
+stub_run wes-cpic-only --model_type WES --capture_bed "$BED" --tools "$CPIC_TOOLS"
+check_eq "WES, cpic without pypgx in --tools: the run exits 0" "$RC" 0
+CP_SH=$(task_sh 'cpic-report options:')
+check "WES, cpic without pypgx in --tools, as run-all.sh runs it: the marker check too" \
+  grep -qE -- 'cpic-report options: --marker-vcf [^ ]+[.]vcf[.]gz"' "${CP_SH:-/dev/null}"
+stub_run wgs-cpic --tools "${CPIC_TOOLS},pypgx"
+check_eq "WGS, cpic: the run exits 0" "$RC" 0
+CP_SH=$(task_sh 'cpic-report options:')
+check "WGS, cpic: CPIC_LOOKUP gets PyPGx's summary, not the VCF" \
+  grep -qE -- 'cpic-report options: --pypgx [^ ]+ --comparison [^ ]+"' "${CP_SH:-/dev/null}"
 
 # --- 2. an exome where CNVpytor was one of survivor_merge's two callers ------------------
 stub_run wes-two --model_type WES --capture_bed "$BED" --tools mosdepth,manta,cnvpytor,survivor_merge,sample_qc,hla_typing

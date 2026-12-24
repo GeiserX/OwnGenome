@@ -8,6 +8,9 @@
     matches to them. With the PYPGX summary it also writes the PharmCAT/pypgx
     comparison (published to pypgx/, as the bash steps do) and warns, in the
     recommendations, about a gene PharmCAT could not call but pypgx did.
+    An exome does not run PYPGX: with the VCF in its place, it checks CYP2C19
+    against rs4244285 there, as the summary's marker evidence would, and says
+    which checks were not done.
     With PGX_CONSENSUS's table it lists the calls other tools gave PharmCAT
     (HLA from T1K, an agreed CYP2D6) and why a gene was held back. When
     PharmCAT has no single result for CYP4F2 or VKORC1, whose warfarin rule
@@ -30,6 +33,15 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+// The pypgx options: its summary, or the VCF to read the CYP2C19 marker from
+// (an exome), or neither. The script and the stub both use them.
+def pypgx_options(id, pypgx_summary, marker_vcf) {
+    if (pypgx_summary) {
+        return "--pypgx ${pypgx_summary} --comparison ${id}_pharmcat_comparison.tsv"
+    }
+    return marker_vcf ? "--marker-vcf ${marker_vcf}" : ''
+}
+
 process CPIC_LOOKUP {
     tag "$meta.id"
     label 'process_single'
@@ -44,8 +56,10 @@ process CPIC_LOOKUP {
     // PGX_CONSENSUS did not run for the sample; clinvar_hits is [] when
     // CLINVAR_SCREEN did not run for it; medications is the --medications
     // list for the sample --medications_sample names and [] for every other
-    // sample (or without --medications), so no one else's task stages it
-    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(medications)
+    // sample (or without --medications), so no one else's task stages it;
+    // marker_vcf is the sample's VCF, with its index (og reads no VCF without
+    // one), on an exome, else []
+    tuple val(meta), path(pharmcat_json), path(pypgx_summary), path(consensus), path(clinvar_hits), path(medications), path(marker_vcf), path(marker_vcf_index)
     // inhibitors is assets/pgx_inhibitors.tsv; contraindications is
     // assets/pgx_contraindications.tsv
     path(inhibitors)
@@ -61,7 +75,7 @@ process CPIC_LOOKUP {
     task.ext.when == null || task.ext.when
 
     script:
-    def pypgx_args = pypgx_summary ? "--pypgx ${pypgx_summary} --comparison ${meta.id}_pharmcat_comparison.tsv" : ''
+    def pypgx_args = pypgx_options(meta.id, pypgx_summary, marker_vcf)
     def consensus_args = consensus ? "--consensus ${consensus}" : ''
     def medication_args = medications ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
     def contra_args = contraindications ? "--contraindications ${contraindications}" : ''
@@ -83,6 +97,7 @@ process CPIC_LOOKUP {
 
     stub:
     """
+    echo "cpic-report options: ${pypgx_options(meta.id, pypgx_summary, marker_vcf)}"
     touch ${meta.id}_cpic_recommendations.txt
     printf 'Gene\\tDiplotype\\tPhenotype\\tStatus\\n' > ${meta.id}_phenotypes.tsv
 

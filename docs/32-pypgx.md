@@ -29,7 +29,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 
 ### Whole-genome data
 
-The step needs whole-genome data, also when you run it on its own. pypgx calls copy number from read depth with a model normalized for whole genomes, so an exome's capture depth gives wrong copy numbers for the BAM-based genes. A defining site that the data does not read can be taken as the reference allele, so a star allele defined there can be missed. The Nextflow route does not run it for `--model_type WES` ([WES guide](wes-guide.md)); `scripts/32-pypgx.sh` does not check, so do not run it on an exome or on a targeted panel ([pypgx CLI](https://pypgx.readthedocs.io/en/latest/cli.html)).
+The step needs whole-genome data, also when you run it on its own. pypgx calls copy number from read depth with a model normalized for whole genomes, so an exome's capture depth gives wrong copy numbers for the BAM-based genes. A defining site that the data does not read can be taken as the reference allele, so a star allele defined there can be missed. The Nextflow route does not run it for `--model_type WES` ([WES guide](wes-guide.md)); `scripts/32-pypgx.sh` does not check, so do not run it on an exome or on a targeted panel ([pypgx CLI](https://pypgx.readthedocs.io/en/latest/cli.html)). The summary's CYP2C19 marker evidence (rs4244285) needs the VCF alone, so on an exome [step 27](27-cpic-lookup.md) reads it without this step.
 
 ### pypgx-bundle (required, one-time download)
 

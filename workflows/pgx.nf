@@ -226,12 +226,16 @@ workflow PGX {
     // called a gene PharmCAT could not; with PGX_CONSENSUS, its table says
     // which calls came from other tools and which were held back. With the
     // ClinVar screen, its hits VCF says whether a disease gene of
-    // assets/pgx_contraindications.tsv carries a pathogenic variant.
+    // assets/pgx_contraindications.tsv carries a pathogenic variant. An
+    // exome does not run PYPGX and passes the VCF instead: the CYP2C19 marker
+    // pypgx holds a result with needs no copy number. It does so whatever
+    // --tools says, since run-all.sh leaves pypgx out of an exome's --tools.
     //
     ch_cpic_recommendations = Channel.empty()
     ch_cpic_phenotypes      = Channel.empty()
     ch_cpic_comparison      = Channel.empty()
     if (tools.contains('cpic') && tools.contains('pharmcat')) {
+        ch_marker_vcf = params.model_type == 'WES' ? ch_pgx_vcf : Channel.empty()
         // remainder: a sample whose PYPGX or PGX_CONSENSUS task failed still
         // gets its CPIC report
         ch_cpic_input = ch_pharmcat_json
@@ -239,15 +243,16 @@ workflow PGX {
             .join(ch_pypgx_summary.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_consensus.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
             .join(ch_clinvar_dir.map { meta, dir -> [meta.id, dir] }, remainder: true)
+            .join(ch_marker_vcf.map { meta, vcf, idx -> [meta.id, [vcf, idx]] }, remainder: true)
             .filter { row -> row[1] != null && row[2] != null }
-            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: []) }
+            .map { row -> tuple(row[1], row[2], row[3] ?: [], row[4] ?: [], row[5] ?: [], row[6] ?: [[], []]) }
             // The medication list is one person's (main.nf requires
             // --medications_sample with more than one sample): only that
             // sample's task stages it, every other sample gets []
             .combine(ch_medications.map { meds -> [meds] })
-            .map { meta, json, pypgx, cons, hits, meds ->
+            .map { meta, json, pypgx, cons, hits, marker, meds ->
                 def mine = meds && (!params.medications_sample || meta.id == params.medications_sample)
-                tuple(meta, json, pypgx, cons, hits, mine ? meds : [])
+                tuple(meta, json, pypgx, cons, hits, mine ? meds : [], marker[0], marker[1])
             }
         CPIC_LOOKUP(ch_cpic_input, ch_inhibitors, ch_contraindications)
         ch_cpic_recommendations = CPIC_LOOKUP.out.recommendations
