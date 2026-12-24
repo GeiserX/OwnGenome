@@ -1427,7 +1427,9 @@ fn stale(summary: &Value, key: &str) -> Got<bool> {
 type Cell = (String, Value, Value, bool);
 
 /// The cells of one member's summary.json, as its report prints them;
-/// nothing computed. A value is stale when its section is older than its
+/// nothing computed. A CPIC gene pypgx called differently carries pypgx's
+/// call, and "not confirmed" unless both phenotypes are normal without a
+/// copy-number change. A value is stale when its section is older than its
 /// input (state `stale`).
 fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
     let summary = summary.map_or(empty_obj(), or_obj);
@@ -1462,6 +1464,16 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
             old,
         ));
     }
+    // pypgx's call of each gene PharmCAT and pypgx (step 32) both called
+    // with different diplotypes: PharmCAT's call of it is not confirmed,
+    // unless the summary marks both phenotypes as normal.
+    let pypgx = section(summary, "pypgx")?;
+    let comparison = at(pypgx.as_ref().map_or(empty_obj(), or_obj), "comparison")?;
+    let mut conflicts = Vec::new();
+    for c in walk(at(or_obj(comparison), "conflict_genes")?)? {
+        let both_normal = matches!(at(&c, "both_normal")?, Value::Bool(true));
+        conflicts.push((text(at(&c, "gene")?)?, text(at(&c, "pypgx")?)?, both_normal));
+    }
     let cpic = section(summary, "cpic")?;
     for g in walk(at(cpic.as_ref().map_or(empty_obj(), or_obj), "genes")?)? {
         let ph = at(&g, "phenotype")?;
@@ -1473,10 +1485,21 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
             String::new()
         };
         let label = at(&g, "gene")?.clone();
+        let name = text(&label)?;
+        let other_call = conflicts.iter().find(|(gene, ..)| *gene == name).map_or(
+            String::new(),
+            |(_, pg, both_normal)| {
+                if *both_normal {
+                    format!(" (pypgx {pg})")
+                } else {
+                    format!(" (pypgx {pg}: not confirmed)")
+                }
+            },
+        );
         out.push((
             "Medicines".into(),
             label,
-            Value::Str(dip + &ph),
+            Value::Str(dip + &ph + &other_call),
             stale(summary, "cpic")?,
         ));
     }

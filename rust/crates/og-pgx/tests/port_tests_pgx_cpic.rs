@@ -199,6 +199,8 @@ struct Opts<'a> {
     inhibitors: Option<String>,
     contraindications: Option<String>,
     hits: Option<String>,
+    /// pypgx's CNV_call by gene (`.` for the others).
+    cnv: Vec<(&'a str, &'a str)>,
 }
 
 /// What one run wrote: exit code, recommendations text, phenotypes rows,
@@ -279,7 +281,8 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
     if let Some(rows) = &o.pypgx {
         let mut text = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\n".to_owned();
         for (g, dl, ph) in rows {
-            text.push_str(&format!("{g}\t{dl}\t{ph}\t.\tbam\n"));
+            let cnv = o.cnv.iter().find(|(c, _)| c == g).map_or(".", |(_, v)| *v);
+            text.push_str(&format!("{g}\t{dl}\t{ph}\t{cnv}\tbam\n"));
         }
         fs::write(p("pypgx.tsv"), text).unwrap();
         opt("--pypgx", p("pypgx.tsv"));
@@ -3715,5 +3718,124 @@ fn a_held_recommendation_keeps_the_drug_note_and_a_row_without_one_stays_listed(
     assert!(
         b.contains("- warfarin [CPIC]") && !b.contains("Not given here"),
         "{b}"
+    );
+}
+
+/// PharmCAT and pypgx both call a gene but disagree: the recommendations
+/// name the gene, both calls and the drugs, and do not say all is well.
+#[test]
+fn a_gene_both_tools_called_differently_is_named() {
+    let work = Scratch::new("pypgx-conflict");
+    let data = genes(vec![
+        (
+            "CYP2C19",
+            with(
+                dip("*1", "*1", "Normal Metabolizer"),
+                "relatedDrugs",
+                a(vec![
+                    o(vec![("name", s("clopidogrel"))]),
+                    o(vec![("name", s("voriconazole"))]),
+                ]),
+            ),
+        ),
+        ("CYP2D6", dip("*1", "*1", "Normal Metabolizer")),
+        ("CYP2C9", dip("*1", "*1", "Normal Metabolizer")),
+    ]);
+    let r = run_report(
+        &work,
+        "CONFLICT",
+        &data,
+        &Opts {
+            pypgx: Some(vec![
+                ("CYP2C19", "*1/*2", "Intermediate Metabolizer"),
+                ("CYP2D6", "*1/*2", "Normal Metabolizer"),
+                ("CYP2C9", "*1/*1", "Normal Metabolizer"),
+            ]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0, "conflict: exits 0");
+    let warn: Vec<&str> = r
+        .rec
+        .lines()
+        .filter(|l| l.trim_start().starts_with("WARNING:"))
+        .collect();
+    assert_eq!(
+        warn,
+        [
+            "  WARNING: PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer). PharmCAT's guidance for clopidogrel, voriconazole is not confirmed by pypgx: confirm CYP2C19 with a clinical test before acting on it."
+        ],
+        "conflict: one WARNING line, on one line so the summary keeps all of it: {}",
+        r.rec
+    );
+    assert!(
+        r.rec.contains(
+            "  NOTE: PharmCAT called CYP2D6 *1/*1 (Normal Metabolizer) and pypgx (step 32) called *1/*2 (Normal Metabolizer): the diplotypes differ, both phenotypes are normal."
+        ),
+        "conflict: a disagreement with two normal phenotypes is a NOTE: {}",
+        r.rec
+    );
+    assert!(
+        !r.rec
+            .contains("No gene that PharmCAT could not call has a pypgx call"),
+        "conflict: the all-clear line is not printed: {}",
+        r.rec
+    );
+    assert!(
+        !r.rec.contains("CYP2C9 *1/*1"),
+        "conflict: a concordant gene gets no line: {}",
+        r.rec
+    );
+}
+
+/// pypgx calls CYP2D6 with a whole-gene deletion that its phenotype string
+/// hides (Normal Metabolizer beside PharmCAT's Normal Metabolizer): the two
+/// diplotypes differ, and the copy-number change makes it a WARNING, not
+/// the both-normal NOTE. A normal CNV call keeps the NOTE.
+#[test]
+fn a_structural_disagreement_under_normal_phenotypes_is_a_warning() {
+    let work = Scratch::new("pypgx-conflict-cnv");
+    let data = genes(vec![
+        (
+            "CYP2D6",
+            with(
+                dip("*1", "*1", "Normal Metabolizer"),
+                "relatedDrugs",
+                a(vec![o(vec![("name", s("codeine"))])]),
+            ),
+        ),
+        ("CYP2C19", dip("*1", "*1", "Normal Metabolizer")),
+    ]);
+    let opts = |cnv: &'static str| Opts {
+        pypgx: Some(vec![
+            ("CYP2D6", "*1/*5", "Normal Metabolizer"),
+            ("CYP2C19", "*1/*1", "Normal Metabolizer"),
+        ]),
+        cnv: vec![("CYP2D6", cnv)],
+        ..Opts::default()
+    };
+    let r = run_report(&work, "CNV", &data, &opts("WholeDel1"));
+    assert_eq!(r.rc, 0);
+    let warn: Vec<&str> = r
+        .rec
+        .lines()
+        .filter(|l| l.trim_start().starts_with("WARNING:"))
+        .collect();
+    assert_eq!(
+        warn,
+        [
+            "  WARNING: PharmCAT and pypgx (step 32) disagree on CYP2D6: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*5 (Normal Metabolizer, copy-number call WholeDel1). PharmCAT's guidance for codeine is not confirmed by pypgx: confirm CYP2D6 with a clinical test before acting on it."
+        ],
+        "{}",
+        r.rec
+    );
+    assert!(!r.rec.contains("both phenotypes are normal"), "{}", r.rec);
+    let r = run_report(&work, "CNV-NORMAL", &data, &opts("Normal"));
+    assert!(
+        r.rec.contains(
+            "  NOTE: PharmCAT called CYP2D6 *1/*1 (Normal Metabolizer) and pypgx (step 32) called *1/*5 (Normal Metabolizer): the diplotypes differ, both phenotypes are normal."
+        ),
+        "{}",
+        r.rec
     );
 }

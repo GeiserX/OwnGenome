@@ -1805,6 +1805,62 @@ mod tests {
     }
 
     #[test]
+    fn comparison_names_each_conflicting_gene_with_both_calls() {
+        let dir = Dir::new("pharmcat-pypgx-conflict-genes");
+        dated(&dir, PHARM, REPORT, 10);
+        dated(&dir, PYPGX, ROWS, 11);
+        let rows = "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\nCYP2C19\t*1/*1\t*1/*2\tNo\nCYP2D6\t*1/*1\t*1/*1\tYes\n";
+        dated(&dir, COMP, rows, 11);
+        let pycompat::json::Value::Object(data) = pypgx_comparison(&dir).to_json() else {
+            unreachable!()
+        };
+        let pycompat::json::Value::Object(comparison) = &data["comparison"] else {
+            unreachable!()
+        };
+        let text = |v: &str| pycompat::json::Value::Str(v.into());
+        let want = pycompat::json::Value::Array(vec![pycompat::json::Value::Object(
+            [
+                ("gene".to_owned(), text("CYP2C19")),
+                ("pharmcat".to_owned(), text("*1/*1")),
+                ("pypgx".to_owned(), text("*1/*2")),
+            ]
+            .into_iter()
+            .collect(),
+        )]);
+        assert_eq!(comparison.get("conflict_genes"), Some(&want));
+    }
+
+    /// `both_normal` is set only when both phenotypes are normal and pypgx
+    /// saw no copy-number change: the case step 27 prints as a NOTE.
+    #[test]
+    fn a_conflict_of_two_normal_phenotypes_is_marked() {
+        let marked = |pharmcat: &str, pypgx: &str, cnv: &str| {
+            let dir = Dir::new("pharmcat-pypgx-both-normal");
+            dated(&dir, PHARM, REPORT, 10);
+            let rows = format!(
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\nCYP2D6\t*1/*2\t{pypgx}\t{cnv}\tbam\tok\n"
+            );
+            dated(&dir, PYPGX, &rows, 11);
+            let rows = format!(
+                "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\tCalled_by\tPharmCAT_phenotype\tpypgx_phenotype\nCYP2D6\t*1/*1\t*1/*2\tNo\tboth\t{pharmcat}\t{pypgx}\n"
+            );
+            dated(&dir, COMP, &rows, 11);
+            let data = pypgx_comparison(&dir);
+            assert_eq!(data.conflict_genes.len(), 1);
+            let json =
+                pycompat::json::dumps(&data.to_json(), &pycompat::json::Dump::default()).unwrap();
+            assert_eq!(json.contains("both_normal"), data.conflict_genes[0].1);
+            data.conflict_genes[0].1
+        };
+        let normal = "Normal Metabolizer";
+        assert!(marked(normal, normal, "Normal"));
+        assert!(!marked(normal, normal, "WholeDel1"));
+        assert!(!marked(normal, "Intermediate Metabolizer", "Normal"));
+        assert!(!marked("Poor Metabolizer", normal, "Normal"));
+        assert!(!marked("", normal, "Normal"));
+    }
+
+    #[test]
     fn comparison_uses_both_baselines_and_counts_exact_unresolved_rows() {
         let dir = Dir::new("pharmcat-pypgx-comparison");
         dated(&dir, PHARM, REPORT, 10);
