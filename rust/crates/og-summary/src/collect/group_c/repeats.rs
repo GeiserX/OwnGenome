@@ -37,6 +37,16 @@ const AR_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1333/";
 /// female, so the reading of a 36-37 CAG allele follows the copy count.
 const AR_ONE_COPY_NOTE: &str = "With one AR copy (as in a male), 36–37 CAG repeats are a reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA): it may or may not cause the disease; full penetrance starts at 38. A clinical test can confirm the size.";
 const AR_TWO_COPIES_NOTE: &str = "With two AR copies (as in a female), 36–37 CAG repeats are a carried reduced-penetrance allele for spinal and bulbar muscular atrophy (SBMA). Females who carry an SBMA allele are usually not affected; a son who inherits it may or may not develop SBMA. A clinical test can confirm the size.";
+const TBP_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1438/";
+const TBP_NOTE: &str = "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. The repeat result needs clinical context.";
+/// TBP 41-46 beside a STUB1 variant. Magri et al. 2022 found one in 30 of 31
+/// ill people with 41-46 repeats, Barbier et al. 2023 in about half of a group
+/// with 40-49, and De Winter et al. 2025 describe an ill person without one:
+/// the note names all three, so neither a STUB1 variant nor its absence reads
+/// as the answer.
+const TBP_STUB1_NOTE: &str = "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17: some people with such a count become ill and others never do. In one study of ill people with 41–46 repeats, nearly all also had a disease-causing variant in a second gene, STUB1. In another group, with 40–49 repeats, about half did. The disease has also been reported without a STUB1 variant, so not finding one does not rule it out. This repeat count alone cannot tell a person's own risk. A clinical test can confirm the size and read STUB1.";
+const TBP_STUB1_CITATION: &str =
+    "https://www.ncbi.nlm.nih.gov/books/NBK1438/; PMID 34906452, PMID 36422518 and PMID 39950762";
 const ATN1_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1491/";
 const PPP2R2B_CITATION: &str = "https://academic.oup.com/brain/article/140/1/27/2670174";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
@@ -430,11 +440,7 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "20 CAG repeats have been reported in people with spinocerebellar ataxia type 6, and some sources count 20 as disease-causing, though the catalog's disease range starts at 21. A second allele of 19–20 likely increases the risk. A clinical test can confirm the size.",
             SCA6_CITATION,
         ),
-        "TBP" if (41..=48).contains(&n) => (
-            "review",
-            "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. The repeat result needs clinical context.",
-            "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
-        ),
+        "TBP" if (41..=48).contains(&n) => ("review", TBP_NOTE, TBP_CITATION),
         "ATN1" if (36..=47).contains(&n) => (
             "review",
             "36–47 CAG repeats have reduced penetrance for dentatorubral-pallidoluysian atrophy (DRPLA) and are usually linked to a milder course. They can expand when passed on. A clinical test can confirm the size.",
@@ -550,7 +556,7 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
         "TBP" => (
             49,
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 17. Confirm the repeat size clinically.",
-            "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
+            TBP_CITATION,
         ),
         "AR" => (
             38,
@@ -704,6 +710,12 @@ fn apply_clinical_policy(
         }
         if locus == "AR" && alleles.len() == 2 && band.note == AR_ONE_COPY_NOTE {
             band.note = AR_TWO_COPIES_NOTE;
+        }
+        // One band, 41-48: a count of 46 whose interval reaches 48 is still
+        // in it. Only the note depends on the count.
+        if locus == "TBP" && (41..=46).contains(&n) && band.note == TBP_NOTE {
+            band.note = TBP_STUB1_NOTE;
+            band.citation = TBP_STUB1_CITATION;
         }
         allele_status.push(band.status);
         if !notes.contains(&band.note) {

@@ -995,3 +995,44 @@ fn fgf14_200_to_249_reads_uncertain_with_the_purity_caveat() {
         }
     }
 }
+
+/// TBP 41-46: some ill people with such a count also carry a STUB1 variant,
+/// and some do not, so the note says both and gives no personal risk. The
+/// interval may reach 48: the whole of 41-48 is one reduced-penetrance range,
+/// so the reading stays `review`. 47-48 keeps the plain range note.
+#[test]
+fn tbp_41_to_46_says_what_a_stub1_variant_does_and_does_not_mean() {
+    for (n, ci, stub1) in [
+        (41, "41-41", true),
+        (46, "46-46", true),
+        (46, "45-48", true),
+        (47, "46-48", false),
+        (48, "48-48", false),
+    ] {
+        let row = rec(
+            "TBP",
+            SPAN2,
+            &format!("37/{n}"),
+            &format!("37-37/{ci}"),
+            ["12/12", "0/0", "0/0"],
+            "pre_mutation",
+        );
+        let ls = loci(&format!("tbp-stub1-{n}-{ci}"), &row);
+        let row = locus(&ls, "TBP");
+        assert_eq!(text(at(row, &["clinical_status"])), "review", "{n} {ci}");
+        let note = text(at(row, &["clinical_note"]));
+        assert!(note.contains("reduced penetrance"), "{n}: {note}");
+        for part in [
+            "STUB1",
+            "has also been reported without a STUB1 variant",
+            "cannot tell a person's own risk",
+        ] {
+            assert_eq!(note.contains(part), stub1, "{n} {ci}: {note}");
+        }
+        let citation = text(at(row, &["clinical_citation"]));
+        assert!(citation.contains("NBK1438"), "{citation}");
+        for pmid in ["34906452", "36422518", "39950762"] {
+            assert_eq!(citation.contains(pmid), stub1, "{n} {ci}: {citation}");
+        }
+    }
+}
