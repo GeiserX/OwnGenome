@@ -10,7 +10,13 @@
 #   - red control: the same run on a copy whose modules publish to the
 #     literal family/ folder leaves no family_plan.tsv under family_b/;
 #   - the stub pedigree without the column still publishes under
-#     <outdir>/family/ (couple-carrier-1.sh checks that on real tools).
+#     <outdir>/family/ (couple-carrier-1.sh checks that on real tools);
+#   - a family folder that holds the results of another family, or of this one
+#     with a person exchanged, stops the run, at launch or when that family
+#     wrote it while the samples were called. A family that only lost people,
+#     or only gained some, runs into its folder again;
+#   - red controls: without the check the exchange runs, and a check that stops
+#     for every missing person stops the smaller family too.
 # It also checks the joint-calling presets for WGS, exome, and supplied gVCFs.
 . "$(dirname "$0")/lib.sh"
 
@@ -73,7 +79,87 @@ RC=$?
 check_eq "the stub pedigree without the family column: exit" "$RC" 0
 check "it publishes under family/" test -e "${CASE_TMP}/plain/out/family/family_plan.tsv" -a -e "${CASE_TMP}/plain/out/family/members.tsv"
 check "and has no family_b/ folder" test ! -e "${CASE_TMP}/plain/out/family_b"
-rm -rf "${CASE_TMP}/both" "${CASE_TMP}/famb" "${CASE_TMP}/plain"
+
+# --- 4b. a second family never goes into the folder of another one --------------------------
+# The stubs write no people, so the members.tsv of the earlier run is written here.
+members() {  # members FILE NAME...: the members.tsv of a family of these people
+  local f=$1 s; shift
+  mkdir -p "${f%/*}"
+  { printf 'sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\trun\n'; for s; do printf '%s\t\t\t\t\tyes\tyes\tab-1\n' "$s"; done; } > "$f"
+}
+stub_in() {  # stub_in TREE NAME PEDIGREE OUTDIR [nextflow options]: a stub run into a folder that is there already
+  local tree=$1 name=$2 ped=$3 out=$4; shift 4
+  stub "$tree" "$name" --pedigree "$ped" --outdir "$out" "$@"
+}
+COUPLE="${REPO}/assets/stub/pedigree.tsv"   # stub_bam and stub_fastq, partners
+# The two and a child of theirs, not sequenced. The file holds each value that
+# names nobody: '.', '0', '-9' and an empty cell.
+CHILD2="${CASE_TMP}/child2.tsv"
+printf 'sample\tsex\tfather\tmother\tpartner\nstub_bam\tmale\t.\t0\tstub_fastq\nstub_fastq\tmale\t-9\t\tstub_bam\nchild_2\tfemale\tstub_bam\tstub_fastq\t.\n' > "$CHILD2"
+stops() {  # stops NAME OUT PEOPLE: the run NAME stopped and named PEOPLE, and OUT/family has the members of before.tsv
+  check "${1}: the run stops (exit ${RC})" test "$RC" -ne 0
+  check "${1}: the error names the people and the way out" \
+    grep -qF "holds the results of a family with ${3} instead. Give this family a folder of its own with --family_name" "${CASE_TMP}/${1}.log"
+  check "${1}: the earlier members.tsv is as it was" cmp "${CASE_TMP}/before.tsv" "${2}/family/members.tsv"
+}
+TAKEN="${CASE_TMP}/taken-out"; SWAP="${CASE_TMP}/swap-out"; LESS="${CASE_TMP}/less-out"
+MORE="${CASE_TMP}/more-out"; LATE="${CASE_TMP}/late-out"
+rm -rf "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}"
+# Another family that shares one person
+members "${TAKEN}/family/members.tsv" child_a stub_bam
+cp "${TAKEN}/family/members.tsv" "${CASE_TMP}/before.tsv"
+echo child_a > "${TAKEN}/family/de_novo.tsv"
+stub_in "$REPO" taken "$COUPLE" "$TAKEN"; RC=$?
+stops taken "$TAKEN" 'child_a, not in --pedigree, which names stub_fastq'
+check_eq "taken: it stops before any task" "$(tasks "${CASE_TMP}/taken/work" .)" 0
+check_eq "taken: the other family's de_novo.tsv is as it was" "$(cat "${TAKEN}/family/de_novo.tsv")" child_a
+stub_in "$REPO" taken-named "$COUPLE" "$TAKEN" --family_name second
+check_eq "the same run with --family_name: exit" "$?" 0
+check "it publishes under its own folder" test -e "${TAKEN}/second/members.tsv" -a -e "${TAKEN}/second/de_novo.tsv"
+check "beside the other family's, unchanged" cmp "${CASE_TMP}/before.tsv" "${TAKEN}/family/members.tsv"
+# The same parents with one child, then with another one
+members "${SWAP}/family/members.tsv" child_1 stub_bam stub_fastq
+cp "${SWAP}/family/members.tsv" "${CASE_TMP}/before.tsv"
+stub_in "$REPO" exchanged "$CHILD2" "$SWAP"; RC=$?
+stops exchanged "$SWAP" 'child_1, not in --pedigree, which names child_2'
+# The same family with two people fewer, then with one more
+members "${LESS}/family/members.tsv" child_2 grandma old_partner stub_bam stub_fastq
+echo grandma > "${LESS}/family/de_novo.tsv"
+stub_in "$REPO" removed "$CHILD2" "$LESS"
+check_eq "the same family with two people fewer: exit" "$?" 0
+check "it writes its folder again" sh -c "test -e '${LESS}/family/de_novo.tsv' && ! grep -q grandma '${LESS}/family/de_novo.tsv' '${LESS}/family/members.tsv'"
+check_eq "and keeps the earlier result in previous/" "$(cat "${LESS}"/family/previous/*/de_novo.tsv)" grandma
+members "${MORE}/family/members.tsv" stub_bam stub_fastq
+stub_in "$REPO" added "$CHILD2" "$MORE"
+check_eq "the same family with one person more: exit" "$?" 0
+check "it writes its folder again too" test -e "${MORE}/family/de_novo.tsv"
+# Two runs at the same time: the other family's files arrive while this run calls its samples
+members "${CASE_TMP}/before.tsv" child_a stub_bam
+printf "process { withName: 'DEEPVARIANT' { beforeScript = 'mkdir -p %s/family && cp %s/before.tsv %s/family/members.tsv' } }\n" \
+  "$LATE" "$CASE_TMP" "$LATE" > "${CASE_TMP}/late.config"
+stub_in "$REPO" late "$COUPLE" "$LATE" -c "${CASE_TMP}/late.config"; RC=$?
+stops late "$LATE" 'child_a, not in --pedigree, which names stub_fastq'
+check_ge "late: it stops after the calls" "$(tasks "${CASE_TMP}/late/work" DEEPVARIANT)" 1
+check_eq "late: and before any family task" "$(tasks "${CASE_TMP}/late/work" FAMILY_PREPARE)" 0
+
+# Red controls: two of these runs on copies of the tree with another rule
+red_rule() {  # red_rule RULE: a copy of the tree whose check stops the run for RULE
+  rm -rf "${RED:?}"; mkdir -p "$RED"
+  git -C "$REPO" ls-files -z | (cd "$REPO" && tar --null -T - -cf -) | tar -xf - -C "$RED"
+  sed -i "s/^    gone && added ? /    ${1} ? /" "${RED}/main.nf"
+  check "red control: the copy's check stops the run for '${1}'" grep -q "^    ${1} ? " "${RED}/main.nf"
+}
+red_rule false
+stub_in "$RED" red "$CHILD2" "$SWAP"
+check_eq "red: without the check the run with the exchanged child goes on: exit" "$?" 0
+check "red: and replaces the first child's members.tsv" sh -c "! grep -q child_1 '${SWAP}/family/members.tsv'"
+red_rule gone
+members "${LESS}/family/members.tsv" child_2 grandma old_partner stub_bam stub_fastq
+stub_in "$RED" red "$CHILD2" "$LESS"; RC=$?
+check "red: a check for missing people alone stops the smaller family (exit ${RC})" test "$RC" -ne 0
+check "red: with this check's message" grep -q 'holds the results of a family with grandma, old_partner, not in --pedigree' "${CASE_TMP}/red.log"
+rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,removed,added,late,red}
+rm -rf "${RED:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}"
 
 # --- 5. family preset follows the assay when every member is called here -------------------
 BED="${CASE_TMP}/family-capture.bed"
