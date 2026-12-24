@@ -237,7 +237,13 @@ fn capture_length(
         return Ok(None);
     }
     let name = basename(&regions);
-    let mut lines = text_lines(&regions).map_err(|e| os_note(&e))?;
+    // Checked again on the open file: the path can change after `is_file`.
+    let file = match index {
+        Some(index) => index.open(&regions),
+        None => super::scan::FolderIndex::default().open(&regions),
+    }
+    .map_err(|e| os_note(&e))?;
+    let mut lines = crate::file_lines(file, &regions).map_err(|e| os_note(&e))?;
     let mut line = String::new();
     let mut all: u64 = 0;
     while lines
