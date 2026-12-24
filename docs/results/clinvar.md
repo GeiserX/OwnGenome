@@ -29,6 +29,8 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 **Stars show how much review a classification has had, not whether it is right.** Most pathogenic records have one star because one lab submitted them, and a well-supported single-submitter result can be important. A 0-star record (no assertion criteria) deserves the most scrutiny. For any hit that worries you, read the ClinVar entry at [ncbi.nlm.nih.gov/clinvar](https://www.ncbi.nlm.nih.gov/clinvar/) (its "Review status" and "Last evaluated" date) and take it to a genetic counsellor.
 
+**Stars measure agreement, not how well a classification holds across ancestries.** Some variants once reported as pathogenic were later found to be benign and common in groups that had been studied less. In one study of hypertrophic cardiomyopathy, patients of African or unspecified ancestry got reports that called a variant pathogenic; all of those variants were later recategorized as benign, and the most common ones were more frequent among Black Americans than among white Americans (Manrai et al., N Engl J Med 2016, [doi:10.1056/NEJMsa1507092](https://doi.org/10.1056/NEJMsa1507092)). In another study, of 217 P/LP records in ClinVar with a frequency above 0.5% in at least one gnomAD ancestry group, 87 (40%) were downgraded to benign, likely benign or uncertain (Xiang et al., Sci Rep 2020, [doi:10.1038/s41598-019-57335-5](https://doi.org/10.1038/s41598-019-57335-5)). Check the condition-specific record and the variant's frequency in the matching population (gnomAD's genetic ancestry groups).
+
 ---
 
 ## ClinVar Screen (Step 6)

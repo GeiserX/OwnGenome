@@ -11,7 +11,9 @@ pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency
     high-penetrance dominant condition, but some recessive and founder alleles are that \
     common (CFTR p.Phe508del, HFE p.Cys282Tyr): read the condition's inheritance and the \
     ClinVar review before setting a hit aside. A hit whose frequency is unknown has not \
-    been checked.";
+    been checked. Some variants once reported as pathogenic were later found to be benign and \
+    common in groups that had been studied less; check the condition-specific record and the \
+    variant's frequency in the matching population.";
 pub const CLINVAR_SCOPE_NOTE: &str = "The screen reads only the small variants (single bases and short insertions or \
     deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an \
     all-clear: structural variants, repeat expansions, variants ClinVar does not list and \
@@ -725,5 +727,23 @@ mod tests {
                     && t.contains("not proof that every genotype in it was called")),
             "{t:?}"
         );
+    }
+
+    /// The ClinVar card says that a variant once reported as pathogenic can be
+    /// benign and common in a group that had been studied less, and that the
+    /// frequency to check is the one of the matching population, not only the
+    /// global one.
+    #[test]
+    fn the_clinvar_note_warns_about_reports_from_less_studied_groups() {
+        let t = text("CLINVAR_FREQ_NOTE").unwrap();
+        assert!(
+            t.starts_with("Check every P/LP hit's population frequency."),
+            "{t}"
+        );
+        assert!(
+            t.contains("benign and common in groups that had been studied less"),
+            "{t}"
+        );
+        assert!(t.contains("frequency in the matching population"), "{t}");
     }
 }

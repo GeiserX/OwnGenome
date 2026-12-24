@@ -812,12 +812,12 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// Changed on purpose: the PRS strip's title and axis say "percentile among
 /// the reference group", not "risk".
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0xef32_a4b7_f012_25d6),
-    ("no-hit", 0x98b9_41a7_0671_de39),
-    ("no-panel", 0x228e_7cf5_b7a1_36d9),
-    ("no-sites", 0xc396_ab24_3b5b_f798),
-    ("sv-mca", 0xe328_12fb_8615_da3b),
-    ("edge", 0x7427_2558_cd48_4bdb),
+    ("fixture", 0xfec8_d151_e326_5ee0),
+    ("no-hit", 0xd543_c212_a33b_cd2f),
+    ("no-panel", 0x220e_c942_3a51_e8eb),
+    ("no-sites", 0x3cb8_9c5c_ea7a_b94e),
+    ("sv-mca", 0xab02_d1b5_830a_777d),
+    ("edge", 0x3b9d_17a3_af6f_6289),
 ];
 
 #[test]
