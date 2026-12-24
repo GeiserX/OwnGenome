@@ -265,6 +265,7 @@
     function xAt(bp, open) { return open ? lerp(gx(bp), ox(bp), cam.k) : gx(bp); }
     function rowY(i) { return 9 + i * rowH() + rowH() / 2; }
     // One rule for every lane, the gauge, the title and the address: the level of the camera shown now.
+    // The keys use the level of its target (tgt) instead.
     function level() { return levelOf(cam); }
     function levelOf(c) {
       if (c.k < 0.5) { return 'genome'; }
@@ -1642,10 +1643,11 @@
     }, { passive: false });
     // The map's keys: arrows pan a tenth of the view (Shift: a whole view), + and − zoom 2× at the centre,
     // [ and ] step through the chromosomes, 0 is the whole genome, and Esc closes the card, then steps out one
-    // level at a time. Tab is left alone: it steps through the marks' links, then out of the map.
+    // level at a time. They act on where the camera is going, not on where it is: a key pressed while a
+    // chromosome is still opening counts. Tab is left alone: it steps through the marks' links, then out of the map.
     canvas.addEventListener('keydown', function (e) {
       if (!M || e.altKey || e.ctrlKey || e.metaKey) { return; }
-      var open = level() !== 'genome', span = Math.exp(tgt.ls);
+      var open = levelOf(tgt) !== 'genome', span = Math.exp(tgt.ls);
       var done = true;
       if (e.key === 'Escape') {
         if (!reads.hidden) { closeReads(); } else if (sel) { pick(null); } else if (open) { stepOut(); } else { done = false; }
@@ -1665,7 +1667,7 @@
     });
     // Esc, once no card is open: reads to the gene, gene to the region, region to the chromosome, chromosome to the genome.
     function stepOut() {
-      var lv = level();
+      var lv = levelOf(tgt);
       if (lv === 'chromosome') { closeChrom(true); }
       else if (lv === 'region') { openChrom(tgt.ci, undefined, undefined, true); }
       else { openChrom(tgt.ci, tgt.c, (lv === 'reads' ? GENE_STOP : REGION_STOP) * openW(), true); }
@@ -1689,7 +1691,7 @@
       }
     });
     function zoomBy(f) {
-      if (!M || level() === 'genome') { return; }
+      if (!M || levelOf(tgt) === 'genome') { return; }
       tgt.ls = Math.log(Math.exp(tgt.ls) * f);
       clampTgt();
       changed(false);
