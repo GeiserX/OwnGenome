@@ -44,7 +44,7 @@ params {
 }
 manifest {
     name            = 'OwnGenome'
-    nextflowVersion = '!>=26.04.0'
+    nextflowVersion = '!>=26.10.0'
     version         = '$1'
 }
 NF

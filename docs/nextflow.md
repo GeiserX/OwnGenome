@@ -18,7 +18,7 @@ Every BAM then goes through a sex check (indexcov), and the pipeline runs pharma
 
 1. **Docker** (already required for the bash pipeline)
 2. **Java 17 or later** (Nextflow 26.10 runtime requirement; CI runs Java 17)
-3. **Nextflow**, the release CI validates (`NEXTFLOW_VERSION` in versions.env). Pin it when installing, because the plain installer fetches the newest release:
+3. **Nextflow** 26.10.0 or newer, best the release CI validates (`NEXTFLOW_VERSION` in versions.env). Pin it when installing, because the plain installer fetches the newest release:
    ```bash
    curl -s https://get.nextflow.io | NXF_VER=26.10.5 bash
    sudo mv nextflow /usr/local/bin/
@@ -127,7 +127,7 @@ The failed tasks and the ones downstream of them run again. A task that was runn
 
 One change reruns the alignment once: since alignment and duplicate marking became one task (`ALIGN_MINIMAP2`, which no longer writes a `.sam.gz`), a direct `nextflow run -resume` on the FASTQ samplesheet of a run started with an earlier version reuses fastp (and the minimap2 index, when the run built one) but aligns again, and every task after the alignment runs again too; `run-all.sh` starts the call after such a run, once it ended, from the BAM and VCF it published and does not align again.
 
-One exception, once: Nextflow 26.04 hashes a map input by its keys and values where 25.10 hashed it differently, so the first `-resume` of a work directory written by 25.10 reruns every process that takes the `meta` map, which is every process here. Start a fresh work directory for the first run after the upgrade instead of waiting on a resume that caches nothing.
+One exception, once: Nextflow 26.04 hashes a map input by its keys and values where 25.10 hashed it differently, so the first `-resume` of a work directory written by 25.10 reruns every process that takes the `meta` map, which is every process here. Start a fresh work directory for the first run after the upgrade instead of waiting on a resume that caches nothing. From 26.04 to 26.10 the cache holds, except for steps 50 (MEI) and 51 (MoChA), when you turned them on: their tasks run once more, because 26.10 also hashes the files in a module's `resources/` folder.
 
 ---
 
@@ -203,7 +203,7 @@ Each process asks for a fixed CPU count, a memory and a time limit, from its lab
 | `--max_memory` | 64.GB | Maximum memory per process |
 | `--max_time` | 48.h | Maximum wall time per process |
 
-`--max_cpus` and `--max_memory` cap each task. They do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM with as many tasks as fit. On Nextflow before 26.10.0 that count of free CPUs and RAM can go wrong and leave a task waiting for room it will never be given; we have seen it in the CI stub runs only ([Troubleshooting](troubleshooting.md#the-run-is-silent-and-no-container-is-running)). 26.10.0, the pinned release, fixes it ([nextflow-io/nextflow#7816](https://github.com/nextflow-io/nextflow/issues/7816)).
+`--max_cpus` and `--max_memory` cap each task. They do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM with as many tasks as fit. On Nextflow before 26.10.0 that count of free CPUs and RAM can go wrong and leave a task waiting for room it will never be given ([Troubleshooting](troubleshooting.md#the-run-is-silent-and-no-container-is-running)), so the pipeline refuses those releases.
 
 Override for smaller machines, with `--max_memory` below the RAM the machine reports. On a 32 GB Linux machine the kernel reports a little less than 32 GiB, so a 32 GB cap leaves every 32 GB task (DeepVariant, the minimap2 index and `ALIGN_MINIMAP2`) larger than the machine, and Nextflow refuses to start it:
 
