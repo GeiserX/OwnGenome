@@ -3826,6 +3826,44 @@ fn the_note_of_a_drug_level_phenotype_is_no_part_of_it() {
     }
 }
 
+/// CPIC's azathioprine row under TPMT also rests on NUDT15. When the two
+/// tools disagree on NUDT15 alone, the warning names the drug, so the joint
+/// row is covered; its text stays PharmCAT's, as it does for any gene.
+#[test]
+fn a_disagreement_on_the_second_gene_of_a_joint_row_names_its_drug() {
+    let work = Scratch::new("pypgx-conflict-joint");
+    let r = run_report(
+        &work,
+        "JOINT",
+        &thiopurine_report(Some("C/C")),
+        &Opts {
+            pypgx: Some(vec![
+                ("TPMT", "*1/*3A", "Intermediate Metabolizer"),
+                ("NUDT15", "*1/*3", "Intermediate Metabolizer"),
+            ]),
+            ..Opts::default()
+        },
+    );
+    assert_eq!(r.rc, 0);
+    assert!(
+        block(&r.rec, "TPMT").contains("azathioprine [CPIC, Strong]: Synthetic joint"),
+        "{}",
+        r.rec
+    );
+    let warn: Vec<&str> = r
+        .rec
+        .lines()
+        .filter(|l| l.contains("WARNING: PharmCAT and pypgx (step 32) disagree on "))
+        .collect();
+    assert_eq!(warn.len(), 1, "{}", r.rec);
+    assert!(
+        warn[0].contains("disagree on NUDT15:")
+            && warn[0].contains("PharmCAT's guidance for azathioprine"),
+        "{}",
+        warn[0]
+    );
+}
+
 /// pypgx calls CYP2D6 with a whole-gene deletion that its phenotype string
 /// hides (Normal Metabolizer beside PharmCAT's Normal Metabolizer): the two
 /// diplotypes differ, and the copy-number change makes it a WARNING, not
