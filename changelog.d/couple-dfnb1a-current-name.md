@@ -1,0 +1,1 @@
+- The couple report gives the chance for a child again when both partners carry a GJB2 change under ClinVar's current name for DFNB1A, "Autosomal recessive nonsyndromic hearing loss 1A". It knew only the older name and answered "condition-specific review".
