@@ -22,15 +22,7 @@ use og_summary::secondary_findings;
 fn cyp21a2_q318x(chrom: &str, pos: u64, r: &str, a: &str) -> bool {
     static SITE: std::sync::LazyLock<(String, og_cn::catalog::PsvSite)> =
         std::sync::LazyLock::new(|| {
-            let row = include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../bin/cn_loci.tsv"
-            ))
-            .lines()
-            .find(|row| row.starts_with("CYP21A2\t"))
-            .expect("the bundled copy-number catalog contains CYP21A2");
-            let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
-                .expect("the bundled CYP21A2 catalog row is valid");
+            let locus = super::structural::cn_locus("CYP21A2");
             let site = locus
                 .psv
                 .into_iter()
@@ -46,7 +38,7 @@ fn cyp21a2_q318x(chrom: &str, pos: u64, r: &str, a: &str) -> bool {
         && a.as_bytes().eq_ignore_ascii_case(&site.pseudo)
 }
 
-fn inheritance(t: &str) -> Option<&'static str> {
+pub(super) fn inheritance(t: &str) -> Option<&'static str> {
     match t {
         "AD" => Some("AD"),
         "AR" => Some("AR"),
@@ -61,7 +53,7 @@ fn inheritance(t: &str) -> Option<&'static str> {
 /// and neither names a sex-chromosome aneuploidy (`karyotype`, null for
 /// 46,XX and 46,XY). A disagreement or an XXY reading leaves calls as the
 /// caller wrote them.
-fn male_by_every_source(summary: &Value) -> bool {
+pub(super) fn male_by_every_source(summary: &Value) -> bool {
     let mut sexes = vec![text(summary, &["run", "declared_sex"])];
     for name in ["sex_check", "sample_qc"] {
         if let Some(d) = section(summary, name) {
@@ -77,6 +69,24 @@ fn male_by_every_source(summary: &Value) -> bool {
         .filter(|s| matches!(*s, "male" | "female"))
         .collect();
     !known.is_empty() && known.iter().all(|s| *s == "male")
+}
+
+/// The `sensitivity` of a gene in OwnHealth's sensitive `group`.
+pub(super) fn sensitivity(group: Option<&str>, hide: bool) -> Value {
+    match group {
+        Some(g) => obj([
+            ("level", s("sensitive")),
+            (
+                "reason",
+                s(if hide && g.starts_with("acmg_sf_") {
+                    "cancer_predisposition"
+                } else {
+                    g
+                }),
+            ),
+        ]),
+        None => obj([("level", s("normal"))]),
+    }
 }
 
 fn gt_of(zygosity: &str) -> Option<&'static str> {
@@ -747,21 +757,11 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             "read_check",
             read_check(h, cdna_unread, old_check),
         );
-        let sens = match &group {
-            Some(g) => obj([
-                ("level", s("sensitive")),
-                (
-                    "reason",
-                    s(if hide && g.starts_with("acmg_sf_") {
-                        "cancer_predisposition"
-                    } else {
-                        g
-                    }),
-                ),
-            ]),
-            None => obj([("level", s("normal"))]),
-        };
-        put(&mut fact, "sensitivity", sens);
+        put(
+            &mut fact,
+            "sensitivity",
+            sensitivity(group.as_deref(), hide),
+        );
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")

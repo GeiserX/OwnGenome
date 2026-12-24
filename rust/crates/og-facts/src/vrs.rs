@@ -1,5 +1,5 @@
-//! GA4GH VRS 2.0 computed identifiers (`ga4gh:VA.…`) for the alleles a fact
-//! cites, worked out here from the GRCh38 reference with no network.
+//! GA4GH VRS 2.0 computed identifiers (`ga4gh:VA.…`, and `ga4gh:CN.…` for a
+//! copy count) for the alleles a fact cites, worked out here from the GRCh38 reference with no network.
 //!
 //! The steps are those of the reference implementation, vrs-python's
 //! `normalize.py` with bioutils' trim and roll, and the VRS 2.0 spec
@@ -240,13 +240,36 @@ pub fn normalize(seq: &mut dyn Bases, pos: u64, ref_: &str, alt: &str) -> Result
     })
 }
 
+/// The digest of the interbase stretch `[start, end)` of the sequence with
+/// refget identifier `refget` (`SQ.…`).
+fn location_digest(refget: &str, start: u64, end: u64) -> String {
+    sha512t24u(
+        format!(
+            r#"{{"end":{end},"sequenceReference":{{"refgetAccession":"{refget}","type":"SequenceReference"}},"start":{start},"type":"SequenceLocation"}}"#
+        )
+        .as_bytes(),
+    )
+}
+
+/// The `ga4gh:CN.` identifier of `copies` copies (a VRS 2.0
+/// `CopyNumberCount`) of the stretch `[start, end)`.
+pub fn copy_number_id(refget: &str, start: u64, end: u64, copies: u64) -> String {
+    copy_count_id(refget, start, end, &copies.to_string())
+}
+
+/// [`copy_number_id`] with `copies` as canonical JSON: a number, or a range
+/// such as `[3,null]`.
+fn copy_count_id(refget: &str, start: u64, end: u64, copies: &str) -> String {
+    let body = format!(
+        r#"{{"copies":{copies},"location":"{}","type":"CopyNumberCount"}}"#,
+        location_digest(refget, start, end)
+    );
+    format!("ga4gh:CN.{}", sha512t24u(body.as_bytes()))
+}
+
 /// The `ga4gh:VA.` identifier of a normalised allele on the sequence with
 /// refget identifier `refget` (`SQ.…`).
 pub fn allele_id(refget: &str, allele: &Allele) -> String {
-    let location = format!(
-        r#"{{"end":{},"sequenceReference":{{"refgetAccession":"{refget}","type":"SequenceReference"}},"start":{},"type":"SequenceLocation"}}"#,
-        allele.end, allele.start
-    );
     let state = match &allele.state {
         State::Literal(s) => format!(r#"{{"sequence":"{s}","type":"LiteralSequenceExpression"}}"#),
         State::RefLength { length, repeat } => format!(
@@ -255,7 +278,7 @@ pub fn allele_id(refget: &str, allele: &Allele) -> String {
     };
     let body = format!(
         r#"{{"location":"{}","state":{state},"type":"Allele"}}"#,
-        sha512t24u(location.as_bytes())
+        location_digest(refget, allele.start, allele.end)
     );
     format!("ga4gh:VA.{}", sha512t24u(body.as_bytes()))
 }
@@ -289,6 +312,25 @@ mod tests {
             sha512t24u(loc.as_bytes()),
             "4t6JnYWqHwYw9WzBT_lmWBb3tLQNalkT"
         );
+    }
+
+    /// The CopyNumberCount of the VRS 2.0 specification's own test vectors
+    /// (validation/models.yaml of ga4gh/vrs).
+    #[test]
+    fn a_copy_count_has_the_identifier_of_the_vrs_vector() {
+        let refget = "SQ.jdEWLvLvT8827O59m1Agh5H3n6kTzBsJ";
+        assert_eq!(
+            location_digest(refget, 44_905_795, 44_909_393),
+            "d9h3FkfTWFkJSH56L1A26y-N2oq_SSuB"
+        );
+        assert_eq!(
+            copy_count_id(refget, 44_905_795, 44_909_393, "[3,null]"),
+            "ga4gh:CN.ezEUXykQvIhX8jHADILwC9f8k-jp8tZC"
+        );
+        // The count and the place are both part of the identity.
+        let one = copy_number_id(refget, 10, 20, 1);
+        assert_ne!(one, copy_number_id(refget, 10, 20, 0));
+        assert_ne!(one, copy_number_id(refget, 10, 21, 1));
     }
 
     /// Vectors from vrs-python 2.3.3 (`normalize`, then `ga4gh_identify`) on

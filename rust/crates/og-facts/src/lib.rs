@@ -134,10 +134,13 @@ fn run(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, St
         + "\n";
     write_atomic(&target, body.as_bytes())?;
     let n = match &built.doc {
-        json::Value::Object(m) => m.get("facts").map_or(0, |f| match f {
-            json::Value::Array(a) => a.len(),
-            _ => 0,
-        }),
+        json::Value::Object(m) => ["facts", "structural_facts"]
+            .iter()
+            .map(|key| match m.get(*key) {
+                Some(json::Value::Array(a)) => a.len(),
+                _ => 0,
+            })
+            .sum(),
         _ => 0,
     };
     let _ = writeln!(
