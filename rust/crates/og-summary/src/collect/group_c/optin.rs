@@ -239,11 +239,39 @@ pub fn locityper_post(v: &mut Value, hla_state: State, hla: Option<&Value>, othe
 
 // --- step 47 --------------------------------------------------------------------
 
+const HHV6_INHERITED: &str = "inherited integrated HHV-6 likely";
+const HHV6_ABOVE: &str = "HHV-6 DNA above the inherited level";
+/// The calls og viral report (og-reports) gives an HHV-6 genome.
+const HHV6_CALLS: [&str; 7] = [
+    HHV6_INHERITED,
+    HHV6_ABOVE,
+    "viral DNA found",
+    "a few reads",
+    "below threshold",
+    "not found",
+    "not assessed",
+];
+/// og viral report's name for the `call` column of a table with a
+/// [`HHV6_ABOVE`] row.
+const CALL_V2: &str = "call_v2";
+/// The highest relative depth og viral report calls inherited.
+const HHV6_INHERITED_MAX: f64 = 1.30;
+
+/// The HHV-6 species of a genome, by the accession og viral report knows it by.
+fn hhv6_species(accession: &str) -> Option<&'static str> {
+    match accession.split('.').next() {
+        Some("NC_001664") => Some("HHV-6A"),
+        Some("NC_000898") => Some("HHV-6B"),
+        _ => None,
+    }
+}
+
 pub fn viral(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("viral/{}_viral.tsv", c.s())) else {
         return Ok(None);
     };
     let t = table(&p.path, false)?;
+    let call = if t.has(CALL_V2) { CALL_V2 } else { "call" };
     let need = [
         "virus",
         "accession",
@@ -251,7 +279,7 @@ pub fn viral(c: &Ctx<'_>) -> Out {
         "breadth",
         "relative_depth",
         "copies_per_cell",
-        "call",
+        call,
     ];
     if !t.first_has(&need) {
         return Err(format!(
@@ -268,35 +296,63 @@ pub fn viral(c: &Ctx<'_>) -> Out {
     let keep = t
         .rows
         .iter()
-        .map(|r| dots_strict(r, &all))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|r| {
+            let Value::Object(row) = dots_strict(r, &all)? else {
+                return Err(format!("{}: not a row", base(&p.path)));
+            };
+            // The summary names the column `call` under either name.
+            Ok(Value::Object(
+                row.into_iter()
+                    .map(|(k, v)| (if k == call { "call".into() } else { k }, v))
+                    .collect(),
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let get = |v: &Value, k: &str| match text_at(v, k) {
         Some(Value::Str(x)) => x.clone(),
         _ => String::new(),
     };
+    for r in &keep {
+        let (virus, call) = (get(r, "virus"), get(r, "call"));
+        // A call this release does not know must not read as a negative.
+        if hhv6_species(&get(r, "accession")).is_some() && !HHV6_CALLS.contains(&call.as_str()) {
+            return Err(format!(
+                "{}: unknown call {call:?} for {virus}: the table is from another release, run step 47 again",
+                base(&p.path)
+            ));
+        }
+        // Releases before the above-level call named any depth from 0.30 up
+        // inherited.
+        let depth = get(r, "relative_depth");
+        if call == HHV6_INHERITED && depth.parse::<f64>().is_ok_and(|d| d > HHV6_INHERITED_MAX) {
+            return Err(format!(
+                "{}: {virus} is called inherited at {depth} of the human depth, above the {HHV6_INHERITED_MAX:.2} an inherited copy explains: the table is from an older release, run step 47 again",
+                base(&p.path)
+            ));
+        }
+    }
     // Every species called: og viral report calls both when both pass.
     let ici: Vec<String> = keep
         .iter()
-        .filter(|r| get(r, "call") == "inherited integrated HHV-6 likely")
+        .filter(|r| get(r, "call") == HHV6_INHERITED)
         .map(|r| get(r, "virus"))
         .collect();
     // HHV-6 DNA above what an integration gives: inheritance not assessed.
     let above: Vec<String> = keep
         .iter()
-        .filter(|r| get(r, "call") == "HHV-6 DNA above the inherited level")
+        .filter(|r| get(r, "call") == HHV6_ABOVE)
         .map(|r| get(r, "virus"))
         .collect();
     let human = get(&keep[0], "human_depth");
     // The HHV-6 species the viral panel holds, by accession (og viral
     // report knows them by these two): a custom panel can lack one or both,
     // and a species not in it was never tested.
-    let species: Vec<&str> = [("NC_001664", "HHV-6A"), ("NC_000898", "HHV-6B")]
+    let species: Vec<&str> = ["HHV-6A", "HHV-6B"]
         .into_iter()
-        .filter(|(acc, _)| {
+        .filter(|name| {
             keep.iter()
-                .any(|r| get(r, "accession").split('.').next() == Some(acc))
+                .any(|r| hhv6_species(&get(r, "accession")) == Some(name))
         })
-        .map(|(_, name)| name)
         .collect();
     // og viral report gives this call only when the BAM has no unplaced
     // unmapped read: nothing was looked in, for any genome of the panel.
@@ -328,11 +384,15 @@ pub fn viral(c: &Ctx<'_>) -> Out {
     } else {
         "no integrated HHV-6".to_owned()
     };
+    // The genomes with counted reads, and an HHV-6 call that stands on depth:
+    // that depth is of every primary alignment, so none of its reads may count
+    // (mapping quality under 20, as where HHV-6A and HHV-6B are alike).
     let found: Vec<Value> = keep
         .iter()
         .filter(|r| {
             let n = get(r, "reads");
-            isdigit(&n) && crate::int(&n).is_ok_and(|n| n > 0)
+            matches!(get(r, "call").as_str(), HHV6_INHERITED | HHV6_ABOVE)
+                || (isdigit(&n) && crate::int(&n).is_ok_and(|n| n > 0))
         })
         .cloned()
         .collect();
@@ -1065,7 +1125,14 @@ mod tests {
     #[test]
     fn red_first_hhv6_above_the_inherited_level_is_not_no_integration() {
         let row = |v: &str, call: &str| {
-            format!("{v}\tNC\t2000\t4000\t1.0000\t90.000\t90\t30.00\t3.000\t6.0000\t{call}\t\n")
+            let (mode, depth, copies) = if call == HHV6_ABOVE {
+                ("90", "3.000", "6.0000")
+            } else {
+                ("15", "0.500", "1.0000")
+            };
+            format!(
+                "{v}\tNC\t2000\t4000\t1.0000\t{mode}.000\t{mode}\t30.00\t{depth}\t{copies}\t{call}\t\n"
+            )
         };
         let above = "HHV-6 DNA above the inherited level";
         assert_eq!(
@@ -1078,6 +1145,95 @@ mod tests {
                 "inherited integrated HHV-6A likely; HHV-6B DNA above the inherited level (inheritance not assessed)"
                     .into()
             )
+        );
+    }
+
+    /// Red first (#2153): a call that stands on depth keeps its row when none
+    /// of its reads counted; a negative without reads stays out.
+    #[test]
+    fn red_first_a_depth_call_without_counted_reads_keeps_its_row() {
+        let rows = "HHV-6A\tNC_001664.4\t2000\t0\t0.0000\t15.000\t15\t30.00\t0.500\t1.0000\tinherited integrated HHV-6 likely\tnote A\n\
+            HHV-6B\tNC_000898.1\t2000\t0\t0.0000\t90.000\t90\t30.00\t3.000\t6.0000\tHHV-6 DNA above the inherited level\tnote B\n\
+            EBV\tNC_007605.1\t2000\t0\t0.0000\t0.000\t0\t30.00\t0.000\t.\tnot found\t\n";
+        let Value::Object(data) = viral_data(rows) else {
+            panic!()
+        };
+        let Value::Array(found) = &data["found"] else {
+            panic!()
+        };
+        let cells = |k: &str| -> Vec<Value> {
+            found
+                .iter()
+                .map(|r| text_at(r, k).unwrap().clone())
+                .collect()
+        };
+        assert_eq!(cells("virus"), ["HHV-6A", "HHV-6B"].map(s));
+        assert_eq!(cells("relative_depth"), ["0.500", "3.000"].map(s));
+        assert_eq!(cells("note"), ["note A", "note B"].map(s));
+        assert_eq!(data["genomes"], count(3));
+    }
+
+    /// The error of a table og cannot read rightly, or its HHV-6 line.
+    fn viral_state(head_call: &str, acc: &str, depth: &str, call: &str) -> String {
+        let d = crate::testutil::Dir::new("viral-release");
+        d.put(
+            "sample/viral/S_viral.tsv",
+            format!(
+                "virus\taccession\treads\tbreadth\trelative_depth\tcopies_per_cell\t{head_call}\thuman_depth\tnote\n\
+                 HHV-6B\t{acc}\t400\t1.0000\t{depth}\t1.0000\t{call}\t30.00\t\n"
+            ),
+        );
+        let root = d.path("sample");
+        let index = crate::collect::scan::FolderIndex::walk(std::path::Path::new(&root));
+        let c = Ctx {
+            sample: "S",
+            dir: &root,
+            assets: "",
+            tables: "",
+            index: &index,
+            secondary_findings: true,
+        };
+        match viral(&c) {
+            Err(e) => e,
+            Ok(Some((_, Value::Object(m)))) => {
+                let Value::Array(found) = &m["found"] else {
+                    panic!()
+                };
+                // Under either column name the summary says `call`.
+                assert!(found.iter().all(|r| text_at(r, "call") == Some(&s(call))));
+                match &m["hhv6"] {
+                    Value::Str(x) => x.clone(),
+                    v => panic!("{v:?}"),
+                }
+            }
+            _ => panic!("no viral section"),
+        }
+    }
+
+    /// Red first (#2153): a table of another release is read rightly or
+    /// refused, never turned into a wrong HHV-6 line.
+    #[test]
+    fn red_first_a_viral_table_of_another_release_is_read_rightly_or_refused() {
+        const B: &str = "NC_000898.1";
+        let above = "HHV-6B DNA above the inherited level (inheritance not assessed)";
+        assert_eq!(viral_state("call_v2", B, "3.000", HHV6_ABOVE), above);
+        assert_eq!(viral_state("call", B, "3.000", HHV6_ABOVE), above);
+        // An older table that calls 3x the human depth inherited.
+        let old = viral_state("call", B, "3.000", HHV6_INHERITED);
+        assert!(old.contains("run step 47 again"), "{old}");
+        // Controls: up to 1.300, an older table reads as before.
+        for depth in ["0.500", "1.300"] {
+            assert_eq!(
+                viral_state("call", B, depth, HHV6_INHERITED),
+                "inherited integrated HHV-6B likely"
+            );
+        }
+        // A call of a later release, on HHV-6 and (control) on another virus.
+        let new = viral_state("call", B, "3.000", "a later call");
+        assert!(new.contains("unknown call"), "{new}");
+        assert_eq!(
+            viral_state("call", "NC_007605.1", "3.000", "a later call"),
+            "not assessed (HHV-6 is not in the viral panel)"
         );
     }
 
