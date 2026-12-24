@@ -821,6 +821,38 @@ const PABPN1_PART_HELD: &str = "Not assessed: this run counted only the GCG part
 const PABPN1_PART_NOTE: &str = "The count shown leaves out the last 4 units of the PABPN1 repeat. The grade adds them, so 8 here means 12 in all. An expansion inside those 4 units would not show, so a clinical test must settle the size.";
 const ATXN3_PART_NOTE: &str = "The count shown leaves out the first 3 units of the ATXN3 repeat. The grade adds them, so 57 here means 60 in all.";
 
+/// Loci where short reads can miss the expansion, and who says so. When the
+/// expanded copy gives no usable reads, ExpansionHunter reports the usual one
+/// twice. From the `detection` texts of STRchive v2.28.0, read with the
+/// GeneReviews chapters and papers they cite. It is a limit of the locus and
+/// not of a catalog, so it holds with the bundled one too. Left out: loci
+/// where only exome sequencing or the exact size is the problem, and MUC1 and
+/// PLIN4, which have no thresholds.
+const SHORT_READ_MISSES: [(&str, &str); 12] = [
+    ("ATXN7", "https://www.ncbi.nlm.nih.gov/books/NBK1256/"),
+    ("CSTB", "https://www.ncbi.nlm.nih.gov/books/NBK1142/"),
+    ("DAB1", "https://www.ncbi.nlm.nih.gov/books/NBK541729/"),
+    ("EIF4A3", "STRchive; PMID 29112243"),
+    ("FGF14", "https://www.ncbi.nlm.nih.gov/books/NBK599589/"),
+    ("GIPC1", "STRchive; PMID 32413282"),
+    (
+        "HFG_HOXA13-I",
+        "https://www.ncbi.nlm.nih.gov/books/NBK1423/",
+    ),
+    (
+        "HFG_HOXA13-II",
+        "https://www.ncbi.nlm.nih.gov/books/NBK1423/",
+    ),
+    (
+        "HFG_HOXA13-III",
+        "https://www.ncbi.nlm.nih.gov/books/NBK1423/",
+    ),
+    ("LRP12", "STRchive; PMID 40858832"),
+    ("PHOX2B", "https://www.ncbi.nlm.nih.gov/books/NBK1427/"),
+    ("TCF4", "STRchive; PMID 32735996"),
+];
+const SHORT_READ_NOTE: &str = "Not assessed: short reads can miss an expansion of this repeat.";
+
 /// One locus as the reports read it.
 struct Locus {
     json: Obj,
@@ -1172,6 +1204,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         0,
         IndexMap::<String, String>::new(),
     );
+    let mut short_read_held: Vec<String> = Vec::new();
     let mut tested = 0;
     let (mut sca8_cta, mut sca8_ctg) = (Vec::new(), Vec::new());
     let mut sca8_identity_verified = true;
@@ -1513,6 +1546,22 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 clinical_status = Some("uncertain");
             }
         }
+        // A usual count where short reads can miss the expansion is no
+        // negative result. An expansion that was seen keeps its grade.
+        if withheld.is_none()
+            && clinical_status.is_none()
+            && !abnormal
+            && !status.is_empty()
+            && let Some((_, source)) = SHORT_READ_MISSES.iter().find(|(l, _)| *l == rep)
+        {
+            for k in ["status", "normal_max", "pathologic_min"] {
+                item.put(k, s(""));
+            }
+            item.put("clinical_status", s("not_graded"));
+            item.put("clinical_note", s(SHORT_READ_NOTE));
+            item.put("clinical_citation", s(source));
+            short_read_held.push(rep.clone());
+        }
         // The motif keys follow the clinical keys, in the order of the flagged list.
         if rep == "RFC1" && st.is_some() && abnormal {
             item.put(
@@ -1673,6 +1722,16 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         .set("readings", readings);
     if let Some(why) = chrx_not_assessed {
         out.put("chrx_not_assessed", s(&why));
+    }
+    if !short_read_held.is_empty() {
+        short_read_held.sort_unstable();
+        out.put(
+            "short_read_not_assessed",
+            s(&format!(
+                "Not assessed at {}: short reads can miss an expansion of these repeats, so a usual count does not rule one out. If symptoms or family history fit, a clinical test made for the repeat can.",
+                short_read_held.join(", ")
+            )),
+        );
     }
     if st.is_some() {
         out.put("flagged", Value::Array(flagged));

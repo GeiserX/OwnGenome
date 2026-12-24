@@ -829,6 +829,37 @@ fn chrx_repeats_under_a_contradicted_sex_are_not_assessed_in_both_reports() {
     assert!(!page.contains("told to look for"));
 }
 
+/// Loci whose expansion short reads can miss: both reports give the reason
+/// once, and the held row does not read as normal.
+#[test]
+fn loci_that_short_reads_can_miss_are_not_assessed_in_both_reports() {
+    const WHY: &str = "Not assessed at CSTB: the reason.";
+    const NOTE: &str = "Not assessed: short reads can miss an expansion of this repeat.";
+    let (usual, ci) = ("3/3", "3-3/3-3");
+    let held = format!(
+        r#"{{"locus": "CSTB", "repeat_count": "{usual}", "status": "", "normal_max": "", "sizing": "sized", "allele_sizing": "sized/sized", "ci": "{ci}", "zone": "", "clinical_status": "not_graded", "clinical_note": "{NOTE}", "clinical_citation": ""}}"#
+    );
+    let data = |why: &str| {
+        summary(&section(
+            "expansions",
+            "Repeat expansions (ExpansionHunter)",
+            "09",
+            &format!(r#"{{"records": 1, "loci": [{held}], "stranger": true, "flagged": []{why}}}"#),
+        ))
+    };
+    let (txt, page) = reports(&data(&format!(r#", "short_read_not_assessed": "{WHY}""#)));
+    assert_eq!(txt.matches(WHY).count(), 1, "{txt}");
+    let card = frame(&page, "expansions");
+    assert_eq!(card.matches(&*e(WHY)).count(), 1, "{card}");
+    let line = txt
+        .lines()
+        .find(|l| l.trim_start().starts_with("CSTB"))
+        .unwrap_or_default();
+    assert!(line.contains(NOTE) && !line.contains("normal"), "{line}");
+    let (txt, page) = reports(&data(""));
+    assert!(!txt.contains("Not assessed at") && !page.contains("Not assessed at"));
+}
+
 #[test]
 fn repeat_status_shows_a_no_call_without_a_stranger_grade() {
     let (txt, page) = reports(&repeat_loci(&[
