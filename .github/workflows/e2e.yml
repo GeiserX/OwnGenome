@@ -806,7 +806,7 @@ jobs:
 
       - uses: nf-core/setup-nextflow@c66f1bfa2dc817ae23f4b34eaa26fa5f1453ca71 # v3.1.0
         with:
-          version: "26.10.5"
+          version: "26.10.9"
 
       # Docker 29 on the ubuntu-26.04 image keeps images in containerd's
       # store, which holds each layer twice: the compressed blob in its

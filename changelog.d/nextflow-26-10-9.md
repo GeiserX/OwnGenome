@@ -1,0 +1,1 @@
+- `run-all.sh` now uses Nextflow 26.10.9 (was 26.10.5), and the install commands in the docs name it. With 26.10.5 a run could wait for ever when a task of a report-only tool could not be started at all. A run that you resume keeps its finished steps.
