@@ -403,6 +403,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 out.attention = true;
                 out.lines.push(l);
             }
+            out.lines.extend(repeats::short_read_line(d)?);
             let (lines, flagged) = og_render::sections::str::reading_lines(d)?;
             out.lines.extend(lines.into_iter().flatten());
             out.attention |= flagged;
@@ -1939,6 +1940,41 @@ mod tests {
         let expanded = found(&of("full_mutation", "uncertain", hold));
         assert_eq!(expanded.len(), 1);
         assert_eq!(expanded[0].level, Level::Review);
+    }
+
+    /// Loci whose expansion short reads can miss: the card gives the reason
+    /// and the row does not read as normal. It is a limit of every run, so it
+    /// makes no finding and asks for no attention by itself.
+    #[test]
+    fn the_live_card_says_where_short_reads_can_miss_a_repeat() {
+        let (usual, ci) = ("3/3", "3-3/3-3");
+        let of = |why: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                "loci": [{{"locus": "CSTB", "repeat_count": "{usual}", "status": "",
+                    "normal_max": "", "pathologic_min": "", "ci": "{ci}", "sizing": "sized",
+                    "allele_sizing": "sized/sized", "zone": "", "clinical_status": "not_graded",
+                    "clinical_note": "Held note.", "clinical_citation": ""}}],
+                "unsized": [], "intermediate": []{why}}}}}"#
+            ))
+        };
+        let held = of(r#", "short_read_not_assessed": "Not assessed at CSTB: the reason.""#);
+        let shown = card("expansions", &held).unwrap();
+        assert_eq!(shown.lines, ["Not assessed at CSTB: the reason."]);
+        assert!(!shown.attention);
+        let table = shown.table.unwrap();
+        let Value::Array(rows) = val(&table, "rows") else {
+            panic!("{table:?}")
+        };
+        let status = text(&list(&rows[0])[2]);
+        assert!(
+            status.contains("Held note.") && !status.contains("normal"),
+            "{status}"
+        );
+        let mut found = Vec::new();
+        findings(&held, true, &mut found);
+        assert!(found.is_empty());
+        assert!(card("expansions", &of("")).unwrap().lines.is_empty());
     }
 
     #[test]
