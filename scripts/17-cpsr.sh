@@ -27,6 +27,8 @@ echo "VEP cache: ${VEP_DIR}"
 echo "Ref data bundle: ${REFDATA_DIR}"
 echo "Output: ${OUTPUT_DIR}"
 
+withdraw_results "${OUTPUT_DIR}/${SAMPLE}.cpsr."* "${OUTPUT_DIR}/${SAMPLE}_cpsr_cdna_check.tsv"
+
 # Validate inputs
 if [ ! -f "$VCF" ]; then
   echo "ERROR: VCF not found: ${VCF}" >&2

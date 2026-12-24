@@ -57,6 +57,8 @@ CONSTRAINT_TSV="${GENOME_DIR}/annotations/gnomad_v4.1_constraint.tsv"
 CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 C="/genome/${SAMPLE}/clinical"
 mkdir -p "$OUTDIR"
+withdraw_results "${OUTDIR}/${SAMPLE}_clinical_summary.tsv" \
+  "${OUTDIR}/${SAMPLE}"_{clinical,high_impact,rare_moderate,freq_unknown,clinvar_pathogenic,cadd_high,spliceai_high,missense_deleterious}.vcf.gz
 
 # shellcheck source=lib/clinical-input.sh
 . "$(dirname "$0")/lib/clinical-input.sh"
@@ -127,7 +129,12 @@ HAS_SPLICEAI_INDEL=0; has_info SpliceAI_indel && HAS_SPLICEAI_INDEL=1
 HAS_REVEL=0; has_info REVEL && HAS_REVEL=1
 HAS_ALPHAMISSENSE=0; has_info AM_pathogenicity && HAS_ALPHAMISSENSE=1
 HAS_CONSTRAINT=0; [ -f "$CONSTRAINT_TSV" ] && HAS_CONSTRAINT=1
-HAS_HITS=0; [ -f "$CLINVAR_HITS" ] && HAS_HITS=1
+HAS_HITS=0
+if hits_of_other_calls "$SAMPLE" "$CLINVAR_HITS"; then
+  echo "WARNING: the ClinVar hits (step 06) ${CLINVAR_HITS} were made from other calls than those in ${SAMPLE}'s folder now, and are left out. Run step 06 again." >&2
+elif [ -f "$CLINVAR_HITS" ]; then
+  HAS_HITS=1
+fi
 has_format() { grep -q "^##FORMAT=<ID=$1," <<< "$VCF_HEADER"; }
 
 # Call floors of the genotype check (og vcf csq-rank writes them into the

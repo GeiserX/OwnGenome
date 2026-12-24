@@ -93,6 +93,9 @@ The run's heterozygous-call density is 0.62% and 0.61% of the two flanks and 0.8
 The [bcftools ROH model](https://samtools.github.io/bcftools/bcftools.html#roh) weighs called genotypes under two states. Its Hardy–Weinberg state assigns a heterozygote probability of `2f(1-f)` for alternate-allele frequency `f`. Its autozygous state emits homozygotes, with genotype likelihoods allowing for call errors. Flat `f = 0.4` gives every marker a Hardy–Weinberg heterozygote probability of 0.48, so it gives rare-allele heterozygotes more weight than their population frequency would. The flat run also used 223 heterozygous calls outside the panel among the 259 it saw in the interval. Those extra calls add evidence for breaks in the run. The flat mode called 11 segments of 1.1 Mb or less inside the run's interval (13 between 26 and 33 Mb).
 
 ## Output
+
+A rerun removes both files before it checks its input, so a run that fails leaves none of an earlier run.
+
 - `${SAMPLE}/vcf/${SAMPLE}_roh.txt` — bcftools roh output: per-site states (`ST` lines) and segments (`RG` lines)
 - `${SAMPLE}/vcf/${SAMPLE}_roh_summary.txt` — the autosomal segments with **5 Mb or more outside the centromere and heterochromatin bands** (chrom, start, end, and `length_bp` and `length_mb` of the part outside the bands). The script and the Nextflow module write the same file with the same threshold and bands.
 

@@ -81,6 +81,11 @@ echo "=== ClinVar Pathogenic Screen: ${SAMPLE} ==="
 
 # The screen holds the ClinVar refresh lock shared on fd 7 until it ends.
 clinvar_read_lock "$GENOME_DIR"
+PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
+# <sample>_clinvar_run.tsv: the calls these hits are made from, for the steps
+# that read the hits (hits_of_other_calls).
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_clinvar_run.tsv"
+withdraw_results "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$SCAN_TSV" "$DEEP_TSV" "$PASS_VCF" "$RUN_FILE"
 
 require_clinvar_ready "$GENOME_DIR" || exit 1
 
@@ -93,7 +98,9 @@ done
 
 mkdir -p "$OUTPUT_DIR"
 INPUT_VCF=$VCF
+MADE_FROM=$(calls_row vcf "$VCF" "${VCF_DIR}/${VCF##*/}")
 prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
+if [ -n "$CHECKED_GVCF" ]; then MADE_FROM+=$'\n'$(calls_row gvcf "$GVCF" "${VCF_DIR}/${GVCF##*/}"); fi
 VCF=$CHECKED_VCF
 GVCF=$CHECKED_GVCF
 
@@ -268,7 +275,6 @@ fi
 # keeps it as written; such a record matches no ClinVar allele, so the
 # summary counts them. --no-version keeps command lines out of the header:
 # the input can be a private copy in a random folder (prepare_variant_inputs).
-PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
 NORM_LOG="${OUTPUT_DIR}/${SAMPLE}_norm.log"
 if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e; bcftools view --no-version -f '${FILTER}' -T '$(cpath "$SAMPLE_TARGETS")' -Ou '$(cpath "$VCF")' \
@@ -491,13 +497,14 @@ run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/ass
   --construct /pgp-assets/construct_variants.tsv "${CDNA_ARGS[@]}"
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
   /pgp-bin/og cdna scan --out "${SCAN_TSV##*/}.part" "${SCAN_ARGS[@]}"
-# The earlier run's check goes first and the new one comes last. A stop at any
-# point leaves hits with their own check, or hits with no check.
-rm -f "$CDNA_TSV"
+# The earlier run's results went at the start. The check comes after the hits, so
+# a stop at any point leaves hits with their own check, or hits with no check.
 mv "${HITS}.part" "$HITS"
 mv "${HITS_TSV}.part" "$HITS_TSV"
 mv "${CDNA_TSV}.part" "$CDNA_TSV"
 mv "${SCAN_TSV}.part" "$SCAN_TSV"
+printf '%s\n' "$MADE_FROM" "$(calls_row hits "$HITS")" "$(calls_row hits "$HITS_TSV")" > "${RUN_FILE}.part"
+mv "${RUN_FILE}.part" "$RUN_FILE"
 
 HIT_COUNT=$(grep -c -v '^#' "$HITS" || true)
 echo "=== ClinVar screen complete ==="

@@ -30,6 +30,17 @@ PGx reads the named sample's genotype and quality fields together. When facts
 export holds back a hit, its reason belongs on the gene's assessment. Saved
 carrier rows with a confirmation reason still appear in the live review list.
 
+## A failed rerun and the results of the run before
+
+Step 06 refused a VCF with two samples and exited 1, but the hits of an earlier
+run stayed in `clinvar/`. Step 27 and the couple screen then read those old
+hits as current. A step now removes its earlier results
+(`withdraw_results` in `scripts/lib/common.sh`) before it checks any input.
+A test had pinned the old behaviour: it expected the first run's hits after a
+stopped rerun. Step 06 also records which calls its hits come from, because a
+VCF replaced with no rerun leaves old hits too, and file times do not show it
+when the new VCF was copied with its old time.
+
 ## Setup A/B seed copies
 
 When an installer rewrote a seeded file in place, a hard link carried the write back to the source seed. The second installer then started with the first installer's changes. `tests/setup/ab.sh` now gives each installer its own copy and uses copy-on-write clones when supported.

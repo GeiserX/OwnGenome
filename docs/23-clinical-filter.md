@@ -52,6 +52,7 @@ The same impacts with no frequency value. Their own tier, not counted as rare; i
 
 ### ClinVar pathogenic/likely pathogenic, at any frequency
 - Preferred source: the step 6 hits file, built from the ClinVar file in `clinvar/` that `setup.sh` refreshes. The tier holds the VEP records whose allele is a hit: the same CHROM, POS, REF and ALT.
+- Hits that step 6 made from other calls than those in `vcf/` now are left out with a warning, and the next source is used. Run step 6 again first.
 - Another allele at a hit's position is not in the tier. A call of T>A,C splits into two records at one position; when ClinVar classified only T>A, the T>C record stays out.
 - Step 6 and step 13 both split and left-align the sample against the same reference, so one allele is written the same way in the hits and in the VEP output, one ALT per record. A VEP record with several ALTs (an input step 13 did not split) is kept when any of its ALTs is a hit.
 - A combined hit of step 6 (two neighbouring records that make one allele, `PGP_JOINED_FROM` in the hits) puts both of its parts in the tier. VEP annotated the parts, not the joined allele. The tier's count then counts each part as one record.
@@ -69,6 +70,8 @@ A SpliceAI delta score >= 0.2 for any gene of the value. SpliceAI writes one ent
 REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (AlphaMissense's own likely_pathogenic class boundary, not an ACMG evidence level), with a missense consequence on the ranked transcript. Both tools score an amino acid change in one transcript, and step 30 keeps the highest score over all of them without the transcript it came from. So a variant that is missense only on a transcript other than the ranked one is not in this tier, and the summary's `AM_CLASS` is `.` on every row whose ranked consequence is not missense.
 
 ## Output
+
+A rerun removes the earlier summary and tier files before it checks its input, so a run that fails leaves none of them.
 
 | File | Contents |
 |---|---|

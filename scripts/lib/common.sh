@@ -22,7 +22,7 @@
 #                  default sets THREADS=${THREADS:-N} before sourcing this file.
 #   CONTAINER_ENGINE  docker by default.
 # and the helpers validate_sample, require_image, cpath, run_in, require_docker_for_gpu,
-# require_nvidia_gpu, have_output, same_calls, depth_filtered, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
+# require_nvidia_gpu, have_output, withdraw_results, hits_of_other_calls, same_calls, depth_filtered, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
@@ -415,6 +415,52 @@ record_made() {
   local out
   out=$(input_stamp "$3") || return 1
   printf '%s\n%s\n' "$2" "$out" > "${1}.part" && mv -f "${1}.part" "$1"
+}
+
+# withdraw_results FILE...: the one rule for a rerun. A step calls it once it
+# knows its sample and settings, before it checks an input: the results of its
+# earlier run go first, so a run that refuses its input, fails or is killed
+# leaves none that a later step or a report could take for this run's. A result
+# that is there was then written by a run that got that far. The index beside a
+# .vcf.gz goes with it. False when one cannot go: the step then stops. Step 13
+# and the callers, whose runs take hours, keep theirs on purpose.
+withdraw_results() {
+  local f all=() left=()
+  for f in "$@"; do
+    all+=("$f")
+    case "$f" in *.vcf.gz) all+=("${f}.tbi") ;; esac
+  done
+  rm -f -- "${all[@]}" || true
+  for f in "${all[@]}"; do if [ -e "$f" ] || [ -L "$f" ]; then left+=("$f"); fi; done
+  [ "${#left[@]}" -eq 0 ] && return 0
+  echo "ERROR: cannot remove the earlier run's ${left[*]}. A later step would take it for this run's." >&2
+  return 1
+}
+
+# calls_row KIND FILE [NAME]: one line on FILE for a record of what a result was
+# made from: KIND, NAME (the file's own name by default), its size and the sha256
+# of its first and last MiB. The time is left out: a copy or a restore changes it.
+calls_row() {
+  local st
+  st=$(input_stamp "$2") || return 1
+  printf '%s\t%s\t%s\n' "$1" "${3:-${2##*/}}" "$(cut -f2,4,5 <<< "$st")"
+}
+
+# hits_of_other_calls SAMPLE HITS: true when step 06 wrote down, with this HITS
+# file, that it was made from other calls than those in the sample's folder now
+# (clinvar/<sample>_clinvar_run.tsv). Steps 23, 27, 31 and 39 then leave the hits
+# out. Without a record, or with hits written after it (run-all.sh writes the same
+# files), nothing is known and it is false. Calls that are gone say nothing.
+hits_of_other_calls() {
+  local dir="${GENOME_DIR}/$1" hits=$2 record="${GENOME_DIR}/$1/clinvar/$1_clinvar_run.tsv" kind name row rows
+  [ -s "$record" ] && [ -f "$hits" ] && [ ! "$hits" -nt "$record" ] || return 1
+  rows=$(cat "$record") && row=$(calls_row hits "$hits") && grep -qxF -- "$row" <<<"$rows" || return 1
+  while IFS=$'\t' read -r kind name _; do
+    [ "$kind" != hits ] && [ -f "${dir}/${name}" ] || continue
+    row=$(calls_row "$kind" "${dir}/${name}" "$name") || return 1
+    grep -qxF -- "$row" <<<"$rows" || return 0
+  done <<<"$rows"
+  return 1
 }
 
 # bam_sample BAM: the sample names (SM) of its read groups, joined with commas, or
