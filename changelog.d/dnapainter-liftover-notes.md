@@ -1,0 +1,1 @@
+- The DNA Painter advice in the family report and docs/multi-sample.md now also says to update the CSV's Notes field after a liftover to GRCh37. It named only the positions, so a lifted file could still say `GRCh38 positions` in every row.
