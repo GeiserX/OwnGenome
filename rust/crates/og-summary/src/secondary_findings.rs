@@ -257,6 +257,46 @@ mod tests {
     use super::*;
     use pycompat::json::loads;
 
+    /// Each gene of a table, with the span its columns give.
+    fn genes(table: &'static str) -> Vec<(&'static str, Option<(i128, i128)>)> {
+        let mut rows = table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.split('\t').collect::<Vec<_>>());
+        let header = rows.next().unwrap();
+        let column = |name| header.iter().position(|c| *c == name);
+        let gene = column("gene").unwrap();
+        rows.map(|r| {
+            let number = |name| r.get(column(name)?)?.parse().ok();
+            (r[gene], number("start").zip(number("end")))
+        })
+        .collect()
+    }
+
+    #[test]
+    fn every_listed_gene_has_a_span() {
+        let acmg = genes(include_str!("../../../../assets/acmg_sf.tsv"));
+        let carrier = genes(CARRIER_SPANS);
+        assert!(acmg.len() > 80 && carrier.len() > 3000);
+        let spanned: std::collections::HashSet<&str> =
+            [SENSITIVE_SPANS, CARRIER_SPANS, OTHER_SF_SPANS]
+                .into_iter()
+                .flat_map(genes)
+                .filter(|(_, span)| span.is_some_and(|(start, end)| 0 < start && start < end))
+                .map(|(gene, _)| gene)
+                .collect();
+        let missing: Vec<&str> = acmg
+            .into_iter()
+            .chain(carrier)
+            .map(|(gene, _)| gene)
+            .filter(|gene| !spanned.contains(gene))
+            .collect();
+        assert!(missing.is_empty(), "no span for {missing:?}");
+        let at = |chrom, pos| gene_spans_at(chrom, pos).any(|(g, ..)| g == "ENG" || g == "HNF1A");
+        assert!(at("chr9", 127_820_000) && at("12", 120_980_000));
+        assert!(!at("chr9", 127_855_233) && !at("chr12", 120_978_542));
+    }
+
     #[test]
     fn annotsv_span_catalog_covers_every_secondary_only_gene() {
         for gene in SECONDARY_ONLY.iter() {

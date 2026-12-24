@@ -1,0 +1,1 @@
+- Report: a translocation or other break inside `ENG` or `HNF1A` now adds its warning to a pathogenic variant of that gene, as it does for the other ACMG genes. The positions of these two genes were missing, so the break was not tied to the gene.
