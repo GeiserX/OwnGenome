@@ -233,6 +233,8 @@ fn panel_condition(g: &Gene, f: &Finding) -> bool {
                     "deafness autosomal recessive 1a",
                     "deafness autosomal recessive 1a dfnb1a",
                     "dfnb1a",
+                    // ClinVar's name for OMIM:220290 since it dropped "deafness".
+                    "autosomal recessive nonsyndromic hearing loss 1a",
                 ],
                 &["OMIM:220290"],
             ),
