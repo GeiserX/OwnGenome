@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Pause one publisher after its VCF rename. Without the common lock, the
 # other publisher completes and the first leaves its index beside that VCF.
+# The mkdir here says 0 for a lock directory that is there, as that of Ubuntu
+# 26.04 can when two calls make it at the same moment.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 export GENOME_DIR="${CASE_WORK}/genome"
@@ -24,7 +26,9 @@ case "${2:-} ${3:-}" in
   'bcftools index')
     target=$(host_path "${*: -1}")
     printf '%s\n' "$CALL_TAG" > "${target}.tbi" ;;
-  'bcftools stats') printf 'SN\t0\tnumber of records:\t1\n' ;;
+  'bcftools stats')
+    [ "$CALL_TAG" != claimed ] || rm "${GENOME_DIR}/sample1/sv_tiddit/.tiddit-publish.lock.claim"
+    printf 'SN\t0\tnumber of records:\t1\n' ;;
 esac
 HOOK
 chmod +x "${CASE_WORK}/publish-hook"
@@ -32,7 +36,8 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/publish-hook"
 mkdir "${CASE_WORK}/shims"
 REAL_MV=$(command -v mv)
 REAL_MKDIR=$(command -v mkdir)
-export REAL_MV REAL_MKDIR
+REAL_SLEEP=$(command -v sleep)
+export REAL_MV REAL_MKDIR REAL_SLEEP
 
 cat > "${CASE_WORK}/shims/mv" <<'SHIM'
 #!/usr/bin/env bash
@@ -51,12 +56,16 @@ cat > "${CASE_WORK}/shims/mkdir" <<'SHIM'
 #!/usr/bin/env bash
 set -euo pipefail
 if "$REAL_MKDIR" "$@"; then exit 0; else rc=$?; fi
-if [ "${CALL_TAG:-}" = second ] && [[ "${*: -1}" == *tiddit-publish.lock* ]]; then
-  touch "${CASE_WORK}/second-blocked"
-fi
+if [[ "${*: -1}" == *tiddit-publish.lock ]] && [ -d "${*: -1}" ]; then exit 0; fi
 exit "$rc"
 SHIM
-chmod +x "${CASE_WORK}/shims/mv" "${CASE_WORK}/shims/mkdir"
+# A call that finds the lock taken sleeps before it tries again.
+cat > "${CASE_WORK}/shims/sleep" <<'SHIM'
+#!/usr/bin/env bash
+if [ "${CALL_TAG:-}" = second ]; then touch "${CASE_WORK}/second-blocked"; fi
+exec "$REAL_SLEEP" "$@"
+SHIM
+chmod +x "${CASE_WORK}"/shims/{mv,mkdir,sleep}
 export PATH="${CASE_WORK}/shims:${PATH}"
 
 wait_for() {
@@ -73,6 +82,8 @@ first=$!
 second=
 trap 'touch "${CASE_WORK}/release-first"; wait "$first" || true; if [ -n "$second" ]; then wait "$second" || true; fi' EXIT
 wait_for first-vcf
+lock="${GENOME_DIR}/sample1/sv_tiddit/.tiddit-publish.lock"
+[ -n "$(find "$lock" -maxdepth 0 -perm 700)" ] || fail "the lock directory is not private: $(ls -ld "$lock")"
 (
   CALL_TAG=second "$step" sample1 > "${CASE_WORK}/second.out" 2>&1
   touch "${CASE_WORK}/second-done"
@@ -91,3 +102,26 @@ vcf_tag=$(gzip -dc "$vcf")
 index_tag=$(cat "${vcf}.tbi")
 [ "$vcf_tag" = "$index_tag" ] || fail "mixed TIDDIT pair: VCF from $vcf_tag, index from $index_tag"
 [ "$vcf_tag" = second ] || fail "the waiting publisher did not publish its pair"
+left=$(find "${lock%/*}" -maxdepth 1 -name '.tiddit*')
+[ -z "$left" ] || fail "the two calls leave ${left}"
+
+# A call killed while it made the lock leaves its claim, with or without the
+# directory. The next call stops before TIDDIT runs and names what to remove.
+(exit 0) & gone=$!
+wait "$gone"
+for kind in claim both; do
+  echo "$gone" > "${lock}.claim"
+  remove="Remove the file ${lock}.claim only if"
+  if [ "$kind" = both ]; then mkdir "$lock"; remove="Remove this lock directory and ${lock}.claim only if"; fi
+  : > "$FAKE_DOCKER_LOG"
+  CALL_TAG=$kind run_expect 1 "left-${kind}" "$step" sample1
+  grep -Fq "$remove" "${CASE_WORK}/left-${kind}.out" || { cat "${CASE_WORK}/left-${kind}.out"; fail "a lock left with its ${kind} is not named"; }
+  if grep -qE '^run .* tiddit --sv ' "$FAKE_DOCKER_LOG"; then fail "TIDDIT ran with a lock left with its ${kind}"; fi
+  [ -f "${lock}.claim" ] || fail 'a call removed a claim that is not its own'
+  rm -r "$lock"*
+done
+
+# The claim of a call that is active stops nothing: the next call waits its turn.
+echo $$ > "${lock}.claim"
+CALL_TAG=claimed run_expect 0 claimed "$step" sample1
+[ "$(gzip -dc "$vcf")" = claimed ] || fail 'the call after an active claim did not publish its pair'
