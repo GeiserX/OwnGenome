@@ -198,7 +198,7 @@ chrM\t200\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:nan,0.5\n"
 put $f/mito/S_chrM_annotated.tsv "# clinvar\t2026-10-01\t-
 # gnomad\tnot annotated\tno file
 chrom\tpos\tref\talt\tfilter\taf\tclinvar_id\tclinvar_significance\tclinvar_review\tclinvar_condition\tgnomad_af_hom\tgnomad_af_het\tgnomad_max_hl
-chrM\t3243\tA\tG\tPASS\t0.40\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0
+chrM\t3243\tA\tG\tPASS\t0.40\t9589\tPathogenic\tcriteria_provided,_single_submitter\tMELAS\t0\t0\t0
 chrM\t302\tA\tAC\tPASS\t0.3\t.\t.\t.\t.\t.\t.\t.
 chrM\t16189\tT\tC\tPASS\t0.99\t1\tBenign|not_provided\t.\t.\t.\t.\t.
 chrM\t500\tC\tT\tPASS\t0.99\t2\tUncertain_significance\t.\t.\t.\t.\t.
