@@ -13,12 +13,15 @@
 #   ALIGN_DIR run  its BAM replaces the plain run's samplesheet row
 #   plain again    back to aligned/: a kept row names this call's BAM only
 #   publish mode   --publish_bam_mode link for root (a fake `id`) when a
-#                  hard link from the work directory to GENOME_DIR works;
-#                  copy (no flag) when ln fails, when -w names another work
-#                  directory or -c/-config a config that may, when -params-file names a file
-#                  that may set a mode, for a user who is not root where
-#                  fs.protected_hardlinks is 1 (the tasks' files are root's),
-#                  and as given when the user passed --publish_dir_mode
+#                  hard link from work/ into aligned/ works; copy (no flag)
+#                  when ln fails, when -w names another work directory or
+#                  -c/-config a config that may, when -params-file names a
+#                  file that may set a mode, or when the user passed a
+#                  mode. For a user who is not root where
+#                  fs.protected_hardlinks is not 0: link when the file a
+#                  container writes can be linked too; copy when it cannot be,
+#                  when work/ holds another user's BAM, or with a Nextflow
+#                  config of the user's own
 #   -bg            refused with exit 2 before nextflow: run-all.sh would go on
 #                  at once and write the step results before the run ended
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -104,11 +107,58 @@ run_expect 0 usermode env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh
 has_args --publish_dir_mode copy
 lacks_arg --publish_bam_mode "with a --publish_dir_mode of the user"
 [ "$(grep -o ' --publish_dir_mode ' <<<"$(last)" | wc -l)" -eq 1 ] || fail "--publish_dir_mode passed twice: $(last)"
-if [ "$(id -u)" -ne 0 ] && [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ]; then
-  run_expect 0 protected env TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
-  lacks_arg --publish_bam_mode "for a user who is not root, with fs.protected_hardlinks 1"
+run_expect 0 root-outdir env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male --outdir "${CASE_WORK}/results"
+has_args --publish_bam_mode link
+if [ "$(id -u)" -ne 0 ] && [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" != 0 ]; then
+  # The container of the check. PROBE_FAIL: it cannot leave its file as the user's.
+  cat > "${CASE_WORK}/probe-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in *pgp-link-probe*) ;; *) exec "${CASE_WORK:?}/hook-outputs" "$@" ;; esac
+. "${CASE_WORK:?}/host-path.sh"
+c=${4#*\'}; c=${c%%\'*}
+echo "${4}" >> "${CASE_WORK}/probe.log"
+[ -z "${PROBE_FAIL:-}" ] || exit 1
+: > "$(host_path "$c")"
+HOOK
+  chmod +x "${CASE_WORK}/probe-hook"
+  mkdir -p "${CASE_WORK}/home/.nextflow" "${CASE_WORK}/nolndir" "${CASE_WORK}/otherfind" "${G}/sample1/aligned"
+  # ln fails into aligned/ only, as when that folder is a link to another disk
+  cat > "${CASE_WORK}/nolndir/ln" <<SH
+#!/bin/sh
+for l; do :; done
+case "\$l" in */aligned/*) exit 1 ;; esac
+exec $(type -P ln) "\$@"
+SH
+  # find sees a BAM of another user in work/
+  cat > "${CASE_WORK}/otherfind/find" <<SH
+#!/bin/sh
+case " \$* " in *" *.bam "*" ! -user "*) echo root.bam; exit 0 ;; esac
+exec $(type -P find) "\$@"
+SH
+  chmod +x "${CASE_WORK}/nolndir/ln" "${CASE_WORK}/otherfind/find"
+  own=(env TOOLS=pharmcat HOME="${CASE_WORK}/home" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/probe-hook")
+  run_expect 0 own-files "${own[@]}" "${SCRIPTS}/run-all.sh" sample1 male
+  has_args --publish_bam_mode link
+  [ "$(wc -l < "${CASE_WORK}/probe.log")" -eq 1 ] || fail "the check did not run one container: $(cat "${CASE_WORK}/probe.log")"
+  run_expect 0 probe-fails "${own[@]}" PROBE_FAIL=1 "${SCRIPTS}/run-all.sh" sample1 male
+  lacks_arg --publish_bam_mode "when the container's file is not the user's"
+  run_expect 0 own-crossdev "${own[@]}" PATH="${CASE_WORK}/noln:${PATH}" "${SCRIPTS}/run-all.sh" sample1 male
+  lacks_arg --publish_bam_mode "for a normal user when ln fails"
+  run_expect 0 own-folder "${own[@]}" PATH="${CASE_WORK}/nolndir:${PATH}" "${SCRIPTS}/run-all.sh" sample1 male
+  lacks_arg --publish_bam_mode "when aligned/ cannot be linked into"
+  run_expect 0 other-user "${own[@]}" PATH="${CASE_WORK}/otherfind:${PATH}" "${SCRIPTS}/run-all.sh" sample1 male
+  lacks_arg --publish_bam_mode "when work/ holds another user's BAM"
+  run_expect 0 own-outdir "${own[@]}" "${SCRIPTS}/run-all.sh" sample1 male --outdir "${CASE_WORK}/results"
+  has_args --publish_bam_mode link
+  : > "${CASE_WORK}/home/.nextflow/config"
+  run_expect 0 own-config "${own[@]}" "${SCRIPTS}/run-all.sh" sample1 male
+  lacks_arg --publish_bam_mode "with a ~/.nextflow/config"
+  rm -f "${CASE_WORK}/home/.nextflow/config"
+  run_expect 0 own-again "${own[@]}" "${SCRIPTS}/run-all.sh" sample1 male
+  has_args --publish_bam_mode link
 else
-  echo "(not checked here: this host is not a non-root user with fs.protected_hardlinks 1)"
+  echo "(not checked here: this host is not a non-root user with fs.protected_hardlinks on)"
 fi
 if compgen -G "${G}/.pgp-link-probe*" > /dev/null || compgen -G "${G}/sample1/.pgp-link-probe*" > /dev/null \
    || compgen -G "${G}/sample1/nextflow/work/.pgp-link-probe*" > /dev/null; then

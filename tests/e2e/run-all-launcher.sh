@@ -15,14 +15,14 @@
 #   4. It runs as the guide documents it, without THREADS or --max_memory:
 #      the launcher passes the runner's CPU count and RAM, and Nextflow starts
 #      the 8-CPU and 32 GB tasks capped to them instead of refusing them.
-#   5. Hard-link publishing. The tasks' files are root's (the docker profile),
-#      and this runner's user may link them only while fs.protected_hardlinks
-#      is 0. The first run sets it to 0: run-all.sh then publishes the BAM by
-#      hard link, one file with two names (work/ and aligned/), and every other
-#      result as a file of its own, so a step run by hand cannot change what
-#      -resume takes from work/. No published file is a symbolic link the direct
-#      (copy) run lacks. The second run has the runner's own setting back (1):
-#      run-all.sh passes no link mode.
+#   5. Hard-link publishing for a normal user, with fs.protected_hardlinks 1
+#      (Linux's usual setting) in every run: the tasks' files are the user's.
+#      run-all.sh publishes the BAM by hard link, one file with two names
+#      (work/ and aligned/), and every other result as a file of its own, so a
+#      step run by hand cannot change what -resume takes from work/. No
+#      published file is a symbolic link the direct (copy) run lacks. In the
+#      third run work/ holds a BAM of root's: run-all.sh passes no link mode,
+#      and the run still ends well.
 #   6. A container engine with less memory and fewer CPUs than the host, as
 #      Docker Desktop and colima have (a docker shim that reports 8 GB and
 #      2 CPUs, and a stand-in nextflow that records its arguments): run-all.sh
@@ -184,13 +184,13 @@ check "--max_cpus=$((AT + 1)) above the engine's: the pool has $((AT + 1)) CPUs"
 check "--max_memory 9000.MB, not whole GB: the pool leaves memory to Nextflow" lacks "memory" "$AB2"
 rm -rf "$G3" "$ENG"
 
-# --- first run, with fs.protected_hardlinks 0 ---------------------------------------------
+# --- first run, as a normal user with fs.protected_hardlinks 1 -----------------------------
 PH=$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)
 restore_ph() { [ -z "$PH" ] || sudo -n sysctl -q -w "fs.protected_hardlinks=${PH}" > /dev/null 2>&1; }
 trap restore_ph EXIT
-check "fs.protected_hardlinks is set to 0 for the first run (it was ${PH:-unknown})" sudo -n sysctl -q -w fs.protected_hardlinks=0
+check "the case runs as a normal user" test "$(id -u)" -ne 0
+check "fs.protected_hardlinks is set to 1 (it was ${PH:-unknown})" sudo -n sysctl -q -w fs.protected_hardlinks=1
 launch first
-restore_ph
 check_eq "run-all.sh exits 0" "$RC" 0
 FIRST_TRACE=$(latest_trace)
 check "the first run wrote a trace" test -s "${FIRST_TRACE:-/dev/null}"
@@ -251,9 +251,7 @@ check "run_status.tsv records step 13 skipped" has $'^step\t13\tskipped ' "$STAT
 # --- 2. the second run starts from the BAM and VCF, the third finds every task cached ------
 launch second
 NFCMD2=$(grep -m1 -F '$> nextflow run' "${G2}/${P}/nextflow/.nextflow.log" 2>/dev/null || true)
-if [ "$PH" = 1 ]; then
-  check "the second run, with fs.protected_hardlinks ${PH}, passes no link mode" lacks " --publish_bam_mode link " "${NFCMD2} "
-fi
+check "the second run passes the link mode too" has " --publish_bam_mode link " "${NFCMD2} "
 check_eq "the second run exits 0" "$RC" 0
 SECOND_TRACE=$(latest_trace)
 check "the second run wrote its own trace" test "${SECOND_TRACE:-}" != "${FIRST_TRACE:-}"
@@ -265,7 +263,15 @@ check_eq "the second run's samplesheet names the BAM, VCF and gVCF the first run
 check_ge "tasks in the second run's trace" "$(awk 'NR > 1' "${SECOND_TRACE:-/dev/null}" 2>/dev/null | grep -c . || true)" 10
 check_eq "FASTP, minimap2 and DeepVariant tasks the second run started" "$(upstream_tasks "${SECOND_TRACE:-/dev/null}")" 0
 check_ge "negative control: the first run's trace shows them" "$(upstream_tasks "${FIRST_TRACE:-/dev/null}")" 3
+# A BAM of root's in work/, as a run from before tasks ran as the user left: the kernel would refuse its hard link
+OG_IMAGE=$(bash -c '. "$1/versions.env" && echo "$OG_IMAGE"' _ "$REPO")
+docker run --rm --network none --user 0:0 -v "${G2}/${P}/nextflow/work:/w" "$OG_IMAGE" touch /w/root.bam
+check_eq "work/ holds a BAM of root's" "$(stat -c %u "${G2}/${P}/nextflow/work/root.bam" 2>/dev/null)" 0
 launch third
+rm -f "${G2}/${P}/nextflow/work/root.bam"
+restore_ph
+NFCMD3=$(grep -m1 -F '$> nextflow run' "${G2}/${P}/nextflow/.nextflow.log" 2>/dev/null || true)
+check "the third run, with a BAM of root's in work/, passes no link mode" lacks " --publish_bam_mode link " "${NFCMD3:- --publish_bam_mode link} "
 check_eq "the third run exits 0" "$RC" 0
 THIRD_TRACE=$(latest_trace)
 check "the third run wrote its own trace" test "${THIRD_TRACE:-}" != "${SECOND_TRACE:-}"
