@@ -1461,6 +1461,30 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
             .contains("badge-yellow\">chrX allele fractions shifted, copy state unresolved<"),
         "mosaic: an allele shift without a depth loss reads as unresolved, not detected:\n{txt}"
     );
+    // Depth reads a small loss that the allele fractions rule out: neither a
+    // loss nor "not detected".
+    let (txt, html) = mosaic_table(&with(&[
+        ("sex", "female"),
+        ("chrom", "chrX"),
+        ("depth_ratio", "0.925"),
+        ("depth_ratio_expected", "1.0"),
+        ("loss_depth", "0.150"),
+        ("loss_depth_low", "0.130"),
+        ("loss_depth_high", "0.170"),
+        ("x_het_sites", "10000"),
+        ("loss_af", "0.020"),
+        ("loss_af_low", "0.000"),
+        ("loss_af_high", "0.070"),
+        ("call", "inconclusive"),
+        ("reason", "the two disagree"),
+    ]));
+    let label = "inconclusive: depth reads a small loss, allele fractions do not";
+    assert!(
+        txt.contains(&format!("chrX: {label} (the two disagree)"))
+            && card(&html, "Mosaic Loss of Chromosome Y or X")
+                .contains(&format!("badge-gray\">{label}<")),
+        "mosaic: a small depth loss the allele fractions rule out reads as inconclusive:\n{txt}"
+    );
     let (txt, html) = mosaic_table(&with(&[
         ("depth_ratio", ""),
         ("loss_depth", "0.190"),

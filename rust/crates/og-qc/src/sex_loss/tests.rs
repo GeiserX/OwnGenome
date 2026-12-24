@@ -158,6 +158,11 @@ const Y_SPREAD: &[(u64, u64)] = &[
 /// per-site spread of the true fraction on every chromosome (a noisy
 /// library). Then records the estimate must skip.
 fn vcf(d: f64, spread: f64, seed: u64) -> String {
+    vcf_sites(d, spread, seed, 3000, 600)
+}
+
+/// [`vcf`] with `auto` sites on chr1 and `x` on chrX instead.
+fn vcf_sites(d: f64, spread: f64, seed: u64, auto: u64, x: u64) -> String {
     let mut rng = Rng(seed);
     let mut o = String::from(
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
@@ -176,17 +181,17 @@ fn vcf(d: f64, spread: f64, seed: u64) -> String {
             n - a
         );
     };
-    for i in 0..3000 {
+    for i in 0..auto {
         site(&mut o, "chr1", 1_000_000 + 1000 * i, 0.5);
     }
     let mut side = Rng(seed + 100);
-    for i in 0..600 {
+    for i in 0..x {
         let p = if side.uniform() < 0.5 {
             0.5 + d
         } else {
             0.5 - d
         };
-        site(&mut o, "chrX", 73_200_000 + 2000 * i, p);
+        site(&mut o, "chrX", 73_200_000 + 1500 * i, p);
     }
     // hom-ALT, not PASS, an indel, PAR1, depth below 10
     o.push_str("chrX\t73100000\t.\tA\tG\t40\tPASS\t.\tGT:AD\t1/1:0,30\n");
@@ -925,4 +930,80 @@ fn contamination_leaves_a_shift_of_the_allele_fractions_alone_inconclusive() {
         let r = shifted(&clean, reg);
         assert_eq!(r.get("mosaic_call"), "imbalance", "{r:?}");
     }
+}
+
+/// Depth and allele fractions of a woman whose chrX depth reads `loss`, with
+/// `x` heterozygous chrX sites whose shift reads `af` as one X lost.
+fn depth_against_af(name: &str, loss: f64, af: f64, x: u64) -> Row {
+    let d = Dir::new(name);
+    let g = Genome {
+        x_depth: Some(30.0 * (1.0 - loss / 2.0)),
+        ..WOMAN
+    };
+    let shift = af / (2.0 * (2.0 - af));
+    run(
+        &table("female", "female"),
+        Some(&d.put("f.bed", &regions(g))),
+        Some(&d.put("f.vcf", &vcf_sites(shift, 0.0, 3, 10_000, x))),
+    )
+}
+
+const DISAGREE: &str = "the two disagree and no loss is called";
+const GUIDE: &str = "the depth estimate is clearly larger and is the better guide";
+
+/// Depth reads 15% lost, and 10,000 sites that are still heterozygous show
+/// no shift: neither a loss nor its absence is called.
+#[test]
+fn a_small_depth_loss_the_allele_fractions_rule_out_is_inconclusive() {
+    for loss in [0.15, 0.30, 0.45] {
+        let r = depth_against_af("small-ruled-out", loss, 0.0, 10_000);
+        assert!(r.near("mosaic_loss_depth", loss, 0.04), "{r:?}");
+        assert!(r.num("mosaic_loss_depth_low") > 0.10, "{r:?}");
+        assert!(r.num("mosaic_loss_depth_high") < 0.50, "{r:?}");
+        assert!(r.num("mosaic_loss_af_high") < 0.10, "{r:?}");
+        assert_eq!(r.get("mosaic_call"), "inconclusive", "{r:?}");
+        let why = r.get("mosaic_reason");
+        assert!(why.contains(DISAGREE), "{why}");
+        assert!(!why.contains(GUIDE), "{why}");
+        assert!(!why.contains("a share of the cells lost one X"), "{why}");
+    }
+}
+
+/// A real small loss moves the sites too: the call stays the depth call.
+#[test]
+fn a_small_loss_both_signals_show_is_detected() {
+    let r = depth_against_af("small-both", 0.15, 0.15, 10_000);
+    assert!(r.near("mosaic_loss_af", 0.15, 0.03), "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+    assert!(!r.get("mosaic_reason").contains(DISAGREE), "{r:?}");
+}
+
+/// At a large loss the shifted sites are called homozygous and drop out, so
+/// the ones left read low: they are no evidence against the depth.
+#[test]
+fn a_large_depth_loss_stands_when_the_allele_fractions_run_low() {
+    for loss in [0.60, 0.80] {
+        let r = depth_against_af("large", loss, 0.03, 10_000);
+        assert!(r.near("mosaic_loss_depth", loss, 0.04), "{r:?}");
+        assert!(r.num("mosaic_loss_af_high") < 0.10, "{r:?}");
+        assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+        assert!(r.get("mosaic_reason").contains(GUIDE), "{r:?}");
+    }
+    // The depth range must lie under 50% whole: this one holds it.
+    let r = depth_against_af("half", 0.50, 0.0, 10_000);
+    assert!(r.num("mosaic_loss_depth_low") < 0.50, "{r:?}");
+    assert!(r.num("mosaic_loss_depth_high") > 0.50, "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+}
+
+/// Too few heterozygous sites for an allele-fraction estimate, or enough for
+/// one whose range still reaches 10%: the depth call stands.
+#[test]
+fn a_small_depth_loss_stands_on_too_few_sites_to_rule_it_out() {
+    let r = depth_against_af("few", 0.15, 0.0, 99);
+    assert_eq!(r.get("mosaic_loss_af"), "", "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+    let r = depth_against_af("wide", 0.15, 0.0, 150);
+    assert!(r.num("mosaic_loss_af_high") >= 0.10, "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
 }
