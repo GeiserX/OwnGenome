@@ -79,8 +79,9 @@ cp -a "$G" "${CASE_WORK}/as-left"
 no_reads
 sums > "${CASE_WORK}/before"
 : > "$FAKE_DOCKER_LOG"
-# A file of the second in which a run starts counts as the run's own.
-sleep 1
+# A file of the second in which a run starts counts as the run's own. The
+# sleep on this PATH is a stand-in that waits 0.05 s.
+/bin/sleep 1
 run_expect 0 run-all env SKIP_VALIDATION=true "${OPTIONAL[@]}" "${SCRIPTS}/run-all.sh" sample1 male
 sums > "${CASE_WORK}/after"
 cmp "${CASE_WORK}/before" "${CASE_WORK}/after" || fail "run-all.sh changed a result that needs the BAM: $(diff "${CASE_WORK}/before" "${CASE_WORK}/after")"
