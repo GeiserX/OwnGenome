@@ -1,0 +1,1 @@
+- `og setup`: a checksum list that could not be reached is tried again even when `curl` was installed during the wait between two tries. The exit code is now read by the program that ran, `curl` or `wget`, not by the one found at the start.
