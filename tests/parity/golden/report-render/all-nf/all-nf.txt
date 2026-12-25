@@ -81,8 +81,8 @@
   Clinical variants: 6
   Secondary-findings genes (ACMG SF v3.3, 84 genes): 0 ClinVar P/LP, 1 findings need review, 1 rare HIGH-impact predictions for review (listed apart: 1 weak call(s), 1 with neither genotype quality nor read depth), 6 listed separately for review
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; reads not checked for spliced cDNA; ACMG lists BRCA1 for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing
-    MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis
-    MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
+    MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis; T1 (MANE)
+    MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; T2 (CANONICAL); weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
     the AnnotSV table could not be read: AnnotSV produced no classification table
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     HFE chr6:26092913 G>A unknown (ClinVar): not reported, result unclear; confirm with clinical testing

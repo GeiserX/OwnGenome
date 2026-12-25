@@ -1,0 +1,1 @@
+og vcf csq-rank: excluded 9473 at first MAX_AF >= 0.2 (MAX_AF_POPS=unknown, triggering AF 0.2..0.5, 2778 out of range, unknown AN in 9473). Review population support with --keep all.
