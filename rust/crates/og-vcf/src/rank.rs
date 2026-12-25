@@ -1,19 +1,20 @@
 //! `og vcf csq-rank`: one transcript, one frequency tier and one call verdict
 //! per VEP record, written as `PGP_*` INFO tags.
 //!
-//! A VCF goes in, the same VCF comes out with seven tags on each record:
+//! A VCF goes in, the same VCF comes out with ranking tags on each record:
 //!
 //! - **Transcript.** Per gene (`Gene`, else `SYMBOL`): the CSQ entry of the
-//!   gene's MANE Select transcript (`MANE_SELECT` set), else of its
-//!   canonical one (`CANONICAL=YES`), else of any of its transcripts; within
-//!   that set the most severe `IMPACT`, the first entry winning a tie. Then
+//!   gene's MANE Select or HIGH/MODERATE MANE Plus Clinical entries, else its
+//!   canonical one (`CANONICAL=YES`), else of any of its transcripts. Within
+//!   that set take the most severe `IMPACT`, preferring Select in a tie. Then
 //!   the most severe of the genes' entries; a tie goes to the MANE set, then
 //!   the canonical one, then the first entry. So a neighbouring gene's MANE
 //!   flank entry does not hide a call in a gene without MANE Select.
 //!   Entries without a gene count only when no entry names one.
 //!   `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are that entry's `IMPACT`,
 //!   `Consequence` and `SYMBOL`; `PGP_TX` names its set (`MANE`,
-//!   `CANONICAL`, `ANY`, or `NONE` without a CSQ).
+//!   `MANE_PLUS_CLINICAL`, `CANONICAL`, `ANY`, or `NONE` without a CSQ).
+//!   `PGP_TX_ID` records the selected transcript on Plus-aware input.
 //! - **Frequency.** `MAX_AF` when the CSQ has that field, else `gnomADe_AF`
 //!   and `gnomADg_AF`; the highest value over every entry (`&`-joined values
 //!   too). `PGP_FREQ` is `rare` (below `--rare-af`), `common`, `unknown` (no
@@ -28,20 +29,11 @@
 //! The floors go into the header as `##PGP_CALL_FLOOR=`, which the summary
 //! reads. Tags and header lines of an earlier pass are replaced.
 //!
-//! This is the rule `bin/csq_rank.awk` applied, and its output is the same
-//! byte for byte (the parity cases in `tests/parity` hold it to mawk), with
-//! four differences on purpose: awk took one MANE, canonical or any set over
-//! all genes of a record, not a pick per gene; the seven `##INFO`
-//! descriptions name `og vcf csq-rank`, not the deleted awk file; a floor or
-//! `--keep` that is not a number or a known word is a usage error (exit 2),
-//! where awk read it as 0 or as `all`; and the input may be gzip.
-//! Clinical GT checks also recognize VCF 4.4 prefixes and incomplete calls.
-//!
 //! The work per record is a scan for tabs, `;`, `,` and `|`: no field is
 //! copied except into the output, and only the CSQ fields the rule reads are
 //! split out of each entry.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::{self, BufRead, Write};
 
@@ -130,6 +122,7 @@ impl Default for Floors {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum TxSet {
     Mane,
+    Plus,
     Canonical,
     Any,
     None,
@@ -139,11 +132,76 @@ impl TxSet {
     fn as_str(self) -> &'static str {
         match self {
             TxSet::Mane => "MANE",
+            TxSet::Plus => "MANE_PLUS_CLINICAL",
             TxSet::Canonical => "CANONICAL",
             TxSet::Any => "ANY",
             TxSet::None => "NONE",
         }
     }
+}
+
+/// Shared with the secondary-findings collector, which needs every gene's
+/// pick even when a different gene wins the record.
+#[derive(Clone, Copy)]
+pub struct TranscriptRank {
+    set: TxSet,
+    severity: u8,
+}
+
+impl TranscriptRank {
+    pub fn new(impact: &[u8], select: &[u8], plus: &[u8], canonical: &[u8]) -> Self {
+        let named = |field: &[u8]| !field.is_empty() && field != b".";
+        let set = if named(select) {
+            TxSet::Mane
+        } else if named(plus) && matches!(impact, b"HIGH" | b"MODERATE") {
+            TxSet::Plus
+        } else if canonical == b"YES" {
+            TxSet::Canonical
+        } else {
+            TxSet::Any
+        };
+        Self {
+            set,
+            severity: severity(impact),
+        }
+    }
+
+    /// Larger wins within a gene. Select breaks a severity tie with Plus.
+    pub fn priority(self) -> (u8, u8, bool) {
+        let tier = match self.set {
+            TxSet::Mane | TxSet::Plus => 3,
+            TxSet::Canonical => 2,
+            TxSet::Any => 1,
+            TxSet::None => 0,
+        };
+        (tier, self.severity, self.set == TxSet::Mane)
+    }
+
+    pub fn reason(self) -> &'static str {
+        self.set.as_str()
+    }
+
+    /// Prefer the annotated VEP Feature, falling back to the MANE accession.
+    pub fn id<'a>(self, feature: &'a [u8], select: &'a [u8], plus: &'a [u8]) -> &'a [u8] {
+        if !feature.is_empty() && feature != b"." {
+            return feature;
+        }
+        match self.set {
+            TxSet::Mane => select,
+            TxSet::Plus => plus,
+            _ => b"",
+        }
+    }
+}
+
+/// FORMAT/GQ may be a VCF Float, including scientific notation.
+/// Keep the fractional part for comparison against a user-supplied floor.
+pub fn genotype_quality(value: &[u8]) -> Option<f64> {
+    std::str::from_utf8(value)
+        .ok()?
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 0.0)
 }
 
 /// The frequency tier.
@@ -180,11 +238,12 @@ fn severity(impact: &[u8]) -> u8 {
 }
 
 /// The tags an earlier pass wrote, which this one replaces.
-const TAGS: [&[u8]; 7] = [
+const TAGS: [&[u8]; 8] = [
     b"IMPACT",
     b"CSQ",
     b"GENE",
     b"TX",
+    b"TX_ID",
     b"FREQ",
     b"CALL",
     b"CALL_WHY",
@@ -251,11 +310,16 @@ struct Layout {
     col: HashMap<Vec<u8>, usize>,
     impact: Option<usize>,
     mane: Option<usize>,
+    plus: Option<usize>,
+    feature: Option<usize>,
     canonical: Option<usize>,
     consequence: Option<usize>,
     symbol: Option<usize>,
     /// The `Gene` id, which tells genes apart (else `SYMBOL` does).
     gene_id: Option<usize>,
+    max_af: Option<usize>,
+    max_af_pops: Option<usize>,
+    max_af_an: Option<usize>,
     /// The frequency fields, fixed at `#CHROM`.
     freq: SmallVec<[usize; 2]>,
     /// One past the highest position above.
@@ -297,6 +361,11 @@ impl Layout {
         let get = |n: &[u8]| self.col.get(n).copied();
         self.impact = get(b"IMPACT");
         self.mane = get(b"MANE_SELECT");
+        self.plus = get(b"MANE_PLUS_CLINICAL");
+        self.feature = get(b"Feature");
+        self.max_af = get(b"MAX_AF");
+        self.max_af_pops = get(b"MAX_AF_POPS");
+        self.max_af_an = get(b"MAX_AF_AN");
         self.canonical = get(b"CANONICAL");
         self.consequence = get(b"Consequence");
         self.symbol = get(b"SYMBOL");
@@ -304,6 +373,10 @@ impl Layout {
         self.need = [
             self.impact,
             self.mane,
+            self.plus,
+            self.feature,
+            self.max_af_pops,
+            self.max_af_an,
             self.canonical,
             self.consequence,
             self.symbol,
@@ -318,13 +391,12 @@ impl Layout {
     }
 }
 
-/// The entry one gene offers per transcript set: its severity, its place in
-/// the CSQ and the entry itself.
+/// Current best transcript of a gene. Remember the input order for ties.
 struct GenePick<'a> {
     key: &'a [u8],
-    mane: Option<(u8, usize, &'a [u8])>,
-    canon: Option<(u8, usize, &'a [u8])>,
-    any: Option<(u8, usize, &'a [u8])>,
+    rank: TranscriptRank,
+    at: usize,
+    entry: &'a [u8],
 }
 
 /// The fields of one CSQ entry up to `need`; a missing one reads as empty.
@@ -340,11 +412,75 @@ impl<'a> Entry<'a> {
     }
 }
 
+/// Aggregate only population annotations. Log no sample, site or genotype.
+/// Count a tie once under the complete MAX_AF_POPS label VEP supplied.
+struct CommonDrops {
+    count: u64,
+    low: f64,
+    high: f64,
+    invalid: u64,
+    min_an: Option<u64>,
+    unknown_an: u64,
+}
+
+impl CommonDrops {
+    fn add(groups: &mut BTreeMap<Vec<u8>, Self>, pops: &[u8], af: f64, an: &[u8]) {
+        let label: &[u8] = if pops.is_empty()
+            || pops == b"."
+            || !pops
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-&.".contains(c))
+        {
+            b"unknown"
+        } else {
+            pops
+        };
+        // No allocation for a group already seen on this stream.
+        let drops = if let Some(d) = groups.get_mut(label) {
+            d
+        } else {
+            groups.entry(label.to_vec()).or_insert(Self {
+                count: 0,
+                low: 1.0,
+                high: 0.0,
+                invalid: 0,
+                min_an: None,
+                unknown_an: 0,
+            })
+        };
+        drops.record(af, an);
+    }
+
+    fn record(&mut self, af: f64, an: &[u8]) {
+        self.count += 1;
+        // Preserve the established tier for malformed, out-of-range numbers,
+        // but never present them as measured population proportions.
+        if (0.0..=1.0).contains(&af) {
+            self.low = self.low.min(af);
+            self.high = self.high.max(af);
+        } else {
+            self.invalid += 1;
+        }
+        if let Some(n) = std::str::from_utf8(an)
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+        {
+            self.min_an = Some(self.min_an.map_or(n, |prev| prev.min(n)));
+        } else {
+            self.unknown_an += 1;
+        }
+    }
+}
+
 /// Ranks a VCF stream.
 pub struct Ranker {
     keep: Keep,
     floors: Floors,
     layout: Layout,
+    common: BTreeMap<Vec<u8>, CommonDrops>,
+    #[cfg(test)]
+    scanned_entries: usize,
     /// The new INFO of the record being written, reused.
     info: Vec<u8>,
     /// What made the call weak, reused.
@@ -364,11 +500,42 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Ranker {
+    /// One line per population or tied group. The first qualifying CSQ value
+    /// establishes the drop. A later entry might have an even higher value.
+    pub fn common_summary(&self) -> String {
+        let mut lines = String::new();
+        for (pops, d) in &self.common {
+            let pops = String::from_utf8_lossy(pops);
+            let range = if d.count == d.invalid {
+                "unavailable".into()
+            } else if d.low == d.high {
+                d.low.to_string()
+            } else {
+                format!("{}..{}", d.low, d.high)
+            };
+            let invalid = if d.invalid == 0 {
+                String::new()
+            } else {
+                format!(", {} out of range", d.invalid)
+            };
+            let minimum = d
+                .min_an
+                .map_or_else(String::new, |n| format!(", minimum AN {n}"));
+            lines.push_str(&format!(
+                "og vcf csq-rank: excluded {} at first MAX_AF >= {} (MAX_AF_POPS={pops}, triggering AF {range}{invalid}{minimum}, unknown AN in {}). Review population support with --keep all.\n",
+                d.count,self.floors.rare_af,d.unknown_an));
+        }
+        lines
+    }
+
     pub fn new(keep: Keep, floors: Floors) -> Ranker {
         Ranker {
             keep,
             floors,
             layout: Layout::default(),
+            common: BTreeMap::new(),
+            #[cfg(test)]
+            scanned_entries: 0,
             info: Vec::with_capacity(4096),
             why: Vec::new(),
         }
@@ -416,14 +583,14 @@ impl Ranker {
             (
                 "PGP_IMPACT",
                 "1",
-                "IMPACT of the ranked CSQ entry: per gene MANE Select, else canonical, else any transcript; then the most severe gene",
+                "IMPACT of the ranked CSQ entry: per gene most severe MANE Select or Plus Clinical, else canonical, else any transcript; then the most severe gene",
             ),
             ("PGP_CSQ", "1", "Consequence of the ranked CSQ entry"),
             ("PGP_GENE", "1", "SYMBOL of the ranked CSQ entry"),
             (
                 "PGP_TX",
                 "1",
-                "Transcript set of the ranked CSQ entry: MANE, CANONICAL or ANY",
+                "Transcript set of the ranked CSQ entry: MANE, MANE_PLUS_CLINICAL, CANONICAL or ANY",
             ),
             (
                 "PGP_FREQ",
@@ -445,6 +612,12 @@ impl Ranker {
             writeln!(
                 out,
                 "##INFO=<ID={id},Number={number},Type=String,Description=\"{what} (og vcf csq-rank)\">"
+            )?;
+        }
+        if self.layout.plus.is_some() {
+            writeln!(
+                out,
+                "##INFO=<ID=PGP_TX_ID,Number=1,Type=String,Description=\"Ranked VEP Feature or MANE accession (og vcf csq-rank)\">"
             )?;
         }
         let f = &self.floors;
@@ -492,79 +665,79 @@ impl Ranker {
             self.info.extend_from_slice(item);
         }
 
-        // The ranked entry, chosen per gene (`Gene`, else `SYMBOL`): within
-        // each gene the strictly more severe entry of each set wins, so the
-        // first of equals stays.
+        // Keep the first of equal transcript choices per gene (Gene, else SYMBOL).
         let l = &self.layout;
         let mut genes: SmallVec<[GenePick; 8]> = SmallVec::new();
         let mut known = false;
         let mut max_af = -1.0f64;
         for (at, entry) in split(csq, b',').enumerate() {
+            #[cfg(test)]
+            {
+                self.scanned_entries += 1;
+            }
             let e = Entry::new(entry, l.need);
-            let r = severity(e.get(l.impact));
+            // Only annotated population fields participate. INFO/AF can be
+            // the individual's allele fraction. Keep scanning every entry and
+            // every & value until a common tier cannot possibly be reversed.
+            for &k in &l.freq {
+                for v in split(e.get(Some(k)), b'&').filter(|v| is_frequency(v)) {
+                    let af = number(v);
+                    if self.keep == Keep::NonCommon && af >= self.floors.rare_af {
+                        if Some(k) == l.max_af {
+                            CommonDrops::add(
+                                &mut self.common,
+                                e.get(l.max_af_pops),
+                                af,
+                                e.get(l.max_af_an),
+                            );
+                        }
+                        return Ok(());
+                    }
+                    known = true;
+                    max_af = max_af.max(af);
+                }
+            }
+            let rank = TranscriptRank::new(
+                e.get(l.impact),
+                e.get(l.mane),
+                e.get(l.plus),
+                e.get(l.canonical),
+            );
             let mut key = e.get(l.gene_id);
             if key.is_empty() {
                 key = e.get(l.symbol);
             }
-            let g = match genes.iter().position(|g| g.key == key) {
-                Some(i) => &mut genes[i],
-                None => {
-                    genes.push(GenePick {
-                        key,
-                        mane: None,
-                        canon: None,
-                        any: None,
-                    });
-                    genes.last_mut().expect("just pushed")
-                }
+            let pick = GenePick {
+                key,
+                rank,
+                at,
+                entry,
             };
-            let pick = Some((r, at, entry));
-            if !e.get(l.mane).is_empty() && g.mane.is_none_or(|(b, _, _)| r > b) {
-                g.mane = pick;
-            }
-            if e.get(l.canonical) == b"YES" && g.canon.is_none_or(|(b, _, _)| r > b) {
-                g.canon = pick;
-            }
-            if g.any.is_none_or(|(b, _, _)| r > b) {
-                g.any = pick;
-            }
-            for &k in &l.freq {
-                for v in split(e.get(Some(k)), b'&') {
-                    if is_frequency(v) {
-                        known = true;
-                        max_af = max_af.max(number(v));
-                    }
+            if let Some(previous) = genes.iter_mut().find(|g| g.key == key) {
+                if rank.priority() > previous.rank.priority() {
+                    *previous = pick;
                 }
+            } else {
+                genes.push(pick);
             }
         }
-        // Each gene's pick: its MANE Select entry, else its canonical one,
-        // else any. Across genes the most severe pick wins; a tie goes to the
-        // preferred set (MANE, then canonical), then to the earlier entry. So
-        // a neighbouring gene's MANE flank or a host gene's MANE intron entry
-        // no longer hides a more severe call in a gene without MANE Select.
-        // Entries without a gene (intergenic, regulatory) count only when no
-        // entry names a gene, so they never outrank a gene's pick.
+        // Across genes severity comes first. Ignore anonymous entries when
+        // there is a named gene, and keep the earliest entry on equal ranks.
         let named = genes.iter().any(|g| !g.key.is_empty());
         let best = genes
             .iter()
             .filter(|g| !named || !g.key.is_empty())
-            .filter_map(|g| match (g.mane, g.canon, g.any) {
-                (Some(p), _, _) => Some((TxSet::Mane, p)),
-                (None, Some(p), _) => Some((TxSet::Canonical, p)),
-                (None, None, Some(p)) => Some((TxSet::Any, p)),
-                (None, None, None) => None,
-            })
-            .min_by(|(ta, (ra, aa, _)), (tb, (rb, ab, _))| {
-                rb.cmp(ra).then(ta.cmp(tb)).then(aa.cmp(ab))
-            });
-        let (tx, ranked) = match best {
-            Some((tx, (_, _, entry))) => (tx, Some(entry)),
-            None => (TxSet::None, None),
-        };
-        let (mut imp, mut cons, mut gene): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
-        if let Some(entry) = ranked {
-            let e = Entry::new(entry, l.need);
+            .min_by_key(|g| (std::cmp::Reverse(g.rank.severity), g.rank.set, g.at));
+        let (mut imp, mut cons, mut gene, mut tx_id): (&[u8], &[u8], &[u8], &[u8]) =
+            (b"", b"", b"", b"");
+        let mut tx = TxSet::None;
+        if let Some(g) = best {
+            let e = Entry::new(g.entry, l.need);
             (imp, cons, gene) = (e.get(l.impact), e.get(l.consequence), e.get(l.symbol));
+            tx = g.rank.set;
+            if l.plus.is_some() {
+                tx_id = g.rank.id(e.get(l.feature), e.get(l.mane), e.get(l.plus));
+            }
         }
         if imp.is_empty() {
             imp = b"NONE";
@@ -584,9 +757,6 @@ impl Ranker {
         } else {
             FreqTier::Common
         };
-        if self.keep == Keep::NonCommon && freq == FreqTier::Common {
-            return Ok(());
-        }
 
         self.why.clear();
         let call = if nf_at_least(10) {
@@ -615,7 +785,16 @@ impl Ranker {
             (b";PGP_CSQ=", cons),
             (b";PGP_GENE=", gene),
             (b";PGP_TX=", tx.as_str().as_bytes()),
-            (b";PGP_FREQ=", freq.as_str().as_bytes()),
+        ] {
+            out.write_all(k)?;
+            out.write_all(v)?;
+        }
+        if !tx_id.is_empty() {
+            out.write_all(b";PGP_TX_ID=")?;
+            out.write_all(tx_id)?;
+        }
+        for (k, v) in [
+            (&b";PGP_FREQ="[..], freq.as_str().as_bytes()),
             (b";PGP_CALL=", call.as_bytes()),
         ] {
             out.write_all(k)?;
@@ -648,12 +827,16 @@ impl Ranker {
         }
         let f = &self.floors;
         let mut judged = false;
-        for (name, v, floor) in [(&b"GQ"[..], gq, &f.min_gq), (b"DP", dp, &f.min_dp)] {
-            if is_digits(v) {
-                judged = true;
-                if number(v) < floor.value {
-                    push_why(&mut self.why, name, v);
-                }
+        if let Some(value) = genotype_quality(gq) {
+            judged = true;
+            if value < f.min_gq.value {
+                push_why(&mut self.why, b"GQ", gq);
+            }
+        }
+        if is_digits(dp) {
+            judged = true;
+            if number(dp) < f.min_dp.value {
+                push_why(&mut self.why, b"DP", dp);
             }
         }
         // Phase punctuation does not change the alleles used for balance.
@@ -795,7 +978,10 @@ pub fn cli(args: &[String]) -> u8 {
         }
     };
     match done {
-        Ok(()) => 0,
+        Ok(()) => {
+            eprint!("{}", ranker.common_summary());
+            0
+        }
         Err(e) => {
             eprintln!("og vcf csq-rank: {e}");
             1
@@ -836,6 +1022,65 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
                 (f[1].to_owned(), t.join(";"))
             })
             .collect()
+    }
+
+    #[test]
+    fn float_gq_uses_the_unrounded_floor_and_keeps_the_reading() {
+        let mut ranker = Ranker::new(Keep::All, Floors::default());
+        for gq in ["12", "12.5", "2.5e-05", "2.9999E+1", "0"] {
+            let sample = format!("0/1:{gq}:40:20,20");
+            assert_eq!(
+                ranker.judge(b"GT:GQ:DP:AD", sample.as_bytes()),
+                "weak",
+                "{gq}"
+            );
+            assert_eq!(ranker.why, format!("GQ{gq}").as_bytes());
+        }
+        for gq in ["30", "30.0", "3e1", "30.5"] {
+            assert_eq!(ranker.judge(b"GQ", gq.as_bytes()), "ok", "{gq}");
+        }
+        for gq in [
+            ".", "", "-1", " 5", "5 ", "nan", "inf", "1e999", "1x", "12,4",
+        ] {
+            assert_eq!(ranker.judge(b"GQ", gq.as_bytes()), "unknown", "{gq}");
+        }
+        assert_eq!(ranker.judge(b"DP", b"1.5"), "unknown");
+        ranker.floors.min_gq = Floor::parse("30.5").unwrap();
+        assert_eq!(ranker.judge(b"GQ", b"30.49"), "weak");
+        assert_eq!(ranker.judge(b"GQ", b"30.5"), "ok");
+    }
+
+    #[test]
+    fn plus_clinical_competes_with_select_by_severity_with_select_winning_ties() {
+        let header = HEAD.replace("MANE_SELECT", "MANE_SELECT|MANE_PLUS_CLINICAL");
+        let select = "T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||";
+        for (term, impact, af) in [
+            ("stop_gained", "HIGH", ""),
+            ("missense_variant", "MODERATE", "0.001"),
+        ] {
+            let plus = format!("T|{term}|{impact}|SCN5A|ENST2|||NM_2|{af}");
+            for csq in [format!("{select},{plus}"), format!("{plus},{select}")] {
+                let vcf = format!("{header}chr3\t1\t.\tC\tT\t.\tPASS\tAF=1;CSQ={csq}\n");
+                let out = rank(Keep::NonCommon, Floors::default(), &vcf);
+                assert!(
+                    out.contains(&format!("PGP_IMPACT={impact};PGP_CSQ={term}")),
+                    "{out}"
+                );
+                assert!(
+                    out.contains("PGP_TX=MANE_PLUS_CLINICAL;PGP_TX_ID=ENST2"),
+                    "{out}"
+                );
+                assert_eq!(rank(Keep::NonCommon, Floors::default(), &out), out);
+            }
+        }
+        let tied =
+            "T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|,T|stop_gained|HIGH|SCN5A|ENST1|YES|NM_1||";
+        let out = rank(
+            Keep::All,
+            Floors::default(),
+            &format!("{header}chr3\t1\t.\tC\tT\t.\tPASS\tCSQ={tied}\n"),
+        );
+        assert!(out.contains("PGP_TX=MANE;PGP_TX_ID=ENST1"), "{out}");
     }
 
     #[test]
@@ -913,6 +1158,55 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
             out.contains("PGP_IMPACT=HIGH;PGP_CSQ=frameshift_variant;PGP_GENE=BRCA2;PGP_TX=ANY"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn noncoding_plus_does_not_hide_a_canonical_coding_change() {
+        let header = HEAD.replace("MANE_SELECT", "MANE_SELECT|MANE_PLUS_CLINICAL");
+        let csq =
+            "T|intron_variant|MODIFIER|LMNA|ENST0|||NM_1|,T|stop_gained|HIGH|LMNA|ENST1|YES|||";
+        let out = rank(
+            Keep::All,
+            Floors::default(),
+            &format!("{header}chr1\t1\t.\tC\tT\t.\tPASS\tCSQ={csq}\n"),
+        );
+        assert!(out.contains("PGP_TX=CANONICAL;PGP_TX_ID=ENST1"), "{out}");
+    }
+
+    #[test]
+    fn noncommon_stops_at_first_population_witness_and_ignores_info_af() {
+        for field in ["MAX_AF", "gnomADe_AF", "gnomADg_AF"] {
+            let header = HEAD.replace("MAX_AF", field);
+            let data = "chr1\t1\t.\tC\tT\t50\tPASS\tAF=1;CSQ=T||HIGH|A||||.001,T||LOW|A||||.001&.01,T||LOW|A||||.05\n\
+                        chr1\t2\t.\tC\tT\t50\tPASS\tAF=1;CSQ=T||HIGH|A||||.001\n";
+            let mut ranker = Ranker::new(Keep::NonCommon, Floors::default());
+            let mut out = Vec::new();
+            let input = format!("{header}{data}");
+            ranker.run(input.as_bytes(), &mut out).unwrap();
+            let got = tags(&String::from_utf8(out).unwrap());
+            let all = tags(&rank(Keep::All, Floors::default(), &input));
+            assert_eq!(got, all[1..]);
+            assert_eq!(ranker.scanned_entries, 3, "{field}");
+        }
+    }
+
+    #[test]
+    fn dropped_common_preserves_populations_source_and_trigger_even_on_a_tie() {
+        let header = HEAD.replace("MAX_AF", "MAX_AF|MAX_AF_POPS|gnomADe_AF|MAX_AF_AN");
+        let data = "chr1\t1\t.\tC\tT\t50\tPASS\tCSQ=T||HIGH|A||||.01|gnomADe_FIN&gnomADe_ASJ|.0001|80\n\
+                    chr1\t2\t.\tC\tT\t50\tPASS\tCSQ=T||HIGH|A||||||.5|\n";
+        let mut ranker = Ranker::new(Keep::NonCommon, Floors::default());
+        let mut out = Vec::new();
+        ranker
+            .run(format!("{header}{data}").as_bytes(), &mut out)
+            .unwrap();
+        let got = tags(&String::from_utf8(out).unwrap());
+        assert_eq!(got.len(), 1);
+        assert!(got[0].1.contains("PGP_FREQ=unknown"));
+        let summary = ranker.common_summary();
+        for word in ["gnomADe_FIN&gnomADe_ASJ", "MAX_AF", "0.01", "80"] {
+            assert!(summary.contains(word), "{summary}");
+        }
     }
 
     #[test]
