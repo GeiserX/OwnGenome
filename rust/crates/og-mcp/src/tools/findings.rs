@@ -276,26 +276,6 @@ pub fn encoded_size<T: Serialize>(out: &T) -> usize {
     serde_json::to_string(out).map_or(usize::MAX, |s| 2 * s.len())
 }
 
-/// `files` with `alias` in place of each of `names` that starts a file name.
-fn under_alias(files: &str, mut names: [&str; 2], alias: &str) -> String {
-    // The longer name first: one can start with the other.
-    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
-    let mut parts = files.split('/');
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let rest = names
-            .iter()
-            .filter(|n| !n.is_empty())
-            .find_map(|n| part.strip_prefix(n));
-        out.push('/');
-        match rest {
-            Some(rest) => out.extend([alias, rest]),
-            None => out.push_str(part),
-        }
-    }
-    out
-}
-
 pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError> {
     if let Some(g) = &input.gene {
         let ok = !g.is_empty()
@@ -325,7 +305,11 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         .lists
         .as_ref()
         .ok_or_else(|| ToolError::new("not_ready", "The gene lists are not loaded.", &[]))?;
-    let value = summary(env, &folder).map_err(read_error)?;
+    let mut value = summary(env, &folder).map_err(read_error)?;
+    // A file of an earlier run can hold any name the sample had: hidden
+    // before a finding can take it up.
+    let sample = str_at(&value, &["sample"]).unwrap_or_default().to_owned();
+    og_live::results::hide_older_names(&mut value, &[&folder, &sample], &alias);
     let sf = sf_of(env, &folder);
     let ((ctx, _had_hidden), mut shown) = og_live::results::grouped_findings(
         &value,
@@ -345,23 +329,6 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     )
     .map_err(|_| read_error(ReadError::Unreadable))?;
     shown.retain(|row| visible(row, &ctx));
-    // The files of an earlier run carry the sample's name, which is not the
-    // folder's after a rename: the alias stands for both.
-    let sample = match &value {
-        Value::Object(m) => m.get("sample"),
-        _ => None,
-    };
-    let sample = match sample {
-        Some(Value::Str(name)) => name.as_str(),
-        _ => "",
-    };
-    for (_, value) in shown
-        .iter_mut()
-        .flat_map(|row| &mut row.evidence)
-        .filter(|(label, _)| label == og_live::results::OLDER)
-    {
-        *value = under_alias(value, [&folder, sample], &alias);
-    }
     let closed = ctx.closed();
     let mut counts: BTreeMap<String, u32> = Level::ALL
         .into_iter()

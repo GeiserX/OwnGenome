@@ -8,12 +8,15 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::time::utc_minute;
 use super::{Folder, Input};
+use pycompat::json::Value;
+use pycompat::mtime::{escape, fnmatch};
 
 /// How the note of such a section starts.
 pub const LEAD: &str = "In part from an earlier run";
 
 /// The step that writes a file, and the file: `{s}` is the sample and `{dir}`
-/// the folder of the section's main file; `|` parts the names a reader looks
+/// the folder of the section's main file, `{stem}` that file without its
+/// extension; `|` parts the names a reader looks
 /// for, first one first.
 type Part = (&'static str, &'static str);
 
@@ -50,7 +53,7 @@ const PARTS: [(&str, &[Part]); 29] = [
             ("23", "clinical/{s}_clinical.vcf.gz"),
         ],
     ),
-    ("pharmcat", &[(OWN, "{dir}/{s}.report.html")]),
+    ("pharmcat", &[(OWN, "{stem}.html")]),
     (
         "cpic",
         &[
@@ -282,7 +285,12 @@ fn words(files: &[OlderFile]) -> String {
     }
     let of_step = |s: &&OlderFile| {
         let of = || files.iter().filter(|f| f.step == s.step);
-        let names: Vec<&str> = of().map(|f| f.file.as_str()).collect();
+        let mut names: Vec<&str> = Vec::new();
+        for f in of() {
+            if !names.contains(&f.file.as_str()) {
+                names.push(&f.file);
+            }
+        }
         let first = of().map(|f| f.date.as_str()).min().unwrap_or_default();
         let last = of().map(|f| f.date.as_str()).max().unwrap_or_default();
         let dates = if first == last {
@@ -298,6 +306,162 @@ fn words(files: &[OlderFile]) -> String {
         )
     };
     steps.iter().map(of_step).collect::<Vec<_>>().join("; ")
+}
+
+/// The folders `{dir}` stands for.
+const FOLDERS: [&str; 11] = [
+    "coverage", "cpic", "exomiser", "lpa", "mei", "mosdepth", "paralogs", "pharmcat", "pypgx",
+    "slivar", "vcf",
+];
+
+/// The PharmCAT reports [`old_report`] and `{stem}` name.
+const REPORTS: [&str; 5] = [
+    "{dir}/{s}.report.json|{dir}/{s}.report.html",
+    "{dir}/{s}_pharmcat.json|{dir}/{s}_pharmcat.html",
+    "{dir}/*.report.json|{dir}/*.report.html",
+    "{dir}/*_pharmcat.json",
+    "{dir}/*_pharmcat.html",
+];
+
+/// `file` for a reader who knows the sample as `alias` only. A real file name
+/// can hold any name the sample had, at any place. So this gives the
+/// pipeline's own pattern for the file, never a part of the name itself:
+/// `{s}` is the alias, and a `*` stays a `*`. A file of no such pattern is
+/// named by its folder, when that is one of the pipeline's.
+fn public_name(file: &str, names: &[&str], alias: &str) -> String {
+    let mut patterns: Vec<String> = PARTS
+        .iter()
+        .flat_map(|p| p.1)
+        .chain(&TWO_HITS)
+        .map(|p| p.1)
+        .chain(REPORTS)
+        .flat_map(|p| p.split('|'))
+        .filter(|p| !p.contains("{stem}"))
+        .flat_map(|p| {
+            let folders = if p.contains("{dir}") {
+                &FOLDERS[..]
+            } else {
+                &[""]
+            };
+            folders.iter().map(move |d| p.replace("{dir}", d))
+        })
+        .collect();
+    // The pattern that says most about the file first.
+    patterns.sort_by_key(|p| (p.contains('*'), !p.contains("{s}")));
+    let known = patterns.iter().find(|p| {
+        names
+            .iter()
+            .filter(|n| !n.is_empty())
+            .any(|n| fnmatch(file, p.replace("{s}", &escape(n))))
+    });
+    if let Some(p) = known {
+        return p.replace("{s}", alias);
+    }
+    match file.split_once('/') {
+        Some((dir, _)) if patterns.iter().any(|p| p.split('/').next() == Some(dir)) => {
+            format!("a file of an earlier run in {dir}/")
+        }
+        _ => "a file of an earlier run".to_owned(),
+    }
+}
+
+/// What a step did, without the free text a run can add to it.
+pub(super) fn public_result(result: &str) -> String {
+    let exit = result
+        .strip_prefix("failed (exit ")
+        .and_then(|r| r.strip_suffix(')'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if exit {
+        return result.to_owned();
+    }
+    ["failed", "skipped", "planned", "not finished", "not run"]
+        .into_iter()
+        .find(|w| result.starts_with(w))
+        .unwrap_or("not ok")
+        .to_owned()
+}
+
+/// The files named in the `evidence_notes` of every row under `v`, taken out.
+fn hide_noted_files(v: &mut Value) {
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(hide_noted_files),
+        Value::Object(fields) => {
+            for (key, v) in fields {
+                match v {
+                    Value::Array(notes) if key == "evidence_notes" => {
+                        for note in notes {
+                            if let Value::Str(s) = note {
+                                *s = super::phase::public_note(s);
+                            }
+                        }
+                    }
+                    v => hide_noted_files(v),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rewrites the older files of a summary, the note that names them and the
+/// files a row's evidence notes name, for a reader who knows the sample as
+/// `alias` only. `names` are the names the
+/// sample is known to have; an earlier one is in no field of the summary.
+pub fn hide_names(summary: &mut Value, names: &[&str], alias: &str) {
+    let Value::Object(root) = summary else { return };
+    let Some(Value::Object(sections)) = root.get_mut("sections") else {
+        return;
+    };
+    for section in sections.values_mut() {
+        let Value::Object(section) = section else {
+            continue;
+        };
+        if let Some(data) = section.get_mut("data") {
+            hide_noted_files(data);
+        }
+        let Some(files) = section
+            .get("older_files")
+            .filter(|v| pycompat::value::truthy(v))
+        else {
+            continue;
+        };
+        let field = |f: &Value, key: &str| match f {
+            Value::Object(f) => match f.get(key) {
+                Some(Value::Str(s)) => s.clone(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        let only = |s: String, ok: fn(char) -> bool| {
+            let known = !s.is_empty() && s.chars().all(ok);
+            if known { s } else { "not known".to_owned() }
+        };
+        let files = match files {
+            Value::Array(files) => files.as_slice(),
+            other => std::slice::from_ref(other),
+        };
+        let files: Vec<OlderFile> = files
+            .iter()
+            .map(|f| OlderFile {
+                file: public_name(&field(f, "file"), names, alias),
+                date: only(field(f, "date"), |c| {
+                    c.is_ascii_digit() || matches!(c, '-' | ':' | ' ' | 'U' | 'T' | 'C')
+                }),
+                step: only(field(f, "step"), |c| {
+                    c.is_ascii_digit() || matches!(c, 'a' | 'b')
+                }),
+                result: public_result(&field(f, "result")),
+            })
+            .collect();
+        section.insert(
+            "note".into(),
+            Value::Str(format!("{LEAD}: {}", words(&files))),
+        );
+        section.insert(
+            "older_files".into(),
+            Value::Array(files.iter().map(OlderFile::to_json).collect()),
+        );
+    }
 }
 
 /// The PharmCAT report of an earlier run. Its name and folder vary, so it is
@@ -345,6 +509,7 @@ fn older_files(
     };
     let sample = pycompat::mtime::escape(&input.sample);
     let dir = pycompat::mtime::escape(source.rsplit_once('/').map_or("", |(d, _)| d));
+    let stem = pycompat::mtime::escape(source.rsplit_once('.').map_or(source, |(p, _)| p));
     let mut out: Vec<OlderFile> = Vec::new();
     for (step, part) in parts(section.spec.key) {
         let step = if *step == OWN {
@@ -358,7 +523,11 @@ fn older_files(
         }
         let names: Vec<String> = part
             .split('|')
-            .map(|p| p.replace("{s}", &sample).replace("{dir}", &dir))
+            .map(|p| {
+                p.replace("{stem}", &stem)
+                    .replace("{dir}", &dir)
+                    .replace("{s}", &sample)
+            })
             .collect();
         let found = match names.as_slice() {
             [one] => index.all(one),
@@ -390,7 +559,6 @@ mod tests {
     use super::super::{Group, model::Spec, post, sections::Coverage};
     use super::*;
     use crate::testutil::Dir;
-    use pycompat::json::Value;
 
     const START: u64 = 1_700_000_000;
     const OLD: u64 = START - 3600;
@@ -499,6 +667,7 @@ mod tests {
                 let name = name
                     .replace("{dir}", "main")
                     .replace("{s}", "S")
+                    .replace("{stem}", "main/S")
                     .replace('*', "x");
                 for (at, want) in [(OLD, 1), (NEW, 0)] {
                     let d = Dir::new("parts-each");
@@ -652,6 +821,61 @@ mod tests {
         }
     }
 
+    /// Step 32 alone runs again after step 27, with the same call or another
+    /// one: the comparison is gone, the disagreement is not, and no diplotype
+    /// is given as the current one.
+    #[test]
+    fn a_disagreement_stays_when_step_32_alone_runs_again() {
+        use crate::pgx_disagreement::{EARLIER, disagreements};
+        let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer).";
+        for (pypgx, at, current) in [
+            ("*1/*2\tIntermediate Metabolizer", NEW, true),
+            ("*1/*2\tIntermediate Metabolizer", NEW + 60, false),
+            ("*1/*3\tIntermediate Metabolizer", NEW + 60, false),
+        ] {
+            let d = Dir::new("pypgx-again");
+            status(&d, "step\t27\tok\nstep\t32\tok\n");
+            put(
+                &d,
+                "pharmcat/S.report.json",
+                r#"{"pharmcatVersion":"3.4.0"}"#,
+                NEW,
+            );
+            put(
+                &d,
+                "cpic/S_phenotypes.tsv",
+                "Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n",
+                NEW,
+            );
+            put(
+                &d,
+                "cpic/S_cpic_recommendations.txt",
+                &format!("  WARNING: {warning}\n"),
+                NEW,
+            );
+            put(
+                &d,
+                "pypgx/S_pharmcat_comparison.tsv",
+                "Gene\tPharmCAT_diplotype\tpypgx_diplotype\tMatch\nCYP2C19\t*1/*1\t*1/*2\tNo\n",
+                NEW,
+            );
+            put(
+                &d,
+                "pypgx/S_pypgx_summary.tsv",
+                &format!("Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t{pypgx}\tcalled\n"),
+                at,
+            );
+            let found = disagreements(&post::collect(&input(&d)).unwrap());
+            assert_eq!(found.len(), 1, "{pypgx} {at}: {found:?}");
+            let one = &found[0];
+            assert_eq!((one.gene.as_str(), one.both_normal), ("CYP2C19", false));
+            assert_eq!(one.pypgx.as_deref(), current.then_some("*1/*2"));
+            let said = one.warning.as_deref().unwrap();
+            assert_eq!(said.starts_with(EARLIER), !current, "{said}");
+            assert!(said.ends_with(warning), "{said}");
+        }
+    }
+
     /// Step 27 made again beside the pypgx call of an earlier step 32: the
     /// disagreements it warns about rest on that call, and the section says so.
     #[test]
@@ -683,6 +907,113 @@ mod tests {
             assert_eq!(cpic, "ok");
             assert_eq!(note.is_empty(), want.is_empty(), "{note}");
             assert!(note.starts_with(want), "{note}");
+        }
+    }
+
+    /// The HTML report beside the PharmCAT report that was read, whatever its
+    /// name: another HTML file of an earlier run is no part of the section.
+    #[test]
+    fn the_html_report_beside_the_report_that_was_read_is_named() {
+        const HTML: [&str; 2] = ["pharmcat/S.report.html", "pharmcat/x_pharmcat.html"];
+        for (json, old) in [
+            ("pharmcat/S.report.json", HTML[0]),
+            ("pharmcat/x_pharmcat.json", HTML[1]),
+            ("pharmcat/x_pharmcat.json", HTML[0]),
+            ("pharmcat/S.report.json", HTML[1]),
+        ] {
+            let d = Dir::new("older-pharmcat-html");
+            status(&d, "step\t07\tfailed (exit 1)\n");
+            put(&d, json, r#"{"pharmcatVersion":"3.4.0"}"#, NEW);
+            for html in HTML {
+                put(&d, html, "", if html == old { OLD } else { NEW });
+            }
+            let (state, note) = read(&d, "pharmcat");
+            assert_eq!(state, "ok", "{json}");
+            let beside = json.replace(".json", ".html");
+            assert_eq!(
+                note.contains(&beside),
+                beside == old,
+                "{json} {old}: {note}"
+            );
+            assert_eq!(note.is_empty(), beside != old, "{json} {old}: {note}");
+        }
+    }
+
+    /// Every file a section can name gets its pattern, never the real name.
+    #[test]
+    fn a_public_name_is_the_pattern_of_the_file() {
+        let shown = |file: &str| public_name(file, &["S1", "Now"], "me");
+        for (file, want) in [
+            (
+                "clinvar/S1_clinvar_cdna_check.tsv",
+                "clinvar/me_clinvar_cdna_check.tsv",
+            ),
+            (
+                "cpic/Now_cpic_recommendations.txt",
+                "cpic/me_cpic_recommendations.txt",
+            ),
+            (
+                "paralogs/S1_smn_copy_number.tsv",
+                "paralogs/me_smn_copy_number.tsv",
+            ),
+            (
+                "paralogs/S1_Given_copy_number.tsv",
+                "paralogs/me_*_copy_number.tsv",
+            ),
+            ("indexcov/Given-indexcov.ped", "indexcov/*-indexcov.ped"),
+            ("cpsr/Given.cpsr.grch38.html", "cpsr/*.cpsr.*.html"),
+            ("vcf/Given.report.json", "vcf/*.report.json"),
+            ("pharmcat/Given_pharmcat.html", "pharmcat/*_pharmcat.html"),
+            (
+                "manta/results/variants/diploidSV.vcf.gz",
+                "manta/results/variants/diploidSV.vcf.gz",
+            ),
+            (
+                "clinvar/x_Given_clinvar_hits.tsv",
+                "a file of an earlier run in clinvar/",
+            ),
+            (
+                "clinvar/Given/S1_clinvar_hits.tsv",
+                "a file of an earlier run in clinvar/",
+            ),
+            ("Given/S1_clinvar_hits.tsv", "a file of an earlier run"),
+            (
+                "clinvar/S1Given_clinvar_hits.tsv",
+                "a file of an earlier run in clinvar/",
+            ),
+            ("Given", "a file of an earlier run"),
+        ] {
+            assert_eq!(shown(file), want, "{file}");
+        }
+        // Control: the folder of every section's main file is known.
+        for (key, parts) in PARTS {
+            if parts.iter().any(|p| p.1.contains("{dir}")) {
+                let known = shown(&format!("{}/Given", folder_of(key)));
+                assert!(known.ends_with('/'), "{key}: {known}");
+            }
+        }
+        for (said, want) in [
+            ("failed (exit 137)", "failed (exit 137)"),
+            ("failed (Given)", "failed"),
+            ("skipped: no Given.bam", "skipped"),
+            ("Given", "not ok"),
+        ] {
+            assert_eq!(public_result(said), want);
+        }
+    }
+
+    /// The folder a section with a `{dir}` file is read from.
+    fn folder_of(key: &str) -> &'static str {
+        match key {
+            "coverage" | "callability" => "mosdepth",
+            "paralogs" => "paralogs",
+            "lpa" => "lpa",
+            "exomiser" => "exomiser",
+            "mei" => "mei",
+            "slivar" => "slivar",
+            "cpic" => "cpic",
+            "pypgx" => "pypgx",
+            other => panic!("the folder of {other} is not in FOLDERS"),
         }
     }
 

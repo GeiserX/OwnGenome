@@ -111,6 +111,17 @@ pub struct OlderFile {
     pub result: String,
 }
 
+impl OlderFile {
+    pub fn to_json(&self) -> Value {
+        obj([
+            ("file", Value::Str(self.file.clone())),
+            ("date", Value::Str(self.date.clone())),
+            ("step", Value::Str(self.step.clone())),
+            ("result", Value::Str(self.result.clone())),
+        ])
+    }
+}
+
 /// One section of the summary.
 #[derive(Debug)]
 pub struct Section {
@@ -222,14 +233,7 @@ impl Section {
         m.insert("file_date".into(), opt_s(self.file_date.as_deref()));
         m.insert("note".into(), opt_s(self.note.as_deref()));
         if !self.older_files.is_empty() {
-            let files = self.older_files.iter().map(|f| {
-                obj([
-                    ("file", Value::Str(f.file.clone())),
-                    ("date", Value::Str(f.date.clone())),
-                    ("step", Value::Str(f.step.clone())),
-                    ("result", Value::Str(f.result.clone())),
-                ])
-            });
+            let files = self.older_files.iter().map(OlderFile::to_json);
             m.insert("older_files".into(), Value::Array(files.collect()));
         }
         m.insert(

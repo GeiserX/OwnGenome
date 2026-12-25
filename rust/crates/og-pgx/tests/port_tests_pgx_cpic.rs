@@ -3788,6 +3788,44 @@ fn a_gene_both_tools_called_differently_is_named() {
     );
 }
 
+/// UGT1A1 is Indeterminate at gene level and Normal in the drug annotations:
+/// the note that says so is no part of the phenotype, so another normal call
+/// of pypgx is a NOTE. An Intermediate one stays a WARNING.
+#[test]
+fn the_note_of_a_drug_level_phenotype_is_no_part_of_it() {
+    let work = Scratch::new("pypgx-drug-level");
+    for (function, note) in [("Normal", true), ("Intermediate", false)] {
+        let phenotype = format!("{function} Metabolizer");
+        let data = ugt1a1_report(
+            dip("*1", "*80", "Indeterminate"),
+            Some(vec![iann(&phenotype, "*1/*80", None)]),
+        );
+        let r = run_report(
+            &work,
+            &function.to_uppercase(),
+            &data,
+            &Opts {
+                pypgx: Some(vec![("UGT1A1", "*1/*1", "Normal Metabolizer")]),
+                ..Opts::default()
+            },
+        );
+        let said = format!("UGT1A1 *1/*80 ({phenotype} {INDET_NOTE})");
+        assert_eq!(
+            r.rec.contains(&format!("NOTE: PharmCAT called {said}")),
+            note,
+            "{}",
+            r.rec
+        );
+        assert_eq!(
+            r.rec
+                .contains("WARNING: PharmCAT and pypgx (step 32) disagree on UGT1A1"),
+            !note,
+            "{}",
+            r.rec
+        );
+    }
+}
+
 /// pypgx calls CYP2D6 with a whole-gene deletion that its phenotype string
 /// hides (Normal Metabolizer beside PharmCAT's Normal Metabolizer): the two
 /// diplotypes differ, and the copy-number change makes it a WARNING, not

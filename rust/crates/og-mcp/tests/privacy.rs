@@ -1410,8 +1410,7 @@ fn a_finding_names_an_older_file_under_the_alias() {
         .0
     };
     assert!(!ask(&v, "older-none").contains("earlier run"));
-    v["sections"]["clinvar"]["older_files"] =
-        json!([{"file": "clinvar/S1_clinvar_cdna_check.tsv"}]);
+    v["sections"]["clinvar"]["older_files"] = json!([{"file": "clinvar/S1_clinvar_cdna_check.tsv", "date": "2023-11-14 21:13 UTC", "step": "06", "result": "failed"}]);
     v["sections"]["clinvar"]["note"] = json!(
         "In part from an earlier run: clinvar/S1_clinvar_cdna_check.tsv (2023-11-14 21:13 UTC), step 06 was failed"
     );
@@ -1434,4 +1433,183 @@ fn a_finding_names_an_older_file_under_the_alias() {
     let got = ask(&v, "older-renamed");
     assert!(got.contains("clinvar/me_clinvar_cdna_check.tsv"), "{got}");
     assert!(!got.contains("Given-Name"), "{got}");
+}
+
+/// The files of an earlier run can hold any name the sample had, also one
+/// that no field of the summary tells: in any place of the file name, in a
+/// folder, in the words of a step. No tool's answer holds a part of it.
+#[test]
+fn no_answer_holds_an_earlier_name_of_the_sample() {
+    let mut v = summary(&[], &[]);
+    v["sections"]["clinvar"]["data"]["hits"] = json!([synthetic_hit(
+        "GENEA",
+        "chr10",
+        43_610_000,
+        ["C", "T"],
+        "het"
+    )]);
+    v["sections"]["clinvar"]["data"]["count"] = json!(1);
+    let result = "failed (exit 1)";
+    for (n, (name, file, step, result, want)) in [
+        (
+            "Given",
+            "indexcov/Given-indexcov.ped",
+            "16",
+            result,
+            "indexcov/*-indexcov.ped",
+        ),
+        (
+            "Given",
+            "cpsr/Given.cpsr.grch38.html",
+            "17",
+            result,
+            "cpsr/*.cpsr.*.html",
+        ),
+        (
+            "Given",
+            "vcf/Given.report.json",
+            "07",
+            result,
+            "vcf/*.report.json",
+        ),
+        (
+            "Given",
+            "pharmcat/Given_pharmcat.html",
+            "07",
+            result,
+            "pharmcat/*_pharmcat.html",
+        ),
+        (
+            "Given",
+            "clinvar/S1_Given_clinvar_hits.tsv",
+            "06",
+            result,
+            "a file of an earlier run in clinvar/",
+        ),
+        (
+            "Given",
+            "paralogs/S1_Given_copy_number.tsv",
+            "35",
+            result,
+            "paralogs/me_*_copy_number.tsv",
+        ),
+        (
+            "Given",
+            "clinvar/Given/S1_clinvar_hits.tsv",
+            "06",
+            result,
+            "a file of an earlier run in clinvar/",
+        ),
+        (
+            "Given",
+            "Given/S1_clinvar_hits.tsv",
+            "06",
+            result,
+            "a file of an earlier run (",
+        ),
+        (
+            "Zoë Núñez",
+            "indexcov/Zoë Núñez-indexcov.ped",
+            "16",
+            result,
+            "indexcov/*-indexcov.ped",
+        ),
+        (
+            "Zoë",
+            "clinvar/Zoë_clinvar_hits.tsv",
+            "06",
+            result,
+            "a file of an earlier run in clinvar/",
+        ),
+        (
+            "Given",
+            "clinvar/S1_clinvar_hits.tsv",
+            "06",
+            "failed: no Given.vcf",
+            "clinvar/me_clinvar_hits.tsv",
+        ),
+        (
+            "Given",
+            "clinvar/S1_clinvar_hits.tsv",
+            "Given",
+            result,
+            "step not known was failed (exit 1)",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let date = "2023-11-14 21:13 UTC";
+        let clinvar = &mut v["sections"]["clinvar"];
+        clinvar["older_files"] =
+            json!([{"file": file, "date": date, "step": step, "result": result}]);
+        clinvar["note"] = json!(format!(
+            "In part from an earlier run: {file} ({date}), step {step} was {result}"
+        ));
+        let g = genome(&format!("earlier-name-{n}"), &v, SHOWN);
+        let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+        let got = call(&s, "og_findings", json!({})).0;
+        assert!(got.contains("In part from an earlier run"), "{file}: {got}");
+        assert!(got.contains(want), "{file}: {got}");
+        for answer in [got, call(&s, "og_status", json!({})).0] {
+            for part in name.split(' ') {
+                assert!(!answer.contains(part), "{file}: {answer}");
+            }
+        }
+    }
+    // A note without a list this server can read names no file at all.
+    v["sections"]["clinvar"]["older_files"] = json!("clinvar/Given_clinvar_hits.tsv");
+    let g = genome("earlier-name-malformed", &v, SHOWN);
+    let got = call(
+        &server(&g, &[Kind::Act, Kind::Sensitive]),
+        "og_findings",
+        json!({}),
+    )
+    .0;
+    assert!(got.contains("a file of an earlier run"), "{got}");
+    assert!(!got.contains("Given"), "{got}");
+}
+
+/// "Evidence gaps" of a row names the file a source could not use, and the
+/// file holds the sample's name, or an earlier one where step 16's table is
+/// found by its ending. The answer keeps the source and the reason, and no
+/// file. A section's own file (`source`) is in no answer.
+#[test]
+fn an_evidence_gap_names_no_file_of_the_sample() {
+    let mut v = summary(&[], &[]);
+    add_secondary_finding(&mut v, "TRDN", "chr6:123500000 C>T", "het");
+    let notes = [
+        "HBA copy number (Given_hba_copy_number.tsv): the target was not assessed",
+        "Step 35 copy number (paralogs/Given_cn_dosage.tsv): expected output is missing",
+        "Measured X copy number (indexcov/Given-indexcov.ped): Given-indexcov.ped has no row for S1",
+        "Manta (manta/Given (old).vcf.gz): 2 malformed row(s) (Given). result unclear",
+        "SV/CN producer step 35 (logs/run_status.tsv): failed: no Given.bam",
+        "Given.vcf.gz is not indexed",
+    ];
+    let sf = &mut v["sections"]["clinical"]["data"]["acmg_sf"];
+    sf["clinvar_hits"] = json!([]);
+    sf["not_reported"] = json!([{
+        "gene": "TRDN", "variant": "chr6:123500000 C>T", "genotype": "het",
+        "clinical_assessment": {"version": 4, "outcome": "unclear", "witness": []},
+        "evidence_notes": notes
+    }]);
+    for section in v["sections"].as_object_mut().unwrap().values_mut() {
+        section["source"] = json!("pharmcat/Given_pharmcat.json");
+    }
+    let g = genome("evidence-gap", &v, SHOWN);
+    let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+    let got = call(&s, "og_findings", json!({})).0;
+    for want in [
+        "HBA copy number: the target was not assessed",
+        "Step 35 copy number: expected output is missing",
+        "Measured X copy number: its file could not be read in full",
+        "Manta: its file could not be read in full",
+        "SV/CN producer step 35: failed",
+        "an evidence file could not be used",
+    ] {
+        assert!(got.contains(want), "{want}: {got}");
+    }
+    for answer in [got, call(&s, "og_status", json!({})).0] {
+        assert!(!answer.contains("Given"), "{answer}");
+    }
 }

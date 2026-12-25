@@ -5249,6 +5249,29 @@ fn thiopurine_export_with(
     nudt15_phenotype: &str,
     annotations: &str,
 ) -> Built {
+    let dir = thiopurine_folder(
+        name,
+        nudt15_read,
+        (tpmt, tpmt_function),
+        (nudt15, nudt15_function),
+        nudt15_phenotype,
+        annotations,
+        |sections| sections,
+    );
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+/// The sample folder of [`thiopurine_export_with`], its sections changed by
+/// `change`.
+fn thiopurine_folder(
+    name: &str,
+    nudt15_read: bool,
+    (tpmt, tpmt_function): (&str, &str),
+    (nudt15, nudt15_function): (&str, &str),
+    nudt15_phenotype: &str,
+    annotations: &str,
+    change: impl Fn(String) -> String,
+) -> PathBuf {
     let status = |function: &str, read: bool| match (function, read) {
         ("Normal", true) => "normal",
         ("Normal", false) => "incomplete",
@@ -5271,7 +5294,7 @@ fn thiopurine_export_with(
             status(tpmt_function, true)
         ),
     );
-    let dir = folder(name, &sections);
+    let dir = folder(name, &change(sections));
     let call = if nudt15_read { r#""C/C""# } else { "null" };
     let report = format!(
         r#"{{"genes":{{
@@ -5283,7 +5306,7 @@ fn thiopurine_export_with(
         }}}}}}}}"#
     );
     std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
-    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    dir
 }
 
 #[test]
@@ -5370,6 +5393,94 @@ fn a_combined_recommendation_is_left_out_while_the_other_gene_is_incomplete() {
         "Synthetic joint recommendation for TPMT normal and NUDT15 normal."
     );
     assert!(get(tpmt, &["limitations"]).is_none(), "{tpmt:?}");
+}
+
+/// PharmCAT calls TPMT and NUDT15 normal, and pypgx calls NUDT15 *1/*3. The
+/// azathioprine recommendation under TPMT is for both genes, so it is not
+/// confirmed and names NUDT15. TPMT's own call and confidence stay, and so
+/// does a TPMT recommendation that does not depend on NUDT15.
+#[test]
+fn a_combined_recommendation_names_the_other_gene_the_callers_disagree_on() {
+    let normal = ("*1/*1", "Normal");
+    let joint = thiopurine_annotation("Synthetic joint text.", normal, normal);
+    // NUDT15 is listed, and the annotation gives it no implication: the
+    // recommendation does not apply to it.
+    let alone = r#"{"classification":"Strong","drugRecommendation":"Synthetic TPMT text.",
+        "implications":["TPMT: synthetic"],"phenotypes":{"TPMT":"Normal Metabolizer","NUDT15":"No Result"},
+        "genotypes":[{"diplotypes":[{"gene":"TPMT","label":"*1/*1"},{"gene":"NUDT15","label":"Unknown/Unknown"}]}]}"#;
+    let warning = "PharmCAT and pypgx (step 32) disagree on NUDT15: PharmCAT called *1/*1 (Normal Metabolizer), pypgx called *1/*3 (Intermediate Metabolizer).";
+    let conflict = r#""depth_check":{"status":"ok"},"comparison":{"conflicts":1,"one_tool_only":0,"concordant":0,
+        "conflict_genes":[{"gene":"NUDT15","pharmcat":"*1/*1","pypgx":"*1/*3"}]}"#;
+    let depth = r#""depth_check":{"status":"ok"}"#;
+    let export_of = |name: &str, rows: &str, change: &dyn Fn(String) -> String| {
+        let dir = thiopurine_folder(
+            name,
+            true,
+            normal,
+            normal,
+            "Normal Metabolizer",
+            rows,
+            change,
+        );
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let export = |name: &str, change: &dyn Fn(String) -> String| export_of(name, &joint, change);
+    let agreed = export("co-gene-agreed", &|s| s);
+    let before = fact(&agreed, "pgx", "TPMT")[0].clone();
+    let now = export("co-gene-now", &|s| s.replacen(depth, conflict, 1));
+    let earlier = export("co-gene-earlier", &|s| {
+        s.replacen(
+            r#""data":{"genes":["#,
+            &format!(r#""data":{{"warnings":["{warning}"],"genes":["#),
+            1,
+        )
+    });
+    for (what, b, said) in [
+        (
+            "now",
+            &now,
+            "Not confirmed: pypgx (step 32) called NUDT15 *1/*3, not PharmCAT's diplotype; confirm NUDT15 with a clinical test first. ",
+        ),
+        (
+            "earlier",
+            &earlier,
+            "Not confirmed: step 27 compared an earlier pypgx (step 32) call of NUDT15, which was not PharmCAT's diplotype; run step 27 again, and confirm NUDT15 with a clinical test first. ",
+        ),
+    ] {
+        let tpmt = fact(b, "pgx", "TPMT")[0];
+        let texts: Vec<&str> = arr(tpmt, "drug_guidance")
+            .iter()
+            .map(|g| st(g, &["recommendation"]))
+            .collect();
+        assert_eq!(texts, [format!("{said}Synthetic joint text.")], "{what}");
+        for key in ["value", "confidence", "summary"] {
+            assert_eq!(
+                get(tpmt, &[key]),
+                get(&before, &[key]),
+                "{what}: TPMT's own {key}"
+            );
+        }
+        let nudt15 = fact(b, "pgx", "NUDT15")[0];
+        assert_eq!(st(nudt15, &["confidence", "level"]), "medium", "{what}");
+        for g in arr(nudt15, "drug_guidance") {
+            assert!(
+                st(g, &["recommendation"]).starts_with(said),
+                "{what}: {g:?}"
+            );
+        }
+    }
+    let alone = export_of("co-gene-alone", alone, &|s| s.replacen(depth, conflict, 1));
+    let tpmt = fact(&alone, "pgx", "TPMT")[0];
+    let guidance = arr(tpmt, "drug_guidance");
+    assert_eq!(
+        st(&guidance[0], &["recommendation"]),
+        "Synthetic TPMT text."
+    );
+    assert!(!format!("{before:?}").contains("Not confirmed"), "control");
+    assert!(
+        !format!("{:?}", earlier.doc).contains("*1/*3"),
+        "an old diplotype is exported"
+    );
 }
 
 #[test]
@@ -6059,6 +6170,40 @@ fn a_disagreement_with_an_old_pypgx_call_still_lowers_the_fact() {
         let named = limited(&b, &file).iter().filter(|f| **f == c19).count();
         assert_eq!(named, limits, "{name}");
     }
+}
+
+/// Step 32 alone ran again after step 27: the comparison is gone, step 27's
+/// warning is not. The fact and its guidance stay not confirmed, and no pypgx
+/// diplotype of the earlier call is exported.
+#[test]
+fn a_disagreement_of_an_earlier_comparison_still_lowers_the_fact() {
+    let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *38/*38 (Normal Metabolizer), pypgx called *1/*2 (Intermediate Metabolizer).";
+    let sections = full_sections().replacen(
+        r#""data":{"genes":["#,
+        &format!(r#""data":{{"warnings":["{warning}"],"genes":["#),
+        1,
+    );
+    assert!(sections.contains(warning));
+    let (b, _) = run("disagree-earlier", &sections);
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    assert_eq!(st(c19, &["value", "diplotype"]), "*38/*38");
+    assert_eq!(st(c19, &["confidence", "level"]), "medium", "{c19:?}");
+    let said = "step 27 compared an earlier pypgx (step 32) call of CYP2C19";
+    assert!(st(c19, &["confidence", "basis"]).contains(said), "{c19:?}");
+    let first = arr(c19, "limitations").first();
+    assert!(
+        matches!(first, Some(Value::Str(t)) if t.contains(said) && t.contains("not confirmed") && t.contains("Run step 27 again")),
+        "{first:?}"
+    );
+    let guidance = arr(c19, "drug_guidance");
+    assert!(!guidance.is_empty(), "{c19:?}");
+    for g in guidance {
+        assert!(
+            st(g, &["recommendation"]).starts_with(&format!("Not confirmed: {said}")),
+            "{g:?}"
+        );
+    }
+    assert!(!format!("{c19:?}").contains("*1/*2"), "{c19:?}");
 }
 
 const OLD_REPORT: &str = "the PharmCAT report (step 07) is from an earlier run";

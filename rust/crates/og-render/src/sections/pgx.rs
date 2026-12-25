@@ -2,6 +2,7 @@
 //! (step 27), and pypgx (step 32) with Cyrius (step 21) and step 36's
 //! CYP2D6 verdict, which both reports show in one section (`cyp2d6`).
 
+use og_summary::pgx_disagreement::shown_warning;
 use pycompat::json::Value;
 use pycompat::text::{lower, slice, upper};
 
@@ -293,7 +294,10 @@ pub fn cpic_text(s: &Summary) -> Result<Vec<String>, Malformed> {
             ));
         }
         for warn in items(Some(sec.need("warnings")?), "sections.cpic.data.warnings")? {
-            w.push(format!("  WARNING: {}", py(warn)?));
+            w.push(format!(
+                "  WARNING: {}",
+                shown_warning(s.root(), &py(warn)?)
+            ));
         }
         w.push(format!("  Drugs per gene: {}", cpic_file(s, &sec)?));
         w.push(format!("  {CPIC_NOTE}"));
@@ -388,7 +392,7 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
             for warning in warnings {
                 body.push(Line::Warn(format!(
                     "WARNING: {}",
-                    text_of(warning, "a CPIC warning")?
+                    shown_warning(s.root(), &text_of(warning, "a CPIC warning")?)
                 )));
             }
             body.push(Line::Para(format!(
@@ -983,6 +987,39 @@ mod tests {
             "PharmCAT vs pypgx conflicts",
             Inline::Text(want.into())
         )));
+    }
+
+    /// A disagreement whose comparison is not the current one: both reports
+    /// say so before step 27's warning.
+    #[test]
+    fn both_reports_say_when_a_disagreement_is_from_an_earlier_comparison() {
+        let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: pypgx called *1/*2.";
+        for (rows, earlier) in [(r#"{"gene":"CYP2C19","pypgx":"*1/*2"}"#, false), ("", true)] {
+            let summary = Summary::parse(&format!(
+                r#"{{"sample":"S","sections":{{
+                    "cpic":{{"title":"CPIC","step":"27","state":"ok","source":"cpic/S_phenotypes.tsv",
+                        "data":{{"genes":[],"parse_failed":false,"non_normal":0,"not_called":0,"warnings":["{warning}"]}}}},
+                    "pypgx":{{"state":"ok","data":{{"comparison":{{"conflict_genes":[{rows}]}}}}}}}}}}"#
+            ))
+            .unwrap();
+            let want = if earlier {
+                format!(
+                    "WARNING: {}: {warning}",
+                    og_summary::pgx_disagreement::EARLIER
+                )
+            } else {
+                format!("WARNING: {warning}")
+            };
+            let lines = cpic_text(&summary).unwrap();
+            assert!(lines.contains(&format!("  {want}")), "{lines:?}");
+            let cards = cpic_html(&summary).unwrap().cards;
+            assert!(
+                cards
+                    .iter()
+                    .any(|c| c.body.contains(&Line::Warn(want.clone()))),
+                "{want}"
+            );
+        }
     }
 
     #[test]

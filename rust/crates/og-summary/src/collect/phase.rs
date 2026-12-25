@@ -196,6 +196,42 @@ impl Decision {
     }
 }
 
+/// The reasons of [`Evidence::gap`] that name nothing of the sample.
+const PUBLIC_REASONS: [&str; 11] = [
+    "expected output is missing",
+    "expected VCF is missing",
+    "expected calls are missing",
+    "expected table is missing",
+    "calls and summary are missing",
+    "the expected target has no result",
+    "an expected target is missing",
+    "the target is missing",
+    "the target was not assessed",
+    "the producer has no usable output",
+    "the expected sources are unknown",
+];
+
+/// One of a row's `evidence_notes` for a reader who must not see the sample's
+/// name. The file a note names holds that name or an earlier one, and a
+/// reader's error can repeat it. So the source stays, the file goes, and a
+/// reason that is not one of the known ones is told in general words.
+pub(super) fn public_note(note: &str) -> String {
+    if note == SINGLE_HOM_NOTE {
+        return note.to_owned();
+    }
+    let Some((source, rest)) = note.split_once(" (") else {
+        return "an evidence file could not be used".to_owned();
+    };
+    let reason = rest.rsplit_once("): ").map_or("", |(_, reason)| reason);
+    let known = PUBLIC_REASONS.contains(&reason);
+    let step = source.starts_with("SV/CN producer step ");
+    match reason {
+        r if known => format!("{source}: {r}"),
+        r if step => format!("{source}: {}", super::older::public_result(r)),
+        _ => format!("{source}: its file could not be read in full"),
+    }
+}
+
 pub(super) struct Assessment {
     pub rows: Vec<Row>,
 }
