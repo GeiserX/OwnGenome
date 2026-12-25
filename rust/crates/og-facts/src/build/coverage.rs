@@ -3,10 +3,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use og_summary::callability::{CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases};
 use pycompat::json::Value;
 
+use super::structural::paraphase_counted;
 use super::{
-    ACMG_SF, Ctx, get, has_older, list, mean_depth, number, obj, old_report, put, s, section, text,
+    ACMG_SF, Ctx, get, has_older, int, list, mean_depth, number, obj, old_report, put, s, section,
+    text,
 };
 use crate::rules::{MAX_TEXT, clean_text, gene_ok};
+use og_summary::collect::group_c::t1k_quality;
 use og_summary::secondary_findings;
 
 /// One coverage row.
@@ -54,8 +57,7 @@ fn caller_result_left_out(e: &Value) -> bool {
 }
 
 /// What an owned gene's own caller left for this run, and what it found or
-/// why it found nothing, when the summary holds it: pypgx's copy-number call
-/// (step 32) and the KIV-2 count of LPA (step 46). The section's word wins
+/// why it found nothing, when the summary holds it. The section's word wins
 /// over a saved `ran`: a summary of an older version writes that for a table
 /// with no result for the gene too.
 fn caller_result(summary: &Value, e: &Value) -> (OwnerStatus, Option<String>) {
@@ -64,15 +66,147 @@ fn caller_result(summary: &Value, e: &Value) -> (OwnerStatus, Option<String>) {
     if !matches!(status, OwnerStatus::Ran | OwnerStatus::NoCall) {
         return (status, None);
     }
-    let found = match text(e, &["owner"]) {
-        Some("pypgx") => section(summary, "pypgx").map(|p| pypgx_result(p, gene, status)),
-        Some("cn_loci:LPA_KIV2") => section(summary, "lpa").map(kiv2_result),
+    let owner = text(e, &["owner"]).unwrap_or_default();
+    let step35 = section(summary, "parascopy");
+    let found = match owner {
+        "pypgx" => section(summary, "pypgx").map(|p| pypgx_result(p, gene, status).map(Some)),
+        "cn_loci:LPA_KIV2" => section(summary, "lpa").map(|l| kiv2_result(l).map(Some)),
+        "parascopy" => match step35.map(|p| parascopy_result(p, gene)) {
+            Some(Err(Unreadable)) => return (OwnerStatus::Unknown, None),
+            found => found.and_then(Result::ok),
+        },
+        "cn_loci:HBA" => step35.and_then(|p| get(p, &["hba"])).map(count_result),
+        "cn_loci:CYP21A2" => step35.and_then(|p| get(p, &["cyp21a2"])).map(count_result),
+        "cn_loci:HP" | "cn_loci:CCL3L1" | "cn_loci:LCE3BC" => step35
+            .and_then(|p| {
+                let locus = owner.trim_start_matches("cn_loci:");
+                list(p, &["dosage"])
+                    .iter()
+                    .find(|r| text(r, &["locus"]) == Some(locus))
+            })
+            .map(count_result),
+        "cn_loci:RHD" => section(summary, "bloodtype").map(rhd_result),
+        "hla" => section(summary, "hla").map(|h| hla_result(h, gene)),
         _ => None,
     };
     match found {
+        None if status == OwnerStatus::NoCall && paraphase_counted(summary, gene) => {
+            (status, Some(PARAPHASE_COUNTED.to_owned()))
+        }
         None => (status, None),
-        Some(Ok(found)) => (status, Some(found)),
+        Some(Ok(found)) => (status, found),
+        // The other caller's count is a finding or a limit of its own in this
+        // file: the note must not read as if nothing counted the gene.
+        Some(Err(why)) if paraphase_counted(summary, gene) => (
+            OwnerStatus::NoCall,
+            Some(format!("{why}; {PARAPHASE_COUNTED}")),
+        ),
         Some(Err(why)) => (OwnerStatus::NoCall, Some(why)),
+    }
+}
+
+const PARAPHASE_COUNTED: &str = "Paraphase (step 35b) has a count of its own";
+
+/// A table of step 35 that is there but holds no readable count.
+struct Unreadable;
+
+/// A caller's result: `Ok` with what the note adds, `Err` with why there is
+/// none.
+type Found = Result<Option<String>, String>;
+
+/// Parascopy's copy number at a gene's locus: SMN1 and SMN2 each by its own
+/// count at exon 7, every other gene by the count over its locus. An error
+/// for a table that cannot be read.
+fn parascopy_result(p: &Value, gene: &str) -> Result<Found, Unreadable> {
+    let smn = match gene {
+        "SMN1" => Some("smn1"),
+        "SMN2" => Some("smn2"),
+        _ => None,
+    };
+    if let Some(key) = smn {
+        if int(get(p, &[key, "cn"])).is_some() {
+            return Ok(Ok(None));
+        }
+        let filter = text(p, &["agcn_filter"]).unwrap_or_default();
+        return Ok(Err(match filter.strip_prefix("not assessed: ") {
+            Some(why) => why.to_owned(),
+            None => format!(
+                "no copy number of its own at exon 7: {}",
+                text(p, &[key, "text"]).unwrap_or("not resolved")
+            ),
+        }));
+    }
+    let Some(locus) = list(p, &["loci"]).iter().find(|l| {
+        text(l, &["genes"]).is_some_and(|genes| genes.split(',').any(|g| g.trim() == gene))
+    }) else {
+        return Ok(Err("its table holds no result for this gene".to_owned()));
+    };
+    Ok(match text(locus, &["status"]) {
+        Some("called") => Ok((get(locus, &["partly_called"]) == Some(&Value::Bool(true)))
+            .then(|| "only a part of the gene's regions was called".to_owned())),
+        Some("unreadable") => return Err(Unreadable),
+        Some("not assessed") => Err(without_status(text(locus, &["text"]).unwrap_or_default())),
+        _ => {
+            Err("no region with a whole copy number, filter PASS and quality 20 or more".to_owned())
+        }
+    })
+}
+
+/// A message without the status word it opens with, which the note has said.
+fn without_status(message: &str) -> String {
+    message
+        .strip_prefix("not assessed: ")
+        .unwrap_or(message)
+        .to_owned()
+}
+
+/// A count of step 35's depth engine: the HBA and CYP21A2 tables and one row
+/// of the gene-dosage table.
+fn count_result(t: &Value) -> Found {
+    if text(t, &["status"]) == Some("called") {
+        return Ok(None);
+    }
+    let said = |key: &str| text(t, &[key]).filter(|v| !matches!(*v, "" | "."));
+    Err(match (said("message"), said("reason")) {
+        (Some(message), _) => without_status(message),
+        (None, Some(reason)) => reason.replace('_', " "),
+        (None, None) => "not assessed".to_owned(),
+    })
+}
+
+/// Step 41's RhD type.
+fn rhd_result(blood: &Value) -> Found {
+    let row = list(blood, &["systems"])
+        .iter()
+        .find(|r| text(r, &["system"]) == Some("RhD"));
+    let Some(row) = row else {
+        return Err("its table holds no RhD type".to_owned());
+    };
+    match text(row, &["phenotype"]).unwrap_or(".") {
+        word @ ("." | "not determined" | "not assessed") => Err(format!(
+            "RhD {}{}",
+            if word == "." { "not determined" } else { word },
+            text(row, &["note"]).map_or_else(String::new, |n| format!(" ({n})"))
+        )),
+        _ => Ok(None),
+    }
+}
+
+/// T1K's typing of an HLA gene. Many people do not carry HLA-DRB3 or
+/// HLA-DRB4, and the table cannot tell that from too few reads.
+fn hla_result(hla: &Value, gene: &str) -> Found {
+    const ABSENT: &str = "the gene may be absent in this person, which is common";
+    let locus = list(hla, &["loci"]).iter().find(|l| {
+        let name = |g: &str| g.trim_start_matches("HLA-").to_owned();
+        text(l, &["gene"]).map(name) == Some(name(gene))
+    });
+    let typed = |q: &Value| matches!(q, Value::Str(q) if t1k_quality(q) > 0.0);
+    match locus.map(|l| (list(l, &["alleles"]), list(l, &["quality"]))) {
+        Some((_, quality)) if quality.iter().any(typed) => Ok(None),
+        Some((alleles, _)) if !alleles.is_empty() => {
+            Err(format!("T1K has only candidates of quality 0; {ABSENT}"))
+        }
+        _ => Err(format!("T1K typed no allele; {ABSENT}")),
     }
 }
 
@@ -167,6 +301,8 @@ fn dedicated_caller_note(summary: &Value, facts: &[Value], e: &Value) -> Option<
     let found: String = found.chars().take(MAX_TEXT / 4).collect();
     let found = if found.is_empty() {
         found
+    } else if suffix.contains(": ") {
+        format!("; {found}")
     } else {
         format!(": {found}")
     };
@@ -427,7 +563,12 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let read_row = |gene: &str, panel: &str, e: &Value| {
-        let (status, _) = caller_result(summary, e);
+        // A count of Paraphase stands for the gene as its own caller's does.
+        let status = if paraphase_counted(summary, gene) {
+            OwnerStatus::Ran
+        } else {
+            caller_result(summary, e).0
+        };
         callability_row(gene, panel, e, status, min_share, on_exons)
     };
     let screen_row = |gene: &str, panel: &str| -> Value {

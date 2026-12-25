@@ -986,6 +986,26 @@ pub fn bloodtype(c: &Ctx<'_>) -> Out {
     Ok(Some((p, v)))
 }
 
+/// Whether step 41's table has an RhD type.
+pub fn rhd_determined(path: &str) -> Result<bool, String> {
+    let t = table(path, false)?;
+    if !t.first_has(&["system", "phenotype"]) {
+        return Err(format!(
+            "{} has no system and phenotype columns, or no row",
+            base(path)
+        ));
+    }
+    Ok(t.rows
+        .iter()
+        .filter(|r| r.get("system").flatten() == Some("RhD"))
+        .any(|r| {
+            !matches!(
+                or_dot(r, "phenotype").as_str(),
+                "." | "not determined" | "not assessed"
+            )
+        }))
+}
+
 // --- step 43 --------------------------------------------------------------------
 
 fn all_digits(x: &str) -> bool {
