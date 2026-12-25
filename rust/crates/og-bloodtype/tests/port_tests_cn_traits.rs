@@ -781,6 +781,14 @@ fn s04_rhd_from_depth() {
         "not determined",
     );
     c.eq(
+        "flanks just under 10x never read as 10x",
+        has(
+            &run(&[], &rhd_ex(2.0, 9.97, &[])).note("RhD"),
+            "too few reads beside RHD (9.9x) for a copy number (at least 10x)",
+        ),
+        true,
+    );
+    c.eq(
         "near a boundary (1.45 copies): confidence low",
         run(&[], &rhd(1.45)).cf("RhD").as_str(),
         "low",

@@ -167,6 +167,13 @@ fn number(v: Option<&str>) -> Option<f64> {
     v.and_then(crate::float).filter(|x| !x.is_nan())
 }
 
+/// A mean depth over the VNTR as shown: one just under 50x or 100x never
+/// reads as 50 or 100, where the next sensitivity band begins.
+fn depth_text(mean: f64, prec: usize) -> String {
+    let limit = if mean < 50.0 { 50.0 } else { 100.0 };
+    pycompat::fmt::fixed_below(mean, prec, limit)
+}
+
 /// The sentence on VNtyper's sensitivity at the sample's mean depth.
 fn sensitivity_line(mean: Option<f64>) -> Result<String, Error> {
     let Some(mean) = mean else {
@@ -187,7 +194,7 @@ fn sensitivity_line(mean: Option<f64>) -> Result<String, Error> {
     };
     Ok(format!(
         "Mean depth over the MUC1 VNTR: {}x. At that depth ({band}) VNtyper found the known variant in {hit} of {runs} runs ({}%), in {SENSITIVITY_SOURCE}.",
-        crate::fixed(mean, 0),
+        depth_text(mean, 0),
         crate::fixed(100.0 * f64::from(hit) / f64::from(runs), 0)
     ))
 }
@@ -263,7 +270,7 @@ pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Er
     out.set("sensitivity", sensitivity_line(mean)?);
     out.set(
         "vntr_mean_depth",
-        mean.map_or(".".into(), |m| crate::fixed(m, 2)),
+        mean.map_or(".".into(), |m| depth_text(m, 2)),
     );
     out.set(
         "vntr_uncovered_pct",
@@ -370,7 +377,7 @@ pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Er
         return Ok(out);
     }
     let depth = mean.map_or("no measured depth".into(), |m| {
-        format!("{}x", crate::fixed(m, 0))
+        format!("{}x", depth_text(m, 0))
     });
     Ok(out.not_assessed(format!(
         "VNtyper calls no frameshift, but its coverage check is {qc} ({depth} over the VNTR, 50x is its floor on GRCh38), so a frameshift cannot be ruled out."
@@ -609,11 +616,22 @@ mod tests {
                 .unwrap()
                 .starts_with("Mean depth over the MUC1 VNTR: 48x.")
         );
-        assert!(
-            sensitivity_line(Some(49.5))
-                .unwrap()
-                .starts_with("Mean depth over the MUC1 VNTR: 50x.")
-        );
+        // Under a band's limit the depth never reads as the limit.
+        for (mean, says) in [
+            (49.5, "49x. At that depth (below 50x)"),
+            (49.996, "49x. At that depth (below 50x)"),
+            (50.4, "50x. At that depth (between 50x and 100x)"),
+            (99.7, "99x. At that depth (between 50x and 100x)"),
+        ] {
+            let line = sensitivity_line(Some(mean)).unwrap();
+            assert!(
+                line.starts_with(&format!("Mean depth over the MUC1 VNTR: {says}")),
+                "{line}"
+            );
+        }
+        assert_eq!(depth_text(49.996, 2), "49.99");
+        assert_eq!(depth_text(99.996, 2), "99.99");
+        assert_eq!(depth_text(100.0, 2), "100.00");
         assert!(
             sensitivity_line(Some(10.0))
                 .unwrap()

@@ -5,7 +5,7 @@
 //! of the assay. BAM depth describes coverage and does not supply a genotype.
 
 use crate::Error;
-use crate::genotypes::{Genotyped, Site, Status};
+use crate::genotypes::{Genotyped, MIN_DEPTH, Site, Status};
 use crate::markers::Regions;
 use og_cn::catalog::{CallRule, Locus};
 use og_cn::engine::{self, AssessError, Means, Reason, Sex};
@@ -1759,7 +1759,7 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
                 "RhD",
                 format!(
                     "too few reads beside RHD ({}x) for a copy number (at least {}x)",
-                    fixed(*f, 1),
+                    pycompat::fmt::fixed_below(*f, 1, row.depth().min_control),
                     min_flank(row)
                 ),
             ));
@@ -2230,7 +2230,7 @@ pub fn evidence_rows(
             r.alt.clone(),
             s.status.as_str().to_owned(),
             dot(s.n.map(|n| n.to_string())),
-            dot(s.depth.map(|d| fixed(d, 1))),
+            dot(s.depth.map(|d| pycompat::fmt::fixed_below(d, 1, MIN_DEPTH))),
             join_parts([s.note.as_str(), s.weak.as_str()]),
         ]);
     }

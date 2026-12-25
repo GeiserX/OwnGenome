@@ -11,6 +11,7 @@
 use crate::catalog::Locus;
 use crate::engine::{Block, Reason, Status};
 use crate::{d, f2, fixed};
+use pycompat::fmt::fixed_below;
 
 /// The rows of a step table and its one stdout line.
 pub type Table = (Vec<(String, String)>, String);
@@ -118,6 +119,15 @@ fn hba(row: &Locus, b: &Block) -> Table {
     };
     let (left, right) = (depth("flank_left"), depth("flank_right"));
     let one = |x: Option<f64>| x.map_or_else(|| ".".to_owned(), |v| fixed(v, 1));
+    // A flank just under the floor never reads as the floor.
+    let min = row.depth().min_control;
+    let flank = |x: Option<f64>| x.map_or_else(|| ".".to_owned(), |v| fixed_below(v, 1, min));
+    let flank2 = |x: Option<f64>| match x {
+        Some(v) if v < min && pycompat::fmt::round(v, 2).is_ok_and(|r| r >= min) => {
+            fixed_below(v, 2, min)
+        }
+        _ => r2(x),
+    };
     let share = b.mapq0_share;
     let est = b.estimate;
     let (status, genes, message) = match (b.status, b.reason) {
@@ -127,9 +137,9 @@ fn hba(row: &Locus, b: &Block) -> Table {
             ".".into(),
             format!(
                 "not assessed: flank depth under {}x ({}x and {}x), too low to compare",
-                pycompat::fmt::general(row.depth().min_control, 6),
-                one(left),
-                one(right)
+                pycompat::fmt::general(min, 6),
+                flank(left),
+                flank(right)
             ),
         ),
         (_, Some(Reason::ControlsDisagree)) => (
@@ -170,8 +180,8 @@ fn hba(row: &Locus, b: &Block) -> Table {
         f2(est),
         r2(depth("HBA2")),
         r2(depth("HBA1")),
-        r2(left),
-        r2(right),
+        flank2(left),
+        flank2(right),
         share.map_or_else(|| ".".to_owned(), |s| fixed(s, 3)),
         message,
     ];
@@ -206,8 +216,11 @@ fn lpa(row: &Locus, b: &Block) -> Table {
         let k = b.target_depth;
         let f = b.control_depth;
         let one = |x: Option<f64>| x.map_or_else(|| ".".to_owned(), |v| fixed(v, 1));
+        // A depth just under the floor never reads as the floor.
+        let min = row.depth().min_control;
+        let flank = |prec| f.map_or_else(|| ".".to_owned(), |v| fixed_below(v, prec, min));
         kd = f2(k);
-        fd = f2(f);
+        fd = flank(2);
         sh = b
             .mapq0_share
             .map_or_else(|| ".".to_owned(), |s| fixed(s, 3));
@@ -257,8 +270,8 @@ fn lpa(row: &Locus, b: &Block) -> Table {
                 status = "too little depth".into();
                 format!(
                     "too little depth: {}x over the single-copy LPA exons, under the {}x the count needs",
-                    one(f),
-                    pycompat::fmt::general(row.depth().min_control, 6)
+                    flank(1),
+                    pycompat::fmt::general(min, 6)
                 )
             }
             (_, Some(Reason::LowMapq0Share)) => format!(
@@ -307,7 +320,7 @@ fn psv_message(row: &Locus, b: &Block) -> String {
         let min = row.depth().mapq0_min.unwrap_or(f64::NAN);
         return format!(
             "not assessed: the BAM has few or no multi-mapping reads here (reads of mapping quality 0 make up {}% of the depth over {}, under {}%), a possible sign of an aligner that leaves out the reads that fit both copies (as novoalign does by default); the module total may then come out low and read as a deletion; realign with minimap2 (step 02) or BWA-MEM",
-            fixed(100.0 * share, 1),
+            fixed_below(100.0 * share, 1, 100.0 * min),
             targets.join(" and "),
             pycompat::fmt::general(100.0 * min, 6)
         );
@@ -497,6 +510,45 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// A depth or share just under the floor that stopped the call never
+    /// reads as the floor itself.
+    #[test]
+    fn a_value_just_under_its_floor_does_not_read_as_the_floor() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin/cn_loci.tsv");
+        let c = Catalog::load(path).expect("bin/cn_loci.tsv loads");
+        let mut b = Block::empty();
+        b.status = Status::NotAssessed;
+        b.reason = Some(Reason::LowControlDepth);
+        b.control_depth = Some(9.996);
+        let (rows, line) = table(&c.loci["LPA_KIV2"], &b);
+        assert!(
+            get(&rows, "message").starts_with("too little depth: 9.9x over")
+                && get(&rows, "message").contains("under the 10x"),
+            "{rows:?}"
+        );
+        assert_eq!(get(&rows, "flank_depth"), "9.99");
+        assert!(line.contains("single-copy exons 9.99x"), "{line}");
+
+        b.depths.insert("flank_left".to_owned(), 7.996);
+        b.depths.insert("flank_right".to_owned(), 8.0);
+        let (rows, _) = table(&c.loci["HBA"], &b);
+        assert_eq!(
+            get(&rows, "message"),
+            "not assessed: flank depth under 8x (7.9x and 8.0x), too low to compare"
+        );
+        assert_eq!(get(&rows, "flank_left_depth"), "7.99");
+        assert_eq!(get(&rows, "flank_right_depth"), "8.0");
+
+        b.reason = Some(Reason::LowMapq0Share);
+        b.mapq0_share = Some(0.0197);
+        let (rows, _) = table(&c.loci["CYP21A2"], &b);
+        assert!(
+            get(&rows, "message").contains("make up 1.9% of the depth")
+                && get(&rows, "message").contains("under 2%"),
+            "{rows:?}"
+        );
     }
 
     /// The column names and order of the table stay as they were.
