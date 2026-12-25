@@ -461,7 +461,7 @@ fn need_og(r: &Run, what: &str, out: &mut dyn Write) -> bool {
 
 // --- --cyrius -----------------------------------------------------------------------
 
-/// install_cyrius: Cyrius CYRIUS_VERSION in tools/cyrius-<v>, installed by
+/// install_cyrius: Cyrius CYRIUS_VERSION in `tools/cyrius-<v>`, installed by
 /// pip in PYTHON_IMAGE from scripts/cyrius-constraints.txt, hash-locked;
 /// INSTALLED names the image and the lock file's sha256.
 pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -530,7 +530,7 @@ pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// install_parascopy_data: Parascopy's GRCh38 homology table and the model
 /// parameters of 1000 Genomes populations (step 35), two Zenodo archives
 /// each checked against its md5 ([`PARASCOPY_FILES`]), unpacked by the
-/// host's tar into reference/parascopy-<v>, moved into place once whole.
+/// host's tar into `reference/parascopy-<v>`, moved into place once whole.
 pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     parascopy_data_with(r, &PARASCOPY_FILES, out, err)
 }
@@ -1314,7 +1314,7 @@ pub fn panel_regions(loci: &[String]) -> String {
 }
 
 /// install_locityper_data: Locityper's database for step 53 in
-/// reference/locityper-<panel> (LOCITYPER_DATA): jellyfish's k-mer counts
+/// `reference/locityper-<panel>` (LOCITYPER_DATA): jellyfish's k-mer counts
 /// of the reference (counts.jf, counts.stamp), the HPRC panel over the loci
 /// read by tabix over https through its pinned .tbi (kept in the downloads
 /// folder by the regions), `locityper target` and `augment` into db/, the
