@@ -30,6 +30,44 @@ use super::hmm::{Fb, Stats};
 /// `tests/anc_paint_split.rs` as the larger group on 7% of the sites.
 pub const LAMBDA: f64 = 0.2;
 
+/// Pre-sorted per-group reference subsets for one chromosome panel.
+///
+/// The subsets depend only on the panel's haplotypes, never on the target, so
+/// [`super::paint`] builds one plan per chromosome and reuses it across every
+/// target haplotype.
+#[derive(Debug, Clone)]
+pub struct SplitPlan {
+    groups: Vec<GroupSubsets>,
+}
+
+#[derive(Debug, Clone)]
+struct GroupSubsets {
+    total: usize,
+    subsets: Vec<Vec<usize>>,
+}
+
+impl SplitPlan {
+    pub fn new(panel: &RefPanel) -> SplitPlan {
+        let na = panel.groups();
+        let group = panel.group_all();
+        let smallest = panel.sizes().iter().copied().min().unwrap_or(1).max(1);
+        let mut groups = Vec::with_capacity(na);
+        for a in 0..na {
+            let mut all: Vec<usize> = (0..panel.haplotypes()).filter(|&h| group[h] == a).collect();
+            content_order(panel, &mut all);
+            let k = (all.len() / smallest).max(1);
+            let subsets = (0..k)
+                .map(|j| all.iter().skip(j).step_by(k).copied().collect())
+                .collect();
+            groups.push(GroupSubsets {
+                total: all.len(),
+                subsets,
+            });
+        }
+        SplitPlan { groups }
+    }
+}
+
 /// Site by site, the local evidence of each group: `ell[m * A + a]`.
 ///
 /// Every group's evidence is measured on panels of about one size, the
@@ -54,21 +92,29 @@ pub const LAMBDA: f64 = 0.2;
 /// people of the larger group 1|0 in place of 0|1 turned every call of a
 /// test genome from one group to the other.
 pub fn local_evidence(panel: &RefPanel, cm: &[f64], target: &Bits, params: &Params) -> Vec<f64> {
+    let plan = SplitPlan::new(panel);
+    local_evidence_with_plan(panel, &plan, cm, target, params)
+}
+
+/// Like [`local_evidence`], reusing a chromosome's pre-computed [`SplitPlan`].
+pub fn local_evidence_with_plan(
+    panel: &RefPanel,
+    plan: &SplitPlan,
+    cm: &[f64],
+    target: &Bits,
+    params: &Params,
+) -> Vec<f64> {
     let sites = panel.sites();
     let na = panel.groups();
-    let group = panel.group_all();
-    let smallest = panel.sizes().iter().copied().min().unwrap_or(1).max(1);
+    assert_eq!(plan.groups.len(), na, "SplitPlan group count mismatch");
     let x: Vec<u8> = (0..sites).map(|m| target.get(m)).collect();
     let mut ell = vec![0.0f64; sites * na];
     let mut part = vec![0.0f64; sites];
-    for a in 0..na {
-        let mut all: Vec<usize> = (0..panel.haplotypes()).filter(|&h| group[h] == a).collect();
-        content_order(panel, &mut all);
-        let k = (all.len() / smallest).max(1);
-        for j in 0..k {
-            let idx: Vec<usize> = all.iter().skip(j).step_by(k).copied().collect();
-            let rho = params.rho[a] * all.len() as f64 / idx.len() as f64;
-            copying_evidence(panel, cm, &x, &idx, rho, params.epsilon, &mut part);
+    for (a, group_plan) in plan.groups.iter().enumerate() {
+        let k = group_plan.subsets.len();
+        for idx in &group_plan.subsets {
+            let rho = params.rho[a] * group_plan.total as f64 / idx.len() as f64;
+            copying_evidence(panel, cm, &x, idx, rho, params.epsilon, &mut part);
             for m in 0..sites {
                 ell[m * na + a] += part[m];
             }
@@ -109,6 +155,7 @@ fn copying_evidence(
 ) {
     let sites = panel.sites();
     let n = idx.len() as f64;
+    let emit = [eps, 1.0 - eps];
     let mut alpha = vec![0.0f64; idx.len()];
     out.iter_mut().for_each(|v| *v = 0.0);
     for backward in [false, true] {
@@ -124,15 +171,15 @@ fn copying_evidence(
                 };
                 -(-rho * d / 100.0).exp_m1()
             };
+            let stay = 1.0 - pr;
+            let jump = pr / n;
             let row = panel.row(m);
+            let xm = x[m];
             let mut c = 0.0;
             for (i, &h) in idx.iter().enumerate() {
-                let e = if ((row[h / 64] >> (h % 64)) & 1) as u8 == x[m] {
-                    1.0 - eps
-                } else {
-                    eps
-                };
-                let v = e * ((1.0 - pr) * alpha[i] + pr / n);
+                let allele = ((row[h / 64] >> (h % 64)) & 1) as u8;
+                let e = emit[usize::from(allele == xm)];
+                let v = e * (stay * alpha[i] + jump);
                 alpha[i] = v;
                 c += v;
             }
@@ -443,6 +490,97 @@ mod tests {
                 evidence[site * 2 + 1],
                 mean,
             );
+        }
+    }
+
+    #[test]
+    fn hoisted_split_plan_is_bit_identical_to_unhoisted_reference() {
+        // Independent unhoisted baseline matching the pre-optimization loop
+        // (branching `if ... { 1.0 - eps } else { eps }`, per-call sort, and
+        // inline `(1.0 - pr) * alpha[i] + pr / n`).
+        fn unhoisted_baseline(
+            panel: &RefPanel,
+            cm: &[f64],
+            target: &Bits,
+            params: &Params,
+        ) -> Vec<f64> {
+            let sites = panel.sites();
+            let na = panel.groups();
+            let group = panel.group_all();
+            let smallest = panel.sizes().iter().copied().min().unwrap_or(1).max(1);
+            let x: Vec<u8> = (0..sites).map(|m| target.get(m)).collect();
+            let mut ell = vec![0.0f64; sites * na];
+            let mut part = vec![0.0f64; sites];
+            for a in 0..na {
+                let mut all: Vec<usize> =
+                    (0..panel.haplotypes()).filter(|&h| group[h] == a).collect();
+                content_order(panel, &mut all);
+                let k = (all.len() / smallest).max(1);
+                for j in 0..k {
+                    let idx: Vec<usize> = all.iter().skip(j).step_by(k).copied().collect();
+                    let rho = params.rho[a] * all.len() as f64 / idx.len() as f64;
+                    let n = idx.len() as f64;
+                    let mut alpha = vec![0.0f64; idx.len()];
+                    part.fill(0.0);
+                    for backward in [false, true] {
+                        for step in 0..sites {
+                            let m = if backward { sites - 1 - step } else { step };
+                            let pr = if step == 0 {
+                                1.0
+                            } else {
+                                let d = if backward {
+                                    cm[m + 1] - cm[m]
+                                } else {
+                                    cm[m] - cm[m - 1]
+                                };
+                                -(-rho * d / 100.0).exp_m1()
+                            };
+                            let row = panel.row(m);
+                            let mut c = 0.0;
+                            for (i, &h) in idx.iter().enumerate() {
+                                let e = if ((row[h / 64] >> (h % 64)) & 1) as u8 == x[m] {
+                                    1.0 - params.epsilon
+                                } else {
+                                    params.epsilon
+                                };
+                                let v = e * ((1.0 - pr) * alpha[i] + pr / n);
+                                alpha[i] = v;
+                                c += v;
+                            }
+                            let inv = 1.0 / c;
+                            alpha.iter_mut().for_each(|v| *v *= inv);
+                            part[m] += 0.5 * c.ln();
+                        }
+                    }
+                    for m in 0..sites {
+                        ell[m * na + a] += part[m];
+                    }
+                }
+                for m in 0..sites {
+                    ell[m * na + a] /= k as f64;
+                }
+            }
+            ell
+        }
+
+        let mut panel = RefPanel::new(vec![0, 0, 1, 1, 1, 1, 1], 2).unwrap();
+        for row in [0b001_0101, 0b111_0010, 0b011_1010, 0b110_0101, 0b100_0011] {
+            panel.push_site(&[row]);
+        }
+        let params = Params {
+            mu: vec![0.4, 0.6],
+            generations: 35.0,
+            epsilon: 0.07,
+            rho: vec![40.0, 90.0],
+        };
+        let plan = SplitPlan::new(&panel);
+        for bits in [[1, 0, 1, 1, 0], [0, 1, 0, 0, 1]] {
+            let target = Bits::from_alleles(&bits);
+            let baseline = unhoisted_baseline(&panel, &CM, &target, &params);
+            let hoisted = local_evidence_with_plan(&panel, &plan, &CM, &target, &params);
+            let baseline_bits: Vec<u64> = baseline.iter().map(|x| x.to_bits()).collect();
+            let hoisted_bits: Vec<u64> = hoisted.iter().map(|x| x.to_bits()).collect();
+            assert_eq!(hoisted_bits, baseline_bits);
         }
     }
 }
