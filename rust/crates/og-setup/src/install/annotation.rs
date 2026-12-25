@@ -1217,7 +1217,7 @@ pub fn exomiser_opt_in(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 
 }
 
 /// install_exomiser_data: Exomiser's hg38 and phenotype data of release
-/// EXOMISER_DATA_VERSION (step 48) into reference/exomiser-<release>/. Each
+/// EXOMISER_DATA_VERSION (step 48) into `reference/exomiser-<release>/`. Each
 /// zip is checked against its sha256, unpacked by og into unpack.part, and
 /// kept in the downloads folder; a folder is moved into place only whole.
 pub fn exomiser_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {

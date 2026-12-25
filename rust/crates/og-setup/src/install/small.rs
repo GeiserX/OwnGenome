@@ -282,7 +282,7 @@ pub fn grep_line(text: &[u8], pattern: &str) -> bool {
 }
 
 /// The md5 of kir.dat in a release's md5checksum.txt ("MD5 (kir.dat) =
-/// <md5>"): the last word of each line whose second word is "(kir.dat)".
+/// `<md5>`"): the last word of each line whose second word is "(kir.dat)".
 pub fn kir_md5(list: &[u8]) -> String {
     String::from_utf8_lossy(list)
         .lines()
