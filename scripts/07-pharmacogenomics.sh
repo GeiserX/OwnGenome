@@ -40,6 +40,15 @@ for f in "$VCF" "${VCF}.tbi" "$REF"; do
   fi
 done
 
+# The outside calls below come from the reads. Ones from before the BAM was
+# replaced are not this sample's current calls.
+OUTSIDE="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv"
+MITO="${GENOME_DIR}/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz"
+BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
+if older_than_input ERROR "outside calls (step 36) file" "$OUTSIDE" "Run step 36 again, then steps 07 and 27." "$BAM"; then exit 1; fi
+if older_than_input WARNING "chrM calls (step 20) file" "$MITO" \
+  "It is left out, so MT-RNR1 stays No Result. Run step 20 again, then steps 07 and 27." "$BAM"; then MITO=""; fi
+
 # Step 0: give PharmCAT only usable genotypes. It reads omitted positions as
 # missing and does not check FILTER. A rejected alternate must not become a
 # reference call through an overlapping gVCF block. When a gVCF is present,
@@ -119,8 +128,6 @@ run_in \
 # an allele at; no line, with the reason in the log, for a named allele below
 # AF 0.05 (when no other is called) or filtered, or a position without that
 # depth (the PHARMCAT module does the same).
-OUTSIDE="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv"
-MITO="${GENOME_DIR}/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz"
 MERGED="${OUTPUT_DIR}/${SAMPLE}.pharmcat_outside_calls.tsv"
 OUTSIDE_FROM="step 36"
 rm -f "$MERGED"
@@ -130,7 +137,7 @@ if [ -s "$MITO" ]; then
   [ ! -s "$OUTSIDE" ] || MERGE_ARGS+=(--outside "/genome/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv")
   # The BAM step 20 read: the depth over MT-RNR1 shows its positions were covered.
   BAM_C=""
-  if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
+  if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
     BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
   else
     echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be a named allele, not Reference."
@@ -151,7 +158,7 @@ if [ -s "$MITO" ]; then
       --jar /pharmcat/pharmcat.jar "${MERGE_ARGS[@]}" \
       --out "/genome/${SAMPLE}/vcf/${SAMPLE}.pharmcat_outside_calls.tsv"
   OUTSIDE=$MERGED OUTSIDE_FROM="step 36, and MT-RNR1 from step 20"
-else
+elif [ -n "$MITO" ]; then
   echo "No chrM calls (step 20 not run, no ${MITO}): MT-RNR1 stays No Result."
 fi
 OUTSIDE_ARGS=() PO_ARGS=()

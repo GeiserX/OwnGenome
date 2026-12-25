@@ -159,6 +159,9 @@ if [ "$MODE" = --restore ]; then
     || fail_restore "The restored BAM content differs from the CRAM."
   mv -f "${ALN}/${SAMPLE}_sorted.part.bam.checksum" "${BAM}.checksum"
   mv -f "${ALN}/${SAMPLE}_sorted.part.bam.bai" "${BAM}.bai"
+  # The same reads as before keep the time the CRAM took from its BAM, so the
+  # results made from them do not look older than their input.
+  touch -r "$CRAM" "${ALN}/${SAMPLE}_sorted.part.bam"
   mv -f "${ALN}/${SAMPLE}_sorted.part.bam" "$BAM"
   rm -f "${ALN}/${SAMPLE}_sorted.part.bam.flagstat"
   # The index is newer than the BAM once both are in place.
@@ -202,6 +205,7 @@ same_content "${BAM}.checksum" "${PART}.checksum" \
   || discard "The CRAM content differs from the BAM."
 mv -f "${PART}.checksum" "${CRAM}.checksum"
 mv -f "${PART}.crai" "${CRAM}.crai"
+touch -r "$BAM" "$PART"  # --restore gives this time back to the BAM
 mv -f "$PART" "$CRAM"
 mv -f "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.cram.flagstat"
 touch "${CRAM}.crai"
