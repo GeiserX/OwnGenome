@@ -2883,3 +2883,55 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+#[test]
+fn couple_table_rejects_mixed_partners_across_rows() {
+    let d = Sample::new("couple-mixed", "B");
+    let table = concat!(
+        "gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n",
+        "NAGA\tSchindler\tshared\t25%\tA\ta-snv\tB\tb-snv\texp\n",
+        "CFTR\tCF\tshared\t25%\tC\tc-snv\tB\tb-snv\texp\n",
+    );
+    d.put(COUPLE, table);
+    expect(section(&d.collect(), "couple"), "state", r#""unreadable""#);
+}
+
+#[test]
+fn roh_rejects_nonnumeric_length_and_short_rg_rows() {
+    let d = Sample::new("roh-bad-len", "S1");
+    d.put(
+        "roh/S1_roh.txt",
+        "RG\tS1\tchr1\t1000001\t7000000\tnot_a_number\t1000\t50.0\n",
+    );
+    expect(section(&d.collect(), "roh"), "state", r#""unreadable""#);
+
+    d.put("roh/S1_roh.txt", "RG\tS1\tchr1\t1000001\t7000000\n");
+    expect(section(&d.collect(), "roh"), "state", r#""unreadable""#);
+    assert!(
+        og_summary::collect::group_c::roh::summary_rows(d.path("roh/S1_roh.txt").to_str().unwrap())
+            .is_err()
+    );
+}
+
+#[test]
+fn consumer_export_surfaces_male_chrx_het_dropped() {
+    let d = Sample::new("consumer-xhet", "S1");
+    d.put(
+        "consumer_export/S1_consumer_export.tsv",
+        concat!(
+            "key\tvalue\n",
+            "sites\t100\n",
+            "called\t95\n",
+            "no_call\t5\n",
+            "from_reference_blocks\t80\n",
+            "male_chrx_het_dropped\t3\n",
+        ),
+    );
+    let summary = d.collect();
+    expect(section(&summary, "consumer_export"), "state", r#""ok""#);
+    expect(
+        data(&summary, "consumer_export"),
+        "male_chrx_het_dropped",
+        "3",
+    );
+}
