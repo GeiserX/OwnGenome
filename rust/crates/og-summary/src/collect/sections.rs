@@ -480,44 +480,71 @@ fn owner_status(
     OwnerStatus::Ran
 }
 
-/// The genes the table of `owner` holds a result for, for an owner whose
-/// one table answers for several genes or can end without a result: T1K's
-/// KIR table, pypgx's summary and step 46's KIV-2 count. `None` for the
-/// other owners: their file alone counts as a result.
-fn called_genes(owner: &str, path: &str) -> Option<Result<HashSet<String>, String>> {
+/// The genes an owner's table holds a result for.
+enum Called {
+    /// Every gene the owner calls from this table.
+    All,
+    Genes(HashSet<String>),
+}
+
+impl Called {
+    fn all_or_none(yes: bool) -> Called {
+        if yes {
+            Called::All
+        } else {
+            Called::Genes(HashSet::new())
+        }
+    }
+}
+
+/// What the table of `owner` holds a result for. A step writes its table
+/// also when it has no result: Parascopy could not run on a locus, the
+/// flanks have too little depth, T1K typed no allele. `Err` for a table that
+/// cannot be read. `None` for an owner this list does not know.
+fn called_genes(owner: &str, path: &str) -> Option<Result<Called, String>> {
+    use super::group_c as c;
     Some(match owner {
-        "kir" => super::group_c::kir_typed_genes(path),
-        "pypgx" => super::pgx::pypgx_called_genes(path),
-        "cn_loci:LPA_KIV2" => super::group_c::kiv2_estimated(path)
-            .map(|yes| yes.then(|| "LPA".to_owned()).into_iter().collect()),
+        "hla" => c::hla_typed_genes(path).map(Called::Genes),
+        "kir" => c::kir_typed_genes(path).map(Called::Genes),
+        "pypgx" => super::pgx::pypgx_called_genes(path).map(Called::Genes),
+        "parascopy" => c::parascopy_called(path).map(|genes| match genes {
+            None => Called::All,
+            Some(g) => Called::Genes(g.into_iter().map(str::to_owned).collect()),
+        }),
+        "cn_loci:HBA" | "cn_loci:CYP21A2" => c::metric_table_called(path).map(Called::all_or_none),
+        "cn_loci:HP" | "cn_loci:CCL3L1" | "cn_loci:LCE3BC" => {
+            c::dosage_called(path, owner.trim_start_matches("cn_loci:")).map(Called::all_or_none)
+        }
+        "cn_loci:LPA_KIV2" => c::kiv2_estimated(path).map(Called::all_or_none),
+        "cn_loci:RHD" => c::rhd_determined(path).map(Called::all_or_none),
         _ => return None,
     })
 }
 
+/// Each owner's table and what it holds a result for, read once.
+type CalledTables = HashMap<(String, std::path::PathBuf), Option<Result<Called, String>>>;
+
 /// The status of a gene whose owner's step ran, by what the step's table
-/// holds for the gene ([`called_genes`]): a table with no result for it (T1K
-/// typed no allele, pypgx failed or its depth check did, too little depth
-/// for a KIV-2 count) is no call, never "ran". A table that is there but
-/// cannot be read says nothing about any gene: unknown, never "gave no
-/// call". `tables` keeps each owner's genes, read once.
+/// holds for the gene ([`called_genes`]): a table with no result for it is
+/// no call, never "ran". A table that is there but cannot be read says
+/// nothing about any gene: unknown, never "gave no call".
 fn table_status(
     r: &CatalogRow,
     status: OwnerStatus,
     file: Option<&std::path::Path>,
-    tables: &mut HashMap<String, Option<Result<HashSet<String>, String>>>,
+    tables: &mut CalledTables,
 ) -> OwnerStatus {
     let (OwnerStatus::Ran, Some(file)) = (status, file) else {
         return status;
     };
-    if !tables.contains_key(&r.owner) {
-        let called = called_genes(&r.owner, &file.to_string_lossy());
-        tables.insert(r.owner.clone(), called);
-    }
-    match &tables[&r.owner] {
-        None => status,
+    let called = tables
+        .entry((r.owner.clone(), file.to_owned()))
+        .or_insert_with(|| called_genes(&r.owner, &file.to_string_lossy()));
+    match called {
+        None | Some(Ok(Called::All)) => status,
         Some(Err(_)) => OwnerStatus::Unknown,
-        Some(Ok(genes)) if genes.contains(&r.gene) => OwnerStatus::Ran,
-        Some(Ok(_)) => OwnerStatus::NoCall,
+        Some(Ok(Called::Genes(genes))) if genes.contains(&r.gene) => OwnerStatus::Ran,
+        Some(Ok(Called::Genes(_))) => OwnerStatus::NoCall,
     }
 }
 
