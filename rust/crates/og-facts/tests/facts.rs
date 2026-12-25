@@ -9450,3 +9450,136 @@ fn gjb2_arg75trp_by_its_rsid_is_no_carrier_fact() {
         }
     }
 }
+
+fn with_scope(name: &str, scope: &str) -> Built {
+    scoped_screen(
+        name,
+        scope,
+        r#""clinvar":{"state":"ok","data":{"count":0,"hits":[]}}"#,
+    )
+}
+
+fn scoped_screen(name: &str, scope: &str, screen: &str) -> Built {
+    let dir = folder(name, &swap("clinvar", screen));
+    let path = dir.join("summary.json");
+    let data =
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replacen('{', &format!(r#"{{"scope":{scope},"#), 1);
+    std::fs::write(path, data).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn empty_scope_only_excludes_a_gene_if_the_clinvar_screen_ran() {
+    let scope = r#"{"autosomes":[],"chrx":false,"partial":true,"intervals":null}"#;
+    let missing = scoped_screen("empty-missing", scope, "");
+    let unreadable = scoped_screen(
+        "empty-unreadable",
+        scope,
+        r#""clinvar":{"state":"unreadable"}"#,
+    );
+    let ran = with_scope("empty-ran", scope);
+    assert_eq!(
+        covered(&missing, "BRCA2"),
+        (
+            "not_assessed",
+            "not_run",
+            "the ClinVar screen (step 06) did not run"
+        )
+    );
+    assert!(covered(&unreadable, "BRCA2").2.contains("unreadable"));
+    assert!(covered(&ran, "BRCA2").2.contains("outside_scope"));
+}
+
+#[test]
+fn scope_intersects_called_chromosomes_and_gene_spans() {
+    let b = with_scope(
+        "slice",
+        r#"{"autosomes":["chr20"],"chrx":false,"intervals":null,"partial":true}"#,
+    );
+    for gene in ["BRCA2", "MLH1", "GJB2", "ABCD1", "ACVRL1"] {
+        let row = coverage(&b, gene)[0];
+        assert_eq!(st(row, &["state"]), "not_assessed", "{gene} {row:?}");
+        assert!(st(row, &["note"]).contains("outside"), "{row:?}");
+    }
+    let p = panels();
+    let span = &p.carrier_gene("BRCA2").unwrap().span;
+    let (start, end) = (span.start, span.end);
+    for (i, (range, want)) in [
+        (format!("chr13:{start}-{end}"), "assessed"),
+        (format!("13:{start}-{start}"), "partial"),
+        (format!("chr13:1-{}", start - 1), "not_assessed"),
+        (
+            format!("chr13:1-{start} chr13:{}-{end}", start + 1),
+            "assessed",
+        ),
+        (
+            format!("chr13:1-{start} chr13:{}-{end}", start + 2),
+            "partial",
+        ),
+        ("regions.bed".to_owned(), "partial"),
+        ("chr13:10-1".to_owned(), "partial"),
+        ("chr13:1-10 junk".to_owned(), "partial"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = with_scope(
+            &format!("range-{i}"),
+            &format!(
+                r#"{{"autosomes":["chr13"],"chrx":false,"intervals":"{range}","partial":true}}"#
+            ),
+        );
+        let row = coverage(&b, "BRCA2")[0];
+        assert_eq!(st(row, &["state"]), want, "{range} {row:?}");
+    }
+}
+
+#[test]
+fn unreadable_is_distinct_from_not_run_in_ownhealth_v1() {
+    let schema = json::loads(
+        &std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap(),
+    )
+    .unwrap();
+    for (key, gene) in [
+        ("clinvar", "BRCA1"),
+        ("coverage", "BRCA1"),
+        ("callability", "BRCA1"),
+        ("prs", "prs"),
+        ("cpic", "CYP2C19"),
+        ("hla", "HLA-A"),
+    ] {
+        let (b, _) = run(
+            &format!("unreadable-{key}"),
+            &swap(key, &format!(r#""{key}":{{"state":"unreadable"}}"#)),
+        );
+        let row = coverage(&b, gene)[0];
+        assert_ne!(st(row, &["reason"]), "not_run", "{key}: {row:?}");
+        assert_eq!(st(row, &["reason"]), "other", "{key}: {row:?}");
+        assert!(st(row, &["note"]).contains("unreadable"), "{key}: {row:?}");
+        assert!(
+            b.warnings
+                .iter()
+                .any(|w| w.contains(key) && w.contains("unreadable"))
+        );
+        assert!(
+            og_dev::schema::validate(&schema, &b.doc)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn only_the_checked_gene_verdict_can_write_assessed() {
+    let source = include_str!("../src/build/coverage.rs");
+    let writes: Vec<_> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//") && line.contains(r#""assessed""#))
+        // Existing rows may be compared to the wire value when combining panels.
+        .filter(|line| !line.contains(r#"Some("assessed""#))
+        .collect();
+    assert_eq!(writes, [r#"Self::Assessed(_) => "assessed","#]);
+}
