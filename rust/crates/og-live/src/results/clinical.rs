@@ -6,6 +6,7 @@ use og_render::sections::{
     acmg_sf, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser, parascopy,
     smn1, two_hits,
 };
+use og_summary::collect::genes::{OneCopy, one_copy, symbols};
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
@@ -161,7 +162,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 .collect();
             out.table(&["Gene", "Variant", "Final class", "ClinVar", "Call"], rows);
             let dbs = summary.get("databases").unwrap_or(&Value::Null);
-            out.lines = cpsr::lines(&D::of(&sec), &D::new(dbs, "databases"))?;
+            let hits = cpsr::clinvar_hits(summary);
+            out.lines = cpsr::lines(&D::of(&sec), &D::new(dbs, "databases"), hits)?;
             out.links = vec!["cpsr"];
         }
         "slivar" => {
@@ -236,23 +238,29 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         "carrier-list" => {
             let sec = summary.section("carrier");
             let d = sec.data;
+            let hits = cpsr::clinvar_hits(summary);
             if truthy(val(d, "unavailable")) {
-                out.lines = carrier::lines(&D::of(&sec))?;
+                out.lines = carrier::lines(&D::of(&sec), hits)?;
                 out.attention = true;
             } else {
-                // A summary written before `x_dominant_het` holds those calls
-                // in `carriers`: they are taken out of the carrier count.
-                let (old, carriers): (Vec<&Value>, Vec<&Value>) = array(d, "carriers")?
-                    .iter()
-                    .partition(|c| carrier::x_dominant_het(c));
-                let x_dominant: Vec<&Value> =
-                    rows(val(d, "x_dominant_het")).iter().chain(old).collect();
+                // An older summary holds calls in `carriers` that are no
+                // carrier findings: they are taken out before the count.
+                let mut carriers = Vec::new();
+                let mut x_dominant: Vec<&Value> = rows(val(d, "x_dominant_het")).iter().collect();
+                let mut uncertain: Vec<&Value> = rows(val(d, "uncertain")).iter().collect();
+                for c in array(d, "carriers")? {
+                    match carrier::group(c, hits) {
+                        carrier::Group::Carrier => carriers.push(c),
+                        carrier::Group::XDominant => x_dominant.push(c),
+                        carrier::Group::Review => uncertain.push(c),
+                    }
+                }
                 let calls = carriers
                     .iter()
                     .chain(&x_dominant)
                     .copied()
                     .chain(array(d, "hom_or_hemizygous")?)
-                    .chain(rows(val(d, "uncertain")));
+                    .chain(uncertain.iter().copied());
                 let rows: Vec<_> = calls
                     .map(|c| {
                         let mut cells = row(
@@ -282,6 +290,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
+                        }
+                        let why = carrier::held_note(&D::new(c, "carrier"), hits)?;
+                        if !why.is_empty() {
+                            result = if result == "." {
+                                why
+                            } else {
+                                format!("{result}; {why}")
+                            };
                         }
                         let unchecked = cdna::unchecked_mark(&D::new(c, "carrier"))?;
                         if !unchecked.is_empty() {
@@ -330,7 +346,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     out.lines.push(carrier::X_DOMINANT_NOTE.to_owned());
                 }
                 out.attention =
-                    !genes.is_empty() || truthy(val(d, "uncertain")) || !x_dominant.is_empty();
+                    !genes.is_empty() || !uncertain.is_empty() || !x_dominant.is_empty();
             }
         }
         "couple" => {
@@ -606,7 +622,11 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     for x in cpsr_rows.iter().chain(own_class_only) {
         add_row(found, "cpsr", Level::Review, || {
             object_row(x)?;
-            Ok(Some(cpsr_finding(x, cpsr_rows)))
+            Ok(Some(cpsr_finding(
+                x,
+                cpsr_rows,
+                cpsr::clinvar_hits(summary),
+            )))
         });
     }
     for gene in two_hit {
@@ -654,9 +674,10 @@ fn acmg_phenotype(gene: &str) -> Option<&'static str> {
     })
 }
 
-fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
+fn cpsr_finding(row: &Value, rows: &[Value], hits: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{
-        classifications_disagree, is_pathogenic_class, is_recessive_only,
+        classifications_disagree, is_pathogenic_class, is_recessive, is_recessive_only,
+        not_a_carrier_result,
     };
 
     const COMPARE_CLASSES: &str = "Compare the classifications before drawing a conclusion.";
@@ -672,11 +693,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     let disagreement = classifications_disagree(clinvar, cpsr)
         || classifications_disagree(clinvar, final_class)
         || classifications_disagree(cpsr, final_class);
-    let recessive = is_recessive_only(
-        str_val(gene),
-        str_val(variant),
-        str_val(val(row, "inheritance")),
-    );
+    let inheritance = str_val(val(row, "inheritance"));
+    let recessive = is_recessive(str_val(variant), inheritance);
+    // One changed copy of it has no other reading than a carrier's.
+    let recessive_only = is_recessive_only(str_val(gene), str_val(variant), inheritance);
     let heterozygous = matches!(
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0"
@@ -718,6 +738,9 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         )
     } else if low_confidence || flagged_reads {
         description.push_str(" This call needs confirmation.");
+        if let Some(Value::Str(doubt)) = get(row, "call_doubt") {
+            description.push_str(&format!(" Reason: {doubt}."));
+        }
         (Level::Review, format!("CPSR call for review ({gene_name})"))
     } else if recessive {
         let mut other_pathogenic_calls = rows.iter().filter(|other| {
@@ -728,7 +751,38 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         let held_partner = other_pathogenic_calls
             .clone()
             .any(|other| matches!(get(other, "call_evidence"), Some(Value::Str(_))));
-        if heterozygous && other_pathogenic_calls.next().is_none() {
+        let alone = heterozygous && other_pathogenic_calls.next().is_none();
+        if alone && !recessive_only {
+            if let Some(why) = symbols(&gene_name).find_map(one_copy) {
+                description.push_str(&format!(
+                    " CPSR found one heterozygous variant of this class. One changed copy of \
+                     {gene_name} {}, so this is not read as a carrier result: a doctor or genetic \
+                     counsellor reads it.",
+                    why.effect()
+                ));
+            } else {
+                description.push_str(
+                    " CPSR found one heterozygous variant of this class. The gene is not one that \
+                     is known to have a recessive condition only, so this is not read as a carrier \
+                     result: a doctor or genetic counsellor reads it.",
+                );
+            }
+            (
+                Level::Review,
+                format!("One changed copy of {gene_name} (CPSR)"),
+            )
+        } else if alone
+            && let Some(why) = not_a_carrier_result(str_val(gene), str_val(variant), hits)
+        {
+            description.push_str(&format!(
+                " CPSR found one heterozygous variant of this class. This is not read as a \
+                 carrier result, because {why}: a doctor or genetic counsellor reads it."
+            ));
+            (
+                Level::Review,
+                format!("One changed copy of {gene_name} (CPSR)"),
+            )
+        } else if alone {
             description.push_str(
                 " CPSR found one heterozygous variant of this class in this recessive gene. \
                  This is compatible with carrier status.",
@@ -813,7 +867,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         &if let Some(reason) = held {
             s(reason)
         } else if low_confidence {
-            s("low confidence")
+            match get(row, "call_doubt") {
+                Some(Value::Str(doubt)) => s(&format!("low confidence: {doubt}")),
+                _ => s("low confidence"),
+            }
         } else {
             Value::Null
         },
@@ -841,7 +898,7 @@ fn carrier_interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     })
 }
 
-fn is_dominant_carrier_only(c: &Value) -> bool {
+fn is_dominant_carrier_only(c: &Value, hits: &[Value]) -> bool {
     let gt = text_or(val(c, "genotype"), "");
     if matches!(gt.as_str(), "hom" | "hemizygous") {
         return false;
@@ -855,7 +912,11 @@ fn is_dominant_carrier_only(c: &Value) -> bool {
     if pair == "two hits" || pair.starts_with("possible two hits") {
         return false;
     }
-    matches!(str_val(val(c, "dominant")), "AD" | "SD")
+    dominant_gene(c, hits).is_some()
+}
+
+fn dominant_gene<'a>(c: &'a Value, hits: &'a [Value]) -> Option<&'a str> {
+    carrier::one_copy_gene(c, hits).map(|(gene, _)| gene)
 }
 
 /// A gene whose X-linked condition is dominant, by the list's dominant
@@ -867,6 +928,17 @@ fn is_x_dominant(c: &Value) -> bool {
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let car = data(summary, "carrier");
     let paired: Vec<_> = two_hit_genes(car).collect();
+    let hits = cpsr::clinvar_hits(summary);
+    // The alleles that have a ClinVar finding of their own: a summary can have
+    // no ClinVar section, and the page lists only the first hits of one.
+    let clinvar: HashSet<VariantKey> = found
+        .iter()
+        .filter(|f| f.card == "clinvar")
+        .filter_map(|f| match &f.key {
+            Some(Key::Allele(key)) => Some(key.clone()),
+            _ => None,
+        })
+        .collect();
     for c in carrier_rows(car) {
         add_row(found, "carrier-list", Level::Act, || {
             object_row(c)?;
@@ -949,7 +1021,9 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             of()
                         ),
                     )
-                } else if matches!(str_val(val(c, "inheritance")), "XL" | "XLR") {
+                } else if matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
+                    && dominant_gene(c, hits).is_none()
+                {
                     let follow_up = if g == "DMD" {
                         DMD_FOLLOW_UP
                     } else {
@@ -962,10 +1036,49 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. A woman with one changed copy gives each son a 1 in 2 chance of inheriting it, and a son who inherits it can be affected. {follow_up}"
                         ),
                     )
+                } else if let Some(dominant) = dominant_gene(c, hits) {
+                    let shares = "ClinVar gives the change to";
+                    let why = match (one_copy(dominant), dominant == g) {
+                        (Some(risk @ OneCopy::Risk), true) => {
+                            format!("One changed copy of {g} {}", risk.effect())
+                        }
+                        (Some(risk @ OneCopy::Risk), false) => format!(
+                            "{shares} {dominant} too, and one changed copy of {dominant} {}",
+                            risk.effect()
+                        ),
+                        (_, own) => {
+                            let which = if own {
+                                format!("{g} also has")
+                            } else {
+                                format!("{shares} {dominant} too, which has")
+                            };
+                            format!(
+                                "{which} a dominant or semidominant condition, where one changed copy can be enough to cause signs"
+                            )
+                        }
+                    };
+                    (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!(
+                            "This genome has one changed copy of {g}, {}. {why}, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    )
+                } else if let Some(why) = og_summary::collect::cpsr::not_a_carrier_row(c, hits) {
+                    (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!(
+                            "This genome has one changed copy of {g}, {}. This is not read as a carrier result, because {why}: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    )
                 } else {
+                    // The lead reads "A carrier of" and then this title.
                     (
                         Level::Carrier,
-                        format!("{name} carrier"),
+                        format!("{name} (one changed copy)"),
                         format!("This sample has a heterozygous carrier finding in {g}."),
                     )
                 }
@@ -976,12 +1089,21 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let call = if let Some(reason) = get(c, "call_evidence") {
                 reason.clone()
             } else if truthy(val(c, "low_confidence")) {
-                s("low confidence: check the reads")
+                match get(c, "call_doubt") {
+                    Some(Value::Str(doubt)) => {
+                        s(&format!("low confidence: {doubt}. Check the reads"))
+                    }
+                    _ => s("low confidence: check the reads"),
+                }
             } else {
                 Value::Null
             };
             let dom = str_val(val(c, "dominant"));
-            let dom_carrier_only = is_dominant_carrier_only(c);
+            // The ClinVar finding of the same allele stands for such a row,
+            // when there is one.
+            let variant_key = VariantKey::parse(&text_or_null(variant));
+            let dom_carrier_only = is_dominant_carrier_only(c, hits)
+                && variant_key.as_ref().is_some_and(|k| clinvar.contains(k));
             let ctx = {
                 let cond = text_or(condition, &g);
                 let inh = text_or(val(c, "inheritance"), "inheritance not given");
@@ -1002,7 +1124,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             Ok(Some(
                 finding
                     .gene(gene)
-                    .variant(VariantKey::parse(&text_or_null(variant)))
+                    .variant(variant_key)
                     .merge_only(dom_carrier_only)
                     .carrier_context(ctx)
                     .dominant_condition(val(c, "clinvar_condition"))
@@ -1080,8 +1202,10 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 "Parascopy",
             )
         };
-        Ok(one.then(|| Finding::new(Level::Carrier, "paralogs", &["smn1"], "Spinal muscular atrophy carrier (SMN1)",
-            "One copy of SMN1 where most people have two: a carrier of spinal muscular atrophy, not affected.")
+        // A copy number says nothing of the copy that is left, so this is not
+        // the carrier level, whose words say "not affected".
+        Ok(one.then(|| Finding::new(Level::Review, "paralogs", &["smn1"], "Spinal muscular atrophy: one copy of SMN1",
+            "One copy of SMN1 where most people have two, which suggests a carrier of spinal muscular atrophy. Small variants in the remaining copy are not assessed here, and one there can cause the condition. A clinical laboratory confirms the result. It also matters when a partner carries the same change.")
             .gene(&s("SMN1")).evidence("SMN1 copies", &s("1")).evidence("Called by", &s(by))))
     });
 }
@@ -1489,7 +1613,8 @@ mod tests {
     }
 
     /// CPSR writes "AR" for its X-linked genes too, and one copy of NBN has a
-    /// reported cancer risk: neither is a carrier finding.
+    /// reported cancer risk: neither is a carrier finding, and the NBN row
+    /// says why.
     #[test]
     fn a_cpsr_ar_mark_on_x_or_in_a_one_copy_risk_gene_is_no_carrier_finding() {
         let summary = parse(
@@ -1503,11 +1628,45 @@ mod tests {
         let mut found = Vec::new();
         clinical_findings(&summary, &mut found);
         assert_eq!(found.len(), 2);
-        for (f, gene) in found.iter().zip(["GLA", "NBN"]) {
-            assert_eq!(f.title, format!("CPSR P/LP variant ({gene})"));
-            assert_eq!(f.level, Level::Review, "{gene}");
-            assert!(!f.text.contains("carrier"), "{}", f.text);
+        for (f, title, words) in [
+            (
+                &found[0],
+                "CPSR P/LP variant (GLA)",
+                "does not say which condition the classification is for",
+            ),
+            (
+                &found[1],
+                "One changed copy of NBN (CPSR)",
+                "has been linked to a health risk of its own, so this is not read as a carrier result",
+            ),
+        ] {
+            assert_eq!(f.title, title);
+            assert_eq!(f.level, Level::Review, "{title}");
+            assert!(f.text.contains(words), "{}", f.text);
+            assert!(!f.text.contains("carrier status"), "{}", f.text);
         }
+    }
+
+    /// CPSR marks MUTYH "AR", and the carrier list gives it a dominant
+    /// condition too, so a call only CPSR has is no carrier result.
+    #[test]
+    fn one_cpsr_copy_of_a_gene_with_a_dominant_condition_is_no_carrier_finding() {
+        let row = |gene: &str, variant: &str| {
+            let summary = parse(&format!(
+                r#""cpsr":{{"state":"ok","data":{{"plp":[
+                  {{"gene":"{gene}","variant":"{variant}","final":"Pathogenic","authority":"CPSR",
+                   "clinvar":"","cpsr":"Pathogenic","genotype":"het","inheritance":"AR"}}]}}}}"#
+            ));
+            let mut found = Vec::new();
+            clinical_findings(&summary, &mut found);
+            assert_eq!(found.len(), 1, "{gene}");
+            found.remove(0)
+        };
+        let mutyh = row("MUTYH", "1:45332000 AG>A");
+        assert_eq!(mutyh.level, Level::Review);
+        assert!(mutyh.text.contains("not read as a carrier result"));
+        assert!(!mutyh.text.contains("compatible with carrier status"));
+        assert_eq!(row("NTHL1", "16:2046238 G>A").level, Level::Carrier);
     }
 
     /// The card names each P/LP row, so every such row, a carrier one too,
@@ -1515,7 +1674,8 @@ mod tests {
     #[test]
     fn each_cpsr_row_the_card_names_closes_a_childs_page() {
         for (gene, variant, level) in [
-            ("MUTYH", "1:45331556 C>T", "carrier"),
+            ("NTHL1", "16:2046238 G>A", "carrier"),
+            ("MUTYH", "1:45331556 C>T", "review"),
             ("GLA", "X:101398034 C>T", "review"),
         ] {
             let summary = pycompat::json::loads(&format!(
@@ -1557,7 +1717,7 @@ mod tests {
                "clinvar":"Benign","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"},
               {"gene":"BRCA1","variant":"17:100 A>G","final":"Likely_Pathogenic","authority":"ClinVar",
                "clinvar":"Likely_Pathogenic","cpsr":"Likely Benign","genotype":"heterozygous","inheritance":"AD"},
-              {"gene":"MUTYH","variant":"1:100 A>G","final":"Pathogenic","authority":"ClinVar",
+              {"gene":"NTHL1","variant":"16:100 A>G","final":"Pathogenic","authority":"ClinVar",
                "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AR"},
               {"gene":"MLH1","variant":"3:100 A>G","final":"Pathogenic","authority":"ClinVar",
                "clinvar":"Pathogenic","cpsr":"VUS","genotype":"heterozygous","inheritance":"AD"},

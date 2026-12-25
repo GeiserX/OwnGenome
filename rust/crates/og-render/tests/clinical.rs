@@ -1068,7 +1068,9 @@ fn measured_tar_smn_and_hba_do_not_grant_two_allele_wording() {
         );
         step35(&t, &d, count, "", Some(count));
         let c = carrier_of(&d);
-        let lines = carrier::lines(&D::new(&c, "carrier")).unwrap().join("\n");
+        let lines = carrier::lines(&D::new(&c, "carrier"), &[])
+            .unwrap()
+            .join("\n");
         assert!(
             !lines.contains("two pathogenic alleles"),
             "{count}: {lines}"
@@ -1096,7 +1098,7 @@ fn supported_homozygote_names_only_its_witness() {
         Some(&del("0/1", None)),
     );
     let c = carrier_of(&d);
-    let lines = carrier::lines(&D::new(&c, "carrier")).unwrap();
+    let lines = carrier::lines(&D::new(&c, "carrier"), &[]).unwrap();
     // A genotype with no unchanged copy leads the header, not "0 finding(s)".
     assert!(
         lines[0].contains("1 result(s) with no unchanged copy (not a carrier pattern)"),
@@ -1130,7 +1132,7 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
         row("MUTYH", "homozygous")
     );
     let v = pycompat::json::loads(&data).unwrap();
-    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier"), &[]).unwrap();
     assert_eq!(
         lines[0],
         "Carrier list (3 genes): 1 result(s) with no unchanged copy (not a carrier pattern), 1 carrier finding(s)"
@@ -1151,7 +1153,7 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
         row("MUTYH", "homozygous")
     );
     let v = pycompat::json::loads(&data).unwrap();
-    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier"), &[]).unwrap();
     assert!(
         lines[0].starts_with("Carrier list (3 genes): 1 result(s) with no unchanged copy"),
         "{lines:?}"
@@ -1164,7 +1166,7 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
         row("CFTR", "heterozygous")
     );
     let v = pycompat::json::loads(&data).unwrap();
-    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier"), &[]).unwrap();
     assert_eq!(lines[0], "Carrier list (3 genes): 1 finding(s)");
     assert!(lines[1].starts_with("CFTR "), "{lines:?}");
 
@@ -1175,7 +1177,7 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
         row("ABCA4", "unknown")
     );
     let v = pycompat::json::loads(&data).unwrap();
-    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier"), &[]).unwrap();
     assert!(
         !lines.iter().any(|l| l == "Carrier findings:"),
         "uncertain-only tail must not be headed as carrier findings: {lines:?}"
@@ -1191,7 +1193,7 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
         row("ABCA4", "unknown")
     );
     let v = pycompat::json::loads(&data).unwrap();
-    let lines = carrier::lines(&D::new(&v, "carrier")).unwrap();
+    let lines = carrier::lines(&D::new(&v, "carrier"), &[]).unwrap();
     assert_eq!(lines[3], "Carrier findings:");
     assert!(lines[4].starts_with("CFTR "), "{lines:?}");
     assert_eq!(lines[5], "Requiring confirmation:");

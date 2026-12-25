@@ -162,7 +162,7 @@ mod tests {
                 .clone();
             [
                 why,
-                carrier::lines(&D::new(&list, "carrier")).unwrap()[1].clone(),
+                carrier::lines(&D::new(&list, "carrier"), &[]).unwrap()[1].clone(),
             ]
         };
         let old = said("");

@@ -1009,6 +1009,19 @@ fn smn1_and_cyp21a2() {
     let (a, b) = (format!("A={sa}"), format!("B={sb}"));
     let (_, _, r6, _) = empty_screen(&f, &t, "smn", &["--smn", &a, "--smn", &b]);
     assert_eq!(cell(&r6, "SMN1", "result"), "shared", "{r6:?}");
+    // The count says nothing of the one copy that is left.
+    let left = "small variants in the remaining copy are not assessed here";
+    for of in ["findings_a", "findings_b"] {
+        assert!(cell(&r6, "SMN1", of).contains(left), "{r6:?}");
+    }
+    let s0 = format!("A={}", t.put("Z_smn.tsv", &smn(0, "45")));
+    let s2 = format!("B={}", t.put("T_smn.tsv", &smn(2, "45")));
+    let (_, _, r, md) = empty_screen(&f, &t, "smn-0-2", &["--smn", &s0, "--smn", &s2]);
+    assert!(
+        cell(&r, "SMN1", "findings_a").starts_with("SMN1 0 copies"),
+        "{r:?}"
+    );
+    assert!(!md.contains("the remaining copy"), "{md}");
     let u = format!("A={su}");
     let (_, _, r, md) = empty_screen(&f, &t, "smnu", &["--smn", &u, "--smn", &b]);
     assert_eq!(
@@ -2111,6 +2124,13 @@ const PAIR: &str = "the gene table does not count read-depth alleles, so a clini
 const HELD: &str = "Condition-specific review: ClinVar lists the finding of D for a dominant condition, which one \
                     changed copy can cause, and not for the recessive hearing loss of the read-depth allele.";
 
+const ARG75TRP_HELD: &str = "Condition-specific review: D has GJB2 p.Arg75Trp, which ClinVar lists for dominant and \
+                             recessive conditions: one changed copy of it can cause hearing loss with a skin condition.";
+
+const ARG75TRP_BESIDE: &str = "Separately, D has GJB2 p.Arg75Trp, which ClinVar lists for dominant and recessive \
+                               conditions: one changed copy of it can cause hearing loss with a skin condition, so \
+                               that change needs a clinical review of its own.";
+
 /// A heterozygous hit with ClinVar's condition fields.
 fn named(f: &Fixture, gene: &str, off: i64, clndn: &str, ids: &str) -> String {
     f.hit(gene, "0/1", off).replace(
@@ -2156,6 +2176,58 @@ fn a_dominant_skin_finding_is_no_dfnb1_pair_with_the_deletion() {
                 && !head.contains("Both partners may carry a change in"),
             "{clndn}: {head}"
         );
+    }
+    // GJB2 p.Arg75Trp holds the pair whatever ClinVar names for it, one name
+    // or several, and however the file names the allele.
+    let keratoderma = "Palmoplantar_keratoderma-deafness_syndrome";
+    let arg75trp = |id: &str, clndn: &str| {
+        format!(
+            "chr13\t20189359\t{id}\tG\tA\t.\tPASS\tGENEINFO=GJB2:2706;CLNDN={clndn};\
+             CLNDISDB=OMIM:148350;CLNSIG=Pathogenic;\
+             CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP\t0/1:60:30\n"
+        )
+    };
+    let dfnb1a = "Autosomal_recessive_nonsyndromic_hearing_loss_1A";
+    let mixed = format!("{keratoderma}|{dfnb1a}");
+    let elsewhere = |hit: String| {
+        hit.replace("\t20189359\t", "\t20189400\t")
+            .replace("OMIM:148350", "OMIM:220290")
+    };
+    for (i, hits) in [
+        arg75trp("17011", keratoderma),
+        arg75trp(".", keratoderma),
+        arg75trp("17011", dfnb1a).replace("OMIM:148350", "OMIM:220290"),
+        arg75trp(".", &mixed).replace("OMIM:148350", "OMIM:148350|OMIM:220290"),
+        arg75trp(".", "not_provided"),
+        arg75trp(".", dfnb1a).replace("chr13\t", "NC_000013.11\t"),
+        elsewhere(arg75trp("rs104894402", dfnb1a)),
+        elsewhere(arg75trp(".", dfnb1a)).replace(";CLNDN=", ";RS=104894402;CLNDN="),
+        elsewhere(arg75trp(".", dfnb1a)).replace(";CLNDN=", ";CLNHGVS=NM_004004.6:c.223C>T;CLNDN="),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let head = beside_a_deletion(&f, &t, &format!("r75w{i}"), "GJB6_D13S1830", &hits);
+        assert!(
+            head.contains(ARG75TRP_HELD) && !head.contains("Both partners may carry a change in"),
+            "{hits}: {head}"
+        );
+    }
+    let other = elsewhere(arg75trp(".", dfnb1a));
+    let head = beside_a_deletion(&f, &t, "not-r75w", "GJB6_D13S1830", &other);
+    assert!(head.contains(PAIR) && !head.contains("Arg75Trp"), "{head}");
+    // Beside a recessive allele of the same partner, the pair is a risk, and
+    // what one changed copy of p.Arg75Trp can do still stands.
+    for (name, beside) in [
+        ("r75w-and-other", arg75trp(".", dfnb1a) + &other),
+        (
+            "other-and-r75w",
+            other.clone() + &arg75trp(".", keratoderma),
+        ),
+    ] {
+        let head = beside_a_deletion(&f, &t, name, "GJB6_D13S1830", &beside);
+        assert!(head.contains(PAIR), "{name}: {head}");
+        assert!(head.contains(ARG75TRP_BESIDE), "{name}: {head}");
     }
     // Two findings of one partner, both named for a skin condition.
     let two = [

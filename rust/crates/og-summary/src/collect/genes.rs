@@ -1,0 +1,250 @@
+//! Gene symbols as the assets spell them, and the genes in which one changed
+//! copy can matter for the person who has it. Every reader that could call a
+//! heterozygous finding "carrier" asks here, so they all give one answer.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+const CARRIER_LIST: &str = include_str!("../../../../../assets/carrier_genes.tsv");
+const ACMG_LIST: &str = include_str!("../../../../../assets/acmg_sf.tsv");
+
+/// The genes with a dominant condition that the carrier list does not hold,
+/// because they have no recessive one, and whose span overlaps, or comes
+/// within 2 kb of, a gene the list gives a recessive condition only (GENCODE
+/// 50 spans, Orphadata of 2026-12-14). ClinVar gives a variant in the overlap
+/// to both genes, by NCBI's spans, which can be longer: ASCL1 lies inside PAH,
+/// and TSC2 reaches into NTHL1.
+const DOMINANT_OFF_LIST: [&str; 51] = [
+    "ADNP", "AKT3", "ALG5", "ASCL1", "ATN1", "ATXN2", "CARD14", "CDC42BPB", "CDK13", "CFB",
+    "CLCN6", "COL8A2", "CTNNA1", "DDB1", "DNM1L", "DNMT1", "EGLN1", "EMILIN1", "IMPDH2", "ITSN1",
+    "KCTD17", "MICAL1", "MVD", "MYO1C", "NBEA", "NFE2L2", "OVOL2", "PLIN1", "PRKAR1A", "QRICH1",
+    "RPL9", "RPS15A", "RPS28", "SCN11A", "SEC61B", "SH2B1", "SHOC2", "SLC44A4", "SOCS1", "SON",
+    "STAG1", "STX1B", "TAX1BP3", "TMEM43", "TRAF6", "TSC2", "TTBK2", "TUBB1", "VPS4A", "WNK4",
+    "ZNF750",
+];
+
+/// Genes no list marks dominant in which one changed copy still has a
+/// reported risk of its own, so it is left for review:
+/// - CASQ2 for catecholaminergic polymorphic ventricular tachycardia, some
+///   relatives with one copy have it (doi:10.1161/CIRCULATIONAHA.120.045723);
+/// - MBD4 for uveal melanoma (doi:10.1093/jnci/djaa047);
+/// - MC1R for melanoma (doi:10.1002/ijc.23396);
+/// - NBN for aggressive prostate cancer, from its Slavic founder allele
+///   (doi:10.1038/bjc.2012.486).
+const ONE_COPY_RISK: [&str; 4] = ["CASQ2", "MBD4", "MC1R", "NBN"];
+
+/// Why one changed copy of a gene can matter for the person who has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OneCopy {
+    /// The gene has an autosomal dominant or semidominant condition.
+    Dominant,
+    /// The gene has an X-linked dominant condition.
+    XDominant,
+    /// One changed copy has been linked to a health risk of its own
+    /// (`ONE_COPY_RISK`): for review only.
+    Risk,
+}
+
+impl OneCopy {
+    /// The reason for a gene with this row of the carrier list, or `None`
+    /// when the list and `ONE_COPY_RISK` give none.
+    pub fn of_row(gene: &str, inheritance: &str, dominant: Option<&str>) -> Option<OneCopy> {
+        match (inheritance, dominant) {
+            ("XLD", _) | (_, Some("XLD")) => Some(OneCopy::XDominant),
+            (_, Some("AD" | "SD")) => Some(OneCopy::Dominant),
+            _ => ONE_COPY_RISK.contains(&gene).then_some(OneCopy::Risk),
+        }
+    }
+
+    /// What follows "One changed copy of GENE".
+    pub fn effect(self) -> &'static str {
+        match self {
+            OneCopy::Dominant | OneCopy::XDominant => "can cause a dominant condition",
+            OneCopy::Risk => "has been linked to a health risk of its own",
+        }
+    }
+}
+
+struct Known {
+    symbol: &'static str,
+    /// Its inheritance and dominant columns, when the carrier list has it.
+    listed: Option<(&'static str, &'static str)>,
+    /// The condition the carrier list gives it.
+    condition: Option<&'static str>,
+}
+
+/// The genes the assets name, by symbol in capitals.
+static KNOWN: LazyLock<HashMap<String, Known>> = LazyLock::new(|| {
+    let rows = |text: &'static str| {
+        text.lines()
+            .filter(|line| !line.starts_with('#'))
+            .skip(1)
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+    };
+    let bare = |symbol| Known {
+        symbol,
+        listed: None,
+        condition: None,
+    };
+    rows(ACMG_LIST)
+        .map(|row| bare(row[0]))
+        .chain(DOMINANT_OFF_LIST.into_iter().chain(ONE_COPY_RISK).map(bare))
+        .chain(rows(CARRIER_LIST).map(|row| Known {
+            symbol: row[0],
+            listed: Some((row[4], row.get(8).copied().unwrap_or("."))),
+            condition: Some(row[6]),
+        }))
+        .map(|known| (known.symbol.to_ascii_uppercase(), known))
+        .collect()
+});
+
+fn known(raw: &str) -> Option<&'static Known> {
+    KNOWN.get(&raw.trim().to_ascii_uppercase())
+}
+
+/// A gene symbol without the spaces around it, spelled as the assets spell it
+/// when they name the gene in any case.
+pub fn symbol(raw: &str) -> &str {
+    known(raw).map_or(raw.trim(), |gene| gene.symbol)
+}
+
+/// The symbols of a field that can name several genes.
+pub fn symbols(field: &str) -> impl Iterator<Item = &str> {
+    field
+        .split(|c: char| matches!(c, '|' | ',' | ';' | '&' | '/') || c.is_whitespace())
+        .map(symbol)
+        .filter(|gene| !matches!(*gene, "" | "."))
+}
+
+/// Why one changed copy of `gene` can matter for the person who has it, as
+/// the assets and the lists here say. A gene of the ACMG list that the
+/// carrier list does not hold has a dominant condition only.
+pub fn one_copy(gene: &str) -> Option<OneCopy> {
+    let known = known(gene)?;
+    match known.listed {
+        Some((inheritance, dominant)) => OneCopy::of_row(known.symbol, inheritance, Some(dominant)),
+        None if ONE_COPY_RISK.contains(&known.symbol) => Some(OneCopy::Risk),
+        None => Some(OneCopy::Dominant),
+    }
+}
+
+/// The condition the carrier list gives `gene`, when it has the gene.
+pub fn condition(gene: &str) -> Option<&'static str> {
+    known(gene)?.condition
+}
+
+/// Whether `field` names one gene, that gene is on the carrier list, and the
+/// list and `ONE_COPY_RISK` know only an autosomal recessive condition of
+/// it. A field that names several genes, or none the list has, does not say
+/// in which gene the one changed copy is.
+pub fn recessive_only(field: &str) -> bool {
+    let mut genes = symbols(field);
+    let (Some(gene), None) = (genes.next(), genes.next()) else {
+        return false;
+    };
+    known(gene)
+        .and_then(|known| known.listed)
+        .is_some_and(|(inheritance, _)| inheritance == "AR")
+        && one_copy(gene).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_symbol_is_the_lists_whatever_its_case_and_the_spaces_around_it() {
+        for (raw, gene) in [
+            ("mutyh", "MUTYH"),
+            ("MUTYH ", "MUTYH"),
+            (" Prkar1a\t", "PRKAR1A"),
+            ("C9ORF72", "C9orf72"),
+            ("ret", "RET"),
+            (" Unknown1 ", "Unknown1"),
+            ("", ""),
+        ] {
+            assert_eq!(symbol(raw), gene, "{raw:?}");
+        }
+        assert_eq!(
+            symbols("mutyh&TOE1, |. ;trex1").collect::<Vec<_>>(),
+            ["MUTYH", "TOE1", "TREX1"]
+        );
+        // Two genes that differ in case only would lose one here.
+        let listed = CARRIER_LIST
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .skip(1);
+        let listed: Vec<_> = listed.map(|l| l.split('\t').next().unwrap()).collect();
+        assert!(listed.len() > 3_000);
+        assert!(listed.iter().all(|gene| symbol(gene) == *gene));
+    }
+
+    #[test]
+    fn why_one_copy_matters() {
+        for (gene, why) in [
+            ("TREX1", Some(OneCopy::Dominant)),
+            ("trex1", Some(OneCopy::Dominant)),
+            ("BRIP1", Some(OneCopy::Dominant)),
+            ("PROS1", Some(OneCopy::Dominant)),
+            ("PRKAR1A", Some(OneCopy::Dominant)),
+            ("TP53", Some(OneCopy::Dominant)),
+            ("IKBKG", Some(OneCopy::XDominant)),
+            ("GLA", Some(OneCopy::XDominant)),
+            ("CASQ2", Some(OneCopy::Risk)),
+            ("MBD4", Some(OneCopy::Risk)),
+            ("nbn ", Some(OneCopy::Risk)),
+            ("MC1R", Some(OneCopy::Risk)),
+            ("CFTR", None),
+            ("G6PD", None),
+            ("NOTAGENE", None),
+        ] {
+            assert_eq!(one_copy(gene), why, "{gene}");
+        }
+    }
+
+    #[test]
+    fn only_one_listed_gene_with_no_other_reading_is_recessive_only() {
+        for gene in ["CFTR", " cftr", "PAH", "CFTR|"] {
+            assert!(recessive_only(gene), "{gene}");
+        }
+        for gene in [
+            "MUTYH",
+            "mutyh",
+            "MUTYH ",
+            "NBN",
+            "CASQ2",
+            "BRIP1",
+            "G6PD",
+            "PHEX",
+            "CFTR,PAH",
+            "PAH&ASCL1",
+            "NOTAGENE",
+            ".",
+            "",
+        ] {
+            assert!(!recessive_only(gene), "{gene}");
+        }
+    }
+
+    #[test]
+    fn an_acmg_gene_off_the_carrier_list_has_a_dominant_condition_only() {
+        let rows = ACMG_LIST.lines().filter(|line| !line.starts_with('#'));
+        let off: Vec<_> = rows
+            .skip(1)
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|row| known(row[0]).unwrap().listed.is_none())
+            .collect();
+        assert!(off.len() > 20, "{}", off.len());
+        assert!(off.iter().all(|row| row[2] == "AD"), "{off:?}");
+    }
+
+    /// A gene that joins the carrier list takes its mark from there.
+    #[test]
+    fn no_gene_named_as_off_the_list_is_on_it() {
+        let listed: Vec<_> = DOMINANT_OFF_LIST
+            .iter()
+            .filter(|gene| known(gene).is_some_and(|known| known.listed.is_some()))
+            .collect();
+        assert!(listed.is_empty(), "{listed:?}");
+    }
+}

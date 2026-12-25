@@ -5,6 +5,7 @@ use crate::cn::SharedCn;
 use crate::findings::{Cdna, DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
+use og_summary::collect::genes::OneCopy;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
@@ -250,10 +251,40 @@ fn panel_condition(g: &Gene, f: &Finding) -> bool {
                 (&["rett syndrome"], &["OMIM:312750"])
             }
             ("CFTR", "Cystic fibrosis", Inheritance::Ar) => (&[], &["OMIM:219700"]),
+            ("HBB", "Sickle cell disease and beta-thalassemia", Inheritance::Ar) => (
+                &["hb ss disease", "sickle cell disease", "beta thalassemia"],
+                &["OMIM:603903", "OMIM:613985"],
+            ),
             _ => return false,
         };
     aliases.contains(&name.as_str())
         || (name.is_empty() && c.ids.iter().any(|id| ids.contains(&id.as_str())))
+}
+
+/// Why one changed copy of an autosomal gene can matter for the person who
+/// has it, by the gene's row of the list; an X-linked gene has its own lines.
+fn one_copy(g: &Gene) -> Option<OneCopy> {
+    let dominant = (g.dominant == Dominant::Autosomal).then_some("AD");
+    (g.inheritance == Inheritance::Ar)
+        .then(|| OneCopy::of_row(&g.name, "AR", dominant))
+        .flatten()
+}
+
+/// Genes in which one changed copy can matter whose condition on the list is
+/// a recessive one in OMIM, although its name does not say so.
+const RECESSIVE_BY_OMIM: [&str; 17] = [
+    "AHI1", "BBS1", "BBS2", "CCDC88C", "CLRN1", "CNGB3", "HBA1", "HBA2", "HBB", "MLC1", "NBN",
+    "NEB", "NPHS1", "RNASEH2B", "SCO2", "USH2A", "VHL",
+];
+
+/// Whether the finding is named for the condition the list gives the gene,
+/// and that condition is a recessive one. When one changed copy of the gene
+/// can matter too, the name of the condition or OMIM has to say it.
+fn recessive_condition(g: &Gene, f: &Finding) -> bool {
+    panel_condition(g, f)
+        && (one_copy(g).is_none()
+            || RECESSIVE_BY_OMIM.contains(&g.name.as_str())
+            || g.condition.to_ascii_lowercase().contains("recessive"))
 }
 
 /// Exactly one supported allele per parent avoids a point estimate when
@@ -621,7 +652,7 @@ pub fn screen_couple(
             && !unchecked
             && !x_linked
             && shared
-            && g.dominant == Dominant::No
+            && fa.iter().chain(&fb).all(|f| recessive_condition(g, f))
             && !two_copies(&fa)
             && !two_copies(&fb)
         {
@@ -720,7 +751,6 @@ pub fn screen_couple(
             if (fa.len() > 1 && !split_pair(&fa)) || (fb.len() > 1 && !split_pair(&fb)) {
                 why.push_str(" Multiple findings in one partner may require phasing.");
             }
-            let recessive = g.inheritance == Inheritance::Ar && g.dominant == Dominant::No;
             let xlr = g.inheritance == Inheritance::Xl
                 && g.dominant != Dominant::XLinked
                 && g.name != "FMR1";
@@ -731,12 +761,12 @@ pub fn screen_couple(
                         " {who} has two different changes at one site in {}, one on each copy: step 06 split one 1/2 call in two.",
                         g.name
                     );
-                    if recessive
+                    if !x_linked
                         && f.iter().all(|x| {
                             x.call_eligible
                                 && !x.low
                                 && x.hypomorph.is_none()
-                                && panel_condition(g, x)
+                                && recessive_condition(g, x)
                         })
                     {
                         why.push_str(&own_genotype(who, &g.condition, f));
@@ -783,6 +813,21 @@ pub fn screen_couple(
                 }
             }
             ("condition-specific review".to_owned(), why)
+        };
+        // A modelled finding can still be the reason for a condition of the
+        // partner who has it, unless the name of its condition says recessive.
+        let why = match one_copy(g).filter(|_| supported) {
+            Some(reason)
+                if reason == OneCopy::Risk
+                    || !fa.iter().chain(&fb).all(|f| recessive_condition(g, f)) =>
+            {
+                format!(
+                    "{why} One changed copy of {} {}, so the finding can matter for the partner who has it too.",
+                    g.name,
+                    reason.effect()
+                )
+            }
+            _ => why,
         };
         let (risk, why) = if any("not_checked") {
             let partners = [(a, fa.as_slice()), (b, fb.as_slice())];

@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use og_summary::collect::genes::OneCopy;
 use og_summary::collect::two_hits::{SvRow, read_annotsv};
 use og_summary::secondary_findings;
 use pycompat::json::Value;
@@ -58,6 +59,27 @@ pub(super) struct SvCoverage {
     pub unread: Option<String>,
     /// The genes step 35 counts on its own, which `unread` says nothing of.
     pub counted: HashSet<String>,
+    /// The genes with a ClinVar P/LP call, and whether one of those calls can
+    /// stand as the second change beside a deletion: not one that has to be
+    /// confirmed first, that is put together from separate calls, that short
+    /// reads cannot place on a gene copy, or that ClinVar lists for another
+    /// condition.
+    sequence: BTreeMap<String, bool>,
+}
+
+impl SvCoverage {
+    pub(super) fn add_sequence_call(&mut self, gene: &str, stands: bool) {
+        *self.sequence.entry(gene.to_owned()).or_default() |= stands;
+    }
+}
+
+/// Another disease-causing change in the gene of a deletion.
+#[derive(Clone, Copy, PartialEq)]
+enum Second {
+    None,
+    /// Only a ClinVar call that cannot stand as one yet.
+    Unsettled,
+    Found,
 }
 
 /// A row of step 35's copy-number catalog (`bin/cn_loci.tsv`), as built in.
@@ -505,6 +527,12 @@ fn smn1_event(ctx: &mut Ctx<'_>, summary: &Value, out: &mut Events) {
         ));
         return;
     };
+    let mut limitations = vec![
+        "The position is that of exon 7, where the copies are counted, not the ends of the deletion. A gene conversion to SMN2 reads the same.".to_owned(),
+    ];
+    if copies == 1 {
+        limitations.push("Small variants in the SMN1 copy that remains are not assessed here. One there can cause spinal muscular atrophy, so a clinical test has to check that copy too.".to_owned());
+    }
     let (chrom, start, end) = SMN1_EXON7;
     out.entry("SMN1".to_owned()).or_default().push(Event {
         chrom: chrom.to_owned(),
@@ -521,9 +549,7 @@ fn smn1_event(ctx: &mut Ctx<'_>, summary: &Value, out: &mut Events) {
             "Loss of SMN1 exon 7 is the established cause of spinal muscular atrophy".to_owned(),
         ),
         confidence,
-        limitations: vec![
-            "The position is that of exon 7, where the copies are counted, not the ends of the deletion. A gene conversion to SMN2 reads the same.".to_owned(),
-        ],
+        limitations,
         origin: origin(summary, name, step),
     });
 }
@@ -784,9 +810,9 @@ fn variant(ctx: &Ctx<'_>, e: &Event) -> Result<Value, String> {
     ]))
 }
 
-/// One deletion as a fact. `second`: the file holds another disease-causing
-/// change in the gene. `Err`: why it is not a finding the file can state.
-fn fact(ctx: &Ctx<'_>, gene: &str, e: &Event, second: bool, hide: bool) -> Result<Value, String> {
+/// One deletion as a fact. `second`: what else the file holds in the gene.
+/// `Err`: why it is not a finding the file can state.
+fn fact(ctx: &Ctx<'_>, gene: &str, e: &Event, second: Second, hide: bool) -> Result<Value, String> {
     let variant = variant(ctx, e)?;
     let carrier = ctx
         .panels
@@ -796,12 +822,17 @@ fn fact(ctx: &Ctx<'_>, gene: &str, e: &Event, second: bool, hide: bool) -> Resul
     // The ACMG list says for which genes a structural variant counts.
     let reported = e.source == Source::Breakpoints && ctx.panels.acmg_sv.contains(gene);
     let mode = carrier.and_then(|c| inheritance(&c.inheritance));
+    let recessive_het = mode == Some("AR") && e.zygosity == Zygosity::Het;
+    let alone = recessive_het && second == Second::None;
+    // One deleted copy of a gene in which one changed copy can matter by
+    // itself is not a carrier result.
+    let one_copy = carrier
+        .filter(|_| recessive_het && second != Second::Found)
+        .and_then(|c| OneCopy::of_row(gene, &c.inheritance, c.dominant.as_deref()));
     let category = match (reported, carrier) {
         (true, _) if !hide => "acmg_sf",
         (true, _) => "monogenic_pathogenic",
-        (false, Some(_)) if mode == Some("AR") && e.zygosity == Zygosity::Het && !second => {
-            "carrier"
-        }
+        (false, Some(_)) if alone && one_copy.is_none() => "carrier",
         (false, Some(_)) => "monogenic_pathogenic",
         (false, None) => {
             return Err(format!(
@@ -834,6 +865,18 @@ fn fact(ctx: &Ctx<'_>, gene: &str, e: &Event, second: bool, hide: bool) -> Resul
         ),
         ("carrier", ..) => format!(
             "One changed copy of a recessive gene makes a carrier of {whose}, who usually does not have it. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
+        ),
+        (_, Some("AR"), Zygosity::Het) if !reported && one_copy.is_some() => format!(
+            "One changed copy of {gene} {}, so this is not exported as a carrier finding. The gene is listed for a recessive condition too ({whose}): ask a genetic counsellor which one a deletion is known for, and whether testing a partner would help.{}",
+            one_copy.map_or("can matter by itself", OneCopy::effect),
+            if second == Second::Unsettled {
+                format!(" The run also has a ClinVar match in {gene} that needs review first.")
+            } else {
+                String::new()
+            }
+        ),
+        (_, Some("AR"), Zygosity::Het) if !reported && second == Second::Unsettled => format!(
+            "The run also has a ClinVar match in {gene} that needs review first: its call, or the gene copy it sits on, has to be confirmed, or ClinVar lists it for another condition. Until then the file cannot say whether this deletion is the only disease-causing change in {gene}, so it is not exported as a carrier finding. Ask a clinician about both, because two changes on separate copies are the pattern seen in people who have {whose}."
         ),
         (_, Some("AR"), Zygosity::Het) if !reported => format!(
             "The file holds another disease-causing change in {gene}. If the two are on separate copies, this is the pattern seen in people who have {whose}. The run does not say which copies they are on, so ask a clinician about it."
@@ -948,14 +991,12 @@ pub(super) fn structural_facts(
     interval_events(ctx, summary, hide, &mut events);
     for (gene, events) in events {
         let events = merge(events);
-        let second = events.len() > 1
-            || ctx.facts.iter().any(|f| {
-                text(f, &["gene"]) == Some(gene.as_str())
-                    && matches!(
-                        text(f, &["category"]),
-                        Some("carrier" | "monogenic_pathogenic")
-                    )
-            });
+        let second = match ctx.sv.sequence.get(&gene) {
+            _ if events.len() > 1 => Second::Found,
+            Some(true) => Second::Found,
+            Some(false) => Second::Unsettled,
+            None => Second::None,
+        };
         for e in events {
             match fact(ctx, &gene, &e, second, hide) {
                 Ok(f) => {

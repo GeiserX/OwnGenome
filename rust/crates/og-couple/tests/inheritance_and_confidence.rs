@@ -8,7 +8,7 @@
 mod common;
 
 use common::{Dir, HEAD, by_gene, cell, genes, og, read, repo};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 const PED: &str = "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\t.\tB\nB\tmale\t.\t.\tA\n";
 const REVIEWED: &str = "criteria_provided,_multiple_submitters,_no_conflicts";
@@ -286,43 +286,48 @@ fn two_couples_with_one_file_name_are_refused() {
 }
 
 #[test]
-fn the_list_marks_the_dominant_genes_of_the_acmg_secondary_findings() {
+fn the_list_marks_every_recessive_gene_that_also_has_a_dominant_condition() {
     let list = genes(&repo("assets/carrier_genes.tsv"));
-    let mut acmg: HashMap<String, String> = HashMap::new();
+    // The ACMG secondary findings genes keep the value of that list.
+    let mut acmg = 0;
     for line in read(&repo("assets/acmg_sf.tsv")).lines() {
         let c: Vec<&str> = line.split('\t').collect();
-        if !line.starts_with('#') && c[0] != "gene" {
-            acmg.insert(c[0].to_owned(), c[2].to_owned());
+        if line.starts_with('#') || !matches!(c[2], "AD" | "SD") {
+            continue;
+        }
+        if let Some(g) = list.get(c[0]).filter(|g| g.inheritance == "AR") {
+            assert_eq!(g.dominant, c[2], "{}: the value acmg_sf.tsv gives", c[0]);
+            acmg += 1;
         }
     }
-    let marked: BTreeSet<&str> = list
-        .iter()
-        .filter(|(_, g)| matches!(g.dominant.as_str(), "AD" | "SD"))
-        .map(|(n, _)| n.as_str())
-        .collect();
-    let want: BTreeSet<&str> = list
-        .iter()
-        .filter(|(n, g)| {
-            g.inheritance == "AR" && acmg.get(*n).is_some_and(|m| m == "AD" || m == "SD")
-        })
-        .map(|(n, _)| n.as_str())
-        .collect();
-    assert_eq!(
-        marked, want,
-        "AD or SD exactly on the ACMG SF dominant genes"
-    );
-    assert!(want.len() > 40 && want.contains("MLH1") && want.contains("BRCA1"));
-    for n in &marked {
-        assert_eq!(
-            list[*n].dominant, acmg[*n],
-            "{n}: the value acmg_sf.tsv gives"
-        );
+    assert!(acmg > 40, "{acmg}");
+    // Genes whose dominant disease is not on the ACMG list. Orphanet gives
+    // SOD1, RHO and PROC only disorders that can be dominant or recessive.
+    for g in [
+        "PTPN11", "SOD1", "PSEN1", "RHO", "SCN1A", "FH", "ATM", "PROC", "RAD51C", "SDHA", "GCK",
+        "NOTCH3", "OPA1", "MFN2", "VCP", "FUS", "KCNQ2", "ANK1", "VWF", "COL4A3", "COL4A4", "GJB2",
+        // Familial ovarian cancer, which Orphanet does not give the gene.
+        "BRIP1",
+    ] {
+        assert_eq!(list[g].inheritance, "AR", "{g}");
+        assert_eq!(list[g].dominant, "AD", "{g}");
+    }
+    assert_eq!(list["PROS1"].dominant, "SD", "protein S deficiency");
+    // Recessive only: one changed copy is a carrier finding.
+    for g in [
+        "CFTR", "HEXA", "PAH", "GAA", "ATP7B", "SMN1", "GALT", "CYP21A2",
+    ] {
+        assert_eq!(list[g].inheritance, "AR", "{g}");
+        assert_eq!(list[g].dominant, ".", "{g}");
     }
     for (n, g) in &list {
-        assert!(
-            g.dominant != "XLD" || g.inheritance == "XL",
-            "{n}: an XLD mark is on an XL gene only"
-        );
+        let fits = match g.dominant.as_str() {
+            "." => true,
+            "AD" | "SD" => g.inheritance == "AR",
+            "XLD" => g.inheritance == "XL",
+            _ => false,
+        };
+        assert!(fits, "{n}: {} on {}", g.dominant, g.inheritance);
     }
 }
 
@@ -675,7 +680,7 @@ fn a_call_below_the_floor_is_marked_low_confidence_and_still_counts() {
 }
 
 #[test]
-fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
+fn genes_marks_the_genes_whose_disorders_can_be_dominant() {
     let t = Dir::new("genes-xld");
     let par = repo("assets/par_grch38.bed");
     let gtf = t.put(
@@ -686,6 +691,12 @@ fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
             ("MECP2", "chrX", 7000000, 7000100),
             ("RECX", "chrX", 8000000, 8000100),
             ("AUT1", "chr3", 10, 20),
+            ("REC1", "chr3", 110, 120),
+            ("TWO1", "chr3", 210, 220),
+            ("BOTH1", "chr3", 310, 320),
+            ("SEMI1", "chr3", 410, 420),
+            ("SFSD1", "chr3", 510, 520),
+            ("DOM1", "chr3", 610, 620),
         ]
         .iter()
         .map(|(g, c, s, e)| {
@@ -693,10 +704,17 @@ fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
         })
         .collect::<String>(),
     );
+    let one = |m: &str| format!("<TypeOfInheritance><Name>{m}</Name></TypeOfInheritance>");
     let modes = [
-        ("1", "X-linked dominant"),
-        ("2", "X-linked recessive"),
-        ("3", "Autosomal recessive"),
+        ("1", one("X-linked dominant")),
+        ("2", one("X-linked recessive")),
+        ("3", one("Autosomal recessive")),
+        ("4", one("Autosomal dominant")),
+        (
+            "5",
+            one("Autosomal dominant") + &one("Autosomal recessive") + &one("Unknown"),
+        ),
+        ("6", one("Semi-dominant")),
     ];
     let p9 = t.put(
         "p9.xml",
@@ -705,8 +723,7 @@ fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
             modes
                 .iter()
                 .map(|(c, m)| format!(
-                    "<Disorder><OrphaCode>{c}</OrphaCode><TypeOfInheritanceList><TypeOfInheritance><Name>{m}</Name>\
-                     </TypeOfInheritance></TypeOfInheritanceList></Disorder>"
+                    "<Disorder><OrphaCode>{c}</OrphaCode><TypeOfInheritanceList>{m}</TypeOfInheritanceList></Disorder>"
                 ))
                 .collect::<String>()
         ),
@@ -732,6 +749,16 @@ fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
                 dis("2", "A recessive mecp2", "MECP2"),
                 dis("2", "Recessive only", "RECX"),
                 dis("3", "Autosomal one", "AUT1"),
+                dis("3", "Recessive autosomal", "REC1"),
+                // Its dominant disorder comes first in the product.
+                dis("4", "A dominant disorder", "TWO1"),
+                dis("3", "The recessive disorder", "TWO1"),
+                dis("5", "Either way", "BOTH1"),
+                dis("3", "Recessive beside semi", "SEMI1"),
+                dis("6", "Semi", "SEMI1"),
+                dis("3", "Recessive beside listed", "SFSD1"),
+                dis("4", "Dominant beside listed", "SFSD1"),
+                dis("4", "Dominant and nothing else", "DOM1"),
             ]
             .concat()
         ),
@@ -739,7 +766,7 @@ fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
     let seed = t.put(
         "seed.tsv",
         "gene\tchrom\tstart\tend\tinheritance\tlists\tcondition\tseverity\tdominant\n\
-         AUT1\t.\t0\t0\tAR\tOrphanet\tx\t.\tAD\n",
+         AUT1\t.\t0\t0\tAR\tOrphanet\tx\t.\tAD\nSFSD1\t.\t0\t0\tAR\tOrphanet\tx\t.\tSD\n",
     );
     let new = t.path("new.tsv");
     let (rc, log) = og(
@@ -784,6 +811,27 @@ fn genes_keeps_x_linked_dominant_only_where_the_main_disorder_is() {
         row("AUT1"),
         ("AR", "AD", "Autosomal one"),
         "the AD mark is kept"
+    );
+    assert_eq!(row("REC1"), ("AR", ".", "Recessive autosomal"));
+    assert_eq!(
+        row("TWO1"),
+        ("AR", "AD", "The recessive disorder"),
+        "a dominant disorder marks the gene and does not name it"
+    );
+    assert_eq!(
+        row("BOTH1"),
+        ("AR", "AD", "Either way"),
+        "one disorder can be both"
+    );
+    assert_eq!(row("SEMI1"), ("AR", "AD", "Recessive beside semi"));
+    assert_eq!(
+        row("SFSD1"),
+        ("AR", "SD", "Recessive beside listed"),
+        "a value of the input table comes first"
+    );
+    assert!(
+        !g.contains_key("DOM1"),
+        "a gene with only a dominant disorder is not listed"
     );
     assert!(read(&new).contains("\tseverity\tdominant\n"));
 }

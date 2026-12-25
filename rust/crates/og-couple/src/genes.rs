@@ -16,9 +16,14 @@
 //! every X-linked disorder Orphanet gives the gene is dominant, or the gene
 //! is one of [`MAIN_DOMINANT`]. Every other X-linked gene is `XL`; when one
 //! of its disorders is X-linked dominant, its `dominant` cell is `XLD`
-//! (females who carry a change can show signs). The `severity` cell and an
-//! autosomal gene's `dominant` cell (`AD` or `SD`, from the ACMG secondary
-//! findings list) are written by hand and kept.
+//! (females who carry a change can show signs).
+//!
+//! An autosomal gene is `AD` in its `dominant` cell when Orphanet gives it a
+//! disorder that can be autosomal dominant or semi-dominant, the recessive
+//! one it is listed for included: one changed copy can then cause a
+//! condition. An `AD` or `SD` already in `--table` is kept (those of the ACMG
+//! secondary findings, BRIP1 and PROS1 are written by hand), so a rebuild
+//! adds marks and never takes one away. The `severity` cell is written by hand and kept.
 
 use crate::args::{self, Kind, Spec};
 use crate::files::{each_line, int};
@@ -27,7 +32,7 @@ use crate::xml::{self, Event};
 use indexmap::IndexMap;
 use og_io::Utf8;
 use og_pedigree::{Die, Par};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 
 const USAGE: &str =
@@ -88,6 +93,7 @@ pub const MAIN_DOMINANT: [(&str, &str); 4] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Mode {
     Ar,
+    Ad,
     Xlr,
     Xld,
 }
@@ -95,6 +101,7 @@ enum Mode {
 fn mode(name: &str) -> Option<Mode> {
     match name {
         "Autosomal recessive" => Some(Mode::Ar),
+        "Autosomal dominant" | "Semi-dominant" => Some(Mode::Ad),
         "X-linked recessive" => Some(Mode::Xlr),
         "X-linked dominant" => Some(Mode::Xld),
         _ => None,
@@ -378,8 +385,7 @@ fn run(
         })
         .collect();
     let cell = |r: &HashMap<&str, &str>, k: &str| r.get(k).copied().unwrap_or_default().to_owned();
-    // The severity cell, and the dominant cell of an autosomal gene, are
-    // written by hand: every gene keeps its own.
+    // Every gene keeps its severity cell, and an autosomal gene its AD or SD.
     let mut severity: HashMap<String, String> = HashMap::new();
     let mut dominant: HashMap<String, String> = HashMap::new();
     for r in &rows_in {
@@ -428,7 +434,7 @@ fn run(
     let inh = inheritance(p9)?;
     let (disorders, date) = associations(p6, &inh)?;
 
-    // The X-linked disorders of each listed gene: (name, dominant, recessive).
+    // The X-linked disorders of each named gene: (name, dominant, recessive).
     let mut x_of: HashMap<&str, Vec<(&str, bool, bool)>> = HashMap::new();
     for (sym, ds) in &disorders {
         let Some(gene) = canonical(sym) else { continue };
@@ -443,6 +449,12 @@ fn run(
         x_of.insert(gene, x);
     }
     let some_dominant = |g: &str| x_of.get(g).is_some_and(|x| x.iter().any(|d| d.1));
+    // The genes with a disorder that can be autosomal dominant.
+    let autosomal_dominant: HashSet<&str> = disorders
+        .iter()
+        .filter(|(_, ds)| ds.iter().any(|(_, m)| m.contains(&Mode::Ad)))
+        .filter_map(|(sym, _)| canonical(sym))
+        .collect();
     // gene -> its seven cells, in order.
     let mut rows: IndexMap<String, [String; 7]> = IndexMap::new();
     for r in &panel {
@@ -546,7 +558,11 @@ fn run(
         text.push('\t');
         let d = match rows[g][4].as_str() {
             "XL" if some_dominant(g) => "XLD",
-            "AR" => dominant.get(g.as_str()).map_or(".", String::as_str),
+            "AR" => match dominant.get(g.as_str()) {
+                Some(kept) => kept.as_str(),
+                None if autosomal_dominant.contains(g.as_str()) => "AD",
+                None => ".",
+            },
             _ => ".",
         };
         text.push_str(d);
@@ -587,10 +603,12 @@ fn header(release: &str, date6: &str) -> String {
         "#   carrier list of the sample report). With a called deletion of the gene it is a second hit (the".to_owned(),
         "#   two-hit lines of the sample report, og summary collect). In the couple screen a".to_owned(),
         "#   hypomorph beside a full loss of function in the other partner's same gene is a shared gene.".to_owned(),
-        "# dominant: a dominant condition of the gene besides the one it is listed for. AD or SD: the".to_owned(),
-        "#   gene's condition on the ACMG secondary findings list (assets/acmg_sf.tsv) is autosomal".to_owned(),
-        "#   dominant or semidominant, written by hand; XLD: an XL gene with an Orphanet X-linked dominant".to_owned(),
-        "#   disorder, so females who carry a change can show signs; \".\" for none.".to_owned(),
+        "# dominant: a condition of the gene that one changed copy can cause. AD or SD: the gene's".to_owned(),
+        "#   condition on the ACMG secondary findings list (assets/acmg_sf.tsv), or a definitive one of".to_owned(),
+        "#   ClinGen (BRIP1, PROS1), is autosomal dominant or semidominant (written by hand), or AD: an".to_owned(),
+        "#   Orphanet disorder of the gene can be autosomal dominant, the listed one included, so one".to_owned(),
+        "#   changed copy is never read as carrier status; XLD: an XL gene with an Orphanet X-linked".to_owned(),
+        "#   dominant disorder, so females who carry a change can show signs; \".\" for none.".to_owned(),
         "# Rebuilt with: og couple genes (docs/39-couple.md says how).".to_owned(),
     ]
     .iter()

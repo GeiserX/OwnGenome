@@ -8,6 +8,7 @@ use crate::notes::CPSR_NOTE;
 use crate::sections::cdna::{cdna_text, unchecked_rows};
 use crate::sections::clinvar::{D, call_text};
 use crate::{html, text};
+use pycompat::json::Value;
 
 /// One P/LP or disagreement row: variant, gene, the classes and codes.
 pub fn row_text(x: &D<'_>) -> Result<String, Malformed> {
@@ -62,13 +63,22 @@ fn heterozygous(genotype: Option<&str>) -> bool {
 /// gene is compatible with carrier status, not with the recessive condition,
 /// so it says so, as the live report does. A row whose own class ClinVar and
 /// CPSR disagree on says that the classification needs review, once its call
-/// is certain. Whether one MUTYH copy raises the risk of bowel cancer is not
-/// settled, and any effect is small: parents of patients had twice the usual
+/// is certain. A gene in which one changed copy can matter by itself is never
+/// read as carrier status (`og_summary::collect::genes`), and neither is an
+/// allele step 06's `hits` speak against
+/// (`og_summary::collect::cpsr::not_a_carrier_result`). MUTYH is one: whether
+/// one copy raises the risk of bowel cancer is not settled, and any effect is
+/// small: parents of patients had twice the usual
 /// rate (SIR 2.12, 95% CI 1.30-3.28; Jones 2009,
 /// doi:10.1053/j.gastro.2009.04.047), and so had carriers in families with
 /// that cancer (SIR 2.04, 1.56-2.70; Win 2011, doi:10.1002/ijc.25870).
-fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed> {
-    use og_summary::collect::cpsr::{is_pathogenic_class, is_recessive_only};
+fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>], hits: &[Value]) -> Result<Vec<String>, Malformed> {
+    use og_summary::collect::cpsr::{
+        is_pathogenic_class, is_recessive, is_recessive_only, not_a_carrier_result,
+    };
+    use og_summary::collect::genes::{one_copy, symbols};
+    const CLASS_ONLY: &str = "a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence";
+    let one_copy_matters = |genes: &str| symbols(genes).any(|gene| one_copy(gene).is_some());
     let final_plp: Vec<&D<'_>> = plp
         .iter()
         .filter(|x| field(x, "final").is_ok_and(|f| f.is_some_and(|f| is_pathogenic_class(&f))))
@@ -96,11 +106,12 @@ fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed>
         let open = disputed.iter().any(|o| {
             o.s("gene").is_ok_and(|g| g == gene) && o.s("variant").is_ok_and(|v| v == variant)
         });
+        let not_carrier;
         let meaning = if needs_check {
             "the call needs confirmation (below)"
         } else if open {
             "ClinVar and CPSR's own class disagree on it (below): review the classification"
-        } else if is_recessive_only(&gene, &variant, inheritance.as_deref().unwrap_or("")) {
+        } else if is_recessive(&variant, inheritance.as_deref().unwrap_or("")) {
             let mut others = final_plp.iter().filter(|o| other(o));
             let held_partner = others
                 .clone()
@@ -108,15 +119,28 @@ fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed>
             let alone = others.next().is_none();
             if !heterozygous(genotype.as_deref()) || (alone && disputed.iter().any(other)) {
                 "recessive gene: the genotype and phase need review"
+            } else if alone
+                && !is_recessive_only(&gene, &variant, inheritance.as_deref().unwrap_or(""))
+            {
+                if one_copy_matters(&gene) {
+                    "one heterozygous variant in a gene where one changed copy can matter by itself; a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence"
+                } else {
+                    CLASS_ONLY
+                }
+            } else if alone && let Some(why) = not_a_carrier_result(&gene, &variant, hits) {
+                not_carrier = format!(
+                    "one heterozygous variant, not read as a carrier result: {why}; ask a clinician"
+                );
+                not_carrier.as_str()
             } else if alone {
-                "one heterozygous variant in a recessive gene, and no second P/LP row in it: compatible with carrier status, not with the recessive condition on its own; in some genes, such as MUTYH, one copy may still matter, above all with a family history of the cancer"
+                "one heterozygous variant in a recessive gene, and no second P/LP row in it: compatible with carrier status, not with the recessive condition on its own; a family history of the cancer is still a reason to ask a clinician"
             } else if held_partner {
                 "recessive gene: another variant of this class in the gene needs confirmation; review the combined genotype after confirmation"
             } else {
                 "recessive gene: the genotype and phase need review"
             }
         } else {
-            "a variant classification; personal cancer risk depends on the condition, the genotype and other clinical evidence"
+            CLASS_ONLY
         };
         out.push(format!(
             "  {gene} {variant} ({}; inheritance {}): final {}; {meaning}",
@@ -128,8 +152,20 @@ fn plp_rows(plp: &[D<'_>], disputed: &[D<'_>]) -> Result<Vec<String>, Malformed>
     Ok(out)
 }
 
-/// The lines both reports share beyond the breakdown.
-pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
+/// Step 06's hits in the summary: all of them, where the reports and the live
+/// page list only the first.
+pub fn clinvar_hits(s: &Summary) -> &[Value] {
+    match s.section("clinvar").data {
+        Value::Object(data) => match data.get("hits") {
+            Some(Value::Array(hits)) => hits,
+            _ => &[],
+        },
+        _ => &[],
+    }
+}
+
+/// The lines both reports share beyond the breakdown. `hits`: [`clinvar_hits`].
+pub fn lines(d: &D<'_>, dbs: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
     let mut out = Vec::new();
     if !d.has("plp") {
         return Ok(out);
@@ -143,6 +179,7 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     out.extend(plp_rows(
         &d.at("plp")?.items()?,
         &disputed.unwrap_or_default(),
+        hits,
     )?);
     if d.flag("own_class_column")? {
         out.push(format!(
@@ -165,13 +202,19 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     let plp = d.at("plp")?.items()?;
     let mut held = 0;
+    let mut doubted = 0;
     let mut below = 0;
     let mut review = Vec::new();
     for x in &plp {
         if x.flag("call_evidence")? {
             held += 1;
         } else if x.flag("low_confidence")? {
-            below += 1;
+            // Only a row with step 06's doubt of the same call has its GQ.
+            if x.has("gq") {
+                doubted += 1;
+            } else {
+                below += 1;
+            }
         } else {
             continue;
         }
@@ -180,8 +223,13 @@ pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     if held > 0 {
         out.push(format!("P/LP rows needing clinical confirmation: {held}"));
     }
-    if held == 0 || below > 0 {
-        let count = if held == 0 {
+    if doubted > 0 {
+        out.push(format!(
+            "P/LP rows whose call step 06 marks low-confidence: {doubted}"
+        ));
+    }
+    if held + doubted == 0 || below > 0 {
+        let count = if held + doubted == 0 {
             d.s("low_confidence")?
         } else {
             below.to_string()
@@ -235,7 +283,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     } else if d.has("classification_column") {
         w.push("  Classification table has no CLASSIFICATION column.".to_owned());
     }
-    for line in lines(&d, &databases(s)?)? {
+    for line in lines(&d, &databases(s)?, clinvar_hits(s))? {
         w.push(format!("  {line}"));
     }
     w.push(format!("  {CPSR_NOTE}"));
@@ -278,7 +326,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             body.push(Line::Stat(k.to_owned(), Inline::Text(v.text()?)));
         }
     }
-    for line in lines(&d, &databases(s)?)? {
+    for line in lines(&d, &databases(s)?, clinvar_hits(s))? {
         body.push(Line::Note(strip(&line).to_owned()));
     }
     let card = html::card(

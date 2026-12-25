@@ -20,10 +20,12 @@
 #   carrier list of the sample report). With a called deletion of the gene it is a second hit (the
 #   two-hit lines of the sample report, og summary collect). In the couple screen a
 #   hypomorph beside a full loss of function in the other partner's same gene is a shared gene.
-# dominant: a dominant condition of the gene besides the one it is listed for. AD or SD: the
-#   gene's condition on the ACMG secondary findings list (assets/acmg_sf.tsv) is autosomal
-#   dominant or semidominant, written by hand; XLD: an XL gene with an Orphanet X-linked dominant
-#   disorder, so females who carry a change can show signs; "." for none.
+# dominant: a condition of the gene that one changed copy can cause. AD or SD: the gene's
+#   condition on the ACMG secondary findings list (assets/acmg_sf.tsv), or a definitive one of
+#   ClinGen (BRIP1, PROS1), is autosomal dominant or semidominant (written by hand), or AD: an
+#   Orphanet disorder of the gene can be autosomal dominant, the listed one included, so one
+#   changed copy is never read as carrier status; XLD: an XL gene with an Orphanet X-linked
+#   dominant disorder, so females who carry a change can show signs; "." for none.
 # Rebuilt with: og couple genes (docs/39-couple.md says how).
 gene	chrom	start	end	inheritance	lists	condition	severity	dominant
 TWO1	chr1	70	80	AR	Orphanet	Two places	.	.

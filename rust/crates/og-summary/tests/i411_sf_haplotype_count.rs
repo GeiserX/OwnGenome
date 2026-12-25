@@ -496,11 +496,12 @@ fn a_phased_combined_allele_can_pair_with_an_independent_variant() {
 #[test]
 fn the_carrier_list_does_not_pair_a_combined_allele_with_its_part() {
     use og_summary::collect::carrier::Carrier;
+    // MMACHC has recessive conditions only, so one changed copy is a carrier row.
     let hits: Result<HitRecords, String> = Ok((
         Floor::default(),
         vec![
-            hit(PART1, "MUTYH", "0|1", Some("90"), PART_OF),
-            hit(WHOLE, "MUTYH", "0|1", Some("90"), JOINED),
+            hit(PART1, "MMACHC", "0|1", Some("90"), PART_OF),
+            hit(WHOLE, "MMACHC", "0|1", Some("90"), JOINED),
         ],
     ));
     let v = Carrier::read(ASSETS, &hits, &no_deletions())

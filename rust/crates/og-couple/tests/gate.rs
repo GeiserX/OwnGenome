@@ -926,11 +926,14 @@ fn an_id_cannot_model_a_conflicting_disease_name() {
     let make = |condition| hit("chr13\t20189500\t.\tAG\tA", "GJB2", condition, "0/1:60:30");
     let known = make("Deafness,_autosomal_recessive_1A;CLNDISDB=OMIM:220290");
     let conflict = make("Palmoplantar_keratoderma_with_deafness;CLNDISDB=OMIM:220290");
-    for (allele, model) in [(&known, "ar_het_cross"), (&conflict, ".")] {
+    for (allele, risk) in [
+        (&known, "1 in 4 inherit both changes (conditional)"),
+        (&conflict, "condition-specific review"),
+    ] {
         let (rc, log) = run(&t, &vcf("A", allele), &vcf("B", &known), &[]);
         assert_eq!(rc, 0, "{log}");
         let rows = by_gene(&t.path("out/couple_A_B.tsv"));
-        assert_eq!(cell(&rows, "GJB2", "genotype_model"), model);
+        assert_eq!(cell(&rows, "GJB2", "offspring_risk"), risk);
     }
 }
 
@@ -1410,5 +1413,104 @@ fn a_repeat_locus_without_a_record_is_not_assessed() {
             "{loci:?}: {report}"
         );
         assert!(report.contains(&gap), "{loci:?}: {report}");
+    }
+}
+
+/// A gene that also has a dominant condition keeps the chart and the split
+/// genotype's counselling when ClinVar names the recessive condition of the
+/// list for each change. A name that covers a dominant form as well does not.
+#[test]
+fn a_verified_recessive_condition_keeps_its_model_in_a_gene_with_a_dominant_one() {
+    let t = Dir::new("gate-dual");
+    for (chrom, pos, gene, condition, recessive) in [
+        (
+            "chr13",
+            20_189_500,
+            "GJB2",
+            "Autosomal_recessive_nonsyndromic_hearing_loss_1A",
+            true,
+        ),
+        ("chr11", 5_226_500, "HBB", "beta_Thalassemia", true),
+        ("chr11", 5_226_500, "HBB", "Hb_SS_disease", true),
+        (
+            "chr11",
+            5_226_500,
+            "HBB",
+            "Dominant_beta-thalassemia",
+            false,
+        ),
+        ("chr1", 215_700_000, "USH2A", "Usher_syndrome_type_2A", true),
+        (
+            "chr8",
+            89_950_000,
+            "NBN",
+            "Nijmegen_breakage_syndrome",
+            true,
+        ),
+        ("chr1", 21_560_000, "ALPL", "Hypophosphatasia", false),
+    ] {
+        let site = |alt: &str| format!("{chrom}\t{pos}\t.\tA\t{alt}");
+        let one = hit(&site("G"), gene, condition, "0/1:60:30");
+        let (rc, log) = run(&t, &vcf("A", &one), &vcf("B", &one), &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(
+            cell(&rows, gene, "genotype_model"),
+            if recessive { "ar_het_cross" } else { "." },
+            "{gene} {condition}"
+        );
+        let half = |alt: &str, index: u8, gt: &str| {
+            hit(&site(alt), gene, condition, &format!("{gt}:60:30")).replace(
+                "GENEINFO=",
+                &format!("PGP_SPLIT_FROM={chrom}|{pos}|A|G,T|{index};GENEINFO="),
+            )
+        };
+        let both = half("G", 1, "1/.") + &half("T", 2, "./1");
+        let (rc, log) = run(&t, &vcf("A", &both), &vcf("B", ""), &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        let why = cell(&rows, gene, "explanation");
+        assert!(why.contains("one on each copy"), "{gene}: {why}");
+        assert_eq!(
+            why.contains("itself in A, not a carrier state"),
+            recessive,
+            "{gene} {condition}: {why}"
+        );
+    }
+}
+
+/// A row that keeps its model still says what one changed copy can mean for
+/// the partner who has it, when the condition's name does not settle it.
+#[test]
+fn a_modelled_row_names_what_one_copy_can_mean() {
+    let t = Dir::new("gate-one-copy");
+    for (site, gene, condition, says) in [
+        (
+            "chr1\t21560000\t.\tA\tG",
+            "ALPL",
+            "Hypophosphatasia",
+            Some("can cause a dominant condition"),
+        ),
+        (
+            "chr8\t89950000\t.\tA\tG",
+            "NBN",
+            "Nijmegen_breakage_syndrome",
+            Some("has been linked to a health risk of its own"),
+        ),
+        ("chr7\t117500000\t.\tA\tG", "CFTR", "Cystic_fibrosis", None),
+        (
+            "chr13\t20189500\t.\tAG\tA",
+            "GJB2",
+            "Autosomal_recessive_nonsyndromic_hearing_loss_1A",
+            None,
+        ),
+    ] {
+        let one = hit(site, gene, condition, "0/1:60:30");
+        let (rc, log) = run(&t, &vcf("A", &one), &vcf("B", ""), &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        let why = cell(&rows, gene, "explanation");
+        let note = format!("One changed copy of {gene} {}", says.unwrap_or_default());
+        assert_eq!(why.contains(&note), says.is_some(), "{why}");
     }
 }

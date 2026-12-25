@@ -42,7 +42,7 @@
     SMN1       chr5:70951946 C>T  hom  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
                frequency: gnomAD AF unknown
                reads: not checked: not in the read-check table
-    GJB2       chr13:20189473 C>T  one copy, other copy not called ref (1/.)  Likely pathogenic [criteria provided, single submitter] 1*  (combined allele of chr13:20189473 C>T + chr13:20189475 G>A)
+    GJB2       chr13:20189473 C>T  one copy, other copy not called ref (1/.)  Likely pathogenic [criteria provided, single submitter] 1*  (combined allele of chr13:20189473 C>T + chr13:20189475 G>A; unphased, so the parts may sit on different haplotypes)
                frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding
                call: low-confidence call (GQ 40, DP 5): check the reads
                reads: not checked: not in the read-check table
@@ -185,7 +185,7 @@
   MUTYH (MUTYH-related polyposis; AR): chr1:45331556 C>T unknown, ClinVar Pathogenic (The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing)
   HFE (Symptomatic form of HFE-related hemochromatosis; AR): chr6:26092913 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing
   CFTR (Cystic fibrosis; AR): chr7:117559590 ATCT>A unknown, ClinVar Pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
-  GJB2 (Nonsyndromic hearing loss, recessive (DFNB1A); AR): chr13:20189473 C>T unknown, ClinVar Likely pathogenic; low-confidence call: check the reads; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
+  GJB2 (Nonsyndromic hearing loss, recessive (DFNB1A); AR): chr13:20189473 C>T unknown, ClinVar Likely pathogenic; low-confidence call: check the reads; put together from separate calls that are not phased, so its parts may sit on different copies of the gene; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
   BRCA1 (Fanconi anemia; AR): chr17:43057100 C>T unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA
   GLA (Fabry disease; XL, XLD): chrX:101398000 C>T unknown, ClinVar Pathogenic (No genotype quality or read depth. Confirm with clinical testing); reads not checked for spliced cDNA
   HBA1 (Alpha-thalassemia; AR): chr16:176700 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing; reads not checked for spliced cDNA

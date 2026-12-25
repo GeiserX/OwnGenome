@@ -561,7 +561,12 @@ fn cpsr_separates_confirmation_from_numeric_depth_failures() {
     )
     .unwrap();
     let databases = loads("{}").unwrap();
-    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+    let lines = cpsr::lines(
+        &D::new(&data, "cpsr"),
+        &D::new(&databases, "databases"),
+        &[],
+    )
+    .unwrap();
     let text = lines.join("\n");
     has(
         &text,
@@ -582,6 +587,8 @@ fn cpsr_names_each_final_plp_row_and_a_recessive_carrier() {
         r#"{"call_floor_dp":10,"low_confidence":0,"plp":[
             {"gene":"MUTYH","variant":"1:45331556 C>T","final":"Pathogenic","genotype":"heterozygous",
              "inheritance":"AR","dp":30,"low_confidence":false},
+            {"gene":"BLM","variant":"15:90760000 C>T","final":"Pathogenic","genotype":"heterozygous",
+             "inheritance":"AR","dp":30,"low_confidence":false},
             {"gene":"BRCA2","variant":"13:32340300 G>A","final":"Pathogenic","genotype":"heterozygous",
              "inheritance":"AD","dp":30,"low_confidence":false},
             {"gene":"NTHL1","variant":"16:2046000 G>A","final":"Likely_Pathogenic","genotype":"heterozygous",
@@ -594,13 +601,19 @@ fn cpsr_names_each_final_plp_row_and_a_recessive_carrier() {
     )
     .unwrap();
     let databases = loads("{}").unwrap();
-    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+    let lines = cpsr::lines(
+        &D::new(&data, "cpsr"),
+        &D::new(&databases, "databases"),
+        &[],
+    )
+    .unwrap();
     let text = lines.join("\n");
     has(
         &text,
         &[
-            "Final P/LP rows (gene, variant, genotype, inheritance): 4",
-            "MUTYH 1:45331556 C>T (heterozygous; inheritance AR): final Pathogenic; one heterozygous variant in a recessive gene, and no second P/LP row in it: compatible with carrier status, not with the recessive condition on its own; in some genes, such as MUTYH, one copy may still matter, above all with a family history of the cancer",
+            "Final P/LP rows (gene, variant, genotype, inheritance): 5",
+            "MUTYH 1:45331556 C>T (heterozygous; inheritance AR): final Pathogenic; one heterozygous variant in a gene where one changed copy can matter by itself; a variant classification; personal cancer risk depends on the condition",
+            "BLM 15:90760000 C>T (heterozygous; inheritance AR): final Pathogenic; one heterozygous variant in a recessive gene, and no second P/LP row in it: compatible with carrier status, not with the recessive condition on its own; a family history of the cancer is still a reason to ask a clinician",
             "BRCA2 13:32340300 G>A (heterozygous; inheritance AD): final Pathogenic; a variant classification; personal cancer risk depends on the condition",
             "NTHL1 16:2046000 G>A (heterozygous; inheritance AR): final Likely_Pathogenic; recessive gene: the genotype and phase need review",
         ],
@@ -633,7 +646,12 @@ fn a_cpsr_row_reads_as_a_carrier_only_when_one_recessive_autosomal_copy_is_all_i
         );
         let data = loads(&json).unwrap();
         let databases = loads("{}").unwrap();
-        let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
+        let lines = cpsr::lines(
+            &D::new(&data, "cpsr"),
+            &D::new(&databases, "databases"),
+            &[],
+        )
+        .unwrap();
         let at = lines
             .iter()
             .position(|l| l.starts_with("Final P/LP rows (gene"))
@@ -641,8 +659,9 @@ fn a_cpsr_row_reads_as_a_carrier_only_when_one_recessive_autosomal_copy_is_all_i
         lines[at + 1].clone()
     };
     for (gene, variant, genotype, mode, says) in [
-        ("MUTYH", "1:45331556 C>T", "het", "AR", CARRIER),
-        ("MUTYH", "chr1:45331556 C>T", "het", "AR", CARRIER),
+        ("NTHL1", "16:2046000 G>A", "het", "AR", CARRIER),
+        ("NTHL1", "chr16:2046000 G>A", "het", "AR", CARRIER),
+        ("nthl1 ", "16:2046000 G>A", "het", "AR", CARRIER),
         ("MUTYH", "1:45331556 C>T", "hom_alt", "AR", REVIEW),
         ("MUTYH", "1:45331556 C>T", "undefined", "AR", REVIEW),
         ("MUTYH", "1:45331556 C>T", "hemizygous", "AR", REVIEW),
@@ -650,7 +669,18 @@ fn a_cpsr_row_reads_as_a_carrier_only_when_one_recessive_autosomal_copy_is_all_i
         ("ATM", "11:108227849 C>T", "het", "AD", CLASS),
         ("ATM", "11:108227849 C>T", "het", "AD/AR", CLASS),
         ("SPINK1", "5:147828115 T>C", "het", "NA", CLASS),
-        // One copy has a reported cancer risk of its own.
+        // One changed copy can cause a dominant condition, however the
+        // symbol is spelled and whichever of two genes it is.
+        ("MUTYH", "1:45331556 C>T", "het", "AR", CLASS),
+        ("mutyh", "1:45331556 C>T", "het", "AR", CLASS),
+        ("MUTYH ", "1:45331556 C>T", "het", "AR", CLASS),
+        ("TOE1,MUTYH", "1:45331556 C>T", "het", "AR", CLASS),
+        ("NTHL1&TSC2", "16:2046000 G>A", "het", "AR", CLASS),
+        ("BRIP1", "17:61716051 G>A", "het", "AR", CLASS),
+        // The list does not know the gene.
+        ("DEMO1", "1:1000 G>A", "het", "AR", CLASS),
+        // One copy has a reported risk of its own.
+        ("CASQ2", "1:115710004 A>C", "het", "AR", CLASS),
         ("NBN", "8:89971213 T>C", "het", "AR", CLASS),
         ("MBD4", "3:129433223 G>A", "het", "AR", CLASS),
         ("MC1R", "16:89919709 C>T", "het", "AR", CLASS),

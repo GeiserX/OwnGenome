@@ -417,13 +417,13 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             let n = or_zero(get(data, "count"));
             // Held and low-confidence calls stay outside the count, but they
             // are still P/LP matches: name them and ask for attention.
-            let (held, below) = sec::clinvar::call_quality_counts(&d)?;
-            let below = match below {
+            let counts = sec::clinvar::call_quality_counts(&d)?;
+            let below = match counts.below {
                 None | Some(Value::Null) => 0,
                 Some(Value::Int(b)) => usize::try_from(b.max(0)).unwrap_or(usize::MAX),
                 Some(_) => return Err(Malformed("low_confidence is not a count".into())),
             };
-            let more = held.saturating_add(below);
+            let more = (counts.held + counts.doubted).saturating_add(below);
             let held_text = match more {
                 0 => String::new(),
                 1 => "1 more needs confirmation or falls below the call floor. ".to_owned(),
@@ -439,7 +439,10 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             )
         }
         "carrier" => (
-            Some(first(sec::carrier::lines(&d)?)?),
+            Some(first(sec::carrier::lines(
+                &d,
+                sec::cpsr::clinvar_hits(sm),
+            )?)?),
             flag("carriers")
                 || flag("x_dominant_het")
                 || flag("hom_or_hemizygous")
@@ -479,7 +482,8 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         "cpsr" => {
             let empty = Value::Object(IndexMap::new());
             let dbs = sm.get("databases").filter(|v| truthy(v)).unwrap_or(&empty);
-            let lines = sec::cpsr::lines(&d, &D::new(dbs, "databases"))?;
+            let hits = sec::cpsr::clinvar_hits(sm);
+            let lines = sec::cpsr::lines(&d, &D::new(dbs, "databases"), hits)?;
             let Some(l0) = lines.into_iter().next() else {
                 return Ok(Some((None, false)));
             };

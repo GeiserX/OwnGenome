@@ -10,6 +10,7 @@ use og_steps::sv::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, contig_lengths, delly_par, depth_contradicts,
     sample_call_holds,
 };
+use og_summary::collect::carrier::gjb2_arg75trp;
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
 use pycompat::json::Value;
 use std::cell::Cell;
@@ -92,6 +93,10 @@ pub struct Finding {
     pub low: bool,
     /// A single condition from an unambiguous P/LP ClinVar record.
     pub condition: Option<Condition>,
+    /// An allele that always needs a condition-specific review (GJB2
+    /// p.Arg75Trp), whatever conditions ClinVar names for it. It never
+    /// supports a transmission model and has no `condition`.
+    pub review_allele: bool,
     /// FMR1 CGG evidence has its own transmission rules.
     pub fmr1_repeat: Option<usize>,
     /// Expanded FMR1 alleles whose interval lies in the premutation band.
@@ -122,6 +127,7 @@ impl Finding {
             hypomorph: None,
             low: false,
             condition: None,
+            review_allele: false,
             fmr1_repeat: None,
             fmr1_premutations: 0,
             call_eligible: false,
@@ -267,11 +273,13 @@ fn single_condition(hit: &Hit) -> Option<Condition> {
     conditions.next().is_none().then(|| condition.clone())
 }
 
-/// The mark of a call below step 06's floor, as the reports word it.
+/// The mark of a call below step 06's floor, or one its filter or its reads
+/// put in doubt, as the reports word it.
 fn low_text(h: &Hit) -> String {
     let vals: Vec<String> = [("GQ", h.gq), ("DP", h.dp)]
         .iter()
         .filter_map(|(k, v)| v.map(|v| format!("{k} {v}")))
+        .chain(h.call_doubt.clone())
         .collect();
     format!("low-confidence call ({}): check the reads", vals.join(", "))
 }
@@ -558,15 +566,11 @@ pub fn clinvar(
             f.call_eligible = call_eligible;
             // A hit the cDNA read check flagged is shown but never modelled.
             f.modelable_gt = modelable_gt && call_eligible && !flagged;
-            // VCV 17011 includes both dominant and recessive assertions.
-            // A projected recessive name alone cannot resolve p.Arg75Trp.
-            let r75w = g == "GJB2"
-                && (r[2].split(';').any(|id| id == "17011")
-                    || (plain_chrom(&h.chrom) == "13"
-                        && h.pos == 20_189_359
-                        && h.reference.eq_ignore_ascii_case("G")
-                        && h.alt.eq_ignore_ascii_case("A")));
-            if !r75w && !h.gene.contains(',') {
+            // No transmission is modelled for p.Arg75Trp from its names.
+            f.review_allele = h.gene.split(',').any(|gene| {
+                gjb2_arg75trp(gene, &[r[2], r[7]], &h.chrom, h.pos, &h.reference, &h.alt)
+            });
+            if !f.review_allele && !h.gene.contains(',') {
                 f.condition = single_condition(&h);
             }
             out.findings.push(f);
@@ -1325,7 +1329,10 @@ pub fn smn(
         return Ok((Vec::new(), format!("SMN1 {cn} copies"), cn == 2, p));
     }
     let word = if cn == 1 { "copy" } else { "copies" };
-    let text = format!("SMN1 {cn} {word} (Parascopy: {})", p.text);
+    let mut text = format!("SMN1 {cn} {word} (Parascopy: {})", p.text);
+    if cn == 1 {
+        text.push_str("; small variants in the remaining copy are not assessed here, and one there can cause spinal muscular atrophy");
+    }
     Ok((
         vec![Finding::new("SMN1", text, if cn == 1 { 1 } else { 2 })],
         format!("SMN1 {cn} {word}"),

@@ -42,6 +42,7 @@
 ##INFO=<ID=PGP_PART_OF,Number=1,Type=String,Description="Step 06: this hit is part of a combined allele that also matched ClinVar, CHROM:POS:REF:ALT (several joined by |)">
 ##INFO=<ID=PGP_ONE_ALLELE,Number=1,Type=String,Description="Step 06: this hit and the one named, CHROM:POS:REF:ALT, are in one gene and can be one allele, but no combined ClinVar record matched: check ClinVar for one">
 ##INFO=<ID=PGP_SHARED_COPY,Number=0,Type=Flag,Description="Step 06: in every pair the combined-allele tag names, one part is a complete hom alt call, so the two ALT alleles share a copy even when GT is an unphased het">
+##INFO=<ID=PGP_PART_DOUBT,Number=1,Type=String,Description="Step 06: why the call of a part of this combined allele is in doubt, a failed FORMAT/FT or a FORMAT/AD that does not fit its genotype; a space is written _ and a reserved character percent-encoded">
 #CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S
 c01	137	.	AGCCAT	ACATGGG	.	PASS	PGP_JOINED_FROM=c01:137:AGC:A|c01:142:T:TGGG	GT:GQ:DP	0/1:0:0
 c02	303	.	TGTAAT	AGTAAC	.	PASS	PGP_JOINED_FROM=c02:303:T:A|c02:308:T:C	GT:GQ:DP	0/1:0:0
