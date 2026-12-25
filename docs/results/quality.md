@@ -18,7 +18,7 @@ Some results are a share, a sum or a placement over the whole genome: the polyge
 So `summary.json` records the run's scope under `scope`. It comes from the chromosomes that the records of the sample VCF are on (`chr20` and `20` count alike):
 
 - `autosomes_covered`: how many of chr1 to chr22 have calls, and `autosomes`: which ones.
-- `chrx`: whether chrX has calls. chrX alone does not make a run partial, because these results read the autosomes.
+- `chrx` records whether chrX has calls. If chrX has no calls and no other restriction applies, the ClinVar, carrier, ACMG secondary-findings and CPSR screens show `partial: no calls on chrX`. The autosomal estimates are unchanged.
 - `intervals`: the intervals the run was limited to, from the `run intervals` row of `run_manifest.tsv`, else `null`. `run-all.sh` writes that row when it was given `INTERVALS` (its `--intervals`), and so does the Nextflow report for `--intervals`; a whole-genome run has no such row. So a run limited to parts of all 22 autosomes is marked too.
 - `partial` and `mark`: the run is partial when the sample VCF holds a genotyping array's calls (`partial: genotyping array, only its preselected sites were typed`), when the run is an exome (`run model_type WES` in `run_manifest.tsv`, `partial: exome, limited to the capture targets`), when it covers fewer than 22 autosomes (`partial: covers 2 of 22 autosomes`), or when it was limited to intervals (`partial: limited to the run's intervals (...)`). An array has probes on every autosome, and an exome has calls on every autosome, so without this mark their calls would read as a whole genome.
 

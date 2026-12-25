@@ -165,6 +165,9 @@ preselected sites were tested, so a missing finding is not a negative result";
 /// The scope mark of a run on a genotyping array's calls.
 pub const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
 
+/// Chromosome X is needed for the site screens but not for autosomal estimates.
+pub const NO_CHRX_MARK: &str = "partial: no calls on chrX";
+
 /// The sections that list findings at sites, whose zero count reads as a
 /// negative screen. Each current screen takes the run's scope mark.
 const SITE_SCREENS: [&str; 4] = ["clinvar", "carrier", "acmg_sf", "cpsr"];
@@ -467,12 +470,18 @@ fn mark_partial(
             withhold_roh(sec, limited);
         }
     }
-    let Some(text) = mark else { return };
+    // A complete set of autosomes licenses the genome-wide estimates above,
+    // but does not establish that any sites on X were screened.
+    let text = match mark.as_deref() {
+        Some(mark) => mark,
+        None if at(scope, "chrx") == Some(&Value::Bool(false)) => NO_CHRX_MARK,
+        None => return,
+    };
     for key in SITE_SCREENS {
         if let Some(Value::Object(sec)) = sections.get_mut(key)
             && is(sec.get("state"), "ok")
         {
-            sec.insert("partial".into(), Value::Str(text.clone()));
+            sec.insert("partial".into(), Value::Str(text.to_owned()));
         }
     }
 }

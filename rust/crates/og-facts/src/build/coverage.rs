@@ -11,7 +11,7 @@ use super::{
 };
 use crate::rules::{MAX_TEXT, clean_text, gene_ok};
 use og_summary::collect::group_c::t1k_quality;
-use og_summary::collect::post::{ARRAY_MARK, EXOME_MARK};
+use og_summary::collect::post::{ARRAY_MARK, EXOME_MARK, NO_CHRX_MARK};
 use og_summary::secondary_findings;
 use std::sync::LazyLock;
 
@@ -132,6 +132,7 @@ impl CalledScope {
             || get(summary, &["scope", "partial"]) == Some(&Value::Bool(true));
         if result.read(scope, manifest).is_none()
             || (result.partial
+                && !(mark == Some(NO_CHRX_MARK) && result.chrx == Some(false))
                 && result.assay.is_none()
                 && !result.intervals
                 && result
@@ -142,6 +143,8 @@ impl CalledScope {
             result.unknown = true;
             result.partial = true;
         }
+        // Summaries predating the site mark still recorded X separately.
+        result.partial |= result.chrx == Some(false);
         result
     }
 
@@ -238,7 +241,19 @@ impl CalledScope {
         match span.chrom {
             "chrX" if self.chrx == Some(false) => return Some(OutsideScope),
             "chrX" if self.chrx.is_none() && self.autosomes.is_some() => return Some(UnknownScope),
-            "chrX" | "chrY" | "chrM" => {}
+            // A run missing X or an autosome gives no evidence for Y or MT
+            // unless explicit regions establish which sites were called.
+            "chrY" | "chrM" | "chrMT"
+                if !self.intervals
+                    && (self.chrx == Some(false)
+                        || self
+                            .autosomes
+                            .as_ref()
+                            .is_some_and(|names| names.len() < 22)) =>
+            {
+                return Some(UnknownScope);
+            }
+            "chrX" | "chrY" | "chrM" | "chrMT" => {}
             name if self
                 .autosomes
                 .as_ref()
@@ -294,7 +309,7 @@ impl<'a> Screen<'a> {
                 .chain(list(c, &["not_read_owned"]))
             {
                 if let Some(g) = text(e, &["gene"]) {
-                    unread.insert(g.to_ascii_uppercase(), e);
+                    unread.insert(g.to_owned(), e);
                 }
             }
         }
@@ -424,7 +439,13 @@ pub use verdict::GeneAssessment;
 pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
     let screen = Screen::new(summary);
     let symbol = gene.to_ascii_uppercase();
-    let gene = symbol.as_str();
+    // MCP accepts uppercase query symbols. Preserve the catalogue spelling
+    // in coverage rows and use it to retrieve the saved step 16b evidence.
+    let gene = screen
+        .unread
+        .keys()
+        .find(|name| name.eq_ignore_ascii_case(gene))
+        .map_or(gene, String::as_str);
     if let Some(c) = screen.call
         && ["not_on_reference", "no_y_chromosome"]
             .iter()
@@ -434,7 +455,7 @@ pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
         return NotAssessed(GapReason::NotRead);
     }
     match GeneAssessment::screen(&screen, gene) {
-        GeneAssessment::Assessed(_) if !SPANS.get(gene).is_some_and(|s| s.measured) => {
+        GeneAssessment::Assessed(_) if !SPANS.get(&symbol).is_some_and(|s| s.measured) => {
             Partial(GapReason::NotMeasured)
         }
         result => result,

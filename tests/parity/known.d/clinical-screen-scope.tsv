@@ -1,4 +1,4 @@
-report-render	a-partial	a-partial.html	list unreadable sections among the gaps in this run
+report-render	a-partial	a-partial.html	list unreadable sections among the gaps in this run and flag unknown section states in the card, step header and table of contents
 report-render	a-partial	a-partial.txt	list unreadable sections among the gaps in this run
 report-render	a-unreadable	a-unreadable.html	list unreadable sections among the gaps in this run
 report-render	a-unreadable	a-unreadable.txt	list unreadable sections among the gaps in this run
@@ -39,9 +39,9 @@ report-render	m-clinical-unreadable	m-clinical-unreadable.html	list unreadable s
 report-render	m-clinical-unreadable	m-clinical-unreadable.txt	list unreadable sections among the gaps in this run
 report-render	m-genome-failed	m-genome-failed.html	list unreadable sections among the gaps in this run
 report-render	m-genome-failed	m-genome-failed.txt	list unreadable sections among the gaps in this run
-report-render	m-genome-other	m-genome-other.html	list unreadable sections among the gaps in this run
+report-render	m-genome-other	m-genome-other.html	list unreadable sections among the gaps in this run and flag unknown section states in the card, step header and table of contents
 report-render	m-genome-other	m-genome-other.txt	list unreadable sections among the gaps in this run
-report-render	m-optin-odd	m-optin-odd.html	list unreadable sections among the gaps in this run
+report-render	m-optin-odd	m-optin-odd.html	list unreadable sections among the gaps in this run and flag unknown section states in the card, step header and table of contents
 report-render	m-optin-odd	m-optin-odd.txt	list unreadable sections among the gaps in this run
 report-render	m-optin-unreadable	m-optin-unreadable.html	list unreadable sections among the gaps in this run
 report-render	m-optin-unreadable	m-optin-unreadable.txt	list unreadable sections among the gaps in this run

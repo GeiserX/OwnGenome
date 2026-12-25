@@ -1121,3 +1121,16 @@ fn secondary_findings_keep_the_site_screen_scope_without_step23() {
         assert!(text.contains(&format!("  [{mark}]")), "text {state}");
     }
 }
+
+#[test]
+fn review_chrx_limit_is_visible_on_the_site_screen() {
+    let mark = "partial: no calls on chrX";
+    let (text, html) = reports(&step6_with_scope("absent", mark));
+    assert!(text.contains(&format!("  [{mark}]")));
+    assert!(
+        html.split_once("<h2>Secondary-Findings Genes")
+            .unwrap()
+            .1
+            .contains(mark)
+    );
+}

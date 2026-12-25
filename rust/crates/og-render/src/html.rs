@@ -253,8 +253,8 @@ pub fn card(sec: &Section<'_>, mut c: Card) -> Result<Card, Malformed> {
     let status = match sec.state {
         State::Missing => Some(("Not run", Colour::Gray)),
         State::Failed => Some(("Failed", Colour::Red)),
-        State::Unreadable => Some(("Unreadable", Colour::Gray)),
-        State::Ok | State::Stale | State::Other => None,
+        State::Unreadable | State::Other => Some(("Unreadable", Colour::Gray)),
+        State::Ok | State::Stale => None,
     };
     if let Some((text, colour)) = status {
         c.caveats.clear();
