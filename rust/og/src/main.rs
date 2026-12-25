@@ -100,6 +100,7 @@ Pipeline helpers (the steps run these):
   og qc sex-loss --table TABLE [--regions REGIONS] [--vcf VCF]
   og qc sample [args]
   og prs format [args]
+  og prs sites [args]
   og prs table [args]
   og mito annotate|deletions|copies [args]
   og summary collect [--only {a,b,c}] [args]
@@ -638,12 +639,13 @@ fn main() -> ExitCode {
         },
         "prs" => match rest.first().map(String::as_str) {
             Some("format") => ExitCode::from(og_steps::prs::cli(&rest[1..])),
+            Some("sites") => ExitCode::from(og_steps::prs::sites_cli(&rest[1..])),
             Some("table") => ExitCode::from(og_summary::prs::cli(
                 &rest[1..],
                 &mut std::io::stdout().lock(),
                 &mut std::io::stderr().lock(),
             )),
-            _ => usage_error("og prs takes format or table"),
+            _ => usage_error("og prs takes format, sites or table"),
         },
         "cdna" | "comphet" | "bam" => {
             let verb = rest.first().map(String::as_str);
