@@ -5,7 +5,8 @@
 //! - Sex: the sex step 16 (indexcov) infers, from `{run}/{run}_sex_check.tsv`,
 //!   when it is male or female, or unknown from a whole genome (`assessed` is
 //!   yes: the copy numbers fit neither sex); else the results body's
-//!   `person.inferred_sex`, then `person.declared_sex`; else unknown.
+//!   `person.inferred_sex`, by the same rule (`inferred_sex_assessed`), then
+//!   `person.declared_sex`; else unknown.
 //! - Findings: `results.findings`, one object per finding, in the page's
 //!   order. Each keeps the fields the map places and labels it with.
 //! - The gated APOE result: the traits card keeps APOE behind its own
@@ -224,8 +225,12 @@ pub fn parse(bytes: &[u8]) -> Result<Facts, String> {
         },
         _ => Sex::Unknown,
     };
+    // Missing or null in a results body from before the field was there: the
+    // declared sex is then used, as before.
+    let assessed = matches!(person, Some(Value::Object(p))
+        if matches!(p.get("inferred_sex_assessed"), Some(Value::Bool(true))));
     let sex = match word("inferred_sex") {
-        Sex::Unknown => word("declared_sex"),
+        Sex::Unknown if !assessed => word("declared_sex"),
         known => known,
     };
     let findings = match results.map(|r| (r, r.get("findings"))) {
@@ -291,6 +296,21 @@ mod tests {
             p(r#"{"results":{"person":{"inferred_sex":"unknown","declared_sex":"Male"}}}"#),
             Ok(Sex::Male)
         );
+        // Not assessed (a slice): the declared sex. Assessed and neither sex
+        // (45,X): unknown stays. A null is an older summary, read as before.
+        for (assessed, want) in [
+            ("false", Sex::Male),
+            ("true", Sex::Unknown),
+            ("null", Sex::Male),
+        ] {
+            assert_eq!(
+                p(&format!(
+                    r#"{{"results":{{"person":{{"inferred_sex":"unknown","inferred_sex_assessed":{assessed},"declared_sex":"male"}}}}}}"#
+                )),
+                Ok(want),
+                "{assessed}"
+            );
+        }
         assert_eq!(
             p(r#"{"results":{"person":{"inferred_sex":null,"declared_sex":null}}}"#),
             Ok(Sex::Unknown)

@@ -940,7 +940,7 @@ fn checked_x(c: &Ctx<'_>) -> Vec<(Option<usize>, String)> {
     ) {
         let known = read(cn.karyotype, cn.inferred_sex);
         seen.extend(known.or_else(|| {
-            if cn.assessed == Some(true) {
+            if cn.assessed {
                 let copies = format!("chrX {}, chrY {}", cn.cn_chrx, cn.cn_chry);
                 return Some((None, copies));
             }

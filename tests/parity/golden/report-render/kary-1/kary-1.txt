@@ -13,7 +13,8 @@
 ## Quality control
 ---
   Mean depth: not available
-  Inferred sex: male
+  Inferred sex: unknown
+    why: the copy numbers fit neither one chrX and one chrY nor two chrX and no chrY, as in 45,X, 47,XXY or a mixed sample
   Declared sex: not declared
   Sex from the reads (somalier): male
   Contamination (VerifyBamID2 FREEMIX): not run

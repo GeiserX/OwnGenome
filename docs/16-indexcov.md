@@ -53,7 +53,7 @@ The copy numbers count only for a whole genome with even coverage: at least 100,
 Everything after this step reads the same sex: both reports, the live page and its map, the couple screen, the lookup, the repeats on chrX and the OwnHealth export. They keep the two kinds of `unknown` apart:
 
 - **Assessed, and neither sex** (45,X, 47,XXY, a chrX number between 1 and 2): a finding. The reports show it as a mismatch with the declared sex, chrX repeats are not graded unless the named karyotype has as many X chromosomes as step 9 was told, X-linked couple results stay unresolved, and no call is exported as hemizygous. The declared sex or step 33's sex does not replace it.
-- **Not assessed:** no information about the sex. The reports say "not checked" with the reason and show no mismatch, and no karyotype is named from these numbers. One exception: a whole genome with no chrY number still gives its chrX copy number to the chrX repeats. A chrX number above 1.3 also still stops the hemizygous export. The lookup and the map go on to step 33's or the declared sex.
+- **Not assessed:** no information about the sex. The reports say "not checked" with the reason and show no mismatch, and no karyotype is named from these numbers. A heterozygous X call keeps its genotype and its place, because its number of X copies is not known. One exception: a whole genome with no chrY number still gives its chrX copy number to these calls and to the chrX repeats. A chrX number above 1.3 also still stops the hemizygous export. The lookup and the map go on to step 33's or the declared sex.
 
 A `summary.json` from before this field was there still reads as it did. Run `og summary collect` again to give it the new sex.
 

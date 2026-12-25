@@ -1911,6 +1911,8 @@ fn build_summary(
                     val(val(root, "run"), "declared_sex").clone(),
                 ),
                 ("inferred_sex", val(sex, "inferred_sex").clone()),
+                // null for a summary written before the field was there.
+                ("inferred_sex_assessed", val(sex, "assessed").clone()),
                 ("karyotype", val(sex, "karyotype").clone()),
             ]),
         ),

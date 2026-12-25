@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-21 11:22 UTC",
+ "generated_utc": "2026-12-25 01:59 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -46,7 +46,9 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "inferred_sex": "female",
+    "inferred_sex": "unknown",
+    "assessed": false,
+    "reason": "goleft gave no bin counts, so the BAM cannot be shown to be a whole genome",
     "cn_chrX": "2.0",
     "cn_chrY": "0.0",
     "karyotype": null

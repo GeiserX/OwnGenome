@@ -67,7 +67,7 @@ fn collect_sf_card(tag: &str, x_copies: &str) -> Value {
     std::fs::write(dir.join("run_manifest.tsv"), "run\ttools\tclinvar slivar\n").unwrap();
     std::fs::write(
         dir.join("indexcov/indexcov-indexcov.ped"),
-        format!("#sample_id\tsex\tCNchrX\tCNchrY\nS\t1\t{x_copies}\t1\n"),
+        format!("#sample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\t1\t{x_copies}\t1\t312\t205\t174820\n"),
     )
     .unwrap();
     let vcf = format!("{HEAD}{}\n", gla_het());

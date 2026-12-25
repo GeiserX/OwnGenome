@@ -3963,7 +3963,7 @@ fn azf_of_a_partner_with_a_sex_conflict_names_the_conflict() {
     );
     let sex = t.put(
         "U.ped",
-        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\nU\tU\t-9\t-9\t2\t-9\t2.00\t0.00\n",
+        "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nU\tU\t-9\t-9\t2\t-9\t2.00\t0.00\t312\t205\t174820\n",
     );
     let out = t.path("out");
     let (ce, cu) = (format!("E={e}"), format!("U={u}"));
@@ -4096,9 +4096,9 @@ fn a_sex_check_file_with_several_samples_is_refused() {
     );
     let e_hits = t.put("E.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
     let u_hits = t.put("U.vcf", &format!("{HEAD}{}", f.hit("NAGA", "0/1", 7)));
-    let head = "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n";
-    let woman = "u\tE\t-9\t-9\t2\t-9\t2.00\t0.00\n";
-    let man = "u\tU\t-9\t-9\t1\t-9\t1.00\t1.00\n";
+    let head = "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\n";
+    let woman = "u\tE\t-9\t-9\t2\t-9\t2.00\t0.00\t312\t205\t174820\n";
+    let man = "u\tU\t-9\t-9\t1\t-9\t1.00\t1.00\t312\t205\t174820\n";
     let screen = |name: &str, rows: &[&str]| {
         let file = t.put(&format!("{name}.ped"), &format!("{head}{}", rows.concat()));
         let out = t.path(name);
@@ -4135,6 +4135,37 @@ fn a_sex_check_file_with_several_samples_is_refused() {
         "{}",
         read(&md)
     );
+    // Whole genomes that fit neither sex, whatever goleft's own column says.
+    for (name, cn, said) in [
+        ("one-x", "1\t-9\t1.00\t0.00", "reads 45,X from E's DNA"),
+        ("xxy", "2\t-9\t2.00\t1.00", "reads 47,XXY from E's DNA"),
+        (
+            "between",
+            "2\t-9\t1.50\t0.00",
+            "reads no XX or XY sex from E's DNA",
+        ),
+    ] {
+        let row = format!("u\tE\t-9\t-9\t{cn}\t312\t205\t174820\n");
+        let (rc, log, md) = screen(name, &[&row]);
+        assert_eq!(rc, 0, "{log}");
+        assert!(read(&md).contains("X-linked transmission from E: unresolved, "));
+        assert!(read(&md).contains(said), "{name}: {}", read(&md));
+    }
+    // A slice was not checked: the pedigree's sex stays, and the report says so.
+    for cn in ["1\t-9\t1.00\t0.00", "2\t-9\t2.00\t0.00"] {
+        let row = format!("u\tE\t-9\t-9\t{cn}\t10\t5\t900\n");
+        let (rc, log, md) = screen("slice", &[&row]);
+        assert_eq!(rc, 0, "{log}");
+        let md = read(&md);
+        assert!(
+            md.contains("Genetic sex of E: not checked (step 16 (indexcov) could not read it: the BAM is not a whole genome: "),
+            "{md}"
+        );
+        assert!(
+            !md.contains("X-linked transmission from E: unresolved"),
+            "{md}"
+        );
+    }
     // The sex reader skips a row of control spaces, so it is not a person.
     let (rc, log, md) = screen("one-and-blank", &[woman, "\x1c\n"]);
     assert_eq!(rc, 0, "{log}");

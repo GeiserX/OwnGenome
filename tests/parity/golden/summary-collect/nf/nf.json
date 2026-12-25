@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-21 11:55 UTC",
+ "generated_utc": "2026-12-25 01:59 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -21139,6 +21139,8 @@
    "note": null,
    "data": {
     "inferred_sex": "female",
+    "assessed": true,
+    "reason": "two chrX and no chrY",
     "cn_chrX": "2.1",
     "cn_chrY": "0.02",
     "karyotype": null

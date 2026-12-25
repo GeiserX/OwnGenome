@@ -180,7 +180,7 @@ impl Sex {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Sex::Male => "male",
             Sex::Female => "female",

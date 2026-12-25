@@ -13,7 +13,8 @@
 ## Quality control
 ---
   Mean depth: not available
-  Inferred sex: male
+  Inferred sex: unknown
+    not checked: goleft gave no copy number for chrX or chrY
   Declared sex: not declared
   Sex from the reads (somalier): male
   Contamination (VerifyBamID2 FREEMIX): not run

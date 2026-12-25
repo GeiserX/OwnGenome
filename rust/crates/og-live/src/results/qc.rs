@@ -654,6 +654,17 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                 shown.facts
             );
         }
+        // The map reads this field on the results body; an older summary has
+        // none, and there the declared sex stands in for `unknown`.
+        for (rest, want) in [
+            (yes, Value::Bool(true)),
+            (no, Value::Bool(false)),
+            ("", Value::Null),
+        ] {
+            let body =
+                super::super::build_summary("S", &of("unknown", rest, "null", "ok"), None, None);
+            assert_eq!(val(val(&body, "person"), "inferred_sex_assessed"), &want);
+        }
     }
 
     #[test]
