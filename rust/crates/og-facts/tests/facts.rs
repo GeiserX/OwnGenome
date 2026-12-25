@@ -3106,6 +3106,40 @@ fn vcf_only_sections() -> String {
         )
 }
 
+/// What OwnHealth asks of a fact from assay type `chip` beyond its JSON schema,
+/// or it refuses the whole file: rules 2 and 6 of its docs/design/genomics.md
+/// 2.2 for genome-facts/v1, as release 1.0.6 checks them. The other rules for a
+/// chip there are for `chip_imputed`, which og facts never writes.
+fn chip_rule_errors(doc: &Value) -> Vec<String> {
+    let rank = |level: &str| {
+        ["unconfirmed", "low", "medium", "high"]
+            .iter()
+            .position(|l| *l == level)
+            .expect("a level of the schema")
+    };
+    if st(doc, &["assay", "type"]) != "chip" {
+        return Vec::new();
+    }
+    arr(doc, "facts")
+        .iter()
+        .filter_map(|f| {
+            let (cat, level) = (st(f, &["category"]), st(f, &["confidence", "level"]));
+            let gene = match get(f, &["gene"]) {
+                Some(Value::Str(g)) => g.as_str(),
+                _ => "",
+            };
+            let cap = match cat {
+                "monogenic_pathogenic" | "acmg_sf" | "carrier" => "unconfirmed",
+                _ if cat == "hla" || gene.starts_with("HLA-") => "low",
+                "pgx" if gene == "CYP2D6" => "low",
+                "pgx" => "medium",
+                _ => "high",
+            };
+            (rank(level) > rank(cap)).then(|| format!("{cat} {gene}: {level}, at most {cap}"))
+        })
+        .collect()
+}
+
 #[test]
 fn a_chip_vcf_is_assay_type_chip() {
     // chip-to-vcf.sh marks its VCF `##source=OwnGenome-chip-to-vcf`, the header
@@ -3121,16 +3155,47 @@ fn a_chip_vcf_is_assay_type_chip() {
     let schema = json::loads(&schema_text).unwrap();
     let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
     assert!(errors.is_empty(), "{errors:?}");
-    // The cap of a VCF-only run stays: an array call is no better evidence.
+    // Every finding stays, at a level OwnHealth takes from a chip.
+    assert_eq!(chip_rule_errors(&b.doc), Vec::<String>::new());
     let cftr = fact(&b, "carrier", "CFTR")[0];
-    assert_eq!(st(cftr, &["confidence", "level"]), "medium");
+    assert_eq!(st(cftr, &["confidence", "level"]), "unconfirmed");
+    assert!(
+        st(cftr, &["confidence", "basis"]).ends_with(
+            "; a genotyping chip is often wrong about rare variants, so a clinical test must confirm the finding"
+        ),
+        "{cftr:?}"
+    );
+    for (cat, level) in [
+        ("hla", "low"),
+        ("pgx", "medium"),
+        ("acmg_sf", "unconfirmed"),
+    ] {
+        assert!(
+            facts(&b)
+                .iter()
+                .any(|f| st(f, &["category"]) == cat && st(f, &["confidence", "level"]) == level),
+            "no {cat} fact at {level}"
+        );
+    }
+    // The check itself refuses the level a VCF-only run gives.
+    let text = json::dumps(&b.doc, &json::Dump::default()).unwrap();
+    let medium =
+        json::loads(&text.replacen("\"level\": \"unconfirmed\"", "\"level\": \"medium\"", 1))
+            .unwrap();
+    assert_eq!(
+        chip_rule_errors(&medium),
+        ["carrier CFTR: medium, at most unconfirmed"]
+    );
+    let chip = b;
     // A Nextflow results folder has no input VCF; step 06's hits VCF keeps its header.
     let dir = folder("chip-hits", &vcf_only_sections());
     std::fs::remove_file(dir.join(format!("vcf/{SAMPLE}.vcf.gz"))).unwrap();
     std::fs::write(dir.join(format!("clinvar/{SAMPLE}_clinvar_hits.vcf")), CHIP).unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
-    // A sequencing VCF given alone stays vcf_only.
+    assert_eq!(chip_rule_errors(&b.doc), Vec::<String>::new());
+    // A sequencing VCF given alone stays vcf_only, with that run's levels. The
+    // chip run holds the same findings.
     let dir = folder("seq-vcf", &vcf_only_sections());
     std::fs::write(
         dir.join(format!("vcf/{SAMPLE}.vcf.gz")),
@@ -3139,11 +3204,35 @@ fn a_chip_vcf_is_assay_type_chip() {
     .unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "vcf_only");
-    // Reads make it a sequenced run whatever the VCF header says.
+    assert_eq!(
+        st(fact(&b, "carrier", "CFTR")[0], &["confidence", "level"]),
+        "medium"
+    );
+    let ids =
+        |b: &Built| -> Vec<String> { facts(b).iter().map(|f| st(f, &["id"]).to_owned()).collect() };
+    assert_eq!(ids(&chip), ids(&b));
+    for f in facts(&chip) {
+        if let ("monogenic_pathogenic" | "acmg_sf" | "carrier", Some(Value::Str(gene))) =
+            (st(f, &["category"]), get(f, &["gene"]))
+        {
+            let rows = coverage(&chip, gene);
+            assert!(!rows.is_empty(), "{gene}: no coverage row");
+            assert!(
+                rows.iter().all(|r| st(r, &["state"]) != "assessed"),
+                "{gene}: {rows:?}"
+            );
+        }
+    }
+    // Reads make it a sequenced run whatever the VCF header says, and the
+    // levels follow that type.
     let dir = folder("chip-header-reads", &full_sections());
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
+    assert_eq!(
+        st(fact(&b, "carrier", "CFTR")[0], &["confidence", "level"]),
+        "high"
+    );
 }
 
 #[test]
