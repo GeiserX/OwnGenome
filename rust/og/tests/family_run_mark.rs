@@ -288,9 +288,14 @@ fn a_second_run_with_other_parents_that_stops_shows_no_old_match() {
     assert_nothing_shown(&p, "run 2 stopped, the parents changed");
 }
 
-/// The kid's de novo line: `Some(None)` when the page cannot tell.
+/// The kid's de novo line: `Some(None)` when the page says null, which means
+/// it cannot tell. `None` when the line has no such field: the page then
+/// reads "not assessed".
 fn de_novo_assessed(p: &Value) -> Option<Option<bool>> {
-    match at(p, &["trio_status", "kid", "de_novo", "assessed"]) {
+    let Value::Object(line) = at(p, &["trio_status", "kid", "de_novo"]) else {
+        return None;
+    };
+    match line.get("assessed")? {
         Value::Bool(b) => Some(Some(*b)),
         Value::Null => Some(None),
         _ => None,
