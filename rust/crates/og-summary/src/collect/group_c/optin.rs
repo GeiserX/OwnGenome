@@ -870,13 +870,14 @@ mod tests {
         let d = crate::testutil::Dir::new("chip-high");
         d.put("S/chip/S_chip.tsv",concat!(
             "gene\tchrom\tpos\tref\talt\tprotein_change\tvaf\talt_reads\tdepth\tfilter\tstatus\tnote\n",
-            "JAK2\tchr9\t150\tG\tT\t617V>617F\t0.500\t20\t40\tPASS\thigh_fraction_hotspot\tV617F, origin unresolved\n",
-            "JAK2\tchr9\t151\tC\tT\t617V>617L\t0.500\t20\t40\tPASS\tlikely_germline\tother\n",
-            "JAK2\tchr9\t152\tG\tT\t617V>617F\t0.500\t20\t40\tfail\tfiltered\tfiltered\n",
+            "DNMT3A\tchr2\t25234373\tC\tT\tR882H\t0.480\t19\t39\tPASS\thigh_fraction_hotspot\thotspot R882, origin unresolved\n",
+            "JAK2\tchr9\t150\tG\tT\tV617F\t0.500\t20\t40\tgermline\thigh_fraction_hotspot\tV617F, origin unresolved\n",
+            "JAK2\tchr9\t151\tC\tT\tV617L\t0.500\t20\t40\tPASS\tlikely_germline\tother\n",
+            "JAK2\tchr9\t152\tG\tT\tV617F\t0.500\t20\t40\tfail\tfiltered\tfiltered\n",
         ));
         d.put(
             "S/chip/S_chip_depth.tsv",
-            "gene\tmean_depth\tdetection_limit_vaf\tstatus\nJAK2\t40\t0.10\tcovered\n",
+            "gene\tmean_depth\tdetection_limit_vaf\tstatus\nJAK2\t40\t0.10\tcovered\nDNMT3A\t39\t0.11\tcovered\n",
         );
         std::fs::create_dir_all(d.0.join("assets")).unwrap();
         let v = crate::collect::collect(&crate::collect::Input {
@@ -896,16 +897,27 @@ mod tests {
         let Some(Value::Array(high)) = text_at(data, "high_fraction_hotspots") else {
             panic!("{data:?}")
         };
-        assert_eq!(high.len(), 1);
+        assert_eq!(high.len(), 2);
         for (key, value) in [
+            ("gene", "DNMT3A"),
             ("filter", "PASS"),
+            ("protein_change", "R882H"),
+            ("vaf", "0.480"),
+            ("alt_reads", "19"),
+            ("depth", "39"),
+        ] {
+            assert_eq!(text_at(&high[0], key), Some(&s(value)));
+        }
+        for (key, value) in [
+            ("filter", "germline"),
             ("gene", "JAK2"),
+            ("protein_change", "V617F"),
             ("depth", "40"),
             ("alt_reads", "20"),
             ("vaf", "0.500"),
             ("pos", "150"),
         ] {
-            assert_eq!(text_at(&high[0], key), Some(&s(value)));
+            assert_eq!(text_at(&high[1], key), Some(&s(value)));
         }
         assert_eq!(text_at(data, "other"), Some(&count(2)));
     }

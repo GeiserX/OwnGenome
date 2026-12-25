@@ -294,18 +294,21 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
         Some(c) => format!("a change there can matter for health ({c})"),
         None => "a change there can matter for health".to_owned(),
     };
-    let found = if og_summary::collect::acmg::clonal_gene(gene) {
-        "The origin of this finding is unresolved. An inherited change and an acquired blood clone can look alike in this sample. A clinical laboratory can advise on confirmation before assessing family risk."
-    } else if counted {
+    let found = if counted {
         "This genome has a change there that the gene's reporting rule counts. Such a change \
          raises the chance of the disease, but many people who have one never develop it: \
          how often they do depends on the gene, the variant and sometimes sex."
     } else {
         "This genome may have a change there that counts. The evidence needs checking first."
     };
+    let caution = if og_summary::collect::acmg::clonal_gene(gene) {
+        " The origin of this finding is unresolved. An inherited change and an acquired blood clone can look alike in this sample. A clinical laboratory can advise on confirmation before assessing family risk."
+    } else {
+        ""
+    };
     format!(
         "{gene} is one of the genes doctors report even when nobody looked for it, because \
-         {health}. {found} This is a research result, not a diagnosis: a certified laboratory \
+         {health}. {found}{caution} This is a research result, not a diagnosis: a certified laboratory \
          confirms it before anyone acts on it."
     )
 }
@@ -886,6 +889,19 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn tp53_opening_keeps_the_evidence_verdict_before_the_origin_caution() {
+        let review = lede("TP53", None, false);
+        let counted = lede("TP53", None, true);
+        assert!(review.contains("may have a change there that counts. The evidence needs checking first. The origin of this finding is unresolved."), "{review}");
+        assert!(
+            counted.contains("has a change there that the gene's reporting rule counts."),
+            "{counted}"
+        );
+        assert!(counted.contains("The origin of this finding is unresolved."));
+        assert!(!counted.contains("needs checking first"));
+    }
 
     #[test]
     fn high_impact_origin_is_independent_of_chip_and_a_negative_cpsr_result() {
