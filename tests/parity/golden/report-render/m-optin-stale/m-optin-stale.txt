@@ -129,7 +129,7 @@
 ---
   [STALE: why <roh>]
   Segments: 3  Total: 37.5 MB  Largest: 27 MB
-  Autosomal ROH > 5MB: 2
+  Autosomal ROH >= 5 MB: 2
     chr2:10000001-17000000  7.0MB
     chr15:23000001-50000000  27.0MB (1.5 MB in a band left out)
   F_ROH: 0.0128 (34.0 MB in runs of 5 MB or more); nearest: first cousins

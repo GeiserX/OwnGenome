@@ -149,8 +149,7 @@ RG\tS\tchr1\t125200001\t143200000\t18000000\t300\t50
 RG\tS\tchr9\t42300001\t49300000\t7000000\t200\t50
 RG\tS\tchr1\t120000001\t145000000\t25000000\t500\t50
 RG\tS\tchr2\t10000001\t17000000\t7000000\t900\t50
-RG\tS\tchr15\t23000001\t50000000\t27000000\t900\t50
-RG\tS\tchr3\t1\t2\tx\t1\t1\n"
+RG\tS\tchr15\t23000001\t50000000\t27000000\t900\t50\n"
 # Sparse whole-genome scope, with chromosomes that have no RG rows too.
 for chrom in {1..22}; do
   printf 'ST\tS\tchr%s\t40000000\t0\t60\n' "$chrom" >> "$f/vcf/S_roh.txt"
@@ -350,6 +349,12 @@ put $f/mito/S_chrM_filtered.vcf.gz "not gzip\n"
 put $f/delly/S_sv.vcf.gz "\x1f\x8b\x08\x00broken"
 put $f/expansion_hunter/S_eh_stranger.vcf "${VCF_HEAD}chr4\t39348425\t.\tA\t<STR100>\t.\tPASS\tVARID=RFC1;REPID=RFC1;STR_STATUS=full_mutation\t${EH_FORMAT}\t\
 1/1:INREPEAT/INREPEAT:500/600:400-700/500-800:0/0\n"
+
+# A single nonnumeric RG row marks the ROH section unreadable without polluting full.
+f=roh-bad-rg
+cp -Rp full "$f"
+printf 'RG\tS\tchr3\t1\t2\tx\t1\t1\n' >> "$f/vcf/S_roh.txt"
+at "$NEW" "$f/vcf/S_roh.txt"
 
 # Non-finite cells follow each Python reader's rules, not a global filter.
 for special in nan inf -inf; do
