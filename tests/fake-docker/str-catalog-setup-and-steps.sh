@@ -24,7 +24,7 @@
 #   2c. A reference without the contigs of the off-target regions: a catalog
 #      with a current stamp is not called present, and neither it nor an
 #      older one is replaced or removed. setup.sh says that step 09 stops on
-#      it.
+#      it, and on the catalog inside the image when none is installed.
 #   3. Step 09 with no EH_CATALOG runs ExpansionHunter on catalog.json, names
 #      the loci it does not grade (MUC1) and copies the catalog beside the
 #      VCF; step 9b grades with that copy and counts the motif of the
@@ -143,6 +143,7 @@ output_has setup-bad "sha256 checksum of ${EH_FILE//./\\.} is "
 output_has setup-bad "\[WARN\] Could not install STRchive's ${EH_FILE//./\\.}"
 [ ! -e "${DIR}/${EH_FILE}" ] || fail "setup.sh kept the ExpansionHunter catalog that failed its sha256 check"
 [ ! -e "${DIR}/catalog.json" ] || fail "setup.sh wrote a catalog from a file that failed its sha256 check"
+output_has setup-bad "\[WARN\] .* Steps 09 and 9b use the catalogs inside their images"
 [ "$(converts)" -eq 0 ] || fail "setup.sh ran the converter on a file that failed its sha256 check"
 
 # --- 2. the real files: converted once ------------------------------------------------------
@@ -242,6 +243,12 @@ echo stale > "${DIR}/catalog.stamp"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 1 setup-no-contigs "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 output_has setup-no-contigs "the off-target region chr[0-9XY]*:[0-9]*-[0-9]* is on chr[0-9XY]*, which .*\\.fai does not list"
 kept setup-no-contigs "$STOPS"
+# The same with no catalog installed: the one inside the image names the same contigs.
+rm -f "${DIR}/catalog.json" "${DIR}/str_ranges.tsv" "${DIR}/catalog.stamp"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 1 setup-none-contigs "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+output_has setup-none-contigs "\[WARN\] .* Step 09 stops on the catalog inside its image too with this reference \([A-Z0-9]+: the off-target region .* does not list\)"
+output_lacks setup-none-contigs "use the catalogs inside their images"
+[ ! -e "${DIR}/catalog.json" ] || fail "setup.sh installed a catalog the reference lacks contigs of"
 mv "${FAI}.full" "$FAI"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-contigs-back "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 

@@ -1,0 +1,1 @@
+- `setup.sh --strchive-data` no longer says that step 09 uses the catalog inside its image when the reference lacks a contig that this catalog names too. With no STRchive catalog installed, it now says that step 09 stops on the image's catalog as well.
