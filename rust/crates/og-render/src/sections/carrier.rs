@@ -9,8 +9,12 @@ use crate::model::{Card, HtmlPart, Line, Malformed, State, Summary};
 use crate::notes::CARRIER_NOTE;
 use crate::sections::cdna::unchecked_mark;
 use crate::sections::clinvar::D;
+use crate::sections::cpsr::clinvar_hits;
 use crate::sections::two_hits;
 use crate::{html, text};
+use og_summary::collect::clinvar::names_dominant_condition;
+use og_summary::collect::cpsr::{not_a_carrier_row, shared_gene};
+use og_summary::collect::genes::{OneCopy, one_copy};
 use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
@@ -22,30 +26,88 @@ pub const X_DOMINANT_NOTE: &str = "X-linked dominant (XLD): one changed copy of 
     the list says about carriers being usually healthy does not apply to them. How much depends \
     on the variant and the condition: review with a clinician.";
 
-/// Whether `row` is a heterozygous call in a gene the list marks X-linked
-/// dominant, by its inheritance or its dominant column. The collector files
-/// such a call under `x_dominant_het`. A summary written before that group
-/// holds it in `carriers`, so every reader takes it out with this test.
-pub fn x_dominant_het(row: &Value) -> bool {
-    let is = |key: &str, word: &str| matches!(row, Value::Object(f) if matches!(f.get(key), Some(Value::Str(v)) if v == word));
-    (is("inheritance", "XLD") || is("dominant", "XLD")) && is("genotype", "het")
+fn field<'a>(row: &'a Value, key: &str) -> &'a str {
+    match row {
+        Value::Object(fields) => match fields.get(key) {
+            Some(Value::Str(text)) => text,
+            _ => "",
+        },
+        _ => "",
+    }
 }
 
-/// The list's carrier rows, then its heterozygous calls in X-linked dominant
-/// genes: the `x_dominant_het` group, plus any such call a summary written
-/// before that group still holds in `carriers`.
-pub fn split<'a>(c: &D<'a>) -> Result<(Vec<D<'a>>, Vec<D<'a>>), Malformed> {
-    let (old, carriers): (Vec<_>, Vec<_>) = c
-        .at("carriers")?
-        .items()?
-        .into_iter()
-        .partition(|x| x_dominant_het(x.v));
-    let mut x_dominant = match c.opt("x_dominant_het")? {
-        Some(rows) => rows.items()?,
-        None => Vec::new(),
+/// Whether `row` is a heterozygous call in a gene the list marks X-linked
+/// dominant, by its inheritance or its dominant column.
+fn x_dominant_het(row: &Value) -> bool {
+    (field(row, "inheritance") == "XLD" || field(row, "dominant") == "XLD")
+        && field(row, "genotype") == "het"
+}
+
+/// The gene in which the one changed copy of `row` can matter by itself, and
+/// how: the row's own, by its mark or by the lists of
+/// `og_summary::collect::genes` (a summary can be older than they are), or one
+/// ClinVar gives the change to as well. An older row does not name that other
+/// gene, and the hit of the same allele does: `hits` are all of step 06's
+/// ([`clinvar_hits`]).
+pub fn one_copy_gene<'a>(row: &'a Value, hits: &'a [Value]) -> Option<(&'a str, OneCopy)> {
+    let gene = field(row, "gene");
+    let own = one_copy(gene).filter(|why| *why != OneCopy::XDominant);
+    if own.is_some() || matches!(field(row, "dominant"), "AD" | "SD") {
+        return Some((gene, own.unwrap_or(OneCopy::Dominant)));
+    }
+    Some(field(row, "dominant_gene"))
+        .filter(|other| !other.is_empty())
+        .map(|other| (other, one_copy(other).unwrap_or(OneCopy::Dominant)))
+        .or_else(|| shared_gene(gene, field(row, "variant"), hits))
+}
+
+/// Where a row of the `carriers` list belongs. The collector files the last two
+/// under `x_dominant_het` and `uncertain`; a summary written before it did
+/// holds them in `carriers`, so every reader sorts that list with [`group`]
+/// before it counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Carrier,
+    XDominant,
+    /// One changed copy can matter by itself, or the call has to be confirmed:
+    /// a person has to read it.
+    Review,
+}
+
+pub fn group(row: &Value, hits: &[Value]) -> Group {
+    if x_dominant_het(row) {
+        Group::XDominant
+    } else if field(row, "genotype") == "het"
+        && (one_copy_gene(row, hits).is_some() || not_a_carrier_row(row, hits).is_some())
+    {
+        Group::Review
+    } else {
+        Group::Carrier
+    }
+}
+
+/// The rows of the carrier list with one changed copy, by [`Group`].
+struct Split<'a> {
+    carriers: Vec<D<'a>>,
+    x_dominant: Vec<D<'a>>,
+    uncertain: Vec<D<'a>>,
+}
+
+fn split<'a>(c: &D<'a>, hits: &[Value]) -> Result<Split<'a>, Malformed> {
+    let saved = |key: &str| c.opt(key)?.map_or(Ok(Vec::new()), |rows| rows.items());
+    let mut out = Split {
+        carriers: Vec::new(),
+        x_dominant: saved("x_dominant_het")?,
+        uncertain: saved("uncertain")?,
     };
-    x_dominant.extend(old);
-    Ok((carriers, x_dominant))
+    for x in c.at("carriers")?.items()? {
+        match group(x.v, hits) {
+            Group::Carrier => out.carriers.push(x),
+            Group::XDominant => out.x_dominant.push(x),
+            Group::Review => out.uncertain.push(x),
+        }
+    }
+    Ok(out)
 }
 
 /// The row's inheritance, with the list's X-linked dominant mark when its
@@ -61,9 +123,9 @@ fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
-fn row(x: &D<'_>) -> Result<String, Malformed> {
+fn row(x: &D<'_>, hits: &[Value]) -> Result<String, Malformed> {
     Ok(format!(
-        "{} ({}; {}): {} {}, ClinVar {}{}{}{}",
+        "{} ({}; {}): {} {}, ClinVar {}{}{}{}{}",
         x.s("gene")?,
         x.s("condition")?,
         inheritance(x)?,
@@ -72,6 +134,7 @@ fn row(x: &D<'_>) -> Result<String, Malformed> {
         x.s("significance")?,
         marks(x)?,
         unchecked_mark(x)?,
+        one_copy_note(x.v, hits),
         x_linked(x)?
     ))
 }
@@ -88,6 +151,68 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     og_summary::collect::phase::interpretation(row)
 }
 
+/// Said of a combined allele no phase supports.
+const UNPHASED_ALLELE: &str = "; put together from separate calls that are not phased, so its \
+    parts may sit on different copies of the gene";
+
+/// Why a heterozygous row that no other rule holds is not a carrier finding:
+/// the gene, or another gene ClinVar gives the change to, is one in which one
+/// changed copy can matter by itself, ClinVar names a dominant condition for
+/// the change, or a hit of the allele speaks against it. Empty for every other
+/// row, and for a hit's reason the row gives itself ([`marks`]).
+fn one_copy_note(row: &Value, hits: &[Value]) -> String {
+    if field(row, "genotype") != "het" || interpretation(row).is_some() {
+        return String::new();
+    }
+    let marked =
+        |key: &str| matches!(row, Value::Object(f) if f.get(key) == Some(&Value::Bool(true)));
+    let why = match one_copy_gene(row, hits) {
+        Some((gene, why)) if gene == field(row, "gene") => {
+            format!("one changed copy of {gene} {}", why.effect())
+        }
+        Some((other, why)) => format!(
+            "one changed copy of {other}, which ClinVar names here too, {}",
+            why.effect()
+        ),
+        None if names_dominant_condition(field(row, "clinvar_condition")) => {
+            "ClinVar names a dominant or semidominant condition for this change".to_owned()
+        }
+        None if !field(row, "call_evidence").is_empty()
+            || marked("low_confidence")
+            || marked("phase_unresolved") =>
+        {
+            return String::new();
+        }
+        None => match not_a_carrier_row(row, hits) {
+            Some(why) => why,
+            None => return String::new(),
+        },
+    };
+    format!("; not a carrier finding: {why}, ask a clinician")
+}
+
+/// What is wrong with the row's own call, `""` for a sound one.
+fn call_note(x: &D<'_>) -> Result<String, Malformed> {
+    let mut out = String::new();
+    if x.flag("low_confidence")? {
+        out += &match x.opt("call_doubt")? {
+            Some(why) => format!("; low-confidence call ({}): check the reads", why.text()?),
+            None => "; low-confidence call: check the reads".to_owned(),
+        };
+    }
+    if x.flag("phase_unresolved")? {
+        out += UNPHASED_ALLELE;
+    }
+    Ok(out)
+}
+
+/// Why a row is held or is not a carrier finding, for the live page's table:
+/// the marks of its call and of its gene, `""` for none.
+pub fn held_note(x: &D<'_>, hits: &[Value]) -> Result<String, Malformed> {
+    let note = call_note(x)? + &one_copy_note(x.v, hits);
+    Ok(note.trim_start_matches("; ").to_owned())
+}
+
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if let Some(reason) = x.opt("call_evidence")? {
         let mut out = format!(" ({})", reason.text()?);
@@ -97,10 +222,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
         }
         return Ok(out);
     }
-    let mut out = String::new();
-    if x.flag("low_confidence")? {
-        out += "; low-confidence call: check the reads";
-    }
+    let mut out = call_note(x)?;
     if let Some((meaning, witness)) = interpretation(x.v) {
         out += &format!("; {meaning}");
         if !witness.is_empty() {
@@ -160,23 +282,23 @@ fn x_linked(x: &D<'_>) -> Result<&'static str, Malformed> {
     })
 }
 
-/// The list's lines, the same in both reports.
-pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
+/// The list's lines, the same in both reports. `hits`: [`clinvar_hits`].
+pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
     if c.flag("unavailable")? {
         return Ok(vec![format!(
             "Carrier list: not made, {}",
             c.s("unavailable")?
         )]);
     }
-    let (carriers, x_dominant) = split(c)?;
+    let Split {
+        carriers,
+        x_dominant,
+        uncertain,
+    } = split(c, hits)?;
     // Homozygous or hemizygous: no unchanged copy, so listed apart and never
     // counted as a carrier. A summary written before the list has none.
     let both = match c.opt("hom_or_hemizygous")? {
         Some(b) => b.items()?,
-        None => Vec::new(),
-    };
-    let uncertain = match c.opt("uncertain")? {
-        Some(rows) => rows.items()?,
         None => Vec::new(),
     };
     let set_aside = c.at("set_aside")?;
@@ -214,23 +336,23 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         for x in &both {
             // A row with no unchanged copy is a possible diagnosis, not carrier
             // status.
-            out.push(row(x)? + "; possibly affected: confirm with clinical testing");
+            out.push(row(x, hits)? + "; possibly affected: confirm with clinical testing");
         }
         if !carriers.is_empty() {
             out.push("Carrier findings:".to_owned());
             for x in &carriers {
-                out.push(row(x)?);
+                out.push(row(x, hits)?);
             }
         }
         if !uncertain.is_empty() {
             out.push("Requiring confirmation:".to_owned());
             for x in &uncertain {
-                out.push(row(x)?);
+                out.push(row(x, hits)?);
             }
         }
     } else {
         for x in carriers.iter().chain(&uncertain) {
-            out.push(row(x)?);
+            out.push(row(x, hits)?);
         }
     }
     if !x_dominant.is_empty() {
@@ -240,7 +362,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
             out.push("In an X-linked dominant gene:".to_owned());
         }
         for x in &x_dominant {
-            out.push(row(x)?);
+            out.push(row(x, hits)?);
         }
         out.push(X_DOMINANT_NOTE.to_owned());
     }
@@ -268,7 +390,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let mut w = head.lines;
     if head.ran {
         let c = D::of(&s.section("carrier"));
-        w.extend(lines(&c)?.iter().map(|l| format!("  {l}")));
+        w.extend(lines(&c, clinvar_hits(s))?.iter().map(|l| format!("  {l}")));
         w.push(format!("  {CARRIER_NOTE}"));
         w.push(String::new());
     }
@@ -282,7 +404,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         return Ok(HtmlPart::default());
     }
     let body = if sec.state.ran() {
-        lines(&D::of(&sec))?.into_iter().map(Line::Para).collect()
+        lines(&D::of(&sec), clinvar_hits(s))?
+            .into_iter()
+            .map(Line::Para)
+            .collect()
     } else {
         Vec::new()
     };
@@ -320,7 +445,7 @@ mod tests {
             row("chr13:20189500 G>A", "het"),
         ))
         .unwrap();
-        let lines = lines(&D::new(&card, "carrier")).unwrap();
+        let lines = lines(&D::new(&card, "carrier"), &[]).unwrap();
         assert!(
             lines[0].ends_with(
                 ": 2 result(s) with no unchanged copy (not a carrier pattern), 1 carrier finding(s)"
@@ -358,7 +483,7 @@ mod tests {
                 ]}"#,
         )
         .unwrap();
-        let lines = lines(&D::new(&c, "carrier")).unwrap();
+        let lines = lines(&D::new(&c, "carrier"), &[]).unwrap();
         let row = |gene: &str| {
             lines
                 .iter()
@@ -390,7 +515,7 @@ mod tests {
                 ]}"#,
         )
         .unwrap();
-        let lines = lines(&D::new(&c, "carrier")).unwrap();
+        let lines = lines(&D::new(&c, "carrier"), &[]).unwrap();
         let row = lines.iter().find(|l| l.starts_with("CLCN4 (")).unwrap();
         assert!(!row.contains("X-linked dominant:"), "{row}");
         assert!(row.contains("each son a 1 in 2 chance"), "{row}");

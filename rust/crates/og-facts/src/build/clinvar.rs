@@ -7,9 +7,13 @@ use super::{Ctx, get, has_older, int, list, obj, origin, put, s, section, text};
 use crate::panels::Carrier;
 use crate::rules::{clean_text, fact_id, gene_ok};
 use og_summary::collect::{
-    acmg::{Phenotype, explicit_disease_name},
-    carrier::{condition_key, matches_condition},
+    acmg::explicit_disease_name,
+    carrier::{
+        condition_key, gjb2_arg75trp, joined_note, matches_condition, names_only_own_condition,
+        unphased_combined,
+    },
     clinvar::names_dominant_condition,
+    genes::{self, OneCopy},
     phase,
 };
 use og_summary::secondary_findings;
@@ -122,20 +126,16 @@ enum CarrierCondition<'a> {
 
 /// Use a named panel condition when one matches. ClinVar can also list
 /// related conditions for the same allele. An explicit dominant assertion
-/// takes precedence over the recessive-carrier interpretation.
-fn carrier_condition<'a>(
-    panel: &Carrier,
-    named: &'a str,
-    phenotype: Option<&Phenotype>,
-) -> CarrierCondition<'a> {
+/// takes precedence over the recessive-carrier interpretation. The disease
+/// the ACMG secondary findings list gives the gene is not read here: for
+/// most genes it is the dominant one.
+fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a> {
     if panel.inheritance == "AR" && names_dominant_condition(named) {
         return CarrierCondition::Other;
     }
     let mut result = CarrierCondition::Unspecified;
     for label in named.split(" / ").map(str::trim) {
-        if matches_condition(&panel.span.gene, &panel.condition, label)
-            || phenotype.is_some_and(|p| p.matches_name(label))
-        {
+        if matches_condition(&panel.span.gene, &panel.condition, label) {
             return CarrierCondition::Matched(label);
         }
         if explicit_disease_name(&panel.span.gene, label) {
@@ -143,6 +143,48 @@ fn carrier_condition<'a>(
         }
     }
     result
+}
+
+/// The ACMG secondary findings card the reports show (og-render's
+/// `acmg_sf::selected`): the one of step 23, or without it the one the
+/// summary builds from step 06 alone.
+fn acmg_card(summary: &Value) -> Option<&Value> {
+    let ran = |name: &str| {
+        matches!(
+            text(summary, &["sections", name, "state"]),
+            Some("ok" | "stale")
+        )
+    };
+    let card = |path: &[&str]| get(summary, path).filter(|card| matches!(card, Value::Object(_)));
+    ran("clinical")
+        .then(|| card(&["sections", "clinical", "data", "acmg_sf"]))
+        .flatten()
+        .or_else(|| {
+            ran("acmg_sf")
+                .then(|| card(&["sections", "acmg_sf", "data"]))
+                .flatten()
+        })
+}
+
+/// Whether the ACMG card counts this ClinVar row, as the report's list does
+/// (`og_render::sections::acmg_sf::counted`). The caller has already left out
+/// a row whose condition or saved assessment needs review.
+fn acmg_counted(row: &Value) -> bool {
+    get(row, &["low_confidence"]) != Some(&Value::Bool(true))
+        && text(row, &["genotype"]) != Some("unknown")
+        && matches!(get(row, &["rule_condition"]), None | Some(Value::Null))
+}
+
+/// The mode a fact gives a condition the panel names. The panel's `AR` is
+/// that of the gene's list. When the gene also has a dominant condition, it
+/// holds only for a name that says "recessive", or for another name of DFNB1A.
+fn condition_inheritance(panel: &Carrier, name: &str) -> Option<&'static str> {
+    let recessive = || {
+        name.to_ascii_lowercase().contains("recessive")
+            || condition_key(&panel.span.gene, name) == "dfnb1a"
+    };
+    inheritance(&panel.inheritance)
+        .filter(|mode| *mode != "AR" || panel.dominant.is_none() || recessive())
 }
 
 fn carrier_rows(summary: &Value) -> impl Iterator<Item = &Value> {
@@ -339,18 +381,19 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             }
         }
     }
-    // The hits step 23 reports under ACMG SF v3.3 (its report_if rules met),
-    // each with the gene it reports it under.
+    // The hits on the ACMG SF v3.3 card, each with the gene it is listed
+    // under, and whether the card counts it (its report_if rules met).
     let hide = secondary_findings::filtered(summary);
-    let sf: HashSet<(&str, &str)> = list(
-        summary,
-        &["sections", "clinical", "data", "acmg_sf", "clinvar_hits"],
-    )
-    .iter()
-    .filter(|h| get(h, &["condition_not_acmg"]) != Some(&Value::Bool(true)))
-    .filter(|h| !og_summary::collect::acmg::saved_assessment_needs_review(h))
-    .filter_map(|h| Some((text(h, &["variant"])?, text(h, &["gene"])?)))
-    .collect();
+    let sf: HashMap<(&str, &str), bool> = acmg_card(summary)
+        .map_or(&[][..], |card| list(card, &["clinvar_hits"]))
+        .iter()
+        .filter(|h| get(h, &["condition_not_acmg"]) != Some(&Value::Bool(true)))
+        .filter(|h| !og_summary::collect::acmg::saved_assessment_needs_review(h))
+        .filter_map(|h| {
+            let gene = genes::symbol(text(h, &["gene"])?);
+            Some(((text(h, &["variant"])?, gene), acmg_counted(h)))
+        })
+        .collect();
     let condition_mismatch =
         |hit: &Value| get(hit, &["condition_not_acmg"]) == Some(&Value::Bool(true));
     let acmg_cards: [&[&str]; 2] = [
@@ -411,21 +454,33 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         if !lower.contains("pathogenic") || lower.contains("conflicting") {
             continue;
         }
+        let named_condition = text(h, &["clinvar_condition"]).unwrap_or_default();
         // ClinVar can name several genes: take the one step 23 reports the
-        // hit under, else one on the carrier list, else the first.
+        // hit under, else the one on the carrier list whose condition ClinVar
+        // names, else one on that list, else the first.
         let genes: Vec<&str> = text(h, &["gene"])
             .unwrap_or_default()
             .split(['|', ',', '&', ';'])
-            .map(str::trim)
+            .map(genes::symbol)
             .collect();
         if hide && genes.iter().any(|gene| secondary_findings::hides(gene)) {
             continue;
         }
-        let is_sf = |g: &str| !hide && sf.contains(&(at.as_str(), g));
+        let is_sf = |g: &str| !hide && sf.contains_key(&(at.as_str(), g));
         let is_primary = |g: &str| primary.contains(&(at.as_str(), g));
         let gene = genes
             .iter()
             .find(|g| is_sf(g) || is_primary(g))
+            .or_else(|| {
+                genes.iter().find(|g| {
+                    ctx.panels.carrier_gene(g).is_some_and(|c| {
+                        matches!(
+                            carrier_condition(c, named_condition),
+                            CarrierCondition::Matched(_)
+                        )
+                    })
+                })
+            })
             .or_else(|| genes.iter().find(|g| ctx.panels.carrier_gene(g).is_some()))
             .or(genes.first())
             .copied()
@@ -442,6 +497,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             continue;
         }
         if genes.contains(&"CYP21A2") && cyp21a2_q318x(chrom, pos, r, a) {
+            ctx.sv.add_sequence_call("CYP21A2", false);
             ctx.leave_out(
                 "CYP21A2",
                 &format!("{sig} CYP21A2 {at} (Q318X)"),
@@ -450,6 +506,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             continue;
         }
         if condition_mismatch(h) || mismatches.contains(&(at.as_str(), gene.as_str())) {
+            ctx.sv.add_sequence_call(&gene, false);
             ctx.leave_out(
                 &gene,
                 &format!("{sig} {gene} {at}"),
@@ -461,13 +518,15 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         if let Some(reason) = text(h, &["call_evidence"])
             .or_else(|| lacks_read_quality.then_some("No genotype quality or read depth"))
         {
+            ctx.sv.add_sequence_call(&gene, false);
             ctx.leave_out(&gene, &format!("{sig} {gene} {at}"), reason);
             continue;
         }
-        let zygosity = text(h, &["genotype"]).unwrap_or("unknown");
+        let observed = text(h, &["genotype"]).unwrap_or("unknown");
         let vrs_id = match ctx.vrs_id(chrom, pos, r, a) {
             Ok(id) => id,
             Err(e) => {
+                ctx.sv.add_sequence_call(&gene, false);
                 ctx.leave_out(
                     &gene,
                     &format!("{sig} {gene} {at}"),
@@ -477,7 +536,6 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             }
         };
         let carrier = ctx.panels.carrier_gene(&gene);
-        let named_condition = text(h, &["clinvar_condition"]).unwrap_or_default();
         let in_panel = carrier.is_some_and(|c| c.span.holds(chrom, pos));
         let carrier_row = carrier_by_gene
             .get_key_value(gene.as_str())
@@ -485,11 +543,22 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let carrier_mismatch = carrier_row
             .and_then(|(_, row)| get(row, &["carrier_condition_mismatch"]))
             == Some(&Value::Bool(true));
-        let condition = if carrier_mismatch {
+        let key = format!("{chrom}:{pos}:{r}:{a}");
+        let clinvar_id = variation.get(&key).map(i128::to_string).unwrap_or_default();
+        let rsids: Vec<&str> = list(h, &["rsids"])
+            .iter()
+            .filter_map(|id| match id {
+                Value::Str(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let names: Vec<&str> = rsids.iter().copied().chain([clinvar_id.as_str()]).collect();
+        let arg75trp = gjb2_arg75trp(&gene, &names, chrom, i128::from(pos), r, a);
+        let condition = if carrier_mismatch || arg75trp {
             CarrierCondition::Other
         } else {
             carrier.map_or(CarrierCondition::Other, |c| {
-                carrier_condition(c, named_condition, ctx.panels.acmg_phenotypes.get(&gene))
+                carrier_condition(c, named_condition)
             })
         };
         let matched_condition = match condition {
@@ -501,13 +570,84 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             .as_ref()
             .is_some_and(|(meaning, _)| *meaning == phase::UNCLEAR);
         let assessed_genotype = carrier_row.and_then(|(_, row)| text(row, &["genotype"]));
-        let genotype_unclear =
-            phase_unresolved && (gt_of(zygosity).is_none() || assessed_genotype != Some(zygosity));
+        // A male has one copy of chrX and chrY outside the PARs. A caller
+        // writes its haploid call there as GT 1, or as GT 1/1 (DeepVariant,
+        // which og-clinvar reads "hom"), and both are one copy. Exported as
+        // hemizygous only when the sample is male by every source that names a
+        // sex and no sex-chromosome aneuploidy is named; a het call is never
+        // recoded. This is settled first: a bare GT 1 anywhere else does not
+        // say how many copies have the change.
+        let settled =
+            if male && matches!(observed, "hom" | "1") && ctx.panels.haploid_in_male(chrom, pos) {
+                "hemi"
+            } else {
+                observed
+            };
+        let genotype_unclear = gt_of(settled).is_none()
+            || (phase_unresolved
+                && assessed_genotype != Some(observed)
+                && assessed_genotype != Some(settled));
+        let zygosity = if genotype_unclear { observed } else { settled };
         let x_het = in_panel
             && zygosity == "het"
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
         let ar_het =
             in_panel && zygosity == "het" && carrier.is_some_and(|c| c.inheritance == "AR");
+        // The gene in which this one changed copy can matter by itself: the
+        // hit's own, or one that shares the allele with it. ClinVar naming
+        // only the condition of the own gene settles the second case.
+        let one_copy = |g: &str| match ctx.panels.carrier_gene(g) {
+            Some(c) => OneCopy::of_row(g, &c.inheritance, c.dominant.as_deref()),
+            None => genes::one_copy(g),
+        };
+        let only_own_condition = carrier.is_some_and(|c| {
+            names_only_own_condition(&gene, &c.condition, named_condition.split(" / "))
+        });
+        let names_other = |g: &str| {
+            ctx.panels.carrier_gene(g).is_some_and(|c| {
+                named_condition
+                    .split(" / ")
+                    .any(|name| matches_condition(g, &c.condition, name))
+            })
+        };
+        let one_copy_gene = if ar_het && let Some(why) = one_copy(&gene) {
+            Some((gene.as_str(), why))
+        } else if ar_het || x_het {
+            genes.iter().copied().filter(|g| *g != gene).find_map(|g| {
+                one_copy(g)
+                    .filter(|_| !only_own_condition || names_other(g))
+                    .map(|why| (g, why))
+            })
+        } else {
+            None
+        };
+        // What puts the call itself in doubt decides before the category: a
+        // call to confirm first is not exported as a carrier or as a counted
+        // secondary finding. A failed genotype filter or a skewed share of
+        // reads has its own words: GQ and DP can both be over the floor.
+        let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
+        let low_gq = gq.filter(|&g| g < floor_gq);
+        let low_dp = dp.filter(|&d| d < floor_dp);
+        let below = low_gq.is_some() || low_dp.is_some();
+        let marked = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
+        let doubt = text(h, &["call_doubt"]).filter(|why| !why.is_empty());
+        // Nothing shows that one copy of the gene holds a combined allele
+        // whose parts are not phased.
+        let combined = text(h, &["combined_allele"]).filter(|note| !note.is_empty());
+        let unphased = if get(h, &["phase_unresolved"]) == Some(&Value::Bool(true)) {
+            Some(combined.unwrap_or("the parts of the combined allele are not phased"))
+        } else {
+            combined.filter(|note| unphased_combined(note))
+        };
+        let call_unsure =
+            below || marked || doubt.is_some() || unphased.is_some() || genotype_unclear;
+        // A combined allele is put together from separate calls, so no read
+        // count of its own supports it, even when its parts are phased and
+        // sound: never a carrier finding and never at high confidence, with or
+        // without a carrier assessment. The note tells one in a summary older
+        // than the flag.
+        let joined =
+            get(h, &["joined"]) == Some(&Value::Bool(true)) || combined.is_some_and(joined_note);
         // Step 06's cDNA read check: a flag says the reads may come from
         // spliced cDNA or a lab construct, not the person's germline, so the
         // call is low confidence and never a carrier or phase-pair fact. A
@@ -515,13 +655,14 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         // possible there.
         let cdna_flagged = text(h, &["cdna", "check"]) == Some("flagged");
         let construct = text(h, &["cdna", "construct"]).filter(|c| !c.is_empty());
-        let carrier_het = ar_het
+        let recessive_only = ar_het && one_copy_gene.is_none() && !is_primary(&gene);
+        let carrier_het = recessive_only
+            && !call_unsure
+            && !joined
             && !cdna_flagged
             && !matches!(condition, CarrierCondition::Other)
             && assessment.is_none()
-            && carrier_row.is_none_or(|(_, row)| text(row, &["genotype"]) == Some("het"))
-            && !is_primary(&gene);
-        let key = format!("{chrom}:{pos}:{r}:{a}");
+            && carrier_row.is_none_or(|(_, row)| text(row, &["genotype"]) == Some("het"));
         // At any zygosity: two copies of a hypomorph or a pseudodeficiency
         // allele do not cause the panel's disease on their own either.
         if let Some((_, kind)) = carrier
@@ -537,7 +678,9 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             );
             continue;
         }
-        let category = if is_sf(&gene) {
+        let counted_sf =
+            !hide && !call_unsure && sf.get(&(at.as_str(), gene.as_str())) == Some(&true);
+        let category = if counted_sf {
             "acmg_sf"
         } else if carrier_het {
             "carrier"
@@ -559,44 +702,69 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             1 => "E2",
             _ => "E3",
         };
-        let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
-        let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
+        let unclear_text = if phase_unresolved {
+            "The carrier assessment could not resolve the genotype."
+        } else {
+            "The call does not say how many copies of the gene have the change."
+        };
         let (mut conf, mut basis) = match (dp, gq) {
-            _ if genotype_unclear => (
-                "medium",
-                format!(
-                    "The observed site call was {zygosity}. The carrier assessment could not resolve the genotype."
-                ),
-            ),
-            _ if ctx.vcf_only => (
-                "medium",
-                "a call from a VCF given as input; the reads were not checked here".to_owned(),
-            ),
-            (Some(d), Some(g)) if !low && g >= floor_gq && d >= floor_dp => {
-                ("high", format!("GQ {g}, DP {d}"))
+            _ if ctx.vcf_only || genotype_unclear => {
+                let mut notes = Vec::new();
+                if ctx.vcf_only {
+                    notes.push(
+                        "a call from a VCF given as input; the reads were not checked here"
+                            .to_owned(),
+                    );
+                }
+                if genotype_unclear {
+                    notes.push(format!(
+                        "The observed site call was {zygosity}. {unclear_text}"
+                    ));
+                }
+                ("medium", notes.join(". "))
             }
-            (Some(d), Some(g)) => (
+            (Some(d), Some(g)) if below => (
                 "medium",
                 format!("GQ {g}, DP {d}: below the call floor of GQ {floor_gq} and DP {floor_dp}"),
             ),
+            (Some(d), Some(g)) if marked && doubt.is_none() => (
+                "medium",
+                format!("GQ {g}, DP {d}: a call step 06 marks low-confidence"),
+            ),
+            (Some(d), Some(g)) => ("high", format!("GQ {g}, DP {d}")),
             _ => (
                 "medium",
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        let joined_only = joined && unphased.is_none();
+        let no_count = joined_only.then_some(
+            "the allele is put together from separate calls, and no read count of its own supports it",
+        );
+        let mut add_reason = |reason: &str| {
+            basis.truncate(basis.trim_end_matches('.').len());
+            basis.push_str("; ");
+            basis.push_str(reason);
+        };
+        for why in [doubt, unphased, no_count].into_iter().flatten() {
+            if conf == "high" {
+                conf = "medium";
+            }
+            add_reason(why);
+        }
         if cdna_flagged {
             conf = "low";
-            basis = format!(
-                "{basis}; the cDNA read check flagged it: {}",
+            add_reason(&format!(
+                "the cDNA read check flagged it: {}",
                 text(h, &["cdna", "note"])
                     .filter(|n| !n.is_empty())
                     .unwrap_or("possible cDNA/transgene contamination: check the reads")
-            );
+            ));
         }
         let construct_note =
             construct.map(|c| format!("a known lab-construct site ({c}): check the reads"));
         if let Some(note) = &construct_note {
-            basis = format!("{basis}; {note}");
+            add_reason(note);
         }
         // GQ and DP do not measure whether a read belongs to this gene or to
         // a near-identical copy: a gene the coverage map marks paralog keeps
@@ -604,27 +772,13 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         // as the callability catalogue measures it, not per position.
         let paralog_gene = paralog.contains(&gene);
         if paralog_gene {
-            basis.push_str(&format!(
-                "; {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position)"
+            add_reason(&format!(
+                "{gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position)"
             ));
             if conf == "high" {
                 conf = "medium";
             }
         }
-        // A male has one copy of chrX and chrY outside the PARs: DeepVariant's
-        // haploid call there is GT 1/1 (and og-clinvar reads it "hom"), but
-        // it is one copy. Exported as hemizygous only when the sample is
-        // male by every source that names a sex and no sex-chromosome
-        // aneuploidy is named; a het call is never recoded.
-        let zygosity = if !genotype_unclear
-            && male
-            && matches!(zygosity, "hom" | "1")
-            && ctx.panels.haploid_in_male(chrom, pos)
-        {
-            "hemi"
-        } else {
-            zygosity
-        };
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
@@ -651,20 +805,14 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             ("ref", s(r)),
             ("alt", s(a)),
         ]);
-        if let Some(rs) = list(h, &["rsids"]).iter().find_map(|x| match x {
-            Value::Str(t)
-                if t.starts_with("rs")
-                    && t[2..].bytes().all(|b| b.is_ascii_digit())
-                    && t.len() > 2 =>
-            {
-                Some(t.clone())
-            }
-            _ => None,
+        if let Some(rs) = rsids.iter().find(|id| {
+            id.strip_prefix("rs")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         }) {
-            put(&mut variant, "rsid", Value::Str(rs));
+            put(&mut variant, "rsid", s(rs));
         }
         put(&mut variant, "vrs_id", s(&vrs_id));
-        if let Some(id) = variation.get(&format!("{chrom}:{pos}:{r}:{a}")) {
+        if let Some(id) = variation.get(&key) {
             put(&mut variant, "clinvar_variation_id", Value::Int(*id));
         }
         put(&mut variant, "genotype", genotype);
@@ -677,6 +825,15 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let confirmed = format!(
             "ClinVar lists a {lower} {gene} variant ({call_label}), reviewed at {star_text}. Confirm the research result with clinical testing."
         );
+        let unphased_pair = assessment
+            .as_ref()
+            .is_some_and(|(meaning, _)| *meaning == phase::UNPHASED);
+        let recessive_review = category == "monogenic_pathogenic" && recessive_only;
+        // A single weak call also gets an unclear assessment. It says
+        // nothing about the phase of a second variant.
+        let explain_phase = recessive_review
+            && !matches!(condition, CarrierCondition::Other)
+            && (unphased_pair || unphased.is_some() || (phase_unresolved && !genotype_unclear));
         let mut summary_text = match category {
             "carrier" => match matched_condition {
                 Some(name) => format!(
@@ -690,25 +847,84 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 "{sig} {gene} variant ({call_label}), a gene on the ACMG secondary-findings list v3.3. ClinVar \
                  review: {star_text}. A result from research-grade sequencing: a clinical test confirms it."
             ),
+            _ if recessive_review && carrier_mismatch && !arg75trp => format!(
+                "{confirmed} ClinVar's condition could not be matched to the recessive condition on the carrier panel, so this is not exported as a carrier finding."
+            ),
             _ if ar_het && carrier_mismatch => format!(
                 "{confirmed} The carrier assessment held this variant for condition review."
             ),
-            _ if assessment
-                .as_ref()
-                .is_some_and(|(meaning, _)| *meaning == phase::UNPHASED) =>
-            {
-                format!(
-                    "{confirmed} The carrier assessment could not establish which copies carry the variants."
-                )
-            }
+            _ if unphased_pair => format!(
+                "{confirmed} The carrier assessment could not establish which copies carry the variants."
+            ),
             _ => confirmed,
         };
+        if below || doubt.is_some() {
+            let mut reasons = Vec::new();
+            if let Some(g) = low_gq {
+                reasons.push(format!(
+                    "the genotype quality (GQ {g}) is below the minimum of {floor_gq}"
+                ));
+            }
+            if let Some(d) = low_dp {
+                reasons.push(format!(
+                    "the read depth (DP {d}) is below the minimum of {floor_dp}"
+                ));
+            }
+            if let Some(why) = doubt {
+                reasons.push(why.trim_end_matches('.').to_owned());
+            }
+            summary_text.push_str(&format!(
+                " This call is uncertain because {}.",
+                reasons.join(" and ")
+            ));
+        } else if marked && !joined && unphased.is_none() && !genotype_unclear {
+            summary_text.push_str(" Step 06 marked this call as low-confidence.");
+        }
         if genotype_unclear {
-            summary_text.push_str(" The carrier assessment could not resolve the genotype.");
+            summary_text.push_str(&format!(" {unclear_text}"));
         } else if phase_unresolved {
             summary_text.push_str(
                 " The carrier assessment could not resolve which copies carry the variants.",
             );
+        }
+        if unphased.is_some() {
+            summary_text.push_str(if explain_phase {
+                " The parts of this combined allele have not been phased."
+            } else {
+                " This allele is put together from separate calls that are not phased, so its parts may sit on different copies of the gene. A clinical test has to show that they are one allele."
+            });
+        }
+        if joined_only {
+            summary_text.push_str(" This allele is put together from separate calls, and no read count of its own supports it. A clinical test has to confirm it.");
+        }
+        if recessive_review {
+            if matches!(condition, CarrierCondition::Other) {
+                if !carrier_mismatch && !arg75trp {
+                    summary_text.push_str(" ClinVar lists a different condition from the recessive condition on the carrier panel, so this is not exported as a carrier finding.");
+                }
+            } else if explain_phase {
+                summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive. If the variants are on different copies of the gene, both copies are changed and this can matter for your own health. If they are on the same copy, one unchanged copy usually remains. A clinical test can tell which one it is.");
+            } else if genotype_unclear && !joined_only {
+                summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive. A clinical test has to show whether one or both copies of the gene are changed.");
+            } else if call_unsure || joined_only {
+                summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive, so one changed copy alone usually does not cause it.");
+            }
+        }
+        if is_sf(&gene) && !counted_sf {
+            summary_text.push_str(&format!(" {gene} is on the ACMG secondary-findings list v3.3, but this call needs to be confirmed first, so it is not counted as a secondary finding."));
+        }
+        if let Some((other, why)) = one_copy_gene.filter(|_| category != "acmg_sf") {
+            let effect = why.effect();
+            let text = if other == gene {
+                format!(
+                    " One changed copy of {gene} {effect}, so this is not exported as a carrier finding. The gene has a recessive condition too: ask a genetic counsellor which one this variant is known for, and whether testing a partner would help."
+                )
+            } else {
+                format!(
+                    " ClinVar gives this variant to {other} too, and one changed copy of {other} {effect}, so this is not exported as a carrier finding. Ask a genetic counsellor which gene it matters for, and whether testing a partner would help."
+                )
+            };
+            summary_text.push_str(&text);
         }
         if cdna_flagged {
             summary_text.push_str(" The cDNA read check flagged it: the reads may come from contaminating DNA, not from this genome. Check the reads before reading anything into it.");
@@ -731,7 +947,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 if in_panel && !is_primary(&gene) =>
             {
                 let mut o = obj([("name", s(&clean_text(name)))]);
-                if let Some(i) = inheritance(&c.inheritance) {
+                if let Some(i) = condition_inheritance(c, name) {
                     put(&mut o, "inheritance", s(i));
                 }
                 Some(o)
@@ -780,6 +996,16 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         );
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
+        // Whether the call can stand as the second change beside a deletion of
+        // the gene. A carrier assessment that is unclear only about which
+        // copies hold the changes leaves the call itself supported.
+        ctx.sv.add_sequence_call(
+            &gene,
+            !call_unsure
+                && !joined
+                && !cdna_flagged
+                && !matches!(condition, CarrierCondition::Other),
+        );
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")
             && ar_het
             && !cdna_flagged

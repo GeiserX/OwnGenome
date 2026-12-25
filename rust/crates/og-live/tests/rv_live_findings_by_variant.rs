@@ -262,6 +262,124 @@ fn ar_only_carrier_with_no_other_source_keeps_one_carrier_finding() {
 }
 
 #[test]
+fn one_changed_copy_of_a_dominant_gene_is_worth_a_look_and_no_carrier_result() {
+    // A summary older than the marks has none: the page knows the gene.
+    for (group, gene, dominant, level) in [
+        ("uncertain", "PTPN11", r#","dominant":"AD""#, "review"),
+        ("carriers", "PTPN11", r#","dominant":"SD""#, "review"),
+        ("carriers", "PTPN11", "", "review"),
+        ("carriers", "DEMO", "", "carrier"),
+    ] {
+        let fixture = format!(
+            r#"{{"sections":{{
+            "carrier":{{"state":"ok","data":{{"hom_or_hemizygous":[],"set_aside":[],"{group}":[{{
+                "gene":"{gene}","variant":"chr12:112450004 A>C","genotype":"het","inheritance":"AR",
+                "significance":"Pathogenic","stars":2,"condition":"Noonan syndrome"{dominant}}}]}}}},
+            "clinvar":{{"state":"ok","data":{{"count":1,"hits":[{{
+                "chrom":"chr12","pos":112450004,"ref":"A","alt":"C","genotype":"het","gene":"{gene}",
+                "significance":"Pathogenic","stars":2,"low_confidence":false}}]}}}}}}}}"#
+        );
+        let doc = build_from(&fixture);
+        let [f] = list(field(&doc, "findings")) else {
+            panic!("{doc:?}")
+        };
+        assert_eq!(
+            text(field(f, "level")),
+            level,
+            "{gene} {group} {dominant}: {f:?}"
+        );
+        let overview = og_live::results::overview(&loads(&fixture).unwrap()).unwrap();
+        let lead = text(field(&overview, "lead"));
+        let said = format!("{lead} {f:?}");
+        assert_eq!(said.contains("not affected"), level == "carrier", "{said}");
+        assert_eq!(lead.contains("A carrier of"), level == "carrier", "{lead}");
+        assert!(!lead.contains("carrier:"), "a doubled word: {lead}");
+    }
+}
+
+/// The page lists the 50 best-reviewed ClinVar hits. The carrier row of a
+/// dominant gene past them has no ClinVar finding that stands for it, so it
+/// shows on its own, and so does one of a gene that overlaps a dominant one.
+#[test]
+fn a_dominant_genes_call_past_the_listed_hits_still_shows() {
+    let hits: Vec<String> = (0..52)
+        .map(|i| {
+            format!(
+                r#"{{"chrom":"chr7","pos":{},"ref":"A","alt":"C","genotype":"het","gene":"DEMO{i}",
+                "significance":"Pathogenic","stars":2,"low_confidence":false}}"#,
+                1000 + i
+            )
+        })
+        .collect();
+    let row = |i: usize, mark: &str| {
+        format!(
+            r#"{{"gene":"DEMO{i}","variant":"chr7:{} A>C","genotype":"het","inheritance":"AR",
+            "significance":"Pathogenic","stars":2,"condition":"Demo condition",{mark}}}"#,
+            1000 + i
+        )
+    };
+    let doc = build_from(&format!(
+        r#"{{"sections":{{
+        "clinvar":{{"state":"ok","data":{{"count":52,"hits":[{}]}}}},
+        "carrier":{{"state":"ok","data":{{"carriers":[],"hom_or_hemizygous":[],"set_aside":[],
+            "uncertain":[{},{},{}]}}}}}}}}"#,
+        hits.join(","),
+        row(0, r#""dominant":"AD""#),
+        row(50, r#""dominant":"AD""#),
+        row(51, r#""dominant_gene":"DEMOD""#),
+    ));
+    let of = |gene: &str| -> Vec<(String, String)> {
+        list(field(&doc, "findings"))
+            .iter()
+            .filter(|f| text(field(f, "gene")) == gene)
+            .map(|f| {
+                (
+                    text(field(f, "level")).into(),
+                    text(field(f, "text")).into(),
+                )
+            })
+            .collect()
+    };
+    for (gene, words) in [
+        ("DEMO0", "ClinVar lists this change"),
+        (
+            "DEMO50",
+            "DEMO50 also has a dominant or semidominant condition",
+        ),
+        (
+            "DEMO51",
+            "ClinVar gives the change to DEMOD too, which has a dominant",
+        ),
+    ] {
+        let [(level, said)] = &of(gene)[..] else {
+            panic!("{gene}: {:?}", of(gene))
+        };
+        assert_eq!(level, "review", "{gene}");
+        assert!(said.contains(words), "{gene}: {said}");
+        assert!(!said.contains("not affected"), "{gene}: {said}");
+    }
+}
+
+#[test]
+fn one_smn1_copy_says_what_was_not_assessed_and_never_not_affected() {
+    let fixture = r#"{"sections":{
+        "paralogs":{"state":"ok","data":{"genes":[{"gene":"SMN1","copy_number":1,"status":"called"}]}}}}"#;
+    let doc = build_from(fixture);
+    let [f] = list(field(&doc, "findings")) else {
+        panic!("{doc:?}")
+    };
+    let words = text(field(f, "text"));
+    assert!(
+        words.contains("suggests a carrier")
+            && words.contains("Small variants in the remaining copy are not assessed"),
+        "{words}"
+    );
+    let overview = og_live::results::overview(&loads(fixture).unwrap()).unwrap();
+    let said = format!("{f:?} {overview:?}");
+    assert!(!said.contains("not affected"), "{said}");
+}
+
+#[test]
 fn dominant_carrier_gene_never_emits_not_affected_finding() {
     for dom in ["AD", "SD"] {
         let summary = loads(&format!(
@@ -295,9 +413,13 @@ fn dominant_carrier_gene_never_emits_not_affected_finding() {
         .unwrap();
         let doc = build("S", &summary, None).expect("build results");
         let findings = list(field(&doc, "findings"));
+        let [f] = findings else {
+            panic!("dominant={dom}: the row has no ClinVar finding, so it is shown: {findings:?}")
+        };
+        assert_eq!(text(field(f, "level")), "review", "dominant={dom}");
         assert!(
-            findings.is_empty(),
-            "dominant={dom} carrier-only row should not emit a 'not affected' finding: {findings:?}"
+            !format!("{f:?}").contains("not affected"),
+            "dominant={dom} carrier-only row should not emit a 'not affected' finding: {f:?}"
         );
         assert_eq!(int_val(field(field(&doc, "levels"), "carrier")), 0);
     }
@@ -537,7 +659,18 @@ fn a_saved_dominant_carrier_row_with_held_evidence_stays_in_review() {
         "call_evidence": "Genotyping array call. Confirm with clinical testing""#,
         r#", "low_confidence": false"#,
     );
-    assert!(ids(&build_from(&measured)).is_empty());
+    // No ClinVar finding stands for a sound call either, so it is shown too.
+    let doc = build_from(&measured);
+    assert_eq!(
+        ids(&doc),
+        [(
+            "variant-7-150-c-t".into(),
+            "review".into(),
+            "carrier-list".into()
+        )]
+    );
+    let finding = &list(field(&doc, "findings"))[0];
+    assert!(text(field(finding, "text")).contains("not read as a carrier result"));
 }
 
 #[test]
@@ -787,14 +920,14 @@ fn duplicate_clinvar_order_does_not_change_displayed_af() {
     assert_eq!(forward, (Value::Float(0.002), "chr13:200".to_owned()));
 }
 
-fn gjb2(hit_condition: &str, row_condition: &str) -> Value {
+fn one_hit(gene: &str, hit_condition: &str, row_condition: &str) -> Value {
     build_from(&format!(
         r#"{{"sections": {{
           "clinvar": {{"state": "ok", "data": {{"count": 1, "hits": [
             {{"chrom": "chr13", "pos": 20189359, "ref": "G", "alt": "A", "genotype": "het",
-             "gene": "GJB2", "significance": "Pathogenic", "stars": 2, "low_confidence": false{hit_condition}}}]}}}},
+             "gene": "{gene}", "significance": "Pathogenic", "stars": 2, "low_confidence": false{hit_condition}}}]}}}},
           "carrier": {{"state": "ok", "data": {{"genes_on_list": 1, "carriers": [
-            {{"gene": "GJB2", "variant": "chr13:20189359 G>A", "genotype": "het", "zygosity": "het",
+            {{"gene": "{gene}", "variant": "chr13:20189359 G>A", "genotype": "het", "zygosity": "het",
               "significance": "Pathogenic", "stars": 2, "gq": 60, "dp": 35, "low_confidence": false,
               "inheritance": "AR", "condition": "Nonsyndromic hearing loss, recessive (DFNB1A)"{row_condition}}}],
             "hom_or_hemizygous": [], "set_aside": []}}}}
@@ -808,7 +941,7 @@ fn allele_with_a_dominant_clinvar_condition_is_not_a_carrier_result() {
     // dominant hearing loss beside the recessive one.
     let cond = r#", "clinvar_condition": "Autosomal recessive nonsyndromic hearing loss 1A / Autosomal dominant nonsyndromic hearing loss 3A""#;
     for (hit, row) in [(cond, cond), (cond, "")] {
-        let doc = gjb2(hit, row);
+        let doc = one_hit("DEMO", hit, row);
         let findings = list(field(&doc, "findings"));
         assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
         let f = &findings[0];
@@ -822,9 +955,11 @@ fn allele_with_a_dominant_clinvar_condition_is_not_a_carrier_result() {
         );
         assert_eq!(level(&doc, "carrier"), 0);
     }
-    // A recessive condition only: one carrier finding, as before.
+    // A recessive condition only: one carrier finding, in a gene no list
+    // marks. In GJB2 one changed copy can cause a dominant condition.
     let rec = r#", "clinvar_condition": "Autosomal recessive nonsyndromic hearing loss 1A""#;
-    let doc = gjb2(rec, rec);
+    assert_eq!(level(&one_hit("GJB2", rec, rec), "carrier"), 0);
+    let doc = one_hit("DEMO", rec, rec);
     assert_eq!(
         ids(&doc),
         [(
@@ -1442,7 +1577,7 @@ fn a_held_cpsr_match_keeps_the_supported_heterozygote_under_review() {
 
     let single = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
-          {"gene": "DEMO", "variant": "13:200 A>G", "final": "Pathogenic", "clinvar": "Pathogenic",
+          {"gene": "BLM", "variant": "15:200 A>G", "final": "Pathogenic", "clinvar": "Pathogenic",
            "genotype": "het", "inheritance": "AR", "low_confidence": false}]}}}}"#,
     );
     let findings = list(field(&single, "findings"));
@@ -1450,7 +1585,7 @@ fn a_held_cpsr_match_keeps_the_supported_heterozygote_under_review() {
     assert_eq!(text(field(&findings[0], "level")), "carrier");
     assert_eq!(
         text(field(&findings[0], "title")),
-        "Possible carrier finding (DEMO)"
+        "Possible carrier finding (BLM)"
     );
 
     // Two sound calls still need phase review.
@@ -1544,4 +1679,481 @@ fn a_saved_mismatch_row_whose_reason_is_the_hold_says_it_once() {
         "{shown}"
     );
     assert!(evidence_pairs(f).iter().any(|(k, _)| k == "Call"), "{f:?}");
+}
+
+/// One heterozygous CPSR row reads as a carrier's only in one gene the list
+/// gives a recessive condition alone, however the symbol is spelled.
+#[test]
+fn a_cpsr_row_is_a_carrier_finding_only_in_a_recessive_gene() {
+    let one = |gene: &str, call: &str| {
+        let doc = build_from(&format!(
+            r#"{{"sections": {{"cpsr": {{"state": "ok", "data": {{"plp": [
+              {{"gene": "{gene}", "variant": "16:2046000 G>A", "final": "Pathogenic",
+               "clinvar": "Pathogenic", "genotype": "het", "inheritance": "AR", {call}}}]}}}}}}}}"#
+        ));
+        let [f] = list(field(&doc, "findings")) else {
+            panic!("{gene}: {doc:?}")
+        };
+        (text(field(f, "level")).to_owned(), format!("{f:?}"))
+    };
+    let sound = r#""low_confidence": false"#;
+    for gene in ["NTHL1", "nthl1", "NTHL1 "] {
+        let (level, said) = one(gene, sound);
+        assert_eq!(level, "carrier", "{gene:?}: {said}");
+        assert!(said.contains("compatible with carrier status"), "{said}");
+    }
+    for (gene, why) in [
+        ("MUTYH", "can cause a dominant condition"),
+        ("mutyh", "can cause a dominant condition"),
+        ("MUTYH ", "can cause a dominant condition"),
+        ("BRIP1", "can cause a dominant condition"),
+        ("TOE1,MUTYH", "can cause a dominant condition"),
+        ("NTHL1&TSC2", "can cause a dominant condition"),
+        ("CASQ2", "has been linked to a health risk of its own"),
+        ("nbn", "has been linked to a health risk of its own"),
+        ("MBD4", "has been linked to a health risk of its own"),
+        ("CFTR,PAH", "The gene is not one that is known"),
+        ("DEMO", "The gene is not one that is known"),
+    ] {
+        let (level, said) = one(gene, sound);
+        assert_eq!(level, "review", "{gene:?}: {said}");
+        assert!(said.contains(why), "{gene:?}: {said}");
+        assert!(!said.contains("carrier status"), "{gene:?}: {said}");
+        assert!(!said.contains("Possible carrier"), "{gene:?}: {said}");
+    }
+    // The reason of a doubted call, in the text and beside it.
+    let doubt = "15.0% of the reads have the change";
+    let (level, said) = one(
+        "NTHL1",
+        &format!(r#""low_confidence": true, "gq": 60, "dp": 40, "call_doubt": "{doubt}""#),
+    );
+    assert_eq!(level, "review");
+    assert!(said.contains(&format!("Reason: {doubt}.")), "{said}");
+    assert!(said.contains(&format!("low confidence: {doubt}")), "{said}");
+}
+
+/// G6PD shares the change with IKBKG, whose one changed copy causes a
+/// condition in a female: neither gene's row reads as a carrier's. NBN has no
+/// mark in an older summary.
+#[test]
+fn a_shared_or_unmarked_one_copy_risk_is_worth_a_look() {
+    // Past the hits the page lists, a row shows on its own.
+    let hits: Vec<String> = (0..52)
+        .map(|i| {
+            format!(
+                r#"{{"chrom":"chr7","pos":{},"ref":"A","alt":"C","genotype":"het","gene":"DEMO{i}",
+                "significance":"Pathogenic","stars":2,"low_confidence":false}}"#,
+                1000 + i
+            )
+        })
+        .collect();
+    for (gene, fields, says) in [
+        (
+            "G6PD",
+            r#""inheritance":"XL","dominant_gene":"IKBKG""#,
+            "ClinVar gives the change to IKBKG too",
+        ),
+        (
+            "NBN",
+            r#""inheritance":"AR""#,
+            "One changed copy of NBN has been linked to a health risk of its own",
+        ),
+    ] {
+        let doc = build_from(&format!(
+            r#"{{"sections":{{
+            "clinvar":{{"state":"ok","data":{{"count":52,"hits":[{}]}}}},
+            "carrier":{{"state":"ok","data":{{"hom_or_hemizygous":[],"set_aside":[],
+            "carriers":[{{"gene":"{gene}","variant":"chr7:1051 A>C","genotype":"het",
+            "significance":"Pathogenic","stars":2,"condition":"Demo condition",{fields}}}]}}}}}}}}"#,
+            hits.join(",")
+        ));
+        let found: Vec<_> = list(field(&doc, "findings"))
+            .iter()
+            .filter(|f| text(field(f, "gene")) == gene)
+            .collect();
+        let [f] = found[..] else { panic!("{found:?}") };
+        assert_eq!(text(field(f, "level")), "review", "{f:?}");
+        assert!(text(field(f, "text")).contains(says), "{f:?}");
+        assert!(!format!("{f:?}").contains("not affected"), "{f:?}");
+    }
+}
+
+/// The text report and the HTML report of one section.
+fn reports(
+    json: &str,
+    text: fn(&og_render::model::Summary) -> Result<Vec<String>, og_render::model::Malformed>,
+    html: fn(
+        &og_render::model::Summary,
+    ) -> Result<og_render::model::HtmlPart, og_render::model::Malformed>,
+) -> [String; 2] {
+    let summary = og_render::model::Summary::parse(json).expect("valid summary");
+    [
+        text(&summary).expect("the text report").join("\n"),
+        format!("{:?}", html(&summary).expect("the HTML report")),
+    ]
+}
+
+/// What step 06's hit of the NTHL1 allele can say: a name, the hit's genes, its
+/// other fields, and why the allele is no carrier result.
+fn nthl1_hits() -> Vec<(&'static str, &'static str, String, Option<&'static str>)> {
+    const TWO_GENES: &str = "one changed copy of TSC2";
+    const DOMINANT: &str = "ClinVar names a dominant or semidominant condition for this change";
+    let sound = |more: &str| format!(r#""low_confidence":false{more}"#);
+    let named = |condition: &str| sound(&format!(r#","clinvar_condition":"{condition}""#));
+    let parts = r#","combined_allele":"combined allele of chr16:2046000 G>A + chr16:2046002 C>T""#;
+    vec![
+        ("own", "NTHL1", sound(""), None),
+        // ClinVar names only the recessive condition of NTHL1.
+        (
+            "own condition",
+            "NTHL1,TSC2",
+            named("NTHL1-related polyposis"),
+            None,
+        ),
+        ("two genes", "NTHL1,TSC2", sound(""), Some(TWO_GENES)),
+        (
+            "both conditions",
+            "NTHL1,TSC2",
+            named("NTHL1-related polyposis / Tuberous sclerosis 2"),
+            Some(TWO_GENES),
+        ),
+        (
+            "dominant",
+            "NTHL1",
+            named("Autosomal dominant condition of NTHL1"),
+            Some(DOMINANT),
+        ),
+        (
+            "semidominant",
+            "NTHL1",
+            named("NTHL1-related polyposis / Autosomal semidominant condition of NTHL1"),
+            Some(DOMINANT),
+        ),
+        (
+            "unphased",
+            "NTHL1",
+            sound(&format!(r#","phase_unresolved":true{parts}"#)),
+            Some("separate calls that are not phased"),
+        ),
+        (
+            "joined",
+            "NTHL1",
+            sound(parts),
+            Some("no read count of its own supports it"),
+        ),
+        (
+            "doubted",
+            "NTHL1",
+            r#""low_confidence":true,"call_doubt":"15.0% of the reads have the change""#.to_owned(),
+            Some("low-confidence (15.0% of the reads have the change)"),
+        ),
+    ]
+}
+
+/// The ClinVar section with a hit of the NTHL1 allele, at place 51 or alone.
+fn nthl1_section(gene: &str, fields: &str, past: bool) -> String {
+    let own = format!(
+        r#"{{"chrom":"chr16","pos":2046000,"ref":"G","alt":"A","genotype":"het","gene":"{gene}",
+        "significance":"Pathogenic","stars":1,{fields}}}"#
+    );
+    let before = (0..if past { 50 } else { 0 }).map(|i| {
+        format!(
+            r#"{{"chrom":"chr7","pos":{},"ref":"A","alt":"C","genotype":"het","gene":"DEMO{i}",
+            "significance":"Pathogenic","stars":3,"low_confidence":false}}"#,
+            1000 + i
+        )
+    });
+    let hits: Vec<String> = before.chain([own]).collect();
+    format!(
+        r#""clinvar":{{"state":"ok","data":{{"count":{},"hits":[{}]}}}}"#,
+        hits.len(),
+        hits.join(",")
+    )
+}
+
+const NTHL1_CPSR: &str = r#","cpsr":{"state":"ok","data":{"call_floor_dp":10,"low_confidence":0,"plp":[
+    {"gene":"NTHL1","variant":"16:2046000 G>A","final":"Pathogenic","clinvar":"Pathogenic",
+     "genotype":"het","inheritance":"AR","dp":30,"low_confidence":false}]}}"#;
+
+/// The one finding of the NTHL1 allele.
+fn nthl1_finding<'a>(doc: &'a Value, case: &str) -> &'a Value {
+    let found: Vec<_> = list(field(doc, "findings"))
+        .iter()
+        .filter(|f| format!("{f:?}").contains("NTHL1"))
+        .collect();
+    let [f] = found[..] else {
+        panic!("{case}: {found:?}")
+    };
+    f
+}
+
+/// CPSR's table names one gene for an allele. What ClinVar's record and step
+/// 06 say of the same allele counts too, in the live page and in both reports,
+/// also for a hit past the 50 the page lists and with no carrier list.
+#[test]
+fn a_cpsr_row_takes_what_step_06_says_of_its_allele() {
+    use og_render::sections::cpsr;
+
+    for (name, gene, fields, why) in nthl1_hits() {
+        for past in [true, false] {
+            let case = format!("{name}, past the list {past}");
+            let json = format!(
+                r#"{{"databases":{{}},"sections":{{{}{NTHL1_CPSR}}}}}"#,
+                nthl1_section(gene, &fields, past)
+            );
+            let doc = build_from(&json);
+            let f = nthl1_finding(&doc, &case);
+            let said = format!("{f:?}");
+            // A listed hit of the allele can present the finding instead.
+            let want = if why.is_none() && past {
+                "carrier"
+            } else {
+                "review"
+            };
+            assert_eq!(text(field(f, "level")), want, "{case}: {said}");
+            assert_eq!(
+                said.contains("not affected"),
+                want == "carrier",
+                "{case}: {said}"
+            );
+            if past && let Some(why) = why {
+                // The page names the other gene in a sentence of its own.
+                let why = why.replace("one changed copy of TSC2", "change to TSC2 too");
+                assert!(said.contains(&why), "{case}: {said}");
+            }
+            for report in reports(&json, cpsr::text, cpsr::html) {
+                assert_eq!(
+                    report.contains("compatible with carrier status"),
+                    why.is_none(),
+                    "{case}: {report}"
+                );
+                if let Some(why) = why {
+                    assert!(
+                        report.contains("not read as a carrier result: ") && report.contains(why),
+                        "{case}: {report}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A carrier row saved by an older version names neither the other gene nor
+/// the condition of its allele. The hit of the same allele does, so the live
+/// page and both reports read it before they sort, count and show the row,
+/// also past the 50 hits the page lists, with and without a CPSR row.
+#[test]
+fn an_older_carrier_row_takes_what_step_06_says_of_its_allele() {
+    use og_render::sections::carrier;
+
+    for (name, gene, fields, why) in nthl1_hits() {
+        for (past, cpsr) in [
+            (true, ""),
+            (false, ""),
+            (true, NTHL1_CPSR),
+            (false, NTHL1_CPSR),
+        ] {
+            let case = format!("{name}, past the list {past}, CPSR {}", !cpsr.is_empty());
+            let json = format!(
+                r#"{{"databases":{{}},"sections":{{{}{cpsr},
+                "carrier":{{"state":"ok","data":{{"genes_on_list":3,"carriers":[
+                  {{"gene":"NTHL1","variant":"chr16:2046000 G>A","genotype":"het","inheritance":"AR",
+                   "significance":"Pathogenic","stars":1,"condition":"NTHL1-related polyposis",
+                   "low_confidence":false}}],"hom_or_hemizygous":[],"set_aside":[]}}}}}}}}"#,
+                nthl1_section(gene, &fields, past)
+            );
+            let doc = build_from(&json);
+            assert_eq!(
+                carrier_count(&doc),
+                if why.is_none() { "1" } else { "0" },
+                "{case}"
+            );
+            let f = nthl1_finding(&doc, &case);
+            let said = format!("{f:?}");
+            // A listed hit of two genes keeps its own level.
+            let want = if why.is_none() && (past || gene == "NTHL1") {
+                "carrier"
+            } else {
+                "review"
+            };
+            assert_eq!(text(field(f, "level")), want, "{case}: {said}");
+            assert_eq!(
+                said.contains("not affected"),
+                want == "carrier",
+                "{case}: {said}"
+            );
+            if past && let Some(why) = why {
+                // The page names the other gene in a sentence of its own.
+                let why = why.replace("one changed copy of TSC2", "change to TSC2 too");
+                assert!(said.contains(&why), "{case}: {said}");
+            }
+            let summary = loads(&json).unwrap();
+            let overview = format!("{:?}", og_live::results::overview(&summary).unwrap());
+            assert!(
+                why.is_none() || !overview.contains("not affected"),
+                "{case}: {overview}"
+            );
+            for report in reports(&json, carrier::text, carrier::html) {
+                let head = if why.is_none() {
+                    "Carrier list (3 genes): 1 finding(s)"
+                } else {
+                    "Carrier list (3 genes): 0 finding(s), 1 requiring confirmation"
+                };
+                assert!(report.contains(head), "{case}: {report}");
+                assert_eq!(
+                    report.contains("not a carrier finding: "),
+                    why.is_some(),
+                    "{case}: {report}"
+                );
+                assert!(
+                    why.is_none_or(|why| report.contains(why)),
+                    "{case}: {report}"
+                );
+            }
+        }
+    }
+}
+
+/// The marks of the row's own call count too, when no ClinVar section is there.
+#[test]
+fn an_older_carrier_row_that_marks_its_call_is_no_carrier_finding() {
+    use og_render::sections::carrier;
+
+    for (mark, says) in [
+        (r#""low_confidence":false"#, None),
+        (
+            r#""low_confidence":true"#,
+            Some("low-confidence call: check the reads"),
+        ),
+        (
+            r#""low_confidence":false,"phase_unresolved":true"#,
+            Some("separate calls that are not phased"),
+        ),
+    ] {
+        let json = format!(
+            r#"{{"sections":{{"carrier":{{"state":"ok","data":{{"genes_on_list":3,"carriers":[
+              {{"gene":"NTHL1","variant":"chr16:2046000 G>A","genotype":"het","inheritance":"AR",
+               "significance":"Pathogenic","stars":1,"condition":"NTHL1-related polyposis",{mark}}}],
+              "hom_or_hemizygous":[],"set_aside":[]}}}}}}}}"#
+        );
+        let doc = build_from(&json);
+        assert_eq!(
+            carrier_count(&doc),
+            if says.is_none() { "1" } else { "0" },
+            "{mark}"
+        );
+        let f = nthl1_finding(&doc, mark);
+        let want = if says.is_none() { "carrier" } else { "review" };
+        assert_eq!(text(field(f, "level")), want, "{mark}: {f:?}");
+        assert_eq!(
+            format!("{f:?}").contains("not affected"),
+            says.is_none(),
+            "{mark}: {f:?}"
+        );
+        for report in reports(&json, carrier::text, carrier::html) {
+            assert_eq!(
+                report.contains("1 requiring confirmation"),
+                says.is_some(),
+                "{mark}: {report}"
+            );
+            assert!(
+                says.is_none_or(|says| report.contains(says)),
+                "{mark}: {report}"
+            );
+        }
+    }
+}
+
+/// The number of carrier findings on the carrier list's card.
+fn carrier_count(doc: &Value) -> &str {
+    let card = list(field(doc, "chapters"))
+        .iter()
+        .flat_map(|chapter| list(field(chapter, "sections")))
+        .find(|c| text(field(c, "id")) == "carrier-list")
+        .expect("the carrier list's card");
+    let counted = list(field(card, "facts"))
+        .iter()
+        .find(|f| text(&list(f)[0]) == "Carrier findings")
+        .expect("the count");
+    text(&list(counted)[1])
+}
+
+/// A summary saved before the collector took these rows out of `carriers`
+/// counts them for review and shows each one, unless a ClinVar finding of the
+/// same allele stands for it.
+#[test]
+fn an_older_summarys_one_copy_rows_are_counted_and_shown_for_review() {
+    use og_render::sections::carrier;
+
+    let row = |gene: &str, variant: &str, more: &str| {
+        format!(
+            r#"{{"gene":"{gene}","variant":"{variant}","genotype":"het","inheritance":"AR",
+            "significance":"Pathogenic","stars":2,"condition":"Condition of {gene}",
+            "low_confidence":false{more}}}"#
+        )
+    };
+    let brip1 = row("BRIP1", "chr17:61716051 G>A", "");
+    // No mark, but ClinVar names a dominant condition for the change itself.
+    let blm = row(
+        "BLM",
+        "chr15:90761000 G>A",
+        r#","clinvar_condition":"Autosomal dominant condition of BLM""#,
+    );
+    let cftr = row("CFTR", "chr7:117559590 A>G", "");
+    let hit = |gene: &str, chrom: &str, pos: u32, r: &str, a: &str| {
+        format!(
+            r#""clinvar":{{"state":"ok","data":{{"count":1,"hits":[{{"chrom":"{chrom}","pos":{pos},"ref":"{r}",
+            "alt":"{a}","genotype":"het","gene":"{gene}","significance":"Pathogenic","stars":2,
+            "low_confidence":false}}]}}}},"#
+        )
+    };
+    for (name, section, card) in [
+        ("no ClinVar section", String::new(), "carrier-list"),
+        (
+            "another allele",
+            hit("BRIP1", "chr17", 61_716_052, "C", "T"),
+            "carrier-list",
+        ),
+        (
+            "the same allele",
+            hit("BRIP1", "chr17", 61_716_051, "G", "A"),
+            "clinvar",
+        ),
+    ] {
+        let json = format!(
+            r#"{{"sections":{{{section}"carrier":{{"state":"ok","data":{{"genes_on_list":3,
+            "carriers":[{brip1},{blm},{cftr}],"hom_or_hemizygous":[],"set_aside":[]}}}}}}}}"#
+        );
+        let doc = build_from(&json);
+        assert_eq!(carrier_count(&doc), "1", "{name}");
+        let of = |variant: &str| -> Vec<(String, String)> {
+            list(field(&doc, "findings"))
+                .iter()
+                .filter(|f| format!("{f:?}").contains(variant))
+                .map(|f| {
+                    (
+                        text(field(f, "level")).to_owned(),
+                        text(field(f, "card")).to_owned(),
+                    )
+                })
+                .collect()
+        };
+        let one = |level: &str, card: &str| vec![(level.to_owned(), card.to_owned())];
+        assert_eq!(of("chr17:61716051 G>A"), one("review", card), "{name}");
+        assert_eq!(of("chr15:90761000 G>A"), one("review", "carrier-list"));
+        assert_eq!(of("chr7:117559590 A>G"), one("carrier", "carrier-list"));
+        for report in reports(&json, carrier::text, carrier::html) {
+            assert!(
+                report.contains("Carrier list (3 genes): 1 finding(s), 2 requiring confirmation"),
+                "{name}: {report}"
+            );
+            assert!(
+                report.contains("not a carrier finding: one changed copy of BRIP1 can cause")
+                    && report.contains(
+                        "not a carrier finding: ClinVar names a dominant or semidominant condition"
+                    ),
+                "{name}: {report}"
+            );
+        }
+    }
 }

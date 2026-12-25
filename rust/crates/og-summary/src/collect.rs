@@ -34,6 +34,7 @@ pub mod cdna_check;
 pub(crate) mod clinical;
 pub mod clinvar;
 pub mod cpsr;
+pub mod genes;
 pub mod group_b;
 pub mod group_c;
 pub mod kept;

@@ -43,6 +43,10 @@
 //! own GT is an unphased het, as two unphased hets do, though its ALTs do
 //! share a copy. The combined record and the tagged hits keep the difference
 //! as the flag [`SHARED_COPY`], which the notes read.
+//!
+//! The combined record has no allele depths, since no read count of a part is
+//! one of the whole allele. A part whose own call is in doubt
+//! ([`crate::call_doubt`]) leaves its reason in [`PART_DOUBT`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -50,11 +54,11 @@ use std::io::{self, BufRead, Write};
 
 use og_intervals::fasta::{FastaError, Indexed};
 
-use crate::SHARED_COPY;
 use crate::hap::{Declared, Hap, gt_of, metric, unphased_by_psl, weakest};
 use crate::text::{
     info_add, info_flag, info_get, info_without, nth, same, set_column, split, upper, whole,
 };
+use crate::{PART_DOUBT, SHARED_COPY, call_doubt, info_text};
 
 /// The default distance: the second part starts at most this many bases
 /// after the first ends.
@@ -62,11 +66,12 @@ pub const WINDOW: u64 = 10;
 
 /// The INFO header lines step 06 adds, in the order it writes them.
 const JOIN_SEQ_LINE: &[u8] = b"##INFO=<ID=PGP_JOIN_SEQ,Number=1,Type=String,Description=\"Step 06, temporary: the reference bases under REF\">";
-const HEADER_LINES: [&[u8]; 4] = [
+const HEADER_LINES: [&[u8]; 5] = [
     b"##INFO=<ID=PGP_JOINED_FROM,Number=1,Type=String,Description=\"Step 06: the combined allele of these two neighbouring sample records, CHROM:POS:REF:ALT joined by |\">",
     b"##INFO=<ID=PGP_PART_OF,Number=1,Type=String,Description=\"Step 06: this hit is part of a combined allele that also matched ClinVar, CHROM:POS:REF:ALT (several joined by |)\">",
     b"##INFO=<ID=PGP_ONE_ALLELE,Number=1,Type=String,Description=\"Step 06: this hit and the one named, CHROM:POS:REF:ALT, are in one gene and can be one allele, but no combined ClinVar record matched: check ClinVar for one\">",
     b"##INFO=<ID=PGP_SHARED_COPY,Number=0,Type=Flag,Description=\"Step 06: in every pair the combined-allele tag names, one part is a complete hom alt call, so the two ALT alleles share a copy even when GT is an unphased het\">",
+    b"##INFO=<ID=PGP_PART_DOUBT,Number=1,Type=String,Description=\"Step 06: why the call of a part of this combined allele is in doubt, a failed FORMAT/FT or a FORMAT/AD that does not fit its genotype; a space is written _ and a reserved character percent-encoded\">",
 ];
 const PASS_LINE: &[u8] = b"##FILTER=<ID=PASS,Description=\"All filters passed\">";
 
@@ -132,6 +137,8 @@ struct Part {
     gq: Option<Vec<u8>>,
     dp: Option<Vec<u8>>,
     failed_filter: Option<Vec<u8>>,
+    /// Why its own call is in doubt, with the part named.
+    doubt: Option<String>,
 }
 
 /// A call with an ALT allele that can lie between two parts.
@@ -221,6 +228,8 @@ struct Pair {
     d: i64,
     /// One part is a hom alt, so the ALTs share a copy ([`SHARED_COPY`]).
     shared: bool,
+    /// The doubts of both parts, as [`PART_DOUBT`] holds them.
+    doubt: Vec<u8>,
     fmt: Vec<u8>,
     smp: Vec<u8>,
 }
@@ -228,7 +237,7 @@ struct Pair {
 impl Pair {
     /// The combined record's INFO.
     fn info(&self) -> Vec<u8> {
-        joined_info(&self.joined_from(), self.shared)
+        joined_info(&self.joined_from(), self.shared, &self.doubt)
     }
 
     fn joined_from(&self) -> Vec<u8> {
@@ -296,13 +305,15 @@ impl Pair {
 }
 
 /// The INFO of the combined record of the parts `from` names.
-fn joined_info(from: &[u8], shared: bool) -> Vec<u8> {
-    let info = [&b"PGP_JOINED_FROM="[..], from].concat();
+fn joined_info(from: &[u8], shared: bool, doubt: &[u8]) -> Vec<u8> {
+    let mut info = [&b"PGP_JOINED_FROM="[..], from].concat();
     if shared {
-        info_add(&info, SHARED_COPY)
-    } else {
-        info
+        info = info_add(&info, SHARED_COPY);
     }
+    if !doubt.is_empty() {
+        info = info_add(&info, &[PART_DOUBT, b"=", doubt].concat());
+    }
+    info
 }
 
 /// REF and ALT of the combined allele of parts at `p1` and `p2`, over the
@@ -360,6 +371,7 @@ fn is_pgp_info(line: &[u8]) -> bool {
         b"PART_OF,",
         b"ONE_ALLELE,",
         b"SHARED_COPY,",
+        b"PART_DOUBT,",
     ]
     .iter()
     .any(|t| {
@@ -526,6 +538,10 @@ pub fn join(
             .filter(|value| !matches!(*value, b"" | b"." | b"PASS"));
         let end = pos + ref_.len() as i64 - 1;
         let chrom_now = chrom.clone().unwrap_or_default();
+        let doubt = call_doubt(f[8], f[9]).map(|why| {
+            let [c, r, a] = [&chrom_now[..], ref_, alt].map(String::from_utf8_lossy);
+            format!("{c}:{pos} {r}>{a}: {why}")
+        });
         for b in &parts {
             let d = pos - b.end;
             if d < 1 || d > window {
@@ -565,6 +581,13 @@ pub fn join(
                     second: (pos, ref_.to_vec(), alt.to_vec()),
                     d,
                     shared: b.hap.shares_a_copy(&hap),
+                    doubt: info_text(
+                        &[b.doubt.as_deref(), doubt.as_deref()]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    ),
                     fmt,
                     smp,
                 },
@@ -585,6 +608,7 @@ pub fn join(
             gq: gq.map(<[u8]>::to_vec),
             dp: dp.map(<[u8]>::to_vec),
             failed_filter: failed_filter.map(<[u8]>::to_vec),
+            doubt,
         });
         flush(&mut pending, Some(parts[0].pos), &mut mode, samples, out)?;
     }
@@ -596,8 +620,8 @@ pub fn join(
 }
 
 /// `bcftools +fill-from-fasta`'s filled candidates in, the combined records
-/// out: REF from INFO/PGP_JOIN_SEQ, ALT built, INFO only PGP_JOINED_FROM
-/// and its PGP_SHARED_COPY flag.
+/// out: REF from INFO/PGP_JOIN_SEQ, ALT built, INFO only PGP_JOINED_FROM,
+/// its PGP_SHARED_COPY flag and its PGP_PART_DOUBT.
 pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
     let mut line = Vec::new();
     while read_line(&mut input, &mut line)? {
@@ -634,7 +658,12 @@ pub fn finish(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
         let mut rec = set_column(&line, 2, p1.to_string().as_bytes());
         rec = set_column(&rec, 4, &seq);
         rec = set_column(&rec, 5, &alt);
-        rec = set_column(&rec, 8, &joined_info(from, info_flag(info, SHARED_COPY)));
+        let info = joined_info(
+            from,
+            info_flag(info, SHARED_COPY),
+            info_get(info, PART_DOUBT),
+        );
+        rec = set_column(&rec, 8, &info);
         put(out, &rec)?;
     }
     Ok(())
@@ -715,7 +744,7 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
         let old: &[&[u8]] = if h.combined {
             &[b"PGP_PART_OF", b"PGP_ONE_ALLELE"]
         } else {
-            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE", SHARED_COPY]
+            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE", SHARED_COPY, PART_DOUBT]
         };
         let info = nth(&split(line, b'\t'), 8).to_vec();
         let clean = info_without(&info, old);
@@ -862,6 +891,85 @@ mod tests {
             let out = build("sample-filter", &input).unwrap();
             assert_eq!(records(&out).len(), 1, "{out}");
             assert!(records(&out)[0].ends_with(expected), "{out}");
+        }
+    }
+
+    /// Two neighbours, 34 and 6 reads on the first and 20 and 20 on the second.
+    fn skewed(gt: &str) -> String {
+        let a = format!("t\t4\t.\tT\tA\t50\tPASS\t.\tGT:GQ:DP:AD\t{gt}:60:40:34,6");
+        let b = format!("t\t9\t.\tT\tC\t50\tPASS\t.\tGT:GQ:DP:AD:FT\t{gt}:60:40:20,20:LowGQ");
+        vcf("S", &[&a, &b])
+    }
+
+    #[test]
+    fn a_combined_record_keeps_every_doubt_of_its_parts_and_no_depths() {
+        let info = "PGP_JOINED_FROM=t:4:T:A|t:9:T:C;PGP_PART_DOUBT=t:4_T>A:_15.0%25_of_the_reads_have_the_change%2C_and_a_call_of_one_changed_copy_needs_20%25_to_80%25%3B_t:9_T>C:_the_caller_failed_this_genotype_(FORMAT/FT_LowGQ)";
+        let out = build("doubt", &skewed("0|1")).unwrap();
+        let [record] = records(&out)[..] else {
+            panic!("{out}")
+        };
+        assert_eq!(
+            record,
+            format!("t\t4\t.\tTGTAAT\tAGTAAC\t.\tPASS\t{info}\tGT:GQ:DP:FT\t0|1:60:40:LowGQ")
+        );
+        assert!(out.contains("##INFO=<ID=PGP_PART_DOUBT,"), "{out}");
+
+        // The two halves around bcftools +fill-from-fasta give the same one.
+        let mut candidates = Vec::new();
+        join(
+            Mode::Prepare,
+            WINDOW,
+            skewed("0|1").as_bytes(),
+            &mut candidates,
+        )
+        .unwrap();
+        let filled = String::from_utf8(candidates)
+            .unwrap()
+            .replace("PGP_JOIN_SEQ=.", "PGP_JOIN_SEQ=TGTAAT");
+        let mut finished = Vec::new();
+        finish(filled.as_bytes(), &mut finished).unwrap();
+        assert_eq!(records(&String::from_utf8(finished).unwrap()), [record]);
+
+        // The tag pass leaves it, and the hits table reads it.
+        let mut tagged = Vec::new();
+        tag(out.as_bytes(), WINDOW, &mut tagged).unwrap();
+        assert_eq!(records(&String::from_utf8(tagged).unwrap()), [record]);
+        let mut rows = Vec::new();
+        crate::hits::hits(out.as_bytes(), &mut rows).unwrap();
+        assert!(rows.ends_with(b"\t40\t60\tyes\n"));
+    }
+
+    #[test]
+    fn a_combined_record_of_sound_parts_has_no_doubt() {
+        let sound = skewed("0|1")
+            .replace("34,6", "19,21")
+            .replace(":LowGQ", ":PASS");
+        let out = build("sound", &sound).unwrap();
+        assert_eq!(records(&out).len(), 1, "{out}");
+        assert!(!records(&out)[0].contains("PGP_PART_DOUBT"), "{out}");
+        let mut rows = Vec::new();
+        crate::hits::hits(out.as_bytes(), &mut rows).unwrap();
+        assert!(rows.ends_with(b"\t40\t60\tno\n"));
+    }
+
+    /// A third copy, or the sign of VCF 4.4 before the first allele, shows no
+    /// more of the phase than `0/1` does.
+    #[test]
+    fn a_pair_without_phase_says_so_however_its_genotype_is_written() {
+        for (gt, joined) in [("0/1", "0/1"), ("/0/1", "0/1"), ("0/0/1", "0/0/1")] {
+            let out = build("written", &skewed(gt)).unwrap();
+            let [record] = records(&out)[..] else {
+                panic!("{gt}: {out}")
+            };
+            assert!(
+                record.contains(&format!("\t{joined}:60:40:")),
+                "{gt}: {record}"
+            );
+            let mut rows = Vec::new();
+            crate::hits::hits(out.as_bytes(), &mut rows).unwrap();
+            let rows = String::from_utf8(rows).unwrap();
+            let note = rows.split('\t').nth(9).unwrap();
+            assert!(crate::unphased_combined(note), "{gt}: {note}");
         }
     }
 

@@ -1552,6 +1552,7 @@ mod tests {
                 ("acmg_sf", "clinvar_hits"),
                 ("acmg_sf", "high_impact"),
                 ("carrier", "carriers"),
+                ("carrier", "uncertain"),
             ]
             .map(|(key, list)| {
                 let section = summary.sections.iter().find(|s| s.spec.key == key).unwrap();
@@ -1575,7 +1576,7 @@ mod tests {
             })
         };
         let word = |t: &str| Some(Value::Str(t.into()));
-        let bare = |cards: &[(Option<Value>, Vec<Row>); 4]| {
+        let bare = |cards: &[(Option<Value>, Vec<Row>); 5]| {
             cards.clone().map(|(_, rows)| {
                 rows.into_iter()
                     .map(|mut row| {
@@ -1588,7 +1589,10 @@ mod tests {
             })
         };
         let clear = read(table("clear", ""));
-        assert_eq!(clear.each_ref().map(|(_, rows)| rows.len()), [2, 1, 1, 2]);
+        assert_eq!(
+            clear.each_ref().map(|(_, rows)| rows.len()),
+            [2, 1, 1, 1, 1]
+        );
         const MISSING: &str =
             "no read-check table: the check failed, or an older step 06 made the hits";
         const BROKEN: &str = "the read-check table cannot be read";

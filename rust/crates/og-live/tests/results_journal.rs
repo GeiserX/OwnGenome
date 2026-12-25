@@ -498,7 +498,7 @@ fn lead_puts_data_quality_first_and_names_the_findings_for_a_doctor() {
             "Of everything this genome was screened for, two findings should go to a doctor: ",
             "LOCUS1 repeat in the full-mutation range and GENED: two pathogenic alleles. ",
             "One medicine result bears on how drugs work (GENEE): tell whoever prescribes. ",
-            "A carrier of Invented condition carrier: carriers are not affected; ",
+            "A carrier of Invented condition (one changed copy): carriers are not affected; ",
             "it matters when a partner carries the same gene. ",
             "Two results are worth a look: CPSR P/LP variant (GENEA) and Pathogenic change in GENEB."
         )

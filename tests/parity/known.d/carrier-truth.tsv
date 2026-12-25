@@ -1,0 +1,77 @@
+clinvar-join-adjacent	build	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	build-synthetic	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	build-window-3	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	prepare	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	prepare-edge	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	prepare-synthetic	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	prepare-window-0	stdout	The header has one more line, for PGP_PART_DOUBT.
+clinvar-join-adjacent	prepare-window-3	stdout	The header has one more line, for PGP_PART_DOUBT.
+couple-genes	rebuild	new.tsv	The header of a rebuilt list says that an Orphanet disorder that can be autosomal dominant gives a gene its AD mark, and that ClinGen gives BRIP1 and PROS1 theirs.
+couple-screen	smn-shared	out/A_couple_carrier.tsv	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-shared	out/B_couple_carrier.tsv	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-shared	out/couple_A_B.md	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-shared	out/couple_A_B.tsv	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-unresolved	out/A_couple_carrier.tsv	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-unresolved	out/B_couple_carrier.tsv	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-unresolved	out/couple_A_B.md	One SMN1 copy says that small variants in the remaining copy are not assessed.
+couple-screen	smn-unresolved	out/couple_A_B.tsv	One SMN1 copy says that small variants in the remaining copy are not assessed.
+report-render	all	all.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	all-history	all-history.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	all-nf	all-nf.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	all-nf	all-nf.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-full	cb-full.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-full	cb-full.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-nf	cb-nf.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-nf	cb-nf.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-nfbad	cb-nfbad.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-nfbad	cb-nfbad.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-no-assets	cb-no-assets.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-no-assets	cb-no-assets.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-notbi	cb-notbi.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-notbi	cb-notbi.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-quoted-interval	cb-quoted-interval.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-quoted-interval	cb-quoted-interval.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-quoted-smn	cb-quoted-smn.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-quoted-smn	cb-quoted-smn.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-unicode-contig	cb-unicode-contig.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	cb-unicode-contig	cb-unicode-contig.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinical-escape	m-clinical-escape.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinical-escape	m-clinical-escape.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinical-stale	m-clinical-stale.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinical-stale	m-clinical-stale.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinvar-many	m-clinvar-many.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinvar-many	m-clinvar-many.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinvar-none	m-clinvar-none.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-clinvar-none	m-clinvar-none.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-couple	m-couple.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-couple	m-couple.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-couple-empty	m-couple-empty.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-couple-empty	m-couple-empty.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-cpsr-none	m-cpsr-none.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-cpsr-none	m-cpsr-none.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-cpsr-noown	m-cpsr-noown.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-cpsr-noown	m-cpsr-noown.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-sf-notes	m-sf-notes.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-sf-notes	m-sf-notes.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-since-clinical	m-since-clinical.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-since-clinical	m-since-clinical.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-slivar-phase	m-slivar-phase.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-slivar-phase	m-slivar-phase.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-slivar-unphased	m-slivar-unphased.html	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+report-render	m-slivar-unphased	m-slivar-unphased.txt	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased.
+summary-collect	all	all.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	all-history	all-history.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	all-nf	all-nf.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-full	cb-full.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-nf	cb-nf.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-nfbad	cb-nfbad.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-no-assets	cb-no-assets.json	The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-notbi	cb-notbi.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	The carrier card's rows of MUTYH, GJB2 and HBA carry the AD mark their genes now have in carrier_genes.tsv, from their Orphanet disorders. The combined allele of GJB2 (genotype 1/.) says that its parts are not phased, with joined and phase_unresolved.

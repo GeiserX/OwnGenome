@@ -442,7 +442,10 @@ pub struct SharedCn {
 /// without this a couple who both carry CFTRdele2,3 would read as sharing
 /// nothing. A gene the list leaves out is no shared risk here either. A pair
 /// is held for review when every finding of the partner without the deletion
-/// is a [`dominant_skin`] one: it does not add to the recessive allele.
+/// is a [`dominant_skin`] one, which does not add to the recessive allele, or
+/// an allele that always needs a review ([`Finding::review_allele`]). What one
+/// changed copy of such an allele can do is said beside every pair that has
+/// one, also when another finding makes the pair a possible shared risk.
 pub fn shared(
     a: &str,
     b: &str,
@@ -460,6 +463,7 @@ pub fn shared(
         let mut have: HashMap<&str, String> = HashMap::new();
         let mut by_depth = false;
         let mut held = None;
+        let mut reviewed = Vec::new();
         for s in [a, b] {
             let iv = intervals.get(s).unwrap_or(&empty);
             let mut parts: Vec<String> = match hbb_rows(iv).filter(|_| label == "HBB") {
@@ -487,7 +491,16 @@ pub fn shared(
                 .flatten()
                 .filter(|f| genes.contains(&f.gene.as_str()))
                 .collect();
-            if parts.is_empty() && !hits.is_empty() && hits.iter().all(|f| dominant_skin(f)) {
+            if hits.iter().any(|f| f.review_allele) {
+                reviewed.push(format!(
+                    "{s} has GJB2 p.Arg75Trp, which ClinVar lists for dominant and recessive conditions: one \
+                     changed copy of it can cause hearing loss with a skin condition"
+                ));
+            }
+            if parts.is_empty()
+                && !hits.is_empty()
+                && hits.iter().all(|f| f.review_allele || dominant_skin(f))
+            {
                 held = Some(s);
             }
             parts.extend(hits.iter().map(|f| f.text.clone()));
@@ -498,11 +511,18 @@ pub fn shared(
         if have.len() < 2 || !by_depth {
             continue;
         }
+        let reviewed = reviewed.join("; ");
         let text = if let Some(who) = held {
+            let why = if reviewed.is_empty() {
+                format!(
+                    "ClinVar lists the finding of {who} for a dominant condition, which one changed copy can \
+                     cause, and not for the recessive hearing loss of the read-depth allele"
+                )
+            } else {
+                reviewed
+            };
             format!(
-                "**{label}**: {a}: {}; {b}: {}. Condition-specific review: ClinVar lists the finding of {who} for a \
-                 dominant condition, which one changed copy can cause, and not for the recessive hearing loss of the \
-                 read-depth allele. This screen cannot tell whether the two together also cause hearing loss in a \
+                "**{label}**: {a}: {}; {b}: {}. Condition-specific review: {why}. This screen cannot tell whether the two together also cause hearing loss in a \
                  child. A clinical review of the finding and a clinical test of the read-depth allele have to come \
                  before the chance for a child can be given.",
                 have[a], have[b]
@@ -511,8 +531,16 @@ pub fn shared(
             format!(
                 "**{label}**: {a}: {}; {b}: {}. Both partners may carry a change in {label}: the gene table does not \
                  count read-depth alleles, so a clinical test has to confirm them before the chance for a child can \
-                 be given.",
-                have[a], have[b]
+                 be given.{}",
+                have[a],
+                have[b],
+                if reviewed.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " Separately, {reviewed}, so that change needs a clinical review of its own."
+                    )
+                }
             )
         };
         out.push(SharedCn {

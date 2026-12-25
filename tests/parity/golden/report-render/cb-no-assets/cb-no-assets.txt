@@ -41,7 +41,7 @@
     SMN1       chr5:70951946 C>T  hom  Pathogenic [criteria provided, multiple submitters, no conflicts] 2*
                frequency: gnomAD AF unknown
                reads: not checked: not in the read-check table
-    GJB2       chr13:20189473 C>T  one copy, other copy not called ref (1/.)  Likely pathogenic [criteria provided, single submitter] 1*  (combined allele of chr13:20189473 C>T + chr13:20189475 G>A)
+    GJB2       chr13:20189473 C>T  one copy, other copy not called ref (1/.)  Likely pathogenic [criteria provided, single submitter] 1*  (combined allele of chr13:20189473 C>T + chr13:20189475 G>A; unphased, so the parts may sit on different haplotypes)
                frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding
                call: low-confidence call (GQ 40, DP 5): check the reads
                reads: not checked: not in the read-check table

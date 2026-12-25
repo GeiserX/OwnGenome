@@ -118,8 +118,9 @@ fn a_weak_call_keeps_its_low_confidence_mark() {
     assert_eq!(r[0].get("dp"), Some(&Value::Int(1)));
     assert_eq!(s(r[0], "zygosity"), "unknown");
 
-    let c = list(vec![good(MUTYH_A, "MUTYH", "0/1", None)], &no_deletions());
-    let r = of(&c, "carriers", "MUTYH");
+    // MMACHC has recessive conditions only, so a sound call is a carrier row.
+    let c = list(vec![good(MUTYH_A, "MMACHC", "0/1", None)], &no_deletions());
+    let r = of(&c, "carriers", "MMACHC");
     assert_eq!(
         r[0].get("low_confidence"),
         Some(&Value::Bool(false)),
