@@ -53,13 +53,91 @@ fn caller_result_left_out(e: &Value) -> bool {
     text(e, &["owner"]) == Some("parascopy") && matches!(text(e, &["gene"]), Some("GBA1" | "STRC"))
 }
 
-fn dedicated_caller_note(e: &Value) -> Option<String> {
+/// What an owned gene's own caller left for this run, and what it found or
+/// why it found nothing, when the summary holds it: pypgx's copy-number call
+/// (step 32) and the KIV-2 count of LPA (step 46). The section's word wins
+/// over a saved `ran`: a summary of an older version writes that for a table
+/// with no result for the gene too.
+fn caller_result(summary: &Value, e: &Value) -> (OwnerStatus, Option<String>) {
+    let status = OwnerStatus::from_row(e);
+    let gene = text(e, &["gene"]).unwrap_or_default();
+    if !matches!(status, OwnerStatus::Ran | OwnerStatus::NoCall) {
+        return (status, None);
+    }
+    let found = match text(e, &["owner"]) {
+        Some("pypgx") => section(summary, "pypgx").map(|p| pypgx_result(p, gene, status)),
+        Some("cn_loci:LPA_KIV2") => section(summary, "lpa").map(kiv2_result),
+        _ => None,
+    };
+    match found {
+        None => (status, None),
+        Some(Ok(found)) => (status, Some(found)),
+        Some(Err(why)) => (OwnerStatus::NoCall, Some(why)),
+    }
+}
+
+/// pypgx's result for a gene: its copy-number call, or why there is none.
+fn pypgx_result(pypgx: &Value, gene: &str, status: OwnerStatus) -> Result<String, String> {
+    let no_call = status == OwnerStatus::NoCall;
+    if list(pypgx, &["not_callable"])
+        .iter()
+        .any(|g| matches!(g, Value::Str(g) if g == gene))
+    {
+        return Err("it cannot call this gene on this reference".to_owned());
+    }
+    match text(pypgx, &["cnv_call", gene]) {
+        Some(call) => match call.strip_prefix("not called: ") {
+            None if no_call => Err(format!("copy-number call {call}, no two star alleles")),
+            None => Ok(format!("copy-number call {call}")),
+            Some("pypgx gave no copy-number call") if no_call => {
+                Err("neither a copy number nor two star alleles".to_owned())
+            }
+            Some("pypgx gave no copy-number call") => Ok("no copy-number call".to_owned()),
+            Some(why) => Err(why.to_owned()),
+        },
+        None if no_call => Err("its table holds no result for this gene".to_owned()),
+        None => Ok("the summary holds no copy-number call".to_owned()),
+    }
+}
+
+/// Step 46's KIV-2 count, or why there is none.
+fn kiv2_result(lpa: &Value) -> Result<String, String> {
+    match text(lpa, &["status"]) {
+        Some("estimated") => Ok("KIV-2 repeats counted".to_owned()),
+        _ => Err(format!(
+            "no KIV-2 count ({})",
+            super::apoe_lpa::no_count_reason(lpa).unwrap_or("not assessed")
+        )),
+    }
+}
+
+/// What a pypgx result that no fact of this file holds leaves out. For
+/// CYP2D6, step 36 says why it accepted none.
+fn pypgx_left_out(summary: &Value, facts: &[Value], gene: &str) -> Option<String> {
+    if facts
+        .iter()
+        .any(|f| text(f, &["category"]) == Some("pgx") && text(f, &["gene"]) == Some(gene))
+    {
+        return None;
+    }
+    if gene == "CYP2D6"
+        && let Some(row) = get(summary, &["cyp2d6", "consensus"])
+        && matches!(get(row, &["passed_to_pharmcat"]), Some(Value::Bool(false)))
+        && let Some(why) = text(row, &["reason"])
+    {
+        return Some(format!("step 36 passed on no CYP2D6 result ({why})"));
+    }
+    Some("star alleles it called are not part of this file: see step 32's table".to_owned())
+}
+
+fn dedicated_caller_note(summary: &Value, facts: &[Value], e: &Value) -> Option<String> {
     let owner = text(e, &["owner"])?;
     let caller = match text(e, &["owner_step"]) {
         Some(step) => format!("{owner}, step {step}"),
         None => owner.to_owned(),
     };
-    let (prefix, suffix) = match OwnerStatus::from_row(e) {
+    let (status, found) = caller_result(summary, e);
+    let (prefix, suffix) = match status {
         OwnerStatus::Ran if caller_result_left_out(e) => (
             "the dedicated caller (",
             ") ran, but its result is not part of this file: see the HTML report",
@@ -77,10 +155,24 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
         ),
         OwnerStatus::Unknown => ("run status of the dedicated caller (", ") is unknown"),
     };
-    // Bound a saved caller label so both the status and an exon can fit.
-    let max_caller = MAX_TEXT / 2 - prefix.len() - suffix.len();
+    let left_out = (status == OwnerStatus::Ran && owner == "pypgx" && found.is_some())
+        .then(|| pypgx_left_out(summary, facts, text(e, &["gene"]).unwrap_or_default()))
+        .flatten();
+    let found: String = [found, left_out]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("; ");
+    // Bound a saved caller label and result so the status and an exon fit.
+    let found: String = found.chars().take(MAX_TEXT / 4).collect();
+    let found = if found.is_empty() {
+        found
+    } else {
+        format!(": {found}")
+    };
+    let max_caller = MAX_TEXT / 2 - prefix.len() - suffix.len() - found.chars().count();
     let caller: String = caller.chars().take(max_caller).collect();
-    Some(format!("{prefix}{caller}{suffix}"))
+    Some(format!("{prefix}{caller}{suffix}{found}"))
 }
 
 /// True when a callability entry's reasons name a near-identical copy
@@ -107,7 +199,14 @@ pub(super) fn paralog_genes(summary: &Value) -> std::collections::HashSet<String
 
 /// The callability catalogue's verdict on a gene short reads did not read.
 /// `on_exons`: an exome, whose genes step 16b judged on their coding exons.
-fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: bool) -> Value {
+fn callability_row(
+    id: &str,
+    panel: &str,
+    e: &Value,
+    status: OwnerStatus,
+    min_share: f64,
+    on_exons: bool,
+) -> Value {
     let share = number(get(e, &["share"]));
     let reasons: Vec<&str> = list(e, &["reasons"])
         .iter()
@@ -118,7 +217,7 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
         .collect();
     let left_out = caller_result_left_out(e);
     let current_owner_run =
-        !left_out && text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
+        !left_out && text(e, &["owner"]).is_some() && status == OwnerStatus::Ran;
     let state = if share.is_some_and(has_callable_bases) || current_owner_run {
         "partial"
     } else {
@@ -327,6 +426,10 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         });
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    let read_row = |gene: &str, panel: &str, e: &Value| {
+        let (status, _) = caller_result(summary, e);
+        callability_row(gene, panel, e, status, min_share, on_exons)
+    };
     let screen_row = |gene: &str, panel: &str| -> Value {
         if !clinvar {
             return cov(
@@ -339,7 +442,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             );
         }
         match (unread.get(gene), &unproven) {
-            (Some(e), _) => callability_row(gene, panel, e, min_share, on_exons),
+            (Some(e), _) => read_row(gene, panel, e),
             (None, Some((reason, note))) => cov(
                 gene,
                 panel,
@@ -521,9 +624,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         } else if ctx.panels.carrier_gene(gene).is_some() {
             Some(screen(gene, "carrier"))
         } else {
-            unread
-                .get(gene)
-                .map(|e| callability_row(gene, "cpic", e, min_share, on_exons))
+            unread.get(gene).map(|e| read_row(gene, "cpic", e))
         };
         let mut row = row;
         // A rest assessed on the mean depth alone says so in the note only.
@@ -591,7 +692,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     }
     for (gene, e) in &unread {
         if seen.insert(gene.clone()) {
-            rows.push(callability_row(gene, "callability", e, min_share, on_exons));
+            rows.push(read_row(gene, "callability", e));
         }
     }
     // Each gene that PharmCAT's old report calls says why its call is not here,
@@ -725,7 +826,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         let Some(e) = text(row, &["id"]).and_then(|gene| unread.get(gene)) else {
             continue;
         };
-        let caller = dedicated_caller_note(e);
+        let caller = dedicated_caller_note(summary, &ctx.facts, e);
         let caller_len = caller.as_ref().map_or(0, |note| note.chars().count() + 2);
         let exon = unread_exon_note(e, min_share, MAX_TEXT - caller_len);
         let evidence = [caller, exon]

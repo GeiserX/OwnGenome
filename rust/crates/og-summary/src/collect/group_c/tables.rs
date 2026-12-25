@@ -1051,21 +1051,34 @@ pub fn archaic(c: &Ctx<'_>) -> Out {
 
 // --- step 46 --------------------------------------------------------------------
 
+/// The status row of step 46's table.
+fn kiv2_status<'a>(
+    kv: &'a IndexMap<Option<String>, Option<String>>,
+    path: &str,
+) -> Result<&'a str, String> {
+    kv_get(kv, "status")
+        .filter(|s| matches!(*s, "estimated" | "too little depth" | "not assessed"))
+        .ok_or_else(|| {
+            format!(
+                "{} has no status row (estimated, too little depth or not assessed)",
+                base(path)
+            )
+        })
+}
+
+/// Whether step 46's table holds a KIV-2 count.
+pub fn kiv2_estimated(path: &str) -> Result<bool, String> {
+    let kv = metric_map(&table(path, false)?, "metric", "value");
+    Ok(kiv2_status(&kv, path)? == "estimated")
+}
+
 pub fn lpa(c: &Ctx<'_>) -> Out {
     let s_ = c.s();
     let Some(p) = c.find1(format!("lpa/{s_}_lpa_kiv2.tsv")) else {
         return Ok(None);
     };
     let kv = metric_map(&table(&p.path, false)?, "metric", "value");
-    if !matches!(
-        kv_get(&kv, "status"),
-        Some("estimated" | "too little depth" | "not assessed")
-    ) {
-        return Err(format!(
-            "{} has no status row (estimated, too little depth or not assessed)",
-            base(&p.path)
-        ));
-    }
+    kiv2_status(&kv, &p.path)?;
     let mut data = Obj::new();
     for k in [
         "status",

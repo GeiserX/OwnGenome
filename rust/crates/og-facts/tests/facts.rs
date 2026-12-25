@@ -3709,6 +3709,174 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The note on a gene whose own step ran says what the step found, or why it
+/// found nothing. A summary of an older version says `ran` for both.
+#[test]
+fn a_gene_with_a_caller_of_its_own_says_what_the_caller_found() {
+    let pypgx = r#""pypgx":{"state":"ok","data":{
+        "cnv_call":{"GSTM1":"WholeDel1","SULT1A1":"not called: pypgx gave no copy-number call",
+            "CYP2A6":"not called: pypgx failed","CYP2B6":"not called: its depth check failed",
+            "UGT2B15":"Indeterminate","CYP2D6":"Normal"},
+        "not_callable":["UGT1A4"]}}"#;
+    let ran = "the dedicated caller (pypgx, step 32) ran";
+    let none = "the dedicated caller (pypgx, step 32) gave no call for this gene";
+    let table = "star alleles it called are not part of this file: see step 32's table";
+    let mut failures = Vec::new();
+    for (gene, saved, want, state) in [
+        (
+            "GSTM1",
+            "ran",
+            format!("{ran}: copy-number call WholeDel1; {table}"),
+            "partial",
+        ),
+        (
+            "SULT1A1",
+            "ran",
+            format!("{ran}: no copy-number call; {table}"),
+            "partial",
+        ),
+        (
+            "SULT1A1",
+            "gave no call",
+            format!("{none}: neither a copy number nor two star alleles"),
+            "not_assessed",
+        ),
+        (
+            "UGT2B15",
+            "gave no call",
+            format!("{none}: copy-number call Indeterminate, no two star alleles"),
+            "not_assessed",
+        ),
+        (
+            "UGT2B17",
+            "gave no call",
+            format!("{none}: its table holds no result for this gene"),
+            "not_assessed",
+        ),
+        (
+            "CYP2A6",
+            "gave no call",
+            format!("{none}: pypgx failed"),
+            "not_assessed",
+        ),
+        (
+            "CYP2A6",
+            "ran",
+            format!("{none}: pypgx failed"),
+            "not_assessed",
+        ),
+        (
+            "CYP2B6",
+            "ran",
+            format!("{none}: its depth check failed"),
+            "not_assessed",
+        ),
+        (
+            "UGT1A4",
+            "ran",
+            format!("{none}: it cannot call this gene on this reference"),
+            "not_assessed",
+        ),
+    ] {
+        let owned = format!(
+            r#""not_read_owned":[{{"gene":"{gene}","owner":"pypgx","owner_step":"32","owner_status":"{saved}","share":0.0,"status":"not read"}}]"#
+        );
+        let sections = swap("pypgx", pypgx).replacen(r#""not_read_owned":[]"#, &owned, 1);
+        let (bundle, _) = run(&format!("found-{gene}-{}", saved.len()), &sections);
+        let row = coverage(&bundle, gene)[0];
+        if !st(row, &["note"]).ends_with(&want) || st(row, &["state"]) != state {
+            failures.push(format!(
+                "{gene}, {saved}: expected {state}, {want}, got {row:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// LPA's note names the missing KIV-2 count, and so does the fact its two
+/// sites still give.
+#[test]
+fn lpa_says_why_it_has_no_kiv2_count() {
+    let why = "too little depth: 6.1x over the single-copy LPA exons, under the 8x the count needs";
+    for (name, data, note, state) in [
+        (
+            "counted",
+            r#""status":"estimated","kiv2_copies":"35.0","message":"about 35""#.to_owned(),
+            "the dedicated caller (cn_loci:LPA_KIV2, step 46) ran: KIV-2 repeats counted"
+                .to_owned(),
+            "partial",
+        ),
+        (
+            "shallow",
+            format!(r#""status":"too little depth","kiv2_copies":".","message":"{why}""#),
+            format!(
+                "the dedicated caller (cn_loci:LPA_KIV2, step 46) gave no call for this gene: no KIV-2 count ({why})"
+            ),
+            "not_assessed",
+        ),
+    ] {
+        let owned = r#""not_read_owned":[{"gene":"LPA","owner":"cn_loci:LPA_KIV2","owner_step":"46","owner_status":"ran","share":0.0,"status":"not read"}]"#;
+        let full = full_sections();
+        let from = full.find(r#""status":"estimated","kiv2_copies""#).unwrap();
+        let to = from + full[from..].find(r#","variants""#).unwrap();
+        let sections = format!("{}{data}{}", &full[..from], &full[to..]).replacen(
+            r#""not_read_owned":[]"#,
+            owned,
+            1,
+        );
+        let (bundle, _) = run(&format!("kiv2-{name}"), &sections);
+        let row = coverage(&bundle, "LPA")[0];
+        assert!(st(row, &["note"]).ends_with(&note), "{name}: {row:?}");
+        assert_eq!(st(row, &["state"]), state, "{name}: {row:?}");
+        let summary = st(fact(&bundle, "risk_marker", "LPA")[0], &["summary"]);
+        assert_eq!(
+            summary.contains(&format!("KIV-2 count not estimated ({why})")),
+            name == "shallow",
+            "{summary}"
+        );
+    }
+}
+
+/// CYP2D6 has a step that accepts or withholds the call: without a fact,
+/// the note gives that step's reason.
+#[test]
+fn cyp2d6_without_a_fact_says_why_step_36_withheld_it() {
+    let dir = folder("cyp2d6-withheld", &{
+        let owned = r#""not_read_owned":[{"gene":"CYP2D6","owner":"pypgx","owner_step":"32","owner_status":"ran","share":0.0,"status":"not read"}]"#;
+        swap(
+            "pypgx",
+            r#""pypgx":{"state":"ok","data":{"cnv_call":{"CYP2D6":"Normal"}}}"#,
+        )
+        .replacen(r#""not_read_owned":[]"#, owned, 1)
+    });
+    let path = dir.join("summary.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut doc = pycompat::json::loads(&text).unwrap();
+    if let Value::Object(m) = &mut doc {
+        m.insert(
+            "cyp2d6".into(),
+            pycompat::json::loads(
+                r#"{"calls":{"pypgx":"*1/*2","Cyrius":"*1/*4"},"agree":false,
+                    "consensus":{"result":"indeterminate","passed_to_pharmcat":false,"reason":"pypgx and Cyrius disagree"}}"#,
+            )
+            .unwrap(),
+        );
+    }
+    std::fs::write(
+        &path,
+        pycompat::json::dumps(&doc, &pycompat::json::Dump::default()).unwrap(),
+    )
+    .unwrap();
+    let built = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    let row = coverage(&built, "CYP2D6")[0];
+    assert!(
+        st(row, &["note"]).ends_with(
+            "the dedicated caller (pypgx, step 32) ran: copy-number call Normal; step 36 passed on no CYP2D6 result (pypgx and Cyrius disagree)"
+        ),
+        "{row:?}"
+    );
+}
+
 #[test]
 fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
     for (name, alleles, state, optitype, step36, expect) in [

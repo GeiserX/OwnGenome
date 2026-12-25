@@ -11,7 +11,7 @@ use crate::{basename, float, int, text_lines};
 use indexmap::IndexMap;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 
 /// The data of one section.
@@ -480,27 +480,44 @@ fn owner_status(
     OwnerStatus::Ran
 }
 
-/// A KIR gene's owner status: a KIR table that ran but holds no allele for
-/// the gene (T1K found too few reads, or typed other genes) is no call for
-/// it, never "ran". A table that is there but cannot be read says nothing
-/// about any gene: unknown, never "gave no call". `typed` keeps the table's
-/// typed genes, read once, or `None` when the read failed.
-fn kir_status(
-    gene: &str,
+/// The genes the table of `owner` holds a result for, for an owner whose
+/// one table answers for several genes or can end without a result: T1K's
+/// KIR table, pypgx's summary and step 46's KIV-2 count. `None` for the
+/// other owners: their file alone counts as a result.
+fn called_genes(owner: &str, path: &str) -> Option<Result<HashSet<String>, String>> {
+    Some(match owner {
+        "kir" => super::group_c::kir_typed_genes(path),
+        "pypgx" => super::pgx::pypgx_called_genes(path),
+        "cn_loci:LPA_KIV2" => super::group_c::kiv2_estimated(path)
+            .map(|yes| yes.then(|| "LPA".to_owned()).into_iter().collect()),
+        _ => return None,
+    })
+}
+
+/// The status of a gene whose owner's step ran, by what the step's table
+/// holds for the gene ([`called_genes`]): a table with no result for it (T1K
+/// typed no allele, pypgx failed or its depth check did, too little depth
+/// for a KIV-2 count) is no call, never "ran". A table that is there but
+/// cannot be read says nothing about any gene: unknown, never "gave no
+/// call". `tables` keeps each owner's genes, read once.
+fn table_status(
+    r: &CatalogRow,
     status: OwnerStatus,
     file: Option<&std::path::Path>,
-    typed: &mut Option<Option<std::collections::HashSet<String>>>,
+    tables: &mut HashMap<String, Option<Result<HashSet<String>, String>>>,
 ) -> OwnerStatus {
-    if status != OwnerStatus::Ran {
+    let (OwnerStatus::Ran, Some(file)) = (status, file) else {
         return status;
+    };
+    if !tables.contains_key(&r.owner) {
+        let called = called_genes(&r.owner, &file.to_string_lossy());
+        tables.insert(r.owner.clone(), called);
     }
-    let typed = typed.get_or_insert_with(|| {
-        file.and_then(|f| super::group_c::kir_typed_genes(&f.to_string_lossy()).ok())
-    });
-    match typed {
-        None => OwnerStatus::Unknown,
-        Some(t) if t.contains(gene) => OwnerStatus::Ran,
-        Some(_) => OwnerStatus::NoCall,
+    match &tables[&r.owner] {
+        None => status,
+        Some(Err(_)) => OwnerStatus::Unknown,
+        Some(Ok(genes)) if genes.contains(&r.gene) => OwnerStatus::Ran,
+        Some(Ok(_)) => OwnerStatus::NoCall,
     }
 }
 
@@ -635,12 +652,12 @@ pub fn read_exon_catalog(assets: &str) -> Result<Option<Vec<ExpectedExon>>, Stri
 fn worst_unread_exons(
     catalog: &[CatalogRow],
     expected: Option<&[ExpectedExon]>,
-    contigs: &std::collections::HashSet<&str>,
+    contigs: &HashSet<&str>,
     table: &str,
 ) -> Result<(HashMap<String, MeasuredExon>, usize, ExonSums), String> {
     let name = basename(table);
     let (_, rows) = thresholds(table)?;
-    let genes: std::collections::HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
+    let genes: HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
     let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
     let mut sums: ExonSums = HashMap::new();
     let mut checked = 0;
@@ -679,7 +696,7 @@ fn worst_unread_exons(
         }
     }
     if let Some(expected) = expected {
-        let placed: std::collections::HashSet<&str> = catalog
+        let placed: HashSet<&str> = catalog
             .iter()
             .filter(|r| r.start != ".")
             .map(|r| r.gene.as_str())
@@ -755,7 +772,7 @@ pub fn read_catalog(assets: &str) -> Result<Vec<CatalogRow>, String> {
     if out.iter().any(|r| r.owner == "parascopy")
         && crate::is_file(crate::join(assets, "paralog_loci.tsv"))
     {
-        let mut tables = std::collections::HashMap::new();
+        let mut tables = HashMap::new();
         for r in super::assets::asset_rows(assets, "paralog_loci.tsv")? {
             let cell = |k: &str| r.get(k).flatten().unwrap_or_default().to_owned();
             for g in cell("genes").split(',') {
@@ -806,8 +823,7 @@ impl Callability {
         // mosdepth writes no row on a contig the BAM lacks: a chromosome with
         // no row at all is not on the sample's reference; a gene missing from
         // a chromosome that has rows means another catalog wrote the table.
-        let contigs: std::collections::HashSet<&str> =
-            rows.iter().map(|c| c.chrom.as_str()).collect();
+        let contigs: HashSet<&str> = rows.iter().map(|c| c.chrom.as_str()).collect();
         // The table is <sample folder>/mosdepth/ (bash) or coverage/ (Nextflow)
         // <s>_callability.bed.gz: the owner steps write into the same folder.
         let folder = std::path::Path::new(table)
@@ -838,7 +854,7 @@ impl Callability {
         };
         let on_exons = exome && exon_table.is_some();
         let mut genes = Vec::with_capacity(catalog.len());
-        let mut kir_typed = None;
+        let mut tables = HashMap::new();
         for r in catalog {
             let (reading, worst_exon) = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
                 (Reading::NotOnReference, None)
@@ -873,10 +889,8 @@ impl Callability {
             let owner = (r.owner != ".").then(|| r.owner.clone());
             let owner_run = match (folder, sample) {
                 (Some(dir), Some(s)) => owner_file(r, dir, s, index).map(|(step, file)| {
-                    let mut status = owner_status(step, file.as_deref(), run.as_ref(), index);
-                    if r.owner == "kir" {
-                        status = kir_status(&r.gene, status, file.as_deref(), &mut kir_typed);
-                    }
+                    let status = owner_status(step, file.as_deref(), run.as_ref(), index);
+                    let status = table_status(r, status, file.as_deref(), &mut tables);
                     OwnerRun { step, status }
                 }),
                 _ => None,

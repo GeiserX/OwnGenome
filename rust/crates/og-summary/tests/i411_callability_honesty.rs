@@ -15,6 +15,9 @@ use std::path::PathBuf;
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 
+/// The columns of step 32's summary these tests fill.
+const PYPGX: &str = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n";
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -171,8 +174,6 @@ fn an_owned_gene_whose_step_ran_says_ran() {
         "paralogs/S_hba_copy_number.tsv",
         "paralogs/S_cyp21a2_psv.tsv",
         "paralogs/S_cn_dosage.tsv",
-        "pypgx/S_pypgx_summary.tsv",
-        "lpa/S_lpa_kiv2.tsv",
         "bloodtype/S_bloodtype.tsv",
         "hla/S_hla_genotype.tsv",
     ] {
@@ -185,6 +186,20 @@ fn an_owned_gene_whose_step_ran_says_ran() {
         .map(|r| format!("{}\t1\t{}*001\t5\t30\t.\t0\t-1\n", r[0], r[0]))
         .collect();
     d.put("kir/S_kir_genotype.tsv", kir.as_bytes());
+    // So did a pypgx gene with a call, and LPA with a KIV-2 count.
+    let pypgx: String = catalog()
+        .iter()
+        .filter(|r| r[4] == "pypgx")
+        .map(|r| format!("{}\t*1/*2\tN/A\tNormal\tBAM\tcalled\n", r[0]))
+        .collect();
+    d.put(
+        "pypgx/S_pypgx_summary.tsv",
+        format!("{PYPGX}{pypgx}").as_bytes(),
+    );
+    d.put(
+        "lpa/S_lpa_kiv2.tsv",
+        b"metric\tvalue\nstatus\testimated\nkiv2_copies\t35.0\n",
+    );
     let got = owned(&collect(&d));
     assert_eq!(got.len(), owned_in_catalog());
     for (gene, owner, step, status) in &got {
@@ -307,6 +322,55 @@ fn a_kir_gene_with_only_quality_zero_candidates_is_no_call() {
     assert_eq!(status("KIR2DS2"), "gave no call");
     // One allele above quality 0 is a call for the gene.
     assert_eq!(status("KIR3DS1"), "ran");
+}
+
+/// Step 32's table can hold a row with no result: pypgx failed, the depth
+/// check did, or the gene is not callable on the reference. That gene got no
+/// call from its own step. A copy number without two star alleles is one.
+#[test]
+fn a_pypgx_gene_without_a_result_is_no_call() {
+    let d = folder("pypgx-none", "mosdepth", |_, _| 0);
+    d.put(
+        "pypgx/S_pypgx_summary.tsv",
+        format!(
+            "{PYPGX}GSTM1\tIndeterminate\tIndeterminate\tWholeDel1\tBAM\tno call\n\
+             UGT2B17\t*1/*2\tN/A\tN/A\tVCF\tcalled\n\
+             CYP2A6\tFAILED\tFAILED\tFAILED\tBAM\tfailed\n\
+             CYP2B6\tIndeterminate\tIndeterminate (depth check)\tN/A (depth check)\tBAM\tno call (depth check)\n\
+             UGT1A4\tN/A\tN/A\tN/A\tBAM\tnot callable on this reference\n\
+             CYP2D6\tIndeterminate (CYP2D6 depth check)\tN/A\tN/A\tBAM\tno call\n\
+             UGT2B15\tIndeterminate\tIndeterminate\tIndeterminate\tBAM\tno call\n"
+        )
+        .as_bytes(),
+    );
+    let got = owned(&collect(&d));
+    let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
+    assert_eq!(status("GSTM1"), "ran");
+    assert_eq!(status("UGT2B17"), "ran");
+    // SULT1A1 has no row at all.
+    for gene in ["CYP2A6", "CYP2B6", "UGT1A4", "CYP2D6", "UGT2B15", "SULT1A1"] {
+        assert_eq!(status(gene), "gave no call", "{gene}");
+    }
+}
+
+/// Step 46 writes its table also when it has no KIV-2 count.
+#[test]
+fn lpa_ran_only_with_a_kiv2_count() {
+    for (value, want) in [
+        ("estimated", "ran"),
+        ("too little depth", "gave no call"),
+        ("not assessed", "gave no call"),
+        ("something else", "unknown"),
+    ] {
+        let d = folder("kiv2", "mosdepth", |_, _| 0);
+        d.put(
+            "lpa/S_lpa_kiv2.tsv",
+            format!("metric\tvalue\nstatus\t{value}\n").as_bytes(),
+        );
+        let got = owned(&collect(&d));
+        let lpa = got.iter().find(|r| r.0 == "LPA").unwrap();
+        assert_eq!(lpa.3, want, "{value}");
+    }
 }
 
 #[test]
