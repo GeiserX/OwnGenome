@@ -196,8 +196,15 @@ impl Decision {
     }
 }
 
+/// The gap of a sample whose X copies step 16 could not tell, and how it
+/// starts when the step says why.
+pub(super) const NO_X_MEASUREMENT: &str = "no usable X measurement for the sample";
+pub(super) const X_NOT_MEASURED: &str = "the X copies were not measured";
+
 /// The reasons of [`Evidence::gap`] that name nothing of the sample.
-const PUBLIC_REASONS: [&str; 11] = [
+const PUBLIC_REASONS: [&str; 13] = [
+    NO_X_MEASUREMENT,
+    X_NOT_MEASURED,
     "expected output is missing",
     "expected VCF is missing",
     "expected calls are missing",
@@ -223,6 +230,11 @@ pub(super) fn public_note(note: &str) -> String {
         return "an evidence file could not be used".to_owned();
     };
     let reason = rest.rsplit_once("): ").map_or("", |(_, reason)| reason);
+    // What step 16 says after it stays out.
+    let reason = match reason.starts_with(X_NOT_MEASURED) {
+        true => X_NOT_MEASURED,
+        false => reason,
+    };
     let known = PUBLIC_REASONS.contains(&reason);
     let step = source.starts_with("SV/CN producer step ");
     match reason {

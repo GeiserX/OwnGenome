@@ -70,9 +70,18 @@ impl Drop for Scratch {
     }
 }
 
+/// The bin counts of a whole genome, and of a slice.
+const WGS: &str = "312\t205\t174820";
+const SLICE: &str = "10\t5\t900";
+
 /// The GLA row of the SF tier (its list and the row) for `x_copies`
-/// measured X copies.
+/// measured X copies of a whole genome.
 fn gla_row(tag: &str, x_copies: &str) -> (String, IndexMap<String, Value>) {
+    gla_row_of(tag, &format!("{x_copies}\t1\t{WGS}"))
+}
+
+/// As [`gla_row`], for indexcov's copy numbers and bin counts.
+fn gla_row_of(tag: &str, cells: &str) -> (String, IndexMap<String, Value>) {
     let dir = std::env::temp_dir().join(format!("og-sf-male-x-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for sub in ["clinvar", "indexcov", "slivar"] {
@@ -82,7 +91,7 @@ fn gla_row(tag: &str, x_copies: &str) -> (String, IndexMap<String, Value>) {
     std::fs::write(dir.join("run_manifest.tsv"), "run\ttools\tclinvar slivar\n").unwrap();
     std::fs::write(
         dir.join("indexcov/indexcov-indexcov.ped"),
-        format!("#sample_id\tsex\tCNchrX\tCNchrY\nS\t1\t{x_copies}\t1\n"),
+        format!("#sample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\t1\t{cells}\n"),
     )
     .unwrap();
     let vcf = format!("{HEAD}{}\n", gla_het());
@@ -138,4 +147,20 @@ fn a_two_x_copy_gla_het_stays_het() {
     let (list, row) = gla_row("two", "2");
     assert_eq!(list, "clinvar_hits");
     assert_eq!(s(row.get("genotype")), "het", "{row:?}");
+}
+
+/// A slice's chance numbers are no copy number: a woman's het on a panel that
+/// reads 1.0 is not one copy's. The same numbers on a whole genome are, and a
+/// whole genome between one and two copies settles nothing.
+#[test]
+fn only_an_assessed_genome_gives_the_x_copies_of_a_het() {
+    for (tag, cells, genotype) in [
+        ("slice", format!("1.0\t1.0\t{SLICE}"), "het"),
+        ("genome", format!("1.0\t1.0\t{WGS}"), "unknown"),
+        ("between", format!("1.5\t0\t{WGS}"), "het"),
+    ] {
+        let (list, row) = gla_row_of(tag, &cells);
+        assert_eq!(list, "clinvar_hits", "{tag}: the row stays listed: {row:?}");
+        assert_eq!(s(row.get("genotype")), genotype, "{tag}: {row:?}");
+    }
 }

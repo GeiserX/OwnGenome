@@ -355,7 +355,9 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
         put(
             root,
             "indexcov/indexcov-indexcov.ped",
-            &format!("#sample_id\tsex\tCNchrX\tCNchrY\nS\t2\t{xx}\t{yy}\n"),
+            &format!(
+                "#sample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\t2\t{xx}\t{yy}\t312\t205\t174820\n"
+            ),
         );
     }
     if locus != "UnknownRoster" {
@@ -1147,7 +1149,7 @@ fn every_clinical_evidence_reader_reports_a_malformed_row() {
         (
             "bypass-indexcov-other-sample-bad-row",
             "indexcov/indexcov-indexcov.ped",
-            "#sample_id\tsex\tCNchrX\tCNchrY\nS\t2\t2\t0\n",
+            "#sample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\t2\t2\t0\t312\t205\t174820\n",
             "OTHER\t2\n",
         ),
         (

@@ -1045,8 +1045,9 @@ fn y_specific(r: &CatalogRow) -> bool {
 /// Whether the sample's sex chromosomes show no Y: somalier's chrY depth
 /// (step 33) or indexcov's chrY copy number reads no copy, no measure reads
 /// one, no read or declared sex is male, and at least one read sex is
-/// female. A female label alone is not enough, and conflicting or missing
-/// evidence keeps the chrY genes counted.
+/// female. indexcov's number counts only for a whole genome: a slice has
+/// no chrY number to read. A female label alone is not enough, and
+/// conflicting or missing evidence keeps the chrY genes counted.
 pub fn no_y_chromosome(
     qc: Option<&SampleQc>,
     sex: Option<&SexCheck>,
@@ -1067,7 +1068,8 @@ pub fn no_y_chromosome(
         read_sexes.push(get("inferred_sex").unwrap_or("unknown"));
     }
     if let Some(s) = sex {
-        if let Ok(cn) = s.cn_chry.parse::<f64>()
+        if s.whole_genome
+            && let Ok(cn) = s.cn_chry.parse::<f64>()
             && cn.is_finite()
         {
             copies.push(cn);
@@ -1129,27 +1131,30 @@ pub fn karyotype(x: Option<f64>, y: Option<f64>) -> Option<&'static str> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SexCheck {
     /// `male`, `female` or `unknown`, from the chrX and chrY copy numbers
-    /// (`og_qc::sex_infer`). Only a table without goleft's bin columns, which
-    /// goleft always writes, still gives the sex of its `sex` column.
+    /// (`og_qc::sex_infer`), never from goleft's own `sex` column.
     pub inferred_sex: &'static str,
     /// The BAM is a whole genome with even coverage, so an `unknown` is a
     /// finding: the copy numbers fit neither sex. When false, as for a slice
-    /// or a panel, `unknown` says nothing about the person. `None` for a table
-    /// without bin columns: nothing there says which of the two it is.
-    pub assessed: Option<bool>,
+    /// or a panel, `unknown` says nothing about the person.
+    pub assessed: bool,
     /// The copy numbers there are count. True for a whole genome that lacks
     /// one of the two, whose sex is then not assessed.
     pub whole_genome: bool,
-    /// Why the sex reads as it does; empty without bin columns.
+    /// Why the sex reads as it does.
     pub reason: String,
     pub cn_chrx: String,
     pub cn_chry: String,
-    /// Not named when the sex could not be assessed.
+    /// Named only when the sex was assessed.
     pub karyotype: Option<&'static str>,
     /// One chrX and a chrY in part of the cells (`og_qc::sex_infer`).
     pub chry_reduced: bool,
     /// One chrX and about two chrY, called male (`og_qc::sex_infer`).
     pub chry_two: bool,
+}
+
+/// goleft's mark for a copy number it does not have.
+fn not_given(cn: &str) -> bool {
+    cn.trim().parse() == Ok(-9.0)
 }
 
 impl SexCheck {
@@ -1201,6 +1206,7 @@ impl SexCheck {
                 for column in copy_columns.into_iter().flatten() {
                     let cn = row[column].as_str();
                     if !matches!(cn, "" | "." | "NA" | "nan" | "NaN")
+                        && !not_given(cn)
                         && !cn.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0)
                     {
                         return Err("an indexcov record has an invalid copy number");
@@ -1233,7 +1239,12 @@ impl SexCheck {
         let cell = |k: &str| row.get(k).copied();
         let bins = |k: &str| cell(k).and_then(|v| v.trim().parse().ok());
         // The names `og qc infer-sex` reads, so both give one sex.
-        let copies = |k: &str, bare: &str| cell(k).or_else(|| cell(bare)).unwrap_or("");
+        // goleft's -9 reads as `NA` from here on, so no reader takes it for a
+        // count and no report shows it as one.
+        let copies = |k: &str, bare: &str| match cell(k).or_else(|| cell(bare)).unwrap_or("") {
+            cn if not_given(cn) => "NA",
+            cn => cn,
+        };
         let (cn_x, cn_y) = (copies("CNchrX", "CNX"), copies("CNchrY", "CNY"));
         let coverage = og_qc::sex_infer::Coverage {
             cn_x: cn_x.trim().to_owned(),
@@ -1242,52 +1253,33 @@ impl SexCheck {
             bins_out: bins("bins.out"),
             bins_lo: bins("bins.lo"),
         };
-        // goleft always writes the bin columns, so a table without them is old
-        // or made by hand: it reads as before and says nothing of `assessed`.
-        let call = ["bins.in", "bins.out", "bins.lo"]
-            .iter()
-            .any(|k| head.contains(k))
-            .then(|| og_qc::sex_infer::call(&coverage));
+        let call = og_qc::sex_infer::call(&coverage);
         Ok(SexCheck {
             chry_reduced: og_qc::sex_infer::reduced_y(&coverage),
             chry_two: og_qc::sex_infer::two_y(&coverage),
-            inferred_sex: match &call {
-                Some(call) => match call.sex {
-                    Some(og_qc::sex_loss::Sex::Male) => "male",
-                    Some(og_qc::sex_loss::Sex::Female) => "female",
-                    None => "unknown",
-                },
-                None => match cell("sex") {
-                    Some("1") => "male",
-                    Some("2") => "female",
-                    _ => "unknown",
-                },
-            },
-            assessed: call.as_ref().map(|c| c.assessed),
+            inferred_sex: call.sex.map_or("unknown", og_qc::sex_loss::Sex::name),
+            assessed: call.assessed,
             whole_genome: og_qc::sex_infer::whole_genome(&coverage).is_ok(),
-            karyotype: call
-                .as_ref()
-                .is_none_or(|c| c.assessed)
-                .then(|| karyotype(num(Some(cn_x)), num(Some(cn_y))))
-                .flatten(),
-            reason: call.map(|c| c.reason).unwrap_or_default(),
+            reason: call.reason,
             cn_chrx: cn_x.to_owned(),
             cn_chry: cn_y.to_owned(),
+            karyotype: call
+                .assessed
+                .then(|| karyotype(num(Some(cn_x)), num(Some(cn_y))))
+                .flatten(),
         })
     }
 
     fn to_json(&self) -> Value {
         let mut o = obj([
             ("inferred_sex", Value::Str(self.inferred_sex.into())),
+            ("assessed", Value::Bool(self.assessed)),
+            ("reason", Value::Str(self.reason.clone())),
             ("cn_chrX", Value::Str(self.cn_chrx.clone())),
             ("cn_chrY", Value::Str(self.cn_chry.clone())),
             ("karyotype", opt_s(self.karyotype)),
         ]);
         if let Value::Object(m) = &mut o {
-            if let Some(assessed) = self.assessed {
-                m.insert("assessed".into(), Value::Bool(assessed));
-                m.insert("reason".into(), Value::Str(self.reason.clone()));
-            }
             for (key, on) in [
                 ("chry_reduced", self.chry_reduced),
                 ("chry_two", self.chry_two),
