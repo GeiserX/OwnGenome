@@ -1,0 +1,1 @@
+- The data quality page now says that an exome's mean depth counts targets without reads as zero only when mosdepth's regions file is there. It also says that a gene can be `partial` in a whole-genome result, for example when its drug-response call is not available.
