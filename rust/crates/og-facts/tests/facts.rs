@@ -9615,6 +9615,24 @@ fn review_called_autosomes_without_x_preserve_autosomal_evidence() {
 }
 
 #[test]
+fn withheld_percentiles_explain_the_gap_in_panel_coverage() {
+    let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
+        {"pgs_id":"PGS000018","condition":"Coronary artery disease","percentile":"NA",
+         "group":"EUR","matched":9500,"total":10000,"evaluated_in":["EUR"],
+         "percentile_note":"percentile withheld: genotypes list variants only"}
+    ]}}"#;
+    let (b, _) = run("prs-withheld", &swap("prs", scores));
+    assert!(!facts(&b).iter().any(|f| st(f, &["category"]) == "prs"));
+    let rows = coverage(&b, "prs");
+    assert_eq!(rows.len(), 1);
+    let row = rows[0];
+    assert_eq!(st(row, &["scope"]), "panel");
+    assert_eq!(st(row, &["state"]), "not_assessed");
+    assert_eq!(st(row, &["reason"]), "other");
+    assert!(st(row, &["note"]).contains("percentile withheld: genotypes list variants only"));
+}
+
+#[test]
 fn prs_confidence_tests_90_before_rounding_and_formats_percentile_like_render() {
     let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
         {"pgs_id":"PGS000018","condition":"Coronary artery disease","percentile":99.97,"group":"EUR","matched":8996,"total":10000,"evaluated_in":["EUR"]},
@@ -9622,6 +9640,7 @@ fn prs_confidence_tests_90_before_rounding_and_formats_percentile_like_render() 
         {"pgs_id":"PGS000020","condition":"Breast cancer","percentile":74.6,"group":"EUR","matched":9500,"total":10000,"evaluated_in":["EUR"]}
     ]}}"#;
     let (b, _) = run("prs-rounding-fmt", &swap("prs", scores));
+    assert!(coverage(&b, "prs").is_empty());
     let by_id = |id: &str| {
         facts(&b)
             .iter()
