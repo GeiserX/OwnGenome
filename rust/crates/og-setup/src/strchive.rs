@@ -631,6 +631,22 @@ pub fn check_contigs_of(catalog: &str, fai: &str) -> R<()> {
     check_contigs(&entries, &index, fai)
 }
 
+/// [`check_contigs`] of the catalog inside ExpansionHunter's image: its
+/// off-target regions are the ones of `RARE_REPEATS`.
+pub fn check_image_contigs(fai: &str) -> R<()> {
+    let entries: Catalog = rare_repeats()?
+        .into_iter()
+        .map(|x| {
+            IndexMap::from([
+                ("LocusId".to_owned(), Value::Str(x.id)),
+                ("OfftargetRegions".to_owned(), strs(&x.offtarget)),
+            ])
+        })
+        .collect();
+    let index = std::fs::read_to_string(fai).map_err(|e| Bad(os_error(&e, fai)))?;
+    check_contigs(&entries, &index, fai)
+}
+
 /// The converted catalog: one entry per ExpansionHunter locus.
 pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String, Value>>> {
     let eh: Vec<&IndexMap<String, Value>> = match eh {
