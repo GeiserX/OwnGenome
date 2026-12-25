@@ -400,7 +400,7 @@
 ## Runs of Homozygosity
 ---
   Segments: 1  Total: 7.0 MB  Largest: 7.0 MB
-  Autosomal ROH > 5MB: 1
+  Autosomal ROH >= 5 MB: 1
     chr2:10000001-17000000  7.0MB
   F_ROH: 0.0294 (7.0 MB in runs of 5 MB or more, over 1 covered autosomes); nearest: no band (partial or unverified chromosome scope)
   Partial or unverified chromosome scope: no relationship band or UPD flag. F_ROH uses only the listed chromosomes, not callable bases.
