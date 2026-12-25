@@ -1513,7 +1513,7 @@ mod tests {
         let summary = parse(
             r#""chip":{"state":"ok","data":{
             "calls":[],"genes":[],"other":0,"median_depth":40,"median_limit":0.1,
-            "high_fraction_hotspots":[{"gene":"JAK2","protein_change":"617V>617F",
+            "high_fraction_hotspots":[{"gene":"JAK2","protein_change":"V617F",
               "vaf":"0.500","alt_reads":"20","depth":"40","filter":"PASS",
               "note":"V617F, origin unresolved"}]}}"#,
         );

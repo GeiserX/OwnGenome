@@ -22,7 +22,9 @@ fn red_first_the_chip_caveat_says_its_classes_are_narrow() {
     );
     // The 35% rule is still stated.
     assert!(
-        CHIP_NOTE.contains("35% or more is left out as possibly inherited"),
+        CHIP_NOTE.contains("35% VAF or more stay outside the CHIP count")
+            && CHIP_NOTE.contains("Supported hotspots are listed separately for review")
+            && CHIP_NOTE.contains("origin is unresolved"),
         "{CHIP_NOTE}"
     );
 }

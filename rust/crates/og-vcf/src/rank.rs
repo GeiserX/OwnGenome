@@ -479,6 +479,8 @@ pub struct Ranker {
     floors: Floors,
     layout: Layout,
     common: BTreeMap<Vec<u8>, CommonDrops>,
+    /// Global gnomAD fields have no MAX_AF_POPS label.
+    fallback_common: BTreeMap<&'static str, u64>,
     #[cfg(test)]
     scanned_entries: usize,
     /// The new INFO of the record being written, reused.
@@ -500,7 +502,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Ranker {
-    /// One line per population or tied group. The first qualifying CSQ value
+    /// One line per population, tied group or global field. The first qualifying CSQ value
     /// establishes the drop. A later entry might have an even higher value.
     pub fn common_summary(&self) -> String {
         let mut lines = String::new();
@@ -525,6 +527,11 @@ impl Ranker {
                 "og vcf csq-rank: excluded {} at first MAX_AF >= {} (MAX_AF_POPS={pops}, triggering AF {range}{invalid}{minimum}, unknown AN in {}). Review population support with --keep all.\n",
                 d.count,self.floors.rare_af,d.unknown_an));
         }
+        for (field, count) in &self.fallback_common {
+            lines.push_str(&format!(
+                "og vcf csq-rank: excluded {count} at first {field} >= {} (MAX_AF column absent). Review population support with --keep all.\n",
+                self.floors.rare_af));
+        }
         lines
     }
 
@@ -534,6 +541,7 @@ impl Ranker {
             floors,
             layout: Layout::default(),
             common: BTreeMap::new(),
+            fallback_common: BTreeMap::new(),
             #[cfg(test)]
             scanned_entries: 0,
             info: Vec::with_capacity(4096),
@@ -690,6 +698,13 @@ impl Ranker {
                                 af,
                                 e.get(l.max_af_an),
                             );
+                        } else {
+                            let field = if l.col.get(b"gnomADe_AF".as_slice()) == Some(&k) {
+                                "gnomADe_AF"
+                            } else {
+                                "gnomADg_AF"
+                            };
+                            *self.fallback_common.entry(field).or_default() += 1;
                         }
                         return Ok(());
                     }
@@ -1187,6 +1202,33 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
             let all = tags(&rank(Keep::All, Floors::default(), &input));
             assert_eq!(got, all[1..]);
             assert_eq!(ranker.scanned_entries, 3, "{field}");
+            let summary = ranker.common_summary();
+            assert!(
+                summary.contains(&format!("excluded 1 at first {field} >= 0.01")),
+                "{field}: {summary}"
+            );
+        }
+    }
+
+    #[test]
+    fn fallback_drop_logs_only_the_first_decisive_field_per_record() {
+        let header = HEAD.replace("MAX_AF", "gnomADg_AF|gnomADe_AF");
+        let data = "chr1\t1\t.\tC\tT\t50\tPASS\tCSQ=T||HIGH|A||||.05|.02\n\
+                    chr1\t2\t.\tC\tT\t50\tPASS\tCSQ=T||HIGH|A||||.001&.03|.001\n";
+        for keep in [Keep::NonCommon, Keep::All] {
+            let mut ranker = Ranker::new(keep, Floors::default());
+            ranker
+                .run(format!("{header}{data}").as_bytes(), &mut Vec::new())
+                .unwrap();
+            let summary = ranker.common_summary();
+            if keep == Keep::All {
+                assert!(summary.is_empty());
+            } else {
+                assert_eq!(summary.lines().count(), 2);
+                assert!(summary.contains("excluded 1 at first gnomADe_AF"));
+                assert!(summary.contains("excluded 1 at first gnomADg_AF"));
+                assert!(!summary.contains("MAX_AF_POPS"));
+            }
         }
     }
 

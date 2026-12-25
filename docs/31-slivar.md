@@ -36,7 +36,7 @@ export GENOME_DIR=/path/to/your/data
 Tier 1 takes the impact from one transcript, by the rule of [step 23](23-clinical-filter.md) (`PGP_IMPACT` of `og vcf csq-rank`). Each gene offers the most severe MANE Select or HIGH/MODERATE MANE Plus Clinical consequence, preferring Select on a tie. The fallback is a canonical transcript, then the most severe transcript of any kind. The most severe of these counts. VEP gives HIGH by the consequence alone, whatever the transcript. So in a gene with a MANE Select or canonical transcript, a HIGH consequence only on a non-coding, retained-intron or nonsense-mediated-decay transcript does not count. In a gene with neither, such a transcript can put the variant in Tier 1: `PGP_TX` reads `ANY` there, so check its biotype before you use the result. The other tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`); the TSVs show that worst consequence beside the MANE Select one.
 
 ### Tier 1: rare_high
-- PASS variants with HIGH VEP impact (VEP's whole HIGH class: stop-gain, frameshift, splice donor/acceptor, and also start-lost, stop-lost, transcript ablation and transcript amplification) on the gene’s ranked transcript
+- PASS variants with HIGH VEP impact (VEP's whole HIGH class: stop-gain, frameshift, splice donor/acceptor, and also start-lost, stop-lost, transcript ablation and transcript amplification) on the gene's ranked transcript
 - Rare
 
 ### Tier 2: rare_moderate_deleterious
