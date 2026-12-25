@@ -71,7 +71,7 @@ REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (A
 
 ## Output
 
-A rerun removes the earlier summary and tier files before it checks its input, so a run that fails leaves none of them.
+A rerun removes the earlier summary and tier files before it checks its input, so a run that fails leaves none of them. It writes the new tiers one by one: a run that fails later leaves the new files it had written by then.
 
 | File | Contents |
 |---|---|

@@ -151,7 +151,7 @@ docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
   /genome/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf
 ```
 
-A rerun of this script removes these per-sample files before it checks its input. When it refuses the VCF or fails, there are no hits, and the reports do not show the earlier run's result. A step 6 that fails in a `run-all.sh` run leaves the earlier files, and the reports mark them [stale](24-html-report.md#results-from-an-earlier-run).
+A rerun of this script removes these per-sample files before it checks its input. When it refuses the VCF or fails before it writes the new hits, there are no hits, and the reports do not show the earlier run's result. A failure after that leaves the new run's hits. A step 6 that fails in a `run-all.sh` run leaves the earlier files, and the reports mark them [stale](24-html-report.md#results-from-an-earlier-run).
 
 ## Interpreting Results
 
