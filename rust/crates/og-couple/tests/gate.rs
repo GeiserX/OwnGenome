@@ -1108,3 +1108,96 @@ fn an_unspanned_fmr1_allele_below_55_on_a_plain_catalog_is_shown_as_unresolved()
         }
     }
 }
+
+/// The catalog step 09 ran on is known by its copy beside `<id>_eh.vcf`, or by
+/// no copy there (the catalog inside the image). Under another file name, or
+/// with a copy that cannot be read or lacks FMR1, it is not known, and an FMR1
+/// allele no read spanned is unresolved as on a plain catalog.
+#[test]
+fn an_unspanned_fmr1_allele_on_an_unknown_catalog_is_unresolved() {
+    const PLAIN: &str = r#"[{"LocusId": "FMR1", "VariantType": "Repeat"}]"#;
+    const RARE: &str =
+        r#"[{"LocusId": "FMR1", "VariantType": "RareRepeat", "OfftargetRegions": ["chr1:1-100"]}]"#;
+    const NOTE: &str =
+        "the repeat catalog of this call is not known: a larger expansion cannot be excluded";
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    for (name, catalog, unknown) in [
+        ("A.repeats.vcf", None, true),
+        ("A.repeats.vcf", Some(PLAIN), true),
+        ("A_eh.vcf", Some("[{\"LocusId\": \"FMR1\""), true),
+        ("A_eh.vcf", Some(r#"[{"LocusId": "HTT"}]"#), true),
+        ("A_eh.vcf", Some(RARE), false),
+        ("A_eh.vcf", None, false),
+    ] {
+        for (call, spanned) in [
+            ("30/40:29-31/35-45:SPANNING/FLANKING", false),
+            ("30/150:29-31/140-160:SPANNING/INREPEAT", false),
+            ("30/40:29-31/40-40:SPANNING/SPANNING", true),
+        ] {
+            let t = Dir::new("gate-fmr1-unknown-catalog");
+            if let Some(c) = catalog {
+                t.put("A_eh_catalog.json", c);
+            }
+            let record = format!(
+                "chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI:SO\t{call}\n"
+            );
+            let am = format!("A={}", t.put(name, &vcf("A", &record)));
+            let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+            assert_eq!(rc, 0, "{log}");
+            let at = format!("{name} {catalog:?} {call}");
+            let report = read(&t.path("out/couple_A_B.md"));
+            let held = unknown && !spanned;
+            assert_eq!(report.contains(NOTE), held, "{at}: {report}");
+            if held {
+                assert!(
+                    report.contains("0 expanded, 1 unresolved"),
+                    "{at}: {report}"
+                );
+                let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+                let risk = cell(&rows, "FMR1", "offspring_risk");
+                assert!(risk.contains("A: transmission unresolved"), "{at}: {risk}");
+            }
+        }
+    }
+}
+
+/// An FMR1 allele without a size can be any size, so the partner never reads
+/// as "0 expanded" with nothing to confirm.
+#[test]
+fn an_fmr1_allele_without_a_size_is_unresolved() {
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    for (call, unresolved) in [
+        ("50/.:48-52/.:SPANNING/.", true),
+        ("30/.:29-31/.:SPANNING/.", true),
+        ("./.:./.:./.", true),
+        (".:.:.", true),
+        ("30/31:29-31/31-31:SPANNING/SPANNING", false),
+    ] {
+        let t = Dir::new("gate-fmr1-no-size");
+        let record =
+            format!("chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI:SO\t{call}\n");
+        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(rows.contains_key("FMR1"), unresolved, "{call}: {rows:?}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        let line = report
+            .lines()
+            .find(|l| l.starts_with("| A |") && l.contains("0 expanded"))
+            .unwrap_or_else(|| panic!("{call}: {report}"));
+        assert_eq!(line.contains("1 unresolved"), unresolved, "{call}: {line}");
+        if unresolved {
+            let found = cell(&rows, "FMR1", "findings_a");
+            assert!(
+                found.contains("unresolved repeat estimate"),
+                "{call}: {found}"
+            );
+            let risk = cell(&rows, "FMR1", "offspring_risk");
+            assert!(
+                risk.contains("A: transmission unresolved"),
+                "{call}: {risk}"
+            );
+        }
+    }
+}

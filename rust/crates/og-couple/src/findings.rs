@@ -11,6 +11,7 @@ use og_steps::sv::{
     sample_call_holds,
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use pycompat::json::Value;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
@@ -939,6 +940,36 @@ pub fn delly(
     Ok((out, skip))
 }
 
+/// Why the band of an FMR1 allele that no read spanned is not established, by
+/// the catalog step 09 ran on; `None` when that catalog sizes FMR1 past the
+/// sequencing fragment. Step 09 copies its catalog beside the VCF
+/// (`<id>_eh_catalog.json`; the Nextflow couple task stages it beside
+/// `<id>_eh.vcf`) and writes no copy for the catalog inside the image, which
+/// sizes FMR1 past the fragment. A VCF of any other name says nothing about
+/// its catalog, and neither does a copy that cannot be read or lacks FMR1.
+fn fmr1_unspanned_note(vcf: &str) -> Option<&'static str> {
+    const PLAIN: &str = ", not spanned by reads on a catalog that sizes FMR1 only up to the \
+        sequencing fragment: a larger expansion cannot be excluded";
+    const UNKNOWN: &str = ", not spanned by reads, and the repeat catalog of this call is not \
+        known: a larger expansion cannot be excluded";
+    let Some(stem) = vcf.strip_suffix("_eh.vcf") else {
+        return Some(UNKNOWN);
+    };
+    let copy = std::path::PathBuf::from(format!("{stem}_eh_catalog.json"));
+    if std::fs::symlink_metadata(&copy).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
+    let catalog = og_summary::collect::group_c::catalog_entries(&copy);
+    let fmr1 = |e: &Value| matches!(e, Value::Object(m) if m.get("LocusId") == Some(&Value::Str("FMR1".to_owned())));
+    if !catalog.iter().any(fmr1) {
+        return Some(UNKNOWN);
+    }
+    og_summary::collect::group_c::fragment_limited(&catalog)
+        .iter()
+        .any(|l| l == "FMR1")
+        .then_some(PLAIN)
+}
+
 /// FMR1 and FXN alleles in their expanded range (ExpansionHunter), and the
 /// text of an FMR1 record that reaches only the intermediate range (45–54
 /// CGG): no finding, and no risk model, but shown to the couple.
@@ -949,18 +980,7 @@ pub fn repeats(
 ) -> Result<(Vec<Finding>, Vec<Fmr1Intermediate>), Die> {
     let mut out = Vec::new();
     let mut intermediate = Vec::new();
-    // Step 09 copies the catalog it ran on beside the VCF
-    // (<id>_eh_catalog.json; the Nextflow couple task stages it beside
-    // <id>_eh.vcf). One that lists FMR1 as a plain repeat sizes it only up
-    // to the sequencing fragment.
-    let capped = path.strip_suffix("_eh.vcf").is_some_and(|stem| {
-        let catalog = og_summary::collect::group_c::catalog_entries(std::path::Path::new(
-            &format!("{stem}_eh_catalog.json"),
-        ));
-        og_summary::collect::group_c::fragment_limited(&catalog)
-            .iter()
-            .any(|l| l == "FMR1")
-    });
+    let note = fmr1_unspanned_note(path);
     let record = |r: &[&str], column: usize| {
         let locus = info_get(r[7], "VARID")
             .filter(|v| !v.is_empty())
@@ -984,14 +1004,14 @@ pub fn repeats(
                 .position(|k| *k == "REPCI")
                 .and_then(|i| vals.get(i));
             let cn = cn.copied().unwrap_or(".");
-            // Which alleles no read spanned, on such a catalog.
-            let unspanned: Vec<bool> = fmt
+            // Of each allele that no read spanned, why that matters.
+            let unspanned: Vec<Option<&str>> = fmt
                 .iter()
                 .position(|k| *k == "SO")
                 .and_then(|i| vals.get(i))
                 .map(|so| {
                     so.split('/')
-                        .map(|x| capped && matches!(x, "INREPEAT" | "FLANKING"))
+                        .map(|x| note.filter(|_| matches!(x, "INREPEAT" | "FLANKING")))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -999,7 +1019,7 @@ pub fn repeats(
                 out.push(finding);
             }
             // An allele that can hide a larger expansion is in the finding above.
-            if !unspanned.contains(&true)
+            if unspanned.iter().all(Option::is_none)
                 && let Some(mid) = fmr1_intermediate(cn, ci.copied(), r[6])
             {
                 intermediate.push(mid);
@@ -1125,10 +1145,11 @@ fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<Fmr1Int
 
 /// Each FMR1 repeat estimate and its own interval, including a repeat
 /// whose interval reaches the expanded range even if its estimate does not.
-/// An allele marked in `unspanned` (no read spanned it, on a catalog that
-/// sizes FMR1 only up to the fragment) says so and leaves the call
-/// unresolved at any estimate: its band is not established.
-fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[bool]) -> Option<Finding> {
+/// An allele with a note in `unspanned` ([`fmr1_unspanned_note`]) says so and
+/// leaves the call unresolved at any estimate: its band is not established.
+/// An allele without an estimate also leaves it unresolved, whatever the other
+/// one reads.
+fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[Option<&str>]) -> Option<Finding> {
     let band = |n: i64| match n {
         0..=44 => "normal range",
         45..=54 => "intermediate range",
@@ -1155,6 +1176,7 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[bool]) -> Option<
         let reported_interval = intervals.get(i).copied().flatten();
         candidate |= size.is_some_and(|n| n >= 55);
         let Some(n) = size else {
+            candidate = true;
             unresolved = true;
             let label = reported_interval.map_or_else(
                 || "unresolved repeat estimate".to_owned(),
@@ -1164,11 +1186,11 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[bool]) -> Option<
             continue;
         };
         let interval = reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi);
-        let capped = unspanned.get(i).copied().unwrap_or(false);
-        candidate |= capped;
+        let note = unspanned.get(i).copied().flatten();
+        candidate |= note.is_some();
         let mut label = if let Some((lo, hi)) = interval {
             expanded += u8::from(lo >= 55);
-            premutations += u8::from(lo >= 55 && hi <= 200 && !capped);
+            premutations += u8::from(lo >= 55 && hi <= 200 && note.is_none());
             unresolved |= band(lo) != band(hi);
             if band(lo) == band(hi) {
                 format!("{n} CGG ({lo}–{hi}, {})", band(n))
@@ -1187,12 +1209,9 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[bool]) -> Option<
                 format!("{n} CGG ({}, no usable interval)", band(n))
             }
         };
-        if capped {
+        if let Some(note) = note {
             unresolved = true;
-            label.push_str(
-                ", not spanned by reads on a catalog that sizes FMR1 only up to the sequencing \
-                 fragment: a larger expansion cannot be excluded",
-            );
+            label.push_str(note);
         }
         alleles.push(label);
     }
