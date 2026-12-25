@@ -654,7 +654,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             out.lines.push(text_or(val(d, "reason"), ""));
             out.lines.extend(sex_loss::lines(&sec)?);
-            out.attention = matches!(call, "detected" | "gain" | "imbalance");
+            out.attention = matches!(call, "detected" | "gain" | "imbalance" | "inconclusive");
         }
         "mosaic-mca" => {
             let sec = summary.section("mosaic");
@@ -1077,6 +1077,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             ))
         });
     }
+    // Depth and the allele fractions disagree on a small chrX loss: a question
+    // still open, so it is no "Assessed, no finding", and no loss either.
+    let loss = data(summary, "mosaic_sex_loss");
+    if string(loss, "call") == "inconclusive" {
+        found.push(Finding::new(
+            Level::Review,
+            "mosaic",
+            &["sex-loss", "inconclusive"],
+            "A small loss of one chrX is possible but unresolved",
+            text_or(val(loss, "reason"), sex_loss::INCONCLUSIVE_LABEL),
+        ));
+    }
     for c in rows(val(data(summary, "mosaic"), "calls")) {
         add_row(found, "mosaic-mca", Level::Review, || {
             object_row(c)?;
@@ -1164,6 +1176,47 @@ mod tests {
         let mut found = Vec::new();
         findings(summary, true, &mut found);
         found
+    }
+
+    /// Depth reads a small chrX loss and the allele fractions rule it out: the
+    /// question is open, so the card is not under "Assessed, no finding", and
+    /// nothing says that a loss was found. A measured negative stays there.
+    #[test]
+    fn an_inconclusive_small_chrx_loss_is_open_and_no_loss() {
+        const WHY: &str = "the two disagree and no loss is called";
+        let page = |call: &str| {
+            let summary = parse(&format!(
+                r#""mosaic_sex_loss": {{"state": "ok", "title": "Mosaic loss of chromosome Y or X",
+                "data": {{"call": "{call}", "chrom": "chrX", "reason": "{WHY}",
+                "loss_depth": 0.12, "loss_af": 0.01}}}}"#
+            ));
+            let body = super::super::build_summary("S", &summary, None, None);
+            let groups: Vec<_> = list(val(&body, "journal"))
+                .iter()
+                .filter(|j| list(val(j, "cards")).contains(&s("mosaic")))
+                .map(|j| string(j, "key").to_owned())
+                .collect();
+            let said: Vec<_> = findings_of(&summary)
+                .into_iter()
+                .map(|f| (f.title, f.text))
+                .collect();
+            (card("mosaic", &summary).unwrap().attention, groups, said)
+        };
+        assert_eq!(
+            page("inconclusive"),
+            (
+                true,
+                vec!["look".to_owned()],
+                vec![(
+                    "A small loss of one chrX is possible but unresolved".to_owned(),
+                    WHY.to_owned()
+                )]
+            )
+        );
+        assert_eq!(
+            page("not_detected"),
+            (false, vec!["assessed".to_owned()], Vec::new())
+        );
     }
 
     #[test]

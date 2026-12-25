@@ -129,6 +129,29 @@ pub fn near(n: f64, whole: f64) -> bool {
     (n - whole).abs() <= CN_TOLERANCE + CN_EPSILON
 }
 
+/// Whether the BAM is a whole genome with even coverage, so that its copy
+/// numbers count at all; else why not. A whole genome can still lack one of
+/// the two numbers: goleft leaves out a chromosome with no reads.
+pub fn whole_genome(c: &Coverage) -> Result<(), String> {
+    let (Some(inside), Some(out), Some(lo)) = (c.bins_in, c.bins_out, c.bins_lo) else {
+        return Err(
+            "goleft gave no bin counts, so the BAM cannot be shown to be a whole genome".to_owned(),
+        );
+    };
+    let covered = inside.saturating_add(out).saturating_sub(lo);
+    if covered < MIN_COVERED_BINS {
+        return Err(format!(
+            "the BAM is not a whole genome: {covered} autosome bins of 16 kb hold reads, fewer than {MIN_COVERED_BINS}"
+        ));
+    }
+    if inside == 0 || out as f64 / inside as f64 > MAX_BINS_OUT_PER_IN {
+        return Err(format!(
+            "the coverage is not even across the genome: {out} autosome bins off the median depth, {inside} on it"
+        ));
+    }
+    Ok(())
+}
+
 /// The sex of a row, whether it could be assessed, and why.
 pub fn call(c: &Coverage) -> Call {
     let not_assessed = |reason: String| Call {
@@ -136,21 +159,8 @@ pub fn call(c: &Coverage) -> Call {
         assessed: false,
         reason,
     };
-    let (Some(inside), Some(out), Some(lo)) = (c.bins_in, c.bins_out, c.bins_lo) else {
-        return not_assessed(
-            "goleft gave no bin counts, so the BAM cannot be shown to be a whole genome".to_owned(),
-        );
-    };
-    let covered = inside.saturating_add(out).saturating_sub(lo);
-    if covered < MIN_COVERED_BINS {
-        return not_assessed(format!(
-            "the BAM is not a whole genome: {covered} autosome bins of 16 kb hold reads, fewer than {MIN_COVERED_BINS}"
-        ));
-    }
-    if inside == 0 || out as f64 / inside as f64 > MAX_BINS_OUT_PER_IN {
-        return not_assessed(format!(
-            "the coverage is not even across the genome: {out} autosome bins off the median depth, {inside} on it"
-        ));
+    if let Err(why) = whole_genome(c) {
+        return not_assessed(why);
     }
     // goleft writes -9 for a value it does not have.
     let number = |v: &str| v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);

@@ -127,6 +127,23 @@ pub fn info_add(info: &[u8], item: &[u8]) -> Vec<u8> {
     }
 }
 
+/// `info` without the items of `keys`, flag or `key=value`; `.` when none is
+/// left.
+pub fn info_without(info: &[u8], keys: &[&[u8]]) -> Vec<u8> {
+    let kept: Vec<&[u8]> = info
+        .split(|&c| c == b';')
+        .filter(|item| {
+            let key = item.split(|&c| c == b'=').next().unwrap_or(item);
+            !keys.contains(&key)
+        })
+        .collect();
+    if kept.is_empty() {
+        b".".to_vec()
+    } else {
+        kept.join(&b';')
+    }
+}
+
 /// `line`'s tab-separated columns with column `k` (1-based) set to `value`;
 /// columns up to `k` are added empty when the line has fewer.
 pub fn set_column(line: &[u8], k: usize, value: &[u8]) -> Vec<u8> {

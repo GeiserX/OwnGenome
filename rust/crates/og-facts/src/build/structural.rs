@@ -14,7 +14,7 @@
 //! name, and its gene is partial with reason `sv_not_callable`. So is a gene
 //! whose structural variants the run did not read.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use og_summary::collect::two_hits::{SvRow, read_annotsv};
@@ -259,11 +259,14 @@ fn annotsv_events(
         if x.common || copies.is_some_and(|(alt, _)| alt == 0) {
             continue;
         }
-        let genes: Vec<String> = x
-            .disrupted_genes
+        // Step 05 names a gene as disrupted only when a deletion takes coding
+        // bases or a breakpoint of another type lies inside it. A gene that
+        // is duplicated whole is not named, but its call is still left out.
+        let genes: BTreeSet<String> = x
+            .genes
             .iter()
-            .filter(|g| x.genes.contains(g) && !COUNTED.contains(&g.as_str()))
-            .filter(|g| ctx.sv_gene(g, hide))
+            .filter(|g| kind != "DEL" || x.disrupted_genes.contains(g))
+            .filter(|g| !COUNTED.contains(&g.as_str()) && ctx.sv_gene(g, hide))
             .cloned()
             .collect();
         for gene in genes {
@@ -314,7 +317,7 @@ fn annotsv_event(
     }
     if kind != "DEL" {
         return Err(format!(
-            "whether this {kind} stops {gene} from working is not established from the call"
+            "what this {kind} does to {gene} is not established from the call"
         ));
     }
     match x.clinical_common.as_deref() {
@@ -411,13 +414,32 @@ fn older_count(of: &str) -> String {
 fn smn1_event(ctx: &mut Ctx<'_>, summary: &Value, out: &mut Events) {
     let short = section(summary, "parascopy").and_then(|d| int(get(d, &["smn1", "cn"])));
     let long = paraphase(summary, "SMN1");
-    // One current count is enough.
-    if (short.is_some() || long.is_some())
-        && (short.is_none() || has_older(summary, "parascopy", "_smn_copy_number.tsv"))
-        && (long.is_none() || has_older(summary, "paralogs", ""))
-    {
-        ctx.sv_unread("SMN1", &older_count("SMN1"));
-    }
+    let short_old = short.is_some() && has_older(summary, "parascopy", "_smn_copy_number.tsv");
+    let long_old = long.is_some() && has_older(summary, "paralogs", "");
+    // One current count is enough, and a count of an earlier run neither
+    // confirms nor contradicts it.
+    let (short, long) = match (short, long) {
+        (Some(_), Some(_)) if short_old != long_old => {
+            let (old, step) = if short_old {
+                ("Parascopy", "35")
+            } else {
+                ("Paraphase", "35b")
+            };
+            ctx.sv.limits.push((
+                "SMN1".to_owned(),
+                format!(
+                    "{old}'s count of SMN1 (step {step}) is from an earlier run and was not used"
+                ),
+            ));
+            (short.filter(|_| !short_old), long.filter(|_| !long_old))
+        }
+        counts => {
+            if short_old || long_old {
+                ctx.sv_unread("SMN1", &older_count("SMN1"));
+            }
+            counts
+        }
+    };
     let (copies, name, step, confidence) = match (short, long) {
         (Some(a), Some(b)) if a != b => {
             ctx.leave_out_sv(
@@ -553,7 +575,15 @@ fn counted_events(ctx: &mut Ctx<'_>, summary: &Value, hide: bool, out: &mut Even
                 "a CYP21A2 gene conversion",
                 "the copy count does not say which changes it carried over or on which copy",
             ),
-            Some(_) => {}
+            Some(_) => {
+                if let Some(n) = copies.filter(|n| *n > 2) {
+                    ctx.leave_out_sv(
+                        "CYP21A2",
+                        &format!("a count of {n} CYP21A2 copies, where 2 are usual,"),
+                        "the count does not say where the extra copy lies or whether it works",
+                    );
+                }
+            }
             None => ctx.sv_unread(
                 "CYP21A2",
                 "the copies of CYP21A2 were not counted (step 35), so a deletion of CYP21A2 is not ruled out",
@@ -578,6 +608,11 @@ fn counted_events(ctx: &mut Ctx<'_>, summary: &Value, hide: bool, out: &mut Even
                 &format!("a count of {n} alpha-globin genes, where 4 are usual,"),
                 "the count is for HBA1 and HBA2 together and does not say which gene is missing or on which copy; a clinical alpha-thalassemia test does",
             ),
+            Some(n) if n > 4 => ctx.leave_out_sv(
+                gene,
+                &format!("a count of {n} alpha-globin genes, where 4 are usual,"),
+                "the count is for HBA1 and HBA2 together and does not say which gene has the extra copy",
+            ),
             Some(_) => {}
             None => ctx.sv_unread(
                 gene,
@@ -592,10 +627,7 @@ fn interval_events(ctx: &mut Ctx<'_>, summary: &Value, hide: bool, out: &mut Eve
     let changes = section(summary, "parascopy")
         .map(|d| list(d, &["cn_intervals", "changes"]))
         .unwrap_or_default();
-    for c in changes
-        .iter()
-        .filter(|c| text(c, &["change"]) == Some("deletion"))
-    {
+    for c in changes {
         let (Some(locus), Some(chrom), Some(start), Some(end)) = (
             text(c, &["locus"]),
             text(c, &["chrom"]),
@@ -617,7 +649,7 @@ fn interval_events(ctx: &mut Ctx<'_>, summary: &Value, hide: bool, out: &mut Eve
                 .chain(ctx.panels.sensitive.iter().map(|(g, _)| g))
                 .filter(|g| g.chrom == chrom && g.start > start && g.end <= end)
                 .map(|g| g.gene.clone())
-                .collect::<std::collections::BTreeSet<_>>()
+                .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
         };
@@ -626,6 +658,16 @@ fn interval_events(ctx: &mut Ctx<'_>, summary: &Value, hide: bool, out: &mut Eve
             .and_then(|(n, e)| Zygosity::of_copies(n, e));
         for gene in genes {
             if COUNTED.contains(&gene.as_str()) || !ctx.sv_gene(&gene, hide) {
+                continue;
+            }
+            if text(c, &["change"]) != Some("deletion") {
+                ctx.leave_out_sv(
+                    &gene,
+                    &format!("a gain of read depth over {name}"),
+                    &format!(
+                        "read depth does not say where the extra copy lies or what it does to {gene}"
+                    ),
+                );
                 continue;
             }
             let Some(zygosity) = zygosity.filter(|_| start < end) else {

@@ -203,7 +203,8 @@ run_step 39-couple.sh couple_nf "${C}/pedigree.tsv"
 check_step_exit 39-couple.sh
 mv "${CASE_TMP}/partner_delly" "${C}/PARTNER/delly"
 B="${C}/couple_nf"
-check "step 39 checks HG002's sex with indexcov" has 'step 16 \(indexcov\) reads .* from HG002' "$(cat "${B}/couple_HG002_PARTNER.md" 2>/dev/null)"
+# The slices are no whole genome, so step 16 reads no sex from them.
+check "step 39 says why indexcov did not check HG002's sex" has 'Genetic sex of HG002: not checked \(step 16 \(indexcov\) could not read it: ' "$(cat "${B}/couple_HG002_PARTNER.md" 2>/dev/null)"
 SITES="${CASE_TMP}/sites.vcf"
 {
   printf '##fileformat=VCFv4.2\n'
@@ -234,7 +235,7 @@ cp "${CASE_TMP}/.nextflow.log" "${E2E_WORK}/logs/${CASE_NAME}.nextflow.log" 2>/d
 check_eq "pipeline with --pedigree: exit" "$NF_RC" 0
 check "COUPLE_CARRIER ran" has 'COUPLE_CARRIER' "$(cat "${CASE_TMP}/nf.log")"
 NT="${OUT}/family/couple_HG002_PARTNER.tsv"
-check "the pipeline checks HG002's sex with indexcov" has 'step 16 \(indexcov\) reads .* from HG002' "$(cat "${OUT}/family/couple_HG002_PARTNER.md" 2>/dev/null)"
+check "the pipeline says why indexcov did not check HG002's sex" has 'Genetic sex of HG002: not checked \(step 16 \(indexcov\) could not read it: ' "$(cat "${OUT}/family/couple_HG002_PARTNER.md" 2>/dev/null)"
 check_eq "the pipeline's shared gene: NAGA" "$(genes_of "$NT" shared)" NAGA
 check "the pipeline says why each partner's NAGA hit was not checked" \
   has "not checked by step 06's cDNA read check: HG002 \\(no exon BED\\) and PARTNER \\(no BAM\\)" "$(col "$NT" NAGA offspring_risk)"

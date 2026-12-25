@@ -98,10 +98,12 @@ fresh; ln -s "${CASE_WORK}/not-mounted" "${V}/s1.vcf.gz"
 refused chip-dead-link s1_chip "${V}/s1.vcf.gz" "${CHIP[@]}"
 
 # A working file in raw/ that is a link: the file behind it is not written
-fresh; echo MASTER > "${CASE_WORK}/master"; ln -sf "${CASE_WORK}/master" "${S}/raw/s1_tsv2vcf.tsv"
-run_rc chip-raw-link "${CHIP[@]}"
-if [ "$(cat "${CASE_WORK}/master")" = MASTER ] && [ "$RC" = 7 ]; then good "chip: the file behind a link in raw/"; else wrong "chip: exit ${RC}, the file behind a link in raw/ holds: $(head -n 1 "${CASE_WORK}/master")"; fi
-rm -rf "${S}/raw/s1_tsv2vcf.tsv" "${S}/raw/previous"
+for f in tsv2vcf.tsv{,.snv,.rcrs,.ploidy,.sorted,.dedup} indel_sites.tsv{,.rcrs}; do
+  fresh; echo MASTER > "${CASE_WORK}/master"; ln -sf "${CASE_WORK}/master" "${S}/raw/s1_${f}"
+  run_rc "chip-raw-link-${f}" "${CHIP[@]}"
+  if [ "$(cat "${CASE_WORK}/master")" = MASTER ] && [ "$RC" = 7 ]; then good "chip: the file behind the link raw/s1_${f}"; else wrong "chip: exit ${RC}, the file behind the link raw/s1_${f} holds: $(head -n 1 "${CASE_WORK}/master")"; fi
+  rm -rf "${S}/raw/s1_${f}" "${S}/raw/previous"
+done
 
 # The way out that the message names works: the user's VCF stays beside step 03's.
 fresh; bam; echo HAND > "${V}/s1.vcf.gz"

@@ -22,7 +22,8 @@
 #   6. the build check says these few calls are too few to check, and reads
 #      the positions as GRCh37 because the header names build 37;
 #   7. vcf/<sample>_chip_sites.vcf.gz (bgzipped, with its .tbi) lists every
-#      probed position on GRCh38, called or not, and holds no genotype.
+#      probed position on GRCh38, called or not, and holds no genotype. Both
+#      VCFs carry one and the same record: the conversion and its raw file.
 # Then a cut AncestryDNA file: the script stops with the line number of the
 # damaged row and writes no VCF.
 # Then the genome build, which the script checks instead of trusting the
@@ -118,6 +119,11 @@ check_sites() {
   if bcf "$g" norm -c e -f /g/reference/test38.fasta -o /dev/null /g/S1/vcf/S1_chip_sites.vcf.gz > /dev/null 2>&1 \
     && [ -z "$(bcf "$g" query -l /g/S1/vcf/S1_chip_sites.vcf.gz)" ]; then pass "${name}: the site list has the GRCh38 bases and no genotype"
   else fail "${name}: the site list has another REF than GRCh38, or a genotype column"; fi
+  got=$(bcf "$g" view -h /g/S1/vcf/S1.vcf.gz | grep '^##OwnGenome_chip_conversion=' || true)
+  if [[ "$got" =~ ^'##OwnGenome_chip_conversion='[A-Za-z0-9]{6}' raw/S1_raw.txt'$ ]] \
+    && [ "$(bcf "$g" view -h /g/S1/vcf/S1_chip_sites.vcf.gz | grep '^##OwnGenome_chip_conversion=' || true)" = "$got" ]; then
+    pass "${name}: the calls and the site list name the same conversion and its raw file"
+  else fail "${name}: the calls and the site list do not name one conversion of raw/S1_raw.txt: ${got}"; fi
 }
 
 # run_fixture NAME FIXTURE FORMAT [SEX]

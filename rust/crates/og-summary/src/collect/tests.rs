@@ -448,6 +448,115 @@ fn sex_check_marks_a_chry_in_part_of_the_cells_of_a_whole_genome() {
     }
 }
 
+/// The sex is `og qc infer-sex`'s, not goleft's column (chrX rounded), and an
+/// `unknown` says whether the genome was assessed.
+#[test]
+fn sex_check_takes_the_sex_of_both_copy_numbers() {
+    let head = "#family_id\tsample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\n";
+    let wgs = "312\t205\t174820";
+    let slice = "10\t5\t900";
+    for (code, cn, bins, sex, assessed, karyotype) in [
+        ("1", "1.00\t0.98", wgs, "male", true, None),
+        ("2", "2.01\t0.01", wgs, "female", true, None),
+        ("1", "1.00\t0.50", wgs, "male", true, None),
+        ("1", "1.00\t1.95", wgs, "male", true, Some("47,XYY")),
+        ("1", "1.00\t0.02", wgs, "unknown", true, Some("45,X")),
+        ("2", "2.00\t0.98", wgs, "unknown", true, Some("47,XXY")),
+        ("2", "1.50\t0.00", wgs, "unknown", true, None),
+        ("1", "1.00\t0.98", slice, "unknown", false, None),
+        ("2", "2.00\t0.00", slice, "unknown", false, None),
+        // A man's capture without chrY probes: no 45,X from it.
+        ("1", "1.00\t0.00", slice, "unknown", false, None),
+    ] {
+        let d = Dir::new("collect-sex-call");
+        d.put(
+            "S/indexcov/S-indexcov.ped",
+            format!("{head}f\tS\t{code}\t{cn}\t{bins}\n"),
+        );
+        let v = summary(&d, "S");
+        let c = section(&v, "sex_check");
+        assert_eq!(get(c, "data.inferred_sex"), &s(sex), "{cn} {bins}");
+        assert_eq!(
+            get(c, "data.assessed"),
+            &Value::Bool(assessed),
+            "{cn} {bins}"
+        );
+        let want = karyotype.map_or(Value::Null, s);
+        assert_eq!(get(c, "data.karyotype"), &want, "{cn} {bins}");
+        let Value::Str(why) = get(c, "data.reason") else {
+            panic!("no reason")
+        };
+        assert_eq!(why.contains("not a whole genome"), !assessed, "{why}");
+    }
+}
+
+/// goleft leaves out "chr" for a reference without it (`CNX`, `CNY`). The sex,
+/// the numbers and the karyotype all read the same two columns.
+#[test]
+fn sex_check_reads_the_short_column_names_for_every_field() {
+    let d = Dir::new("collect-sex-short");
+    d.put(
+        "S/indexcov/S-indexcov.ped",
+        "#family_id\tsample_id\tsex\tCNX\tCNY\tbins.out\tbins.lo\tbins.in\nf\tS\t1\t1.02\t0.04\t312\t205\t174820\n",
+    );
+    let v = summary(&d, "S");
+    let c = section(&v, "sex_check");
+    for (key, want) in [
+        ("inferred_sex", "unknown"),
+        ("cn_chrX", "1.02"),
+        ("cn_chrY", "0.04"),
+        ("karyotype", "45,X"),
+    ] {
+        assert_eq!(get(c, &format!("data.{key}")), &s(want), "{key}");
+    }
+}
+
+/// Step 16 on a whole genome whose copy numbers fit neither sex holds the
+/// grades of the chrX repeats: ExpansionHunter counted for one of the two. A
+/// slice reads no sex, so it holds nothing.
+#[test]
+fn copy_numbers_that_fit_neither_sex_hold_the_chrx_repeats() {
+    let wgs = "312\t205\t174820";
+    for (code, cn, bins, held) in [
+        ("2", "1.50\t0.00", wgs, Some("(chrX 1.50, chrY 0.00)")),
+        ("2", "2.00\t1.00", wgs, Some("47,XXY (2 X chromosomes)")),
+        ("2", "2.00\tNA", wgs, Some("chrX 2.00, no chrY number")),
+        ("1", "1.00\t1.00", wgs, None),
+        ("2", "2.00\t0.00", "10\t5\t900", None),
+    ] {
+        let d = Dir::new("collect-sex-repeats");
+        d.put(
+            "S/indexcov/indexcov-indexcov.ped",
+            format!("#family_id\tsample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nF\tS\t{code}\t{cn}\t{bins}\n"),
+        );
+        let vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                   chrX\t147912050\t.\tC\t<STR30>\t.\tPASS\tEND=147912110;REPID=FMR1;VARID=FMR1;\
+                   STR_STATUS=normal;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\t\
+                   GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC\t1:SPANNING:30:30-30:12:0:0:30.0\n";
+        d.put("S/expansion_hunter/S_eh.vcf", vcf);
+        d.put("S/expansion_hunter/S_eh_stranger.vcf", vcf);
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let v = collect(&Input {
+            sample: "S".into(),
+            sample_dir: d.path("S"),
+            declared_sex: None,
+            assets: format!("{root}/assets"),
+            group: super::Group::C,
+            tables: format!("{root}/bin"),
+        })
+        .unwrap()
+        .to_json();
+        let Value::Object(data) = get(section(&v, "expansions"), "data") else {
+            panic!("{v:?}")
+        };
+        match (data.get("chrx_not_assessed"), held) {
+            (Some(Value::Str(why)), Some(part)) => assert!(why.contains(part), "{cn}: {why}"),
+            (None, None) => {}
+            (got, _) => panic!("{cn} {bins}: {got:?}"),
+        }
+    }
+}
+
 #[test]
 fn sex_check_reads_the_last_sample_row() {
     let d = Dir::new("collect-sex");
@@ -458,7 +567,13 @@ fn sex_check_reads_the_last_sample_row() {
     let v = summary(&d, "S");
     let c = section(&v, "sex_check");
     assert_eq!(get(c, "source"), &s("indexcov/S-indexcov.ped"));
+    // A table without goleft's bin columns reads as before, and says nothing
+    // of whether the genome was assessed.
     assert_eq!(get(c, "data.inferred_sex"), &s("male"));
+    let Value::Object(data) = get(c, "data") else {
+        panic!("no data")
+    };
+    assert!(!data.contains_key("assessed") && !data.contains_key("reason"));
     assert_eq!(get(c, "data.cn_chrX"), &s("1.02"));
     assert_eq!(get(c, "data.karyotype"), &s("45,X"));
     d.put(

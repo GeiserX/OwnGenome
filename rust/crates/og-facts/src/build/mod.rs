@@ -409,24 +409,42 @@ fn cap_for_chip(fact: &mut Value) {
 /// chip-to-vcf.sh writes with `##source=OwnGenome-chip-to-vcf`), else of step
 /// 06's hits VCF, which keeps the sample VCF's header (a Nextflow run does
 /// not publish its input VCF). Neither file there reads as not an array.
-fn array_input(sample: &str, dir: &Path) -> bool {
-    use std::io::BufRead;
-    let header = |p: &Path| {
-        og_io::open(p).is_ok_and(|r| {
-            r.lines()
-                .map_while(Result::ok)
-                .take_while(|l| l.starts_with("##"))
-                .any(|l| og_summary::collect::clinvar::array_source(&l))
-        })
-    };
+/// Gives that header, or `None` when the input is not an array.
+fn array_input(sample: &str, dir: &Path) -> Option<Vec<String>> {
     let vcf = [format!("vcf/{sample}.vcf.gz"), format!("vcf/{sample}.vcf")]
         .into_iter()
         .map(|f| dir.join(f))
         .find(|p| p.is_file());
-    match vcf {
-        Some(p) => header(&p),
-        None => header(&dir.join(format!("clinvar/{sample}_clinvar_hits.vcf"))),
-    }
+    let lines =
+        header(&vcf.unwrap_or_else(|| dir.join(format!("clinvar/{sample}_clinvar_hits.vcf"))));
+    lines
+        .iter()
+        .any(|l| og_summary::collect::clinvar::array_source(l))
+        .then_some(lines)
+}
+
+/// The `##` lines of a VCF; none when it cannot be read.
+fn header(vcf: &Path) -> Vec<String> {
+    use std::io::BufRead;
+    og_io::open(vcf).map_or_else(
+        |_| Vec::new(),
+        |r| {
+            r.lines()
+                .map_while(Result::ok)
+                .take_while(|l| l.starts_with("##"))
+                .collect()
+        },
+    )
+}
+
+/// The line `chip-to-vcf.sh` writes in the calls and in the site list of one
+/// conversion: `<id> <raw file it read>`. A header with two of them (two chips
+/// merged) says nothing about one conversion.
+fn conversion(header: &[String]) -> Option<&str> {
+    let mut found = header
+        .iter()
+        .filter_map(|l| l.strip_prefix("##OwnGenome_chip_conversion="));
+    found.next().filter(|_| found.next().is_none())
 }
 
 fn db_versions(summary: &Value, dir: &Path) -> Value {
@@ -468,8 +486,15 @@ fn db_versions(summary: &Value, dir: &Path) -> Value {
 /// The calls VCF and gVCF with their tabix indexes, by hash. For a `chip` run
 /// also the site list `chip-to-vcf.sh` keeps beside the calls: every GRCh38
 /// position the array probes. A folder whose calls are now a sequenced
-/// sample's can still hold the list of an earlier chip, so no other run gets it.
-fn files(sample: &str, dir: &Path, chip: bool) -> Result<Vec<Value>, String> {
+/// sample's can still hold the list of an earlier chip, so no other run gets
+/// it, and a chip run only a list of the same conversion as its calls.
+fn files(
+    sample: &str,
+    dir: &Path,
+    chip: bool,
+    converted: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     let mut listed = vec![
         ("calls_vcf", format!("vcf/{sample}.vcf.gz")),
@@ -481,6 +506,13 @@ fn files(sample: &str, dir: &Path, chip: bool) -> Result<Vec<Value>, String> {
     for (role, rel) in listed {
         let (path, index) = (dir.join(&rel), dir.join(format!("{rel}.tbi")));
         if !path.is_file() || !index.is_file() {
+            continue;
+        }
+        if role == "chip_sites" && (converted.is_none() || conversion(&header(&path)) != converted)
+        {
+            warnings.push(format!(
+                "files: {rel} left out, nothing shows that it and the calls come from the same conversion; run chip-to-vcf.sh again to write both"
+            ));
             continue;
         }
         let (sha, bytes) = file_sha256(&path)?;
@@ -584,7 +616,12 @@ pub fn build_from(
     let exome = manifest("model_type").as_deref() == Some("WES")
         || section(&summary, "coverage")
             .is_some_and(|c| matches!(get(c, &["on_target"]), Some(Value::Bool(true))));
-    let chip = !reads && array_input(sample, dir);
+    let array = if reads {
+        None
+    } else {
+        array_input(sample, dir)
+    };
+    let (chip, converted) = (array.is_some(), array.as_deref().and_then(conversion));
     let first_clinvar = ctx.facts.len();
     clinvar_facts(&mut ctx, sample, dir, &summary);
     if let Some(note) = clinvar_scope_note(&summary) {
@@ -683,7 +720,7 @@ pub fn build_from(
     let (inputs, unnamed) = if hide {
         (Vec::new(), Vec::new())
     } else {
-        inputs::inputs(sample, dir, source, chip)?
+        inputs::inputs(sample, dir, source, chip, converted)?
     };
     ctx.warnings.extend(unnamed);
     let mut doc = obj([
@@ -699,7 +736,7 @@ pub fn build_from(
             Value::Array(if hide {
                 Vec::new()
             } else {
-                files(sample, dir, chip)?
+                files(sample, dir, chip, converted, &mut ctx.warnings)?
             }),
         ),
         ("coverage", Value::Array(cover)),

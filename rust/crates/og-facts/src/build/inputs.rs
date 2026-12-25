@@ -81,22 +81,23 @@ fn rows(sheet: &str, sample: &str) -> Vec<(&'static str, String)> {
     out
 }
 
-/// The vendor's raw file `chip-to-vcf.sh` reads, or why it is not known.
-fn chip_raw(sample: &str, dir: &Path) -> Result<Option<String>, String> {
-    let found: Vec<String> = [
-        "raw/MyHeritage_raw_dna_data.csv".to_owned(),
-        format!("raw/{sample}_raw.txt"),
-    ]
-    .into_iter()
-    .filter(|f| dir.join(f).is_file())
-    .collect();
-    match found.as_slice() {
-        [] => Ok(None),
-        [one] => Ok(Some(one.clone())),
-        _ => Err(format!(
-            "inputs: {} are both there, and nothing says which one the VCF was made from; neither is named",
-            found.join(" and ")
-        )),
+/// The vendor's raw file in the sample folder that `chip-to-vcf.sh` recorded
+/// in the VCF (`converted`), or why none is named. Only the two names the
+/// script reads are taken: the header of a VCF is not trusted with a path.
+fn chip_raw(sample: &str, converted: Option<&str>) -> Result<String, String> {
+    let Some(record) = converted else {
+        return Err(
+            "inputs: the chip VCF does not say which raw file it was made from, so none is named; chip-to-vcf.sh records it in a new conversion"
+                .to_owned(),
+        );
+    };
+    let raw = record.split_once(' ').map_or("", |(_, raw)| raw);
+    if raw == "raw/MyHeritage_raw_dna_data.csv" || raw == format!("raw/{sample}_raw.txt") {
+        Ok(raw.to_owned())
+    } else {
+        Err(format!(
+            "inputs: the chip VCF was made from {raw:?}, which is not a raw file of {sample}; it is not named"
+        ))
     }
 }
 
@@ -106,6 +107,7 @@ pub(super) fn inputs(
     dir: &Path,
     source: &Source,
     chip: bool,
+    converted: Option<&str>,
 ) -> Result<(Vec<Value>, Vec<String>), String> {
     let (own, given) = (dir.join("nextflow/samplesheet.csv"), &source.samplesheet);
     let sheet = given.as_ref().unwrap_or(&own);
@@ -129,12 +131,11 @@ pub(super) fn inputs(
         }
     }
     if chip {
-        match chip_raw(sample, dir) {
-            Ok(Some(rel)) => match source.host_dir.join(rel).into_os_string().into_string() {
+        match chip_raw(sample, converted) {
+            Ok(rel) => match source.host_dir.join(rel).into_os_string().into_string() {
                 Ok(path) => named.push(("chip_raw", path)),
                 Err(_) => warnings.push("inputs: the chip file's path is not UTF-8".to_owned()),
             },
-            Ok(None) => {}
             Err(w) => warnings.push(w),
         }
     }

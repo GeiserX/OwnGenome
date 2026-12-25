@@ -141,8 +141,9 @@ fn kv(values: &[String], what: &str) -> Result<Vec<(String, String)>, Die> {
 
 /// What the reads say of a partner's sex, against the pedigree's.
 enum SexGate {
-    /// No table to check it with: the label is taken on trust.
-    Unchecked,
+    /// Why it was not checked, no table or a BAM that is no whole genome: the
+    /// label is taken on trust.
+    Unchecked(String),
     /// The reads show the label's sex, and 46,XX or 46,XY.
     Agrees,
     /// Why X-linked transmission cannot be modelled for this partner.
@@ -224,9 +225,18 @@ fn sex_gate(
                 )));
             }
         }
+        if c.assessed == Some(false) {
+            return Ok(SexGate::Unchecked(format!(
+                "step 16 (indexcov) could not read it: {}",
+                c.reason
+            )));
+        }
         (c.inferred_sex.to_owned(), c.karyotype, "step 16 (indexcov)")
     } else {
-        return Ok(SexGate::Unchecked);
+        return Ok(SexGate::Unchecked(
+            "no step 33 sample QC table, --sample-qc, and no step 16 sex check, --sex-check"
+                .to_owned(),
+        ));
     };
     Ok(if let Some(k) = karyotype {
         SexGate::Unresolved(format!(
@@ -401,10 +411,9 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             let label = sexes.get(s).and_then(|v| v.as_deref());
             let sex = match sex_gate(s, label, of("sample-qc", s), of("sex-check", s), said)? {
                 SexGate::Agrees => label,
-                SexGate::Unchecked => {
+                SexGate::Unchecked(why) => {
                     gaps.push(format!(
-                        "Genetic sex of {s}: not checked (no step 33 sample QC table, --sample-qc, and no step 16 \
-                         sex check, --sex-check): the X-linked lines take the pedigree's sex on trust."
+                        "Genetic sex of {s}: not checked ({why}): the X-linked lines take the pedigree's sex on trust."
                     ));
                     label
                 }
@@ -967,4 +976,61 @@ fn report_partners(path: &Path) -> io::Result<Option<(String, String)>> {
 fn write(path: &str, text: &str) -> Result<(), Die> {
     og_io::write_atomic(path, text.as_bytes())
         .map_err(|e| Die::one(format!("cannot write {path}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Step 16's `unknown` has two meanings. A whole genome that fits neither
+    /// sex leaves the X-linked lines unresolved. A slice was not checked, so
+    /// the pedigree's sex stands, whatever goleft's own sex column says.
+    #[test]
+    fn a_slice_is_not_checked_and_a_whole_genome_of_neither_sex_is_unresolved() {
+        const WGS: &str = "312\t205\t174820";
+        const SLICE: &str = "10\t5\t900";
+        let dir = std::env::temp_dir().join(format!("og-couple-sex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ped = dir.join("S.ped");
+        let gate = |code: &str, cn: &str, bins: &str, label: &str| {
+            std::fs::write(
+                &ped,
+                format!(
+                    "#family_id\tsample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nF\tS\t{code}\t{cn}\t{bins}\n"
+                ),
+            )
+            .unwrap();
+            match sex_gate("S", Some(label), None, ped.to_str(), &mut Vec::new()) {
+                Ok(SexGate::Agrees) => "agrees".to_owned(),
+                Ok(SexGate::Unchecked(why)) => format!("unchecked: {why}"),
+                Ok(SexGate::Unresolved(why)) => format!("unresolved: {why}"),
+                Err(_) => panic!("{code} {cn} {bins}"),
+            }
+        };
+        for (code, cn, label) in [("1", "1.0\t1.0", "male"), ("2", "2.0\t0.0", "female")] {
+            assert_eq!(gate(code, cn, WGS, label), "agrees");
+        }
+        for (code, label) in [("1", "male"), ("1", "female"), ("2", "female")] {
+            let said = gate(code, "1.0\t1.0", SLICE, label);
+            assert!(
+                said.starts_with(
+                    "unchecked: step 16 (indexcov) could not read it: the BAM is not a whole genome"
+                ),
+                "{said}"
+            );
+        }
+        for (code, cn, label, part) in [
+            ("1", "1.0\t0.0", "male", "45,X"),
+            ("2", "2.0\t1.0", "female", "47,XXY"),
+            ("2", "1.5\t0.0", "female", "no XX or XY sex"),
+            ("2", "2.0\t0.0", "male", "unresolved"),
+        ] {
+            let said = gate(code, cn, WGS, label);
+            assert!(
+                said.starts_with("unresolved: ") && said.contains(part),
+                "{said}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

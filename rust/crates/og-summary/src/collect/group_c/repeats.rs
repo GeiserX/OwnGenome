@@ -912,13 +912,14 @@ fn x_nonpar(chrom: &str, pos: &str) -> bool {
 /// The number of X chromosomes each of the sample's own checks reads, with
 /// the word it uses: a karyotype when one is named (`47,XXY` has two X), else
 /// the inferred sex. Step 33's table, then step 16's indexcov ped; a check
-/// that is missing, unreadable or reads no sex gives nothing.
-fn checked_x(c: &Ctx<'_>) -> Vec<(usize, String)> {
+/// that is missing, unreadable or reads no sex gives nothing. `None` copies:
+/// a whole genome whose copy numbers fit no count.
+fn checked_x(c: &Ctx<'_>) -> Vec<(Option<usize>, String)> {
     use super::super::sections::{SampleQc, SexCheck, read_tsv};
     let read = |karyotype: Option<&str>, sex: &str| match (karyotype, sex) {
-        (Some(k), _) => Some((k.matches('X').count(), k.to_owned())),
-        (None, "male") => Some((1, "male".to_owned())),
-        (None, "female") => Some((2, "female".to_owned())),
+        (Some(k), _) => Some((Some(k.matches('X').count()), k.to_owned())),
+        (None, "male") => Some((Some(1), "male".to_owned())),
+        (None, "female") => Some((Some(2), "female".to_owned())),
         _ => None,
     };
     let mut seen = Vec::new();
@@ -937,17 +938,31 @@ fn checked_x(c: &Ctx<'_>) -> Vec<(usize, String)> {
         Some(c.sample),
         &mut super::super::text::EvidenceRows::default(),
     ) {
-        seen.extend(read(cn.karyotype, cn.inferred_sex));
+        let known = read(cn.karyotype, cn.inferred_sex);
+        seen.extend(known.or_else(|| {
+            if cn.assessed == Some(true) {
+                let copies = format!("chrX {}, chrY {}", cn.cn_chrx, cn.cn_chry);
+                return Some((None, copies));
+            }
+            // A whole genome without a chrY number still counts its chrX.
+            let x = cn.cn_chrx.trim().parse::<f64>().ok();
+            let x = x.filter(|x| cn.whole_genome && x.is_finite() && *x >= 0.0)?;
+            let whole = og_qc::sex_infer::near(x, x.round()).then(|| x.round() as usize);
+            Some((whole, format!("chrX {}, no chrY number", cn.cn_chrx.trim())))
+        }));
     }
     seen
 }
 
 /// Why chrX repeats sized with `copies` counts are not graded; `None` when
 /// every check reads that many X chromosomes, or none reads any.
-fn chrx_mismatch(copies: usize, checks: &[(usize, String)]) -> Option<String> {
-    let (x, _) = checks.iter().find(|(x, _)| *x != copies)?;
+fn chrx_mismatch(copies: usize, checks: &[(Option<usize>, String)]) -> Option<String> {
+    const SETTLE: &str = "Settle the sex first, then run step 9 again with it.";
+    let (x, _) = checks.iter().find(|(x, _)| *x != Some(copies))?;
+    let open = checks.iter().find(|(x, _)| x.is_none());
     let mut names: Vec<String> = Vec::new();
     for (x, name) in checks {
+        let Some(x) = x else { continue };
         let said = format!(
             "{name} ({x} X chromosome{})",
             if *x == 1 { "" } else { "s" }
@@ -956,18 +971,25 @@ fn chrx_mismatch(copies: usize, checks: &[(usize, String)]) -> Option<String> {
             names.push(said);
         }
     }
-    let (reads, next) = if checks.iter().any(|(other, _)| other != x) {
+    let (reads, next) = if let Some((_, numbers)) = open {
+        (
+            format!(
+                "the copy numbers of step 16 fit neither one chrX and one chrY nor two chrX and no chrY ({numbers})"
+            ),
+            SETTLE.to_owned(),
+        )
+    } else if checks.iter().any(|(other, _)| other != x) {
         (
             format!(
                 "the sample's sex checks do not agree: {}",
                 names.join(" and ")
             ),
-            "Settle the sex first, then run step 9 again with it.".to_owned(),
+            SETTLE.to_owned(),
         )
     } else {
         let next = match x {
-            1 => "Run step 9 again as `male`.".to_owned(),
-            2 => "Run step 9 again as `female`.".to_owned(),
+            Some(1) => "Run step 9 again as `male`.".to_owned(),
+            Some(2) => "Run step 9 again as `female`.".to_owned(),
             _ => "ExpansionHunter counts at most two copies, so a clinical test is needed here."
                 .to_owned(),
         };

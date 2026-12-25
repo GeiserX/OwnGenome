@@ -168,15 +168,17 @@ check_eq "pypgx ran: its section is filled" "$(section "$JSON" pypgx)" ok
 check "the Steps Not Run list does not name pypgx" lacks '<li>pypgx( \([^)]*\))?</li>' "$(cat "$HTML" 2>/dev/null)"
 
 # The indexcov sex check: HTML_REPORT gets INDEXCOV's folder from UPSTREAM.
-# The report must show the sex of goleft's .ped there, not "not available".
+# The slices are no whole genome, so the report says that the sex was not
+# checked: not the sex column of goleft's .ped, and not "not available".
 check_eq "INDEXCOV published its sex check: unknown and not assessed on the slices" \
   "$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} {print $c["inferred_sex"], $c["assessed"]}' \
     "${R}/${SAMPLE}_sex_check.tsv" 2>/dev/null)" "unknown no"
-IXS=$(awk -F'\t' 'NR == 1 {sub(/^#/, ""); for (i = 1; i <= NF; i++) c[$i] = i; next}
-  {s = $c["sex"]; print (s == 1 ? "male" : s == 2 ? "female" : "unknown")}' "${R}/indexcov/indexcov-indexcov.ped" 2>/dev/null)
 check_eq "the summary.json section sex_check is ok" "$(section "$JSON" sex_check)" ok
-check "the QC card shows the sex of goleft's .ped (${IXS:-none})" \
-  has "Inferred sex \\(indexcov\\)</span><span class=\"value\"><span class=\"badge badge-(green|red)\">${IXS:-none}<" "$(cat "$HTML" 2>/dev/null)"
+check_eq "the summary.json says the sex was not assessed" \
+  "$(jq -r '.sections.sex_check.data | "\(.inferred_sex) \(.assessed)"' "$JSON" 2>/dev/null)" "unknown false"
+check "the QC card shows no sex from the slices and no mismatch" \
+  has 'Inferred sex \(indexcov\)</span><span class="value"><span class="badge badge-gray">unknown<' "$(cat "$HTML" 2>/dev/null)"
+check "the QC card says why" has 'Sex not checked \(indexcov\)' "$(cat "$HTML" 2>/dev/null)"
 
 # The PharmCAT vs pypgx comparison: HTML_REPORT gets CPIC_LOOKUP's table
 # from PGX and places it beside the pypgx summary.

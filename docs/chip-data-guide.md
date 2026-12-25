@@ -248,7 +248,7 @@ Impute via a server (needs a cohort of 20+ samples)
 
 A rare pathogenic allele reported by a chip needs confirmation in a clinical laboratory before it guides care. Weedon and colleagues found a 4.2% positive predictive value for pathogenic BRCA1/BRCA2 chip calls in their UK Biobank comparison. [Weedon et al., BMJ 2021](https://www.bmj.com/content/372/bmj.n214)
 
-The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, the pipeline recognizes the converter command header when the file retains it. A VCF with no source tag and no genotype quality or read depth is also shown for confirmation. The original calls remain in the ClinVar hits VCF and TSV. Refresh reports made with earlier versions to see the updated evidence labels.
+The converter writes `##source=OwnGenome-chip-to-vcf`. It also writes `##OwnGenome_chip_conversion=`, with an id of the conversion and the name of the raw file, in the VCF and in the site list. For older conversions, the pipeline recognizes the converter command header when the file retains it. A VCF with no source tag and no genotype quality or read depth is also shown for confirmation. The original calls remain in the ClinVar hits VCF and TSV. Refresh reports made with earlier versions to see the updated evidence labels.
 
 1. **A clean ClinVar screen does NOT mean you have no pathogenic variants.** The chip only tests ~600K positions out of 3 billion. The vast majority of known pathogenic variants are rare and not on the chip.
 

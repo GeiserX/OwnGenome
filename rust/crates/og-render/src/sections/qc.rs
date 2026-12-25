@@ -196,6 +196,34 @@ pub fn karyotype_sources(s: &Summary) -> Result<Vec<(&'static str, String)>, Mal
     Ok(out)
 }
 
+/// Why step 16 did not check the sex: the BAM is no whole genome with even
+/// coverage (`assessed` is false). Its `unknown` is then no mismatch. `None`
+/// too for a summary written before the field was there.
+pub fn sex_not_assessed(sc: &Section) -> Result<Option<String>, Malformed> {
+    match sc.get("assessed")? {
+        Some(Value::Bool(false)) if sc.state.ran() => sex_reason(sc).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Why step 16 read neither sex from a whole genome, as for 45,X or 47,XXY.
+/// This `unknown` is a finding. `None` for a summary without `assessed`.
+pub fn sex_fits_neither(sc: &Section) -> Result<Option<String>, Malformed> {
+    match sc.get("assessed")? {
+        Some(Value::Bool(true)) if sc.state.ran() && is_str(sc.get("inferred_sex")?, "unknown") => {
+            sex_reason(sc).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+fn sex_reason(sc: &Section) -> Result<String, Malformed> {
+    or_text(
+        sc.get("reason")?.filter(|v| truthy(v)),
+        "no reason was recorded",
+    )
+}
+
 /// What no step names. First, one chrX with a chrY in part of the cells (step
 /// 16, `chry_reduced`): the sex reads male, and why chrY is low is open.
 /// Or one chrX with about two chrY (`chry_two`): [`karyotype_lines`] names
@@ -345,8 +373,16 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Inferred sex: {}",
         or_text(inferred, "not available")?
     ));
+    let unchecked = sex_not_assessed(&sexc)?;
+    if let Some(why) = &unchecked {
+        w.push(format!("    not checked: {why}"));
+    } else if let Some(why) = sex_fits_neither(&sexc)? {
+        w.push(format!("    why: {why}"));
+    }
     let clash = match (inferred, declared) {
-        (Some(i), Some(d)) if !py_eq(i, d) => "  ** DOES NOT MATCH the inferred sex **",
+        (Some(i), Some(d)) if unchecked.is_none() && !py_eq(i, d) => {
+            "  ** DOES NOT MATCH the inferred sex **"
+        }
         _ => "",
     };
     w.push(format!(
@@ -420,7 +456,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let [cov, sexc, sqc, rdc] = KEYS.map(|k| s.section(k));
     let inferred = sexc.get("inferred_sex")?.filter(|v| truthy(v));
     let declared = Some(s.need2("run", "declared_sex")?).filter(|v| truthy(v));
+    let unchecked = sex_not_assessed(&sexc)?;
+    let neither = sex_fits_neither(&sexc)?;
     let sex = match (inferred, declared) {
+        (Some(i), _) if unchecked.is_some() => badge(py(i)?, Colour::Gray),
+        (Some(i), _) if neither.is_some() => badge(py(i)?, Colour::Red),
         (Some(i), Some(d)) => badge(
             py(i)?,
             if py_eq(i, d) {
@@ -440,11 +480,19 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             },
         ),
         stat("Inferred sex (indexcov)", sex),
-        stat(
-            "Declared sex",
-            Inline::Text(or_text(declared, "not declared")?),
-        ),
     ];
+    if let Some(why) = unchecked {
+        body.push(stat("Sex not checked (indexcov)", Inline::Quiet(why)));
+    } else if let Some(why) = neither {
+        body.push(stat(
+            "Why the sex is unknown (indexcov)",
+            Inline::Quiet(why),
+        ));
+    }
+    body.push(stat(
+        "Declared sex",
+        Inline::Text(or_text(declared, "not declared")?),
+    ));
     if rdc.state.ran() {
         let colour = if is_str(rdc.get("read_count_check")?, "ok") {
             Colour::Green
