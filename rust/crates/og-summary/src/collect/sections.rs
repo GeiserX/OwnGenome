@@ -4,7 +4,7 @@
 //! the step wrote nothing, or the note of an unreadable section.
 
 use super::group_c::util::os_note;
-use super::model::{Manifest, RUN_ALL_STEPS, RunStatus, Section, State, is_stale, obj, opt_s};
+use super::model::{Manifest, RunStatus, Section, State, is_stale, obj, opt_s};
 pub use crate::callability::OwnerStatus;
 use crate::callability::{CALLABLE_SHARE, CallableBases};
 use crate::{basename, float, int, text_lines};
@@ -471,7 +471,7 @@ fn owner_status(
     };
     if let Some(run) = run
         && let Some(started) = run.started_epoch
-        && RUN_ALL_STEPS.contains(&step)
+        && run.records(step)
         && run.steps.get(step).map(String::as_str) != Some("ok")
         && is_stale(mtime, started)
     {

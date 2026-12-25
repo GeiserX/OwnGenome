@@ -3,7 +3,7 @@
 //! half-way, can leave a new main file beside an older one that the section
 //! shows a value of too. The section stays `ok`, and names those files.
 
-use super::model::{OlderFile, RUN_ALL_STEPS, RunStatus, Section, State, is_stale};
+use super::model::{OlderFile, RunStatus, Section, State, is_stale};
 use super::scan::FolderIndex;
 use super::sections::Data;
 use super::time::utc_minute;
@@ -519,7 +519,7 @@ fn older_files(
             step
         };
         let result = run.steps.get(step).map(String::as_str);
-        if result == Some("ok") || !RUN_ALL_STEPS.contains(&step) {
+        if result == Some("ok") || !run.records(step) {
             continue;
         }
         let names: Vec<String> = part
@@ -557,6 +557,7 @@ fn older_files(
 
 #[cfg(test)]
 mod tests {
+    use super::super::model::RUN_ALL_STEPS;
     use super::super::{Group, model::Spec, post, sections::Coverage};
     use super::*;
     use crate::testutil::Dir;
