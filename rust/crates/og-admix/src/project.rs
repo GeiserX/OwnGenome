@@ -178,6 +178,10 @@ impl<'a> Problem<'a> {
 
     /// L at `q`, and r (the gradient over 2 sum w) in `ratio`.
     pub fn evaluate(&self, q: &[f64], ratio: &mut [f64]) -> f64 {
+        self.evaluate_inner::<true>(q, ratio)
+    }
+
+    fn evaluate_inner<const NEED_LL: bool>(&self, q: &[f64], ratio: &mut [f64]) -> f64 {
         let k = self.k;
         ratio.iter_mut().for_each(|r| *r = 0.0);
         let (mut base, mut ll, mut total) = (0.0, 0.0, 0.0);
@@ -192,11 +196,15 @@ impl<'a> Problem<'a> {
             let (mut a, mut b) = (0.0, 0.0);
             if g > 0.0 {
                 a = g / p;
-                ll += w * g * p.ln();
+                if NEED_LL {
+                    ll += w * g * p.ln();
+                }
             }
             if g < 2.0 {
                 b = (2.0 - g) / (1.0 - p);
-                ll += w * (2.0 - g) * (1.0 - p).ln();
+                if NEED_LL {
+                    ll += w * (2.0 - g) * (1.0 - p).ln();
+                }
             }
             let d = w * (a - b);
             for (r, f) in ratio.iter_mut().zip(row) {
@@ -213,7 +221,16 @@ impl<'a> Problem<'a> {
 
     /// One EM step from `q` into `next`; L at `q`.
     fn em(&self, q: &[f64], next: &mut [f64], ratio: &mut [f64]) -> f64 {
-        let ll = self.evaluate(q, ratio);
+        self.em_inner::<true>(q, next, ratio)
+    }
+
+    /// One EM step from `q` into `next`, skipping the log-likelihood sum.
+    fn em_no_ll(&self, q: &[f64], next: &mut [f64], ratio: &mut [f64]) {
+        let _ = self.em_inner::<false>(q, next, ratio);
+    }
+
+    fn em_inner<const NEED_LL: bool>(&self, q: &[f64], next: &mut [f64], ratio: &mut [f64]) -> f64 {
+        let ll = self.evaluate_inner::<NEED_LL>(q, ratio);
         for ((n, a), r) in next.iter_mut().zip(q).zip(ratio.iter()) {
             *n = a * r;
         }
@@ -267,7 +284,7 @@ pub fn project(p: &Problem<'_>, opts: &Options) -> Result<Fit> {
     let mut evals = 0usize;
     let mut converged = false;
     while evals < opts.max_iterations {
-        p.em(&q, &mut q1, &mut ratio);
+        p.em_no_ll(&q, &mut q1, &mut ratio);
         evals += 1;
         if max_diff(&q1, &q) < opts.tolerance {
             q.copy_from_slice(&q1);
@@ -670,5 +687,24 @@ mod tests {
             assert_eq!(w[1] + w[3], 2);
             assert_eq!(w[5], 0);
         }
+    }
+
+    #[test]
+    fn skipping_loglik_produces_bit_identical_ratios() {
+        let genotypes = [0u8, 1, 2, 1, 0, 2];
+        let freqs = [
+            0.1, 0.7, 0.2, 0.4, 0.3, 0.8, 0.9, 0.2, 0.5, 0.6, 0.1, 0.3, 0.2, 0.8, 0.4, 0.7, 0.6,
+            0.1,
+        ];
+        let weights = [1u32, 0, 3, 2, 1, 4];
+        let prob = Problem::new(3, &genotypes, &freqs, Some(&weights)).unwrap();
+        let q = [0.25, 0.5, 0.25];
+        let mut r_with_ll = vec![0.0; 3];
+        let mut r_no_ll = vec![0.0; 3];
+        let _ll = prob.evaluate_inner::<true>(&q, &mut r_with_ll);
+        let _ = prob.evaluate_inner::<false>(&q, &mut r_no_ll);
+        let a: Vec<u64> = r_with_ll.iter().map(|x| x.to_bits()).collect();
+        let b: Vec<u64> = r_no_ll.iter().map(|x| x.to_bits()).collect();
+        assert_eq!(a, b);
     }
 }

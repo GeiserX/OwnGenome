@@ -340,9 +340,13 @@ pub fn paint(chroms: &[ChromInput], start: Params, opts: &Options) -> Result<Pai
         .flat_map(|(c, ch)| (0..ch.targets.len()).map(move |t| (c, t)))
         .collect();
     // Level 1 depends on epsilon and rho_a only, which the fit keeps.
+    // Build each chromosome's content-ordered subsets once, shared across its
+    // target haplotypes.
+    let plans: Vec<split::SplitPlan> =
+        par_map(chroms, opts.threads, |ch| split::SplitPlan::new(&ch.panel));
     let evidence: Vec<Vec<f64>> = par_map(&units, opts.threads, |&(c, t)| {
         let ch = &chroms[c];
-        split::local_evidence(&ch.panel, &ch.cm, &ch.targets[t], &start)
+        split::local_evidence_with_plan(&ch.panel, &plans[c], &ch.cm, &ch.targets[t], &start)
     });
     let index: Vec<usize> = (0..units.len()).collect();
     let mut params = start;
