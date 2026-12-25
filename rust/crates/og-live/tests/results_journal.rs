@@ -1029,3 +1029,28 @@ fn unreadable_is_a_trust_finding_even_beside_other_findings() {
             .any(|f| f.level == "trust" && f.title.contains("ClinVar"))
     );
 }
+
+#[test]
+fn review_embedded_secondary_findings_keep_the_scope_on_the_clinical_card() {
+    let work = Work::new("embedded-sf-scope");
+    let doc = results(
+        &summary(
+            &work,
+            r#"{"sections":{
+        "clinical":{"state":"ok","step":"23","data":{"acmg_sf":{"version":"ACMG SF v3.3","clinvar_hits":[]}}},
+        "acmg_sf":{"title":"Secondary findings","state":"ok","step":"06",
+        "partial":"partial: no calls on chrX","data":{"version":"ACMG SF v3.3","clinvar_hits":[]}}
+    }}"#,
+        ),
+        &[],
+    );
+    let notes = list(field(card(&doc, "clinical-filter"), "notes"));
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|n| text(n).contains("partial: no calls on chrX"))
+            .count(),
+        1,
+        "{notes:?}"
+    );
+}

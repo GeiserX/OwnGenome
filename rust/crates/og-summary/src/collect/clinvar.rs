@@ -167,7 +167,7 @@ impl HitsVcf {
         let mut array = false;
         let mut recs = Vec::new();
         let bad = |why: &str| format!("{}: {why}", crate::basename(&path));
-        let read = envelope::read(&path, bad, |line| {
+        let read = envelope::read(&path, og_io::Utf8::Replace, bad, |line| {
             match line {
                 Line::Metadata(l) => {
                     array |= array_source(l);

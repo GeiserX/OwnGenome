@@ -420,7 +420,9 @@ fn an_exome_without_its_sample_vcf_still_marks_its_clinvar_screen() {
 /// of this run only.
 #[test]
 fn an_exome_only_mosdepth_recognises_is_marked_too() {
-    let names = autosomes();
+    // Include X to isolate the capture-target mark from the X screen limit.
+    let mut names = autosomes();
+    names.push("chrX".into());
     let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
     let mark = "partial: exome, limited to the capture targets";
     let depth = |region: u64| {
@@ -486,7 +488,8 @@ fn an_exome_only_mosdepth_recognises_is_marked_too() {
 
 #[test]
 fn scope_reaches_every_current_site_screen() {
-    let names = autosomes();
+    let mut names = autosomes();
+    names.push("chrX".into());
     let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
     for (tag, calls, manifest, expected) in [
         (
@@ -716,14 +719,17 @@ fn chip_vcf_is_partial(rel: &str) {
 }
 
 #[test]
-fn the_same_vcf_without_the_array_header_reads_as_a_whole_genome() {
+fn without_the_array_header_only_the_missing_x_limits_the_site_screen() {
     let v = collect(&chip_folder("nochip", "", "vcf/S.vcf.gz"));
     assert!(!says_array(at(&v, &["not_assessed"])));
     let scope = at(&v, &["scope"]);
     assert_eq!(at(scope, &["partial"]), &Value::Bool(false));
     let clinvar = at(&v, &["sections", "clinvar"]);
     assert_eq!(st(at(clinvar, &["state"])), "ok", "{clinvar:?}");
-    assert!(get(clinvar, "partial").is_none());
+    assert_eq!(
+        get(clinvar, "partial").map(st),
+        Some("partial: no calls on chrX")
+    );
 }
 
 #[test]
@@ -789,4 +795,48 @@ fn a_chip_vcf_keeps_its_roh_band_unless_the_run_was_limited_to_intervals() {
     // The same without a VCF whose records can be read.
     fs::write(d.0.join("vcf/S.vcf.gz"), b"").unwrap();
     assert_roh_withheld(&collect(&d));
+}
+
+#[test]
+fn review_missing_x_marks_only_site_screens() {
+    let names = autosomes();
+    let calls: Vec<_> = names.iter().map(String::as_str).collect();
+    let d = folder("no-chrx", &calls);
+    d.put("clinvar/S_clinvar_hits.vcf", HEADER.as_bytes());
+    d.put_gz(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        "SAMPLE_ID\tGENOMIC_CHANGE\tCPSR_CLASSIFICATION\tCLASSIFICATION\nS\ta\tB\tVUS\n",
+    );
+    let v = collect(&d);
+    assert_eq!(at(&v, &["scope", "chrx"]), &Value::Bool(false));
+    assert_eq!(at(&v, &["scope", "partial"]), &Value::Bool(false));
+    for key in SITE_SCREENS {
+        let sec = at(&v, &["sections", key]);
+        assert_eq!(
+            get(sec, "partial").map(st),
+            Some("partial: no calls on chrX"),
+            "{key}"
+        );
+    }
+    for key in GENOME_WIDE {
+        assert!(
+            get(at(&v, &["sections", key]), "partial").is_none(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn review_latin1_source_in_a_complete_hits_file_is_readable() {
+    let d = folder("latin-source", &["chr20"]);
+    let mut bytes =
+        b"##fileformat=VCFv4.2\n##source=M\xfcller\n##PGP_CLINVAR_HIT_COUNT=0\n".to_vec();
+    bytes.extend_from_slice(HEADER.split_once('\n').unwrap().1.as_bytes());
+    d.put("clinvar/S_clinvar_hits.vcf", &bytes);
+    let v = collect(&d);
+    assert_eq!(st(at(&v, &["sections", "clinvar", "state"])), "ok");
+    assert_eq!(
+        at(&v, &["sections", "clinvar", "data", "count"]),
+        &Value::Int(0)
+    );
 }

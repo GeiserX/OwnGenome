@@ -1797,3 +1797,107 @@ fn unparseable_interval_never_echoes_the_path_or_attests_to_full_scope() {
         assert_eq!(scope["intervals"], true);
     }
 }
+
+#[test]
+fn review_neighbour_query_is_identical_with_or_without_a_hidden_multi_gene_hit() {
+    let mut baseline = summary(&[], &[]);
+    baseline["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
+    baseline["sections"]["callability"] =
+        json!({"state":"ok","data":{"not_read":[],"not_read_owned":[]}});
+    baseline["scope"] = json!({"autosomes":["chr17"],"chrx":false,"partial":true});
+    let mut hidden = baseline.clone();
+    let hit = synthetic_hit("BRCA1,NBR2", "chr17", 1234567, ["A", "G"], "het");
+    hidden["sections"]["clinvar"]["data"]["hits"] = json!([hit]);
+    hidden["sections"]["clinvar"]["data"]["count"] = json!(1);
+    for (name, command, open) in [
+        ("sensitive", SHOWN, &[Kind::Act][..]),
+        ("optout", OPTED_OUT, &[Kind::Act, Kind::Sensitive][..]),
+    ] {
+        let before = genome(&format!("neighbour-before-{name}"), &baseline, command);
+        let after = genome(&format!("neighbour-after-{name}"), &hidden, command);
+        let query = |g: &Genome| call(&server(g, open), "og_findings", json!({"gene":"NBR2"}));
+        let (plain, failed) = query(&before);
+        let (with_hit, hidden_failed) = query(&after);
+        assert!(!failed && !hidden_failed);
+        assert!(
+            plain.as_bytes() == with_hit.as_bytes(),
+            "hidden row affected {name}"
+        );
+        let result = structured(
+            &server(&before, open),
+            "og_findings",
+            json!({"gene":"NBR2"}),
+        );
+        assert_eq!(result["assessment"]["gene_status"], "closed", "{name}");
+    }
+}
+
+#[test]
+fn review_missing_x_limits_site_screens_but_keeps_autosomes_known() {
+    let mut v = summary(&[], &[]);
+    let autosomes: Vec<_> = (1..=22).map(|i| format!("chr{i}")).collect();
+    v["scope"] = json!({"autosomes":autosomes,"chrx":false,"partial":false,"intervals":null});
+    v["not_run"] = json!([]);
+    v["not_assessed"] = json!([]);
+    v["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
+    v["sections"]["callability"] = json!({"state":"ok","data":{"not_read":[]}});
+    v["sections"]["clinvar"]
+        .as_object_mut()
+        .unwrap()
+        .remove("partial");
+    for (i, marked) in [true, false].into_iter().enumerate() {
+        if marked {
+            v["sections"]["clinvar"]["partial"] = json!("partial: no calls on chrX");
+        } else {
+            v["sections"]["clinvar"]
+                .as_object_mut()
+                .unwrap()
+                .remove("partial");
+        }
+        let g = genome(&format!("no-x-{i}"), &v, SHOWN);
+        let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+        let report = &structured(&s, "og_status", json!({}))["samples"][0]["report"];
+        let a = &structured(&s, "og_findings", json!({}))["assessment"];
+        assert_eq!(a["scope"], report["scope"]);
+        assert_eq!(a["scope"]["unknown"], false);
+        assert_eq!(a["scope"]["partial"], true);
+        assert_eq!(a["status"], "partly_assessed");
+        for (gene, want) in [
+            ("GLA", "outside_scope"),
+            ("BRCA1", "assessed"),
+            ("PCDH11Y", "partial"),
+        ] {
+            let answer = structured(&s, "og_findings", json!({"gene":gene}));
+            assert_eq!(answer["assessment"]["gene_status"], want, "{gene}");
+        }
+    }
+}
+
+#[test]
+fn review_slice_cannot_attest_to_y_and_callability_ignores_symbol_case() {
+    let mut v = summary(&[], &[]);
+    v["scope"] = json!({"autosomes":["chr20"],"chrx":false,"partial":true,"intervals":null});
+    v["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
+    v["sections"]["callability"] =
+        json!({"state":"ok","data":{"not_read":[{"gene":"C2orf78","share":0.0}]}});
+    let g = genome("y-slice", &v, SHOWN);
+    let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+    for gene in ["PCDH11Y", "HSFY1"] {
+        assert_eq!(
+            structured(&s, "og_findings", json!({"gene":gene}))["assessment"]["gene_status"],
+            "partial"
+        );
+    }
+    v["scope"]["autosomes"] = json!(["chr2"]);
+    let g = genome("mixed-symbol", &v, SHOWN);
+    let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+    assert_eq!(
+        structured(&s, "og_findings", json!({"gene":"C2ORF78"}))["assessment"]["gene_status"],
+        "not_read"
+    );
+}
+
+#[test]
+fn review_notice_distinguishes_the_unread_list_from_a_query() {
+    assert!(NOT_COVERED.contains("the full list of genes that could not be read"));
+}

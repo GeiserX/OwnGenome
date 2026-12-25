@@ -49,7 +49,7 @@ pub fn sample_vcf(
     use og_summary::collect::post::envelope::{self, Line};
     let bad = |reason: &str| Die::one(format!("{path}: VCF for {sample} not assessed: {reason}"));
     let mut index = None;
-    envelope::read(path, bad, |line| {
+    envelope::read(path, Utf8::Strict, bad, |line| {
         match line {
             Line::Metadata(line) => metadata(line),
             Line::Samples(samples) => {

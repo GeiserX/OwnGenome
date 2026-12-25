@@ -19,6 +19,7 @@ pub enum Line<'a> {
 /// must discard its result on error, including a failed check at EOF.
 pub fn read<E>(
     path: &str,
+    utf8: Utf8,
     bad: impl Fn(&str) -> E,
     mut visit: impl FnMut(Line<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -27,7 +28,7 @@ pub fn read<E>(
     ];
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let input = og_io::open(path).map_err(|e| bad(&e.to_string()))?;
-    let mut lines = Lines::new(input, Utf8::Strict);
+    let mut lines = Lines::new(input, utf8);
     let mut buf = String::new();
     let mut width = None;
     let mut expected = None;

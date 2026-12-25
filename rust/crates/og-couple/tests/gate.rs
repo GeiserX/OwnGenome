@@ -1533,3 +1533,32 @@ fn rejects_duplicate_and_invalid_envelope_metadata() {
         assert_eq!(rc, 2, "{extra} {log}");
     }
 }
+
+#[test]
+fn review_couple_reader_keeps_strict_utf8_for_vcf_headers() {
+    let t = Dir::new("strict-source");
+    let ped = t.put("ped.tsv", PED);
+    let path = t.path("a.vcf");
+    let mut bytes = b"##fileformat=VCFv4.2\n##source=M\xfcller\n".to_vec();
+    bytes.extend_from_slice(format!("{COLUMNS}\tA\n").as_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let a = format!("A={path}");
+    let b = format!("B={}", t.put("b.vcf", &vcf("B", "")));
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &repo("assets/carrier_genes.tsv"),
+            "--clinvar",
+            &a,
+            "--clinvar",
+            &b,
+            "--out-dir",
+            &t.path("out"),
+        ],
+    );
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.to_ascii_lowercase().contains("utf"), "{log}");
+}

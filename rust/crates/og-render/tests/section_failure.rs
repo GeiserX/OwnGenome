@@ -367,3 +367,11 @@ fn unreadable_in_a_saved_summary_overrides_an_empty_gap_list() {
         assert!(output.contains("Variant calling (unreadable)"));
     }
 }
+
+#[test]
+fn review_unknown_state_badges_the_card_as_unreadable() {
+    let s =
+        Summary::parse(&SUMMARY.replace(r#""state": "ok""#, r#""state": "unexpected""#)).unwrap();
+    let html = html::report(&s).unwrap();
+    assert!(frame_of(&html, "variants").contains(">Unreadable</span>"));
+}
