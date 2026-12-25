@@ -9,7 +9,8 @@
 #   - the same BAM with 30% of its chrY reads removed (samtools view -s on
 #     chrY only), step 16b run on it: the loss reads within 0.10 of 0.30,
 #     0.30 lies inside its 95% range, so does what was removed on top of
-#     HG002's own, and the call is detected;
+#     HG002's own. The slices are too few for a sure contamination estimate,
+#     so no loss is called; with that estimate set to ok the call is detected;
 #   - a synthetic woman, through the tool in PYTHON_IMAGE as the step runs
 #     it: HG002's windows with chrX at autosomal depth and no chrY, and a
 #     made-up VCF of heterozygous SNVs at 0.5 on chr20 and chrX, reads no
@@ -36,6 +37,11 @@ WIN="${G}/${SAMPLE}/mosdepth/${SAMPLE}.regions.bed.gz"
 tval() { awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' "$1" 2>/dev/null; }
 # within V LO HI: LO <= V <= HI, failing on an empty value.
 within() { [ -n "$1" ] && awk -v v="$1" -v a="$2" -v b="$3" 'BEGIN { exit !(v + 0 >= a + 0 && v + 0 <= b + 0) }'; }
+# sex_loss ARGS...: og qc sex-loss as step 33 runs it.
+sex_loss() {
+  docker run --rm -u "$(id -u):$(id -g)" -v "${REPO}/bin:/pgp-bin:ro" -v "${G}:/genome" "$PYTHON_IMAGE" \
+    /pgp-bin/og qc sex-loss "$@"
+}
 
 check "case 35 left HG002's mosdepth windows" test -s "$WIN"
 
@@ -108,8 +114,17 @@ check "30% of chrY gone: ${WANT} lies inside its 95% range ($(tval "$TL" mosaic_
 check "30% of chrY gone: the loss reads within 0.10 of 0.30 (${F30})" within "$F30" 0.20 0.40
 check "30% of chrY gone: 0.30 lies inside its 95% range" \
   within 0.30 "$(tval "$TL" mosaic_loss_depth_low)" "$(tval "$TL" mosaic_loss_depth_high)"
-check_eq "30% of chrY gone: detected" "$(tval "$TL" mosaic_call)" detected
+check_eq "30% of chrY gone, contamination uncertain on the slices" "$(tval "$TL" contamination_confidence)" uncertain
+check_eq "30% of chrY gone, contamination uncertain: no loss is called" "$(tval "$TL" mosaic_call)" not_estimated
+check "30% of chrY gone: the reason names the uncertain contamination estimate" \
+  has 'the contamination estimate is uncertain' "$(tval "$TL" mosaic_reason)"
 check "30% of chrY gone: the step prints the estimate" has 'from depth: ' "$(cat "$STEP_LOG")"
+# The same table and windows with a sure contamination estimate, as a whole genome gives.
+SURE="${G}/${L}/qc/sure.tsv"
+awk -F'\t' -v OFS='\t' '/^mosaic_/ { next } $1 == "contamination_confidence" { $2 = "ok" } 1' "$TL" > "$SURE"
+sex_loss --table "/genome/${L}/qc/sure.tsv" --regions "/genome/${L}/mosdepth/${L}.regions.bed.gz"
+check_eq "30% of chrY gone, contamination ok: the same loss (${F30})" "$(tval "$SURE" mosaic_loss_depth)" "$F30"
+check_eq "30% of chrY gone, contamination ok: detected" "$(tval "$SURE" mosaic_call)" detected
 echo "mosaic loss of Y: HG002 ${F0} (95% range ${LO0} to ${HI0}); with ${REMOVED} of chrY's reads removed ${F30}" >> "$E2E_NOTES"
 in_genome "$BCFTOOLS_IMAGE" rm -rf "$L"
 
@@ -119,9 +134,8 @@ mkdir -p "${G}/${W}/mosdepth" "${G}/${W}/vcf" "${G}/${W}/qc"
 # woman LOSS: windows and VCF of a woman who lost one X in LOSS of her cells.
 woman() {
   "${REPO}/bin/og" dev fixture sex-loss-woman "$WIN" "${G}/${W}" "$W" "$1"
-  docker run --rm -u "$(id -u):$(id -g)" -v "${REPO}/bin:/pgp-bin:ro" -v "${G}:/genome" "$PYTHON_IMAGE" \
-    /pgp-bin/og qc sex-loss --table "/genome/${W}/qc/${W}_sample_qc.tsv" \
-      --regions "/genome/${W}/mosdepth/${W}.regions.bed.gz" --vcf "/genome/${W}/vcf/${W}.vcf.gz"
+  sex_loss --table "/genome/${W}/qc/${W}_sample_qc.tsv" \
+    --regions "/genome/${W}/mosdepth/${W}.regions.bed.gz" --vcf "/genome/${W}/vcf/${W}.vcf.gz"
 }
 TW="${G}/${W}/qc/${W}_sample_qc.tsv"
 woman 0
