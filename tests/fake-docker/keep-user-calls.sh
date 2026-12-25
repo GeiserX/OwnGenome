@@ -39,6 +39,8 @@ case "$args" in
   *" minimap2 "*) printf '@HD\tVN:1.6\n' ;;
   *markdup*) cat > /dev/null; out=$(host_path "$last")
     printf 'BAI run %s\n' "${FAKE_TAG:-1}" > "${out}.bai"; printf 'BAM run %s\n' "${FAKE_TAG:-1}" > "$out" ;;
+  *" samtools flagstat "*)
+    printf '2 + 0 in total (QC-passed reads + QC-failed reads)\n2 + 0 primary\n2 + 0 paired in sequencing\n' ;;
   *" samtools view -c -F 0x901 "*) echo 0 ;;
   *" samtools view -c "*) echo 2 ;;
   *" samtools quickcheck "*|*/pgp-input-validation.sh*) ;;

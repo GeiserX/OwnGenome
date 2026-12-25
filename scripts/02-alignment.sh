@@ -168,10 +168,25 @@ done
 COUNT_PIDS=()
 N1=$(cat "${SORT_TMP}/R1.count")
 N2=$(cat "${SORT_TMP}/R2.count")
-PRIMARY=$(run_in \
+# One samtools flagstat pass gives both primary records (-F 0x900) and paired
+# primary records ("paired in sequencing", QC-pass + QC-fail); their difference
+# is unpaired primary records (-F 0x901).
+FLAGSTAT_COUNTS=$(run_in \
   --cpus "${THREADS}" --memory 2g \
   "${SAMTOOLS_IMAGE}" \
-  samtools view -c -F 0x900 -@ "${THREADS}" "$(cpath "$TMP_BAM")")
+  samtools flagstat -@ "${THREADS}" "$(cpath "$TMP_BAM")" \
+  | awk '
+      /^[0-9]+ \+ [0-9]+ primary$/ { p = $1 + $3; has_p = 1 }
+      /^[0-9]+ \+ [0-9]+ paired in sequencing$/ { q = $1 + $3; has_q = 1 }
+      END {
+        if (!has_p || !has_q) {
+          print "ERROR: unexpected samtools flagstat output" > "/dev/stderr"
+          exit 1
+        }
+        printf "%.0f %.0f\n", p, q
+      }')
+read -r PRIMARY PAIRED <<< "$FLAGSTAT_COUNTS"
+UNPAIRED=$((PRIMARY - PAIRED))
 mkdir -p "$(dirname "$COUNTS")"
 rc=0
 read_count_check "$PRIMARY" \
@@ -180,10 +195,6 @@ read_count_check "$PRIMARY" \
 # Every primary record is one mate of a pair: minimap2 writes a read whose
 # mate's name does not match as a single read, which the count above misses.
 if [ "$rc" -ne 1 ] && [ "$rc" -ne 2 ]; then
-  UNPAIRED=$(run_in \
-    --cpus "${THREADS}" --memory 2g \
-    "${SAMTOOLS_IMAGE}" \
-    samtools view -c -F 0x901 -@ "${THREADS}" "$(cpath "$TMP_BAM")")
   urc=0
   unpaired_check "$UNPAIRED" "${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz + ${FASTQ_SUBDIR}/${SAMPLE}_R2.fastq.gz" || urc=$?
   [ "$urc" -ne 3 ] || rc=3

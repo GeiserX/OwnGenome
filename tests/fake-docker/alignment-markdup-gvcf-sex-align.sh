@@ -70,6 +70,8 @@ case "$args" in
     : > "$(host_path "$last").bai" ;;
   *" samtools quickcheck "*)
     [ "${FAKE_QC:-ok}" = ok ] || exit 1 ;;
+  *" samtools flagstat "*)
+    printf '2 + 0 in total (QC-passed reads + QC-failed reads)\n2 + 0 primary\n2 + 0 paired in sequencing\n' ;;
   *" samtools view -c -F 0x901 "*)
     echo 0 ;;
   *" samtools view -c "*)

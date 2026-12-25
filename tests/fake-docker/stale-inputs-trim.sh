@@ -57,6 +57,9 @@ case "$args" in
     out=$(host_path "$last")
     printf 'BAI\001\n' > "${out}.bai"
     printf 'BAM\001 run %s\n' "${FAKE_TAG:-1}" > "$out" ;;
+  *" samtools flagstat "*)
+    p=${FAKE_PRIMARY:-6}
+    printf '%s + 0 in total (QC-passed reads + QC-failed reads)\n%s + 0 primary\n%s + 0 paired in sequencing\n' "$p" "$p" "$p" ;;
   *" samtools view -c -F 0x901 "*) echo 0 ;;
   *" samtools view -c "*) echo "${FAKE_PRIMARY:-6}" ;;
   *" samtools quickcheck "*) : ;;
