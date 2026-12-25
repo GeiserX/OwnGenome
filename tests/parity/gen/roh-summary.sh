@@ -29,8 +29,6 @@ export LC_ALL=C
   printf 'RG  S  chr8  1  6000000  6000000  900  50\n'
   printf '  RG\tS\tchr10\t100\t6000099\t6000000\t9\t9\n'
   printf 'RG\tS\tchr23\t1\t9000000\t9000000\t900\t50\n'
-  printf 'RG\tS\tchr21\t1\t9000000\n'
-  printf 'RG\tS\n'
   printf '\n'
   printf 'RG\tS\tchr11\t50000001\t60000000\t10000000\t9\t9\n'
   printf 'RG\tS\tchr12\t1\t8000000\t8000000.5\t9\t9\n'

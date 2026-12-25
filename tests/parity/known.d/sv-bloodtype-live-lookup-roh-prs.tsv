@@ -1,0 +1,84 @@
+# Intentional golden updates for consumer reference_checked, lookup no-GQ depth floor, ROH strict RG validation, and ROH >= 5 MB label.
+consumer	export-edge-female	out/S_consumer_export.tsv	reference_checked counts every reference base tested, including records whose REF base differed from the site table
+consumer	export-edge-female	stdout	reference_checked counts every reference base tested, including records whose REF base differed from the site table
+consumer	export-edge-male	out/S_consumer_export.tsv	reference_checked counts every reference base tested, including records whose REF base differed from the site table
+consumer	export-edge-male	stdout	reference_checked counts every reference base tested, including records whose REF base differed from the site table
+consumer	export-synthetic	out/S_consumer_export.tsv	reference_checked counts every reference base tested, including records whose REF base differed from the site table
+consumer	export-synthetic	stdout	reference_checked counts every reference base tested, including records whose REF base differed from the site table
+lookup	site-hemizygous-block	stdout	reference blocks without GQ enforce a < 10 depth floor when DP or MIN_DP is present, marking MIN_DP=9 as no usable call
+report-charts	all-bad	all-bad_charts.json	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable, so the ROH chart is omitted on bad1/all-bad
+report-charts	all-bad	stdout	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable, so the ROH chart is omitted on bad1/all-bad
+report-charts	c-bad1	c-bad1_charts.json	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable, so the ROH chart is omitted on bad1/all-bad
+report-charts	c-bad1	stdout	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable, so the ROH chart is omitted on bad1/all-bad
+report-render	a-escape	a-escape.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-escape	a-escape.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-failed	a-failed.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-failed	a-failed.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-full	a-full.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-full	a-full.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-missing	a-missing.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-missing	a-missing.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-no-painting	a-no-painting.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-no-painting	a-no-painting.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-numbers	a-numbers.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-painting	a-painting.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-painting	a-painting.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-partial	a-partial.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-partial	a-partial.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-prs-raw	a-prs-raw.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-prs-raw	a-prs-raw.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-prs-sex	a-prs-sex.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-prs-sex	a-prs-sex.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-since	a-since.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-since	a-since.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-stale	a-stale.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-stale	a-stale.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-unreadable	a-unreadable.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-unreadable	a-unreadable.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-y-calls	a-y-calls.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	a-y-calls	a-y-calls.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	all	all.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	all-bad	all-bad.html	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	all-bad	all-bad.txt	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	all-bad	stdout	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	all-history	all-history.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	all-nf	all-nf.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	all-nf	all-nf.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	c-bad1	c-bad1.html	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	c-bad1	c-bad1.txt	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	c-bad1	stdout	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	c-full	c-full.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	c-nf	c-nf.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	c-nf	c-nf.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-empty	m-optin-empty.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-empty	m-optin-empty.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-ok	m-optin-ok.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-ok	m-optin-ok.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-partial	m-optin-partial.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-partial	m-optin-partial.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-since	m-optin-since.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-since	m-optin-since.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-stale	m-optin-stale.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	m-optin-stale	m-optin-stale.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-consumer-reasons	s-consumer-reasons.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-consumer-reasons	s-consumer-reasons.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-consumer-stale	s-consumer-stale.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-consumer-stale	s-consumer-stale.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-detected	s-sexloss-detected.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-detected	s-sexloss-detected.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-failed	s-sexloss-failed.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-failed	s-sexloss-failed.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-odd	s-sexloss-odd.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sexloss-odd	s-sexloss-odd.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sv-mixed	s-sv-mixed.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sv-mixed	s-sv-mixed.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sv-stale	s-sv-stale.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+report-render	s-sv-stale	s-sv-stale.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
+summary-collect	all-bad	all-bad.json	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable instead of being skipped
+summary-collect	c-bad1	bad1.json	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable instead of being skipped
