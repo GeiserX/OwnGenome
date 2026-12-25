@@ -52,6 +52,7 @@
 
 ## Steps Not Run
 ---
+  - Gene callability (mosdepth) (unreadable)
   - ClinVar screen
   - PharmCAT
   - CPIC drug-gene recommendations

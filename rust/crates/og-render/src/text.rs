@@ -38,9 +38,11 @@ pub fn new_since(s: &Summary, keys: &[&str]) -> Result<Option<String>, Malformed
 /// so the block is left out.
 pub fn head(s: &Summary, key: &str, title: Option<&str>) -> Result<Option<Head>, Malformed> {
     let sec = s.section(key);
-    if sec.state == State::Missing {
-        return Ok(None);
-    }
+    let ran = match sec.state {
+        State::Missing => return Ok(None),
+        State::Ok | State::Stale => true,
+        State::Failed | State::Unreadable | State::Other => false,
+    };
     let title = match title {
         Some(t) => t.to_owned(),
         None => py(sec.title)?,
@@ -49,7 +51,10 @@ pub fn head(s: &Summary, key: &str, title: Option<&str>) -> Result<Option<Head>,
     if let Some(line) = new_since(s, &[key])? {
         lines.push(line);
     }
-    if let Some(partial) = coverage::partial_mark(s, &sec) {
+    // With a step 23 heading the secondary-findings card has no
+    // separate heading at which to show the scope of its step 6 screen.
+    let scope_key = if key == "clinical" { "acmg_sf" } else { key };
+    if let Some(partial) = coverage::partial_mark(s, &s.section(scope_key)) {
         lines.push(format!("  [{partial}]"));
     }
     let note = stale_note(&sec)?;
@@ -59,10 +64,7 @@ pub fn head(s: &Summary, key: &str, title: Option<&str>) -> Result<Option<Head>,
     if sec.state == State::Failed {
         lines.push(String::new());
     }
-    Ok(Some(Head {
-        lines,
-        ran: sec.state.ran(),
-    }))
+    Ok(Some(Head { lines, ran }))
 }
 
 /// The block of a section whose summary data the report could not read: its
@@ -74,6 +76,35 @@ fn unreadable(sec: &Sec, why: &Malformed) -> Vec<String> {
         format!("  [could not be read: {why}]"),
         String::new(),
     ]
+}
+
+/// Older summaries omitted unreadable sections from not_run. Check the
+/// actual sections too, and include failures of this report's own writers.
+pub fn gaps(s: &Summary, failed: &[Failed]) -> Result<Vec<String>, Malformed> {
+    let mut gaps = if s.get("not_run").is_some() {
+        s.texts("not_run")?
+    } else {
+        Vec::new()
+    };
+    let mut add = |name: &str| {
+        let line = format!("{name} (unreadable)");
+        if !gaps.contains(&line) {
+            gaps.push(line);
+        }
+    };
+    for sec in s.sections() {
+        match sec.state {
+            State::Unreadable | State::Other => {
+                let name = py(sec.title)?;
+                add(if name.is_empty() { sec.key } else { &name });
+            }
+            State::Ok | State::Stale | State::Missing | State::Failed => {}
+        }
+    }
+    for writer in failed {
+        add(crate::chapters::section(&writer.part).map_or(&writer.part, |s| s.title));
+    }
+    Ok(gaps)
 }
 
 /// The text report of one summary.
@@ -132,7 +163,7 @@ pub fn report_using(s: &Summary, writers: WriterFn) -> Result<(String, Vec<Faile
     }
     lines.push("## Steps Not Run".to_owned());
     lines.push("---".to_owned());
-    let not_run = s.texts("not_run")?;
+    let not_run = gaps(s, &failed)?;
     if not_run.is_empty() {
         lines.push("  All major steps completed.".to_owned());
     }

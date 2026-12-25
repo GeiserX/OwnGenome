@@ -31,9 +31,11 @@
 
 ## Steps Not Run
 ---
+  - Gene callability (mosdepth) (unreadable)
   - Sex check (indexcov)
   - Sample identity and contamination (somalier, VerifyBamID2)
   - Mosaic loss of chromosome Y or X
+  - Reads kept by alignment (unreadable)
   - Variant calling
   - ClinVar screen
   - PharmCAT

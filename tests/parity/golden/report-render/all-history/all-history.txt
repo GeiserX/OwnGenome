@@ -8,6 +8,9 @@
   Database re-check: 2021-03-05 00:00:00 UTC: ClinVar newer-release
   Coverage (mosdepth): partial: covers 1 of 22 autosomes
   Gene callability (mosdepth): partial: covers 1 of 22 autosomes
+  ClinVar screen: partial: covers 1 of 22 autosomes
+  Carrier list: partial: covers 1 of 22 autosomes
+  ACMG secondary findings: partial: covers 1 of 22 autosomes
   Polygenic risk scores: partial: covers 1 of 22 autosomes
   Fine-grained ancestry: partial: covers 1 of 22 autosomes
   Telomere content (TelomereHunter): partial: covers 1 of 22 autosomes
@@ -15,6 +18,7 @@
   Archaic ancestry (IBDmix): partial: covers 1 of 22 autosomes
   Ancient populations (AADR PCA): partial: covers 1 of 22 autosomes
   Mosaic chromosomal alterations (MoChA): partial: covers 1 of 22 autosomes
+  Cancer predisposition (CPSR): partial: covers 1 of 22 autosomes
 ================================================================================
 
 ################################################################################
@@ -61,6 +65,7 @@
 ## ClinVar Pathogenic Screen
 ---
   [New since 2021-01-01 00:00 UTC]
+  [partial: covers 1 of 22 autosomes]
   Pathogenic/Likely Pathogenic hits: 5
   Calls needing confirmation, listed separately: 3
   Low-confidence calls (GQ below 20 or DP below 8), listed but not counted above: 2
@@ -118,6 +123,7 @@
 ## Clinical Variant Filter
 ---
   [New since 2021-01-01 00:00 UTC]
+  [partial: covers 1 of 22 autosomes]
   Clinical variants: 5 in 3 genes
   By impact: . 1, HIGH 3, MODERATE 1
   No population frequency (may be very rare; not counted as rare): 1
@@ -138,6 +144,7 @@
 ## Cancer Predisposition Screening (CPSR)
 ---
   [New since 2021-01-01 00:00 UTC]
+  [partial: covers 1 of 22 autosomes]
   HTML report in cpsr/ (open in a browser)
   Variant rows by final class (CLASSIFICATION):
     Pathogenic: 1
@@ -376,6 +383,7 @@
 ## Carrier List (this sample)
 ---
   [New since 2021-01-01 00:00 UTC]
+  [partial: covers 1 of 22 autosomes]
   Carrier list (3292 genes): 0 finding(s), 8 requiring confirmation, 1 set aside
   MUTYH (MUTYH-related polyposis; AR): chr1:45331556 C>T unknown, ClinVar Pathogenic (The cDNA read check flagged this allele as a possible artefact: 6 of the 12 reads that carry it are clipped at an exon edge, and 0 of the 10 reference reads are (a flag needs at least 2 reads with the allele, at least half of them clipped, and at most 20% of the reference reads clipped), as spliced cDNA or a transgene gives. Confirm with clinical testing)
   HFE (Symptomatic form of HFE-related hemochromatosis; AR): chr6:26092913 G>A unknown, ClinVar Pathogenic; result unclear; confirm with clinical testing

@@ -72,6 +72,12 @@
   - Sample identity and contamination (somalier, VerifyBamID2)
   - Mosaic loss of chromosome Y or X
   - Variant calling
+  - ClinVar screen (unreadable)
+  - Carrier list (unreadable)
+  - ACMG secondary findings (unreadable)
+  - PharmCAT (unreadable)
+  - pypgx (unreadable)
+  - SMN1/SMN2 copy number (Parascopy, short reads) (unreadable)
   - Paralog genes (Paraphase, PacBio HiFi)
   - HLA typing (T1K)
   - Polygenic risk scores
@@ -80,6 +86,7 @@
   - Structural variants (Delly)
   - Copy number (CNVpytor)
   - SV consensus merge
+  - Structural variants, class 4 and 5 (AnnotSV) (unreadable)
   - Repeat expansions (ExpansionHunter)
   - Telomere content (TelomereHunter)
   - Runs of homozygosity
@@ -101,6 +108,9 @@
   - Clonal haematopoiesis (CHIP)
   - Mobile element insertions (MEGAnE)
   - Mosaic chromosomal alterations (MoChA)
+  - Cancer predisposition (CPSR) (unreadable)
+  - Clinical variant filter (unreadable)
+  - Variant prioritization (slivar) (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

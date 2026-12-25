@@ -7,7 +7,7 @@
 //!   primary calls with HLA, pypgx and Cyrius, and CNVpytor's chrY filter
 //!   with the declared sex (`super::post_c`);
 //! - the `cyp2d6` block over CPIC, pypgx and Cyrius;
-//! - `not_run`: the steps whose section has no file, and
+//! - `not_run`: missing, failed or unreadable sections, and
 //!   `selected_no_result`: the ones of those the run selected
 //!   ([`super::sections::selected_no_result`]);
 //! - `not_assessed`: what no step looked at, with the lines that depend on
@@ -15,8 +15,8 @@
 //!   and on a sample VCF converted from a genotyping array;
 //! - `scope`: what part of the genome the run called, and the `partial`
 //!   mark on each genome-wide section of a run that called less, and on
-//!   each stale one, whose earlier run's scope is not known; on array input
-//!   also on the sections whose zero count would read as a negative screen;
+//!   each stale one, whose earlier run's scope is not known, and
+//!   on each current site screen whose zero could read as a negative;
 //! - `recheck`: the last database re-check of the sample;
 //! - `new_since`: what changed since the previous run kept in `history/`.
 //!
@@ -34,6 +34,8 @@ use super::model::{Section, State, Summary};
 use super::sections::Data;
 use super::{Folder, Input, declared, group_b, post_c, qc_declared, read_a, read_c, scan, time};
 use og_runlog::{delta, files};
+// The couple screen consumes the same step 06 file through this crate.
+pub use og_vcf::envelope;
 use pycompat::json::Value;
 use pycompat::value::truthy;
 use std::path::Path;
@@ -98,7 +100,7 @@ pub const ORDER: [&str; 49] = [
 const NOT_A_STEP: [&str; 4] = ["read_count", "couple", "carrier", "acmg_sf"];
 
 /// What no step assesses.
-const NOT_ASSESSED: [&str; 5] = [
+pub const NOT_ASSESSED: [&str; 5] = [
     "Mosaic and low-fraction small variants (only chrM heteroplasmy is reported, and with step 49 the CHIP genes)",
     "Methylation and imprinting",
     "Repeat expansions outside the ExpansionHunter catalog",
@@ -164,8 +166,7 @@ preselected sites were tested, so a missing finding is not a negative result";
 pub const ARRAY_MARK: &str = "partial: genotyping array, only its preselected sites were typed";
 
 /// The sections that list findings at sites, whose zero count reads as a
-/// negative screen. On array input they take [`ARRAY_MARK`] too, and on an
-/// exome [`EXOME_MARK`]; a run limited to intervals does not mark them.
+/// negative screen. Each current screen takes the run's scope mark.
 const SITE_SCREENS: [&str; 4] = ["clinvar", "carrier", "acmg_sf", "cpsr"];
 
 /// Reads the whole summary of a sample folder, over one walk of the
@@ -416,9 +417,8 @@ const STALE_MARK: &str = "partial: not known, from an earlier run";
 /// (ok) takes the scope's mark when the run was partial. A stale result is
 /// from an earlier run, whose scope this run's VCF does not tell: it takes
 /// `STALE_MARK` whatever this run covered, so it never reads as complete.
-/// On array input (`array`) and on an exome (`exome`) the [`SITE_SCREENS`]
-/// that are a result of this run take the mark too; a stale one is from an earlier
-/// run, whose input this run's VCF does not tell, and is left as it is.
+/// Current site screens take the same mark. A stale screen is from an
+/// earlier run whose scope this VCF cannot tell.
 /// Without a `scope` (a sample VCF not read to its end, and no intervals in
 /// the manifest) nothing is marked, except on array input: the array header
 /// alone says what was typed. An exome is the same: the manifest or
@@ -467,18 +467,12 @@ fn mark_partial(
             withhold_roh(sec, limited);
         }
     }
-    let text = if array {
-        ARRAY_MARK
-    } else if exome {
-        EXOME_MARK
-    } else {
-        return;
-    };
+    let Some(text) = mark else { return };
     for key in SITE_SCREENS {
         if let Some(Value::Object(sec)) = sections.get_mut(key)
             && is(sec.get("state"), "ok")
         {
-            sec.insert("partial".into(), Value::Str(text.to_owned()));
+            sec.insert("partial".into(), Value::Str(text.clone()));
         }
     }
 }
@@ -518,7 +512,10 @@ fn withhold_roh(sec: &mut indexmap::IndexMap<String, Value>, intervals: bool) {
 /// pypgx's CYP2D6 call and Cyrius's genotype and Filter.
 fn others(b: &[Section]) -> Others {
     let sec = |k: &str| b.iter().find(|s| s.spec.key == k);
-    let live = |s: &Section| matches!(s.state, State::Ok | State::Stale);
+    let live = |s: &Section| match s.state {
+        State::Ok | State::Stale => true,
+        State::Missing | State::Failed | State::Unreadable => false,
+    };
     Others {
         cpic: sec("cpic").map(|s| s.state),
         traits: None,
@@ -571,10 +568,10 @@ fn long_read_skips(
 ) {
     let sample = pycompat::mtime::escape(&input.sample);
     let started = run.and_then(|r| r.started_epoch);
-    for sec in sections
-        .iter_mut()
-        .filter(|s| matches!(s.state, State::Missing | State::Failed))
-    {
+    for sec in sections.iter_mut().filter(|s| match s.state {
+        State::Missing | State::Failed => true,
+        State::Ok | State::Stale | State::Unreadable => false,
+    }) {
         let Some((_, pattern)) = LONG_READ_SKIPS.iter().find(|(k, _)| *k == sec.spec.key) else {
             continue;
         };
@@ -610,24 +607,27 @@ fn long_read_skips(
     }
 }
 
-/// The steps whose section has no file, with " (step N failed)" for a step
-/// that failed in the last run, the reason for a step that skipped a
-/// long-read BAM, and " (selected, no result)" for one the run selected
-/// (`selected`, section keys).
+/// Unreadable results are gaps even on derived sections without a step.
+/// Never copy the file diagnostic into the list (it can contain a path).
 fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
     sections
         .iter()
-        .filter(|s| matches!(s.state, State::Missing | State::Failed))
-        .filter(|s| !NOT_A_STEP.contains(&s.spec.key))
-        .map(|s| {
-            if s.state == State::Failed {
-                format!("{} (step {} failed)", s.spec.title, s.spec.step)
-            } else if let Some(why) = s.note.as_deref().filter(|n| n.starts_with(LONG_READS)) {
-                format!("{} ({why})", s.spec.title)
-            } else if selected.contains(&s.spec.key) {
-                format!("{} ({})", s.spec.title, super::sections::SELECTED_NO_RESULT)
-            } else {
-                s.spec.title.to_owned()
+        .filter_map(|s| {
+            let title = s.spec.title;
+            match s.state {
+                State::Ok | State::Stale => None,
+                State::Unreadable => Some(format!("{title} (unreadable)")),
+                State::Missing | State::Failed if NOT_A_STEP.contains(&s.spec.key) => None,
+                State::Failed => Some(format!("{title} (step {} failed)", s.spec.step)),
+                State::Missing => Some(
+                    if let Some(why) = s.note.as_deref().filter(|n| n.starts_with(LONG_READS)) {
+                        format!("{title} ({why})")
+                    } else if selected.contains(&s.spec.key) {
+                        format!("{title} ({})", super::sections::SELECTED_NO_RESULT)
+                    } else {
+                        title.to_owned()
+                    },
+                ),
             }
         })
         .collect()

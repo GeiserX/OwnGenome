@@ -28,6 +28,7 @@
   - Sex check (indexcov)
   - Sample identity and contamination (somalier, VerifyBamID2)
   - Mosaic loss of chromosome Y or X
+  - Variant calling (unreadable)
   - ClinVar screen
   - PharmCAT
   - CPIC drug-gene recommendations

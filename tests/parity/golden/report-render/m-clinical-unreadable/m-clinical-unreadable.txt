@@ -183,6 +183,13 @@
   - Clonal haematopoiesis (CHIP)
   - Mobile element insertions (MEGAnE)
   - Mosaic chromosomal alterations (MoChA)
+  - Gene callability (mosdepth) (unreadable)
+  - ClinVar screen (unreadable)
+  - Couple carrier screen (unreadable)
+  - Carrier list (unreadable)
+  - Cancer predisposition (CPSR) (unreadable)
+  - Clinical variant filter (unreadable)
+  - Variant prioritization (slivar) (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

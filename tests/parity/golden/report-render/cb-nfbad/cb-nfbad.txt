@@ -139,6 +139,7 @@
   - Mobile element insertions (MEGAnE)
   - Mosaic chromosomal alterations (MoChA)
   - Cancer predisposition (CPSR)
+  - Clinical variant filter (unreadable)
   - Variant prioritization (slivar)
 
 ## Not Assessed by This Pipeline

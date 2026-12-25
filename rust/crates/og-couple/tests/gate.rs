@@ -1514,3 +1514,22 @@ fn a_modelled_row_names_what_one_copy_can_mean() {
         assert_eq!(why.contains(&note), says.is_some(), "{why}");
     }
 }
+
+#[test]
+fn rejects_duplicate_and_invalid_envelope_metadata() {
+    for (i, extra) in [
+        "##fileformat=VCFv4.2",
+        "##PGP_CLINVAR_HIT_COUNT=+0",
+        "##PGP_CLINVAR_HIT_COUNT=0\n##PGP_CLINVAR_HIT_COUNT=0",
+        "##PGP_CLINVAR_HIT_COUNT",
+        "##PGP_CLINVAR_HIT_COUNT=1",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let t = Dir::new(&format!("gate-envelope-{i}"));
+        let a = vcf("A", "").replace("#CHROM", &format!("{extra}\n#CHROM"));
+        let (rc, log) = run(&t, &a, &vcf("B", ""), &[]);
+        assert_eq!(rc, 2, "{extra} {log}");
+    }
+}

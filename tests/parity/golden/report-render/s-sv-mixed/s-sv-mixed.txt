@@ -445,6 +445,7 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - Structural variants, class 4 and 5 (AnnotSV) (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

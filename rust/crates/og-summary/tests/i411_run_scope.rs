@@ -370,7 +370,7 @@ fn an_exome_run_is_partial_and_its_screens_say_so() {
 /// Without the sample VCF the contigs are not known, but the run manifest
 /// still records an exome: `scope` is not known, but the sections are marked
 /// from the manifest alone, the ClinVar screen included. A run limited to
-/// intervals is marked the same way (the ClinVar screen unmarked); a
+/// intervals is marked the same way. A
 /// whole-genome run without the VCF has no mark at all.
 #[test]
 fn an_exome_without_its_sample_vcf_still_marks_its_clinvar_screen() {
@@ -410,11 +410,7 @@ fn an_exome_without_its_sample_vcf_still_marks_its_clinvar_screen() {
             }
         }
         assert!(marked > 0, "{tag}: no genome-wide section ran");
-        if expect == mark {
-            assert_eq!(st(at(clinvar, &["partial"])), mark, "{tag}");
-        } else {
-            assert!(get(clinvar, "partial").is_none(), "{tag}: {clinvar:?}");
-        }
+        assert_eq!(get(clinvar, "partial").map(st), Some(expect), "{tag}");
     }
 }
 
@@ -488,27 +484,88 @@ fn an_exome_only_mosdepth_recognises_is_marked_too() {
     }
 }
 
-/// A run limited to intervals marks the genome-wide sections only: the
-/// ClinVar screen is marked on an exome alone.
 #[test]
-fn an_intervals_run_leaves_the_clinvar_screen_unmarked() {
+fn scope_reaches_every_current_site_screen() {
     let names = autosomes();
     let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
-    for (tag, manifest) in [
-        ("cv-intervals", &b"run\tintervals\tchr1:1-1000000\n"[..]),
-        ("cv-wgs", &b"run\tmodel_type\tWGS\n"[..]),
+    for (tag, calls, manifest, expected) in [
+        (
+            "intervals",
+            &contigs[..],
+            "run\tintervals\tchr1:1-1000000\n",
+            Some("partial: limited to the run's intervals (chr1:1-1000000)"),
+        ),
+        (
+            "slice",
+            &["20"][..],
+            "",
+            Some("partial: covers 1 of 22 autosomes"),
+        ),
+        ("whole", &contigs[..], "run\tmodel_type\tWGS\n", None),
     ] {
-        let d = folder(tag, &contigs);
-        d.put("run_manifest.tsv", manifest);
-        d.put(
-            "clinvar/S_clinvar_hits.vcf",
-            b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        let d = folder(&format!("screens-{tag}"), calls);
+        d.put("run_manifest.tsv", manifest.as_bytes());
+        d.put("clinvar/S_clinvar_hits.vcf", HEADER.as_bytes());
+        d.put_gz(
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "SAMPLE_ID\tGENOMIC_CHANGE\tCPSR_CLASSIFICATION\tCLASSIFICATION\nS\ta\tB\tVUS\n",
         );
         let v = collect(&d);
-        let clinvar = at(&v, &["sections", "clinvar"]);
-        assert_eq!(st(at(clinvar, &["state"])), "ok", "{tag}: {clinvar:?}");
-        assert!(get(clinvar, "partial").is_none(), "{tag}: {clinvar:?}");
+        for key in SITE_SCREENS {
+            let sec = at(&v, &["sections", key]);
+            assert_eq!(st(at(sec, &["state"])), "ok", "{tag} {key}");
+            assert_eq!(get(sec, "partial").map(st), expected, "{tag} {key}");
+        }
     }
+}
+
+const HEADER: &str =
+    "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+
+#[test]
+fn envelope_before_selection() {
+    use og_summary::collect::clinvar::HitsVcf;
+    let d = Dir::new("envelope");
+    let read = |body: &str| {
+        d.put("hits.vcf", body.as_bytes());
+        HitsVcf::read(format!("{}/hits.vcf", d.path()), "hits.vcf".into())
+            .read
+            .is_ok()
+    };
+    let stamped =
+        |n: &str| HEADER.replace("#CHROM", &format!("##PGP_CLINVAR_HIT_COUNT={n}\n#CHROM"));
+    let row = "chr1\t1\t.\tA\tT\t.\t.\t.\tGT\t0/1\n";
+    assert!(read(HEADER) && read(&stamped("0")) && read(&(stamped("1") + row)));
+    for invalid in [
+        stamped("1"),
+        stamped("0") + row,
+        stamped("bad"),
+        stamped("+1"),
+        stamped("0\n##PGP_CLINVAR_HIT_COUNT=0"),
+        stamped("0\n##fileformat=VCFv4.2"),
+        "##fileformat=VCFv4.2\n".into(),
+        HEADER.lines().nth(1).unwrap().to_owned() + "\n",
+        HEADER.replace("#CHROM", "#CHROMOSOME"),
+        HEADER.to_string() + HEADER,
+        HEADER.replace("\tS\n", "\tS\tS\n"),
+    ] {
+        assert!(!read(&invalid), "accepted {invalid}");
+    }
+}
+
+#[test]
+fn unreadable_screen_is_a_gap_even_in_a_legacy_header_cut() {
+    let d = folder("cut", &["chr1"]);
+    d.put("clinvar/S_clinvar_hits.vcf", b"##fileformat=VCFv4.2\n");
+    let v = collect(&d);
+    assert_eq!(st(at(&v, &["sections", "clinvar", "state"])), "unreadable");
+    let Value::Array(gaps) = at(&v, &["not_run"]) else {
+        panic!()
+    };
+    assert!(
+        gaps.iter()
+            .any(|g| st(g).contains("ClinVar") && st(g).contains("unreadable"))
+    );
 }
 
 #[test]
