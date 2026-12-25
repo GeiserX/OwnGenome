@@ -405,8 +405,10 @@ mod tests {
         let guard = acquire(&lock, &mut std::io::sink()).unwrap();
         assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
         drop(guard);
-        file.try_lock()
-            .expect("dropping the guard must release the same inode");
+        // A child that another test forks while the guard is held has the lock
+        // until its exec, so one refusal is not a leak.
+        let free = try_past_fork_holds(FORK_HOLD_GRACE, || Ok(file.try_lock().is_ok())).unwrap();
+        assert!(free, "dropping the guard must release the same inode");
         let _ = std::fs::remove_dir_all(&d);
     }
 
