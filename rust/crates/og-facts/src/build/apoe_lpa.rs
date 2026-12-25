@@ -138,6 +138,17 @@ const LPA_KIV2_SUM_LIMIT: &str = "The KIV-2 count is the total of both chromosom
     cannot show whether one of them carries a short allele, which often goes with a \
     higher Lp(a).";
 
+/// Why step 46 has no KIV-2 count: its message, which starts with the
+/// status, or the status alone.
+pub(super) fn no_count_reason(lpa: &Value) -> Option<&str> {
+    let status = text(lpa, &["status"]).filter(|s| *s != "estimated")?;
+    Some(
+        text(lpa, &["message"])
+            .filter(|m| m.starts_with(status))
+            .unwrap_or(status),
+    )
+}
+
 /// Lp(a) from step 46 (the KIV-2 count) and step 42's two LPA sites. Only
 /// what was read goes in: a site with no step 42 row is not cited, the rs10455872
 /// G count needs a called genotype, and with neither a KIV-2 count nor a
@@ -239,7 +250,10 @@ pub(super) fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static st
         }
         parts.push(kiv2);
     } else {
-        parts.push("KIV-2 count not estimated".to_owned());
+        parts.push(match no_count_reason(lpa) {
+            Some(why) => format!("KIV-2 count not estimated ({why})"),
+            None => "KIV-2 count not estimated".to_owned(),
+        });
     }
     if let Some(m) = splice {
         let status = text(m, &["status"]).unwrap_or_default();

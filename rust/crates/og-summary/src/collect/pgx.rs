@@ -14,6 +14,7 @@ use og_steps::pypgx_summary::{DEPTH_STATUS, LOW_GQ, NOT_CALLABLE, cyp2d6_phenoty
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use pycompat::text::{lower, strip, upper};
+use std::collections::HashSet;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
@@ -399,6 +400,29 @@ pub struct Pypgx {
     pub conflict_genes: Vec<([String; 3], bool)>,
 }
 
+/// A copy-number cell with a call in it: not empty, not `N/A ...`.
+fn has_cnv(v: &str) -> bool {
+    !matches!(v, "" | ".") && !v.starts_with("N/A")
+}
+
+/// The genes step 32's summary holds a result for: a diplotype that is a
+/// call, or a copy-number call. A gene pypgx failed on, cannot call on this
+/// reference, or whose depth check failed has none.
+pub(super) fn pypgx_called_genes(path: &str) -> Result<HashSet<String>, String> {
+    Ok(rows_or_note(path)?
+        .iter()
+        .filter(|r| {
+            let (status, cnv) = (stripped(r, "Status"), stripped(r, "CNV_call"));
+            lower(status) != "failed"
+                && status != NOT_CALLABLE
+                && status != DEPTH_STATUS
+                && (is_call(stripped(r, "Diplotype"))
+                    || (has_cnv(cnv) && lower(cnv) != "indeterminate"))
+        })
+        .map(|r| stripped(r, "Gene").to_owned())
+        .collect())
+}
+
 /// Whether the gene depth check is the one the summary was written from.
 /// `og pgx pypgx-summary` keeps a BAM gene's row (CYP2D6, failed and
 /// not-callable genes aside) only when the check says `ok`, and makes it
@@ -536,7 +560,7 @@ impl Pypgx {
             }
             let v = stripped(r, "CNV_call");
             let gene = key_text(text::need(r, "Gene")?);
-            let call = if !matches!(v, "" | ".") && !v.starts_with("N/A") {
+            let call = if has_cnv(v) {
                 v.to_owned()
             } else if lower(status) == "failed" || upper(stripped(r, "Diplotype")) == "FAILED" {
                 "not called: pypgx failed".to_owned()
