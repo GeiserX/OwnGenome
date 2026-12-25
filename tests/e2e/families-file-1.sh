@@ -13,8 +13,8 @@
 #     <outdir>/family/ (couple-carrier-1.sh checks that on real tools);
 #   - a family folder that holds the results of another family, or of this one
 #     with a person exchanged, stops the run, at launch or when that family
-#     wrote it while the samples were called. A family that only lost people,
-#     or only gained some, runs into its folder again;
+#     wrote it during the setup or while the samples were called. A family
+#     that only lost people, or only gained some, runs into its folder again;
 #   - red controls: without the check the exchange runs, and a check that stops
 #     for every missing person stops the smaller family too.
 # It also checks the joint-calling presets for WGS, exome, and supplied gVCFs.
@@ -103,8 +103,8 @@ stops() {  # stops NAME OUT PEOPLE: the run NAME stopped and named PEOPLE, and O
   check "${1}: the earlier members.tsv is as it was" cmp "${CASE_TMP}/before.tsv" "${2}/family/members.tsv"
 }
 TAKEN="${CASE_TMP}/taken-out"; SWAP="${CASE_TMP}/swap-out"; LESS="${CASE_TMP}/less-out"
-MORE="${CASE_TMP}/more-out"; LATE="${CASE_TMP}/late-out"
-rm -rf "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}"
+MORE="${CASE_TMP}/more-out"; LATE="${CASE_TMP}/late-out"; SETUP="${CASE_TMP}/setup-out"
+rm -rf "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
 # Another family that shares one person
 members "${TAKEN}/family/members.tsv" child_a stub_bam
 cp "${TAKEN}/family/members.tsv" "${CASE_TMP}/before.tsv"
@@ -142,10 +142,25 @@ stops late "$LATE" 'child_a, not in --pedigree, which names stub_fastq'
 check_ge "late: it stops after the calls" "$(tasks "${CASE_TMP}/late/work" DEEPVARIANT)" 1
 check_eq "late: and before any family task" "$(tasks "${CASE_TMP}/late/work" FAMILY_PREPARE)" 0
 
-# Red controls: two of these runs on copies of the tree with another rule
-red_rule() {  # red_rule RULE: a copy of the tree whose check stops the run for RULE
+red_tree() {  # a fresh copy of the tree in RED
   rm -rf "${RED:?}"; mkdir -p "$RED"
   git -C "$REPO" ls-files -z | (cd "$REPO" && tar --null -T - -cf -) | tar -xf - -C "$RED"
+}
+# The same between the check at launch and the family workflow: a copy of the
+# tree writes the other family's files there. They stay where they are.
+red_tree
+mkdir -p "${SETUP}/family"
+echo child_a > "${CASE_TMP}/before-de_novo.tsv"
+sed -i "/^    ch_family_versions = Channel.empty()\$/a\\    file('${CASE_TMP}/before.tsv').copyTo('${SETUP}/family/members.tsv')\\n    file('${CASE_TMP}/before-de_novo.tsv').copyTo('${SETUP}/family/de_novo.tsv')" "${RED}/main.nf"
+check_eq "setup: the copy writes the two files" "$(grep -c "copyTo('${SETUP}/family/" "${RED}/main.nf")" 2
+stub_in "$RED" setup "$COUPLE" "$SETUP"; RC=$?
+stops setup "$SETUP" 'child_a, not in --pedigree, which names stub_fastq'
+check_eq "setup: it stops before any task" "$(tasks "${CASE_TMP}/setup/work" .)" 0
+check "setup: the other family's de_novo.tsv is still in its place" cmp "${CASE_TMP}/before-de_novo.tsv" "${SETUP}/family/de_novo.tsv"
+
+# Red controls: two of these runs on copies of the tree with another rule
+red_rule() {  # red_rule RULE: a copy of the tree whose check stops the run for RULE
+  red_tree
   sed -i "s/^    gone && added ? /    ${1} ? /" "${RED}/main.nf"
   check "red control: the copy's check stops the run for '${1}'" grep -q "^    ${1} ? " "${RED}/main.nf"
 }
@@ -158,8 +173,8 @@ members "${LESS}/family/members.tsv" child_2 grandma old_partner stub_bam stub_f
 stub_in "$RED" red "$CHILD2" "$LESS"; RC=$?
 check "red: a check for missing people alone stops the smaller family (exit ${RC})" test "$RC" -ne 0
 check "red: with this check's message" grep -q 'holds the results of a family with grandma, old_partner, not in --pedigree' "${CASE_TMP}/red.log"
-rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,removed,added,late,red}
-rm -rf "${RED:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}"
+rm -rf "${CASE_TMP:?}"/{both,famb,plain,taken,taken-named,exchanged,removed,added,late,setup,red}
+rm -rf "${RED:?}" "${TAKEN:?}" "${SWAP:?}" "${LESS:?}" "${MORE:?}" "${LATE:?}" "${SETUP:?}"
 
 # --- 5. family preset follows the assay when every member is called here -------------------
 BED="${CASE_TMP}/family-capture.bed"

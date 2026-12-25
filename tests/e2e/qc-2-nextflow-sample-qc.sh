@@ -156,7 +156,8 @@ else
   check "the QC card shows FREEMIX" \
     has "Contamination \\(FREEMIX\\)</span><span class=\"value\"><span class=\"badge badge-green\">$FREEMIX \\(warning above 0.03" "$(cat "$HTML" 2>/dev/null)"
 fi
-check "the QC card shows mosdepth's depth" has 'Mean depth</span><span class="value">[0-9.]+x<' "$(cat "$HTML" 2>/dev/null)"
+# The slice is read far below 15x, so the card marks its depth yellow.
+check "the QC card shows mosdepth's depth, marked as low" has 'Mean depth</span><span class="value"><span class="badge badge-yellow">[0-9.]+x<' "$(cat "$HTML" 2>/dev/null)"
 check "the ROH card is filled" has '<h2>Runs of Homozygosity</h2>' "$(cat "$HTML" 2>/dev/null)"
 check "the haplogroup card is filled" has '<h2>Mitochondrial Haplogroup</h2>' "$(cat "$HTML" 2>/dev/null)"
 check "the Variant Calling card counts the VCF" has 'VCF records \(PASS and filtered\)</span><span class="value">[1-9][0-9]*<' "$(cat "$HTML" 2>/dev/null)"
