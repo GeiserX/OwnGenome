@@ -1153,7 +1153,7 @@ pub fn apply_depth(sites: &mut Genotyped, depth: Option<&HashMap<String, f64>>) 
                 s.status = Status::LowDepth;
                 s.note = format!(
                     "no VCF record and {} reads at MAPQ 20 (fewer than {})",
-                    pycompat::fmt::fixed(d, 1),
+                    pycompat::fmt::fixed_below(d, 1, MIN_DEPTH),
                     MIN_DEPTH as i64
                 );
             }
@@ -1495,7 +1495,8 @@ mod tests {
             s.row.name = name.into();
             g.insert(name.into(), s);
         }
-        let depth: HashMap<String, f64> = [("a".to_owned(), 8.0), ("b".to_owned(), 7.9)].into();
+        // 7.96 is under 8: it never reads as 8.0.
+        let depth: HashMap<String, f64> = [("a".to_owned(), 8.0), ("b".to_owned(), 7.96)].into();
         apply_depth(&mut g, Some(&depth));
         assert_eq!(g["a"].status, Status::Covered);
         assert_eq!(g["a"].n, None);
