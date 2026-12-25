@@ -338,7 +338,7 @@ mod asks_a_clinician_tests {
         for text in [
             "Before a drug CYP2D6 bears on is prescribed, ask for a clinical test of the gene.",
             "No drug guidance is given for CYP2C19; a clinical test can settle it.",
-            "It is more likely acquired. Confirmation still needs a clinical test.",
+            "Its allele fraction is low for an inherited heterozygous variant. The fraction alone cannot establish origin. Confirmation still needs a clinical test.",
             "Genotyping array call. Confirm with clinical testing",
             "Discuss it with a clinician.",
         ] {
