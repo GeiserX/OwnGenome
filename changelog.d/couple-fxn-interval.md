@@ -1,0 +1,1 @@
+- Couple screen (step 39): an FXN allele estimated below 66 GAA whose interval reaches 66 is now shown as unresolved, as an FMR1 allele is when its interval reaches 55 CGG. Before, the partner read "0 expanded".

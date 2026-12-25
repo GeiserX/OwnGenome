@@ -972,9 +972,10 @@ fn fmr1_unspanned_note(vcf: &str) -> Option<&'static str> {
 }
 
 /// FMR1 and FXN alleles in their expanded range (ExpansionHunter), calls of
-/// them that settle nothing (no size, or a FILTER other than PASS), and the
-/// text of an FMR1 record that reaches only the intermediate range (45–54
-/// CGG): no finding, and no risk model, but shown to the couple.
+/// them that settle nothing (no size, an interval that reaches the expanded
+/// range, or a FILTER other than PASS), and the text of an FMR1 record that
+/// reaches only the intermediate range (45–54 CGG): no finding, and no risk
+/// model, but shown to the couple.
 pub fn repeats(
     path: &str,
     sample: &str,
@@ -1033,13 +1034,26 @@ pub fn repeats(
         }
         let cn = cn.copied().unwrap_or(".");
         let sized = cn.split('/').all(is_digits);
+        let ci = fmt
+            .iter()
+            .position(|k| *k == "REPCI")
+            .and_then(|i| vals.get(i))
+            .copied()
+            .unwrap_or("");
+        // An allele estimated below the expanded range whose interval reaches it.
+        let reaches = ci.split('/').enumerate().any(|(i, r)| {
+            let hi = r.split_once('-').and_then(|(_, hi)| hi.parse::<i64>().ok());
+            let n = cn.split('/').nth(i).and_then(|x| x.parse::<i64>().ok());
+            hi.is_some_and(|hi| hi >= least) && n.is_none_or(|n| n < least)
+        });
+        let settled = sized && passed && !reaches;
         let big: Vec<i64> = cn
             .split('/')
             .filter(|x| is_digits(x))
             .filter_map(|x| x.parse().ok())
             .filter(|&x| x >= least)
             .collect();
-        if big.is_empty() && sized && passed {
+        if big.is_empty() && settled {
             return Ok(());
         }
         let mut text = format!("{locus} {unit} repeat {cn}");
@@ -1055,15 +1069,18 @@ pub fn repeats(
         if !sized {
             text.push_str(", an allele without a repeat estimate");
         }
+        if reaches {
+            let _ = write!(text, ", an interval that reaches 66 or more ({ci})");
+        }
         if !passed {
             let _ = write!(text, ", FILTER {}", r[6]);
         }
-        if !(sized && passed) {
+        if !settled {
             text.push_str(", unresolved: an expansion cannot be excluded");
         }
         text.push_str(" (ExpansionHunter estimate)");
         let mut f = Finding::new(locus, text, u8::try_from(big.len()).unwrap_or(u8::MAX));
-        f.low = !(sized && passed);
+        f.low = !settled;
         out.push(f);
         Ok(())
     };
