@@ -420,7 +420,7 @@ fn an_intermediate_fmr1_allele_is_shown_but_not_counted() {
         "A_eh.vcf",
         &format!(
             "{}{}",
-            HEAD.replace("\tS\n", "\tA\n"),
+            HEAD.replace("\tS\n", "\tA\n") + &eh("FXN", &[9, 12]),
             eh("FMR1", &[30, 50]).replace("50-50", "47-53")
         ),
     );
@@ -464,7 +464,7 @@ fn fmr1_mixed_expanded_and_intermediate_classifies_both() {
         "A_eh.vcf",
         &format!(
             "{}{}",
-            HEAD.replace("\tS\n", "\tA\n"),
+            HEAD.replace("\tS\n", "\tA\n") + &eh("FXN", &[9, 12]),
             eh("FMR1", &[50, 85])
         ),
     );
@@ -503,7 +503,7 @@ fn fmr1_intermediate_interval_conflict_is_unresolved() {
         "A_eh.vcf",
         &format!(
             "{}{}",
-            HEAD.replace("\tS\n", "\tA\n"),
+            HEAD.replace("\tS\n", "\tA\n") + &eh("FXN", &[9, 12]),
             eh("FMR1", &[40]).replace("40-40", "48-52")
         ),
     );
@@ -545,7 +545,7 @@ fn fmr1_straddling_intermediate_stays_uncertain() {
         "A_eh.vcf",
         &format!(
             "{}{}",
-            HEAD.replace("\tS\n", "\tA\n"),
+            HEAD.replace("\tS\n", "\tA\n") + &eh("FXN", &[9, 12]),
             eh("FMR1", &[30, 44]).replace("44-44", "42-50")
         ),
     );
