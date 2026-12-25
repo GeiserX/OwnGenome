@@ -100,6 +100,7 @@ if [ -n "$CONFLICT" ]; then
   exit 1
 fi
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 # Step 07 reads the companion gVCF in place of the VCF only when
 # select_companion_gvcf selects it, so a usable gVCF (or its selected index)
 # added or replaced since also makes the report stale.
@@ -189,22 +190,14 @@ fi
 # result could get drug guidance it should not.
 PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
 PYPGX_ARGS=()
-PYPGX_NEWER_INPUT=""
-for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "$VCF"; do
-  if [ -f "$PYPGX_SUMMARY" ] && [ "$f" -nt "$PYPGX_SUMMARY" ]; then
-    PYPGX_NEWER_INPUT="$f"
-    break
-  fi
-done
 if [ ! -f "$PYPGX_SUMMARY" ]; then
   echo "pypgx summary not found (step 32 not run): no PharmCAT/pypgx comparison."
   if [ "${MODEL_TYPE:-}" = WES ]; then
     echo "Exome: checking CYP2C19 against rs4244285 in ${VCF}."
     PYPGX_ARGS=(--marker-vcf "$(cpath "$VCF")")
   fi
-elif [ -n "$PYPGX_NEWER_INPUT" ]; then
-  echo "ERROR: the PyPGx summary ${PYPGX_SUMMARY} is older than its input ${PYPGX_NEWER_INPUT}." >&2
-  echo "  Run step 32 again, then step 27. If step 36 ran, run steps 36 and 07 again between them." >&2
+elif older_than_input ERROR "PyPGx summary" "$PYPGX_SUMMARY" \
+  "Run step 32 again, then step 27. If step 36 ran, run steps 36 and 07 again between them." "$BAM" "$VCF"; then
   exit 1
 else
   echo "pypgx summary: ${PYPGX_SUMMARY} (comparison: ${COMPARISON})"
@@ -213,6 +206,7 @@ fi
 
 # Step 36: what the BAM-based callers gave PharmCAT, and what they held back.
 CONSENSUS="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
+if older_than_input ERROR "outside-call consensus (step 36)" "$CONSENSUS" "Run steps 36 and 07 again, then step 27." "$BAM"; then exit 1; fi
 STEP36_OUTSIDE=""
 if [ ! -f "$CONSENSUS" ]; then
   # The genes of step 36 (CYP2D6, HLA-A, HLA-B) PharmCAT called from an outside

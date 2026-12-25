@@ -83,6 +83,8 @@ process CRAM_ARCHIVE {
         echo "ERROR: the CRAM content of ${meta.id} differs from its BAM" >&2
         exit 1
     fi
+    # scripts/34-cram-archive.sh --restore gives this time back to the BAM.
+    touch -r ${bam} ${meta.id}_sorted.cram
     echo "${meta.id}: BAM \$(du -k ${bam} | cut -f1) kB, CRAM \$(du -k ${meta.id}_sorted.cram | cut -f1) kB, flagstat and content checksums equal"
 
     cat <<-END_VERSIONS > versions.yml

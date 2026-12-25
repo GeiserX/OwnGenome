@@ -33,34 +33,40 @@ S="${GENOME_DIR}/${SAMPLE}"
 OUTDIR="${S}/pgx_consensus"
 CALLS="${OUTDIR}/${SAMPLE}_outside_calls.tsv"
 CONSENSUS="${OUTDIR}/${SAMPLE}_pgx_consensus.tsv"
+BAM="${S}/aligned/${SAMPLE}_sorted.bam"
 mkdir -p "$OUTDIR"
+withdraw_results "$CALLS" "$CONSENSUS"
 
 echo "=== PGx consensus (outside calls for PharmCAT): ${SAMPLE} ==="
 
-# input LABEL OPTION FILE: pass FILE to the script when it exists.
+# input LABEL OPTION FILE STEP: pass FILE to the script when it exists.
+# One from before the reads were replaced stops the step. It is not left out:
+# without one of the two CYP2D6 callers or the depth check, a call that has to be
+# held back could pass.
 ARGS=()
 input() {
-  if [ -f "$3" ]; then
+  if older_than_input ERROR "$1 result" "$3" "Run step $4 again, then steps 36, 07 and 27." "$BAM"; then
+    exit 1
+  elif [ -f "$3" ]; then
     echo "  ${1}: ${3}"
     ARGS+=("$2" "$(cpath "$3")")
   else
     echo "  ${1}: not found (${3})"
   fi
 }
-input "HLA types (step 08)" --hla "${S}/hla_t1k/${SAMPLE}_hla_genotype.tsv"
+input "HLA types (step 08)" --hla "${S}/hla_t1k/${SAMPLE}_hla_genotype.tsv" 08
 # OptiType's result exists only after step 08 with HLA_QC=true (which writes
 # it, or a line saying why it could not); HLA_QC=true here too holds HLA-A
 # and HLA-B back when it is missing.
-input "OptiType HLA types (step 08, HLA_QC=true)" --optitype "${S}/hla_optitype/${SAMPLE}_optitype_result.tsv"
+input "OptiType HLA types (step 08, HLA_QC=true)" --optitype "${S}/hla_optitype/${SAMPLE}_optitype_result.tsv" 08
 if [[ "${HLA_QC:-false}" =~ ^(true|1)$ ]]; then ARGS+=(--require-optitype); fi
-input "pypgx (step 32)" --pypgx "${S}/pypgx/${SAMPLE}_pypgx_summary.tsv"
-input "Cyrius (step 21)" --cyrius "${S}/cyrius/${SAMPLE}_cyp2d6.tsv"
+input "pypgx (step 32)" --pypgx "${S}/pypgx/${SAMPLE}_pypgx_summary.tsv" 32
+input "Cyrius (step 21)" --cyrius "${S}/cyrius/${SAMPLE}_cyp2d6.tsv" 21
 # Both CYP2D6 steps write the same depth check; step 32's, else step 21's.
-DEPTH="${S}/pypgx/${SAMPLE}_cyp2d6_depth_check.tsv"
-[ -f "$DEPTH" ] || DEPTH="${S}/cyrius/${SAMPLE}_cyp2d6_depth_check.tsv"
-input "CYP2D6 depth check" --depth-check "$DEPTH"
+DEPTH="${S}/pypgx/${SAMPLE}_cyp2d6_depth_check.tsv" DEPTH_STEP=32
+[ -f "$DEPTH" ] || DEPTH="${S}/cyrius/${SAMPLE}_cyp2d6_depth_check.tsv" DEPTH_STEP=21
+input "CYP2D6 depth check" --depth-check "$DEPTH" "$DEPTH_STEP"
 
-rm -f "$CALLS" "$CONSENSUS"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${OG_IMAGE}" \
   /pgp-bin/og pgx outside-calls \
     --calls "$(cpath "$CALLS")" \
