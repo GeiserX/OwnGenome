@@ -42,9 +42,11 @@
 mod alleles;
 mod labels;
 mod score;
+pub mod sites;
 
 pub use labels::{Eval, Labels, MEASUREMENT};
 pub use score::{Ambiguous, Summary, pgs_id_of};
+pub use sites::cli as sites_cli;
 
 use alleles::Alleles;
 use og_intervals::fasta::{FastaError, Indexed};
