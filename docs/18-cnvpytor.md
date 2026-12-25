@@ -80,7 +80,7 @@ The `1000` parameter is the bin size in base pairs (must be divisible by 100). T
 - `${SAMPLE}_cnvs.vcf.gz` (+ `.tbi`) — normalized VCF with `SVTYPE=DEL/DUP`, `END`, `SVLEN`, `GT`, and `CN`
 
 ## Filtering
-One quality rule reads CNVpytor's calls everywhere in the pipeline: e-value (column 5, `pytorP1` in the VCF) below 0.01 and `q0` (column 9, `pytorQ0`) below 0.5. Step 5 adds only those calls to AnnotSV's input (`og sv add-callers`), and in step 22 only those vote in the SV consensus (`og sv survivor-prep`).
+One quality rule reads CNVpytor's calls everywhere in the pipeline: e-value (column 5, `pytorP1` in the VCF) below 0.01 and `q0` (column 9, `pytorQ0`) below 0.5. Step 5 adds only those calls to AnnotSV's input (`og sv add-callers`), and in step 22 only those vote in the SV consensus (`og sv survivor-prep`), both applying the masked-band (>50% overlap), reference-gap, and female-chrY exclusions.
 
 ```bash
 # The calls steps 5 and 22 use (e-value in col 5 < 0.01, q0 in col 9 < 0.5)
@@ -88,7 +88,7 @@ awk -F'\t' '$5 < 0.01 && $9 < 0.5' ${SAMPLE}_cnvs.txt
 ```
 The first call is often a low-`level` artifact spanning the chromosome-start N gap (`pN` near 1.0); the `pN`/`q0` columns let you drop such regions.
 
-The reports give two counts. **Significant (e-val < 0.01)** is every call with column 5 below 0.01. **Significant after filters** keeps those of them with `q0` below 0.5 (fewer than half of the reads have mapping quality 0) and `pN` below 0.5 (fewer than half of the bases are N, so not over a gap), that touch no centromere or heterochromatin band (the `acen`, `gvar` and `stalk` bands of GRCh38's cytoband, the spans of [step 11](11-roh-analysis.md#centromere-and-heterochromatin-bands)), and that are not on chrY when the declared sex is female. The report names how many each rule left out; with no declared sex the chrY calls stay, and it says so.
+The reports give two counts. **Significant (e-val < 0.01)** is every call with column 5 below 0.01. **Significant after filters** keeps those of them with `q0` below 0.5 (fewer than half of the reads have mapping quality 0) and `pN` below 0.5 (fewer than half of the bases are N, so not over a gap), with no more than half their bases in a centromere or heterochromatin band (the `acen`, `gvar` and `stalk` bands of GRCh38's cytoband, the spans of [step 11](11-roh-analysis.md#centromere-and-heterochromatin-bands)), and that are not on chrY when the declared sex is female. The report names how many each rule left out; with no declared sex the chrY calls stay, and it says so.
 
 ## Runtime
 14 to 20 minutes per genome on 4 CPUs, peak memory 1.4-2.7 GB, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)) (CNVpytor is multi-threaded via `-j`).

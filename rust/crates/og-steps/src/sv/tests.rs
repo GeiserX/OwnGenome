@@ -3273,3 +3273,45 @@ fn clipped_rdcn_never_overflows_on_extreme_coordinates() {
         Rdcn::Copies(5)
     );
 }
+
+#[test]
+fn cnvpytor_masked_band_uses_majority_share_rule() {
+    // chr21 masked band is 0..13_000_000 (0-based, half-open).
+    // 1 bp overlap on a 33 Mb q-arm call must NOT be excluded (requires >50% overlap).
+    assert_eq!(
+        super::cnvpytor_exclusion("chr21", 13_000_000, 46_000_000, Some(0.0), Sex::Unknown),
+        None
+    );
+    // Exactly 50% overlap (13 Mb in band, 13 Mb outside) is not > 50%.
+    assert_eq!(
+        super::cnvpytor_exclusion("chr21", 1, 26_000_000, Some(0.0), Sex::Unknown),
+        None
+    );
+    // Strictly > 50% overlap IS excluded.
+    assert_eq!(
+        super::cnvpytor_exclusion("chr21", 1, 25_999_999, Some(0.0), Sex::Unknown),
+        Some(super::CnvExclusion::MaskedBand)
+    );
+}
+
+#[test]
+fn survivor_prep_applies_cnvpytor_exclusion_rules() {
+    let header =
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
+    let vcf = format!(
+        "{header}chr21\t1000001\tC_MASK\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=12000000;pytorP1=1e-6;pytorQ0=0.1;pytorPN=0.0\tGT\t0/1\nchr2\t1000001\tC_GAP\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=2000000;pytorP1=1e-6;pytorQ0=0.1;pytorPN=0.6\tGT\t0/1\nchrY\t3000001\tC_Y\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=4000000;pytorP1=1e-6;pytorQ0=0.1;pytorPN=0.0\tGT\t0/1\nchr21\t13000000\tC_QARM\tN\t<DUP>\t.\tPASS\tSVTYPE=DUP;END=46000000;pytorP1=1e-6;pytorQ0=0.1;pytorPN=0.0\tGT\t0/1\n"
+    );
+    let mut out = Vec::new();
+    let d = survivor_prep::DellyDepth {
+        sex: Sex::Female,
+        par: og_pedigree::Par::default(),
+    };
+    let counts =
+        survivor_prep::prep_with(vcf.as_bytes(), "in.vcf", "cnvpytor", &d, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(counts.kept, 1, "only q-arm call should vote: {counts}");
+    assert!(text.contains("C_QARM"), "{text}");
+    assert!(!text.contains("C_MASK"), "{text}");
+    assert!(!text.contains("C_GAP"), "{text}");
+    assert!(!text.contains("C_Y"), "{text}");
+}
