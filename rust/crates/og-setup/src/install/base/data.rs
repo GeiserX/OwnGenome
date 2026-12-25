@@ -854,7 +854,7 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     if !panels::need_og(r, "converts the STRchive catalog", out) {
         return false;
     }
-    let meanwhile = match installed {
+    let mut meanwhile = match installed {
         Some(Ok(())) => "Steps 09 and 9b keep the catalog installed before".to_owned(),
         // Not a way out: EH_CATALOG=bundled. It has the same off-target regions.
         Some(Err(e)) => format!(
@@ -928,6 +928,15 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
         || !nonempty(Path::new(&new_ranges))
     {
         keep::rm_rf(&new, err);
+        if !nonempty(Path::new(&catalog))
+            && let Some(f) = &fai
+            && let Err(e) = crate::strchive::check_image_contigs(f)
+        {
+            meanwhile = format!(
+                "Step 09 stops on the catalog inside its image too with this reference ({}); EH_CATALOG=FILE picks another one",
+                e.0
+            );
+        }
         let _ = writeln!(
             out,
             "[WARN] Could not convert the STRchive {release} catalog (og str catalog). {meanwhile}."
