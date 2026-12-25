@@ -212,26 +212,51 @@ fn a_chip_run_names_the_vendors_raw_file() {
         HEADER,
         &format!("{SAMPLE},,,,,{vcf},{vcf}.tbi,female"),
     );
-    let b = facts(&dir);
-    assert_eq!(
-        listed(&b).unwrap(),
-        [
-            format!("vcf {vcf} {}", CHIP.len()),
-            format!("chip_raw {raw} {}", "rs1\t1\t1\tAA\n".len())
-        ]
-    );
+    let chip_from = |raw: &str| {
+        let line = format!("##OwnGenome_chip_conversion=a1B2c3 {raw}\n#CHROM");
+        put(
+            &dir.join("vcf/SYN-01.vcf.gz"),
+            &CHIP.replace("#CHROM", &line),
+        );
+        facts(&dir)
+    };
+    let raw_file = |b: &Built| listed(b).unwrap().get(1).cloned();
+    let b = chip_from("raw/SYN-01_raw.txt");
+    let want = format!("chip_raw {raw} {}", "rs1\t1\t1\tAA\n".len());
+    assert_eq!(raw_file(&b), Some(want.clone()));
     assert!(schema_errors(&b.doc).is_empty());
-    // Two vendor files: which one made the VCF is not recorded.
-    put(&dir.join("raw/MyHeritage_raw_dna_data.csv"), "x");
-    let b = facts(&dir);
-    assert_eq!(listed(&b).unwrap(), [format!("vcf {vcf} {}", CHIP.len())]);
-    assert!(
-        b.warnings.iter().any(|w| w.contains("both there")),
-        "{:?}",
-        b.warnings
+    // Two vendor files: the VCF says which one it was made from.
+    let other = put(&dir.join("raw/MyHeritage_raw_dna_data.csv"), "x");
+    assert_eq!(raw_file(&chip_from("raw/SYN-01_raw.txt")), Some(want));
+    let from_other = "raw/MyHeritage_raw_dna_data.csv";
+    assert_eq!(
+        raw_file(&chip_from(from_other)),
+        Some(format!("chip_raw {other} 1"))
     );
+    // That file is gone: the other one, still there, is never named for it.
+    std::fs::remove_file(&other).unwrap();
+    assert_eq!(
+        raw_file(&chip_from(from_other)),
+        Some(format!("chip_raw {other} -"))
+    );
+    // No record (an older conversion), two of them, or a path the converter
+    // never reads: no raw file, and a line says so.
+    put(&dir.join("vcf/SYN-01.vcf.gz"), CHIP);
+    let none = facts(&dir);
+    let two = chip_from("raw/SYN-01_raw.txt\n##OwnGenome_chip_conversion=d4 raw/SYN-01_raw.txt");
+    for (b, why) in [
+        (none, "does not say which raw file"),
+        (two, "does not say which raw file"),
+        (chip_from("raw/../../SYN-02/raw.txt"), "not a raw file of"),
+    ] {
+        assert_eq!(raw_file(&b), None);
+        assert!(
+            b.warnings.iter().any(|w| w.contains(why)),
+            "{:?}",
+            b.warnings
+        );
+    }
     // A raw file beside a sequencing VCF is not what that run started from.
-    std::fs::remove_file(dir.join("raw/MyHeritage_raw_dna_data.csv")).unwrap();
     put(&dir.join("vcf/SYN-01.vcf.gz"), "##source=DeepVariant\n");
     assert_eq!(listed(&facts(&dir)).unwrap(), [format!("vcf {vcf} 21")]);
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();

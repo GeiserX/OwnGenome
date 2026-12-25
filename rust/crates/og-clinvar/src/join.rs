@@ -52,7 +52,9 @@ use og_intervals::fasta::{FastaError, Indexed};
 
 use crate::SHARED_COPY;
 use crate::hap::{Declared, Hap, gt_of, metric, unphased_by_psl, weakest};
-use crate::text::{info_add, info_flag, info_get, nth, same, set_column, split, upper, whole};
+use crate::text::{
+    info_add, info_flag, info_get, info_without, nth, same, set_column, split, upper, whole,
+};
 
 /// The default distance: the second part starts at most this many bases
 /// after the first ends.
@@ -664,6 +666,8 @@ fn genes(info: &[u8]) -> Vec<Vec<u8>> {
 /// bases away, when neither is a combined record or a part of one (naming
 /// those hits in file order). A tagged hit also gets the flag
 /// `PGP_SHARED_COPY` when, in every pair its tag names, one part is a hom alt.
+/// The marks of an earlier pass are replaced; a combined record keeps its own
+/// flag, which says how its two parts were joined.
 pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result<()> {
     let window = window as i64;
     let mut lines = Vec::new();
@@ -708,6 +712,18 @@ pub fn tag(input: impl BufRead, window: u64, out: &mut impl Write) -> io::Result
             continue;
         }
         let h = &hits[r];
+        let old: &[&[u8]] = if h.combined {
+            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE"]
+        } else {
+            &[b"PGP_PART_OF", b"PGP_ONE_ALLELE", SHARED_COPY]
+        };
+        let info = nth(&split(line, b'\t'), 8).to_vec();
+        let clean = info_without(&info, old);
+        let line = &if clean == info {
+            line.clone()
+        } else {
+            set_column(line, 8, &clean)
+        };
         let f = split(line, b'\t');
         let info = nth(&f, 8);
         let tagged = |tag: &[u8], names: &[u8], shared: bool| {
@@ -1028,5 +1044,38 @@ mod tests {
         assert!(!mixed[0].starts_with("unphased: "), "{mixed:?}");
         assert!(mixed[1].starts_with("unphased: "), "{mixed:?}");
         assert!(mixed[2].starts_with("unphased: "), "{mixed:?}");
+    }
+
+    /// A hits file that already has tags gets them anew: a wider window can
+    /// name a pair that shares no copy, so the old flag must go. The flag of
+    /// a combined record is its own, from the join, and stays.
+    #[test]
+    fn a_second_tag_pass_replaces_the_marks_of_the_first() {
+        let hit =
+            |pos: u32, gt: &str| format!("c\t{pos}\t.\tA\tG\t.\tPASS\tGENEINFO=H:1\tGT\t{gt}");
+        let run = |text: &str, window: u64| {
+            let mut out = Vec::new();
+            tag(text.as_bytes(), window, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let recs = [hit(300, "1/1"), hit(303, "0/1"), hit(320, "0/1")];
+        let raw = vcf("S", &[&recs[0], &recs[1], &recs[2]]);
+        let near = run(&raw, WINDOW);
+        assert_eq!(near.matches(";PGP_SHARED_COPY\t").count(), 2, "{near}");
+        let wide = run(&raw, 50);
+        // Only the hom alt still shares a copy in every pair it is in.
+        assert_eq!(wide.matches("PGP_SHARED_COPY").count(), 1, "{wide}");
+        assert_eq!(run(&near, 50), wide);
+        // A narrower window takes the tags off again.
+        assert_eq!(run(&wide, WINDOW), near);
+        assert_eq!(run(&near, 1), raw);
+
+        let joined = "c\t300\t.\tAAAA\tGAAG\t.\tPASS\tPGP_JOINED_FROM=c:300:A:G|c:303:A:G;PGP_SHARED_COPY;GENEINFO=H:1\tGT\t0/1";
+        let once = run(&vcf("S", &[&recs[0], joined, &recs[1]]), WINDOW);
+        assert_eq!(records(&once)[1], joined);
+        assert_eq!(once.matches("PGP_SHARED_COPY").count(), 3, "{once}");
+        assert_eq!(run(&once, WINDOW), once);
+        let apart = once.replace("|c:303:A:G;PGP_SHARED_COPY", "|c:303:A:G");
+        assert_eq!(run(&apart, WINDOW).matches("PGP_SHARED_COPY").count(), 0);
     }
 }

@@ -3238,12 +3238,14 @@ fn a_chip_vcf_is_assay_type_chip() {
 #[test]
 fn a_chip_run_lists_its_probed_sites() {
     const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
-        #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        ##OwnGenome_chip_conversion=a1B2c3 raw/SYN-01_raw.txt\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    const SITES: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-sites\n\
+        ##OwnGenome_chip_conversion=a1B2c3 raw/SYN-01_raw.txt\n#CHROM\n";
     let sites = format!("vcf/{SAMPLE}_chip_sites.vcf.gz");
     let with_sites = |name: &str, sections: &str, vcf: &str| {
         let dir = folder(name, sections);
         std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), vcf).unwrap();
-        std::fs::write(dir.join(&sites), b"sites").unwrap();
+        std::fs::write(dir.join(&sites), SITES).unwrap();
         std::fs::write(dir.join(format!("{sites}.tbi")), b"sites index").unwrap();
         dir
     };
@@ -3259,15 +3261,36 @@ fn a_chip_run_lists_its_probed_sites() {
     assert_eq!(chip_rule_errors(&b.doc), Vec::<String>::new());
     let f = &arr(&b.doc, "files")[1];
     assert_eq!(st(f, &["path"]), sites);
-    assert_eq!(st(f, &["sha256"]), sha256_hex(b"sites"));
+    assert_eq!(st(f, &["sha256"]), sha256_hex(SITES.as_bytes()));
     assert_eq!(st(f, &["index_path"]), format!("{sites}.tbi"));
     assert_eq!(st(f, &["index_sha256"]), sha256_hex(b"sites index"));
-    assert_eq!(get(f, &["bytes"]), Some(&Value::Int(5)));
+    assert_eq!(get(f, &["bytes"]), Some(&Value::Int(SITES.len() as i128)));
     let schema_text =
         std::fs::read_to_string(repo().join("assets/ownhealth/genome-facts.v1.json")).unwrap();
     let schema = json::loads(&schema_text).unwrap();
     let errors = og_dev::schema::validate(&schema, &b.doc).unwrap();
     assert!(errors.is_empty(), "{errors:?}");
+    // A list of another conversion than the calls, or calls or a list without
+    // the converter's record: nothing shows that the two belong together.
+    let record = "##OwnGenome_chip_conversion=a1B2c3 raw/SYN-01_raw.txt\n";
+    for (calls, list) in [
+        (CHIP.to_owned(), SITES.replace("a1B2c3", "d4E5f6")),
+        (CHIP.replace(record, ""), SITES.to_owned()),
+        (CHIP.to_owned(), SITES.replace(record, "")),
+        (CHIP.replace(record, ""), SITES.replace(record, "")),
+    ] {
+        std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), calls).unwrap();
+        std::fs::write(dir.join(&sites), list).unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+        assert_eq!(roles(&b), ["calls_vcf"]);
+        assert!(
+            b.warnings.iter().any(|w| w.contains("same conversion")),
+            "{:?}",
+            b.warnings
+        );
+    }
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
+    std::fs::write(dir.join(&sites), SITES).unwrap();
     // OwnHealth refuses a site list without its index, so it is not listed.
     std::fs::remove_file(dir.join(format!("{sites}.tbi"))).unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
@@ -4372,8 +4395,77 @@ fn a_male_s_haploid_x_call_exports_as_hemizygous() {
             r#","sex_check":{"state":"ok","data":{"inferred_sex":"male","cn_chrX":"2","cn_chrY":"1","karyotype":"47,XXY"}}"#,
             &hits
         ),
-        [hom.clone(), het, hom]
+        [hom.clone(), het.clone(), hom.clone()]
     );
+    // Step 16 on a whole genome that fits neither sex blocks it, also where no
+    // karyotype has a name (chrX 1.5). A slice says nothing, nor does an
+    // `unknown` of a summary from before `assessed`. 47,XYY stays blocked by
+    // its karyotype, and a low chrY is a man's.
+    let hemi = ("hemi".to_owned(), "1".to_owned());
+    for (name, data, first) in [
+        (
+            "x15",
+            r#""inferred_sex":"unknown","assessed":true,"karyotype":null"#,
+            &hom,
+        ),
+        (
+            "x0",
+            r#""inferred_sex":"unknown","assessed":true,"karyotype":"45,X""#,
+            &hom,
+        ),
+        (
+            "xxy",
+            r#""inferred_sex":"unknown","assessed":true,"karyotype":"47,XXY""#,
+            &hom,
+        ),
+        (
+            "xyy",
+            r#""inferred_sex":"male","assessed":true,"karyotype":"47,XYY""#,
+            &hom,
+        ),
+        (
+            "less-y",
+            r#""inferred_sex":"male","assessed":true,"karyotype":null"#,
+            &hemi,
+        ),
+        (
+            "two-x-no-y-number",
+            r#""inferred_sex":"unknown","assessed":false,"cn_chrX":"2.0","cn_chrY":"","karyotype":null"#,
+            &hom,
+        ),
+        (
+            "slice-one-x",
+            r#""inferred_sex":"unknown","assessed":false,"cn_chrX":"1.0","cn_chrY":"1.0","karyotype":null"#,
+            &hemi,
+        ),
+        (
+            "slice-no-number",
+            r#""inferred_sex":"unknown","assessed":false,"cn_chrX":"","cn_chrY":"","karyotype":null"#,
+            &hemi,
+        ),
+        (
+            "older-two-x",
+            r#""inferred_sex":"unknown","cn_chrX":"2.0","karyotype":null"#,
+            &hemi,
+        ),
+        (
+            "slice",
+            r#""inferred_sex":"unknown","assessed":false,"karyotype":null"#,
+            &hemi,
+        ),
+        (
+            "older",
+            r#""inferred_sex":"unknown","karyotype":null"#,
+            &hemi,
+        ),
+    ] {
+        let extra = format!(r#","sex_check":{{"state":"ok","data":{{{data}}}}}"#);
+        assert_eq!(
+            x_calls(&format!("hemi-call-{name}"), "male", &extra, &hits),
+            [first.clone(), het.clone(), hom.clone()],
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -6540,6 +6632,8 @@ struct Sv {
     exact: &'static str,
     projected: &'static str,
     aside: &'static str,
+    /// What step 05 names in `Disrupted_genes`.
+    disrupted: &'static str,
 }
 
 /// A class 5 heterozygous deletion that the report's rule accepts.
@@ -6555,6 +6649,7 @@ fn del(gene: &'static str, chrom: &'static str, start: u64, end: u64) -> Sv {
         exact: "no",
         projected: "no",
         aside: "",
+        disrupted: gene,
     }
 }
 
@@ -6566,8 +6661,8 @@ fn sv_table(rows: &[Sv]) -> String {
     rows.iter().enumerate().fold(SV_HEAD.to_owned(), |t, (i, r)| {
         let (c, a, b) = r.at;
         t + &format!(
-            "V{i}\t{c}\t{a}\t{b}\t{}\t{}\tmanta\t{g}\tno\t\tno\t{}\t{}\t{}\t{g}\t\t{}\t{}\t{}\tGT\t{}\tfull\n",
-            r.kind, r.class, r.class, r.aside, r.filter, r.common, r.exact, r.projected, r.gt,
+            "V{i}\t{c}\t{a}\t{b}\t{}\t{}\tmanta\t{g}\tno\t\tno\t{}\t{}\t{}\t{}\t\t{}\t{}\t{}\tGT\t{}\tfull\n",
+            r.kind, r.class, r.class, r.aside, r.filter, r.disrupted, r.common, r.exact, r.projected, r.gt,
             g = r.gene,
         )
     })
@@ -7055,6 +7150,38 @@ fn a_call_that_is_no_finding_is_left_out_by_name() {
     }
 }
 
+/// Step 05 names no disrupted gene when both ends lie outside the gene. A
+/// call that is no deletion is left out by name there too; a deletion that
+/// takes no coding base of the gene still says nothing.
+#[test]
+fn a_call_around_a_whole_gene_is_left_out_by_name() {
+    let around = |kind| Sv {
+        kind,
+        disrupted: "",
+        ..del("PMP22;SMN1;NOT_LISTED", "17", 14_190_000, 15_520_000)
+    };
+    for kind in ["DUP", "INV", "INS", "BND", "DEL"] {
+        let b = sv_run(
+            &format!("sv-whole-{kind}"),
+            &but(&[(ANNOTSV, sv_table(&[around(kind)]))]),
+        );
+        assert!(structural(&b).is_empty(), "{kind}");
+        let (state, reason, note) = covered(&b, "PMP22");
+        if kind == "DEL" {
+            assert_eq!(state, "assessed", "{note}");
+            continue;
+        }
+        assert_eq!((state, reason), ("partial", "sv_not_callable"), "{kind}");
+        assert!(
+            note.contains(&format!("class 5 {kind} PMP22 17:14190000-15520000"))
+                && note.contains("not established"),
+            "{kind}: {note}"
+        );
+        assert_eq!(covered(&b, "SMN1").0, "assessed", "{kind}: counted apart");
+        assert_eq!(b.warnings.iter().filter(|w| w.contains(kind)).count(), 1);
+    }
+}
+
 /// No copy has it, it is common at the same breakpoints, or step 05 set it
 /// aside: nothing to say of the gene.
 #[test]
@@ -7416,6 +7543,40 @@ fn the_secondary_findings_opt_out_holds_for_structural_findings() {
     assert!(coverage(&b, "LDLR").is_empty());
 }
 
+/// A gain is no finding of the file, so its genes are left out by name.
+#[test]
+fn a_gain_of_copies_is_left_out_by_name() {
+    let rows = intervals(&[
+        "CFTR_dele2_3\tCFTRdele2,3\tchr7\t117498312\t117519392\tcalled\t3\t2\tduplication\t3.02\t.\n",
+        "17p12\t17p12 region\tchr17\t14194598\t15567589\tcalled\t3\t2\tduplication\t2.98\t.\n",
+        "HBB_exon3_del\tHBB deletion of exon 3\tchr11\t5225254\t5225875\tcalled\t2\t2\tno change\t1.99\t.\n",
+    ]);
+    let cyp = CYP_NONE.replace("copies\t2", "copies\t3");
+    let hba = HBA_4.replace('4', "5");
+    let b = sv_run(
+        "sv-gain",
+        &but(&[(INTERVALS, rows), (CYP, cyp), (HBA, hba)]),
+    );
+    assert!(structural(&b).is_empty());
+    for (gene, call) in [
+        ("CFTR", "a gain of read depth over CFTRdele2,3"),
+        ("PMP22", "a gain of read depth over 17p12 region"),
+        ("CYP21A2", "a count of 3 CYP21A2 copies"),
+        ("HBA1", "a count of 5 alpha-globin genes"),
+        ("HBA2", "a count of 5 alpha-globin genes"),
+    ] {
+        let (state, reason, note) = covered(&b, gene);
+        assert_eq!(
+            (state, reason),
+            ("partial", "sv_not_callable"),
+            "{gene}: {note}"
+        );
+        assert!(note.contains(call), "{gene}: {note}");
+        assert!(b.warnings.iter().any(|w| w.contains(call)), "{gene}");
+    }
+    assert_eq!(covered(&b, "HBB").0, "assessed", "no change");
+}
+
 /// The whole `summary` with `file` of `section` marked as an earlier run's.
 fn with_earlier_file(summary: String, section: &str, file: &str) -> String {
     let mut v = json::loads(&summary).unwrap();
@@ -7466,6 +7627,37 @@ fn structural_results_of_an_earlier_run_do_not_clear_a_gene() {
         assert!(note.contains("earlier run"), "{name}: {note}");
         assert_eq!(covered(&b, current).0, "assessed", "{name}: control");
     }
+}
+
+/// A count of an earlier run neither confirms nor contradicts this run's.
+#[test]
+fn an_older_smn1_count_is_not_matched_with_a_current_one() {
+    let run = |name: &str, long: &str, old: &[(&str, &str)]| {
+        let files = but(&[(SMN, smn_table("1", "PASS")), (PARAPHASE, paraphase(long))]);
+        sv_run_with(name, &full_sections(), &files, |s| {
+            old.iter()
+                .fold(s, |s, (sec, f)| with_earlier_file(s, sec, f))
+        })
+    };
+    let (short, long) = (("parascopy", SMN), ("paralogs", PARAPHASE));
+    for (name, other, old, step, unused) in [
+        ("long-old", "1", long, "35", "Paraphase's count"),
+        ("long-old-differs", "2", long, "35", "Paraphase's count"),
+        ("short-old", "1", short, "35b", "Parascopy's count"),
+    ] {
+        let b = run(&format!("sv-smn-{name}"), other, &[old]);
+        let f = only(&b);
+        assert_eq!(st(f, &["confidence", "level"]), "medium", "{name}");
+        assert_eq!(st(f, &["origin", "step"]), step, "{name}");
+        let (state, _, note) = covered(&b, "SMN1");
+        assert_eq!(state, "assessed", "{name}: {note}");
+        assert!(note.contains(unused), "{name}: {note}");
+        assert_eq!(note.matches("earlier run").count(), 1, "{name}: {note}");
+    }
+    let b = run("sv-smn-both-old", "1", &[short, long]);
+    let (state, reason, note) = covered(&b, "SMN1");
+    assert_eq!((state, reason), ("partial", "sv_not_callable"));
+    assert_eq!(note.matches("earlier run").count(), 1, "{note}");
 }
 
 /// An OwnHealth older than `structural_facts` skips the list, so the gene's

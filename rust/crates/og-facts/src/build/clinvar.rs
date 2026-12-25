@@ -51,8 +51,11 @@ pub(super) fn inheritance(t: &str) -> Option<&'static str> {
 /// True when the sample is male by every source that names a sex (the
 /// declared sex, step 16's and step 33's inferred sex), at least one does,
 /// and neither names a sex-chromosome aneuploidy (`karyotype`, null for
-/// 46,XX and 46,XY). A disagreement or an XXY reading leaves calls as the
-/// caller wrote them.
+/// 46,XX and 46,XY). A disagreement, an XXY reading, or a whole genome whose
+/// copy numbers fit neither sex (step 16: `assessed`, and `unknown`) leaves
+/// calls as the caller wrote them. An `unknown` that was not assessed says
+/// nothing, unless its chrX number is over one copy: that genome may have two
+/// X and only lack a chrY number. A summary without `assessed` says nothing.
 pub(super) fn male_by_every_source(summary: &Value) -> bool {
     let mut sexes = vec![text(summary, &["run", "declared_sex"])];
     for name in ["sex_check", "sample_qc"] {
@@ -60,7 +63,20 @@ pub(super) fn male_by_every_source(summary: &Value) -> bool {
             if !matches!(get(d, &["karyotype"]), None | Some(Value::Null)) {
                 return false;
             }
-            sexes.push(text(d, &["inferred_sex"]));
+            let sex = text(d, &["inferred_sex"]);
+            if sex == Some("unknown") && get(d, &["assessed"]) == Some(&Value::Bool(true)) {
+                return false;
+            }
+            // One copy and the 0.3 tolerance of step 16.
+            let over_one_x = || {
+                text(d, &["cn_chrX"])
+                    .and_then(|x| x.trim().parse::<f64>().ok())
+                    .is_some_and(|x| x > 1.3)
+            };
+            if get(d, &["assessed"]) == Some(&Value::Bool(false)) && over_one_x() {
+                return false;
+            }
+            sexes.push(sex);
         }
     }
     let known: Vec<&str> = sexes

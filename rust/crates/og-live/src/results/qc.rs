@@ -16,6 +16,14 @@ fn indexcov_sex_differs(summary: &Summary) -> bool {
         && inferred != declared
 }
 
+/// Whether indexcov read neither sex from a whole genome (45,X, 47,XXY, a
+/// mixed sample), whether or not a sex was declared. Step 33's `ok` does not settle this:
+/// it says which sex fits best, not why the copy numbers fit none. A BAM that
+/// is no whole genome, and a summary without `assessed`, give false.
+fn indexcov_fits_neither(summary: &Summary) -> Read<bool> {
+    Ok(qc::sex_fits_neither(&summary.section("sex_check"))?.is_some())
+}
+
 /// Whether step 33's `ok` sex check resolves an indexcov disagreement: a pass
 /// from chrY depth only (when chrX could not tell) leaves indexcov's mismatch
 /// unresolved.
@@ -58,7 +66,15 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             let inferred = val(sex.data, "inferred_sex");
             if truthy(inferred) {
-                out.fact("Inferred sex (indexcov)", cell(inferred));
+                let said = cell(inferred);
+                let said = if let Some(why) = qc::sex_not_assessed(&sex)? {
+                    format!("{said}. Not checked: {why}")
+                } else if let Some(why) = qc::sex_fits_neither(&sex)? {
+                    format!("{said}: {why}")
+                } else {
+                    said
+                };
+                out.fact("Inferred sex (indexcov)", said);
             }
             let run = summary.get("run").unwrap_or(&Value::Null);
             out.fact(
@@ -113,8 +129,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     || possible.is_some();
             }
             out.lines = qc::karyotype_lines(summary)?;
-            out.attention |=
-                !out.lines.is_empty() || indexcov_sex_differs(summary) || low_depth.is_some();
+            out.attention |= !out.lines.is_empty()
+                || indexcov_sex_differs(summary)
+                || indexcov_fits_neither(summary)?
+                || low_depth.is_some();
             if !out.lines.is_empty() {
                 // As both reports: what the name rests on, and to confirm it,
                 // beside the line. The card leaves out a line that repeats a
@@ -277,6 +295,20 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             .evidence("Declared", val(run, "declared_sex"))
             .evidence("From the reads (indexcov)", val(summary.section("sex_check").data, "inferred_sex"))
             .plan(SEX_MISMATCH_PLAN));
+    } else {
+        add_row(found, "qc", Level::Trust, || {
+            if !indexcov_fits_neither(summary)? {
+                return Ok(None);
+            }
+            let run = summary.get("run").unwrap_or(&Value::Null);
+            let sex = summary.section("sex_check").data;
+            Ok(Some(Finding::new(Level::Trust, "qc", &["sex"], "The sex chromosomes fit neither male nor female",
+                "The chrX and chrY copy numbers fit neither one chrX and one chrY nor two chrX and no chrY: a real sex-chromosome difference such as 45,X or 47,XXY, a mixed sample, or a swapped one.")
+                .evidence("Declared", val(run, "declared_sex"))
+                .evidence("chrX copy number (indexcov)", val(sex, "cn_chrX"))
+                .evidence("chrY copy number (indexcov)", val(sex, "cn_chrY"))
+                .plan(SEX_MISMATCH_PLAN)))
+        });
     }
     if string(d, "contamination") == "warn" {
         add_row(found, "qc", Level::Review, || {
@@ -561,6 +593,67 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         .unwrap();
         assert!(!card("qc", &summary).unwrap().attention);
         assert_eq!(count(&summary), 0);
+    }
+
+    /// A whole genome that fits neither sex is a finding, whatever step 33 or
+    /// the declared sex says. A slice is not, and its card says why.
+    #[test]
+    fn an_assessed_unknown_sex_is_a_finding_and_a_slice_is_not() {
+        const NEITHER: &str = "The sex chromosomes fit neither male nor female";
+        let of = |sex: &str, rest: &str, declared: &str, somalier: &str| {
+            Summary::parse(&format!(
+                r#"{{"run":{{"declared_sex":{declared}}},"sections":{{
+                    "sex_check":{{"state":"ok","data":{{"inferred_sex":"{sex}"{rest}}}}},
+                    "sample_qc":{{"state":"ok","data":{{"sex_check":"{somalier}","inferred_sex":"male","contamination":"ok"}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let yes = r#","assessed":true,"reason":"fits neither","cn_chrX":"1.50","cn_chrY":"0.00""#;
+        let no = r#","assessed":false,"reason":"the BAM is not a whole genome""#;
+        let sex_titles = |summary: &Summary| -> Vec<String> {
+            titles(summary)
+                .into_iter()
+                .map(|(_, t)| t)
+                .filter(|t| t == NEITHER || t == "Declared and measured sex differ")
+                .collect()
+        };
+        for (declared, somalier) in [
+            (r#""female""#, "not_checked"),
+            (r#""male""#, "ok"),
+            ("null", "not_checked"),
+        ] {
+            let summary = of("unknown", yes, declared, somalier);
+            assert!(card("qc", &summary).unwrap().attention, "{declared}");
+            assert_eq!(sex_titles(&summary), [NEITHER], "{declared} {somalier}");
+        }
+        // Step 33's own mismatch is the one finding.
+        assert_eq!(
+            sex_titles(&of("unknown", yes, r#""female""#, "mismatch")),
+            ["Declared and measured sex differ"]
+        );
+        // A slice, an older summary, and a man.
+        let slice = of("unknown", no, r#""female""#, "not_checked");
+        assert!(!card("qc", &slice).unwrap().attention);
+        assert!(sex_titles(&slice).is_empty());
+        for (sex, rest) in [("unknown", no), ("unknown", ""), ("male", yes)] {
+            let summary = of(sex, rest, r#""male""#, "ok");
+            assert!(!card("qc", &summary).unwrap().attention, "{sex} {rest}");
+            assert!(sex_titles(&summary).is_empty(), "{sex} {rest}");
+        }
+        for (rest, want) in [
+            (yes, "unknown: fits neither"),
+            (no, "unknown. Not checked: the BAM is not a whole genome"),
+            ("", "unknown"),
+        ] {
+            let shown = card("qc", &of("unknown", rest, "null", "ok")).unwrap();
+            assert!(
+                shown
+                    .facts
+                    .contains(&strings(["Inferred sex (indexcov)", want])),
+                "{want}: {:?}",
+                shown.facts
+            );
+        }
     }
 
     #[test]

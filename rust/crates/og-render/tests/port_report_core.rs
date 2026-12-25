@@ -722,6 +722,68 @@ fn a_reduced_chry_is_said_in_both_reports() {
     }
 }
 
+/// Step 16's `unknown` has two meanings. A whole genome that fits neither sex
+/// does not match the declared one; a slice was not checked and is no
+/// mismatch. A summary from before `assessed` reads as it did.
+#[test]
+fn an_unknown_sex_is_a_mismatch_only_when_it_was_assessed() {
+    const WHY: &str = "the copy numbers fit neither one chrX and one chrY nor two chrX and no chrY, as in 45,X, 47,XXY or a mixed sample";
+    const SLICE: &str = "the BAM is not a whole genome: 905 autosome bins of 16 kb hold reads";
+    const CLASH: &str = "Declared sex: male  ** DOES NOT MATCH the inferred sex **";
+    let badge = |colour: &str, sex: &str| {
+        format!(
+            "Inferred sex (indexcov)</span><span class=\"value\"><span class=\"badge badge-{colour}\">{sex}<"
+        )
+    };
+    let of = |sex: &str, rest: &str| {
+        let json = summary("", &base_manifest(), "").replacen(
+            r#""data": {"inferred_sex": "male"}"#,
+            &format!(r#""data": {{"inferred_sex": "{sex}"{rest}}}"#),
+            1,
+        );
+        render_both(&json)
+    };
+    let field =
+        |assessed: bool, why: &str| format!(r#", "assessed": {assessed}, "reason": "{why}""#);
+
+    for more in [
+        r#", "karyotype": "45,X""#,
+        r#", "karyotype": "47,XXY""#,
+        r#", "karyotype": null, "cn_chrX": "1.50""#,
+    ] {
+        let (txt, html) = of("unknown", &(field(true, WHY) + more));
+        assert!(txt.contains(CLASH), "{txt}");
+        assert!(txt.contains(&format!("    why: {WHY}")), "{txt}");
+        assert!(html.contains(&badge("red", "unknown")));
+        assert!(html.contains("Why the sex is unknown (indexcov)"));
+    }
+    let (txt, html) = of("unknown", &field(false, SLICE));
+    assert!(!txt.contains("DOES NOT MATCH"), "{txt}");
+    assert!(txt.contains(&format!("    not checked: {SLICE}")), "{txt}");
+    assert!(html.contains(&badge("gray", "unknown")));
+    assert!(html.contains("Sex not checked (indexcov)"));
+
+    // A man, with 47,XYY and a low chrY among them, and an older summary.
+    for rest in [
+        field(true, "one chrX and one chrY"),
+        field(true, "one chrX and about two chrY") + r#", "karyotype": "47,XYY", "chry_two": true"#,
+        field(true, "one chrX and less than one chrY") + r#", "chry_reduced": true"#,
+        String::new(),
+    ] {
+        let (txt, html) = of("male", &rest);
+        assert!(!txt.contains("DOES NOT MATCH"), "{txt}");
+        assert!(!txt.contains("    why: ") && !txt.contains("    not checked: "));
+        assert!(html.contains(&badge("green", "male")));
+    }
+    for sex in ["female", "unknown"] {
+        let (txt, html) = of(sex, "");
+        assert!(txt.contains(CLASH), "{sex}: {txt}");
+        assert!(!txt.contains("    why: "), "{sex}: {txt}");
+        assert!(html.contains(&badge("red", sex)));
+        assert!(!html.contains("Why the sex is unknown"));
+    }
+}
+
 /// Two chrY: the karyotype line and the note name the same thing, 47,XYY.
 #[test]
 fn two_chry_are_said_in_both_reports() {

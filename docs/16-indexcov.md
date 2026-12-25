@@ -48,7 +48,14 @@ goleft writes the copy numbers to `indexcov-indexcov.ped`, whose columns are `#f
 
 Each number must lie within 0.3 of the whole number. A chrY between 0.3 and 0.7 beside one chrX is still male: with age, some blood cells of many men lose the Y. A 45,X/46,XY mosaic gives the same numbers and is not excluded. The reports say so in the quality section, and [step 33](33-sample-qc.md) measures the loss. One chrX and about two chrY fit 47,XYY, and only a karyotype can confirm it. That is male too, so the steps that use the sex go on, and the reports say so. A chrY between 1.3 and 1.7 fits neither one copy nor two, and is `unknown`. goleft's own `sex` column is not used: it is CNchrX rounded, so it calls a 45,X sample male and a 47,XXY sample female.
 
-The copy numbers count only for a whole genome with even coverage: at least 100,000 autosome bins of 16 kb with reads, and no more bins off the median depth (`bins.out`) than on it (`bins.in`). A slice, a panel or an exome does not pass, and a very shallow genome may not. Its sex is `unknown` too.
+The copy numbers count only for a whole genome with even coverage: at least 100,000 autosome bins of 16 kb with reads, and no more bins off the median depth (`bins.out`) than on it (`bins.in`). A slice, a panel or an exome does not pass, and a very shallow genome may not. Its sex is `unknown` too, and the `assessed` column of `<sample>_sex_check.tsv` says `no`.
+
+Everything after this step reads the same sex: both reports, the live page and its map, the couple screen, the lookup, the repeats on chrX and the OwnHealth export. They keep the two kinds of `unknown` apart:
+
+- **Assessed, and neither sex** (45,X, 47,XXY, a chrX number between 1 and 2): a finding. The reports show it as a mismatch with the declared sex, chrX repeats are not graded unless the named karyotype has as many X chromosomes as step 9 was told, X-linked couple results stay unresolved, and no call is exported as hemizygous. The declared sex or step 33's sex does not replace it.
+- **Not assessed:** no information about the sex. The reports say "not checked" with the reason and show no mismatch, and no karyotype is named from these numbers. One exception: a whole genome with no chrY number still gives its chrX copy number to the chrX repeats. A chrX number above 1.3 also still stops the hemizygous export. The lookup and the map go on to step 33's or the declared sex.
+
+A `summary.json` from before this field was there still reads as it did. Run `og summary collect` again to give it the new sex.
 
 The script prints the raw row, CNchrX, CNchrY, the inferred sex and the reason, and then compares the sex with the one you declared:
 

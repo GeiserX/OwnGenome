@@ -73,9 +73,9 @@ refuse_unknown "Give the chip data a sample name of its own, for example ${SAMPL
 mkdir -p "$RAW_DIR" "$VCF_DIR"
 # The working files in raw/ are written in place. One that is a link would send
 # the output to the file behind it, so it moves away first.
-for f in tsv2vcf.tsv tsv2vcf.log unsupported_indels.tsv indel_sites.tsv chrM_blocks.tsv \
+for f in tsv2vcf.tsv{,.snv,.rcrs,.ploidy,.sorted,.dedup} tsv2vcf.log unsupported_indels.tsv indel_sites.tsv{,.rcrs} chrM_blocks.tsv \
   sites_{hg19,lifted,grch38}.tsv sites.log sites_{hg19,lifted,rejected}.vcf.gz {hg19,hg19_chr,hg19_nuclear,chrM_unlifted,chrM,merged}.vcf.gz \
-  {lifted,liftover_rejected,homref_copies,homref_rescued,homref_unrescued}.vcf.gz {hg19_chr,chrM,lifted,homref_rescued}.vcf.gz.tbi; do
+  {lifted,liftover_rejected,homref_copies,homref_rescued,homref_unrescued}.vcf.gz {hg19_chr,chrM,lifted,homref_rescued,sites_lifted}.vcf.gz.tbi; do
   [ ! -L "${RAW_DIR}/${SAMPLE}_${f}" ] || set_previous_aside "${RAW_DIR}/${SAMPLE}_${f}"
 done
 
@@ -696,7 +696,7 @@ liftover homref_copies homref_rescued homref_unrescued
 # for every probe so the mixed output does not hide chrM from PASS-only screens.
 # shellcheck disable=SC2016 # The container shell expands the four paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
-  bash -o pipefail -c '
+  bash -eo pipefail -c '
     for f in "$1" "$2" "$3"; do bcftools index -f -t "$f"; done
     bcftools concat -a "$1" "$2" "$3" -Oz -o "$4"
   ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
@@ -714,9 +714,11 @@ echo ""
 echo "--- Listing every probed position on GRCh38 ---"
 SITES_LOG="${RAW_DIR}/${SAMPLE}_sites.log"
 # sites_run ARGS...: a run_in call whose messages are shown only when it fails.
+# bash -e: a command that fails ends the script, so a part of the list is never
+# taken for all of it.
 sites_run() {
   local rc=0
-  run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bash -o pipefail -c "$@" 2> "$SITES_LOG" || rc=$?
+  run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bash -eo pipefail -c "$@" 2> "$SITES_LOG" || rc=$?
   [ "$rc" -eq 0 ] || cat "$SITES_LOG" >&2
   return "$rc"
 }
@@ -743,22 +745,26 @@ sites_run '
 NEW_DIR=$(mktemp -d "${VCF_DIR}/.chip-to-vcf.XXXXXX")
 trap 'rm -rf "$NEW_DIR"' EXIT
 NEW_VCF="${NEW_DIR}/${SAMPLE}.vcf.gz"
-# shellcheck disable=SC2016 # The container shell expands the two paths.
+# The calls and the site list carry the same line: an id of this conversion and
+# the vendor file it read. og facts names the raw file from it, and lists the
+# site list only beside calls with the same line.
+RECORD="##OwnGenome_chip_conversion=${NEW_DIR##*.} raw/${BUILD_FILE##*/}"
+# shellcheck disable=SC2016 # The container shell expands the arguments.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '
-    bcftools annotate -x FILTER --header-line "##source=OwnGenome-chip-to-vcf" -Ou "$1" \
-      | bcftools sort -Oz -o "$2" -
-  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "$(cpath "$NEW_VCF")"
+    bcftools annotate -x FILTER --header-line "##source=OwnGenome-chip-to-vcf" --header-line "$2" -Ou "$1" \
+      | bcftools sort -Oz -o "$3" -
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz" "$RECORD" "$(cpath "$NEW_VCF")"
 # The list holds positions only: no genotype column.
 NEW_SITES="${NEW_DIR}/${SAMPLE}_chip_sites.vcf.gz"
 # shellcheck disable=SC2016 # The container shell expands the arguments.
 sites_run '
     bcftools convert --tsv2vcf "$1" -f "$2" -s "$3" -c ID,CHROM,POS,AA -Ou \
       | bcftools view -G -Ou \
-      | bcftools annotate --header-line "##source=OwnGenome-chip-sites" -Ou \
-      | bcftools sort -Oz -o "$4" -
-    bcftools index -t -f "$4"
-  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_sites_grch38.tsv" "$REF_FASTA_C" "$SAMPLE" "$(cpath "$NEW_SITES")"
+      | bcftools annotate --header-line "##source=OwnGenome-chip-sites" --header-line "$4" -Ou \
+      | bcftools sort -Oz -o "$5" -
+    bcftools index -t -f "$5"
+  ' _ "/genome/${SAMPLE}/raw/${SAMPLE}_sites_grch38.tsv" "$REF_FASTA_C" "$SAMPLE" "$RECORD" "$(cpath "$NEW_SITES")"
 MT_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
   bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" | wc -l | tr -d ' ')
 

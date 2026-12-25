@@ -314,7 +314,10 @@ fn cdna_line(h: &Value) -> Option<String> {
 }
 
 /// The sample's inferred sex from `summary.json` (`sex_check` or `sample_qc`),
-/// when a passing or stale section records `"male"` or `"female"`.
+/// when a passing or stale section records `"male"` or `"female"`. An
+/// `"unknown"` step 16 assessed on a whole genome (45,X, 47,XXY) ends the
+/// search: step 33's word does not replace it. One it did not assess, or an
+/// older summary without `assessed`, leaves the word to step 33.
 pub fn inferred_sex(summary: Option<&Summary>) -> Option<&'static str> {
     let Ok(Value::Object(top)) = summary? else {
         return None;
@@ -342,6 +345,11 @@ pub fn inferred_sex(summary: Option<&Summary>) -> Option<&'static str> {
             }
             if sex.eq_ignore_ascii_case("female") {
                 return Some("female");
+            }
+            if sex.eq_ignore_ascii_case("unknown")
+                && matches!(data.get("assessed"), Some(Value::Bool(true)))
+            {
+                return None;
             }
         }
     }
@@ -514,6 +522,32 @@ mod tests {
 
     fn v(t: &str) -> Value {
         pycompat::json::loads(t).unwrap()
+    }
+
+    /// Step 33's sex stands in for step 16's only when step 16 read none: not
+    /// when its whole genome fits neither sex (45,X, 47,XXY, chrX 1.5).
+    #[test]
+    fn an_assessed_unknown_sex_is_not_replaced_by_step_33() {
+        let sex = |data: &str| {
+            inferred_sex(Some(&Ok(v(&format!(
+                r#"{{"sections":{{"sex_check":{{"state":"ok","data":{{{data}}}}},
+                    "sample_qc":{{"state":"ok","data":{{"inferred_sex":"male"}}}}}}}}"#
+            )))))
+        };
+        assert_eq!(sex(r#""inferred_sex":"unknown","assessed":true"#), None);
+        assert_eq!(
+            sex(r#""inferred_sex":"unknown","assessed":false"#),
+            Some("male")
+        );
+        assert_eq!(sex(r#""inferred_sex":"unknown""#), Some("male"));
+        assert_eq!(
+            sex(r#""inferred_sex":"male","assessed":true"#),
+            Some("male")
+        );
+        assert_eq!(
+            sex(r#""inferred_sex":"female","assessed":true"#),
+            Some("female")
+        );
     }
 
     /// A lookup reads summary.json itself: a repeat whose count is known to

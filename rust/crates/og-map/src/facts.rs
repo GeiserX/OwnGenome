@@ -2,8 +2,9 @@
 //! gets>}`, and the person's sex.
 //!
 //! - Sex: the sex step 16 (indexcov) infers, from `{run}/{run}_sex_check.tsv`,
-//!   when it is male or female; else the results body's `person.inferred_sex`,
-//!   then `person.declared_sex`; else unknown.
+//!   when it is male or female, or unknown from a whole genome (`assessed` is
+//!   yes: the copy numbers fit neither sex); else the results body's
+//!   `person.inferred_sex`, then `person.declared_sex`; else unknown.
 //! - Findings: `results.findings`, one object per finding, in the page's
 //!   order. Each keeps the fields the map places and labels it with.
 //! - The gated APOE result: the traits card keeps APOE behind its own
@@ -238,18 +239,22 @@ pub fn parse(bytes: &[u8]) -> Result<Facts, String> {
 }
 
 /// The sex in `{run}/{run}_sex_check.tsv` under `root`, when the file is
-/// there and says male or female. A missing or unreadable file, or another
-/// word, gives `None`, and the results body decides.
+/// there and says male or female, or unknown with `assessed` yes: that genome
+/// fits neither sex, and the declared one must not replace it. A missing or
+/// unreadable file, or an `unknown` that was not assessed, gives `None`, and
+/// the results body decides.
 pub fn sex_file(root: &Path, run: &str) -> Option<Sex> {
     let path = root.join(SEX_PATH.replace("{sample}", run));
     let mut lines = og_io::open(&path).ok()?.lines();
     let head = lines.next()?.ok()?;
-    let col = head
-        .split('\t')
-        .position(|h| h.trim_start_matches('#') == "inferred_sex")?;
     let row = lines.next()?.ok()?;
-    match Sex::from_word(row.split('\t').nth(col)?) {
-        Sex::Unknown => None,
+    let cell = |name: &str| {
+        head.split('\t')
+            .position(|h| h.trim_start_matches('#') == name)
+            .and_then(|col| row.split('\t').nth(col))
+    };
+    match Sex::from_word(cell("inferred_sex")?) {
+        Sex::Unknown if cell("assessed") != Some("yes") => None,
         known => Some(known),
     }
 }
@@ -277,6 +282,24 @@ mod tests {
         );
         assert!(p("[1]").is_err());
         assert!(p("{").is_err());
+    }
+
+    #[test]
+    fn the_sex_file_keeps_an_unknown_only_when_it_was_assessed() {
+        let root = std::env::temp_dir().join(format!("og-map-sex-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("S")).unwrap();
+        for (table, want) in [
+            ("inferred_sex\tassessed\nmale\tyes\n", Some(Sex::Male)),
+            ("inferred_sex\tassessed\nunknown\tyes\n", Some(Sex::Unknown)),
+            ("inferred_sex\tassessed\nunknown\tno\n", None),
+            // From before the column was there.
+            ("inferred_sex\nfemale\n", Some(Sex::Female)),
+            ("inferred_sex\nunknown\n", None),
+        ] {
+            std::fs::write(root.join("S/S_sex_check.tsv"), table).unwrap();
+            assert_eq!(sex_file(&root, "S"), want, "{table}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
