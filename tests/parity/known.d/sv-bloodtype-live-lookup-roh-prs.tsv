@@ -38,14 +38,14 @@ report-render	a-unreadable	a-unreadable.txt	ROH >= 5 MB threshold label matches 
 report-render	a-y-calls	a-y-calls.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	a-y-calls	a-y-calls.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	all	all.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
-report-render	all-bad	all-bad.html	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
-report-render	all-bad	all-bad.txt	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	all-bad	all-bad.html	a nonnumeric RG row makes the ROH section unreadable and adds it to the list of gaps
+report-render	all-bad	all-bad.txt	a nonnumeric RG row makes the ROH section unreadable and adds it to the list of gaps
 report-render	all-bad	stdout	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
 report-render	all-history	all-history.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	all-nf	all-nf.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	all-nf	all-nf.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
-report-render	c-bad1	c-bad1.html	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
-report-render	c-bad1	c-bad1.txt	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
+report-render	c-bad1	c-bad1.html	a nonnumeric RG row makes the ROH section unreadable and adds it to the list of gaps
+report-render	c-bad1	c-bad1.txt	a nonnumeric RG row makes the ROH section unreadable and adds it to the list of gaps
 report-render	c-bad1	stdout	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable in the rendered report on bad1/all-bad
 report-render	c-full	c-full.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	c-nf	c-nf.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
@@ -80,5 +80,9 @@ report-render	s-sv-mixed	s-sv-mixed.html	ROH >= 5 MB threshold label matches the
 report-render	s-sv-mixed	s-sv-mixed.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	s-sv-stale	s-sv-stale.html	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
 report-render	s-sv-stale	s-sv-stale.txt	ROH >= 5 MB threshold label matches the inclusive >= 5e6 bp filter
-summary-collect	all-bad	all-bad.json	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable instead of being skipped
+summary-collect	all-bad	all-bad.json	a nonnumeric RG row makes the ROH section unreadable and adds it to the list of gaps
 summary-collect	c-bad1	bad1.json	nonnumeric RG rows in S_roh.txt mark sections.roh unreadable instead of being skipped
+summary-collect	c-roh-bad-rg	exit	the collector can finish when the ROH section is unreadable
+summary-collect	c-roh-bad-rg	roh-bad-rg.json	a nonnumeric RG row makes the ROH section unreadable
+summary-collect	c-roh-bad-rg	stderr	an unreadable ROH section needs no error on the standard error stream
+summary-collect	c-roh-bad-rg	stdout	the collector names the saved summary with the unreadable ROH section

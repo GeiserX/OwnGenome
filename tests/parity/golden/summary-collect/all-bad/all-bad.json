@@ -757,6 +757,7 @@
   "Copy number (CNVpytor)",
   "SV consensus merge",
   "Structural variants, class 4 and 5 (AnnotSV) (unreadable)",
+  "Runs of homozygosity (unreadable)",
   "Mitochondrial haplogroup (unreadable)",
   "Y-chromosome haplogroup (Yleaf) (unreadable)",
   "Y placement on the pinned YFull tree (unreadable)",

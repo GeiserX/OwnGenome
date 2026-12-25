@@ -702,6 +702,7 @@ pub fn build_from(
     ctx.limit_older(first, &summary, |_| &["hla"]);
     let first = ctx.facts.len();
     prs_facts(&mut ctx, &summary);
+    let prs_emitted = ctx.facts.len() - first;
     ctx.limit_older(first, &summary, |_| &["prs"]);
     let first = ctx.facts.len();
     let apoe = apoe_fact(&mut ctx, &summary);
@@ -731,7 +732,9 @@ pub fn build_from(
     if let Some(why) = lpa {
         cover.push(locus(&summary, "lpa", "LPA", why));
     }
-    if section(&summary, "prs").is_none() {
+    if let Some(row) = prs::prs_not_assessed_coverage(&summary, prs_emitted) {
+        cover.push(row);
+    } else if section(&summary, "prs").is_none() {
         let (reason, note) = missing(&summary, "prs", "polygenic scores (step 25) did not run");
         cover.push(obj([
             ("scope", s("panel")),

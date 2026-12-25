@@ -163,5 +163,9 @@ rm -f "${P}_pileup.tsv" "${P}_f1r2.tar.gz" "${P}_orientation.tar.gz" "${P}_pileu
 echo ""
 echo "Possible CHIP calls, not a diagnosis (${P}.tsv):"
 awk -F'\t' 'NR > 1 && $13 == "chip" { printf "  %-8s %-10s VAF %-6s %s/%s reads  %s\n", $1, $7, $9, $10, $11, $15; n++ }
-  END { if (!n) print "  none" }' "${P}.tsv"
+  NR > 1 && $13 == "high_fraction_hotspot" { high++ }
+  END {
+    if (!n && !high) print "  none"
+    if (high) printf "  %d high-fraction hotspot%s for separate review. Origin unresolved. Excluded from the CHIP count.\n", high, (high == 1 ? "" : "s")
+  }' "${P}.tsv"
 echo "Not a diagnosis. docs/49-chip.md says what a call means and what to ask a haematologist."

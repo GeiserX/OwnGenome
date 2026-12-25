@@ -79,11 +79,8 @@ process SLIVAR_PRIORITIZE {
     RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
     # --- Filter 1: rare_high (PASS + HIGH impact + rare) ---
-    # HIGH on the gene's MANE Select transcript, else its canonical one, else
-    # (a gene with neither) its most severe one of any kind (PGP_IMPACT), as
-    # scripts/31 and step 23. Where the gene has a MANE Select or canonical
-    # transcript, a HIGH consequence only on another one (NMD, retained intron,
-    # non-coding) does not count.
+    # As in step 23, rank MANE Select and HIGH or MODERATE MANE Plus Clinical
+    # consequences together. The fallback is canonical, then any transcript.
     bcftools view -i "INFO/PGP_IMPACT=\\"HIGH\\" && \${RARE_FREQ}" ranked.vcf.gz -Oz -o ${meta.id}_rare_high.vcf.gz
     bcftools index -t ${meta.id}_rare_high.vcf.gz
 
@@ -213,7 +210,7 @@ process SLIVAR_PRIORITIZE {
     # --- Generate summary TSV with optional gnomAD constraint enrichment ---
     # The last six columns as scripts/31: the frequency fields VEP wrote ('.'
     # for one it did not), the tier, the ranked transcript set and the MANE
-    # Select consequence ('.' without a MANE transcript).
+    # consequence ('.' without a MANE transcript).
     EXTRA_FMT=""
     for f in MAX_AF gnomADe_AF gnomADg_AF; do
         if has_csq "\${f}"; then EXTRA_FMT="\${EXTRA_FMT}\\t%\${f}"; else EXTRA_FMT="\${EXTRA_FMT}\\t."; fi
@@ -224,7 +221,7 @@ process SLIVAR_PRIORITIZE {
             ${meta.id}_prioritized.vcf.gz \\
             -f "%CHROM\\t%POS\\t%REF\\t%ALT\\t%IMPACT\\t%SYMBOL\\t%Consequence\\t%Existing_variation[\\t%GT]\${EXTRA_FMT}\\t%INFO/PGP_FREQ\\t%INFO/PGP_TX\\t%INFO/PGP_CSQ\\n" \\
             -s worst -d \\
-            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$(NF - 1) != "MANE" {\$NF = "."} {print}'
+            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$(NF - 1) != "MANE" && \$(NF - 1) != "MANE_PLUS_CLINICAL" {\$NF = "."} {print}'
     } > ${meta.id}_variants_raw.tsv
 
     if [ "${has_constraint}" = "true" ]; then

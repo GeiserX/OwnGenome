@@ -1728,7 +1728,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     dp: row.dp,
                     ad,
                     floor: *floor,
-                    flagged: false,
+                    flagged: row.call_doubt.is_some(),
                     gt: gt.clone(),
                     disease: phenotype.map_or_else(Disease::default, |p| {
                         let mut disease = Disease::of(g, conditions, |c| p.matches(c));
@@ -2924,11 +2924,16 @@ mod tests {
     #[test]
     fn trans_truncating_mutyh_hits_with_other_condition_get_trans_witness() {
         for second in ["Colorectal_cancer", "Familial_adenomatous_polyposis_2"] {
-            trans_truncating_mutyh_pair(second);
+            trans_truncating_mutyh_pair(second, "PASS");
         }
     }
 
-    fn trans_truncating_mutyh_pair(second: &str) {
+    #[test]
+    fn a_filtered_call_cannot_complete_a_confirmed_trans_pair() {
+        trans_truncating_mutyh_pair("Colorectal_cancer", "LowGQ");
+    }
+
+    fn trans_truncating_mutyh_pair(second: &str, second_filter: &str) {
         let dir = crate::testutil::Dir::new("mutyh-trans-lof");
         let phase = dir.put(
             "phase.tsv",
@@ -2952,8 +2957,8 @@ mod tests {
                         ".".into(),
                         "PASS".into(),
                         format!("GENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN={named}"),
-                        "GT:GQ:DP:AD".into(),
-                        "0/1:60:35:17,18".into(),
+                        "GT:GQ:DP:AD:FT".into(),
+                        format!("0/1:60:35:17,18:{}", if k == &k2 { second_filter } else { "PASS" }),
                     ]
                 })
                 .to_vec(),
@@ -3009,6 +3014,11 @@ mod tests {
         let Some(Value::Array(rows)) = map.get("clinvar_hits") else {
             panic!("{summary:?}");
         };
+        if second_filter != "PASS" {
+            assert!(rows.is_empty(), "{summary:?}");
+            assert_eq!(genes_in(&summary, "not_reported"), ["MUTYH", "MUTYH"]);
+            return;
+        }
         assert_eq!(rows.len(), 2, "{second}: {summary:?}");
         for row in rows {
             assert_eq!(

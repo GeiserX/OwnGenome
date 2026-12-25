@@ -165,8 +165,7 @@ fn withheld_prs_note(prs: &Value) -> String {
 }
 
 /// Panel-scoped `not_assessed` coverage row for PRS when step 25 ran with all
-/// percentiles withheld (ready for integration into `build/mod.rs`).
-#[allow(dead_code)]
+/// percentiles withheld.
 pub(super) fn prs_not_assessed_coverage(summary: &Value, facts_emitted: usize) -> Option<Value> {
     let prs = section(summary, "prs")?;
     if facts_emitted > 0 {
