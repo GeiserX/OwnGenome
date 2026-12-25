@@ -2052,8 +2052,11 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     // The grades STRchive does not support are withheld above, per record.
     // The reports withhold them by locus name only in a summary without this.
     out.put("withheld_by_source", Value::Bool(true));
-    if strchive && !wrong_region {
-        out.put(repeat_holds::CORRECTED, Value::Bool(true));
+    if strchive {
+        out.put(repeat_holds::APPLIED, Value::Bool(true));
+        if !wrong_region {
+            out.put(repeat_holds::CORRECTED, Value::Bool(true));
+        }
     }
 
     Ok(Some((p, out.val())))
