@@ -22,6 +22,7 @@ pub use repeats::{catalog_entries, fragment_limited};
 pub mod roh;
 mod sv;
 mod tables;
+pub use tables::kiv2_estimated;
 mod traits;
 pub mod util;
 

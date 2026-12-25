@@ -1,0 +1,7 @@
+summary-collect	all	all.json	the owner status of a gene that only pypgx or the KIV-2 step reports is 'ran' only when that step gave a result; without one it is 'gave no call'
+summary-collect	all-history	all-history.json	the owner status of a gene that only pypgx or the KIV-2 step reports is 'ran' only when that step gave a result; without one it is 'gave no call'
+summary-collect	all-nf	all-nf.json	the owner status of a gene that only pypgx or the KIV-2 step reports is 'ran' only when that step gave a result; without one it is 'gave no call'
+report-render	all	all.txt	a gene whose own step gave no result is counted and listed with the genes that have no result, not with the called ones
+report-render	all-history	all-history.txt	a gene whose own step gave no result is counted and listed with the genes that have no result, not with the called ones
+report-render	all-nf	all-nf.html	a gene whose own step gave no result is counted and listed with the genes that have no result, not with the called ones
+report-render	all-nf	all-nf.txt	a gene whose own step gave no result is counted and listed with the genes that have no result, not with the called ones

@@ -20467,7 +20467,7 @@
       "gene": "UGT1A4",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "segdup",
        "segdup_exon"
@@ -20491,7 +20491,7 @@
       "gene": "UGT2B17",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "segdup",
        "segdup_exon"
@@ -20503,7 +20503,7 @@
       "gene": "UGT2B15",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "segdup",
        "segdup_exon"
@@ -20636,7 +20636,7 @@
       "gene": "LPA",
       "owner": "cn_loci:LPA_KIV2",
       "owner_step": "46",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "segdup_exon",
        "collapsed"
@@ -20911,7 +20911,7 @@
       "gene": "CYP2A6",
       "owner": "pypgx",
       "owner_step": "32",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "segdup",
        "segdup_exon"
