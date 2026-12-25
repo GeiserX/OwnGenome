@@ -4,7 +4,7 @@
 
 use super::status::{Scope, scope};
 use super::{Env, RESPONSE_CAP, ToolError, clean, is_child, opened, sample_of, sf_of, summary};
-use crate::policy::{Ctx, visible};
+use crate::policy::{Ctx, Sf, visible};
 use crate::root::ReadError;
 use og_facts::build::{self, GapReason, GeneAssessment, State};
 use og_live::results::FindingView;
@@ -20,7 +20,7 @@ pub const NOTICE: &str = "Research readings of this person's own files, not a di
 /// finding rows, and the rows no setting shows. The same words whatever the
 /// data are, so that they never say that a card or a closed result exists. In
 /// every answer, the tool's description, og_status and `docs/mcp.md`.
-pub const NOT_COVERED: &str = "Read the report or the live site for these parts, which og_findings never covers, so that a total of 0 says nothing about them: mitochondrial variants, mobile element insertions, mosaic loss, gain or imbalance of chromosome Y or X, an unusual sex-chromosome pattern, sample identity and the other quality values, genes that could not be read, variant counts, prioritized variants, rows and gene lists that the report could not read, repeat loci with no flag because they could not be sized or assessed, flagged RFC1 loci whose repeat motif is benign (also when the call did not pass its filter), paralog genes other than SMN1, the couple screen, PharmCAT's own report, CYP2D6 callers that disagree, HLA types, the Locityper second opinion, ancestry and haplogroups, runs of homozygosity and uniparental disomy, traits, polygenic scores, blood groups, telomere content, viral DNA and the raw-data export.";
+pub const NOT_COVERED: &str = "Read the report or the live site for these parts, which og_findings never covers, so that a total of 0 says nothing about them: mitochondrial variants, mobile element insertions, mosaic loss, gain or imbalance of chromosome Y or X, an unusual sex-chromosome pattern, sample identity and the other quality values, the full list of genes that could not be read, variant counts, prioritized variants, rows and gene lists that the report could not read, repeat loci with no flag because they could not be sized or assessed, flagged RFC1 loci whose repeat motif is benign (also when the call did not pass its filter), paralog genes other than SMN1, the couple screen, PharmCAT's own report, CYP2D6 callers that disagree, HLA types, the Locityper second opinion, ancestry and haplogroups, runs of homozygosity and uniparental disomy, traits, polygenic scores, blood groups, telomere content, viral DNA and the raw-data export.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -307,26 +307,11 @@ fn report_version(value: &Value) -> String {
     "unknown".to_owned()
 }
 
-/// Ask the same policy as a real row. Never derive a closure from the
-/// presence of an act finding. Even the absence of that finding is private.
+/// The callability gate depends only on settings. The spans used to filter
+/// findings can include neighbours from a hidden row. Using those spans here
+/// would let a query for the neighbour disclose that the row exists.
 fn gene_status(ctx: &Ctx, value: &Value, gene: &str) -> GeneAssessment {
-    let probe = FindingView {
-        id: String::new(),
-        level: "trust",
-        level_words: "",
-        section: "callability",
-        title: String::new(),
-        text: String::new(),
-        gene: Some(gene.to_owned()),
-        genes: Vec::new(),
-        detail: None,
-        evidence: Vec::new(),
-        caveat: Vec::new(),
-        plan: &[],
-        viewer: None,
-        close_with_act: true,
-    };
-    if !visible(&probe, ctx) {
+    if ctx.act_closed || ctx.sensitive_closed || ctx.sf != Sf::Shown {
         return GeneAssessment::Closed;
     }
     build::gene_assessment(value, gene)

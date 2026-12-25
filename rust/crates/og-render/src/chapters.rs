@@ -416,7 +416,7 @@ impl FrameState {
     pub fn of(states: &[State]) -> FrameState {
         let has = |s: State| states.contains(&s);
         let ran = has(State::Ok) || has(State::Stale);
-        if has(State::Failed) || has(State::Unreadable) {
+        if has(State::Failed) || has(State::Unreadable) || has(State::Other) {
             return if ran {
                 FrameState::Part
             } else {
@@ -465,7 +465,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_state_folds_as_the_python_did() {
+    fn frame_state_counts_unknown_states_as_unreadable() {
         use State::*;
         let got: Vec<FrameState> = [
             (Ok, Missing),
@@ -475,6 +475,7 @@ mod tests {
             (Ok, Failed),
             (Unreadable, Missing),
             (Other, Ok),
+            (Other, Missing),
         ]
         .iter()
         .map(|(a, b)| FrameState::of(&[*a, *b]))
@@ -488,7 +489,8 @@ mod tests {
                 FrameState::Missing,
                 FrameState::Part,
                 FrameState::Failed,
-                FrameState::Ok,
+                FrameState::Part,
+                FrameState::Failed,
             ]
         );
     }

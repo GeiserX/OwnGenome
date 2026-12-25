@@ -9583,3 +9583,33 @@ fn only_the_checked_gene_verdict_can_write_assessed() {
         .collect();
     assert_eq!(writes, [r#"Self::Assessed(_) => "assessed","#]);
 }
+
+#[test]
+fn review_export_keeps_the_catalogues_mixed_case_gene_symbol() {
+    let (b, _) = run(
+        "mixed-case",
+        &swap(
+            "callability",
+            r#""callability":{"state":"ok","data":{"not_read":[{"gene":"C2orf78","share":0.0,"status":"not read"}]}}"#,
+        ),
+    );
+    assert_eq!(coverage(&b, "C2orf78").len(), 1);
+    assert!(coverage(&b, "C2ORF78").is_empty());
+}
+
+#[test]
+fn review_called_autosomes_without_x_preserve_autosomal_evidence() {
+    let names = (1..=22)
+        .map(|n| format!(r#""chr{n}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let scope =
+        format!(r#"{{"autosomes":[{names}],"chrx":false,"partial":false,"intervals":null}}"#);
+    let b = with_scope("no-x", &scope);
+    for gene in ["GLA", "OTC", "ABCD1"] {
+        let row = coverage(&b, gene)[0];
+        assert_eq!(st(row, &["state"]), "not_assessed", "{gene}");
+        assert!(st(row, &["note"]).contains("outside_scope"));
+    }
+    assert_eq!(st(coverage(&b, "BRCA2")[0], &["state"]), "assessed");
+}

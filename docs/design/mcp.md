@@ -193,7 +193,7 @@ Output:
 - A ClinVar hit in a gene that a shown clinical-card or carrier-list row reports is not listed twice. That check runs on the shown rows, so a closed row never removes a shown one.
 - `assessment.status` considers run-specific gaps, partial scope, failed, stale or unreadable sections and the requested gene. The five fixed pipeline limitations stay visible even when the run is `assessed`.
 - `assessment.scope` and `report.scope` describe `autosomes`, `chrx`, `partial`, `unknown` and an `intervals` flag. Interval coordinates and filenames stay local.
-- `assessment.gene_status` first applies the visibility rules to a gene query. The result stays `closed` while `act` is closed so a query cannot reveal the existence of a hidden row through a change in callability. For a permitted gene the server checks the saved scope and step 16b evidence. A gene outside the measurement catalogue cannot be certified from the genome mean alone.
+- `assessment.gene_status` checks only the settings before examining gene evidence. It returns `closed` for every gene unless both `act` and `sensitive` are open and secondary findings are `shown`. A hidden multi-gene finding must never change the callability response for a neighbouring gene. For a permitted gene the server checks the saved scope and step 16b evidence. A gene outside the measurement catalogue cannot be certified from the genome mean alone.
 
 ### 4.3 Later tools
 

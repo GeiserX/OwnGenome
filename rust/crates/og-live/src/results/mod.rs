@@ -349,8 +349,18 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
                 plain(&notes::stale_note(&sec).unwrap_or_default())
             ));
         }
-        // The scope mark of a genome-wide result (og summary's post pass):
-        // a run over part of the genome gives a result that reads the same.
+        // Step 23 can embed the step 6 card. Its scope still lives in the
+        // separate summary section. Keep the clinical frame's steps and state.
+        if sec.key == "clinical"
+            && sec.state.ran()
+            && get(sec.data, "acmg_sf").is_some_and(truthy)
+            && let Some(Value::Str(mark)) =
+                get(raw_sections, "acmg_sf").and_then(|v| get(v, "partial"))
+        {
+            let title = text_or(summary.section("acmg_sf").title, "Secondary findings");
+            state_notes.push(format!("{title}: {}", plain(mark)));
+        }
+        // Both genome-wide estimates and site screens can have scope marks.
         if let Some(Value::Str(mark)) = raw.and_then(|v| get(v, "partial")) {
             let mut note = format!("{}: {}", text_or(sec.title, sec.key), plain(mark));
             if sec.key == "prs" {
