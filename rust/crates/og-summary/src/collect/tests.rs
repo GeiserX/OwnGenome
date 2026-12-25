@@ -110,8 +110,39 @@ fn a_file_older_than_the_run_is_stale_unless_its_step_was_ok() {
     assert_eq!(get(c, "data.mean_depth"), &Value::Float(31.25));
     // Step 33 was ok in the run: its older table is current.
     assert_eq!(get(section(&v, "sample_qc"), "state"), &s("ok"));
-    // Step 03 is not a run-all step: never stale.
+    // The run started from this VCF, so it wrote no row for step 03: never
+    // stale.
     assert_eq!(get(section(&v, "variants"), "state"), &s("ok"));
+}
+
+/// A run that aligns or calls itself writes a row for steps 02 and 03, and the
+/// sections then follow it: a failed calling is not "has not run", and a VCF
+/// from before it is not this run's.
+#[test]
+fn a_run_that_made_the_calls_itself_says_when_that_failed() {
+    let d = Dir::new("collect-own-calls");
+    let started = 1_577_836_800;
+    let state = |row: &str| {
+        d.put(
+            "S/logs/run_status.tsv",
+            format!("meta\tstarted_epoch\t{started}\n{row}"),
+        );
+        let v = summary(&d, "S");
+        let Value::Str(state) = get(section(&v, "variants"), "state") else {
+            panic!("{v:?}")
+        };
+        state.clone()
+    };
+    assert_eq!(state(""), "missing");
+    assert_eq!(state("step\t03\tfailed\n"), "failed");
+    let vcf = d.put_gz("S/vcf/S.vcf.gz", "#h\n");
+    set_mtime(&vcf, started - 60);
+    assert_eq!(state("step\t02\tfailed\nstep\t03\tnot finished\n"), "stale");
+    assert_eq!(state("step\t03\tfailed\n"), "stale");
+    assert_eq!(state("step\t03\tok\n"), "ok");
+    assert_eq!(state("step\t02\tfailed\n"), "ok");
+    // Skipped: the VCF was reused on purpose.
+    assert_eq!(state("step\t03\tskipped\n"), "ok");
 }
 
 #[test]
