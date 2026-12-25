@@ -618,6 +618,19 @@ pub fn check_contigs(cat: &[IndexMap<String, Value>], fai: &str, name: &str) -> 
     Ok(())
 }
 
+/// [`check_contigs`] of the converted catalog in the file CATALOG.
+pub fn check_contigs_of(catalog: &str, fai: &str) -> R<()> {
+    let Value::Array(entries) = load(catalog)? else {
+        return bad(format!("{catalog} is not a list"));
+    };
+    let entries = entries
+        .iter()
+        .map(|e| obj(e, "a catalog locus").cloned())
+        .collect::<R<Catalog>>()?;
+    let index = std::fs::read_to_string(fai).map_err(|e| Bad(os_error(&e, fai)))?;
+    check_contigs(&entries, &index, fai)
+}
+
 /// The converted catalog: one entry per ExpansionHunter locus.
 pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String, Value>>> {
     let eh: Vec<&IndexMap<String, Value>> = match eh {
