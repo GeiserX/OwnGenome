@@ -28,9 +28,55 @@ report-render	a-unreadable	a-unreadable.html	the 35% cutoff excludes a call with
 report-render	a-unreadable	a-unreadable.txt	the 35% cutoff excludes a call without assigning inherited origin
 report-render	a-y-calls	a-y-calls.html	the 35% cutoff excludes a call without assigning inherited origin
 report-render	a-y-calls	a-y-calls.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	all-history	all-history.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	all	all.txt	the 35% cutoff excludes a call without assigning inherited origin
+report-render	all-history	all-history.txt	the 35% cutoff excludes a call without assigning inherited origin, show the selected VEP transcript and selection rule
+report-render	all-nf	all-nf.html	show the selected VEP transcript and selection rule
+report-render	all-nf	all-nf.txt	show the selected VEP transcript and selection rule
+report-render	all	all.txt	the 35% cutoff excludes a call without assigning inherited origin, show the selected VEP transcript and selection rule
 report-render	c-full	c-full.txt	the 35% cutoff excludes a call without assigning inherited origin
+report-render	cb-full	cb-full.html	show the selected VEP transcript and selection rule
+report-render	cb-full	cb-full.txt	show the selected VEP transcript and selection rule
+report-render	cb-nf	cb-nf.html	show the selected VEP transcript and selection rule
+report-render	cb-nf	cb-nf.txt	show the selected VEP transcript and selection rule
+report-render	cb-notgz	cb-notgz.html	show the selected VEP transcript and selection rule
+report-render	cb-notgz	cb-notgz.txt	show the selected VEP transcript and selection rule
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	show the selected VEP transcript and selection rule
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	show the selected VEP transcript and selection rule
+report-render	cb-quoted-interval	cb-quoted-interval.html	show the selected VEP transcript and selection rule
+report-render	cb-quoted-interval	cb-quoted-interval.txt	show the selected VEP transcript and selection rule
+report-render	cb-quoted-smn	cb-quoted-smn.html	show the selected VEP transcript and selection rule
+report-render	cb-quoted-smn	cb-quoted-smn.txt	show the selected VEP transcript and selection rule
+report-render	cb-unicode-contig	cb-unicode-contig.html	show the selected VEP transcript and selection rule
+report-render	cb-unicode-contig	cb-unicode-contig.txt	show the selected VEP transcript and selection rule
+report-render	m-clinical-escape	m-clinical-escape.html	show the selected VEP transcript and selection rule
+report-render	m-clinical-escape	m-clinical-escape.txt	show the selected VEP transcript and selection rule
+report-render	m-clinical-failed	m-clinical-failed.html	show the selected VEP transcript and selection rule
+report-render	m-clinical-failed	m-clinical-failed.txt	show the selected VEP transcript and selection rule
+report-render	m-clinical-stale	m-clinical-stale.html	show the selected VEP transcript and selection rule
+report-render	m-clinical-stale	m-clinical-stale.txt	show the selected VEP transcript and selection rule
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	show the selected VEP transcript and selection rule
+report-render	m-clinical-unreadable	m-clinical-unreadable.txt	show the selected VEP transcript and selection rule
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	show the selected VEP transcript and selection rule
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	show the selected VEP transcript and selection rule
+report-render	m-clinvar-many	m-clinvar-many.html	show the selected VEP transcript and selection rule
+report-render	m-clinvar-many	m-clinvar-many.txt	show the selected VEP transcript and selection rule
+report-render	m-clinvar-none	m-clinvar-none.html	show the selected VEP transcript and selection rule
+report-render	m-clinvar-none	m-clinvar-none.txt	show the selected VEP transcript and selection rule
+report-render	m-couple-empty	m-couple-empty.html	show the selected VEP transcript and selection rule
+report-render	m-couple-empty	m-couple-empty.txt	show the selected VEP transcript and selection rule
+report-render	m-couple	m-couple.html	show the selected VEP transcript and selection rule
+report-render	m-couple	m-couple.txt	show the selected VEP transcript and selection rule
+report-render	m-cpsr-none	m-cpsr-none.html	show the selected VEP transcript and selection rule
+report-render	m-cpsr-none	m-cpsr-none.txt	show the selected VEP transcript and selection rule
+report-render	m-cpsr-noown	m-cpsr-noown.html	show the selected VEP transcript and selection rule
+report-render	m-cpsr-noown	m-cpsr-noown.txt	show the selected VEP transcript and selection rule
+report-render	m-sf-notes	m-sf-notes.html	show the selected VEP transcript and selection rule
+report-render	m-sf-notes	m-sf-notes.txt	show the selected VEP transcript and selection rule
+report-render	m-since-clinical	m-since-clinical.html	show the selected VEP transcript and selection rule
+report-render	m-since-clinical	m-since-clinical.txt	show the selected VEP transcript and selection rule
+report-render	m-slivar-phase	m-slivar-phase.html	show the selected VEP transcript and selection rule
+report-render	m-slivar-phase	m-slivar-phase.txt	show the selected VEP transcript and selection rule
+report-render	m-slivar-unphased	m-slivar-unphased.html	show the selected VEP transcript and selection rule
+report-render	m-slivar-unphased	m-slivar-unphased.txt	show the selected VEP transcript and selection rule
 report-render	s-consumer-reasons	s-consumer-reasons.html	the 35% cutoff excludes a call without assigning inherited origin
 report-render	s-consumer-reasons	s-consumer-reasons.txt	the 35% cutoff excludes a call without assigning inherited origin
 report-render	s-consumer-stale	s-consumer-stale.html	the 35% cutoff excludes a call without assigning inherited origin
@@ -51,3 +97,21 @@ report-render	s-sv-mixed	s-sv-mixed.html	the 35% cutoff excludes a call without 
 report-render	s-sv-mixed	s-sv-mixed.txt	the 35% cutoff excludes a call without assigning inherited origin
 report-render	s-sv-stale	s-sv-stale.html	the 35% cutoff excludes a call without assigning inherited origin
 report-render	s-sv-stale	s-sv-stale.txt	the 35% cutoff excludes a call without assigning inherited origin
+summary-collect	all-history	all-history.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	all-nf	all-nf.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	all	all.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-full	cb-full.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-nf	cb-nf.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-notgz	cb-notgz.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	retain each HIGH-impact gene’s selected transcript ID
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	retain each HIGH-impact gene’s selected transcript ID
+vcf-csq-rank	edge-floors	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor
+vcf-csq-rank	edge-floors	stderr	summarize the MAX_AF population evidence behind common exclusions
+vcf-csq-rank	edge	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor
+vcf-csq-rank	gnomad	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor, store the synthetic VCF by canonical checksum to preserve empty trailing fields
+vcf-csq-rank	hg002-vep-floors	out.vcf	record the selected transcript ID on Plus-aware VEP input
+vcf-csq-rank	hg002-vep	out.vcf	record the selected transcript ID on Plus-aware VEP input
+vcf-csq-rank	synthetic-500k	out.vcf	record the selected transcript ID on Plus-aware VEP input
+vcf-csq-rank	unit-records-noncommon	stderr	summarize the MAX_AF population evidence behind common exclusions
