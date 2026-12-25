@@ -280,7 +280,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     // genome's mean depth reached its depth floor.
     let min_depth = call
         .and_then(|c| number(get(c, &["min_depth"])))
-        .unwrap_or(10.0);
+        .unwrap_or(og_summary::qc::GENE_DEPTH);
     let depth = mean_depth(summary);
     let unproven: Option<(&str, String)> = match (call, depth) {
         (None, _) if old_exons => Some((

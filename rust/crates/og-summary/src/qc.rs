@@ -64,14 +64,20 @@ pub fn low_depth(mean_depth: Option<f64>) -> Option<f64> {
     mean_depth.filter(|d| *d < LOW_DEPTH_WARN)
 }
 
-/// The mean depth with one decimal. One under [`LOW_DEPTH_WARN`] that would
-/// round up to it is cut instead: 14.96 reads 14.9, not 15.0.
+/// Mean depth under which no gene counts as read by it (og facts), when the
+/// summary names no other floor.
+pub const GENE_DEPTH: f64 = 10.0;
+
+/// The mean depth with one decimal. One under [`GENE_DEPTH`] or
+/// [`LOW_DEPTH_WARN`] never reads as that limit: 9.96 reads 9.9, not 10.0,
+/// and 14.96 reads 14.9, not 15.0.
 pub fn depth_text(depth: f64) -> String {
-    let rounded = pycompat::fmt::fixed(depth, 1);
-    if depth < LOW_DEPTH_WARN && rounded == pycompat::fmt::fixed(LOW_DEPTH_WARN, 1) {
-        return pycompat::fmt::fixed(LOW_DEPTH_WARN - 0.1, 1);
-    }
-    rounded
+    let limit = if depth < GENE_DEPTH {
+        GENE_DEPTH
+    } else {
+        LOW_DEPTH_WARN
+    };
+    pycompat::fmt::fixed_below(depth, 1, limit)
 }
 
 const USAGE: &str =

@@ -178,6 +178,17 @@ pub fn fixed(x: f64, prec: usize) -> String {
     }
 }
 
+/// [`fixed`], but an `x` under `limit` never reads as the limit or more: one
+/// that would round up to it shows the last value below it. 9.96 with one
+/// decimal and the limit 10 is 9.9, not 10.0.
+pub fn fixed_below(x: f64, prec: usize, limit: f64) -> String {
+    let shown = fixed(x, prec);
+    if x < limit && shown == fixed(limit, prec) {
+        return fixed(limit - 0.1f64.powi(prec as i32), prec);
+    }
+    shown
+}
+
 /// `f"{x:.{prec}e}"`.
 pub fn sci(x: f64, prec: usize) -> String {
     if let Some(s) = special(x) {
@@ -433,6 +444,23 @@ mod tests {
         ];
         for (x, want) in cases {
             assert_eq!(repr(x), want, "repr({x:?})");
+        }
+    }
+
+    #[test]
+    fn a_value_under_a_limit_never_reads_as_the_limit() {
+        for (x, prec, limit, shown) in [
+            (9.96, 1, 10.0, "9.9"),
+            (9.9999, 1, 10.0, "9.9"),
+            (9.94, 1, 10.0, "9.9"),
+            (10.0, 1, 10.0, "10.0"),
+            (10.04, 1, 10.0, "10.0"),
+            (14.96, 1, 15.0, "14.9"),
+            (9.996, 2, 10.0, "9.99"),
+            (3.0, 1, 10.0, "3.0"),
+            (f64::NAN, 1, 10.0, "nan"),
+        ] {
+            assert_eq!(fixed_below(x, prec, limit), shown, "{x}");
         }
     }
 
