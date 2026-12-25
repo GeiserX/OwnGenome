@@ -1,0 +1,1 @@
+- CPIC report (step 27): a run that was stopped in the middle could leave the table of phenotypes without the recommendations, the warnings and the PharmCAT/pypgx comparison. The reports read the step by that table, so it looked like a finished result. The table is now written last: a stopped step leaves none, and the reports list it as not run or failed.

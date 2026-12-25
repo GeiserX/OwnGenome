@@ -691,10 +691,6 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             ]
         })))
     };
-    let pheno_path = dir.join(format!("{}_phenotypes.tsv", a.sample));
-    if let Err(e) = write_atomic(&pheno_path, &table) {
-        return write_failed(&pheno_path, &e);
-    }
 
     let version = match crate::report::field(&data, "pharmcatVersion") {
         Some(v) => text(v),
@@ -1081,6 +1077,13 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             );
         }
     }
+    // Last: the reports read the step by this table, so a run that stops before
+    // it leaves no result that looks finished without its warnings.
+    let pheno_path = dir.join(format!("{}_phenotypes.tsv", a.sample));
+    if let Err(e) = write_atomic(&pheno_path, &table) {
+        return write_failed(&pheno_path, &e);
+    }
+
     // The count of incomplete genes is printed only when there is one, so
     // the line stays the same for every report that has none.
     let incomplete = by_status(Status::Incomplete).count();
