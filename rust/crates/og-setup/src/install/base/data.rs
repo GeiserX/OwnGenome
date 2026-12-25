@@ -792,6 +792,12 @@ tabix "$1" "$seq" | awk -F '\t' -v s="$seq" '$1 != s { bad = 1; exit } { n++ } E
         })
 }
 
+/// Installs the STRchive catalog of steps 09 and 9b. The one in place is used
+/// again when it is of this release, these settings and this converter, and
+/// the reference has the contigs of its off-target regions. Else a new one is
+/// made beside it, checked, and only then put in its place: after a failure
+/// the old one stays. Step 09 stops on it when the reference lacks a contig
+/// it names, and the message then says so.
 pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     let release = r.version("STRCHIVE_VERSION");
     let dir = format!("{}/reference/strchive-{release}", r.genome);
@@ -827,7 +833,15 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     let stamp = format!(
         "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-7 extra={extra_sha}"
     );
-    if nonempty(Path::new(&catalog))
+    // The off-target regions of FMR1 and C9ORF72 must be contigs of the
+    // reference, checked when its index is in place.
+    let fai = format!("{}.fai", r.vars.get("REF_FASTA").unwrap_or(""));
+    let fai = (fai != ".fai" && nonempty(Path::new(&fai))).then_some(fai);
+    let installed = nonempty(Path::new(&catalog)).then(|| {
+        fai.as_ref()
+            .map_or(Ok(()), |f| crate::strchive::check_contigs_of(&catalog, f))
+    });
+    if matches!(installed, Some(Ok(())))
         && nonempty(Path::new(&ranges))
         && fs::read_to_string(&stamp_path).is_ok_and(|s| s.trim_end_matches('\n') == stamp)
     {
@@ -837,11 +851,18 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
         );
         return true;
     }
-    if !panels::need_og(r, "converts the STRchive catalog", out)
-        || !keep::rm_rf(&[&catalog, &ranges, &stamp_path], err)
-    {
+    if !panels::need_og(r, "converts the STRchive catalog", out) {
         return false;
     }
+    let meanwhile = match installed {
+        Some(Ok(())) => "Steps 09 and 9b keep the catalog installed before".to_owned(),
+        // Not a way out: EH_CATALOG=bundled. It has the same off-target regions.
+        Some(Err(e)) => format!(
+            "The catalog installed before stays, but step 09 stops on it with this reference ({}). The catalog inside the image has the same off-target regions; EH_CATALOG=FILE picks another one",
+            e.0
+        ),
+        None => "Steps 09 and 9b use the catalogs inside their images".to_owned(),
+    };
     for (url, name, sha) in [(&eh_url, eh, &eh_sha), (&loci_url, loci, &loci_sha)] {
         let path = format!("{dir}/{name}");
         let dest = Path::new(&path);
@@ -851,7 +872,7 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
         if !keep::rm_rf(&[&path], err) || !r.fetch(url, dest, "sha256", sha, err) {
             let _ = writeln!(
                 out,
-                "[WARN] Could not install STRchive's {name}. Steps 09 and 9b use the catalogs inside their images; re-run setup.sh to try again."
+                "[WARN] Could not install STRchive's {name}. {meanwhile}; re-run setup.sh to try again."
             );
             return false;
         }
@@ -861,6 +882,15 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     let Some(container_dir) = container_path(r, &dir, err) else {
         return false;
     };
+    const NEW_CATALOG: &str = "catalog.json.new";
+    const NEW_RANGES: &str = "str_ranges.tsv.new";
+    let new_catalog = format!("{dir}/{NEW_CATALOG}");
+    let new_ranges = format!("{dir}/{NEW_RANGES}");
+    let new_stamp = format!("{stamp_path}.new");
+    let new = [&*new_catalog, &*new_ranges, &*new_stamp];
+    if !keep::rm_rf(&new, err) {
+        return false;
+    }
     let image = r.version("OG_IMAGE");
     let mut args = vec![
         "-v",
@@ -880,35 +910,43 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
         "--release",
         &release,
         "--out",
-        "catalog.json",
+        NEW_CATALOG,
         "--ranges",
-        "str_ranges.tsv",
+        NEW_RANGES,
     ];
     if extra {
         args.extend(["--extra", "/pgp-extra/str_extra_loci.json"]);
     }
-    // The off-target regions of FMR1 and C9ORF72 must be contigs of the
-    // reference, checked when its index is in place and in the container.
-    let fai = format!("{}.fai", r.vars.get("REF_FASTA").unwrap_or(""));
-    let fai_c = (fai != ".fai" && nonempty(Path::new(&fai)))
-        .then(|| container_path(r, &fai, &mut io::sink()))
-        .flatten();
+    let fai_c = fai
+        .as_ref()
+        .and_then(|f| container_path(r, f, &mut io::sink()));
     if let Some(c) = &fai_c {
         args.extend(["--fai", c]);
     }
     if !container(r, &dir, &args, out, err)
-        || !nonempty(Path::new(&catalog))
-        || !nonempty(Path::new(&ranges))
+        || !nonempty(Path::new(&new_catalog))
+        || !nonempty(Path::new(&new_ranges))
     {
-        keep::rm_rf(&[&catalog, &ranges], err);
+        keep::rm_rf(&new, err);
         let _ = writeln!(
             out,
-            "[WARN] Could not convert the STRchive {release} catalog (og str catalog). Steps 09 and 9b use the catalogs inside their images."
+            "[WARN] Could not convert the STRchive {release} catalog (og str catalog). {meanwhile}."
         );
         return false;
     }
-    if let Err(e) = fs::write(&stamp_path, format!("{stamp}\n")) {
-        let _ = writeln!(err, "ERROR: cannot write {stamp_path}: {e}");
+    if let Err(e) = fs::write(&new_stamp, format!("{stamp}\n")) {
+        let _ = writeln!(err, "ERROR: cannot write {new_stamp}: {e}");
+        keep::rm_rf(&new, err);
+        return false;
+    }
+    // The stamp goes first and comes last: a run that stops in between leaves
+    // a catalog that the next setup makes again.
+    if !keep::rm_rf(&[&stamp_path], err)
+        || !keep::rename_atomic(&new_ranges, &ranges, err)
+        || !keep::rename_atomic(&new_catalog, &catalog, err)
+        || !keep::rename_atomic(&new_stamp, &stamp_path, err)
+    {
+        keep::rm_rf(&new, err);
         return false;
     }
     let _ = writeln!(

@@ -19,9 +19,12 @@
 #   2a. Catalogs of older converters are converted again. On one with
 #      STRchive's own wrong regions step 09 prints a note first.
 #   2b. A catalog whose stamp no longer matches, with a refetch that fails
-#      its sha256 check: setup.sh exits 1 and removes the old catalog.json
-#      and str_ranges.tsv, so step 09 does not run on a catalog setup.sh
-#      says it could not install.
+#      its sha256 check: setup.sh exits 1, says that the steps keep the
+#      catalog installed before, and leaves it as it was.
+#   2c. A reference without the contigs of the off-target regions: a catalog
+#      with a current stamp is not called present, and neither it nor an
+#      older one is replaced or removed. setup.sh says that step 09 stops on
+#      it.
 #   3. Step 09 with no EH_CATALOG runs ExpansionHunter on catalog.json, names
 #      the loci it does not grade (MUC1) and copies the catalog beside the
 #      VCF; step 9b grades with that copy and counts the motif of the
@@ -209,22 +212,36 @@ FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-v5 "${SCRIPTS}/setup.sh" --strchi
 [ "$(converts)" -eq 1 ] || fail "setup.sh reused the version 5 regions"
 cmp "${CASE_WORK}/fresh.json" "${DIR}/catalog.json" || fail "the catalog rebuilt from version 5 differs from a fresh install"
 
-# --- 2b. a stale catalog whose refetch fails: setup.sh removes it --------------------------
+# --- 2b. a stale catalog whose refetch fails: setup.sh keeps it -----------------------------
+# kept NAME TEXT: the catalog and its ranges are the ones before setup.sh NAME, with nothing half made,
+# and the warning says TEXT.
+kept() {
+  cmp "${CASE_WORK}/fresh.json" "${DIR}/catalog.json" || fail "$1: the catalog installed before is gone or changed"
+  cmp "${CASE_WORK}/fresh.tsv" "${DIR}/str_ranges.tsv" || fail "$1: the ranges installed before are gone or changed"
+  [ -z "$(find "$DIR" -name '*.new')" ] || fail "$1: setup.sh left files of the failed install"
+  output_has "$1" "\[WARN\] .* $2"
+}
+KEEPS="Steps 09 and 9b keep the catalog installed before"
+STOPS="The catalog installed before stays, but step 09 stops on it with this reference \([A-Z0-9]+: the off-target region .* does not list\)\. The catalog inside the image has the same off-target regions"
 echo stale > "${DIR}/catalog.stamp"
 rm -f "${DIR}/${EH_FILE}"
 : > "$FAKE_DOCKER_LOG"
 FAKE_DOWNLOAD_DIR="$BAD" run_expect 1 setup-stale "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
-[ ! -e "${DIR}/catalog.json" ] || fail "setup.sh kept the stale catalog.json after its refetch failed, so step 09 would run on it"
-[ ! -e "${DIR}/str_ranges.tsv" ] || fail "setup.sh kept the stale str_ranges.tsv after its refetch failed"
+kept setup-stale "$KEEPS"
+grep -qx stale "${DIR}/catalog.stamp" || fail "setup.sh changed the stamp of a catalog it did not replace"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-restore "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 
-# --- 2c. a reference without the off-target contigs: no catalog -----------------------------
+# --- 2c. a reference without the off-target contigs: no new catalog, the old one stays -------
 cp "$FAI" "${FAI}.full"
 printf 'chr1\t248956422\t6\t60\t61\n' > "$FAI"
+FAKE_DOWNLOAD_DIR="$SERVED" run_expect 1 setup-kept-contigs "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+output_has setup-kept-contigs "the off-target region chr[0-9XY]*:[0-9]*-[0-9]* is on chr[0-9XY]*, which .*\\.fai does not list"
+kept setup-kept-contigs "$STOPS"
+output_lacks setup-kept-contigs "$KEEPS"
 echo stale > "${DIR}/catalog.stamp"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 1 setup-no-contigs "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 output_has setup-no-contigs "the off-target region chr[0-9XY]*:[0-9]*-[0-9]* is on chr[0-9XY]*, which .*\\.fai does not list"
-[ ! -e "${DIR}/catalog.json" ] || fail "setup.sh wrote a catalog whose off-target regions the reference lacks"
+kept setup-no-contigs "$STOPS"
 mv "${FAI}.full" "$FAI"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-contigs-back "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 
