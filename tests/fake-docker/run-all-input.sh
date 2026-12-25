@@ -147,6 +147,10 @@ for d in 'a,b' 'a"b' $'a\nb' $'a\rb'; do
   run_expect 2 badpath env GENOME_DIR="${CASE_WORK}/${d}" "${SCRIPTS}/run-all.sh" s1 female
   output_has badpath 'ERROR: GENOME_DIR has a comma, a double quote or a line break in its path: '
 done
+# and a working directory with such a name, which a relative GENOME_DIR takes over
+mkdir -p "${CASE_WORK}/c,d/genome"
+(cd "${CASE_WORK}/c,d" && run_expect 2 badcwd env GENOME_DIR=genome "${SCRIPTS}/run-all.sh" s1 female) || exit 1
+output_has badcwd 'ERROR: GENOME_DIR has a comma, a double quote or a line break in its path: '
 seed_reference "${CASE_WORK}/a b's"; seed_clinvar "${CASE_WORK}/a b's"; seed_sample "${CASE_WORK}/a b's" s6
 run_expect 0 goodpath env GENOME_DIR="${CASE_WORK}/a b's" "${SCRIPTS}/run-all.sh" s6 male
 [ "$(calls)" -eq "$((n + 1))" ] || fail "nextflow started for a GENOME_DIR the samplesheet cannot hold: $(calls) calls"
