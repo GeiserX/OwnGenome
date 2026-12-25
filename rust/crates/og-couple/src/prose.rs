@@ -884,6 +884,8 @@ pub struct Assessed {
     pub delly: String,
     pub smn: String,
     pub eh: String,
+    /// "not assessed (why)" when FMR1 was not looked at, else empty.
+    pub fmr1: String,
 }
 
 /// Everything the report of one couple says.
@@ -989,7 +991,7 @@ impl Report<'_> {
             .into_iter()
             .flat_map(|s| {
                 let x = &self.assessed[s];
-                [("FMR1 repeats", &x.eh), ("deletions", &x.delly)]
+                [("FMR1 repeats", &x.fmr1), ("deletions", &x.delly)]
                     .into_iter()
                     .filter_map(move |(what, v)| {
                         v.strip_prefix("not assessed ")

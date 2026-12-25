@@ -1,0 +1,1 @@
+- Couple screen (step 39): an ExpansionHunter VCF without an FMR1 or FXN record no longer reads "0 expanded" for that gene. The report now says "not assessed" in the table, in the list of what the screen does not see and, for FMR1, under the X-linked findings.

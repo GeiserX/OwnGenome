@@ -44,6 +44,7 @@ use crate::prose::{self, Assessed, Outcome, Report};
 use og_pedigree::Die;
 use pycompat::num::py_strip;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
@@ -651,7 +652,11 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ));
             }
             if let Some(p) = of("eh", s) {
-                let (r, middle) = findings::repeats(p, s, &list)?;
+                let findings::Repeats {
+                    findings: r,
+                    intermediate: middle,
+                    missing,
+                } = findings::repeats(p, s, &list)?;
                 let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
                 let unresolved = r.iter().filter(|f| f.low).count();
                 if middle.is_empty() {
@@ -683,6 +688,27 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                         format!("{exp}, {unresolved} unresolved; {mid_note}")
                     };
                 }
+                if !missing.is_empty() {
+                    let why = |loci: &str| {
+                        format!("no {loci} record in the ExpansionHunter VCF, step 09")
+                    };
+                    if missing.contains(&"FMR1") {
+                        info.fmr1 = format!("not assessed ({})", why("FMR1"));
+                    }
+                    let listed = ["FMR1", "FXN"].iter().filter(|l| list.contains(l)).count();
+                    let none_read = missing.len() == listed;
+                    let record = why(&missing.join(" or "));
+                    if none_read {
+                        info.eh = format!("not assessed ({record})");
+                    } else {
+                        let _ = write!(info.eh, "; {} not assessed ({record})", missing[0]);
+                    }
+                    gaps.push(format!(
+                        "{} repeats of {s}: no {} record in the ExpansionHunter VCF (step 09).",
+                        missing.join(" and "),
+                        missing.join(" or ")
+                    ));
+                }
                 intermediate.extend(
                     middle
                         .iter()
@@ -691,6 +717,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 f.extend(r);
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();
+                info.fmr1.clone_from(&info.eh);
                 gaps.push(format!(
                     "FMR1 and FXN repeats of {s}: no ExpansionHunter (step 09)."
                 ));

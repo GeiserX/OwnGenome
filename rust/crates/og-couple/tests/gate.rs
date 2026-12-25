@@ -11,6 +11,11 @@ fn vcf(samples: &str, records: &str) -> String {
     format!("##fileformat=VCFv4.2\n{COLUMNS}\t{samples}\n{records}")
 }
 
+/// An ExpansionHunter record of a call that settles a normal size.
+fn normal_repeat(locus: &str) -> String {
+    format!("chr9\t1\t.\tG\t<STR>\t.\tPASS\tVARID={locus}\tREPCN:REPCI\t9/9:9-9/9-9\n")
+}
+
 fn run(t: &Dir, a: &str, b: &str, opts: &[&str]) -> (u8, String) {
     let ped = t.put("ped.tsv", PED);
     let a = format!("A={}", t.put("a.vcf", a));
@@ -1216,7 +1221,10 @@ fn an_fmr1_call_that_failed_its_filter_is_unresolved() {
         let t = Dir::new("gate-fmr1-filter");
         let record =
             format!("chrX\t147912050\t.\tC\t<STR>\t.\t{filter}\tVARID=FMR1\tREPCN:REPCI\t{call}\n");
-        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let am = format!(
+            "A={}",
+            t.put("A_eh.vcf", &vcf("A", &(record + &normal_repeat("FXN"))))
+        );
         let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
         assert_eq!(rc, 0, "{log}");
         let at = format!("{filter} {call}");
@@ -1274,7 +1282,10 @@ fn an_fxn_call_that_settles_nothing_is_unresolved() {
             format!("REPCN\t{call}")
         };
         let record = format!("chr9\t69037286\t.\tG\t<STR>\t.\t{filter}\tVARID=FXN\t{columns}\n");
-        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let am = format!(
+            "A={}",
+            t.put("A_eh.vcf", &vcf("A", &(record + &normal_repeat("FMR1"))))
+        );
         let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
         assert_eq!(rc, 0, "{log}");
         let at = format!("{filter} {call}");
@@ -1318,7 +1329,10 @@ fn an_fxn_interval_that_reaches_the_expanded_range_is_unresolved() {
         let record = format!(
             "chr9\t69037286\t.\tG\t<STR>\t.\tPASS\tVARID=FXN\tREPCN:REPCI\t{sizes}:{intervals}\n"
         );
-        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let am = format!(
+            "A={}",
+            t.put("A_eh.vcf", &vcf("A", &(record + &normal_repeat("FMR1"))))
+        );
         let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
         assert_eq!(rc, 0, "{log}");
         let at = format!("{sizes} {intervals}");
@@ -1336,5 +1350,65 @@ fn an_fxn_interval_that_reaches_the_expanded_range_is_unresolved() {
                 .any(|l| l.starts_with("| A |") && l.ends_with(&format!("| {want} |"))),
             "{at}: {report}"
         );
+    }
+}
+
+/// A locus the VCF has no record of was not looked at: it reads as not
+/// assessed, never as "0 expanded", in the table, the X-linked section (FMR1)
+/// and the list of gaps.
+#[test]
+fn a_repeat_locus_without_a_record_is_not_assessed() {
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    let none = "in the ExpansionHunter VCF";
+    for (loci, table, x_linked, gap) in [
+        (
+            &["FMR1", "FXN"][..],
+            "0 expanded".to_owned(),
+            String::new(),
+            String::new(),
+        ),
+        (
+            &["FMR1"][..],
+            format!("0 expanded; FXN not assessed (no FXN record {none}, step 09)"),
+            String::new(),
+            format!("- FXN repeats of A: no FXN record {none} (step 09)."),
+        ),
+        (
+            &["FXN"][..],
+            format!("0 expanded; FMR1 not assessed (no FMR1 record {none}, step 09)"),
+            format!("FMR1 repeats of A (no FMR1 record {none}, step 09)"),
+            format!("- FMR1 repeats of A: no FMR1 record {none} (step 09)."),
+        ),
+        (
+            &["HTT"][..],
+            format!("not assessed (no FMR1 or FXN record {none}, step 09)"),
+            format!("FMR1 repeats of A (no FMR1 record {none}, step 09)"),
+            format!("- FMR1 and FXN repeats of A: no FMR1 or FXN record {none} (step 09)."),
+        ),
+    ] {
+        let t = Dir::new("gate-repeat-no-record");
+        let records: String = loci.iter().map(|l| normal_repeat(l)).collect();
+        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &records)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        assert!(
+            report
+                .lines()
+                .any(|l| l.starts_with("| A |") && l.ends_with(&format!("| {table} |"))),
+            "{loci:?}: {report}"
+        );
+        assert_eq!(
+            report.contains("FMR1 repeats of A ("),
+            !x_linked.is_empty(),
+            "{loci:?}: {report}"
+        );
+        assert!(report.contains(&x_linked), "{loci:?}: {report}");
+        assert_eq!(
+            report.contains(" repeats of A: no "),
+            !gap.is_empty(),
+            "{loci:?}: {report}"
+        );
+        assert!(report.contains(&gap), "{loci:?}: {report}");
     }
 }

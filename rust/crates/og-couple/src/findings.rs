@@ -971,17 +971,23 @@ fn fmr1_unspanned_note(vcf: &str) -> Option<&'static str> {
         .then_some(PLAIN)
 }
 
+/// What [`repeats`] read from one ExpansionHunter VCF.
+pub struct Repeats {
+    pub findings: Vec<Finding>,
+    pub intermediate: Vec<Fmr1Intermediate>,
+    /// The listed loci the VCF has no record of: the catalog step 09 ran on
+    /// lacks them, so they were not looked at.
+    pub missing: Vec<&'static str>,
+}
+
 /// FMR1 and FXN alleles in their expanded range (ExpansionHunter), calls of
 /// them that settle nothing (no size, an interval that reaches the expanded
 /// range, or a FILTER other than PASS), and the text of an FMR1 record that
 /// reaches only the intermediate range (45–54 CGG): no finding, and no risk
 /// model, but shown to the couple.
-pub fn repeats(
-    path: &str,
-    sample: &str,
-    list: &CarrierList,
-) -> Result<(Vec<Finding>, Vec<Fmr1Intermediate>), Die> {
+pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Repeats, Die> {
     let mut out = Vec::new();
+    let mut seen = Vec::new();
     let mut intermediate = Vec::new();
     let note = fmr1_unspanned_note(path);
     let record = |r: &[&str], column: usize| {
@@ -995,6 +1001,7 @@ pub fn repeats(
         if !list.contains(locus) {
             return Ok(());
         }
+        seen.push(locus.to_owned());
         let fmt: Vec<&str> = r[8].split(':').collect();
         let vals: Vec<&str> = r[column].split(':').collect();
         let cn = fmt
@@ -1085,7 +1092,16 @@ pub fn repeats(
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
-    Ok((out, intermediate))
+    let missing = REPEATS
+        .iter()
+        .map(|&(locus, ..)| locus)
+        .filter(|l| list.contains(l) && !seen.iter().any(|s| s == l))
+        .collect();
+    Ok(Repeats {
+        findings: out,
+        intermediate,
+        missing,
+    })
 }
 
 /// The FMR1 intermediate range (gray zone): not a premutation, so no

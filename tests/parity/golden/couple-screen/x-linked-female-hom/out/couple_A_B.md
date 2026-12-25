@@ -29,7 +29,7 @@ None.
 | Partner | ClinVar hits (in listed genes / all) | Deletions | SMN1 | FMR1 and FXN repeats |
 |---|---|---|---|---|
 | A | 2 / 2 (2 without a cDNA read check) | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | not assessed (no ExpansionHunter, step 09) |
-| B | 0 / 0 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | 0 expanded, 1 unresolved |
+| B | 0 / 0 | not assessed (no Delly calls, step 19) | not assessed (no Parascopy, step 35) | 0 expanded, 1 unresolved; FXN not assessed (no FXN record in the ExpansionHunter VCF, step 09) |
 
 Deletions shorter than 50 bp are left to the small-variant caller. Common deletions: not filtered, no benign SV set was given (AnnotSV's annotations, step 05): a deletion many people carry can show as a finding.
 
@@ -45,6 +45,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - Deletions of B: no Delly calls (step 19).
 - SMN1 copy number of B: no Parascopy (step 35).
 - CYP21A2 deletion and conversions of B: step 35's CYP21A2 table was not passed to the couple screen (--cyp21a2).
+- FXN repeats of B: no FXN record in the ExpansionHunter VCF (step 09).
 - Changes ClinVar does not list as pathogenic or likely pathogenic: a new loss-of-function change, or one of uncertain significance, is not counted.
 - Genes outside the carrier list (assets/carrier_genes.tsv).
 - SMN1 silent carriers: two copies on one chromosome and none on the other read as two copies.
