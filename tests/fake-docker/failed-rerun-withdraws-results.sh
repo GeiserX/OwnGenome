@@ -10,7 +10,7 @@
 #   - a result that cannot go stops the step.
 # And a hits file of other calls than those in the folder now is left out by
 # steps 23, 27, 31 and 39, whatever the file times say (hits_of_other_calls);
-# the same calls, a copy with a new time and hits without a record are read.
+# the same calls, a copy with a new time and hits the record does not hold are read.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -111,11 +111,21 @@ swap "${CASE_WORK}/A"
 touch "$V" "${R06[@]}" "${C}_clinvar_run.tsv" "${R07[@]}"
 run_expect 0 same-calls "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_lacks same-calls 'WARNING: ClinVar hits'
-# Hits written after the record are not step 06's, so it says nothing of them.
+# Other calls, and the same hits with a time after the record's (a copied folder, a
+# touch): left out all the same.
 swap "${CASE_WORK}/B"
 touch -t 203001010000 "${C}_clinvar_hits.vcf"
+: > "$FAKE_DOCKER_LOG"
 run_expect 0 later-hits "${SCRIPTS}/27-cpic-lookup.sh" sample1
-output_lacks later-hits 'WARNING: ClinVar hits'
+output_has later-hits 'WARNING: .*made from other calls than those in .*[Rr]un step 06'
+no_hits_read "step 27 with the same hits and a newer time"
+# Hits of other bytes than the record's are not that run's (run-all.sh writes them
+# without a record), so it says nothing of them.
+echo '##from=another run' >> "${C}_clinvar_hits.vcf"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 other-hits "${SCRIPTS}/27-cpic-lookup.sh" sample1
+output_lacks other-hits 'WARNING: ClinVar hits'
+grep -q -- '--clinvar-hits' "$FAKE_DOCKER_LOG" || fail "step 27 did not read hits the record does not hold"
 
 # --- step 06 refuses a VCF of two samples -------------------------------------------------
 plant "${R06[@]}"

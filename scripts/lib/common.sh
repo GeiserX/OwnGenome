@@ -449,11 +449,14 @@ calls_row() {
 # hits_of_other_calls SAMPLE HITS: true when step 06 wrote down, with this HITS
 # file, that it was made from other calls than those in the sample's folder now
 # (clinvar/<sample>_clinvar_run.tsv). Steps 23, 27, 31 and 39 then leave the hits
-# out. Without a record, or with hits written after it (run-all.sh writes the same
-# files), nothing is known and it is false. Calls that are gone say nothing.
+# out. Only the content decides: a copy or a touch changes the file times. Without a
+# record of these very bytes nothing is known and it is false (run-all.sh writes the
+# same files and no record). Known cost: when run-all.sh writes the same bytes again
+# after the VCF was replaced, the old record still fits them, and the steps leave the
+# hits out until step 06 runs again. Calls that are gone say nothing.
 hits_of_other_calls() {
   local dir="${GENOME_DIR}/$1" hits=$2 record="${GENOME_DIR}/$1/clinvar/$1_clinvar_run.tsv" kind name row rows
-  [ -s "$record" ] && [ -f "$hits" ] && [ ! "$hits" -nt "$record" ] || return 1
+  [ -s "$record" ] && [ -f "$hits" ] || return 1
   rows=$(cat "$record") && row=$(calls_row hits "$hits") && grep -qxF -- "$row" <<<"$rows" || return 1
   while IFS=$'\t' read -r kind name _; do
     [ "$kind" != hits ] && [ -f "${dir}/${name}" ] || continue
