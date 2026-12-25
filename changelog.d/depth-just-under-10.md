@@ -1,0 +1,1 @@
+- A mean depth just under 10 now shows as 9.9x, not 10.0x, so the number agrees with the rule beside it. This holds for the mean depth in both reports and on the live site, for the depth of a mobile-element site marked `not assessed` (step 50), and for the control gene in the depth check of the pypgx genes (step 32).

@@ -1143,6 +1143,13 @@ fn a_shallow_genome_s_assessed_genes_carry_the_small_variant_caveat() {
         st(&row, &["note"]),
         "assessed at a mean depth of 12.0x, under 15x, where small-variant calls (SNVs and small indels) are less accurate, so a negative result in this gene is weaker"
     );
+    // Under the floor of a gene, the note gives the depth as measured.
+    let row = at("depth-9-96", r#"{"mean_depth":9.96}"#);
+    assert_eq!(st(&row, &["reason"]), "low_depth", "{row:?}");
+    assert!(
+        st(&row, &["note"]).contains("mean depth is 9.96, below the 10 reads"),
+        "{row:?}"
+    );
     // A mean just under the limit reads under it.
     let row = at("depth-14-96", r#"{"mean_depth":14.96}"#);
     assert!(

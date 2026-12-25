@@ -28,10 +28,10 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
-use pycompat::fmt::fixed;
+use pycompat::fmt::{fixed, fixed_below};
 
 use crate::args::Args;
-use crate::cyp2d6::{Depths, Verdict, assess};
+use crate::cyp2d6::{Depths, MIN_FLANK_DEPTH, Verdict, assess};
 use crate::{Bam, blocks};
 
 /// A region of pypgx 0.26.0's gene table: name, contig, 0-based half-open
@@ -186,6 +186,15 @@ fn region_depth(b: &mut Bam, bam: &str, r: &Region) -> Result<Option<(f64, f64)>
     )))
 }
 
+/// The control gene's depth at MAPQ >= 1, the one the verdict compares with
+/// [`MIN_FLANK_DEPTH`]: a depth under it never reads as it.
+fn control_cell(depth: Option<f64>) -> String {
+    depth.map_or_else(
+        || NOT_MEASURED.to_owned(),
+        |d| fixed_below(d, 2, MIN_FLANK_DEPTH),
+    )
+}
+
 fn check(bam: &str, genes: &str, out: &str) -> Result<String, String> {
     let mut b = Bam::open(Path::new(bam)).map_err(|e| format!("{bam}: {e}"))?;
     let control = region_depth(&mut b, bam, &CONTROL)?;
@@ -237,7 +246,7 @@ fn check(bam: &str, genes: &str, out: &str) -> Result<String, String> {
             cell(d.map(|d| d.0)),
             cell(d.map(|d| d.1)),
             cell(control.map(|c| c.0)),
-            cell(control.map(|c| c.1)),
+            control_cell(control.map(|c| c.1)),
         ));
         said.push_str(&format!("  {gene}: {status}: {message}\n"));
     }
@@ -325,6 +334,14 @@ mod tests {
         let (s, m) = verdict("CYP2B6", d(30.0, 6.0), d(30.0, 6.0));
         assert_eq!(s, "unreliable");
         assert!(m.contains("under 10x at MAPQ >= 1"), "{m}");
+        // Just under the floor: the verdict and the depth beside it agree.
+        assert_eq!(
+            verdict("CYP2B6", d(30.0, 30.0), d(29.0, 9.996)).0,
+            "unreliable"
+        );
+        assert_eq!(control_cell(Some(9.996)), "9.99");
+        assert_eq!(control_cell(Some(10.0)), "10.00");
+        assert_eq!(control_cell(None), NOT_MEASURED);
         // A whole-gene deletion: no reads at the gene, VDR fine.
         assert_eq!(verdict("GSTM1", d(0.0, 30.0), d(0.0, 29.0)).0, "ok");
         // Multi-mapped reads at the gene itself.

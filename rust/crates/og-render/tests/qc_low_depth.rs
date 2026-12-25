@@ -116,7 +116,14 @@ fn the_warning_gives_the_callable_coverage_the_run_measured() {
 /// warning. 14.94 rounds as before.
 #[test]
 fn a_mean_just_under_the_limit_does_not_read_as_the_limit() {
-    for (mean, shown) in [("14.96", "14.9"), ("14.9999", "14.9"), ("14.94", "14.9")] {
+    for (mean, shown) in [
+        ("14.96", "14.9"),
+        ("14.9999", "14.9"),
+        ("14.94", "14.9"),
+        // Under 10 no gene counts as read by it (og facts), so 9.96 is not 10.0.
+        ("9.96", "9.9"),
+        ("10.0", "10.0"),
+    ] {
         let s = summary(&format!(r#"{{"mean_depth": {mean}}}"#));
         let txt = text::report(&s).expect("the text report");
         assert!(txt.contains(&format!("  Mean depth: {shown}x\n")), "{txt}");
@@ -128,5 +135,6 @@ fn a_mean_just_under_the_limit_does_not_read_as_the_limit() {
         let card = qc_card(&page);
         assert!(card.contains(&format!("yellow\">{shown}x<")), "{card}");
         assert!(!card.contains("15.0x"), "{card}");
+        assert_eq!(card.contains("10.0x"), shown == "10.0", "{card}");
     }
 }

@@ -415,7 +415,7 @@ fn site_status(
     let Some(&mean) = depth.get(&(chrom.clone(), lo - 1, hi)) else {
         return Ok(["not assessed".into(), ".".into(), ".".into()]);
     };
-    let shown = crate::fixed(mean, 1);
+    let shown = pycompat::fmt::fixed_below(mean, 1, MIN_DEPTH);
     let calls = by_chrom.get(chrom.as_str()).map_or(&[][..], Vec::as_slice);
     let first = calls.partition_point(|c| c.pos < lo);
     let here: Vec<&Call> = calls[first..]
@@ -685,6 +685,19 @@ mod tests {
             .to_vec();
         let st = site_status(&site, &HashMap::new(), &depth, &d.path("x")).unwrap();
         assert_eq!(st[0], "not seen");
+        assert_eq!(st[1], "10.0");
+        // Just under it: too few reads, and the depth beside it says so.
+        for (mean, shown) in [(9.96, "9.9"), (9.94, "9.9"), (10.04, "10.0")] {
+            let mut depth = depth.clone();
+            depth.insert(("chr4".to_owned(), 99, 400), mean);
+            let st = site_status(&site, &HashMap::new(), &depth, &d.path("x")).unwrap();
+            let status = if mean < 10.0 {
+                "not assessed"
+            } else {
+                "not seen"
+            };
+            assert_eq!(st[..2], [status, shown], "{mean}");
+        }
     }
 
     #[test]
