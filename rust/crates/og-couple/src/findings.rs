@@ -14,6 +14,7 @@ use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
 use pycompat::json::Value;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 /// A structural variant is 50 bp or longer. A shorter Delly deletion is
@@ -970,7 +971,8 @@ fn fmr1_unspanned_note(vcf: &str) -> Option<&'static str> {
         .then_some(PLAIN)
 }
 
-/// FMR1 and FXN alleles in their expanded range (ExpansionHunter), and the
+/// FMR1 and FXN alleles in their expanded range (ExpansionHunter), calls of
+/// them that settle nothing (no size, or a FILTER other than PASS), and the
 /// text of an FMR1 record that reaches only the intermediate range (45–54
 /// CGG): no finding, and no risk model, but shown to the couple.
 pub fn repeats(
@@ -998,6 +1000,7 @@ pub fn repeats(
             .iter()
             .position(|k| *k == "REPCN")
             .and_then(|i| vals.get(i));
+        let passed = matches!(r[6], "PASS" | ".");
         if locus == "FMR1" {
             let ci = fmt
                 .iter()
@@ -1018,35 +1021,50 @@ pub fn repeats(
             if let Some(finding) = fmr1(cn, ci.copied(), r[6], &unspanned) {
                 out.push(finding);
             }
-            // An allele that can hide a larger expansion is in the finding above.
-            if unspanned.iter().all(Option::is_none)
+            // An allele that can hide a larger expansion is in the finding
+            // above, and so is a call that did not pass its filter.
+            if passed
+                && unspanned.iter().all(Option::is_none)
                 && let Some(mid) = fmr1_intermediate(cn, ci.copied(), r[6])
             {
                 intermediate.push(mid);
             }
             return Ok(());
         }
-        let Some(cn) = cn else { return Ok(()) };
+        let cn = cn.copied().unwrap_or(".");
+        let sized = cn.split('/').all(is_digits);
         let big: Vec<i64> = cn
             .split('/')
             .filter(|x| is_digits(x))
             .filter_map(|x| x.parse().ok())
             .filter(|&x| x >= least)
             .collect();
-        if big.is_empty() {
+        if big.is_empty() && sized && passed {
             return Ok(());
         }
-        let two = big.len() > 1;
-        let text = format!(
-            "{locus} {unit} repeat {cn}, {} allele{} expanded (66 or more) (ExpansionHunter estimate)",
-            if two { "two" } else { "one" },
-            if two { "s" } else { "" }
-        );
-        out.push(Finding::new(
-            locus,
-            text,
-            u8::try_from(big.len()).unwrap_or(u8::MAX),
-        ));
+        let mut text = format!("{locus} {unit} repeat {cn}");
+        if !big.is_empty() {
+            let two = big.len() > 1;
+            let _ = write!(
+                text,
+                ", {} allele{} expanded (66 or more)",
+                if two { "two" } else { "one" },
+                if two { "s" } else { "" }
+            );
+        }
+        if !sized {
+            text.push_str(", an allele without a repeat estimate");
+        }
+        if !passed {
+            let _ = write!(text, ", FILTER {}", r[6]);
+        }
+        if !(sized && passed) {
+            text.push_str(", unresolved: an expansion cannot be excluded");
+        }
+        text.push_str(" (ExpansionHunter estimate)");
+        let mut f = Finding::new(locus, text, u8::try_from(big.len()).unwrap_or(u8::MAX));
+        f.low = !(sized && passed);
+        out.push(f);
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
@@ -1148,7 +1166,7 @@ fn fmr1_intermediate(cn: &str, ci: Option<&str>, filter: &str) -> Option<Fmr1Int
 /// An allele with a note in `unspanned` ([`fmr1_unspanned_note`]) says so and
 /// leaves the call unresolved at any estimate: its band is not established.
 /// An allele without an estimate also leaves it unresolved, whatever the other
-/// one reads.
+/// one reads, and so does a FILTER other than PASS or `.`, at any size.
 fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[Option<&str>]) -> Option<Finding> {
     let band = |n: i64| match n {
         0..=44 => "normal range",
@@ -1168,8 +1186,9 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str, unspanned: &[Option<&str>]) ->
         .collect();
     let mut expanded = 0u8;
     let mut premutations = 0u8;
-    let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= 55);
-    let mut unresolved = !matches!(filter, "PASS" | ".") || intervals.len() != estimates.len();
+    let passed = matches!(filter, "PASS" | ".");
+    let mut candidate = !passed || intervals.iter().flatten().any(|&(_, hi)| hi >= 55);
+    let mut unresolved = !passed || intervals.len() != estimates.len();
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
         let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);

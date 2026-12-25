@@ -1,0 +1,1 @@
+- Couple screen (step 39): an FMR1 or FXN call with a FILTER other than PASS (such as LowDepth) is now shown as unresolved at any size, and so is an FXN call without a repeat estimate for an allele (`./.` or `30/.`). Before, such a partner could read "0 expanded". An expanded FXN call that did not pass its filter counts as unresolved, no longer as expanded.

@@ -474,7 +474,7 @@ fn fmr1_requires_expansion_evidence_and_words_full_mutations_separately() {
             t.put("mother.vcf", &repeats("A_sorted", filter, call))
         )
     };
-    let am = mother("LowDepth", "30/31:29-31/.");
+    let am = mother("PASS", "30/31:29-31/31-31");
     let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
     assert_eq!(rc, 0, "{log}");
     assert!(!by_gene(&t.path("out/couple_A_B.tsv")).contains_key("FMR1"));
@@ -1199,5 +1199,106 @@ fn an_fmr1_allele_without_a_size_is_unresolved() {
                 "{call}: {risk}"
             );
         }
+    }
+}
+
+/// An FMR1 call that did not pass its filter settles nothing, at any size.
+#[test]
+fn an_fmr1_call_that_failed_its_filter_is_unresolved() {
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    for (filter, call, unresolved) in [
+        ("LowDepth", "30/30:29-31/29-31", true),
+        ("LowDepth", "30/48:29-31/47-50", true),
+        ("LowDepth", "30:29-31", true),
+        ("PASS", "30/30:29-31/29-31", false),
+        (".", "30/30:29-31/29-31", false),
+    ] {
+        let t = Dir::new("gate-fmr1-filter");
+        let record =
+            format!("chrX\t147912050\t.\tC\t<STR>\t.\t{filter}\tVARID=FMR1\tREPCN:REPCI\t{call}\n");
+        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let at = format!("{filter} {call}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(rows.contains_key("FMR1"), unresolved, "{at}: {rows:?}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        let want = if unresolved {
+            "| 0 expanded, 1 unresolved |"
+        } else {
+            "| 0 expanded |"
+        };
+        assert!(
+            report
+                .lines()
+                .any(|l| l.starts_with("| A |") && l.ends_with(want)),
+            "{at}: {report}"
+        );
+        if unresolved {
+            assert!(cell(&rows, "FMR1", "findings_a").contains("FILTER LowDepth"));
+            let risk = cell(&rows, "FMR1", "offspring_risk");
+            assert!(risk.contains("A: transmission unresolved"), "{at}: {risk}");
+            assert!(
+                !report.contains("not counted as findings"),
+                "{at}: {report}"
+            );
+        }
+    }
+}
+
+/// An FXN call without a size, or one that did not pass its filter, is shown
+/// as unresolved. A call that settles the size reads as before.
+#[test]
+fn an_fxn_call_that_settles_nothing_is_unresolved() {
+    const OPEN: &str = "unresolved: an expansion cannot be excluded";
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    let one = "0 expanded, 1 unresolved";
+    let expanded = "one allele expanded (66 or more) (ExpansionHunter estimate)";
+    // An empty call is a record without a repeat field.
+    for (filter, call, want, finding) in [
+        ("PASS", "./.", one, OPEN),
+        ("PASS", ".", one, OPEN),
+        ("PASS", "", one, OPEN),
+        ("PASS", "30/.", one, OPEN),
+        ("PASS", "120/.", one, OPEN),
+        ("LowDepth", "9/12", one, "FILTER LowDepth"),
+        ("LowDepth", "9/120", one, "FILTER LowDepth"),
+        ("PASS", "9/12", "0 expanded", ""),
+        (".", "9/12", "0 expanded", ""),
+        ("PASS", "9/120", "1 expanded", expanded),
+    ] {
+        let t = Dir::new("gate-fxn-open");
+        let columns = if call.is_empty() {
+            "GT\t./.".to_owned()
+        } else {
+            format!("REPCN\t{call}")
+        };
+        let record = format!("chr9\t69037286\t.\tG\t<STR>\t.\t{filter}\tVARID=FXN\t{columns}\n");
+        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let at = format!("{filter} {call}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(
+            rows.contains_key("FXN"),
+            !finding.is_empty(),
+            "{at}: {rows:?}"
+        );
+        if !finding.is_empty() {
+            let found = cell(&rows, "FXN", "findings_a");
+            assert!(found.contains(finding), "{at}: {found}");
+            assert_eq!(
+                found.contains(OPEN),
+                want.contains("unresolved"),
+                "{at}: {found}"
+            );
+        }
+        let report = read(&t.path("out/couple_A_B.md"));
+        assert!(
+            report
+                .lines()
+                .any(|l| l.starts_with("| A |") && l.ends_with(&format!("| {want} |"))),
+            "{at}: {report}"
+        );
     }
 }
