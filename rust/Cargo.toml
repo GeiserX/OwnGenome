@@ -43,7 +43,7 @@ og-facts = { path = "crates/og-facts" }
 og-browser = { path = "crates/og-browser" }
 og-mcp = { path = "crates/og-mcp" }
 indexmap = "2"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 memchr = "2"
 smallvec = "1"
 rustc-hash = "2"
