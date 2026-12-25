@@ -1,7 +1,8 @@
 # assets/steps.tsv: one row per step of a run, read by og run state, og summary collect and og live serve.
 # step: the step number (scripts/<step>-*.sh, docs/<step>-*.md). label: as scripts/run-all.sh prints it.
 # tool: the main.nf --tools name (empty: the step has none). recorded: yes when scripts/run-all.sh writes the
-# step's row in logs/run_status.tsv. processes: the Nextflow processes of the step, by name without the
+# step's row in logs/run_status.tsv every time (02 and 03 get one only in a run that aligns or calls itself, 36 counts
+# for 07). processes: the Nextflow processes of the step, by name without the
 # workflow prefix. sections: the summary.json sections it feeds. upstream: the steps whose output it reads.
 # hours: the upper end of its wall time in docs/hardware-requirements.md (runtime per step); hours_from:
 # measured (the end test), estimate (the page's estimate), or empty when that table has no time for it.

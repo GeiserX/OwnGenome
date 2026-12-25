@@ -23,7 +23,9 @@
 #   7. and the reverse: each process assets/steps.tsv lists for a step finds
 #      that step's tool, so a failed part (the mtDNA deletions of step 20, the
 #      outside calls PharmCAT reads) shows on its step. MULTIQC_COHORT gets no
-#      task in a run of one sample, which does not hold step 28 back.
+#      task in a run of one sample, which does not hold step 28 back;
+#   8. a run that aligns and calls itself records steps 02 and 03 as well. A
+#      run that starts from a BAM or a VCF has no row for what it reuses.
 # A fake nextflow stands in; a wrapper in front of it writes the two files the
 # completion handler would. The reports are the real ones: the hook runs
 # og report render with the host's bin/og (the Guard fake-docker job builds
@@ -360,6 +362,41 @@ parts consensus-stopped 3 3 'PGX:PGX_CONSENSUS\tfailed' 'CLINICAL:ROH 1 0 0 0 0'
 want consensus-stopped 07 failed
 want consensus-stopped 28 'not finished'
 for s in 11 20; do want consensus-stopped "$s" ok; done
+
+# --- 8. a run that aligns and calls itself ------------------------------------------------
+# own SAMPLE NAME EXIT ROW...: a run of SAMPLE, stopped (EXIT 3) or not, with these process rows
+own() {
+  local id=$1 name=$2 code=$3; shift 3
+  ST="${G}/${id}/logs/run_status.tsv"
+  printf '%s\n' "$@" | tr ' ' '\t' > "${CASE_WORK}/own.tsv"
+  awk -F'\t' '$4 > 0 {print $1 "\tfailed"}' "${CASE_WORK}/own.tsv" > "${CASE_WORK}/own.failed"
+  rm -rf "${G:?}/${id}/logs"
+  run_expect "$code" "$name" env PATH="$NFPATH" FAKE_NEXTFLOW_RC="$code" PROCESS_STATUS="${CASE_WORK}/own.tsv" \
+    FAILED_TASKS="${CASE_WORK}/own.failed" TOOLS=roh "${SCRIPTS}/run-all.sh" "$id" male
+}
+mkdir -p "${G}/sample2/fastq"
+for r in R1 R2; do printf 'placeholder\n' > "${G}/sample2/fastq/sample2_${r}.fastq.gz"; done
+own sample2 align-stopped 3 'MINIMAP2_INDEX 1 0 0 0 0' 'ALIGN_MINIMAP2 0 0 1 0 0' 'DEEPVARIANT 0 0 0 0 0' 'CLINICAL:ROH 0 0 0 0 0'
+want align-stopped 02 failed
+want align-stopped 03 'not finished'
+own sample2 index-stopped 3 'MINIMAP2_INDEX 0 0 1 0 0' 'ALIGN_MINIMAP2 0 0 0 0 0' 'DEEPVARIANT 0 0 0 0 0' 'CLINICAL:ROH 0 0 0 0 0'
+want index-stopped 02 failed
+own sample2 calls-stopped 3 'MINIMAP2_INDEX 0 1 0 0 0' 'ALIGN_MINIMAP2 0 1 0 0 0' 'DEEPVARIANT 0 0 1 0 0' 'CLINICAL:ROH 0 0 0 0 0'
+want calls-stopped 02 ok
+want calls-stopped 03 failed
+own sample2 all-ran 0 'MINIMAP2_INDEX 0 1 0 0 0' 'ALIGN_MINIMAP2 0 1 0 0 0' 'DEEPVARIANT 1 0 0 0 0' 'CLINICAL:ROH 1 0 0 0 0'
+for s in 02 03 11; do want all-ran "$s" ok; done
+# From a BAM: it calls and does not align. From a BAM and a VCF: neither.
+seed_sample "$G" sample3
+rm -f "${G}/sample3/vcf/sample3.vcf.gz" "${G}/sample3/vcf/sample3.vcf.gz.tbi"
+own sample3 from-bam 3 'ALIGNMENT_PRECHECK 1 0 0 0 0' 'DEEPVARIANT 0 0 1 0 0' 'CLINICAL:ROH 0 0 0 0 0'
+output_has from-bam '^Starting from the existing BAM: calling variants$'
+want from-bam 03 failed
+! grep -q $'^step\t02\t' "$ST" || miss "from-bam: step 02 has a row, but the run did not align"
+seed_sample "$G" sample4
+own sample4 from-vcf 0 'ALIGNMENT_PRECHECK 1 0 0 0 0' 'VCF_PRECHECK 1 0 0 0 0' 'CLINICAL:ROH 1 0 0 0 0'
+want from-vcf 11 ok
+! grep -Eq $'^step\t0[23]\t' "$ST" || miss "from-vcf: the run has a row for a step it did not run: $(grep -E $'^step\t0[23]\t' "$ST" | tr '\n' '|')"
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} result(s) above are wrong"
 echo "After a failed pipeline each step is recorded from its own processes: completed and cached steps are ok and current in the reports, and only a step that did not finish is stale."

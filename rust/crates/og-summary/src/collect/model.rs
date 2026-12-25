@@ -15,8 +15,9 @@ pub const SCHEMA_VERSION: i128 = 2;
 
 /// Steps run-all.sh records in `logs/run_status.tsv`: the rows of
 /// `assets/steps.tsv` with `recorded=yes` (a test keeps the two equal). A
-/// section of another step (variant calling, step 03, which a run reuses on
-/// purpose) is never stale.
+/// section of another step (alignment and variant calling, steps 02 and 03,
+/// which a run reuses on purpose) follows its row only when the run did the
+/// step itself and wrote one ([`RunStatus::records`]); else it is never stale.
 pub const RUN_ALL_STEPS: &[&str] = &[
     "03a", "03b", "03c", "03d", "04", "04a", "04b", "05", "06", "07", "08", "09", "09b", "10",
     "11", "12", "13", "14", "15", "16", "16b", "17", "18", "19", "20", "21", "22", "23", "25",
@@ -185,7 +186,7 @@ impl Section {
                 s.data = Some(data);
                 if let Some(run) = run
                     && let Some(started) = run.started_epoch
-                    && RUN_ALL_STEPS.contains(&spec.step)
+                    && run.records(spec.step)
                 {
                     let result = run.steps.get(spec.step).map(String::as_str);
                     if result != Some("ok") && is_stale(mtime, started) {
@@ -263,6 +264,17 @@ pub struct RunStatus {
 }
 
 impl RunStatus {
+    /// Whether the run answers for `step`: run-all.sh always records it, or
+    /// it wrote a row because this run did the step itself. A skipped one was
+    /// reused on purpose.
+    pub fn records(&self, step: &str) -> bool {
+        RUN_ALL_STEPS.contains(&step)
+            || self
+                .steps
+                .get(step)
+                .is_some_and(|r| !r.starts_with("skipped"))
+    }
+
     /// Reads the table: `meta` and `step` rows of at least three cells;
     /// lines starting with `#` are comments. A `started_epoch` that is not
     /// a number leaves the one before it. The start time is written from
