@@ -64,6 +64,16 @@ pub fn low_depth(mean_depth: Option<f64>) -> Option<f64> {
     mean_depth.filter(|d| *d < LOW_DEPTH_WARN)
 }
 
+/// The mean depth with one decimal. One under [`LOW_DEPTH_WARN`] that would
+/// round up to it is cut instead: 14.96 reads 14.9, not 15.0.
+pub fn depth_text(depth: f64) -> String {
+    let rounded = pycompat::fmt::fixed(depth, 1);
+    if depth < LOW_DEPTH_WARN && rounded == pycompat::fmt::fixed(LOW_DEPTH_WARN, 1) {
+        return pycompat::fmt::fixed(LOW_DEPTH_WARN - 0.1, 1);
+    }
+    rounded
+}
+
 const USAGE: &str =
     "usage: og qc sample --sample S --somalier-samples F [--somalier-pairs F] [--somalier-id ID]
                     [--selfsm F] [--declared-sex {male,female,}] [--freemix-warn X]

@@ -217,7 +217,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             format!(
                 "assessed at a mean {}depth of {}x, under {}x, where small-variant calls (SNVs and small indels) are less accurate, so a negative result in this gene is weaker",
                 if on_target { "on-target " } else { "" },
-                pycompat::fmt::fixed(d, 1),
+                og_summary::qc::depth_text(d),
                 pycompat::fmt::general(og_summary::qc::LOW_DEPTH_WARN, 6)
             )
         });

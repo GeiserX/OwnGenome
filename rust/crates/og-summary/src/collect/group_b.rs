@@ -528,7 +528,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let (mut annotsv_unclassified, mut annotsv_doubt) = (None, None);
     let annotsv = match annotsv {
         Ok(Some(rows)) => match one(checked_file.clone())
-            .map(|(path, _)| group_c::annotsv_screen(&path, &input.sample, !hide))
+            .map(|(path, _)| group_c::annotsv_screen(&path, &input.sample, index, !hide))
             .transpose()
         {
             Err(e) => Err(e),

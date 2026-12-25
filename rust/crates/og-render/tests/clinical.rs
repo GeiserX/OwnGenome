@@ -646,6 +646,30 @@ fn structural_common_evidence_limits_reportability() {
     }
 }
 
+/// The collector's doubt about the class 4-5 table reaches the card: a run
+/// that kept AnnotSV's input and no table. Control: neither is there.
+#[test]
+fn an_sv_of_a_table_in_doubt_is_kept_and_not_counted() {
+    let t = Dir::new("sf-sv-doubt");
+    let brca1 = ("17", 43070000, 43080000);
+    let table = sf_sv_table(&sf_sv(brca1, "BRCA1", "DEL", "PASS", "BRCA1", "0/1"));
+    for (name, doubt) in [("doubt", true), ("plain", false)] {
+        let d = sample(&t, name, &[], Some(&table));
+        if doubt {
+            t.put(
+                &format!("{d}/annotsv/S_annotsv_input.vcf"),
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                 17\t43070000\tsv0\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=43080000\n",
+            );
+        }
+        let card = sf(&t, &d);
+        assert_eq!(list(at(&card, &["structural"])).len(), 1, "{name}");
+        let disp = og_render::sections::clinvar::D::new(&card, "acmg_sf");
+        let counted = og_render::sections::acmg_sf::counted(&disp).unwrap();
+        assert_eq!(counted, [!doubt], "{name}");
+    }
+}
+
 /// test_acmg_sf_rules.py checks 5 and 6.
 #[test]
 fn sf_deletions_and_btd_severity() {

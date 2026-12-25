@@ -1,7 +1,8 @@
 //! Step 16b's coverage: the mean depth over the genome, the first number of
 //! the quality-control card in both reports.
 
-use pycompat::fmt::{fixed, general};
+use og_summary::qc::depth_text;
+use pycompat::fmt::general;
 use pycompat::json::Value;
 
 use crate::model::{Malformed, Section, Summary, num};
@@ -31,7 +32,7 @@ pub fn depth_note(s: &Summary) -> Result<&'static str, Malformed> {
 /// summary has no number for it.
 pub fn mean_depth(s: &Summary) -> Result<Option<String>, Malformed> {
     let md = s.section("coverage").get("mean_depth")?;
-    Ok(num(md).map(|x| format!("{}x", fixed(x, 1))))
+    Ok(num(md).map(|x| format!("{}x", depth_text(x))))
 }
 
 /// The low-depth warning (og-summary's `LOW_DEPTH_WARN`) when the mean
@@ -47,7 +48,7 @@ pub fn low_depth_warning(s: &Summary) -> Result<Option<String>, Malformed> {
         "{} {}x is under {}x: small-variant calls (SNVs and small indels) are less accurate, so a \
          negative small-variant result is weaker. {}",
         depth_label(s)?,
-        fixed(depth, 1),
+        depth_text(depth),
         general(og_summary::qc::LOW_DEPTH_WARN, 6),
         callable_coverage(s)?
     )))

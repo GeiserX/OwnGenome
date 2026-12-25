@@ -1580,6 +1580,17 @@ fn a_filtered_summary_keeps_no_withheld_sv_for_the_lookup() {
     assert_eq!(look(&row("SMAD3")), without);
     let shown = look(&row("FIXG1"));
     assert_eq!(shown[0], without[0]);
-    assert!(shown[1].contains("chr15:100-200"), "{}", shown[1]);
+    // The header prints the coordinates of the gene, so only the lines of
+    // the reports tell whether the SV is there.
+    let said = |out: &str| {
+        let (_, lines) = out.split_once("  in the reports:\n").unwrap();
+        lines.to_owned()
+    };
+    assert!(said(&shown[1]).contains("chr15:100-200"), "{}", shown[1]);
+    assert!(
+        !said(&without[1]).contains("chr15:100-200"),
+        "{}",
+        without[1]
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1,8 +1,8 @@
 use super::*;
 use og_render::sections::qc;
 use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
-use og_summary::qc::{LOW_DEPTH_WARN, low_depth};
-use pycompat::fmt::{fixed, general};
+use og_summary::qc::{LOW_DEPTH_WARN, depth_text, low_depth};
+use pycompat::fmt::general;
 
 /// indexcov's inferred sex (step 16) and the declared sex, when both are
 /// `male` or `female` and differ. The reports flag the same pair.
@@ -43,7 +43,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 } else {
                     String::new()
                 };
-                out.fact(label, format!("{}x{tail}", fixed(n, 1)));
+                out.fact(label, format!("{}x{tail}", depth_text(n)));
             }
             if reads.state.ran() {
                 let tail = if string(reads.data, "read_count_check") == "mismatch" {
@@ -251,7 +251,7 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 &["low-depth"],
                 format!(
                     "{label} {}x is under {}x",
-                    fixed(depth, 1),
+                    depth_text(depth),
                     general(LOW_DEPTH_WARN, 6)
                 ),
                 format!(

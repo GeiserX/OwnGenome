@@ -3,7 +3,7 @@
 use crate::results::{Finding, Level, data, list, str_val, string, text, val};
 use crate::state::{get, obj, s};
 use og_render::model::{Summary, num, truthy};
-use og_summary::qc::{LOW_DEPTH_WARN, low_depth};
+use og_summary::qc::{LOW_DEPTH_WARN, depth_text, low_depth};
 use pycompat::{
     fmt::{fixed, general},
     json::Value,
@@ -161,7 +161,7 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
             format!(
                 "At a mean {}depth of {}×, under {}×, small-variant calls are less accurate, so a negative small-variant result is weaker. {callable}. ",
                 if on_target { "on-target " } else { "" },
-                fixed(depth, 1),
+                depth_text(depth),
                 general(LOW_DEPTH_WARN, 6)
             ),
             true,
