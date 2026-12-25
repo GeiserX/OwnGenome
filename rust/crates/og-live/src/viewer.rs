@@ -2098,6 +2098,45 @@ mod tests {
     }
 
     #[test]
+    fn a_build_started_before_the_vcf_settled_is_not_kept() {
+        // The age that counts is the one when the build starts. The test
+        // sets it, and moves it on while the build reads, so the build
+        // passes the mark on a machine of any speed.
+        let dir = scratch("settled-at-the-start");
+        let vcf = dir.join("S.vcf.gz");
+        big_vcf(&vcf);
+        // How many builds one request made.
+        let request = |start: Duration, end: Duration| {
+            AGE.set(Some(start));
+            DURING_BUILD.with(|h| *h.borrow_mut() = Some(Box::new(move |_| AGE.set(Some(end)))));
+            let n = index_builds(&vcf);
+            let (_, _, i) = vcf_index(&vcf).unwrap();
+            DURING_BUILD.with(|h| *h.borrow_mut() = None);
+            assert!(matches!(i, Index::Built(_)), "{i:?}");
+            let made = index_builds(&vcf) - n;
+            if made > 0 {
+                assert_eq!(AGE.get(), Some(end), "the age did not move in the build");
+            }
+            made
+        };
+        let young = SETTLED - Duration::from_nanos(1);
+        assert_eq!(request(young, SETTLED), 1);
+        assert_eq!(
+            request(SETTLED, SETTLED),
+            1,
+            "a build that started before the mark and ended at it was kept"
+        );
+        // Control: that build started at the mark, so it is kept.
+        assert_eq!(request(SETTLED, SETTLED), 0, "a settled build was not kept");
+        AGE.set(None);
+        BUILDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _, _)| p != &vcf);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_vcf_that_changes_on_every_try_gets_no_track_and_a_reload_note() {
         // Every config build sees the file grow: the track is left out and
         // the note names no file, but its slots stay reserved.

@@ -1744,10 +1744,13 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     // more before the build started. The verdict is the number of builds of
     // the VCF (viewer::index_builds): a kept build answers the next request
     // without a build. Times only choose when to ask, and a trial whose
-    // times cannot show the case is tried again.
+    // times cannot show the case is tried again. A build that starts before
+    // the 2 s and ends after them is viewer.rs's own test
+    // (a_build_started_before_the_vcf_settled_is_not_kept): it sets the
+    // age, so it needs no long build.
     let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "viewer-settled");
     let gd = scratch.path().join("genome");
-    let (fa, contigs) = make_sample(&gd);
+    let (fa, _) = make_sample(&gd);
     let igv = fake_igv(scratch.path());
     let vcf = gd.join("S/vcf/S.vcf.gz");
     fs::remove_file(gd.join("S/vcf/S.vcf.gz.tbi")).unwrap();
@@ -1761,34 +1764,11 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
         let before = std::time::Instant::now();
         let f = fs::OpenOptions::new().write(true).open(&vcf).unwrap();
         f.set_modified(std::time::SystemTime::now()).unwrap();
-        (before, std::time::Instant::now())
+        before
     };
     let settle = || {
         touch();
         std::thread::sleep(Duration::from_millis(2200));
-    };
-    let timed_config = |before_touch: std::time::Instant, after_touch: std::time::Instant| {
-        let n = builds();
-        let mut started: Option<(std::time::Instant, Duration)> = None;
-        std::thread::scope(|s| {
-            let h = s.spawn(config);
-            while !h.is_finished() {
-                if started.is_none() && builds() > n {
-                    started = Some((std::time::Instant::now(), before_touch.elapsed()));
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            h.join().unwrap();
-        });
-        let end_inst = std::time::Instant::now();
-        let ended = after_touch.elapsed();
-        // A start the poll did not see has no age and no duration: it is
-        // None, never a build that took no time.
-        let start = started.map(|(start_inst, started_age)| {
-            (started_age, end_inst.saturating_duration_since(start_inst))
-        });
-        (start, ended, builds().saturating_sub(n))
     };
     // Control: a build of a VCF changed more than 2 s before is kept.
     settle();
@@ -1801,7 +1781,7 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
     // A build that started and ended within 2 s of the change.
     let mut shown = false;
     for _ in 0..6 {
-        let (before_touch, _) = touch();
+        let before_touch = touch();
         let n = builds();
         config();
         let after = before_touch.elapsed();
@@ -1817,129 +1797,6 @@ fn a_vcf_changed_just_before_its_build_is_built_again() {
         break;
     }
     assert!(shown, "no build ended within 2 s of the change");
-
-    // A build that started before the 2 s mark and ended after it: the age
-    // that counts is the one at the start. D, how long one build takes, is
-    // measured here, back to back, on a VCF grown until D is at least 0.8 s.
-    let mut mib = 32;
-    let mut unobserved = 0;
-    let mut d = loop {
-        big_vcf(&vcf, &contigs, mib);
-        settle();
-        let now = std::time::Instant::now();
-        let (start, _, delta) = timed_config(now, now);
-        assert_eq!(delta, 1, "control: the grown VCF is built once");
-        let cal = calibration(start.map(|(_, d)| d));
-        match &cal {
-            Calibration::Long(d) => break *d,
-            // Nothing was measured: measure again at the same size.
-            Calibration::Unobserved => {
-                unobserved += 1;
-                assert!(
-                    unobserved < 6,
-                    "the start of a build of {mib} MiB was never observed"
-                );
-            }
-            Calibration::Short(d) => {
-                assert!(mib < 1024, "a build of {mib} MiB took only {d:?}");
-            }
-        }
-        mib = next_mib(mib, &cal);
-    };
-    let mark = Duration::from_secs(2);
-    let mut seen = Vec::new();
-    for _ in 0..6 {
-        let (before_touch, after_touch) = touch();
-        // A build longer than 4 s (a loaded machine) starts at once.
-        std::thread::sleep(
-            mark.saturating_sub(d / 2)
-                .saturating_sub(before_touch.elapsed()),
-        );
-        let n = builds();
-        let (start, after, delta) = timed_config(before_touch, after_touch);
-        let one = delta == 1;
-        seen.push((start.map(|(started, _)| started), after, one));
-        // A start the poll did not see tells nothing: try again.
-        let Some((started, build_dur)) = start else {
-            continue;
-        };
-        // The case only when the build actually acquired the build lock
-        // before the mark (observed via index_builds incrementing right
-        // after o.key.age() >= SETTLED), ended at or after the mark, and
-        // built once.
-        if started >= Duration::from_millis(1900) || after < mark || !one {
-            if one && !build_dur.is_zero() {
-                d = build_dur;
-                if d < Duration::from_millis(500) && mib < 1024 {
-                    mib *= 2;
-                    big_vcf(&vcf, &contigs, mib);
-                }
-            }
-            continue;
-        }
-        config();
-        assert!(
-            builds() > n + 1,
-            "a build of {mib} MiB that started by {started:?} after the change and ended \
-             {after:?} after it was kept (a build takes {d:?})"
-        );
-        return;
-    }
-    panic!(
-        "no build started before the 2 s mark and ended after it: {seen:?}, a build takes {d:?}"
-    );
-}
-
-/// What one timed build of the grown VCF says about D, how long a build
-/// takes, in [`a_vcf_changed_just_before_its_build_is_built_again`].
-#[derive(Debug, PartialEq)]
-enum Calibration {
-    /// D is long enough to straddle the 2 s mark.
-    Long(Duration),
-    /// The build was seen and was short: grow the VCF.
-    Short(Duration),
-    /// The poll never saw the build start, so nothing was measured.
-    Unobserved,
-}
-
-/// The VCF size for the next calibration build: only a build that was seen
-/// and was short grows it. A build whose start was never seen measured
-/// nothing, so the next try keeps the size.
-fn next_mib(mib: u64, cal: &Calibration) -> u64 {
-    match cal {
-        Calibration::Short(_) => mib * 2,
-        Calibration::Long(_) | Calibration::Unobserved => mib,
-    }
-}
-
-fn calibration(build: Option<Duration>) -> Calibration {
-    match build {
-        None => Calibration::Unobserved,
-        Some(d) if d >= Duration::from_millis(800) => Calibration::Long(d),
-        Some(d) => Calibration::Short(d),
-    }
-}
-
-#[test]
-fn an_unobserved_build_start_is_measured_again_not_taken_as_short() {
-    assert_eq!(calibration(None), Calibration::Unobserved);
-    assert_eq!(
-        calibration(Some(Duration::ZERO)),
-        Calibration::Short(Duration::ZERO)
-    );
-    assert_eq!(
-        calibration(Some(Duration::from_millis(799))),
-        Calibration::Short(Duration::from_millis(799))
-    );
-    assert_eq!(
-        calibration(Some(Duration::from_millis(800))),
-        Calibration::Long(Duration::from_millis(800))
-    );
-    // The size step the calibration loop takes after each verdict.
-    assert_eq!(next_mib(32, &Calibration::Unobserved), 32);
-    assert_eq!(next_mib(32, &calibration(None)), 32);
-    assert_eq!(next_mib(32, &Calibration::Short(Duration::ZERO)), 64);
-    assert_eq!(next_mib(32, &Calibration::Long(Duration::from_secs(1))), 32);
 }
 
 #[test]

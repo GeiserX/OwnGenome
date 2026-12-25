@@ -1,0 +1,1 @@
+- Tests: the check that the genome viewer builds a VCF's index again when the VCF changed just before the build no longer depends on how fast the machine is. It failed on a fast machine, where even a 1 GiB VCF was indexed too quickly.
