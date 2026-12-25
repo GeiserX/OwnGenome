@@ -18,6 +18,8 @@
 //! the GQ and the DP it carries, so `og clinvar hits` and the reports judge
 //! it against the call floor as they judge a single call.
 
+use og_vcf::Gt;
+
 use crate::text::{cmp_digits, cmp_quality, is_digits, is_quality, nth, split};
 
 /// A genotype that carries an ALT allele on a haplotype the GT can name.
@@ -185,9 +187,11 @@ impl Hap {
                 alleles,
             });
         }
-        if gt.iter().any(|&c| !(c.is_ascii_digit() || c == b'/')) {
+        if gt.iter().any(|&c| !(c.is_ascii_digit() || c == b'/')) || Gt::parse(gt).is_none() {
             return None;
         }
+        // VCF 4.4 can write the unphased sign before the first allele too.
+        let gt = gt.strip_prefix(b"/").unwrap_or(gt);
         let a = split(gt, b'/');
         if a.len() == 2 && cmp_digits(a[0], a[1]).is_gt() {
             return Some(Hap::Unphased([a[1], b"/", a[0]].concat()));
@@ -307,6 +311,10 @@ mod tests {
         assert_eq!(sig("GT", "1/0"), Some(Hap::Unphased(b"0/1".to_vec())));
         assert_ne!(sig("GT", "0/1"), sig("GT", "1/1"));
         assert_eq!(sig("GT", "1"), Some(Hap::Unphased(b"1".to_vec())));
+        // VCF 4.4 can write the sign before the first allele too.
+        assert_eq!(sig("GT", "/0/1"), sig("GT", "0/1"));
+        assert_eq!(sig("GT", "/1/1"), sig("GT", "1/1"));
+        assert_ne!(sig("GT", "0/0/1"), sig("GT", "0/1"));
     }
 
     #[test]
@@ -316,6 +324,9 @@ mod tests {
             ("GT", "./1"),
             ("GT", "0|1/1"),
             ("GT", "x|1"),
+            ("GT", "0//1"),
+            ("GT", "0/1/"),
+            ("GT", "/"),
             ("DP", "1"),
             ("GT", ""),
         ] {

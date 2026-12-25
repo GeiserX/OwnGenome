@@ -6,7 +6,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use og_summary::collect::acmg::{Phenotype, phenotypes};
 use og_summary::collect::sections::read_catalog;
 
 /// OwnHealth pads every gene span by this many bases on each side
@@ -45,6 +44,10 @@ pub struct Carrier {
     pub span: Span,
     pub inheritance: String,
     pub condition: String,
+    /// `AD` or `SD`: one changed copy can cause a condition of the gene, so
+    /// it is never exported as carrier status. `XLD`: the same of a female
+    /// for an X-linked gene. `None` for a gene without the mark.
+    pub dominant: Option<String>,
     /// The alleles the severity column sets aside (hypomorph or
     /// pseudodeficiency), as `chrom:pos:ref:alt` with their kind: such an
     /// allele never makes a carrier finding on its own.
@@ -68,7 +71,6 @@ pub struct Panels {
     pub acmg: Vec<(String, String)>,
     /// The ACMG SF genes whose rule counts a structural variant (`sv_cn`).
     pub acmg_sv: HashSet<String>,
-    pub(crate) acmg_phenotypes: HashMap<String, Phenotype>,
     pub cpic: Vec<String>,
     pub carrier: Vec<Carrier>,
     /// OwnHealth's sensitive genes, with their group.
@@ -158,10 +160,6 @@ impl Panels {
                 p.acmg_sv.insert(col(&r, "gene", &f)?.to_owned());
             }
         }
-        p.acmg_phenotypes = assets
-            .to_str()
-            .and_then(|path| phenotypes(path).ok())
-            .unwrap_or_default();
         p.callability = assets
             .to_str()
             .and_then(|path| read_catalog(path).ok())
@@ -186,6 +184,9 @@ impl Panels {
                 span: span(&r, &f)?,
                 inheritance: col(&r, "inheritance", &f)?.to_owned(),
                 condition: col(&r, "condition", &f)?.to_owned(),
+                dominant: Some(col(&r, "dominant", &f)?)
+                    .filter(|d| !matches!(*d, "" | "."))
+                    .map(str::to_owned),
                 set_aside,
             });
         }

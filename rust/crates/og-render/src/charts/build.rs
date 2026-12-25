@@ -11,7 +11,7 @@ use pycompat::value::py_repr;
 use super::{Kind, Mark, MarkKind, NotDrawn, ROH_MIN_MB, Spec, Tone, chrom_len, draw};
 use crate::model::{Malformed, Summary, get, need, py, py_eq, truthy};
 use crate::notes;
-use crate::sections::clinvar::{D, HITS_ANCHOR, HITS_SHOWN, call_quality_counts};
+use crate::sections::clinvar::{CallCounts, D, HITS_ANCHOR, HITS_SHOWN, call_quality_counts};
 use crate::sections::{ancestry_fine, annotsv, prs};
 
 /// The specs of the five charts, in report order (ClinVar, genome, mito,
@@ -265,14 +265,23 @@ fn clinvar(s: &Summary) -> Result<Option<Spec>, Malformed> {
             };
         marks.push(m);
     }
-    let (held, below) = call_quality_counts(&D::new(c, path))?;
+    let CallCounts {
+        held,
+        doubted,
+        below,
+    } = call_quality_counts(&D::new(c, path))?;
     let mut first_below = None;
+    let mut first_doubted = None;
     let mut first_held = None;
     for (i, h) in hits.iter().enumerate() {
         if get(h, "call_evidence", &hp)?.is_some_and(truthy) {
             first_held.get_or_insert(i);
         } else if low_conf(h)? {
-            first_below.get_or_insert(i);
+            if get(h, "call_doubt", &hp)?.is_some_and(truthy) {
+                first_doubted.get_or_insert(i);
+            } else {
+                first_below.get_or_insert(i);
+            }
         }
     }
     if let Some(v) = below {
@@ -296,6 +305,21 @@ fn clinvar(s: &Summary) -> Result<Option<Spec>, Malformed> {
             plural(n),
             floor("GQ")?,
             floor("DP")?
+        );
+        marks.push(m);
+    }
+    if doubted > 0 {
+        let n = doubted as i128;
+        let mut m = Mark::new(
+            "call-in-doubt".into(),
+            "Call in doubt, not counted".into(),
+            Value::Int(n),
+        );
+        m.tone = Tone::Muted;
+        m.anchor = Some(first_doubted.map_or("clinvar", hit_anchor).to_owned());
+        m.detail = format!(
+            "{n} call{} with a failed genotype filter or reads that do not fit the genotype: listed in the hits, not counted in the stars",
+            plural(n)
         );
         marks.push(m);
     }

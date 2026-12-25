@@ -84,9 +84,16 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         "ClinVar file date",
         text_or(val(dbs, "clinvar_release"), "unknown"),
     );
-    let (held, below) = clinvar::call_quality_counts(&D::of(&sec))?;
+    let clinvar::CallCounts {
+        held,
+        doubted,
+        below,
+    } = clinvar::call_quality_counts(&D::of(&sec))?;
     if held > 0 {
         out.fact(clinvar::CONFIRMATION_COUNT_LABEL, held.to_string());
+    }
+    if doubted > 0 {
+        out.fact(clinvar::DOUBT_COUNT_LABEL, doubted.to_string());
     }
     if let Some(below) = below {
         let f = val(d, "call_floor");
@@ -268,7 +275,7 @@ fn has_read_check(h: &Value) -> bool {
 }
 
 /// Why a ClinVar hit without call_evidence is still unconfirmed: a call
-/// below the call floor, a read check that flagged possible cDNA or
+/// below the call floor or in doubt, a read check that flagged possible cDNA or
 /// lab-construct contamination, or both. `None` for a confident call.
 fn unconfirmed(h: &Value, d: &D<'_>) -> Read<Option<String>> {
     let mut why = Vec::new();

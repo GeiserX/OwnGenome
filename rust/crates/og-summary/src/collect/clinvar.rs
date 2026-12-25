@@ -11,13 +11,17 @@
 //! ([`HitsVcf`]) and each section parses the rows it needs.
 
 use super::cdna_check::{Cdna, CdnaCheck};
+use super::genes;
 use super::model::{obj, opt_s};
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
 use og_clinvar::hap::unphased_by_psl;
 use og_clinvar::text::info_flag;
-use og_clinvar::{ReviewStatus, SHARED_COPY, combined_note, unverified_call, zygosity};
+use og_clinvar::{
+    ReviewStatus, SHARED_COPY, combined_note, phase_unresolved, record_doubt, unverified_call,
+    zygosity,
+};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -242,6 +246,15 @@ pub struct Hit {
     pub gq: Option<i128>,
     pub low_confidence: bool,
     pub call_evidence: Option<&'static str>,
+    /// Why the call is low confidence beside its GQ and DP: a failed
+    /// FORMAT/FT or a skewed FORMAT/AD, its own or that of a part of a
+    /// combined allele ([`record_doubt`]).
+    pub call_doubt: Option<String>,
+    /// A combined allele: step 06 put it together from separate calls, so it
+    /// has no read count of its own.
+    pub joined: bool,
+    /// A combined allele no phase supports ([`phase_unresolved`]).
+    pub phase_unresolved: bool,
     /// The cDNA hold of an allele step 06's cDNA read check flagged, with
     /// the check's read counts when it has them, on the copy of the hits the
     /// ACMG and carrier collectors read. It is kept whatever other reason
@@ -392,11 +405,13 @@ impl Hit {
         };
         let get = |k: &str| info.get(k).copied().unwrap_or("");
         let rev = get("CLNREVSTAT");
-        let genes: Vec<&str> = get("GENEINFO")
-            .split('|')
-            .filter(|g| !g.is_empty())
-            .map(|g| g.split(':').next().unwrap_or(""))
-            .collect();
+        let mut symbols: Vec<&str> = Vec::new();
+        for gene in get("GENEINFO").split('|').filter(|g| !g.is_empty()) {
+            let gene = genes::symbol(gene.split(':').next().unwrap_or(""));
+            if gene.is_empty() || !symbols.contains(&gene) {
+                symbols.push(gene);
+            }
+        }
         let gt = gt_of(r);
         let fmt = if r.len() > 9 {
             format_map(&r[8], &r[9])
@@ -434,6 +449,12 @@ impl Hit {
                 None if state == Cdna::Clear.code() => Cdna::Clear,
                 None => Cdna::Flagged,
             });
+        let call_doubt = match (r.get(8), r.get(9)) {
+            (Some(format), Some(sample)) => {
+                record_doubt(r[7].as_bytes(), format.as_bytes(), sample.as_bytes())
+            }
+            _ => None,
+        };
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -444,7 +465,7 @@ impl Hit {
             reference: r[3].clone(),
             alt: r[4].clone(),
             genotype: String::from_utf8_lossy(&zygosity(gt.as_bytes())).into_owned(),
-            gene: or_dot(genes.join(",")),
+            gene: or_dot(symbols.join(",")),
             significance: or_dot(s(get("CLNSIG"))),
             review_status: or_dot(s(rev)),
             combined_allele: String::from_utf8_lossy(&combined_note(
@@ -458,9 +479,17 @@ impl Hit {
             dp,
             gq,
             low_confidence: call_evidence.is_some()
+                || call_doubt.is_some()
                 || gq.is_some_and(|v| v < floor.gq)
                 || dp.is_some_and(|v| v < floor.dp),
             call_evidence,
+            call_doubt,
+            joined: !get("PGP_JOINED_FROM").is_empty(),
+            phase_unresolved: phase_unresolved(
+                get("PGP_JOINED_FROM").as_bytes(),
+                info_flag(r[7].as_bytes(), SHARED_COPY),
+                phase_gt.as_bytes(),
+            ),
             cdna_review,
             cdna_state,
             frequency: None,
@@ -539,6 +568,15 @@ impl Hit {
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));
         if let Some(evidence) = self.call_evidence {
             put(&mut m, "call_evidence", Value::Str(evidence.to_owned()));
+        }
+        if let Some(doubt) = &self.call_doubt {
+            put(&mut m, "call_doubt", Value::Str(doubt.clone()));
+        }
+        if self.joined {
+            put(&mut m, "joined", Value::Bool(true));
+        }
+        if self.phase_unresolved {
+            put(&mut m, "phase_unresolved", Value::Bool(true));
         }
         if let Some(c) = &self.conditions {
             for (k, v) in condition_fields(c) {

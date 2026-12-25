@@ -169,7 +169,8 @@ pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
 }
 
 /// The low-confidence mark of a ClinVar or CPSR row, `""` for a confident
-/// one.
+/// one. A failed genotype filter or reads that do not fit the genotype
+/// (`call_doubt`) come first: GQ and DP can both be over the floor then.
 pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
     if let Some(reason) = h.opt("call_evidence")? {
         return reason.text();
@@ -183,45 +184,79 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
             vals.push(format!("{k} {}", v.text()?));
         }
     }
+    let mut why = vec![vals.join(", ")];
+    if let Some(doubt) = h.opt("call_doubt")? {
+        why.insert(0, doubt.text()?);
+    }
+    why.retain(|part| !part.is_empty());
     Ok(format!(
         "low-confidence call ({}): check the reads",
-        vals.join(", ")
+        why.join("; ")
     ))
 }
 
 pub const CONFIRMATION_COUNT_LABEL: &str =
     "Calls needing confirmation, omitted from the confident count";
 
-/// Counts the calls held for confirmation and the calls below the numeric floor.
-/// Retains the saved count when there are no held calls, including older summaries.
-pub fn call_quality_counts(d: &D<'_>) -> Result<(usize, Option<Value>), Malformed> {
-    let Some(total) = d.get("low_confidence")? else {
-        return Ok((0, None));
+pub const DOUBT_COUNT_LABEL: &str = "Calls with a failed genotype filter or reads that do not fit \
+    the genotype, omitted from the confident count";
+
+/// The hits left out of the confident count, each under one reason.
+pub struct CallCounts {
+    /// Held for confirmation (`call_evidence`).
+    pub held: usize,
+    /// A failed genotype filter, or reads that do not fit the genotype
+    /// (`call_doubt`), whatever the GQ and the DP are.
+    pub doubted: usize,
+    /// Below the call floor: the saved count when no hit has one of the
+    /// other reasons, as in an older summary; `None` for no such hit.
+    pub below: Option<Value>,
+}
+
+/// Counts the hits left out of the confident count by their reason.
+pub fn call_quality_counts(d: &D<'_>) -> Result<CallCounts, Malformed> {
+    let mut counts = CallCounts {
+        held: 0,
+        doubted: 0,
+        below: None,
     };
-    let mut held = 0;
+    let Some(total) = d.get("low_confidence")? else {
+        return Ok(counts);
+    };
     let mut below = 0;
     for hit in list_or_empty(d, "hits")? {
         if hit.flag("call_evidence")? {
-            held += 1;
+            counts.held += 1;
         } else if hit.flag("low_confidence")? {
-            below += 1;
+            if hit.flag("call_doubt")? {
+                counts.doubted += 1;
+            } else {
+                below += 1;
+            }
         }
     }
-    let below = if held == 0 {
+    counts.below = if counts.held == 0 && counts.doubted == 0 {
         Some(total.v.clone())
     } else {
         (below > 0).then_some(Value::Int(below))
     };
-    Ok((held, below))
+    Ok(counts)
 }
 
 fn floor_lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
-    let (held, below) = call_quality_counts(d)?;
+    let CallCounts {
+        held,
+        doubted,
+        below,
+    } = call_quality_counts(d)?;
     let mut out = Vec::new();
     if held > 0 {
         out.push(format!(
             "Calls needing confirmation, listed separately: {held}"
         ));
+    }
+    if doubted > 0 {
+        out.push(format!("{DOUBT_COUNT_LABEL}: {doubted}"));
     }
     if let Some(below) = below {
         let (gq, dp) = floor(d)?;
@@ -658,7 +693,11 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
     if let Some(stat) = cdna_scan::stat(&s.section("clinvar"))? {
         body.insert(2, stat);
     }
-    let (held, below) = call_quality_counts(d)?;
+    let CallCounts {
+        held,
+        doubted,
+        below,
+    } = call_quality_counts(d)?;
     if let Some(below) = below {
         let (gq, dp) = floor(d)?;
         body.insert(
@@ -666,6 +705,15 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
             Line::Stat(
                 format!("Low-confidence calls (GQ below {gq} or DP below {dp}), not counted"),
                 badge(&D::new(&below, "low_confidence"), Colour::Yellow)?,
+            ),
+        );
+    }
+    if doubted > 0 {
+        body.insert(
+            1,
+            Line::Stat(
+                DOUBT_COUNT_LABEL.to_owned(),
+                Inline::Badge(doubted.to_string(), Colour::Yellow),
             ),
         );
     }

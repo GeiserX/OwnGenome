@@ -19,15 +19,17 @@
 //! - DP and GQ are FORMAT/DP and FORMAT/GQ when they are whole numbers
 //!   (GQ also with a fraction, the `Type=Float` GQ FreeBayes writes), else
 //!   `.`; LOW_CONFIDENCE is `yes` for array probes, when both metrics
-//!   are absent, or when either is below the call floor
-//!   (`##PGP_CALL_FLOOR=GQ=..,DP=..`, GQ 30 and DP 10 without the line).
+//!   are absent, when either is below the call floor
+//!   (`##PGP_CALL_FLOOR=GQ=..,DP=..`, GQ 30 and DP 10 without the line), or
+//!   when [`record_doubt`] names a reason.
 
 use std::io::{self, BufRead, Write};
 
 use crate::hap::note_gt;
 use crate::text::{info_flag, is_digits, is_quality, nth, split, underscores_as_spaces};
 use crate::{
-    CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, unverified_call, zygosity,
+    CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, record_doubt,
+    unverified_call, zygosity,
 };
 
 /// The row of one hit record, under `floor`.
@@ -78,7 +80,9 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let evidence = (!gt.is_empty())
         .then(|| unverified_call(array, gq_value.is_some(), dp_value.is_some()))
         .flatten();
-    let low = evidence.is_some() || floor.low(gq_value, dp_value);
+    let low = evidence.is_some()
+        || floor.low(gq_value, dp_value)
+        || record_doubt(nth(&f, 8), nth(&f, 9), nth(&f, 10)).is_some();
     let mut row = [
         stars.to_string().as_bytes(),
         nth(&f, 1),
@@ -286,6 +290,18 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             assert_eq!(columns.len(), 14);
             assert_eq!(&columns[12..], &["yes", expected]);
         }
+    }
+
+    #[test]
+    fn a_failed_genotype_or_a_skewed_share_of_reads_is_low_confidence() {
+        let row = |format: &str, sample: &str| {
+            r(&format!(
+                "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\t{format}\t{sample}"
+            ))
+        };
+        assert!(row("GT:GQ:DP:AD:FT", "0/1:60:40:20,20:PASS").ends_with("\t40\t60\tno"));
+        assert!(row("GT:GQ:DP:AD", "0/1:60:40:34,6").ends_with("\t40\t60\tyes"));
+        assert!(row("GT:GQ:DP:FT", "0/1:60:40:LowGQ").ends_with("\t40\t60\tyes"));
     }
 
     /// FreeBayes writes GQ as a Float. A fractional GQ is compared with the

@@ -23,7 +23,8 @@ use std::io::{self, BufRead, Write};
 
 use crate::text::{info_flag, info_get, is_digits, is_quality, nth, split, underscores_as_spaces};
 use crate::{
-    CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, unverified_call, zygosity,
+    CallFloor, ReviewStatus, SHARED_COPY, array_source, combined_note, record_doubt,
+    unverified_call, zygosity,
 };
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
@@ -221,7 +222,9 @@ pub fn row(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
     let evidence = (!gt.is_empty())
         .then(|| unverified_call(array, gq_value.is_some(), dp_value.is_some()))
         .flatten();
-    let low = evidence.is_some() || floor.low(gq_value, dp_value);
+    let low = evidence.is_some()
+        || floor.low(gq_value, dp_value)
+        || record_doubt(info, nth(&f, 9), nth(&f, 10)).is_some();
     [
         nth(&f, 1),
         nth(&f, 2),
@@ -536,6 +539,20 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_p
     }
 
     const CONF: &str = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_pathogenicity;CLNSIGCONF=Pathogenic_(1)|Benign_(1);CLNREVSTAT=criteria_provided,_conflicting_classifications";
+
+    /// A failed genotype or a skewed share of reads, as in the hits table.
+    #[test]
+    fn a_call_in_doubt_is_low_confidence() {
+        let low = |format: &str, sample: &str| {
+            let line = format!("chr22\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\t{format}\t{sample}");
+            let row = row(line.as_bytes(), &CallFloor::default(), false);
+            let row = String::from_utf8(row).unwrap();
+            row.split('\t').nth(15).unwrap().to_owned()
+        };
+        assert_eq!(low("GT:GQ:DP:AD:FT", "0/1:60:40:20,20:PASS"), "no");
+        assert_eq!(low("GT:GQ:DP:AD", "0/1:60:40:34,6"), "yes");
+        assert_eq!(low("GT:GQ:DP:FT", "0/1:60:40:LowGQ"), "yes");
+    }
 
     /// A genotyping array's call is held for clinical confirmation even with
     /// GQ and DP above the floor, as in the hits table: array calls of rare

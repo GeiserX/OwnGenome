@@ -9,6 +9,10 @@ use og_summary::collect::{
 use pycompat::json::Value;
 
 const ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+
+/// A gene of the carrier list with recessive conditions only. The card groups
+/// calls by gene name, so the tests use it at the invented sites below.
+const RECESSIVE: &str = "MMACHC";
 const TWO: &str = "two pathogenic alleles";
 
 type Row = Vec<String>;
@@ -857,7 +861,8 @@ fn gjb2_recessive_alias_without_read_phase_stays_unphased() {
     let card = Carrier::read(ASSETS, &hits, &evidence(Locus::Ordinary))
         .unwrap()
         .to_json();
-    let Some(Value::Array(rows)) = object(&card).get("carriers") else {
+    // GJB2 has dominant conditions too, so its calls wait for a review.
+    let Some(Value::Array(rows)) = object(&card).get("uncertain") else {
         panic!("{card:?}");
     };
     assert_eq!(rows.len(), 2, "{card:?}");
@@ -897,7 +902,7 @@ fn mismatched_carrier_allele_stays_in_uncertain() {
 
 #[test]
 fn a_held_alternate_keeps_a_sound_recessive_call_at_review() {
-    let gene = "MUTYH";
+    let gene = RECESSIVE;
     let sound = call(A, gene, "0/1", ".", "");
     let held = row(C, gene, "GT:AD", "0/1:15,15", "");
     let collect = |rows| {
@@ -968,7 +973,7 @@ fn a_held_alternate_keeps_a_sound_recessive_call_at_review() {
 
 #[test]
 fn held_duplicate_carrier_observations_do_not_count_as_a_second_allele() {
-    let gene = "MUTYH";
+    let gene = RECESSIVE;
     let supported = call(A, gene, "0/1", ".", "");
     for site in [A, ("1", A.1, A.2, A.3)] {
         let held = row(site, gene, "GT", "0/1", "");
@@ -995,7 +1000,7 @@ fn held_duplicate_carrier_observations_do_not_count_as_a_second_allele() {
 
 #[test]
 fn held_observations_sharing_combined_allele_sequence_do_not_demote_a_carrier() {
-    let gene = "MUTYH";
+    let gene = RECESSIVE;
     let component = ("1", A.1, A.2, A.3);
     let whole = ("1", A.1, "AG", "TA");
     let whole_chr = ("chr1", whole.1, whole.2, whole.3);
@@ -1060,8 +1065,8 @@ fn held_observations_sharing_combined_allele_sequence_do_not_demote_a_carrier() 
 
 #[test]
 fn held_condition_mismatch_does_not_demote_a_supported_carrier() {
-    let gene = "MUTYH";
-    let named = ";CLNDN=MUTYH-associated_polyposis";
+    let gene = RECESSIVE;
+    let named = ";CLNDN=Methylmalonic_aciduria_and_homocystinuria,_cblC_type";
     let supported = call(A, gene, "0/1", ".", named);
     let collect = |condition| {
         let held = row(C, gene, "GT", "0/1", condition);

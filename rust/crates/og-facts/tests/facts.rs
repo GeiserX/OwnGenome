@@ -1725,7 +1725,7 @@ fn gjb2_r75w_review_does_not_inherit_the_recessive_panel_condition() {
         ("mixed-dom-gjb2", mixed.as_str(), false),
         ("ar-gjb2", recessive.as_str(), true),
     ];
-    for (case, record, expected_carrier) in cases {
+    for (case, record, recessive_name) in cases {
         let dir = folder(
             case,
             &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
@@ -1735,12 +1735,12 @@ fn gjb2_r75w_review_does_not_inherit_the_recessive_panel_condition() {
         let b = build(SAMPLE, &dir, &panels(), &mut g).unwrap();
         let carriers = fact(&b, "carrier", "GJB2");
         let reviews = fact(&b, "monogenic_pathogenic", "GJB2");
-        if expected_carrier {
-            assert_eq!(carriers.len(), 1, "{:?}", facts(&b));
-            assert_eq!(st(carriers[0], &["condition", "inheritance"]), "AR");
+        // GJB2 has dominant conditions: no single copy is a carrier fact.
+        assert!(carriers.is_empty(), "{:?}", facts(&b));
+        assert_eq!(reviews.len(), 1, "{:?}", facts(&b));
+        if recessive_name {
+            assert_eq!(st(reviews[0], &["condition", "inheritance"]), "AR");
         } else {
-            assert!(carriers.is_empty(), "{:?}", facts(&b));
-            assert_eq!(reviews.len(), 1, "{:?}", facts(&b));
             assert!(st(reviews[0], &["condition", "name"]).contains("keratoderma"));
             assert!(get(reviews[0], &["condition", "inheritance"]).is_none());
         }
@@ -1765,17 +1765,35 @@ fn cftr_and_hbb_known_recessive_conditions_match_beside_other_labels() {
     }
     g.0.insert(("chr11".into(), 5_227_001), b'T');
     let b = build(SAMPLE, &dir, &panels(), &mut g).unwrap();
-    for (gene, name) in [("CFTR", "Cystic fibrosis"), ("HBB", "Hb SS disease")] {
-        let carriers = fact(&b, "carrier", gene);
-        assert_eq!(carriers.len(), 1, "{gene}: {:?}", facts(&b));
-        assert!(fact(&b, "monogenic_pathogenic", gene).is_empty());
-        assert_eq!(st(carriers[0], &["condition", "inheritance"]), "AR");
-        assert_eq!(st(carriers[0], &["condition", "name"]), name);
+    // HBB also has dominant conditions, so its hit is a review and not a
+    // carrier fact. Its condition keeps the name that matched.
+    for (gene, category, other, name) in [
+        ("CFTR", "carrier", "monogenic_pathogenic", "Cystic fibrosis"),
+        ("HBB", "monogenic_pathogenic", "carrier", "Hb SS disease"),
+    ] {
+        let found = fact(&b, category, gene);
+        assert_eq!(found.len(), 1, "{gene}: {:?}", facts(&b));
+        assert!(fact(&b, other, gene).is_empty());
+        assert_eq!(st(found[0], &["condition", "name"]), name);
     }
+    let cftr = fact(&b, "carrier", "CFTR")[0];
+    assert_eq!(st(cftr, &["condition", "inheritance"]), "AR");
+    let hbb = fact(&b, "monogenic_pathogenic", "HBB")[0];
+    assert!(get(hbb, &["condition", "inheritance"]).is_none());
+    assert!(
+        st(hbb, &["summary"]).contains("testing a partner"),
+        "{hbb:?}"
+    );
 }
 
 #[test]
 fn each_explicit_carrier_panel_condition_can_match() {
+    // SLC26A4 is listed for two recessive conditions and has a dominant one.
+    // On a list without that mark, a name that matches makes a carrier fact.
+    let unmarked = panels_with("slc26a4", |l| match l.strip_prefix("SLC26A4\t") {
+        Some(_) => format!("{}\t.", l.rsplit_once('\t').unwrap().0),
+        None => l.to_owned(),
+    });
     for (label, expected) in [
         ("Pendred syndrome", true),
         ("Hearing loss, recessive 4", true),
@@ -1785,16 +1803,36 @@ fn each_explicit_carrier_panel_condition_can_match() {
             r#""clinvar_condition":"""#,
             &format!(r#""clinvar_condition":"{label}""#),
         );
-        let (b, _) = run(
-            label,
-            &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+        let dir = folder(label, &clinvar(&record));
+        let b = build(SAMPLE, &dir, &unmarked, &mut genome()).unwrap();
+        let category = if expected {
+            "carrier"
+        } else {
+            "monogenic_pathogenic"
+        };
+        let found = fact(&b, category, "SLC26A4");
+        assert_eq!(found.len(), 1, "{label}: {:?}", facts(&b));
+        assert_eq!(st(found[0], &["condition", "name"]), label);
+        assert_eq!(
+            st(found[0], &["condition", "inheritance"]),
+            if expected { "AR" } else { "" },
+            "{label}"
         );
-        let carriers = fact(&b, "carrier", "SLC26A4");
-        assert_eq!(!carriers.is_empty(), expected, "{label}: {:?}", facts(&b));
-        if expected {
-            assert_eq!(st(carriers[0], &["condition", "name"]), label);
-            assert!(fact(&b, "monogenic_pathogenic", "SLC26A4").is_empty());
-        }
+        // On the shipped list none is, and only a name that says so has the
+        // recessive mode of the list.
+        let (b, _) = run(label, &clinvar(&record));
+        assert!(fact(&b, "carrier", "SLC26A4").is_empty(), "{label}");
+        let found = fact(&b, "monogenic_pathogenic", "SLC26A4");
+        assert_eq!(st(found[0], &["condition", "name"]), label);
+        assert_eq!(
+            st(found[0], &["condition", "inheritance"]),
+            if label.contains("recessive") {
+                "AR"
+            } else {
+                ""
+            },
+            "{label}"
+        );
     }
 }
 
@@ -1822,6 +1860,119 @@ fn saved_carrier_mismatch_remains_for_review_for_a_supported_alias() {
 }
 
 #[test]
+fn a_saved_mismatch_does_not_prove_a_different_condition() {
+    let pos = 26_092_004;
+    let (r, a) = snv(pos);
+    let hit = named(
+        &hit("chr6", pos, "HFE", "het", "Pathogenic", 2, None),
+        "Hemochromatosis type 4",
+    );
+    let sections = format!(
+        r#"{},"carrier":{{"state":"ok","data":{{"uncertain":[
+            {{"gene":"HFE","variant":"chr6:{pos} {r}>{a}","inheritance":"AR",
+             "genotype":"het","zygosity":"het","carrier_condition_mismatch":true}}
+        ]}}}},"read_count":{{"state":"ok","data":{{}}}}"#,
+        clinvar(&hit)
+    );
+    let (b, _) = run("unmatched-hfe", &sections);
+    let f = fact(&b, "monogenic_pathogenic", "HFE")[0];
+    assert_eq!(st(f, &["confidence", "level"]), "high");
+    let summary = st(f, &["summary"]);
+    assert!(summary.contains("ClinVar's condition could not be matched to the recessive condition on the carrier panel, so this is not exported as a carrier finding."), "{summary}");
+    assert_eq!(
+        summary.matches("not exported as a carrier finding").count(),
+        1,
+        "{summary}"
+    );
+    for wrong in [
+        "different condition",
+        "held this variant for condition review",
+        "one changed copy alone",
+        "uncertain",
+        "If the variants",
+    ] {
+        assert!(!summary.contains(wrong), "{summary}");
+    }
+}
+
+fn assert_unresolved_phase_summary(summary: &str) {
+    assert!(!summary.contains("whether one or both copies"), "{summary}");
+    assert!(
+        !summary.contains("one changed copy alone usually does not cause it"),
+        "{summary}"
+    );
+    assert!(summary.contains("If the variants are on different copies of the gene, both copies are changed and this can matter for your own health."), "{summary}");
+    assert!(
+        summary.contains("If they are on the same copy, one unchanged copy usually remains."),
+        "{summary}"
+    );
+    assert_eq!(
+        summary
+            .matches("A clinical test can tell which one it is.")
+            .count(),
+        1,
+        "{summary}"
+    );
+}
+
+fn assert_unclear_genotype_summary(summary: &str) {
+    assert!(
+        !summary.contains("If the variants are on different copies"),
+        "{summary}"
+    );
+    assert!(!summary.contains("one changed copy alone"), "{summary}");
+    assert!(summary.contains("This is not exported as a carrier finding. The condition on the panel is recessive. A clinical test has to show whether one or both copies of the gene are changed."), "{summary}");
+    for sentence in [
+        "This is not exported as a carrier finding.",
+        "A clinical test",
+    ] {
+        assert_eq!(summary.matches(sentence).count(), 1, "{summary}");
+    }
+}
+
+#[test]
+fn single_weak_call_with_an_unknown_carrier_genotype() {
+    let pos = 117_300_004;
+    let (reference, alternate) = snv(pos);
+    let hit = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None);
+    for (name, dp, doubt, reason) in [
+        (
+            "filter",
+            35,
+            r#","call_doubt":"the caller failed this genotype (FORMAT/FT LowGQ)""#,
+            "the caller failed this genotype (FORMAT/FT LowGQ)",
+        ),
+        (
+            "depth",
+            4,
+            "",
+            "the read depth (DP 4) is below the minimum of 10",
+        ),
+    ] {
+        let quality = format!(r#""dp":{dp},"gq":60,"low_confidence":true{doubt}"#);
+        let record = hit.replace(r#""dp":35,"gq":60,"low_confidence":false"#, &quality);
+        let sections = format!(
+            r#"{},"carrier":{{"state":"ok","data":{{"uncertain":[
+                {{"gene":"CFTR","variant":"chr7:{pos} {reference}>{alternate}","inheritance":"AR",
+                 "genotype":"unknown","zygosity":"unknown",{quality},
+                 "interpretation":"result unclear; confirm with clinical testing",
+                 "clinical_assessment":{{"version":4,"outcome":"unclear","witness":[]}}}}
+            ]}}}},"read_count":{{"state":"ok","data":{{}}}}"#,
+            clinvar(&record)
+        );
+        let (b, _) = run(&format!("weak-carrier-{name}"), &sections);
+        let rows = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(rows.len(), 1, "{name}");
+        assert_eq!(arr(rows[0], "variants").len(), 1);
+        let basis = st(rows[0], &["confidence", "basis"]);
+        assert!(!basis.contains(".;"), "{basis}");
+        let summary = st(rows[0], &["summary"]);
+        assert_eq!(summary.matches(reason).count(), 1, "{summary}");
+        assert_unclear_genotype_summary(summary);
+    }
+}
+
+#[test]
 fn unresolved_carrier_genotype_does_not_export_a_resolved_site_call() {
     let pos = 117_300_004;
     let (reference, alternate) = snv(pos);
@@ -1844,6 +1995,7 @@ fn unresolved_carrier_genotype_does_not_export_a_resolved_site_call() {
     assert_eq!(st(rows[0], &["confidence", "level"]), "medium");
     assert!(st(rows[0], &["confidence", "basis"]).contains("observed site call was het"));
     assert!(st(rows[0], &["summary"]).contains("could not resolve the genotype"));
+    assert_unclear_genotype_summary(st(rows[0], &["summary"]));
 }
 
 #[test]
@@ -2352,6 +2504,13 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
             );
             if case == "trans-one-unnamed" {
                 assert!(get(review, &["condition"]).is_none());
+            }
+            if matches!(case, "unphased" | "cis-unclear") {
+                assert_unresolved_phase_summary(st(review, &["summary"]));
+            } else {
+                assert!(
+                    !st(review, &["summary"]).contains("If the variants are on different copies")
+                );
             }
             if case == "cis-unclear" {
                 let variant = &arr(review, "variants")[0];
@@ -3430,7 +3589,7 @@ fn secondary_findings_opt_out_refuses_a_previous_summary() {
     let sections = format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{cardiac}]}}}}"#);
     let cardiac_dir = folder("sf-opt-out-cardiac", &sections);
     let result = build(SAMPLE, &cardiac_dir, &panels, &mut genome()).unwrap();
-    assert_eq!(fact(&result, "carrier", "MYH7").len(), 1);
+    assert_eq!(fact(&result, "monogenic_pathogenic", "MYH7").len(), 1);
 
     let (r, a) = snv(32_320_000);
     let sections = format!(
@@ -4803,6 +4962,107 @@ fn a_male_s_haploid_x_call_exports_as_hemizygous() {
     }
 }
 
+/// Some callers write that one copy as a bare GT 1, which og-clinvar keeps as
+/// it is. Anywhere else a bare 1 does not say how many copies have the change.
+#[test]
+fn a_bare_haploid_call_is_hemizygous_only_on_a_male_s_one_copy() {
+    let hits = [
+        (32_000_001, "DMD", "1"),
+        (32_000_005, "DMD", "hom"),
+        (640_000, "SHOX", "1"),
+    ];
+    let pair = |zygosity: &str, gt: &str| (zygosity.to_owned(), gt.to_owned());
+    let (hemi, hom, open) = (pair("hemi", "1"), pair("hom", "1/1"), pair("unknown", ""));
+    let sexes = |sex: &str, karyotype: &str| {
+        format!(
+            r#","sex_check":{{"state":"ok","data":{{"inferred_sex":"{sex}","karyotype":{karyotype}}}}}"#
+        )
+    };
+    for (name, declared, extra, want) in [
+        ("male", "male", String::new(), [&hemi, &hemi, &open]),
+        (
+            "checked",
+            "male",
+            sexes("male", "null"),
+            [&hemi, &hemi, &open],
+        ),
+        ("female", "female", String::new(), [&open, &hom, &open]),
+        (
+            "disputed",
+            "male",
+            sexes("female", "null"),
+            [&open, &hom, &open],
+        ),
+        (
+            "xxy",
+            "male",
+            sexes("male", r#""47,XXY""#),
+            [&open, &hom, &open],
+        ),
+    ] {
+        assert_eq!(
+            x_calls(&format!("bare-{name}"), declared, &extra, &hits),
+            want.map(Clone::clone),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_vcf_call_keeps_both_the_copy_and_read_limits() {
+    let records = [
+        hit("chrX", 640_000, "SHOX", "1", "Pathogenic", 2, None),
+        hit("chrX", 32_000_001, "DMD", "1", "Pathogenic", 2, None),
+    ];
+    let (b, _) = run("bare-vcf", &clinvar(&records.join(",")));
+    for gene in ["SHOX", "DMD"] {
+        let f = fact(&b, "monogenic_pathogenic", gene)[0];
+        let basis = st(f, &["confidence", "basis"]);
+        assert!(
+            basis.contains("does not say how many copies"),
+            "{gene}: {basis}"
+        );
+        assert!(
+            basis.contains("the reads were not checked here"),
+            "{gene}: {basis}"
+        );
+    }
+}
+
+/// A listed gene's bare GT 1 in a male counts as the ACMG card counts it.
+#[test]
+fn a_male_s_bare_haploid_gla_call_stays_a_counted_finding() {
+    let pos = 101_400_004;
+    let (r, a) = snv(pos);
+    let sections = format!(
+        r#"{},"acmg_sf":{{"state":"ok","data":{{"clinvar_hits":[{{"gene":"GLA","variant":"chrX:{pos} {r}>{a}","genotype":"hemi"}}]}}}},"read_count":{{"state":"ok","data":{{}}}}"#,
+        clinvar(&named(
+            &hit("chrX", pos, "GLA", "1", "Pathogenic", 2, None),
+            "Fabry disease"
+        ))
+    );
+    for (sex, category, zygosity) in [
+        ("male", "acmg_sf", "hemi"),
+        ("female", "monogenic_pathogenic", "unknown"),
+    ] {
+        let dir = folder(&format!("bare-gla-{sex}"), &sections);
+        let path = dir.join("summary.json");
+        let text = std::fs::read_to_string(&path).unwrap().replace(
+            r#""declared_sex":"female""#,
+            &format!(r#""declared_sex":"{sex}""#),
+        );
+        std::fs::write(&path, text).unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+        let found = fact(&b, category, "GLA");
+        assert_eq!(found.len(), 1, "{sex}: {:?}", facts(&b));
+        assert_eq!(
+            st(&arr(found[0], "variants")[0], &["genotype", "zygosity"]),
+            zygosity,
+            "{sex}"
+        );
+    }
+}
+
 #[test]
 fn lpa_keeps_a_4925_splice_variant_read_without_the_count() {
     let marker = |status: &str| {
@@ -5111,23 +5371,23 @@ fn prs_chrx_limitation_distinguishes_partial_from_complete_omission() {
 #[test]
 fn a_named_carrier_finding_keeps_its_call_stars_and_the_confirm_sentence() {
     // A 0-star heterozygous call reads no plainer than any other ClinVar fact.
-    let record = hit("chr7", 107_680_004, "SLC26A4", "het", "Pathogenic", 0, None).replace(
+    let record = hit("chr12", 102_840_004, "PAH", "het", "Pathogenic", 0, None).replace(
         r#""clinvar_condition":"""#,
-        r#""clinvar_condition":"Pendred syndrome""#,
+        r#""clinvar_condition":"Phenylketonuria""#,
     );
     let (b, _) = run(
         "carrier-zero-stars",
         &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
     );
-    let carriers = fact(&b, "carrier", "SLC26A4");
+    let carriers = fact(&b, "carrier", "PAH");
     assert_eq!(carriers.len(), 1, "{:?}", facts(&b));
-    assert_eq!(st(carriers[0], &["condition", "name"]), "Pendred syndrome");
+    assert_eq!(st(carriers[0], &["condition", "name"]), "Phenylketonuria");
     let summary = st(carriers[0], &["summary"]);
     for words in [
         "(het)",
         "reviewed at 0 stars",
         "Confirm the research result with clinical testing.",
-        "It is listed for Pendred syndrome.",
+        "It is listed for Phenylketonuria.",
         "Ask a genetic counsellor about reproductive risk",
     ] {
         assert!(summary.contains(words), "{words}: {summary}");
@@ -5282,7 +5542,7 @@ fn an_orf_gene_is_exported_and_a_wrong_name_is_left_out() {
         p("chr19", 29_700_000, "C19orf12"),
         p("chr9", 27_550_000, "C9orf72"),
         p("chr7", 117_300_000, "CFTR"),
-        p("chr7", 117_300_100, "Cftr"),
+        p("chr7", 117_300_100, "Abcx1"),
         p("chr7", 117_300_200, ""),
     ]
     .join(",");
@@ -5297,9 +5557,9 @@ fn an_orf_gene_is_exported_and_a_wrong_name_is_left_out() {
     // OwnHealth lists C9orf72 as sensitive, so our file must say so too.
     let c9 = facts(&b).iter().find(|f| st(f, &["gene"]) == "C9orf72");
     assert_ne!(st(c9.unwrap(), &["sensitivity", "level"]), "normal");
-    assert!(!genes.contains(&"Cftr"), "{genes:?}");
+    assert!(!genes.contains(&"Abcx1"), "{genes:?}");
     for why in [
-        r#"OwnHealth does not accept the gene name "Cftr""#,
+        r#"OwnHealth does not accept the gene name "Abcx1""#,
         "ClinVar names no gene here",
     ] {
         assert!(
@@ -7340,6 +7600,43 @@ fn a_heterozygous_deletion_of_a_recessive_gene_is_a_carrier_finding() {
     assert_eq!(covered(&b, "PAH").0, "assessed");
 }
 
+/// One deleted copy of a gene in which one changed copy can matter by itself
+/// is left for review, and the text claims no second change.
+#[test]
+fn a_heterozygous_deletion_of_a_gene_where_one_copy_matters_is_no_carrier_finding() {
+    for (row, why) in [
+        (
+            del("SOD1", "21", 31_660_000, 31_664_000),
+            "can cause a dominant condition",
+        ),
+        (
+            del("NBN", "8", 89_930_000, 89_940_000),
+            "has been linked to a health risk of its own",
+        ),
+    ] {
+        let gene = row.gene;
+        let b = sv_run(
+            &format!("sv-one-copy-{gene}"),
+            &but(&[(ANNOTSV, sv_table(&[row]))]),
+        );
+        let f = only(&b);
+        assert_eq!(
+            (st(f, &["gene"]), st(f, &["category"])),
+            (gene, "monogenic_pathogenic")
+        );
+        assert_eq!(st(&arr(f, "variants")[0], &["genotype", "zygosity"]), "het");
+        let said = st(f, &["summary"]);
+        assert!(
+            said.contains(&format!(
+                "One changed copy of {gene} {why}, so this is not exported as a carrier finding"
+            )),
+            "{said}"
+        );
+        assert!(!said.contains("another disease-causing change"), "{said}");
+        assert!(!said.contains("makes a carrier"), "{said}");
+    }
+}
+
 /// A control for [`conforms`]: each broken field is refused.
 #[test]
 fn the_conformance_check_can_fail() {
@@ -7432,6 +7729,8 @@ fn a_deletion_the_acmg_list_counts_is_acmg_sf_and_sensitive() {
 
 /// The list's rule counts no deletion of TP53 on its own: left out by name.
 /// PALB2 is the same, but a recessive condition puts it on the carrier list.
+/// One changed copy of it can cause a dominant condition too, so the deletion
+/// is not a carrier finding.
 #[test]
 fn an_acmg_gene_without_a_deletion_rule_is_left_out_unless_a_carrier_gene() {
     let rows = [
@@ -7442,7 +7741,7 @@ fn an_acmg_gene_without_a_deletion_rule_is_left_out_unless_a_carrier_gene() {
     let f = only(&b);
     assert_eq!(
         (st(f, &["gene"]), st(f, &["category"])),
-        ("PALB2", "carrier")
+        ("PALB2", "monogenic_pathogenic")
     );
     assert_eq!(st(f, &["sensitivity", "level"]), "sensitive");
     assert!(
@@ -7646,6 +7945,15 @@ fn smn1_copies_decide_carrier_affected_or_nothing() {
             (num(v, &["pos"]), num(v, &["end"])),
             (70_951_940, 70_951_994)
         );
+        // With one copy left, a small variant in it can still matter.
+        let left = "Small variants in the SMN1 copy that remains are not assessed here";
+        assert_eq!(
+            arr(f, "limitations")
+                .iter()
+                .any(|l| matches!(l, Value::Str(t) if t.contains(left))),
+            cn == "1",
+            "{cn}: {f:?}"
+        );
     }
 }
 
@@ -7832,6 +8140,44 @@ fn cyp21a2_deletion_is_unconfirmed_and_a_conversion_is_left_out() {
     assert_eq!(covered(&b, "CYP21A2").0, "assessed");
 }
 
+/// Q318X can sit on a duplicated, working copy, so it is no second change of
+/// the gene yet, and the deleted copy beside it is no carrier finding either.
+#[test]
+fn cyp21a2_q318x_beside_a_deletion_needs_review_first() {
+    let table = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nfinding\tdeletion\n";
+    let q318x = r#"{"stars":2,"chrom":"chr6","pos":32040421,"ref":"C","alt":"T","genotype":"het",
+        "gene":"CYP21A2","significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false,
+        "rsids":["rs7755898"],
+        "clinvar_condition":"Congenital adrenal hyperplasia due to 21-hydroxylase deficiency"}"#;
+    for (name, hits, category) in [
+        ("alone", "", "carrier"),
+        ("q318x", q318x, "monogenic_pathogenic"),
+    ] {
+        let b = sv_run_with(
+            &format!("sv-cyp-{name}"),
+            &swap("clinvar", &clinvar(hits)),
+            &but(&[(CYP, table.to_owned())]),
+            |s| s,
+        );
+        let f = only(&b);
+        let said = st(f, &["summary"]);
+        assert_eq!(st(f, &["gene"]), "CYP21A2");
+        assert_eq!(st(f, &["category"]), category, "{name}: {said}");
+        let held = category != "carrier";
+        for words in [
+            "a ClinVar match in CYP21A2 that needs review first",
+            "the gene copy it sits on, has to be confirmed",
+            "not exported as a carrier finding",
+        ] {
+            assert_eq!(said.contains(words), held, "{name}: {said}");
+        }
+        assert!(
+            !said.contains("another disease-causing change"),
+            "{name}: {said}"
+        );
+    }
+}
+
 /// The alpha-globin count is one number for two genes, so it names neither.
 #[test]
 fn a_lost_alpha_globin_gene_marks_both_genes() {
@@ -7845,7 +8191,7 @@ fn a_lost_alpha_globin_gene_marks_both_genes() {
 }
 
 #[test]
-fn depth_over_a_named_deletion_is_an_unconfirmed_carrier_finding() {
+fn depth_over_a_named_deletion_is_an_unconfirmed_finding_to_review() {
     let rows = intervals(&[
         "GJB6_D13S1830\tGJB6-CRYL1 deletion\tchr13\t20223037\t20531806\tcalled\t1\t2\tdeletion\t1.02\t.\n",
         "CFTR_dele2_3\tCFTRdele2,3\tchr7\t117498312\t117519392\tcalled\t2\t2\tno change\t1.97\t.\n",
@@ -7861,7 +8207,9 @@ fn depth_over_a_named_deletion_is_an_unconfirmed_carrier_finding() {
         "overlapping HBB rows are one signal"
     );
     for f in structural(&b) {
-        assert_eq!(st(f, &["category"]), "carrier");
+        // One changed copy of GJB6 or HBB can cause a dominant condition too.
+        assert_eq!(st(f, &["category"]), "monogenic_pathogenic");
+        assert!(st(f, &["summary"]).contains("not exported as a carrier finding"));
         assert_eq!(st(f, &["confidence", "level"]), "unconfirmed");
         assert_eq!(st(&arr(f, "variants")[0], &["alt"]), "<CN1>");
     }
@@ -7923,6 +8271,115 @@ fn a_deletion_beside_another_change_is_not_a_plain_carrier() {
     assert_eq!(structural(&b).len(), 2);
     for f in structural(&b) {
         assert_eq!(st(f, &["category"]), "monogenic_pathogenic");
+    }
+}
+
+/// A ClinVar call that has to be reviewed first is no second change of the
+/// gene yet, and the deletion beside it is no carrier finding either.
+#[test]
+fn a_call_to_review_first_is_no_second_change_beside_a_deletion() {
+    let record = named(
+        &hit("chr12", 102_900_004, "PAH", "het", "Pathogenic", 2, None),
+        "Phenylketonuria",
+    );
+    let with = |fields: &str| record.replacen(r#""gq":60"#, &format!(r#""gq":60,{fields}"#), 1);
+    let parts = "combined allele of chr12:102900004 T>A + chr12:102900005 A>C";
+    for (name, records, category, says) in [
+        // Controls: no other call, and a call that stands.
+        ("none", String::new(), "carrier", "makes a carrier"),
+        (
+            "sound",
+            record.clone(),
+            "monogenic_pathogenic",
+            "another disease-causing change in PAH",
+        ),
+        (
+            "failed",
+            with(r#""call_doubt":"the caller failed this genotype (FORMAT/FT LowGQ)""#),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "low",
+            record.replace(r#""gq":60"#, r#""gq":12"#),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "unphased",
+            with(&format!(
+                r#""phase_unresolved":true,"combined_allele":"{parts}""#
+            )),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "joined",
+            with(&format!(r#""combined_allele":"{parts}""#)),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "half",
+            record.replace(
+                r#""genotype":"het""#,
+                r#""genotype":"one copy, other copy not called ref (1/.)""#,
+            ),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "cdna",
+            with(r#""cdna":{"check":"flagged","note":"reads clipped at exon edges"}"#),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "other-condition",
+            named(&record, "A dominant condition of another name"),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "held",
+            with(r#""call_evidence":"Genotyping array call. Confirm with clinical testing""#),
+            "monogenic_pathogenic",
+            "",
+        ),
+        (
+            "failed-and-sound",
+            format!(
+                "{},{}",
+                with(r#""call_doubt":"the caller failed this genotype (FORMAT/FT LowGQ)""#),
+                named(
+                    &hit("chr12", 102_900_104, "PAH", "het", "Pathogenic", 2, None),
+                    "Phenylketonuria"
+                )
+            ),
+            "monogenic_pathogenic",
+            "another disease-causing change in PAH",
+        ),
+    ] {
+        let b = sv_run_with(
+            &format!("sv-review-{name}"),
+            &swap("clinvar", &clinvar(&records)),
+            &but(&[(ANNOTSV, sv_table(&[pah()]))]),
+            |s| s,
+        );
+        let f = only(&b);
+        let said = st(f, &["summary"]);
+        assert_eq!(st(f, &["category"]), category, "{name}: {said}");
+        let says = if says.is_empty() {
+            "The run also has a ClinVar match in PAH that needs review first"
+        } else {
+            says
+        };
+        assert!(said.contains(says), "{name}: {said}");
+        assert_eq!(
+            said.contains("another disease-causing change"),
+            says.starts_with("another"),
+            "{name}: {said}"
+        );
     }
 }
 
@@ -8215,4 +8672,781 @@ fn gba1_and_strc_say_the_caller_result_is_not_in_the_file() {
     }
     let (_, _, note) = row("PMS2", "ran", near_copy, 0.0);
     assert!(note.ends_with("(parascopy, step 35) ran"), "{note}");
+}
+
+/// The assets with `edit` made to each row of the carrier list.
+fn panels_with(name: &str, edit: impl Fn(&str) -> String) -> Panels {
+    let dir = std::env::temp_dir().join(format!("og-facts-assets-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(repo().join("assets")).unwrap() {
+        let entry = entry.unwrap();
+        let to = dir.join(entry.file_name());
+        if entry.file_name() == "carrier_genes.tsv" {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            std::fs::write(to, text.lines().map(|l| edit(l) + "\n").collect::<String>()).unwrap();
+        } else {
+            std::os::unix::fs::symlink(entry.path().canonicalize().unwrap(), to).unwrap();
+        }
+    }
+    let panels = Panels::load(&dir).expect("assets load");
+    let _ = std::fs::remove_dir_all(&dir);
+    panels
+}
+
+fn clinvar(records: &str) -> String {
+    format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{records}]}}}}"#)
+}
+
+fn named(record: &str, condition: &str) -> String {
+    let (head, _) = record.split_once(r#""clinvar_condition":""#).unwrap();
+    format!(r#"{head}"clinvar_condition":"{condition}"}}"#)
+}
+
+#[test]
+fn one_changed_copy_of_a_dominant_gene_is_no_carrier_fact() {
+    // Each is listed for the condition its name gives here, on an AR row.
+    for (gene, chrom, pos, condition) in [
+        ("PTPN11", "chr12", 112_450_004, "Noonan syndrome"),
+        ("SOD1", "chr21", 31_662_004, "Amyotrophic lateral sclerosis"),
+        ("RHO", "chr3", 129_530_004, "Retinitis pigmentosa"),
+        ("FH", "chr1", 241_500_004, "Fumaric aciduria"),
+        ("LDLR", "chr19", 11_100_004, ""),
+        ("BRCA2", "chr13", 32_330_004, "Fanconi anemia"),
+    ] {
+        for zygosity in ["het", "hom"] {
+            let record = named(
+                &hit(chrom, pos, gene, zygosity, "Pathogenic", 2, None),
+                condition,
+            );
+            let (b, _) = run(&format!("dominant-{gene}-{zygosity}"), &clinvar(&record));
+            assert!(fact(&b, "carrier", gene).is_empty(), "{:?}", facts(&b));
+            let found = fact(&b, "monogenic_pathogenic", gene);
+            assert_eq!(found.len(), 1, "{gene}: {:?}", facts(&b));
+            assert_eq!(st(found[0], &["condition", "name"]), condition);
+            assert!(
+                get(found[0], &["condition", "inheritance"]).is_none(),
+                "{gene}: the list's AR is not the mode of {condition}"
+            );
+            assert_eq!(
+                st(found[0], &["summary"]).contains("not exported as a carrier finding"),
+                zygosity == "het",
+                "{gene}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_acmg_disease_never_makes_a_carrier_fact() {
+    // Without the list's own mark, only the condition is left to say that
+    // these are not the recessive disorder the gene is listed for.
+    let unmarked = panels_with("unmarked", |l| {
+        l.strip_suffix("\tAD")
+            .or(l.strip_suffix("\tSD"))
+            .map_or_else(|| l.to_owned(), |l| format!("{l}\t."))
+    });
+    for (gene, chrom, pos, condition) in [
+        ("MLH1", "chr3", 37_020_004, "Lynch syndrome"),
+        (
+            "BRCA2",
+            "chr13",
+            32_330_004,
+            "Hereditary breast ovarian cancer syndrome",
+        ),
+        ("LDLR", "chr19", 11_100_004, "Familial hypercholesterolemia"),
+    ] {
+        let record = named(
+            &hit(chrom, pos, gene, "het", "Pathogenic", 2, None),
+            condition,
+        );
+        let dir = folder(&format!("acmg-{gene}"), &clinvar(&record));
+        let b = build(SAMPLE, &dir, &unmarked, &mut genome()).unwrap();
+        assert!(fact(&b, "carrier", gene).is_empty(), "{:?}", facts(&b));
+        assert_eq!(fact(&b, "monogenic_pathogenic", gene).len(), 1, "{gene}");
+    }
+    // The recessive ACMG genes keep their carriers under ClinVar's names.
+    for (gene, chrom, pos, condition) in [
+        (
+            "GAA",
+            "chr17",
+            80_108_000,
+            "Glycogen storage disease, type II",
+        ),
+        (
+            "GAA",
+            "chr17",
+            80_108_000,
+            "Glycogen storage disease due to acid maltase deficiency, late-onset",
+        ),
+        ("ATP7B", "chr13", 51_936_100, "Wilson disease"),
+        ("HFE", "chr6", 26_092_004, "Hemochromatosis type 1"),
+    ] {
+        let record = named(
+            &hit(chrom, pos, gene, "het", "Pathogenic", 2, None),
+            condition,
+        );
+        let (b, _) = run(&format!("recessive-{gene}"), &clinvar(&record));
+        let found = fact(&b, "carrier", gene);
+        assert_eq!(found.len(), 1, "{gene}: {:?}", facts(&b));
+        assert_eq!(st(found[0], &["condition", "inheritance"]), "AR");
+    }
+    // Not under the name of another gene's dominant type.
+    for (gene, chrom, pos, condition) in [
+        (
+            "CASQ2",
+            "chr1",
+            115_710_004,
+            "Catecholaminergic polymorphic ventricular tachycardia 1",
+        ),
+        ("HFE", "chr6", 26_092_004, "Hemochromatosis type 4"),
+    ] {
+        let record = named(
+            &hit(chrom, pos, gene, "het", "Pathogenic", 2, None),
+            condition,
+        );
+        let (b, _) = run(&format!("other-type-{gene}"), &clinvar(&record));
+        assert!(fact(&b, "carrier", gene).is_empty(), "{:?}", facts(&b));
+        assert_eq!(fact(&b, "monogenic_pathogenic", gene).len(), 1, "{gene}");
+        if gene == "HFE" {
+            let summary = st(fact(&b, "monogenic_pathogenic", gene)[0], &["summary"]);
+            assert!(summary.contains("different condition"), "{summary}");
+            assert!(
+                summary.contains("not exported as a carrier finding"),
+                "{summary}"
+            );
+            assert!(!summary.contains("one changed copy alone"), "{summary}");
+            assert!(!summary.contains("uncertain"), "{summary}");
+        }
+    }
+}
+
+#[test]
+fn an_x_linked_acmg_gene_keeps_its_mode_under_clinvars_names() {
+    for (gene, pos, condition) in [
+        ("ABCD1", 153_730_004, "Adrenoleukodystrophy"),
+        (
+            "OTC",
+            38_330_004,
+            "Ornithine carbamoyltransferase deficiency",
+        ),
+    ] {
+        let record = named(
+            &hit("chrX", pos, gene, "het", "Pathogenic", 2, None),
+            condition,
+        );
+        let (b, _) = run(&format!("x-name-{gene}"), &clinvar(&record));
+        let found = fact(&b, "monogenic_pathogenic", gene);
+        assert_eq!(found.len(), 1, "{gene}: {:?}", facts(&b));
+        assert_eq!(st(found[0], &["condition", "inheritance"]), "XL", "{gene}");
+    }
+}
+
+/// Two changes on separate copies stay one fact under a name that only the
+/// ACMG list gives the gene.
+#[test]
+fn a_proven_pair_of_a_recessive_acmg_gene_stays_one_fact() {
+    let sites = [45_331_600, 45_331_604];
+    let keys = sites.map(|pos| {
+        let (r, a) = snv(pos);
+        format!("chr1:{pos} {r}>{a}")
+    });
+    let hits = sites
+        .map(|pos| {
+            named(
+                &hit("chr1", pos, "MUTYH", "het", "Pathogenic", 2, None),
+                "Familial adenomatous polyposis 2",
+            )
+        })
+        .join(",");
+    let rows = keys
+        .each_ref()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"MUTYH","variant":"{key}","genotype":"het","inheritance":"AR","dominant":"AD",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .join(",");
+    let (b, _) = run(
+        "mutyh-trans",
+        &format!(
+            r#"{},"carrier":{{"state":"ok","data":{{"carriers":[],"hom_or_hemizygous":[{rows}]}}}}"#,
+            clinvar(&hits)
+        ),
+    );
+    let found = fact(&b, "monogenic_pathogenic", "MUTYH");
+    assert_eq!(found.len(), 1, "{:?}", facts(&b));
+    assert_eq!(arr(found[0], "variants").len(), 2);
+    assert!(st(found[0], &["summary"]).contains("separate copies"));
+}
+
+/// TREX1 lies inside ATRIP, so ClinVar names both genes for its variants.
+#[test]
+fn a_recessive_gene_that_overlaps_a_dominant_one_has_no_carrier_fact() {
+    let record = hit(
+        "chr3",
+        48_466_700,
+        "ATRIP,TREX1",
+        "het",
+        "Pathogenic",
+        2,
+        None,
+    );
+    for (condition, category) in [
+        ("", "monogenic_pathogenic"),
+        ("ATRIP-related disorder", "monogenic_pathogenic"),
+        ("Seckel syndrome", "carrier"),
+        (
+            "Seckel syndrome / Familial chilblain lupus",
+            "monogenic_pathogenic",
+        ),
+    ] {
+        let (b, _) = run("overlap", &clinvar(&named(&record, condition)));
+        let found = fact(&b, category, "ATRIP");
+        assert_eq!(found.len(), 1, "{condition}: {:?}", facts(&b));
+        assert_eq!(
+            st(found[0], &["summary"]).contains("one changed copy of TREX1"),
+            category != "carrier",
+            "{condition}"
+        );
+    }
+    let alone = hit("chr3", 48_466_700, "ATRIP", "het", "Pathogenic", 2, None);
+    let (b, _) = run("no-overlap", &clinvar(&alone));
+    assert_eq!(fact(&b, "carrier", "ATRIP").len(), 1, "{:?}", facts(&b));
+}
+
+/// A gene with only a dominant condition is not on the carrier list.
+#[test]
+fn a_dominant_gene_off_the_list_leaves_no_carrier_fact_either() {
+    for (chrom, pos, other, gene, own) in [
+        (
+            "chr17",
+            68_540_000,
+            "PRKAR1A",
+            "FAM20A",
+            "Enamel-renal syndrome",
+        ),
+        ("chr12", 102_958_000, "ASCL1", "PAH", "Phenylketonuria"),
+    ] {
+        for (condition, category) in [
+            ("Inborn genetic diseases", "monogenic_pathogenic"),
+            (own, "carrier"),
+        ] {
+            let genes = format!("{other},{gene}");
+            let record = hit(chrom, pos, &genes, "het", "Pathogenic", 2, None);
+            let (b, _) = run(
+                &format!("off-list-{gene}"),
+                &clinvar(&named(&record, condition)),
+            );
+            let found = fact(&b, category, gene);
+            assert_eq!(found.len(), 1, "{condition}: {:?}", facts(&b));
+            assert_eq!(
+                st(found[0], &["summary"]).contains(&format!("one changed copy of {other}")),
+                category != "carrier",
+                "{condition}"
+            );
+        }
+    }
+}
+
+/// ClinVar lists the genes of a record in no useful order: the fact is about
+/// the gene whose condition it names.
+#[test]
+fn the_named_condition_picks_the_gene_of_an_overlap() {
+    let tsfm =
+        "Fatal mitochondrial disease due to combined oxidative phosphorylation defect type 3";
+    for genes in ["AVIL,TSFM", "TSFM,AVIL"] {
+        let record = hit("chr12", 57_800_000, genes, "het", "Pathogenic", 2, None);
+        let (b, _) = run("overlap-order", &clinvar(&named(&record, tsfm)));
+        assert_eq!(fact(&b, "carrier", "TSFM").len(), 1, "{:?}", facts(&b));
+        assert!(fact(&b, "monogenic_pathogenic", "AVIL").is_empty());
+    }
+}
+
+#[test]
+fn gjb2_arg75trp_is_no_carrier_fact_on_a_list_without_the_mark() {
+    let unmarked = panels_with("gjb2", |l| match l.strip_prefix("GJB2\t") {
+        Some(_) => format!("{}\t.", l.rsplit_once('\t').unwrap().0),
+        None => l.to_owned(),
+    });
+    let recessive = "Autosomal recessive nonsyndromic hearing loss 1A";
+    let arg75trp = hit(
+        "chr13",
+        20_189_359,
+        "GJB2",
+        "het",
+        "Pathogenic",
+        2,
+        Some("G"),
+    )
+    .replace(&format!(r#""alt":"{}""#, snv(20_189_359).1), r#""alt":"A""#);
+    let other = hit("chr13", 20_189_400, "GJB2", "het", "Pathogenic", 2, None);
+    for (record, carrier) in [(arg75trp, false), (other, true)] {
+        let dir = folder(
+            &format!("gjb2-unmarked-{carrier}"),
+            &clinvar(&named(&record, recessive)),
+        );
+        let mut g = genome();
+        g.0.insert(("chr13".to_owned(), 20_189_358), b'G');
+        let b = build(SAMPLE, &dir, &unmarked, &mut g).unwrap();
+        assert_eq!(
+            !fact(&b, "carrier", "GJB2").is_empty(),
+            carrier,
+            "{record}: {:?}",
+            facts(&b)
+        );
+        let reviews = fact(&b, "monogenic_pathogenic", "GJB2");
+        assert_eq!(reviews.len(), usize::from(!carrier));
+        for review in reviews {
+            assert!(get(review, &["condition", "inheritance"]).is_none());
+        }
+    }
+}
+
+#[test]
+fn the_acmg_card_of_step_06_counts_when_step_23_has_none() {
+    let (r, a) = snv(32_330_004);
+    let record = named(
+        &hit("chr13", 32_330_004, "BRCA2", "het", "Pathogenic", 2, None),
+        "Hereditary breast ovarian cancer syndrome",
+    );
+    let row = format!(r#"{{"gene":"BRCA2","variant":"chr13:32330004 {r}>{a}","genotype":"het"}}"#);
+    let alone = format!(r#""acmg_sf":{{"state":"ok","data":{{"clinvar_hits":[{row}]}}}}"#);
+    for (name, sections, listed) in [
+        ("sf-alone", alone.clone(), true),
+        (
+            "sf-step-23-failed",
+            format!(r#""clinical":{{"state":"failed","data":{{}}}},{alone}"#),
+            true,
+        ),
+        (
+            "sf-step-23-without-a-card",
+            format!(r#""clinical":{{"state":"ok","data":{{"acmg_sf":null}}}},{alone}"#),
+            true,
+        ),
+        // Step 23's own card decides when there is one.
+        (
+            "sf-step-23",
+            format!(
+                r#""clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[]}}}}}},{alone}"#
+            ),
+            false,
+        ),
+        (
+            "sf-missing",
+            alone.replace(r#""state":"ok""#, r#""state":"missing""#),
+            false,
+        ),
+    ] {
+        let (b, _) = run(name, &format!("{},{sections}", clinvar(&record)));
+        let (want, other) = if listed {
+            ("acmg_sf", "monogenic_pathogenic")
+        } else {
+            ("monogenic_pathogenic", "acmg_sf")
+        };
+        assert_eq!(fact(&b, want, "BRCA2").len(), 1, "{name}: {:?}", facts(&b));
+        assert!(fact(&b, other, "BRCA2").is_empty(), "{name}");
+        assert!(fact(&b, "carrier", "BRCA2").is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_doubted_or_unphased_call_is_never_exported_at_high_confidence() {
+    let sound = hit("chr7", 117_300_004, "CFTR", "het", "Pathogenic", 2, None);
+    let with = |fields: &str| sound.replacen(r#""gq":60"#, &format!(r#""gq":60,{fields}"#), 1);
+    let failed = "the caller failed this genotype (FORMAT/FT LowGQ)";
+    let skewed =
+        "15.0% of the reads have the change, and a call of one changed copy needs 20% to 80%";
+    let apart = "combined allele of chr7:117300004 T>A + chr7:117300005 A>C; unphased, so the parts may sit on different haplotypes";
+    let together = "combined allele of chr7:117300004 T>A + chr7:117300005 A>C";
+    for (name, record, level, why) in [
+        ("sound", sound.clone(), "high", "GQ 60, DP 35"),
+        (
+            "failed",
+            with(&format!(r#""call_doubt":"{failed}""#))
+                .replace(r#""low_confidence":false"#, r#""low_confidence":true"#),
+            "medium",
+            failed,
+        ),
+        (
+            "skewed",
+            with(&format!(r#""call_doubt":"{skewed}""#))
+                .replace(r#""low_confidence":false"#, r#""low_confidence":true"#),
+            "medium",
+            skewed,
+        ),
+        (
+            "apart",
+            with(&format!(r#""combined_allele":"{apart}""#)),
+            "medium",
+            "different haplotypes",
+        ),
+        // Phased, so one copy holds both parts, but no read count is its own.
+        (
+            "together",
+            with(&format!(r#""combined_allele":"{together}""#)),
+            "medium",
+            "no read count of its own supports it",
+        ),
+        (
+            "joined",
+            with(r#""joined":true"#),
+            "medium",
+            "no read count of its own supports it",
+        ),
+        // A part that is a hit of its own has its own reads.
+        (
+            "part",
+            with(r#""combined_allele":"part of a combined allele: chr7:117300004 TA>AC""#),
+            "high",
+            "GQ 60, DP 35",
+        ),
+    ] {
+        let sections = format!(
+            r#"{},"read_count":{{"state":"ok","data":{{}}}}"#,
+            clinvar(&record)
+        );
+        let (b, _) = run(&format!("doubt-{name}"), &sections);
+        let found: Vec<_> = facts(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == "CFTR")
+            .collect();
+        assert_eq!(found.len(), 1, "{name}: {:?}", facts(&b));
+        assert_eq!(st(found[0], &["confidence", "level"]), level, "{name}");
+        let category = if level == "high" {
+            "carrier"
+        } else {
+            "monogenic_pathogenic"
+        };
+        assert_eq!(st(found[0], &["category"]), category, "{name}");
+        let basis = st(found[0], &["confidence", "basis"]);
+        assert!(basis.contains(why), "{name}: {basis}");
+        // GQ 60 and DP 35 are over the floor, so the basis blames neither.
+        assert!(!basis.contains("below the call floor"), "{name}: {basis}");
+        let summary = st(found[0], &["summary"]);
+        let held = category == "monogenic_pathogenic";
+        assert_eq!(
+            summary.contains("different copies of the gene"),
+            name == "apart",
+            "{summary}"
+        );
+        assert_eq!(
+            summary.matches("not exported as a carrier finding").count(),
+            usize::from(held),
+            "{summary}"
+        );
+        if name == "apart" {
+            assert_unresolved_phase_summary(summary);
+        } else {
+            assert_eq!(
+                summary.contains("one changed copy alone"),
+                held,
+                "{summary}"
+            );
+            assert!(
+                !summary.contains("If the variants are on different copies"),
+                "{summary}"
+            );
+        }
+        if held && name != "apart" {
+            assert_eq!(summary.matches(why).count(), 1, "{name}: {summary}");
+            assert!(!summary.contains("low-confidence"), "{summary}");
+        }
+    }
+}
+
+/// `hit` and the ACMG card's row of it, in a run that has its reads.
+fn listed_run(name: &str, record: &str, card: &str) -> Built {
+    let sections = format!(
+        r#"{},"acmg_sf":{{"state":"ok","data":{{"clinvar_hits":[{card}]}}}},"read_count":{{"state":"ok","data":{{}}}}"#,
+        clinvar(record)
+    );
+    run(name, &sections).0
+}
+
+/// A call that has to be confirmed first is exported as neither a carrier
+/// finding nor a counted secondary finding, whatever puts it in doubt.
+#[test]
+fn a_call_to_confirm_first_is_no_carrier_and_no_counted_finding() {
+    let sound = r#""low_confidence":false"#;
+    let low = r#""low_confidence":true"#;
+    let parts = "combined allele of chr7:117300004 T>A + chr7:117300005 A>C";
+    let (doubted, flagged, prose) = (
+        format!(r#"{low},"call_doubt":"the caller failed this genotype (FORMAT/FT LowGQ)""#),
+        format!(r#"{sound},"phase_unresolved":true,"combined_allele":"{parts}""#),
+        format!(
+            r#"{sound},"combined_allele":"{parts}; unphased, so the parts may sit on different haplotypes""#
+        ),
+    );
+    for (name, from, to, why) in [
+        ("sound", sound, sound, "GQ 60, DP 35"),
+        ("low-gq", r#""gq":60"#, r#""gq":12"#, "below the call floor"),
+        ("low-dp", r#""dp":35"#, r#""dp":4"#, "below the call floor"),
+        ("marked", sound, low, "step 06 marks low-confidence"),
+        ("doubted", sound, &doubted, "FORMAT/FT LowGQ"),
+        ("flagged", sound, &flagged, "combined allele of"),
+        ("prose", sound, &prose, "different haplotypes"),
+        (
+            "half",
+            r#""genotype":"het""#,
+            r#""genotype":"unknown""#,
+            "does not say how many copies",
+        ),
+    ] {
+        for (gene, chrom, pos, condition, sure) in [
+            ("CFTR", "chr7", 117_300_004, "Cystic fibrosis", "carrier"),
+            (
+                "BRCA2",
+                "chr13",
+                32_330_004,
+                "Hereditary breast ovarian cancer syndrome",
+                "acmg_sf",
+            ),
+        ] {
+            let record = named(
+                &hit(chrom, pos, gene, "het", "Pathogenic", 2, None),
+                condition,
+            );
+            assert!(record.contains(from), "{record}");
+            let (r, a) = snv(pos);
+            // The card's own row is sound: the hit alone has to settle it.
+            let card = format!(
+                r#"{{"gene":"BRCA2","variant":"chr13:32330004 {r}>{a}","genotype":"het"}}"#
+            );
+            let b = listed_run(
+                &format!("confirm-{name}-{gene}"),
+                &record.replacen(from, to, 1),
+                &card,
+            );
+            let found: Vec<_> = facts(&b)
+                .iter()
+                .filter(|f| st(f, &["gene"]) == gene)
+                .collect();
+            let [f] = found[..] else {
+                panic!("{name} {gene}: {:?}", facts(&b))
+            };
+            let want = if name == "sound" {
+                (sure, "high")
+            } else {
+                ("monogenic_pathogenic", "medium")
+            };
+            assert_eq!(
+                (st(f, &["category"]), st(f, &["confidence", "level"])),
+                want,
+                "{name} {gene}"
+            );
+            let basis = st(f, &["confidence", "basis"]);
+            assert!(basis.contains(why), "{name} {gene}: {basis}");
+            assert_eq!(
+                st(f, &["summary"]).contains("not counted as a secondary finding"),
+                name != "sound" && gene == "BRCA2",
+                "{name} {gene}"
+            );
+            let summary = st(f, &["summary"]);
+            let reason = match name {
+                "sound" => {
+                    let original = if gene == "CFTR" {
+                        "ClinVar lists a pathogenic CFTR variant (het), reviewed at 2 stars. Confirm the research result with clinical testing. It is listed for Cystic fibrosis. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
+                    } else {
+                        "Pathogenic BRCA2 variant (het), a gene on the ACMG secondary-findings list v3.3. ClinVar review: 2 stars. A result from research-grade sequencing: a clinical test confirms it."
+                    };
+                    assert_eq!(summary, original);
+                    continue;
+                }
+                "low-gq" => "genotype quality (GQ 12)",
+                "low-dp" => "read depth (DP 4)",
+                "marked" => "low-confidence",
+                "flagged" | "prose" => "different copies of the gene",
+                _ => why,
+            };
+            assert_eq!(
+                summary.matches(reason).count(),
+                1,
+                "{name} {gene}: {summary}"
+            );
+            let recessive = gene == "CFTR" && name != "half";
+            if recessive && matches!(name, "flagged" | "prose") {
+                assert_unresolved_phase_summary(summary);
+            } else {
+                assert_eq!(
+                    summary.contains("one changed copy alone"),
+                    recessive,
+                    "{name} {gene}: {summary}"
+                );
+                assert!(
+                    !summary.contains("If the variants are on different copies"),
+                    "{name} {gene}: {summary}"
+                );
+            }
+            if recessive {
+                assert!(summary.contains("recessive"), "{summary}");
+                assert!(
+                    summary.contains("not exported as a carrier finding"),
+                    "{summary}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_filters_explain_recessive_calls_without_dismissing_dominant_risk() {
+    for (gene, chrom, pos, condition) in [
+        ("PAH", "chr12", 102_840_004, "Phenylketonuria"),
+        ("HBB", "chr11", 5_227_004, "Hb SS disease"),
+    ] {
+        let record = named(&hit(chrom, pos, gene, "het", "Pathogenic", 2, None), condition)
+            .replace(r#""low_confidence":false"#, r#""low_confidence":true,"call_doubt":"the caller failed this genotype (FORMAT/FT LowGQ)""#);
+        let (b, _) = run(&format!("filtered-{gene}"), &clinvar(&record));
+        let f = fact(&b, "monogenic_pathogenic", gene)[0];
+        let summary = st(f, &["summary"]);
+        assert_eq!(summary.matches("FORMAT/FT LowGQ").count(), 1, "{summary}");
+        assert_eq!(
+            summary.matches("not exported as a carrier finding").count(),
+            1,
+            "{summary}"
+        );
+        assert_eq!(
+            summary.contains("one changed copy alone"),
+            gene == "PAH",
+            "{summary}"
+        );
+        assert_eq!(
+            summary.contains("One changed copy of HBB"),
+            gene == "HBB",
+            "{summary}"
+        );
+    }
+}
+
+/// The export counts the rows of the ACMG card that the report counts.
+#[test]
+fn a_row_the_acmg_card_does_not_count_is_no_counted_fact() {
+    let (r, a) = snv(32_330_004);
+    let record = named(
+        &hit("chr13", 32_330_004, "BRCA2", "het", "Pathogenic", 2, None),
+        "Hereditary breast ovarian cancer syndrome",
+    );
+    for (name, fields, counted) in [
+        (
+            "counted",
+            r#""genotype":"het","low_confidence":false"#,
+            true,
+        ),
+        ("low", r#""genotype":"het","low_confidence":true"#, false),
+        ("unknown", r#""genotype":"unknown""#, false),
+        (
+            "rule",
+            r#""genotype":"het","rule_condition":"two variants are needed""#,
+            false,
+        ),
+    ] {
+        let card = format!(r#"{{"gene":"BRCA2","variant":"chr13:32330004 {r}>{a}",{fields}}}"#);
+        let b = listed_run(&format!("card-{name}"), &record, &card);
+        let of = |category| fact(&b, category, "BRCA2").len();
+        assert_eq!(
+            (of("acmg_sf"), of("monogenic_pathogenic")),
+            if counted { (1, 0) } else { (0, 1) },
+            "{name}: {:?}",
+            facts(&b)
+        );
+    }
+}
+
+/// BRIP1 and PROS1 have a dominant or semidominant condition, and one changed
+/// copy of the others has a reported risk of its own.
+#[test]
+fn one_copy_of_a_gene_with_a_known_risk_is_no_carrier_fact() {
+    let (dominant, risk) = (
+        "can cause a dominant condition",
+        "has been linked to a health risk of its own",
+    );
+    for (gene, chrom, pos, condition, why) in [
+        ("BRIP1", "chr17", 61_716_052, "Fanconi anemia", dominant),
+        ("PROS1", "chr3", 93_900_004, "", dominant),
+        ("MBD4", "chr3", 129_435_004, "", risk),
+        (
+            "NBN",
+            "chr8",
+            89_950_004,
+            "Nijmegen breakage syndrome",
+            risk,
+        ),
+        (
+            "CASQ2",
+            "chr1",
+            115_710_004,
+            "Catecholaminergic polymorphic ventricular tachycardia 2",
+            risk,
+        ),
+    ] {
+        for spelled in [gene.to_owned(), format!(" {} ", gene.to_lowercase())] {
+            let record = named(
+                &hit(chrom, pos, &spelled, "het", "Pathogenic", 2, None),
+                condition,
+            );
+            let (b, _) = run(&format!("one-copy-{gene}"), &clinvar(&record));
+            assert!(fact(&b, "carrier", gene).is_empty(), "{:?}", facts(&b));
+            let found = fact(&b, "monogenic_pathogenic", gene);
+            assert_eq!(found.len(), 1, "{spelled:?}: {:?}", facts(&b));
+            let said = st(found[0], &["summary"]);
+            assert!(
+                said.contains(&format!(
+                    "One changed copy of {gene} {why}, so this is not exported as a carrier finding"
+                )),
+                "{said}"
+            );
+        }
+    }
+}
+
+/// An overlap counts in any spelling, and for an X-linked gene too.
+#[test]
+fn an_overlapping_gene_counts_however_it_is_spelled() {
+    for (chrom, pos, genes, gene, other) in [
+        ("chr17", 68_540_000, "prkar1a,FAM20A", "FAM20A", "PRKAR1A"),
+        ("chr3", 48_466_700, "ATRIP|trex1", "ATRIP", "TREX1"),
+        ("chrX", 154_543_000, "G6PD,IKBKG", "G6PD", "IKBKG"),
+        ("chrX", 154_543_000, "g6pd|ikbkg", "G6PD", "IKBKG"),
+    ] {
+        let record = hit(chrom, pos, genes, "het", "Pathogenic", 2, None);
+        let (b, _) = run("overlap-spelling", &clinvar(&record));
+        assert!(fact(&b, "carrier", gene).is_empty(), "{:?}", facts(&b));
+        let found = fact(&b, "monogenic_pathogenic", gene);
+        assert_eq!(found.len(), 1, "{genes}: {:?}", facts(&b));
+        let said = st(found[0], &["summary"]);
+        assert!(
+            said.contains(&format!("one changed copy of {other} can cause")),
+            "{genes}: {said}"
+        );
+    }
+}
+
+/// p.Arg75Trp by its rsID, at a site that is not its own, beside a recessive
+/// name and beside both names.
+#[test]
+fn gjb2_arg75trp_by_its_rsid_is_no_carrier_fact() {
+    let recessive = "Autosomal recessive nonsyndromic hearing loss 1A";
+    let mixed = format!("Palmoplantar keratoderma-deafness syndrome / {recessive}");
+    let unmarked = panels_with("gjb2-rsid", |l| match l.strip_prefix("GJB2\t") {
+        Some(_) => format!("{}\t.", l.rsplit_once('\t').unwrap().0),
+        None => l.to_owned(),
+    });
+    let other = hit("chr13", 20_189_400, "GJB2", "het", "Pathogenic", 2, None);
+    let named_by_rsid = other.replace("rs99920189400", "rs104894402");
+    assert_ne!(other, named_by_rsid);
+    for (record, category) in [(named_by_rsid, "monogenic_pathogenic"), (other, "carrier")] {
+        for condition in [recessive, &mixed] {
+            let dir = folder("gjb2-rsid", &clinvar(&named(&record, condition)));
+            let b = build(SAMPLE, &dir, &unmarked, &mut genome()).unwrap();
+            assert_eq!(
+                fact(&b, category, "GJB2").len(),
+                1,
+                "{condition}: {:?}",
+                facts(&b)
+            );
+        }
+    }
 }
