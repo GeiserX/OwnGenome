@@ -1302,3 +1302,39 @@ fn an_fxn_call_that_settles_nothing_is_unresolved() {
         );
     }
 }
+
+/// An FXN allele estimated below 66 GAA whose interval reaches 66 is shown as
+/// unresolved. An interval that ends below 66 changes nothing.
+#[test]
+fn an_fxn_interval_that_reaches_the_expanded_range_is_unresolved() {
+    let (a, b) = (vcf("A", ""), vcf("B", ""));
+    for (sizes, intervals, want) in [
+        ("9/60", "9-9/50-66", "0 expanded, 1 unresolved"),
+        ("9/60", "9-9/50-65", "0 expanded"),
+        ("40/120", "35-70/100-140", "0 expanded, 1 unresolved"),
+        ("9/120", "9-9/100-140", "1 expanded"),
+    ] {
+        let t = Dir::new("gate-fxn-interval");
+        let record = format!(
+            "chr9\t69037286\t.\tG\t<STR>\t.\tPASS\tVARID=FXN\tREPCN:REPCI\t{sizes}:{intervals}\n"
+        );
+        let am = format!("A={}", t.put("A_eh.vcf", &vcf("A", &record)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let at = format!("{sizes} {intervals}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(rows.contains_key("FXN"), want != "0 expanded", "{at}");
+        if want.contains("unresolved") {
+            let found = cell(&rows, "FXN", "findings_a");
+            let why = format!("an interval that reaches 66 or more ({intervals}), unresolved");
+            assert!(found.contains(&why), "{at}: {found}");
+        }
+        let report = read(&t.path("out/couple_A_B.md"));
+        assert!(
+            report
+                .lines()
+                .any(|l| l.starts_with("| A |") && l.ends_with(&format!("| {want} |"))),
+            "{at}: {report}"
+        );
+    }
+}
