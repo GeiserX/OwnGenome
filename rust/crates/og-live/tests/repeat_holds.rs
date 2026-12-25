@@ -345,6 +345,223 @@ fn a_carrier_at_every_corrected_locus_is_found() {
     );
 }
 
+/// The item of `locus` in the loci of a summary, as every reader loads it.
+fn loaded(summary: &str, locus: &str) -> String {
+    let read = json(&load_summary(summary).unwrap());
+    let loci = read.split_once(r#""loci": ["#).unwrap().1;
+    let item = loci.split(&format!(r#"{{"locus": "{locus}""#)).nth(1);
+    let item = item.unwrap_or_else(|| panic!("no {locus}: {loci}"));
+    item[..item.find('}').unwrap()].to_owned()
+}
+
+/// A catalog of the user's own can have the corrected region of COMP and the
+/// old one of AR. Each record is read by its own region: COMP keeps its
+/// count, its grade and its finding, and AR stays held.
+#[test]
+fn a_corrected_locus_keeps_its_grade_beside_one_on_the_old_region() {
+    const MARK: &str = r#""repeat_holds_applied": true"#;
+    let of = |file: &'static str, genome: &str, locus: &str| {
+        file.lines()
+            .filter_map(|l| l.strip_prefix(genome)?.strip_prefix('\t'))
+            .find(|r| info(r, "VARID") == locus)
+            .unwrap_or_else(|| panic!("{genome} {locus}"))
+    };
+    let ar = of(RECORDS, "HG005", "AR");
+    for (name, genome, finds) in [("carrier", "SIM", true), ("usual", "HG001", false)] {
+        let comp = of(CORRECTED, genome, "COMP");
+        let count = comp.split('\t').nth(9).unwrap().split(':').nth(2).unwrap();
+        for (step, file) in [("9b", "S_eh_stranger.vcf"), ("9", "S_eh.vcf")] {
+            let at = format!("{name} {step}");
+            let lines: Vec<String> = [comp, ar]
+                .iter()
+                .map(|r| match step {
+                    "9b" => (*r).to_owned(),
+                    // ExpansionHunter's own VCF names no source.
+                    _ => r.replace("Source=STRchive;", ""),
+                })
+                .collect();
+            let summary = collected(&format!("mixed-{name}-{step}"), file, &lines);
+            assert!(summary.contains(MARK), "{at}");
+            assert!(!summary.contains("repeat_regions_corrected"), "{at}");
+            let item = loaded(&summary, "COMP");
+            assert!(
+                item.contains(&format!(r#""repeat_count": "{count}""#)),
+                "{at}: {item}"
+            );
+            assert!(!item.contains(WHY), "{at}: {item}");
+            let held = loaded(&summary, "AR");
+            assert!(held.contains(r#""repeat_count": ".""#), "{at}: {held}");
+            assert!(held.contains(WHY), "{at}: {held}");
+            if step == "9b" {
+                let found = findings(&summary);
+                assert_eq!(
+                    found.iter().any(|(t, _)| t.contains("COMP")),
+                    finds,
+                    "{at}: {found:?}"
+                );
+                assert!(
+                    !found.iter().any(|(t, _)| t.contains("AR")),
+                    "{at}: {found:?}"
+                );
+            }
+            // A summary without the mark, or with another value, is held by
+            // name as before.
+            for other in ["false", r#""true""#, "null"] {
+                let old = summary.replace(MARK, &format!(r#""repeat_holds_applied": {other}"#));
+                for locus in ["COMP", "AR"] {
+                    let item = loaded(&old, locus);
+                    assert!(item.contains(WHY), "{at} {other} {locus}: {item}");
+                }
+            }
+        }
+    }
+}
+
+/// The same locus twice in one file, as from two merged catalogs: one record
+/// on the corrected region and one on the old. Each row keeps its own
+/// reading, and the full mutation of the sound record stays flagged.
+#[test]
+fn a_held_record_does_not_unflag_a_sound_one_of_the_same_locus() {
+    let of = |file: &'static str, genome: &str| {
+        file.lines()
+            .filter_map(|l| l.strip_prefix(genome)?.strip_prefix('\t'))
+            .find(|r| info(r, "VARID") == "COMP")
+            .unwrap()
+    };
+    let (sound, old) = (of(CORRECTED, "SIM"), of(RECORDS, "HG001"));
+    for (at, lines) in [("sound-first", [sound, old]), ("old-first", [old, sound])] {
+        let summary = collected(&format!("twice-{at}"), "S_eh_stranger.vcf", &owned(&lines));
+        let read = json(&load_summary(&summary).unwrap());
+        let flagged = read.split_once(r#""flagged": ["#).unwrap().1;
+        let flagged = &flagged[..flagged.find(']').unwrap()];
+        assert_eq!(
+            flagged.matches(r#""locus": "COMP""#).count(),
+            1,
+            "{at}: {flagged}"
+        );
+        assert!(
+            flagged.contains(r#""repeat_count": "5/7""#),
+            "{at}: {flagged}"
+        );
+        let found = findings(&summary);
+        assert!(
+            found.iter().any(|(t, _)| t.contains("COMP")),
+            "{at}: {found:?}"
+        );
+        // The key after the list; `flagged` further on names COMP again.
+        let loci = read.split_once(r#""loci": ["#).unwrap().1;
+        let loci = loci.split_once(r#"], "stranger": "#).unwrap().0;
+        let rows: Vec<&str> = loci
+            .split(r#"{"locus": "COMP""#)
+            .skip(1)
+            .map(|r| &r[..r.find('}').unwrap()])
+            .collect();
+        assert_eq!(rows.len(), 2, "{at}: {rows:?}");
+        let count = |n: &str| {
+            let n = format!(r#""repeat_count": "{n}""#);
+            rows.iter().filter(|r| r.contains(&n)).count()
+        };
+        assert_eq!(
+            (count("5/7"), count("."), count("6/6")),
+            (1, 1, 0),
+            "{at}: {rows:?}"
+        );
+        assert_eq!(rows.iter().filter(|r| r.contains(WHY)).count(), 1, "{at}");
+    }
+}
+
+/// The lines of the text report's block of flagged loci.
+fn flagged_block(txt: &str) -> String {
+    let at = txt
+        .lines()
+        .skip_while(|l| !l.starts_with("  Outside the normal range (Stranger): 1"))
+        .chain(
+            txt.lines()
+                .skip_while(|l| !l.starts_with("  Repeat results to review: 1")),
+        );
+    let mut block = at.skip(1).take_while(|l| l.starts_with("    ")).peekable();
+    assert!(block.peek().is_some(), "{txt}");
+    block.collect::<Vec<_>>().join("\n")
+}
+
+/// The reports show a flagged locus with its own row, not with the held row
+/// of the same locus, whichever comes last.
+#[test]
+fn the_reports_show_a_flagged_locus_with_its_own_row() {
+    let of = |file: &'static str, genome: &str, locus: &str| {
+        file.lines()
+            .filter_map(|l| l.strip_prefix(genome)?.strip_prefix('\t'))
+            .find(|r| info(r, "VARID") == locus)
+            .unwrap()
+            .to_owned()
+    };
+    // AR has a range of reduced penetrance, which the page names beside the
+    // flagged locus: the simulated carrier's longer copy is moved into it.
+    let ar = of(CORRECTED, "SIM", "AR")
+        .replace("<STR39>", "<STR36>")
+        .replace(":23/39:23-23/39-39:", ":23/36:23-23/36-36:")
+        .replace("STR_STATUS=full_mutation", "STR_STATUS=pre_mutation");
+    assert!(ar.contains(":23/36:"), "{ar}");
+    for (locus, sound, old, count, note) in [
+        (
+            "COMP",
+            of(CORRECTED, "SIM", "COMP"),
+            of(RECORDS, "HG001", "COMP"),
+            "5/7  full_mutation",
+            None,
+        ),
+        (
+            "AR",
+            ar,
+            of(RECORDS, "HG005", "AR"),
+            "23/36  ",
+            Some("36 repeats in 36-37: "),
+        ),
+    ] {
+        for (at, lines) in [
+            ("sound-last", [old.clone(), sound.clone()]),
+            ("old-last", [sound.clone(), old.clone()]),
+        ] {
+            let at = format!("{locus} {at}");
+            let name = format!("own-row-{}", at.replace(' ', "-"));
+            let summary = collected(&name, "S_eh_stranger.vcf", &lines);
+            let [txt, page, _] = surfaces(&summary);
+            let block = flagged_block(&txt);
+            assert!(
+                block.starts_with(&format!("    {locus:<8} {count}")),
+                "{at}: {block}"
+            );
+            assert!(!block.contains(WHY), "{at}: {block}");
+            if let Some(note) = note {
+                assert!(block.contains(note), "{at}: {block}");
+                assert!(
+                    page.contains(&format!("{locus} {note}")),
+                    "{at}: no note on the page"
+                );
+            }
+        }
+    }
+}
+
+/// The mark opens nothing: a summary in which the collector held every
+/// locus reads the same with it and without it.
+#[test]
+fn the_mark_of_applied_holds_opens_no_held_locus() {
+    const MARK: &str = r#", "repeat_holds_applied": true"#;
+    for n in 1..=7 {
+        let genome = format!("HG00{n}");
+        let summary = collected(
+            &format!("mark-{genome}"),
+            "S_eh_stranger.vcf",
+            &owned(&records(&genome)),
+        );
+        let old = summary.replace(MARK, "");
+        assert_ne!(old, summary, "{genome}: no mark");
+        let read = |s: &str| json(&load_summary(s).unwrap());
+        assert_eq!(read(&summary).replace(MARK, ""), read(&old), "{genome}");
+    }
+}
+
 /// A held locus without a call: the live page counts it as a no call, and says
 /// so when no locus was sized at all.
 #[test]
@@ -390,6 +607,9 @@ fn a_held_locus_without_a_call_stays_a_no_call() {
             assert!(!comp.contains(gone), "{at} {gone}: {comp}");
         }
         assert!(comp.contains(WHY), "{at}: {comp}");
+        if at == "fresh" {
+            assert!(read.contains(r#""unsized": ["HTT", "COMP"]"#), "{read}");
+        }
         assert!(
             live.contains("ExpansionHunter sized no repeat at any locus"),
             "{at}: {live}"
