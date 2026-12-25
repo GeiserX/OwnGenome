@@ -38,6 +38,8 @@
 #   (a file already lifted) converts; the same 250 rows with one allele the
 #   reference base, in a 6,000-row file, convert, and the log says the
 #   positions fit GRCh37.
+# Then a relative GENOME_DIR (./DIR, ../DIR and DIR) gives the records of the
+# full path.
 # Needs docker.
 set -euo pipefail
 
@@ -589,6 +591,40 @@ check_sites refchange "$(printf 'chr1:%s\n' 2001 2002 2003 2004 2005 2006 2101 2
 if grep -q '^    10 GRCh38 position(s) from 10 probed position(s) in the file, called or not$' "${WORK}/refchange.log"; then
   pass "refchange: the summary counts the 10 probed positions"
 else fail "refchange: the summary does not count 10 probed positions"; fi
+
+# --- A relative GENOME_DIR ----------------------------------------------------
+# The 23andMe fixture again, with the folder given as ./DIR, ../DIR and DIR,
+# and REF_FASTA left out (the default reference name) or relative to the
+# folder: the same records as the run with the full path, and no docker volume
+# of that name, which is what docker makes of a bare one.
+rel="rel-$(basename "$WORK")"
+rel_g="${WORK}/${rel}"
+setup_genome "$rel_g"
+for f in fasta fasta.fai dict; do cp "${rel_g}/reference/test38.${f}" "${rel_g}/reference/GRCh38_no_alt_analysis_set.${f}"; done
+mkdir -p "${rel_g}/S1/raw" "${WORK}/beside"
+cp "${REPO}/tests/fixtures/chip/23andme.txt" "${rel_g}/S1/raw/S1_raw.txt"
+full=$(bcf "${WORK}/23andme" view -H /g/S1/vcf/S1.vcf.gz)
+[ -n "$full" ] || fail "relative: the run with the full path has no record to compare with"
+while IFS='|' read -r from dir ref; do
+  rm -rf "${rel_g:?}/S1/vcf"
+  rel_rc=0
+  (cd "$from" && env GENOME_DIR="$dir" ${ref:+REF_FASTA="$ref"} "${REPO}/scripts/chip-to-vcf.sh" S1 auto) > "${WORK}/relative.log" 2>&1 || rel_rc=$?
+  what="relative: GENOME_DIR=${dir} REF_FASTA=${ref:-(not set)}"
+  if [ "$rel_rc" -eq 0 ] && [ "$(bcf "$rel_g" view -H /g/S1/vcf/S1.vcf.gz)" = "$full" ]; then pass "${what} gives the records of the full path"
+  else
+    fail "${what} exited ${rel_rc} or gave other records"
+    sed 's/^/    /' "${WORK}/relative.log"
+  fi
+done <<EOF
+${WORK}|./${rel}|
+${WORK}/beside|../${rel}|
+${WORK}|${rel}|
+${WORK}|${rel}|reference/test38.fasta
+EOF
+if docker volume inspect "$rel" > /dev/null 2>&1; then
+  fail "relative: docker made a volume named after the folder"
+  docker volume rm "$rel" > /dev/null || true
+else pass "relative: no docker volume named after the folder"; fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "test_chip_to_vcf: ${FAILS} check(s) failed"

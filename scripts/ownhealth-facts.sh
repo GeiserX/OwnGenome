@@ -8,7 +8,6 @@
 # one the run used: the VRS identifiers in the file are worked out on it.
 # What og facts leaves out, and why, is in the log. --host-dir is the sample
 # folder outside the container, for the paths of the files the run started from.
-# og takes an absolute path only, and GENOME_DIR can be a relative one.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -25,12 +24,10 @@ require_complete_pipeline_outputs "$GENOME_DIR" "$SAMPLE"
 # run's file is removed first, so a failed run leaves no file to import.
 rm -f "${GENOME_DIR}/${SAMPLE}/facts/${SAMPLE}_genome_facts.json"
 echo "[ownhealth-facts] writing ${GENOME_DIR}/${SAMPLE}/facts/${SAMPLE}_genome_facts.json from ${GENOME_DIR}/${SAMPLE}/summary.json and ${REF_FASTA}"
-HOST_DIR="${GENOME_DIR}/${SAMPLE}"
-[[ "$HOST_DIR" = /* ]] || HOST_DIR="${PWD}/${HOST_DIR}"
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
   /pgp-bin/og facts \
     --sample "$SAMPLE" \
     --sample-dir "/genome/${SAMPLE}" \
-    --host-dir "$HOST_DIR" \
+    --host-dir "${GENOME_DIR}/${SAMPLE}" \
     --reference "$REF_FASTA_C" \
     --assets /pgp-assets
