@@ -421,6 +421,8 @@
   - PharmCAT
   - pypgx
   - Cyrius (CYP2D6)
+  - Runs of homozygosity (unreadable)
+  - Clonal haematopoiesis (CHIP) (unreadable)
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)

@@ -356,3 +356,14 @@ fn a_failed_section_shows_no_scope_box() {
     assert!(v.contains(&format!("could not be read: {WHY}")), "{v}");
     assert!(!v.contains(&boxed), "no scope box in a failed section: {v}");
 }
+
+#[test]
+fn unreadable_in_a_saved_summary_overrides_an_empty_gap_list() {
+    let raw = SUMMARY.replace("\"state\": \"ok\"", "\"state\": \"unreadable\"");
+    let s = Summary::parse(&raw).unwrap();
+    let html = html::report_using(&s, None, chapters::writer).unwrap().0;
+    for output in [text::report(&s).unwrap(), html] {
+        assert!(!output.contains("All major steps completed."));
+        assert!(output.contains("Variant calling (unreadable)"));
+    }
+}

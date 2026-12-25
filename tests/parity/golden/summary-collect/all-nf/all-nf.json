@@ -23372,6 +23372,7 @@
  "not_run": [
   "Mosaic loss of chromosome Y or X",
   "Variant calling",
+  "CPIC drug-gene recommendations (unreadable)",
   "Fine-grained ancestry",
   "Structural variants (Delly)",
   "Y-STR markers (HipSTR)",

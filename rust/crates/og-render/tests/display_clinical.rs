@@ -415,6 +415,10 @@ fn a_recessive_pair_shows_its_word_phase_and_note() {
 /// A run whose step 23 did not run: the clinical section is not run and
 /// the card lives in `sections.acmg_sf` alone.
 fn step6_only(clinical_state: &str) -> Summary {
+    step6_with_scope(clinical_state, "")
+}
+
+fn step6_with_scope(clinical_state: &str, mark: &str) -> Summary {
     let mut secs = vec![section(
         "acmg_sf",
         "Secondary-Findings Genes",
@@ -430,6 +434,9 @@ fn step6_only(clinical_state: &str) -> Summary {
             hit("BRCA2", "chr13:32340300 C>T", "")
         ),
     )];
+    if !mark.is_empty() {
+        secs[0] = secs[0].replace(r#""title":"#, &format!(r#""partial": "{mark}", "title":"#));
+    }
     if clinical_state != "absent" {
         secs.push(section(
             "clinical",
@@ -1097,4 +1104,20 @@ fn a_secondary_sv_of_a_table_in_doubt_is_for_review_in_both_reports() {
     assert_eq!(counted, [true]);
     assert!(t.contains("AnnotSV class 5, 2 callers"), "{t}");
     assert!(!t.contains("for review:") && !h.contains("for review:"));
+}
+
+#[test]
+fn secondary_findings_keep_the_site_screen_scope_without_step23() {
+    let mark = "partial: covers 1 of 22 autosomes";
+    for state in ["missing", "absent", "failed"] {
+        let (text, html) = reports(&step6_with_scope(state, mark));
+        assert!(
+            html.split_once("<h2>Secondary-Findings Genes")
+                .unwrap()
+                .1
+                .contains(mark),
+            "HTML {state}"
+        );
+        assert!(text.contains(&format!("  [{mark}]")), "text {state}");
+    }
 }

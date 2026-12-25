@@ -23,6 +23,7 @@
 //! ```
 
 mod csq;
+pub mod envelope;
 mod gt;
 mod header;
 pub mod rank;

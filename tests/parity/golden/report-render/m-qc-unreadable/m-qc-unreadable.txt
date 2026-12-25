@@ -89,6 +89,10 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - Coverage (mosdepth) (unreadable)
+  - Sex check (indexcov) (unreadable)
+  - Sample identity and contamination (somalier, VerifyBamID2) (unreadable)
+  - Reads kept by alignment (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

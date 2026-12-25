@@ -815,6 +815,7 @@
   "Copy number (CNVpytor)",
   "SV consensus merge",
   "Structural variants, class 4 and 5 (AnnotSV)",
+  "Telomere content (TelomereHunter) (unreadable)",
   "Runs of homozygosity",
   "Mitochondrial haplogroup",
   "Y-chromosome haplogroup (Yleaf)",

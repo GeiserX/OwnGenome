@@ -1006,3 +1006,26 @@ fn an_exome_mean_depth_is_named_on_target_everywhere() {
         }
     }
 }
+
+#[test]
+fn unreadable_is_a_trust_finding_even_beside_other_findings() {
+    let raw = JOURNAL.replace(
+        r#""clinvar":{"state":"ok""#,
+        r#""clinvar":{"state":"unreadable""#,
+    );
+    let value = loads(&raw).unwrap();
+    let view = og_live::results::build("S", &value, None).unwrap();
+    assert!(
+        list(field(&view, "findings"))
+            .iter()
+            .any(|f| text(field(f, "level")) == "trust"
+                && text(field(f, "title")).contains("ClinVar")
+                && text(field(f, "text")).contains("could not be read"))
+    );
+    assert!(
+        og_live::results::findings(&value)
+            .unwrap()
+            .iter()
+            .any(|f| f.level == "trust" && f.title.contains("ClinVar"))
+    );
+}

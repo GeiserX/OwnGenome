@@ -162,37 +162,49 @@ impl HitsVcf {
         rel: String,
         rows: &mut text::EvidenceRows,
     ) -> HitsVcf {
+        use og_vcf::envelope::{self, Line};
         let mut floor = Floor::default();
-        let mut header = true;
         let mut array = false;
-        let mut recs: Vec<Vec<String>> = Vec::new();
-        let read = text::each_line(&path, |l| {
-            header &= l.starts_with("##");
-            array |= header && array_source(l);
-            if header && l.starts_with("##PGP_CALL_FLOOR=") {
-                floor_values(l, false, &mut floor);
-            }
-            if !l.starts_with('#')
-                && !l.is_empty()
-                && let Some(fields) = rows.row(text::vcf_fields(l))
-            {
-                let mut record: Vec<String> = fields.into_iter().map(str::to_owned).collect();
-                if let Some(info) = record.get_mut(7) {
-                    drop_own_marks(info);
-                }
-                if array && let Some(info) = record.get_mut(7) {
-                    if info.as_str() == "." {
-                        info.clear();
-                    } else if !info.is_empty() {
-                        info.push(';');
+        let mut recs = Vec::new();
+        let bad = |why: &str| format!("{}: {why}", crate::basename(&path));
+        let read = envelope::read(&path, bad, |line| {
+            match line {
+                Line::Metadata(l) => {
+                    array |= array_source(l);
+                    if l.starts_with("##PGP_CALL_FLOOR=") {
+                        floor_values(l, false, &mut floor);
                     }
-                    info.push_str(ARRAY_ROW);
                 }
-                recs.push(record);
+                Line::Samples(samples) => {
+                    if samples.len() != 1 {
+                        return Err(bad("expected one sample in the ClinVar hits VCF"));
+                    }
+                }
+                Line::Record { text: l, width, .. } => {
+                    let Some(fields) = rows.row(text::vcf_fields(l).and_then(|fields| {
+                        (fields.len() == width)
+                            .then_some(fields)
+                            .ok_or("wrong number of VCF fields")
+                    })) else {
+                        return Ok(());
+                    };
+                    let mut record: Vec<String> = fields.into_iter().map(str::to_owned).collect();
+                    let info = &mut record[7];
+                    drop_own_marks(info);
+                    if array {
+                        if info == "." {
+                            info.clear();
+                        } else if !info.is_empty() {
+                            info.push(';');
+                        }
+                        info.push_str(ARRAY_ROW);
+                    }
+                    recs.push(record);
+                }
             }
+            Ok(())
         })
-        .map(|()| (floor, recs))
-        .map_err(|e: ReadError| e.unreadable(&path));
+        .map(|()| (floor, recs));
         HitsVcf { path, rel, read }
     }
 }

@@ -1077,7 +1077,12 @@ mod tests {
             "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT\">\n{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA2|T1|YES|NM_1\tGT\t0/1\n"
         );
         dated(&dir, clinical, &unverified, started - 1);
-        dated(&dir, hits, &format!("{header}{hit}"), started + 1);
+        dated(
+            &dir,
+            hits,
+            &format!("##fileformat=VCFv4.2\n{header}{hit}"),
+            started + 1,
+        );
         dated(
             &dir,
             "cpsr/S.cpsr.grch38.classification.tsv.gz",
@@ -1102,7 +1107,12 @@ mod tests {
         assert_eq!(quality(), held);
         dated(&dir, clinical, &unverified, started - 1);
         let hit = hit.replace("0/1:40:30:15,15", "0/1:.:.:15,15");
-        dated(&dir, hits, &format!("{header}{hit}"), started + 1);
+        dated(
+            &dir,
+            hits,
+            &format!("##fileformat=VCFv4.2\n{header}{hit}"),
+            started + 1,
+        );
         assert_eq!(quality(), held);
     }
 
@@ -1115,7 +1125,7 @@ mod tests {
         input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
         let started = 1_762_000_000;
         let hits = "clinvar/S_clinvar_hits.vcf";
-        let hit = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675\tGT:GQ:DP:AD\t0/1:.:.:15,15\n";
+        let hit = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675\tGT:GQ:DP:AD\t0/1:.:.:15,15\n";
         dated(&dir, hits, hit, started - 1);
         dated(
             &dir,
