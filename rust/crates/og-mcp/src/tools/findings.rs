@@ -2,9 +2,11 @@
 //! visibility rule. Rows are hidden first; counts, totals, pages and
 //! related lists are built only from the rows that pass.
 
+use super::status::{Scope, scope};
 use super::{Env, RESPONSE_CAP, ToolError, clean, is_child, opened, sample_of, sf_of, summary};
 use crate::policy::{Ctx, visible};
 use crate::root::ReadError;
+use og_facts::build::{self, GapReason, GeneAssessment, State};
 use og_live::results::FindingView;
 use pycompat::json::Value;
 use schemars::JsonSchema;
@@ -71,6 +73,9 @@ pub struct FindingsInput {
     #[serde(default)]
     #[schemars(range(min = 0))]
     pub offset: Option<u32>,
+    /// Require the same basis.generated_utc as an earlier page.
+    #[serde(default)]
+    pub expected_generated_utc: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -79,7 +84,10 @@ pub struct Basis {
     pub generated_utc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clinvar_release: Option<String>,
+    /// Version recorded by the report, or "unknown" for a legacy report.
     pub og_version: String,
+    /// Version of the server answering this request.
+    pub server_version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -122,12 +130,14 @@ pub enum AssessmentStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Assessment {
     pub status: AssessmentStatus,
-    /// What this run did not run, and what it cannot assess. Sent with the
-    /// first page only.
+    /// Run-specific gaps and standing limits travel with every page.
+    pub not_run: Vec<String>,
+    pub not_assessed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub not_run: Option<Vec<String>>,
+    pub scope: Option<Scope>,
+    /// Callability for the requested gene only. A closed result reveals no reads.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub not_assessed: Option<Vec<String>>,
+    pub gene_status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -276,6 +286,112 @@ pub fn encoded_size<T: Serialize>(out: &T) -> usize {
     serde_json::to_string(out).map_or(usize::MAX, |s| 2 * s.len())
 }
 
+fn report_version(value: &Value) -> String {
+    if let Some(v) = str_at(value, &["og_version"]) {
+        return clean(v);
+    }
+    if let Value::Object(root) = value
+        && let Some(Value::Array(rows)) = root.get("manifest")
+    {
+        for row in rows {
+            if let Value::Array(fields) = row
+                && let [Value::Str(kind), Value::Str(key), Value::Str(version)] = fields.as_slice()
+                && kind == "run"
+                && key == "pipeline_version"
+                && !version.is_empty()
+            {
+                return clean(version);
+            }
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// Ask the same policy as a real row. Never derive a closure from the
+/// presence of an act finding. Even the absence of that finding is private.
+fn gene_status(ctx: &Ctx, value: &Value, gene: &str) -> GeneAssessment {
+    let probe = FindingView {
+        id: String::new(),
+        level: "trust",
+        level_words: "",
+        section: "callability",
+        title: String::new(),
+        text: String::new(),
+        gene: Some(gene.to_owned()),
+        genes: Vec::new(),
+        detail: None,
+        evidence: Vec::new(),
+        caveat: Vec::new(),
+        plan: &[],
+        viewer: None,
+        close_with_act: true,
+    };
+    if !visible(&probe, ctx) {
+        return GeneAssessment::Closed;
+    }
+    build::gene_assessment(value, gene)
+}
+
+fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>) -> Assessment {
+    let verdict = gene.map(|g| gene_status(ctx, value, g));
+    let gene_status = verdict.as_ref().map(|v| {
+        match v {
+            GeneAssessment::NotAssessed(GapReason::NotRead) => "not_read",
+            GeneAssessment::NotAssessed(GapReason::OutsideScope) => "outside_scope",
+            GeneAssessment::NotAssessed(GapReason::Unreadable(_)) => "unreadable",
+            GeneAssessment::Partial(GapReason::NotMeasured) => "not_measured",
+            GeneAssessment::Closed
+            | GeneAssessment::Assessed(_)
+            | GeneAssessment::NotAssessed(_)
+            | GeneAssessment::Partial(_) => v.word(),
+        }
+        .to_owned()
+    });
+    let mut not_run = strings(value, "not_run");
+    let not_assessed = strings(value, "not_assessed");
+    let scope = scope(value);
+    let mut partial = scope.as_ref().is_some_and(|s| s.partial)
+        || not_assessed
+            .iter()
+            .any(|s| !build::NOT_ASSESSED.contains(&s.as_str()))
+        || matches!(
+            verdict,
+            Some(GeneAssessment::Partial(_) | GeneAssessment::NotAssessed(_))
+        );
+    if let Value::Object(root) = value
+        && let Some(Value::Object(sections)) = root.get("sections")
+    {
+        for (key, sec) in sections {
+            match build::state(value, key) {
+                State::Ok => {}
+                State::Missing | State::Stale | State::Failed => partial = true,
+                State::Unreadable => {
+                    // Older collectors did not include unreadable sections.
+                    // Only use a known title, never the file's diagnostic.
+                    let title = str_at(sec, &["title"]).unwrap_or(key);
+                    if !not_run.contains(&format!("{} (unreadable)", clean(title))) {
+                        let label = og_render::chapters::section_of(key)
+                            .map_or("Report section", |s| s.title);
+                        not_run.push(format!("{label} (unreadable)"));
+                    }
+                }
+            }
+        }
+    }
+    let status = if partial || !not_run.is_empty() {
+        AssessmentStatus::PartlyAssessed
+    } else {
+        AssessmentStatus::Assessed
+    };
+    Assessment {
+        status,
+        not_run,
+        not_assessed,
+        scope,
+        gene_status,
+    }
+}
+
 pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError> {
     if let Some(g) = &input.gene {
         let ok = !g.is_empty()
@@ -306,6 +422,17 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         .as_ref()
         .ok_or_else(|| ToolError::new("not_ready", "The gene lists are not loaded.", &[]))?;
     let mut value = summary(env, &folder).map_err(read_error)?;
+    let generated_utc = str_at(&value, &["generated_utc"]);
+    if let Some(expected) = input.expected_generated_utc.as_deref()
+        && Some(expected) != generated_utc
+    {
+        return Err(ToolError::new(
+            "report_changed",
+            "The report generation does not match the requested page.",
+            &["Restart from the first page of og_findings."],
+        ));
+    }
+    let generated_utc = generated_utc.map(clean);
     // A file of an earlier run can hold any name the sample had: hidden
     // before a finding can take it up.
     let sample = str_at(&value, &["sample"]).unwrap_or_default().to_owned();
@@ -350,15 +477,14 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         .filter(|r| input.level.is_none_or(|l| l.name() == r.level))
         .filter(|r| input.gene.as_deref().is_none_or(|g| has_gene(r, g)))
         .collect();
-    let not_run = strings(&value, "not_run");
-    let not_assessed = strings(&value, "not_assessed");
     let first = offset == 0;
     let mut out = FindingsOutput {
         sample: alias,
         basis: Basis {
-            generated_utc: str_at(&value, &["generated_utc"]).map(clean),
+            generated_utc,
             clinvar_release: str_at(&value, &["databases", "clinvar_release"]).map(clean),
-            og_version: env.version.clone(),
+            og_version: report_version(&value),
+            server_version: env.version.clone(),
         },
         notice: format!("{NOTICE} {NOT_COVERED}"),
         closed,
@@ -368,15 +494,7 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         total: matching.len() as u32,
         next_offset: None,
         truncated: false,
-        assessment: Assessment {
-            status: if not_run.is_empty() && not_assessed.is_empty() {
-                AssessmentStatus::Assessed
-            } else {
-                AssessmentStatus::PartlyAssessed
-            },
-            not_run: first.then_some(not_run),
-            not_assessed: first.then_some(not_assessed),
-        },
+        assessment: assessment(&value, &ctx, input.gene.as_deref()),
     };
     let page: Vec<&FindingView> = matching
         .iter()

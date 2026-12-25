@@ -98,6 +98,7 @@ EMBEDDED_ASSETS=(
   assets/acmg_sf.tsv
   assets/acmg_sf_extra_spans.tsv
   assets/carrier_genes.tsv
+  assets/callability_genes.tsv
   assets/cpsr_acmg_primary.txt
   assets/ownhealth/sensitive_genes.tsv
   assets/ownhealth/grch38_refget.tsv

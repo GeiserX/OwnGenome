@@ -67,8 +67,8 @@ It does not reinterpret variants. It does not cover anything in `docs/not-report
 | Adults' results to act on | Closed by default in MCP, although the live site shows them to an adult. | The live site shows the person's own results to the person. MCP sends them to a third party. Opening them is one line in the config. |
 | Children | `open` is ignored for a person a family lists with a parent. | Children cannot consent. The same rule catches an adult sequenced with their parents. A second setting for that case can come later. |
 | Disclaimer | In the instructions, and one fixed `notice` line on every findings answer. | A host may drop or truncate the instructions. Every finding also carries the first sentence of its caveat. |
-| Paging | A plain integer `offset` over the fixed order of the shown rows. | A report holds tens of findings, one to four pages. `basis.generated_utc` tells the agent when the report changed between pages. Opaque cursors and a `cursor_stale` error add state for no gain. |
-| Gene lists | Read at start from the checkout's `assets/acmg_sf.tsv` and `assets/ownhealth/sensitive_genes.tsv`, with `og_facts::panels::Panels::load`. | The release build mounts only `rust/`, so the lists cannot be compiled in. Reading them the way `og facts` does keeps one copy. The `findings` level refuses to start when they cannot be read, or when the ACMG list has fewer than 80 genes. |
+| Paging | A plain integer `offset` over the fixed order of the shown rows. | The optional `expected_generated_utc` checks that the request still refers to the same report generation. A mismatch returns `report_changed`. |
+| Gene lists | Read at start from the checkout's `assets/acmg_sf.tsv` and `assets/ownhealth/sensitive_genes.tsv`, with `og_facts::panels::Panels::load`. | The server loads its visibility policy at startup. For scope checks it uses the same embedded GRCh38 spans as `og facts`. The `findings` level refuses to start when they cannot be read, or when the ACMG list has fewer than 80 genes. |
 
 ## 4. Tools
 
@@ -87,11 +87,11 @@ Annotations are hints for the client. The guarantees come from the code: no writ
 - **`sample`.** Optional when exactly one sample is configured. With several and none given, the tool returns `no_sample_selected` with the list of aliases. It never picks one.
 - **Paging.** `limit` defaults to 10 and is capped at 50. `offset` defaults to 0. The answer gives `next_offset` while more rows match.
 - **Size.** The whole encoded answer is at most 64 KiB, counting the structured object and its text copy. If a page would go over, the server returns fewer items, sets `truncated: true` and gives the `next_offset` of the first item left out.
-- **First page only.** `counts` and the `not_run` and `not_assessed` lists come with the first page (`offset` 0). Later pages carry only `assessment.status`.
-- **`basis`.** On every findings answer: `{generated_utc, clinvar_release, og_version}`.
+- **Coverage.** Only `counts` is limited to the first page. Every page includes the `not_run` and `not_assessed` lists and the run's known scope.
+- **Provenance.** Every findings answer gives `basis.generated_utc`, `basis.clinvar_release`, `basis.og_version` (from the report or its pipeline manifest, otherwise `unknown`) and `basis.server_version` (from this server).
 - **`notice`.** On every answer at the `findings` or `lookup` level, always the same text: "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted."
 - **`closed` and `withheld`.** On every findings answer. `closed` lists the closed kinds for this sample (`"act"`, `"sensitive"`). `withheld` lists the kinds no setting opens (`"secondary_findings"` while the run's setting is off or unknown). Both depend only on settings, never on the genome.
-- **Optional fields.** An optional value (`Option`) is left out when it has no value, and its schema does not list it as required. A list is always sent, as `[]` when empty, except the first-page lists above, which are optional.
+- **Optional fields.** An optional value (`Option`) is left out when it has no value, and its schema does not list it as required. A list is always sent, as `[]` when empty.
 
 ### 4.2 v0 tools
 
@@ -126,7 +126,7 @@ Output:
 ```
 
 - `run.state` is one of `none`, `running`, `done`, `failed`, `updating`, `unreadable` or `too_large`.
-- `report.state` is one of `missing`, `ready`, `stale`, `updating`, `unreadable`, `too_large` or `malformed`. `unreadable` means the file is there but the server cannot read it, most often a file permission; trying again does not help. `updating` means it changed while it was read; try again.
+- `report.state` is one of `missing`, `ready`, `stale`, `updating`, `unreadable`, `too_large` or `malformed`. `unreadable` covers both a file the server cannot read and a readable file with unreadable sections. For the latter, `unreadable_sections` gives the count. A report being rewritten is `updating`.
 - `settings.secondary_findings` is one of `shown`, `off` or `unknown`.
 - The status level never gives finding counts. Counts are findings data.
 - There are no host paths and no folder names. The sample is the alias.
@@ -146,7 +146,8 @@ Input:
     "level":  { "enum": ["act", "medicine", "review", "carrier", "trust"] },
     "gene":   { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9-]{0,19}$" },
     "limit":  { "type": "integer", "minimum": 1, "maximum": 50 },
-    "offset": { "type": "integer", "minimum": 0 }
+    "offset": { "type": "integer", "minimum": 0 },
+    "expected_generated_utc": { "type": "string" }
   },
   "additionalProperties": false
 }
@@ -159,7 +160,7 @@ Output:
 ```json
 {
   "sample": "me",
-  "basis": { "generated_utc": "...", "clinvar_release": "2026-10-26", "og_version": "..." },
+  "basis": { "generated_utc": "...", "clinvar_release": "2026-10-26", "og_version": "...", "server_version": "..." },
   "notice": "Research readings of this person's own files, not a diagnosis. ...",
   "closed": ["act", "sensitive"],
   "withheld": [],
@@ -190,7 +191,9 @@ Output:
 - `evidence` holds at most 8 rows. `related` holds at most 6 ids of shown findings of the same section or gene, taken from the shown rows only.
 - The answer never holds a card row (`card-*`): those are built from a card's own totals, which count closed rows too.
 - A ClinVar hit in a gene that a shown clinical-card or carrier-list row reports is not listed twice. That check runs on the shown rows, so a closed row never removes a shown one.
-- `assessment` comes from the report's `not_run` and `not_assessed`. An empty `items` list never stands alone.
+- `assessment.status` considers run-specific gaps, partial scope, failed, stale or unreadable sections and the requested gene. The five fixed pipeline limitations stay visible even when the run is `assessed`.
+- `assessment.scope` and `report.scope` describe `autosomes`, `chrx`, `partial`, `unknown` and an `intervals` flag. Interval coordinates and filenames stay local.
+- `assessment.gene_status` first applies the visibility rules to a gene query. The result stays `closed` while `act` is closed so a query cannot reveal the existence of a hidden row through a change in callability. For a permitted gene the server checks the saved scope and step 16b evidence. A gene outside the measurement catalogue cannot be certified from the genome mean alone.
 
 ### 4.3 Later tools
 
@@ -377,6 +380,7 @@ Protocol errors use JSON-RPC codes. An unknown or unlisted tool name is `-32602`
 | `no_sample_selected` | Several samples are configured and none was given. |
 | `unknown_sample` | The alias is not configured. A folder name, listed or not, gets the same bytes. |
 | `not_ready` | There is no summary yet, or it cannot be read. `next_steps` points to `og_status`. |
+| `report_changed` | The requested generation does not match. Start over at offset zero. |
 | `updating` | The file changed during the read twice in a row. |
 | `too_large` | A file is over its size cap. |
 | `invalid_argument` | An argument fails its schema or grammar. |
