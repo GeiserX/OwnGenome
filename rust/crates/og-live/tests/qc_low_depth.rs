@@ -170,3 +170,29 @@ fn a_shallow_exome_names_its_on_target_mean() {
         "{lead}"
     );
 }
+
+/// A mean just under 15 reads under it in the finding, the card and the lead.
+#[test]
+fn a_mean_just_under_the_limit_does_not_read_as_the_limit() {
+    let work = Work::new("qc-just-under");
+    let summary = run(r#"{"mean_depth":14.96}"#, false);
+    let doc = results(&work, &summary, &[]);
+    let found = low_depth_findings(&doc);
+    assert_eq!(
+        text(field(found[0], "title")),
+        "Mean depth 14.9x is under 15x"
+    );
+    let facts = list(field(qc_card(&doc), "facts"));
+    assert!(
+        facts
+            .iter()
+            .any(|f| text(&list(f)[1]).starts_with("14.9x (under 15x")),
+        "{facts:?}"
+    );
+    let overview = results(&work, &summary, &["--overview"]);
+    let lead = text(field(&overview, "lead"));
+    assert!(
+        lead.contains("At a mean depth of 14.9×, under 15×"),
+        "{lead}"
+    );
+}

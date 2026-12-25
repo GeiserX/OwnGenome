@@ -5,6 +5,7 @@
 
 use super::util::{Obj, base, count, int, lines, number, s, strs, table, vcf_lines};
 use super::{Ctx, Found, Out};
+use crate::collect::scan::FolderIndex;
 use crate::collect::two_hits::SAMPLES;
 use crate::secondary_findings::{hides, hides_annotsv_span, no_assigned_genes};
 use og_steps::sv::postfilter::{
@@ -485,23 +486,31 @@ enum Kept {
 /// no `run-all.sh` ran on the sample. One task wrote the input and the table
 /// together, so they belong to one run whatever their times: v1.0.0 and
 /// v1.0.1 published copies without the files' times, the table first.
-fn nextflow_published(dir: &str) -> bool {
+fn nextflow_published(dir: &str, index: &FolderIndex) -> bool {
     let sample = dir.rsplit_once('/').map_or(".", |x| x.0);
-    std::fs::read_to_string(crate::join(dir, "versions.yml")).is_ok_and(|text| {
+    companion(&crate::join(dir, "versions.yml"), index).is_some_and(|text| {
         text.lines().any(|l| {
             l.trim_end()
                 .trim_end_matches([':', '"'])
                 .ends_with("ANNOTSV")
         })
-    }) && !std::path::Path::new(&crate::join(sample, "logs/run_status.tsv")).exists()
+    }) && !index.is_file(crate::join(sample, "logs/run_status.tsv"))
+}
+
+/// The text of a file beside the checked table, `None` when it cannot be
+/// read. One that `index` refuses counts as absent: a link to another
+/// sample's file says nothing of this one.
+fn companion(path: &str, index: &FolderIndex) -> Option<String> {
+    index
+        .is_file(path)
+        .then(|| std::fs::read_to_string(path).ok())?
 }
 
 /// [`Kept`] of the AnnotSV folder `dir`; `None` without the input.
-fn annotsv_kept(dir: &str, sample: &str) -> Option<Kept> {
+fn annotsv_kept(dir: &str, sample: &str, index: &FolderIndex) -> Option<Kept> {
     let input = crate::join(dir, &format!("{sample}_annotsv_input.vcf"));
     let time = |path: &str| std::fs::metadata(path).ok()?.modified().ok();
-    let input_svs = std::fs::read_to_string(&input)
-        .ok()?
+    let input_svs = companion(&input, index)?
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .count();
@@ -515,20 +524,24 @@ fn annotsv_kept(dir: &str, sample: &str) -> Option<Kept> {
         }));
     }
     let table = crate::join(dir, &format!("{sample}_sv_annotated.tsv"));
-    let text = std::fs::read_to_string(&table).unwrap_or_default();
+    let text = companion(&table, index).unwrap_or_default();
     if text.is_empty() {
         return Some(Kept::NoTable(n(input_svs)?));
     }
     if time(&table)
         .zip(time(&input))
         .is_some_and(|(table, input)| table < input)
-        && !nextflow_published(dir)
+        && !nextflow_published(dir, index)
     {
         return Some(Kept::OlderTable);
     }
     let mut lines = text.lines();
-    let head: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
-    let column = |name: &str| head.iter().position(|h| *h == name);
+    let head: Vec<String> = (lines.next().unwrap_or_default().split('\t'))
+        .map(str::to_owned)
+        .collect();
+    // A sample can have the name of a column.
+    let samples = between(&head, SAMPLES.0, SAMPLES.1);
+    let column = |name: &str| (0..head.len()).find(|i| !samples.contains(i) && head[*i] == name);
     let (mode, class) = (column("Annotation_mode"), column("ACMG_class"));
     let (mut annotated, mut classified) = (0, 0);
     for line in lines {
@@ -590,9 +603,12 @@ const TABLE_NO_CLASS: &str = "AnnotSV's table gives no SV a class";
 /// Without `secondary_findings` the rows the opt-out withholds do not count:
 /// the table reads as it does without them, so nothing tells that one was
 /// there.
+///
+/// A file beside the table that `index` refuses counts as absent.
 pub fn annotsv_screen(
     checked: &str,
     sample: &str,
+    index: &FolderIndex,
     secondary_findings: bool,
 ) -> Result<AnnotsvScreen, String> {
     let dir = checked.rsplit_once('/').map_or("", |x| x.0);
@@ -603,11 +619,11 @@ pub fn annotsv_screen(
             .iter()
             .any(|row| secondary_findings || !annotsv_row_is_withheld(row));
     let file = crate::join(dir, &format!("{sample}_annotsv_status.tsv"));
-    let from_file = std::path::Path::new(&file).is_file();
+    let from_file = index.is_file(&file);
     let kept = if from_file {
         Some(Kept::Status(annotsv_status(&file)?))
     } else {
-        annotsv_kept(dir, sample)
+        annotsv_kept(dir, sample, index)
     };
     let (status, against) = match kept {
         None => (None, None),
@@ -741,7 +757,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         return Ok(None);
     };
     let size = std::fs::metadata(&p.path).map_or(0, |m| m.len());
-    let screen = annotsv_screen(&p.path, c.sample, c.secondary_findings)?;
+    let screen = annotsv_screen(&p.path, c.sample, c.index, c.secondary_findings)?;
     let unavailable = screen.unavailable.is_some();
     let mut t = if size > 0 && !unavailable {
         table(&p.path, false)?

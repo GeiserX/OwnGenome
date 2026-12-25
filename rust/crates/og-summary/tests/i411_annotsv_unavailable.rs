@@ -677,3 +677,132 @@ fn a_mixed_annotsv_zero_carries_its_unclassified_svs_into_group_b() {
         "{dump}"
     );
 }
+
+/// A read limited to the sample folder (the live site's) takes nothing from
+/// a file beside the class 4-5 table that links to another sample: it reads
+/// as absent, never as a clean zero. The unlimited read follows the link, as
+/// Nextflow stages its inputs.
+#[cfg(unix)]
+#[test]
+fn a_limited_read_takes_no_annotsv_file_of_another_sample() {
+    let other = Dir::new("other-sample");
+    let table = annotated(&["3", "3"]);
+    let status = "status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs\n\
+                  classified\t2\t2\t0\t2\n";
+    let versions = "\"OWNGENOME:ANNOTSV\":\n    annotsv: 3.5.8\n";
+    // Each folder as (file, its text, whether it is the other sample's).
+    let read = |checked: &str, files: &[(&str, &str, bool)]| {
+        let d = Dir::new("limited");
+        d.put("annotsv/S_sv_class4_5_checked.tsv", checked);
+        for (name, body, linked) in files {
+            let at = if *linked { &other } else { &d };
+            at.put(&format!("annotsv/{name}"), body);
+            if *linked {
+                let to = d.0.join("annotsv").join(name);
+                std::os::unix::fs::symlink(other.0.join("annotsv").join(name), to).unwrap();
+            }
+            if *name == "S_sv_annotated.tsv" {
+                fs::File::options()
+                    .write(true)
+                    .open(at.0.join("annotsv").join(name))
+                    .unwrap()
+                    .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+                    .unwrap();
+            }
+        }
+        let input = input(&d, Group::C);
+        [post::collect(&input), post::collect_within(&input)]
+            .map(|v| field(section(&v.unwrap()), "data").clone())
+    };
+    let zero = |data: &Value| {
+        assert_eq!(field(data, "count"), &Value::Int(0), "{data:?}");
+        assert_eq!(field(data, "unavailable"), &Value::Null, "{data:?}");
+    };
+    let no_zero = |data: &Value, why: &str| {
+        assert_eq!(field(data, "count"), &Value::Null, "{data:?}");
+        assert!(text(field(data, "unavailable")).contains(why), "{data:?}");
+    };
+    let vcf = input_vcf(2);
+    let no_status = og_summary::collect::group_c::NO_STATUS;
+    // The status file.
+    let [all, limited] = read(HEADER, &[("S_annotsv_status.tsv", status, true)]);
+    zero(&all);
+    no_zero(&limited, no_status);
+    assert_eq!(field(&limited, "input_svs"), &Value::Null);
+    // AnnotSV's input, then its table.
+    let versions_yml = ("versions.yml", versions, false);
+    let kept = |input: bool, annotated: bool| {
+        read(
+            HEADER,
+            &[
+                ("S_annotsv_input.vcf", &vcf, input),
+                ("S_sv_annotated.tsv", &table, annotated),
+                versions_yml,
+            ],
+        )
+    };
+    let [all, limited] = kept(true, false);
+    zero(&all);
+    no_zero(&limited, no_status);
+    let [all, limited] = kept(false, true);
+    zero(&all);
+    no_zero(&limited, "no table from AnnotSV");
+    // Control: both are the sample's own.
+    kept(false, false).iter().for_each(zero);
+    // The mark of a Nextflow folder, which makes the files' times say nothing.
+    let nextflow = |linked: bool| {
+        read(
+            &two_rows(),
+            &[
+                ("S_annotsv_input.vcf", &vcf, false),
+                ("S_sv_annotated.tsv", &annotated(&["5", "5"]), false),
+                ("versions.yml", versions, linked),
+            ],
+        )
+    };
+    let [all, limited] = nextflow(true);
+    assert_eq!(field(&all, "table_note"), &Value::Null, "{all:?}");
+    assert!(
+        text(field(&limited, "table_note")).ends_with("may be from an earlier run"),
+        "{limited:?}"
+    );
+    assert_eq!(rows(&limited), 2);
+    for data in nextflow(false) {
+        assert_eq!(field(&data, "table_note"), &Value::Null, "{data:?}");
+    }
+}
+
+/// The record of `run-all.sh` that links outside the folder stops a limited
+/// read, so it never passes for a folder `run-all.sh` did not write.
+#[cfg(unix)]
+#[test]
+fn a_limited_read_refuses_a_run_status_of_another_sample() {
+    let (d, other) = (Dir::new("status-link"), Dir::new("status-other"));
+    d.put("annotsv/S_sv_class4_5_checked.tsv", HEADER);
+    other.put("run_status.tsv", "step\t05\tok\n");
+    fs::create_dir_all(d.0.join("logs")).unwrap();
+    std::os::unix::fs::symlink(
+        other.0.join("run_status.tsv"),
+        d.0.join("logs/run_status.tsv"),
+    )
+    .unwrap();
+    assert!(post::collect(&input(&d, Group::C)).is_ok());
+    assert!(post::collect_within(&input(&d, Group::C)).is_err());
+}
+
+/// A sample named after a column of AnnotSV's table: its genotypes are not
+/// read as the class or the row type.
+#[test]
+fn a_sample_named_after_an_annotsv_column_keeps_the_classes() {
+    for sample in ["ACMG_class", "Annotation_mode", "S"] {
+        let mut table =
+            format!("AnnotSV_ID\tSV_chrom\tFORMAT\t{sample}\tAnnotation_mode\tACMG_class\n");
+        for sv in ["sv0", "sv1"] {
+            table.push_str(&format!("{sv}\t1\tGT\t0/1\tfull\t3\n"));
+        }
+        let (_d, data) = legacy("sample-column", Some(&input_vcf(2)), Some(&table));
+        assert_eq!(field(&data, "count"), &Value::Int(0), "{sample}: {data:?}");
+        assert_eq!(field(&data, "classified_svs"), &Value::Int(2), "{sample}");
+        assert_eq!(field(&data, "unannotated_svs"), &Value::Int(0), "{sample}");
+    }
+}

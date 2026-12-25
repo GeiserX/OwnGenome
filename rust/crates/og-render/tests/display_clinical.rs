@@ -1008,3 +1008,52 @@ fn a_named_sex_chromosome_karyotype_is_pointed_to_with_its_caveat() {
     assert!(!txt.contains("Results from other chapters"));
     assert!(!page.contains("clinical-flags"));
 }
+
+/// A class 5 deletion of a table that may be from an earlier run is a row to
+/// review on the card, and both reports say why on it. Control: without the
+/// doubt the rule counts it.
+#[test]
+fn a_secondary_sv_of_a_table_in_doubt_is_for_review_in_both_reports() {
+    let why = "AnnotSV's table is older than its input, so the class 4-5 table may be from an \
+               earlier run";
+    let card = |note: &str| {
+        let data = format!(
+            r#"{{"version": "ACMG SF v3.3", "genes_on_list": 84, "clinvar_hits": [], "high_impact": [],
+                "high_impact_checked": true, "structural_checked": true, "structural_note": {note},
+                "structural": [{{"gene": "BRCA1", "variant": "DEL chr17:43057100-43060000",
+                 "acmg_class": "5", "caller": "manta", "support": 2, "via": null}}]}}"#
+        );
+        let counted = og_render::sections::acmg_sf::counted(&og_render::sections::clinvar::D::new(
+            &pycompat::json::loads(&data).unwrap(),
+            "acmg_sf",
+        ))
+        .unwrap();
+        let s = summary(&section(
+            "acmg_sf",
+            "Secondary-Findings Genes",
+            "06",
+            "ok",
+            &data,
+        ));
+        (counted, reports(&s))
+    };
+    let (counted, (t, h)) = card(&format!("\"{why}\""));
+    assert_eq!(counted, [false]);
+    let row = t.lines().find(|l| l.contains("AnnotSV class 5")).unwrap();
+    assert!(
+        row.contains("BRCA1") && row.ends_with(&format!("; for review: {why}")),
+        "{row}"
+    );
+    // The page escapes the apostrophe.
+    let (_, said) = why.split_once('\'').unwrap();
+    let (_, row) = h.split_once("; for review: AnnotSV").expect("the row");
+    assert!(row.split("</td>").next().unwrap().ends_with(said), "{row}");
+    assert!(
+        t.contains(", 1 class 4/5 SV(s) in a table that may be from an earlier run"),
+        "{t}"
+    );
+    let (counted, (t, h)) = card("null");
+    assert_eq!(counted, [true]);
+    assert!(t.contains("AnnotSV class 5, 2 callers"), "{t}");
+    assert!(!t.contains("for review:") && !h.contains("for review:"));
+}

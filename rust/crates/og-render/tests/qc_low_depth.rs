@@ -111,3 +111,22 @@ fn the_warning_gives_the_callable_coverage_the_run_measured() {
         None
     );
 }
+
+/// A mean just under 15 reads under it, on the depth line and in the
+/// warning. 14.94 rounds as before.
+#[test]
+fn a_mean_just_under_the_limit_does_not_read_as_the_limit() {
+    for (mean, shown) in [("14.96", "14.9"), ("14.9999", "14.9"), ("14.94", "14.9")] {
+        let s = summary(&format!(r#"{{"mean_depth": {mean}}}"#));
+        let txt = text::report(&s).expect("the text report");
+        assert!(txt.contains(&format!("  Mean depth: {shown}x\n")), "{txt}");
+        assert!(
+            txt.contains(&format!("Mean depth {shown}x is under 15x")),
+            "{txt}"
+        );
+        let page = html::report(&s).expect("the HTML report");
+        let card = qc_card(&page);
+        assert!(card.contains(&format!("yellow\">{shown}x<")), "{card}");
+        assert!(!card.contains("15.0x"), "{card}");
+    }
+}

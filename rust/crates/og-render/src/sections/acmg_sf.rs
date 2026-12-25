@@ -293,9 +293,9 @@ fn clinvar_row_counted(row: &D<'_>) -> Result<bool, Malformed> {
 }
 
 /// Whether the gene's rule counts each row of [`rows`], in the same order.
-/// Predictions and ClinVar hits with unresolved call or rule evidence go
-/// to review. Older summaries may still store an open rule condition on a
-/// row in the ClinVar list.
+/// Predictions, ClinVar hits with unresolved call or rule evidence and SVs
+/// of a table in doubt ([`structural_doubt`]) go to review. Older summaries
+/// may still store an open rule condition on a row in the ClinVar list.
 pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
     let mut out = Vec::new();
     for x in sf.at("clinvar_hits")?.items()? {
@@ -303,9 +303,19 @@ pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
     }
     out.extend(std::iter::repeat_n(false, sf.at("high_impact")?.len()?));
     if let Some(sv) = sf.get("structural")? {
-        out.extend(std::iter::repeat_n(true, sv.len()?));
+        out.extend(std::iter::repeat_n(
+            structural_doubt(sf)?.is_none(),
+            sv.len()?,
+        ));
     }
     Ok(out)
+}
+
+/// Why the class 4 and 5 SVs of the card may be from an earlier run
+/// (og-summary's `annotsv_screen`): each is then a finding to review.
+pub fn structural_doubt(sf: &D<'_>) -> Result<Option<String>, Malformed> {
+    let note = sf.opt("structural_note")?.map(|n| n.text()).transpose()?;
+    Ok(note.filter(|n| n.ends_with(group_c::EARLIER_RUN)))
 }
 
 /// The card's label when step 23's HIGH-impact source was not read.
@@ -373,6 +383,10 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
         ));
     }
     if let Some(sv) = sf.get("structural")? {
+        let doubt = structural_doubt(sf)?;
+        let review = doubt
+            .as_ref()
+            .map_or_else(String::new, |why| format!("; for review: {why}"));
         for x in sv.items()? {
             let support = x.at("support")?;
             let support = if support.is_none() {
@@ -391,10 +405,10 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 x.s("variant")?,
                 ".".to_owned(),
                 format!(
-                    "AnnotSV class {}, {support}{via}{}{}",
+                    "AnnotSV class {}, {support}{via}{}{}{review}",
                     x.s("acmg_class")?,
                     listed_note(&x.s("gene")?, listed().as_deref()),
-                    extra(&x, true, true)?
+                    extra(&x, true, doubt.is_none())?
                 ),
             ));
         }
@@ -558,7 +572,7 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         // table that may be from an earlier run.
         let of = match sf.opt("structural_note")? {
             None => "",
-            Some(note) if note.text()?.ends_with(group_c::EARLIER_RUN) => {
+            Some(_) if structural_doubt(sf)?.is_some() => {
                 " in a table that may be from an earlier run"
             }
             Some(_) => " among the SVs AnnotSV gave a class",

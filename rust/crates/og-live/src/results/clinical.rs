@@ -469,41 +469,46 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
         Ok(rows) => {
             // The table lists the ClinVar hits first, in their order.
             let hits = super::rows(val(sf, "clinvar_hits"));
+            // The SVs come last. Only a table in doubt holds them back, and
+            // the genes stay as private as the act result they would be.
+            let first_sv = rows
+                .len()
+                .saturating_sub(super::rows(val(sf, "structural")).len());
             for (i, (lede, counted, (gene, variant, genotype, why))) in rows.into_iter().enumerate()
             {
                 let record = hits.get(i).filter(|_| counted).and_then(ClinvarPlp::of);
-                found.push(
-                    Finding::new(
-                        if counted { Level::Act } else { Level::Review },
-                        "clinical-filter",
-                        &["sf", &gene, &variant],
-                        if counted {
-                            format!("Secondary finding in {gene}")
-                        } else {
-                            format!("Variant to review in {gene}")
-                        },
-                        lede,
-                    )
-                    .gene(&s(&gene))
-                    .detail(format!(
-                        "{gene} {variant} {}",
-                        if genotype == "." { "" } else { &genotype }
-                    ))
-                    .variant(VariantKey::parse(&variant))
-                    .event_if_none(EventKey::parse(&variant))
-                    .clinvar_plp(record)
-                    .evidence("Variant", &s(&variant))
-                    .evidence("Genotype", &s(&genotype))
-                    .evidence("Reporting list", &s(&sf_list))
-                    .evidence(
-                        if counted {
-                            "Why it is reported"
-                        } else {
-                            "Evidence to review"
-                        },
-                        &s(&why),
-                    ),
+                let mut finding = Finding::new(
+                    if counted { Level::Act } else { Level::Review },
+                    "clinical-filter",
+                    &["sf", &gene, &variant],
+                    if counted {
+                        format!("Secondary finding in {gene}")
+                    } else {
+                        format!("Variant to review in {gene}")
+                    },
+                    lede,
+                )
+                .gene(&s(&gene))
+                .detail(format!(
+                    "{gene} {variant} {}",
+                    if genotype == "." { "" } else { &genotype }
+                ))
+                .variant(VariantKey::parse(&variant))
+                .event_if_none(EventKey::parse(&variant))
+                .clinvar_plp(record)
+                .evidence("Variant", &s(&variant))
+                .evidence("Genotype", &s(&genotype))
+                .evidence("Reporting list", &s(&sf_list))
+                .evidence(
+                    if counted {
+                        "Why it is reported"
+                    } else {
+                        "Evidence to review"
+                    },
+                    &s(&why),
                 );
+                finding.close_with_act = !counted && i >= first_sv;
+                found.push(finding);
             }
         }
         Err(err) => found.push(unreadable(
@@ -1733,6 +1738,59 @@ mod tests {
           "clinvar_condition": "Hereditary breast ovarian cancer syndrome", "clinvar_condition_ids": [],
           "acmg_phenotype": "hereditary breast and ovarian cancer", "condition_not_acmg": false,
           "rule": "All P and LP", "rule_note": null, "severity": null}]}}}"#;
+
+    /// A deletion of a table that may be from an earlier run is on the SV
+    /// card and on the secondary-findings card. The merged finding is one to
+    /// review, says why, and its gene stays closed with the act results; so
+    /// does the secondary finding alone, class 4 included. Control: the same
+    /// deletion without the doubt is a result to act on.
+    #[test]
+    fn a_secondary_sv_of_a_table_in_doubt_is_a_review_finding() {
+        let why = "AnnotSV's table is older than its input, so the class 4-5 table may be from \
+                   an earlier run";
+        let found = |class: &str, doubt: bool, sv_card: bool| {
+            let (note, table_note) = if doubt {
+                (format!("\"{why}\""), format!(r#", "table_note": "{why}""#))
+            } else {
+                ("null".to_owned(), String::new())
+            };
+            let sv = format!(
+                r#", "annotsv": {{"state": "ok", "data": {{"count": 1, "consensus": true, "rows": [
+                {{"type": "DEL", "sv": "17:43057100-43060000", "acmg_class": "{class}",
+                 "length": "-2900", "genes": ["BRCA1"], "caller": "manta", "support": 2,
+                 "support_callers": ["manta", "delly"], "gt": "0/1"}}]{table_note}}}}}"#
+            );
+            let summary = parse(&format!(
+                r#""clinical": {{"state": "ok", "data": {{"acmg_sf": {{"version": "ACMG SF v3.3",
+                "high_impact_checked": true, "high_impact": [], "clinvar_hits": [],
+                "structural": [{{"gene": "BRCA1", "variant": "DEL chr17:43057100-43060000",
+                 "acmg_class": "{class}", "caller": "manta", "support": 2, "via": null}}],
+                "structural_checked": true, "structural_note": {note}}}}}}}{}"#,
+                if sv_card { sv.as_str() } else { "" }
+            ));
+            let mut found = crate::results::finding_rows(&summary);
+            assert_eq!(found.len(), 1, "one finding for the deletion");
+            found.pop().unwrap()
+        };
+        for class in ["5", "4"] {
+            for sv_card in [true, false] {
+                let f = found(class, true, sv_card);
+                assert_eq!(
+                    f.level,
+                    Level::Review,
+                    "class {class}, {sv_card}: {}",
+                    f.title
+                );
+                assert!(f.close_with_act, "class {class}, {sv_card}");
+                let said = format!("{} {}", f.text, evidence_of(&f).join(" "));
+                assert!(said.contains(why), "class {class}, {sv_card}: {said}");
+                let f = found(class, false, sv_card);
+                assert_eq!(f.level, Level::Act, "class {class}, {sv_card}: {}", f.title);
+                let said = format!("{} {}", f.text, evidence_of(&f).join(" "));
+                assert!(!said.contains("earlier run"), "{said}");
+            }
+        }
+    }
 
     #[test]
     fn array_secondary_and_cancer_matches_are_review_cards() {
