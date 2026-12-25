@@ -20539,7 +20539,7 @@
       "gene": "SMN2",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "segdup",
        "segdup_exon"
@@ -20551,7 +20551,7 @@
       "gene": "SMN1",
       "owner": "parascopy",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "CMRG",
        "segdup",
@@ -20815,7 +20815,7 @@
       "gene": "HBA2",
       "owner": "cn_loci:HBA",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "unknown",
       "reasons": [
        "segdup",
        "segdup_exon"
@@ -20827,7 +20827,7 @@
       "gene": "HBA1",
       "owner": "cn_loci:HBA",
       "owner_step": "35",
-      "owner_status": "ran",
+      "owner_status": "unknown",
       "reasons": [
        "segdup",
        "segdup_exon"
@@ -20959,7 +20959,7 @@
       "gene": "HLA-DRB3",
       "owner": "hla",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],
@@ -20970,7 +20970,7 @@
       "gene": "HLA-DRB4",
       "owner": "hla",
       "owner_step": "08",
-      "owner_status": "ran",
+      "owner_status": "gave no call",
       "reasons": [
        "ALT-only"
       ],

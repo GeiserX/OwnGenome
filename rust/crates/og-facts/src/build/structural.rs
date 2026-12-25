@@ -404,6 +404,18 @@ fn paraphase(summary: &Value, gene: &str) -> Option<i128> {
         .and_then(|g| int(get(g, &["copy_number"])))
 }
 
+/// Whether this file's own reading of the gene rests on a count of Paraphase
+/// (step 35b) in this run: SMN1 ([`smn1_event`]), and the alpha-globin genes,
+/// which count only together ([`counted_events`]).
+pub(super) fn paraphase_counted(summary: &Value, gene: &str) -> bool {
+    let genes: &[&str] = match gene {
+        "HBA1" | "HBA2" => &["HBA1", "HBA2"],
+        "SMN1" => &["SMN1"],
+        _ => return false,
+    };
+    genes.iter().all(|g| paraphase(summary, g).is_some()) && !has_older(summary, "paralogs", "")
+}
+
 fn older_count(of: &str) -> String {
     format!(
         "the copy count of {of} rests on a file from an earlier run (step 35), so what this run would count is not known"

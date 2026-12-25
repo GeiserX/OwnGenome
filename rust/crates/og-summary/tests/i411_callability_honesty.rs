@@ -18,6 +18,38 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
 /// The columns of step 32's summary these tests fill.
 const PYPGX: &str = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n";
 
+/// The columns of step 35's Parascopy tables.
+const PARASCOPY: &str = "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n";
+
+/// A region of a Parascopy table that is not SMN1's.
+fn region(filter: &str, copies: &str, quality: &str) -> String {
+    format!("chr9\t1000\t2000\tX\t{filter}\t{copies}\t{quality}\tPASS\t2,2\t30,30\t.\n")
+}
+
+/// The SMN table: SMN1 and SMN2 with a copy number each, at exon 7.
+fn smn(copies: &str, qualities: &str) -> String {
+    format!(
+        "{PARASCOPY}chr5\t70925000\t70953000\tSMN1\tPASS\t4\t40\tPASS\t{copies}\t{qualities}\tchr5:70049000-70077000:-\n"
+    )
+}
+
+/// Step 35's gene-dosage table.
+fn dosage(hp: &str, ccl3l1: &str) -> String {
+    format!(
+        "locus\tstatus\tcopies\testimate\treason\treading\n\
+         HP\t{hp}\t.\t.\tlow_control_depth\t.\nCCL3L1\t{ccl3l1}\t.\t.\tlow_control_depth\t.\n"
+    )
+}
+
+/// Step 41's table with an RhD row.
+fn blood(rhd: &str) -> String {
+    format!(
+        "system\tphenotype\tgenotype\tconfidence\tnote\nABO\tA\tA/O\thigh\t.\nRhD\t{rhd}\t.\t.\t.\n"
+    )
+}
+
+const CALLED: &str = "metric\tvalue\nstatus\tcalled\n";
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -167,17 +199,21 @@ fn parascopy_tables() -> Vec<String> {
 fn an_owned_gene_whose_step_ran_says_ran() {
     // the Nextflow layout: the table under coverage/
     let d = folder("ran", "coverage", |_, _| 0);
+    let locus = format!("{PARASCOPY}{}", region("PASS", "4", "40"));
     for t in parascopy_tables() {
-        d.put(&format!("paralogs/S_{t}_copy_number.tsv"), b"x\n");
+        d.put(&format!("paralogs/S_{t}_copy_number.tsv"), locus.as_bytes());
     }
-    for f in [
-        "paralogs/S_hba_copy_number.tsv",
-        "paralogs/S_cyp21a2_psv.tsv",
-        "paralogs/S_cn_dosage.tsv",
-        "bloodtype/S_bloodtype.tsv",
-        "hla/S_hla_genotype.tsv",
+    let hla = "HLA-DRB3\t1\tHLA-DRB3*02:02\t9\t30\t.\t0\t-1\n\
+               HLA-DRB4\t1\tHLA-DRB4*01:03\t9\t30\t.\t0\t-1\n";
+    for (f, text) in [
+        ("paralogs/S_smn_copy_number.tsv", &*smn("2,2", "30,30")),
+        ("paralogs/S_hba_copy_number.tsv", CALLED),
+        ("paralogs/S_cyp21a2_psv.tsv", CALLED),
+        ("paralogs/S_cn_dosage.tsv", &dosage("called", "called")),
+        ("bloodtype/S_bloodtype.tsv", &blood("D+")),
+        ("hla/S_hla_genotype.tsv", hla),
     ] {
-        d.put(f, b"x\n");
+        d.put(f, text.as_bytes());
     }
     // A KIR gene ran only when T1K typed it.
     let kir: String = catalog()
@@ -212,7 +248,7 @@ fn each_owner_is_judged_by_its_own_file() {
     // step 35's HBA table and step 35b's Paraphase table share paralogs/, and
     // neither is a Parascopy answer; CPIC's comparison shares pypgx/.
     let d = folder("own-file", "mosdepth", |_, _| 0);
-    d.put("paralogs/S_hba_copy_number.tsv", b"x\n");
+    d.put("paralogs/S_hba_copy_number.tsv", CALLED.as_bytes());
     d.put("paralogs/S_paraphase_copy_number.tsv", b"x\n");
     d.put("pypgx/S_pharmcat_comparison.tsv", b"x\n");
     let got = owned(&collect(&d));
@@ -235,7 +271,10 @@ fn each_owner_is_judged_by_its_own_file() {
 #[test]
 fn step_08_owns_the_alt_only_hla_and_kir_genes() {
     let d = folder("t1k", "mosdepth", |_, _| 0);
-    d.put("hla_t1k/S_hla_genotype.tsv", b"x\n");
+    d.put(
+        "hla_t1k/S_hla_genotype.tsv",
+        b"HLA-DRB3\t1\tHLA-DRB3*02:02\t9\t30\t.\t0\t-1\nHLA-DRB4\t0\t.\t0\t-1\t.\t0\t-1\n",
+    );
     let v = collect(&d);
     let got = owned(&v);
     let row = |g: &str| got.iter().find(|r| r.0 == g).cloned().unwrap();
@@ -243,7 +282,7 @@ fn step_08_owns_the_alt_only_hla_and_kir_genes() {
         row("HLA-DRB3"),
         ("HLA-DRB3".into(), "hla".into(), "08".into(), "ran".into())
     );
-    assert_eq!(row("HLA-DRB4").3, "ran");
+    assert_eq!(row("HLA-DRB4").3, "gave no call");
     // The KIR pass is opt-in and did not run.
     assert_eq!(
         row("KIR2DS1"),
@@ -373,11 +412,76 @@ fn lpa_ran_only_with_a_kiv2_count() {
     }
 }
 
+/// Every other owner writes its file also when it has no result: such a gene
+/// is no call, and a file that cannot be read leaves it unknown.
+#[test]
+fn an_owner_ran_only_with_a_result_for_the_gene() {
+    let na = "metric\tvalue\nstatus\tnot assessed\nmessage\tnot assessed: too few reads\n";
+    let gba1 = "paralogs/S_gba1_copy_number.tsv";
+    let smn_table = "paralogs/S_smn_copy_number.tsv";
+    let rows = |rows: &[String]| format!("{PARASCOPY}{}", rows.concat());
+    let none = "gave no call";
+    let mut failures = Vec::new();
+    for (file, text, want) in [
+        (gba1, rows(&[region("PASS", "4", "40")]), &[("GBA1", "ran")][..]),
+        // A part of the regions is a result, as the Parascopy section reads it.
+        (
+            gba1,
+            rows(&[region("PASS", "4", "40"), region("PASS", "4", "12")]),
+            &[("GBA1", "ran")],
+        ),
+        (gba1, rows(&[region("LowQual", "4", "40")]), &[("GBA1", none)]),
+        (
+            gba1,
+            rows(&[region("not assessed: no read over it", ".", ".")]),
+            &[("GBA1", none)],
+        ),
+        (gba1, rows(&[]), &[("GBA1", none)]),
+        (gba1, "x\n".into(), &[("GBA1", "unknown")]),
+        (smn_table, smn("2,2", "30,30"), &[("SMN1", "ran"), ("SMN2", "ran")]),
+        (smn_table, smn("2,2", "30,9"), &[("SMN1", "ran"), ("SMN2", none)]),
+        (smn_table, smn("?,?", "0,0"), &[("SMN1", none), ("SMN2", none)]),
+        (smn_table, rows(&[region("PASS", "4", "40")]), &[("SMN1", none), ("SMN2", none)]),
+        (smn_table, "x\n".into(), &[("SMN1", "unknown"), ("SMN2", "unknown")]),
+        ("paralogs/S_hba_copy_number.tsv", na.into(), &[("HBA1", none), ("HBA2", none)]),
+        ("paralogs/S_hba_copy_number.tsv", "x\n".into(), &[("HBA1", "unknown"), ("HBA2", "unknown")]),
+        ("paralogs/S_cyp21a2_psv.tsv", na.into(), &[("CYP21A2", none)]),
+        ("paralogs/S_cyp21a2_psv.tsv", "x\n".into(), &[("CYP21A2", "unknown")]),
+        (
+            "paralogs/S_cn_dosage.tsv",
+            dosage("called", "not assessed"),
+            &[("HP", "ran"), ("CCL3L3", none)],
+        ),
+        ("paralogs/S_cn_dosage.tsv", "x\n".into(), &[("HP", "unknown"), ("CCL3L3", "unknown")]),
+        ("bloodtype/S_bloodtype.tsv", blood("not determined"), &[("RHD", none)]),
+        ("bloodtype/S_bloodtype.tsv", blood("not assessed"), &[("RHD", none)]),
+        ("bloodtype/S_bloodtype.tsv", "x\n".into(), &[("RHD", "unknown")]),
+        (
+            "hla_t1k/S_hla_genotype.tsv",
+            "HLA-DRB1\t1\tHLA-DRB1*15:01\t9\t30\t.\t0\t-1\nHLA-DRB3\t1\tHLA-DRB3*01:01,HLA-DRB3*02:02\t9\t0\t.\t0\t-1\n".into(),
+            &[("HLA-DRB3", none), ("HLA-DRB4", none)],
+        ),
+        ("hla_t1k/S_hla_genotype.tsv", "x\n".into(), &[("HLA-DRB3", "unknown"), ("HLA-DRB4", "unknown")]),
+    ] {
+        let d = folder("owner-result", "mosdepth", |_, _| 0);
+        d.put(file, text.as_bytes());
+        let got = owned(&collect(&d));
+        for (gene, status) in want {
+            let is = &got.iter().find(|r| r.0 == *gene).unwrap().3;
+            if is != status {
+                failures.push(format!("{gene} is {is}, not {status}, with {file}:\n{text}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn a_parascopy_gene_is_judged_by_its_own_table() {
     // GBA1's table is there, SMN1's is not: step 35 answered GBA1 only.
     let d = folder("own-table", "mosdepth", |_, _| 0);
-    d.put("paralogs/S_gba1_copy_number.tsv", b"x\n");
+    let locus = format!("{PARASCOPY}{}", region("PASS", "4", "40"));
+    d.put("paralogs/S_gba1_copy_number.tsv", locus.as_bytes());
     let got = owned(&collect(&d));
     let status = |g: &str| got.iter().find(|r| r.0 == g).map(|r| r.3.clone()).unwrap();
     assert_eq!(status("GBA1"), "ran");
@@ -398,7 +502,8 @@ fn a_table_from_an_earlier_run_of_a_failed_step_says_so() {
         format!("meta\tstarted_epoch\t{started}\nstep\t35\tfailed (exit 1)\n").as_bytes(),
     );
     d.put("paralogs/S_smn_copy_number.tsv", b"x\n");
-    d.put("paralogs/S_gba1_copy_number.tsv", b"x\n");
+    let locus = format!("{PARASCOPY}{}", region("PASS", "4", "40"));
+    d.put("paralogs/S_gba1_copy_number.tsv", locus.as_bytes());
     fs::File::options()
         .write(true)
         .open(d.0.join("paralogs/S_smn_copy_number.tsv"))

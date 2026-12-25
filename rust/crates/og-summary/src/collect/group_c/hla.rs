@@ -4,7 +4,7 @@
 //! pass when they ran. The rules are docs/08-hla-typing.md's "What the
 //! report derives".
 
-use super::util::{Obj, bin_rows, count, key_error, lines, s, strs, table};
+use super::util::{Obj, base, bin_rows, count, key_error, lines, s, strs, table};
 use super::{Ctx, Out};
 use og_steps::pgx_rules::{Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence};
 use pycompat::json::Value;
@@ -585,6 +585,27 @@ pub fn kir_typed_genes(path: &str) -> Result<std::collections::HashSet<String>, 
         })
         .map(|c| c[0].to_owned())
         .collect())
+}
+
+/// The same for the HLA genotype table, each gene as `HLA-<name>`. T1K writes
+/// a row for each gene, so a file with no row at all is not its table.
+pub fn hla_typed_genes(path: &str) -> Result<std::collections::HashSet<String>, String> {
+    let mut rows = 0;
+    let mut typed = std::collections::HashSet::new();
+    for l in lines(path)? {
+        let c: Vec<&str> = l.split('\t').collect();
+        if c.len() < 3 || c[0].starts_with('#') {
+            continue;
+        }
+        rows += 1;
+        if alleles(&c, true).1.iter().any(|q| quality(q) > 0.0) {
+            typed.insert(format!("HLA-{}", name(c[0])));
+        }
+    }
+    if rows == 0 {
+        return Err(format!("{} has no gene row", base(path)));
+    }
+    Ok(typed)
 }
 
 /// The KIR pass: the genes T1K gave an allele, with each quality, and the

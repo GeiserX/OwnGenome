@@ -3837,6 +3837,128 @@ fn lpa_says_why_it_has_no_kiv2_count() {
     }
 }
 
+/// The other owners write their file also without a result. The note says so
+/// with the reason the owner gave, also for a summary that saved `ran`.
+#[test]
+fn an_owner_without_a_result_says_why() {
+    let parascopy = r#""parascopy":{"state":"ok","data":{
+        "smn1":{"cn":null,"text":"1 (quality 12, filter PASS), not resolved"},
+        "smn2":{"cn":2,"text":"2 (quality 30, filter PASS)"},"agcn_filter":"PASS",
+        "hba":{"status":"not assessed","message":"not assessed: flank depth under 8x (7.1x and 7.4x), too low to compare"},
+        "cyp21a2":{"status":"called","finding":"none","cyp21a2_copies":"2"},
+        "dosage":[{"locus":"HP","status":"not assessed","reason":"low_control_depth"},
+            {"locus":"CCL3L1","status":"called","reason":"."}],
+        "loci":[{"genes":"GBA1,GBAP1","status":"not assessed","text":"not assessed: no read over chr1:1-2"},
+            {"genes":"PMS2,PMS2CL","status":"called","partly_called":true,"text":"4"},
+            {"genes":"NCF1,NCF1B","status":"called","text":"6"},
+            {"genes":"CFH","status":"not resolved","text":"."},
+            {"genes":"STRC,STRCP1","status":"unreadable","text":"unreadable"}]}}"#;
+    let blood = r#""bloodtype":{"state":"ok","data":{"systems":[
+        {"system":"RhD","phenotype":"not determined","note":"no read depth over RHD"}]}}"#;
+    let hla = r#""hla":{"state":"ok","data":{"loci":[
+        {"gene":"HLA-DRB3","alleles":["DRB3*01:01,DRB3*02:02"],"quality":["0"]}]}}"#;
+    let absent = "the gene may be absent in this person, which is common";
+    let mut failures = Vec::new();
+    for (gene, owner, step, want, state) in [
+        (
+            "SMN2",
+            "parascopy",
+            "35",
+            ") ran".to_owned(),
+            "partial",
+        ),
+        (
+            "SMN1",
+            "parascopy",
+            "35",
+            ") gave no call for this gene: no copy number of its own at exon 7: 1 (quality 12, filter PASS), not resolved".to_owned(),
+            "not_assessed",
+        ),
+        (
+            "GBA1",
+            "parascopy",
+            "35",
+            ") gave no call for this gene: no read over chr1:1-2".to_owned(),
+            "not_assessed",
+        ),
+        (
+            "PMS2",
+            "parascopy",
+            "35",
+            ") ran: only a part of the gene's regions was called".to_owned(),
+            "partial",
+        ),
+        ("NCF1", "parascopy", "35", ") ran".to_owned(), "partial"),
+        (
+            "CFH",
+            "parascopy",
+            "35",
+            ") gave no call for this gene: no region with a whole copy number, filter PASS and quality 20 or more".to_owned(),
+            "not_assessed",
+        ),
+        (
+            "STRC",
+            "parascopy",
+            "35",
+            "run status of the dedicated caller (parascopy, step 35) is unknown".to_owned(),
+            "not_assessed",
+        ),
+        (
+            "HBA1",
+            "cn_loci:HBA",
+            "35",
+            ") gave no call for this gene: flank depth under 8x (7.1x and 7.4x), too low to compare".to_owned(),
+            "not_assessed",
+        ),
+        ("CYP21A2", "cn_loci:CYP21A2", "35", ") ran".to_owned(), "partial"),
+        (
+            "HP",
+            "cn_loci:HP",
+            "35",
+            ") gave no call for this gene: low control depth".to_owned(),
+            "not_assessed",
+        ),
+        ("CCL3L3", "cn_loci:CCL3L1", "35", ") ran".to_owned(), "partial"),
+        (
+            "RHD",
+            "cn_loci:RHD",
+            "41",
+            ") gave no call for this gene: RhD not determined (no read depth over RHD)".to_owned(),
+            "not_assessed",
+        ),
+        (
+            "HLA-DRB3",
+            "hla",
+            "08",
+            format!(") gave no call for this gene: T1K has only candidates of quality 0; {absent}"),
+            "not_assessed",
+        ),
+        (
+            "HLA-DRB4",
+            "hla",
+            "08",
+            format!(") gave no call for this gene: T1K typed no allele; {absent}"),
+            "not_assessed",
+        ),
+    ] {
+        let entry = format!(
+            r#""not_read_owned":[{{"gene":"{gene}","owner":"{owner}","owner_step":"{step}","owner_status":"ran","share":0.0,"status":"not read"}}]"#
+        );
+        let sections = format!(
+            "{},{parascopy},{blood}",
+            swap("hla", hla).replacen(r#""not_read_owned":[]"#, &entry, 1)
+        );
+        let (bundle, _) = run(&format!("owner-{gene}"), &sections);
+        let row = coverage(&bundle, gene)[0];
+        let note = st(row, &["note"]);
+        // Later parts of the note speak of other things: this one stands whole.
+        if !(note.ends_with(&want) || note.contains(&format!("{want}; "))) || st(row, &["state"]) != state {
+            failures.push(format!("{gene}: expected {state}, {want}, got {row:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// CYP2D6 has a step that accepts or withholds the call: without a fact,
 /// the note gives that step's reason.
 #[test]
@@ -7534,6 +7656,106 @@ fn an_uncounted_gene_is_sv_not_callable() {
             assert!(note.contains("not ruled out"), "{name} {gene}: {note}");
         }
         assert_eq!(covered(&b, "PAH").0, "assessed", "{name}");
+    }
+}
+
+/// `not_read_owned` with these genes, each saved as `ran` with no base read.
+fn owned_unread(genes: &[(&str, &str)]) -> String {
+    let rows: Vec<String> = genes
+        .iter()
+        .map(|(gene, owner)| {
+            format!(
+                r#"{{"gene":"{gene}","owner":"{owner}","owner_step":"35","owner_status":"ran","reasons":["segdup"],"share":0.0,"status":"not read"}}"#
+            )
+        })
+        .collect();
+    full_sections().replacen(
+        r#""not_read_owned":[]"#,
+        &format!(r#""not_read_owned":[{}]"#, rows.join(",")),
+        1,
+    )
+}
+
+/// The note of a gene that step 16b could not read and step 35 counts says
+/// one thing in both of its parts, the caller's and the structural one.
+#[test]
+fn the_caller_s_note_and_the_structural_note_agree() {
+    let genes = [
+        ("SMN1", "parascopy"),
+        ("CYP21A2", "cn_loci:CYP21A2"),
+        ("HBA1", "cn_loci:HBA"),
+        ("HBA2", "cn_loci:HBA"),
+    ];
+    let na = "metric\tvalue\nstatus\tnot assessed\nmessage\tnot assessed: too few reads\n";
+    let sections = owned_unread(&genes);
+    // No count: the caller gave none, and the deletion is not ruled out.
+    let files = but(&[
+        (SMN, smn_table("1", "LowQual")),
+        (CYP, na.to_owned()),
+        (HBA, na.to_owned()),
+    ]);
+    let b = sv_run_with("both-none", &sections, &files, |s| s);
+    assert!(structural(&b).is_empty());
+    for (gene, owner) in genes {
+        let (state, _, note) = covered(&b, gene);
+        assert_eq!(state, "not_assessed", "{gene}: {note}");
+        assert!(
+            note.contains(&format!("({owner}, step 35) gave no call for this gene")),
+            "{gene}: {note}"
+        );
+        assert!(note.contains("not ruled out"), "{gene}: {note}");
+        assert!(!note.contains("Paraphase"), "{gene}: {note}");
+    }
+    // A count of each: the caller ran, and nothing says there is no count.
+    let b = sv_run_with("both-counted", &sections, &quiet(), |s| s);
+    for (gene, owner) in genes {
+        let (state, _, note) = covered(&b, gene);
+        assert_eq!(state, "partial", "{gene}: {note}");
+        assert!(
+            note.contains(&format!("({owner}, step 35) ran")),
+            "{gene}: {note}"
+        );
+        assert!(
+            !note.contains("gave no call") && !note.contains("not counted"),
+            "{gene}: {note}"
+        );
+    }
+}
+
+/// Paraphase can count a gene that step 35 did not: the note names the caller
+/// without a call, and says that the other one has a count.
+#[test]
+fn a_count_of_paraphase_stands_beside_step_35_s_missing_call() {
+    let genes = [
+        ("SMN1", "parascopy"),
+        ("HBA1", "cn_loci:HBA"),
+        ("HBA2", "cn_loci:HBA"),
+    ];
+    let na = "metric\tvalue\nstatus\tnot assessed\nmessage\tnot assessed: too few reads\n";
+    let long = |smn1: &str| {
+        format!(
+            "{}hba\tHBA1\t2\tcalled\t.\t4\t120\t31\nhba\tHBA2\t2\tcalled\t.\t4\t120\t31\n",
+            paraphase(smn1)
+        )
+    };
+    for (copies, findings) in [("1", 1), ("2", 0)] {
+        let files = but(&[
+            (SMN, smn_table("1", "LowQual")),
+            (HBA, na.to_owned()),
+            (PARAPHASE, long(copies)),
+        ]);
+        let b = sv_run_with("both-long", &owned_unread(&genes), &files, |s| s);
+        assert_eq!(structural(&b).len(), findings, "{copies}");
+        for (gene, owner) in genes {
+            let (state, _, note) = covered(&b, gene);
+            assert_eq!(state, "partial", "{gene}: {note}");
+            assert!(
+                note.contains(&format!("({owner}, step 35) gave no call for this gene"))
+                    && note.contains("Paraphase (step 35b) has a count of its own"),
+                "{gene}: {note}"
+            );
+            assert!(!note.contains("not counted"), "{gene}: {note}");
+        }
     }
 }
 

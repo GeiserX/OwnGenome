@@ -10,8 +10,10 @@
 
 mod util;
 
-use pycompat::json::{Value, loads};
+use og_summary::collect::{Group, Input, post};
+use pycompat::json::{Dump, Value, dumps, loads};
 use std::fs;
+use std::io::Write;
 use util::Work;
 
 const CAVEAT: &str = "small-variant calls are less accurate, so a negative small-variant result is weaker. Callable coverage was not measured: gene callability (step 16b) gave no result.";
@@ -197,4 +199,75 @@ fn a_mean_just_under_the_limit_does_not_read_as_the_limit() {
             "{lead}"
         );
     }
+}
+
+/// Step 35 writes its HBA table also without a count. The callability card
+/// counts the gene as called by its own step only when there is one.
+#[test]
+fn a_gene_whose_own_step_has_no_result_is_not_counted_as_called() {
+    let work = Work::new("qc-owner-result");
+    let mut without = Vec::new();
+    // Every catalog gene with a position read whole, but not HBA1.
+    let catalog = fs::read_to_string(util::repo().join("assets/callability_genes.tsv")).unwrap();
+    let mut table = String::from("#chrom\tstart\tend\tregion\t10X\n");
+    for line in catalog
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .skip(1)
+    {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [gene, chrom, start, end] = [f[0], f[2], f[3], f[4]];
+        if start == "." {
+            continue;
+        }
+        let bases = end.parse::<i64>().unwrap() - start.parse::<i64>().unwrap();
+        let read = if gene == "HBA1" { 0 } else { bases };
+        table += &format!("{chrom}\t{start}\t{end}\t{gene}\t{read}\n");
+    }
+    for (name, status, called) in [("yes", "called", true), ("no", "not assessed", false)] {
+        let sample = work.dir.join(name).join("S");
+        util::write(
+            &sample.join("paralogs/S_hba_copy_number.tsv"),
+            &format!("metric\tvalue\nstatus\t{status}\n"),
+        );
+        let mut bed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        bed.write_all(table.as_bytes()).unwrap();
+        fs::create_dir_all(sample.join("mosdepth")).unwrap();
+        fs::write(
+            sample.join("mosdepth/S_callability.bed.gz"),
+            bed.finish().unwrap(),
+        )
+        .unwrap();
+        let summary = post::collect(&Input {
+            sample: "S".into(),
+            sample_dir: sample.to_str().unwrap().to_owned(),
+            declared_sex: None,
+            assets: util::repo().join("assets").to_str().unwrap().to_owned(),
+            group: Group::All,
+            tables: util::repo().join("bin").to_str().unwrap().to_owned(),
+        })
+        .unwrap();
+        let doc = results(&work, &dumps(&summary, &Dump::default()).unwrap(), &[]);
+        let facts: Vec<(&str, &str)> = list(field(&doc, "chapters"))
+            .iter()
+            .flat_map(|chapter| list(field(chapter, "sections")))
+            .flat_map(|card| list(field(card, "facts")))
+            .map(|fact| (text(&list(fact)[0]), text(&list(fact)[1])))
+            .collect();
+        let count = |label: &str| -> i64 {
+            let (_, n) = facts
+                .iter()
+                .find(|fact| fact.0 == label)
+                .unwrap_or_else(|| panic!("{status}: no {label} in {facts:?}"));
+            n.parse().unwrap()
+        };
+        assert_eq!(
+            count("Not read here, called by a step of their own"),
+            i64::from(called),
+            "{status}: {facts:?}"
+        );
+        without.push(count("Not read here, their own step gave no result"));
+    }
+    // The other genes without a result are the ones whose step did not run.
+    assert_eq!(without[1], without[0] + 1);
 }

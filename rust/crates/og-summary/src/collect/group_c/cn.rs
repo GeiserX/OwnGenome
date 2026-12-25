@@ -564,6 +564,12 @@ fn parascopy_locus(name: &str, path: &str, row: Option<&DictRow>) -> Result<Valu
             ""
         }
     );
+    // Some regions passed and some did not: the count is not the whole locus's.
+    let out = if called && regs.iter().any(|r| !r.ok) {
+        out.set("partly_called", Value::Bool(true))
+    } else {
+        out
+    };
     // A called region keeps the catalog's reading: it says what a count
     // means, and a partial deletion (one region lower) is the case
     // Parascopy's regions are there to show.
@@ -578,6 +584,60 @@ fn parascopy_locus(name: &str, path: &str, row: Option<&DictRow>) -> Result<Valu
         Value::Null,
         &text,
     ))
+}
+
+/// The genes that step 35's table of a catalog locus has a result for:
+/// `None` for every gene of the locus, whose copies it counts together.
+/// SMN1 and SMN2 each need a copy number of their own at exon 7.
+pub fn parascopy_called(path: &str) -> Result<Option<Vec<&'static str>>, String> {
+    if base(path).ends_with("_smn_copy_number.tsv") {
+        let t = table(path, false)?;
+        if !has_all(&t.head, &PARASCOPY_COLUMNS) {
+            return Err(format!("{} lacks the copy-number columns", base(path)));
+        }
+        return Ok(Some(
+            [("SMN1", SMN1_EXON7), ("SMN2", SMN2_EXON7)]
+                .into_iter()
+                .filter(|(_, at)| parascopy_cn_at(&t.rows, at.0, at.1).cn.is_some())
+                .map(|(gene, _)| gene)
+                .collect(),
+        ));
+    }
+    let locus = parascopy_locus("", path, None)?;
+    match get_str(&locus, "status") {
+        "called" => Ok(None),
+        "unreadable" => Err(get_str(&locus, "text").to_owned()),
+        _ => Ok(Some(Vec::new())),
+    }
+}
+
+fn get_str<'a>(v: &'a Value, key: &str) -> &'a str {
+    match v {
+        Value::Object(m) => match m.get(key) {
+            Some(Value::Str(x)) => x,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+/// Whether step 35's HBA or CYP21A2 table (metric, value) has a count.
+pub fn metric_table_called(path: &str) -> Result<bool, String> {
+    match pairs(path)?.iter().find(|(k, _)| k == "status") {
+        Some((_, v)) if v == "called" => Ok(true),
+        Some((_, v)) if v == "not assessed" => Ok(false),
+        _ => Err(format!("{} has no status row", base(path))),
+    }
+}
+
+/// Whether step 35's gene-dosage table has a count for a locus.
+pub fn dosage_called(path: &str, locus: &str) -> Result<bool, String> {
+    let Value::Array(rows) = read_cn_dosage(path)? else {
+        return Ok(false);
+    };
+    Ok(rows
+        .iter()
+        .any(|r| get_str(r, "locus") == locus && get_str(r, "status") == "called"))
 }
 
 /// Step 35's interval table: the rows with a deletion or a duplication, and

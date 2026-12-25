@@ -14,15 +14,16 @@
 
 mod chrm;
 mod cn;
+pub use cn::{dosage_called, metric_table_called, parascopy_called};
 mod hla;
-pub use hla::{kir_typed_genes, saved_t1k_rows_conflict};
+pub use hla::{hla_typed_genes, kir_typed_genes, quality as t1k_quality, saved_t1k_rows_conflict};
 mod optin;
 mod repeats;
 pub use repeats::{catalog_entries, fragment_limited};
 pub mod roh;
 mod sv;
 mod tables;
-pub use tables::kiv2_estimated;
+pub use tables::{kiv2_estimated, rhd_determined};
 mod traits;
 pub mod util;
 

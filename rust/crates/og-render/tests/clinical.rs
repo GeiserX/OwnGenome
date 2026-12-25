@@ -1402,6 +1402,35 @@ fn alt_read_bug(d: &Value) -> Value {
     d
 }
 
+/// Step 35 writes its HBA table also without a count. Both reports list the
+/// gene with the called ones only when there is one.
+#[test]
+fn a_gene_whose_own_step_has_no_result_leaves_the_called_list() {
+    let t = Dir::new("owner-result");
+    for (name, status, called) in [("yes", "called", true), ("no", "not assessed", false)] {
+        t.put(
+            &format!("{name}/S/paralogs/S_hba_copy_number.tsv"),
+            &format!("metric\tvalue\nstatus\t{status}\n"),
+        );
+        t.put_gz(
+            &format!("{name}/S/mosdepth/S_callability.bed.gz"),
+            &thresholds(&[OWNED], &|_, _| false),
+        );
+        let (txt, html) = reports(&collect(&t.path(&format!("{name}/S"))));
+        let yes = format!("called by a step of their own (1): {OWNED} (0.0%) by cn_loci:HBA");
+        for report in [&txt, &html] {
+            assert_eq!(report.contains(&yes), called, "{status}: {report}");
+            assert_eq!(
+                report.contains(&format!(
+                    "{OWNED} (0.0%) by cn_loci:HBA, owner step 35 gave no call"
+                )),
+                !called,
+                "{status}: {report}"
+            );
+        }
+    }
+}
+
 /// test_callability.py checks 2 to 4.
 #[test]
 fn step_16b_reads_the_genes_not_read_and_both_reports_list_them() {

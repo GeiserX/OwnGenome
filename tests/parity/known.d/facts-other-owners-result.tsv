@@ -1,0 +1,10 @@
+summary-collect	all	all.json	the owner status of a gene is 'ran' only when its own step (Parascopy, the HBA, CYP21A2 and gene-dosage counts, the RhD type, T1K) gave a result; without one it is 'gave no call', and 'unknown' for a table that cannot be read; a Parascopy locus with only some of its regions called has the new key partly_called
+summary-collect	all-history	all-history.json	the owner status of a gene is 'ran' only when its own step (Parascopy, the HBA, CYP21A2 and gene-dosage counts, the RhD type, T1K) gave a result; without one it is 'gave no call', and 'unknown' for a table that cannot be read; a Parascopy locus with only some of its regions called has the new key partly_called
+summary-collect	all-nf	all-nf.json	the owner status of a gene is 'ran' only when its own step (Parascopy, the HBA, CYP21A2 and gene-dosage counts, the RhD type, T1K) gave a result; without one it is 'gave no call', and 'unknown' for a table that cannot be read
+summary-collect	c-float-inf	float-inf.json	a Parascopy locus with only some of its regions called has the new key partly_called
+summary-collect	c-full	full.json	a Parascopy locus with only some of its regions called has the new key partly_called
+summary-collect	c-pms2-legacy	pms2-legacy.json	a Parascopy locus with only some of its regions called has the new key partly_called
+report-render	all	all.txt	a gene whose own step (Parascopy, a copy-number count, T1K) gave no result or left an unreadable table is no longer listed with the called ones
+report-render	all-history	all-history.txt	a gene whose own step (Parascopy, a copy-number count, T1K) gave no result or left an unreadable table is no longer listed with the called ones
+report-render	all-nf	all-nf.html	a gene whose own step (Parascopy, a copy-number count, T1K) gave no result or left an unreadable table is no longer listed with the called ones
+report-render	all-nf	all-nf.txt	a gene whose own step (Parascopy, a copy-number count, T1K) gave no result or left an unreadable table is no longer listed with the called ones
