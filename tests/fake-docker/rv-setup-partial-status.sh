@@ -68,6 +68,8 @@ seed_installed() {
            "strchive-${STRCHIVE_VERSION}/str_ranges.tsv"; do
     printf 'x\n' > "${r}/${u}"
   done
+  # setup.sh reads the catalog in place, for the contigs it names.
+  printf '[]\n' > "${r}/strchive-${STRCHIVE_VERSION}/catalog.json"
   printf 'x\n' > "${g}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
   # Step 11's panel with its index and setup's record of that index, as
   # setup.sh leaves them.
