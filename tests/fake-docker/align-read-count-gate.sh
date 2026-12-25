@@ -51,6 +51,13 @@ case "$args" in
     out=$(host_path "$last")
     printf 'BAI\001\n' > "${out}.bai"
     printf 'BAM\001 run %s\n' "${FAKE_TAG:-1}" > "$out" ;;
+  *" samtools flagstat "*)
+    p=${FAKE_PRIMARY:-6}; u=${FAKE_UNPAIRED:-0}; qcf=${FAKE_QCFAIL:-0}
+    p_pass=$((p - qcf))
+    paired=$((p - u))
+    paired_fail=$((qcf < paired ? qcf : paired))
+    paired_pass=$((paired - paired_fail))
+    printf '%s + %s in total (QC-passed reads + QC-failed reads)\n%s + %s primary\n%s + %s paired in sequencing\n' "$p_pass" "$qcf" "$p_pass" "$qcf" "$paired_pass" "$paired_fail" ;;
   *" samtools view -c -F 0x901 "*) echo "${FAKE_UNPAIRED:-0}" ;;
   *" samtools view -c "*) echo "${FAKE_PRIMARY:-6}" ;;
   *" samtools quickcheck "*) : ;;
@@ -69,10 +76,11 @@ BAM="${S}/aligned/sample1_sorted.bam"
 T="${S}/qc/sample1_read_count.tsv"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 equal env THREADS=2 "${SCRIPTS}/02-alignment.sh" sample1
-docker_log_has 'samtools view -c -F 0x900 -@ 2 /genome/sample1/aligned/sample1_sorted\.tmp\.bam' \
-  "step 02 did not count the primary records of the temporary BAM on 2 threads"
-docker_log_has 'samtools view -c -F 0x901 -@ 2 /genome/sample1/aligned/sample1_sorted\.tmp\.bam' \
-  "step 02 did not count the unpaired primary records of the temporary BAM"
+docker_log_has 'samtools flagstat -@ 2 /genome/sample1/aligned/sample1_sorted\.tmp\.bam' \
+  "step 02 did not count the primary and paired records of the temporary BAM with one samtools flagstat on 2 threads"
+if grep -q 'samtools view -c' "$FAKE_DOCKER_LOG"; then
+  fail "step 02 still ran samtools view -c instead of one samtools flagstat"
+fi
 [ -f "$BAM" ] && [ -f "${BAM}.bai" ] || fail "no BAM and index after equal counts"
 [ -f "$T" ] || fail "no ${T} after equal counts"
 [ "$(head -n 1 "$T")" = "$(printf 'key\tvalue')" ] || fail "${T} has no key/value header"
@@ -84,6 +92,11 @@ docker_log_has 'samtools view -c -F 0x901 -@ 2 /genome/sample1/aligned/sample1_s
   || fail "input_source is '$(val input_source "$T")'"
 output_has equal 'Read count: the BAM holds 6 primary records, the 6 reads that went in'
 [ -z "$(leftovers)" ] || fail "temporary files left after equal counts: $(leftovers)"
+
+# --- step 02: QC-failed primary records still count in primary and paired -----------
+run_expect 0 qcfail env THREADS=2 FAKE_PRIMARY=6 FAKE_QCFAIL=2 "${SCRIPTS}/02-alignment.sh" sample1
+[ "$(val primary_records "$T")" = 6 ] || fail "qcfail: primary_records is $(val primary_records "$T"), want 6 (4 QC-pass + 2 QC-fail)"
+[ "$(val read_count_check "$T")" = ok ] || fail "qcfail: read_count_check is $(val read_count_check "$T"), want ok"
 
 # --- step 02: two reads short. The earlier BAM and table stay as they were -----------
 before=$(cat "$BAM"); table_before=$(cat "$T")
