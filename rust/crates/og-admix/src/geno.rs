@@ -84,6 +84,14 @@ impl RefGeno {
         Ok(())
     }
 
+    /// Packed genotype bytes for SNV `site` (4 people per byte, 2 bits each,
+    /// [`MISSING`] for missing).
+    pub fn row(&self, site: usize) -> &[u8] {
+        assert!(site < self.sites, "outside ref.geno");
+        let start = site * self.row;
+        &self.data[start..start + self.row]
+    }
+
     /// The copies of A1 person `person` carries at SNV `site`, `None` when
     /// missing.
     pub fn get(&self, site: usize, person: usize) -> Option<u8> {

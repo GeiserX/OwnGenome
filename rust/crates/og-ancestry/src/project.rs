@@ -387,28 +387,35 @@ fn group_freqs(
     people_w: Option<&[u32]>,
 ) -> Vec<f64> {
     let k = groups.len();
-    // (person, weight, group) of everyone drawn at least once.
-    let mut members: Vec<(usize, u32, usize)> = Vec::new();
+    let n_people = geno.people();
+    // Pre-unpack (byte_idx, bit_shift, weight, 2*weight, group) for everyone
+    // drawn at least once, sorted by byte_idx so each site row is scanned in
+    // order without per-person bounds checks or integer divisions.
+    let mut members: Vec<(usize, u8, u32, u32, usize)> = Vec::new();
     for (g, people) in groups.iter().enumerate() {
         for &i in people {
+            assert!(i < n_people, "outside ref.geno");
             let w = people_w.map_or(1, |w| w[i]);
             if w > 0 {
-                members.push((i, w, g));
+                members.push((i / 4, (2 * (i % 4)) as u8, w, 2 * w, g));
             }
         }
     }
+    members.sort_unstable_by_key(|&(byte_idx, shift, _, _, _)| (byte_idx, shift));
     let mut out = vec![0.5; sites.len() * k];
     let (mut alt, mut called) = (vec![0u32; k], vec![0u32; k]);
     for (s, &site) in sites.iter().enumerate() {
         if snv_w.is_some_and(|w| w[s] == 0) {
             continue;
         }
-        alt.iter_mut().for_each(|x| *x = 0);
-        called.iter_mut().for_each(|x| *x = 0);
-        for &(i, w, g) in &members {
-            if let Some(c) = geno.get(site, i) {
-                alt[g] += w * u32::from(c);
-                called[g] += 2 * w;
+        alt.fill(0);
+        called.fill(0);
+        let row = geno.row(site);
+        for &(byte_idx, shift, w, w2, g) in &members {
+            let code = (row[byte_idx] >> shift) & 3;
+            if code != og_admix::geno::MISSING {
+                alt[g] += w * u32::from(code);
+                called[g] += w2;
             }
         }
         for g in 0..k {
@@ -1184,5 +1191,98 @@ mod tests {
             err.contains("does not give") && err.contains("the model is damaged"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn optimized_group_freqs_is_bit_identical_to_per_person_get() {
+        let mut geno = RefGeno::new(11);
+        let rows: [[Option<u8>; 11]; 4] = [
+            [
+                Some(0),
+                Some(1),
+                Some(2),
+                None,
+                Some(1),
+                Some(0),
+                Some(2),
+                Some(1),
+                None,
+                Some(2),
+                Some(0),
+            ],
+            [
+                Some(2),
+                None,
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(1),
+                None,
+                Some(0),
+                Some(1),
+                Some(0),
+                Some(2),
+            ],
+            [
+                None,
+                None,
+                None,
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(1),
+                Some(0),
+                Some(2),
+                Some(1),
+                None,
+            ],
+            [
+                Some(1),
+                Some(2),
+                Some(1),
+                Some(2),
+                None,
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(0),
+                None,
+                Some(1),
+            ],
+        ];
+        for r in &rows {
+            geno.push_site(r).unwrap();
+        }
+        let sites = [0, 1, 2, 3];
+        let snv_w = [2u32, 0, 1, 3];
+        let groups = vec![vec![9, 0, 4], vec![10, 2, 5, 1], vec![7, 3, 8, 6]];
+        let people_w = [2u32, 0, 3, 1, 1, 0, 2, 1, 4, 1, 2];
+
+        let got = group_freqs(&geno, &sites, Some(&snv_w), &groups, Some(&people_w));
+
+        // Naive reference using geno.get(site, i).
+        let k = groups.len();
+        let mut want = vec![0.5; sites.len() * k];
+        for (s, &site) in sites.iter().enumerate() {
+            if snv_w[s] == 0 {
+                continue;
+            }
+            for (g, people) in groups.iter().enumerate() {
+                let (mut alt, mut called) = (0u32, 0u32);
+                for &i in people {
+                    let w = people_w[i];
+                    if w > 0
+                        && let Some(c) = geno.get(site, i)
+                    {
+                        alt += w * u32::from(c);
+                        called += 2 * w;
+                    }
+                }
+                want[s * k + g] = a2_freq(alt, called);
+            }
+        }
+        let got_bits: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
+        let want_bits: Vec<u64> = want.iter().map(|x| x.to_bits()).collect();
+        assert_eq!(got_bits, want_bits);
     }
 }
