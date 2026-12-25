@@ -11,10 +11,12 @@
 #   umask 077      files the host side writes are readable by their owner only.
 #   GENOME_DIR     as exported by the caller (not required here: helpers such as
 #                  pipeline_images run without it, as CI's container-test.yml
-#                  calls them).
+#                  calls them). A relative one is taken from the working
+#                  directory and is absolute once this file is sourced.
 #   REF_FASTA      host path of the GRCh38 FASTA. Default: the NCBI GRCh38
 #                  no-ALT analysis set setup.sh installs. Override from the
-#                  environment, absolute or relative to GENOME_DIR; it must lie
+#                  environment, absolute or relative to GENOME_DIR (not to the
+#                  working directory: reference/x.fasta); it must lie
 #                  inside GENOME_DIR, the only directory containers see.
 #                  REF_FASTA_C is the same file inside a container, REF_DICT
 #                  its GATK sequence dictionary.
@@ -178,6 +180,16 @@ cpath() {
 # shellcheck disable=SC2034  # REF_DICT and REF_FASTA_C are read by the scripts
 if [ -n "${GENOME_DIR:-}" ]; then
   GENOME_DIR=${GENOME_DIR%/}
+  # A relative folder is made absolute here, once, before any path is built
+  # from it: docker -v reads a bare name as a volume, and a relative default
+  # REF_FASTA would get GENOME_DIR in front twice. The caller's own links stay
+  # in the path. Docker removes ".." from a mount path by its text alone, so a
+  # path with ".." is resolved on disk first.
+  case "$GENOME_DIR" in
+    ""|/*) ;;
+    *..*) GENOME_DIR=$(cd -P -- "./${GENOME_DIR}" 2>/dev/null && pwd || printf '%s' "${PWD}/${GENOME_DIR}") ;;
+    *) GENOME_DIR="${PWD}/${GENOME_DIR}" ;;
+  esac
   # The downloads folder: every raw download of setup, kept (og setup fetch,
   # scripts/lib/common.sh fetch). OG_DOWNLOADS may name one folder that
   # several installs share; og reads the same variable. A relative one is

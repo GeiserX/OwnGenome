@@ -1,0 +1,1 @@
+- A relative `GENOME_DIR` (`./data`, `../data` or `data`) now works in every step script, with `REF_FASTA` set or not. The folder is made absolute once, before any path or container mount is built from it, so the run is the same as with the full path. `run-all.sh` also checks the full path for a comma, a double quote or a line break, which the samplesheet cannot hold.

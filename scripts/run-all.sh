@@ -109,9 +109,6 @@ RERUN_CMD+=$(printf '%q ' "${SCRIPT_DIR}/run-all.sh" "$SAMPLE" "$SEX" "$@"); RER
 # With -bg nextflow returns at once, and the steps would be recorded and the reports written before the run ends.
 for a in "$@"; do [ "$a" != -bg ] || { echo "ERROR: run-all.sh does not take -bg: it waits for the pipeline to record each step and write the reports. Run it inside tmux or screen, or with nohup." >&2; exit 2; }; done
 export GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
-# The samplesheet is comma-separated, and each of its readers splits a row at the commas.
-case "$GENOME_DIR" in *[,\"$'\n\r']*)
-  printf 'ERROR: GENOME_DIR has a comma, a double quote or a line break in its path: %q\n  The samplesheet cannot hold such a path. Rename the folder, or use another one.\n' "$GENOME_DIR" >&2; exit 2 ;; esac
 # Without a token, the one of the site's state folder (OWNGENOME_LIVE_STATE_DIR, else GENOME_DIR/.owngenome-live), when
 # this account can read it. It is read here, before the first post, and never written anywhere: a replay (og recheck
 # --rerun) reads it again, or takes OWNGENOME_LIVE_TOKEN from its environment.
@@ -127,6 +124,9 @@ if [ -n "${OWNGENOME_LIVE_URL:-}" ] && [ -z "${OWNGENOME_LIVE_TOKEN:-}" ]; then
 fi
 # shellcheck source=lib/common.sh
 . "${SCRIPT_DIR}/lib/common.sh"
+# The samplesheet is comma-separated, and each of its readers splits a row at the commas.
+case "$GENOME_DIR" in *[,\"$'\n\r']*)
+  printf 'ERROR: GENOME_DIR has a comma, a double quote or a line break in its path: %q\n  The samplesheet cannot hold such a path. Rename the folder, or use another one.\n' "$GENOME_DIR" >&2; exit 2 ;; esac
 # shellcheck source=lib/secondary-findings.sh
 . "${SCRIPT_DIR}/lib/secondary-findings.sh"
 # shellcheck source=lib/kept-result.sh

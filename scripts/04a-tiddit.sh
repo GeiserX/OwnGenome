@@ -14,7 +14,6 @@ set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
-case "$GENOME_DIR" in /*) ;; *) GENOME_DIR="${PWD}/${GENOME_DIR}" ;; esac
 THREADS=${THREADS:-4}   # common.sh defaults to 8
 TIDDIT_MEM=${TIDDIT_MEM:-16}
 # shellcheck source=lib/common.sh
