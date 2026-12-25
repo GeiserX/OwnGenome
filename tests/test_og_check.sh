@@ -55,7 +55,7 @@ plant_mac() {  # plant_mac HASH: the macOS pair, stamped with HASH
 committed_hash() {
   local assets
   assets=$(g rev-parse HEAD:assets/imprinted_regions.tsv HEAD:assets/acmg_sf.tsv \
-    HEAD:assets/acmg_sf_extra_spans.tsv HEAD:assets/carrier_genes.tsv \
+    HEAD:assets/acmg_sf_extra_spans.tsv HEAD:assets/carrier_genes.tsv HEAD:assets/callability_genes.tsv \
     HEAD:assets/cpsr_acmg_primary.txt HEAD:assets/ownhealth/sensitive_genes.tsv \
     HEAD:assets/ownhealth/grch38_refget.tsv \
     HEAD:assets/clingen_region_dosage.tsv HEAD:bin/cn_loci.tsv) || return 1
@@ -123,7 +123,7 @@ out=$(bash "$OG" check); rc=$?
 expect "binaries of this rust/: OK" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64*${h0}*"
 out=$(bash "$OG" built); [ "$out" = "$h0" ] && ok "built prints the one hash" || bad "built printed '${out}'"
 
-for extra_asset in assets/acmg_sf.tsv assets/acmg_sf_extra_spans.tsv assets/carrier_genes.tsv \
+for extra_asset in assets/acmg_sf.tsv assets/acmg_sf_extra_spans.tsv assets/carrier_genes.tsv assets/callability_genes.tsv \
   assets/cpsr_acmg_primary.txt assets/ownhealth/sensitive_genes.tsv assets/ownhealth/grch38_refget.tsv \
   bin/cn_loci.tsv; do
   cp "${C}/${extra_asset}" "${T}/extra.saved"

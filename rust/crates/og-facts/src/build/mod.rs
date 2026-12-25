@@ -17,6 +17,8 @@ use std::io::Read;
 use std::path::Path;
 
 use og_summary::callability::load_summary;
+pub use og_summary::collect::model::State;
+pub use og_summary::collect::post::NOT_ASSESSED;
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
@@ -35,6 +37,7 @@ mod structural;
 
 use apoe_lpa::{apoe_fact, lpa_fact};
 use clinvar::clinvar_facts;
+pub use coverage::{CalledScope, GapReason, GeneAssessment, gene_assessment};
 use coverage::{clinvar_scope_note, coverage};
 use hla::hla_facts;
 pub use inputs::Source;
@@ -130,10 +133,39 @@ fn list<'a>(v: &'a Value, path: &[&str]) -> &'a [Value] {
     }
 }
 
-/// The data of a section of summary.json when its state is `ok`.
+/// Unknown states from a newer writer cannot license a finding.
+pub fn state(summary: &Value, name: &str) -> State {
+    match text(summary, &["sections", name, "state"]) {
+        Some("ok") => State::Ok,
+        Some("stale") => State::Stale,
+        Some("failed") => State::Failed,
+        Some("missing") | None => State::Missing,
+        Some(_) => State::Unreadable,
+    }
+}
+
 fn section<'a>(summary: &'a Value, name: &str) -> Option<&'a Value> {
-    let sec = get(summary, &["sections", name])?;
-    (text(sec, &["state"]) == Some("ok")).then(|| get(sec, &["data"]))?
+    match state(summary, name) {
+        State::Ok => {
+            get(summary, &["sections", name, "data"]).filter(|v| matches!(v, Value::Object(_)))
+        }
+        State::Stale | State::Failed | State::Missing | State::Unreadable => None,
+    }
+}
+
+/// v1 has a closed reason vocabulary. Preserve the specific gap in the note.
+fn missing(summary: &Value, key: &str, fallback: &str) -> (&'static str, String) {
+    match state(summary, key) {
+        State::Unreadable => (
+            "other",
+            format!(
+                "unreadable: the {key} result could not be read. See the {key} section of the report for the file and error."
+            ),
+        ),
+        State::Stale | State::Failed | State::Missing | State::Ok => {
+            ("not_run", fallback.to_owned())
+        }
+    }
 }
 
 /// Whether an `ok` section read a file of an earlier run whose name ends in
@@ -360,7 +392,14 @@ fn site_variant(
 }
 
 /// A locus the run did not assess, as a coverage row.
-fn locus(id: &str, why: &str) -> Value {
+fn locus(summary: &Value, key: &str, id: &str, why: &str) -> Value {
+    let unreadable;
+    let why = if state(summary, key) == State::Unreadable {
+        unreadable = missing(summary, key, "").1;
+        &unreadable
+    } else {
+        why
+    };
     let reason = if why.contains("did not run") {
         "not_run"
     } else {
@@ -629,6 +668,13 @@ pub fn build_from(
         array_input(sample, dir)
     };
     let (chip, converted) = (array.is_some(), array.as_deref().and_then(conversion));
+    for key in og_summary::collect::post::ORDER {
+        if state(&summary, key) == State::Unreadable {
+            ctx.warnings.push(format!(
+                "{key}: unreadable result, see this section of the report for the file and error"
+            ));
+        }
+    }
     let first_clinvar = ctx.facts.len();
     clinvar_facts(&mut ctx, sample, dir, &summary);
     if let Some(note) = clinvar_scope_note(&summary) {
@@ -663,7 +709,12 @@ pub fn build_from(
     let first = ctx.facts.len();
     let lpa = lpa_fact(&mut ctx, &summary);
     ctx.limit_older(first, &summary, |_| &["lpa"]);
-    let mut cover = coverage(&ctx, &summary);
+    let (mut cover, outside) = coverage(&ctx, &summary);
+    if outside > 0 {
+        ctx.warnings.push(format!(
+            "outside_scope: {outside} genes fall outside the called chromosomes or intervals"
+        ));
+    }
     // After the coverage map: a lower confidence does not change which genes
     // the run read.
     if chip {
@@ -671,21 +722,24 @@ pub fn build_from(
     }
     if !apoe {
         cover.push(locus(
+            &summary,
+            "traits",
             "APOE",
             "the traits panel (step 42) did not read both APOE sites",
         ));
     }
     if let Some(why) = lpa {
-        cover.push(locus("LPA", why));
+        cover.push(locus(&summary, "lpa", "LPA", why));
     }
     if section(&summary, "prs").is_none() {
+        let (reason, note) = missing(&summary, "prs", "polygenic scores (step 25) did not run");
         cover.push(obj([
             ("scope", s("panel")),
             ("id", s("prs")),
             ("panel", s("other")),
             ("state", s("not_assessed")),
-            ("reason", s("not_run")),
-            ("note", s("polygenic scores (step 25) did not run")),
+            ("reason", s(reason)),
+            ("note", s(&note)),
         ]));
     }
     let generated = text(&summary, &["generated_utc"])

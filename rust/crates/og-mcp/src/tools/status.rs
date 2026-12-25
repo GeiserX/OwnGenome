@@ -6,6 +6,7 @@ use super::{Env, ToolError, clean, is_child, opened, run_status, sample_of, sf_o
 use crate::config::Share;
 use crate::policy::{Ctx, Sf};
 use crate::root::ReadError;
+use og_facts::build::CalledScope;
 use og_render::model::{State, Summary};
 use og_runlog::files::RunStatus;
 use pycompat::json::Value;
@@ -43,8 +44,7 @@ pub enum ReportState {
     Missing,
     Ready,
     Stale,
-    /// The report is there but this server cannot read it, most often a
-    /// file permission. Trying again does not help.
+    /// Either the file cannot be read or one of its sections is unreadable.
     Unreadable,
     /// The report changed while it was read: it is probably being written.
     Updating,
@@ -90,6 +90,38 @@ pub struct Run {
     pub failed_steps: Vec<FailedStep>,
 }
 
+/// Only validated chromosome names and whether regions were restricted.
+/// Never echo interval strings (which can name a file or a closed locus).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct Scope {
+    pub partial: bool,
+    pub unknown: bool,
+    pub intervals: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autosomes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chrx: Option<bool>,
+}
+
+pub(super) fn scope(value: &Value) -> Option<Scope> {
+    let called = CalledScope::parse(value);
+    let marked = if let Value::Object(root) = value
+        && let Some(Value::Object(sections)) = root.get("sections")
+    {
+        sections.values().any(|s| str_field(s, "partial").is_some())
+    } else {
+        false
+    };
+    let partial = called.partial || marked;
+    (partial || called.autosomes.is_some()).then_some(Scope {
+        partial,
+        unknown: called.unknown,
+        intervals: called.intervals,
+        autosomes: called.autosomes,
+        chrx: called.chrx,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Report {
     pub state: ReportState,
@@ -97,6 +129,10 @@ pub struct Report {
     pub generated_utc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_sections: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreadable_sections: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -246,6 +282,8 @@ fn report_of(
         state,
         generated_utc: None,
         stale_sections: None,
+        unreadable_sections: None,
+        scope: None,
     };
     let value = match summary(env, folder) {
         Ok(v) => v,
@@ -284,11 +322,17 @@ fn report_of(
         next.push(malformed(alias));
         return (empty(ReportState::Malformed), dbs);
     };
-    let stale = parsed
-        .sections()
-        .iter()
-        .filter(|s| s.state == State::Stale)
-        .count() as u32;
+    let (mut stale, mut unreadable) = (0, 0);
+    for sec in parsed.sections() {
+        match sec.state {
+            State::Stale => stale += 1,
+            State::Unreadable | State::Other => unreadable += 1,
+            State::Missing | State::Failed | State::Ok => {}
+        }
+    }
+    if unreadable > 0 {
+        next.push(format!("{alias}: {unreadable} unreadable section(s). Check the report before interpreting missing results."));
+    }
     if let Value::Object(root) = &value
         && let Some(db) = root.get("databases")
         && let Some(c) = str_field(db, "clinvar_release")
@@ -302,13 +346,17 @@ fn report_of(
     }
     (
         Report {
-            state: if stale > 0 {
+            state: if unreadable > 0 {
+                ReportState::Unreadable
+            } else if stale > 0 {
                 ReportState::Stale
             } else {
                 ReportState::Ready
             },
             generated_utc: str_field(&value, "generated_utc").map(clean),
             stale_sections: (stale > 0).then_some(stale),
+            unreadable_sections: (unreadable > 0).then_some(unreadable),
+            scope: scope(&value),
         },
         dbs,
     )

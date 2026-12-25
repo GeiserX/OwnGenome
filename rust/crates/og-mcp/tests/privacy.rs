@@ -515,7 +515,7 @@ fn counts_pages_and_related_come_from_shown_rows_only() {
             let p = structured(&s, "og_findings", json!({"limit": 3, "offset": offset}));
             if offset > 0 {
                 assert!(p.get("counts").is_none(), "counts on the first page only");
-                assert!(p["assessment"].get("not_assessed").is_none());
+                assert_eq!(p["assessment"], all["assessment"]);
             }
             paged.extend(ids(&p));
             match p.get("next_offset").and_then(Value::as_u64) {
@@ -1615,5 +1615,185 @@ fn an_evidence_gap_names_no_file_of_the_sample() {
     }
     for answer in [got, call(&s, "og_status", json!({})).0] {
         assert!(!answer.contains("Given"), "{answer}");
+    }
+}
+
+#[test]
+fn status_and_findings_report_unreadable_and_scope_on_all_pages() {
+    let mut v = summary(&[], &[]);
+    v["sections"]["clinvar"]["state"] = json!("unreadable");
+    v["not_run"] = json!([]);
+    v["scope"] =
+        json!({"autosomes":["chr20"],"chrx":false,"partial":true,"intervals":"chr20:1-20"});
+    let g = genome("unreadable-section", &v, SHOWN);
+    let s = server(&g, &[]);
+    let report = &structured(&s, "og_status", json!({}))["samples"][0]["report"];
+    assert_eq!(report["state"], "unreadable");
+    assert_eq!(report["unreadable_sections"], 1);
+    for offset in [0, 1] {
+        let a = &structured(&s, "og_findings", json!({"offset":offset}))["assessment"];
+        assert_eq!(a["status"], "partly_assessed");
+        assert_eq!(a["scope"]["partial"], true);
+        assert_eq!(a["scope"]["autosomes"], json!(["chr20"]));
+        assert_eq!(a["scope"], report["scope"]);
+        assert!(a["not_run"].to_string().contains("unreadable"));
+    }
+}
+
+#[test]
+fn report_version_and_generation_guard() {
+    let mut v = summary(&[], &[]);
+    v["manifest"] = json!([["run", "pipeline_version", "1.2.3"]]);
+    let g = genome("generation", &v, SHOWN);
+    let s = server(&g, &[]);
+    let result = structured(&s, "og_findings", json!({}));
+    assert_eq!(result["basis"]["og_version"], "1.2.3");
+    assert_eq!(result["basis"]["server_version"], og_mcp::version(HASH));
+    let same = structured(
+        &s,
+        "og_findings",
+        json!({"expected_generated_utc":v["generated_utc"]}),
+    );
+    assert_eq!(same, result);
+    let (err, failed) = call(
+        &s,
+        "og_findings",
+        json!({"expected_generated_utc":"earlier"}),
+    );
+    assert!(failed && err.contains("report_changed"), "{err}");
+}
+
+#[test]
+fn pipeline_wide_limits_are_preserved_without_downrating_every_run() {
+    let mut v = summary(&[], &[]);
+    v["not_assessed"] = json!([
+        "Mosaic and low-fraction small variants (only chrM heteroplasmy is reported, and with step 49 the CHIP genes)",
+        "Methylation and imprinting",
+        "Repeat expansions outside the ExpansionHunter catalog",
+        "Phase: step 31 places two variants in one gene in trans or cis only when at least 2 reads or read pairs cover both positions and 80% of them agree; other pairs stay unknown, and any pair needs a clinical test to confirm",
+        "Variants of uncertain significance (not interpreted)"
+    ]);
+    v["not_run"] = json!([]);
+    v.as_object_mut().unwrap().remove("scope");
+    v["sections"]["clinvar"]
+        .as_object_mut()
+        .unwrap()
+        .remove("partial");
+    let g = genome("limits", &v, SHOWN);
+    let result = structured(&server(&g, &[]), "og_findings", json!({}));
+    assert_eq!(result["assessment"]["status"], "assessed");
+    assert_eq!(result["assessment"]["not_assessed"], v["not_assessed"]);
+    v["not_assessed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("An extra limitation"));
+    let g = genome("extra-limit", &v, SHOWN);
+    assert_eq!(
+        structured(&server(&g, &[]), "og_findings", json!({}))["assessment"]["status"],
+        "partly_assessed"
+    );
+}
+
+#[test]
+fn gene_callability_runs_after_the_visibility_rule() {
+    let mut a = summary(&[], &[]);
+    a["scope"] = json!({"autosomes":["chr7","chr17"],"chrx":false,"partial":true,"intervals":null});
+    a["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
+    a["sections"]["callability"] = json!({"state":"ok","data":{"not_read":[],"not_read_owned":[]}});
+    let mut b = a.clone();
+    b["sections"]["callability"]["data"]["not_read"] =
+        json!([{"gene":"BRCA1","share":0.0},{"gene":"CFTR","share":0.12}]);
+    b["sections"]["callability"]["data"]["not_read_owned"] = json!([{"gene":"PMS2","share":0.1}]);
+    let ask = |g: &Genome, open: &[Kind], gene: &str| {
+        structured(&server(g, open), "og_findings", json!({"gene":gene}))
+    };
+    let both = &[Kind::Act, Kind::Sensitive];
+    for (name, command, open) in [
+        ("act-closed", SHOWN, &[Kind::Sensitive][..]),
+        ("sensitive", SHOWN, &[Kind::Act][..]),
+        ("optout", OPTED_OUT, &both[..]),
+    ] {
+        let one = genome(&format!("no-gap-{name}"), &a, command);
+        let two = genome(&format!("gap-{name}"), &b, command);
+        let before = ask(&one, open, "BRCA1");
+        assert_eq!(before, ask(&two, open, "BRCA1"));
+        assert_eq!(before["assessment"]["gene_status"], "closed");
+    }
+    let g = genome("callability", &b, SHOWN);
+    for (gene, status) in [
+        ("CFTR", "not_read"),
+        ("PMS2", "not_read"),
+        ("BRCA2", "outside_scope"),
+    ] {
+        assert_eq!(
+            ask(&g, both, gene)["assessment"]["gene_status"],
+            status,
+            "{gene}"
+        );
+    }
+    let mut malformed = a.clone();
+    malformed["sections"]["callability"]["data"] = json!({});
+    let missing = genome("bad-callability", &malformed, SHOWN);
+    assert_eq!(
+        ask(&missing, both, "BRCA1")["assessment"]["gene_status"],
+        "not_assessed"
+    );
+    let g = genome("read", &a, SHOWN);
+    assert_eq!(
+        ask(&g, both, "BRCA1")["assessment"]["gene_status"],
+        "assessed"
+    );
+}
+
+#[test]
+fn section_states_for_steps_and_derived_sections_across_tools() {
+    for key in ["clinvar", "acmg_sf", "coverage"] {
+        for (state, expected) in [
+            ("ok", "ready"),
+            ("missing", "ready"),
+            ("failed", "ready"),
+            ("stale", "stale"),
+            ("unreadable", "unreadable"),
+        ] {
+            let mut v = summary(&[], &[]);
+            v["sections"] = json!({(key):{"state":state,"title":"Test section","data":{}}});
+            v.as_object_mut().unwrap().remove("scope");
+            v["not_run"] = json!([]);
+            v["not_assessed"] = json!([]);
+            let g = genome(&format!("state-{key}-{state}"), &v, SHOWN);
+            let s = server(&g, &[]);
+            let status = structured(&s, "og_status", json!({}));
+            let findings = structured(&s, "og_findings", json!({}));
+            assert_eq!(
+                status["samples"][0]["report"]["state"], expected,
+                "{key} {state}"
+            );
+            let a = &findings["assessment"];
+            assert_eq!(a["status"] == "assessed", state == "ok", "{key} {state}");
+            assert_eq!(
+                a["not_run"].to_string().contains("unreadable"),
+                state == "unreadable"
+            );
+        }
+    }
+}
+
+#[test]
+fn unparseable_interval_never_echoes_the_path_or_attests_to_full_scope() {
+    let mut v = summary(&[], &[]);
+    v["scope"] = json!({"intervals":"private-targets.bed"});
+    let g = genome("unknown-intervals", &v, SHOWN);
+    let s = server(&g, &[Kind::Sensitive, Kind::Act]);
+    for method in ["og_status", "og_findings"] {
+        let response = structured(&s, method, json!({}));
+        assert!(!response.to_string().contains("private-targets"));
+        let scope = if method == "og_status" {
+            &response["samples"][0]["report"]["scope"]
+        } else {
+            &response["assessment"]["scope"]
+        };
+        assert_eq!(scope["partial"], true);
+        assert_eq!(scope["unknown"], true);
+        assert_eq!(scope["intervals"], true);
     }
 }

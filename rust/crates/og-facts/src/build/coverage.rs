@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use og_summary::callability::{CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases};
 use pycompat::json::Value;
 
+use super::missing;
 use super::structural::paraphase_counted;
 use super::{
     ACMG_SF, Ctx, get, has_older, int, list, mean_depth, number, obj, old_report, put, s, section,
@@ -10,13 +11,441 @@ use super::{
 };
 use crate::rules::{MAX_TEXT, clean_text, gene_ok};
 use og_summary::collect::group_c::t1k_quality;
+use og_summary::collect::post::{ARRAY_MARK, EXOME_MARK};
 use og_summary::secondary_findings;
+use std::sync::LazyLock;
+
+// Unpadded GRCh38 coordinates, one-based and inclusive. Prefer GENCODE's
+// carrier spans over the sensitive list, as the secondary-findings filter does.
+struct Span {
+    chrom: &'static str,
+    start: u64,
+    end: u64,
+    measured: bool,
+}
+
+static SPANS: LazyLock<HashMap<String, Span>> = LazyLock::new(|| {
+    let mut spans = HashMap::new();
+    for (table, bed) in [
+        (
+            include_str!("../../../../../assets/ownhealth/sensitive_genes.tsv"),
+            false,
+        ),
+        (
+            include_str!("../../../../../assets/carrier_genes.tsv"),
+            false,
+        ),
+        (
+            include_str!("../../../../../assets/acmg_sf_extra_spans.tsv"),
+            false,
+        ),
+        (
+            include_str!("../../../../../assets/callability_genes.tsv"),
+            true,
+        ),
+    ] {
+        for row in table.lines().filter(|r| !r.starts_with('#')) {
+            let mut cells = row.split('\t');
+            let Some(gene) = cells.next() else { continue };
+            if bed {
+                cells.next(); // HGNC ID
+            }
+            let (Some(chrom), Some(start), Some(end)) = (cells.next(), cells.next(), cells.next())
+            else {
+                continue;
+            };
+            let (Ok(start), Ok(end)) = (start.parse::<u64>(), end.parse()) else {
+                continue;
+            };
+            spans.insert(
+                gene.to_ascii_uppercase(),
+                Span {
+                    chrom,
+                    start: start + u64::from(bed),
+                    end,
+                    measured: bed,
+                },
+            );
+        }
+    }
+    spans
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapReason {
+    OutsideScope,
+    PartialScope,
+    UnknownScope,
+    Unreadable(&'static str),
+    NotRead,
+    NotMeasured,
+    Array,
+    Exome,
+    Other,
+}
+
+/// Parsed once per report. Do not resolve BED paths from a saved summary.
+#[derive(Default)]
+pub struct CalledScope {
+    pub autosomes: Option<Vec<String>>,
+    pub chrx: Option<bool>,
+    pub intervals: bool,
+    pub partial: bool,
+    pub unknown: bool,
+    ranges: BTreeMap<String, Vec<(u64, u64)>>,
+    assay: Option<GapReason>,
+}
+
+fn chromosome(name: &str) -> Option<String> {
+    let name = name.strip_prefix("chr").unwrap_or(name);
+    if !matches!(name, "X" | "Y" | "M" | "MT") && !(1..=22).any(|n| n.to_string() == name) {
+        return None;
+    }
+    Some(format!("chr{name}"))
+}
+
+impl CalledScope {
+    pub fn parse(summary: &Value) -> Self {
+        let mut result = Self::default();
+        let scope = get(summary, &["scope"]);
+        let mark = text(summary, &["sections", "clinvar", "partial"])
+            .or_else(|| text(summary, &["scope", "mark"]));
+        result.assay = match mark {
+            Some(ARRAY_MARK) => Some(GapReason::Array),
+            Some(EXOME_MARK) => Some(GapReason::Exome),
+            _ => None,
+        };
+        let manifest = list(summary, &["manifest"]).iter().find_map(|row| {
+            if let Value::Array(cols) = row
+                && let [Value::Str(kind), Value::Str(key), Value::Str(value)] = cols.as_slice()
+                && kind == "run"
+                && key == "intervals"
+                && !value.trim().is_empty()
+            {
+                Some(value.trim())
+            } else {
+                None
+            }
+        });
+        result.partial = mark.is_some()
+            || manifest.is_some()
+            || get(summary, &["scope", "partial"]) == Some(&Value::Bool(true));
+        if result.read(scope, manifest).is_none()
+            || (result.partial
+                && result.assay.is_none()
+                && !result.intervals
+                && result
+                    .autosomes
+                    .as_ref()
+                    .is_none_or(|names| names.len() == 22))
+        {
+            result.unknown = true;
+            result.partial = true;
+        }
+        result
+    }
+
+    fn read(&mut self, scope: Option<&Value>, manifest: Option<&str>) -> Option<()> {
+        let mut intervals = manifest;
+        if let Some(v) = scope {
+            let Value::Object(_) = v else { return None };
+            if let Some(values) = get(v, &["autosomes"]) {
+                let Value::Array(names) = values else {
+                    return None;
+                };
+                let mut autosomes = Vec::new();
+                for name in names {
+                    let Value::Str(name) = name else { return None };
+                    let chrom = chromosome(name)?;
+                    if !chrom.as_bytes()[3].is_ascii_digit() || autosomes.contains(&chrom) {
+                        return None;
+                    }
+                    autosomes.push(chrom);
+                }
+                if let Some(n) = get(v, &["autosomes_covered"])
+                    && n != &Value::Int(autosomes.len() as i128)
+                {
+                    return None;
+                }
+                self.partial |= autosomes.len() < 22;
+                self.autosomes = Some(autosomes);
+            }
+            if let Some(x) = get(v, &["chrx"]) {
+                let Value::Bool(x) = x else { return None };
+                self.chrx = Some(*x);
+            }
+            match get(v, &["intervals"]) {
+                Some(Value::Str(t)) if manifest.is_none_or(|m| m == t.trim()) => {
+                    intervals = Some(t.trim())
+                }
+                None | Some(Value::Null) => {}
+                _ => return None,
+            }
+            if self.autosomes.is_none() && intervals.is_none() {
+                return None;
+            }
+        }
+        if let Some(regions) = intervals {
+            self.partial = true;
+            self.intervals = true;
+            if regions.is_empty() {
+                return None;
+            }
+            for region in regions.split_whitespace() {
+                let (chrom, start, end) = if let Some((chrom, coords)) = region.split_once(':') {
+                    let (a, b) = coords.split_once('-')?;
+                    let pos = |s: &str| {
+                        s.bytes()
+                            .all(|b| b.is_ascii_digit())
+                            .then(|| s.parse::<u64>().ok())
+                            .flatten()
+                    };
+                    let (start, end) = (pos(a)?, pos(b)?);
+                    if start == 0 || start > end {
+                        return None;
+                    }
+                    (chrom, start, end)
+                } else {
+                    (region, 1, u64::MAX)
+                };
+                self.ranges
+                    .entry(chromosome(chrom)?)
+                    .or_default()
+                    .push((start, end));
+            }
+            for ranges in self.ranges.values_mut() {
+                ranges.sort_unstable();
+            }
+        }
+        Some(())
+    }
+
+    fn gap(&self, gene: &str) -> Option<GapReason> {
+        use GapReason::{OutsideScope, PartialScope, UnknownScope};
+        if self.unknown {
+            return Some(UnknownScope);
+        }
+        if self.autosomes.is_none() && !self.intervals {
+            return self.assay;
+        }
+        let Some(span) = SPANS.get(&gene.to_ascii_uppercase()) else {
+            return if self.partial {
+                Some(UnknownScope)
+            } else {
+                self.assay
+            };
+        };
+        match span.chrom {
+            "chrX" if self.chrx == Some(false) => return Some(OutsideScope),
+            "chrX" if self.chrx.is_none() && self.autosomes.is_some() => return Some(UnknownScope),
+            "chrX" | "chrY" | "chrM" => {}
+            name if self
+                .autosomes
+                .as_ref()
+                .is_some_and(|a| !a.iter().any(|s| s == name)) =>
+            {
+                return Some(OutsideScope);
+            }
+            _ => {}
+        }
+        if self.intervals {
+            let mut next = span.start;
+            for &(start, end) in self.ranges.get(span.chrom).into_iter().flatten() {
+                if end < next || start > span.end {
+                    continue;
+                }
+                if start > next {
+                    return Some(PartialScope);
+                }
+                if end >= span.end {
+                    return self.assay;
+                }
+                next = end + 1;
+            }
+            return Some(if next == span.start {
+                OutsideScope
+            } else {
+                PartialScope
+            });
+        }
+        self.assay
+    }
+}
+
+struct Screen<'a> {
+    summary: &'a Value,
+    scope: CalledScope,
+    call: Option<&'a Value>,
+    unread: BTreeMap<String, &'a Value>,
+    unproven: Option<(&'static str, String)>,
+    unreadable: Option<&'static str>,
+}
+
+impl<'a> Screen<'a> {
+    fn new(summary: &'a Value) -> Self {
+        // An exome's genes are judged on the exon table of the same step.
+        let old_exons = has_older(summary, "callability", "_callability_exons.bed.gz");
+        let call = section(summary, "callability")
+            .filter(|c| !old_exons || get(c, &["on_exons"]) != Some(&Value::Bool(true)));
+        let mut unread: BTreeMap<String, &Value> = BTreeMap::new();
+        if let Some(c) = call {
+            for e in list(c, &["not_read"])
+                .iter()
+                .chain(list(c, &["not_read_owned"]))
+            {
+                if let Some(g) = text(e, &["gene"]) {
+                    unread.insert(g.to_ascii_uppercase(), e);
+                }
+            }
+        }
+        // A gene counts as assessed by the ClinVar screen only with evidence
+        // that its reads were there: the callability catalogue ran, and the
+        // genome's mean depth reached its depth floor.
+        let min_depth = call
+            .and_then(|c| number(get(c, &["min_depth"])))
+            .unwrap_or(og_summary::qc::GENE_DEPTH);
+        let depth = mean_depth(summary);
+        let unproven = match (call, depth) {
+            (None, _) if old_exons => Some((
+                "other",
+                "the exon table of gene callability (step 16b) is from an earlier run, so whether this gene was read is not known".to_owned(),
+            )),
+            (None, _) => Some(missing(
+                summary, "callability",
+                "gene callability (step 16b) did not run, so whether this gene was read is not known",
+            )),
+            (Some(c), _) if !matches!(get(c, &["not_read"]), Some(Value::Array(_)))
+                || !matches!(get(c, &["not_read_owned"]), None | Some(Value::Array(_))) =>
+            {
+                Some(("other", "the gene callability lists could not be verified".to_owned()))
+            }
+            (_, None) if has_older(summary, "coverage", ".regions.bed.gz") => Some((
+                "other",
+                "the exome's mean depth (step 16b) rests on a file from an earlier run, so whether this gene was read is not known".to_owned(),
+            )),
+            (_, None) => Some(missing(
+                summary, "coverage",
+                "the coverage step (16) did not report a mean depth, so whether this gene was read is not known",
+            )),
+            (_, Some(d)) if d < min_depth => Some((
+                "low_depth",
+                format!("the genome's mean depth is {d}, below the {min_depth} reads a gene needs"),
+            )),
+            _ => None,
+        };
+        Self {
+            summary,
+            scope: CalledScope::parse(summary),
+            call,
+            unread,
+            unproven,
+            unreadable: ["clinvar", "callability", "coverage"]
+                .into_iter()
+                .find(|key| super::state(summary, key) == super::State::Unreadable),
+        }
+    }
+}
+
+/// The witness has no public constructor. A negative screen needs current
+/// evidence, depth and scope. A specific PGx or HLA call stands on its own.
+mod verdict {
+    use super::*;
+
+    pub struct NegativeWitness(());
+
+    /// Only the checked screen and a verified dedicated call can supply
+    /// this witness. A caller cannot mint one with a bare unit value.
+    ///
+    /// ```compile_fail
+    /// use og_facts::build::GeneAssessment;
+    /// let _ = GeneAssessment::Assessed(());
+    /// ```
+    pub enum GeneAssessment {
+        Closed,
+        Assessed(NegativeWitness),
+        Partial(GapReason),
+        NotAssessed(GapReason),
+    }
+
+    impl GeneAssessment {
+        pub fn word(&self) -> &'static str {
+            match self {
+                Self::Closed => "closed",
+                Self::Assessed(_) => "assessed",
+                Self::Partial(_) => "partial",
+                Self::NotAssessed(_) => "not_assessed",
+            }
+        }
+
+        pub(super) fn screen(evidence: &Screen<'_>, gene: &str) -> Self {
+            use GapReason::*;
+            let summary = evidence.summary;
+            if let Some(key) = evidence.unreadable {
+                return Self::NotAssessed(Unreadable(key));
+            }
+            if section(summary, "clinvar").is_none() {
+                return Self::NotAssessed(NotMeasured);
+            }
+            let scope = evidence.scope.gap(gene);
+            if scope == Some(OutsideScope) {
+                return Self::NotAssessed(OutsideScope);
+            }
+            if evidence.unread.contains_key(gene) {
+                return Self::NotAssessed(NotRead);
+            }
+            if evidence.unproven.is_some() {
+                return Self::NotAssessed(NotMeasured);
+            }
+            if let Some(reason) = scope {
+                return Self::Partial(reason);
+            }
+            Self::Assessed(NegativeWitness(()))
+        }
+
+        pub(super) fn dedicated(gene: &str, row: &Value) -> Self {
+            let called = text(row, &["gene"]) == Some(gene)
+                && (!list(row, &["alleles"]).is_empty()
+                    || matches!(text(row, &["category"]), Some("pgx" | "hla"))
+                    || text(row, &["status"]).is_some_and(|s| !s.is_empty() && s != "not called"));
+            if called {
+                Self::Assessed(NegativeWitness(()))
+            } else {
+                Self::NotAssessed(GapReason::NotMeasured)
+            }
+        }
+    }
+}
+use GeneAssessment::{NotAssessed, Partial};
+pub use verdict::GeneAssessment;
+
+/// For a request already allowed by the reader's visibility policy.
+/// Unlike the v1 mean-depth fallback, a per-gene answer only attests to a
+/// gene measured individually by step 16b.
+pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
+    let screen = Screen::new(summary);
+    let symbol = gene.to_ascii_uppercase();
+    let gene = symbol.as_str();
+    if let Some(c) = screen.call
+        && ["not_on_reference", "no_y_chromosome"]
+            .iter()
+            .flat_map(|key| list(c, &[key]))
+            .any(|v| matches!(v, Value::Str(name) if name.eq_ignore_ascii_case(gene)))
+    {
+        return NotAssessed(GapReason::NotRead);
+    }
+    match GeneAssessment::screen(&screen, gene) {
+        GeneAssessment::Assessed(_) if !SPANS.get(gene).is_some_and(|s| s.measured) => {
+            Partial(GapReason::NotMeasured)
+        }
+        result => result,
+    }
+}
 
 /// One coverage row.
 fn cov(
     id: &str,
     panel: &str,
-    state: &str,
+    state: GeneAssessment,
     reason: Option<&str>,
     fraction: Option<f64>,
     note: Option<String>,
@@ -25,7 +454,7 @@ fn cov(
         ("scope", s("gene")),
         ("id", s(id)),
         ("panel", s(panel)),
-        ("state", s(state)),
+        ("state", s(state.word())),
     ]);
     if let Some(r) = reason {
         put(&mut o, "reason", s(r));
@@ -355,9 +784,9 @@ fn callability_row(
     let current_owner_run =
         !left_out && text(e, &["owner"]).is_some() && status == OwnerStatus::Ran;
     let state = if share.is_some_and(has_callable_bases) || current_owner_run {
-        "partial"
+        Partial(GapReason::NotRead)
     } else {
-        "not_assessed"
+        NotAssessed(GapReason::NotRead)
     };
     let Some(share) = share else {
         let note = if text(e, &["status"]) == Some("not assessed on an exome") {
@@ -479,71 +908,18 @@ fn structural_coverage(ctx: &Ctx<'_>, hide: bool, rows: &mut [Value]) {
 
 /// Every gene of the fixed panels once (ACMG SF, then CPIC, then carrier),
 /// then every catalogue gene the run could not read.
-pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
-    // An exome's genes are judged on the exon table of the same step.
-    let old_exons = has_older(summary, "callability", "_callability_exons.bed.gz");
-    let call = section(summary, "callability")
-        .filter(|c| !old_exons || get(c, &["on_exons"]) != Some(&Value::Bool(true)));
-    let mut unread: BTreeMap<String, &Value> = BTreeMap::new();
-    if let Some(c) = call {
-        for e in list(c, &["not_read"])
-            .iter()
-            .chain(list(c, &["not_read_owned"]))
-        {
-            if let Some(g) = text(e, &["gene"]) {
-                unread.insert(g.to_owned(), e);
-            }
-        }
-    }
+pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
+    let evidence = Screen::new(summary);
+    let call = evidence.call;
+    let unread = &evidence.unread;
     let min_share = call
         .and_then(|c| number(get(c, &["min_share"])))
         .unwrap_or(CALLABLE_SHARE);
     let on_exons = call.is_some_and(|c| matches!(get(c, &["on_exons"]), Some(Value::Bool(true))));
-    let clinvar = section(summary, "clinvar").is_some();
-    // A ClinVar screen of a genotyping array's calls (og-summary marks it)
-    // looked only at the array's preselected sites: a gene it read is
-    // partly assessed, never assessed with no finding.
-    let array = matches!(
-        get(summary, &["sections", "clinvar", "partial"]),
-        Some(Value::Str(m)) if m == og_summary::collect::post::ARRAY_MARK
-    );
     let cpic = section(summary, "cpic");
     let old_report = old_report(summary);
     let hla = section(summary, "hla");
-    // A gene counts as assessed by the ClinVar screen only with evidence
-    // that its reads were there: the callability catalogue ran, and the
-    // genome's mean depth reached its depth floor.
-    let min_depth = call
-        .and_then(|c| number(get(c, &["min_depth"])))
-        .unwrap_or(og_summary::qc::GENE_DEPTH);
     let depth = mean_depth(summary);
-    let unproven: Option<(&str, String)> = match (call, depth) {
-        (None, _) if old_exons => Some((
-            "other",
-            "the exon table of gene callability (step 16b) is from an earlier run, so whether this gene was read is not known"
-                .to_owned(),
-        )),
-        (None, _) => Some((
-            "not_run",
-            "gene callability (step 16b) did not run, so whether this gene was read is not known"
-                .to_owned(),
-        )),
-        (_, None) if has_older(summary, "coverage", ".regions.bed.gz") => Some((
-            "other",
-            "the exome's mean depth (step 16b) rests on a file from an earlier run, so whether this gene was read is not known"
-                .to_owned(),
-        )),
-        (_, None) => Some((
-            "not_run",
-            "the coverage step (16) did not report a mean depth, so whether this gene was read is not known"
-                .to_owned(),
-        )),
-        (_, Some(d)) if d < min_depth => Some((
-            "low_depth",
-            format!("the genome's mean depth is {d}, below the {min_depth} reads a gene needs"),
-        )),
-        _ => None,
-    };
     let scope_note = clinvar_scope_note(summary);
     // Between that floor and og-summary's LOW_DEPTH_WARN a gene keeps its
     // state (the floor is unchanged), but small-variant calls there are less
@@ -571,65 +947,70 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         };
         callability_row(gene, panel, e, status, min_share, on_exons)
     };
-    let screen_row = |gene: &str, panel: &str| -> Value {
-        if !clinvar {
-            return cov(
-                gene,
-                panel,
-                "not_assessed",
-                Some("not_run"),
-                None,
-                Some("the ClinVar screen (step 06) did not run".to_owned()),
-            );
-        }
-        match (unread.get(gene), &unproven) {
-            (Some(e), _) => read_row(gene, panel, e),
-            (None, Some((reason, note))) => cov(
-                gene,
-                panel,
-                "not_assessed",
-                Some(reason),
-                None,
-                Some(note.clone()),
-            ),
-            (None, None) if array => cov(
-                gene,
-                panel,
-                "partial",
-                Some("not_on_array"),
-                None,
-                Some("the sample VCF is a genotyping array's calls: only the array's preselected sites in this gene were typed".to_owned()),
-            ),
-            (None, None) if ctx.panels.callability.contains(gene) => {
-                cov(gene, panel, "assessed", None, None, shallow.clone())
+    let mut outside = 0;
+    let mut screen = |gene: &str, panel: &str| -> Value {
+        use GapReason::*;
+        let verdict = GeneAssessment::screen(&evidence, gene);
+        let mut row = match verdict {
+            NotAssessed(Unreadable(key)) => {
+                let (reason, note) = missing(summary, key, "");
+                cov(gene, panel, verdict, Some(reason), None, Some(note))
             }
-            // Off the catalogue only the mean depth stands for the
-            // gene (og-render's COVERAGE_NOTE says the same).
-            (None, None) => cov(
-                gene,
-                panel,
-                "assessed",
-                None,
-                None,
-                Some(match &shallow {
-                    Some(shallow) => format!("{MEAN_DEPTH_ONLY}; {shallow}"),
-                    None => MEAN_DEPTH_ONLY.to_owned(),
-                }),
-            ),
-        }
-    };
-    let screen = |gene: &str, panel: &str| -> Value {
-        let mut row = screen_row(gene, panel);
-        // A screen limited to part of the genome (an exome's capture)
-        // assessed no gene in full, whatever its depth.
-        if clinvar && let Some(note) = &scope_note {
-            let old = text(&row, &["note"]).map(str::to_owned);
-            if text(&row, &["state"]) == Some("assessed") {
-                put(&mut row, "state", s("partial"));
-                put(&mut row, "reason", s("assay_cannot_detect"));
+            NotAssessed(OutsideScope) => {
+                outside += 1;
+                let note = "outside_scope: the gene is outside the called chromosomes or intervals of the ClinVar screen";
+                cov(gene, panel, verdict, Some("other"), None, Some(note.into()))
             }
-            let note = old.map_or_else(|| note.clone(), |old| format!("{old}; {note}"));
-            put(&mut row, "note", s(&clean_text(&note)));
+            NotAssessed(NotRead) => read_row(gene, panel, evidence.unread[gene]),
+            NotAssessed(_) => {
+                let (reason, note) = if section(summary, "clinvar").is_none() {
+                    missing(
+                        summary,
+                        "clinvar",
+                        "the ClinVar screen (step 06) did not run",
+                    )
+                } else {
+                    evidence.unproven.clone().expect("unproven screen")
+                };
+                cov(gene, panel, verdict, Some(reason), None, Some(note))
+            }
+            Partial(Array) => {
+                let note = "the sample VCF is a genotyping array's calls: only the array's preselected sites in this gene were typed";
+                cov(
+                    gene,
+                    panel,
+                    verdict,
+                    Some("not_on_array"),
+                    None,
+                    Some(note.into()),
+                )
+            }
+            Partial(PartialScope) => {
+                let note = "only part of the gene overlaps the run's called intervals";
+                cov(gene, panel, verdict, Some("other"), None, Some(note.into()))
+            }
+            Partial(UnknownScope) => {
+                let note = "the run's scope could not be verified for this gene";
+                cov(gene, panel, verdict, Some("other"), None, Some(note.into()))
+            }
+            Partial(Exome) | GeneAssessment::Assessed(_) => {
+                let limit = if ctx.panels.callability.contains(gene) {
+                    shallow.clone()
+                } else {
+                    Some(match &shallow {
+                        Some(shallow) => format!("{MEAN_DEPTH_ONLY}; {shallow}"),
+                        None => MEAN_DEPTH_ONLY.to_owned(),
+                    })
+                };
+                let reason = matches!(verdict, Partial(Exome)).then_some("assay_cannot_detect");
+                cov(gene, panel, verdict, reason, None, limit)
+            }
+            GeneAssessment::Closed | Partial(_) => unreachable!("not a screen result"),
+        };
+        if section(summary, "clinvar").is_some()
+            && let Some(note) = &scope_note
+        {
+            add_note(&mut row, note);
         }
         row
     };
@@ -637,28 +1018,40 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     // 36's agreed or probable CYP2D6 call.
     let pgx_row = |gene: &str| -> Value {
         if gene.starts_with("HLA-") {
-            let typed = hla.is_some_and(|h| {
+            let typed = hla.and_then(|h| {
                 list(h, &["loci"])
                     .iter()
-                    .any(|l| text(l, &["gene"]) == Some(gene) && !list(l, &["alleles"]).is_empty())
+                    .find(|l| text(l, &["gene"]) == Some(gene) && !list(l, &["alleles"]).is_empty())
             });
-            if typed {
-                cov(gene, "cpic", "assessed", None, None, None)
-            } else {
+            if let Some(locus) = typed {
                 cov(
                     gene,
                     "cpic",
-                    "not_assessed",
-                    Some("not_run"),
+                    GeneAssessment::dedicated(gene, locus),
                     None,
-                    Some("HLA typing (step 08) did not type this gene".to_owned()),
+                    None,
+                    None,
+                )
+            } else {
+                let (reason, note) = missing(
+                    summary,
+                    "hla",
+                    "HLA typing (step 08) did not type this gene",
+                );
+                cov(
+                    gene,
+                    "cpic",
+                    NotAssessed(GapReason::Other),
+                    Some(reason),
+                    None,
+                    Some(note),
                 )
             }
         } else if let Some(why) = old_report {
             cov(
                 gene,
                 "cpic",
-                "not_assessed",
+                NotAssessed(GapReason::Other),
                 Some("other"),
                 None,
                 Some(why.to_owned()),
@@ -681,16 +1074,23 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 None => cov(
                     gene,
                     "cpic",
-                    "not_assessed",
+                    NotAssessed(GapReason::Other),
                     Some("not_run"),
                     None,
                     Some("PharmCAT does not call this gene".to_owned()),
                 ),
-                Some("not called") if agreed => cov(gene, "cpic", "assessed", None, None, None),
+                Some("not called") if agreed => cov(
+                    gene,
+                    "cpic",
+                    GeneAssessment::dedicated(gene, own.expect("agreed PGx call")),
+                    None,
+                    None,
+                    None,
+                ),
                 Some("not called") if own.is_some() => cov(
                     gene,
                     "cpic",
-                    "partial",
+                    Partial(GapReason::Other),
                     Some("other"),
                     None,
                     Some("a probable call from one caller; PharmCAT made none".to_owned()),
@@ -698,21 +1098,29 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 Some("not called") => cov(
                     gene,
                     "cpic",
-                    "not_assessed",
+                    NotAssessed(GapReason::Other),
                     Some("required_positions_missing"),
                     None,
                     Some("PharmCAT made no call".to_owned()),
                 ),
-                Some(_) => cov(gene, "cpic", "assessed", None, None, None),
+                Some(_) => cov(
+                    gene,
+                    "cpic",
+                    GeneAssessment::dedicated(gene, r.expect("PGx status")),
+                    None,
+                    None,
+                    None,
+                ),
             }
         } else {
+            let (reason, note) = missing(summary, "cpic", "the PGx steps (07, 27) did not run");
             cov(
                 gene,
                 "cpic",
-                "not_assessed",
-                Some("not_run"),
+                NotAssessed(GapReason::Other),
+                Some(reason),
                 None,
-                Some("the PGx steps (07, 27) did not run".to_owned()),
+                Some(note),
             )
         }
     };
@@ -822,16 +1230,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         }
     }
     if call.is_none() {
+        let (reason, note) = missing(
+            summary,
+            "callability",
+            "gene callability (step 16b) did not run, so hard genes the run could not read are not listed",
+        );
         rows.push(obj([
             ("scope", s("panel")),
             ("id", s("callability")),
             ("panel", s("callability")),
             ("state", s("not_assessed")),
-            ("reason", s("not_run")),
-            ("note", s("gene callability (step 16b) did not run, so hard genes the run could not read are not listed")),
+            ("reason", s(reason)),
+            ("note", s(&note)),
         ]));
     }
-    for (gene, e) in &unread {
+    for (gene, e) in unread {
         if seen.insert(gene.clone()) {
             rows.push(read_row(gene, "callability", e));
         }
@@ -860,7 +1273,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 rows.push(cov(
                     gene,
                     "other",
-                    "not_assessed",
+                    NotAssessed(GapReason::Other),
                     Some("other"),
                     None,
                     Some(why.to_owned()),
@@ -886,12 +1299,19 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 Some("low") if cat == "pgx" => cov(
                     gene,
                     "other",
-                    "partial",
+                    Partial(GapReason::Other),
                     Some("other"),
                     None,
                     text(f, &["confidence", "basis"]).map(str::to_owned),
                 ),
-                _ => cov(gene, "other", "assessed", None, None, None),
+                _ => cov(
+                    gene,
+                    "other",
+                    GeneAssessment::dedicated(gene, f),
+                    None,
+                    None,
+                    None,
+                ),
             });
         }
         let Some(r) = rows.iter_mut().find(|r| text(r, &["id"]) == Some(gene)) else {
@@ -948,7 +1368,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 let mut r = cov(
                     id,
                     "other",
-                    "partial",
+                    Partial(GapReason::Other),
                     Some("other"),
                     None,
                     Some(note.clone()),
@@ -992,5 +1412,5 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         };
         put(row, "note", s(&clean_text(&note)));
     }
-    rows
+    (rows, outside)
 }
