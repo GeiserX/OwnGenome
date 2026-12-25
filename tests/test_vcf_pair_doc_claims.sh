@@ -182,6 +182,11 @@ fi
 normalizes() {
   awk '
     /^[[:space:]]*#/ { next }
+    # A line that goes on after a backslash is read as one line.
+    sub(/\\$/, "") { part = part $0; next }
+    { $0 = part $0; part = "" }
+    # An if that ends on its own line opens no block.
+    /^if .*[; ]fi[[:space:]]*$/ { if (/prepare_variant_inputs /) cond = 1; next }
     /^if / { inif = 1; branches = 1; cur = 0; hasElse = 0; covered = 0; calls = 0; next }
     inif && /^(elif |else)/ {
       if (cur) covered++
