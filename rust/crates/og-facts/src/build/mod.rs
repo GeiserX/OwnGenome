@@ -18,7 +18,7 @@ use og_summary::callability::load_summary;
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
-use crate::rules::hex;
+use crate::rules::{clean_text, hex};
 use crate::vrs::{self, Bases};
 use og_summary::secondary_findings;
 
@@ -372,6 +372,32 @@ fn locus(id: &str, why: &str) -> Value {
     ])
 }
 
+/// Lowers a fact of a genotyping-array run to the confidence OwnHealth takes
+/// from assay type `chip`: it refuses the whole file for one fact above it
+/// (its docs/design/genomics.md 2.2, rules 2 and 6, for genome-facts/v1). Its
+/// caps for PGx hold already: an array run has no reads, so `pgx_facts` gives
+/// CYP2D6 `low` and every other gene `medium` at most.
+fn cap_for_chip(fact: &mut Value) {
+    let (cap, why) = match text(fact, &["category"]) {
+        Some("monogenic_pathogenic" | "acmg_sf" | "carrier") => (
+            "unconfirmed",
+            "a genotyping chip is often wrong about rare variants, so a clinical test must confirm the finding",
+        ),
+        Some("hla") if text(fact, &["confidence", "level"]) != Some("unconfirmed") => (
+            "low",
+            "a genotyping chip does not sequence the HLA genes, so a clinical HLA test must confirm the type",
+        ),
+        _ => return,
+    };
+    let basis = text(fact, &["confidence", "basis"]).unwrap_or_default();
+    let basis = s(&clean_text(&format!("{basis}; {why}")));
+    put(
+        fact,
+        "confidence",
+        obj([("level", s(cap)), ("basis", basis)]),
+    );
+}
+
 /// The database versions of the run: the manifest's `data` rows, PharmCAT's
 /// version and data version, and the ACMG SF list.
 /// A run whose input is a genotyping array, as og summary tells one for its
@@ -567,6 +593,11 @@ pub fn build(
     let lpa = lpa_fact(&mut ctx, &summary);
     ctx.limit_older(first, &summary, |_| &["lpa"]);
     let mut cover = coverage(&ctx, &summary);
+    // After the coverage map: a lower confidence does not change which genes
+    // the run read.
+    if chip {
+        ctx.facts.iter_mut().for_each(cap_for_chip);
+    }
     if !apoe {
         cover.push(locus(
             "APOE",
