@@ -65,7 +65,7 @@ The predicted groups are not for transfusion, transplant or pregnancy (anti-D) d
 
 ## Clonal haematopoiesis (Step 49)
 
-When the depth table supplies an assessable share, the report and live results show the share of each gene's assessed bases with enough read support at the stated variant allele fraction (VAF). The assessed bases are the gene's coding bases and splice sites, or only its hotspot codons' bases for a gene that is counted only at its hotspots, such as JAK2. The limit describes read support before the variant caller and its filters. Genes without a read-support limit can still have some assessable bases.
+When the depth table supplies an assessable share, the report and live results show the share of each gene's assessed bases with enough read support at the stated variant allele fraction (VAF). The assessed bases are the gene's coding bases and splice sites, or only its hotspot codons' bases for a gene that is counted only at its hotspots, such as JAK2. A depth table from an older run, without the `hotspot_depth` column, gives the share of every gene, JAK2 included, over its coding bases and splice sites. The limit describes read support before the variant caller and its filters. Genes without a read-support limit can still have some assessable bases.
 
 Read a call as possible clonal haematopoiesis. The call note labels it as non-diagnostic and says when the read counts also fit an inherited heterozygous variant. See [Clonal Haematopoiesis](../49-chip.md) for the limits of the screen.
 
