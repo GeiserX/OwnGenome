@@ -482,6 +482,48 @@ fn a_report_with_no_gene_fails_loud() {
     );
 }
 
+/// The reports read the step by its phenotypes table, so the table comes last:
+/// a run that ends before the recommendations or the comparison are written
+/// leaves no table that looks like a finished result without its warnings.
+#[test]
+fn a_run_that_ends_early_leaves_no_phenotypes_table() {
+    let work = Scratch::new("ends-early");
+    let example = fixture("pharmcat-docs-example.json");
+    for blocked in ["recommendations", "comparison", "nothing"] {
+        let d = work.0.join(blocked);
+        fs::create_dir_all(&d).unwrap();
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        fs::write(p("r.json"), dumps(&example, &Dump::default()).unwrap()).unwrap();
+        fs::write(
+            p("pypgx.tsv"),
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\nCYP2C19\t*1/*1\tNormal Metabolizer\t.\tbam\n",
+        )
+        .unwrap();
+        // A folder in the file's place: the write fails there.
+        match blocked {
+            "recommendations" => fs::create_dir(p("S_cpic_recommendations.txt")).unwrap(),
+            "comparison" => fs::create_dir(p("comparison.tsv")).unwrap(),
+            _ => {}
+        }
+        let rc = og(&[
+            "cpic-report",
+            "--sample",
+            "S",
+            "--report",
+            &p("r.json"),
+            "--outdir",
+            &p(""),
+            "--pypgx",
+            &p("pypgx.tsv"),
+            "--comparison",
+            &p("comparison.tsv"),
+        ]);
+        let done = blocked == "nothing";
+        assert_eq!(rc == 0, done, "{blocked}: exit {rc}");
+        assert_eq!(d.join("S_phenotypes.tsv").exists(), done, "{blocked}");
+    }
+}
+
 // --- 2. PharmCAT's example report and the drug-list fallbacks -----------------------
 
 const UNCLASSIFIED: [&str; 7] = [
