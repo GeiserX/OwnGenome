@@ -1519,15 +1519,22 @@ fn a_summary_of_a_shape_never_written_costs_its_column_only() {
 
 // --- each child's trio status ---------------------------------------------------------------
 
+/// The lines of `status` that are not as wanted. `None` wants an explicit
+/// null: a line without the field reads "not assessed" on the page.
 fn trio_problems(status: &Value, want: &[(&str, &str, Option<bool>, &str)]) -> Vec<String> {
     want.iter()
         .filter_map(|(child, key, assessed, words)| {
             let got = at(status, &[child, key]);
-            let a = match at(got, &["assessed"]) {
-                Value::Bool(b) => Some(*b),
+            let field = match got {
+                Value::Object(line) => line.get("assessed"),
                 _ => None,
             };
-            (a != *assessed || !st(at(got, &["why"])).contains(words))
+            let as_wanted = match field {
+                Some(Value::Bool(b)) => *assessed == Some(*b),
+                Some(Value::Null) => assessed.is_none(),
+                _ => false,
+            };
+            (!as_wanted || !st(at(got, &["why"])).contains(words))
                 .then(|| format!("{child} {key}: {}", show(got)))
         })
         .collect()
