@@ -1476,16 +1476,10 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
             old,
         ));
     }
-    // pypgx's call of each gene PharmCAT and pypgx (step 32) both called
-    // with different diplotypes: PharmCAT's call of it is not confirmed,
-    // unless the summary marks both phenotypes as normal.
-    let pypgx = section(summary, "pypgx")?;
-    let comparison = at(pypgx.as_ref().map_or(empty_obj(), or_obj), "comparison")?;
-    let mut conflicts = Vec::new();
-    for c in walk(at(or_obj(comparison), "conflict_genes")?)? {
-        let both_normal = matches!(at(&c, "both_normal")?, Value::Bool(true));
-        conflicts.push((text(at(&c, "gene")?)?, text(at(&c, "pypgx")?)?, both_normal));
-    }
+    // The genes PharmCAT and pypgx (step 32) both called with different
+    // diplotypes: PharmCAT's call of one is not confirmed, unless both
+    // phenotypes are normal.
+    let conflicts = og_summary::pgx_disagreement::disagreements(summary);
     let cpic = section(summary, "cpic")?;
     for g in walk(at(cpic.as_ref().map_or(empty_obj(), or_obj), "genes")?)? {
         let ph = at(&g, "phenotype")?;
@@ -1498,16 +1492,14 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
         };
         let label = at(&g, "gene")?.clone();
         let name = text(&label)?;
-        let other_call = conflicts.iter().find(|(gene, ..)| *gene == name).map_or(
-            String::new(),
-            |(_, pg, both_normal)| {
-                if *both_normal {
-                    format!(" (pypgx {pg})")
-                } else {
-                    format!(" (pypgx {pg}: not confirmed)")
-                }
+        let other_call = match conflicts.iter().find(|d| d.gene == name) {
+            None => String::new(),
+            Some(d) => match &d.pypgx {
+                Some(pg) if d.both_normal => format!(" (pypgx {pg})"),
+                Some(pg) => format!(" (pypgx {pg}: not confirmed)"),
+                None => " (not confirmed: step 27 compared an earlier pypgx call, which differed; run step 27 again)".to_owned(),
             },
-        );
+        };
         out.push((
             "Medicines".into(),
             label,

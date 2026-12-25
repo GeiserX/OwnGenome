@@ -1157,6 +1157,8 @@ fn push_evidence_unique(target: &mut Vec<Value>, label: &str, value: &str) {
 /// The evidence line of a finding whose section has a file of an earlier run.
 pub const OLDER: &str = og_summary::collect::older::LEAD;
 
+pub use og_summary::collect::older::hide_names as hide_older_names;
+
 /// Adds [`OLDER`] with the files to each finding of such a section, so a
 /// finding read away from its card carries the mark too.
 fn mark_older(summary: &Summary, rows: &mut [Finding]) {

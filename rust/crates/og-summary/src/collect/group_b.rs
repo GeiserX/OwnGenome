@@ -1860,6 +1860,13 @@ mod tests {
         assert!(!marked(normal, "Intermediate Metabolizer", "Normal"));
         assert!(!marked("Poor Metabolizer", normal, "Normal"));
         assert!(!marked("", normal, "Normal"));
+        let note = format!("[{}]", og_pgx::guidance::INDETERMINATE_NOTE);
+        assert!(marked(&format!("{normal} {note}"), normal, "Normal"));
+        assert!(!marked(
+            &format!("Poor Metabolizer {note}"),
+            normal,
+            "Normal"
+        ));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod callability;
 pub mod collect;
 pub mod lpa;
 pub mod mito;
+pub mod pgx_disagreement;
 pub mod prs;
 pub mod publication;
 pub mod qc;

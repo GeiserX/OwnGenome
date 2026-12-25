@@ -409,8 +409,22 @@ pub const PYPGX_NORMAL_UNCONFIRMED: &str = "unconfirmed: pypgx reads a position 
 /// Whether a disagreement leaves both phenotypes normal with no copy-number
 /// change in pypgx's call: the one rule for step 27's NOTE, the export and
 /// the family table. An empty phenotype is not a normal one.
+///
+/// The comparison holds PharmCAT's phenotype as the reports show it. The note
+/// of a phenotype taken from the drug annotations is no part of it.
 pub fn both_normal(pharmcat: &str, pypgx: &str, structural: Option<&str>) -> bool {
-    is_normal(pharmcat) && is_normal(pypgx) && structural.is_none()
+    let note = format!(" [{}]", crate::guidance::INDETERMINATE_NOTE);
+    is_normal(&pharmcat.replace(&note, "")) && is_normal(pypgx) && structural.is_none()
+}
+
+/// How the warning of a gene that both tools called differently starts.
+const DISAGREE: &str = "PharmCAT and pypgx (step 32) disagree on ";
+
+/// The gene of such a warning, as a summary keeps it (without `WARNING:`);
+/// `None` for any other warning.
+pub fn disagreed_gene(warning: &str) -> Option<&str> {
+    let (gene, _) = warning.strip_prefix(DISAGREE)?.split_once(':')?;
+    Some(gene)
 }
 
 /// The line for a gene both tools called with different diplotypes (a
@@ -450,7 +464,7 @@ fn conflict_line(r: &Comparison, guidance: &GuidanceMap, related: &Related) -> S
         format!("PharmCAT's guidance for {}", names.join(", "))
     };
     format!(
-        "  WARNING: PharmCAT and pypgx (step 32) disagree on {gene}: PharmCAT called {pc} ({pc_phen}), pypgx called {pg} ({pg_phen}{structural}). {what} is not confirmed by pypgx: confirm {gene} with a clinical test before acting on it."
+        "  WARNING: {DISAGREE}{gene}: PharmCAT called {pc} ({pc_phen}), pypgx called {pg} ({pg_phen}{structural}). {what} is not confirmed by pypgx: confirm {gene} with a clinical test before acting on it."
     )
 }
 

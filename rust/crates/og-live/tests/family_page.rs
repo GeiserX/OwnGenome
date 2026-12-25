@@ -1175,6 +1175,35 @@ fn a_gene_pharmcat_and_pypgx_disagree_on_reads_as_not_confirmed() {
     }
 }
 
+/// Step 32 alone ran again after step 27: the comparison is gone, step 27's
+/// warning is not. The cell stays "not confirmed" and names no pypgx call.
+#[test]
+fn a_disagreement_of_an_earlier_comparison_stays_in_the_cell() {
+    let mut members = abc();
+    let a = members.get_mut("A").unwrap().as_mut().unwrap();
+    let warning = "PharmCAT and pypgx (step 32) disagree on CYP2C19: PharmCAT called *1/*2 (Intermediate Metabolizer), pypgx called *2/*2 (Poor Metabolizer).";
+    set(
+        a,
+        &["sections", "cpic", "data", "warnings"],
+        j(&format!(r#"["{warning}"]"#)),
+    );
+    set(
+        a,
+        &["sections", "pypgx"],
+        j(r#"{"state": "ok", "data": {"genes_called": 1}}"#),
+    );
+    let sb = side_by_side(&names(&["A", "B", "C"]), &members);
+    assert_eq!(
+        values(&sb, "Medicines", "CYP2C19")[0],
+        "*1/*2 \"Intermediate Metabolizer\" (not confirmed: step 27 compared an earlier pypgx call, which differed; run step 27 again)"
+    );
+    // Control: another gene keeps the plain call.
+    assert_eq!(
+        values(&sb, "Medicines", "CYP2D6")[0],
+        "*1/*4 \"Intermediate Metabolizer\""
+    );
+}
+
 #[test]
 fn a_summary_linking_out_of_its_run_is_never_read() {
     let root = tmp("root");
