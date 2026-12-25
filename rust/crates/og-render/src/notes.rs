@@ -268,7 +268,8 @@ pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most p
     cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known \
     classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), \
     found by Mutect2 without a matched normal; many changes the large CHIP studies count are \
-    left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA \
+    left out. Changes at 35% VAF or more stay outside the CHIP count. Supported hotspots are \
+    listed separately for review because their origin is unresolved. This reads the DNA as blood DNA: saliva or cheek-swab DNA \
     holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. \
     In population studies CHIP also went with a higher risk of coronary heart disease \
     (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does \

@@ -1,0 +1,1 @@
+og vcf csq-rank: excluded 2 at first gnomADg_AF >= 0.01 (MAX_AF column absent). Review population support with --keep all.

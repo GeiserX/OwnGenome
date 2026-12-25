@@ -1,38 +1,45 @@
-chip	report-calls	stdout	the 35% cutoff excludes a call without assigning inherited origin
-chip	report-overlap	stdout	the 35% cutoff excludes a call without assigning inherited origin
-chip	report-table	stdout	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-escape	a-escape.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-escape	a-escape.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-failed	a-failed.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-failed	a-failed.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-full	a-full.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-full	a-full.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-missing	a-missing.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-missing	a-missing.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-no-painting	a-no-painting.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-no-painting	a-no-painting.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-numbers	a-numbers.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-painting	a-painting.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-painting	a-painting.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-partial	a-partial.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-partial	a-partial.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-prs-raw	a-prs-raw.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-prs-raw	a-prs-raw.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-prs-sex	a-prs-sex.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-prs-sex	a-prs-sex.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-since	a-since.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-since	a-since.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-stale	a-stale.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-stale	a-stale.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-unreadable	a-unreadable.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-unreadable	a-unreadable.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-y-calls	a-y-calls.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	a-y-calls	a-y-calls.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	all-history	all-history.txt	the 35% cutoff excludes a call without assigning inherited origin, show the selected VEP transcript and selection rule
-report-render	all-nf	all-nf.html	show the selected VEP transcript and selection rule
-report-render	all-nf	all-nf.txt	show the selected VEP transcript and selection rule
-report-render	all	all.txt	the 35% cutoff excludes a call without assigning inherited origin, show the selected VEP transcript and selection rule
-report-render	c-full	c-full.txt	the 35% cutoff excludes a call without assigning inherited origin
+chip	report-calls	S_chip.tsv	list supported DNMT3A R882H at 48% and 97% for separate review
+chip	report-calls	stdout	the 35% cutoff excludes a call without assigning inherited origin, report high-fraction codon hotspots separately from other rows
+chip	report-overlap	S_chip.tsv	list supported DNMT3A R882H at 48% and 97% for separate review
+chip	report-overlap	stdout	the 35% cutoff excludes a call without assigning inherited origin, report high-fraction codon hotspots separately from other rows
+chip	report-table	S_chip.tsv	list supported DNMT3A R882H at 48% and 97% for separate review
+chip	report-table	stdout	the 35% cutoff excludes a call without assigning inherited origin, report high-fraction codon hotspots separately from other rows
+report-render	a-escape	a-escape.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-escape	a-escape.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-failed	a-failed.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-failed	a-failed.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-full	a-full.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-full	a-full.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-missing	a-missing.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-missing	a-missing.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-no-painting	a-no-painting.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-no-painting	a-no-painting.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-numbers	a-numbers.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-painting	a-painting.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-painting	a-painting.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-partial	a-partial.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-partial	a-partial.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-prs-raw	a-prs-raw.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-prs-raw	a-prs-raw.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-prs-sex	a-prs-sex.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-prs-sex	a-prs-sex.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-since	a-since.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-since	a-since.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-stale	a-stale.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-stale	a-stale.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-unreadable	a-unreadable.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-unreadable	a-unreadable.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-y-calls	a-y-calls.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	a-y-calls	a-y-calls.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	all	all.txt	the 35% cutoff excludes a call without assigning inherited origin, show the selected VEP transcript and selection rule, explain the separate high-fraction hotspot review list
+report-render	all-history	all-history.txt	the 35% cutoff excludes a call without assigning inherited origin, show the selected VEP transcript and selection rule, explain the separate high-fraction hotspot review list
+report-render	all-nf	all-nf.html	show the selected VEP transcript and selection rule, explain the separate high-fraction hotspot review list
+report-render	all-nf	all-nf.txt	show the selected VEP transcript and selection rule, explain the separate high-fraction hotspot review list
+report-render	c-float--inf	c-float--inf.txt	explain the separate high-fraction hotspot review list
+report-render	c-float-inf	c-float-inf.txt	explain the separate high-fraction hotspot review list
+report-render	c-full	c-full.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	c-nf	c-nf.html	explain the separate high-fraction hotspot review list
+report-render	c-nf	c-nf.txt	explain the separate high-fraction hotspot review list
 report-render	cb-full	cb-full.html	show the selected VEP transcript and selection rule
 report-render	cb-full	cb-full.txt	show the selected VEP transcript and selection rule
 report-render	cb-nf	cb-nf.html	show the selected VEP transcript and selection rule
@@ -61,14 +68,24 @@ report-render	m-clinvar-many	m-clinvar-many.html	show the selected VEP transcrip
 report-render	m-clinvar-many	m-clinvar-many.txt	show the selected VEP transcript and selection rule
 report-render	m-clinvar-none	m-clinvar-none.html	show the selected VEP transcript and selection rule
 report-render	m-clinvar-none	m-clinvar-none.txt	show the selected VEP transcript and selection rule
-report-render	m-couple-empty	m-couple-empty.html	show the selected VEP transcript and selection rule
-report-render	m-couple-empty	m-couple-empty.txt	show the selected VEP transcript and selection rule
 report-render	m-couple	m-couple.html	show the selected VEP transcript and selection rule
 report-render	m-couple	m-couple.txt	show the selected VEP transcript and selection rule
+report-render	m-couple-empty	m-couple-empty.html	show the selected VEP transcript and selection rule
+report-render	m-couple-empty	m-couple-empty.txt	show the selected VEP transcript and selection rule
 report-render	m-cpsr-none	m-cpsr-none.html	show the selected VEP transcript and selection rule
 report-render	m-cpsr-none	m-cpsr-none.txt	show the selected VEP transcript and selection rule
 report-render	m-cpsr-noown	m-cpsr-noown.html	show the selected VEP transcript and selection rule
 report-render	m-cpsr-noown	m-cpsr-noown.txt	show the selected VEP transcript and selection rule
+report-render	m-optin-empty	m-optin-empty.html	explain the separate high-fraction hotspot review list
+report-render	m-optin-empty	m-optin-empty.txt	explain the separate high-fraction hotspot review list
+report-render	m-optin-ok	m-optin-ok.html	explain the separate high-fraction hotspot review list
+report-render	m-optin-ok	m-optin-ok.txt	explain the separate high-fraction hotspot review list
+report-render	m-optin-partial	m-optin-partial.html	explain the separate high-fraction hotspot review list
+report-render	m-optin-partial	m-optin-partial.txt	explain the separate high-fraction hotspot review list
+report-render	m-optin-since	m-optin-since.html	explain the separate high-fraction hotspot review list
+report-render	m-optin-since	m-optin-since.txt	explain the separate high-fraction hotspot review list
+report-render	m-optin-stale	m-optin-stale.html	explain the separate high-fraction hotspot review list
+report-render	m-optin-stale	m-optin-stale.txt	explain the separate high-fraction hotspot review list
 report-render	m-sf-notes	m-sf-notes.html	show the selected VEP transcript and selection rule
 report-render	m-sf-notes	m-sf-notes.txt	show the selected VEP transcript and selection rule
 report-render	m-since-clinical	m-since-clinical.html	show the selected VEP transcript and selection rule
@@ -77,41 +94,43 @@ report-render	m-slivar-phase	m-slivar-phase.html	show the selected VEP transcrip
 report-render	m-slivar-phase	m-slivar-phase.txt	show the selected VEP transcript and selection rule
 report-render	m-slivar-unphased	m-slivar-unphased.html	show the selected VEP transcript and selection rule
 report-render	m-slivar-unphased	m-slivar-unphased.txt	show the selected VEP transcript and selection rule
-report-render	s-consumer-reasons	s-consumer-reasons.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-consumer-reasons	s-consumer-reasons.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-consumer-stale	s-consumer-stale.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-consumer-stale	s-consumer-stale.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-chrx	s-sexloss-chrx.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-detected	s-sexloss-detected.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-detected	s-sexloss-detected.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-failed	s-sexloss-failed.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-failed	s-sexloss-failed.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-odd	s-sexloss-odd.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sexloss-odd	s-sexloss-odd.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sv-mixed	s-sv-mixed.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sv-mixed	s-sv-mixed.txt	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sv-stale	s-sv-stale.html	the 35% cutoff excludes a call without assigning inherited origin
-report-render	s-sv-stale	s-sv-stale.txt	the 35% cutoff excludes a call without assigning inherited origin
-summary-collect	all-history	all-history.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	all-nf	all-nf.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	all	all.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-full	cb-full.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-nf	cb-nf.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-notgz	cb-notgz.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-quoted-interval	cb-quoted-interval.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-quoted-smn	cb-quoted-smn.json	retain each HIGH-impact gene’s selected transcript ID
-summary-collect	cb-unicode-contig	cb-unicode-contig.json	retain each HIGH-impact gene’s selected transcript ID
+report-render	s-consumer-reasons	s-consumer-reasons.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-consumer-reasons	s-consumer-reasons.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-consumer-stale	s-consumer-stale.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-consumer-stale	s-consumer-stale.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-detected	s-sexloss-detected.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-detected	s-sexloss-detected.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-failed	s-sexloss-failed.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-failed	s-sexloss-failed.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-odd	s-sexloss-odd.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sexloss-odd	s-sexloss-odd.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sv-mixed	s-sv-mixed.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sv-mixed	s-sv-mixed.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sv-stale	s-sv-stale.html	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+report-render	s-sv-stale	s-sv-stale.txt	the 35% cutoff excludes a call without assigning inherited origin, explain the separate high-fraction hotspot review list
+summary-collect	all	all.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	all-history	all-history.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	all-nf	all-nf.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-full	cb-full.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-nf	cb-nf.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-notgz	cb-notgz.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	retain each HIGH-impact gene's selected transcript ID
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	retain each HIGH-impact gene's selected transcript ID
+vcf-csq-rank	edge	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor
 vcf-csq-rank	edge-floors	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor
 vcf-csq-rank	edge-floors	stderr	summarize the MAX_AF population evidence behind common exclusions
-vcf-csq-rank	edge	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor
 vcf-csq-rank	gnomad	out.vcf	record the selected transcript ID on Plus-aware VEP input, judge fractional GQ against the call floor, store the synthetic VCF by canonical checksum to preserve empty trailing fields
-vcf-csq-rank	hg002-vep-floors	out.vcf	record the selected transcript ID on Plus-aware VEP input
+vcf-csq-rank	gnomad	stderr	count common exclusions by the first triggering global gnomAD field
+vcf-csq-rank	headers	stderr	count the two gnomADg_AF exclusions across repeated VCF headers
 vcf-csq-rank	hg002-vep	out.vcf	record the selected transcript ID on Plus-aware VEP input
+vcf-csq-rank	hg002-vep-floors	out.vcf	record the selected transcript ID on Plus-aware VEP input
 vcf-csq-rank	synthetic-500k	out.vcf	record the selected transcript ID on Plus-aware VEP input
 vcf-csq-rank	unit-records-noncommon	stderr	summarize the MAX_AF population evidence behind common exclusions

@@ -300,7 +300,7 @@ pub fn call_check(
     Option<String>,
 ) {
     let f = format_map(fmt, sample);
-    // A fractional GQ is judged too ([`text::gq`]), as in the ClinVar hits.
+    // Use the ranker's Float GQ parser, then floor for this integer threshold.
     let gq = f
         .get("GQ")
         .and_then(|v| og_vcf::rank::genotype_quality(v.as_bytes()))

@@ -449,8 +449,11 @@ fn germline_exclusion_filter_and_read_support() {
         dp,
         ..r882()
     };
-    assert_eq!(status(&with("20,19", "0.48", "39")), "likely_germline");
-    assert_eq!(status(&with("1,35", "0.97", "36")), "likely_germline");
+    assert_eq!(
+        status(&with("20,19", "0.48", "39")),
+        "high_fraction_hotspot"
+    );
+    assert_eq!(status(&with("1,35", "0.97", "36")), "high_fraction_hotspot");
     assert_eq!(status(&with("25,13", "0.34", "38")), "chip");
     assert_eq!(
         status(&Call {

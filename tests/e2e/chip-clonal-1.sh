@@ -15,7 +15,7 @@
 #     is a possible finding, not a diagnosis, and whose reads (a fifth of about
 #     60) do not fit an inherited variant. The reads as they are are the
 #     negative control of that check;
-#   - planted in every second read: likely_germline, not chip;
+#   - planted in every second read: high_fraction_hotspot, outside the CHIP count;
 #   - both reports show the section and the planted call;
 #   - the Nextflow CHIP_* processes on the planted reads merged into step 02's BAM
 #     write the bash step's two tables for the same BAM.
@@ -112,8 +112,8 @@ check "its VAF is near 20% (${vaf:-none})" awk -v v="${vaf:-0}" 'BEGIN {exit !(v
 check "its note says a possible finding, not a diagnosis ($(note "$P" "$R882"))" \
   has '^possible clonal haematopoiesis \(not a diagnosis\): hotspot R882' "$(note "$P" "$R882")"
 check "a fifth of about 60 reads does not fit an inherited variant" lacks 'fit an inherited' "$(note "$P" "$R882")"
-check_eq "planted at a half: likely_germline, not chip" "$(row "$H" "$R882" | cut -d, -f1)" likely_germline
-check_eq "and the germline-looking call is not counted" \
+check_eq "planted at a half: a hotspot for review" "$(row "$H" "$R882" | cut -d, -f1)" high_fraction_hotspot
+check_eq "and the high-fraction hotspot is not counted" \
   "$(awk -F'\t' '$13 == "chip" && $3 == p' p="$R882" "${G}/${H}/chip/${H}_chip.tsv" 2>/dev/null | wc -l | tr -d ' ')" 0
 
 # --- the reports ----------------------------------------------------------------------
@@ -122,6 +122,11 @@ check "the text report has the CHIP section with R882H" has 'DNMT3A R882H: VAF 0
 check "and the read-support limit" has 'Read-support limit: at a VAF of about [0-9]+%' "$(cat "${T}/P.txt" 2>/dev/null)"
 check "and the assessable share" has "Share of each gene's assessed bases .* assessable at the stated VAF: .*DNMT3A [0-9]+%" "$(cat "${T}/P.txt" 2>/dev/null)"
 check "the HTML report has the CHIP card" has 'Clonal Haematopoiesis \(CHIP\)</h2>' "$(cat "${T}/P.html" 2>/dev/null)"
+"${REPO}/bin/og" report render --assets "${REPO}/assets" --sample "$H" --sample-dir "${G}/${H}" -o "${T}/H.txt" -o "${T}/H.html" >/dev/null
+for report in "${T}/H.txt" "${T}/H.html"; do
+  check "the high-fraction report names R882H for review" has 'DNMT3A R882H: VAF 0\.[0-9]+.*origin unresolved' "$(cat "$report" 2>/dev/null)"
+  check "the high-fraction report qualifies the CHIP result" lacks 'No CHIP call\.' "$(cat "$report" 2>/dev/null)"
+done
 "${REPO}/bin/og" report render --assets "${REPO}/assets" --sample "$U" --sample-dir "${G}/${U}" -o "${T}/U.txt" >/dev/null
 check "control: the unplanted report says no CHIP call" has 'No CHIP call\.' "$(cat "${T}/U.txt" 2>/dev/null)"
 
