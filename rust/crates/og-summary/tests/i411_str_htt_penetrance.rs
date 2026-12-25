@@ -376,14 +376,16 @@ fn sca8_does_not_grade_a_named_extra_catalog_spoof() {
         .replace("chr13\t70139353", "chr13\t70000000")
         .replace("END=70139383", "END=70000030");
     let ctg = sca8_record("ATXN8OS", "15/20", "15-15/20-20", "normal");
-    let sec = section_with_catalog(
-        "extra-sca8",
-        &format!("{extra}{ctg}"),
-        Some(ASSETS),
-        None,
-        Some(catalog),
-    );
-    let ls = named_loci(&sec);
+    let spoofed = |tag: &str, extra: &str, ctg: &str| {
+        named_loci(&section_with_catalog(
+            tag,
+            &format!("{extra}{ctg}"),
+            Some(ASSETS),
+            None,
+            Some(catalog),
+        ))
+    };
+    let ls = spoofed("extra-sca8", &extra, &ctg);
     let cta = locus(&ls, "ATXN8OS_CTA");
     let ctg = locus(&ls, "ATXN8OS");
     assert_eq!(text(at(cta, &["not_graded"])), "Extra count-only locus");
@@ -391,6 +393,45 @@ fn sca8_does_not_grade_a_named_extra_catalog_spoof() {
     assert_eq!(text(at(ctg, &["repeat_count"])), "15/20");
     assert_eq!(text(at(ctg, &["clinical_status"])), "not_graded");
     assert!(text(at(ctg, &["clinical_note"])).contains("against the GRCh38 catalog"));
+
+    // 40 repeats elsewhere and 20 here are not one SCA8 size of 60. A CTG
+    // tract that reaches 54 by itself, by its count or its interval, does not
+    // need the other one.
+    let large = extra.replace("10/10", "40/40").replace("10-10", "40-40");
+    for (tag, cn, ci, may_act) in [
+        ("spoof-sum-sca8", "15/20", "15-15/20-20", false),
+        ("spoof-53-sca8", "15/53", "15-15/53-53", false),
+        ("spoof-54-sca8", "15/54", "15-15/54-54", true),
+        ("spoof-interval-sca8", "15/20", "15-15/20-54", true),
+    ] {
+        let ls = spoofed(tag, &large, &sca8_record("ATXN8OS", cn, ci, "normal"));
+        assert_eq!(
+            text(at(locus(&ls, "ATXN8OS_CTA"), &["repeat_count"])),
+            "40/40",
+            "{tag}"
+        );
+        let row = locus(&ls, "ATXN8OS");
+        assert_eq!(text(at(row, &["repeat_count"])), cn, "{tag}");
+        assert_eq!(text(at(row, &["clinical_status"])), "not_graded", "{tag}");
+        assert!(
+            text(at(row, &["clinical_note"])).contains("against the GRCh38 catalog"),
+            "{tag}"
+        );
+        assert_eq!(
+            matches!(get(row, "clinical_may_act"), Some(Value::Bool(true))),
+            may_act,
+            "{tag}"
+        );
+    }
+
+    // The same sizes in the two SCA8 tracts themselves are one size.
+    let cta = sca8_record("ATXN8OS_CTA", "40/40", "40-40/40-40", ".");
+    let ctg = sca8_record("ATXN8OS", "15/20", "15-15/20-20", "normal");
+    let ls = loci("verified-sum-sca8", &format!("{cta}{ctg}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    assert!(text(at(row, &["clinical_note"])).contains("55/60"));
+    assert_eq!(get(row, "clinical_may_act"), Some(&Value::Bool(true)));
 }
 
 #[test]

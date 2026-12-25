@@ -89,10 +89,12 @@ fn reaching_finding(l: &Value) -> Result<Finding, og_render::model::Malformed> {
     let locus = val(l, "locus");
     let name = text(locus);
     let count = repeats::count(l)?;
-    let filter = if repeats::failed_filter(l)?.is_some() {
-        " ExpansionHunter did not pass this call, so the size is not reliable."
-    } else {
-        ""
+    let filter = match repeats::failed_filter(l)?.as_deref() {
+        Some(".") => {
+            " Its filter status is unavailable (FILTER .: no filter was applied to the call), so the size is not reliable."
+        }
+        Some(_) => " ExpansionHunter did not pass this call, so the size is not reliable.",
+        None => "",
     };
     let mut finding = Finding::new(
         Level::Review,
@@ -2245,6 +2247,43 @@ mod tests {
             "{}",
             dot[0].text
         );
+    }
+
+    /// A call without a grade whose interval reaches the disease range says
+    /// what its filter says: nothing when it passed, that it did not pass, or
+    /// that no filter was applied. It is a review closed with act results each time.
+    #[test]
+    fn a_size_to_confirm_names_the_state_of_its_filter() {
+        const NOT_PASSED: &str = "ExpansionHunter did not pass this call";
+        const NO_FILTER: &str =
+            "Its filter status is unavailable (FILTER .: no filter was applied to the call)";
+        for (filter, says) in [
+            ("", None),
+            (r#", "filter": "LowDepth""#, Some(NOT_PASSED)),
+            (r#", "filter": ".""#, Some(NO_FILTER)),
+        ] {
+            let found = findings_of(&parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "DMPK",
+                    "repeat_count": "5/33", "status": "normal,normal",
+                    "normal_max": "34", "pathologic_min": "50", "ci": "5-5/21-54",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                    "clinical_may_act": true{filter}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            )));
+            assert_eq!(found.len(), 1, "{filter}");
+            assert_eq!(found[0].title, "DMPK repeat size to confirm");
+            assert_eq!(found[0].level, Level::Review, "{filter}");
+            assert!(found[0].closes_with_act(), "{filter}");
+            for text in [NOT_PASSED, NO_FILTER] {
+                assert_eq!(
+                    found[0].text.contains(text),
+                    says == Some(text),
+                    "{filter}: {}",
+                    found[0].text
+                );
+            }
+        }
     }
 
     /// A normal-range call ExpansionHunter did not pass gives no finding,

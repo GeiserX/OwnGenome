@@ -64,7 +64,7 @@
 #   DeepVariantWGS for verified WGS gVCFs. The model of this sample cannot tell what the other members used.
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
 #   failed (logs/run_status.tsv). Results are copied from work/. Only the aligned BAM and CRAM are published by hard link,
-#   when work/ and GENOME_DIR share a filesystem, you passed no -w, -c, --publish_dir_mode or --publish_bam_mode, and
+#   when work/ and GENOME_DIR share a filesystem, you passed no -w, -c, -params-file, --publish_dir_mode or --publish_bam_mode, and
 #   you run as root or Linux's fs.protected_hardlinks is 0. Every
 #   published file is yours (tasks run as you; CNVPYTOR and MITO_VARIANTS, which run as root, give their work files back), but this
 #   condition is kept as it was.
@@ -983,8 +983,9 @@ else rm -f "$EXC"; fi
 # the condition from when tasks ran as root is kept as it was: root or protected_hardlinks 0, and a probe link from
 # work/ to GENOME_DIR that works.
 # The probe only sees the default work/: with -w, -work-dir, NXF_WORK, or a -c/-config that may set workDir, keep the copy.
+# A -params-file may set either publish mode, and Nextflow puts a -- option above it: with one, add nothing.
 if [[ " $* " != *" --publish_dir_mode"* && " $* " != *" --publish_bam_mode"* && " $* " != *" -w "* && " $* " != *" -work-dir"* && " $* " != *" -c "* \
-   && " $* " != *" -config "* ]] && [ -z "${NXF_WORK:-}" ] \
+   && " $* " != *" -config "* && " $* " != *" -params-file "* ]] && [ -z "${NXF_WORK:-}" ] \
    && { [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; }; then
   LP="${S}/nextflow/work/.pgp-link-probe.$$"
   mkdir -p "${S}/nextflow/work" && : > "$LP" && ln "$LP" "${S}/.pgp-link-probe.$$" 2>/dev/null && ln "$LP" "${G}/.pgp-link-probe.$$" 2>/dev/null \
