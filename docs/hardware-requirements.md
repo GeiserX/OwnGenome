@@ -27,7 +27,8 @@ Everything you need to know about disk space, RAM, CPU, and runtime before start
 | PharmCAT report | 1-5 MB | Step 7 | Keep |
 | ExpansionHunter output | <1 MB | Step 9 | Keep |
 | TelomereHunter output | 50-200 MB | Step 10 | Keep |
-| VEP annotated VCF (`.vcf.gz`) | less than its 2-5 GB uncompressed size (the bgzipped size is not measured here) | Step 13 | Keep (comprehensive annotation) |
+| VEP annotated VCF (`.vcf.gz`) | less than its ~20 GiB uncompressed PASS size (the bgzipped size is not measured here) | Step 13 | Keep (comprehensive annotation) |
+| vcfanno annotated VCF (`_vcfanno.vcf`, in `work/` when step 30 runs) | ~20 GiB uncompressed (19.6-20.3 GiB measured per genome; piping through `bgzip` needs a pinned `vcfanno` image carrying `bgzip`, as the current image ships only `vcfanno`) | Step 30 | After a good run (`work/`) |
 | CPSR report + data | 50-200 MB | Step 17 | Keep |
 | CNVpytor .pytor file + calls | 5-15 GB | Step 18 | .pytor file can be deleted |
 | Delly BCF + VCF | 5-20 MB | Step 19 | Keep VCF, delete BCF |
@@ -132,7 +133,7 @@ Every step runs in a Docker container with a hard `--memory` limit. The two entr
 | 13 (VEP) | `THREADS` (8) / 2 GB per thread, at least 8 GB | 8 / 16 GB |
 | 17 (CPSR) | 4 / 16 GB | 4 / 16 GB (CPSR needs 16 GB) |
 | 18 (CNVpytor) | 4 / 8 GB | 4 / 8 GB |
-| 19 (Delly) | 4 / 8 GB | 4 / 8 GB |
+| 19 (Delly) | 4 / 8 GB | 1 / 8 GB |
 | 25 (PRS): scoring files written as pgsc_calc reads them | no limit | `PRS_PREPARE` 1 / 2 GB |
 | 25 (PRS): score positions genotyped from the gVCF | 2 / 8 GB | `PRS_SCORE_SITES` 2 / 4 GB |
 | 25 (PRS): pgsc_calc, each of its tasks | `PGSC_MAX_MEMORY` (three quarters of the RAM) | `PRS` 4 / 24 GB, given to pgsc_calc as `--max_memory` |

@@ -17,7 +17,7 @@
                     (--write-index), so no second pass reads the BAM.
                     Then the read count, the rule of step 02
                     (scripts/lib/common.sh, read_count_check): the BAM's
-                    primary records (samtools view -c -F 0x900) must equal
+                    primary records (counted with one samtools flagstat pass) must equal
                     the FASTQ records of R1 plus R2, counted while minimap2
                     reads them, because minimap2 writes every read once,
                     mapped or not. A difference fails the task (exit 1, not
@@ -172,11 +172,24 @@ process ALIGN_MINIMAP2 {
     n1=\$(cat r1.count)
     n2=\$(cat r2.count)
     reads_in=\$((n1 + n2))
-    primary=\$(samtools view -c -F 0x900 -@ ${task.cpus} ${meta.id}_sorted.bam)
+    # One samtools flagstat pass gives both primary records (-F 0x900) and
+    # paired primary records ("paired in sequencing", QC-pass + QC-fail);
+    # their difference is unpaired primary records (-F 0x901).
+    flagstat_counts=\$(samtools flagstat -@ ${task.cpus} ${meta.id}_sorted.bam | awk '
+        /^[0-9]+ \\+ [0-9]+ primary\$/ { p = \$1 + \$3; has_p = 1 }
+        /^[0-9]+ \\+ [0-9]+ paired in sequencing\$/ { q = \$1 + \$3; has_q = 1 }
+        END {
+            if (!has_p || !has_q) {
+                print "ERROR: unexpected samtools flagstat output" > "/dev/stderr"
+                exit 1
+            }
+            printf "%.0f %.0f\\n", p, q
+        }')
+    read -r primary paired <<< "\$flagstat_counts"
     # minimap2 pairs an R1 record with the R2 record beside it only when
     # their names match and writes both as single reads otherwise, so the
     # count still agrees: every primary record must carry the paired flag.
-    unpaired=\$(samtools view -c -F 0x901 -@ ${task.cpus} ${meta.id}_sorted.bam)
+    unpaired=\$((primary - paired))
     missing=\$((reads_in - primary))
     src="${fastq_1} \$n1 records + ${fastq_2} \$n2 records"
     verdict=ok

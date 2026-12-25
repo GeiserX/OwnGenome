@@ -67,7 +67,7 @@ test -s "${OUT%.bam}.tmp.bam.bai"
 # plus R2. The script counts the FASTQ while minimap2 reads it.
 IN=$(( $(gzip -cd ${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R1.fastq.gz \
          ${GENOME_DIR}/${SAMPLE}/fastq/${SAMPLE}_R2.fastq.gz | wc -l) / 4 ))
-PRIMARY=$(samtools view -c -F 0x900 "${OUT%.bam}.tmp.bam")
+PRIMARY=$(samtools flagstat "${OUT%.bam}.tmp.bam" | awk '/^[0-9]+ \+ [0-9]+ primary$/ { print $1 + $3 }')
 [ "$PRIMARY" -eq "$IN" ] || { echo "the BAM lost $((IN - PRIMARY)) reads"; exit 1; }
 
 # Step 5: Rename into place. markdup finishes the index just before the
@@ -83,11 +83,11 @@ The script writes the BAM and the index under temporary names, both in the one p
 ## Read count
 minimap2 and bwa-mem2 write every read they are given once, mapped or not, and `samtools fixmate`, `sort` and `markdup` drop none. So the finished BAM holds exactly as many primary records as R1 and R2 together hold FASTQ records. The unit is reads, not pairs: both reads of a pair count, which is also what fastp's `summary.after_filtering.total_reads` counts.
 
-Steps 02 and 02a count the records of the two FASTQ files they align, with one `gzip` per file running beside the aligner, and count the BAM's primary records with `samtools view -c -F 0x900` once markdup is done. That second count reads the whole BAM once more. When the two differ, the step exits 1, keeps no new BAM, and leaves an earlier BAM in place. The message says how many reads are missing and how many records each FASTQ had. The Nextflow task `ALIGN_MINIMAP2` applies the same rule and fails, without a retry.
+Steps 02 and 02a count the records of the two FASTQ files they align, with one `gzip` per file running beside the aligner, and count the BAM's primary records once markdup is done (step 02 and `ALIGN_MINIMAP2` in one `samtools flagstat` pass summing QC-pass and QC-fail; step 02a with `samtools view -c -F 0x900`). That second count reads the whole BAM once more. When the two differ, the step exits 1, keeps no new BAM, and leaves an earlier BAM in place. The message says how many reads are missing and how many records each FASTQ had. The Nextflow task `ALIGN_MINIMAP2` applies the same rule and fails, without a retry.
 
 Both counts go to `qc/<sample>_read_count.tsv` (step 02a: `qc/<sample>_bwamem2_read_count.tsv`), a key/value table with `input_reads`, `input_source`, `primary_records`, `missing_reads` and `read_count_check` (`ok` or `mismatch`). The Nextflow pipeline publishes the same table under `<outdir>/<sample>/qc/`. The text report (`generate-report.sh`) and the HTML report of step 24 show the two counts in their quality-control block, and the missing reads in red. The pipeline's own `HTML_REPORT` task does not get the table yet, so the Nextflow HTML report leaves the counts out.
 
-A count that agrees does not prove the pairs: minimap2 pairs an R1 record with the R2 record beside it only when their names match, and writes both as single reads otherwise. Step 02 and `ALIGN_MINIMAP2` also count the primary records without the paired flag (`samtools view -c -F 0x901`). Above 0, R2 is not in the order of R1 or holds other reads, and the step stops the same way (or warns under `READ_COUNT_CHECK=warn`). The count goes to the log, not to the table. Step 02a needs no such count: bwa-mem2 stops on a pair whose names differ.
+A count that agrees does not prove the pairs: minimap2 pairs an R1 record with the R2 record beside it only when their names match, and writes both as single reads otherwise. Step 02 and `ALIGN_MINIMAP2` also check the primary records without the paired flag from the same `samtools flagstat` pass (`primary` minus `paired in sequencing`, QC-pass plus QC-fail, equivalent to `samtools view -c -F 0x901`). Above 0, R2 is not in the order of R1 or holds other reads, and the step stops the same way (or warns under `READ_COUNT_CHECK=warn`). The count goes to the log, not to the table. Step 02a needs no such count: bwa-mem2 stops on a pair whose names differ.
 
 One way to lose reads without an error: when R1 and R2 hold different numbers of records, minimap2 and bwa-mem2 stop at the end of the shorter file with only a warning. The e2e case `align-read-count-gate-1` cuts R2 of a 20,000-pair slice to 12,000 records: minimap2 writes 24,000 records of the 32,000 reads, and step 02 and `ALIGN_MINIMAP2` stop. fastp does the same and writes a trimmed pair of equal length, so on the default trimmed path step 01b and the `FASTP` task compare the records of the raw R1 and R2 first and stop when they differ ([fastp](01b-fastp-qc.md#notes)).
 
