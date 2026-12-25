@@ -63,10 +63,14 @@ fn default(v: &Value, key: &str, fallback: &str) -> String {
 
 pub(crate) fn data<'a>(summary: &'a Summary, section: &'a str) -> &'a Value {
     let part = summary.section(section);
-    if part.state.ran() && matches!(part.data, Value::Object(_)) {
-        part.data
-    } else {
-        &Value::Null
+    match part.state {
+        State::Ok | State::Stale if matches!(part.data, Value::Object(_)) => part.data,
+        State::Ok
+        | State::Stale
+        | State::Failed
+        | State::Missing
+        | State::Unreadable
+        | State::Other => &Value::Null,
     }
 }
 
@@ -330,7 +334,15 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         if step != s("?") && !steps.contains(&step) {
             steps.push(step);
         }
-        if sec.older || matches!(sec.state, State::Failed | State::Unreadable | State::Stale) {
+        let warn = match sec.state {
+            State::Unreadable | State::Other => {
+                flagged = true;
+                true
+            }
+            State::Failed | State::Stale => true,
+            State::Missing | State::Ok => sec.older,
+        };
+        if warn {
             state_notes.push(format!(
                 "{}: {}",
                 text_or(sec.title, sec.key),
@@ -1513,6 +1525,23 @@ fn source_findings(summary: &Summary, page: bool) -> Vec<Finding> {
     clinical::family_findings(summary, &mut rows);
     pgx::findings(summary, &mut rows);
     qc::findings(summary, &mut rows);
+    // Per section, independently of other findings on a shared card. The
+    // file's diagnostic can name a sample, so keep it in the report.
+    for sec in summary.sections() {
+        match sec.state {
+            State::Unreadable | State::Other => {
+                if let Some(card) = og_render::chapters::section_of(sec.key) {
+                    let title = text_or(sec.title, card.title);
+                    rows.push(Finding::new(
+                        Level::Trust, card.id, &["unreadable", "section", sec.key],
+                        format!("{title} is unreadable"),
+                        "The result could not be read. Check the section in the report before interpreting missing findings.",
+                    ));
+                }
+            }
+            State::Ok | State::Stale | State::Failed | State::Missing => {}
+        }
+    }
     mark_older(summary, &mut rows);
     rows
 }
@@ -1945,7 +1974,12 @@ fn build_summary(
         ),
         (
             "not_run",
-            strings(list(val(root, "not_run")).iter().map(|v| plain(&text(v)))),
+            strings(
+                og_render::text::gaps(summary, &[])
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|v| plain(v)),
+            ),
         ),
         (
             "new_since",

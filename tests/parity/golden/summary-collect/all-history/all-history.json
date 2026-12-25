@@ -21594,7 +21594,8 @@
       "detail": ""
      }
     ]
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "couple": {
    "title": "Couple carrier screen",
@@ -21842,7 +21843,8 @@
       }
      }
     ]
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "acmg_sf": {
    "title": "ACMG secondary findings",
@@ -22020,7 +22022,8 @@
      }
     ],
     "two_hit_note": null
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "pharmcat": {
    "title": "PharmCAT",
@@ -24489,7 +24492,8 @@
     "low_confidence": 1,
     "call_floor_dp": 8,
     "cdna_flagged": 1
-   }
+   },
+   "partial": "partial: covers 1 of 22 autosomes"
   },
   "clinical": {
    "title": "Clinical variant filter",

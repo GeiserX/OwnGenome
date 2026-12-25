@@ -254,7 +254,7 @@ pub fn card(sec: &Section<'_>, mut c: Card) -> Result<Card, Malformed> {
         State::Missing => Some(("Not run", Colour::Gray)),
         State::Failed => Some(("Failed", Colour::Red)),
         State::Unreadable => Some(("Unreadable", Colour::Gray)),
-        _ => None,
+        State::Ok | State::Stale | State::Other => None,
     };
     if let Some((text, colour)) = status {
         c.caveats.clear();
@@ -390,8 +390,8 @@ fn unreadable(sec: &Sec, why: &Malformed) -> HtmlPart {
 
 /// The two cards of the limits chapter: the steps that did not run, and
 /// what no step assesses.
-fn limits(s: &Summary) -> Result<(HtmlPart, HtmlPart), Malformed> {
-    let not_run = s.texts("not_run")?;
+fn limits(s: &Summary, failed: &[Failed]) -> Result<(HtmlPart, HtmlPart), Malformed> {
+    let not_run = crate::text::gaps(s, failed)?;
     let body = if not_run.is_empty() {
         Line::Para("All major steps completed.".to_owned())
     } else {
@@ -601,15 +601,13 @@ pub fn report_using(
     writers: WriterFn,
 ) -> Result<(String, Vec<Failed>), Malformed> {
     let mut failed = Vec::new();
-    let mut fail = |part: &str, why: &Malformed| {
-        failed.push(Failed {
-            part: part.to_owned(),
-            why: why.to_string(),
-        });
+    let fail = |part: &str, why: &Malformed| Failed {
+        part: part.to_owned(),
+        why: why.to_string(),
     };
     let hide = og_summary::secondary_findings::filtered(s.root());
     let specs = guarded(|| charts::build(s)).unwrap_or_else(|why| {
-        fail("charts", &why);
+        failed.push(fail("charts", &why));
         Vec::new()
     });
     let mut shown_ids: Vec<&str> = Vec::new();
@@ -632,7 +630,7 @@ pub fn report_using(
         if chapter.id == "clinical" {
             let sec = &clinical_flags::SEC;
             let part = guarded(|| clinical_flags::html(s)).unwrap_or_else(|why| {
-                fail(sec.id, &why);
+                failed.push(fail(sec.id, &why));
                 unreadable(sec, &why)
             });
             if !part.cards.is_empty() {
@@ -647,7 +645,7 @@ pub fn report_using(
                 let (mut part, failed) = match guarded(|| html(s)) {
                     Ok(part) => (part, false),
                     Err(why) => {
-                        fail(sec.id, &why);
+                        failed.push(fail(sec.id, &why));
                         (unreadable(sec, &why), true)
                     }
                 };
@@ -719,6 +717,16 @@ pub fn report_using(
                         .map(str::to_owned),
                 );
             }
+            // This card can come from step 6 even when step 23 failed or
+            // is absent. It has its own scope, independent of the frame.
+            if !failed
+                && sec.id == "clinical-filter"
+                && part.cards.len() > 1
+                && let Some(mark) = coverage::partial_mark(s, &s.section("acmg_sf"))
+                && let Some(card) = part.cards.last_mut()
+            {
+                card.stale.push(mark.to_owned());
+            }
             let mut lines = frame(sec.id, &part, Some(m), false);
             for sp in &specs {
                 if section_of(sp.section).is_some_and(|x| x.id == sec.id)
@@ -736,7 +744,7 @@ pub fn report_using(
         body.push("</section>".to_owned());
     }
     let (cid, title, question) = LIMITS;
-    let (not_run, not_assessed) = limits(s)?;
+    let (not_run, not_assessed) = limits(s, &failed)?;
     toc.extend([
         format!("    <li><a href=\"#ch-{cid}\">{}</a>", e(title)),
         "      <ol>".to_owned(),
@@ -769,7 +777,7 @@ pub fn report_using(
                 body.push("  </div>".to_owned());
                 body.push("</section>".to_owned());
             }
-            Err(why) => fail("terms", &why),
+            Err(why) => failed.push(fail("terms", &why)),
         }
     }
 

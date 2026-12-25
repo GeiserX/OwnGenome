@@ -105,6 +105,7 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - PharmCAT (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

@@ -114,6 +114,8 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - parascopy (unreadable)
+  - bloodtype (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

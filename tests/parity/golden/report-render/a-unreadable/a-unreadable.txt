@@ -405,6 +405,14 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - Polygenic risk scores (unreadable)
+  - Fine-grained ancestry (unreadable)
+  - Mitochondrial haplogroup (unreadable)
+  - Y-chromosome haplogroup (Yleaf) (unreadable)
+  - Y placement on the pinned YFull tree (unreadable)
+  - Y-STR markers (HipSTR) (unreadable)
+  - Archaic ancestry (IBDmix) (unreadable)
+  - Ancient populations (AADR PCA) (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

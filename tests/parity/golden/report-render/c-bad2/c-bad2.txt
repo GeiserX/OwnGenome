@@ -108,15 +108,18 @@
   - Mosaic loss of chromosome Y or X
   - Variant calling
   - ClinVar screen
+  - Couple carrier screen (unreadable)
   - PharmCAT
   - CPIC drug-gene recommendations
   - pypgx
   - Cyrius (CYP2D6)
+  - SMN1/SMN2 copy number (Parascopy, short reads) (unreadable)
   - Paralog genes (Paraphase, PacBio HiFi)
   - HLA typing (T1K)
   - Polygenic risk scores
   - Fine-grained ancestry
   - Structural variants (Manta)
+  - Structural variants (Delly) (unreadable)
   - Copy number (CNVpytor)
   - SV consensus merge
   - Structural variants, class 4 and 5 (AnnotSV)
@@ -124,13 +127,21 @@
   - Runs of homozygosity
   - Mitochondrial haplogroup
   - Y-chromosome haplogroup (Yleaf)
+  - Y placement on the pinned YFull tree (unreadable)
   - Y-STR markers (HipSTR)
+  - Raw-data export (23andMe v5 layout) (unreadable)
   - Blood groups (predicted)
   - Lp(a): LPA KIV-2 repeat count
   - MUC1 VNTR frameshifts (VNtyper)
   - Locityper second opinion at hard loci
+  - Traits panel (unreadable)
+  - Archaic ancestry (IBDmix) (unreadable)
   - Ancient populations (AADR PCA)
+  - Viral DNA in the unmapped reads (unreadable)
+  - Symptom-driven ranking (Exomiser) (unreadable)
   - Clonal haematopoiesis (CHIP)
+  - Mobile element insertions (MEGAnE) (unreadable)
+  - Mosaic chromosomal alterations (MoChA) (unreadable)
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)

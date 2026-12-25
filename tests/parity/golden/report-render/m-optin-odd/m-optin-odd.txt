@@ -122,6 +122,15 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - Telomere content (TelomereHunter) (unreadable)
+  - Runs of homozygosity (unreadable)
+  - MUC1 VNTR frameshifts (VNtyper) (unreadable)
+  - Locityper second opinion at hard loci (unreadable)
+  - Viral DNA in the unmapped reads (unreadable)
+  - Symptom-driven ranking (Exomiser) (unreadable)
+  - Clonal haematopoiesis (CHIP) (unreadable)
+  - Mobile element insertions (MEGAnE) (unreadable)
+  - Mosaic chromosomal alterations (MoChA) (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

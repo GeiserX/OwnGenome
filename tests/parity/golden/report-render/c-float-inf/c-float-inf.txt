@@ -433,6 +433,7 @@
   - PharmCAT
   - pypgx
   - Cyrius (CYP2D6)
+  - Runs of homozygosity (unreadable)
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)

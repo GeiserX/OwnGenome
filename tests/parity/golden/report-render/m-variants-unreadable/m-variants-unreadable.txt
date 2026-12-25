@@ -83,6 +83,7 @@
   - Cancer predisposition (CPSR)
   - Clinical variant filter
   - Variant prioritization (slivar)
+  - Variant calling (unreadable)
 
 ## Not Assessed by This Pipeline
 ---

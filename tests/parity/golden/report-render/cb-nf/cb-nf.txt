@@ -199,6 +199,7 @@
   - Sample identity and contamination (somalier, VerifyBamID2)
   - Mosaic loss of chromosome Y or X
   - Variant calling
+  - CPIC drug-gene recommendations (unreadable)
   - Paralog genes (Paraphase, PacBio HiFi)
   - HLA typing (T1K)
   - Polygenic risk scores

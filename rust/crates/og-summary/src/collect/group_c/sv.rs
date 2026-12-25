@@ -1504,7 +1504,7 @@ mod tests {
         );
         d.put(
             "S/clinvar/S_clinvar_hits.vcf",
-            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
         );
         let summary = post::collect(&Input {
             sample: "S".into(),
@@ -1557,7 +1557,7 @@ mod tests {
         );
         d.put(
             "S/clinvar/S_clinvar_hits.vcf",
-            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
         );
         let mut failures = Vec::new();
         for sample_column in ["Clinical_common", "Benign_match"] {

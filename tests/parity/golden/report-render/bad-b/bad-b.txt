@@ -44,6 +44,9 @@
 ## Steps Not Run
 ---
   - Coverage (mosdepth)
+  - Gene callability (mosdepth) (unreadable)
+  - Sex check (indexcov) (unreadable)
+  - Reads kept by alignment (unreadable)
   - Variant calling
   - ClinVar screen
   - PharmCAT
