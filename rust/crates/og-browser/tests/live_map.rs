@@ -807,12 +807,17 @@ impl Demo {
         ] {
             self.map_page(S, start);
             let list: Vec<String> = keys.iter().map(|k| js_str(k)).collect();
+            // describe() sets the level once the camera rests. Without the old one, the wait below
+            // cannot end on the view from before the keys, which can already be at the same level.
             self.ev(&format!(
-                "[{}].forEach(function (k) {{ document.querySelector('.gm-canvas').dispatchEvent(\
+                "document.getElementById('genome-map').removeAttribute('data-level'); [{}].forEach(function (k) {{ document.querySelector('.gm-canvas').dispatchEvent(\
                  new KeyboardEvent('keydown', {{key: k, bubbles: true}})); }}); true",
                 list.join(",")
             ));
-            let c = self.map_now();
+            let c = self.map_when(
+                &format!("f.dataset.level === '{level}' && location.hash === '{hash}'"),
+                SETTLE_MS,
+            );
             if st(get(&c, "level")) != level || st(get(&c, "hash")) != hash {
                 bad.push(format!(
                     "{keys:?} at once from {start:?}: {} {}, want {level} {hash}",
