@@ -52,9 +52,27 @@ const CHUNK: usize = 1 << 16;
 /// One result per member (or chunk), in input order.
 type Slot = Receiver<io::Result<Vec<u8>>>;
 
-/// The number of cores this process may use: a sensible `workers`.
+/// The number of cores this process may use: `OG_THREADS` when set to an
+/// integer (clamped to at least 1), else `available_parallelism`. Nextflow
+/// exports `OG_THREADS=${task.cpus}` so 1-CPU `--cpu-shares` tasks do not
+/// spawn host-wide worker pools.
 pub fn workers() -> NonZero<usize> {
-    thread::available_parallelism().unwrap_or(NonZero::<usize>::MIN)
+    let env = std::env::var("OG_THREADS").ok();
+    workers_from(
+        env.as_deref(),
+        thread::available_parallelism().unwrap_or(NonZero::<usize>::MIN),
+    )
+}
+
+fn workers_from(env: Option<&str>, avail: NonZero<usize>) -> NonZero<usize> {
+    let Some(raw) = env.map(str::trim).filter(|s| !s.is_empty()) else {
+        return avail;
+    };
+    match raw.parse::<usize>() {
+        Ok(0) => NonZero::<usize>::MIN,
+        Ok(n) => NonZero::new(n).unwrap_or(NonZero::<usize>::MIN),
+        Err(_) => avail,
+    }
 }
 
 /// Opens `path` (`-` is stdin) like [`crate::open`], inflating BGZF members
@@ -741,5 +759,18 @@ mod tests {
         let mut first = [0u8; 10];
         r.read_exact(&mut first).unwrap();
         drop(r);
+    }
+
+    #[test]
+    fn workers_from_honors_og_threads_and_clamps_to_at_least_one() {
+        let avail = n(16);
+        assert_eq!(workers_from(None, avail), n(16));
+        assert_eq!(workers_from(Some(""), avail), n(16));
+        assert_eq!(workers_from(Some("   "), avail), n(16));
+        assert_eq!(workers_from(Some("0"), avail), n(1));
+        assert_eq!(workers_from(Some("1"), avail), n(1));
+        assert_eq!(workers_from(Some(" 4 "), avail), n(4));
+        assert_eq!(workers_from(Some("bad"), avail), n(16));
+        assert_eq!(workers_from(Some("-2"), avail), n(16));
     }
 }

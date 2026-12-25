@@ -89,7 +89,8 @@ pub fn reader(mut inner: impl Read + 'static) -> io::Result<Box<dyn BufRead>> {
         Box::new(BufReader::with_capacity(
             1 << 16,
             Members {
-                dec: Some(GzDecoder::new(buf)),
+                dec: GzDecoder::new(ReaderSlot(Some(buf))),
+                eof: false,
             },
         ))
     } else {
@@ -97,40 +98,68 @@ pub fn reader(mut inner: impl Read + 'static) -> io::Result<Box<dyn BufRead>> {
     })
 }
 
+/// Holder allowing [`Members`] to pass its buffered reader back to
+/// [`GzDecoder::reset`] without reallocating the inflate state on each member.
+struct ReaderSlot<R>(Option<R>);
+
+impl<R: Read> Read for ReaderSlot<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.as_mut().expect("reader present").read(buf)
+    }
+}
+
+impl<R: BufRead> BufRead for ReaderSlot<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.0.as_mut().expect("reader present").fill_buf()
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.0.as_mut().expect("reader present").consume(amt);
+    }
+}
+
 /// Gzip members one after another, as Python's `gzip` reads them: NUL bytes
 /// between or after members are padding, and the stream may end in them.
+///
+/// Reuses [`GzDecoder`] via [`GzDecoder::reset`] across members so CRC-32 and
+/// ISIZE verification stay active on every member without reallocating the
+/// inflate state per BGZF block.
 struct Members<R: BufRead> {
-    /// The member being read; `None` once the input has ended.
-    dec: Option<GzDecoder<R>>,
+    dec: GzDecoder<ReaderSlot<R>>,
+    eof: bool,
 }
 
 impl<R: BufRead> Read for Members<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() {
+        if self.eof || buf.is_empty() {
             return Ok(0);
         }
-        while let Some(dec) = self.dec.as_mut() {
-            let n = dec.read(buf)?;
+        loop {
+            let n = self.dec.read(buf)?;
             if n > 0 {
                 return Ok(n);
             }
-            // This member has ended: skip padding, then the next one starts.
-            let mut inner = self.dec.take().expect("a member").into_inner();
-            loop {
-                let rest = inner.fill_buf()?;
-                if rest.is_empty() {
-                    return Ok(0);
-                }
-                let zeros = rest.iter().take_while(|&&c| c == 0).count();
-                let more = zeros < rest.len();
-                inner.consume(zeros);
-                if more {
-                    break;
+            // This member has ended (CRC-32 and ISIZE verified): skip NUL
+            // padding, then reset the decoder on the same reader for the next.
+            {
+                let inner = self.dec.get_mut();
+                loop {
+                    let rest = inner.fill_buf()?;
+                    if rest.is_empty() {
+                        self.eof = true;
+                        return Ok(0);
+                    }
+                    let zeros = rest.iter().take_while(|&&c| c == 0).count();
+                    let more = zeros < rest.len();
+                    inner.consume(zeros);
+                    if more {
+                        break;
+                    }
                 }
             }
-            self.dec = Some(GzDecoder::new(inner));
+            let inner = self.dec.get_mut().0.take().expect("reader present");
+            self.dec.reset(ReaderSlot(Some(inner)));
         }
-        Ok(0)
     }
 }
 
@@ -182,7 +211,7 @@ impl<R: BufRead> Lines<R> {
                 }
                 break false;
             }
-            if let Some(k) = bytes.iter().position(|&b| b == b'\r' || b == b'\n') {
+            if let Some(k) = memchr::memchr2(b'\r', b'\n', bytes) {
                 self.raw.extend_from_slice(&bytes[..k]);
                 self.skip_lf = bytes[k] == b'\r';
                 self.inner.consume(k + 1);
@@ -669,6 +698,38 @@ mod tests {
         let mut s = String::new();
         let mut r = reader(io::Cursor::new(junk)).unwrap();
         assert!(r.read_to_string(&mut s).is_err());
+
+        // Reusing GzDecoder via reset must still verify CRC-32 and ISIZE on
+        // subsequent members (unlike raw deflate reuse).
+        let first = gz(b"first-member\n");
+        let second = gz(b"second-member\n");
+        let mut bad_crc = first.clone();
+        let mut second_bad_crc = second.clone();
+        let len = second_bad_crc.len();
+        second_bad_crc[len - 6] ^= 0xff;
+        bad_crc.extend(second_bad_crc);
+        let mut out = String::new();
+        assert!(
+            reader(io::Cursor::new(bad_crc))
+                .unwrap()
+                .read_to_string(&mut out)
+                .is_err(),
+            "corrupted CRC-32 in second member must fail"
+        );
+
+        let mut bad_isize = first;
+        let mut second_bad_isize = second;
+        let len = second_bad_isize.len();
+        second_bad_isize[len - 1] ^= 0x01;
+        bad_isize.extend(second_bad_isize);
+        let mut out = String::new();
+        assert!(
+            reader(io::Cursor::new(bad_isize))
+                .unwrap()
+                .read_to_string(&mut out)
+                .is_err(),
+            "corrupted ISIZE in second member must fail"
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ zip-fixture = []
 
 [dependencies]
 flate2.workspace = true
+memchr.workspace = true
 sha2.workspace = true
 zlib-rs.workspace = true
 
