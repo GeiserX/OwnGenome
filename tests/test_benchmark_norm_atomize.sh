@@ -12,7 +12,10 @@
 #   2. with a bcftools on PATH (or in BCFTOOLS), that command, run as the
 #      script runs it, makes the MNP and the two SNVs the same two records,
 #      and bcftools isec counts them shared. Without one, this part is skipped;
-#      the og-musl job of guard.yml runs it with the pinned bcftools.
+#      the og-musl job of guard.yml runs it with the pinned bcftools;
+#   0. first, that job's helper: a bcftools named by the caller is used without
+#      Docker, one that does not run stops the test, and with none named Docker
+#      runs the pinned one.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,7 +33,27 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # shellcheck source=pinned-bcftools.sh
 . "${ROOT}/tests/pinned-bcftools.sh"
-pinned_bcftools "$WORK"
+
+# The helper, on a PATH with no bcftools and a docker that only leaves a mark.
+mkdir -p "${WORK}/helper/path"
+for t in bash cat chmod dirname id mkdir; do ln -s "$(command -v "$t")" "${WORK}/helper/path/$t"; done
+printf '#!/bin/sh\n: > "%s/docker-ran"\n' "${WORK}/helper" > "${WORK}/helper/path/docker"
+printf '#!/bin/sh\necho bcftools 1.0\n' > "${WORK}/helper/named"
+printf '#!/bin/sh\nexit 1\n' > "${WORK}/helper/broken"
+chmod +x "${WORK}/helper/path/docker" "${WORK}/helper/named" "${WORK}/helper/broken"
+helper() { # helper WORK [COMMAND]
+  mkdir "$1"
+  (export OG_REQUIRED=1 PATH="${WORK}/helper/path"; pinned_bcftools "$@") 2> "$1.err"
+}
+helper "${WORK}/helper/a" "${WORK}/helper/named" || fail "a working bcftools named by the caller was refused: $(cat "${WORK}/helper/a.err")"
+[ ! -e "${WORK}/helper/docker-ran" ] || fail "Docker ran although the caller named a working bcftools"
+if helper "${WORK}/helper/b" "${WORK}/helper/broken"; then fail "a named bcftools that does not run was accepted"; fi
+[ ! -e "${WORK}/helper/docker-ran" ] || fail "Docker ran in place of the bcftools the caller named"
+helper "${WORK}/helper/c" "" || fail "without a named bcftools the pinned one was refused: $(cat "${WORK}/helper/c.err")"
+[ -e "${WORK}/helper/docker-ran" ] || fail "without a named bcftools the pinned one did not run"
+echo "PASS 0: a bcftools named by the caller is used, and Docker runs the pinned one only without it"
+
+pinned_bcftools "$WORK" "${BCFTOOLS:-}"
 BCF=${BCFTOOLS:-$(command -v bcftools || true)}
 if [ -z "$BCF" ]; then
   echo "SKIP 2: no bcftools on PATH (the og-musl job of guard.yml runs this part)"

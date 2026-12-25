@@ -15,7 +15,8 @@
 #   publish mode   --publish_bam_mode link for root (a fake `id`) when a
 #                  hard link from the work directory to GENOME_DIR works;
 #                  copy (no flag) when ln fails, when -w names another work
-#                  directory or -c/-config a config that may, for a user who is not root where
+#                  directory or -c/-config a config that may, when -params-file names a file
+#                  that may set a mode, for a user who is not root where
 #                  fs.protected_hardlinks is 1 (the tasks' files are root's),
 #                  and as given when the user passed --publish_dir_mode
 #   -bg            refused with exit 2 before nextflow: run-all.sh would go on
@@ -94,6 +95,11 @@ for c in -c -config; do
   run_expect 0 "otherconfig${c}" env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male "$c" "${CASE_WORK}/user.config"
   lacks_arg --publish_bam_mode "with ${c}"
 done
+# A params file can set the mode, and a --publish_bam_mode of run-all.sh would win over it
+echo 'publish_bam_mode: copy' > "${CASE_WORK}/params.yml"
+run_expect 0 paramsfile env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male -params-file "${CASE_WORK}/params.yml"
+has_args -params-file "${CASE_WORK}/params.yml"
+lacks_arg --publish_bam_mode "with -params-file"
 run_expect 0 usermode env TOOLS=pharmcat PATH="$ROOTPATH" "${SCRIPTS}/run-all.sh" sample1 male --publish_dir_mode copy
 has_args --publish_dir_mode copy
 lacks_arg --publish_bam_mode "with a --publish_dir_mode of the user"

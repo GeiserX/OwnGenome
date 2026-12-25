@@ -74,7 +74,7 @@ grep -Fq '| bcftools annotate --no-version -x "\${stale_tags}" -Oz -o candidates
 # --- 3. the effect, with a real bcftools ------------------------------------------------
 # shellcheck source=pinned-bcftools.sh
 . "${ROOT}/tests/pinned-bcftools.sh"
-pinned_bcftools "$WORK"
+pinned_bcftools "$WORK" "${BCFTOOLS:-}"
 BCF=${BCFTOOLS:-$(command -v bcftools || true)}
 if [ -z "$BCF" ] || ! "$BCF" --version 2>/dev/null | grep '^bcftools 1\.' > /dev/null; then
   [ -z "${OG_REQUIRED:-}" ] || fail "OG_REQUIRED is set and '${BCF}' is not a bcftools 1.x"

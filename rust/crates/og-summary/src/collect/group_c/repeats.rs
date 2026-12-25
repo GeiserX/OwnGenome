@@ -1886,7 +1886,16 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             status = "uncertain";
         }
         let item = &mut loci[i].json;
-        if let Some(why) = sca8_reach(sca8_cta_tract.as_ref(), sca8_ctg_tract.as_ref()) {
+        // Two tracts make one size only when both are the SCA8 ones. Without
+        // that, the CTG tract must reach the range by itself.
+        let assessed = sca8_identity_verified
+            || sca8_ctg_tract
+                .as_ref()
+                .is_some_and(|t| t.highest() >= SCA8_DISEASE_MIN);
+        let reach = assessed
+            .then(|| sca8_reach(sca8_cta_tract.as_ref(), sca8_ctg_tract.as_ref()))
+            .flatten();
+        if let Some(why) = reach {
             if why == Reach::NotShown && status == "not_graded" {
                 repeat_holds::hold_item(&mut item.0, repeat_holds::NOT_SIZED);
                 if st.is_some() {
