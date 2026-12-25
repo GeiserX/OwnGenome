@@ -22,7 +22,10 @@
 
 GENCODE_RELEASE=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO}/versions.env")
 EXONS="${GENOME_DIR}/reference/gencode.v${GENCODE_RELEASE}.basic.exons.bed"
-trap 'rm -f "$EXONS"' EXIT
+# Later cases read the real file, where an earlier case installed it.
+REAL_EXONS="${CASE_TMP}/exons.real"
+[ ! -e "$EXONS" ] || mv -f "$EXONS" "$REAL_EXONS"
+trap 'rm -f "$EXONS"; [ ! -e "$REAL_EXONS" ] || mv -f "$REAL_EXONS" "$EXONS"' EXIT
 CHR=$(planted chrom)
 POS=$(planted pos)
 GVCF="${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"

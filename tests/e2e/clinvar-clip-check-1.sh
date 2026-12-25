@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Step 06's cDNA read check (og cdna check) on the fixture. The fixture has
-# no GENCODE file, so the case writes an exon file of its own: a made-up exon
+# Step 06's cDNA read check (og cdna check) on the fixture. The case writes an
+# exon file of its own in the place of GENCODE's: a made-up exon
 # of 60 bp centred on every hit case 30 found, so each hit's reads cross exon
 # edges on both sides, and a second exon 3 kb after the planted hit.
 #   1. The real sample: the hits table gets the cdna_check column and no hit
@@ -14,7 +14,10 @@
 
 GENCODE_RELEASE=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO}/versions.env")
 EXONS="${GENOME_DIR}/reference/gencode.v${GENCODE_RELEASE}.basic.exons.bed"
-trap 'rm -f "$EXONS"' EXIT
+# Later cases read the real file, where an earlier case installed it.
+REAL_EXONS="${CASE_TMP}/exons.real"
+[ ! -e "$EXONS" ] || mv -f "$EXONS" "$REAL_EXONS"
+trap 'rm -f "$EXONS"; [ ! -e "$REAL_EXONS" ] || mv -f "$REAL_EXONS" "$EXONS"' EXIT
 CHR=$(planted chrom)
 POS=$(planted pos)
 REF=$(planted ref)
