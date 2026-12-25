@@ -833,6 +833,14 @@ pgsc_plugin() {
 # The checkout PGSC_CALC_DIR chose; empty when it is not set, or when a --pgsc_calc option, which wins, names another.
 PGSC_CHOSEN=${PGSC_CALC_DIR:-}
 for a in ${NFO[@]+"${NFO[@]}"}; do case "$a" in --pgsc_calc|--pgsc_calc=*) PGSC_CHOSEN="" ;; esac; done
+# The last --tools given replaces the list this script passes, as in Nextflow. One without prs runs no step 25, so
+# nothing reads the checkout.
+NF_TOOLS=prs prev=""
+for a in ${NFO[@]+"${NFO[@]}"}; do
+  case "$a" in --tools=*) NF_TOOLS=${a#*=} ;; esac
+  [ "$prev" != --tools ] || NF_TOOLS=$a
+  prev=$a
+done
 pgsc_checkout() {  # pass --pgsc_calc when the checkout and its plugin are there
   local pc=${PGSC_CALC_DIR:-${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}}
   if [ ! -f "${pc}/main.nf" ]; then
@@ -850,7 +858,7 @@ pgsc_checkout() {  # pass --pgsc_calc when the checkout and its plugin are there
   echo "    WARNING: could not install the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin; the PRS task fetches pgsc_calc and the plugin itself." >&2
 }
 plan "25 PRS" prs "$(need "$(compgen -G "${G}/prs_scores/*.txt.gz" | head -n 1 || echo "${G}/prs_scores/<PGS id>.txt.gz")")" && NF+=(--pgs_scoring "${G}/prs_scores") \
-  && pgsc_checkout
+  && [[ ",${NF_TOOLS// /}," == *,prs,* ]] && pgsc_checkout
 # PRS_ACADEMIC=true scores the academic-only files that are installed.
 # Everything requires each of them before the pipeline starts.
 if [[ " ${SEL[*]} " == *" prs "* ]] && on PRS_ACADEMIC; then
