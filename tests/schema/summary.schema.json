@@ -1598,9 +1598,13 @@
            "type": "boolean",
            "description": "Always true from the current collector, which withholds the grades STRchive does not support (DMD, DIP2B, NIPA1, GOLGA8A) per record. In a summary without it, or with another value, the reports withhold those four loci by name."
           },
+          "repeat_holds_applied": {
+           "type": "boolean",
+           "description": "True from the current collector when the loci are of STRchive's catalog: it decided for each record, by the region it was counted on, whether the count is held. A reader then holds no locus by its name (docs/09-str-expansions.md)."
+          },
           "repeat_regions_corrected": {
            "type": "boolean",
-           "description": "True from the current collector when the loci of STRchive's catalog were counted on the corrected repeat regions (docs/09-str-expansions.md). In a summary of that catalog without it, every reader takes the count and the grade off AFF2, AR, COMP, FAM193B, FOXL2, PABPN1, PHOX2B, PRDM12, RUNX2, XYLT1 and ZIC2 when it loads the file."
+           "description": "True from the current collector when the loci of STRchive's catalog were counted on the corrected repeat regions (docs/09-str-expansions.md). In a summary of that catalog without it and without `repeat_holds_applied`, every reader takes the count and the grade off AFF2, AR, COMP, FAM193B, FOXL2, PABPN1, PHOX2B, PRDM12, RUNX2, XYLT1 and ZIC2 when it loads the file."
           },
           "loci": {
            "type": "array",

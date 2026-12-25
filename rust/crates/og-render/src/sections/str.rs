@@ -490,16 +490,22 @@ pub fn rows(d: &Value) -> Result<Vec<[String; 4]>, Malformed> {
 }
 
 /// `by.get(l["locus"], l)`: the full locus row of a flagged one when there
-/// is one; the last row of a locus listed twice, as a dict keeps it.
+/// is one. Of a locus listed twice it is the row with the flagged count, as
+/// the other record can be a held one; without such a row the last, as a
+/// dict keeps it.
 fn full_row<'a>(loci: &'a [Value], l: &'a Value, locus: &Value) -> &'a Value {
-    loci.iter()
-        .rev()
-        .find(|x| {
-            get(x, "locus", PATH)
-                .ok()
-                .flatten()
-                .is_some_and(|y| crate::model::py_eq(y, locus))
-        })
+    let is = |x: &Value, k: &str, v: &Value| {
+        get(x, k, PATH)
+            .ok()
+            .flatten()
+            .is_some_and(|y| crate::model::py_eq(y, v))
+    };
+    let named = || loci.iter().rev().filter(|x| is(x, "locus", locus));
+    get(l, "repeat_count", PATH)
+        .ok()
+        .flatten()
+        .and_then(|n| named().find(|x| is(x, "repeat_count", n)))
+        .or_else(|| named().next())
         .unwrap_or(l)
 }
 

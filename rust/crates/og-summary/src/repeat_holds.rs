@@ -19,6 +19,9 @@ use pycompat::json::Value;
 const DOC: &str = "docs/09-str-expansions.md";
 /// The data key that says the loci were counted on the corrected regions.
 pub const CORRECTED: &str = "repeat_regions_corrected";
+/// The data key that says the collector has decided on every record by its
+/// own region, so a reader holds no locus by its name.
+pub const APPLIED: &str = "repeat_holds_applied";
 
 /// A locus that is not graded.
 struct Hold {
@@ -289,9 +292,12 @@ pub fn notes(data: &Value) -> Vec<&'static str> {
 }
 
 /// Holds the loci in a saved summary.json, unless it says that they were
-/// counted on the corrected regions. An older version saved the grades; the
-/// current collector has held them already, and a second hold changes
-/// nothing. Every reader of a saved summary calls it.
+/// counted on the corrected regions. An older version saved the grades, and
+/// not the regions, so there every held locus goes by its name. A summary
+/// with [`APPLIED`] stays as the collector wrote it: a catalog can have the
+/// corrected region at one record and the old one at another, and a held
+/// record is in no list but `unsized`, when it has no call. Every reader of a
+/// saved summary calls it.
 pub fn hold_saved(summary: &mut Value) {
     let Some(data) = ["sections", "expansions", "data"]
         .iter()
@@ -303,7 +309,8 @@ pub fn hold_saved(summary: &mut Value) {
         return;
     };
     let Value::Object(data) = data else { return };
-    if corrected(data) || !strchive(data) {
+    let applied = data.get(APPLIED) == Some(&Value::Bool(true));
+    if applied || corrected(data) || !strchive(data) {
         return;
     }
     let why = |l: &str| HELD.iter().find(|h| h.locus == l).map(|h| h.why);
