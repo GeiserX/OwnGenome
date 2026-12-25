@@ -4,6 +4,8 @@
 # stops with exit 2 before the pipeline when its nf-schema plugin cannot be
 # installed or it holds no main.nf. A --pgsc_calc option wins over
 # PGSC_CALC_DIR, and a run without step 25 does not read it: neither stops.
+# Step 25 is also out when the last --tools option leaves prs out, because
+# Nextflow takes the last one.
 # The copy setup.sh makes, not chosen, falls back to the download
 # (run-all-pgsc-plugin.sh).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -52,4 +54,13 @@ run_expect 0 option env PGSC_CALC_DIR="$OWN" FAKE_NEXTFLOW_PLUGIN_RC=1 "${SCRIPT
 grep -qF -- "--pgsc_calc $(printf '%q' "$PC") " <<<"$(last)" || fail "the --pgsc_calc option was lost: $(last)"
 run_expect 0 option-equals env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sample1 male "--pgsc_calc=${PC}"
 run_expect 0 no-prs env PGSC_CALC_DIR="$EMPTY" TOOLS=roh "${SCRIPTS}/run-all.sh" sample1 male
+run_expect 0 option-tools env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sample1 male --tools roh
+run_expect 0 option-tools-equals env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sample1 male --tools roh,prs --tools=roh
+# A list with prs still reads it: the last one counts.
+N=$(runs)
+for o in "--tools=roh, prs" "--tools=prs"; do
+  run_expect 2 option-tools-prs env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sample1 male --tools roh "$o"
+  output_has option-tools-prs "ERROR: PGSC_CALC_DIR=.* holds no main\\.nf"
+done
+[ "$(runs)" -eq "$N" ] || fail "a --tools list with prs started the pipeline: $(last)"
 echo "run-all.sh keeps the pgsc_calc checkout PGSC_CALC_DIR chose, or stops."
