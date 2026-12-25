@@ -236,6 +236,7 @@ file	{sample}/slivar/{sample}_compound_het_pairs.tsv	31	COMPHET_PHASE	both	tsv	s
 file	{sample}/slivar/{sample}_compound_hets.vcf.gz	31	SLIVAR	both	vcf	stable	bash	-
 file	{sample}/slivar/{sample}_prioritized.vcf.gz	31	SLIVAR_PRIORITIZE	both	vcf	stable	bash	-
 file	{sample}/slivar/{sample}_prioritized.vcf.gz.tbi	31	SLIVAR_PRIORITIZE	both	index	stable	bash	-
+file	{sample}/slivar/{sample}_same_codon.tsv	31	CODON_PHASE	both	tsv	stable	-	-
 file	{sample}/slivar/{sample}_slivar_summary.tsv	31	SLIVAR_PRIORITIZE	both	tsv	stable	bash	-
 file	{sample}/summary.json	24	HTML_REPORT	both	json	stable	bash	schema_version,sample,generated_utc,run,databases,manifest,sections,cyp2d6,not_run,not_assessed
 file	{sample}/sv_duphold/{sample}_sv_duphold.vcf	15	DUPHOLD	nextflow	vcf	stable	-	-

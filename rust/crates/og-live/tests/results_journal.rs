@@ -377,6 +377,8 @@ fn cards_keep_the_report_order_and_caveats_word_for_word() {
             assert_eq!(text(field(card, "id")), section.id);
             let want: Vec<_> = notes::section_notes(section.id)
                 .iter()
+                // The journal's summary has no codon table to explain.
+                .filter(|name| **name != "SAME_CODON_NOTE")
                 .map(|name| match *name {
                     "MEI_NOTE" => og_render::sections::mei::note(),
                     name => notes::text(name).unwrap(),
@@ -609,7 +611,10 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
         "ancient":{"state":"ok","data":{"nearest":[],"sites_used":1,"panel_sites":2,"plot_svg":"PHN2Zz48L3N2Zz4="}},
         "slivar":{"state":"ok","data":{"prioritized":2,"compound_het_variants":2,"compound_het_genes":1,
             "compound_het_pairs":1,"compound_het_phase":{"trans":1},
-            "compound_het_trans":[{"gene":"GENE2","variants":"v1 v2","reads":3}]}},
+            "compound_het_trans":[{"gene":"GENE2","variants":"v1 v2","reads":3}],
+            "same_codon":{"codons":2,"changed":1,"changed_if_cis":0},"same_codon_common":0,"same_codon_more":0,
+            "same_codon_shown":[{"gene":"GENE6","protein":"p.Arg141Ter","alone":"p.Arg141Cys + p.Arg141=",
+             "effect":"stop_gained","variants":"v3 + v4","phase":"cis","copies":"one","frequency":"rare"}]}},
         "exomiser":{"state":"ok","data":{"genes":[{"rank":1,"gene":"GENE3",
             "variants":[{"hgvs":"c.1A>G"},{"hgvs":"c.2C>T"}]}]}},
         "clinical":{"state":"ok","data":{"acmg_sf":{"unavailable":"no VEP output"}}},
@@ -653,6 +658,7 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
     assert_eq!(list(field(exomiser, "rows")).len(), 2);
     for (id, phrase) in [
         ("slivar", "in trans on 3 reads"),
+        ("slivar", "p.Arg141Ter: new stop"),
         ("clinical-filter", "not assessed"),
         ("carrier-list", "not made"),
         ("cpic", "could not be parsed"),
@@ -665,6 +671,19 @@ fn journal_adapters_keep_the_report_details_and_unavailable_states() {
             rendered.contains(phrase),
             "{id} lacked {phrase:?}: {rendered}"
         );
+    }
+    // The codon caveat stands once, and only on a card that has the codons.
+    let codon_note = |doc: &Value| {
+        let card = dumps(card(doc, "slivar"), &Default::default()).unwrap();
+        card.matches("Three bases, a codon, stand for").count()
+    };
+    assert_eq!(codon_note(&doc), 1);
+    let codons = r#""same_codon":{"codons":2,"changed":1,"changed_if_cis":0}"#;
+    let none = r#""same_codon":{"unavailable":"no Codons in the CSQ"}"#;
+    for (from, to) in [(codons, none), (codons, r#""before":0"#)] {
+        assert!(input.contains(from));
+        let doc = results(&summary(&work, &input.replace(from, to)), &[]);
+        assert_eq!(codon_note(&doc), 0, "{to}");
     }
     let sf = dumps(
         field(card(&doc, "clinical-filter"), "facts"),

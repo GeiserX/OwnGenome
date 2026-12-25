@@ -14,6 +14,7 @@ use crate::{headlines, veil};
 use og_render::chapters::{CHAPTERS, FrameState, Sec, step_of};
 use og_render::model::{Malformed, State, Summary, num, py, truthy};
 use og_render::notes;
+use og_render::sections::{clinvar::D, comphet};
 use pycompat::json::{Dump, Value, dumps};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
@@ -308,6 +309,13 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
             let name = match *name {
                 "VARIANTS_NOTE" if input.is_some() => "ARRAY_VARIANTS_NOTE",
                 "ACMG_NOTE" if og_summary::secondary_findings::filtered(summary.root()) => {
+                    return None;
+                }
+                // A summary from before the codon table says nothing of codons.
+                "SAME_CODON_NOTE"
+                    if !comphet::codons_read(&D::of(&summary.section("slivar")))
+                        .unwrap_or(false) =>
+                {
                     return None;
                 }
                 "MEI_NOTE" => return Some(og_render::sections::mei::note()),

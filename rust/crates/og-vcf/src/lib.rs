@@ -22,6 +22,7 @@
 //! assert_eq!(out, b"chr1\t100\t.\tA\tG\t50\tPASS\tDP=9;AF=0.5\tGT:DP\t0|1:9");
 //! ```
 
+pub mod codon;
 mod csq;
 mod gt;
 mod header;

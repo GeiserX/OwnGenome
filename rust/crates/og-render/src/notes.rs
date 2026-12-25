@@ -159,6 +159,17 @@ pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in t
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
     long reads can phase it. Every pair: slivar/<sample>_compound_het_pairs.tsv";
+pub const SAME_CODON_NOTE: &str = "VEP reads each variant alone. Three bases, a codon, stand for one amino acid. Two \
+    single-base changes in one codon on the same copy of a gene make one new codon, which can \
+    be another amino acid, a stop neither gives alone, or no stop where one alone gives one. A \
+    stop ends the protein there and cuts it short. Every other list of this report still shows \
+    each change alone, so read this one beside them. A row whose phase is unknown holds only \
+    if one copy has the changes it names and no other change of that codon. Each row is a prediction: confirm it with a clinical test \
+    before you act on it. Many rows can come from genes that short reads map badly (HLA genes, \
+    mucins, families of near-identical genes), where a call can be a mapping error. Small \
+    insertions and deletions are not read together, so two that restore the reading frame \
+    still show as two frameshifts. Every codon: slivar/<sample>_same_codon.tsv \
+    (docs/31-slivar.md)";
 pub const ANNOTSV_NOTE: &str = "A deletion on the exon edges of a transcript (the reads of a processed transcript or \
     cDNA aligned across an intron) or one at 1% or more in AnnotSV's benign set is unlikely \
     to be a rare pathogenic SV: check the reads before acting on it (docs/05-annotsv.md). A \
@@ -444,7 +455,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 72] = [
+pub const NOTES: [(&str, &str); 73] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CLINVAR_SCOPE_NOTE", CLINVAR_SCOPE_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
@@ -476,6 +487,7 @@ pub const NOTES: [(&str, &str); 72] = [
     ("Y_HAPLOGROUP_NOTE", Y_HAPLOGROUP_NOTE),
     ("MOSAIC_NOTE", MOSAIC_NOTE),
     ("COMPHET_NOTE", COMPHET_NOTE),
+    ("SAME_CODON_NOTE", SAME_CODON_NOTE),
     ("ANNOTSV_NOTE", ANNOTSV_NOTE),
     ("RFC1_NOTE", RFC1_NOTE),
     ("NOT_GRADED_NOTE", NOT_GRADED_NOTE),
@@ -541,7 +553,7 @@ pub const SECTION_NOTES: [(&str, &[&str]); 37] = [
     ),
     ("clinical-filter", &["ACMG_NOTE"]),
     ("cpsr", &["CPSR_NOTE"]),
-    ("slivar", &["COMPHET_NOTE"]),
+    ("slivar", &["COMPHET_NOTE", "SAME_CODON_NOTE"]),
     ("exomiser", &["EXOMISER_NOTE"]),
     (
         "structural-variants",

@@ -53,7 +53,7 @@ step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	
 28	MultiQC	multiqc	yes	MULTIQC,MULTIQC_COHORT		16b	0.01	measured	0.0008	
 29	Somatic (Mutect2)		yes			02	6	estimate		
 30	vcfanno	vcfanno	yes	VCFANNO,VCFANNO_INDEX		13	0.3	estimate		
-31	slivar	slivar	yes	SLIVAR_PRIORITIZE,SLIVAR,COMPHET_PHASE	slivar	13	0.17	measured	0.0666	
+31	slivar	slivar	yes	SLIVAR_PRIORITIZE,SLIVAR,COMPHET_PHASE,CODON_PHASE	slivar	13	0.17	measured	0.0666	
 32	pypgx	pypgx	yes	PYPGX,CYP2D6_DEPTH	pypgx	02,03	0.17	measured	0.093	PYPGX_BUNDLE_VERSION
 33	Sample identity and QC	sample_qc	yes	SOMALIER,SOMALIER_RELATE,SOMALIER_RELATE_COHORT,VERIFYBAMID2,SAMPLE_QC	sample_qc,mosaic_sex_loss	02				
 34	CRAM archive	cram_archive	no	CRAM_ARCHIVE		02				

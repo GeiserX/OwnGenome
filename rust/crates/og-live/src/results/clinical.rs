@@ -178,6 +178,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             if get(d, "compound_het_phase").is_some() {
                 out.lines = comphet::phase_text(&D::of(&sec))?;
             }
+            if get(d, "same_codon").is_some() {
+                out.lines.extend(comphet::codon_text(&D::of(&sec))?);
+            }
         }
         "exomiser" => {
             let d = summary.section("exomiser").data;

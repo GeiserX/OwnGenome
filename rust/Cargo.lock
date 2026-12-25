@@ -902,6 +902,7 @@ dependencies = [
  "indexmap",
  "og-io",
  "og-tsv",
+ "og-vcf",
  "pycompat",
  "rust-htslib",
  "rustc-hash",
