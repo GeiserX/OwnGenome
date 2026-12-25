@@ -59,20 +59,16 @@ done
 
 mkdir -p "$OUTPUT_DIR"
 HAPLOCHECK="${OUTPUT_DIR}/${SAMPLE}_haplocheck"
-# Tables of an earlier run go first, so a stage that fails now leaves none behind.
-STALE=("${OUTPUT_DIR}/${SAMPLE}_mtdna_copies.tsv" "${OUTPUT_DIR}/${SAMPLE}_chrM_deletions.tsv")
 # Stage 6 reads clinvar/, so an incomplete ClinVar refresh stops the step
-# here, before any stage starts and after the tables are gone. The filtered
-# calls (with their index) and annotation table of the earlier run go too:
-# the report, step 07 (MT-RNR1) and step 12 read them, and would take them
-# for this run's. One rm tries every file, even when one cannot go.
+# here, before any stage starts. The results of an earlier run go in any case, so
+# a stage that fails now leaves none behind: the report, step 07 (MT-RNR1) and
+# step 12 read them, and would take them for this run's. One rm tries every file,
+# even when one cannot go.
 clinvar_ready=true
-if ! require_clinvar_ready "$GENOME_DIR"; then
-  clinvar_ready=false
-  STALE+=("${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz" "${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz.tbi"
-    "${OUTPUT_DIR}/${SAMPLE}_chrM_annotated.tsv" "${HAPLOCHECK}.txt" "${HAPLOCHECK}.html")
-fi
-rm -f "${STALE[@]}"
+require_clinvar_ready "$GENOME_DIR" || clinvar_ready=false
+rm -f "${OUTPUT_DIR}/${SAMPLE}_mtdna_copies.tsv" "${OUTPUT_DIR}/${SAMPLE}_chrM_deletions.tsv" \
+  "${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz" "${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz.tbi" \
+  "${OUTPUT_DIR}/${SAMPLE}_chrM_annotated.tsv" "${HAPLOCHECK}.txt" "${HAPLOCHECK}.html"
 $clinvar_ready || exit 1
 
 

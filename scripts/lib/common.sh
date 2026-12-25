@@ -437,6 +437,26 @@ withdraw_results() {
   return 1
 }
 
+# older_than_input LEVEL WHAT RESULT AGAIN INPUT...: true when RESULT, a file of an
+# earlier step, is older than one of the INPUTs it was made from: they were
+# replaced since, so it says nothing about the ones there now. It prints LEVEL
+# (ERROR or WARNING), WHAT the file is, AGAIN (what to run again), and the way out
+# when the input only got a new time. An input that is gone says nothing (people
+# delete the BAM to save disk space), and equal times are not older.
+older_than_input() {
+  local level=$1 what=$2 result=$3 again=$4 f
+  shift 4
+  [ -f "$result" ] || return 1
+  for f in "$@"; do
+    [ -f "$f" ] && [ "$f" -nt "$result" ] || continue
+    echo "${level}: the ${what} ${result} is older than its input ${f}." >&2
+    echo "  ${again}" >&2
+    echo "  If ${f##*/} holds the same data and only got a new time (a copy, or a BAM made again from its CRAM), set its time back instead: touch -r '${result}' '${f}'" >&2
+    return 0
+  done
+  return 1
+}
+
 # calls_row KIND FILE [NAME]: one line on FILE for a record of what a result was
 # made from: KIND, NAME (the file's own name by default), its size and the sha256
 # of its first and last MiB. The time is left out: a copy or a restore changes it.
