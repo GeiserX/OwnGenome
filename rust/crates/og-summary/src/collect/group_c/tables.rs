@@ -78,9 +78,24 @@ pub fn couple(c: &Ctx<'_>) -> Out {
     }
     let sample = c.sample;
     let cell = |r: &pycompat::csv::DictRow, k: &str| r.get(k).flatten().unwrap_or("").to_owned();
+    let mut expected_partner: Option<String> = None;
     for (i, r) in t.rows.iter().enumerate() {
+        let pa = cell(r, "partner_a");
+        let pb = cell(r, "partner_b");
+        let bad_pair = pa.is_empty() || pb.is_empty() || pa == pb || (pa != sample && pb != sample);
+        let other = if pa == sample { pb.clone() } else { pa.clone() };
+        let partner_drift = match &expected_partner {
+            None => {
+                if !bad_pair {
+                    expected_partner = Some(other);
+                }
+                false
+            }
+            Some(prev) => prev != &other,
+        };
         let bad = ragged(r, &need)
-            || (cell(r, "partner_a") != sample && cell(r, "partner_b") != sample)
+            || bad_pair
+            || partner_drift
             || !matches!(
                 cell(r, "result").as_str(),
                 "shared" | "x_linked" | "one_partner"
@@ -92,7 +107,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
                 i + 2
             ));
         }
-        c.not_refused(&["partner_a", "partner_b"].map(|k| cell(r, k)))?;
+        c.not_refused(&[pa, pb])?;
     }
     // Step 06's cDNA read check of a partner's hits, as the table gives it.
     // A table from before these columns says nothing of it: null, not clear.
@@ -933,7 +948,7 @@ pub fn consumer_export(c: &Ctx<'_>) -> Out {
         let v = text(k);
         s(if v.is_empty() { "." } else { &v })
     };
-    let v = Obj::new()
+    let mut v = Obj::new()
         .set("sites", Value::Int(int_of(&text("sites"))?))
         .set("called", Value::Int(int_of(&text("called"))?))
         .set("no_call", Value::Int(int_of(&text("no_call"))?))
@@ -941,8 +956,18 @@ pub fn consumer_export(c: &Ctx<'_>) -> Out {
         .set("template_sites", dot("template_sites"))
         .set("file_23andme", dot("file_23andme"))
         .set("file_ancestrydna", dot("file_ancestrydna"))
-        .set("no_call_reasons", reasons.val())
-        .val();
+        .set("no_call_reasons", reasons.val());
+    if data.contains_key("male_chrx_het_dropped") {
+        let raw = text("male_chrx_het_dropped");
+        if !isdigit(&raw) {
+            return Err(format!(
+                "{} has a 'male_chrx_het_dropped' row without a whole-number count",
+                base(&p.path)
+            ));
+        }
+        v.put("male_chrx_het_dropped", Value::Int(int_of(&raw)?));
+    }
+    let v = v.val();
     Ok(Some((p, v)))
 }
 

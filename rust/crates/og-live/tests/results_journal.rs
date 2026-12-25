@@ -520,12 +520,12 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
         (
             CLINVAR_EMPTY,
             true,
-            "No finding in what these steps assessed is marked to act on; sections 8 and 9 say what they do not see.",
+            "No finding in what these steps assessed is marked to act on; sections 8 and 9 say what they do not see. Read depth was not measured; the identity and contamination checks have no result here: section 5 says why.",
         ),
         (
             NO_SCREENS,
             false,
-            "The clinical screens have no result yet; section 9 lists the steps that did not run.",
+            "The clinical screens have no result yet; section 9 lists the steps that did not run. Read depth was not measured; the identity and contamination checks have no result here: section 5 says why.",
         ),
     ] {
         let path = summary(&work, input);
