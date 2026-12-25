@@ -14,7 +14,8 @@
 ## Quality control
 ---
   Mean depth: not available
-  Inferred sex: female
+  Inferred sex: unknown
+    not checked: goleft gave no bin counts, so the BAM cannot be shown to be a whole genome
   Declared sex: female
   Sex from the reads (somalier): female
   Contamination (VerifyBamID2 FREEMIX): not run

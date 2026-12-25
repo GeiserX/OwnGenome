@@ -404,6 +404,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         "indexcov/indexcov-indexcov.ped".into(),
         "indexcov/*-indexcov.ped".into(),
     ]);
+    let mut no_copies = super::phase::NO_X_MEASUREMENT.to_owned();
     if let Some((path, rel)) = &indexcov
         && let Some(cn) =
             context
@@ -412,7 +413,14 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                     super::sections::SexCheck::read_sample(path, Some(raw), rows)
                 })
     {
-        context.copies = (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok());
+        // A slice's or a panel's numbers are no copy number. With none, a
+        // heterozygous X call keeps its genotype and its place, and no X call
+        // is settled by the copies.
+        if cn.whole_genome {
+            context.copies = (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok());
+        } else {
+            no_copies = format!("{}: {}", super::phase::X_NOT_MEASURED, cn.reason);
+        }
     }
     let mut hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| {
         context
@@ -480,7 +488,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 indexcov
                     .as_ref()
                     .map_or("indexcov/*-indexcov.ped", |(_, rel)| rel),
-                "no usable X measurement for the sample",
+                &no_copies,
             );
         }
     }

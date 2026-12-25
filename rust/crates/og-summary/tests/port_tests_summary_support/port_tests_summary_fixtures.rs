@@ -148,7 +148,7 @@ pub fn put_bash(d: &Sample) {
         "RG\tS\tchr1\t100\t7000100\t7000000\t3\t50\nRG\tS\tchrX\t1\t9000000\t9000000\t3\t50\n",
     );
     d.put("mosdepth/S.mosdepth.summary.txt", "chrom\tlength\tbases\tmean\tmin\tmax\nchr1\t10\t300\t30.0\t0\t50\ntotal\t10\t300\t29.5\t0\t50\n");
-    d.put("indexcov/indexcov-indexcov.ped", "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\nS\tS\t-9\t-9\t2\t-9\t2.0\t0.0\n");
+    d.put("indexcov/indexcov-indexcov.ped", "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\tS\t-9\t-9\t2\t-9\t2.0\t0.0\t312\t205\t174820\n");
     d.put(PRS, "Condition\tPGS_ID\tScore_SUM\tVariants_Matched\tVariants_Total\nCoronary artery disease\tPGS000018\t0.12\t100\t200\nType 2 diabetes\tPGS000014\t-0.4\t50\t90\n");
     d.gzip("cpsr/S.cpsr.grch38.classification.tsv.gz", "SAMPLE_ID\tGENOMIC_CHANGE\tCPSR_CLASSIFICATION\tCLASSIFICATION\nS\ta\tVUS\tVUS\nS\tb\tVUS\tLikely_Pathogenic\nS\tc\tB\tVUS\n");
     d.put(
@@ -939,7 +939,7 @@ pub const KARYOTYPES: [(f64, f64, Option<&str>); 12] = [
 
 pub fn put_karyotype(d: &Sample, x: f64, y: f64) {
     let sex = if y > 0.5 { 1 } else { 2 };
-    d.put("indexcov/indexcov-indexcov.ped", format!("#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\nS\tS\t-9\t-9\t{sex}\t-9\t{x}\t{y}\n"));
+    d.put("indexcov/indexcov-indexcov.ped", format!("#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\tS\t-9\t-9\t{sex}\t-9\t{x}\t{y}\t312\t205\t174820\n"));
     put_somalier_ratios(d, "400", x / 2.0, y / 2.0);
 }
 

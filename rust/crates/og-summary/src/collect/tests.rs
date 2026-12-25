@@ -521,6 +521,9 @@ fn copy_numbers_that_fit_neither_sex_hold_the_chrx_repeats() {
         ("2", "1.50\t0.00", wgs, Some("(chrX 1.50, chrY 0.00)")),
         ("2", "2.00\t1.00", wgs, Some("47,XXY (2 X chromosomes)")),
         ("2", "2.00\tNA", wgs, Some("chrX 2.00, no chrY number")),
+        // goleft's own mark for a number it does not have.
+        ("2", "2.00\t-9", wgs, Some("chrX 2.00, no chrY number")),
+        ("2", "2.00\t-1", wgs, None),
         ("1", "1.00\t1.00", wgs, None),
         ("2", "2.00\t0.00", "10\t5\t900", None),
     ] {
@@ -557,23 +560,67 @@ fn copy_numbers_that_fit_neither_sex_hold_the_chrx_repeats() {
     }
 }
 
+/// goleft writes -9 for a copy number it does not have. The row stays valid,
+/// the sex is not checked, as `og qc infer-sex` says of the same row, and the
+/// -9 is never shown or read as a count. Any other negative number is damage.
+#[test]
+fn a_copy_number_goleft_did_not_have_leaves_the_sex_not_checked() {
+    let d = Dir::new("collect-sex-missing");
+    let file = d.path("S/indexcov/S-indexcov.ped");
+    let of_sample = || {
+        let mut rows = super::text::EvidenceRows::default();
+        super::SexCheck::read_sample(&file, Some("S"), &mut rows)
+    };
+    for prefix in ["CNchr", "CN"] {
+        let ped = |x: &str, y: &str| {
+            format!(
+                "#family_id\tsample_id\tsex\t{prefix}X\t{prefix}Y\tbins.out\tbins.lo\tbins.in\nf\tS\t1\t{x}\t{y}\t312\t205\t174820\n"
+            )
+        };
+        for (x, y, shown) in [
+            ("1.02", "-9", ("1.02", "NA")),
+            ("-9", "0.98", ("NA", "0.98")),
+            ("-9", "-9", ("NA", "NA")),
+            ("-9.00", "0.98", ("NA", "0.98")),
+        ] {
+            let what = format!("{prefix} {x} {y}");
+            let text = ped(x, y);
+            d.put("S/indexcov/S-indexcov.ped", &text);
+            // The section and the readers of the sample's own row agree.
+            let own = of_sample().unwrap();
+            assert_eq!(own, super::SexCheck::read(&file).unwrap(), "{what}");
+            let v = summary(&d, "S");
+            let c = section(&v, "sex_check");
+            let step16 = og_qc::sex_infer::call(
+                &og_qc::sex_infer::coverage(&text, "S-indexcov.ped", "S").unwrap(),
+            );
+            assert_eq!((step16.sex, step16.assessed), (None, false), "{what}");
+            assert_eq!(get(c, "data.inferred_sex"), &s("unknown"), "{what}");
+            assert_eq!(get(c, "data.assessed"), &Value::Bool(false), "{what}");
+            assert_eq!(get(c, "data.reason"), &s(&step16.reason), "{what}");
+            assert_eq!(get(c, "data.karyotype"), &Value::Null, "{what}");
+            assert_eq!(get(c, "data.cn_chrX"), &s(shown.0), "{what}");
+            assert_eq!(get(c, "data.cn_chrY"), &s(shown.1), "{what}");
+        }
+        for (x, y) in [("1.02", "-1"), ("-0.50", "0.98"), ("-9", "-8.99")] {
+            d.put("S/indexcov/S-indexcov.ped", ped(x, y));
+            assert!(of_sample().is_err(), "{prefix} {x} {y}");
+        }
+    }
+}
+
 #[test]
 fn sex_check_reads_the_last_sample_row() {
     let d = Dir::new("collect-sex");
     d.put(
         "S/indexcov/S-indexcov.ped",
-        "#family_id\tsample_id\tsex\tCNchrX\tCNchrY\r\nf\tA\t2\t2.0\t0.0\r\n\r\nf\tS\t1\t1.02\t0.04\r\n",
+        "#family_id\tsample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\r\nf\tA\t2\t2.0\t0.0\t312\t205\t174820\r\n\r\nf\tS\t1\t1.02\t0.04\t312\t205\t174820\r\n",
     );
     let v = summary(&d, "S");
     let c = section(&v, "sex_check");
     assert_eq!(get(c, "source"), &s("indexcov/S-indexcov.ped"));
-    // A table without goleft's bin columns reads as before, and says nothing
-    // of whether the genome was assessed.
-    assert_eq!(get(c, "data.inferred_sex"), &s("male"));
-    let Value::Object(data) = get(c, "data") else {
-        panic!("no data")
-    };
-    assert!(!data.contains_key("assessed") && !data.contains_key("reason"));
+    // goleft's own column says 1, male, for one chrX without a chrY.
+    assert_eq!(get(c, "data.inferred_sex"), &s("unknown"));
     assert_eq!(get(c, "data.cn_chrX"), &s("1.02"));
     assert_eq!(get(c, "data.karyotype"), &s("45,X"));
     d.put(

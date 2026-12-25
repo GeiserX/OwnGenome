@@ -147,8 +147,7 @@ const XXY: &str = "key\tvalue\ninferred_sex\tmale\nx_depth_ratio\t1.0\ny_depth_r
 /// Three X and no Y.
 const XXX: &str = "key\tvalue\ninferred_sex\tfemale\nx_depth_ratio\t1.5\ny_depth_ratio\t0.0\nx_sites\t500\n\
      y_sites\t20\n";
-const PED: &str =
-    "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n";
+const PED: &str = "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\n";
 
 /// The held locus shows no grade, no threshold and no range.
 fn not_graded(d: &Value, tag: &str) {
@@ -247,7 +246,7 @@ fn an_expanded_chrx_count_under_a_contradicted_sex_stays_to_review() {
 /// grades.
 #[test]
 fn a_confirmed_or_unchecked_sex_keeps_the_chrx_grades() {
-    let both = format!("{PED}F\tS\t0\t0\t2\t-9\t2.0\t0.0\n");
+    let both = format!("{PED}F\tS\t0\t0\t2\t-9\t2.0\t0.0\t312\t205\t174820\n");
     for (tag, gt, cn, qc, ped) in [
         ("male-as-male", "1", "60", Some(MALE), None),
         (
@@ -272,7 +271,7 @@ fn a_confirmed_or_unchecked_sex_keeps_the_chrx_grades() {
 /// and the reason asks to settle the sex first.
 #[test]
 fn checks_that_disagree_hold_the_chrx_grades() {
-    let ped = format!("{PED}F\tS\t0\t0\t2\t-9\t2.0\t0.0\n");
+    let ped = format!("{PED}F\tS\t0\t0\t2\t-9\t2.0\t0.0\t312\t205\t174820\n");
     let vcf = records("1", "30", "normal");
     let d = with_checks("checks-disagree", &vcf, Some(MALE), Some(&ped));
     let why = text(at(&d, &["chrx_not_assessed"]));
@@ -281,6 +280,83 @@ fn checks_that_disagree_hold_the_chrx_grades() {
     // Control: the ped alone is enough to contradict the run.
     let d = with_checks("ped-alone", &vcf, None, Some(&ped));
     assert!(text(at(&d, &["chrx_not_assessed"])).contains("female (2 X chromosomes)"));
+}
+
+/// Step 16 alone, on a whole genome whose copy numbers fit neither sex: a
+/// named karyotype gives its X count, a number between two holds the grade for
+/// either ploidy. A slice reads no sex, so it holds nothing.
+#[test]
+fn copy_numbers_that_fit_neither_sex_hold_the_chrx_grades() {
+    let ped =
+        |code: &str, cn: &str, bins: &str| format!("{PED}F\tS\t0\t0\t{code}\t-9\t{cn}\t{bins}\n");
+    let one = records("1", "30", "normal");
+    let two = records("0/1", "29/30", "normal,normal");
+    let wgs = "312\t205\t174820";
+    for (tag, vcf, code, cn, part) in [
+        (
+            "x-as-female",
+            &two,
+            "1",
+            "1.0\t0.0",
+            "45,X (1 X chromosome)",
+        ),
+        (
+            "xxy-as-male",
+            &one,
+            "2",
+            "2.0\t1.0",
+            "47,XXY (2 X chromosomes)",
+        ),
+        (
+            "between-as-male",
+            &one,
+            "2",
+            "1.5\t0.0",
+            "(chrX 1.5, chrY 0.0)",
+        ),
+        (
+            "between-as-female",
+            &two,
+            "2",
+            "1.5\t0.0",
+            "(chrX 1.5, chrY 0.0)",
+        ),
+    ] {
+        let d = with_checks(tag, vcf, None, Some(&ped(code, cn, wgs)));
+        let why = text(at(&d, &["chrx_not_assessed"]));
+        assert!(why.contains(part), "{tag}: {why}");
+        not_graded(&d, tag);
+    }
+    // A clear sex from step 33 does not settle it.
+    let open = ped("2", "1.5\t0.0", wgs);
+    let d = with_checks("between-and-male", &one, Some(MALE), Some(&open));
+    assert!(text(at(&d, &["chrx_not_assessed"])).contains("Settle the sex first"));
+    // No chrY number, so no sex, but two chrX all the same.
+    let no_y = |x: &str| ped("2", &format!("{x}\tNA"), wgs);
+    let d = with_checks("two-x-no-y-number", &one, None, Some(&no_y("2.0")));
+    let why = text(at(&d, &["chrx_not_assessed"]));
+    assert!(
+        why.contains("chrX 2.0, no chrY number (2 X chromosomes)"),
+        "{why}"
+    );
+    not_graded(&d, "two-x-no-y-number");
+    let d = with_checks("open-x-no-y-number", &one, None, Some(&no_y("1.5")));
+    assert!(text(at(&d, &["chrx_not_assessed"])).contains("Settle the sex first"));
+    let d = with_checks("agrees-no-y-number", &two, None, Some(&no_y("2.0")));
+    assert!(get(&d, "chrx_not_assessed").is_none(), "{d:?}");
+    // Controls: the count of the run, and a slice under either ploidy.
+    for (tag, vcf, code, cn, bins) in [
+        ("man", &one, "1", "1.0\t1.0", wgs),
+        ("woman", &two, "2", "2.0\t0.0", wgs),
+        ("xyy", &one, "1", "1.0\t2.0", wgs),
+        ("less-y", &one, "1", "1.0\t0.5", wgs),
+        ("slice-as-male", &one, "2", "2.0\t0.0", "10\t5\t900"),
+        ("slice-as-female", &two, "1", "1.0\t0.0", "10\t5\t900"),
+    ] {
+        let d = with_checks(tag, vcf, None, Some(&ped(code, cn, bins)));
+        assert!(get(&d, "chrx_not_assessed").is_none(), "{tag}: {d:?}");
+        assert!(text(at(locus(&d, "FMR1"), &["status"])).starts_with("normal"));
+    }
 }
 
 /// The TAF1 record is no gradable repeat and keeps its own reason; a locus

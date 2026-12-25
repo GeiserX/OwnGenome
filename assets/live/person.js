@@ -945,16 +945,18 @@
     var done = planned.filter(function (s) { return s.state === 'done'; }).length;
     var slot = document.getElementById('avatar-slot');
     slot.textContent = '';
-    add(slot, U.avatar(p.inferred_sex || (state && state.run && state.run.declared_sex), true, planned.length ? done / planned.length : 0));
+    // Step 16 reads no sex from a slice or a panel: that is not a measured `unknown`.
+    var measured = p.inferred_sex_assessed === false ? null : p.inferred_sex;
+    add(slot, U.avatar(measured || (state && state.run && state.run.declared_sex), true, planned.length ? done / planned.length : 0));
     var run = (state && state.run) || {};
     var kicker = document.getElementById('kicker');
     kicker.textContent = (running() ? 'Being written · ' : 'Personal genome report') + (family ? (running() ? '' : ' · ') + 'Family ' + family.name : '');
     var line = document.getElementById('person-line');
     line.textContent = '';
     var bits = [];
-    if (p.inferred_sex || p.declared_sex) {
-      bits.push(el('span', {}, (p.inferred_sex ? p.inferred_sex + ' from the reads' : 'sex not measured') +
-        (p.declared_sex ? (p.declared_sex === p.inferred_sex ? ', as declared' : ', declared ' + p.declared_sex) : '')));
+    if (measured || p.declared_sex) {
+      bits.push(el('span', {}, (measured ? measured + ' from the reads' : 'sex not measured') +
+        (p.declared_sex ? (p.declared_sex === measured ? ', as declared' : ', declared ' + p.declared_sex) : '')));
     }
     var r = role();
     if (r) { bits.push(el('span', {}, r)); }

@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-12-21 21:30 UTC",
+ "generated_utc": "2026-12-25 01:59 UTC",
  "run": {
   "status_file": true,
   "started_utc": "2020-01-01 00:00 UTC",
@@ -21139,6 +21139,8 @@
    "note": "from an earlier run (2019-06-01 12:30 UTC); step 16 was failed (exit 1) in the run of 2020-01-01 00:00 UTC",
    "data": {
     "inferred_sex": "female",
+    "assessed": true,
+    "reason": "two chrX and no chrY",
     "cn_chrX": "2.02",
     "cn_chrY": "0.01",
     "karyotype": null

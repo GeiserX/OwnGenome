@@ -27,7 +27,9 @@ mkdir -p assets
 cp "${here}/../../../assets/callability_genes.tsv" assets/
 
 COV_HEAD='chrom\tlength\tbases\tmean\tmin\tmax\n'
-PED_HEAD='#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n'
+# The bin counts of a whole genome: without them the sex is not assessed.
+PED_HEAD='#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\n'
+BINS='\t312\t205\t174820'
 QC_MALE='key\tvalue\nsample\tS\ninferred_sex\tmale\nsex_check\tok\nx_depth_ratio\t0.51\ny_depth_ratio\t0.49\nx_sites\t400\nfreemix\t0.0010\n'
 MOSAIC='mosaic_call\tnot_detected\nmosaic_depth_ratio\t0.98\nmosaic_depth_ratio_expected\t1\nmosaic_loss_depth\t0.02\nmosaic_loss_depth_low\t-0.01\nmosaic_loss_depth_high\t0.05\nmosaic_loss_af\tNA\nmosaic_floor\t0.1\nmosaic_x_het_sites\t0\n'
 READS='key\tvalue\ninput_reads\t1000\nprimary_records\t1000\nmissing_reads\t0\nread_count_check\tok\n'
@@ -64,7 +66,7 @@ vcf() {
 # --- full: the bash layout, every section, a run that started before them ----
 put full/mosdepth/S.mosdepth.summary.txt "${COV_HEAD}chr1\t248956422\t7468692660\t30.00\t0\t255\ntotal\t3099734149\t96866692156\t31.25\t0\t255\n"
 callability > full/mosdepth/S_callability.bed.gz
-put full/indexcov/indexcov-indexcov.ped "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t1.01\t0.98\n"
+put full/indexcov/indexcov-indexcov.ped "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t1.01\t0.98${BINS}\n"
 put full/qc/S_sample_qc.tsv "${QC_MALE}declared_sex\tmale\n${MOSAIC}"
 put full/qc/S_read_count.tsv "$READS"
 mkdir -p full/vcf && vcf 20000 > full/vcf/S.vcf.gz
@@ -74,18 +76,18 @@ put full/run_manifest.tsv "# section\tkey\tvalue\nrun\tdeclared_sex\tmale\ndata\
 # --- nf: the Nextflow names, two total rows, two indexcov peds ---------------
 put nf/coverage/S.mosdepth.summary.txt "${COV_HEAD}total\t1\t1\t30.5\t0\t9\ntotal\t1\t1\tnan\t0\t9\n"
 callability > nf/coverage/S_callability.bed.gz
-put nf/indexcov/B-indexcov.ped "${PED_HEAD}B\tB\t-9\t-9\t2\t-9\t2.0\t0.0\n"
-put nf/indexcov/A-indexcov.ped "${PED_HEAD}A\tA\t-9\t-9\t2\t-9\t2.1\t0.02\n"
-put nf/indexcov/.Z-indexcov.ped "${PED_HEAD}Z\tZ\t-9\t-9\t1\t-9\t1\t1\n"
+put nf/indexcov/B-indexcov.ped "${PED_HEAD}B\tB\t-9\t-9\t2\t-9\t2.0\t0.0${BINS}\n"
+put nf/indexcov/A-indexcov.ped "${PED_HEAD}A\tA\t-9\t-9\t2\t-9\t2.1\t0.02${BINS}\n"
+put nf/indexcov/.Z-indexcov.ped "${PED_HEAD}Z\tZ\t-9\t-9\t1\t-9\t1\t1${BINS}\n"
 put nf/qc/S_sample_qc.tsv "$QC_MALE"
 
 # --- hidden: only a hidden ped, which a wildcard never matches ----------------
-put hidden/indexcov/.x-indexcov.ped "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t1\t1\n"
+put hidden/indexcov/.x-indexcov.ped "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t1\t1${BINS}\n"
 
 # --- stale: files older than the run whose step was not ok in it ------------
 put stale/mosdepth/S.mosdepth.summary.txt "${COV_HEAD}total\t1\t1\t29.9\t0\t9\n"
 callability > stale/mosdepth/S_callability.bed.gz
-put stale/indexcov/indexcov-indexcov.ped "${PED_HEAD}S\tS\t-9\t-9\t2\t-9\t2.02\t0.01\n"
+put stale/indexcov/indexcov-indexcov.ped "${PED_HEAD}S\tS\t-9\t-9\t2\t-9\t2.02\t0.01${BINS}\n"
 put stale/qc/S_sample_qc.tsv "${QC_MALE}${MOSAIC}"
 put stale/qc/S_read_count.tsv "$READS"
 putgz stale/vcf/S.vcf.gz '#CHROM\nchr1\t1\t.\tA\tG\t1\tPASS\n'
@@ -135,7 +137,7 @@ k=0
 for xy in "1 0" "2.2 0.8" "2.5 0" "1.0 1.0" "3 0" "6 0" "inf 0" "nan 1" "1.29 2.31" "-0.2 0"; do
   read -r x y <<< "$xy"
   k=$((k + 1))
-  put "kary-${k}/indexcov/indexcov-indexcov.ped" "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t${x}\t${y}\n"
+  put "kary-${k}/indexcov/indexcov-indexcov.ped" "${PED_HEAD}S\tS\t-9\t-9\t1\t-9\t${x}\t${y}${BINS}\n"
   put "kary-${k}/qc/S_sample_qc.tsv" "key\tvalue\ninferred_sex\tmale\nx_depth_ratio\t$(half_ratio "$x")\ny_depth_ratio\t$(half_ratio "$y")\nx_sites\t$([ "$k" -eq 3 ] && echo 10 || echo 11)\ny_sites\t12\n"
 done
 

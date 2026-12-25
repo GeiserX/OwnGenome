@@ -493,7 +493,11 @@ fn named_production_and_locus_probes() {
         tables: og_summary::collect::group_c::util::default_tables(),
     };
     let phase_file = dir.join("slivar/S_compound_het_pairs.tsv");
-    let ped = |x: &str, y: &str| format!("#sample_id\tsex\tCNchrX\tCNchrY\nS\t2\t{x}\t{y}\n");
+    let ped = |x: &str, y: &str| {
+        format!(
+            "#sample_id\tsex\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\nS\t2\t{x}\t{y}\t312\t205\t174820\n"
+        )
+    };
     let mut failures = Vec::new();
     let mut save = |name: &str, records: &[Row], original: &[Row], phase: &str, expected: bool| {
         let serialize = |rows: &[Row]| rows.iter().map(|r| r.join("\t") + "\n").collect::<String>();

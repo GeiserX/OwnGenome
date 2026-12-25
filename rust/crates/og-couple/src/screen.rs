@@ -225,7 +225,7 @@ fn sex_gate(
                 )));
             }
         }
-        if c.assessed == Some(false) {
+        if !c.assessed {
             return Ok(SexGate::Unchecked(format!(
                 "step 16 (indexcov) could not read it: {}",
                 c.reason

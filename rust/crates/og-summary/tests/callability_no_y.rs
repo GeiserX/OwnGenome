@@ -68,6 +68,8 @@ struct Case {
     tag: &'static str,
     /// Step 33's somalier rows: inferred sex, y_depth_ratio.
     somalier: Option<(&'static str, &'static str)>,
+    /// somalier's chrX sites: more than 10 make its depths count.
+    x_sites: &'static str,
     /// indexcov's sex code and CNchrY.
     indexcov: Option<(&'static str, &'static str)>,
     indexcov_rows: Option<&'static str>,
@@ -94,24 +96,25 @@ fn collect(c: &Case) -> Value {
     e.write_all(bed.as_bytes()).unwrap();
     d.put("mosdepth/S_callability.bed.gz", &e.finish().unwrap());
     if let Some((sex, yr)) = c.somalier {
+        let x_sites = c.x_sites;
         d.put(
             "qc/S_sample_qc.tsv",
             format!(
-                "key\tvalue\nsample\tS\ninferred_sex\t{sex}\nx_sites\t40\nx_depth_ratio\t0.50\n\
+                "key\tvalue\nsample\tS\ninferred_sex\t{sex}\nx_sites\t{x_sites}\nx_depth_ratio\t0.50\n\
                  y_sites\t5\ny_depth_ratio\t{yr}\n"
             )
             .as_bytes(),
         );
     }
     if let Some((code, cn)) = c.indexcov {
-        let rows = c
-            .indexcov_rows
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("S\tS\t-9\t-9\t{code}\t-9\t2.01\t{cn}\n"));
+        let rows = c.indexcov_rows.map(str::to_owned).unwrap_or_else(|| {
+            let x = if code == "1" { "1.00" } else { "2.01" };
+            format!("S\tS\t-9\t-9\t{code}\t-9\t{x}\t{cn}\t312\t205\t174820\n")
+        });
         d.put(
             "indexcov/S-indexcov.ped",
             format!(
-                "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\n{rows}"
+                "#family_id\tsample_id\tpaternal_id\tmaternal_id\tsex\tphenotype\tCNchrX\tCNchrY\tbins.out\tbins.lo\tbins.in\n{rows}"
             )
             .as_bytes(),
         );
@@ -174,6 +177,7 @@ fn callability(v: &Value) -> (Vec<String>, Vec<String>, i128) {
 const BASE: Case = Case {
     tag: "",
     somalier: None,
+    x_sites: "40",
     indexcov: None,
     indexcov_rows: None,
     declared: None,
@@ -201,6 +205,21 @@ fn a_sample_with_no_y_leaves_the_chr_y_genes_out_of_the_count() {
         Case {
             tag: "indexcov",
             indexcov: Some(("2", "0.05")),
+            ..BASE
+        },
+        // The control of "few-sites-and-slice": the same on a whole genome.
+        Case {
+            tag: "few-sites-and-genome",
+            somalier: Some(("female", "0.00")),
+            x_sites: "8",
+            indexcov: Some(("2", "0.00")),
+            ..BASE
+        },
+        // 45,X: goleft's column says male, and there is no Y all the same.
+        Case {
+            tag: "one-x-no-y",
+            somalier: Some(("female", "0.01")),
+            indexcov: Some(("1", "0.02")),
             ..BASE
         },
     ] {
@@ -255,7 +274,24 @@ fn a_male_unknown_or_conflicting_sample_keeps_them_counted() {
         Case {
             tag: "indexcov-male",
             somalier: Some(("female", "0.01")),
-            indexcov: Some(("1", "0.03")),
+            indexcov: Some(("1", "0.90")),
+            ..BASE
+        },
+        Case {
+            // A slice reads no sex, whatever goleft's column says.
+            tag: "indexcov-slice",
+            indexcov: Some(("2", "0.02")),
+            indexcov_rows: Some("S\tS\t-9\t-9\t2\t-9\t2.01\t0.02\t10\t5\t900\n"),
+            ..BASE
+        },
+        // somalier's own depths are too thin to count, and a slice's chrY 0
+        // is no copy number either.
+        Case {
+            tag: "few-sites-and-slice",
+            somalier: Some(("female", "0.00")),
+            x_sites: "8",
+            indexcov: Some(("2", "0.00")),
+            indexcov_rows: Some("S\tS\t-9\t-9\t2\t-9\t2.01\t0.00\t10\t5\t900\n"),
             ..BASE
         },
         Case {
@@ -284,9 +320,12 @@ fn indexcov_evidence_matches_the_requested_sample() {
     for (tag, rows) in [
         (
             "sample-first",
-            "S\tS\t-9\t-9\t1\t-9\t1.0\t0.90\nA\tA\t-9\t-9\t2\t-9\t2.01\t0.02\n",
+            "S\tS\t-9\t-9\t1\t-9\t1.0\t0.90\t312\t205\t174820\nA\tA\t-9\t-9\t2\t-9\t2.01\t0.02\t312\t205\t174820\n",
         ),
-        ("sample-missing", "A\tA\t-9\t-9\t2\t-9\t2.01\t0.02\n"),
+        (
+            "sample-missing",
+            "A\tA\t-9\t-9\t2\t-9\t2.01\t0.02\t312\t205\t174820\n",
+        ),
     ] {
         let summary = collect(&Case {
             tag,
