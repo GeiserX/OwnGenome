@@ -43,7 +43,7 @@ printf '#!/bin/sh\nexit 1\n' > "${WORK}/helper/broken"
 chmod +x "${WORK}/helper/path/docker" "${WORK}/helper/named" "${WORK}/helper/broken"
 helper() { # helper WORK [COMMAND]
   mkdir "$1"
-  (export OG_REQUIRED=1 PATH="${WORK}/helper/path"; pinned_bcftools "$@") 2> "$1.err"
+  (OG_REQUIRED=1 PATH="${WORK}/helper/path" pinned_bcftools "$@") 2> "$1.err"
 }
 helper "${WORK}/helper/a" "${WORK}/helper/named" || fail "a working bcftools named by the caller was refused: $(cat "${WORK}/helper/a.err")"
 [ ! -e "${WORK}/helper/docker-ran" ] || fail "Docker ran although the caller named a working bcftools"
