@@ -60,6 +60,9 @@ pub struct Roh {
     /// autosome with a run has sites: only then is "no long run" said of
     /// the genome. Old `-O r` files have no `ST` rows.
     pub complete: bool,
+    /// True when sites cover all 22 autosomes, but the run scope is restricted
+    /// to exome capture or targeted intervals (not a genome-wide run).
+    pub partial_regions: bool,
 }
 
 /// The input files this layer may read for `run`, under `root`, in order.
@@ -87,6 +90,7 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
             layer,
             rows: Vec::new(),
             complete: false,
+            partial_regions: false,
         };
     };
     layer.source = rel.clone();
@@ -107,6 +111,7 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
                 layer,
                 rows,
                 complete,
+                partial_regions: false,
             }
         }
         Err(note) => {
@@ -116,6 +121,7 @@ pub fn read(root: &Path, run: &str, reference: &Reference, sex: Sex) -> Roh {
                 layer,
                 rows: Vec::new(),
                 complete: false,
+                partial_regions: false,
             }
         }
     }
@@ -155,9 +161,19 @@ pub fn parse_scoped(
         }
         line_no += 1;
         if buf.starts_with(b"ST\t") {
-            let chrom = buf.split(|b| *b == b'\t').nth(2).unwrap_or_default();
-            if let Some(c) = std::str::from_utf8(chrom).ok().and_then(chrom_index)
+            let mut cols = buf.split(|b| *b == b'\t');
+            let chrom = cols.nth(2).unwrap_or_default();
+            let pos = cols.next().unwrap_or_default();
+            let state = cols.next().unwrap_or_default();
+            let has_q = cols.next().is_some();
+            if has_q
+                && let Some(c) = std::str::from_utf8(chrom).ok().and_then(chrom_index)
                 && c < 22
+                && std::str::from_utf8(pos)
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .is_some_and(|p| p > 0 && p <= reference.chroms[c].len)
+                && matches!(state, b"0" | b"1")
             {
                 sites[c] = true;
             }
@@ -403,5 +419,65 @@ RG\tDEMO-001\tchr13\t1\t20000000\t20000000\t9000\t60
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].1.len(), 249);
         assert_eq!(&b[0].1[..4], [1000, 1_000_000, 500, 0]);
+    }
+
+    #[test]
+    fn roh_completeness_and_wording_follow_run_scope() {
+        let tmp = std::env::temp_dir().join(format!("og-map-roh-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let dir = tmp.join("S1/vcf");
+        std::fs::create_dir_all(&dir).unwrap();
+        let all: String = (1..=22)
+            .map(|c| format!("ST\tS1\tchr{c}\t5000001\t0\t99.0\n"))
+            .collect();
+        std::fs::write(dir.join("S1_roh.txt"), &all).unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
+        let build = |scope: &str| {
+            let req = crate::Request {
+                root: &tmp,
+                run: "S1",
+                assets: &assets,
+                stdin: scope.as_bytes(),
+                made_by: "test",
+            };
+            let m = crate::build_person(&req).unwrap();
+            let raw = crate::doc::write(&m).unwrap();
+            let mut doc = String::new();
+            std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&raw[..]), &mut doc)
+                .unwrap();
+            (m, doc)
+        };
+        // Exome and targeted intervals use the scope-specific sentence, not "missing 22 autosomes".
+        for scope in [
+            r#"{"scope":{"partial":true,"mark":"partial: exome (capture regions only)"}}"#,
+            r#"{"scope":{"intervals":"chr1:1-10000000"}}"#,
+        ] {
+            let (m, doc) = build(scope);
+            assert!(!m.roh.complete, "{scope}");
+            assert!(m.roh.partial_regions, "{scope}");
+            assert!(doc.contains(crate::text::ROH_NONE_PARTIAL_SCOPE), "{doc}");
+            assert!(
+                !doc.contains("does not show sites on all 22 autosomes"),
+                "{doc}"
+            );
+        }
+        // Missing autosomes keep the 22-autosomes sentence.
+        let (m_auto, doc_auto) = build(r#"{"scope":{"autosomes_covered":10,"partial":true}}"#);
+        assert!(!m_auto.roh.complete);
+        assert!(!m_auto.roh.partial_regions);
+        assert!(
+            doc_auto.contains(crate::text::ROH_NONE_PARTIAL),
+            "{doc_auto}"
+        );
+        // Genotyping arrays on all 22 autosomes stay complete for ROH, matching og-summary.
+        let (m_arr, doc_arr) =
+            build(r#"{"scope":{"partial":true,"mark":"partial: genotyping array"}}"#);
+        assert!(m_arr.roh.complete);
+        assert!(!m_arr.roh.partial_regions);
+        assert!(
+            doc_arr.contains("No run of homozygosity of 5 Mb or more."),
+            "{doc_arr}"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

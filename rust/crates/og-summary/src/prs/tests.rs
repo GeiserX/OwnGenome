@@ -1286,3 +1286,31 @@ fn the_ancestry_table_counts_the_reference_samples_the_percentile_ranks_among() 
         d.read("anc.tsv")
     );
 }
+
+#[test]
+fn genotypes_read_counts_finite_ds_on_ds_only_or_missing_gt_vcfs() {
+    let d = Dir::new("prs-ds-only");
+    let vcf = d.put_gz(
+        "ds.vcf.gz",
+        concat!(
+            "##fileformat=VCFv4.2\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+            "chr1\t100\t.\tA\tG\t.\tPASS\t.\tDS\t0.02\n",
+            "chr1\t200\t.\tA\tG\t.\tPASS\t.\tDS\t0.10\n",
+            "chr1\t300\t.\tA\tG\t.\tPASS\t.\tGT:DS\t./.:0.05\n",
+            "chr1\t400\t.\tA\tG\t.\tPASS\t.\tGT:DS\t./.:1.95\n",
+            "chr1\t500\t.\tA\tG\t.\tPASS\t.\tDS\t.\n",
+            "chr1\t600\t.\tA\tG\t.\tPASS\t.\tDS\t-0.3\n",
+            "chr1\t700\t.\tA\tG\t.\tPASS\t.\tDS\t2.7\n",
+        ),
+    );
+    let calls = Genotypes::read(&vcf).unwrap();
+    assert_eq!(
+        calls,
+        Genotypes {
+            called: 4,
+            hom_ref: 3
+        }
+    );
+    assert!(calls.lists_reference());
+}

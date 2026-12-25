@@ -35,6 +35,12 @@ pub const ROH_NONE_PARTIAL: &str = "No run of homozygosity of 5 Mb or more in wh
     assessed. Its output does not show sites on all 22 autosomes, so this is not a genome-wide \
     result.";
 
+/// The sentence for no long run when all 22 autosomes have sites, but the run
+/// scope was limited to exome capture or targeted intervals.
+pub const ROH_NONE_PARTIAL_SCOPE: &str = "No run of homozygosity of 5 Mb or more in what step 11 \
+    assessed. The run is partial (exome or targeted intervals), so this is not a genome-wide \
+    result.";
+
 /// The genome-level sentence of the long runs: their count and total length.
 pub fn roh_long(n: usize, bp: u64) -> Vec<Piece> {
     if n == 0 {

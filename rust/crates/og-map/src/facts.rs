@@ -89,6 +89,19 @@ pub enum Findings {
     Read(Vec<Finding>),
 }
 
+/// How `summary.scope` affects genome-wide ROH completeness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RohScope {
+    /// Whole genome, or a genotyping array covering all 22 autosomes (arrays
+    /// remain complete for ROH per og-summary's scope rules).
+    GenomeWide,
+    /// Fewer than 22 autosomes were covered.
+    MissingAutosomes,
+    /// Exome capture or targeted intervals: sites may appear on all 22
+    /// autosomes, but calls cover only the targeted regions.
+    PartialRegions,
+}
+
 /// The facts the map needs from stdin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
@@ -97,6 +110,8 @@ pub struct Facts {
     pub findings: Findings,
     /// `scope.intervals`: the regions the run was limited to, as written.
     pub intervals: Option<String>,
+    /// Whether `scope` restricts ROH from being a whole-genome result.
+    pub roh_scope: RohScope,
 }
 
 fn text(v: Option<&Value>) -> Option<String> {
@@ -211,6 +226,7 @@ pub fn parse(bytes: &[u8]) -> Result<Facts, String> {
             sex: Sex::Unknown,
             findings: Findings::Missing,
             intervals: None,
+            roh_scope: RohScope::GenomeWide,
         });
     }
     let v = json::loads(text).map_err(|e| format!("stdin is not JSON: {e}"))?;
@@ -251,14 +267,32 @@ pub fn parse(bytes: &[u8]) -> Result<Facts, String> {
         }
         Some((_, Some(_))) => Findings::Unreadable("results.findings is not a list".to_owned()),
     };
-    let intervals = match top.get("scope") {
-        Some(Value::Object(scope)) => self::text(scope.get("intervals")),
-        _ => None,
+    let (intervals, roh_scope) = match top.get("scope") {
+        Some(Value::Object(scope)) => {
+            let intervals = self::text(scope.get("intervals"));
+            let mark = self::text(scope.get("mark"));
+            let missing_autosomes =
+                matches!(scope.get("autosomes_covered"), Some(Value::Int(n)) if *n < 22);
+            let is_array = mark.as_deref().is_some_and(|m| m.contains("array"));
+            let is_exome = mark.as_deref().is_some_and(|m| m.contains("exome"));
+            let other_partial =
+                matches!(scope.get("partial"), Some(Value::Bool(true))) && !is_array;
+            let roh_scope = if missing_autosomes {
+                RohScope::MissingAutosomes
+            } else if intervals.is_some() || is_exome || other_partial {
+                RohScope::PartialRegions
+            } else {
+                RohScope::GenomeWide
+            };
+            (intervals, roh_scope)
+        }
+        _ => (None, RohScope::GenomeWide),
     };
     Ok(Facts {
         sex,
         findings,
         intervals,
+        roh_scope,
     })
 }
 

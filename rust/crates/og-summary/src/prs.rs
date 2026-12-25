@@ -178,15 +178,37 @@ impl Genotypes {
             let (Some(format), Some(sample)) = (f.get(8), f.get(9)) else {
                 continue;
             };
-            let Some(k) = format.split(':').position(|k| k == "GT") else {
-                continue;
+            let keys: Vec<&str> = format.split(':').collect();
+            let vals: Vec<&str> = sample.split(':').collect();
+            let gt_ref = keys
+                .iter()
+                .position(|&k| k == "GT")
+                .and_then(|k| vals.get(k).copied())
+                .and_then(|gt| {
+                    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
+                    if alleles.is_empty() || alleles.iter().any(|a| a.is_empty() || *a == ".") {
+                        None
+                    } else {
+                        Some(alleles.iter().all(|a| *a == "0"))
+                    }
+                });
+            let hom_ref = match gt_ref {
+                Some(hr) => hr,
+                None => {
+                    // DS-only imputed VCF (no GT, or GT=./.): count a finite
+                    // FORMAT/DS value as called, and DS < 0.5 as reference.
+                    let Some(ds) = keys
+                        .iter()
+                        .position(|&k| k == "DS")
+                        .and_then(|k| vals.get(k).copied())
+                        .and_then(|v| pycompat::num::parse_float(v).ok())
+                        .filter(|v| v.is_finite() && (0.0..=2.0).contains(v))
+                    else {
+                        continue;
+                    };
+                    ds < 0.5
+                }
             };
-            let gt = sample.split(':').nth(k).unwrap_or("");
-            let alleles: Vec<&str> = gt.split(['/', '|']).collect();
-            if alleles.iter().any(|a| a.is_empty() || *a == ".") {
-                continue;
-            }
-            let hom_ref = alleles.iter().all(|a| *a == "0");
             if f[0] != chrom || f[1] != pos {
                 f[0].clone_into(&mut chrom);
                 f[1].clone_into(&mut pos);
