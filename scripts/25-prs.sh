@@ -62,7 +62,13 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/companion-input.sh
 . "$(dirname "$0")/lib/companion-input.sh"
-trap cleanup_input_validation EXIT
+cleanup_prs_step() {
+  if [ -n "${PRS_REF_TMP:-}" ]; then
+    rm -f "$PRS_REF_TMP" "${PRS_REF_TMP}.fai"
+  fi
+  cleanup_input_validation
+}
+trap cleanup_prs_step EXIT
 validate_sample "$SAMPLE"
 case "$SEX" in
   ""|male|female) ;;
@@ -246,10 +252,12 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${SCORE_LIST}:/pgs_scores.tsv:ro" "$
     --scores "$(cpath "$SCORING_DIR")" --ids "$IDS" --labels /pgs_scores.tsv \
     --out "$(cpath "${WORK}/scores")" --alleles "$(cpath "${WORK}/score_alleles.tsv")" --allele-pairs \
     ${KEEP_X[@]+"${KEEP_X[@]}"} ${KEEP_AMB[@]+"${KEEP_AMB[@]}"} ${ACAD[@]+"${ACAD[@]}"} || prs_rc=$?
-if [ -n "$PRS_REF_TMP" ]; then
-  rm -f "$PRS_REF_TMP" "${PRS_REF_TMP}.fai"
+if [ "$prs_rc" -ne 0 ]; then
+  if [ -n "$PRS_REF_TMP" ]; then
+    rm -f "$PRS_REF_TMP" "${PRS_REF_TMP}.fai"
+  fi
+  exit "$prs_rc"
 fi
-if [ "$prs_rc" -ne 0 ]; then exit "$prs_rc"; fi
 
 # --- 3. The genotypes pgsc_calc scores ---------------------------------------------
 # Both inputs end as target.vcf.gz: the score positions (and with the panel the
@@ -293,11 +301,15 @@ if [ -n "$GVCF" ]; then
         {sequence=sequence $0}
         END {if (region != "") print region, sequence}' > "$REF_WINDOWS"
   fi
-  # Expand confident blocks and keep the exact, biallelic candidate pairs.
+  # Stream the gVCF directly in Rust (og prs sites) without expanding full
+  # reference blocks via bcftools convert --gvcf2vcf.
   run_in --cpus 2 --memory 8g \
-    -v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro" \
-    "${BCFTOOLS_IMAGE}" \
-    bash /gvcf-panel-sites.sh "${REF_FASTA_C}" "$(cpath "$SITES")" "$(cpath "$GVCF")" \
+    -e OG_THREADS=2 \
+    -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
+    "$OG_IMAGE" \
+    /pgp-bin/og prs sites \
+      --reference "${PRS_REF_C}" --reference-fai "${PRS_REF_C}.fai" \
+      --sites "$(cpath "$SITES")" --gvcf "$(cpath "$GVCF")" \
   | awk -v pairs="$ALLELES" -v reference_windows="$REF_WINDOWS" \
       -v with_panel="$($USE_PANEL && printf 1 || printf 0)" \
       -f "${PGP_ROOT}/scripts/lib/prs-reference-alleles.awk" | gzip -c > "${TARGET}.tmp"
@@ -328,6 +340,10 @@ else
           -f "${PGP_ROOT}/scripts/lib/prs-reference-alleles.awk"
   fi | gzip -c > "${TARGET}.tmp"
   rm -f "${TARGET}.unfiltered.vcf"
+fi
+if [ -n "$PRS_REF_TMP" ]; then
+  rm -f "$PRS_REF_TMP" "${PRS_REF_TMP}.fai"
+  PRS_REF_TMP=""
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"

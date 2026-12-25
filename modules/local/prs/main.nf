@@ -114,7 +114,6 @@ process PRS_SCORE_SITES {
     def panel = panel_sites ? "awk -F'\\t' -v OFS='\\t' '{print \$1, \$2, \$3, \$4, 0}' ${panel_sites};" : ''
     def with_panel = panel_sites ? 1 : 0
     def helpers = "${moduleDir}/../../../scripts/lib"
-    def panel_extract = file("${helpers}/gvcf-panel-sites.sh", checkIfExists: true).text
     def reference_alleles = file("${helpers}/prs-reference-alleles.awk", checkIfExists: true).text
     def called_gt = file("${helpers}/prs-called-gt.awk", checkIfExists: true).text
     def genotype_field = file("${helpers}/prs-genotype-field.awk", checkIfExists: true).text
@@ -162,9 +161,6 @@ OG_PRS_SELECTED_GENOTYPE
         fi | gzip -c > ${meta.id}_score_sites.vcf.gz
         rm -f ${meta.id}_score_sites.unfiltered.vcf
     else
-        cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
-${panel_extract}
-OG_GVCF_PANEL_SITES
         # Read the reference span for each score insertion candidate. Keep the
         # probe coordinates fixed and let bcftools supply the FASTA bases.
         awk -F'\\t' -v OFS='\\t' '
@@ -186,14 +182,32 @@ OG_GVCF_PANEL_SITES
           }' ${reference_fai} alleles.tsv > reference-probes.vcf
         bcftools norm --do-not-normalize --check-ref s -f ${reference} -Ou reference-probes.vcf \\
             | bcftools query -f '%CHROM:%POS-%END\\t%REF\\n' > reference-windows.tsv
-        bash gvcf-panel-sites.sh ${reference} sites.tsv ${gvcf} \\
+        # Stream the gVCF directly in Rust (og prs sites) without expanding
+        # full reference blocks via bcftools convert --gvcf2vcf.
+        ref="${reference}"
+        ref_fai="${reference_fai}"
+        tmp_ref=""
+        if [ "\$(od -An -tx1 -N2 "\$ref" | tr -d ' \t\n')" = "1f8b" ]; then
+            tmp_ref=".prs_sites_ref_uncompressed.fasta"
+            gzip -dc "\$ref" > "\$tmp_ref"
+            cp "${reference_fai}" "\${tmp_ref}.fai"
+            ref="\$tmp_ref"
+            ref_fai="\${tmp_ref}.fai"
+        fi
+        sites_rc=0
+        og prs sites --reference "\$ref" --reference-fai "\$ref_fai" --sites sites.tsv --gvcf ${gvcf} \\
             | awk -v pairs=alleles.tsv -v reference_windows=reference-windows.tsv \\
                 -v with_panel=${with_panel} -f prs-reference-alleles.awk \\
-            | gzip -c > ${meta.id}_score_sites.vcf.gz
+            | gzip -c > ${meta.id}_score_sites.vcf.gz || sites_rc=\$?
+        if [ -n "\$tmp_ref" ]; then
+            rm -f "\$tmp_ref" "\${tmp_ref}.fai"
+        fi
+        if [ "\$sites_rc" -ne 0 ]; then exit "\$sites_rc"; fi
     fi
     rm -f alleles.tsv sites.tsv reference-probes.vcf reference-windows.tsv
 
-    printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
+    og_tree=\$(og --tree-hash)
+    printf '"%s":\\n    bcftools: %s\\n    owngenome: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" "\$og_tree" > versions.yml
     """
 
     stub:
