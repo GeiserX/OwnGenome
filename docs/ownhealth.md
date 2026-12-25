@@ -59,7 +59,7 @@ The ClinVar screen counts a gene as assessed only when the run shows its reads w
 The file also says where the raw data is. `inputs` lists the files the run started from, each with its kind (`fastq`, `bam`, `cram`, `vcf`, `gvcf` or `chip_raw`), its absolute path on the machine that ran OwnGenome and, when the file can be read, its size. These are pointers: the file holds no hash and no content of them, and nothing is copied. OwnHealth shows the paths only in a version newer than 1.0.6. Version 1.0.6 imports the rest of the file and ignores `inputs`.
 
 - The paths come from the samplesheet `run-all.sh` writes, `nextflow/samplesheet.csv` in the sample folder. They name what the last run read. A second run that reuses the BAM and VCF of the first names those, not the FASTQ files.
-- A run from a chip VCF also names the vendor's raw file in `raw/`. `chip-to-vcf.sh` records in the VCF header which file it read. A VCF without that record, from an older conversion, names no raw file, and the step log says so.
+- A run from a chip VCF also names the vendor's raw file in `raw/`. `chip-to-vcf.sh` records in the VCF header which file it read. A VCF without that record, from an older conversion, names no raw file. Neither does a VCF whose raw file is not in this sample folder. The step log says so.
 - A path that is not absolute is left out, and the step log says so.
 - With secondary findings off, the file has no `inputs`.
 - A path can hold a name you gave a folder or a file. Look at `inputs` before you share the facts file with another person.

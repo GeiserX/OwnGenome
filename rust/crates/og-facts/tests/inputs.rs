@@ -233,18 +233,17 @@ fn a_chip_run_names_the_vendors_raw_file() {
         raw_file(&chip_from(from_other)),
         Some(format!("chip_raw {other} 1"))
     );
-    // That file is gone: the other one, still there, is never named for it.
+    // That file is not here (deleted, or the VCF is from another folder):
+    // neither it nor the other one, still there, is named.
     std::fs::remove_file(&other).unwrap();
-    assert_eq!(
-        raw_file(&chip_from(from_other)),
-        Some(format!("chip_raw {other} -"))
-    );
+    let gone = chip_from(from_other);
     // No record (an older conversion), two of them, or a path the converter
     // never reads: no raw file, and a line says so.
     put(&dir.join("vcf/SYN-01.vcf.gz"), CHIP);
     let none = facts(&dir);
     let two = chip_from("raw/SYN-01_raw.txt\n##OwnGenome_chip_conversion=d4 raw/SYN-01_raw.txt");
     for (b, why) in [
+        (gone, "not in this sample folder"),
         (none, "does not say which raw file"),
         (two, "does not say which raw file"),
         (chip_from("raw/../../SYN-02/raw.txt"), "not a raw file of"),

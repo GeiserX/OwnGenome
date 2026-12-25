@@ -3308,6 +3308,44 @@ fn a_chip_run_lists_its_probed_sites() {
     assert_eq!(roles(&b), ["calls_vcf"]);
 }
 
+/// The converter replaces the calls and the site list while the export runs:
+/// the findings are of the first calls, so no file may pair them with the new ones.
+#[test]
+fn a_conversion_during_the_export_stops_it() {
+    struct Converts(Synth, PathBuf, &'static str);
+    impl Genome for Converts {
+        fn get(&mut self, chrom: &str, beg: u64, end: u64) -> Result<Vec<u8>, String> {
+            write_conversion(&self.1, self.2);
+            self.0.get(chrom, beg, end)
+        }
+    }
+    fn write_conversion(dir: &Path, id: &str) {
+        for (file, source) in [("", "chip-to-vcf"), ("_chip_sites", "chip-sites")] {
+            let vcf = dir.join(format!("vcf/{SAMPLE}{file}.vcf.gz"));
+            let text = format!(
+                "##fileformat=VCFv4.2\n##source=OwnGenome-{source}\n\
+                 ##OwnGenome_chip_conversion={id} raw/SYN-01_raw.txt\n#CHROM\n"
+            );
+            std::fs::write(&vcf, text).unwrap();
+            std::fs::write(vcf.with_extension("gz.tbi"), id).unwrap();
+        }
+    }
+    let dir = folder("chip-converted-twice", &vcf_only_sections());
+    let during = |id| {
+        write_conversion(&dir, "a1B2c3");
+        build(
+            SAMPLE,
+            &dir,
+            &panels(),
+            &mut Converts(genome(), dir.clone(), id),
+        )
+    };
+    let same = during("a1B2c3").expect("the same conversion builds");
+    assert_eq!(arr(&same.doc, "files").len(), 2);
+    let err = during("d4E5f6").err().expect("another conversion stops it");
+    assert!(err.contains("converted again"), "{err}");
+}
+
 #[test]
 fn an_exome_is_assay_type_wes() {
     // og summary marks an exome's coverage section `on_target` (the run

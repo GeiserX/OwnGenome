@@ -508,15 +508,22 @@ fn files(
         if !path.is_file() || !index.is_file() {
             continue;
         }
-        if role == "chip_sites" && (converted.is_none() || conversion(&header(&path)) != converted)
-        {
+        let (sha, bytes) = file_sha256(&path)?;
+        let (isha, _) = file_sha256(&index)?;
+        // Read after the hashes: a conversion can replace these files while
+        // the export runs, and the findings above are of the calls read first.
+        let same = conversion(&header(&path)) == converted;
+        if chip && role == "calls_vcf" && !same {
+            return Err(format!(
+                "{rel} was converted again while the facts file was being made; run this step again"
+            ));
+        }
+        if role == "chip_sites" && (converted.is_none() || !same) {
             warnings.push(format!(
                 "files: {rel} left out, nothing shows that it and the calls come from the same conversion; run chip-to-vcf.sh again to write both"
             ));
             continue;
         }
-        let (sha, bytes) = file_sha256(&path)?;
-        let (isha, _) = file_sha256(&index)?;
         out.push(obj([
             ("role", s(role)),
             ("path", s(&rel)),

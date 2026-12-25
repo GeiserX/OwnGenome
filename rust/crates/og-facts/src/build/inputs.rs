@@ -83,8 +83,10 @@ fn rows(sheet: &str, sample: &str) -> Vec<(&'static str, String)> {
 
 /// The vendor's raw file in the sample folder that `chip-to-vcf.sh` recorded
 /// in the VCF (`converted`), or why none is named. Only the two names the
-/// script reads are taken: the header of a VCF is not trusted with a path.
-fn chip_raw(sample: &str, converted: Option<&str>) -> Result<String, String> {
+/// script reads are taken: the header of a VCF is not trusted with a path. The
+/// record has no folder, so a file that is not in this one is not named: the
+/// VCF can come from another folder.
+fn chip_raw(sample: &str, dir: &Path, converted: Option<&str>) -> Result<String, String> {
     let Some(record) = converted else {
         return Err(
             "inputs: the chip VCF does not say which raw file it was made from, so none is named; chip-to-vcf.sh records it in a new conversion"
@@ -92,12 +94,16 @@ fn chip_raw(sample: &str, converted: Option<&str>) -> Result<String, String> {
         );
     };
     let raw = record.split_once(' ').map_or("", |(_, raw)| raw);
-    if raw == "raw/MyHeritage_raw_dna_data.csv" || raw == format!("raw/{sample}_raw.txt") {
-        Ok(raw.to_owned())
-    } else {
+    if raw != "raw/MyHeritage_raw_dna_data.csv" && raw != format!("raw/{sample}_raw.txt") {
         Err(format!(
             "inputs: the chip VCF was made from {raw:?}, which is not a raw file of {sample}; it is not named"
         ))
+    } else if !dir.join(raw).is_file() {
+        Err(format!(
+            "inputs: the chip VCF was made from {raw}, which is not in this sample folder; it is not named"
+        ))
+    } else {
+        Ok(raw.to_owned())
     }
 }
 
@@ -131,7 +137,7 @@ pub(super) fn inputs(
         }
     }
     if chip {
-        match chip_raw(sample, converted) {
+        match chip_raw(sample, dir, converted) {
             Ok(rel) => match source.host_dir.join(rel).into_os_string().into_string() {
                 Ok(path) => named.push(("chip_raw", path)),
                 Err(_) => warnings.push("inputs: the chip file's path is not UTF-8".to_owned()),
