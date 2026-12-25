@@ -300,7 +300,9 @@ impl<'a> Report<'a> {
 /// What check_bam_reference found of the BAM's @SQ M5s (BAM_M5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum M5 {
-    /// Every @SQ line has an M5 and each is REF_DICT's.
+    /// Every @SQ line has an M5 and each is REF_DICT's, REF_DICT and
+    /// REF_FASTA are still the files those M5s were read from, and REF_DICT
+    /// is not older than REF_FASTA.
     Match,
     /// One differs.
     Differ,
@@ -308,9 +310,21 @@ pub enum M5 {
     Unknown,
 }
 
+/// One version of a file: its device, inode, size and mtime; `None` when it
+/// cannot be read.
+type Stamp = Option<(u64, u64, u64, SystemTime)>;
+
+fn stamp(p: &str) -> Stamp {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.dev(), m.ino(), m.len(), m.modified().ok()?))
+}
+
 struct ReferenceIndex {
     fai: Vec<u8>,
     dictionary: Option<Vec<u8>>,
+    /// The (REF_DICT, REF_FASTA) versions DICTIONARY was read under; `None`
+    /// when either changed while it was read.
+    generation: Option<[Stamp; 2]>,
 }
 
 enum CheckError {
@@ -493,7 +507,9 @@ fn path_dev(dir: &str) -> Option<u64> {
 /// summary.after_filtering.total_reads of the fastp report at JSON (the
 /// reads fastp wrote, R1 plus R2 records): the first "after_filtering"
 /// object of the report with every blank removed, since the summary block
-/// comes first; `None` when the report has none.
+/// comes first; `None` when the report has none. The whole value up to the
+/// next `,` or `}` comes back as written, so a damaged count such as `12.5`
+/// reaches [`read_count_check`] whole and is refused there, never cut to 12.
 pub fn fastp_total_reads(json: &str) -> Option<String> {
     let b = std::fs::read(json).ok()?;
     let t: String = String::from_utf8_lossy(&b)
@@ -504,7 +520,7 @@ pub fn fastp_total_reads(json: &str) -> Option<String> {
     let i = t.find(k)?;
     let v: String = t[i + k.len()..]
         .chars()
-        .take_while(char::is_ascii_digit)
+        .take_while(|c| !matches!(c, ',' | '}'))
         .collect();
     (!v.is_empty()).then_some(v)
 }
@@ -532,23 +548,33 @@ pub fn read_count_check(
     };
     let whole =
         |c: &str| c == "0" || (c.starts_with(|x: char| ('1'..='9').contains(&x)) && digits(c));
+    let unreadable = || {
+        format!(
+            "ERROR: could not count the reads: '{primary}' primary records in the BAM, '{}' reads in ({src})",
+            counts.join(" ")
+        )
+    };
     if !std::iter::once(primary)
         .chain(counts.iter().copied())
         .all(whole)
     {
-        msg.push(format!(
-            "ERROR: could not count the reads: '{primary}' primary records in the BAM, '{}' reads in ({src})",
-            counts.join(" ")
-        ));
+        msg.push(unreadable());
         return (2, msg.join("\n"));
     }
     if counts.is_empty() {
         return (2, "ERROR: read_count_check got no input count".to_owned());
     }
-    let wrap = |s: &str| s.parse::<i64>().unwrap_or(0);
-    let total: i64 = counts.iter().map(|c| wrap(c)).fold(0i64, i64::wrapping_add);
-    let p = wrap(primary);
-    let missing = total.wrapping_sub(p);
+    // A count past i64, or a sum past it, is a damaged report, never a
+    // number that wraps or reads as 0 and then matches.
+    let parsed = counts
+        .iter()
+        .try_fold(0i64, |sum, c| sum.checked_add(c.parse::<i64>().ok()?))
+        .zip(primary.parse::<i64>().ok());
+    let Some((total, p)) = parsed else {
+        msg.push(unreadable());
+        return (2, msg.join("\n"));
+    };
+    let missing = total - p;
     if missing == 0 {
         return (
             0,
@@ -735,7 +761,6 @@ impl Check {
             ));
         }
 
-        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
         vars.set("SETUP_KEEP_DOWNLOADS", "true");
         vars.set("PGP_ROOT", root_str);
         vars.set("SAMPLE", sample);
@@ -897,6 +922,11 @@ impl Check {
         format!("/genome/{0}/aligned/{0}_sorted.bam", self.sample)
     }
 
+    /// The versions of REF_DICT and REF_FASTA on disk now.
+    fn reference_generation(&self) -> [Stamp; 2] {
+        [stamp(&self.ref_dict), stamp(&self.ref_fasta)]
+    }
+
     /// check_bam_reference HEADER: the BAM's @SQ names and lengths are the
     /// .fai's in the same order, its M5s REF_DICT's, and it is
     /// coordinate-sorted.
@@ -909,7 +939,11 @@ impl Check {
         let mut bam_m5 = M5::Unknown;
         let header_text = String::from_utf8_lossy(header);
         let hl = lines(&header_text);
-        if let Some(ReferenceIndex { fai, dictionary }) = reference
+        if let Some(ReferenceIndex {
+            fai,
+            dictionary,
+            generation,
+        }) = reference
             && hl.iter().any(|line| line.starts_with("@SQ"))
         {
             let bam: Vec<_> = sequence_lines(header)
@@ -952,10 +986,18 @@ impl Check {
                     "BAM header matches the reference: the same {} sequences in the same order",
                     count_index_lines(fai)
                 ));
+                // The M5s are only REF_FASTA's while the dictionary they
+                // came from is still the file on disk.
+                let current = generation.is_some_and(|g| g == self.reference_generation());
                 if let Some(dictionary) = dictionary {
                     match Self::m5_compare(dictionary, header) {
+                        Some(_) if !current => {
+                            r.warn("REF_FASTA or its dictionary changed while this check ran, so the BAM's @SQ MD5s were not compared with the reference it now names: run the check again");
+                        }
                         Some(Ok(())) => {
-                            bam_m5 = M5::Match;
+                            if !older(&self.ref_dict, &self.ref_fasta) {
+                                bam_m5 = M5::Match;
+                            }
                             r.pass("BAM's @SQ MD5s (M5) match the reference dictionary: it was aligned to these bases");
                         }
                         Some(Err(d)) => {
@@ -1083,7 +1125,7 @@ impl Check {
             }
         }
         let both = default && masked;
-        if !both && bam_m5 == M5::Match && !older(&self.ref_dict, &self.ref_fasta) {
+        if !both && bam_m5 == M5::Match {
             return;
         }
         match (want, default, masked) {
@@ -1340,6 +1382,12 @@ impl Check {
     /// against REF_FASTA (bcftools norm -c x); true when it failed the VCF
     /// as not GRCh38.
     fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) -> bool {
+        if !is_file(&self.ref_fasta) {
+            // Reference Data already failed on it; bcftools would only add
+            // an inconclusive warning.
+            r.info("REF_FASTA is missing, so the VCF's REF bases are not compared with it");
+            return false;
+        }
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
         let script = r#"set -e
     bcftools view -h "$1" > /tmp/in.vcf
@@ -2057,8 +2105,16 @@ impl Check {
                 let _ = writeln!(err, "ERROR: cannot read FASTA index {fai_path}: {error}");
                 CheckError::Stop(2)
             })?;
-            r.pass("FASTA index (.fai) present");
-            Some(bytes)
+            if count_index_lines(&bytes) == 0 {
+                r.fail(&format!(
+                    "FASTA index {fai_path} has no sequence records: index the FASTA again (samtools faidx) or download it again"
+                ));
+                r.say(&format!("       Download it: ./scripts/setup.sh {g}"));
+                None
+            } else {
+                r.pass("FASTA index (.fai) present");
+                Some(bytes)
+            }
         } else {
             r.fail(&format!("FASTA index not found at: {fai_path}"));
             r.say(&format!("       Download it: ./scripts/setup.sh {g}"));
@@ -2459,20 +2515,29 @@ impl Check {
         } else {
             r.warn(&format!("GATK sequence dictionary not found at: {dict}"));
             r.say("       Some tools (GATK Mutect2/step 20) require it. Generate with:");
+            // GATK writes the .dict beside the FASTA, so the folder that
+            // holds it is mounted writable: OG_DOWNLOADS when it is there.
+            let quote = crate::install::shell_quote;
+            let mut mounts = format!("-v {}", quote(&format!("{g}:/genome")));
+            if self.ref_fasta_c.starts_with("/downloads/") {
+                let dl = self.vars.nonempty("OG_DOWNLOADS").unwrap_or_default();
+                mounts.push_str(&format!(" -v {}", quote(&format!("{dl}:/downloads"))));
+            }
             r.say(&format!(
-                "       docker run --rm -v \"{g}:/genome\" {} \\",
+                "       docker run --rm {mounts} {} \\",
                 self.v("GATK_IMAGE")?
             ));
             r.say(&format!(
                 "         gatk CreateSequenceDictionary -R {}",
-                self.ref_fasta_c
+                quote(&self.ref_fasta_c)
             ));
         }
 
         let Some(fai) = fai else {
             return Ok(None);
         };
-        let dictionary = if s(dict) {
+        let (dictionary, generation) = if s(dict) {
+            let before = self.reference_generation();
             let text = std::fs::read(dict).map_err(|error| {
                 let _ = writeln!(
                     err,
@@ -2480,12 +2545,17 @@ impl Check {
                 );
                 CheckError::Stop(2)
             })?;
+            let generation = (self.reference_generation() == before).then_some(before);
             self.check_reference_content(r, &fai_path, &fai, &text);
-            Some(text)
+            (Some(text), generation)
         } else {
-            None
+            (None, None)
         };
-        Ok(Some(ReferenceIndex { fai, dictionary }))
+        Ok(Some(ReferenceIndex {
+            fai,
+            dictionary,
+            generation,
+        }))
     }
 
     fn pgs_scores(&self, r: &mut Report, rows: Vec<(String, String)>) {
@@ -2898,6 +2968,7 @@ impl Check {
         let sd = format!("{g}/{sm}");
         let fq = format!("{sd}/fastq");
         let (mut has_ora, mut has_fastq, mut has_bam, mut has_vcf) = (false, false, false, false);
+        let mut input_missing = false;
 
         let ora = if is_dir(&fq) {
             count_in(&fq, |n| n.ends_with(b".ora"))
@@ -3036,6 +3107,16 @@ impl Check {
                     r.info("INPUT=vcf: the BAM is not read, so it is not checked");
                 }
                 has_bam = false;
+                // run-all.sh stops (exit 2) without these, and never falls
+                // back to the reads.
+                for f in [&vcf, &tbi] {
+                    if !is_file(f) {
+                        r.fail(&format!(
+                            "INPUT=vcf requires {f}: run-all.sh stops without it"
+                        ));
+                        input_missing = true;
+                    }
+                }
             }
             _ => {}
         }
@@ -3045,13 +3126,10 @@ impl Check {
         if has_bam && engine {
             r.say("");
             r.info("Checking genome build of BAM...");
-            let mut len = self.bam_chr1_len(&samtools, &bam_c, |l| l.contains("SN:chr1"));
+            let mut len = self.bam_chr1_len(&samtools, &bam_c, |l| sq_named(l, "chr1"));
             if len.is_empty() || len == "0" {
                 // Try without chr prefix (hg19 style)
-                len = self.bam_chr1_len(&samtools, &bam_c, |l| {
-                    l.match_indices("SN:1")
-                        .any(|(i, _)| l[i + 4..].chars().next().is_some_and(|c| c.is_whitespace()))
-                });
+                len = self.bam_chr1_len(&samtools, &bam_c, |l| sq_named(l, "1"));
                 if !len.is_empty() && len != "0" {
                     r.fail("BAM uses chromosome names WITHOUT 'chr' prefix (hg19/GRCh37 style)");
                     r.say("       This pipeline requires GRCh38 (hg38) with 'chr' prefix.");
@@ -3199,6 +3277,11 @@ impl Check {
             }
         }
 
+        // An INPUT the sample lacks: no other path is open to it.
+        if input_missing {
+            return;
+        }
+
         // A FASTQ start writes far more than a BAM or VCF start.
         if has_fastq
             && !has_bam
@@ -3307,6 +3390,12 @@ impl Check {
     }
 }
 
+/// The @SQ line L names sequence NAME: one of its tab-separated fields is
+/// exactly `SN:NAME`, so chr10 is not chr1.
+fn sq_named(l: &str, name: &str) -> bool {
+    l.split('\t').any(|f| f.strip_prefix("SN:") == Some(name))
+}
+
 /// Whether P is itself a symbolic link.
 fn is_symlink(p: &str) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
@@ -3345,11 +3434,13 @@ fn contig_lengths(l: &str) -> String {
     out.join("\n")
 }
 
-/// `find DIR -maxdepth 1 -name PATTERN | wc -l`: entries of DIR (any kind)
-/// whose name matches.
+/// The entries of DIR whose name M accepts and that are, or link to, a
+/// regular file: a folder named `x.ora` is not an ORA file.
 fn count_in(dir: &str, m: impl Fn(&[u8]) -> bool) -> usize {
     std::fs::read_dir(dir).map_or(0, |d| {
-        d.flatten().filter(|e| m(e.file_name().as_bytes())).count()
+        d.flatten()
+            .filter(|e| m(e.file_name().as_bytes()) && e.path().is_file())
+            .count()
     })
 }
 
@@ -3450,6 +3541,18 @@ fn is_date(x: &str) -> bool {
 /// Whole days from DATE (YYYY-MM-DD, midnight UTC) to now, as `date -u -d`
 /// reads it; `None` for a date that is not on the calendar.
 pub fn days_since(date: &str) -> Option<i64> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    days_since_at(date, now)
+}
+
+/// [`days_since`] at NOW, seconds since the epoch; `None` for anything that
+/// is not YYYY-MM-DD on the calendar.
+pub fn days_since_at(date: &str, now: i64) -> Option<i64> {
+    if !is_date(date) {
+        return None;
+    }
     let y: i64 = date[..4].parse().ok()?;
     let m: i64 = date[5..7].parse().ok()?;
     let d: i64 = date[8..].parse().ok()?;
@@ -3479,9 +3582,6 @@ pub fn days_since(date: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
     Some((now - days * 86_400) / 86_400)
 }
 
@@ -3555,6 +3655,9 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
         };
     let sample = args.first().cloned().unwrap_or_default();
+    // What the check and its containers write stays private. Set here, in
+    // the command, so building a Check leaves its caller's umask alone.
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let check = match Check::new_with_snapshot(&root, snapshot, vars, &sample) {
         Ok(c) => c,
         Err((code, m)) => {
@@ -3630,4 +3733,348 @@ pub fn uncovered_from<'a>(
         out.push(format!("{k}: {t} is read by a check but in no row"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A scratch folder, removed when it goes out of scope.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("og-check-unit-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .unwrap()
+    }
+
+    fn put(path: &Path, body: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    /// A fake container engine in DIR: it logs each call to DIR/engine.log
+    /// and answers `samtools view -H` with a BAM header whose chr10 comes
+    /// before chr1 (GRCh37 lengths), and `bcftools view -h` with a VCF
+    /// header that names no contig.
+    fn fake_engine(dir: &Path) -> String {
+        let log = dir.join("engine.log");
+        let engine = dir.join("engine");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in\n  *'view -H'*) printf '@HD\\tVN:1.6\\tSO:coordinate\\n@SQ\\tSN:chr10\\tLN:135534747\\n@SQ\\tSN:chr1\\tLN:249250621\\n' ;;\n  *'view -h'*) printf '##fileformat=VCFv4.2\\n#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\ts1\\n' ;;\nesac\nexit 0\n",
+            log.display()
+        );
+        std::fs::write(&engine, script).unwrap();
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+        engine.to_str().unwrap().to_owned()
+    }
+
+    fn check(genome: &Path, sample: &str, extra: &[(&str, &str)]) -> Check {
+        let mut env = BTreeMap::from([
+            ("GENOME_DIR".to_owned(), genome.to_str().unwrap().to_owned()),
+            (
+                "CONTAINER_ENGINE".to_owned(),
+                "og-check-test-no-engine".to_owned(),
+            ),
+        ]);
+        for (k, v) in extra {
+            env.insert((*k).to_owned(), (*v).to_owned());
+        }
+        Check::new(&root(), Vars::from_map(env), sample).unwrap()
+    }
+
+    /// The sample section with the two images named, and what it printed.
+    fn sample_output(c: &Check, reference: Option<&ReferenceIndex>) -> (String, u32) {
+        let mut out = Vec::new();
+        let mut r = Report::new(&mut out, Colors::default());
+        c.sample_data(
+            &mut r,
+            None,
+            reference,
+            Some(("samtools-image".to_owned(), "bcftools-image".to_owned())),
+        );
+        let failures = r.failures;
+        drop(r);
+        (String::from_utf8(out).unwrap(), failures)
+    }
+
+    fn reference_output(c: &Check) -> (String, u32, bool) {
+        let mut out = Vec::new();
+        let mut r = Report::new(&mut out, Colors::default());
+        let fai = c.reference(&mut r, &mut Vec::new());
+        let failures = r.failures;
+        drop(r);
+        let has_fai = matches!(fai, Ok(Some(_)));
+        (String::from_utf8(out).unwrap(), failures, has_fai)
+    }
+
+    /// A zero-byte .fai is a failure, not "no ALT or HLA contigs (0
+    /// sequences)"; a populated one still passes.
+    #[test]
+    fn an_empty_fasta_index_fails_readiness() {
+        let d = scratch("empty-fai");
+        let g = d.0.join("genome");
+        let fasta = g.join("reference/GRCh38_no_alt_analysis_set.fasta");
+        put(&fasta, b">chr1\nACGT\n");
+        put(
+            &g.join("reference/GRCh38_no_alt_analysis_set.fasta.fai"),
+            b"",
+        );
+        let c = check(&g, "", &[]);
+        let (out, _, has_fai) = reference_output(&c);
+        assert!(
+            out.contains("[FAIL]") && out.contains("has no sequence records"),
+            "{out}"
+        );
+        assert!(!out.contains("FASTA index (.fai) present"), "{out}");
+        assert!(!out.contains("(0 sequences)"), "{out}");
+        assert!(!has_fai);
+
+        put(
+            &g.join("reference/GRCh38_no_alt_analysis_set.fasta.fai"),
+            b"chr1\t4\t6\t4\t5\n",
+        );
+        let (out, _, _) = reference_output(&c);
+        assert!(out.contains("FASTA index (.fai) present"), "{out}");
+        assert!(out.contains("no ALT or HLA contigs (1 sequences)"), "{out}");
+    }
+
+    /// The dictionary repair command mounts OG_DOWNLOADS writable when the
+    /// reference is there, and quotes the paths, so a space is one word.
+    #[test]
+    fn the_dictionary_repair_command_reaches_the_reference() {
+        let d = scratch("dict-repair");
+        let g = d.0.join("genome");
+        let dl = d.0.join("my downloads");
+        std::fs::create_dir_all(&g).unwrap();
+        let fasta = dl.join("ref genome.fasta");
+        put(&fasta, b">chr1\nACGT\n");
+        put(&dl.join("ref genome.fasta.fai"), b"chr1\t4\t6\t4\t5\n");
+        let c = check(
+            &g,
+            "",
+            &[
+                ("OG_DOWNLOADS", dl.to_str().unwrap()),
+                ("REF_FASTA", fasta.to_str().unwrap()),
+            ],
+        );
+        let (out, _, _) = reference_output(&c);
+        let want_dl = format!("-v {}/my\\ downloads:/downloads", d.0.display());
+        assert!(out.contains(&want_dl), "no {want_dl} in\n{out}");
+        assert!(
+            out.contains(&format!("-v {}:/genome", g.display())),
+            "{out}"
+        );
+        assert!(
+            out.contains("gatk CreateSequenceDictionary -R /downloads/ref\\ genome.fasta"),
+            "{out}"
+        );
+
+        // A reference under GENOME_DIR keeps the one genome mount.
+        let fasta = g.join("reference/GRCh38_no_alt_analysis_set.fasta");
+        put(&fasta, b">chr1\nACGT\n");
+        put(
+            &g.join("reference/GRCh38_no_alt_analysis_set.fasta.fai"),
+            b"chr1\t4\t6\t4\t5\n",
+        );
+        let c = check(&g, "", &[("OG_DOWNLOADS", dl.to_str().unwrap())]);
+        let (out, _, _) = reference_output(&c);
+        assert!(!out.contains(":/downloads"), "{out}");
+        assert!(
+            out.contains(
+                "gatk CreateSequenceDictionary -R /genome/reference/GRCh38_no_alt_analysis_set.fasta"
+            ),
+            "{out}"
+        );
+    }
+
+    /// A folder named *.ora is not an ORA file: a sample with only that
+    /// has no usable data.
+    #[test]
+    fn a_folder_named_ora_is_not_an_ora_file() {
+        let d = scratch("ora-dir");
+        let g = d.0.join("genome");
+        std::fs::create_dir_all(g.join("s1/fastq/lane.ora")).unwrap();
+        let c = check(&g, "s1", &[]);
+        let (out, failures) = sample_output(&c, None);
+        assert!(!out.contains("ORA files found"), "{out}");
+        assert!(!out.contains("Suggested: Path D"), "{out}");
+        assert!(out.contains("No usable data found"), "{out}");
+        assert_eq!(failures, 1);
+
+        put(&g.join("s1/fastq/real.ora"), b"ora");
+        let (out, _) = sample_output(&c, None);
+        assert!(out.contains("ORA files found: 1 file(s)"), "{out}");
+        assert!(out.contains("Suggested: Path D"), "{out}");
+    }
+
+    /// INPUT=vcf with no VCF, or no index, fails as run-all.sh does, and
+    /// never recommends the FASTQ route the selector does not allow.
+    #[test]
+    fn input_vcf_without_the_vcf_fails() {
+        let d = scratch("input-vcf");
+        let g = d.0.join("genome");
+        put(&g.join("s1/fastq/s1_R1.fastq.gz"), b"r1");
+        put(&g.join("s1/fastq/s1_R2.fastq.gz"), b"r2");
+        let c = check(&g, "s1", &[("INPUT", "vcf")]);
+        let (out, failures) = sample_output(&c, None);
+        assert!(
+            out.contains("[FAIL]")
+                && out.contains("INPUT=vcf requires")
+                && out.contains("s1.vcf.gz:"),
+            "{out}"
+        );
+        assert!(!out.contains("Path A"), "{out}");
+        assert_eq!(failures, 2, "the VCF and its index\n{out}");
+
+        // The VCF without its index still fails.
+        put(&g.join("s1/vcf/s1.vcf.gz"), b"vcf");
+        let (out, failures) = sample_output(&c, None);
+        assert!(out.contains("s1.vcf.gz.tbi: run-all.sh stops"), "{out}");
+        assert_eq!(failures, 1, "{out}");
+
+        // Both present: Path C, no failure.
+        put(&g.join("s1/vcf/s1.vcf.gz.tbi"), b"tbi");
+        let (out, failures) = sample_output(&c, None);
+        assert!(out.contains("Path C"), "{out}");
+        assert_eq!(failures, 0, "{out}");
+    }
+
+    /// chr1 is found as the whole SN field, so a chr10 listed first is not
+    /// read as chr1: the GRCh37 BAM fails instead of warning.
+    #[test]
+    fn chr10_is_not_chr1() {
+        assert!(sq_named("@SQ\tSN:chr1\tLN:1", "chr1"));
+        assert!(!sq_named("@SQ\tSN:chr10\tLN:1", "chr1"));
+        assert!(!sq_named("@SQ\tSN:chr1_alt\tLN:1", "chr1"));
+        assert!(sq_named("@SQ\tSN:1\tLN:1", "1"));
+        assert!(!sq_named("@SQ\tSN:10\tLN:1", "1"));
+
+        let d = scratch("chr10");
+        let g = d.0.join("genome");
+        put(&g.join("s1/aligned/s1_sorted.bam"), b"bam");
+        put(&g.join("s1/aligned/s1_sorted.bam.bai"), b"bai");
+        let engine = fake_engine(&d.0);
+        let c = check(&g, "s1", &[("CONTAINER_ENGINE", &engine)]);
+        let (out, _) = sample_output(&c, None);
+        assert!(
+            out.contains("[FAIL]") && out.contains("BAM genome build: GRCh37/hg19"),
+            "{out}"
+        );
+        assert!(!out.contains("does not match known builds"), "{out}");
+    }
+
+    /// With REF_FASTA missing, the VCF REF spot check does not start a
+    /// container; Reference Data has already failed on the FASTA.
+    #[test]
+    fn the_vcf_spot_check_skips_a_missing_reference() {
+        let d = scratch("spot-missing");
+        let g = d.0.join("genome");
+        put(&g.join("s1/vcf/s1.vcf.gz"), b"vcf");
+        put(&g.join("s1/vcf/s1.vcf.gz.tbi"), b"tbi");
+        let engine = fake_engine(&d.0);
+        let c = check(&g, "s1", &[("CONTAINER_ENGINE", &engine)]);
+        let (out, _) = sample_output(&c, None);
+        let log = std::fs::read_to_string(d.0.join("engine.log")).unwrap_or_default();
+        assert!(log.contains("view -h"), "the header was read: {log}");
+        assert!(!log.contains("check-vcf-ref"), "the spot check ran: {log}");
+        assert!(!out.contains("inconclusive"), "{out}");
+        assert!(out.contains("REF_FASTA is missing"), "{out}");
+
+        // With the FASTA there, the spot check runs.
+        put(
+            &g.join("reference/GRCh38_no_alt_analysis_set.fasta"),
+            b">chr1\nACGT\n",
+        );
+        let _ = sample_output(&c, None);
+        let log = std::fs::read_to_string(d.0.join("engine.log")).unwrap();
+        assert!(log.contains("check-vcf-ref"), "{log}");
+    }
+
+    /// A BAM M5 match counts only against the dictionary version the M5s
+    /// were read from: once REF_DICT or REF_FASTA is replaced, the match is
+    /// not trusted and the check asks to be run again. An unchanged, fresh
+    /// dictionary still matches; a dictionary older than the FASTA does not.
+    #[test]
+    fn a_bam_m5_match_is_bound_to_the_dictionary_it_was_read_from() {
+        let d = scratch("m5-generation");
+        let g = d.0.join("genome");
+        let fasta = g.join("reference/GRCh38_no_alt_analysis_set.fasta");
+        let dict = g.join("reference/GRCh38_no_alt_analysis_set.dict");
+        put(&fasta, b">chr1\nACGT\n");
+        let dict_a = b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:4\tM5:aaaa\n";
+        put(&dict, dict_a);
+        let c = check(&g, "s1", &[]);
+        let fai = b"chr1\t4\t6\t4\t5\n".to_vec();
+        let header = b"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\tM5:aaaa\n";
+        let index = |generation| ReferenceIndex {
+            fai: fai.clone(),
+            dictionary: Some(dict_a.to_vec()),
+            generation,
+        };
+        let run = |reference: &ReferenceIndex| {
+            let mut out = Vec::new();
+            let mut r = Report::new(&mut out, Colors::default());
+            let m5 = c.check_bam_reference(&mut r, header, Some(reference));
+            drop(r);
+            (m5, String::from_utf8(out).unwrap())
+        };
+
+        // Unchanged and fresh: a match.
+        let (m5, out) = run(&index(Some(c.reference_generation())));
+        assert_eq!(m5, M5::Match, "{out}");
+
+        // Replaced after the read (same names and lengths, other bases).
+        let read_under = c.reference_generation();
+        let next = g.join("reference/next.dict");
+        put(&next, b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:4\tM5:bbbb\n");
+        std::fs::rename(&next, &dict).unwrap();
+        let (m5, out) = run(&index(Some(read_under)));
+        assert_eq!(m5, M5::Unknown, "{out}");
+        assert!(
+            out.contains("[WARN]") && out.contains("run the check again"),
+            "{out}"
+        );
+        assert!(!out.contains("MD5s (M5) match"), "{out}");
+
+        // Changed while it was read.
+        let (m5, _) = run(&index(None));
+        assert_eq!(m5, M5::Unknown);
+
+        // A dictionary older than the FASTA is not a match either.
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&dict)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let header_b = b"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\tM5:bbbb\n";
+        let reference = ReferenceIndex {
+            fai: fai.clone(),
+            dictionary: Some(std::fs::read(&dict).unwrap()),
+            generation: Some(c.reference_generation()),
+        };
+        let mut out = Vec::new();
+        let mut r = Report::new(&mut out, Colors::default());
+        let m5 = c.check_bam_reference(&mut r, header_b, Some(&reference));
+        drop(r);
+        assert_eq!(m5, M5::Unknown, "{}", String::from_utf8_lossy(&out));
+    }
 }

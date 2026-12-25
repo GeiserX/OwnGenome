@@ -6,8 +6,8 @@
 //! is also exercised by the setup-check fake Docker cases.
 
 use og_setup::check::{
-    self, Check, Colors, DATA_FILES, NOT_CHECKED, Report, days_since, fixed, pgs_rows, uncovered,
-    validate_sample, vcf_header_samples,
+    self, Check, Colors, DATA_FILES, NOT_CHECKED, Report, days_since, days_since_at, fixed,
+    pgs_rows, uncovered, validate_sample, vcf_header_samples,
 };
 use og_setup::components::TABLE;
 use og_setup::install::Vars;
@@ -22,17 +22,40 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-/// A scratch folder of this test process, removed first.
-fn scratch(name: &str) -> PathBuf {
+/// A scratch folder of this test process, removed first and removed again
+/// when it goes out of scope, a failed assertion or a panic included.
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let d = std::env::temp_dir().join(format!("og-setup-check-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 /// The (component, template) pairs one whole check asks the table for, run
-/// over GENOME with no container engine (so no image is inspected).
-fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
+/// over GENOME with no container engine (so no image is inspected), and
+/// what the check printed.
+fn seen_and_output(genome: &Path) -> (BTreeSet<(String, String)>, String) {
     let mut env = BTreeMap::new();
     for k in ["PATH", "HOME"] {
         if let Ok(v) = std::env::var(k) {
@@ -45,7 +68,14 @@ fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
     let mut out = Vec::new();
     let mut r = Report::new(&mut out, Colors::default());
     c.run(&mut r, &mut Vec::new());
-    c.seen.into_inner()
+    (
+        c.seen.into_inner(),
+        String::from_utf8_lossy(&out).into_owned(),
+    )
+}
+
+fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
+    seen_and_output(genome).0
 }
 
 fn rows() -> Vec<(&'static str, &'static [&'static str])> {
@@ -55,15 +85,21 @@ fn rows() -> Vec<(&'static str, &'static [&'static str])> {
 #[test]
 fn every_installed_path_is_checked_or_listed() {
     let g = scratch("cover");
-    let seen = seen_over(&g);
+    let (seen, empty) = seen_and_output(&g);
+    assert!(empty.contains("GRCh38 FASTA not found at"), "{empty}");
     let bad = uncovered(rows(), &seen);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
     // A filled tree asks for the same paths as an empty one: every path is
-    // asked for before the branch that reads it.
+    // asked for before the branch that reads it. The FASTA is the one
+    // Check::new names when REF_FASTA is unset, and the run must see it.
     std::fs::create_dir_all(g.join("reference")).unwrap();
-    std::fs::write(g.join("reference/Homo_sapiens_assembly38.fasta"), "").unwrap();
-    assert_eq!(seen_over(&g), seen);
-    let _ = std::fs::remove_dir_all(&g);
+    std::fs::write(g.join("reference/GRCh38_no_alt_analysis_set.fasta"), "").unwrap();
+    let (filled, output) = seen_and_output(&g);
+    assert!(
+        output.contains("GRCh38 FASTA exists but is too small"),
+        "the second run did not see the seeded FASTA:\n{output}"
+    );
+    assert_eq!(filled, seen);
 }
 
 #[test]
@@ -97,7 +133,6 @@ fn a_new_row_whose_path_no_check_reads_fails() {
                 .any(|l| l.contains("kir.dat is read by a check but in no row")),
         "{bad:?}"
     );
-    let _ = std::fs::remove_dir_all(&g);
 }
 
 #[test]
@@ -110,7 +145,8 @@ fn not_checked_gives_a_reason_for_each_path() {
 #[test]
 #[should_panic(expected = "the kir-data row has no installed path")]
 fn a_check_of_a_path_the_row_does_not_have_panics() {
-    let g = scratch("panic");
+    // The lookup panics before it reads anything, so no folder is made.
+    let g = std::env::temp_dir().join("og-setup-check-never-created");
     let env = BTreeMap::from([("GENOME_DIR".to_owned(), g.to_string_lossy().into_owned())]);
     let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
     let _ = c.table("kir-data", "kir/elsewhere.dat");
@@ -226,6 +262,16 @@ fn fastp_total_reads_is_the_summary_after_filtering_count() {
             None,
         ),
         ("empty.json", "", None),
+        (
+            "fraction.json",
+            "{\"summary\": {\"after_filtering\": {\"total_reads\":12.5,\"total_bases\":9}}}\n",
+            Some("12.5"),
+        ),
+        (
+            "last.json",
+            "{\"summary\": {\"after_filtering\": {\"total_reads\":12}}}\n",
+            Some("12"),
+        ),
     ] {
         let p = d.join(name);
         std::fs::write(&p, body).unwrap();
@@ -235,7 +281,74 @@ fn fastp_total_reads_is_the_summary_after_filtering_count() {
             "{name}"
         );
     }
-    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A count fastp did not write as a whole number is refused as an invalid
+/// count (status 2), never cut to the whole part and then matched.
+#[test]
+fn a_fractional_fastp_count_is_an_invalid_count() {
+    let d = scratch("fastp-fraction");
+    let p = d.join("fastp.json");
+    std::fs::write(
+        &p,
+        "{\"summary\": {\"after_filtering\": {\"total_reads\":12.5}}}\n",
+    )
+    .unwrap();
+    let reads = check::fastp_total_reads(p.to_str().unwrap()).unwrap();
+    let (rc, msg) = check::read_count_check("12", "fastp", &[reads.as_str()], None);
+    assert_eq!(rc, 2, "{msg}");
+    assert!(msg.contains("could not count the reads"), "{msg}");
+}
+
+/// A count past what bash's arithmetic holds, or a sum past it, is an
+/// invalid count (status 2), never 0 or a wrapped number that then matches.
+/// A real zero against zero still matches.
+#[test]
+fn an_out_of_range_read_count_is_an_invalid_count() {
+    for (primary, counts) in [
+        ("0", &["9223372036854775808"][..]),
+        ("9223372036854775808", &["0"][..]),
+        ("0", &["9223372036854775807", "1"][..]),
+    ] {
+        let (rc, msg) = check::read_count_check(primary, "R1 + R2", counts, None);
+        assert_eq!(rc, 2, "{primary} {counts:?}: {msg}");
+        assert!(msg.contains("could not count the reads"), "{msg}");
+    }
+    assert_eq!(check::read_count_check("0", "R1 + R2", &["0"], None).0, 0);
+    assert_eq!(
+        check::read_count_check(
+            "9223372036854775807",
+            "R1 + R2",
+            &["9223372036854775807"],
+            None
+        )
+        .0,
+        0
+    );
+}
+
+/// Building a Check leaves the process umask alone: og setup check sets 077
+/// in its own command, not in the constructor every caller goes through,
+/// whether the constructor succeeds or refuses the reference.
+#[test]
+fn building_a_check_leaves_the_umask_alone() {
+    use rustix::fs::Mode;
+    use rustix::process::umask;
+    let g = scratch("umask");
+    let before = umask(Mode::from_raw_mode(0o022));
+    let env = BTreeMap::from([("GENOME_DIR".to_owned(), g.to_string_lossy().into_owned())]);
+    let ok = Check::new(&root(), Vars::from_map(env), "");
+    let after_ok = umask(Mode::from_raw_mode(0o022));
+    let env = BTreeMap::from([
+        ("GENOME_DIR".to_owned(), g.to_string_lossy().into_owned()),
+        ("REF_FASTA".to_owned(), "/outside/ref.fasta".to_owned()),
+    ]);
+    let refused = Check::new(&root(), Vars::from_map(env), "");
+    let after_refused = umask(before);
+    assert!(ok.is_ok());
+    assert_eq!(refused.err().map(|(code, _)| code), Some(2));
+    assert_eq!(after_ok.as_raw_mode(), 0o022);
+    assert_eq!(after_refused.as_raw_mode(), 0o022);
 }
 
 #[test]
@@ -268,17 +381,40 @@ fn rounding_is_awk_s() {
     }
 }
 
+/// Whole days from a date, on a fixed clock so the test does not depend on
+/// when it runs: 2024-03-01 00:00:00 UTC is 1709251200.
 #[test]
 fn clinvar_age_is_date_s() {
     assert_eq!(days_since("2024-02-30"), None);
     assert_eq!(days_since("2023-13-01"), None);
-    let o = Command::new("date")
-        .args(["-u", "+%Y-%m-%d"])
-        .output()
-        .unwrap();
-    let today = String::from_utf8_lossy(&o.stdout).trim().to_owned();
-    assert_eq!(days_since(&today), Some(0));
+    let midnight = 1_709_251_200;
+    assert_eq!(days_since_at("2024-03-01", midnight), Some(0));
+    assert_eq!(days_since_at("2024-03-01", midnight + 86_399), Some(0));
+    assert_eq!(days_since_at("2024-03-01", midnight + 86_400), Some(1));
+    assert_eq!(days_since_at("2024-02-29", midnight), Some(1));
+    assert_eq!(days_since_at("2023-03-01", midnight), Some(366));
     assert!(days_since("2024-02-29").unwrap() > 0);
+}
+
+/// A date that is not YYYY-MM-DD is `None`, never a panic on the slices.
+#[test]
+fn days_since_refuses_what_is_not_a_date() {
+    for bad in [
+        "",
+        "2024",
+        "2024-1-01",
+        "2024-01-1",
+        "24-01-01",
+        "2024/01/01",
+        "2024-01-01x",
+        "x2024-01-01",
+        "abcd-ef-gh",
+        "2024-01-é1",
+        "éééé-01-01",
+    ] {
+        assert_eq!(days_since(bad), None, "{bad:?}");
+        assert_eq!(days_since_at(bad, 0), None, "{bad:?}");
+    }
 }
 
 #[test]
@@ -472,7 +608,6 @@ fn site_table_format_is_common_sh_s() {
         "{yes} of {} current",
         cases.len()
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -490,7 +625,7 @@ fn consumer_sites_digest_rejects_a_truncated_stream() {
     std::fs::write(&p, [&bytes[..], &bytes[..bytes.len() - 4]].concat()).unwrap();
 
     let result = check::consumer_sites_digest(p.to_str().unwrap());
-    std::fs::remove_dir_all(d).unwrap();
+    drop(d);
     assert!(result.is_err(), "partial table returned {result:?}");
 }
 
@@ -513,7 +648,6 @@ fn table_if_listed_sees_only_what_the_row_lists() {
             .contains(&("kir-data".to_owned(), t.to_owned()))
     );
     assert_eq!(p.as_deref(), Some(c.table("kir-data", t).unwrap().as_str()));
-    let _ = std::fs::remove_dir_all(&g);
 }
 
 /// A path a module lists in its Ported `unchecked` counts as listed, as one
@@ -559,7 +693,6 @@ fn a_modules_unchecked_path_is_listed() {
         .collect();
     assert_eq!(got, want);
     assert!(check::uncovered(rows(), &seen).is_empty());
-    let _ = std::fs::remove_dir_all(&g);
 }
 
 #[test]
@@ -579,8 +712,7 @@ fn checkout_discovery_refuses_non_utf8_before_reading_the_checkout() {
     std::fs::write(d.join("versions.env"), "X=1\n").unwrap();
     let ok_exe = d.join("bin/.og/og-linux-x86_64");
     let (found, _) = ConfigSnapshot::discover(None, Some(&ok_exe)).unwrap();
-    assert_eq!(found, d);
-    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(found, *d);
 }
 
 #[test]
@@ -605,7 +737,6 @@ fn settings_file_utf8_error_precedes_outside_ref_fasta() {
         msg.contains("setup check configuration: cannot read"),
         "got: {msg}"
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -636,7 +767,6 @@ fn non_utf8_resolved_work_dir_is_refused_up_front() {
         msg.contains("work directory is not valid UTF-8"),
         "got: {msg}"
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -682,7 +812,6 @@ fn stale_index_warns_for_raw_byte_filename() {
         "missing raw-byte path in output: {:?}",
         out
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// A Check of SAMPLE over GENOME whose container engine is a fake that
