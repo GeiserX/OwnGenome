@@ -22,6 +22,14 @@ fn calls<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
     list(d.get("calls")?, &format!("{PATH}.calls"))
 }
 
+/// Older summaries carry no separate list.
+pub fn high_fraction_hotspots<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
+    list(
+        d.get("high_fraction_hotspots")?,
+        &format!("{PATH}.high_fraction_hotspots"),
+    )
+}
+
 /// `f"{x:.0f}"` of a number of the summary.
 fn whole(v: &Value, key: &str) -> Result<String, Malformed> {
     num(Some(v))
@@ -67,7 +75,7 @@ fn read_support_line(
                     "coding base and splice site (CDS plus 10 bp; "
                 };
                 return Ok(format!(
-                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each {bases}median gene depth {}x). The caller and its filters can miss more, and a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.",
+                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each {bases}median gene depth {}x). The caller and its filters can miss more, and a call at a VAF of 35% or more is outside the CHIP count, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.",
                     pycompat::fmt::fixed(pct * 100.0, 0),
                     whole(d.need("median_depth")?, "median_depth")?
                 ));
@@ -152,7 +160,7 @@ fn hotspot_reads(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
 const FILTERS: [(&str, &str); 3] = [
     (
         "gnomad",
-        "gnomAD's germline resource (an inherited variant is told apart by its VAF alone)",
+        "gnomAD's germline resource (an inherited variant can pass as a clone)",
     ),
     (
         "pon",
@@ -218,13 +226,42 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
             f("note")?
         ));
     }
-    if calls.is_empty() {
+    let high = high_fraction_hotspots(d)?;
+    if calls.is_empty() && high.is_empty() {
         out.push("No CHIP call.".to_owned());
     } else {
+        if !high.is_empty() {
+            let lead = if calls.is_empty() {
+                "No CHIP call in the screened VAF range. "
+            } else {
+                ""
+            };
+            out.push(format!(
+                "{lead}High-fraction hotspots for review outside the CHIP count:"
+            ));
+            for c in high {
+                let p = format!("{PATH}.high_fraction_hotspots[]");
+                let f = |k: &str| need(c, k, &p).and_then(py);
+                out.push(format!(
+                    "{} {}: VAF {} ({} of {} reads), FILTER {}. {}",
+                    f("gene")?,
+                    f("protein_change")?,
+                    f("vaf")?,
+                    f("alt_reads")?,
+                    f("depth")?,
+                    f("filter")?,
+                    f("note")?
+                ));
+            }
+        }
         out.extend(filters_line(d)?);
     }
     let shares = assessable_shares(d)?;
-    out.push(read_support_line(d, !shares.is_empty(), calls.len())?);
+    out.push(read_support_line(
+        d,
+        !shares.is_empty(),
+        calls.len() + high.len(),
+    )?);
     let by_hotspot = by_hotspot(d)?;
     if !shares.is_empty() {
         out.push(if by_hotspot {
