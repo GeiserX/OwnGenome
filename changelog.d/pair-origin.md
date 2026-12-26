@@ -1,0 +1,1 @@
+- The facts export now keeps the note on a variant's origin when two variants on separate copies of a gene become one fact. The note says that the sample cannot show whether the variant was inherited or comes from an acquired blood clone. The fact gives it for each variant, or once when it is the same for both.
