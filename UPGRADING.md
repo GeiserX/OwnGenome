@@ -26,7 +26,7 @@ To go back:
 
 1. Check out the release you noted in step 1: `git checkout <that release>`.
 2. Run setup again, as in step 5. It installs the `og` binaries and the images that release pins.
-3. Run each sample again, as in step 7, so its results come from that release.
+3. Run each sample again, as in step 7, so its results come from that release. Until then, do not use the older release to read reports or the live page of a sample that the newer release ran. The older release does not know every field of a newer `summary.json`, so it can leave out a result, for example a repeat count that the newer release keeps.
 
 A major release can need more than that: its section says what.
 
