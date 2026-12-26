@@ -54,6 +54,7 @@
     "min_mapq": 20,
     "min_share": 0.9,
     "catalog_genes": 2553,
+    "catalog_id": "335cf7f7f3bd87c4a93d70cf51851f876ed6d72c885965adb50294dc9ab2123d",
     "read": 357,
     "not_read": [
      {

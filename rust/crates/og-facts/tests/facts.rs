@@ -115,6 +115,7 @@ fn folder_with(name: &str, sections: &str, cyp2d6: &str) -> PathBuf {
 
 fn full_sections() -> String {
     let p = panels();
+    let catalog_genes = p.callability.len();
     let lpa: Vec<String> = p
         .lpa
         .iter()
@@ -167,7 +168,7 @@ fn full_sections() -> String {
             {{"rsid":"rs429358+rs7412","genotype":"e3/e4","status":"called","reading":"One e4."}}]}}}},
         "lpa":{{"state":"ok","source":"lpa/{SAMPLE}_lpa_kiv2.tsv","data":{{"status":"estimated","kiv2_copies":"37.0","ci95_low":"36.3","ci95_high":"37.8",
             "risk_alleles":0,"message":"about 37 KIV-2 repeats","flag_text":"No genetic sign of a high Lp(a).","variants":[{}]}}}},
-        "callability":{{"state":"ok","data":{{"not_read":[
+        "callability":{{"state":"ok","data":{{"catalog_genes":{catalog_genes},"not_read":[
             {{"gene":"PMS2","reasons":["segdup"],"share":0.81,"status":"not read"}},
             {{"gene":"OR4F5","reasons":["segdup"],"share":0.0,"status":"not read"}},
             {{"gene":"GSTT1","reasons":["ALT-only"],"share":null,"status":"not on this reference"}}],"not_read_owned":[]}}}}
@@ -9468,6 +9469,92 @@ fn scoped_screen(name: &str, scope: &str, screen: &str) -> Built {
             .replacen('{', &format!(r#"{{"scope":{scope},"#), 1);
     std::fs::write(path, data).unwrap();
     build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn saved_catalogue_controls_gene_assessment_and_mean_depth_note() {
+    use og_facts::build::{GapReason, GeneAssessment, gene_assessment};
+    use og_summary::collect::sections::{Callability, Data, read_catalog};
+
+    let assets = repo().join("assets");
+    let mut catalog = read_catalog(assets.to_str().unwrap()).unwrap();
+    let total = catalog.len();
+    let dir = folder("saved-catalogue", &full_sections());
+    let table = dir.join("depth.tsv");
+    // Generate the saved IDs via the real collector, including genes on
+    // chromosomes absent from this table. Order does not change membership.
+    let collect = |rows: &[og_summary::collect::sections::CatalogRow]| {
+        let mut data = String::from("#chrom\tstart\tend\tregion\t10X\n");
+        for row in rows.iter().filter(|r| r.chrom == "chr10" && r.start != ".") {
+            data.push_str(&format!("chr10\t0\t100\t{}\t100\n", row.gene));
+        }
+        std::fs::write(&table, data).unwrap();
+        let call = Callability::read(rows, table.to_str().unwrap()).unwrap();
+        st(&Data::Callability(call).to_json(), &["catalog_id"]).to_owned()
+    };
+    let current = collect(&catalog);
+    assert!(!current.is_empty());
+    catalog.reverse();
+    assert_eq!(current, collect(&catalog));
+    catalog.iter_mut().find(|r| r.gene == "PTEN").unwrap().gene = "OTHER".into();
+    let other = collect(&catalog);
+    assert_ne!(current, other);
+
+    for (case, fields, measured) in [
+        (
+            "match",
+            format!(r#""catalog_genes":{total},"catalog_id":"{current}""#),
+            true,
+        ),
+        (
+            "replacement",
+            format!(r#""catalog_genes":{total},"catalog_id":"{other}""#),
+            false,
+        ),
+        (
+            "malformed",
+            format!(r#""catalog_genes":{total},"catalog_id":null"#),
+            false,
+        ),
+        ("legacy", format!(r#""catalog_genes":{total}"#), true),
+        ("older", format!(r#""catalog_genes":{}"#, total - 1), false),
+        (
+            "no-y",
+            format!(
+                r#""catalog_genes":{},"no_y_chromosome":["SRY"],"catalog_id":"{current}""#,
+                total - 1
+            ),
+            true,
+        ),
+    ] {
+        let section =
+            format!(r#""callability":{{"state":"ok","data":{{{fields},"not_read":[]}}}}"#);
+        let dir = folder(&format!("catalogue-{case}"), &swap("callability", &section));
+        let path = dir.join("summary.json");
+        let data = std::fs::read_to_string(&path).unwrap().replacen(
+            '{',
+            r#"{"scope":{"autosomes":["chr10"],"chrx":false,"intervals":null,"partial":true},"#,
+            1,
+        );
+        let verdict = gene_assessment(&json::loads(&data).unwrap(), "PTEN");
+        if measured {
+            assert!(matches!(verdict, GeneAssessment::Assessed(_)), "{case}");
+        } else {
+            assert!(
+                matches!(verdict, GeneAssessment::Partial(GapReason::NotMeasured)),
+                "{case}"
+            );
+        }
+        std::fs::write(path, data).unwrap();
+        let built = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let row = coverage(&built, "PTEN")[0];
+        assert_eq!(st(row, &["state"]), "assessed", "{case}");
+        assert_eq!(
+            st(row, &["note"]).contains("assessed on mean depth only"),
+            !measured,
+            "{case}: {row:?}"
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- Saved summaries now identify the genes in the step 16b catalogue. If a different catalogue has the same size, per-gene lookups report that coverage was not measured and the export identifies findings based on mean depth alone.
