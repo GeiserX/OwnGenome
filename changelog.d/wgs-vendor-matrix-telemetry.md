@@ -1,0 +1,1 @@
+- Docs: add an interactive 30x WGS lab comparison and filter matrix to `docs/vendor-guide.md` (`docs/javascripts/wgs-matrix.js`) and Umami `outbound-ref` click telemetry (`docs/javascripts/outbound-telemetry.js`).

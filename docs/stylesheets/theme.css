@@ -132,3 +132,104 @@
 .md-typeset .pgp-banner img {
   border-radius: 0.5rem;
 }
+
+/* Interactive 30x WGS lab comparison filter bar (progressive enhancement). */
+.wgs-matrix__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin: 0.9rem 0 0.75rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.5rem;
+  background-color: var(--md-code-bg-color);
+}
+
+.wgs-matrix__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+
+.wgs-matrix__label {
+  min-width: 5.5rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--md-default-fg-color--light);
+}
+
+.wgs-matrix__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.wgs-matrix__pill {
+  appearance: none;
+  cursor: pointer;
+  padding: 0.24rem 0.65rem;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--md-default-fg-color);
+  background-color: var(--md-default-bg-color);
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 999px;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wgs-matrix__pill:hover,
+.wgs-matrix__pill:focus-visible {
+  border-color: var(--md-accent-fg-color);
+  outline: none;
+}
+
+.wgs-matrix__pill.is-active,
+.wgs-matrix__pill[aria-pressed="true"] {
+  background-color: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+  color: var(--md-accent-bg-color);
+}
+
+.wgs-matrix__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+  font-size: 0.74rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.wgs-matrix__reset {
+  appearance: none;
+  cursor: pointer;
+  padding: 0.15rem 0.55rem;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--md-typeset-a-color);
+  background: transparent;
+  border: 1px solid var(--md-typeset-a-color);
+  border-radius: 0.35rem;
+}
+
+.wgs-matrix__reset:hover,
+.wgs-matrix__reset:focus-visible {
+  background-color: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+  color: var(--md-accent-bg-color);
+  outline: none;
+}
+
+.wgs-matrix__empty {
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--md-default-fg-color--light);
+}

@@ -2,23 +2,40 @@
 
 Your genomics data can come from many different providers. This guide explains what format each vendor delivers, how to get it into the pipeline, and what to watch out for.
 
-**Disclosure.** Some vendor links on this page are affiliate links. If you buy through them, the project gets a commission that helps pay for its development. You pay nothing extra. At Dante Labs, the code `OWNGENOME` also takes 10% off your first order.
+## 30x WGS Lab Comparison
 
-## Quick Reference
+Compare whole-genome sequencing providers by shipping region, sequencing platform, raw files delivered, OwnGenome entry path, typical price, and turnaround time. Filter and sort below when JavaScript is enabled, or read the full table directly.
+
+<div class="wgs-matrix" data-wgs-matrix markdown="1">
+
+| Lab | Region | Platform | Raw Data | Genome Build | OwnGenome Entry | Price (2025-2026) | Turnaround |
+|---|---|---|---|---|---|---|---|
+| **[Dante Labs](https://dantelabs.com?via=owngenome)** (**10% off** w/ `OWNGENOME` or `SERGIO`) | EU / Spain, Global | Illumina | FASTQ + BAM + VCF | GRCh38 (older deliveries GRCh37) | Path A (Path B for GRCh38 no-ALT BAM; Path C for GRCh38 VCF) | $300-600 | 8-16 wk |
+| Nebula Genomics / DNA Complete | Global | MGI-DNBSEQ | FASTQ + CRAM + VCF | GRCh38 | Path A (run step 1b fastp) or Path C | $495 | 8-14 wk |
+| Sequencing.com | Global | Illumina | FASTQ + gVCF (BAM on request) | GRCh38 | Path A (gVCF needs [vcf-first.md](vcf-first.md) for Path C) | $399-799 | 6-12 wk |
+| Indaga AI | EU / Spain | Illumina / MGI-DNBSEQ | FASTQ + BAM + VCF | GRCh38 | Path A (Path B if no-ALT BAM; Path C for VCF) | $350-500 | 4-8 wk |
+| TellmeGen (30x WGS) | EU / Spain | Illumina | FASTQ + BAM + VCF | GRCh38 | Path A or Path C | $450-650 | 4-6 wk |
+| 24Genetics (30x WGS) | EU / Spain | Illumina | FASTQ + VCF (CRAM / BAM on request) | GRCh38 | Path A or Path C | $450-700 | 4-8 wk |
+| YSEQ (WGS400 / 30x) | EU / Spain, Global | Illumina / MGI-DNBSEQ | FASTQ + BAM + VCF | GRCh38 | Path A (Path B if no-ALT BAM; Path C for VCF) | $399-599 | 6-10 wk |
+| FamilyTreeDNA (Big Y-700 / Y-DNA) | Global | Illumina | BAM + VCF (Y-chromosome; not 30x autosomal WGS) | GRCh38 | Targeted Y-DNA BAM; [chip data guide](chip-data-guide.md) for Family Finder | $449 | 6-10 wk |
+| MyHeritage (DNA 360° 30x WGS) | EU / Spain, Global | Illumina | CRAM + CSV/TXT (30x kit; standard kits are ~2x) | GRCh38 | Decode CRAM then Path A (realign) | $299-499 | 4-8 wk |
+| Novogene / BGI Direct | EU / Spain, Global | MGI-DNBSEQ / Illumina | FASTQ | GRCh38 | Path A | $200-400 | 3-6 wk |
+| Illumina DRAGEN (clinical) | Global | Illumina | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 | 2-6 wk |
+| Full Genomes Corporation | Global | Illumina | BAM + VCF | GRCh38 | Path B or C | ~$1000 | 6-12 wk |
+| PacBio HiFi (long-read WGS) | Global | PacBio | HiFi BAM | GRCh38 | [Long-read guide](long-read-guide.md) | $1000-2000 | 4-10 wk |
+| Oxford Nanopore (long-read WGS) | Global | Oxford Nanopore | POD5 + BAM | GRCh38 | [Long-read guide](long-read-guide.md) | $1000-3000 | 4-10 wk |
+
+</div>
+
+<sub>Prices and turnaround windows are approximate and change with promotions. Some links on this page may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep OwnGenome maintained.</sub>
+
+### Consumer Genotyping Arrays
 
 | Vendor | Data Type | Typical Format | Genome Build | Pipeline Entry | Price (2025-2026) |
 |---|---|---|---|---|---|
-| Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
-| [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 or GRCh37 (older deliveries): check the header | Path A (Path B only for a GRCh38 no-ALT BAM; Path C for a GRCh38 VCF) | $300-600 |
-| Sequencing.com | 30X WGS | FASTQ + gVCF (BAM on request) | GRCh38 | Path A | $399-799 |
-| Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
-| Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
-| Full Genomes Corporation | 30X WGS | BAM + VCF | GRCh38 | Path B or C | ~$1000 |
-| Oxford Nanopore | Long-read WGS | POD5 + BAM | GRCh38 | [Long-read guide](long-read-guide.md) | $1000-3000 |
-| PacBio HiFi | Long-read WGS | HiFi BAM | GRCh38 | [Long-read guide](long-read-guide.md) | $1000-2000 |
-| 23andMe | Genotyping array | TSV (~640K SNPs) | GRCh37 | Partial | $79-229 |
-| AncestryDNA | Genotyping array | TSV (~700K SNPs) | GRCh37 | Partial | $99-199 |
-| MyHeritage | Genotyping array | CSV (~643K SNPs) | GRCh37 | Partial | $79-199 |
+| 23andMe | Genotyping array | TSV (~640K SNPs) | GRCh37 | [Chip data guide](chip-data-guide.md) | $79-229 |
+| AncestryDNA | Genotyping array | TSV (~700K SNPs) | GRCh37 | [Chip data guide](chip-data-guide.md) | $99-199 |
+| MyHeritage (standard / Health) | ~2x low-pass WGS or GSA array | CSV/TXT (+ ~2 GB CRAM on 2x kits) | GRCh37 / GRCh38 | [Chip data guide](chip-data-guide.md) | $79-199 |
 
 ---
 
@@ -75,6 +92,8 @@ Use Path A (FASTQ) for the most complete analysis, or Path C (VCF) if you only w
 - Some older samples were sequenced on BGI platforms. Check your delivery email for platform details.
 
 > **Download Window Warning:** Dante Labs data downloads expire **30 days** after your results are ready. After this window, the data may be archived or permanently deleted. Multiple users on Reddit have reported losing access to their raw data. **Download within 30 days.** If you miss the window, contact support — some users have been able to get extensions, but it is not guaranteed.
+>
+> **Off-site archival:** A 30x FASTQ + BAM bundle runs 140–210 GB. After downloading, encrypt the files locally first (for example with `age` or `gpg`) before keeping an off-site backup copy on encrypted cloud storage such as [pCloud](https://partner.pcloud.com/r/159820) <sub>(affiliate link — may earn the author a small commission at no extra cost to you)</sub>.
 
 ### Entry Point
 
