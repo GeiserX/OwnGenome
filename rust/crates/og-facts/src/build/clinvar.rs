@@ -208,8 +208,6 @@ fn clinvar_review_stars(stars: i128) -> String {
     }
 }
 
-/// Combine two distinct, export-checked variants from a saved trans witness.
-/// `notes` are the construct-site notes of the two hits, kept in the basis.
 /// What step 06's cDNA read check says of a hit: `clear`, `flagged` or
 /// `not_checked`, and why it is not clear. Only an explicit `clear` is a
 /// checked hit, so a summary without the check gives `not_checked`, and so
@@ -241,11 +239,23 @@ fn read_check_rank(fact: &Value) -> u8 {
     }
 }
 
+/// A variant that a saved pair can take in: its own fact, and what the fact of
+/// the pair says of each variant apart.
+struct PairedVariant {
+    fact: Value,
+    construct_note: Option<String>,
+    origin: Option<String>,
+}
+
+/// Combine two distinct, export-checked variants from a saved trans witness.
+/// `notes` are the construct-site notes of the two hits, kept in the basis.
+/// `origins` say of each hit whether it can come from a blood clone.
 fn trans_fact(
     gene: &str,
     left: &Value,
     right: &Value,
     notes: [Option<&str>; 2],
+    origins: [Option<&str>; 2],
     paralog_gene: bool,
 ) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
@@ -289,6 +299,21 @@ fn trans_fact(
     let mut summary = format!(
         "Two pathogenic or likely pathogenic {gene} variants, which the phase assessment places on separate copies of the gene. In a recessive condition this is the pattern seen in people who have {condition}, so it can matter for your own health, not only for your children. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
     );
+    match origins {
+        [Some(first), Some(second)] if first == second => {
+            summary.push_str(&format!(" In this sample, for both variants: {first}"));
+        }
+        _ => {
+            for (index, origin) in origins.into_iter().enumerate() {
+                if let Some(origin) = origin {
+                    summary.push_str(&format!(
+                        " In this sample, for variant {}: {origin}",
+                        index + 1
+                    ));
+                }
+            }
+        }
+    }
     if paralog_gene {
         summary.push_str(&format!(
             " {gene} has a near-identical copy elsewhere in the genome. Short reads can place a variant in the wrong copy, so confirm both variants with a clinical test that tells the copies apart."
@@ -451,13 +476,8 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 .insert(variant, row);
         }
     }
-    let mut trans_facts = BTreeMap::<
-        &str,
-        (
-            BTreeMap<String, (Value, Option<String>)>,
-            BTreeSet<[&str; 2]>,
-        ),
-    >::new();
+    let mut trans_facts =
+        BTreeMap::<&str, (BTreeMap<String, PairedVariant>, BTreeSet<[&str; 2]>)>::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     let cdna_unread = text(data, &["cdna_unread"]);
@@ -1000,15 +1020,15 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             };
             summary_text.push_str(&text);
         }
-        if get(h, &["origin_unresolved"]) == Some(&Value::Bool(true))
-            || genes.iter().any(|g| acmg::clonal_gene(g))
-        {
+        let origin_note = (get(h, &["origin_unresolved"]) == Some(&Value::Bool(true))
+            || genes.iter().any(|g| acmg::clonal_gene(g)))
+        .then(|| {
             let fraction =
                 super::number(get(h, &["allele_fraction"])).zip(text(h, &["fraction_source"]));
-            summary_text.push_str(&format!(
-                " In this sample, {}",
-                acmg::origin_description(fraction)
-            ));
+            acmg::origin_description(fraction)
+        });
+        if let Some(note) = &origin_note {
+            summary_text.push_str(&format!(" In this sample, {note}"));
         }
         if cdna_flagged {
             summary_text.push_str(" The cDNA read check flagged it: the reads may come from contaminating DNA, not from this genome. Check the reads before reading anything into it.");
@@ -1101,7 +1121,14 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             let mut keys = [*a, *b];
             keys.sort_unstable();
             let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
-            by_allele.insert(at, (fact, construct_note));
+            by_allele.insert(
+                at,
+                PairedVariant {
+                    fact,
+                    construct_note,
+                    origin: origin_note,
+                },
+            );
             witnesses.insert(keys);
         } else {
             ctx.push(fact);
@@ -1112,11 +1139,10 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let mut candidates = Vec::new();
         let mut endpoints = Vec::new();
         for [a, b] in witnesses {
-            let (Some((left, left_note)), Some((right, right_note))) =
-                (by_allele.get(a), by_allele.get(b))
-            else {
+            let (Some(first), Some(second)) = (by_allele.get(a), by_allele.get(b)) else {
                 continue;
             };
+            let (left, right) = (&first.fact, &second.fact);
             let [Some(left_id), Some(right_id)] = [left, right].map(|fact| text(fact, &["id"]))
             else {
                 continue;
@@ -1133,7 +1159,8 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     gene,
                     left,
                     right,
-                    [left_note, right_note].map(Option::as_deref),
+                    [first, second].map(|v| v.construct_note.as_deref()),
+                    [first, second].map(|v| v.origin.as_deref()),
                     paralog.contains(gene)
                         || text(left, &["gene"]).is_some_and(|g| paralog.contains(g)),
                 )
@@ -1173,7 +1200,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 }
             }
         }
-        for (fact, _) in by_allele.into_values() {
+        for PairedVariant { fact, .. } in by_allele.into_values() {
             if !paired.contains(text(&fact, &["id"]).unwrap_or_default()) {
                 ctx.push(fact);
             }
@@ -1206,6 +1233,7 @@ mod trans_id_tests {
             &left,
             &right,
             [Some(long_a.as_str()), Some(long_b.as_str())],
+            [None, None],
             true,
         )
         .expect("trans_fact should produce a combined fact");
