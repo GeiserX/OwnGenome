@@ -553,14 +553,24 @@ fn trio_duo_no_par_and_report() {
         "the liftover advice covers Notes as well as Start and End"
     );
     let csv = fs::read_to_string(outs[0].join("kid_dnapainter.csv")).unwrap();
-    assert!(
-        csv.lines().count() > 1
-            && csv
-                .lines()
-                .skip(1)
-                .all(|x| x.matches("GRCh38 positions; ").count() == 1),
-        "every CSV row's Notes field names the build the advice tells the reader to change"
-    );
+    let mut rows = csv.lines().map(csv_fields);
+    let head = rows.next().unwrap_or_default();
+    let notes = head
+        .iter()
+        .position(|f| f == "Notes")
+        .expect("a Notes column");
+    let rows: Vec<Vec<String>> = rows.collect();
+    assert!(!rows.is_empty(), "the CSV has rows");
+    for row in &rows {
+        assert_eq!(row.len(), head.len(), "{row:?}");
+        for (i, field) in row.iter().enumerate() {
+            assert_eq!(
+                field.starts_with("GRCh38 positions; "),
+                i == notes,
+                "the Notes field, and no other, names the build the advice tells the reader to change: {row:?}"
+            );
+        }
+    }
     let line = md
         .lines()
         .find(|x| x.starts_with("- kid: from the father (dad)"))
@@ -930,4 +940,22 @@ fn the_fathers_chrx_bar_follows_the_childs_sex() {
         "daughter: the father's X is labelled"
     );
     assert!(svg_bars(&s).is_ok(), "daughter: well-formed");
+}
+
+/// The fields of one CSV line, their quotes taken off.
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut fields = vec![String::new()];
+    let (mut quoted, mut chars) = (false, line.chars().peekable());
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                fields.last_mut().unwrap().push('"');
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(String::new()),
+            c => fields.last_mut().unwrap().push(c),
+        }
+    }
+    fields
 }
