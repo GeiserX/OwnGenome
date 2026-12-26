@@ -1413,17 +1413,17 @@ mod tests {
         let summary = parse(&format!(
             r#""carrier":{{"state":"ok","data":{{"uncertain":[
               {{"gene":"DEMO","variant":"chr1:110 A>G","genotype":"het","call_evidence":"{hold}",
-                "clinical_assessment":{{"version":7,"outcome":"trans",
+                "clinical_assessment":{{"version":8,"outcome":"trans",
                     "witness":["chr1:110 A>G","chr1:111 C>T"]}}}},
               {{"gene":"ABCD1","variant":"chrX:120 A>G","genotype":"hemi","call_evidence":"{hold}",
-                "clinical_assessment":{{"version":4,"outcome":"hemi","witness":["chrX:120 A>G"]}}}},
+                "clinical_assessment":{{"version":5,"outcome":"hemi","witness":["chrX:120 A>G"]}}}},
               {{"gene":"DEMO","variant":"chr1:115 A>C","genotype":"hom","call_evidence":"{hold}",
                 "carrier_condition_mismatch":true,
-                "clinical_assessment":{{"version":4,"outcome":"hom","witness":["chr1:115 A>C"]}}}},
+                "clinical_assessment":{{"version":5,"outcome":"hom","witness":["chr1:115 A>C"]}}}},
               {{"gene":"DEMO","variant":"chr1:116 A>G","genotype":"hom",
-                "clinical_assessment":{{"version":4,"outcome":"hom","witness":["chr1:116 A>G"]}}}},
+                "clinical_assessment":{{"version":5,"outcome":"hom","witness":["chr1:116 A>G"]}}}},
               {{"gene":"ABCD1","variant":"chrX:121 C>T","genotype":"hemi",
-                "clinical_assessment":{{"version":4,"outcome":"hemi","witness":["chrX:121 C>T"]}}}}
+                "clinical_assessment":{{"version":5,"outcome":"hemi","witness":["chrX:121 C>T"]}}}}
             ]}}}}"#
         ));
         let mut found = Vec::new();

@@ -71,7 +71,7 @@ const CLOSED: &str = r#"{
     "carrier":{"state":"ok","data":{"hom_or_hemizygous":[{
       "gene":"SMN1","variant":"chr5:70951946 A>G","genotype":"hom","inheritance":"AR",
       "significance":"Pathogenic","stars":3,
-      "clinical_assessment":{"version":4,"outcome":"hom","witness":["chr5:70951946 A>G"]}
+      "clinical_assessment":{"version":5,"outcome":"hom","witness":["chr5:70951946 A>G"]}
     }]}},
     "paralogs":{"state":"ok","data":{"genes":[{"gene":"SMN1","copy_number":1,"status":"called"},
       {"gene":"SMN2","copy_number":2,"status":"called"}]}},
