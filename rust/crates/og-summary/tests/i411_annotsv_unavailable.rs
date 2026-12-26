@@ -427,7 +427,7 @@ const KEPT: [&str; 7] = [
 ];
 
 /// The whole summary of a folder with these class 4 and 5 rows, without the
-/// file's date and the time it was made.
+/// collection timestamp.
 fn summary_of(kept: &str, rows: &str, secondary: bool, group: Group) -> Value {
     let d = Dir::new(&format!(
         "opt-out-{}-{}-{secondary}-{}",
@@ -435,25 +435,36 @@ fn summary_of(kept: &str, rows: &str, secondary: bool, group: Group) -> Value {
         rows.len(),
         matches!(group, Group::B)
     ));
-    d.put(
+    // Group B also saves the ClinVar file date to the minute. Give both
+    // folders identical times even when collection crosses a minute boundary.
+    let put = |rel: &str, body: &str| {
+        d.put(rel, body);
+        fs::File::options()
+            .write(true)
+            .open(d.0.join(rel))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+    };
+    put(
         og_summary::secondary_findings::PREFERENCE,
         if secondary { "true\n" } else { "false\n" },
     );
-    d.put(
+    put(
         "annotsv/S_sv_class4_5_checked.tsv",
         &format!("{HEADER}{rows}"),
     );
-    d.put("clinvar/S_clinvar_hits.vcf", HITS);
+    put("clinvar/S_clinvar_hits.vcf", HITS);
     if let Some(row) = kept.strip_prefix("status ") {
-        d.put(
+        put(
             "annotsv/S_annotsv_status.tsv",
             &format!("status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs\n{row}\n"),
         );
     } else if kept != "no evidence" {
-        d.put("annotsv/S_annotsv_input.vcf", &input_vcf(2));
+        put("annotsv/S_annotsv_input.vcf", &input_vcf(2));
     }
     if kept == "older table" {
-        d.put("annotsv/S_sv_annotated.tsv", &annotated(&["5", "5"]));
+        put("annotsv/S_sv_annotated.tsv", &annotated(&["5", "5"]));
         fs::File::options()
             .write(true)
             .open(d.0.join("annotsv/S_sv_annotated.tsv"))
@@ -461,7 +472,7 @@ fn summary_of(kept: &str, rows: &str, secondary: bool, group: Group) -> Value {
             .set_modified(std::time::UNIX_EPOCH)
             .unwrap();
     } else if kept == "table without a class" {
-        d.put("annotsv/S_sv_annotated.tsv", &annotated(&["NA", "NA"]));
+        put("annotsv/S_sv_annotated.tsv", &annotated(&["NA", "NA"]));
     }
     let mut summary = match group {
         Group::B => og_summary::collect::group_b::collect(&input(&d, Group::B))
@@ -471,11 +482,6 @@ fn summary_of(kept: &str, rows: &str, secondary: bool, group: Group) -> Value {
     };
     if let Value::Object(root) = &mut summary {
         root.shift_remove("generated_utc");
-        if let Some(Value::Object(sections)) = root.get_mut("sections")
-            && let Some(Value::Object(section)) = sections.get_mut("annotsv")
-        {
-            section.shift_remove("file_date");
-        }
     }
     summary
 }

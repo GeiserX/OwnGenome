@@ -69,7 +69,7 @@ mkdir -p "${WORK}/fractions" "${WORK}/phase" "${WORK}/paint"
 W=$(cpath "$WORK")
 
 # --- 1. The panel's SNVs in this sample ---------------------------------------------
-# From the gVCF as step 25 does (scripts/lib/gvcf-panel-sites.sh): gvcf2vcf
+# For ancestry, gvcf2vcf in scripts/lib/gvcf-panel-sites.sh
 # expands each reference block over a panel site into a 0/0 record, -T keeps
 # the panel's positions, a reference block counts only with GQ >= 20 and
 # MIN_DP >= 10 (DeepVariant writes 0/0 blocks even at zero coverage),

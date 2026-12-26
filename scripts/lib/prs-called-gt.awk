@@ -2,7 +2,7 @@
 # genotype (every allele a number: 0/1, 1|1, 0/0). A record with a missing
 # allele (./., ./1) adds nothing to a score, but pgsc_calc matches on the
 # variant table alone, so it would still count toward the score's overlap.
-# The gVCF path drops these records in gvcf-panel-sites.sh by the same rule.
+# This filter is for VCF input. For gVCF input, og prs sites checks the genotype.
 /^#/ { print; next }
 {
   n = split($9, tags, ":")
