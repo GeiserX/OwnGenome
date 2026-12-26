@@ -1,0 +1,1 @@
+- The facts file shows why a polygenic score just under the 90% match limit has a low confidence. A score with 89.96% of its variants matched read "matched 90% of the score's variants". It now reads "matched 89.96% of the score's variants, under the 90% limit for medium confidence", and `matched_pct` is 89.96 too.

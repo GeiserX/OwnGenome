@@ -1,7 +1,11 @@
+use pycompat::fmt::fixed_below;
 use pycompat::json::Value;
 
 use super::{Ctx, get, has_older, list, number, obj, origin, put, s, section, text};
 use crate::rules::{clean_text, fact_id};
+
+/// The share of a score's variants, in percent, that a medium confidence needs.
+const MEDIUM_MATCH_PCT: f64 = 90.0;
 
 /// The polygenic scores of step 25.
 pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
@@ -35,16 +39,25 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             (Some(m), Some(t)) if t > 0.0 => Some(m / t * 100.0),
             _ => None,
         };
-        let matched = raw_matched.map(|p| (p * 10.0).round() / 10.0);
-        // Test >= 90.0 before rounding so 89.96% is never promoted to medium.
+        // The limit is tested on the unrounded share, so 89.96% is never medium.
+        // One decimal would show it as 90%, so it keeps a second one.
+        let under_limit = raw_matched.is_some_and(|m| m < MEDIUM_MATCH_PCT);
+        let mut matched = raw_matched.map(|p| (p * 10.0).round() / 10.0);
+        let mut limit_note = String::new();
+        if let Some(raw) = raw_matched.filter(|_| under_limit)
+            && matched.is_some_and(|m| m >= MEDIUM_MATCH_PCT)
+        {
+            matched = fixed_below(raw, 2, MEDIUM_MATCH_PCT).parse().ok();
+            limit_note = format!(", under the {MEDIUM_MATCH_PCT}% limit for medium confidence");
+        }
         let conf =
-            if raw_matched.is_some_and(|m| m >= 90.0) && effect_shown && !low_match && !old_match {
+            if raw_matched.is_some() && !under_limit && effect_shown && !low_match && !old_match {
                 "medium"
             } else {
                 "low"
             };
         let mut basis = format!(
-            "matched {} of the score's variants; {group}: a published OR/HR for this group is {}",
+            "matched {} of the score's variants{limit_note}; {group}: a published OR/HR for this group is {}",
             matched.map_or("an unknown share".to_owned(), |m| format!("{m}%")),
             if effect_shown { "shown" } else { "not shown" }
         );
@@ -266,6 +279,40 @@ mod tests {
                 text(&fact, &["summary"]),
                 Some(format!("Coronary artery disease: {rank} for this score.").as_str()),
                 "percentile {percentile}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_share_just_under_the_limit_does_not_read_as_the_limit() {
+        for (matched, total, share, level) in [
+            ("8996", "10000", 89.96, "low"),
+            ("899999", "1000000", 89.99, "low"),
+            ("8994", "10000", 89.9, "low"),
+            ("9000", "10000", 90.0, "medium"),
+            ("9004", "10000", 90.0, "medium"),
+        ] {
+            let fact = score_fact("88.4", matched, total);
+            let note = if (89.95..90.0).contains(&share) {
+                ", under the 90% limit for medium confidence"
+            } else {
+                ""
+            };
+            assert_eq!(
+                text(&fact, &["confidence", "basis"]),
+                Some(
+                    format!(
+                        "matched {share}% of the score's variants{note}; EUR: a published OR/HR for this group is shown"
+                    )
+                    .as_str()
+                ),
+                "{matched} of {total}"
+            );
+            assert_eq!(text(&fact, &["confidence", "level"]), Some(level));
+            assert_eq!(
+                number(get(&fact, &["value", "matched_pct"])),
+                Some(share),
+                "{matched} of {total}"
             );
         }
     }
