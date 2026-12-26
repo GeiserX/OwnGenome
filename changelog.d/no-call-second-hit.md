@@ -1,0 +1,1 @@
+- A ClinVar row whose genotype was not read (`./.`) no longer counts as the second variant in a recessive gene. Before, it could take a real carrier finding out of the results and hold it for review.
