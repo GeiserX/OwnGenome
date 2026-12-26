@@ -1,0 +1,1 @@
+- `og facts` no longer stops on the index of a chip site list that belongs to another conversion. It leaves such a list out with a warning before it reads the index.
