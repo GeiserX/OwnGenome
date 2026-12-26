@@ -47,6 +47,10 @@ fn call(h: &D<'_>) -> Read<String> {
     if h.has("cdna") {
         parts.push(format!("reads: {}", cdna::cdna_text(h)?));
     }
+    let origin = og_render::sections::acmg_sf::origin_detail(h)?;
+    if !origin.is_empty() {
+        parts.push(origin);
+    }
     let combined = clinvar::combined_cell(h)?;
     if !combined.is_empty() {
         parts.push(combined);
@@ -163,6 +167,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
 pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
     let shown = if page { HITS_SHOWN } else { usize::MAX };
     let hits = rows(val(data(summary, "clinvar"), "hits"));
+    let mutyh_pair = super::clinical::unassessed_mutyh_pair(summary);
     for h in hits.iter().take(shown) {
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
@@ -176,7 +181,8 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 _ => text_or(genotype, "genotype not given"),
             };
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
-            let (heading, detail) = if let Some(reason) = d.opt("call_evidence")? {
+            let pair = mutyh_pair && str_val(gene) == "MUTYH" && str_val(genotype) == "het";
+            let (heading, mut detail) = if let Some(reason) = d.opt("call_evidence")? {
                 (
                     format!("Unconfirmed ClinVar match in {}", text(gene)),
                     format!(
@@ -211,13 +217,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         text_or(significance, "Pathogenic"),
                         text(gene)
                     ),
-                    format!(
-                        "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
-                        text(gene),
-                        text_or(significance, "").to_lowercase()
-                    ),
+                    if pair {
+                        format!(
+                            "ClinVar lists this variant as {}.",
+                            text_or(significance, "").to_lowercase()
+                        )
+                    } else {
+                        format!(
+                            "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
+                            text(gene),
+                            text_or(significance, "").to_lowercase()
+                        )
+                    },
                 )
             };
+            if pair {
+                detail.push(' ');
+                detail.push_str(&og_summary::collect::phase::multiple_hit_note("MUTYH"));
+            }
             let mut finding = Finding::new(
                 Level::Review,
                 "clinvar",
@@ -513,8 +530,44 @@ mod tests {
         assert!(text.contains("this genome has one copy"), "{text}");
     }
 
+    #[test]
+    fn mutyh_pair_with_no_carrier_card_discloses_phase_uncertainty() {
+        let hits = [100, 200].map(|pos| format!(
+            r#"{{"gene":"MUTYH","chrom":"chr1","pos":{pos},"ref":"T","alt":"A","genotype":"het","significance":"Pathogenic","stars":2}}"#
+        ));
+        let mut found = Vec::new();
+        findings(&summary_with_hits(&hits), false, &mut found);
+        assert_eq!(found.len(), 2);
+        for row in found {
+            assert!(
+                row.text.contains("More than one MUTYH variant"),
+                "{}",
+                row.text
+            );
+            assert!(!row.text.contains("this genome has one copy"));
+        }
+    }
+
     /// Without a read-check table the card says it once and each finding says
     /// it. A checked hit has neither.
+    #[test]
+    fn standalone_clinvar_displays_origin_on_the_card_and_finding() {
+        let summary = summary_with_hits(&[r#"{"chrom":"chr17","pos":7670000,"ref":"C","alt":"T",
+            "genotype":"het","gene":"TP53","significance":"Pathogenic","stars":2,
+            "origin_unresolved":true,"allele_fraction":0.225,"fraction_source":"FORMAT/AD"}"#
+            .into()]);
+        let mut found = Vec::new();
+        findings(&summary, false, &mut found);
+        let note = "allele fraction 22.5% (FORMAT/AD), origin unresolved";
+        let has_note = |v: &Value| {
+            pycompat::json::dumps(v, &pycompat::json::Dump::default())
+                .unwrap()
+                .contains(note)
+        };
+        assert!(found[0].evidence.iter().any(has_note));
+        assert!(has_note(&card(&summary).unwrap().table.unwrap()));
+    }
+
     #[test]
     fn a_hit_no_one_checked_says_so_on_the_card_and_the_finding() {
         let look = |section: &str, hit: &str| {

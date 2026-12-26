@@ -15,6 +15,7 @@ use crate::{html, text};
 use og_summary::collect::clinvar::names_dominant_condition;
 use og_summary::collect::cpsr::{not_a_carrier_row, shared_gene};
 use og_summary::collect::genes::{OneCopy, one_copy};
+use og_summary::collect::phase::{multiple_hit_genes, multiple_hit_note};
 use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
@@ -123,7 +124,7 @@ fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
-fn row(x: &D<'_>, hits: &[Value]) -> Result<String, Malformed> {
+fn row(x: &D<'_>, hits: &[Value], mutyh_pair: bool) -> Result<String, Malformed> {
     Ok(format!(
         "{} ({}; {}): {} {}, ClinVar {}{}{}{}{}",
         x.s("gene")?,
@@ -134,7 +135,7 @@ fn row(x: &D<'_>, hits: &[Value]) -> Result<String, Malformed> {
         x.s("significance")?,
         marks(x)?,
         unchecked_mark(x)?,
-        one_copy_note(x.v, hits),
+        one_copy_note(x.v, hits, mutyh_pair),
         x_linked(x)?
     ))
 }
@@ -160,9 +161,12 @@ const UNPHASED_ALLELE: &str = "; put together from separate calls that are not p
 /// changed copy can matter by itself, ClinVar names a dominant condition for
 /// the change, or a hit of the allele speaks against it. Empty for every other
 /// row, and for a hit's reason the row gives itself ([`marks`]).
-fn one_copy_note(row: &Value, hits: &[Value]) -> String {
+fn one_copy_note(row: &Value, hits: &[Value], mutyh_pair: bool) -> String {
     if field(row, "genotype") != "het" || interpretation(row).is_some() {
         return String::new();
+    }
+    if mutyh_pair && field(row, "gene") == "MUTYH" {
+        return format!("; {}", multiple_hit_note("MUTYH"));
     }
     let marked =
         |key: &str| matches!(row, Value::Object(f) if f.get(key) == Some(&Value::Bool(true)));
@@ -208,8 +212,8 @@ fn call_note(x: &D<'_>) -> Result<String, Malformed> {
 
 /// Why a row is held or is not a carrier finding, for the live page's table:
 /// the marks of its call and of its gene, `""` for none.
-pub fn held_note(x: &D<'_>, hits: &[Value]) -> Result<String, Malformed> {
-    let note = call_note(x)? + &one_copy_note(x.v, hits);
+pub fn held_note(x: &D<'_>, hits: &[Value], mutyh_pair: bool) -> Result<String, Malformed> {
+    let note = call_note(x)? + &one_copy_note(x.v, hits, mutyh_pair);
     Ok(note.trim_start_matches("; ").to_owned())
 }
 
@@ -284,6 +288,14 @@ fn x_linked(x: &D<'_>) -> Result<&'static str, Malformed> {
 
 /// The list's lines, the same in both reports. `hits`: [`clinvar_hits`].
 pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
+    carrier_lines(c, hits, [])
+}
+
+fn carrier_lines<'a>(
+    c: &D<'a>,
+    hits: &'a [Value],
+    cards: impl IntoIterator<Item = &'a Value>,
+) -> Result<Vec<String>, Malformed> {
     if c.flag("unavailable")? {
         return Ok(vec![format!(
             "Carrier list: not made, {}",
@@ -327,6 +339,9 @@ pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
     if set_aside.truthy() {
         head += &format!(", {} set aside", set_aside.len()?);
     }
+    let mutyh_pair =
+        multiple_hit_genes(hits, Some(c.v), cards, false, |gene, _, _| gene == "MUTYH")
+            .contains("MUTYH");
     let mut out = vec![head];
     if !both.is_empty() {
         out.push(
@@ -336,23 +351,25 @@ pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
         for x in &both {
             // A row with no unchanged copy is a possible diagnosis, not carrier
             // status.
-            out.push(row(x, hits)? + "; possibly affected: confirm with clinical testing");
+            out.push(
+                row(x, hits, mutyh_pair)? + "; possibly affected: confirm with clinical testing",
+            );
         }
         if !carriers.is_empty() {
             out.push("Carrier findings:".to_owned());
             for x in &carriers {
-                out.push(row(x, hits)?);
+                out.push(row(x, hits, mutyh_pair)?);
             }
         }
         if !uncertain.is_empty() {
             out.push("Requiring confirmation:".to_owned());
             for x in &uncertain {
-                out.push(row(x, hits)?);
+                out.push(row(x, hits, mutyh_pair)?);
             }
         }
     } else {
         for x in carriers.iter().chain(&uncertain) {
-            out.push(row(x, hits)?);
+            out.push(row(x, hits, mutyh_pair)?);
         }
     }
     if !x_dominant.is_empty() {
@@ -362,7 +379,7 @@ pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
             out.push("In an X-linked dominant gene:".to_owned());
         }
         for x in &x_dominant {
-            out.push(row(x, hits)?);
+            out.push(row(x, hits, mutyh_pair)?);
         }
         out.push(X_DOMINANT_NOTE.to_owned());
     }
@@ -382,6 +399,11 @@ pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+fn summary_lines<'a>(s: &'a Summary, c: &D<'a>) -> Result<Vec<String>, Malformed> {
+    let acmg = super::acmg_sf::selected(s)?.map(|card| card.v);
+    carrier_lines(c, clinvar_hits(s), acmg)
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "carrier", Some(TITLE))? else {
@@ -390,7 +412,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let mut w = head.lines;
     if head.ran {
         let c = D::of(&s.section("carrier"));
-        w.extend(lines(&c, clinvar_hits(s))?.iter().map(|l| format!("  {l}")));
+        w.extend(summary_lines(s, &c)?.iter().map(|l| format!("  {l}")));
         w.push(format!("  {CARRIER_NOTE}"));
         w.push(String::new());
     }
@@ -404,7 +426,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         return Ok(HtmlPart::default());
     }
     let body = if sec.state.ran() {
-        lines(&D::of(&sec), clinvar_hits(s))?
+        summary_lines(s, &D::of(&sec))?
             .into_iter()
             .map(Line::Para)
             .collect()
@@ -431,6 +453,17 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn mutyh_pair_on_a_legacy_card_does_not_assume_one_copy() {
+        let card = loads(r#"{"genes_on_list":1,"carriers":[],"set_aside":[],"uncertain":[
+            {"gene":"MUTYH","variant":"chr1:45331600 T>A","genotype":"het","condition":"Polyposis","inheritance":"AR","significance":"Pathogenic"},
+            {"gene":"MUTYH","variant":"chr1:45331604 T>A","genotype":"het","condition":"Polyposis","inheritance":"AR","significance":"Likely pathogenic"}
+        ]}"#).unwrap();
+        let text = lines(&D::new(&card, "carrier"), &[]).unwrap().join("\n");
+        assert!(text.contains("More than one MUTYH variant"), "{text}");
+        assert!(!text.contains("one changed copy of MUTYH"), "{text}");
+    }
 
     #[test]
     fn a_row_with_no_unchanged_copy_asks_for_clinical_confirmation() {

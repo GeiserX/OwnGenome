@@ -7,7 +7,7 @@ use super::{Ctx, get, has_older, int, list, obj, origin, put, s, section, text};
 use crate::panels::Carrier;
 use crate::rules::{clean_text, fact_id, gene_ok};
 use og_summary::collect::{
-    acmg::explicit_disease_name,
+    acmg::{self, explicit_disease_name},
     carrier::{
         condition_key, gjb2_arg75trp, joined_note, matches_condition, names_only_own_condition,
         unphased_combined,
@@ -419,6 +419,29 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     } else {
         HashSet::new()
     };
+    // Count distinct alleles before applying per-call export gates. A
+    // second call can need review even if it cannot be exported as a fact.
+    let multiple = phase::multiple_hit_genes(
+        list(data, &["hits"]),
+        section(summary, "carrier"),
+        [
+            section(summary, "acmg_sf"),
+            section(summary, "clinical").and_then(|c| get(c, &["acmg_sf"])),
+        ]
+        .into_iter()
+        .flatten(),
+        hide,
+        |gene, named, (chrom, pos, r, a)| {
+            ctx.panels.carrier_gene(gene).is_some_and(|panel| {
+                panel.inheritance == "AR"
+                    && !matches!(carrier_condition(panel, named), CarrierCondition::Other)
+                    && (panel.set_aside.is_empty() || {
+                        let key = format!("chr{chrom}:{pos}:{r}:{a}");
+                        !panel.set_aside.iter().any(|(k, _)| *k == key)
+                    })
+            })
+        },
+    );
     let mut carrier_by_gene = BTreeMap::<&str, BTreeMap<&str, &Value>>::new();
     for row in carrier_rows(summary) {
         if let (Some(gene), Some(variant)) = (text(row, &["gene"]), text(row, &["variant"])) {
@@ -591,8 +614,8 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let x_het = in_panel
             && zygosity == "het"
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
-        let ar_het =
-            in_panel && zygosity == "het" && carrier.is_some_and(|c| c.inheritance == "AR");
+        let recessive_panel = in_panel && carrier.is_some_and(|c| c.inheritance == "AR");
+        let ar_het = recessive_panel && zygosity == "het";
         // The gene in which this one changed copy can matter by itself: the
         // hit's own, or one that shares the allele with it. ClinVar naming
         // only the condition of the own gene settles the second case.
@@ -610,9 +633,12 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     .any(|name| matches_condition(g, &c.condition, name))
             })
         };
-        let one_copy_gene = if ar_het && let Some(why) = one_copy(&gene) {
-            Some((gene.as_str(), why))
-        } else if ar_het || x_het {
+        let own_one_copy = if ar_het {
+            one_copy(&gene).map(|why| (gene.as_str(), why))
+        } else {
+            None
+        };
+        let other_one_copy = if ar_het || x_het {
             genes.iter().copied().filter(|g| *g != gene).find_map(|g| {
                 one_copy(g)
                     .filter(|_| !only_own_condition || names_other(g))
@@ -655,8 +681,18 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         // possible there.
         let cdna_flagged = text(h, &["cdna", "check"]) == Some("flagged");
         let construct = text(h, &["cdna", "construct"]).filter(|c| !c.is_empty());
-        let recessive_only = ar_het && one_copy_gene.is_none() && !is_primary(&gene);
+        let recessive_only =
+            ar_het && own_one_copy.is_none() && other_one_copy.is_none() && !is_primary(&gene);
+        // A saved single-call uncertainty does not establish phase. A
+        // valid two-variant witness keeps its own assessment below.
+        let unassessed_pair = multiple.contains(gene.as_str())
+            && (assessment.is_none()
+                || (phase_unresolved && (genotype_unclear || gene == "MUTYH")))
+            && !matches!(condition, CarrierCondition::Other);
+        // The export contract for TET2 keeps its existing category. Its
+        // origin and phase caveats still apply.
         let carrier_het = recessive_only
+            && (!unassessed_pair || gene == "TET2")
             && !call_unsure
             && !joined
             && !cdna_flagged
@@ -828,13 +864,32 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let unphased_pair = assessment
             .as_ref()
             .is_some_and(|(meaning, _)| *meaning == phase::UNPHASED);
-        let recessive_review = category == "monogenic_pathogenic" && recessive_only;
+        // Without an independent carrier assessment a failed single call
+        // cannot establish dosage, even if the site genotype says het.
+        let unverified_dosage = carrier_row.is_none()
+            && !joined
+            && unphased.is_none()
+            && (genotype_unclear || marked || below || doubt.is_some());
+        let recessive_review = category == "monogenic_pathogenic"
+            && (recessive_only
+                || (unverified_dosage
+                    && recessive_panel
+                    && !is_primary(&gene)
+                    && genes.iter().all(|g| one_copy(g).is_none())));
+        let mutyh_het = gene == "MUTYH"
+            && ar_het
+            && !hide
+            && !counted_sf
+            && !matches!(condition, CarrierCondition::Other);
+        let missing_phase =
+            unassessed_pair && !counted_sf && (mutyh_het || recessive_only || recessive_review);
         // A single weak call also gets an unclear assessment. It says
         // nothing about the phase of a second variant.
         let explain_phase = recessive_review
             && !matches!(condition, CarrierCondition::Other)
             && (unphased_pair || unphased.is_some() || (phase_unresolved && !genotype_unclear));
         let mut summary_text = match category {
+            _ if missing_phase => confirmed,
             "carrier" => match matched_condition {
                 Some(name) => format!(
                     "{confirmed} It is listed for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
@@ -897,23 +952,42 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         if joined_only {
             summary_text.push_str(" This allele is put together from separate calls, and no read count of its own supports it. A clinical test has to confirm it.");
         }
-        if recessive_review {
+        if missing_phase {
+            summary_text.push(' ');
+            summary_text.push_str(&phase::multiple_hit_note(&gene));
+        } else if recessive_review {
             if matches!(condition, CarrierCondition::Other) {
                 if !carrier_mismatch && !arg75trp {
                     summary_text.push_str(" ClinVar lists a different condition from the recessive condition on the carrier panel, so this is not exported as a carrier finding.");
                 }
             } else if explain_phase {
                 summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive. If the variants are on different copies of the gene, both copies are changed and this can matter for your own health. If they are on the same copy, one unchanged copy usually remains. A clinical test can tell which one it is.");
-            } else if genotype_unclear && !joined_only {
+            } else if (genotype_unclear || unverified_dosage) && !joined_only {
                 summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive. A clinical test has to show whether one or both copies of the gene are changed.");
             } else if call_unsure || joined_only {
                 summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive, so one changed copy alone usually does not cause it.");
             }
         }
-        if is_sf(&gene) && !counted_sf {
+        // The biallelic rule for polyposis can leave a single MUTYH hit
+        // outside the counted list even when the call itself is sound.
+        let single_mutyh = mutyh_het
+            && assessment.is_none()
+            && !missing_phase
+            && !call_unsure
+            && !joined
+            && !cdna_flagged;
+        if single_mutyh {
+            summary_text.push_str(" For MUTYH-associated polyposis, the ACMG secondary-findings rule requires pathogenic or likely pathogenic variants on both copies. A variant on just one copy can indicate carrier status and is not counted on its own.");
+        } else if (mutyh_het && assessment.is_none() && unphased.is_none() && !missing_phase)
+            || (is_sf(&gene) && !counted_sf)
+        {
             summary_text.push_str(&format!(" {gene} is on the ACMG secondary-findings list v3.3, but this call needs to be confirmed first, so it is not counted as a secondary finding."));
         }
-        if let Some((other, why)) = one_copy_gene.filter(|_| category != "acmg_sf") {
+        // The polyposis note replaces only MUTYH's own one-copy warning.
+        let warning = own_one_copy
+            .filter(|_| !single_mutyh && !missing_phase)
+            .or(other_one_copy);
+        if let Some((other, why)) = warning.filter(|_| category != "acmg_sf") {
             let effect = why.effect();
             let text = if other == gene {
                 format!(
@@ -925,6 +999,16 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 )
             };
             summary_text.push_str(&text);
+        }
+        if get(h, &["origin_unresolved"]) == Some(&Value::Bool(true))
+            || genes.iter().any(|g| acmg::clonal_gene(g))
+        {
+            let fraction =
+                super::number(get(h, &["allele_fraction"])).zip(text(h, &["fraction_source"]));
+            summary_text.push_str(&format!(
+                " In this sample, {}",
+                acmg::origin_description(fraction)
+            ));
         }
         if cdna_flagged {
             summary_text.push_str(" The cDNA read check flagged it: the reads may come from contaminating DNA, not from this genome. Check the reads before reading anything into it.");
