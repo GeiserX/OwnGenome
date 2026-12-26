@@ -9613,3 +9613,47 @@ fn review_called_autosomes_without_x_preserve_autosomal_evidence() {
     }
     assert_eq!(st(coverage(&b, "BRCA2")[0], &["state"]), "assessed");
 }
+
+#[test]
+fn prs_confidence_tests_90_before_rounding_and_formats_percentile_like_render() {
+    let scores = r#""prs":{"state":"ok","source":"prs/x.tsv","data":{"scores":[
+        {"pgs_id":"PGS000018","condition":"Coronary artery disease","percentile":99.97,"group":"EUR","matched":8996,"total":10000,"evaluated_in":["EUR"]},
+        {"pgs_id":"PGS000019","condition":"Type 2 diabetes","percentile":0.4,"group":"EUR","matched":9000,"total":10000,"evaluated_in":["EUR"]},
+        {"pgs_id":"PGS000020","condition":"Breast cancer","percentile":74.6,"group":"EUR","matched":9500,"total":10000,"evaluated_in":["EUR"]}
+    ]}}"#;
+    let (b, _) = run("prs-rounding-fmt", &swap("prs", scores));
+    let by_id = |id: &str| {
+        facts(&b)
+            .iter()
+            .find(|f| st(f, &["category"]) == "prs" && st(f, &["value", "pgs_id"]) == id)
+            .unwrap()
+    };
+    let f18 = by_id("PGS000018");
+    // 8996/10000 = 89.96% < 90% => must stay low, never promoted to medium by rounding to 90.0%!
+    assert_eq!(st(f18, &["confidence", "level"]), "low", "{f18:?}");
+    assert!(
+        st(f18, &["summary"]).contains(">99%"),
+        "99.97 must format as >99%: {:?}",
+        st(f18, &["summary"])
+    );
+    assert!(
+        !st(f18, &["summary"]).contains("99.97%"),
+        "{:?}",
+        st(f18, &["summary"])
+    );
+
+    let f19 = by_id("PGS000019");
+    assert_eq!(st(f19, &["confidence", "level"]), "medium");
+    assert!(
+        st(f19, &["summary"]).contains("<1%"),
+        "0.4 must format as <1%: {:?}",
+        st(f19, &["summary"])
+    );
+
+    let f20 = by_id("PGS000020");
+    assert!(
+        st(f20, &["summary"]).contains("75%"),
+        "74.6 must format as 75%: {:?}",
+        st(f20, &["summary"])
+    );
+}

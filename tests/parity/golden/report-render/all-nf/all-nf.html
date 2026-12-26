@@ -314,8 +314,8 @@
     <div class="tscroll" role="region" aria-label="Secondary-Findings Genes (ACMG SF v3.3)" tabindex="0"><table>
       <tr><th>Gene</th><th>Variant</th><th>Genotype</th><th>Evidence</th><th>Viewer</th></tr>
 <tr><td>BRCA1</td><td>chr17:43057100 C&gt;T</td><td>unknown</td><td>ClinVar Pathogenic; reads not checked for spliced cDNA; ACMG lists BRCA1 for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing</td><td><a class="locus" href="http://127.0.0.1:8765/#chr17:43057100" target="_blank" rel="noopener noreferrer">chr17:43057100</a></td></tr>
-<tr><td>MUTYH</td><td>chr1:45332000 G&gt;A</td><td>het</td><td>VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis</td><td><a class="locus" href="http://127.0.0.1:8765/#chr1:45332000" target="_blank" rel="noopener noreferrer">chr1:45332000</a></td></tr>
-<tr><td>MSH2</td><td>chr2:47414000 A&gt;AT</td><td>het</td><td>VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads</td><td><a class="locus" href="http://127.0.0.1:8765/#chr2:47414000" target="_blank" rel="noopener noreferrer">chr2:47414000</a></td></tr>
+<tr><td>MUTYH</td><td>chr1:45332000 G&gt;A</td><td>het</td><td>VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis; T1 (MANE)</td><td><a class="locus" href="http://127.0.0.1:8765/#chr1:45332000" target="_blank" rel="noopener noreferrer">chr1:45332000</a></td></tr>
+<tr><td>MSH2</td><td>chr2:47414000 A&gt;AT</td><td>het</td><td>VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; T2 (CANONICAL); weak call (alt reads 0.07 of the depth on a heterozygote): check the reads</td><td><a class="locus" href="http://127.0.0.1:8765/#chr2:47414000" target="_blank" rel="noopener noreferrer">chr2:47414000</a></td></tr>
     </table></div>
     <p>the AnnotSV table could not be read: AnnotSV produced no classification table</p>
     <p>MUTYH chr1:45331556 C&gt;T unknown (ClinVar): not reported, result unclear; confirm with clinical testing</p>
@@ -492,7 +492,7 @@
   <div class="card full-width">
     <h2>Clonal Haematopoiesis (CHIP)</h2>
     <p class="sec-meta">Step 49 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#chip">link to this section</a></p>
-    <p class="caveat">Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.</p>
+    <p class="caveat">Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. Changes at 35% VAF or more stay outside the CHIP count. Supported hotspots are listed separately for review because their origin is unresolved. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.</p>
     <div class="stat"><span class="label">CHIP calls</span><span class="value">0</span></div>
     <p>No CHIP call.</p>
     <p>No CHIP gene has the depth to find a clone: no result either way.</p>
@@ -712,7 +712,7 @@
     <div class="stat"><span class="label">ROH total</span><span class="value">7.0 MB</span></div>
     <div class="stat"><span class="label">ROH largest segment</span><span class="value">7.0 MB</span></div>
     <div class="stat"><span class="label">Segments</span><span class="value">1</span></div>
-    <div class="stat"><span class="label">Autosomal ROH &gt; 5 MB</span><span class="value">1</span></div>
+    <div class="stat"><span class="label">Autosomal ROH &gt;= 5 MB</span><span class="value">1</span></div>
     <p class="note">chr2:10000001-17000000  7.0MB</p>
     <p class="note">F_ROH: 0.0294 (7.0 MB in runs of 5 MB or more, over 1 covered autosomes); nearest: no band (partial or unverified chromosome scope)</p>
     <p class="note">Partial or unverified chromosome scope: no relationship band or UPD flag. F_ROH uses only the listed chromosomes, not callable bases.</p>
