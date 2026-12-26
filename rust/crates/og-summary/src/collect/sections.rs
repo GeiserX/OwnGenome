@@ -747,6 +747,21 @@ fn worst_unread_exons(
     Ok((worst, checked, sums))
 }
 
+/// Identify the full step 16b gene list, including genes absent from the
+/// sample's reference. Sorting makes the ID independent of file order.
+pub fn catalog_id<'a>(genes: impl IntoIterator<Item = &'a str>) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut names: Vec<_> = genes.into_iter().collect();
+    names.sort_unstable();
+    let mut hash = Sha256::new();
+    for name in names {
+        hash.update((name.len() as u64).to_be_bytes());
+        hash.update(name.as_bytes());
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// One row of `assets/callability_genes.tsv`.
 pub struct CatalogRow {
     pub gene: String,
@@ -1021,6 +1036,10 @@ impl Callability {
             (
                 "catalog_genes",
                 Value::Int((self.genes.len() - no_y.len()) as i128),
+            ),
+            (
+                "catalog_id",
+                Value::Str(catalog_id(self.genes.iter().map(|g| g.gene.as_str()))),
             ),
             ("read", Value::Int(read as i128)),
             ("not_read", not_read(false)),

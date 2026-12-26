@@ -472,17 +472,28 @@ pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
     }
 }
 
-/// Whether step 16b's saved gene count is that of this version's catalogue. An
-/// earlier version measured fewer genes, and its summary lists only those it
-/// could not read, so it cannot show that a gene added since was measured.
+/// The summary lists unread genes only. A gene absent from those lists
+/// counts as measured only if the saved catalogue matches. Older summaries
+/// carry just the count, excluding genes on an absent Y chromosome.
 fn measured_this_catalogue(call: &Value) -> bool {
-    // One gene a row under the header, those not on GRCh38 included.
-    let rows = CALLABILITY_GENES.lines().filter(|r| !r.starts_with('#'));
-    let genes = rows.skip(1).count();
+    static CATALOG: LazyLock<(usize, String)> = LazyLock::new(|| {
+        let genes = CALLABILITY_GENES
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .skip(1)
+            .filter_map(|row| row.split_once('\t').map(|(gene, _)| gene));
+        (
+            genes.clone().count(),
+            og_summary::collect::sections::catalog_id(genes),
+        )
+    });
+    let (count, id) = &*CATALOG;
     let no_y = list(call, &["no_y_chromosome"]).len();
     int(get(call, &["catalog_genes"]))
         .and_then(|n| usize::try_from(n).ok())
-        .is_some_and(|n| n + no_y == genes)
+        .and_then(|n| n.checked_add(no_y))
+        == Some(*count)
+        && get(call, &["catalog_id"]).is_none_or(|v| matches!(v, Value::Str(saved) if saved == id))
 }
 
 /// One coverage row.
@@ -955,6 +966,7 @@ fn structural_coverage(ctx: &Ctx<'_>, hide: bool, rows: &mut [Value]) {
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
     let evidence = Screen::new(summary);
     let call = evidence.call;
+    let measured = call.is_some_and(measured_this_catalogue);
     let unread = &evidence.unread;
     let min_share = call
         .and_then(|c| number(get(c, &["min_share"])))
@@ -1038,7 +1050,7 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
                 cov(gene, panel, verdict, Some("other"), None, Some(note.into()))
             }
             Partial(Exome) | GeneAssessment::Assessed(_) => {
-                let limit = if ctx.panels.callability.contains(gene) {
+                let limit = if measured && ctx.panels.callability.contains(gene) {
                     shallow.clone()
                 } else {
                     Some(match &shallow {

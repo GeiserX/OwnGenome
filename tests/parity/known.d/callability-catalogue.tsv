@@ -1,0 +1,6 @@
+summary-collect	all	all.json	Step 16b saves the ID of the full gene catalogue so equal counts cannot hide a change in membership.
+summary-collect	all-history	all-history.json	Step 16b saves the ID of the full gene catalogue so equal counts cannot hide a change in membership.
+summary-collect	all-nf	all-nf.json	Step 16b saves the ID of the full gene catalogue so equal counts cannot hide a change in membership.
+summary-collect	full	full.json	Step 16b saves the ID of the full gene catalogue so equal counts cannot hide a change in membership.
+summary-collect	nf	nf.json	Step 16b saves the ID of the full gene catalogue so equal counts cannot hide a change in membership.
+summary-collect	stale	stale.json	Step 16b saves the ID of the full gene catalogue so equal counts cannot hide a change in membership.
