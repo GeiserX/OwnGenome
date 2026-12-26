@@ -71,6 +71,8 @@ struct Known {
     listed: Option<(&'static str, &'static str)>,
     /// The condition the carrier list gives it.
     condition: Option<&'static str>,
+    /// The alleles the list sets aside, as its severity column writes them.
+    severity: &'static str,
 }
 
 /// The genes the assets name, by symbol in capitals.
@@ -85,6 +87,7 @@ static KNOWN: LazyLock<HashMap<String, Known>> = LazyLock::new(|| {
         symbol,
         listed: None,
         condition: None,
+        severity: ".",
     };
     rows(ACMG_LIST)
         .map(|row| bare(row[0]))
@@ -93,6 +96,7 @@ static KNOWN: LazyLock<HashMap<String, Known>> = LazyLock::new(|| {
             symbol: row[0],
             listed: Some((row[4], row.get(8).copied().unwrap_or("."))),
             condition: Some(row[6]),
+            severity: row[7],
         }))
         .map(|known| (known.symbol.to_ascii_uppercase(), known))
         .collect()
@@ -131,6 +135,21 @@ pub fn one_copy(gene: &str) -> Option<OneCopy> {
 /// The condition the carrier list gives `gene`, when it has the gene.
 pub fn condition(gene: &str) -> Option<&'static str> {
     known(gene)?.condition
+}
+
+/// The inheritance the carrier list gives `gene`, when it has the gene.
+pub fn inheritance(gene: &str) -> Option<&'static str> {
+    known(gene)?.listed.map(|(inheritance, _)| inheritance)
+}
+
+/// Whether the carrier list sets the allele `chrom:pos:ref:alt` of `gene`
+/// aside (a hypomorph or a pseudodeficiency allele).
+pub fn sets_aside(gene: &str, allele: &str) -> bool {
+    known(gene).is_some_and(|gene| {
+        gene.severity
+            .split(';')
+            .any(|entry| entry.split_whitespace().nth(1) == Some(allele))
+    })
 }
 
 /// Whether `field` names one gene, that gene is on the carrier list, and the
