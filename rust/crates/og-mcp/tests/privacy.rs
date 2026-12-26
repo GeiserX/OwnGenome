@@ -1694,12 +1694,62 @@ fn pipeline_wide_limits_are_preserved_without_downrating_every_run() {
     );
 }
 
+/// The genes step 16b measures in this version, as its summary counts them.
+fn catalog_genes() -> usize {
+    include_str!("../../../../assets/callability_genes.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .count()
+        - 1
+}
+
+#[test]
+fn a_gene_is_assessed_only_with_the_scope_and_the_catalogue_of_its_run() {
+    let autosomes: Vec<_> = (1..=22).map(|i| format!("chr{i}")).collect();
+    let mut v = summary(&[], &[]);
+    v["scope"] = json!({"autosomes":autosomes,"chrx":true,"partial":false,"intervals":null});
+    v["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
+    v["sections"]["callability"] =
+        json!({"state":"ok","data":{"catalog_genes":catalog_genes(),"not_read":[]}});
+    v["sections"]["clinvar"]
+        .as_object_mut()
+        .unwrap()
+        .remove("partial");
+    let status = |name: &str, v: &Value| {
+        let g = genome(name, v, SHOWN);
+        structured(
+            &server(&g, &[Kind::Act, Kind::Sensitive]),
+            "og_findings",
+            json!({"gene":"BRCA1"}),
+        )["assessment"]["gene_status"]
+            .clone()
+    };
+    assert_eq!(status("own-catalogue", &v), "assessed");
+    // A sample with no Y counts its Y genes apart.
+    let mut no_y = v.clone();
+    no_y["sections"]["callability"]["data"]["catalog_genes"] = json!(catalog_genes() - 2);
+    no_y["sections"]["callability"]["data"]["no_y_chromosome"] = json!(["SRY", "HSFY1"]);
+    assert_eq!(status("no-y", &no_y), "assessed");
+    // An earlier version measured fewer genes and did not name them.
+    let mut older = v.clone();
+    older["sections"]["callability"]["data"]["catalog_genes"] = json!(1572);
+    assert_eq!(status("older-catalogue", &older), "not_measured");
+    older["sections"]["callability"]["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("catalog_genes");
+    assert_eq!(status("no-catalogue", &older), "not_measured");
+    // Without called chromosomes or intervals the scope is not known.
+    v.as_object_mut().unwrap().remove("scope");
+    assert_eq!(status("no-scope", &v), "partial");
+}
+
 #[test]
 fn gene_callability_runs_after_the_visibility_rule() {
     let mut a = summary(&[], &[]);
     a["scope"] = json!({"autosomes":["chr7","chr17"],"chrx":false,"partial":true,"intervals":null});
     a["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
-    a["sections"]["callability"] = json!({"state":"ok","data":{"not_read":[],"not_read_owned":[]}});
+    a["sections"]["callability"] = json!({"state":"ok","data":{"catalog_genes":catalog_genes(),"not_read":[],"not_read_owned":[]}});
     let mut b = a.clone();
     b["sections"]["callability"]["data"]["not_read"] =
         json!([{"gene":"BRCA1","share":0.0},{"gene":"CFTR","share":0.12}]);
@@ -1840,7 +1890,8 @@ fn review_missing_x_limits_site_screens_but_keeps_autosomes_known() {
     v["not_run"] = json!([]);
     v["not_assessed"] = json!([]);
     v["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
-    v["sections"]["callability"] = json!({"state":"ok","data":{"not_read":[]}});
+    v["sections"]["callability"] =
+        json!({"state":"ok","data":{"catalog_genes":catalog_genes(),"not_read":[]}});
     v["sections"]["clinvar"]
         .as_object_mut()
         .unwrap()

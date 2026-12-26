@@ -24,6 +24,9 @@ struct Span {
     measured: bool,
 }
 
+/// The catalogue of step 16b, as this version ships it.
+const CALLABILITY_GENES: &str = include_str!("../../../../../assets/callability_genes.tsv");
+
 static SPANS: LazyLock<HashMap<String, Span>> = LazyLock::new(|| {
     let mut spans = HashMap::new();
     for (table, bed) in [
@@ -39,10 +42,7 @@ static SPANS: LazyLock<HashMap<String, Span>> = LazyLock::new(|| {
             include_str!("../../../../../assets/acmg_sf_extra_spans.tsv"),
             false,
         ),
-        (
-            include_str!("../../../../../assets/callability_genes.tsv"),
-            true,
-        ),
+        (CALLABILITY_GENES, true),
     ] {
         for row in table.lines().filter(|r| !r.starts_with('#')) {
             let mut cells = row.split('\t');
@@ -455,11 +455,34 @@ pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
         return NotAssessed(GapReason::NotRead);
     }
     match GeneAssessment::screen(&screen, gene) {
-        GeneAssessment::Assessed(_) if !SPANS.get(&symbol).is_some_and(|s| s.measured) => {
+        // Neither called chromosomes nor intervals were saved: nothing shows
+        // that the screen reached this gene.
+        GeneAssessment::Assessed(_)
+            if screen.scope.autosomes.is_none() && !screen.scope.intervals =>
+        {
+            Partial(GapReason::UnknownScope)
+        }
+        GeneAssessment::Assessed(_)
+            if !SPANS.get(&symbol).is_some_and(|s| s.measured)
+                || !screen.call.is_some_and(measured_this_catalogue) =>
+        {
             Partial(GapReason::NotMeasured)
         }
         result => result,
     }
+}
+
+/// Whether step 16b's saved gene count is that of this version's catalogue. An
+/// earlier version measured fewer genes, and its summary lists only those it
+/// could not read, so it cannot show that a gene added since was measured.
+fn measured_this_catalogue(call: &Value) -> bool {
+    // One gene a row under the header, those not on GRCh38 included.
+    let rows = CALLABILITY_GENES.lines().filter(|r| !r.starts_with('#'));
+    let genes = rows.skip(1).count();
+    let no_y = list(call, &["no_y_chromosome"]).len();
+    int(get(call, &["catalog_genes"]))
+        .and_then(|n| usize::try_from(n).ok())
+        .is_some_and(|n| n + no_y == genes)
 }
 
 /// One coverage row.

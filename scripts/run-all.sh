@@ -858,7 +858,7 @@ pgsc_checkout() {  # pass --pgsc_calc when the checkout and its plugin are there
   echo "    WARNING: could not install the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin; the PRS task fetches pgsc_calc and the plugin itself." >&2
 }
 plan "25 PRS" prs "$(need "$(compgen -G "${G}/prs_scores/*.txt.gz" | head -n 1 || echo "${G}/prs_scores/<PGS id>.txt.gz")")" && NF+=(--pgs_scoring "${G}/prs_scores") \
-  && [[ ",${NF_TOOLS// /}," == *,prs,* ]] && pgsc_checkout
+  && [[ ",${NF_TOOLS//[[:space:]]/}," == *,prs,* ]] && pgsc_checkout
 # PRS_ACADEMIC=true scores the academic-only files that are installed.
 # Everything requires each of them before the pipeline starts.
 if [[ " ${SEL[*]} " == *" prs "* ]] && on PRS_ACADEMIC; then
