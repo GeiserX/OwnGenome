@@ -135,6 +135,13 @@ pub fn can_pair(gene: &str, named: &str, (chrom, pos, r, a): &phase::VKey) -> bo
         })
 }
 
+/// Whether two hits in `gene` keep the result of a single hit when the summary
+/// saved no assessment of them. TET2 is the one exception to the rule for recessive
+/// genes. The exported facts, the reports and the live page all ask here.
+pub fn pair_stays_carrier(gene: &str) -> bool {
+    gene == "TET2"
+}
+
 /// Whether every disease `labels` names is the gene's own condition, and at
 /// least one is. A record of two overlapping genes can name a disease of each.
 pub fn names_only_own_condition<'a>(
