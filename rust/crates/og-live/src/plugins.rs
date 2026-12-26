@@ -1071,7 +1071,8 @@ mod tests {
     #[test]
     fn a_file_that_turns_into_a_link_out_of_the_root_is_not_served() {
         use std::os::unix::fs::symlink;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::time::{Duration, Instant};
         let base = og_io::scratch::ScratchDir::new("og-live-slot-swap");
         let (root, out) = (base.join("gd"), base.join("out"));
         let d = root.join("S");
@@ -1118,23 +1119,30 @@ mod tests {
         assert!(read(slot.path()).is_err(), "the link was followed");
         assert!(read(&other).is_err());
         // Both answers are checked above. Which of them the race meets is up
-        // to the scheduler, so it only has to show that no read leaks.
-        let stop = AtomicBool::new(false);
+        // to the scheduler, so it only has to show that no read leaks while
+        // the file is swapped. On a busy machine the reads go on past the two
+        // seconds until a swap has met them.
+        let (stop, swaps) = (AtomicBool::new(false), AtomicU64::new(0));
+        let mut met = 0;
         let (mut own, mut refused, mut leaked) = (0, 0, 0);
         std::thread::scope(|s| {
             s.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
                     place(false);
                     place(true);
+                    swaps.fetch_add(1, Ordering::Relaxed);
                 }
             });
-            let start = std::time::Instant::now();
-            while start.elapsed() < std::time::Duration::from_secs(2) {
+            let (start, before) = (Instant::now(), swaps.load(Ordering::Relaxed));
+            while start.elapsed() < Duration::from_secs(2)
+                || (met == 0 && start.elapsed() < Duration::from_secs(120))
+            {
                 match read(slot.path()).as_deref() {
                     Ok("own reads") => own += 1,
                     Ok(_) => leaked += 1,
                     Err(_) => refused += 1,
                 }
+                met = swaps.load(Ordering::Relaxed) - before;
             }
             stop.store(true, Ordering::Relaxed);
         });
@@ -1142,6 +1150,7 @@ mod tests {
             leaked, 0,
             "sent the other file ({own} own, {refused} refused)"
         );
+        assert!(met > 0, "no swap while the file was read");
     }
 
     #[test]

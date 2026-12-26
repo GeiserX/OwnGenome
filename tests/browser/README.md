@@ -11,7 +11,7 @@ cargo test -p og-browser                          # the driver's own tests and t
 CHROME=/path/to/chrome cargo test -p og-browser   # a Chrome that is not on PATH
 ```
 
-Without a built `og`, or with an `OG` that names no file, the live-site checks fail and say what to do. `OG_TESTS_SKIP=1` skips them on purpose, but only when `OG` is not set and no `og` is built: with a built `og` they run. In CI (`CI=true`) it has no effect.
+Without a built `og`, or with an `OG` that names no file, the live-site checks fail and say what to do. `OG_TESTS_SKIP=1` skips them on purpose, but only when `OG` is not set and there is no `og` in the build profile of the tests (`target/debug/og`, or `target/release/og` with `--release`). An `og` in the other profile is not used: set `OG` to its path. In CI (`CI=true`) it has no effect.
 
 Which Chrome runs: `CHROME` when it is set and not empty, else the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on `PATH`, else `/Applications/Google Chrome.app`. An empty `CHROME` counts as unset. A `CHROME` that is not empty but names no executable means no Chrome: the driver does not fall back to another one.
 
