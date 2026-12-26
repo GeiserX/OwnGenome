@@ -1048,6 +1048,7 @@ name = "og-io"
 version = "1.0.1"
 dependencies = [
  "flate2",
+ "memchr",
  "rustix",
  "sha2",
  "zlib-rs",
