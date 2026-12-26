@@ -1373,7 +1373,9 @@ pub fn multiple_hit_genes<'a>(
         {
             return;
         }
-        if matches!(hit_text(row, "genotype"), "ref" | "0/0" | "0|0")
+        let genotype = hit_text(row, "genotype");
+        if matches!(genotype, "ref" | "0/0" | "0|0")
+            || no_call(genotype)
             || hit_text(row, "reason").starts_with("no alt copy called")
         {
             return;
@@ -1430,6 +1432,12 @@ pub fn multiple_hit_genes<'a>(
         }
     }
     multiple
+}
+
+/// A genotype with no allele read on any copy: `./.`, `.|.`. A lone `.` is a
+/// missing value of the summary, which says nothing of the call.
+fn no_call(genotype: &str) -> bool {
+    genotype.contains(['/', '|']) && genotype.chars().all(|c| matches!(c, '.' | '/' | '|'))
 }
 
 /// An observed pair without an assessment cannot establish either dosage or phase.
