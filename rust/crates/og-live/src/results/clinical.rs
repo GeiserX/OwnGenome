@@ -1454,10 +1454,26 @@ mod tests {
                     "call_evidence":"Confirm the synthetic call"}]
             }}"#,
         );
-        let table = card("carrier-list", &summary).unwrap().table.unwrap();
-        let items = rows(val(&table, "rows"));
-        assert_eq!(list(&items[0])[7], s(og_summary::collect::phase::UNCLEAR));
-        assert_eq!(list(&items[1])[7], s("Confirm the synthetic call"));
+        let adapter = card("carrier-list", &summary).unwrap();
+        // The unclear row is held too, so it is not counted.
+        assert!(
+            adapter
+                .facts
+                .contains(&strings(["Carrier findings".to_owned(), "0".to_owned()]))
+        );
+        let table = adapter.table.unwrap();
+        let mut shown: Vec<_> = rows(val(&table, "rows"))
+            .iter()
+            .map(|row| (str_val(&list(row)[1]), str_val(&list(row)[7])))
+            .collect();
+        shown.sort_unstable();
+        assert_eq!(
+            shown,
+            [
+                ("chr1:110 A>G", og_summary::collect::phase::UNCLEAR),
+                ("chr1:120 A>T", "Confirm the synthetic call"),
+            ]
+        );
     }
 
     #[test]
