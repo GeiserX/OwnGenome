@@ -1117,6 +1117,8 @@ mod tests {
         assert_eq!(fs::read_to_string(&bam).unwrap(), "someone else's");
         assert!(read(slot.path()).is_err(), "the link was followed");
         assert!(read(&other).is_err());
+        // Both answers are checked above. Which of them the race meets is up
+        // to the scheduler, so it only has to show that no read leaks.
         let stop = AtomicBool::new(false);
         let (mut own, mut refused, mut leaked) = (0, 0, 0);
         std::thread::scope(|s| {
@@ -1140,7 +1142,6 @@ mod tests {
             leaked, 0,
             "sent the other file ({own} own, {refused} refused)"
         );
-        assert!(own > 0 && refused > 0, "{own} own, {refused} refused");
     }
 
     #[test]
