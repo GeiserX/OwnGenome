@@ -277,14 +277,27 @@ fn red_first_a_chip_row_says_it_is_a_possible_finding_not_a_diagnosis() {
 }
 
 #[test]
-fn a_call_at_35_percent_or_more_says_why_it_is_left_out() {
+fn high_fraction_r882h_keeps_its_codon_and_origin_caution() {
     let r = one(&r882("20,19", "0.48", "39"));
-    assert_eq!(r["status"], "likely_germline");
+    assert_eq!(r["status"], "high_fraction_hotspot");
+    assert_eq!(r["protein_change"], "R882H");
     assert!(
-        r["note"].starts_with("VAF 0.48: at or above the 35% cut")
-            && r["note"].contains("not counted"),
+        r["note"].contains("hotspot R882") && r["note"].contains("origin unresolved"),
         "{r:?}"
     );
+}
+
+#[test]
+fn high_fraction_germline_filter_alone_permits_review_but_no_other_failure_does() {
+    for (filter, expected) in [
+        ("germline", "high_fraction_hotspot"),
+        ("germline;weak_evidence", "filtered"),
+        ("strand_bias", "filtered"),
+    ] {
+        let r = one(&r882("20,19", "0.48", "39").replace("PASS", filter));
+        assert_eq!(r["filter"], filter);
+        assert_eq!(r["status"], expected, "{r:?}");
+    }
 }
 
 #[test]
@@ -676,7 +689,7 @@ fn red_first_a_hotspot_only_gene_is_read_at_its_hotspot_codons() {
 }
 
 /// A hotspot-only gene gets the 35% germline cut too: a call at a VAF of
-/// 35% or more reads `likely_germline` and is never counted, so a hotspot
+/// 35% or more is never counted, even if listed for review, so a hotspot
 /// codon whose limit is at the cut or above gives no limit. Before, JAK2
 /// with codon 617 at 10x read "covered" at 0.381.
 #[test]

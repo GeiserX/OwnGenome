@@ -3,7 +3,7 @@
 //! (`assets/acmg_sf.tsv`, ACMG SF v3.3, Lee et al., Genet Med 2025).
 //!
 //! Three sources: step 06's ClinVar P/LP hits, the clinical filter's rare
-//! HIGH-impact records (step 23, ranked MANE Select, then canonical, then
+//! HIGH-impact records (step 23, ranked MANE Select or Plus Clinical, then canonical, then
 //! any transcript, as `og vcf csq-rank` ranks them) and step 05's class 4
 //! and 5 SVs in the genes whose rule allows them. A variant of an SF gene
 //! that its rule does not report is listed under `not_reported` with the
@@ -139,6 +139,39 @@ impl ClinicalFloor {
     }
 }
 
+/// The curated gene list, independent of whether the optional CHIP screen ran.
+/// ClinVar can name several genes for the same allele.
+pub fn clonal_gene(genes: &str) -> bool {
+    const TABLE: &str = include_str!("../../../../../assets/chip_genes.tsv");
+    genes.split(',').any(|gene| {
+        TABLE
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+            .skip(1)
+            .any(|row| {
+                row.split_once('\t')
+                    .is_some_and(|(name, _)| name == gene.trim())
+            })
+    })
+}
+
+/// Evidence for this allele only. AD is REF,ALT on a biallelic record.
+/// With several ALTs we cannot attribute a pooled depth to this change.
+pub(crate) fn origin_fields(gene: &str, ad: Option<&str>) -> Vec<(&'static str, Value)> {
+    if !clonal_gene(gene) {
+        return Vec::new();
+    }
+    let mut fields = vec![("origin_unresolved", Value::Bool(true))];
+    if let Some((reference, alternate)) = ad.and_then(|v| v.split_once(','))
+        && let (Ok(r), Ok(a)) = (reference.parse::<u64>(), alternate.parse::<u64>())
+        && let Some(total) = r.checked_add(a).filter(|&n| n > 0)
+    {
+        fields.push(("allele_fraction", Value::Float(a as f64 / total as f64)));
+        fields.push(("fraction_source", Value::Str("FORMAT/AD".into())));
+    }
+    fields
+}
+
 /// One ranked CSQ entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CsqEntry {
@@ -147,18 +180,9 @@ pub struct CsqEntry {
     pub consequence: String,
     /// VEP's `EXON`, `n/total`; empty without the field.
     pub exon: String,
-    /// The transcript set of its gene it was picked from: MANE, CANONICAL
-    /// or ANY.
+    /// Why this transcript won within its gene.
     pub transcript: &'static str,
-}
-
-fn consequence_impact(impact: &str) -> u8 {
-    match impact {
-        "HIGH" => 3,
-        "MODERATE" => 2,
-        "LOW" => 1,
-        _ => 0,
-    }
+    pub transcript_id: String,
 }
 
 /// `csq_rank`: the ranked entry of each gene, with its transcript class,
@@ -196,39 +220,21 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (Vec<CsqEntry>, &'static str) {
         };
         by_gene.entry(gene).or_default().push(i);
     }
-    let mut selected = Vec::new();
-    for indexes in by_gene.values() {
-        let name = if indexes
+    let field = |i: usize, key: &str| ix.get(key).map_or("", |&j| entries[i][j]).as_bytes();
+    let selected = by_gene.values().filter_map(|indexes| {
+        indexes
             .iter()
-            .any(|&i| !get(&entries[i], "MANE_SELECT").is_empty())
-        {
-            "MANE"
-        } else if indexes
-            .iter()
-            .any(|&i| get(&entries[i], "CANONICAL") == "YES")
-        {
-            "CANONICAL"
-        } else {
-            "ANY"
-        };
-        let mut best = None;
-        let mut best_impact = 0;
-        for &i in indexes {
-            if (name == "MANE" && get(&entries[i], "MANE_SELECT").is_empty())
-                || (name == "CANONICAL" && get(&entries[i], "CANONICAL") != "YES")
-            {
-                continue;
-            }
-            let impact = consequence_impact(&get(&entries[i], "IMPACT"));
-            if best.is_none() || impact > best_impact {
-                best = Some(i);
-                best_impact = impact;
-            }
-        }
-        if let Some(i) = best {
-            selected.push((i, name));
-        }
-    }
+            .map(|&i| {
+                let rank = og_vcf::rank::TranscriptRank::new(
+                    field(i, "IMPACT"),
+                    field(i, "MANE_SELECT"),
+                    field(i, "MANE_PLUS_CLINICAL"),
+                    field(i, "CANONICAL"),
+                );
+                (i, rank)
+            })
+            .max_by_key(|(i, rank)| (rank.priority(), std::cmp::Reverse(*i)))
+    });
 
     let fields: Vec<&str> = if ix.contains_key("MAX_AF") {
         vec!["MAX_AF"]
@@ -262,15 +268,20 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (Vec<CsqEntry>, &'static str) {
         }
     };
     let out = selected
-        .into_iter()
-        .map(|(i, transcript)| {
+        .map(|(i, rank)| {
             let v = &entries[i];
             CsqEntry {
                 impact: get(v, "IMPACT"),
                 gene: get(v, "SYMBOL"),
                 consequence: get(v, "Consequence").replace('&', ","),
                 exon: get(v, "EXON"),
-                transcript,
+                transcript: rank.reason(),
+                transcript_id: String::from_utf8_lossy(rank.id(
+                    field(i, "Feature"),
+                    field(i, "MANE_SELECT"),
+                    field(i, "MANE_PLUS_CLINICAL"),
+                ))
+                .into_owned(),
             }
         })
         .collect();
@@ -289,8 +300,11 @@ pub fn call_check(
     Option<String>,
 ) {
     let f = format_map(fmt, sample);
-    // A fractional GQ is judged too ([`text::gq`]), as in the ClinVar hits.
-    let gq = text::gq(f.get("GQ").copied());
+    // Use the ranker's Float GQ parser, then floor for this integer threshold.
+    let gq = f
+        .get("GQ")
+        .and_then(|v| og_vcf::rank::genotype_quality(v.as_bytes()))
+        .map(|v| v.floor() as i128);
     let dp = digits(f.get("DP").copied());
     let ad = f.get("AD").copied().unwrap_or("");
     let mut why = Vec::new();
@@ -357,6 +371,7 @@ pub struct HighRecord {
     pub last_exon: Vec<String>,
     /// Gene to the transcript class of that consequence.
     pub transcript: IndexMap<String, &'static str>,
+    pub transcript_id: IndexMap<String, String>,
     pub frequency: &'static str,
     pub weak: bool,
     pub why: Vec<String>,
@@ -971,6 +986,7 @@ fn high_record(
     let (entries, freq) = csq_rank(fm, info_map(&r[7]).get("CSQ").copied().unwrap_or(""));
     let mut genes: IndexMap<String, String> = IndexMap::new();
     let mut transcript = IndexMap::new();
+    let mut transcript_id = IndexMap::new();
     let mut last_exon = Vec::new();
     for e in entries.into_iter().filter(|e| e.impact == "HIGH") {
         if !genes.contains_key(&e.gene) {
@@ -978,6 +994,9 @@ fn high_record(
                 last_exon.push(e.gene.clone());
             }
             transcript.insert(e.gene.clone(), e.transcript);
+            if !e.transcript_id.is_empty() {
+                transcript_id.insert(e.gene.clone(), e.transcript_id);
+            }
             genes.insert(e.gene, e.consequence);
         }
     }
@@ -1002,6 +1021,7 @@ fn high_record(
             genes,
             last_exon,
             transcript,
+            transcript_id,
             frequency: freq,
             weak,
             why,
@@ -1652,6 +1672,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 let mut f = IndexMap::new();
                 f.insert("gene".into(), Value::Str(g.to_owned()));
                 f.insert("variant".into(), Value::Str(row.variant()));
+                let ad = gt_field(r, "AD");
+                for (k, v) in origin_fields(g, ad.as_deref()) {
+                    f.insert(k.into(), v);
+                }
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
                 f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
@@ -1702,7 +1726,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     key: Some(row.key()),
                     gq: row.gq,
                     dp: row.dp,
-                    ad: gt_field(r, "AD"),
+                    ad,
                     floor: *floor,
                     flagged: false,
                     gt: gt.clone(),
@@ -1748,8 +1772,14 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("gene".into(), Value::Str(g.clone()));
                 f.insert("variant".into(), Value::Str(format!("{ch}:{pos} {r}>{a}")));
                 f.insert("consequence".into(), Value::Str(cons.clone()));
+                for (k, v) in origin_fields(g, x.ad.as_deref()) {
+                    f.insert(k.into(), v);
+                }
                 let class = x.transcript.get(g).copied().unwrap_or("ANY");
                 f.insert("transcript".into(), Value::Str(class.into()));
+                if let Some(id) = x.transcript_id.get(g) {
+                    f.insert("transcript_id".into(), Value::Str(id.clone()));
+                }
                 f.insert("frequency".into(), Value::Str(x.frequency.into()));
                 f.insert(
                     "frequency_unknown".into(),
@@ -3330,6 +3360,109 @@ mod tests {
     }
 
     #[test]
+    fn plus_clinical_survives_an_intronic_select_in_secondary_findings() {
+        let fields = "Consequence|IMPACT|SYMBOL|Feature|MANE_SELECT|MANE_PLUS_CLINICAL|MAX_AF";
+        let select = "intron_variant|MODIFIER|SCN5A|ENST1|NM_1||";
+        let plus = "stop_gained|HIGH|SCN5A|ENST2||NM_2|";
+        let dir = crate::testutil::Dir::new("acmg-plus");
+        let vcf = dir.put("S.vcf",format!(
+            "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: {fields}\">\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chr3\t100\t.\tC\tT\t50\tPASS\tCSQ={select},{plus}\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+        ));
+        let clinical = ClinicalVcf::read(&vcf);
+        let hits = Ok((Floor::default(), Vec::new()));
+        let summary = acmg_sf(&Inputs {
+            assets: SF_CASE_ASSETS,
+            hits: Some(&hits),
+            clinical: Some(&clinical),
+            deletions: &DeletionInputs {
+                annotsv: Ok(None),
+                annotsv_unclassified: None,
+                annotsv_doubt: None,
+                step35: Ok(None),
+            },
+        })
+        .unwrap();
+        let row =
+            clinvar_row(&summary, "high_impact", "SCN5A").unwrap_or_else(|| panic!("{summary:?}"));
+        for (key, value) in [
+            ("transcript", "MANE_PLUS_CLINICAL"),
+            ("transcript_id", "ENST2"),
+            ("frequency", "unknown"),
+        ] {
+            assert_eq!(field(row, key), Some(&Value::Str(value.into())));
+        }
+        let (entries, freq) = csq_rank(
+            &fmt(fields),
+            &format!("missense_variant|MODERATE|SCN5A|ENST2||NM_2|.001,{select}"),
+        );
+        assert_eq!(
+            (entries[0].impact.as_str(), entries[0].transcript, freq),
+            ("MODERATE", "MANE_PLUS_CLINICAL", "rare")
+        );
+    }
+
+    #[test]
+    fn clonal_fraction_never_pools_other_alts_or_uses_an_unknown_denominator() {
+        for gene in ["JAK2", "DNMT3A", "TP53", "A,TP53"] {
+            for ad in [
+                None,
+                Some("0,0"),
+                Some("31,9,40"),
+                Some(".,9"),
+                Some("20,-1"),
+            ] {
+                assert_eq!(
+                    origin_fields(gene, ad),
+                    vec![("origin_unresolved", Value::Bool(true))]
+                );
+            }
+            for (ad, fraction) in [("31,9", 0.225), ("20,20", 0.5), ("2,38", 0.95)] {
+                let fields = origin_fields(gene, Some(ad));
+                assert!(fields.contains(&("allele_fraction", Value::Float(fraction))));
+                assert!(fields.contains(&("origin_unresolved", Value::Bool(true))));
+            }
+        }
+        assert!(origin_fields("TP53BP1", Some("31,9")).is_empty());
+    }
+
+    #[test]
+    fn high_impact_rows_keep_their_own_read_evidence() {
+        let result = high_case(&[("TP53", "chr17", 100, "0/1")], Vec::new(), 2.0);
+        let row = clinvar_row(&result, "high_impact", "TP53").unwrap();
+        assert_eq!(field(row, "origin_unresolved"), Some(&Value::Bool(true)));
+        assert_eq!(
+            field(row, "allele_fraction"),
+            Some(&Value::Float(18.0 / 35.0))
+        );
+        assert_eq!(
+            field(row, "fraction_source"),
+            Some(&Value::Str("FORMAT/AD".into()))
+        );
+    }
+
+    #[test]
+    fn origin_is_unresolved_on_the_allele_independently_of_step_49() {
+        let row = qualifying_sf_row("TP53", "Li-Fraumeni syndrome", None);
+        assert_eq!(field(&row, "origin_unresolved"), Some(&Value::Bool(true)));
+        assert_eq!(
+            field(&row, "allele_fraction"),
+            Some(&Value::Float(18.0 / 35.0))
+        );
+        assert_eq!(
+            field(&row, "fraction_source"),
+            Some(&Value::Str("FORMAT/AD".into()))
+        );
+        assert_eq!(
+            field(&row, "significance"),
+            Some(&Value::Str("Pathogenic".into()))
+        );
+        let control = qualifying_sf_row("BRCA2", "Hereditary breast ovarian cancer syndrome", None);
+        assert!(field(&control, "origin_unresolved").is_none());
+    }
+
+    #[test]
     fn mane_then_canonical_then_any() {
         let f = fmt("Allele|IMPACT|SYMBOL|Consequence|CANONICAL|MANE_SELECT|gnomADe_AF");
         let (e, q) = csq_rank(
@@ -3547,6 +3680,7 @@ mod tests {
             genes: IndexMap::new(),
             last_exon: Vec::new(),
             transcript: IndexMap::new(),
+            transcript_id: IndexMap::new(),
             frequency: "rare",
             weak: false,
             why: Vec::new(),

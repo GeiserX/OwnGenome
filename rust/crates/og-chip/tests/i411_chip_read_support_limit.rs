@@ -298,7 +298,7 @@ fn the_sentence_names_the_splice_sites_in_the_counted_bases() {
 }
 
 /// A clone found 8 times in 10 only at a VAF of 35% or more has no limit: a
-/// call at that VAF reads `likely_germline` and is never counted. Before,
+/// call at that VAF is never counted, even if listed for review. Before,
 /// every base at 10x gave "0.381 covered", and the report stated a limit of
 /// about 38% for a run where no clone near it could become a CHIP call.
 #[test]
@@ -322,7 +322,7 @@ fn red_first_a_limit_at_the_germline_cut_is_no_limit() {
     assert_eq!(r.cell("TET2", "detection_limit_vaf"), up3(at12));
     assert!(
         r.stdout.contains(
-            "a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x"
+            "a call at a VAF of 35% or more is outside the CHIP count, so below about 25x"
         ),
         "{}",
         r.stdout

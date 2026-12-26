@@ -61,8 +61,8 @@ use og_pedigree::Par;
 use super::add_callers::{MAX_EVAL, MAX_Q0};
 use super::consensus_check::breakend;
 use super::{
-    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, contig_length, delly_par, depth_contradicts, first_gt,
-    info_value,
+    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, cnvpytor_exclusion, contig_length, delly_par,
+    depth_contradicts, first_gt, info_value,
 };
 
 const USAGE: &str =
@@ -93,6 +93,8 @@ pub enum NoVote {
     Reference,
     /// A CNVpytor call that fails the quality rule.
     Quality,
+    /// A CNVpytor call on reference gaps, majority masked bands, or female chrY.
+    Excluded,
     /// A long Delly DEL or DUP whose read depth does not show the change.
     Depth,
 }
@@ -229,8 +231,16 @@ fn with_strands(alt: &str, info: String) -> String {
 }
 
 /// Why the record `fields` (at least 8) gives no vote, or `None` when it
-/// does. `cnvpytor` applies CNVpytor's quality rule.
+/// does. `cnvpytor` applies CNVpytor's quality and exclusion rules (with
+/// `Sex::Unknown`; use [`verdict_with_sex`] when the sample's sex is known).
 pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
+    verdict_with_sex(fields, cnvpytor, Sex::Unknown)
+}
+
+/// [`verdict`] with the sample's `sex`, applying [`cnvpytor_exclusion`]
+/// (>50% masked bands, female chrY, and reference gaps via VCF INFO `pytorPN`
+/// when present; step 05 supplies `pN` from step 18's table).
+pub fn verdict_with_sex(fields: &[&str], cnvpytor: bool, sex: Sex) -> Option<NoVote> {
     if !matches!(fields[6], "PASS" | ".") {
         return Some(NoVote::Filter);
     }
@@ -248,6 +258,17 @@ pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
         if !ok {
             return Some(NoVote::Quality);
         }
+        let int = |v: &str| pycompat::num::parse_int(v).ok();
+        let (start, end) = match (int(fields[1]), int(info_value(info, "END"))) {
+            (Some(s), Some(e)) => (s, e),
+            _ => (0, 0),
+        };
+        let pn = pycompat::num::parse_float(info_value(info, "pytorPN"))
+            .ok()
+            .filter(|v| v.is_finite());
+        if cnvpytor_exclusion(fields[0], start, end, pn, sex).is_some() {
+            return Some(NoVote::Excluded);
+        }
     }
     None
 }
@@ -261,6 +282,7 @@ pub struct Counts {
     pub sample_filter: usize,
     pub reference: usize,
     pub quality: usize,
+    pub excluded: usize,
     pub depth: usize,
 }
 
@@ -273,6 +295,13 @@ impl fmt::Display for Counts {
         )?;
         if self.quality > 0 {
             write!(f, ", {} below CNVpytor's quality rule", self.quality)?;
+        }
+        if self.excluded > 0 {
+            write!(
+                f,
+                ", {} on gaps, masked bands or female chrY",
+                self.excluded
+            )?;
         }
         if self.depth > 0 {
             write!(
@@ -366,7 +395,7 @@ pub fn prep_with(
             return Err(Error::Short(path.to_owned(), i + 1));
         }
         c.records += 1;
-        let why = verdict(&f, cnvpytor).or_else(|| {
+        let why = verdict_with_sex(&f, cnvpytor, depth.sex).or_else(|| {
             (delly && delly_depth_contradicts(&f, depth, lens.get(f[0]).copied()))
                 .then_some(NoVote::Depth)
         });
@@ -375,6 +404,7 @@ pub fn prep_with(
             Some(NoVote::SampleFilter) => c.sample_filter += 1,
             Some(NoVote::Reference) => c.reference += 1,
             Some(NoVote::Quality) => c.quality += 1,
+            Some(NoVote::Excluded) => c.excluded += 1,
             Some(NoVote::Depth) => c.depth += 1,
             None => {
                 c.kept += 1;
