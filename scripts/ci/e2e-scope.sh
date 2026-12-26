@@ -119,7 +119,7 @@ check() {
       if (($1 in isbase) && $2 != "-") print "base case " $1 ": its row must be -, the base leg runs every base case"
     }
     END { for (k in known) if (!(k in seen)) print "case " k " has no row: add one with the globs of the files it runs" }' | sort)
-  local -A have=()
+  local -A have=() hits=() outside=()
   local scope_globs=() case_globs=() p
   for p in "${SCOPE_DIRS[@]}"; do scope_globs+=("${p}/*"); done
   scope_globs+=("${SCOPE_FILES[@]}")
@@ -128,29 +128,28 @@ check() {
   while IFS=$'\t' read -r c globs; do
     [ "$globs" = "-" ] && continue
     read -ra gl <<< "$globs"
-    case_globs+=("${gl[@]}")
     for g in "${gl[@]}"; do
-      hit=0
-      if [[ $g != *[*?[]* ]]; then
-        [ -n "${have[$g]:-}" ] && hit=1
-      else
-        for f in "${files[@]}"; do
-          # shellcheck disable=SC2053  # g is a glob on purpose
-          if [[ $f == $g ]]; then hit=1; break; fi
-        done
+      # Many rows share a glob. The files it matches are looked up once.
+      if [ -z "${hits[$g]:-}" ]; then
+        case_globs+=("$g")
+        hit=0 out=""
+        if [[ $g != *[*?[]* ]]; then
+          [ -n "${have[$g]:-}" ] && hit=1
+          in_list "$g" "${scope_globs[@]}" || out=$g
+        else
+          for f in "${files[@]}"; do
+            # shellcheck disable=SC2053  # g is a glob on purpose
+            [[ $f == $g ]] || continue
+            hit=1
+            in_list "$f" "${scope_globs[@]}" || { out=$f; break; }
+          done
+        fi
+        hits[$g]=$hit outside[$g]=$out
       fi
-      [ "$hit" = 1 ] || bad+=$'\n'"case ${c}: ${g} matches no tracked file"
+      [ "${hits[$g]}" = 1 ] || bad+=$'\n'"case ${c}: ${g} matches no tracked file"
       # A file outside the e2e scope never starts a run, so a glob that
       # reaches one would let a change to it merge untested.
-      out=""
-      if [[ $g != *[*?[]* ]]; then
-        in_list "$g" "${scope_globs[@]}" || out=$g
-      else
-        for f in "${files[@]}"; do
-          # shellcheck disable=SC2053  # g is a glob on purpose
-          if [[ $f == $g ]] && ! in_list "$f" "${scope_globs[@]}"; then out=$f; break; fi
-        done
-      fi
+      out=${outside[$g]}
       [ -z "$out" ] || bad+=$'\n'"case ${c}: ${g} matches ${out}, which is outside the e2e scope (SCOPE_DIRS, SCOPE_FILES): a change to it would run no case"
     done
   done < <(rows_of "$PATHS" | awk -F'\t' 'NF == 2')
