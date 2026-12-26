@@ -383,15 +383,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # One job for every test file. The three shards of 2026-11 took 6 to 7
-  # minutes together on main in December, since the browser tests moved to
-  # the chrome job, so sharding only cost two runner slots on every head.
-  # The limit is 25 minutes: it stops a hung test, not a slow one.
+  # One job for every test file, no shards: each shard costs one more runner
+  # slot on every head. The job took 17 to 25 minutes on main in late December
+  # 2026, depending on the runner, so the limit is 40: it stops a hung test,
+  # not a slow one.
   unit-tests:
     needs: [guard-scope, og]
     if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_LINUX_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
