@@ -430,7 +430,9 @@ fn generation(size: u64, digests: &[[u8; 32]]) -> String {
 static BUILDS: Mutex<Vec<(PathBuf, Key, Arc<Build>)>> = Mutex::new(Vec::new());
 /// Held while an index is built, so only one build runs at a time.
 static BUILDING: Mutex<()> = Mutex::new(());
-const CACHED: usize = 8;
+/// The tests of this crate share one process, so there it is large enough that
+/// the builds of other tests do not push out the one a test looks for.
+const CACHED: usize = if cfg!(test) { 256 } else { 8 };
 /// How many times each VCF's index was built from its bytes in this
 /// process, by the path the config names: [`index_builds`].
 static BUILT: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
@@ -2126,13 +2128,20 @@ mod tests {
             1,
             "a build that started before the mark and ended at it was kept"
         );
+        // Other tests can keep builds of their own in between.
+        for n in 0..8 {
+            let other = dir.join(format!("other{n}.vcf.gz"));
+            big_vcf(&other);
+            AGE.set(Some(SETTLED));
+            vcf_index(&other).unwrap();
+        }
         // Control: that build started at the mark, so it is kept.
         assert_eq!(request(SETTLED, SETTLED), 0, "a settled build was not kept");
         AGE.set(None);
         BUILDS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(p, _, _)| p != &vcf);
+            .retain(|(p, _, _)| !p.starts_with(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 
