@@ -1375,6 +1375,7 @@ name = "pycompat"
 version = "1.0.1"
 dependencies = [
  "indexmap",
+ "og-io",
 ]
 
 [[package]]
