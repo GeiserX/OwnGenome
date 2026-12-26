@@ -1587,7 +1587,7 @@ fn status(t: &Trio) -> (Value, Value) {
 }
 
 const ASSESSED: [(&str, &str, Option<bool>, &str); 4] = [
-    ("DEMO-003", "de_novo", Some(true), "both parents"),
+    ("DEMO-003", "de_novo", None, "both parents"),
     (
         "DEMO-004",
         "de_novo",
@@ -1716,7 +1716,7 @@ fn de_novo_status_by_the_sites_compared() {
         );
     };
     check(
-        &de_novo(Some(true), "how many sites were compared is not recorded"),
+        &de_novo(None, "how many sites were compared is not recorded"),
         "no trio_sites.tsv: an older step 38",
     );
     let sites = t.dir.join("trio_sites.tsv");
@@ -2057,4 +2057,77 @@ fn a_value_beside_an_older_file_says_so_in_its_own_cell() {
         ["Mitochondrial"]
     );
     assert!(cells("[]").is_empty());
+}
+
+#[test]
+fn couple_screened_requires_valid_tsv_not_md_alone_and_validates_partners() {
+    let root = genome();
+    let fam = root.join("family_a");
+    let tsv = fam.join("couple_father_a_mother_a.tsv");
+    let orig = fs::read_to_string(&tsv).unwrap();
+
+    // .md alone with missing .tsv must never mark screened=true.
+    fs::remove_file(&tsv).unwrap();
+    let s = family_state("family_a", &fam).unwrap();
+    let couple = list(at(&s, &["couples"]))
+        .iter()
+        .find(|c| st(at(c, &["a"])) == "father_a" && st(at(c, &["b"])) == "mother_a")
+        .unwrap();
+    assert_eq!(
+        at(couple, &["screened"]),
+        &Value::Bool(false),
+        "md alone must not be screened: {couple:?}"
+    );
+
+    // An invalid header in .tsv must not mark screened=true.
+    fs::write(&tsv, "not_a_couple_table\nfoo\n").unwrap();
+    let s = family_state("family_a", &fam).unwrap();
+    let couple = list(at(&s, &["couples"]))
+        .iter()
+        .find(|c| st(at(c, &["a"])) == "father_a" && st(at(c, &["b"])) == "mother_a")
+        .unwrap();
+    assert_eq!(
+        at(couple, &["screened"]),
+        &Value::Bool(false),
+        "invalid tsv must not be screened: {couple:?}"
+    );
+
+    // Misplaced partner names in couple_father_a_mother_a.tsv must be rejected.
+    fs::write(
+        &tsv,
+        orig.replace("father_a", "other_a")
+            .replace("mother_a", "other_b"),
+    )
+    .unwrap();
+    let s = family_state("family_a", &fam).unwrap();
+    let couple = list(at(&s, &["couples"]))
+        .iter()
+        .find(|c| st(at(c, &["a"])) == "father_a" && st(at(c, &["b"])) == "mother_a")
+        .unwrap();
+    assert_eq!(
+        at(couple, &["screened"]),
+        &Value::Bool(false),
+        "wrong partners must not be screened: {couple:?}"
+    );
+    let d = family_page("family_a", &fam).unwrap();
+    let rows = list(at(&d, &["couples", "father_a mother_a"]));
+    assert!(
+        rows.is_empty(),
+        "wrong-partner rows must not be attributed: {rows:?}"
+    );
+}
+
+#[test]
+fn trio_sites_missing_child_row_sets_assessed_null() {
+    let t = trio();
+    let sites = t.dir.join("trio_sites.tsv");
+    // Present trio_sites.tsv sealed with the report, but lacking DEMO-003's row.
+    fs::write(&sites, "child\tde_novo_sites\nOTHER\t500\n").unwrap();
+    seal(&t.dir);
+    let want = [("DEMO-003", "de_novo", None, "trio_sites.tsv")];
+    assert_eq!(
+        trio_problems(&status(&t).0, &want),
+        Vec::<String>::new(),
+        "missing child row in trio_sites.tsv must report assessed=null"
+    );
 }

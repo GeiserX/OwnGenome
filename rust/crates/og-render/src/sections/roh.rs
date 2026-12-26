@@ -243,7 +243,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             py(d.need("total_mb")?)?,
             py(d.need("largest_mb")?)?
         ));
-        w.push(format!("  Autosomal ROH > 5MB: {}", long.len()));
+        w.push(format!("  Autosomal ROH >= 5 MB: {}", long.len()));
         for r in long {
             w.push(format!(
                 "    {}",
@@ -294,7 +294,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "Segments",
                 d.get("segments")?.map_or(Ok("0".to_owned()), py)?,
             ),
-            stat("Autosomal ROH > 5 MB", long.len().to_string()),
+            stat("Autosomal ROH >= 5 MB", long.len().to_string()),
         ];
         for f in clinical_flags(&d, None)? {
             card.body.push(Line::Stat(
