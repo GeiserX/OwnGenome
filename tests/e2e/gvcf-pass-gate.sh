@@ -133,8 +133,9 @@ else
   done
 fi
 
-# PRS, imputation and step 26b's gVCF branches share the extraction helper. Use a separate miniature
-# reference so depth, GQ, genotype and the first/last block bases are explicit.
+# Imputation and step 26b share the gVCF helper. PRS now reads gVCFs with
+# og prs sites. Here the miniature reference tests the helper's block boundaries
+# and the downstream PRS allele mapping.
 cp "${REPO}/scripts/lib/gvcf-panel-sites.sh" "${INPUT}/"
 cp "${REPO}/scripts/lib/prs-reference-alleles.awk" "${INPUT}/"
 cat > "${INPUT}/calls.g.vcf" <<'EOF'
@@ -214,7 +215,7 @@ if ! tar -C "$INPUT" -cf - . \
       awk -v pairs=all-pairs.tsv -v reference_windows=reference-windows.tsv -v with_panel=1 -f prs-reference-alleles.awk eligible.vcf | sed "s/^/PANEL\t/"
     ' > "$GATE_LOG" 2>&1; then
   cat "$GATE_LOG"
-  fail "shared PRS and imputation site extraction completed"
+  fail "gVCF panel extraction and PRS allele mapping completed"
 else
   check_eq "reference blocks meet both floors, including their endpoints" \
     "$(awk -F'\t' '$1 == "POS" {print $2}' "$GATE_LOG")" '10,11,12,22,23,24,26,30,31,32,33'
