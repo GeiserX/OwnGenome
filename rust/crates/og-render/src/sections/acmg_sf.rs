@@ -144,7 +144,7 @@ fn unclear_check_only(x: &D<'_>) -> Result<bool, Malformed> {
 
 /// Kept beside each allele and separate from its classification, quality and
 /// count. Earlier summaries may have the gene but no read depths.
-pub fn origin_note(x: &D<'_>) -> Result<String, Malformed> {
+pub fn origin_detail(x: &D<'_>) -> Result<String, Malformed> {
     if !x.flag("origin_unresolved")?
         && !og_summary::collect::acmg::clonal_gene(&x.s_or("gene", "")?)
     {
@@ -154,17 +154,24 @@ pub fn origin_note(x: &D<'_>) -> Result<String, Malformed> {
     let fraction = x
         .get("allele_fraction")?
         .filter(|f| !matches!(f.v, pycompat::json::Value::Null));
-    let reading = match (fraction, x.opt("fraction_source")?) {
-        (Some(fraction), Some(source)) if (0.0..=1.0).contains(&fraction.num()?) => format!(
-            "allele fraction {} ({})",
-            pycompat::fmt::percent(fraction.num()?, 1),
-            source.text()?
-        ),
-        _ => "allele fraction unavailable".to_owned(),
+    let measured = match (fraction, x.opt("fraction_source")?) {
+        (Some(fraction), Some(source)) => Some((fraction.num()?, source.text()?)),
+        _ => None,
     };
-    Ok(format!(
-        "; {reading}, origin unresolved (inherited vs acquired blood clone). Clinical confirmation may require a suitable non-blood sample."
+    Ok(og_summary::collect::acmg::origin_description(
+        measured
+            .as_ref()
+            .map(|(value, source)| (*value, source.as_str())),
     ))
+}
+
+pub fn origin_note(x: &D<'_>) -> Result<String, Malformed> {
+    let note = origin_detail(x)?;
+    Ok(if note.is_empty() {
+        note
+    } else {
+        format!("; {note}")
+    })
 }
 
 /// The severity, rule, rule condition, mechanism and two-hit notes of a

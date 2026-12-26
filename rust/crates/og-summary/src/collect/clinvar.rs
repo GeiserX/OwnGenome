@@ -254,6 +254,8 @@ pub struct Hit {
     pub significance: String,
     pub review_status: String,
     pub combined_allele: String,
+    /// REF,ALT depths for a single allele, never pooled across alternatives.
+    pub ad: Option<String>,
     pub dp: Option<i128>,
     pub gq: Option<i128>,
     pub low_confidence: bool,
@@ -488,6 +490,11 @@ impl Hit {
                 phase_gt.as_bytes(),
             ))
             .into_owned(),
+            ad: if r[4].contains(',') || !get("PGP_JOINED_FROM").is_empty() {
+                None
+            } else {
+                fmt.get("AD").map(|v| (*v).to_owned())
+            },
             dp,
             gq,
             low_confidence: call_evidence.is_some()
@@ -560,6 +567,9 @@ impl Hit {
         put(&mut m, "alt", Value::Str(self.alt.clone()));
         put(&mut m, "genotype", Value::Str(self.genotype.clone()));
         put(&mut m, "gene", Value::Str(self.gene.clone()));
+        for (key, value) in super::acmg::origin_fields(&self.gene, self.ad.as_deref()) {
+            put(&mut m, key, value);
+        }
         put(
             &mut m,
             "significance",
@@ -1459,6 +1469,35 @@ mod tests {
         assert_eq!(m["group_af_pop"], Value::Str("AFR".into()));
         assert_eq!(m["common"], Value::Bool(false));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn standalone_clinvar_keeps_origin_and_only_allele_specific_depths() {
+        let read = |gene: &str, ad: &str| {
+            let line = format!(
+                "chr17 7670000 . C T 50 PASS GENEINFO={gene}:1;CLNSIG=Pathogenic GT:AD:DP:GQ 0/1:{ad}:40:60"
+            );
+            let row = line
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let hit = Hit::parse(&row, Floor::default()).unwrap();
+            let Value::Object(fields) = hit.to_json() else {
+                panic!()
+            };
+            fields
+        };
+        let hit = read("TP53", "31,9");
+        assert_eq!(hit["origin_unresolved"], Value::Bool(true));
+        assert_eq!(hit["fraction_source"], Value::Str("FORMAT/AD".into()));
+        assert_eq!(hit["allele_fraction"], Value::Float(0.225));
+        assert_eq!(hit["low_confidence"], Value::Bool(false));
+        for ad in [".", "0,0", "1,2,3"] {
+            let hit = read("OTHER:2|TP53", ad);
+            assert_eq!(hit["origin_unresolved"], Value::Bool(true));
+            assert!(!hit.contains_key("allele_fraction"));
+        }
+        assert!(!read("TP53BP1", "31,9").contains_key("origin_unresolved"));
     }
 
     #[test]

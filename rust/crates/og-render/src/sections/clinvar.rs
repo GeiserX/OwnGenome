@@ -566,6 +566,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if !note.is_empty() {
                 line += &format!("  ({note})");
             }
+            line += &super::acmg_sf::origin_note(h)?;
             w.push(line);
             let af = af_text(h)?;
             if !af.is_empty() {
@@ -778,7 +779,11 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             st("alt")?,
             st("genotype")?,
             st("gene")?,
-            st("significance")?,
+            Cell::Text(format!(
+                "{}{}",
+                h.at("significance")?.string()?,
+                super::acmg_sf::origin_note(h)?
+            )),
             st("review_status")?,
             Cell::Text(h.s("stars")?),
             Cell::Text(combined_cell(h)?),
@@ -866,4 +871,30 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards,
         files: Vec::new(),
     })
+}
+
+#[test]
+fn standalone_clinvar_reports_origin_in_text_and_html_even_for_older_summaries() {
+    let summary = Summary::parse(
+        r#"{"databases":{"clinvar_release":"2026-09-28"},"sections":{
+      "clinvar":{"state":"ok","data":{"count":2,"by_stars":{"4":0,"3":0,"2":2,"1":0,"0":0},
+        "hits":[{"gene":"TP53","chrom":"chr17","pos":7670000,"ref":"C","alt":"T","genotype":"het",
+                 "significance":"Pathogenic","review_status":"reviewed","stars":2},
+                {"gene":"TP53BP1","chrom":"chr15","pos":200,"ref":"C","alt":"T","genotype":"het",
+                 "significance":"Pathogenic","review_status":"reviewed","stars":2}]}}}}"#,
+    )
+    .unwrap();
+    let notice = "allele fraction unavailable, origin unresolved";
+    let lines = text(&summary).unwrap().join("\n");
+    assert_eq!(lines.matches(notice).count(), 1, "{lines}");
+    let card = hits_card(&D::of(&summary.section("clinvar"))).unwrap();
+    let Line::Table(table) = &card.body[1] else {
+        panic!()
+    };
+    let has_note = |row: &Vec<Cell>| {
+        row.iter()
+            .any(|cell| matches!(cell,Cell::Text(s) if s.contains(notice)))
+    };
+    assert!(has_note(&table.rows[0]));
+    assert!(!has_note(&table.rows[1]));
 }

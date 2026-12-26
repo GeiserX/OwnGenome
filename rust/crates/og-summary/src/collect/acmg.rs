@@ -155,6 +155,23 @@ pub fn clonal_gene(genes: &str) -> bool {
     })
 }
 
+/// Share the same origin caveat across reports and exported findings.
+/// An allele fraction is evidence about the sample, not proof of inheritance.
+pub fn origin_description(fraction: Option<(f64, &str)>) -> String {
+    let reading = match fraction {
+        Some((value, source)) if (0.0..=1.0).contains(&value) && !source.is_empty() => {
+            format!(
+                "allele fraction {} ({source})",
+                pycompat::fmt::percent(value, 1)
+            )
+        }
+        _ => "allele fraction unavailable".to_owned(),
+    };
+    format!(
+        "{reading}, origin unresolved (inherited vs acquired blood clone). Clinical confirmation may require a suitable non-blood sample."
+    )
+}
+
 /// Evidence for this allele only. AD is REF,ALT on a biallelic record.
 /// With several ALTs we cannot attribute a pooled depth to this change.
 pub(crate) fn origin_fields(gene: &str, ad: Option<&str>) -> Vec<(&'static str, Value)> {

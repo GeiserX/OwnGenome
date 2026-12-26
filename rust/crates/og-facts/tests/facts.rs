@@ -310,49 +310,46 @@ fn every_variant_has_a_vrs_id_and_a_call_state() {
     assert_eq!(states, ["alt", "ref"]);
 }
 
+fn cftr_at(b: &Built, pos: i128) -> &Value {
+    facts(b)
+        .iter()
+        .find(|row| {
+            st(row, &["gene"]) == "CFTR"
+                && get(&arr(row, "variants")[0], &["pos"]) == Some(&Value::Int(pos))
+        })
+        .expect("CFTR variant")
+}
+
 #[test]
 fn clinvar_hits_are_carrier_acmg_sf_or_monogenic() {
-    let (b, _) = run("clinvar", &full_sections());
-    let cftr = |cat| fact(&b, cat, "CFTR");
+    let first = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let (single, _) = run("clinvar-single", &swap("clinvar", &clinvar(&first)));
+    let carrier = cftr_at(&single, 117_300_000);
+    assert_eq!(st(carrier, &["category"]), "carrier");
+    assert_eq!(st(carrier, &["condition", "inheritance"]), "AR");
     assert_eq!(
-        cftr("carrier").len(),
-        1,
-        "het in a recessive carrier-list gene"
-    );
-    assert_eq!(
-        cftr("monogenic_pathogenic").len(),
-        1,
-        "hom is not a carrier"
-    );
-    assert_eq!(st(cftr("carrier")[0], &["condition", "inheritance"]), "AR");
-    assert_eq!(
-        get(
-            &arr(cftr("carrier")[0], "variants")[0],
-            &["clinvar_variation_id"]
-        ),
+        get(&arr(carrier, "variants")[0], &["clinvar_variation_id"]),
         Some(&Value::Int(7105))
     );
-    assert_eq!(
-        st(cftr("carrier")[0], &["evidence", "level"]),
-        "E1",
-        "3 stars"
-    );
-    assert_eq!(
-        st(cftr("monogenic_pathogenic")[0], &["evidence", "level"]),
-        "E2",
-        "1 star"
-    );
+    assert_eq!(st(carrier, &["evidence", "level"]), "E1", "3 stars");
+    assert_eq!(st(carrier, &["confidence", "level"]), "high");
+
+    // The mixed sample also contains a second, homozygous CFTR hit.
+    let (b, _) = run("clinvar", &full_sections());
+    assert!(fact(&b, "carrier", "CFTR").is_empty());
+    let het = cftr_at(&b, 117_300_000);
+    assert_eq!(st(het, &["category"]), "monogenic_pathogenic");
+    assert_unassessed_pair(st(het, &["summary"]), "CFTR");
+    let hom = cftr_at(&b, 117_300_004);
+    assert_eq!(st(hom, &["category"]), "monogenic_pathogenic");
+    assert_eq!(st(hom, &["evidence", "level"]), "E2", "1 star");
     assert_eq!(
         fact(&b, "acmg_sf", "BRCA2").len(),
         1,
         "on step 23's ACMG SF list"
     );
-    assert_eq!(st(cftr("carrier")[0], &["confidence", "level"]), "high");
     // The wrong-reference hit and the conflicting one are left out, the first with a reason.
-    assert_eq!(
-        fact(&b, "carrier", "CFTR").len() + fact(&b, "monogenic_pathogenic", "CFTR").len(),
-        2
-    );
+    assert_eq!(fact(&b, "monogenic_pathogenic", "CFTR").len(), 2);
     assert!(
         b.warnings
             .iter()
@@ -372,49 +369,38 @@ fn a_hit_the_cdna_check_flags_is_low_and_never_a_carrier_fact() {
             &format!("\"cdna\":{cdna},\"clinvar_condition\""),
             1,
         );
-        full_sections().replacen(&clean, &h, 1)
+        swap("clinvar", &clinvar(&h))
     };
-    let at = |b: &Built| -> Value {
-        facts(b)
-            .iter()
-            .find(|f| {
-                st(f, &["gene"]) == "CFTR"
-                    && get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(117_300_000))
-            })
-            .cloned()
-            .expect("the CFTR het fact")
-    };
-
     let flagged = with_cdna(
         r#"{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads","construct":null}"#,
     );
     let (b, _) = run("cdna-flagged", &flagged);
-    let f = at(&b);
+    let f = cftr_at(&b, 117_300_000);
     assert_eq!(
-        st(&f, &["category"]),
+        st(f, &["category"]),
         "monogenic_pathogenic",
         "never a carrier fact"
     );
     assert!(fact(&b, "carrier", "CFTR").is_empty());
-    assert_eq!(st(&f, &["confidence", "level"]), "low");
+    assert_eq!(st(f, &["confidence", "level"]), "low");
     assert!(
-        st(&f, &["confidence", "basis"])
+        st(f, &["confidence", "basis"])
             .contains("the cDNA read check flagged it: possible cDNA/transgene contamination"),
         "{}",
-        st(&f, &["confidence", "basis"])
+        st(f, &["confidence", "basis"])
     );
-    assert!(st(&f, &["summary"]).contains("The cDNA read check flagged it"));
+    assert!(st(f, &["summary"]).contains("The cDNA read check flagged it"));
 
     // A clear check at a known construct site stays a carrier, with a note.
     let construct = with_cdna(r#"{"check":"clear","note":"","construct":"CFTR test site"}"#);
     let (b, _) = run("cdna-construct", &construct);
-    let f = at(&b);
-    assert_eq!(st(&f, &["category"]), "carrier");
-    assert_eq!(st(&f, &["confidence", "level"]), "high");
+    let f = cftr_at(&b, 117_300_000);
+    assert_eq!(st(f, &["category"]), "carrier");
+    assert_eq!(st(f, &["confidence", "level"]), "high");
     assert!(
-        st(&f, &["confidence", "basis"]).contains("a known lab-construct site (CFTR test site)"),
+        st(f, &["confidence", "basis"]).contains("a known lab-construct site (CFTR test site)"),
         "{}",
-        st(&f, &["confidence", "basis"])
+        st(f, &["confidence", "basis"])
     );
 }
 
@@ -515,9 +501,9 @@ fn a_zero_star_hit_is_e3_and_a_non_cpic_pgx_call_is_e2() {
     let raw = full_sections().replacen(&one_star, &zero_star, 1);
     assert_ne!(raw, full_sections());
     let (b, _) = run("levels", &raw);
-    let hom = fact(&b, "monogenic_pathogenic", "CFTR");
-    assert_eq!(hom.len(), 1);
-    assert_eq!(st(hom[0], &["evidence", "level"]), "E3", "0 stars");
+    let hom = cftr_at(&b, 117_300_004);
+    assert_eq!(st(hom, &["category"]), "monogenic_pathogenic");
+    assert_eq!(st(hom, &["evidence", "level"]), "E3", "0 stars");
     let cyp3a4 = fact(&b, "pgx", "CYP3A4");
     assert_eq!(cyp3a4.len(), 1);
     assert_eq!(
@@ -1245,7 +1231,7 @@ fn a_run_from_a_bam_has_reads_and_a_vcf_only_run_is_capped() {
     let (b, _) = run("from-bam", &swap("read_count", ""));
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
     assert_eq!(
-        st(fact(&b, "carrier", "CFTR")[0], &["confidence", "level"]),
+        st(cftr_at(&b, 117_300_000), &["confidence", "level"]),
         "high"
     );
     let vcf_only = swap("callability", "");
@@ -1257,7 +1243,7 @@ fn a_run_from_a_bam_has_reads_and_a_vcf_only_run_is_capped() {
         );
     let (b, _) = run("vcf-only", &vcf_only);
     assert_eq!(st(&b.doc, &["assay", "type"]), "vcf_only");
-    let cftr = fact(&b, "carrier", "CFTR")[0];
+    let cftr = cftr_at(&b, 117_300_000);
     assert_eq!(st(cftr, &["confidence", "level"]), "medium");
     assert!(st(cftr, &["confidence", "basis"]).contains("VCF given as input"));
     assert_eq!(
@@ -1565,14 +1551,7 @@ fn a_hit_naming_several_genes_is_filed_under_the_gene_step_23_names() {
 fn a_hit_naming_several_genes_is_filed_under_the_one_on_the_carrier_list() {
     // ClinVar names NBR2, on no list, before CFTR, on the carrier list.
     let pos = 117_300_100;
-    let sections = full_sections().replacen(
-        "\"hits\":[",
-        &format!(
-            "\"hits\":[{},",
-            hit("chr7", pos, "NBR2,CFTR", "het", "Pathogenic", 2, None)
-        ),
-        1,
-    );
+    let sections = clinvar(&hit("chr7", pos, "NBR2,CFTR", "het", "Pathogenic", 2, None));
     let (b, _) = run("several-genes-carrier", &sections);
     let at = format!("rs999{pos}");
     assert!(
@@ -1929,6 +1908,538 @@ fn assert_unclear_genotype_summary(summary: &str) {
     ] {
         assert_eq!(summary.matches(sentence).count(), 1, "{summary}");
     }
+}
+
+#[test]
+fn standalone_clinvar_explains_origin_even_for_an_older_summary() {
+    let record = hit("chr17", 7_670_004, "TP53", "het", "Pathogenic", 2, None);
+    for (case, fields, expected) in [
+        ("legacy", "", "allele fraction unavailable"),
+        (
+            "known",
+            r#""origin_unresolved":true,"allele_fraction":0.225,"fraction_source":"FORMAT/AD","#,
+            "allele fraction 22.5% (FORMAT/AD)",
+        ),
+    ] {
+        let record = record.replacen('{', &format!("{{{fields}"), 1);
+        let (b, _) = run(&format!("origin-{case}"), &clinvar(&record));
+        let summary = st(fact(&b, "monogenic_pathogenic", "TP53")[0], &["summary"]);
+        assert!(summary.contains(expected), "{summary}");
+        assert!(
+            summary.contains("origin unresolved (inherited vs acquired blood clone)"),
+            "{summary}"
+        );
+    }
+}
+
+#[test]
+fn standalone_clinvar_explains_a_single_mutyh_allele_without_counting_it() {
+    let pos = 45_331_604;
+    let (r, a) = snv(pos);
+    let record = named(
+        &hit("chr1", pos, "MUTYH", "het", "Pathogenic", 2, None),
+        "Familial adenomatous polyposis 2",
+    );
+    let other = format!(
+        r#""acmg_sf":{{"state":"ok","data":{{"clinvar_hits":[],"not_reported":[
+        {{"gene":"MUTYH","variant":"chr1:{pos} {r}>{a}","genotype":"het","source":"ClinVar"}}
+    ]}}}}"#
+    );
+    for (case, sections) in [
+        ("alone", clinvar(&record)),
+        ("held", format!("{},{other}", clinvar(&record))),
+    ] {
+        let (b, _) = run(&format!("one-mut-{case}"), &sections);
+        assert!(fact(&b, "acmg_sf", "MUTYH").is_empty());
+        let summary = st(fact(&b, "monogenic_pathogenic", "MUTYH")[0], &["summary"]);
+        assert!(
+            summary.contains("ACMG")
+                && summary.contains("both copies")
+                && summary.contains("carrier")
+                && summary.contains("not counted"),
+            "{summary}"
+        );
+        assert!(
+            !summary.contains("can cause a dominant condition"),
+            "{summary}"
+        );
+    }
+}
+
+fn assert_unassessed_pair(summary: &str, gene: &str) {
+    let found = format!("More than one {gene} variant was found");
+    for words in [
+        found.as_str(),
+        "same copy",
+        "different copies",
+        "both copies can cause",
+        "A clinical test",
+    ] {
+        assert!(summary.contains(words), "{words}: {summary}");
+    }
+    for wrong in [
+        "can indicate carrier status",
+        "one changed copy alone",
+        "whether one or both copies",
+        "One changed copy of MUTYH can cause",
+    ] {
+        assert!(!summary.contains(wrong), "{summary}");
+    }
+}
+
+#[test]
+fn mutyh_pair_without_a_carrier_card() {
+    assert_missing_mutyh_phase("absent", "", None);
+}
+
+#[test]
+fn mutyh_pair_without_a_carrier_row() {
+    assert_missing_mutyh_phase(
+        "no-row",
+        r#","carrier":{"state":"ok","data":{"carriers":[]}}"#,
+        None,
+    );
+}
+
+#[test]
+fn mutyh_pair_with_a_failed_carrier_card() {
+    assert_missing_mutyh_phase("failed", r#","carrier":{"state":"failed"}"#, None);
+}
+
+#[test]
+fn mutyh_pair_with_a_shallow_second_call() {
+    assert_missing_mutyh_phase("weak", "", Some(r#""dp":4"#));
+}
+
+#[test]
+fn mutyh_pair_with_a_failed_second_call() {
+    assert_missing_mutyh_phase(
+        "filter",
+        "",
+        Some(r#""dp":35,"call_doubt":"FORMAT/FT LowGQ""#),
+    );
+}
+
+fn assert_missing_mutyh_phase(case: &str, carrier: &str, change: Option<&str>) {
+    let first = hit("chr1", 45_331_600, "MUTYH", "het", "Pathogenic", 2, None);
+    let mut partner = hit(
+        "chr1",
+        45_331_604,
+        "MUTYH",
+        "het",
+        "Likely pathogenic",
+        2,
+        None,
+    );
+    if let Some(mark) = change {
+        partner = partner.replace(r#""dp":35"#, mark);
+    }
+    let sections = format!("{}{carrier}", clinvar(&format!("{first},{partner}")));
+    let (b, _) = run(&format!("mutyh-pair-{case}"), &sections);
+    let found = fact(&b, "monogenic_pathogenic", "MUTYH");
+    assert_eq!(found.len(), 2, "{case}: {:?}", facts(&b));
+    for row in &found {
+        assert_unassessed_pair(st(row, &["summary"]), "MUTYH");
+    }
+    if case == "filter" {
+        assert!(
+            found
+                .iter()
+                .any(|row| st(row, &["summary"]).contains("FORMAT/FT LowGQ"))
+        );
+    }
+}
+
+#[test]
+fn mutyh_pair_in_another_card_is_distinct_from_a_duplicate_hit() {
+    let pos = 45_331_604;
+    let (r, a) = snv(pos);
+    let record = hit("chr1", pos, "MUTYH", "het", "Pathogenic", 2, None);
+    let same = format!("1:{pos} {r}>{a}");
+    let other = "chr1:45331600 C>T";
+    let allele = format!("chr1:{pos} {r}>G");
+    assert_ne!(a, "G");
+    let row = |key: &str, sig: &str| {
+        format!(
+            r#"{{"gene":"MUTYH","variant":"{key}","genotype":"het","low_confidence":true,"significance":"{sig}"}}"#
+        )
+    };
+    for (case, partner, expect_pair) in [
+        ("duplicate", row(&same, "Pathogenic"), false),
+        (
+            "padded",
+            row(&format!("chr1:{} G{r}>G{a}", pos - 1), "Pathogenic"),
+            false,
+        ),
+        ("benign", row(other, "Benign"), false),
+        (
+            "conflicting",
+            row(other, "Conflicting classifications of pathogenicity"),
+            false,
+        ),
+        ("distinct", row(other, "Likely pathogenic"), true),
+        ("other-alt", row(&allele, "Pathogenic"), true),
+    ] {
+        let card = format!(r#"{{"clinvar_hits":[{partner}]}}"#);
+        for (kind, section) in [
+            (
+                "standalone",
+                format!(r#""acmg_sf":{{"state":"ok","data":{card}}}"#),
+            ),
+            (
+                "clinical",
+                format!(r#""clinical":{{"state":"ok","data":{{"acmg_sf":{card}}}}}"#),
+            ),
+            (
+                "carrier",
+                format!(r#""carrier":{{"state":"ok","data":{{"uncertain":[{partner}]}}}}"#),
+            ),
+        ] {
+            let (b, _) = run(
+                &format!("mutyh-{kind}-{case}"),
+                &format!("{},{section}", clinvar(&record)),
+            );
+            let summary = st(fact(&b, "monogenic_pathogenic", "MUTYH")[0], &["summary"]);
+            if expect_pair {
+                assert_unassessed_pair(summary, "MUTYH");
+            } else {
+                assert!(
+                    summary.contains("can indicate carrier status"),
+                    "{kind} {case}: {summary}"
+                );
+            }
+        }
+    }
+}
+
+fn cftr_pair_with_condition(case: &str, condition: &str, mismatch: Option<bool>) -> Built {
+    let first = hit("chr7", 117_300_004, "CFTR", "het", "Pathogenic", 2, None);
+    let pos = 117_300_008;
+    let second = named(
+        &hit("chr7", pos, "CFTR", "het", "Likely pathogenic", 2, None),
+        condition,
+    );
+    let (r, a) = snv(pos);
+    let mut sections = clinvar(&format!("{first},{second}"));
+    if let Some(mismatch) = mismatch {
+        sections.push_str(&format!(r#","carrier":{{"state":"ok","data":{{"uncertain":[
+            {{"gene":"CFTR","variant":"chr7:{pos} {r}>{a}","genotype":"het","carrier_condition_mismatch":{mismatch}}}
+        ]}}}}"#));
+    }
+    run(case, &sections).0
+}
+
+#[test]
+fn another_condition_does_not_hold_a_matching_carrier_finding() {
+    for (case, condition, mismatch) in [
+        ("different-nocard", "Other disease", None),
+        ("different-card", "Other disease", Some(true)),
+        ("saved-mismatch", "", Some(true)),
+    ] {
+        let b = cftr_pair_with_condition(case, condition, mismatch);
+        assert_eq!(fact(&b, "carrier", "CFTR").len(), 1, "{case}");
+        let held = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(held.len(), 1, "{case}");
+        let summary = st(held[0], &["summary"]);
+        assert!(
+            summary.contains("condition") && !summary.contains("More than one"),
+            "{summary}"
+        );
+    }
+}
+
+#[test]
+fn recessive_pair_with_an_unspecified_condition_still_needs_phase() {
+    for (case, mismatch) in [
+        ("unspecified-nocard", None),
+        ("unspecified-card", Some(false)),
+    ] {
+        let b = cftr_pair_with_condition(case, "", mismatch);
+        assert!(fact(&b, "carrier", "CFTR").is_empty(), "{case}");
+        let held = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert_eq!(held.len(), 2);
+        for row in held {
+            assert_unassessed_pair(st(row, &["summary"]), "CFTR");
+        }
+    }
+}
+
+#[test]
+fn tet2_keeps_its_export_category_and_origin_caveat() {
+    let hits = [105_150_004, 105_150_008]
+        .map(|pos| hit("chr4", pos, "TET2", "het", "Pathogenic", 2, None));
+    let (b, _) = run("tet2-pair", &clinvar(&hits.join(",")));
+    let rows = fact(&b, "carrier", "TET2");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let summary = st(row, &["summary"]);
+        assert!(summary.contains("blood"), "{summary}");
+    }
+}
+
+fn check_joined_allele(phased: bool, case: &str, parts: &[usize], expect_pair: bool) {
+    let suffix = if phased {
+        ""
+    } else {
+        "; unphased, so the parts may sit on different haplotypes"
+    };
+    let snv = |pos| hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None);
+    let marked = |record: String, note: &str| {
+        record.replace(
+            r#""dp":35"#,
+            &format!(r#""dp":35,"combined_allele":"{note}{suffix}""#),
+        )
+    };
+    let whole = marked(
+        snv(117_300_004).replace(r#""ref":"T","alt":"A""#, r#""ref":"TA","alt":"AC""#),
+        "combined allele of chr7:117300004 T>A + chr7:117300005 A>C",
+    );
+    let part_note = "part of a combined allele: chr7:117300004 TA>AC";
+    let other = [
+        marked(snv(117_300_004), part_note),
+        marked(snv(117_300_005), part_note),
+        snv(117_300_008),
+    ];
+    let mut hits = vec![whole.as_str()];
+    hits.extend(parts.iter().map(|&index| other[index].as_str()));
+    let (b, _) = run(
+        &format!("joined-{case}-{phased}"),
+        &clinvar(&hits.join(",")),
+    );
+    let carriers = fact(&b, "carrier", "CFTR");
+    let held = fact(&b, "monogenic_pathogenic", "CFTR");
+    assert_eq!(held.len() + carriers.len(), hits.len(), "{case}");
+    if expect_pair {
+        assert!(carriers.is_empty(), "{case}");
+        for row in held {
+            assert_unassessed_pair(st(row, &["summary"]), "CFTR");
+        }
+    } else {
+        assert_eq!(carriers.len(), 1, "{case}");
+        assert_eq!(st(&arr(carriers[0], "variants")[0], &["alt"]), "A");
+        assert_eq!(st(&arr(held[0], "variants")[0], &["alt"]), "AC");
+        for row in carriers.iter().chain(&held) {
+            assert!(!st(row, &["summary"]).contains("More than one CFTR variant"));
+        }
+        let note = st(held[0], &["summary"]);
+        assert!(
+            note.contains(if phased {
+                "no read count"
+            } else {
+                "not been phased"
+            }),
+            "{note}"
+        );
+    }
+}
+
+#[test]
+fn joined_allele_and_one_part_keep_the_carrier_when_phased() {
+    check_joined_allele(true, "one", &[0], false);
+}
+
+#[test]
+fn joined_allele_and_one_part_keep_the_carrier_when_unphased() {
+    check_joined_allele(false, "one", &[0], false);
+}
+
+#[test]
+fn joined_allele_does_not_hide_two_independent_hits() {
+    for phased in [true, false] {
+        check_joined_allele(phased, "both", &[0, 1], true);
+        check_joined_allele(phased, "independent", &[2], true);
+        check_joined_allele(phased, "part-and-independent", &[0, 2], true);
+    }
+}
+
+#[test]
+fn recessive_pair_needs_a_phase_assessment_before_exporting_carrier_status() {
+    for (gene, chrom, pos) in [
+        ("CFTR", "chr7", 117_300_004),
+        ("PAH", "chr12", 102_840_004),
+        ("ATP7B", "chr13", 51_936_100),
+    ] {
+        let first = hit(chrom, pos, gene, "het", "Pathogenic", 2, None);
+        let second = hit(chrom, pos + 4, gene, "het", "Likely pathogenic", 2, None);
+        let (b, _) = run(&format!("pair-single-{gene}"), &clinvar(&first));
+        assert_eq!(fact(&b, "carrier", gene).len(), 1, "{gene}");
+        let (b, _) = run(
+            &format!("pair-double-{gene}"),
+            &clinvar(&format!("{first},{second}")),
+        );
+        assert!(fact(&b, "carrier", gene).is_empty(), "{gene}");
+        let rows = fact(&b, "monogenic_pathogenic", gene);
+        assert_eq!(rows.len(), 2, "{gene}");
+        for row in rows {
+            assert_unassessed_pair(st(row, &["summary"]), gene);
+        }
+    }
+}
+
+#[test]
+fn recessive_pair_with_carrier_rows_without_phase_keeps_call_warnings() {
+    let sites = [117_300_004, 117_300_008];
+    let first = hit("chr7", sites[0], "CFTR", "het", "Pathogenic", 2, None);
+    let second = hit(
+        "chr7",
+        sites[1],
+        "CFTR",
+        "het",
+        "Likely pathogenic",
+        2,
+        None,
+    );
+    let rows = sites.map(|pos| {
+        let (r, a) = snv(pos);
+        format!(r#"{{"gene":"CFTR","variant":"chr7:{pos} {r}>{a}","genotype":"het","inheritance":"AR"}}"#)
+    }).join(",");
+    for (name, mark, warning) in [
+        ("joined", r#""joined":true"#, "separate calls"),
+        (
+            "failed",
+            r#""call_doubt":"FORMAT/FT LowGQ""#,
+            "FORMAT/FT LowGQ",
+        ),
+        ("shallow", r#""dp":3"#, "read depth"),
+        ("weak", r#""low_confidence":true"#, "low-confidence"),
+        ("sound", r#""dp":35"#, ""),
+    ] {
+        let partner = match name {
+            "weak" => second.replace(r#""low_confidence":false"#, mark),
+            "shallow" | "sound" => second.replace(r#""dp":35"#, mark),
+            _ => second.replace(r#""dp":35"#, &format!(r#""dp":35,{mark}"#)),
+        };
+        let sections = format!(
+            r#"{},"carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#,
+            clinvar(&format!("{first},{partner}"))
+        );
+        let (b, _) = run(&format!("pair-carrier-{name}"), &sections);
+        let found = fact(&b, "monogenic_pathogenic", "CFTR");
+        assert!(
+            found.iter().any(|f| st(f, &["summary"]).contains(warning)),
+            "{name}"
+        );
+        for row in &found {
+            assert_unassessed_pair(st(row, &["summary"]), "CFTR");
+        }
+        assert_eq!(found.len(), 2, "{name}");
+        assert!(fact(&b, "carrier", "CFTR").is_empty());
+    }
+}
+
+#[test]
+fn missing_carrier_assessment_with_a_weak_recessive_pair_explains_phase() {
+    let strong = hit("chr7", 117_300_004, "CFTR", "het", "Pathogenic", 2, None);
+    let weak = hit(
+        "chr7",
+        117_300_008,
+        "CFTR",
+        "het",
+        "Likely pathogenic",
+        2,
+        None,
+    )
+    .replace(r#""dp":35"#, r#""dp":4"#);
+    for (case, carrier) in [
+        ("missing", ""),
+        ("failed", r#","carrier":{"state":"failed"}"#),
+    ] {
+        let sections = format!("{}{carrier}", clinvar(&format!("{strong},{weak}")));
+        let (b, _) = run(&format!("weak-pair-{case}"), &sections);
+        let found: Vec<_> = facts(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == "CFTR")
+            .collect();
+        assert_eq!(found.len(), 2);
+        for f in found {
+            assert_unassessed_pair(st(f, &["summary"]), "CFTR");
+        }
+    }
+}
+
+#[test]
+fn standalone_clinvar_requires_confirmation_for_a_doubtful_mutyh_call() {
+    let pos = 45_331_604;
+    let (r, a) = snv(pos);
+    let card = format!(
+        r#"{{"gene":"MUTYH","variant":"chr1:{pos} {r}>{a}","genotype":"het","low_confidence":true}}"#
+    );
+    let record = hit("chr1", pos, "MUTYH", "het", "Pathogenic", 2, None);
+    for (case, mark) in [
+        ("weak", r#""low_confidence":true"#),
+        ("failed", r#""call_doubt":"FORMAT/FT LowGQ""#),
+        ("flagged", r#""cdna":{"check":"flagged"}"#),
+        ("joined", r#""joined":true"#),
+    ] {
+        let hit = record.replace(r#""low_confidence":false"#, mark);
+        for b in [
+            listed_run(&format!("listed-mut-{case}"), &hit, &card),
+            run(&format!("standalone-mut-{case}"), &clinvar(&hit)).0,
+        ] {
+            assert!(fact(&b, "acmg_sf", "MUTYH").is_empty());
+            let summary = st(fact(&b, "monogenic_pathogenic", "MUTYH")[0], &["summary"]);
+            assert!(
+                summary.contains("this call needs to be confirmed first"),
+                "{case}: {summary}"
+            );
+            assert!(
+                !summary.contains("can indicate carrier status"),
+                "{case}: {summary}"
+            );
+        }
+    }
+}
+
+#[test]
+fn standalone_clinvar_keeps_an_overlapping_genes_one_copy_warning() {
+    // Synthetic shared annotation without a condition resolving the gene.
+    let hit = hit(
+        "chr1",
+        45_331_604,
+        "MUTYH,HBB",
+        "het",
+        "Pathogenic",
+        2,
+        None,
+    );
+    let (b, _) = run("mut-overlap", &clinvar(&hit));
+    let summary = st(fact(&b, "monogenic_pathogenic", "MUTYH")[0], &["summary"]);
+    assert!(summary.contains("MUTYH-associated polyposis"), "{summary}");
+    assert!(
+        summary.contains("one changed copy of HBB can cause a dominant condition"),
+        "{summary}"
+    );
+    assert!(
+        !summary.contains("one changed copy of MUTYH can cause"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn standalone_clinvar_does_not_assume_dosage_without_a_carrier_card() {
+    for (case, gt, depth) in [("weak", "het", 4), ("unknown", "unknown", 35)] {
+        let record = hit("chr7", 117_300_004, "CFTR", gt, "Pathogenic", 2, None)
+            .replace(r#""dp":35"#, &format!(r#""dp":{depth}"#));
+        let (b, _) = run(&format!("no-card-{case}"), &clinvar(&record));
+        let summary = st(fact(&b, "monogenic_pathogenic", "CFTR")[0], &["summary"]);
+        assert_unclear_genotype_summary(summary);
+    }
+    // With a matching, resolved carrier row the dosage is known even
+    // though the site still needs confirmation for low depth.
+    let pos = 117_300_004;
+    let (r, a) = snv(pos);
+    let record =
+        hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None).replace(r#""dp":35"#, r#""dp":4"#);
+    let sections = format!(
+        r#"{},"carrier":{{"state":"ok","data":{{"carriers":[
+            {{"gene":"CFTR","variant":"chr7:{pos} {r}>{a}","genotype":"het","inheritance":"AR"}}
+        ]}}}}"#,
+        clinvar(&record)
+    );
+    let (b, _) = run("resolved-carrier-dosage", &sections);
+    let summary = st(fact(&b, "monogenic_pathogenic", "CFTR")[0], &["summary"]);
+    assert!(summary.contains("one changed copy alone"), "{summary}");
+    assert!(!summary.contains("whether one or both copies"), "{summary}");
 }
 
 #[test]
@@ -3313,7 +3824,18 @@ fn a_chip_vcf_is_assay_type_chip() {
     // og summary reads as an array: OwnHealth's schema has `chip` for it.
     const CHIP: &str = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
-    let dir = folder("chip", &vcf_only_sections());
+    // Exercise the chip caps for a carrier and a separate homozygous
+    // finding. Two CFTR variants would put both under clinical review.
+    let separate_hits = |sections: String| {
+        let hom = |chrom, pos, gene| hit(chrom, pos, gene, "hom", "Likely pathogenic", 1, None);
+        sections.replacen(
+            &hom("chr7", 117_300_004, "CFTR"),
+            &hom("chr12", 102_840_004, "PAH"),
+            1,
+        )
+    };
+    let sections = separate_hits(vcf_only_sections());
+    let dir = folder("chip", &sections);
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "chip");
@@ -3355,7 +3877,7 @@ fn a_chip_vcf_is_assay_type_chip() {
     );
     let chip = b;
     // A Nextflow results folder has no input VCF; step 06's hits VCF keeps its header.
-    let dir = folder("chip-hits", &vcf_only_sections());
+    let dir = folder("chip-hits", &sections);
     std::fs::remove_file(dir.join(format!("vcf/{SAMPLE}.vcf.gz"))).unwrap();
     std::fs::write(dir.join(format!("clinvar/{SAMPLE}_clinvar_hits.vcf")), CHIP).unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
@@ -3363,7 +3885,7 @@ fn a_chip_vcf_is_assay_type_chip() {
     assert_eq!(chip_rule_errors(&b.doc), Vec::<String>::new());
     // A sequencing VCF given alone stays vcf_only, with that run's levels. The
     // chip run holds the same findings.
-    let dir = folder("seq-vcf", &vcf_only_sections());
+    let dir = folder("seq-vcf", &sections);
     std::fs::write(
         dir.join(format!("vcf/{SAMPLE}.vcf.gz")),
         CHIP.replace("OwnGenome-chip-to-vcf", "DeepVariant"),
@@ -3392,7 +3914,7 @@ fn a_chip_vcf_is_assay_type_chip() {
     }
     // Reads make it a sequenced run whatever the VCF header says, and the
     // levels follow that type.
-    let dir = folder("chip-header-reads", &full_sections());
+    let dir = folder("chip-header-reads", &separate_hits(full_sections()));
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), CHIP).unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
@@ -9140,6 +9662,8 @@ fn a_doubted_or_unphased_call_is_never_exported_at_high_confidence() {
         );
         if name == "apart" {
             assert_unresolved_phase_summary(summary);
+        } else if matches!(name, "failed" | "skewed") {
+            assert_unclear_genotype_summary(summary);
         } else {
             assert_eq!(
                 summary.contains("one changed copy alone"),
@@ -9267,13 +9791,18 @@ fn a_call_to_confirm_first_is_no_carrier_and_no_counted_finding() {
                 1,
                 "{name} {gene}: {summary}"
             );
-            let recessive = gene == "CFTR" && name != "half";
+            let recessive = gene == "CFTR";
             if recessive && matches!(name, "flagged" | "prose") {
                 assert_unresolved_phase_summary(summary);
+            } else if recessive {
+                assert_unclear_genotype_summary(summary);
             } else {
-                assert_eq!(
-                    summary.contains("one changed copy alone"),
-                    recessive,
+                assert!(
+                    !summary.contains("one changed copy alone"),
+                    "{name} {gene}: {summary}"
+                );
+                assert!(
+                    !summary.contains("whether one or both copies"),
                     "{name} {gene}: {summary}"
                 );
                 assert!(
@@ -9309,11 +9838,11 @@ fn failed_filters_explain_recessive_calls_without_dismissing_dominant_risk() {
             1,
             "{summary}"
         );
-        assert_eq!(
-            summary.contains("one changed copy alone"),
-            gene == "PAH",
-            "{summary}"
-        );
+        if gene == "PAH" {
+            assert_unclear_genotype_summary(summary);
+        } else {
+            assert!(!summary.contains("whether one or both copies"), "{summary}");
+        }
         assert_eq!(
             summary.contains("One changed copy of HBB"),
             gene == "HBB",

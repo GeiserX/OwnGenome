@@ -854,6 +854,55 @@ impl CombinedAlleles {
         Some((contig.into(), pos, reference.into(), alternate.into()))
     }
 
+    // A saved summary keeps the displayed allele labels instead of the
+    // original INFO tags. Normalize labels and structured hits identically.
+    fn saved_key(chrom: &str, pos: i128, reference: &str, alt: &str) -> Option<VKey> {
+        if chrom.is_empty()
+            || !(1..=i128::from(u64::MAX)).contains(&pos)
+            || reference.is_empty()
+            || alt.is_empty()
+            || reference.eq_ignore_ascii_case(alt)
+        {
+            return None;
+        }
+        let chrom = og_steps::sv::chrom_key(chrom.trim()).to_ascii_uppercase();
+        let (pos, r, a) = crate::mito::min_allele(
+            pos,
+            &reference.to_ascii_uppercase(),
+            &alt.to_ascii_uppercase(),
+        );
+        (dna(&r) && dna(&a)).then_some((chrom, pos, r, a))
+    }
+
+    fn saved_label(label: &str) -> Option<VKey> {
+        let (chrom, rest) = label.trim().split_once(':')?;
+        let (pos, change) = rest.split_once(' ')?;
+        let (reference, alt) = change.trim().split_once('>')?;
+        Self::saved_key(chrom, pos.parse().ok()?, reference, alt)
+    }
+
+    /// Restore either direction of the links in step 06's combined note.
+    /// The phase caveat after the semicolon does not change which calls overlap.
+    fn add_saved_note(&mut self, allele: &VKey, note: &str) {
+        let links = note.split_once(';').map_or(note, |(links, _)| links);
+        if let Some(parts) = links.strip_prefix("combined allele of ") {
+            self.parts.entry(allele.clone()).or_default().extend(
+                parts
+                    .split('+')
+                    .filter_map(Self::saved_label)
+                    .filter(|part| part != allele),
+            );
+        } else if let Some(wholes) = links.strip_prefix("part of a combined allele: ") {
+            for whole in wholes
+                .split(',')
+                .filter_map(Self::saved_label)
+                .filter(|whole| whole != allele)
+            {
+                self.parts.entry(whole).or_default().insert(allele.clone());
+            }
+        }
+    }
+
     /// Compare raw VCF call keys using the same normalization as phase assessment.
     pub(super) fn shares_call_sequence(&self, a: &VKey, b: &VKey) -> bool {
         self.shares_sequence(&key(a), &key(b))
@@ -1261,6 +1310,140 @@ fn string(v: &Value) -> Option<&str> {
     if let Value::Str(s) = v { Some(s) } else { None }
 }
 
+/// Genes with at least two independent ClinVar P/LP alleles. A weak or held
+/// second call still needs confirmation. It is never evidence of phase.
+/// The same allele may appear in several cards or with different padding.
+pub fn multiple_hit_genes<'a>(
+    hits: &'a [Value],
+    carrier: Option<&'a Value>,
+    cards: impl IntoIterator<Item = &'a Value>,
+    hide_secondary: bool,
+    eligible_for_panel: impl Fn(&str, &str, &VKey) -> bool,
+) -> BTreeSet<&'a str> {
+    fn hit_text<'a>(hit: &'a Value, key: &str) -> &'a str {
+        field(hit, key).and_then(string).unwrap_or_default()
+    }
+
+    fn rows<'a>(card: &'a Value, key: &str) -> &'a [Value] {
+        match field(card, key) {
+            Some(Value::Array(rows)) => rows,
+            _ => &[],
+        }
+    }
+
+    fn allele(row: &Value) -> Option<VKey> {
+        if let Some(Value::Int(pos)) = field(row, "pos") {
+            CombinedAlleles::saved_key(
+                hit_text(row, "chrom"),
+                *pos,
+                hit_text(row, "ref"),
+                hit_text(row, "alt"),
+            )
+        } else {
+            CombinedAlleles::saved_label(hit_text(row, "variant"))
+        }
+    }
+
+    // One record can supply a condition that another omits. Never let a
+    // duplicate with no condition erase a saved mismatch or exclusion.
+    let mut combined = CombinedAlleles::default();
+    let mut alleles = BTreeMap::<&str, BTreeMap<VKey, bool>>::new();
+    let mut add = |row: &'a Value, excluded: bool| {
+        let names = hit_text(row, "gene");
+        if hide_secondary && crate::secondary_findings::hides(names) {
+            return;
+        }
+        let Some(key) = allele(row) else { return };
+        // A duplicate on another card can be the only row with the link.
+        // Save it independently of whether this row supplies a P/LP call.
+        combined.add_saved_note(&key, hit_text(row, "combined_allele"));
+        // Older P/LP-only lists sometimes omit the classification.
+        let significance = hit_text(row, "significance");
+        if !significance.is_empty()
+            && !significance.split(['|', '/']).any(|class| {
+                matches!(
+                    class
+                        .trim()
+                        .replace('_', " ")
+                        .to_ascii_lowercase()
+                        .trim_end_matches(", low penetrance"),
+                    "pathogenic" | "likely pathogenic"
+                )
+            })
+        {
+            return;
+        }
+        if matches!(hit_text(row, "genotype"), "ref" | "0/0" | "0|0")
+            || hit_text(row, "reason").starts_with("no alt copy called")
+        {
+            return;
+        }
+        for gene in super::genes::symbols(names) {
+            let eligible = !excluded
+                && field(row, "carrier_condition_mismatch") != Some(&Value::Bool(true))
+                && eligible_for_panel(gene, hit_text(row, "clinvar_condition"), &key);
+            *alleles
+                .entry(gene)
+                .or_default()
+                .entry(key.clone())
+                .or_insert(true) &= eligible;
+        }
+    };
+    for row in hits {
+        add(row, false);
+    }
+    for card in cards {
+        for row in rows(card, "clinvar_hits") {
+            add(row, false);
+        }
+        for row in rows(card, "not_reported") {
+            if hit_text(row, "source") == "ClinVar" {
+                add(row, false);
+            }
+        }
+    }
+    if let Some(card) = carrier {
+        for group in [
+            "carriers",
+            "uncertain",
+            "hom_or_hemizygous",
+            "x_dominant_het",
+            "set_aside",
+        ] {
+            for row in rows(card, group) {
+                add(row, group == "set_aside");
+            }
+        }
+    }
+    let mut multiple = BTreeSet::new();
+    for (gene, calls) in alleles {
+        // The whole shares sequence with each part, but two separate
+        // parts can still supply an independent pair.
+        let mut keys = calls
+            .iter()
+            .filter_map(|(key, eligible)| eligible.then_some(key));
+        while let Some(a) = keys.next() {
+            if keys.clone().any(|b| !combined.shares_sequence(a, b)) {
+                multiple.insert(gene);
+                break;
+            }
+        }
+    }
+    multiple
+}
+
+/// An observed pair without an assessment cannot establish either dosage or phase.
+pub fn multiple_hit_note(gene: &str) -> String {
+    let condition = if gene == "MUTYH" {
+        "MUTYH-associated polyposis"
+    } else {
+        "the recessive condition"
+    };
+    format!(
+        "More than one {gene} variant was found. This summary does not show whether the variants are on the same copy or on different copies of the gene. Pathogenic variants on both copies can cause {condition}. A clinical test is needed to confirm the calls and determine which copies carry them."
+    )
+}
+
 /// A saved pair that needs independent-allele evidence rechecked. Keep its
 /// variants visible for review without treating the saved tier as positive.
 pub fn saved_pair_needs_review(value: &Value) -> bool {
@@ -1379,6 +1562,86 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn joined_row(variant: &str, note: &str) -> Value {
+        pycompat::json::loads(&format!(
+            r#"{{"gene":"CFTR","variant":"{variant}","significance":"Pathogenic","combined_allele":"{note}"}}"#
+        )).unwrap()
+    }
+
+    #[test]
+    fn joined_allele_needs_an_independent_pair_of_hits() {
+        let a = joined_row("chr7:100 T>A", ".");
+        let b = joined_row("chr7:101 A>C", ".");
+        let other = joined_row("chr7:104 T>A", ".");
+        let multiple = |hits: &[Value]| {
+            multiple_hit_genes(hits, None, [], false, |_, _, _| true).contains("CFTR")
+        };
+        for gt in [b"0|1", b"0/1"] {
+            let note = og_clinvar::combined_note(b"7:100:T:A|7:101:A:C", b"", b"", false, gt);
+            let whole = joined_row("chr7:100 TA>AC", std::str::from_utf8(&note).unwrap());
+            assert!(multiple(&[whole.clone(), a.clone(), b.clone()]));
+            assert!(multiple(&[whole.clone(), other.clone()]));
+            assert!(multiple(&[whole.clone(), a.clone(), other.clone()]));
+            assert!(!multiple(&[whole.clone(), b.clone()]));
+            assert!(!multiple(&[a.clone(), whole]));
+        }
+    }
+
+    #[test]
+    fn joined_allele_links_survive_padding_and_duplicate_cards() {
+        use pycompat::json::loads;
+        let first = joined_row("chr7:100 TA>AC", ".");
+        let second = joined_row("chr7:100 TAC>AGT", ".");
+        let part = joined_row("7:100 T>A", ".");
+        let parents =
+            og_clinvar::combined_note(b"", b"7:99:GTA:GAC|chr7:100:TAC:AGT", b"", false, b"0/1");
+        let saved = joined_row("chr7:99 GT>GA", std::str::from_utf8(&parents).unwrap());
+        let mut card = loads(r#"{"carriers":[],"set_aside":[{"gene":"CFTR","variant":"7:150 G>A"}],"uncertain":[{"gene":"CFTR","variant":"7:151 T>C","carrier_condition_mismatch":true}]}"#).unwrap();
+        if let Value::Object(fields) = &mut card {
+            fields.insert("carriers".into(), Value::Array(vec![saved]));
+        }
+        let multi = |hits: &[Value]| {
+            multiple_hit_genes(hits, Some(&card), [], false, |_, _, _| true).contains("CFTR")
+        };
+        assert!(!multi(&[second.clone(), part.clone()]));
+        assert!(!multi(&[first.clone(), second.clone(), part]));
+        assert!(multi(&[first, second, joined_row("chr7:160 T>G", ".")]));
+    }
+
+    #[test]
+    fn joined_alleles_can_share_a_part_that_has_no_hit_of_its_own() {
+        let left = joined_row(
+            "7:100 TACA>ACGT",
+            "combined allele of 7:100 T>A + 7:101 A>C + 7:103 A>T",
+        );
+        let right = joined_row(
+            "7:103 AG>TC",
+            "combined allele of chr7:102 CA>CT + 7:104 G>C; unphased, so the parts may sit on different haplotypes",
+        );
+        assert!(multiple_hit_genes(&[left, right], None, [], false, |_, _, _| true).is_empty());
+    }
+
+    #[test]
+    fn mutyh_pair_counts_held_clinvar_alleles_but_not_predictions_or_reference_calls() {
+        use pycompat::json::loads;
+        let hit = loads(r#"{"gene":"MUTYH","chrom":"chr1","pos":100,"ref":"A","alt":"G","significance":"Pathogenic"}"#).unwrap();
+        for (source, reason, expected) in [
+            ("ClinVar", "low depth", true),
+            ("ClinVar", "no alt copy called (GT 0/0)", false),
+            ("VEP", "predicted", false),
+        ] {
+            let card = loads(&format!(r#"{{"not_reported":[{{"gene":"MUTYH","variant":"1:200 C>T","significance":"Likely_pathogenic","source":"{source}","reason":"{reason}"}}]}}"#)).unwrap();
+            let pairs = multiple_hit_genes(
+                std::slice::from_ref(&hit),
+                None,
+                [&card],
+                false,
+                |_, _, _| true,
+            );
+            assert_eq!(pairs.contains("MUTYH"), expected, "{source} {reason}");
+        }
+    }
 
     #[test]
     fn saved_phase_needs_two_distinct_variants_including_this_row() {
