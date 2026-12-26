@@ -458,22 +458,14 @@ fn set(pat: &[u32], start: usize, end: usize) -> Tok {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+    use og_io::scratch::ScratchDir;
 
     /// A fresh folder under the system temp folder, removed on drop.
-    struct Tree(PathBuf);
+    struct Tree(ScratchDir);
 
     impl Tree {
         fn new() -> Tree {
-            static N: AtomicU32 = AtomicU32::new(0);
-            let p = std::env::temp_dir().join(format!(
-                "pycompat-mtime-{}-{}",
-                std::process::id(),
-                N.fetch_add(1, AtomicOrdering::Relaxed)
-            ));
-            let _ = fs::remove_dir_all(&p);
-            fs::create_dir_all(&p).unwrap();
-            Tree(p)
+            Tree(ScratchDir::new("pycompat-mtime"))
         }
 
         fn file(&self, rel: &str, ns: i64) -> PathBuf {
@@ -496,12 +488,6 @@ mod tests {
                 .collect();
             v.sort();
             v
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
