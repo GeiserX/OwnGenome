@@ -322,7 +322,7 @@ fn red_first_a_limit_at_the_germline_cut_is_no_limit() {
     assert_eq!(r.cell("TET2", "detection_limit_vaf"), up3(at12));
     assert!(
         r.stdout.contains(
-            "a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x"
+            "a call at a VAF of 35% or more is outside the CHIP count, so below about 25x"
         ),
         "{}",
         r.stdout
