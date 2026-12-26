@@ -522,6 +522,12 @@ fn db_versions(summary: &Value, dir: &Path) -> Value {
     m
 }
 
+fn other_conversion(rel: &str) -> String {
+    format!(
+        "files: {rel} left out, nothing shows that it and the calls come from the same conversion; run chip-to-vcf.sh again to write both"
+    )
+}
+
 /// The calls VCF and gVCF with their tabix indexes, by hash. For a `chip` run
 /// also the site list `chip-to-vcf.sh` keeps beside the calls: every GRCh38
 /// position the array probes. A folder whose calls are now a sequenced
@@ -547,20 +553,25 @@ fn files(
         if !path.is_file() || !index.is_file() {
             continue;
         }
+        let same = || conversion(&header(&path)) == converted;
+        // A site list of another conversion is left out before its index is
+        // read: the index can be one that this run cannot open.
+        if role == "chip_sites" && (converted.is_none() || !same()) {
+            warnings.push(other_conversion(&rel));
+            continue;
+        }
         let (sha, bytes) = file_sha256(&path)?;
         let (isha, _) = file_sha256(&index)?;
         // Read after the hashes: a conversion can replace these files while
         // the export runs, and the findings above are of the calls read first.
-        let same = conversion(&header(&path)) == converted;
+        let same = same();
         if chip && role == "calls_vcf" && !same {
             return Err(format!(
                 "{rel} was converted again while the facts file was being made; run this step again"
             ));
         }
-        if role == "chip_sites" && (converted.is_none() || !same) {
-            warnings.push(format!(
-                "files: {rel} left out, nothing shows that it and the calls come from the same conversion; run chip-to-vcf.sh again to write both"
-            ));
+        if role == "chip_sites" && !same {
+            warnings.push(other_conversion(&rel));
             continue;
         }
         out.push(obj([
@@ -820,4 +831,46 @@ pub fn build_from(
         doc,
         warnings: ctx.warnings,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A site list of another chip whose index cannot be opened is left out
+    /// with a warning; it does not stop the export.
+    #[test]
+    fn a_foreign_site_list_is_left_out_before_its_index_is_read() {
+        let dir = og_io::scratch::ScratchDir::new("og-facts-foreign-sites");
+        std::fs::create_dir(dir.join("vcf")).unwrap();
+        let write = |file: &str, id: &str| {
+            let vcf = dir.join(format!("vcf/S{file}.vcf.gz"));
+            let record = format!("##OwnGenome_chip_conversion={id} raw/S_raw.txt\n#CHROM\n");
+            std::fs::write(&vcf, record).unwrap();
+            let index = vcf.with_extension("gz.tbi"); // index-gate: not-an-open
+            std::fs::write(&index, "index").unwrap();
+            index
+        };
+        write("", "a1");
+        let index = write("_chip_sites", "b2");
+        std::fs::set_permissions(&index, std::fs::Permissions::from_mode(0o0)).unwrap();
+        if std::fs::read(&index).is_ok() {
+            println!("[SKIP] this user (root) reads a file of mode 000");
+            return;
+        }
+        let mut warnings = Vec::new();
+        let listed = files("S", &dir, true, Some("a1 raw/S_raw.txt"), &mut warnings)
+            .expect("the calls are listed");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(text(&listed[0], &["role"]), Some("calls_vcf"));
+        assert!(warnings[0].contains("same conversion"), "{warnings:?}");
+        // Control: a list of the same conversion is read, and that fails.
+        std::fs::write(
+            dir.join("vcf/S_chip_sites.vcf.gz"),
+            "##OwnGenome_chip_conversion=a1 raw/S_raw.txt\n#CHROM\n",
+        )
+        .unwrap();
+        assert!(files("S", &dir, true, Some("a1 raw/S_raw.txt"), &mut warnings).is_err());
+    }
 }
