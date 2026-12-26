@@ -171,11 +171,11 @@ owner_ran() {
       [ -f "${d}/${f}" ] || f="${3}/${s}_${3}_genotype.tsv" ;;
     *) echo "unknown owner"; return ;;
   esac
-  # A KIR gene step 08's KIR table gives no allele of quality above 0 got
-  # no call from it.
+  # An HLA or KIR gene got no call from step 08 when its table gives the gene
+  # no allele of quality above 0. Both tables have the same columns.
   if [ ! -f "${d}/${f}" ]; then
     echo "not run"
-  elif [ "$3" = kir ] && ! awk -F'\t' -v g="$4" '$1 == g && (($3 != "" && $3 != "." && $5 + 0 > 0) || ($6 != "" && $6 != "." && $8 + 0 > 0)) {f = 1}
+  elif { [ "$3" = hla ] || [ "$3" = kir ]; } && ! awk -F'\t' -v g="$4" '$1 == g && (($3 != "" && $3 != "." && $5 + 0 > 0) || ($6 != "" && $6 != "." && $8 + 0 > 0)) {f = 1}
       END {exit !f}' "${d}/${f}"; then
     echo "gave no call"
   else
