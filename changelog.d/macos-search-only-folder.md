@@ -1,0 +1,1 @@
+- On macOS, a results folder that you can enter but not list no longer makes the files in it read as "not read". Linux was not affected.
