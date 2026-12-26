@@ -10,12 +10,14 @@
 //!   no line has depth 0.
 //!
 //! Statuses, in the order they are tested:
-//! - `likely_germline`: VAF [`GERMLINE_VAF`] or more (an inherited variant
-//!   sits near 50% or 100%, and a tumour-only call cannot tell it from a
-//!   large clone);
+//! - `high_fraction_hotspot`: a supported named hotspot at or above
+//!   [`GERMLINE_VAF`] with PASS or only the `germline` filter, kept for
+//!   review outside the CHIP count;
 //! - `filtered`: FilterMutectCalls did not pass it, or did not pass this
 //!   allele of a multi-allelic site ([`allele_filter`]);
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
+//! - `likely_germline`: other changes above that cut (legacy status,
+//!   an inherited variant and a large clone can have the same fraction);
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP, or
 //!   under [`CHIP_MIN_VAF_MALE_X`] for a call on chrX outside the
 //!   pseudoautosomal regions when `--sex` is male (one copy of chrX);
@@ -45,7 +47,7 @@
 //! - `covered`: a limit exists, under [`GERMLINE_VAF`];
 //! - `partly_covered`: some bases have [`MIN_ALT_READS`] reads, too few
 //!   for any VAF under [`GERMLINE_VAF`] to reach the power over the gene
-//!   (a call at that VAF or more reads `likely_germline`, not counted);
+//!   (calls at or above that VAF are outside the CHIP count);
 //! - `too_shallow`: no base has [`MIN_ALT_READS`] reads;
 //! - `not_on_reference`: no coding base on the reference.
 //!
@@ -500,8 +502,15 @@ pub fn parse_bcsq(field: &str, tx: &str) -> Bcsq {
     Bcsq::default()
 }
 
-/// The class a change belongs to (`""` when none) and why.
-pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str, String) {
+/// The class a change belongs to (`""` when none), why, and the matched
+/// missense rule. Only codon and exact-change rules name hotspots, so they
+/// win over a broad rule wherever the table lists them.
+pub fn in_class(
+    row: &Row,
+    b: &Bcsq,
+    exon: i128,
+    nexons: usize,
+) -> (&'static str, String, Option<Missense>) {
     let trunc = parse_truncating(&row.truncating).unwrap_or(Truncating::None);
     let mut hit: Vec<&str> = TRUNCATING
         .iter()
@@ -510,7 +519,7 @@ pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str
         .collect();
     hit.sort_unstable();
     if let Some(first) = hit.first() {
-        return match trunc {
+        let (class, why) = match trunc {
             Truncating::All => ("truncating", (*first).to_owned()),
             Truncating::Exons(a, z) if a <= exon && exon <= z => {
                 ("truncating", format!("{first} in exon {exon}"))
@@ -526,22 +535,24 @@ pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str
                 "truncating changes of this gene are not counted".to_owned(),
             ),
         };
+        return (class, why, None);
     }
     if b.csq.iter().any(|c| c == "missense") {
         let one = |s: &str| s.as_bytes().first().copied();
+        let mut broad = None;
         for rule in parse_missense(&row.missense).unwrap_or_default() {
-            match rule {
-                Missense::All => return ("missense", "missense".to_owned()),
+            let why = match rule {
+                Missense::All => "missense".to_owned(),
                 Missense::Range(a, z) if a <= b.codon && b.codon <= z => {
-                    return ("missense", format!("missense in codons {a}-{z}"));
+                    format!("missense in codons {a}-{z}")
                 }
                 Missense::Exons(a, z) if a <= exon && exon <= z => {
-                    return ("missense", format!("missense in exon {exon}"));
+                    format!("missense in exon {exon}")
                 }
                 Missense::Codon(r, n)
                     if b.codon == n && b.ref_aa.len() == 1 && one(&b.ref_aa) == Some(r) =>
                 {
-                    return ("missense", format!("hotspot {}{n}", r as char));
+                    format!("hotspot {}{n}", r as char)
                 }
                 Missense::Change(r, n, a)
                     if b.codon == n
@@ -550,19 +561,29 @@ pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str
                         && b.alt_aa.len() == 1
                         && one(&b.alt_aa) == Some(a) =>
                 {
-                    return ("missense", format!("{}{n}{}", r as char, a as char));
+                    format!("{}{n}{}", r as char, a as char)
                 }
-                _ => {}
+                _ => continue,
+            };
+            let hit = ("missense", why, Some(rule));
+            if matches!(rule, Missense::Codon(..) | Missense::Change(..)) {
+                return hit;
             }
+            broad.get_or_insert(hit);
+        }
+        if let Some(hit) = broad {
+            return hit;
         }
         return (
             "",
             "a missense change outside the table's hotspots".to_owned(),
+            None,
         );
     }
     (
         "",
         "a protein change outside the table's classes".to_owned(),
+        None,
     )
 }
 
@@ -602,7 +623,9 @@ fn float_int(x: f64, what: &str) -> Result<i128, Error> {
 /// site's FILTER.
 pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
     let missing = |v: &str| v.is_empty() || v == ".";
-    if flt != "PASS" && flt != "." {
+    // A germline-only site can qualify for separate review. Check for
+    // additional failures on this allele before treating it as such.
+    if !matches!(flt, "PASS" | "." | "germline") {
         return flt.to_owned();
     }
     let parts: Vec<&str> = split.split('|').collect();
@@ -655,6 +678,8 @@ pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
                 .any(|f| f.is_empty() || matches!(*f, "." | "PASS" | "SITE"))
             {
                 format!("allele_status_unknown:{e}")
+            } else if flt == "germline" && !list.contains(&"germline") {
+                format!("germline;{}", list.join(";"))
             } else {
                 list.join(";")
             }
@@ -662,6 +687,9 @@ pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
         _ => "allele_status_unknown".to_owned(),
     }
 }
+
+/// Distinct from a counted CHIP call and from other high-fraction changes.
+pub const HIGH_FRACTION_HOTSPOT: &str = "high_fraction_hotspot";
 
 /// One row of the calls table, in [`OUT_COLUMNS`] order.
 pub type OutRow = [String; 15];
@@ -705,8 +733,8 @@ pub fn classify(
             } else {
                 (CHIP_MIN_VAF, "the 2% VAF that defines CHIP")
             };
-            let (cls, why) = match in_class(row, &b, exon, info.exons.len()) {
-                ("", _)
+            let (cls, why, rule) = match in_class(row, &b, exon, info.exons.len()) {
+                ("", _, _)
                     if srsf2_p95_del(g, chrom, pos, field(2), field(3))
                         && parse_missense(&row.missense)
                             .unwrap_or_default()
@@ -715,6 +743,7 @@ pub fn classify(
                     (
                         "inframe_deletion",
                         "P95_R102del, the in-frame deletion at hotspot P95".to_owned(),
+                        None,
                     )
                 }
                 other => other,
@@ -751,12 +780,21 @@ pub fn classify(
             {
                 vaf = Some(alt_reads as f64 / d);
             }
-            let (status, note) = if let Some(v) = vaf.filter(|v| *v >= GERMLINE_VAF) {
+            // The only in-frame deletion admitted above has an exact allele.
+            // A germline filter alone permits review, never a counted call.
+            let named = cls == "inframe_deletion"
+                || (matches!(rule, Some(Missense::Change(..) | Missense::Codon(..)))
+                    && b.alt_aa.len() == 1);
+            let review = matches!(flt, "PASS" | "germline")
+                && named
+                && alt_reads >= WEAK_ALT_READS
+                && depth.is_some_and(|d| d.is_finite() && d >= WEAK_DEPTH && d >= alt_reads as f64)
+                && vaf.is_some_and(|v| (GERMLINE_VAF..=1.0).contains(&v));
+            let (status, note) = if review {
                 (
-                    "likely_germline",
+                    HIGH_FRACTION_HOTSPOT,
                     format!(
-                        "VAF {}: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted",
-                        fixed(v, 2)
+                        "{why}, origin unresolved (inherited vs acquired blood clone). Review separately with a clinician."
                     ),
                 )
             } else if flt != "PASS" && flt != "." {
@@ -765,6 +803,14 @@ pub fn classify(
                 (
                     "low_support",
                     format!("{alt_reads} reads with the change, under {MIN_ALT_READS}"),
+                )
+            } else if let Some(v) = vaf.filter(|v| *v >= GERMLINE_VAF) {
+                (
+                    "likely_germline",
+                    format!(
+                        "VAF {}: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted",
+                        fixed(v, 2)
+                    ),
                 )
             } else if let Some(v) = vaf.filter(|v| *v < min_vaf) {
                 (
@@ -956,7 +1002,7 @@ impl GeneDepth {
 /// limit, `partly_covered` when some base has [`MIN_ALT_READS`] reads,
 /// else `too_shallow`.
 /// The limit over `depths`, or none when it is at the germline cut or
-/// above: a call at that VAF reads likely_germline and is never counted.
+/// above: a call at that VAF is never counted.
 fn countable_limit(depths: &[(u64, u64)]) -> Option<f64> {
     detection_limit_over(depths).filter(|&l| written_limit(l) < GERMLINE_VAF)
 }
@@ -1292,7 +1338,7 @@ pub fn summary_line(depth: &[DepthRow], calls: usize) -> String {
         )
     };
     format!(
-        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted over the gene's assessed bases (its coding bases and splice sites, or its hotspot codons' bases for a gene counted only at its hotspots). Mutect2 and its filters call fewer than that, and a call at a VAF of {}% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
+        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted over the gene's assessed bases (its coding bases and splice sites, or its hotspot codons' bases for a gene counted only at its hotspots). Mutect2 and its filters call fewer than that, and a call at a VAF of {}% or more is outside the CHIP count, so below about 25x a clone near that VAF is counted less often still.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
         fixed(med, 0),
         fixed(lim * 100.0, 0),
         (DETECT_POWER * 10.0) as i64,
@@ -1373,8 +1419,20 @@ pub fn report(files: &Files, sample: &str, sex: Sex) -> Result<String, Error> {
         .iter()
         .filter(|r| r[12] == "chip" && r[14].contains("also fit an inherited"))
         .count();
-    let other = rows.len() - n;
+    let high = rows
+        .iter()
+        .filter(|r| r[12] == HIGH_FRACTION_HOTSPOT)
+        .count();
+    let other = rows.len() - n - high;
     let s = |k: usize| if k == 1 { "" } else { "s" };
+    let review = if high == 0 {
+        String::new()
+    } else {
+        format!(
+            "{high} high-fraction hotspot{} for separate review, origin unresolved; ",
+            s(high)
+        )
+    };
     let fit = if fit == 0 {
         String::new()
     } else {
@@ -1384,7 +1442,7 @@ pub fn report(files: &Files, sample: &str, sex: Sex) -> Result<String, Error> {
         )
     };
     Ok(format!(
-        "{sample}: {n} CHIP call{} in {} genes (possible clonal haematopoiesis, not a diagnosis; {fit}{other} other protein change{} listed, not counted)\n{summary}\n",
+        "{sample}: {n} CHIP call{} in {} genes (possible clonal haematopoiesis, not a diagnosis; {fit}{review}{other} other protein change{} listed, not counted)\n{summary}\n",
         s(n),
         table.len(),
         s(other)
@@ -1482,7 +1540,63 @@ mod tests {
     }
 
     #[test]
-    fn red_first_a_vaf_of_0_35_reads_as_germline() {
+    fn high_fraction_exact_hotspots_require_support_and_no_other_failed_filter() {
+        let genes = IndexMap::from([(
+            "JAK2".into(),
+            GeneModel {
+                tx: "T".into(),
+                chrom: "chr9".into(),
+                exons: vec![(100, 200, 1)],
+                ..GeneModel::default()
+            },
+        )]);
+        let table = [Row {
+            gene: "JAK2".into(),
+            ..row("none", "V617F")
+        }];
+        let call = |filter: &str, ad: &str, af: &str, change: &str| {
+            let csq = format!("missense|JAK2|T|pc|-|{change}|x");
+            let c = ["chr9", "150", "G", "T", filter, &csq, ad, af, "40"].map(str::to_owned);
+            classify(&[c.to_vec()], &table, &genes, "calls.tsv", Sex::Unknown)
+                .unwrap()
+                .remove(0)
+        };
+        let at = |filter: &str, ad: &str, af: &str| call(filter, ad, af, "617V>617F")[12].clone();
+        assert_eq!(at("PASS", "26,14", "0.34"), "chip");
+        assert_eq!(at("weak_evidence", "20,20", "0.50"), "filtered");
+        assert_eq!(at("PASS", "38,2", "0.50"), "low_support");
+        assert_eq!(at("PASS", "36,4", "0.50"), "likely_germline");
+        assert_eq!(
+            allele_filter("germline", "strand_bias", "."),
+            "germline;strand_bias"
+        );
+        assert_eq!(allele_filter("germline", "SITE", "."), "germline");
+        assert_eq!(
+            allele_filter("PASS", "SITE|germline", "chr9|150|G|C,T|2"),
+            "germline"
+        );
+        assert_eq!(at("germline;weak_evidence", "20,20", "0.50"), "filtered");
+        assert_eq!(at("germline", "36,4", "0.50"), "filtered");
+        assert_eq!(at("germline", "26,14", "0.34"), "filtered");
+        assert_eq!(at("germline", "20,20", "0.50"), "high_fraction_hotspot");
+        assert_eq!(
+            call("PASS", "20,20", "0.50", "617V>617L")[12],
+            "likely_germline"
+        );
+        for (af, ad) in [
+            ("0.35", "26,14"),
+            ("0.50", "20,20"),
+            ("0.95", "2,38"),
+            (".", "20,20"),
+        ] {
+            let c = call("PASS", ad, af, "617V>617F");
+            assert_eq!(c[12], "high_fraction_hotspot", "{c:?}");
+            assert!(c[14].contains("V617F") && c[14].contains("origin unresolved"));
+        }
+    }
+
+    #[test]
+    fn high_fraction_codon_review_starts_at_0_35() {
         let mut genes = IndexMap::new();
         genes.insert(
             "G".to_owned(),
@@ -1494,33 +1608,21 @@ mod tests {
                 cds: Vec::new(),
             },
         );
-        let at = |af: &str| {
-            let c: Vec<String> = [
-                "chr2",
-                "150",
-                "C",
-                "T",
-                "PASS",
-                "missense|G|T|pc|-|882R>882H|x",
-                "30,15",
-                af,
-                "45",
-            ]
-            .map(str::to_owned)
-            .to_vec();
-            classify(
-                &[c],
-                &[row("none", "R882")],
-                &genes,
-                "calls.tsv",
-                Sex::Unknown,
-            )
-            .unwrap()[0][12]
+        let at = |af: &str, rule: &str, consequence: &str| {
+            let csq = format!("{consequence}|G|T|pc|-|882R>882H|x");
+            let c: Vec<String> = ["chr2", "150", "C", "T", "PASS", &csq, "30,15", af, "45"]
+                .map(str::to_owned)
+                .to_vec();
+            classify(&[c], &[row("all", rule)], &genes, "calls.tsv", Sex::Unknown).unwrap()[0][12]
                 .clone()
         };
-        assert_eq!(at("0.34"), "chip");
-        assert_eq!(at("0.35"), "likely_germline");
-        assert_eq!(at("0.97"), "likely_germline");
+        assert_eq!(at("0.34", "R882", "missense"), "chip");
+        assert_eq!(at("0.35", "R882", "missense"), "high_fraction_hotspot");
+        assert_eq!(at("0.97", "R882", "missense"), "high_fraction_hotspot");
+        for broad in ["all", "800-900", "exons:1-2"] {
+            assert_eq!(at("0.48", broad, "missense"), "likely_germline");
+        }
+        assert_eq!(at("0.48", "R882", "stop_gained"), "likely_germline");
     }
 
     fn row(trunc: &str, mis: &str) -> Row {
@@ -1562,6 +1664,11 @@ mod tests {
             in_class(&row("none", "102-292"), &b("missense", "248R>248Q"), 1, 1).1,
             "missense in codons 102-292"
         );
+        for rules in ["800-900,R882", "R882,800-900"] {
+            let why = |aa| in_class(&row("none", rules), &b("missense", aa), 1, 1).1;
+            assert_eq!(why("882R>882H"), "hotspot R882", "{rules}");
+            assert_eq!(why("850R>850H"), "missense in codons 800-900", "{rules}");
+        }
     }
 
     #[test]

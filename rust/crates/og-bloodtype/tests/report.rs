@@ -2580,3 +2580,183 @@ fn another_alt_at_an_abo_marker_keeps_the_copies_seen_without_completing_the_gro
     };
     assert_eq!(t[..2], ["A1B", "A1/B"], "{t:?}");
 }
+
+#[test]
+fn rhd_above_two_half_copies_uses_ad_and_avoids_contradictory_text() {
+    let d = dir("rhd-ad-gt25");
+    // 3 copies total, AD=10,20 at both markers => ~2 pseudogene copies, 1 intact => D+!
+    let two_of_three = run(
+        &d,
+        &[
+            recf("RHD_PSI_DUP", "GT:GQ:DP:AD", "1/1:40:30:10,20"),
+            recf("RHD_PSI_609", "GT:GQ:DP:AD", "1/1:40:30:10,20"),
+        ],
+        Some(depth(&d, 3.0, &HashMap::new())),
+    );
+    assert_eq!(two_of_three["RhD"][0], "D+", "{:?}", two_of_three["RhD"]);
+    assert_ne!(two_of_three["RhD"][2], "high", "{:?}", two_of_three["RhD"]);
+    assert!(
+        !two_of_three["RhD"][1].contains(", 2 with the RHD*08N.01 markers;"),
+        "{:?}",
+        two_of_three["RhD"]
+    );
+
+    // 3 copies total, AD=0,30 at both markers => all 3 pseudogene copies => D- with non-contradictory basis and capped confidence.
+    let all_three = run(
+        &d,
+        &[
+            recf("RHD_PSI_DUP", "GT:GQ:DP:AD", "1/1:40:30:0,30"),
+            recf("RHD_PSI_609", "GT:GQ:DP:AD", "1/1:40:30:0,30"),
+        ],
+        Some(depth(&d, 3.0, &HashMap::new())),
+    );
+    assert_eq!(all_three["RhD"][0], "D-", "{:?}", all_three["RhD"]);
+    assert_ne!(all_three["RhD"][2], "high", "{:?}", all_three["RhD"]);
+    assert!(
+        !all_three["RhD"][1].contains("2 with the RHD*08N.01"),
+        "must not claim 2 of 3 copies alongside D-: {:?}",
+        all_three["RhD"]
+    );
+}
+
+#[test]
+fn rhd_repeated_records_give_one_answer_in_any_order() {
+    let d = dir("rhd-ad-repeated");
+    let ask = |dup: [&str; 2]| {
+        let dup = dup.map(|ad| match ad {
+            "" => recf("RHD_PSI_DUP", "GT:GQ:DP", "1/1:40:30"),
+            ad => recf("RHD_PSI_DUP", "GT:GQ:DP:AD", &format!("1/1:40:30:{ad}")),
+        });
+        let [first, second] = dup;
+        let recs = [first, second, recf("RHD_PSI_609", "GT:GQ:DP", "1/1:40:30")];
+        run(&d, &recs, Some(depth(&d, 3.0, &HashMap::new())))["RhD"].clone()
+    };
+    // 10,20 alone reads D+ and 0,30 alone reads D-: together they read neither.
+    assert_eq!(ask(["10,20", "10,20"])[0], "D+");
+    assert_eq!(ask(["0,30", "0,30"])[0], "D-");
+    let conflict = ask(["10,20", "0,30"]);
+    assert_eq!(conflict, ask(["0,30", "10,20"]));
+    assert_eq!(conflict[0], "not determined", "{conflict:?}");
+    assert!(
+        conflict[3].contains("give different allele depths"),
+        "{conflict:?}"
+    );
+    // A record without AD does not hide the depth of the other one.
+    let one_ad = ask(["10,20", ""]);
+    assert_eq!(one_ad, ask(["", "10,20"]));
+    assert_eq!(one_ad[0], "D+", "{one_ad:?}");
+}
+
+#[test]
+fn kell_and_kidd_single_null_uses_phase_and_caps_unphased_het_confidence() {
+    let d = dir("null-phase");
+    // Unphased K/k + 1 KEL null => confidence capped at medium (never high).
+    let unphased = run(
+        &d,
+        &reference_with(&[("KEL_578", "0/1"), ("KEL_02N03", "0/1")]),
+        None,
+    );
+    assert_eq!(unphased["Kell"][0], "K+k- Kp(a-b+) Js(a-b+)");
+    assert_eq!(unphased["Kell"][2], "medium", "{:?}", unphased["Kell"]);
+
+    // Phased in cis with K (KEL_578 ALT is K): null silences K => K-k+ at high confidence!
+    let mut recs = reference_with(&[("KEL_578", ""), ("KEL_02N03", "")]);
+    recs.push(recf("KEL_578", "GT:GQ:DP:PS", "0|1:50:30:100"));
+    recs.push(recf("KEL_02N03", "GT:GQ:DP:PS", "0|1:50:30:100"));
+    let cis_k = run(&d, &recs, None);
+    assert_eq!(
+        cis_k["Kell"][0], "K-k+ Kp(a-b+) Js(a-b+)",
+        "{:?}",
+        cis_k["Kell"]
+    );
+    assert_eq!(cis_k["Kell"][2], "high", "{:?}", cis_k["Kell"]);
+
+    // Kidd: unphased Jka/Jkb + 1 JK null => confidence capped at medium.
+    let jk_unphased = run(
+        &d,
+        &reference_with(&[("JK_838", "0/1"), ("JK_02N06", "0/1")]),
+        None,
+    );
+    assert_eq!(
+        jk_unphased["Kidd"][2], "medium",
+        "{:?}",
+        jk_unphased["Kidd"]
+    );
+
+    // Kidd: phased in cis with Jka (JK_838 REF is Jka, ALT is Jkb):
+    // 0|1 at JK_838 (Jkb on hap 1) and 1|0 at JK_02N06 (null on hap 0 = Jka) => silences Jka => Jk(a-b+)!
+    let mut jk_recs = reference_with(&[("JK_838", ""), ("JK_02N06", "")]);
+    jk_recs.push(recf("JK_838", "GT:GQ:DP:PS", "0|1:50:30:200"));
+    jk_recs.push(recf("JK_02N06", "GT:GQ:DP:PS", "1|0:50:30:200"));
+    let jk_cis_a = run(&d, &jk_recs, None);
+    assert_eq!(jk_cis_a["Kidd"][0], "Jk(a-b+)", "{:?}", jk_cis_a["Kidd"]);
+    assert_eq!(jk_cis_a["Kidd"][2], "high", "{:?}", jk_cis_a["Kidd"]);
+}
+
+#[test]
+fn abo_phase_detects_cis_c261delg_with_c803_or_c802() {
+    let d = dir("abo-cis-phase");
+    // ABO_261 ALT = functional insertion, REF = c.261delG.
+    // 0|1 at ABO_261 (functional on hap 1, c.261delG on hap 0) + 1|0 at ABO_803 (c.803G>C on hap 0)
+    // => c.803G>C sits on the c.261delG copy (hybrid O) => must be not determined (never B)!
+    let hybrid_b = run(
+        &d,
+        &[
+            recf("ABO_261", "GT:GQ:DP:PS", "0|1:50:30:900"),
+            rec("ABO_802", "0/0"),
+            recf("ABO_803", "GT:GQ:DP:PS", "1|0:50:30:900"),
+            rec("ABO_796", "0/1"),
+        ],
+        None,
+    );
+    assert_eq!(
+        hybrid_b["ABO"][0], "not determined",
+        "{:?}",
+        hybrid_b["ABO"]
+    );
+
+    // Control: normal B/O1 phased in cis with functional insertion (both 0|1 in PS 900) => B!
+    let normal_b = run(
+        &d,
+        &[
+            recf("ABO_261", "GT:GQ:DP:PS", "0|1:50:30:900"),
+            rec("ABO_802", "0/0"),
+            recf("ABO_803", "GT:GQ:DP:PS", "0|1:50:30:900"),
+            rec("ABO_796", "0/1"),
+        ],
+        None,
+    );
+    assert_eq!(normal_b["ABO"][0], "B", "{:?}", normal_b["ABO"]);
+
+    // c.802G>A on the c.261delG copy (0|1 at ABO_261, 1|0 at ABO_802) => not determined (never O)!
+    let cis_o2 = run(
+        &d,
+        &[
+            recf("ABO_261", "GT:GQ:DP:PS", "0|1:50:30:900"),
+            recf("ABO_802", "GT:GQ:DP:PS", "1|0:50:30:900"),
+            rec("ABO_803", "0/0"),
+        ],
+        None,
+    );
+    assert_eq!(cis_o2["ABO"][0], "not determined", "{:?}", cis_o2["ABO"]);
+}
+
+#[test]
+fn rhd_multi_copy_fractional_depth_pure_pseudogene_ad_not_near_boundary() {
+    let d = dir("rhd-2p6-pure-psi");
+    let out = run(
+        &d,
+        &[
+            recf("RHD_PSI_DUP", "GT:GQ:DP:AD", "1/1:50:30:0,30"),
+            recf("RHD_PSI_609", "GT:GQ:DP:AD", "1/1:50:30:0,30"),
+        ],
+        Some(depth(&d, 2.6, &HashMap::new())),
+    );
+    assert_eq!(out["RhD"][0], "D-", "{:?}", out["RhD"]);
+    assert_eq!(out["RhD"][2], "medium", "{:?}", out["RhD"]);
+    assert!(
+        !out["RhD"][3].contains("near the boundary"),
+        "100% pseudogene AD at 2.6 copies should not be flagged near the boundary: {:?}",
+        out["RhD"]
+    );
+}

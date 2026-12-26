@@ -640,12 +640,17 @@ fn het(format: &str, sample: &str) -> Option<(i64, f64)> {
     let vals: Vec<&str> = sample.split(':').collect();
     let gt = keys.iter().position(|&k| k == "GT")?;
     let ad = keys.iter().position(|&k| k == "AD")?;
-    if vals.len() < keys.len() || !matches!(vals[gt], "0/1" | "0|1" | "1/0" | "1|0") {
+    let gt_val = *vals.get(gt)?;
+    let ad_val = *vals.get(ad)?;
+    if !matches!(gt_val, "0/1" | "0|1" | "1/0" | "1|0") {
         return None;
     }
-    let mut ad = vals[ad].split(',');
+    let mut ad = ad_val.split(',');
     let r = num::parse_int(ad.next()?).ok()?;
     let a = num::parse_int(ad.next()?).ok()?;
+    if r < 0 || a < 0 {
+        return None;
+    }
     let n = r.checked_add(a)?;
     // A read count past 32 bits is no read count: the Python stopped with
     // an OverflowError there, og skips the site.

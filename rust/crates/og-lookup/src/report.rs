@@ -291,27 +291,22 @@ fn call_problem(r: &Rec) -> Option<String> {
     } else {
         value("DP")
     };
-    if depth == Some(0) {
-        Some("zero read depth".into())
-    } else if r
+    let gq = r
         .fmt("GQ")
         .and_then(|v| v.parse::<f64>().ok())
-        .is_some_and(|gq| gq.is_finite() && gq < 20.0)
-    {
+        .filter(|x| x.is_finite());
+    if depth == Some(0) {
+        Some("zero read depth".into())
+    } else if gq.is_some_and(|gq| gq < 20.0) {
         Some("genotype quality below 20".into())
     } else if filtered(r) {
         Some("record failed the caller's filter".into())
-    } else if r.is_block()
-        && r.end > r.pos
-        && value("MIN_DP").is_none()
-        && !r
-            .fmt("GQ")
-            .and_then(|v| v.parse::<f64>().ok())
-            .is_some_and(f64::is_finite)
-    {
+    } else if r.is_block() && r.end > r.pos && value("MIN_DP").is_none() && gq.is_none() {
         // A multi-base block's DP is not a per-base depth (GATK writes the
         // median); without MIN_DP or a block GQ nothing bounds this base.
         Some("depth not verified at this base: the block has no MIN_DP or GQ".into())
+    } else if gq.is_none() && depth.is_some_and(|d| d < 10) {
+        Some("read depth below 10 without genotype quality".into())
     } else {
         sample_filter(r).map(|ft| format!("sample genotype failed its filter (FT={ft})"))
     }
@@ -919,11 +914,16 @@ fn ann_genotype(
     ann: &Region,
     summary: Option<&Summary>,
 ) -> Result<(String, String), Error> {
-    if let Some(ft) = sample_filter(r) {
-        return Ok((
+    let unusable = |problem: String| {
+        (
             format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
-            format!("no usable call: sample genotype failed its filter (FT={ft})"),
-        ));
+            format!("no usable call: {problem}"),
+        )
+    };
+    if let Some(ft) = sample_filter(r) {
+        return Ok(unusable(format!(
+            "sample genotype failed its filter (FT={ft})"
+        )));
     }
     let (bases, phased) = r.bases()?;
     let own = (
@@ -932,10 +932,17 @@ fn ann_genotype(
     );
     let (idx, idx_phased) = r.gt()?;
     let [alt] = r.alts.as_slice() else {
-        // Not a split record: its genotype indexes its own ALTs.
+        // Not a split record: its genotype indexes its own ALTs, but must still
+        // pass call_problem(r) so low-GQ / zero-DP calls never print as usable.
+        if let Some(problem) = call_problem(r) {
+            return Ok(unusable(problem));
+        }
         return Ok(own);
     };
     if !idx.contains(&Some(0)) || r.real_alts().is_empty() {
+        if let Some(problem) = call_problem(r) {
+            return Ok(unusable(problem));
+        }
         return Ok(own);
     }
     let key = trimmed(r.pos, &r.ref_, alt);
@@ -972,7 +979,12 @@ fn ann_genotype(
             // printed as the record's, as with a call of more ALTs below.
             let (gidx, gphased) = g.gt()?;
             match call_problem(g) {
-                None if same_gt(&gidx, gphased, &idx, idx_phased) => return Ok(own),
+                None if same_gt(&gidx, gphased, &idx, idx_phased) => {
+                    if let Some(problem) = call_problem(r) {
+                        return Ok(unusable(problem));
+                    }
+                    return Ok(own);
+                }
                 Some(problem) if same_gt(&gidx, gphased, &idx, idx_phased) => format!(
                     "its call {}:{} {}>{} in the genotype file has no usable genotype ({problem})",
                     contig_name(&g.chrom),
@@ -1175,18 +1187,34 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                 .iter()
                 .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
                 .collect();
+            let shown_alts: std::collections::HashSet<(u64, String, String)> = recs
+                .iter()
+                .flat_map(|r| {
+                    r.real_alts()
+                        .into_iter()
+                        .map(|alt| trimmed(r.pos, &r.ref_, alt))
+                })
+                .collect();
             // Step 13 annotates only calls that pass the caller's filter, so
             // a filtered ALT call has no record there but is not reference.
-            let held = a.gvcf.records.iter().find(|r| {
-                r.chrom == chrom
-                    && r.pos <= pos
-                    && pos <= r.end
-                    && !r.is_block()
-                    && filtered(r)
-                    && r.has_alt_call().unwrap_or(false)
-            });
+            let held: Vec<&Rec> = a
+                .gvcf
+                .records
+                .iter()
+                .filter(|r| {
+                    r.chrom == chrom
+                        && r.pos <= pos
+                        && pos <= r.end
+                        && !r.is_block()
+                        && filtered(r)
+                        && r.has_alt_call().unwrap_or(false)
+                        && r.real_alts()
+                            .into_iter()
+                            .any(|alt| !shown_alts.contains(&trimmed(r.pos, &r.ref_, alt)))
+                })
+                .collect();
             if recs.is_empty() {
-                if let Some(r) = held {
+                if let Some(r) = held.first() {
                     push(
                         out,
                         format!(
@@ -1203,41 +1231,64 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                          sample's variant calls); ClinVar and gnomAD are not read for a reference or no-call site",
                     );
                 }
-            }
-            for r in recs {
-                let (gt, what) =
-                    hide_unusable_apoe(a.gvcf, r, ann_genotype(r, a.gvcf, ann, a.summary)?);
-                push(
-                    out,
-                    format!(
-                        "  variant: {}:{} {}>{} {gt} ({what})",
-                        contig_name(&r.chrom),
-                        r.pos,
-                        r.ref_,
-                        r.alts.join(","),
-                    ),
-                );
-                if let Some(line) = other_allele(a.query, r, &ann.csq) {
-                    push(out, line);
-                }
-                if let Some(note) = older_note(a) {
-                    push(out, format!("    {note}"));
-                }
-                for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
-                    push(out, line);
-                }
-                genes.extend(r.symbols(&ann.csq));
-                if !annotated
-                    && let Some(id) = r
-                        .ids(&ann.csq)
-                        .iter()
-                        .map(|i| text::lower(i))
-                        .find(|i| i.starts_with("rs"))
-                {
-                    annotated = true;
-                    if !rsids.contains(&id) {
-                        rsids.push(id);
+            } else {
+                for r in recs {
+                    let (gt, what) =
+                        hide_unusable_apoe(a.gvcf, r, ann_genotype(r, a.gvcf, ann, a.summary)?);
+                    push(
+                        out,
+                        format!(
+                            "  variant: {}:{} {}>{} {gt} ({what})",
+                            contig_name(&r.chrom),
+                            r.pos,
+                            r.ref_,
+                            r.alts.join(","),
+                        ),
+                    );
+                    if let Some(line) = other_allele(a.query, r, &ann.csq) {
+                        push(out, line);
                     }
+                    if let Some(note) = older_note(a) {
+                        push(out, format!("    {note}"));
+                    }
+                    for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
+                        push(out, line);
+                    }
+                    genes.extend(r.symbols(&ann.csq));
+                    if !annotated
+                        && let Some(id) = r
+                            .ids(&ann.csq)
+                            .iter()
+                            .map(|i| text::lower(i))
+                            .find(|i| i.starts_with("rs"))
+                    {
+                        annotated = true;
+                        if !rsids.contains(&id) {
+                            rsids.push(id);
+                        }
+                    }
+                }
+                for r in held {
+                    // Every call here failed a filter, so none is usable.
+                    let problem = call_problem(r)
+                        .unwrap_or_else(|| "record failed the caller's filter".into());
+                    let call = (
+                        format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
+                        format!("no usable call: {problem}"),
+                    );
+                    let (gt, label) = hide_unusable_apoe(a.gvcf, r, call);
+                    push(
+                        out,
+                        format!(
+                            "  filtered call at this position (not annotated by step 13; read as uncertain): {}:{} {}>{} {gt} ({label}; filter {}; {})",
+                            contig_name(&r.chrom),
+                            r.pos,
+                            r.ref_,
+                            r.real_alts().join(","),
+                            r.filter,
+                            depth_text(r)
+                        ),
+                    );
                 }
             }
         }
@@ -1492,7 +1543,8 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     );
     coding_exons(a, &chrom, start, end, out)?;
     let mut listed = 0;
-    let mut shown = Vec::new();
+    let mut shown: std::collections::HashSet<(u64, String, String)> =
+        std::collections::HashSet::new();
     let inside = |r: &&Rec| r.chrom == chrom && r.end >= start && r.pos <= end;
     if let Some(ann) = a.ann {
         push(out, "  variants called in the gene (annotated VCF):");
@@ -1523,7 +1575,9 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             for line in annotation_lines(r, &ann.csq, Some(gene), "      ", a.hide_secondary) {
                 push(out, line);
             }
-            shown.push((r.pos, r.ref_.as_str()));
+            for alt in r.real_alts() {
+                shown.insert(trimmed(r.pos, &r.ref_, alt));
+            }
             listed += 1;
         }
         if listed == 0 {
@@ -1536,7 +1590,10 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             if r.is_block() || !filtered(r) || !r.has_alt_call()? {
                 continue;
             }
-            if !shown.contains(&(r.pos, r.ref_.as_str())) {
+            if r.real_alts()
+                .into_iter()
+                .any(|alt| !shown.contains(&trimmed(r.pos, &r.ref_, alt)))
+            {
                 held.push(r);
             }
         }
@@ -3322,5 +3379,125 @@ mod tests {
         }
         let lines = site_genotype(&single, "7", 100, "A", None).unwrap();
         assert_eq!(lines[0], "genotype: A/C (heterozygous; REF A, ALT C)");
+    }
+
+    #[test]
+    fn ann_genotype_never_prints_homozygous_on_unusable_1_1_call() {
+        let reg = |rows: &[&str]| Region {
+            csq: Csq(Vec::new(), false),
+            records: rows
+                .iter()
+                .map(|l| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap())
+                .collect(),
+            chrom_line: String::new(),
+        };
+        let gvcf = reg(&["chr7\t100\t.\tA\tT,<*>\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:5"]);
+        let ann = reg(&["chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ\t1/1:30:5"]);
+        let (gt, label) = ann_genotype(&ann.records[0], &gvcf, &ann, None).unwrap();
+        assert!(
+            !label.contains("homozygous"),
+            "low-GQ 1/1 must not say homozygous: {gt} ({label})"
+        );
+        assert!(label.contains("no usable call"), "{gt} ({label})");
+
+        let gvcf0 = reg(&["chr7\t100\t.\tA\tT,<*>\t50\tPASS\t.\tGT:DP:GQ\t1/1:0:50"]);
+        let ann0 = reg(&["chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ\t1/1:0:50"]);
+        let (gt0, label0) = ann_genotype(&ann0.records[0], &gvcf0, &ann0, None).unwrap();
+        assert!(
+            !label0.contains("homozygous"),
+            "zero-DP 1/1 must not say homozygous: {gt0} ({label0})"
+        );
+        assert!(label0.contains("no usable call"), "{gt0} ({label0})");
+    }
+
+    #[test]
+    fn call_problem_enforces_depth_floor_when_gq_absent_and_depth_present() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let low_block = rec("chr7\t100\t.\tA\t<*>\t.\tPASS\tEND=100\tGT:MIN_DP\t0/0:2");
+        assert!(
+            call_problem(&low_block).is_some(),
+            "MIN_DP=2 without GQ must be flagged"
+        );
+        let low_site = rec("chr7\t100\t.\tA\tG\t.\tPASS\t.\tGT:DP\t0/1:5");
+        assert!(
+            call_problem(&low_site).is_some(),
+            "DP=5 without GQ must be flagged"
+        );
+        let ok_site = rec("chr7\t100\t.\tA\tG\t.\tPASS\t.\tGT:DP\t0/1:10");
+        assert!(
+            call_problem(&ok_site).is_none(),
+            "DP=10 without GQ should pass"
+        );
+        let gt_only = rec("chr7\t100\t.\tA\tG\t.\tPASS\t.\tGT\t0/1");
+        assert!(
+            call_problem(&gt_only).is_none(),
+            "GT-only imported file should still pass"
+        );
+    }
+
+    #[test]
+    fn filtered_alt_at_same_pos_not_hidden_by_different_passing_alt() {
+        let reg = |rows: &[&str]| Region {
+            csq: Csq(Vec::new(), false),
+            records: rows
+                .iter()
+                .map(|l| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap())
+                .collect(),
+            chrom_line: String::new(),
+        };
+        let gvcf = reg(&[
+            "chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50",
+            "chr7\t100\t.\tA\tG\t10\tLowQual\t.\tGT:DP:GQ\t0/1:20:30",
+            "chr7\t100\t.\tA\tT\t10\tLowQual\t.\tGT:DP:GQ\t1/1:0:5",
+        ]);
+        let ann = reg(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"]);
+        let run = |kind: &'static str, start: u64, end: u64| {
+            let row = Row {
+                kind,
+                chrom: "chr7".into(),
+                start,
+                end,
+                ref_: if kind == "site" {
+                    "A".into()
+                } else {
+                    String::new()
+                },
+                source: "position".into(),
+                rsid: None,
+            };
+            let mut out = String::new();
+            write(
+                &Ask {
+                    query: "DEMO",
+                    row: &row,
+                    gvcf: &gvcf,
+                    ann: Some(&ann),
+                    summary: None,
+                    hide_secondary: false,
+                    exons: None,
+                    ann_older_than: None,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        let site_txt = run("site", 100, 100);
+        assert!(
+            site_txt.contains("LowQual") && site_txt.contains("A>G"),
+            "site report must not hide filtered ALT beside passing ALT:\n{site_txt}"
+        );
+        for line in [
+            "A>G VCF GT 0/1 (no usable call: record failed the caller's filter; filter LowQual",
+            "A>T VCF GT 1/1 (no usable call: zero read depth; filter LowQual",
+        ] {
+            assert!(site_txt.contains(line), "{line}:\n{site_txt}");
+        }
+        assert!(!site_txt.contains("T/T (homozygous"), "{site_txt}");
+        let gene_txt = run("gene", 50, 150);
+        assert!(
+            gene_txt.contains("LowQual") && gene_txt.contains("A>G"),
+            "gene report must not dedup filtered ALT by (pos, ref) alone:\n{gene_txt}"
+        );
     }
 }

@@ -820,14 +820,49 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             left.push((name, l));
         }
     }
+    let mut phased_null: Vec<String> = Vec::new();
+    let mut unphased_null_het = false;
     for &x in &nc.copies {
         let prefer: Vec<&str> = x.row.null_on.split_whitespace().collect();
         for (name, cnt) in &mut left {
-            let r = &sites[*name].row;
-            let pick = prefer
-                .iter()
-                .find(|a| count(cnt, a) > 0)
-                .map(|a| (*a).to_owned())
+            let s = &sites[*name];
+            let r = &s.row;
+            // With one null copy against a heterozygous antigen marker, read-backed
+            // phase in the same phase set says which antigen copy the null silences;
+            // without it, fall back to the ISBT null_on prior and cap confidence.
+            let phased_pick = if n == 1
+                && s.n == Some(1)
+                && count(cnt, &r.ref_means) > 0
+                && count(cnt, &r.alt_means) > 0
+            {
+                match (&x.phase, &s.phase) {
+                    (Some(px), Some(ps)) if px.block.is_some() && px.block == ps.block => {
+                        let silenced = if px.alt_on == ps.alt_on {
+                            r.alt_means.clone()
+                        } else {
+                            r.ref_means.clone()
+                        };
+                        phased_null.push(format!(
+                            "phase places {} on the {} copy",
+                            x.row.hgvs, silenced
+                        ));
+                        Some(silenced)
+                    }
+                    _ => {
+                        unphased_null_het = true;
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let pick = phased_pick
+                .or_else(|| {
+                    prefer
+                        .iter()
+                        .find(|a| count(cnt, a) > 0)
+                        .map(|a| (*a).to_owned())
+                })
                 .or_else(|| {
                     [&r.ref_means, &r.alt_means]
                         .into_iter()
@@ -890,6 +925,11 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     if kp.unread && conf == "high" {
         conf = "medium";
     }
+    // Without read-backed phase between one null copy and a heterozygous
+    // antigen marker, placing the null on the ISBT prior cannot be high confidence.
+    if unphased_null_het && conf == "high" {
+        conf = "medium";
+    }
     // Another arrangement changes which antigen is present.
     if kp.unphased && n < 2 {
         conf = "low";
@@ -899,6 +939,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
         extra.extend(kp.note);
     }
     extra.extend(nc.extra.iter().cloned());
+    extra.extend(phased_null.iter().cloned());
     let placed: Vec<&Site> = nc
         .found
         .iter()
@@ -912,20 +953,22 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if placed.len() == 1 {
-        extra.push(format!(
-            "each null copy is placed with {} first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
-            on(placed[0])
-        ));
-    } else if !placed.is_empty() {
-        let each: Vec<String> = placed
-            .iter()
-            .map(|s| format!("{}: {}", s.row.hgvs, on(s)))
-            .collect();
-        extra.push(format!(
-            "each null copy is placed with the alleles the ISBT table finds it with first ({}; phase relative to antigen markers is not read)",
-            each.join("; ")
-        ));
+    if phased_null.is_empty() || unphased_null_het {
+        if placed.len() == 1 {
+            extra.push(format!(
+                "each null copy is placed with {} first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
+                on(placed[0])
+            ));
+        } else if !placed.is_empty() {
+            let each: Vec<String> = placed
+                .iter()
+                .map(|s| format!("{}: {}", s.row.hgvs, on(s)))
+                .collect();
+            extra.push(format!(
+                "each null copy is placed with the alleles the ISBT table finds it with first ({}; phase relative to antigen markers is not read)",
+                each.join("; ")
+            ));
+        }
     }
     let mut lacks: Vec<String> = Vec::new();
     for &name in names {
@@ -1226,6 +1269,37 @@ fn system_abo(sites: &Genotyped) -> Row {
             &format!(
                 "the markers do not add up to two ABO alleles (c.261 insertion x{n_func}, c.802G>A x{n_o2}, c.803G>C x{n_b})"
             ),
+        );
+    }
+    // Read-backed phase in one phase set: ABO_261 ALT is the functional c.261
+    // insertion (REF is c.261delG). When c.803G>C or c.802G>A sits on the
+    // opposite haplotype from the c.261 insertion, it is in cis with c.261delG
+    // (a hybrid O allele), leaving the functional copy as A rather than B or O.
+    let same_hap = |a: &Site, b: &Site| match (&a.phase, &b.phase) {
+        (Some(pa), Some(pb)) if pa.block.is_some() && pa.block == pb.block => {
+            Some(pa.alt_on == pb.alt_on)
+        }
+        _ => None,
+    };
+    if n_func == 1 && n_b == 1 && same_hap(need[0], need[2]) == Some(false) {
+        return unknown(
+            "ABO",
+            &[],
+            "phase places c.803G>C on the c.261delG copy (a hybrid O allele), not on the functional copy; serological typing decides",
+        );
+    }
+    if n_func == 1 && n_o2 == 1 && same_hap(need[0], need[1]) == Some(false) {
+        return unknown(
+            "ABO",
+            &[],
+            "phase places c.802G>A on the c.261delG copy, not on the functional copy; serological typing decides",
+        );
+    }
+    if n_o2 == 1 && n_b == 1 && same_hap(need[1], need[2]) == Some(true) {
+        return unknown(
+            "ABO",
+            &[],
+            "phase places c.802G>A and c.803G>C on the same copy; serological typing decides",
         );
     }
     let n_a = non_o - n_b;
@@ -1773,22 +1847,84 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         )));
     };
     let call = engine::cut_copies(copies, cuts);
+    let total_copies = if copies > 2.5 {
+        copies.round() as i64
+    } else {
+        call
+    };
     let (sd, s609) = (site(sites, "RHD_PSI_DUP"), site(sites, "RHD_PSI_609"));
     let pseudogene_markers = [sd, s609];
     let reliable = |s: &Site| s.n.is_some() && s.weak.is_empty() && !is_stray(s);
     let (mut used, mut extra): (Vec<&Site>, Vec<String>) = (Vec::new(), Vec::new());
     let mut n_psi = 0;
     let mut pseudogene_unknown = false;
+    let mut psi_multi_mode: Option<&'static str> = None;
+    let mut psi_near_boundary = false;
     if call == 0 {
         // No RHD left: the pseudogene markers have nothing to say.
     } else if let (Some(a), Some(b)) = (sd.n, s609.n)
         && pseudogene_markers.into_iter().all(reliable)
     {
         used.extend([sd, s609]);
-        n_psi = a.min(b).min(call);
         if a != b {
+            n_psi = a.min(b).min(total_copies);
             pseudogene_unknown = true;
             extra.push("RHD pseudogene marker dosages disagree".to_owned());
+        } else if copies > 2.5 && a > 0 && (sd.ad_conflict || s609.ad_conflict) {
+            pseudogene_unknown = true;
+            extra.push(
+                "records at one RHD pseudogene marker give different allele depths".to_owned(),
+            );
+        } else if copies > 2.5 && a > 0 {
+            let tc = total_copies as f64;
+            let ad_est = |s: &Site| -> Option<(i64, f64)> {
+                let (r, alt) = s.ad?;
+                let tot = r.saturating_add(alt);
+                if tot <= 0 {
+                    return None;
+                }
+                let raw = tc * alt as f64 / tot as f64;
+                Some(((raw.round() as i64).clamp(0, total_copies), raw))
+            };
+            let boundary = tc - 0.5;
+            match (ad_est(sd), ad_est(s609)) {
+                (Some((ea, ra)), Some((eb, rb))) => {
+                    if (ea == total_copies) != (eb == total_copies) {
+                        pseudogene_unknown = true;
+                        extra.push(
+                            "RHD pseudogene marker allele depths disagree on whether an intact RHD copy remains"
+                                .to_owned(),
+                        );
+                    } else {
+                        let (r1, a1) = sd.ad.unwrap();
+                        let (r2, a2) = s609.ad.unwrap();
+                        let alt_sum = a1.saturating_add(a2);
+                        let tot_sum = r1.saturating_add(a1).saturating_add(r2).saturating_add(a2);
+                        let raw = tc * alt_sum as f64 / tot_sum as f64;
+                        n_psi = (raw.round() as i64).clamp(0, total_copies);
+                        psi_multi_mode = Some("ad");
+                        psi_near_boundary = (raw - boundary).abs() < 0.25
+                            || (ra - boundary).abs() < 0.2
+                            || (rb - boundary).abs() < 0.2;
+                    }
+                }
+                (Some((e, raw)), None) | (None, Some((e, raw))) => {
+                    n_psi = e;
+                    psi_multi_mode = Some("ad");
+                    psi_near_boundary = (raw - boundary).abs() < 0.25;
+                }
+                (None, None) => {
+                    if a == 2 {
+                        n_psi = total_copies;
+                        psi_multi_mode = Some("hom_no_ad");
+                    } else {
+                        n_psi = 1;
+                        psi_multi_mode = Some("het_no_ad");
+                    }
+                }
+            }
+        } else {
+            n_psi = a.min(b).min(call);
         }
     } else {
         pseudogene_unknown = true;
@@ -1825,8 +1961,9 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         .iter()
         .map(|(e, c)| format!("exon {e} {}", fixed(*c, 2)))
         .collect();
-    let geno: Vec<&str> = rep("RHD", call - n_psi)
-        .chain(rep("RHD*08N.01", n_psi))
+    let intact = (total_copies - n_psi).max(0);
+    let geno: Vec<&str> = rep("RHD", (call - n_psi).max(0))
+        .chain(rep("RHD*08N.01", n_psi.min(call)))
         .chain(rep("RHD deleted", 2 - call))
         .collect();
     let c2 = fixed(copies, 2);
@@ -1837,13 +1974,20 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     let basis = if pseudogene_unknown {
         format!("RHD copies by read depth {c2}")
     } else if copies > 2.5 {
-        let psi = match n_psi {
-            0 => String::new(),
-            n => format!(", {n} with the RHD*08N.01 markers"),
+        let psi = match psi_multi_mode {
+            None => String::new(),
+            Some("ad") if n_psi == total_copies => {
+                format!(", all {total_copies} with the RHD*08N.01 markers by allele depth")
+            }
+            Some("ad") => {
+                format!(", about {n_psi} with the RHD*08N.01 markers by allele depth")
+            }
+            Some("hom_no_ad") => "; the RHD*08N.01 markers are homozygous".to_owned(),
+            Some("het_no_ad") => "; the RHD*08N.01 markers are heterozygous".to_owned(),
+            Some(_) => String::new(),
         };
         format!(
-            "{} RHD copies by read depth ({c2}){psi}; which chromosome carries each copy is not known",
-            copies.round()
+            "{total_copies} RHD copies by read depth ({c2}){psi}; which chromosome carries each copy is not known"
         )
     } else if call == 2 {
         format!(
@@ -1894,15 +2038,32 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     }
     if copies > 2.5 {
         extra.push(format!("read depth gives {c2} RHD copies, more than two"));
+        if let Some(mode) = psi_multi_mode {
+            if psi_near_boundary {
+                conf = "low";
+                extra.push(
+                    "RHD*08N.01 allele depth is near the boundary between an intact copy remaining and all copies carrying the pseudogene"
+                        .to_owned(),
+                );
+            } else if conf == "high" {
+                conf = "medium";
+            }
+            if matches!(mode, "hom_no_ad" | "het_no_ad") {
+                extra.push(
+                    "allele depth (AD) was not present at the RHD*08N.01 markers to count pseudogene copies among more than two RHD copies"
+                        .to_owned(),
+                );
+            }
+        }
     }
-    if call == 2 {
+    if call == 2 && copies <= 2.5 {
         extra.push(
             "read depth counts RHD copies, not which chromosome carries them: two copies are usually one on each chromosome, but a duplication on one with a deletion on the other gives the same count, so it does not show whether every child inherits an RHD copy"
                 .to_owned(),
         );
     }
     extra.push("weak and partial D (RHD missense alleles) are not assessed".to_owned());
-    if call - n_psi > 0 {
+    if intact > 0 {
         extra.push(
             "an RHD gene that is there reads D+: RHD null alleles other than RHD*08N.01, RHD-CE-D hybrids that keep exons 3 to 7, and DEL alleles are not assessed"
                 .to_owned(),
@@ -1910,7 +2071,7 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     }
     Ok(Row::new(
         "RhD",
-        if call - n_psi > 0 { "D+" } else { "D-" },
+        if intact > 0 { "D+" } else { "D-" },
         basis,
         conf,
         notes_of(&used, extra),
@@ -2377,6 +2538,8 @@ mod tests {
                     phase: None,
                     unverified: None,
                     stray: 0,
+                    ad: None,
+                    ad_conflict: false,
                 },
             );
         }

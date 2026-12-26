@@ -91,7 +91,7 @@ fn bash_and_nextflow_show_the_collected_counts_and_rows() {
     let nf = Sample::new("report-nextflow", "S");
     put_nextflow(&nf);
     with_reports(&nf, |txt, html| {
-        has(txt, &["Autosomal ROH > 5MB: 1", "31.2x"]);
+        has(txt, &["Autosomal ROH >= 5 MB: 1", "31.2x"]);
         has(html, &["31.2x", "B*07:02:01", "B*08:01:01"]);
     });
 }

@@ -110,6 +110,13 @@ pub struct Site {
     /// marker's ALTs (another ALT at the position). Such a copy is not the
     /// reference allele, so it never counts as the reference antigen.
     pub stray: i64,
+    /// Allele depth `(ref_reads, marker_alt_reads)` from FORMAT `AD`. Repeated
+    /// records of the called ALT share one depth, and a record without `AD`
+    /// takes the other's.
+    pub ad: Option<(i64, i64)>,
+    /// Repeated records of the called ALT give different allele depths, so
+    /// `ad` is `None`.
+    pub ad_conflict: bool,
 }
 
 /// A call from a genotyping array VCF (`og_clinvar::array_source`): an
@@ -130,6 +137,8 @@ impl Site {
             phase: None,
             unverified: None,
             stray: 0,
+            ad: None,
+            ad_conflict: false,
         }
     }
 }
@@ -236,6 +245,8 @@ struct Reading {
     phase: Option<Phase>,
     /// The call has neither GQ nor DP.
     no_quality: bool,
+    /// Allele depth `(ref_reads, marker_alt_reads)` from FORMAT `AD`, when present.
+    ad: Option<(i64, i64)>,
 }
 
 impl Reading {
@@ -267,6 +278,7 @@ impl Reading {
             weak: String::new(),
             phase: None,
             no_quality: false,
+            ad: None,
         }
     }
 }
@@ -289,6 +301,9 @@ struct Quality {
     zero_depth: Option<String>,
     /// `FT`, the sample's genotype filter, when given and not `.`.
     ft: Option<String>,
+    /// `AD`, allele read counts (`[ref, alt1, ...]`), when every entry is a
+    /// non-negative whole number.
+    ad: Option<Vec<i64>>,
 }
 
 impl Quality {
@@ -327,6 +342,16 @@ impl Quality {
                 })
             }),
             ft: get("FT").map(str::to_owned),
+            ad: get("AD").and_then(|v| {
+                v.split(',')
+                    .map(|x| {
+                        pycompat::num::parse_int(x)
+                            .ok()
+                            .and_then(|n| i64::try_from(n).ok())
+                            .filter(|&n| n >= 0)
+                    })
+                    .collect::<Option<Vec<i64>>>()
+            }),
         }
     }
 
@@ -379,6 +404,8 @@ struct Evidence {
     incompatible: bool,
     /// Repeated ALT readings do not agree on phase.
     phase_conflict: bool,
+    /// Repeated ALT readings give different allele depths.
+    ad_conflict: bool,
     /// Why the first weak call of a marker ALT is weak.
     alt_weak: Option<String>,
     /// A call of a marker ALT has neither GQ nor DP.
@@ -422,6 +449,18 @@ impl Evidence {
             && best.phase != r.phase
         {
             self.phase_conflict = true;
+        }
+        // The first ALT reading stays, so its allele depth must not depend on
+        // the order: one that lacks AD takes the other's.
+        if let Some(best) = &mut self.best
+            && best.weight == Weight::Alt
+            && r.weight == Weight::Alt
+        {
+            match (best.ad, r.ad) {
+                (Some(a), Some(b)) if a != b => self.ad_conflict = true,
+                (None, Some(_)) => best.ad = r.ad,
+                _ => {}
+            }
         }
         let loser = match &mut self.best {
             Some(b) if r.outranks(b) => Some(std::mem::replace(b, r)),
@@ -467,6 +506,7 @@ impl Evidence {
             weak: worst.weak(),
             phase: None,
             no_quality,
+            ad: None,
         })
     }
 
@@ -513,6 +553,13 @@ impl Evidence {
             site.phase = if b.weight == Weight::Alt && self.alts.len() == 1 && !self.phase_conflict
             {
                 b.phase.clone()
+            } else {
+                None
+            };
+            let one_alt = b.weight == Weight::Alt && self.alts.len() == 1;
+            site.ad_conflict = one_alt && self.ad_conflict;
+            site.ad = if (one_alt && !self.ad_conflict) || b.weight == Weight::Reference {
+                b.ad
             } else {
                 None
             };
@@ -607,6 +654,7 @@ fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
         weak: quality.weak(),
         phase: None,
         no_quality: quality.no_quality(),
+        ad: None,
     }
 }
 
@@ -925,6 +973,21 @@ fn read_record(
         alt_on: [0, 1].map(|h| idx.iter().any(|i| i == alleles[h])),
         block: quality.ps.clone(),
     });
+    let ad = quality.ad.as_ref().and_then(|counts| {
+        let ref_reads = *counts.first()?;
+        if !idx.is_empty() {
+            let mut alt_reads = 0i64;
+            for i in &idx {
+                let k: usize = i.parse().ok()?;
+                alt_reads = alt_reads.checked_add(*counts.get(k)?)?;
+            }
+            Some((ref_reads, alt_reads))
+        } else if all_ref && alts.iter().all(|a| matches!(*a, "." | "<*>" | "<NON_REF>")) {
+            Some((ref_reads, 0))
+        } else {
+            None
+        }
+    });
     Some(Reading {
         weight: if n > 0 {
             Weight::Alt
@@ -939,6 +1002,7 @@ fn read_record(
         weak: quality.weak(),
         phase,
         no_quality: quality.no_quality(),
+        ad,
     })
 }
 

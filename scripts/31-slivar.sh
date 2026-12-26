@@ -11,7 +11,7 @@
 # no frequency at all is not rare: it goes into its own freq_unknown tier,
 # which the prioritized VCF and the compound-het search still include, and
 # the TSVs say FREQ_TIER=unknown. The tiers take the worst consequence; the
-# TSVs add the MANE Select consequence (MANE_Consequence) and the gnomAD AF.
+# TSVs add the ranked MANE consequence (MANE_Consequence) and the gnomAD AF.
 #
 # Each compound-het pair is phased from the sample's BAM (og comphet phase,
 # which reads the BAM itself): cis, trans or unknown with the reads that say so,
@@ -176,7 +176,7 @@ echo ""
 echo "[3/5] Prioritizing variants..."
 
 # rank KEEP: og vcf csq-rank on stdin, in the bcftools image (PGP_FREQ, the
-# MANE Select consequence PGP_CSQ and PGP_TX); KEEP=noncommon drops the
+# ranked consequence PGP_CSQ and transcript set PGP_TX); KEEP=noncommon drops the
 # records with a known frequency of 1% or more.
 rank() {
   run_in -i --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${BCFTOOLS_IMAGE}" \
@@ -193,13 +193,9 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools index -f -t "$RANKED"
 RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
 # --- Filter 1: rare_high ---
-# PASS + HIGH VEP impact on the gene's MANE Select transcript, else its
-# canonical one, else (a gene with neither) its most severe one of any kind
-# (PGP_IMPACT, as step 23's HIGH tier) + rare. Where the gene has a MANE Select
-# or canonical transcript, a HIGH consequence only on another one (NMD,
-# retained intron, non-coding) does not count: VEP gives HIGH by consequence
-# alone, whatever the transcript.
-echo "  [a] rare_high: PASS + HIGH impact on the MANE Select, else canonical, else most severe transcript + ${FREQ_NAME:-no frequency filter}..."
+# Step 23 ranks MANE Select and HIGH or MODERATE MANE Plus Clinical
+# consequences together. The fallback is canonical, then any transcript.
+echo "  [a] rare_high: PASS + HIGH impact on the ranked transcript + ${FREQ_NAME:-no frequency filter}..."
 run_in --cpus 2 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c "bcftools view -i 'INFO/PGP_IMPACT=\"HIGH\" && ${RARE_FREQ}' ${RANKED} \
@@ -447,7 +443,7 @@ echo "  Total prioritized variants: ${PRIORITIZED_COUNT}"
 
 # Columns both TSVs end with: the frequency fields VEP wrote ('.' for a field
 # it did not), the frequency tier, the transcript set step 23 ranks on and
-# the MANE Select consequence ('.' when the record has no MANE transcript).
+# the ranked MANE consequence ('.' when the record has no MANE transcript).
 EXTRA_HEAD=$'MAX_AF\tgnomADe_AF\tgnomADg_AF\tFREQ_TIER\tTRANSCRIPT\tMANE_Consequence'
 EXTRA_FMT=""
 for f in MAX_AF gnomADe_AF gnomADg_AF; do
@@ -455,8 +451,8 @@ for f in MAX_AF gnomADe_AF gnomADg_AF; do
 done
 EXTRA_FMT+='\t%INFO/PGP_FREQ\t%INFO/PGP_TX\t%INFO/PGP_CSQ'
 # mane_col: the last column (PGP_CSQ) is the MANE consequence only when the
-# column before it says MANE.
-mane_col() { awk -F'\t' 'BEGIN {OFS = "\t"} $(NF - 1) != "MANE" {$NF = "."} {print}'; }
+# column before it identifies a MANE transcript.
+mane_col() { awk -F'\t' 'BEGIN {OFS = "\t"} $(NF - 1) != "MANE" && $(NF - 1) != "MANE_PLUS_CLINICAL" {$NF = "."} {print}'; }
 
 # ── Step 4: Compound heterozygote detection with slivar ───────────────
 echo ""
@@ -536,7 +532,7 @@ if [ "$COMPHET_RECORDS" -gt 0 ]; then
   COMPHET_GENES=$(echo "$COMPHET_STATS" | awk '{print $2}')
 
   # Export to TSV sorted by gene for human review, with the population
-  # frequency and the MANE Select consequence (EXTRA_COLS below).
+  # frequency and the ranked MANE consequence (EXTRA_COLS below).
   run_in --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools +split-vep \

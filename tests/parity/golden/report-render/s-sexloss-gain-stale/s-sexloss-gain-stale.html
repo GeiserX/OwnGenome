@@ -430,11 +430,11 @@
   <div class="card full-width">
     <h2>Clonal Haematopoiesis (CHIP)</h2>
     <p class="sec-meta">Step 49 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#chip">link to this section</a></p>
-    <p class="caveat">Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.</p>
+    <p class="caveat">Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. Changes at 35% VAF or more stay outside the CHIP count. Supported hotspots are listed separately for review because their origin is unresolved. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.</p>
     <div class="stat"><span class="label">CHIP calls</span><span class="value">1</span></div>
     <p>DNMT3A R882H: VAF 0.05 (3 of 60 reads), .</p>
     <p>This run does not record whether Mutect2 had gnomAD&#x27;s germline resource, a panel of normals and the contamination estimate: without them an inherited variant, a sequencing artefact or another person&#x27;s DNA can pass as a clone.</p>
-    <p>Read-support limit: at a VAF of about 10%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base and splice site (CDS plus 10 bp; median gene depth 33x). The caller and its filters can miss more, and a call at a VAF of 35% or more is set aside as likely inherited, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.</p>
+    <p>Read-support limit: at a VAF of about 10%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base and splice site (CDS plus 10 bp; median gene depth 33x). The caller and its filters can miss more, and a call at a VAF of 35% or more is outside the CHIP count, so below about 25x a clone near that VAF is counted less often still. No call here does not rule out CHIP.</p>
     <p>Share of each gene&#x27;s coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: DNMT3A 60%, TET2 90%, ASXL1 0%, JAK2 55%, TP53 40%, SRSF2 65%.</p>
     <p>No read-support limit for the whole gene (too shallow or not on the reference): ASXL1, SRSF2.</p>
     <p>1 other protein changes listed, not counted: chip/S_chip.tsv.</p>
@@ -729,7 +729,7 @@
     <div class="stat"><span class="label">ROH total</span><span class="value">37.5 MB</span></div>
     <div class="stat"><span class="label">ROH largest segment</span><span class="value">27.0 MB</span></div>
     <div class="stat"><span class="label">Segments</span><span class="value">3</span></div>
-    <div class="stat"><span class="label">Autosomal ROH &gt; 5 MB</span><span class="value">2</span></div>
+    <div class="stat"><span class="label">Autosomal ROH &gt;= 5 MB</span><span class="value">2</span></div>
     <p class="note">chr2:10000001-17000000  7.0MB</p>
     <p class="note">chr15:23000001-50000000  27.0MB</p>
     <p class="note">F_ROH: 0.0128 (34.0 MB in runs of 5 MB or more, over 22 covered autosomes); nearest: no band (partial or unverified chromosome scope)</p>

@@ -700,6 +700,8 @@ fn a_read_count_past_32_bits_skips_the_site() {
     assert_eq!(het("GT:AD", "0|1:5,15"), Some((20, 5.0)));
     assert_eq!(het("GT:AD", "1/1:5,15"), None);
     assert_eq!(het("GT:AD", "0/1:5"), None);
+    assert_eq!(het("GT:AD", "0/1:-5,25"), None);
+    assert_eq!(het("GT:AD", "0/1:25,-5"), None);
     assert_eq!(het("GT", "0/1"), None);
 }
 
@@ -1006,4 +1008,12 @@ fn a_small_depth_loss_stands_on_too_few_sites_to_rule_it_out() {
     let r = depth_against_af("wide", 0.15, 0.0, 150);
     assert!(r.num("mosaic_loss_af_high") >= 0.10, "{r:?}");
     assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+}
+
+#[test]
+fn het_accepts_omitted_trailing_format_fields() {
+    // Per VCF 4.2+, trailing missing FORMAT fields (e.g. PS) may be omitted.
+    assert!(super::het("GT:AD:GQ:PS", "0/1:15,15").is_some());
+    assert!(super::het("GT:AD:GQ:PS", "0/1:15,15:99").is_some());
+    assert!(super::het("GT:AD:GQ:PS", "0/1").is_none());
 }

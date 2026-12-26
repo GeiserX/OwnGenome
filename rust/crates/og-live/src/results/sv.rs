@@ -632,7 +632,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ],
             );
             out.lines = chip::lines(&sec, &text(val(summary.root(), "sample")))?;
-            out.attention = !calls.is_empty();
+            let high = chip::high_fraction_hotspots(&sec)?;
+            if !high.is_empty() {
+                out.fact("High-fraction hotspots for review", high.len().to_string());
+            }
+            out.attention = !calls.is_empty() || !high.is_empty();
             out.extra("widget", widgets::chip(array(d, "genes")?, calls));
         }
         "mosaic" => {
@@ -1042,6 +1046,24 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
         .ok()
         .flatten()
         .map_or(Value::Null, |line| s(&line));
+    for c in rows(val(data(summary, "chip"), "high_fraction_hotspots")) {
+        add_row(found, "chip", Level::Review, || {
+            object_row(c)?;
+            let gene = val(c, "gene");
+            let change = val(c, "protein_change");
+            Ok(Some(Finding::new(
+                Level::Review,
+                "chip",
+                &["high_fraction_hotspot", &text_or_null(gene), &text_or_null(change)],
+                format!("High-fraction hotspot in {} for review",text(gene)),
+                format!("{} {} was detected in the sampled DNA, origin unresolved (inherited vs acquired blood clone). This finding is outside the CHIP count. Review it with a clinician.",text(gene),text(change)),
+            ).gene(gene)
+                .evidence("VAF", val(c, "vaf"))
+                .evidence("Reads", &s(&format!("{} of {}",text(val(c,"alt_reads")),text(val(c,"depth")))))
+                .evidence("FILTER", val(c,"filter"))
+                .evidence("Mutect2 filters", &filters)))
+        });
+    }
     for c in rows(val(data(summary, "chip"), "calls")) {
         add_row(found, "chip", Level::Review, || {
             object_row(c)?;
@@ -1059,9 +1081,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .parse::<f64>()
                 .is_ok_and(|d| d.is_finite() && d >= 1.0);
             let origin = if note.contains(CHIP_GERMLINE_FIT) {
-                "Its read counts also fit an inherited variant. A test of another tissue or of a parent tells them apart."
+                "Its read counts also fit an inherited variant. A parent without the variant does not settle its origin because a constitutional variant can arise de novo. A clinician can arrange testing of a suitable non-blood tissue."
             } else if tested && note.starts_with(CHIP_NOTE_LABEL) {
-                "Its allele fraction is below what an inherited heterozygous variant gives, so it is more likely acquired. Confirmation still needs a clinical test."
+                "Its allele fraction is low for an inherited heterozygous variant. The fraction alone cannot establish origin. Confirmation still needs a clinical test."
             } else {
                 "An inherited variant and an acquired clone can produce similar read counts."
             };
@@ -1487,6 +1509,39 @@ mod tests {
     }
 
     #[test]
+    fn high_fraction_hotspot_is_visible_without_a_chip_call() {
+        let summary = parse(
+            r#""chip":{"state":"ok","data":{
+            "calls":[],"genes":[],"other":0,"median_depth":40,"median_limit":0.1,
+            "high_fraction_hotspots":[{"gene":"JAK2","protein_change":"V617F",
+              "vaf":"0.500","alt_reads":"20","depth":"40","filter":"PASS",
+              "note":"V617F, origin unresolved"}]}}"#,
+        );
+        let shown = card("chip", &summary).unwrap();
+        let lines = shown.lines.join("\n");
+        assert!(
+            shown.attention && !lines.contains("No CHIP call."),
+            "{lines}"
+        );
+        for term in [
+            "JAK2",
+            "V617F",
+            "0.500",
+            "20 of 40",
+            "PASS",
+            "origin unresolved",
+            "outside the CHIP count",
+        ] {
+            assert!(lines.contains(term), "{term}: {lines}");
+        }
+        let found = findings_of(&summary);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].title.contains("JAK2") && !found[0].title.contains("Possible CHIP"));
+        assert!(found[0].text.contains("origin unresolved"));
+        assert!(evidence_of(&found[0]).join(" ").contains("PASS"));
+    }
+
+    #[test]
     fn possible_chip_keeps_the_inherited_variant_evidence() {
         let summary = parse(
             r#""chip":{"state":"ok","data":{"calls":[
@@ -1573,7 +1628,9 @@ mod tests {
             "possible clonal haematopoiesis (not a diagnosis): hotspot R882",
         ));
         assert!(
-            low[0].text.contains("more likely acquired"),
+            low[0]
+                .text
+                .contains("fraction alone cannot establish origin"),
             "{}",
             low[0].text
         );
@@ -1589,6 +1646,12 @@ mod tests {
             "possible clonal haematopoiesis (not a diagnosis): hotspot R882; 13 of 40 reads also fit an inherited heterozygous variant",
         ));
         assert!(fits[0].text.contains("also fit an inherited variant"));
+        assert!(!fits[0].text.contains("tells them apart"));
+        assert!(
+            fits[0]
+                .text
+                .contains("A parent without the variant does not settle")
+        );
         assert!(!fits[0].text.contains("more likely acquired"));
         // A note from before the fit test says nothing either way.
         let old = findings_of(&call("4", "80", "hotspot R882"));
