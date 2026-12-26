@@ -111,14 +111,18 @@ process ARCHAIC_IBDMIX {
     }
     # Longest-processing-time first (largest chromosome file first) shortens
     # the parallel tail; each chromosome writes its own output files.
-    files=()
-    while IFS= read -r f; do
-        [ -n "\$f" ] && files+=("\$f")
-    done < <(
+    # The list does not come from a process substitution: from bash 5.3 on, the
+    # `wait -n` below would also return for that one, and the task would end
+    # before its last chromosome.
+    order=\$(
         for f in ${gt}/chr*.gt.gz; do
             printf '%s\\t%s\\n' "\$(wc -c < "\$f")" "\$f"
         done | LC_ALL=C sort -k1,1nr -k2,2 | cut -f2-
     )
+    files=()
+    while IFS= read -r f; do
+        [ -n "\$f" ] && files+=("\$f")
+    done <<< "\$order"
     n=0
     for f in "\${files[@]}"; do
         one "\$f" &
