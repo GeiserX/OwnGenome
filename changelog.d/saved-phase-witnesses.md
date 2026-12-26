@@ -1,0 +1,1 @@
+- If you have a saved summary from an earlier run, run `og summary collect` again. Older evidence for variants on opposite copies, on both copies or on a single X chromosome needs review until the calls pass the current quality checks.

@@ -2142,7 +2142,7 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
             .map(|key| {
                 format!(
                     r#"{{"gene":"HBB","variant":"{key}","genotype":"het",
-                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                     keys[0], keys[1]
                 )
             })
@@ -2211,7 +2211,7 @@ fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
         .map(|key| {
             format!(
                 r#"{{"gene":"HBB","variant":"{key}","genotype":"het",
-                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                 keys[0], keys[1]
             )
         })
@@ -2269,7 +2269,7 @@ fn proven_gjb2_trans_keeps_equivalent_dfnb1a_names() {
             .map(|key| {
                 format!(
                     r#"{{"gene":"GJB2","variant":"{key}","genotype":"het",
-                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                     keys[0], keys[1]
                 )
             })
@@ -2330,7 +2330,7 @@ fn equivalent_first_alleles_do_not_hide_a_distinct_witness_endpoint() {
             .map(|(index, left, right)| {
                 format!(
                     r#"{{"gene":"CFTR","variant":"{}","genotype":"het",
-                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                     keys[index], keys[left], keys[right]
                 )
             })
@@ -2381,7 +2381,7 @@ fn each_proven_trans_pair_uses_the_surviving_facts_for_its_gene() {
         .map(|(index, partner)| {
             format!(
                 r#"{{"gene":"CFTR","variant":"{}","genotype":"het",
-                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                 keys[index], keys[0], keys[partner]
             )
         })
@@ -2448,7 +2448,7 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
         format!("chr7:{pos} {r}>{a}")
     });
     let trans = format!(
-        r#","clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}"#,
+        r#","clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}"#,
         keys[0], keys[1]
     );
     let unphased = format!(
@@ -2563,7 +2563,7 @@ fn acmg_condition_aliases_keep_carrier_facts_and_verified_trans() {
         .map(|key| {
             format!(
                 r#"{{"gene":"ATP7B","variant":"{key}","genotype":"het","inheritance":"AR",
-                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                 keys[0], keys[1]
             )
         })
@@ -5279,7 +5279,7 @@ fn a_trans_pair_in_a_paralog_gene_keeps_the_wrong_copy_warning() {
         .map(|key| {
             format!(
                 r#"{{"gene":"GBA1","variant":"{key}","genotype":"het",
-                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                 keys[0], keys[1]
             )
         })
@@ -8864,7 +8864,7 @@ fn a_proven_pair_of_a_recessive_acmg_gene_stays_one_fact() {
         .map(|key| {
             format!(
                 r#"{{"gene":"MUTYH","variant":"{key}","genotype":"het","inheritance":"AR","dominant":"AD",
-                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
                 keys[0], keys[1]
             )
         })

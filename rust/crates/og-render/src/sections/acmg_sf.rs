@@ -1091,15 +1091,15 @@ mod tests {
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":5,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"unphased","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
-                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"hemi","witness":["chrX:153750000 C>T"]}},
-                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"hom","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"hom","witness":["chr1:101 GCCAT>ACCATGGG"]}},
-                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":7,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
+                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","clinical_assessment":{"version":5,"outcome":"hemi","witness":["chrX:153750000 C>T"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"hom","significance":"Pathogenic","clinical_assessment":{"version":5,"outcome":"hom","witness":["chr1:101 GCCAT>ACCATGGG"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":8,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":6,"outcome":"unphased","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
                 {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":4,"outcome":"unphased","witness":["chr17:43057100 C>T","chr17:43057120 A>G"]}},
                 {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","rule":"All hemi, homozygous or two het. P and/or LP","clinical_assessment":{"version":3,"outcome":"hemi","witness":["chrX:153750000 C>T"]}},
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"hom","significance":"Pathogenic","rule":"P and LP (2 variants)","clinical_assessment":{"version":3,"outcome":"hom","witness":["chr1:101 GCCAT>ACCATGGG"]}},
-                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"hom","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":4,"outcome":"hom","witness":["chr17:43057120 A>G"]}},
-                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","rule":"All hemi, homozygous or two het. P and/or LP","clinical_assessment":{"version":4,"outcome":"hemi","witness":[]}}
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"hom","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":5,"outcome":"hom","witness":["chr17:43057120 A>G"]}},
+                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","rule":"All hemi, homozygous or two het. P and/or LP","clinical_assessment":{"version":5,"outcome":"hemi","witness":[]}}
             ]}"#,
         ).unwrap();
         let sf = D::new(&sf, "test");

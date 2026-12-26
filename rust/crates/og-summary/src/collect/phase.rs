@@ -15,9 +15,12 @@ pub const HEMI: &str = "one changed copy on the only X chromosome";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
-const VERSION: i128 = 4;
+const UNCLEAR_VERSION: i128 = 4;
+// Definitive calls require the current genotype quality checks. Older
+// witnesses cannot show that the calls passed them.
+const DOSAGE_VERSION: i128 = 5;
 const INDEPENDENT_PAIR_VERSION: i128 = 6;
-const READ_BACKED_INDEPENDENT_PAIR_VERSION: i128 = 7;
+const READ_BACKED_INDEPENDENT_PAIR_VERSION: i128 = 8;
 
 fn pair_outcome(outcome: &str) -> bool {
     matches!(outcome, "trans" | "unphased")
@@ -27,7 +30,8 @@ fn assessment_version(outcome: &str) -> i128 {
     match outcome {
         "trans" => READ_BACKED_INDEPENDENT_PAIR_VERSION,
         "unphased" => INDEPENDENT_PAIR_VERSION,
-        _ => VERSION,
+        "hom" | "hemi" => DOSAGE_VERSION,
+        _ => UNCLEAR_VERSION,
     }
 }
 // Indexed evidence distinguishes a haploid ALT from a diploid heterozygote.
@@ -1404,28 +1408,35 @@ mod tests {
             }
         }
         let keys = r#"["chr1:100 C>T", "chr1:200 A>G"]"#;
-        for (outcome, meaning) in [("unphased", UNPHASED), ("trans", TWO)] {
-            let pair = saved(assessment_version(outcome), outcome, keys, "het");
+        for (outcome, current, meaning) in [("unphased", 6, UNPHASED), ("trans", 8, TWO)] {
+            let pair = saved(current, outcome, keys, "het");
             assert_eq!(
                 interpretation(&pair),
                 Some((meaning, vec!["chr1:100 C>T", "chr1:200 A>G"]))
             );
             assert!(!saved_pair_needs_review(&pair));
-            for version in 4..assessment_version(outcome) {
+            for version in 4..current {
                 let old_pair = saved(version, outcome, keys, "het");
                 assert_eq!(interpretation(&old_pair), Some((UNCLEAR, Vec::new())));
                 assert!(saved_pair_needs_review(&old_pair));
             }
         }
-        let old_hom = saved(4, "hom", r#"["chr1:100 C>T"]"#, "hom");
-        assert_eq!(interpretation(&old_hom), Some((TWO, vec!["chr1:100 C>T"])));
-        assert!(!saved_pair_needs_review(&old_hom));
-        let old_hemi = loads(r#"{"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","clinical_assessment":{"version":4,"outcome":"hemi","witness":["chrX:153750000 C>T"]}}"#).unwrap();
-        assert_eq!(
-            interpretation(&old_hemi),
-            Some((HEMI, vec!["chrX:153750000 C>T"]))
-        );
-        assert!(!saved_pair_needs_review(&old_hemi));
+        for (outcome, variant, meaning) in [
+            ("hom", "chr1:100 C>T", TWO),
+            ("hemi", "chrX:153750000 C>T", HEMI),
+        ] {
+            let dosage = |version: i128| {
+                let row = format!(
+                    r#"{{"variant":"{variant}","genotype":"{outcome}",
+                    "clinical_assessment":{{"version":{version},"outcome":"{outcome}","witness":["{variant}"]}}}}"#
+                );
+                loads(&row).unwrap()
+            };
+            assert_eq!(interpretation(&dosage(4)), Some((UNCLEAR, Vec::new())));
+            assert!(saved_dosage_needs_review(&dosage(4)));
+            assert_eq!(interpretation(&dosage(5)), Some((meaning, vec![variant])));
+            assert!(!saved_dosage_needs_review(&dosage(5)));
+        }
         let old = loads(r#"{"variant":"chr1:100 C>T","pair":"possible two hits"}"#).unwrap();
         assert_eq!(interpretation(&old), Some((UNCLEAR, Vec::new())));
         let old_reason = loads(
@@ -1511,7 +1522,7 @@ mod tests {
         // for a witness off X.
         let saved = |gene: &str, variant: &str| {
             pycompat::json::loads(&format!(
-                r#"{{"gene":"{gene}","variant":"{variant}","genotype":"hemi","clinical_assessment":{{"version":4,"outcome":"hemi","witness":["{variant}"]}}}}"#
+                r#"{{"gene":"{gene}","variant":"{variant}","genotype":"hemi","clinical_assessment":{{"version":5,"outcome":"hemi","witness":["{variant}"]}}}}"#
             ))
             .unwrap()
         };
