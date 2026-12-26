@@ -451,12 +451,79 @@ fn opted_out_members(d: &Path, people: &People) -> HashSet<String> {
         .collect()
 }
 
-fn couple_rows(d: &Path, base: &str, hide: bool) -> Result<Vec<Row>, Unreadable> {
-    let mut rows = read_tsv(&d.join(format!("{base}.tsv")))?;
+const COUPLE_REQUIRED: [&str; 9] = [
+    "gene",
+    "condition",
+    "result",
+    "offspring_risk",
+    "partner_a",
+    "findings_a",
+    "partner_b",
+    "findings_b",
+    "explanation",
+];
+
+/// Reads and validates `couple_<a>_<b>.tsv` for the pair `(a, b)`.
+/// Returns `Ok(None)` when the TSV is absent, outside the folder, lacks
+/// required columns, or contains rows whose partners/results do not match
+/// `(a, b)` consistently. Returns `Ok(Some(rows))` only for a valid table.
+fn couple_table(
+    d: &Path,
+    a: &str,
+    b: &str,
+    base: &str,
+    hide: bool,
+) -> Result<Option<Vec<Row>>, Unreadable> {
+    let path = d.join(format!("{base}.tsv"));
+    if !is_file(&path) || !inside(&path, d) {
+        return Ok(None);
+    }
+    let f = fs::File::open(&path).map_err(|e| Unreadable::of(&e))?;
+    let mut lines = Lines::new(BufReader::new(f), Utf8::Replace);
+    let mut line = String::new();
+    if !lines.read_line(&mut line).map_err(|e| Unreadable::of(&e))? {
+        return Ok(None);
+    }
+    let head: Vec<String> = line
+        .trim_end_matches(['\r', '\n'])
+        .trim_start_matches('#')
+        .split('\t')
+        .map(str::to_owned)
+        .collect();
+    if COUPLE_REQUIRED.iter().any(|k| !head.iter().any(|h| h == k)) {
+        return Ok(None);
+    }
+    let mut rows = Vec::new();
+    let mut first_pair: Option<(String, String)> = None;
+    while lines.read_line(&mut line).map_err(|e| Unreadable::of(&e))? {
+        let l = line.trim_end_matches(['\r', '\n']);
+        if pycompat::text::strip(l, None).is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let vals: Vec<&str> = l.split('\t').collect();
+        let mut r = Row::new();
+        for (i, h) in head.iter().enumerate() {
+            r.insert(h.clone(), vals.get(i).copied().unwrap_or("").to_owned());
+        }
+        let pa = cell(&r, "partner_a").unwrap_or("");
+        let pb = cell(&r, "partner_b").unwrap_or("");
+        let res = cell(&r, "result").unwrap_or("");
+        let matches_slot = a != b && ((pa == a && pb == b) || (pa == b && pb == a));
+        let valid_res = matches!(res, "shared" | "x_linked" | "one_partner");
+        if !matches_slot || !valid_res {
+            return Ok(None);
+        }
+        match &first_pair {
+            None => first_pair = Some((pa.to_owned(), pb.to_owned())),
+            Some((fa, fb)) if fa != pa || fb != pb => return Ok(None),
+            _ => {}
+        }
+        rows.push(r);
+    }
     if hide {
         rows.retain(|row| !cell(row, "gene").is_some_and(og_summary::secondary_findings::hides));
     }
-    Ok(rows)
+    Ok(Some(rows))
 }
 
 fn people_rows(people: &People) -> Vec<Value> {
@@ -725,11 +792,19 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
     for (a, b, base) in couple_names(&people) {
         // after a refusal the samples may be swapped: no couple screen is shown
         let held = verdict.check == Check::Refused;
-        let rows = if held {
-            Vec::new()
+        let table = if held {
+            None
         } else {
-            couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?
+            couple_table(
+                d,
+                &a,
+                &b,
+                &base,
+                opted_out.contains(&a) || opted_out.contains(&b),
+            )?
         };
+        let screened = !held && table.is_some();
+        let rows = table.unwrap_or_default();
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
         couples.push(obj([
@@ -737,13 +812,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ("b", s(&b)),
             ("report", link(&md)),
             ("table", link(&format!("{base}.tsv"))),
-            (
-                "screened",
-                Value::Bool(
-                    !held
-                        && (!rows.is_empty() || (is_file(&d.join(&md)) && inside(&d.join(&md), d))),
-                ),
-            ),
+            ("screened", Value::Bool(screened)),
             ("held", Value::Bool(held)),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
@@ -886,7 +955,14 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
         if verdict.check == Check::Refused {
             break;
         }
-        let mut rs = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
+        let mut rs = couple_table(
+            d,
+            &a,
+            &b,
+            &base,
+            opted_out.contains(&a) || opted_out.contains(&b),
+        )?
+        .unwrap_or_default();
         rs.sort_by_key(|r| match cell(r, "result") {
             Some("shared") => 0,
             Some("x_linked") => 1,
@@ -1163,10 +1239,13 @@ fn trio_status(
                     format!("both parents are sequenced; {n} of the child's variants compared"),
                 ),
                 None => line(
-                    Some(true),
-                    "both parents are sequenced; how many sites were compared is not recorded \
-                     (no count in trio_sites.tsv)"
-                        .into(),
+                    None,
+                    if sites == "here" {
+                        "both parents are sequenced, but trio_sites.tsv has no valid site count for this child"
+                    } else {
+                        "both parents are sequenced; how many sites were compared is not recorded (no count in trio_sites.tsv)"
+                    }
+                    .into(),
                 ),
             }
         } else {

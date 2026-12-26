@@ -81,8 +81,8 @@
   Clinical variants: 6
   Secondary-findings genes (ACMG SF v3.3, 84 genes): 0 ClinVar P/LP, 1 findings need review, 1 rare HIGH-impact predictions for review (listed apart: 1 weak call(s), 1 with neither genotype quality nor read depth), 6 listed separately for review
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; reads not checked for spliced cDNA; ACMG lists BRCA1 for hereditary breast and ovarian cancer; result unclear; confirm with clinical testing
-    MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis
-    MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
+    MUTYH    chr1:45332000 G>A  het  VEP prediction for review: stop_gained; ACMG lists MUTYH for MUTYH-associated polyposis; T1 (MANE)
+    MSH2     chr2:47414000 A>AT  het  VEP prediction for review: frameshift_variant; ACMG lists MSH2 for Lynch syndrome; T2 (CANONICAL); weak call (alt reads 0.07 of the depth on a heterozygote): check the reads
     the AnnotSV table could not be read: AnnotSV produced no classification table
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     HFE chr6:26092913 G>A unknown (ClinVar): not reported, result unclear; confirm with clinical testing
@@ -241,7 +241,7 @@
   No CHIP gene has the depth to find a clone: no result either way.
   Too shallow or not on the reference: DNMT3A.
   0 other protein changes listed, not counted: chip/S_chip.tsv.
-  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
+  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. Changes at 35% VAF or more stay outside the CHIP count. Supported hotspots are listed separately for review because their origin is unresolved. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
 
 ## Mosaic Chromosomal Alterations (MoChA, step 51)
 ---
