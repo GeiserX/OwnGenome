@@ -106,7 +106,11 @@ fn open_below(top: &Path, rel: &Path) -> io::Result<File> {
     // has a flag for that.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let through = OFlags::PATH;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    // macOS: O_EXEC, which with O_DIRECTORY is O_SEARCH. rustix has no name
+    // for it.
+    #[cfg(target_vendor = "apple")]
+    let through = OFlags::from_bits_retain(0x4000_0000);
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
     let through = OFlags::RDONLY;
     let folder = through | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let file = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -209,6 +213,32 @@ mod tests {
         assert!(open("root", &[&root]).is_err());
         let e = open("root/run/none", &[&root]).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// A folder that can be entered and not listed (mode 0111) is no
+    /// obstacle, as the root and on the way.
+    #[test]
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    fn a_folder_that_cannot_be_listed_is_gone_through() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tree();
+        let (root, run) = (d.join("root"), d.join("root/run"));
+        let mode = |m| {
+            for dir in [&run, &root] {
+                fs::set_permissions(dir, fs::Permissions::from_mode(m)).unwrap();
+            }
+        };
+        mode(0o111);
+        let got = text(open_within(&run.join("in/f"), &[&root, &run]));
+        let link = symlink("f", d.join("root/run/in/near"))
+            .and_then(|()| text(open_within(&run.join("in/near"), &[&run])));
+        // The folders are listed again before the check, so that they can be
+        // removed when it fails.
+        for dir in [&root, &run] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(got.unwrap(), "in");
+        assert_eq!(link.unwrap(), "in");
     }
 
     /// What a swap between the resolving and the open leaves behind: a link
