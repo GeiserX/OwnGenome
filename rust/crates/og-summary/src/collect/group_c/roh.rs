@@ -224,17 +224,30 @@ pub fn section(c: &Ctx<'_>) -> Out {
         {
             assessed[i] = true;
         }
-        if c.len() < 6 || c[0] != "RG" {
+        if c.is_empty() || c[0] != "RG" {
             continue;
+        }
+        if c.len() < 6 {
+            return Err(format!(
+                "{} has a short RG row ({} columns, need at least 6)",
+                crate::basename(&p.path),
+                c.len()
+            ));
         }
         let (Ok(start), Ok(end), Ok(mut length)) = (
             crate::int(c[3]),
             crate::int(c[4]),
             pycompat::num::parse_float(c[5]),
         ) else {
-            continue;
+            return Err(format!(
+                "{} has a nonnumeric RG row: start {:?}, end {:?}, length {:?}",
+                crate::basename(&p.path),
+                c[3],
+                c[4],
+                c[5]
+            ));
         };
-        if !length.is_finite() {
+        if !length.is_finite() || length < 0.0 {
             return Err(format!(
                 "{} has a run of length {}",
                 crate::basename(&p.path),
@@ -394,8 +407,15 @@ pub fn summary_rows(roh: &str) -> Result<String, String> {
     for line in lines(roh)? {
         // awk's fields: runs of blanks, leading ones dropped.
         let f: Vec<&str> = line.split([' ', '\t']).filter(|x| !x.is_empty()).collect();
-        if f.len() < 3 || f[0] != "RG" {
+        if f.is_empty() || f[0] != "RG" {
             continue;
+        }
+        if f.len() < 6 {
+            return Err(format!(
+                "{} has a short RG row ({} columns, need at least 6)",
+                crate::basename(roh),
+                f.len()
+            ));
         }
         if let Some(e) = unnamed_autosome(roh, f[2]) {
             return Err(e);
@@ -404,7 +424,27 @@ pub fn summary_rows(roh: &str) -> Result<String, String> {
             continue;
         }
         let get = |i: usize| f.get(i).copied().unwrap_or("");
-        let (start, end, len) = (awk_num(get(3)), awk_num(get(4)), awk_num(get(5)));
+        let (Ok(start_i), Ok(end_i), Ok(len)) = (
+            crate::int(get(3)),
+            crate::int(get(4)),
+            pycompat::num::parse_float(get(5)),
+        ) else {
+            return Err(format!(
+                "{} has a nonnumeric RG row: start {:?}, end {:?}, length {:?}",
+                crate::basename(roh),
+                get(3),
+                get(4),
+                get(5)
+            ));
+        };
+        if !len.is_finite() || len < 0.0 {
+            return Err(format!(
+                "{} has a run of length {}",
+                crate::basename(roh),
+                get(5)
+            ));
+        }
+        let (start, end) = (start_i as f64, end_i as f64);
         let mut m = 0.0;
         for (c, a, b) in MASKED_BANDS {
             if c == f[2] {

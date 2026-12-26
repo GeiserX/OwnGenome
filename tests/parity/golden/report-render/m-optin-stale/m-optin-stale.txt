@@ -79,7 +79,7 @@
   Read-support limit: in the median CHIP gene, a clone of VAF about 14% or more shows at least 3 reads with the change 8 times in 10, averaged over the gene's coding bases and splice sites (CDS plus 10 bp), each at its own depth (median gene depth 30x); the caller and its filters find fewer. CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
   Too shallow or not on the reference: JAK2, TP53.
   2 other protein changes listed, not counted: chip/S_chip.tsv.
-  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. One at a VAF of 35% or more is left out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
+  Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), found by Mutect2 without a matched normal; many changes the large CHIP studies count are left out. Changes at 35% VAF or more stay outside the CHIP count. Supported hotspots are listed separately for review because their origin is unresolved. This reads the DNA as blood DNA: saliva or cheek-swab DNA holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. In population studies CHIP also went with a higher risk of coronary heart disease (Jaiswal et al. 2017); a clinician can review the usual heart risk factors. This screen does not measure that risk. docs/49-chip.md says how to read it.
 
 ## Mosaic loss of chromosome Y or X
 ---
@@ -129,7 +129,7 @@
 ---
   [STALE: why <roh>]
   Segments: 3  Total: 37.5 MB  Largest: 27 MB
-  Autosomal ROH > 5MB: 2
+  Autosomal ROH >= 5 MB: 2
     chr2:10000001-17000000  7.0MB
     chr15:23000001-50000000  27.0MB (1.5 MB in a band left out)
   F_ROH: 0.0128 (34.0 MB in runs of 5 MB or more); nearest: first cousins

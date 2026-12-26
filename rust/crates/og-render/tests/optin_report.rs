@@ -142,6 +142,27 @@ fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     assert!(frame_of(&page, "chip").contains("<h2>Clonal Haematopoiesis (CHIP)</h2>"));
 }
 
+#[test]
+fn high_fraction_codon_hotspot_qualifies_the_negative_result_in_both_reports() {
+    let data = r#"{"calls": [], "other": 0, "median_depth": 39.0, "median_limit": 0.11,
+        "high_fraction_hotspots": [{"gene":"DNMT3A","protein_change":"R882H",
+        "vaf":"0.480","alt_reads":"19","depth":"39","filter":"PASS",
+        "note":"hotspot R882, origin unresolved"}], "not_covered":[]}"#;
+    let (txt, page) = both(&chip_summary(data));
+    for report in [txt.as_str(), frame_of(&page, "chip")] {
+        assert!(!report.contains("No CHIP call."), "{report}");
+        for term in [
+            "outside the CHIP count",
+            "DNMT3A R882H: VAF 0.480",
+            "19 of 39 reads",
+            "FILTER PASS",
+            "origin unresolved",
+        ] {
+            assert!(report.contains(term), "{term}: {report}");
+        }
+    }
+}
+
 /// A call with no gene-wide limit: before, the line under the call said
 /// "no result either way", as if the run had found nothing to read.
 #[test]
@@ -175,7 +196,7 @@ fn a_chip_call_says_which_filters_mutect2_ran_without() {
     let s = parse(&chip_summary(&with(r#""filters": "none", "#)));
     let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
     for want in [
-        "Mutect2 ran without gnomAD's germline resource (an inherited variant is told apart by its VAF alone); without a panel of normals",
+        "Mutect2 ran without gnomAD's germline resource (an inherited variant can pass as a clone); without a panel of normals",
         "; without the contamination estimate (another person's DNA in the sample can pass as a small clone). scripts/setup.sh --somatic-data installs them.",
     ] {
         assert!(lines.contains(want), "{want} not in {lines}");

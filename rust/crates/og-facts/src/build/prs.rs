@@ -31,16 +31,18 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
         // value.
         let evaluated: Vec<Value> = list(row, &["evaluated_in"]).to_vec();
         let effect_shown = evaluated.iter().any(|e| e == &s(group));
-        let matched = match (number(get(row, &["matched"])), number(get(row, &["total"]))) {
-            (Some(m), Some(t)) if t > 0.0 => Some((m / t * 1000.0).round() / 10.0),
+        let raw_matched = match (number(get(row, &["matched"])), number(get(row, &["total"]))) {
+            (Some(m), Some(t)) if t > 0.0 => Some(m / t * 100.0),
             _ => None,
         };
-        let conf = if matched.is_some_and(|m| m >= 90.0) && effect_shown && !low_match && !old_match
-        {
-            "medium"
-        } else {
-            "low"
-        };
+        let matched = raw_matched.map(|p| (p * 10.0).round() / 10.0);
+        // Test >= 90.0 before rounding so 89.96% is never promoted to medium.
+        let conf =
+            if raw_matched.is_some_and(|m| m >= 90.0) && effect_shown && !low_match && !old_match {
+                "medium"
+            } else {
+                "low"
+            };
         let mut basis = format!(
             "matched {} of the score's variants; {group}: a published OR/HR for this group is {}",
             matched.map_or("an unknown share".to_owned(), |m| format!("{m}%")),
@@ -98,7 +100,14 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             limitations.push(s(&clean_text(&text)));
         }
         let adult = condition.to_lowercase().contains("alzheimer");
-        let pct_text = pycompat::fmt::repr(pct);
+        // Match og-render/src/sections/prs.rs: whole integer 1..=99, >99 above 99, <1 below 1.
+        let pct_text = if pct > 99.0 {
+            ">99".to_owned()
+        } else if pct < 1.0 {
+            "<1".to_owned()
+        } else {
+            format!("{}", pct.round() as i64)
+        };
         let mut fact = obj([
             ("id", s(&fact_id("prs", "", pgs))),
             ("category", s("prs")),
@@ -137,5 +146,66 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
         );
         put(&mut fact, "origin", origin(summary, "prs", "25"));
         ctx.push(fact);
+    }
+}
+
+/// Explanation when step 25 ran (`state == "ok"`) but no score had an exported
+/// percentile (e.g. all percentiles withheld on variants-only VCFs or below overlap).
+fn withheld_prs_note(prs: &Value) -> String {
+    let withheld_reason = list(prs, &["scores"])
+        .iter()
+        .filter_map(|row| text(row, &["percentile_note"]))
+        .find(|n| !n.is_empty());
+    match withheld_reason {
+        Some(why) => {
+            format!("polygenic scores (step 25) ran, but no percentile was exported ({why})")
+        }
+        None => "polygenic scores (step 25) ran, but no score produced a percentile".to_owned(),
+    }
+}
+
+/// Panel-scoped `not_assessed` coverage row for PRS when step 25 ran with all
+/// percentiles withheld.
+pub(super) fn prs_not_assessed_coverage(summary: &Value, facts_emitted: usize) -> Option<Value> {
+    let prs = section(summary, "prs")?;
+    if facts_emitted > 0 {
+        return None;
+    }
+    Some(obj([
+        ("scope", s("panel")),
+        ("id", s("prs")),
+        ("panel", s("other")),
+        ("state", s("not_assessed")),
+        ("reason", s("other")),
+        ("note", s(&withheld_prs_note(prs))),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prs_not_assessed_coverage_reads_percentile_note_as_panel_not_assessed() {
+        let summary = pycompat::json::loads(
+            r#"{"sections":{"prs":{"state":"ok","source":"prs/S_prs_summary.tsv","data":{"scores":[
+                {"pgs_id":"PGS000018","condition":"Coronary artery disease","percentile":"NA",
+                 "group":"EUR","matched":"9500","total":"10000","evaluated_in":["EUR"],
+                 "percentile_note":"percentile withheld: genotypes list variants only"}
+            ]}}}}"#,
+        )
+        .unwrap();
+        let row = prs_not_assessed_coverage(&summary, 0).expect("panel coverage row");
+        assert_eq!(text(&row, &["scope"]), Some("panel"));
+        assert_eq!(text(&row, &["id"]), Some("prs"));
+        assert_eq!(text(&row, &["panel"]), Some("other"));
+        assert_eq!(text(&row, &["state"]), Some("not_assessed"));
+        assert_eq!(text(&row, &["reason"]), Some("other"));
+        let note = text(&row, &["note"]).unwrap();
+        assert!(
+            note.contains("percentile withheld: genotypes list variants only"),
+            "{note}"
+        );
+        assert!(prs_not_assessed_coverage(&summary, 1).is_none());
     }
 }

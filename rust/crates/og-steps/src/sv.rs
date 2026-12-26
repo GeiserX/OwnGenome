@@ -617,7 +617,10 @@ pub enum CnvExclusion {
     FemaleY,
 }
 
-/// The reference-gap limit used by both the CNVpytor summary and step 05.
+/// The reference-gap, masked-band (>50% overlap, matching ROH and N-gap rules)
+/// and female-chrY exclusion rule shared by the CNVpytor summary, step 05 and
+/// step 22 (`og sv survivor-prep`). Step 05 supplies fractional `pN` from step 18's
+/// table; `survivor-prep` supplies `pytorPN` from the VCF INFO field when present.
 pub fn cnvpytor_exclusion(
     chrom: &str,
     start: i128,
@@ -625,9 +628,11 @@ pub fn cnvpytor_exclusion(
     pn: Option<f64>,
     sex: Sex,
 ) -> Option<CnvExclusion> {
+    let len = end.saturating_sub(start).saturating_add(1).max(0);
+    let overlap = masked_overlap(chrom, start, end);
     if pn.is_some_and(|fraction| fraction >= 0.5) {
         Some(CnvExclusion::Gap)
-    } else if masked_overlap(chrom, start, end) > 0 {
+    } else if overlap > 0 && overlap.saturating_mul(2) > len {
         Some(CnvExclusion::MaskedBand)
     } else if sex == Sex::Female && is_y(chrom) {
         Some(CnvExclusion::FemaleY)
