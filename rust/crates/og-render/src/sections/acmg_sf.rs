@@ -82,6 +82,9 @@ const LAST_EXON: &str = "in the last exon: it may escape nonsense-mediated decay
 /// after `lead`; `""` for a rare record with a sound call.
 pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
     let mut marks = Vec::new();
+    if let Some(id) = x.opt("transcript_id")? {
+        marks.push(format!("{} ({})", id.text()?, x.s("transcript")?));
+    }
     if x.flag("frequency_unknown")? {
         // VEP has no frequency for an allele gnomAD lacks: such a record
         // can be very rare or private, or an artefact.
@@ -137,6 +140,27 @@ fn unclear_check_only(x: &D<'_>) -> Result<bool, Malformed> {
         .and_then(|a| a.get("outcome").ok().flatten())
         .is_some_and(|o| o.is("unclear"));
     Ok(one_variant && saved_unclear)
+}
+
+/// Kept beside each allele and separate from its classification, quality and
+/// count. Earlier summaries may have the gene but no read depths.
+pub fn origin_note(x: &D<'_>) -> Result<String, Malformed> {
+    if !x.flag("origin_unresolved")?
+        && !og_summary::collect::acmg::clonal_gene(&x.s_or("gene", "")?)
+    {
+        return Ok(String::new());
+    }
+    let reading = match (x.opt("allele_fraction")?, x.opt("fraction_source")?) {
+        (Some(fraction), Some(source)) if (0.0..=1.0).contains(&fraction.num()?) => format!(
+            "allele fraction {} ({})",
+            pycompat::fmt::percent(fraction.num()?, 1),
+            source.text()?
+        ),
+        _ => "allele fraction unavailable".to_owned(),
+    };
+    Ok(format!(
+        "; {reading}, origin unresolved (inherited vs acquired blood clone). Clinical confirmation may require a suitable non-blood sample."
+    ))
 }
 
 /// The severity, rule, rule condition, mechanism and two-hit notes of a
@@ -277,9 +301,14 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
     } else {
         "This genome may have a change there that counts. The evidence needs checking first."
     };
+    let caution = if og_summary::collect::acmg::clonal_gene(gene) {
+        " The origin of this finding is unresolved. An inherited change and an acquired blood clone can look alike in this sample. A clinical laboratory can advise on confirmation before assessing family risk."
+    } else {
+        ""
+    };
     format!(
         "{gene} is one of the genes doctors report even when nobody looked for it, because \
-         {health}. {found} This is a research result, not a diagnosis: a certified laboratory \
+         {health}. {found}{caution} This is a research result, not a diagnosis: a certified laboratory \
          confirms it before anyone acts on it."
     )
 }
@@ -360,11 +389,12 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "ClinVar {}{low}{}{}{}",
+                "ClinVar {}{low}{}{}{}{}",
                 x.at("significance")?.string()?,
                 unchecked_mark(&x)?,
                 condition(&x, listed().as_deref())?,
-                extra(&x, true, counted)?
+                extra(&x, true, counted)?,
+                origin_note(&x)?
             ),
         ));
     }
@@ -374,11 +404,12 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "VEP prediction for review: {}{}{}{}",
+                "VEP prediction for review: {}{}{}{}{}",
                 x.at("consequence")?.string()?,
                 listed_note(&x.s("gene")?, listed().as_deref()),
                 high_marks(&x, "; ")?,
-                extra(&x, false, false)?
+                extra(&x, false, false)?,
+                origin_note(&x)?
             ),
         ));
     }
@@ -479,11 +510,16 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 format!(" (data gaps, not evidence about this variant: {evidence})")
             };
             out.push(format!(
-                "{} {} {gt} ({}): not reported, {}{evidence}",
+                "{} {} {gt} ({}): not reported, {}{evidence}{}",
                 x.s("gene")?,
                 x.s("variant")?,
                 x.s("source")?,
-                reason
+                reason,
+                if x.s("source")? == "AnnotSV" {
+                    String::new()
+                } else {
+                    origin_note(&x)?
+                }
             ));
         }
     }
@@ -853,6 +889,75 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn tp53_opening_keeps_the_evidence_verdict_before_the_origin_caution() {
+        let review = lede("TP53", None, false);
+        let counted = lede("TP53", None, true);
+        assert!(review.contains("may have a change there that counts. The evidence needs checking first. The origin of this finding is unresolved."), "{review}");
+        assert!(
+            counted.contains("has a change there that the gene's reporting rule counts."),
+            "{counted}"
+        );
+        assert!(counted.contains("The origin of this finding is unresolved."));
+        assert!(!counted.contains("needs checking first"));
+    }
+
+    #[test]
+    fn high_impact_origin_is_independent_of_chip_and_a_negative_cpsr_result() {
+        for chip in [
+            "",
+            r#""chip":{"state":"ok","data":{"calls":[]}},"#,
+            r#""chip":{"state":"ok","data":{"calls":[{"gene":"TP53","vaf":"0.10"}]}},"#,
+        ] {
+            let s = Summary::parse(&format!(r#"{{"sections":{{
+                {chip}"cpsr":{{"state":"ok","data":{{"variants":[]}}}},
+                "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[],"high_impact":[
+                {{"gene":"TP53","genotype":"het","variant":"chr17:101 C>T","consequence":"stop_gained",
+                  "transcript":"MANE_PLUS_CLINICAL","transcript_id":"ENST2","origin_unresolved":true,
+                  "allele_fraction":0.5,"fraction_source":"FORMAT/AD"}}]}}}}}}
+            }}}}"#)).unwrap();
+            let card = selected(&s).unwrap().unwrap();
+            let evidence = &rows(&card, false).unwrap()[0].3;
+            for term in [
+                "50.0%",
+                "FORMAT/AD",
+                "origin unresolved",
+                "ENST2 (MANE_PLUS_CLINICAL)",
+            ] {
+                assert!(evidence.contains(term), "{evidence}");
+            }
+            assert_eq!(counted(&card).unwrap(), [false]);
+        }
+        assert!(lede("TP53", None, true).contains("origin of this finding is unresolved"));
+    }
+
+    #[test]
+    fn clonal_gene_origin_is_separate_from_variant_class_and_count() {
+        let value = loads(r#"{"high_impact":[],"clinvar_hits":[
+            {"gene":"TP53","variant":"chr17:100 G>T","genotype":"het","significance":"Pathogenic",
+             "origin_unresolved":true,"allele_fraction":0.225,"fraction_source":"FORMAT/AD"},
+            {"gene":"TP53","variant":"chr17:101 G>A","genotype":"het","significance":"Likely pathogenic"},
+            {"gene":"BRCA2","variant":"chr13:120 G>A","genotype":"het","significance":"Pathogenic"}
+        ]}"#).unwrap();
+        let card = D::new(&value, "test");
+        let shown = rows(&card, false).unwrap();
+        assert!(shown[0].3.starts_with("ClinVar Pathogenic"));
+        assert!(
+            shown[0].3.contains("22.5%") && shown[0].3.contains("FORMAT/AD"),
+            "{shown:?}"
+        );
+        assert!(
+            shown[0]
+                .3
+                .contains("origin unresolved (inherited vs acquired blood clone)")
+        );
+        assert!(
+            shown[1].3.contains("fraction unavailable") && shown[1].3.contains("origin unresolved")
+        );
+        assert!(!shown[2].3.contains("origin unresolved"));
+        assert_eq!(counted(&card).unwrap(), [true, true, true]);
+    }
 
     /// A counted ClinVar SNV in a one-variant gene keeps its ClinVar class
     /// first; the structural-variant files the collector could not read are
