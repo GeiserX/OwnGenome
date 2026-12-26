@@ -9651,8 +9651,8 @@ fn prs_confidence_tests_90_before_rounding_and_formats_percentile_like_render() 
     // 8996/10000 = 89.96% < 90% => must stay low, never promoted to medium by rounding to 90.0%!
     assert_eq!(st(f18, &["confidence", "level"]), "low", "{f18:?}");
     assert!(
-        st(f18, &["summary"]).contains(">99%"),
-        "99.97 must format as >99%: {:?}",
+        st(f18, &["summary"]).contains("in the top 1% of"),
+        "99.97 must read as in the top 1%: {:?}",
         st(f18, &["summary"])
     );
     assert!(
@@ -9664,8 +9664,8 @@ fn prs_confidence_tests_90_before_rounding_and_formats_percentile_like_render() 
     let f19 = by_id("PGS000019");
     assert_eq!(st(f19, &["confidence", "level"]), "medium");
     assert!(
-        st(f19, &["summary"]).contains("<1%"),
-        "0.4 must format as <1%: {:?}",
+        st(f19, &["summary"]).contains("in the lowest 1% of"),
+        "0.4 must read as in the lowest 1%: {:?}",
         st(f19, &["summary"])
     );
 

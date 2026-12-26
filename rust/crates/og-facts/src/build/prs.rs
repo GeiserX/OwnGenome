@@ -100,13 +100,18 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             limitations.push(s(&clean_text(&text)));
         }
         let adult = condition.to_lowercase().contains("alzheimer");
-        // Match og-render/src/sections/prs.rs: whole integer 1..=99, >99 above 99, <1 below 1.
-        let pct_text = if pct > 99.0 {
-            ">99".to_owned()
+        // The cells of og-render/src/sections/prs.rs: a whole number from 1 to
+        // 99. Its ">99" and "<1" are words here, because "higher than >99%" is
+        // not a sentence.
+        let rank = if pct > 99.0 {
+            format!("in the top 1% of the {group} reference group")
         } else if pct < 1.0 {
-            "<1".to_owned()
+            format!("in the lowest 1% of the {group} reference group")
         } else {
-            format!("{}", pct.round() as i64)
+            format!(
+                "higher than {}% of the {group} reference group",
+                pct.round() as i64
+            )
         };
         let mut fact = obj([
             ("id", s(&fact_id("prs", "", pgs))),
@@ -114,9 +119,7 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             ("value", value),
             (
                 "summary",
-                s(&clean_text(&format!(
-                    "{condition}: higher than {pct_text}% of the {group} reference group for this score."
-                ))),
+                s(&clean_text(&format!("{condition}: {rank} for this score."))),
             ),
             (
                 "evidence",
@@ -183,7 +186,11 @@ pub(super) fn prs_not_assessed_coverage(summary: &Value, facts_emitted: usize) -
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
+    use super::super::{Genome, SvCoverage};
     use super::*;
+    use crate::panels::Panels;
 
     #[test]
     fn prs_not_assessed_coverage_reads_percentile_note_as_panel_not_assessed() {
@@ -207,5 +214,59 @@ mod tests {
             "{note}"
         );
         assert!(prs_not_assessed_coverage(&summary, 1).is_none());
+    }
+
+    struct NoGenome;
+    impl Genome for NoGenome {
+        fn get(&mut self, chrom: &str, _: u64, _: u64) -> Result<Vec<u8>, String> {
+            Err(format!("no reference in this test: {chrom}"))
+        }
+    }
+
+    /// The fact of one EUR score with a published effect.
+    fn score_fact(percentile: &str, matched: &str, total: &str) -> Value {
+        let summary = pycompat::json::loads(&format!(
+            r#"{{"sections":{{"prs":{{"state":"ok","source":"prs/S_prs_summary.tsv","data":{{"scores":[
+                {{"pgs_id":"PGS000018","condition":"Coronary artery disease","percentile":"{percentile}",
+                 "group":"EUR","matched":"{matched}","total":"{total}","evaluated_in":["EUR"]}}
+            ]}}}}}}}}"#
+        ))
+        .unwrap();
+        let panels = Panels::default();
+        let mut genome = NoGenome;
+        let mut ctx = Ctx {
+            panels: &panels,
+            genome: &mut genome,
+            facts: Vec::new(),
+            structural: Vec::new(),
+            sv: SvCoverage::default(),
+            ids: HashSet::new(),
+            warnings: Vec::new(),
+            vcf_only: false,
+            left_out: Vec::new(),
+        };
+        prs_facts(&mut ctx, &summary);
+        assert_eq!(ctx.facts.len(), 1);
+        ctx.facts.remove(0)
+    }
+
+    #[test]
+    fn a_percentile_at_either_end_reads_as_a_sentence() {
+        for (percentile, rank) in [
+            ("99.6", "in the top 1% of the EUR reference group"),
+            ("99.01", "in the top 1% of the EUR reference group"),
+            ("99", "higher than 99% of the EUR reference group"),
+            ("88.4", "higher than 88% of the EUR reference group"),
+            ("1", "higher than 1% of the EUR reference group"),
+            ("0.99", "in the lowest 1% of the EUR reference group"),
+            ("0", "in the lowest 1% of the EUR reference group"),
+        ] {
+            let fact = score_fact(percentile, "9500", "10000");
+            assert_eq!(
+                text(&fact, &["summary"]),
+                Some(format!("Coronary artery disease: {rank} for this score.").as_str()),
+                "percentile {percentile}"
+            );
+        }
     }
 }

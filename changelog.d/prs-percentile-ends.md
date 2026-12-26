@@ -1,0 +1,1 @@
+- The facts file says "in the top 1% of the EUR reference group" for a polygenic score above the 99th percentile and "in the lowest 1%" for one below the 1st. The text was "higher than >99% of the EUR reference group".
