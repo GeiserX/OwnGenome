@@ -36,6 +36,9 @@
 #      without the STRchive file (the call of before this change), byte for
 #      byte, and leaves no catalog copy, so step 9b grades with Stranger's
 #      bundled GRCh38 catalog.
+#   5. The optional loci turned off (STR_EXTRA_LOCI=no) with a refetch that
+#      fails: the catalog that stays still has them, setup.sh says so, and
+#      step 09 names them. Without them neither says it.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -229,6 +232,7 @@ rm -f "${DIR}/${EH_FILE}"
 : > "$FAKE_DOCKER_LOG"
 FAKE_DOWNLOAD_DIR="$BAD" run_expect 1 setup-stale "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 kept setup-stale "$KEEPS"
+output_lacks setup-stale "optional loci"
 grep -qx stale "${DIR}/catalog.stamp" || fail "setup.sh changed the stamp of a catalog it did not replace"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-restore "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
 
@@ -259,6 +263,7 @@ eh_call() { grep -e '--variant-catalog' "$FAKE_DOCKER_LOG" | tail -n 1; }  # the
 run_expect 0 eh-strchive "${SCRIPTS}/09-expansion-hunter.sh" sample1 male
 output_has eh-strchive "Variant catalog: STRchive ${STRCHIVE_VERSION//./\\.}, "
 output_lacks eh-strchive "is an old repeat catalog"
+output_lacks eh-strchive "optional loci"
 output_has eh-strchive "Not graded \(no call from this count\): MUC1: the reference repeat is 3734 bases"
 docker_log_has "--variant-catalog /genome/reference/strchive-${STRCHIVE_VERSION//./\\.}/catalog\\.json " \
   "step 09 did not run ExpansionHunter on the STRchive catalog"
@@ -316,3 +321,17 @@ for extra in no yes; do
   done
   cmp "${CASE_WORK}/stamp-direct-$extra" "${CASE_WORK}/stamp-og-$extra"
 done
+
+# --- 5. the optional loci turned off, and the new catalog fails -----------------------------------
+# The catalog in place is the one of STR_EXTRA_LOCI=yes above.
+[ "$(jq length "${DIR}/catalog.json")" -eq 84 ] || fail "the catalog of STR_EXTRA_LOCI=yes does not have 84 loci"
+cp "${DIR}/catalog.json" "${CASE_WORK}/extra.json"
+rm -f "${DIR}/${EH_FILE}"
+STR_EXTRA_LOCI=no FAKE_DOWNLOAD_DIR="$BAD" run_expect 1 setup-extra-off "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+output_has setup-extra-off "\[WARN\] .* ${KEEPS}, which still has the optional loci of STR_EXTRA_LOCI=yes; EH_CATALOG=bundled leaves them out"
+cmp "${CASE_WORK}/extra.json" "${DIR}/catalog.json" || fail "setup.sh changed the catalog it said it kept"
+run_expect 0 eh-extra "${SCRIPTS}/09-expansion-hunter.sh" sample1 male
+output_has eh-extra "NOTE: this catalog has the optional loci of STR_EXTRA_LOCI=yes: CFTR, UGT1A1\."
+STR_EXTRA_LOCI=no FAKE_DOWNLOAD_DIR="$SERVED" run_expect 0 setup-extra-gone "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+run_expect 0 eh-extra-gone "${SCRIPTS}/09-expansion-hunter.sh" sample1 male
+output_lacks eh-extra-gone "optional loci"

@@ -855,6 +855,15 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
         return false;
     }
     let mut meanwhile = match installed {
+        // STR_EXTRA_LOCI is off now, and the catalog that stays was made with it.
+        Some(Ok(()))
+            if !extra
+                && fs::read_to_string(&catalog)
+                    .is_ok_and(|c| c.contains("assets/str_extra_loci.json")) =>
+        {
+            "Steps 09 and 9b keep the catalog installed before, which still has the optional loci of STR_EXTRA_LOCI=yes; EH_CATALOG=bundled leaves them out"
+                .to_owned()
+        }
         Some(Ok(())) => "Steps 09 and 9b keep the catalog installed before".to_owned(),
         // Not a way out: EH_CATALOG=bundled. It has the same off-target regions.
         Some(Err(e)) => format!(

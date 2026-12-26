@@ -1,0 +1,1 @@
+- With `STR_EXTRA_LOCI` turned off again, a failed `setup.sh --strchive-data` keeps the old repeat catalog, which still has the optional loci (CFTR and UGT1A1). Setup now says so, and step 09 names the optional loci of the catalog it runs on and how to leave them out.
