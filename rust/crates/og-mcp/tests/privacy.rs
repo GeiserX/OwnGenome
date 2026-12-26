@@ -383,7 +383,7 @@ fn a_closed_act_result_leaves_no_trace() {
                 "significance": "Pathogenic",
                 "low_confidence": false,
                 "clinical_assessment": {
-                    "version": 4,
+                    "version": 5,
                     "outcome": "hom",
                     "witness": [variant]
                 }
@@ -432,7 +432,7 @@ fn conflicting_carrier_rows_still_hide_a_closed_act_result() {
     };
     let mut homozygous = carrier("hom");
     homozygous["clinical_assessment"] = json!({
-        "version": 4,
+        "version": 5,
         "outcome": "hom",
         "witness": [variant]
     });
