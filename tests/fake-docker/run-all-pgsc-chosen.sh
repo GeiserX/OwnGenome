@@ -58,7 +58,7 @@ run_expect 0 option-tools env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sam
 run_expect 0 option-tools-equals env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sample1 male --tools roh,prs --tools=roh
 # A list with prs still reads it: the last one counts.
 N=$(runs)
-for o in "--tools=roh, prs" "--tools=prs"; do
+for o in "--tools=roh, prs" $'--tools=roh,\tprs' "--tools=prs"; do
   run_expect 2 option-tools-prs env PGSC_CALC_DIR="$EMPTY" "${SCRIPTS}/run-all.sh" sample1 male --tools roh "$o"
   output_has option-tools-prs "ERROR: PGSC_CALC_DIR=.* holds no main\\.nf"
 done

@@ -137,7 +137,7 @@ bin/og couple genes --table assets/carrier_genes.tsv \
 
 with `en_product6.xml` and `en_product9_ages.xml` from https://www.orphadata.com/data/xml/ and the GENCODE GTF of the release in `GENCODE_RELEASE` in `versions.env`. It stops when a hand-written gene has no GENCODE gene line (give the current HGNC symbol), and when an Orphadata file has no root element or ends before its root closes (a cut-off download). The header of the new file names the releases. An `AD` or `SD` of the old table stays, so a rebuild can add a mark but never remove one: to take one away, edit the row by hand.
 
-A gene with only a dominant condition is not on this list. The 32 such genes that overlap an unmarked recessive gene are named by hand in `DOMINANT_OFF_LIST` (`rust/crates/og-summary/src/collect/carrier.rs`), so a variant ClinVar gives to both genes is not read as a carrier result. Check that list too after a rebuild.
+A gene with only a dominant condition is not on this list. The 51 such genes that overlap an unmarked recessive gene, or come within 2 kb of one, are named by hand in `DOMINANT_OFF_LIST` (`rust/crates/og-summary/src/collect/genes.rs`), so a variant ClinVar gives to both genes is not read as a carrier result. Check that list too after a rebuild.
 
 ## Testing
 
