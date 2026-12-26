@@ -13,5 +13,9 @@ planted-failure = []
 [dependencies]
 indexmap.workspace = true
 
+[dev-dependencies]
+# The scratch folders of the tests. og-io does not use pycompat.
+og-io.workspace = true
+
 [lints]
 workspace = true

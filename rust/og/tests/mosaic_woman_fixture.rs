@@ -7,7 +7,7 @@
 //! expectations fail here first, without Docker.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn og(args: &[&str]) {
@@ -80,9 +80,7 @@ fn woman(dir: &Path, loss: &str) -> impl Fn(&str) -> String + use<> {
 
 #[test]
 fn one_chrx_slice_detects_a_loss_in_60_percent_of_the_cells_and_not_in_30() {
-    let dir: PathBuf =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mosaic-woman-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = og_io::scratch::ScratchDir::new("mosaic-woman");
     let num = |v: String| v.parse::<f64>().unwrap_or(f64::NAN);
 
     // 30%: the depth range of one slice holds zero.
@@ -99,5 +97,4 @@ fn one_chrx_slice_detects_a_loss_in_60_percent_of_the_cells_and_not_in_30() {
     let (depth, af) = (num(w("loss_depth")), num(w("loss_af")));
     assert!((0.50..=0.65).contains(&depth), "depth {depth}");
     assert!((0.50..=0.70).contains(&af), "allele fractions {af}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
