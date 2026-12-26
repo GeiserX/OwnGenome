@@ -239,6 +239,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sec = summary.section("carrier");
             let d = sec.data;
             let hits = cpsr::clinvar_hits(summary);
+            let mutyh_pair = unassessed_mutyh_pair(summary);
             if truthy(val(d, "unavailable")) {
                 out.lines = carrier::lines(&D::of(&sec), hits)?;
                 out.attention = true;
@@ -291,7 +292,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
-                        let why = carrier::held_note(&D::new(c, "carrier"), hits)?;
+                        let why = carrier::held_note(&D::new(c, "carrier"), hits, mutyh_pair)?;
                         if !why.is_empty() {
                             result = if result == "." {
                                 why
@@ -925,9 +926,38 @@ fn is_x_dominant(c: &Value) -> bool {
     str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
 }
 
+pub(super) fn unassessed_mutyh_pair(summary: &Summary) -> bool {
+    let cards = [
+        data(summary, "acmg_sf"),
+        val(data(summary, "clinical"), "acmg_sf"),
+    ];
+    if carrier_rows(data(summary, "carrier"))
+        .chain(
+            cards
+                .iter()
+                .flat_map(|card| rows(val(card, "clinvar_hits"))),
+        )
+        .any(|row| {
+            str_val(val(row, "gene")) == "MUTYH"
+                && carrier_interpretation(row).is_some_and(|(_, witness)| witness.len() == 2)
+        })
+    {
+        return false;
+    }
+    og_summary::collect::phase::multiple_hit_genes(
+        cpsr::clinvar_hits(summary),
+        Some(data(summary, "carrier")),
+        cards,
+        og_summary::secondary_findings::filtered(summary.root()),
+        |gene, _, _| gene == "MUTYH",
+    )
+    .contains("MUTYH")
+}
+
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let car = data(summary, "carrier");
     let paired: Vec<_> = two_hit_genes(car).collect();
+    let mutyh_pair = unassessed_mutyh_pair(summary);
     let hits = cpsr::clinvar_hits(summary);
     // The alleles that have a ClinVar finding of their own: a summary can have
     // no ClinVar section, and the page lists only the first hits of one.
@@ -1035,6 +1065,12 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         format!(
                             "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. A woman with one changed copy gives each son a 1 in 2 chance of inheriting it, and a son who inherits it can be affected. {follow_up}"
                         ),
+                    )
+                } else if mutyh_pair && g == "MUTYH" && gt == "het" {
+                    (
+                        Level::Review,
+                        format!("{name}: phase unknown"),
+                        og_summary::collect::phase::multiple_hit_note("MUTYH"),
                     )
                 } else if let Some(dominant) = dominant_gene(c, hits) {
                     let shares = "ClinVar gives the change to";
@@ -1306,6 +1342,41 @@ mod tests {
             "{:?}",
             out.lines
         );
+    }
+
+    #[test]
+    fn mutyh_pair_keeps_the_saved_phase_assessment() {
+        for (version, outcome) in [(8, "trans"), (6, "unphased")] {
+            let rows = ["chr1:100 C>T", "chr1:200 A>G"].map(|variant| format!(
+                r#"{{"gene":"MUTYH","variant":"{variant}","genotype":"het","clinical_assessment":{{"version":{version},"outcome":"{outcome}","witness":["chr1:100 C>T","chr1:200 A>G"]}}}}"#
+            )).join(",");
+            let summary = parse(&format!(
+                r#""carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ));
+            assert!(!unassessed_mutyh_pair(&summary), "{outcome}");
+        }
+    }
+
+    #[test]
+    fn mutyh_pair_with_no_saved_phase_needs_review() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"genes_on_list":1,"carriers":[],"set_aside":[],"uncertain":[
+            {"gene":"MUTYH","variant":"chr1:45331600 T>A","genotype":"het","condition":"Polyposis","inheritance":"AR","significance":"Pathogenic"},
+            {"gene":"MUTYH","variant":"chr1:45331604 T>A","genotype":"het","condition":"Polyposis","inheritance":"AR","significance":"Likely pathogenic"}
+        ]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 2);
+        for row in found {
+            assert_eq!(row.level, Level::Review);
+            assert!(
+                row.text.contains("More than one MUTYH variant"),
+                "{}",
+                row.text
+            );
+            assert!(!row.title.contains("one changed copy"));
+        }
     }
 
     #[test]
