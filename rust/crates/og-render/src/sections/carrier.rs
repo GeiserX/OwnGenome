@@ -12,11 +12,11 @@ use crate::sections::clinvar::D;
 use crate::sections::cpsr::clinvar_hits;
 use crate::sections::two_hits;
 use crate::{html, text};
-use og_summary::collect::carrier::can_pair;
+use og_summary::collect::carrier::{can_pair, pair_stays_carrier};
 use og_summary::collect::clinvar::names_dominant_condition;
 use og_summary::collect::cpsr::{not_a_carrier_row, shared_gene};
 use og_summary::collect::genes::{OneCopy, one_copy};
-use og_summary::collect::phase::{multiple_hit_genes, multiple_hit_note};
+use og_summary::collect::phase::{UNCLEAR, UNPHASED, multiple_hit_genes, multiple_hit_note};
 use pycompat::json::Value;
 use std::collections::BTreeSet;
 
@@ -64,10 +64,10 @@ pub fn one_copy_gene<'a>(row: &'a Value, hits: &'a [Value]) -> Option<(&'a str, 
         .or_else(|| shared_gene(gene, field(row, "variant"), hits))
 }
 
-/// Where a row of the `carriers` list belongs. The collector files the last two
-/// under `x_dominant_het` and `uncertain`; a summary written before it did
-/// holds them in `carriers`, so every reader sorts that list with [`group`]
-/// before it counts.
+/// Where a row of the `carriers` list belongs. The collector files most rows of
+/// the last two under `x_dominant_het` and `uncertain`, but a pair it could not
+/// phase stays in `carriers`, and an older summary holds more such rows there.
+/// So every reader sorts that list with [`group`] before it counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Carrier,
@@ -81,6 +81,7 @@ pub fn group(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> Group {
     if x_dominant_het(row) {
         Group::XDominant
     } else if unassessed_pair(row, hits, pairs)
+        || open_assessment(row)
         || field(row, "genotype") == "het"
             && (one_copy_gene(row, hits).is_some() || not_a_carrier_row(row, hits).is_some())
     {
@@ -90,8 +91,16 @@ pub fn group(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> Group {
     }
 }
 
-/// The genes of the carrier list with two hits that can pair, whatever the
-/// summary says of them. `cards`: the ACMG cards, which can hold a hit of
+/// Whether `row` has a saved assessment that leaves its meaning open: the two
+/// hits could not be phased, or this version cannot use what is saved. 1.0
+/// filed a pair on separate copies under `carriers`, and its evidence does not
+/// meet today's checks, so the row reads as unclear.
+fn open_assessment(row: &Value) -> bool {
+    interpretation(row).is_some_and(|(meaning, _)| matches!(meaning, UNPHASED | UNCLEAR))
+}
+
+/// The genes of the carrier list with two hits that can pair and are then no
+/// carrier findings, whatever the summary says of them. `cards`: the ACMG cards, which can hold a hit of
 /// their own.
 pub fn pair_genes<'a>(
     carrier: &'a Value,
@@ -99,7 +108,13 @@ pub fn pair_genes<'a>(
     cards: impl IntoIterator<Item = &'a Value>,
     hide_secondary: bool,
 ) -> BTreeSet<&'a str> {
-    multiple_hit_genes(hits, Some(carrier), cards, hide_secondary, can_pair)
+    multiple_hit_genes(
+        hits,
+        Some(carrier),
+        cards,
+        hide_secondary,
+        |gene, named, key| !pair_stays_carrier(gene) && can_pair(gene, named, key),
+    )
 }
 
 /// Whether `row` is one of two hits in a gene of [`pair_genes`] and an older

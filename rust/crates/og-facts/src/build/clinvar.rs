@@ -10,8 +10,8 @@ use og_summary::collect::{
     acmg,
     carrier::{
         PanelCondition as CarrierCondition, condition_key, gjb2_arg75trp, joined_note,
-        matches_condition, names_only_own_condition, pairs_on_list, panel_condition,
-        unphased_combined,
+        matches_condition, names_only_own_condition, pair_stays_carrier, pairs_on_list,
+        panel_condition, unphased_combined,
     },
     genes::{self, OneCopy},
     phase,
@@ -668,10 +668,10 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             && (assessment.is_none()
                 || (phase_unresolved && (genotype_unclear || gene == "MUTYH")))
             && !matches!(condition, CarrierCondition::Other);
-        // The export contract for TET2 keeps its existing category. Its
+        // The export contract keeps the existing category of TET2. Its
         // origin and phase caveats still apply.
         let carrier_het = recessive_only
-            && (!unassessed_pair || gene == "TET2")
+            && (!unassessed_pair || pair_stays_carrier(&gene))
             && !call_unsure
             && !joined
             && !cdna_flagged
