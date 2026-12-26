@@ -78,6 +78,12 @@ case "${EH_CATALOG:-}" in
     if [ -s "$STRCHIVE_CATALOG" ]; then
       CATALOG=$STRCHIVE_CATALOG
       echo "Variant catalog: STRchive ${STRCHIVE_VERSION}, ${CATALOG}"
+      # A catalog that stayed after a failed setup can hold loci that were
+      # turned off since, so the run names them.
+      EXTRA=$(awk -F'"' '$2 == "LocusId" {id = $4}
+        $2 == "SourceDisplay" && $4 == "assets/str_extra_loci.json" {ids = ids (ids == "" ? "" : ", ") id}
+        END {print ids}' "$CATALOG")
+      [ -z "$EXTRA" ] || echo "NOTE: this catalog has the optional loci of STR_EXTRA_LOCI=yes: ${EXTRA}. To leave them out, run STR_EXTRA_LOCI=no scripts/setup.sh --strchive-data, or set EH_CATALOG=bundled for this step."
     else
       echo "Variant catalog: the 31 loci inside the image (${STRCHIVE_CATALOG#"${GENOME_DIR}"/} not found; setup.sh --strchive-data installs STRchive's 82)"
     fi ;;
