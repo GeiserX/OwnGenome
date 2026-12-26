@@ -3,8 +3,8 @@
 #   1. VNTYPER retries exit 137/143 on attempt 1 (2x memory) instead of
 #      swallowing the kill and exiting 0; attempt 2 (and non-kill exits)
 #      write the report table.
-#   2. ARCHAIC_IBDMIX runs up to task.cpus chromosomes in parallel and fails
-#      when a background ibdmix job exits non-zero.
+#   2. ARCHAIC_IBDMIX runs up to task.cpus chromosomes in parallel, waits for
+#      all of them, and fails when a background ibdmix job exits non-zero.
 #   3. MANTA passes -g <GB> (from task.memory) to runWorkflow.py.
 #
 # Runs each module's real script (no -stub, no Docker) with stand-ins on PATH.
@@ -196,6 +196,7 @@ if [ -n "\${FAIL_ON_OUT:-}" ] && [[ "\$out" == *"\${FAIL_ON_OUT}"* ]]; then
   if [ -n "\${FAIL_TIME_FILE:-}" ]; then date +%s > "\${FAIL_TIME_FILE}"; fi
   exit 1
 fi
+if [ -n "\${SLOW_ON_OUT:-}" ] && [[ "\$out" == *"\${SLOW_ON_OUT}"* ]]; then sleep_wait 3; fi
 sleep_wait "\${SIBLING_SLEEP:-0.3}"
 if [ -n "\${SURVIVED_DIR:-}" ]; then
   : > "\${SURVIVED_DIR}/\$(basename "\$out")"
@@ -208,6 +209,29 @@ printf '%s\n' "\$((cur - 1))" > "${T}/state/cur"
 rm "\$lock"
 STANDIN
 chmod +x "${NP}/bin/ibdmix"
+
+# The list of chromosomes ends in `cut -f2-`. Here the shell that runs it closes
+# its output and ends half a second later, while the chromosomes run. When that
+# shell is a process substitution, bash 5.3 and newer count its end in `wait -n`:
+# the task then stops one chromosome too early, and the slow last one
+# (SLOW_ON_OUT) has no output. An older bash does not count it, so there the
+# check cannot fail for this reason. lastpipe makes the shell of the list run
+# cut itself: a separate cut would only keep the output open for longer.
+cat > "${T}/late.bash" <<LATE
+case "\$0" in
+  *.command.sh)
+    shopt -s lastpipe
+    cut() {
+      command cut "\$@"
+      if [ "\$*" = -f2- ]; then
+        : > "${T}/state/late-list"
+        exec >&-
+        sleep 0.5
+      fi
+    }
+    ;;
+esac
+LATE
 
 cat > "${NP}/main.nf" <<NF
 include { ARCHAIC_IBDMIX } from '${REPO}/modules/local/archaic/main'
@@ -234,13 +258,15 @@ executor.\$local.cpus = 8
 executor.\$local.memory = '16.GB'
 CFG
 
-if ( cd "$T" && NXF_HOME="${WORK}/nxf-home" nextflow run "${NP}/main.nf" -c "${T}/run.config" -work-dir "${T}/work" -ansi-log false > "${T}/nf.log" 2>&1 ); then
+if ( cd "$T" && BASH_ENV="${T}/late.bash" SLOW_ON_OUT=chr4.Denisova NXF_HOME="${WORK}/nxf-home" nextflow run "${NP}/main.nf" -c "${T}/run.config" -work-dir "${T}/work" -ansi-log false > "${T}/nf.log" 2>&1 ); then
   MAX_PAR=$(cat "${T}/state/max" 2>/dev/null || echo 0)
   shopt -s nullglob
   _out_files=("${T}/out/ibdmix"/chr*.txt)
   shopt -u nullglob
   N_OUT=${#_out_files[@]}
-  if [ "$MAX_PAR" -ge 2 ] && [ "$N_OUT" -eq 12 ]; then
+  if [ ! -e "${T}/state/late-list" ]; then
+    bad "ARCHAIC_IBDMIX parallel: the list did not end late, so this does not test the wait"
+  elif [ "$MAX_PAR" -ge 2 ] && [ "$N_OUT" -eq 12 ]; then
     ok "ARCHAIC_IBDMIX parallel: max_concurrent=${MAX_PAR} outputs=${N_OUT}"
   else
     bad "ARCHAIC_IBDMIX parallel: expected max_concurrent>=2 and 12 outputs, got max_concurrent=${MAX_PAR} outputs=${N_OUT}"

@@ -1,0 +1,1 @@
+- Archaic segments (step 43) in Nextflow: the IBDmix task waits for all chromosomes also with bash 5.3 or newer. There it could end before its last chromosome, and the report then stopped with "no IBDmix output". No report was made from an incomplete set. The IBDmix image that OwnGenome ships has an older bash and is not affected.
