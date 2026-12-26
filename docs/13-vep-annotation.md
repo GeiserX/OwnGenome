@@ -78,8 +78,8 @@ docker run --rm \
     --fasta /genome/${REF_FASTA} \
     --everything \
     --force_overwrite \
-    --fork 8 \
-    --custom file=/genome/${SAMPLE}/vep/${SAMPLE}.clinvar.tmp/clinvar_pathogenic_chr.norm.vcf.gz,short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN
+    --custom file=/genome/${SAMPLE}/vep/${SAMPLE}.clinvar.tmp/clinvar_pathogenic_chr.norm.vcf.gz,short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN \
+    --fork 8
 VEP_STATUS=$?
 
 rm -r "$CLINVAR_TMP"
