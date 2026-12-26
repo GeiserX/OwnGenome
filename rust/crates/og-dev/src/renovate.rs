@@ -1454,8 +1454,10 @@ mod tests {
                     code, 0,
                     "row {index} {verb:?}, linked={linked}: false success"
                 );
+                // The words come from the C library: glibc and macOS, then musl.
+                let musl = matches!(fault, LongName) && diagnostic.contains("Filename too long");
                 assert!(
-                    diagnostic.contains(message),
+                    diagnostic.contains(message) || musl,
                     "row {index} {verb:?}, linked={linked}: want {message:?}, got {diagnostic}"
                 );
                 for (output, target, mode, directory) in previous {
