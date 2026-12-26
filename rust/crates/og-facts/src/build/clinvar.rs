@@ -7,12 +7,12 @@ use super::{Ctx, get, has_older, int, list, obj, origin, put, s, section, text};
 use crate::panels::Carrier;
 use crate::rules::{clean_text, fact_id, gene_ok};
 use og_summary::collect::{
-    acmg::{self, explicit_disease_name},
+    acmg,
     carrier::{
-        condition_key, gjb2_arg75trp, joined_note, matches_condition, names_only_own_condition,
+        PanelCondition as CarrierCondition, condition_key, gjb2_arg75trp, joined_note,
+        matches_condition, names_only_own_condition, pairs_on_list, panel_condition,
         unphased_combined,
     },
-    clinvar::names_dominant_condition,
     genes::{self, OneCopy},
     phase,
 };
@@ -118,31 +118,13 @@ fn gt_of(zygosity: &str) -> Option<&'static str> {
     }
 }
 
-enum CarrierCondition<'a> {
-    Matched(&'a str),
-    Unspecified,
-    Other,
-}
-
-/// Use a named panel condition when one matches. ClinVar can also list
-/// related conditions for the same allele. An explicit dominant assertion
-/// takes precedence over the recessive-carrier interpretation. The disease
-/// the ACMG secondary findings list gives the gene is not read here: for
-/// most genes it is the dominant one.
 fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a> {
-    if panel.inheritance == "AR" && names_dominant_condition(named) {
-        return CarrierCondition::Other;
-    }
-    let mut result = CarrierCondition::Unspecified;
-    for label in named.split(" / ").map(str::trim) {
-        if matches_condition(&panel.span.gene, &panel.condition, label) {
-            return CarrierCondition::Matched(label);
-        }
-        if explicit_disease_name(&panel.span.gene, label) {
-            result = CarrierCondition::Other;
-        }
-    }
-    result
+    panel_condition(
+        &panel.span.gene,
+        &panel.inheritance,
+        &panel.condition,
+        named,
+    )
 }
 
 /// The ACMG secondary findings card the reports show (og-render's
@@ -433,12 +415,9 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         hide,
         |gene, named, (chrom, pos, r, a)| {
             ctx.panels.carrier_gene(gene).is_some_and(|panel| {
-                panel.inheritance == "AR"
-                    && !matches!(carrier_condition(panel, named), CarrierCondition::Other)
-                    && (panel.set_aside.is_empty() || {
-                        let key = format!("chr{chrom}:{pos}:{r}:{a}");
-                        !panel.set_aside.iter().any(|(k, _)| *k == key)
-                    })
+                let key = format!("chr{chrom}:{pos}:{r}:{a}");
+                let set_aside = panel.set_aside.iter().any(|(k, _)| *k == key);
+                pairs_on_list(gene, &panel.inheritance, &panel.condition, set_aside, named)
             })
         },
     );

@@ -2,7 +2,8 @@
 
 use super::clinvar::{Condition, Floor};
 use super::model::obj;
-use super::two_hits::{Deletion, VKey};
+use super::two_hits::Deletion;
+pub use super::two_hits::VKey;
 use indexmap::IndexMap;
 use og_bam::comphet::{DIFFERENT_CONTIGS_NOTE, PROVENANCE_COLUMN};
 use og_clinvar::biallelic_diploid_alt_copies;

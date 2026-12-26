@@ -12,11 +12,13 @@ use crate::sections::clinvar::D;
 use crate::sections::cpsr::clinvar_hits;
 use crate::sections::two_hits;
 use crate::{html, text};
+use og_summary::collect::carrier::can_pair;
 use og_summary::collect::clinvar::names_dominant_condition;
 use og_summary::collect::cpsr::{not_a_carrier_row, shared_gene};
 use og_summary::collect::genes::{OneCopy, one_copy};
 use og_summary::collect::phase::{multiple_hit_genes, multiple_hit_note};
 use pycompat::json::Value;
+use std::collections::BTreeSet;
 
 const TITLE: &str = "Carrier List (this sample)";
 
@@ -75,16 +77,44 @@ pub enum Group {
     Review,
 }
 
-pub fn group(row: &Value, hits: &[Value]) -> Group {
+pub fn group(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> Group {
     if x_dominant_het(row) {
         Group::XDominant
-    } else if field(row, "genotype") == "het"
-        && (one_copy_gene(row, hits).is_some() || not_a_carrier_row(row, hits).is_some())
+    } else if unassessed_pair(row, hits, pairs)
+        || field(row, "genotype") == "het"
+            && (one_copy_gene(row, hits).is_some() || not_a_carrier_row(row, hits).is_some())
     {
         Group::Review
     } else {
         Group::Carrier
     }
+}
+
+/// The genes of the carrier list with two hits that can pair, whatever the
+/// summary says of them. `cards`: the ACMG cards, which can hold a hit of
+/// their own.
+pub fn pair_genes<'a>(
+    carrier: &'a Value,
+    hits: &'a [Value],
+    cards: impl IntoIterator<Item = &'a Value>,
+    hide_secondary: bool,
+) -> BTreeSet<&'a str> {
+    multiple_hit_genes(hits, Some(carrier), cards, hide_secondary, can_pair)
+}
+
+/// Whether `row` is one of two hits in a gene of [`pair_genes`] and an older
+/// summary saved no assessment of the pair. The two can be on both copies, so
+/// the row is not a carrier finding. The current collector saves an assessment
+/// or a reason to confirm the call with each such row.
+pub fn unassessed_pair(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> bool {
+    let gene = field(row, "gene");
+    field(row, "genotype") == "het"
+        && interpretation(row).is_none()
+        && pairs.contains(gene)
+        && (gene == "MUTYH"
+            || (field(row, "call_evidence").is_empty()
+                && !names_dominant_condition(field(row, "clinvar_condition"))
+                && one_copy_gene(row, hits).is_none()))
 }
 
 /// The rows of the carrier list with one changed copy, by [`Group`].
@@ -94,7 +124,7 @@ struct Split<'a> {
     uncertain: Vec<D<'a>>,
 }
 
-fn split<'a>(c: &D<'a>, hits: &[Value]) -> Result<Split<'a>, Malformed> {
+fn split<'a>(c: &D<'a>, hits: &[Value], pairs: &BTreeSet<&str>) -> Result<Split<'a>, Malformed> {
     let saved = |key: &str| c.opt(key)?.map_or(Ok(Vec::new()), |rows| rows.items());
     let mut out = Split {
         carriers: Vec::new(),
@@ -102,7 +132,7 @@ fn split<'a>(c: &D<'a>, hits: &[Value]) -> Result<Split<'a>, Malformed> {
         uncertain: saved("uncertain")?,
     };
     for x in c.at("carriers")?.items()? {
-        match group(x.v, hits) {
+        match group(x.v, hits, pairs) {
             Group::Carrier => out.carriers.push(x),
             Group::XDominant => out.x_dominant.push(x),
             Group::Review => out.uncertain.push(x),
@@ -124,7 +154,7 @@ fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
-fn row(x: &D<'_>, hits: &[Value], mutyh_pair: bool) -> Result<String, Malformed> {
+fn row(x: &D<'_>, hits: &[Value], pairs: &BTreeSet<&str>) -> Result<String, Malformed> {
     Ok(format!(
         "{} ({}; {}): {} {}, ClinVar {}{}{}{}{}",
         x.s("gene")?,
@@ -135,7 +165,7 @@ fn row(x: &D<'_>, hits: &[Value], mutyh_pair: bool) -> Result<String, Malformed>
         x.s("significance")?,
         marks(x)?,
         unchecked_mark(x)?,
-        one_copy_note(x.v, hits, mutyh_pair),
+        one_copy_note(x.v, hits, pairs),
         x_linked(x)?
     ))
 }
@@ -161,12 +191,12 @@ const UNPHASED_ALLELE: &str = "; put together from separate calls that are not p
 /// changed copy can matter by itself, ClinVar names a dominant condition for
 /// the change, or a hit of the allele speaks against it. Empty for every other
 /// row, and for a hit's reason the row gives itself ([`marks`]).
-fn one_copy_note(row: &Value, hits: &[Value], mutyh_pair: bool) -> String {
+fn one_copy_note(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> String {
     if field(row, "genotype") != "het" || interpretation(row).is_some() {
         return String::new();
     }
-    if mutyh_pair && field(row, "gene") == "MUTYH" {
-        return format!("; {}", multiple_hit_note("MUTYH"));
+    if unassessed_pair(row, hits, pairs) {
+        return format!("; {}", multiple_hit_note(field(row, "gene")));
     }
     let marked =
         |key: &str| matches!(row, Value::Object(f) if f.get(key) == Some(&Value::Bool(true)));
@@ -212,8 +242,8 @@ fn call_note(x: &D<'_>) -> Result<String, Malformed> {
 
 /// Why a row is held or is not a carrier finding, for the live page's table:
 /// the marks of its call and of its gene, `""` for none.
-pub fn held_note(x: &D<'_>, hits: &[Value], mutyh_pair: bool) -> Result<String, Malformed> {
-    let note = call_note(x)? + &one_copy_note(x.v, hits, mutyh_pair);
+pub fn held_note(x: &D<'_>, hits: &[Value], pairs: &BTreeSet<&str>) -> Result<String, Malformed> {
+    let note = call_note(x)? + &one_copy_note(x.v, hits, pairs);
     Ok(note.trim_start_matches("; ").to_owned())
 }
 
@@ -302,11 +332,12 @@ fn carrier_lines<'a>(
             c.s("unavailable")?
         )]);
     }
+    let pairs = &pair_genes(c.v, hits, cards, false);
     let Split {
         carriers,
         x_dominant,
         uncertain,
-    } = split(c, hits)?;
+    } = split(c, hits, pairs)?;
     // Homozygous or hemizygous: no unchanged copy, so listed apart and never
     // counted as a carrier. A summary written before the list has none.
     let both = match c.opt("hom_or_hemizygous")? {
@@ -339,9 +370,6 @@ fn carrier_lines<'a>(
     if set_aside.truthy() {
         head += &format!(", {} set aside", set_aside.len()?);
     }
-    let mutyh_pair =
-        multiple_hit_genes(hits, Some(c.v), cards, false, |gene, _, _| gene == "MUTYH")
-            .contains("MUTYH");
     let mut out = vec![head];
     if !both.is_empty() {
         out.push(
@@ -351,25 +379,23 @@ fn carrier_lines<'a>(
         for x in &both {
             // A row with no unchanged copy is a possible diagnosis, not carrier
             // status.
-            out.push(
-                row(x, hits, mutyh_pair)? + "; possibly affected: confirm with clinical testing",
-            );
+            out.push(row(x, hits, pairs)? + "; possibly affected: confirm with clinical testing");
         }
         if !carriers.is_empty() {
             out.push("Carrier findings:".to_owned());
             for x in &carriers {
-                out.push(row(x, hits, mutyh_pair)?);
+                out.push(row(x, hits, pairs)?);
             }
         }
         if !uncertain.is_empty() {
             out.push("Requiring confirmation:".to_owned());
             for x in &uncertain {
-                out.push(row(x, hits, mutyh_pair)?);
+                out.push(row(x, hits, pairs)?);
             }
         }
     } else {
         for x in carriers.iter().chain(&uncertain) {
-            out.push(row(x, hits, mutyh_pair)?);
+            out.push(row(x, hits, pairs)?);
         }
     }
     if !x_dominant.is_empty() {
@@ -379,7 +405,7 @@ fn carrier_lines<'a>(
             out.push("In an X-linked dominant gene:".to_owned());
         }
         for x in &x_dominant {
-            out.push(row(x, hits, mutyh_pair)?);
+            out.push(row(x, hits, pairs)?);
         }
         out.push(X_DOMINANT_NOTE.to_owned());
     }
