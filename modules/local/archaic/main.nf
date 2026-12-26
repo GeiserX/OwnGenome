@@ -109,8 +109,18 @@ process ARCHAIC_IBDMIX {
         done
         rm -f "\$c.gt"
     }
+    # Longest-processing-time first (largest chromosome file first) shortens
+    # the parallel tail; each chromosome writes its own output files.
+    files=()
+    while IFS= read -r f; do
+        [ -n "\$f" ] && files+=("\$f")
+    done < <(
+        for f in ${gt}/chr*.gt.gz; do
+            printf '%s\\t%s\\n' "\$(wc -c < "\$f")" "\$f"
+        done | LC_ALL=C sort -k1,1nr -k2,2 | cut -f2-
+    )
     n=0
-    for f in ${gt}/chr*.gt.gz; do
+    for f in "\${files[@]}"; do
         one "\$f" &
         n=\$((n + 1))
         if [ "\$n" -ge ${task.cpus} ]; then wait -n; n=\$((n - 1)); fi
