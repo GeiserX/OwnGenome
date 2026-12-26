@@ -648,6 +648,9 @@ fn het(format: &str, sample: &str) -> Option<(i64, f64)> {
     let mut ad = ad_val.split(',');
     let r = num::parse_int(ad.next()?).ok()?;
     let a = num::parse_int(ad.next()?).ok()?;
+    if r < 0 || a < 0 {
+        return None;
+    }
     let n = r.checked_add(a)?;
     // A read count past 32 bits is no read count: the Python stopped with
     // an OverflowError there, og skips the site.

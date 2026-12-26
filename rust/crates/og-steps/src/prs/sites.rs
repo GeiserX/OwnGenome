@@ -381,7 +381,9 @@ fn trim_format_value(
                     .collect::<Vec<_>>()
                     .join(",")
             } else {
-                val.to_owned()
+                // No genotype order here for three copies or more: a missing
+                // value is valid, a vector of the untrimmed ALTs is not.
+                ".".to_owned()
             }
         }
     }
@@ -975,7 +977,7 @@ chr1\t10\t.\tC\tG,<*>\t0\tRefCall\t.\tGT:GQ:MIN_DP:DP\t0/0:30:10:15
         let fa = write_fasta(&dir.0, "ref.fa", "chr1", &"A".repeat(100));
         let mut fasta = Indexed::open(&fa).unwrap();
         let sites = SiteMap::from_reader(io::Cursor::new(
-            "chr1\t10\nchr1\t20\nchr1\t30\nchr1\t40\nchr1\t50\nchr1\t60\nchr1\t70\n",
+            "chr1\t10\nchr1\t20\nchr1\t30\nchr1\t40\nchr1\t50\nchr1\t60\nchr1\t70\nchr1\t80\n",
         ))
         .unwrap();
 
@@ -993,6 +995,7 @@ chr1\t40\t.\tA\tG,C\t40\tPASS\t.\tGT:AD\t1/2:0,9,9
 chr1\t50\t.\tA\tG,C\t40\tPASS\t.\tGT:AD\t0/1:10,9,0
 chr1\t60\t.\tA\tC\t40\tPASS\t.\tGT:AD\t1/1:0,9
 chr1\t70\t.\tA\tC\t40\tPASS\t.\tGT:FT\t0/1:LowGQ
+chr1\t80\t.\tA\tG,C\t40\tPASS\t.\tGT:AD:PL\t0/0/1:20,9,0:9,0,9,9,9,9,9,9,9,9
 ";
         let mut out = Vec::new();
         extract_sites_stream(&mut fasta, &sites, io::Cursor::new(gvcf), &mut out).unwrap();
@@ -1011,6 +1014,7 @@ chr1\t70\t.\tA\tC\t40\tPASS\t.\tGT:FT\t0/1:LowGQ
                 "40:A:G,C:1/2:0,9,9",
                 "50:A:G:0/1:10,9",
                 "60:A:C:1/1:0,9",
+                "80:A:G:0/0/1:20,9:.",
             ]
         );
     }

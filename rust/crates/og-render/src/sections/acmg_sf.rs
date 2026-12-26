@@ -150,7 +150,11 @@ pub fn origin_note(x: &D<'_>) -> Result<String, Malformed> {
     {
         return Ok(String::new());
     }
-    let reading = match (x.opt("allele_fraction")?, x.opt("fraction_source")?) {
+    // `get`, not `opt`: a fraction of 0 is a reading.
+    let fraction = x
+        .get("allele_fraction")?
+        .filter(|f| !matches!(f.v, pycompat::json::Value::Null));
+    let reading = match (fraction, x.opt("fraction_source")?) {
         (Some(fraction), Some(source)) if (0.0..=1.0).contains(&fraction.num()?) => format!(
             "allele fraction {} ({})",
             pycompat::fmt::percent(fraction.num()?, 1),
@@ -955,6 +959,17 @@ mod tests {
         assert!(
             shown[1].3.contains("fraction unavailable") && shown[1].3.contains("origin unresolved")
         );
+        for (fraction, text) in [
+            ("0.0", "allele fraction 0.0% (FORMAT/AD)"),
+            ("null", "allele fraction unavailable"),
+        ] {
+            let row = loads(&format!(
+                r#"{{"gene":"TP53","origin_unresolved":true,"allele_fraction":{fraction},"fraction_source":"FORMAT/AD"}}"#
+            ))
+            .unwrap();
+            let note = origin_note(&D::new(&row, "test")).unwrap();
+            assert!(note.contains(text), "{note}");
+        }
         assert!(!shown[2].3.contains("origin unresolved"));
         assert_eq!(counted(&card).unwrap(), [true, true, true]);
     }

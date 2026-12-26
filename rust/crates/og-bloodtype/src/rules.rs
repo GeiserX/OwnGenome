@@ -1870,6 +1870,11 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
             n_psi = a.min(b).min(total_copies);
             pseudogene_unknown = true;
             extra.push("RHD pseudogene marker dosages disagree".to_owned());
+        } else if copies > 2.5 && a > 0 && (sd.ad_conflict || s609.ad_conflict) {
+            pseudogene_unknown = true;
+            extra.push(
+                "records at one RHD pseudogene marker give different allele depths".to_owned(),
+            );
         } else if copies > 2.5 && a > 0 {
             let tc = total_copies as f64;
             let ad_est = |s: &Site| -> Option<(i64, f64)> {
@@ -2534,6 +2539,7 @@ mod tests {
                     unverified: None,
                     stray: 0,
                     ad: None,
+                    ad_conflict: false,
                 },
             );
         }

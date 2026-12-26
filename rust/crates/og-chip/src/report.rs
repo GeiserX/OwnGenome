@@ -503,7 +503,8 @@ pub fn parse_bcsq(field: &str, tx: &str) -> Bcsq {
 }
 
 /// The class a change belongs to (`""` when none), why, and the matched
-/// missense rule. Only codon and exact-change rules name hotspots.
+/// missense rule. Only codon and exact-change rules name hotspots, so they
+/// win over a broad rule wherever the table lists them.
 pub fn in_class(
     row: &Row,
     b: &Bcsq,
@@ -538,6 +539,7 @@ pub fn in_class(
     }
     if b.csq.iter().any(|c| c == "missense") {
         let one = |s: &str| s.as_bytes().first().copied();
+        let mut broad = None;
         for rule in parse_missense(&row.missense).unwrap_or_default() {
             let why = match rule {
                 Missense::All => "missense".to_owned(),
@@ -563,7 +565,14 @@ pub fn in_class(
                 }
                 _ => continue,
             };
-            return ("missense", why, Some(rule));
+            let hit = ("missense", why, Some(rule));
+            if matches!(rule, Missense::Codon(..) | Missense::Change(..)) {
+                return hit;
+            }
+            broad.get_or_insert(hit);
+        }
+        if let Some(hit) = broad {
+            return hit;
         }
         return (
             "",
@@ -1655,6 +1664,11 @@ mod tests {
             in_class(&row("none", "102-292"), &b("missense", "248R>248Q"), 1, 1).1,
             "missense in codons 102-292"
         );
+        for rules in ["800-900,R882", "R882,800-900"] {
+            let why = |aa| in_class(&row("none", rules), &b("missense", aa), 1, 1).1;
+            assert_eq!(why("882R>882H"), "hotspot R882", "{rules}");
+            assert_eq!(why("850R>850H"), "missense in codons 800-900", "{rules}");
+        }
     }
 
     #[test]

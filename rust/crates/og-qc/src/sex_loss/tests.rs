@@ -700,6 +700,8 @@ fn a_read_count_past_32_bits_skips_the_site() {
     assert_eq!(het("GT:AD", "0|1:5,15"), Some((20, 5.0)));
     assert_eq!(het("GT:AD", "1/1:5,15"), None);
     assert_eq!(het("GT:AD", "0/1:5"), None);
+    assert_eq!(het("GT:AD", "0/1:-5,25"), None);
+    assert_eq!(het("GT:AD", "0/1:25,-5"), None);
     assert_eq!(het("GT", "0/1"), None);
 }
 
