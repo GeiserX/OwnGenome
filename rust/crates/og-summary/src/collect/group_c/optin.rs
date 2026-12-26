@@ -450,6 +450,15 @@ pub fn chip(c: &Ctx<'_>) -> Out {
         .filter(|r| r.get("status").flatten() == Some("chip"))
         .map(|r| dots(r, &need))
         .collect();
+    let mut high_keys = need.to_vec();
+    high_keys.extend(["chrom", "pos", "ref", "alt", "filter"]);
+    let hotspots: Vec<Value> = calls
+        .rows
+        .iter()
+        .filter(|r| r.get("status").flatten() == Some(og_chip::report::HIGH_FRACTION_HOTSPOT))
+        .map(|r| dots(r, &high_keys))
+        .collect();
+    let other = calls.rows.len() - chip.len() - hotspots.len();
     let mut covered = Vec::new();
     let mut limits = Vec::new();
     for r in &depth.rows {
@@ -503,8 +512,8 @@ pub fn chip(c: &Ctx<'_>) -> Out {
         )
         .collect();
     let mut v = Obj::new()
-        .set("calls", Value::Array(chip.clone()))
-        .set("other", count(calls.rows.len() - chip.len()))
+        .set("calls", Value::Array(chip))
+        .set("other", count(other))
         .set(
             "genes",
             Value::Array(depth.rows.iter().map(|r| dots(r, &gene_keys)).collect()),
@@ -522,6 +531,9 @@ pub fn chip(c: &Ctx<'_>) -> Out {
                     .collect(),
             ),
         );
+    if !hotspots.is_empty() {
+        v.put("high_fraction_hotspots", Value::Array(hotspots));
+    }
     // Which filters Mutect2 had, when the runner said (the same on every
     // row); an older table does not say, and the summary then has none.
     if depth.has(og_chip::report::FILTERS_COLUMN) {
@@ -852,6 +864,63 @@ fn exomiser_family(path: &str, c: &Ctx<'_>) -> Result<Option<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn high_fraction_hotspots_are_named_outside_chip_and_other_counts() {
+        let d = crate::testutil::Dir::new("chip-high");
+        d.put("S/chip/S_chip.tsv",concat!(
+            "gene\tchrom\tpos\tref\talt\tprotein_change\tvaf\talt_reads\tdepth\tfilter\tstatus\tnote\n",
+            "DNMT3A\tchr2\t25234373\tC\tT\tR882H\t0.480\t19\t39\tPASS\thigh_fraction_hotspot\thotspot R882, origin unresolved\n",
+            "JAK2\tchr9\t150\tG\tT\tV617F\t0.500\t20\t40\tgermline\thigh_fraction_hotspot\tV617F, origin unresolved\n",
+            "JAK2\tchr9\t151\tC\tT\tV617L\t0.500\t20\t40\tPASS\tlikely_germline\tother\n",
+            "JAK2\tchr9\t152\tG\tT\tV617F\t0.500\t20\t40\tfail\tfiltered\tfiltered\n",
+        ));
+        d.put(
+            "S/chip/S_chip_depth.tsv",
+            "gene\tmean_depth\tdetection_limit_vaf\tstatus\nJAK2\t40\t0.10\tcovered\nDNMT3A\t39\t0.11\tcovered\n",
+        );
+        std::fs::create_dir_all(d.0.join("assets")).unwrap();
+        let v = crate::collect::collect(&crate::collect::Input {
+            sample: "S".into(),
+            sample_dir: d.0.join("S").to_string_lossy().into_owned(),
+            declared_sex: None,
+            assets: d.0.join("assets").to_string_lossy().into_owned(),
+            group: crate::collect::Group::C,
+            tables: String::new(),
+        })
+        .unwrap()
+        .to_json();
+        let data = ["sections", "chip", "data"]
+            .into_iter()
+            .fold(&v, |v, k| text_at(v, k).unwrap());
+        assert_eq!(text_at(data, "calls"), Some(&Value::Array(vec![])));
+        let Some(Value::Array(high)) = text_at(data, "high_fraction_hotspots") else {
+            panic!("{data:?}")
+        };
+        assert_eq!(high.len(), 2);
+        for (key, value) in [
+            ("gene", "DNMT3A"),
+            ("filter", "PASS"),
+            ("protein_change", "R882H"),
+            ("vaf", "0.480"),
+            ("alt_reads", "19"),
+            ("depth", "39"),
+        ] {
+            assert_eq!(text_at(&high[0], key), Some(&s(value)));
+        }
+        for (key, value) in [
+            ("filter", "germline"),
+            ("gene", "JAK2"),
+            ("protein_change", "V617F"),
+            ("depth", "40"),
+            ("alt_reads", "20"),
+            ("vaf", "0.500"),
+            ("pos", "150"),
+        ] {
+            assert_eq!(text_at(&high[1], key), Some(&s(value)));
+        }
+        assert_eq!(text_at(data, "other"), Some(&count(2)));
+    }
 
     /// The summary's viral data from `og viral report`'s table.
     fn viral_data(rows: &str) -> Value {

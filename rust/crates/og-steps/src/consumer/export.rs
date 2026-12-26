@@ -425,6 +425,16 @@ fn int(s: &[u8]) -> Option<i64> {
     i64::try_from(v).ok()
 }
 
+/// Finite float of a byte string (e.g. FreeBayes Float GQ like `8.5`).
+fn float(s: &[u8]) -> Option<f64> {
+    if let Some(n) = int(s) {
+        return Some(n as f64);
+    }
+    pycompat::num::parse_float(std::str::from_utf8(s).ok()?)
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
 fn is_reference_placeholder(alt: &[u8]) -> bool {
     SYMBOLIC.iter().any(|s| alt.eq_ignore_ascii_case(s))
 }
@@ -517,8 +527,8 @@ impl Rec<'_> {
             || self.sample_filtered()
             || self
                 .format(b"GQ")
-                .and_then(int)
-                .is_some_and(|gq| gq < MIN_GQ)
+                .and_then(float)
+                .is_some_and(|gq| gq < MIN_GQ as f64)
             || [b"DP".as_slice(), b"MIN_DP"]
                 .into_iter()
                 .any(|k| self.format(k).and_then(int) == Some(0))
@@ -675,11 +685,11 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
     let Some(&first) = r.ref_.first() else {
         return Err("a record with an empty REF".into());
     };
+    tally.reference_checked += 1;
     if first.to_ascii_uppercase() != ref38 {
         tally.reference_mismatch += 1;
         return Ok(Call::No(Why::RefMismatch));
     }
-    tally.reference_checked += 1;
     if (!matches!(r.filter, b"PASS" | b".") || r.sample_filtered())
         && gt_parts(gt).any(|i| i != b"0")
     {
@@ -727,6 +737,7 @@ fn call_from_split_records<'a>(
             return Err("a record with an empty REF".into());
         };
         if reference.to_ascii_uppercase() != ref38 {
+            tally.reference_checked += 1;
             tally.reference_mismatch += 1;
             return Ok(Call::No(Why::RefMismatch));
         }
@@ -1422,11 +1433,10 @@ pub fn export(a: &ExportArgs, workers: NonZero<usize>) -> Result<String, Fail> {
     drop(input);
     let x_het_dropped = finalise(&mut table, a.sex, &par)?;
     let (checked, bad) = (tally.reference_checked, tally.reference_mismatch);
-    if bad > 10.max((checked + bad) / 100) {
+    if bad > 10.max(checked / 100) {
         return Err(Fail::data(format!(
-            "{bad} of {} gVCF records at a site have another reference base than the site table: \
-             the gVCF is not on GRCh38, or the site table is wrong. Nothing was written.",
-            checked + bad
+            "{bad} of {checked} gVCF records at a site have another reference base than the site table: \
+             the gVCF is not on GRCh38, or the site table is wrong. Nothing was written."
         )));
     }
     std::fs::create_dir_all(a.out_dir).map_err(|e| Fail::io(a.out_dir, &e))?;
@@ -2528,5 +2538,54 @@ mod tests {
         );
         let p = Args::parse(&["--sex".to_owned(), String::new()], &["sex"]).unwrap();
         assert_eq!(p.get("sex"), Some(""));
+    }
+
+    #[test]
+    fn float_gq_below_20_is_treated_as_weak_reference_call() {
+        // FreeBayes writes float GQ (e.g. 8.5, 19.9); D10 still keeps >= 20 and missing GQ.
+        let body = [
+            "chr20\t90\t.\tA\t<*>\t0\t.\tEND=120\tGT:GQ\t0/0:8.5",
+            "chr20\t150\t.\tC\t<*>\t0\t.\tEND=155\tGT:GQ\t0/0:20.0",
+            "chr20\t160\t.\tG\t<*>\t0\t.\tEND=165\tGT:GQ\t0/0:19.9",
+            "chr20\t180\t.\tA\tT,<*>\t30\tPASS\t.\tGT:GQ\t0/0:12.5",
+            "chr20\t212\t.\tG\tA,<*>\t30\tPASS\t.\tGT:GQ\t0/1:3.5",
+        ];
+        let text = format!("{HEAD}\tS\n{}\n", body.join("\n"));
+        let (calls, _) = run_text("float-gq", &text, "S").expect("export");
+        assert_eq!(call(&calls, "rs101"), "--");
+        assert_eq!(call(&calls, "rs102"), "CC");
+        assert_eq!(call(&calls, "rs103"), "--");
+        assert_eq!(call(&calls, "rs105"), "--");
+        assert_eq!(call(&calls, "rs107"), "AG");
+    }
+
+    #[test]
+    fn reference_checked_includes_mismatched_records() {
+        // Checking 1 matching + 2 mismatching records must report 3 checked, 2 differ.
+        let mut tally = Tally::default();
+        let rec_ok = Rec {
+            pos: 100,
+            end: 100,
+            ref_: b"A",
+            alts: b"G",
+            filter: b"PASS",
+            sample: Some((b"GT", b"0/1")),
+        };
+        let rec_bad = Rec {
+            pos: 100,
+            end: 100,
+            ref_: b"C",
+            alts: b"G",
+            filter: b"PASS",
+            sample: Some((b"GT", b"0/1")),
+        };
+        let _ = call_from_record(&rec_ok, 100, b'A', &mut tally).unwrap();
+        let _ = call_from_record(&rec_bad, 100, b'A', &mut tally).unwrap();
+        let _ = call_from_record(&rec_bad, 100, b'A', &mut tally).unwrap();
+        assert_eq!(tally.reference_mismatch, 2);
+        assert_eq!(
+            tally.reference_checked, 3,
+            "reference_checked must include mismatched records so checked >= mismatch"
+        );
     }
 }

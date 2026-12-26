@@ -323,6 +323,23 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 .evidence("FREEMIX", val(d, "freemix")),
             ))
         });
+    } else if summary.section("sample_qc").state.ran() {
+        add_row(found, "qc", Level::Trust, || {
+            let sample = summary.section("sample_qc");
+            if !qc::contamination_is_uncertain(&sample)? {
+                return Ok(None);
+            }
+            Ok(Some(
+                Finding::new(
+                    Level::Trust,
+                    "qc",
+                    &["contamination"],
+                    "Contamination check is uncertain",
+                    qc::freemix_text(&sample)?,
+                )
+                .evidence("FREEMIX", val(d, "freemix")),
+            ))
+        });
     }
     if truthy(val(d, "same_person_as")) {
         add_row(found, "qc", Level::Trust, || {
@@ -367,6 +384,55 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             ))
         });
     }
+    if summary.section("sample_qc").state.ran() {
+        add_row(found, "qc", Level::Trust, || {
+            let sample = summary.section("sample_qc");
+            let Some(detail) = qc::identity_uncertainty(&sample)? else {
+                return Ok(None);
+            };
+            // If possible-same-person already surfaced this uncertainty, avoid a duplicate.
+            let (_, possible) = qc::same_person(&sample)?;
+            if possible.is_some() {
+                return Ok(None);
+            }
+            Ok(Some(Finding::new(
+                Level::Trust,
+                "qc",
+                &["identity"],
+                "Sample identity check is uncertain",
+                detail,
+            )))
+        });
+    }
+    add_row(found, "qc", Level::Trust, || {
+        let lines = qc::karyotype_lines(summary)?;
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        let pattern = [
+            summary.section("sex_check").data,
+            summary.section("sample_qc").data,
+        ]
+        .into_iter()
+        .map(|sec| string(sec, "karyotype"))
+        .find(|k| !k.is_empty())
+        .unwrap_or("");
+        let title = if pattern.is_empty() {
+            "Sex-chromosome pattern noted".to_owned()
+        } else {
+            format!("Sex-chromosome pattern consistent with {pattern}")
+        };
+        Ok(Some(
+            Finding::new(
+                Level::Trust,
+                "qc",
+                &["karyotype"],
+                title,
+                format!("{}. {}", lines.join("; "), og_render::notes::KARYOTYPE_NOTE),
+            )
+            .plan(SEX_MISMATCH_PLAN),
+        ))
+    });
 }
 
 #[cfg(test)]
@@ -938,5 +1004,39 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         let t = titles(&summary);
         assert_eq!(t.len(), 1, "{t:?}");
         assert_eq!(t[0].1, "Genetic match with T (0.99), U (0.95)");
+    }
+
+    #[test]
+    fn qc_findings_surface_uncertain_contam_identity_and_karyotype_beside_low_depth() {
+        let summary = Summary::parse(
+            r#"{"sections":{
+                "coverage":{"state":"ok","data":{"mean_depth":14.0}},
+                "sex_check":{"state":"ok","data":{"inferred_sex":"male","cn_chrX":2.0,"cn_chrY":1.0,"karyotype":"47,XXY"}},
+                "sample_qc":{"state":"ok","data":{
+                    "sex_check":"ok",
+                    "contamination":"ok","freemix":"0.0010",
+                    "contamination_confidence":"uncertain",
+                    "contamination_confidence_reason":"FREEMIX rests on 300 markers",
+                    "identity":"uncertain","identity_reason":"only 300 shared sites"
+                }}
+            }}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        let ids: Vec<&str> = found.iter().map(|f| f.id.as_str()).collect();
+        assert!(ids.iter().any(|id| id.contains("low-depth")), "{ids:?}");
+        assert!(
+            ids.iter().any(|id| id.contains("contamination")),
+            "missing uncertain contamination finding beside low-depth: {ids:?}"
+        );
+        assert!(
+            ids.iter().any(|id| id.contains("identity")),
+            "missing uncertain identity finding beside low-depth: {ids:?}"
+        );
+        assert!(
+            ids.iter().any(|id| id.contains("karyotype")),
+            "missing 47,XXY karyotype finding beside low-depth: {ids:?}"
+        );
     }
 }

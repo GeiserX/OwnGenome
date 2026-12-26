@@ -206,7 +206,17 @@ fn build_with_stamp(req: &Request<'_>, stamp: String) -> Result<Model, BuildErro
     let reference = Reference::load(req.assets).map_err(|e| BuildError::Internal(e.to_string()))?;
     let findings = findings::read(&facts, req.root, req.run, &reference);
     let gencode = genes::locate(req.root).ok().map(|i| i.release);
-    let roh = roh::read(req.root, req.run, &reference, sex);
+    let mut roh = roh::read(req.root, req.run, &reference, sex);
+    match facts.roh_scope {
+        facts::RohScope::GenomeWide => {}
+        facts::RohScope::MissingAutosomes => {
+            roh.complete = false;
+        }
+        facts::RohScope::PartialRegions => {
+            roh.partial_regions = roh.complete;
+            roh.complete = false;
+        }
+    }
     Ok(Model {
         run: req.run.to_owned(),
         stamp,

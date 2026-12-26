@@ -1,0 +1,14 @@
+- Step 49 lists supported high-fraction hotspots such as DNMT3A R882H and JAK2 V617F for separate review. Secondary findings in clonal haematopoiesis genes now show the allele fraction when available and caution that origin is unresolved. Clinical ranking preserves severe MANE Plus Clinical consequences, checks fractional genotype quality and explains population-frequency exclusions.
+- Require more than half (>50%) overlap with GRCh38 masked bands before excluding a CNVpytor call, and share the masked-band, reference-gap, and female-chrY exclusion helper with `og sv survivor-prep` (step 22).
+- Preserve allele depth (`FORMAT/AD`) in `og-bloodtype` to estimate RHD pseudogene copies at >2.5 RHD copies with capped confidence, and apply `FORMAT/PS` phasing for single Kell/Kidd null alleles and ABO `c.261delG` cis configurations.
+- Fix trailing `FORMAT` column parsing in `og-qc` sex-loss heterozygous site counting.
+- Harden `og-live` family, QC, and headline reporting:
+  - Do not mark a couple as screened from a Markdown report alone when the TSV is absent or malformed, and validate `partner_a`/`partner_b` consistency against the slot in both `og-live` and `og-summary`.
+  - Report `assessed: null` when a child row is absent from `trio_sites.tsv`.
+  - Emit explicit QC findings for uncertain contamination, identity uncertainty, and sex-chromosome aneuploidy karyotypes so another QC finding cannot mask them.
+  - Emit a headline quality caveat when depth was never measured, and do not treat stale sections as a fresh screen.
+- Enforce `call_problem` on annotated genotypes in `og-lookup`, deduplicate filtered ALTs by `(pos, ref, alt)` while showing site-level filtered-ALT warnings beside passing ALTs, and apply a `< 10` depth floor when `GQ` is absent and `DP`/`MIN_DP` is present.
+- Fix ROH, consumer export, and PRS reporting:
+  - Respect partial run scope (exome/targeted intervals) in `og-map` ROH wording, reject nonnumeric or truncated `RG` rows in `og-summary` ROH parsing, and label the 5 MB threshold `>= 5 MB` consistently in `og-render`.
+  - Parse floating-point `GQ` cleanly in `og-steps` consumer export, include mismatched records in the `reference_checked` denominator, and surface `male_chrx_het_dropped`.
+  - Accept finite in-range `FORMAT/DS` (`0.0..=2.0`) on dosage-only imputed VCFs in `og-summary` PRS, test the high-risk `>= 90.0` threshold before rounding, align percentile text formatting with `og-render`, and build `panel`/`not_assessed` PRS coverage from `percentile_note` in `og-facts`.

@@ -37,7 +37,7 @@ impl LeadPart {
 fn screened(summary: &Summary) -> bool {
     ["clinvar", "clinical", "cpsr"]
         .iter()
-        .any(|key| summary.section(key).state.ran())
+        .any(|key| summary.section(key).state == og_render::model::State::Ok)
 }
 
 /// Whether a finding's text asks the reader to see a clinician: to confirm
@@ -213,25 +213,31 @@ pub(crate) fn lead(summary: &Summary, found: &[Finding]) -> Vec<LeadPart> {
     }
     let coverage = data(summary, "coverage");
     let qc = data(summary, "sample_qc");
-    if trust.is_empty()
-        && let Some(depth) = match val(coverage, "mean_depth") {
-            Value::Int(n) => Some(*n as f64),
-            Value::Float(n) => Some(*n),
-            Value::Bool(n) => Some(f64::from(u8::from(*n))),
-            _ => None,
-        }
-    {
+    if trust.is_empty() {
         let checked = string(qc, "contamination") == "ok" && string(qc, "sex_check") == "ok";
         let note = if checked {
             "the identity and contamination checks raised no flag."
         } else {
             "the identity and contamination checks have no result here: section 5 says why."
         };
-        let label = og_render::sections::coverage::depth_label_of(Some(val(coverage, "on_target")));
-        lead.push(LeadPart::new(
-            format!("{label} {}×; {note}", fixed(depth, 1)),
-            false,
-        ));
+        if let Some(depth) = match val(coverage, "mean_depth") {
+            Value::Int(n) => Some(*n as f64),
+            Value::Float(n) => Some(*n),
+            Value::Bool(n) => Some(f64::from(u8::from(*n))),
+            _ => None,
+        } {
+            let label =
+                og_render::sections::coverage::depth_label_of(Some(val(coverage, "on_target")));
+            lead.push(LeadPart::new(
+                format!("{label} {}×; {note}", fixed(depth, 1)),
+                false,
+            ));
+        } else {
+            lead.push(LeadPart::new(
+                format!("Read depth was not measured; {note}"),
+                false,
+            ));
+        }
     }
     if let Some(last) = lead.last_mut() {
         last.text.truncate(last.text.trim_end().len());
@@ -339,5 +345,28 @@ mod asks_a_clinician_tests {
             assert!(asks_a_clinician(text), "{text}");
         }
         assert!(!asks_a_clinician("Read the evidence and its caveat below."));
+    }
+
+    #[test]
+    fn lead_warns_when_depth_unmeasured_and_stale_screen_does_not_claim_clear() {
+        use super::{lead, screened};
+        use og_render::model::Summary;
+
+        // VCF-only / unmeasured depth with no sample_qc must not stay silent on quality.
+        let no_qc = Summary::parse(r#"{"sections":{"clinvar":{"state":"ok","data":{"hits":[]}}}}"#)
+            .unwrap();
+        let parts: String = lead(&no_qc, &[]).into_iter().map(|p| p.text).collect();
+        assert!(
+            parts.to_ascii_lowercase().contains("depth")
+                || parts.to_ascii_lowercase().contains("quality"),
+            "lead must emit a quality caveat when depth was never measured: {parts:?}"
+        );
+
+        // Failed ClinVar + stale CPSR must NOT count as a fresh screen.
+        let stale = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"failed","data":{}},"cpsr":{"state":"stale","data":{}}}}"#,
+        )
+        .unwrap();
+        assert!(!screened(&stale), "stale CPSR must not satisfy screened()");
     }
 }
