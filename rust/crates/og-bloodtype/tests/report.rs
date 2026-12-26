@@ -2620,6 +2620,34 @@ fn rhd_above_two_half_copies_uses_ad_and_avoids_contradictory_text() {
 }
 
 #[test]
+fn rhd_repeated_records_give_one_answer_in_any_order() {
+    let d = dir("rhd-ad-repeated");
+    let ask = |dup: [&str; 2]| {
+        let dup = dup.map(|ad| match ad {
+            "" => recf("RHD_PSI_DUP", "GT:GQ:DP", "1/1:40:30"),
+            ad => recf("RHD_PSI_DUP", "GT:GQ:DP:AD", &format!("1/1:40:30:{ad}")),
+        });
+        let [first, second] = dup;
+        let recs = [first, second, recf("RHD_PSI_609", "GT:GQ:DP", "1/1:40:30")];
+        run(&d, &recs, Some(depth(&d, 3.0, &HashMap::new())))["RhD"].clone()
+    };
+    // 10,20 alone reads D+ and 0,30 alone reads D-: together they read neither.
+    assert_eq!(ask(["10,20", "10,20"])[0], "D+");
+    assert_eq!(ask(["0,30", "0,30"])[0], "D-");
+    let conflict = ask(["10,20", "0,30"]);
+    assert_eq!(conflict, ask(["0,30", "10,20"]));
+    assert_eq!(conflict[0], "not determined", "{conflict:?}");
+    assert!(
+        conflict[3].contains("give different allele depths"),
+        "{conflict:?}"
+    );
+    // A record without AD does not hide the depth of the other one.
+    let one_ad = ask(["10,20", ""]);
+    assert_eq!(one_ad, ask(["", "10,20"]));
+    assert_eq!(one_ad[0], "D+", "{one_ad:?}");
+}
+
+#[test]
 fn kell_and_kidd_single_null_uses_phase_and_caps_unphased_het_confidence() {
     let d = dir("null-phase");
     // Unphased K/k + 1 KEL null => confidence capped at medium (never high).

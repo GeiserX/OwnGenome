@@ -1269,8 +1269,13 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                     }
                 }
                 for r in held {
-                    let (bases, phased) = r.bases()?;
-                    let call = listed_call(r, &bases, phased, &chrom, r.pos, a.summary);
+                    // Every call here failed a filter, so none is usable.
+                    let problem = call_problem(r)
+                        .unwrap_or_else(|| "record failed the caller's filter".into());
+                    let call = (
+                        format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
+                        format!("no usable call: {problem}"),
+                    );
                     let (gt, label) = hide_unusable_apoe(a.gvcf, r, call);
                     push(
                         out,
@@ -3443,6 +3448,7 @@ mod tests {
         let gvcf = reg(&[
             "chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50",
             "chr7\t100\t.\tA\tG\t10\tLowQual\t.\tGT:DP:GQ\t0/1:20:30",
+            "chr7\t100\t.\tA\tT\t10\tLowQual\t.\tGT:DP:GQ\t1/1:0:5",
         ]);
         let ann = reg(&["chr7\t100\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"]);
         let run = |kind: &'static str, start: u64, end: u64| {
@@ -3481,6 +3487,13 @@ mod tests {
             site_txt.contains("LowQual") && site_txt.contains("A>G"),
             "site report must not hide filtered ALT beside passing ALT:\n{site_txt}"
         );
+        for line in [
+            "A>G VCF GT 0/1 (no usable call: record failed the caller's filter; filter LowQual",
+            "A>T VCF GT 1/1 (no usable call: zero read depth; filter LowQual",
+        ] {
+            assert!(site_txt.contains(line), "{line}:\n{site_txt}");
+        }
+        assert!(!site_txt.contains("T/T (homozygous"), "{site_txt}");
         let gene_txt = run("gene", 50, 150);
         assert!(
             gene_txt.contains("LowQual") && gene_txt.contains("A>G"),

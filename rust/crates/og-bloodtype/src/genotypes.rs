@@ -110,9 +110,13 @@ pub struct Site {
     /// marker's ALTs (another ALT at the position). Such a copy is not the
     /// reference allele, so it never counts as the reference antigen.
     pub stray: i64,
-    /// Allele depth `(ref_reads, marker_alt_reads)` from FORMAT `AD`, when
-    /// present for a single-record call.
+    /// Allele depth `(ref_reads, marker_alt_reads)` from FORMAT `AD`. Repeated
+    /// records of the called ALT share one depth, and a record without `AD`
+    /// takes the other's.
     pub ad: Option<(i64, i64)>,
+    /// Repeated records of the called ALT give different allele depths, so
+    /// `ad` is `None`.
+    pub ad_conflict: bool,
 }
 
 /// A call from a genotyping array VCF (`og_clinvar::array_source`): an
@@ -134,6 +138,7 @@ impl Site {
             unverified: None,
             stray: 0,
             ad: None,
+            ad_conflict: false,
         }
     }
 }
@@ -399,6 +404,8 @@ struct Evidence {
     incompatible: bool,
     /// Repeated ALT readings do not agree on phase.
     phase_conflict: bool,
+    /// Repeated ALT readings give different allele depths.
+    ad_conflict: bool,
     /// Why the first weak call of a marker ALT is weak.
     alt_weak: Option<String>,
     /// A call of a marker ALT has neither GQ nor DP.
@@ -442,6 +449,18 @@ impl Evidence {
             && best.phase != r.phase
         {
             self.phase_conflict = true;
+        }
+        // The first ALT reading stays, so its allele depth must not depend on
+        // the order: one that lacks AD takes the other's.
+        if let Some(best) = &mut self.best
+            && best.weight == Weight::Alt
+            && r.weight == Weight::Alt
+        {
+            match (best.ad, r.ad) {
+                (Some(a), Some(b)) if a != b => self.ad_conflict = true,
+                (None, Some(_)) => best.ad = r.ad,
+                _ => {}
+            }
         }
         let loser = match &mut self.best {
             Some(b) if r.outranks(b) => Some(std::mem::replace(b, r)),
@@ -537,9 +556,9 @@ impl Evidence {
             } else {
                 None
             };
-            site.ad = if (b.weight == Weight::Alt && self.alts.len() == 1)
-                || b.weight == Weight::Reference
-            {
+            let one_alt = b.weight == Weight::Alt && self.alts.len() == 1;
+            site.ad_conflict = one_alt && self.ad_conflict;
+            site.ad = if (one_alt && !self.ad_conflict) || b.weight == Weight::Reference {
                 b.ad
             } else {
                 None
