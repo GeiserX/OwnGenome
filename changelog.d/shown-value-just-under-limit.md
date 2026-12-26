@@ -1,0 +1,1 @@
+- A depth or share just under its limit is shown one step lower only when the rounded number would reach the limit. With a limit that has more decimals than the display, 10.03 under a limit of 10.04 read 9.9; it now reads 10.0.
