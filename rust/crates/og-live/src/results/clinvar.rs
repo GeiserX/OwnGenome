@@ -167,7 +167,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
 pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
     let shown = if page { HITS_SHOWN } else { usize::MAX };
     let hits = rows(val(data(summary, "clinvar"), "hits"));
-    let mutyh_pair = super::clinical::unassessed_mutyh_pair(summary);
+    let pairs = super::clinical::unwitnessed_pairs(summary);
     for h in hits.iter().take(shown) {
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
@@ -181,7 +181,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 _ => text_or(genotype, "genotype not given"),
             };
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
-            let pair = mutyh_pair && str_val(gene) == "MUTYH" && str_val(genotype) == "het";
+            let pair = super::clinical::pair_gene(summary, &pairs, h);
             let (heading, mut detail) = if let Some(reason) = d.opt("call_evidence")? {
                 (
                     format!("Unconfirmed ClinVar match in {}", text(gene)),
@@ -217,7 +217,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         text_or(significance, "Pathogenic"),
                         text(gene)
                     ),
-                    if pair {
+                    if pair.is_some() {
                         format!(
                             "ClinVar lists this variant as {}.",
                             text_or(significance, "").to_lowercase()
@@ -231,9 +231,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     },
                 )
             };
-            if pair {
+            if let Some(pair) = pair {
                 detail.push(' ');
-                detail.push_str(&og_summary::collect::phase::multiple_hit_note("MUTYH"));
+                detail.push_str(&og_summary::collect::phase::multiple_hit_note(pair));
             }
             let mut finding = Finding::new(
                 Level::Review,

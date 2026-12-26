@@ -5,7 +5,7 @@ use super::assets::carrier_genes;
 use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, opt_int,
 };
-use super::genes::{OneCopy, one_copy, symbol};
+use super::genes::{self, OneCopy, one_copy, symbol};
 use super::model::obj;
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
@@ -71,6 +71,68 @@ pub fn matches_condition(gene: &str, panel: &str, label: &str) -> bool {
                 .iter()
                 .any(|known| holds_name(&name, known)),
         }
+}
+
+/// What the condition ClinVar gives an allele says of the panel's condition.
+pub enum PanelCondition<'a> {
+    Matched(&'a str),
+    Unspecified,
+    Other,
+}
+
+/// Use a named panel condition when one matches. ClinVar can also list
+/// related conditions for the same allele. An explicit dominant assertion
+/// takes precedence over the recessive-carrier interpretation. The disease
+/// the ACMG secondary findings list gives the gene is not read here: for
+/// most genes it is the dominant one.
+pub fn panel_condition<'a>(
+    gene: &str,
+    inheritance: &str,
+    panel: &str,
+    named: &'a str,
+) -> PanelCondition<'a> {
+    if inheritance == "AR" && names_dominant_condition(named) {
+        return PanelCondition::Other;
+    }
+    let mut result = PanelCondition::Unspecified;
+    for label in named.split(" / ").map(str::trim) {
+        if matches_condition(gene, panel, label) {
+            return PanelCondition::Matched(label);
+        }
+        if explicit_disease_name(gene, label) {
+            result = PanelCondition::Other;
+        }
+    }
+    result
+}
+
+/// Whether an allele can be one of the two that cause the recessive condition
+/// of `gene`: the gene's condition on the list is recessive, the list does not
+/// set the allele aside, and `named`, ClinVar's condition for it, is not
+/// another one. The exported facts, the reports and the live page all ask here.
+pub fn pairs_on_list(
+    gene: &str,
+    inheritance: &str,
+    panel: &str,
+    set_aside: bool,
+    named: &str,
+) -> bool {
+    inheritance == "AR"
+        && !set_aside
+        && !matches!(
+            panel_condition(gene, inheritance, panel, named),
+            PanelCondition::Other
+        )
+}
+
+/// [`pairs_on_list`] by the carrier list this program is built with.
+pub fn can_pair(gene: &str, named: &str, (chrom, pos, r, a): &phase::VKey) -> bool {
+    genes::inheritance(gene)
+        .zip(genes::condition(gene))
+        .is_some_and(|(inheritance, panel)| {
+            let set_aside = genes::sets_aside(gene, &format!("chr{chrom}:{pos}:{r}:{a}"));
+            pairs_on_list(gene, inheritance, panel, set_aside, named)
+        })
 }
 
 /// Whether every disease `labels` names is the gene's own condition, and at

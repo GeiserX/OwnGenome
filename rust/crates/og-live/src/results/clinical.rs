@@ -6,7 +6,7 @@ use og_render::sections::{
     acmg_sf, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser, parascopy,
     smn1, two_hits,
 };
-use og_summary::collect::genes::{OneCopy, one_copy, symbols};
+use og_summary::collect::genes::{self, OneCopy, one_copy, symbols};
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
@@ -239,7 +239,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sec = summary.section("carrier");
             let d = sec.data;
             let hits = cpsr::clinvar_hits(summary);
-            let mutyh_pair = unassessed_mutyh_pair(summary);
+            let pairs = unwitnessed_pairs(summary);
             if truthy(val(d, "unavailable")) {
                 out.lines = carrier::lines(&D::of(&sec), hits)?;
                 out.attention = true;
@@ -250,7 +250,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let mut x_dominant: Vec<&Value> = rows(val(d, "x_dominant_het")).iter().collect();
                 let mut uncertain: Vec<&Value> = rows(val(d, "uncertain")).iter().collect();
                 for c in array(d, "carriers")? {
-                    match carrier::group(c, hits) {
+                    match carrier::group(c, hits, &pairs) {
                         carrier::Group::Carrier => carriers.push(c),
                         carrier::Group::XDominant => x_dominant.push(c),
                         carrier::Group::Review => uncertain.push(c),
@@ -292,7 +292,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
-                        let why = carrier::held_note(&D::new(c, "carrier"), hits, mutyh_pair)?;
+                        let why = carrier::held_note(&D::new(c, "carrier"), hits, &pairs)?;
                         if !why.is_empty() {
                             result = if result == "." {
                                 why
@@ -926,38 +926,60 @@ fn is_x_dominant(c: &Value) -> bool {
     str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
 }
 
-pub(super) fn unassessed_mutyh_pair(summary: &Summary) -> bool {
+/// The genes with two hits and no saved pair with its two variants.
+pub(super) fn unwitnessed_pairs(summary: &Summary) -> BTreeSet<&str> {
+    let car = data(summary, "carrier");
     let cards = [
         data(summary, "acmg_sf"),
         val(data(summary, "clinical"), "acmg_sf"),
     ];
-    if carrier_rows(data(summary, "carrier"))
-        .chain(
-            cards
-                .iter()
-                .flat_map(|card| rows(val(card, "clinvar_hits"))),
-        )
-        .any(|row| {
-            str_val(val(row, "gene")) == "MUTYH"
-                && carrier_interpretation(row).is_some_and(|(_, witness)| witness.len() == 2)
-        })
-    {
-        return false;
-    }
-    og_summary::collect::phase::multiple_hit_genes(
+    let mut pairs = carrier::pair_genes(
+        car,
         cpsr::clinvar_hits(summary),
-        Some(data(summary, "carrier")),
         cards,
         og_summary::secondary_findings::filtered(summary.root()),
-        |gene, _, _| gene == "MUTYH",
-    )
-    .contains("MUTYH")
+    );
+    for row in carrier_rows(car).chain(
+        cards
+            .iter()
+            .flat_map(|card| rows(val(card, "clinvar_hits"))),
+    ) {
+        if carrier_interpretation(row).is_some_and(|(_, witness)| witness.len() == 2) {
+            pairs.remove(str_val(val(row, "gene")));
+        }
+    }
+    pairs
+}
+
+/// The gene of `pairs` a heterozygous ClinVar hit is one of two hits in, when
+/// the summary holds no assessment of them.
+pub(super) fn pair_gene<'a>(
+    summary: &Summary,
+    pairs: &BTreeSet<&str>,
+    hit: &'a Value,
+) -> Option<&'a str> {
+    let gene = genes::symbol(str_val(val(hit, "gene")));
+    if str_val(val(hit, "genotype")) != "het" || !pairs.contains(gene) {
+        return None;
+    }
+    if gene == "MUTYH" {
+        return Some(gene);
+    }
+    let hits = cpsr::clinvar_hits(summary);
+    let mut listed = carrier_rows(data(summary, "carrier"))
+        .filter(|row| str_val(val(row, "gene")) == gene)
+        .peekable();
+    (genes::one_copy(gene).is_none()
+        && !names_dominant_condition(val(hit, "clinvar_condition"))
+        && (listed.peek().is_none()
+            || listed.any(|row| carrier::unassessed_pair(row, hits, pairs))))
+    .then_some(gene)
 }
 
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let car = data(summary, "carrier");
     let paired: Vec<_> = two_hit_genes(car).collect();
-    let mutyh_pair = unassessed_mutyh_pair(summary);
+    let pairs = unwitnessed_pairs(summary);
     let hits = cpsr::clinvar_hits(summary);
     // The alleles that have a ClinVar finding of their own: a summary can have
     // no ClinVar section, and the page lists only the first hits of one.
@@ -1066,11 +1088,11 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. A woman with one changed copy gives each son a 1 in 2 chance of inheriting it, and a son who inherits it can be affected. {follow_up}"
                         ),
                     )
-                } else if mutyh_pair && g == "MUTYH" && gt == "het" {
+                } else if carrier::unassessed_pair(c, hits, &pairs) {
                     (
                         Level::Review,
                         format!("{name}: phase unknown"),
-                        og_summary::collect::phase::multiple_hit_note("MUTYH"),
+                        og_summary::collect::phase::multiple_hit_note(&g),
                     )
                 } else if let Some(dominant) = dominant_gene(c, hits) {
                     let shares = "ClinVar gives the change to";
@@ -1353,7 +1375,7 @@ mod tests {
             let summary = parse(&format!(
                 r#""carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
             ));
-            assert!(!unassessed_mutyh_pair(&summary), "{outcome}");
+            assert!(!unwitnessed_pairs(&summary).contains("MUTYH"), "{outcome}");
         }
     }
 
