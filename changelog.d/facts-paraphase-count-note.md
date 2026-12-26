@@ -1,0 +1,1 @@
+- The facts file names the count of Paraphase (step 35b) in the coverage note of SMN1, HBA1 and HBA2 also when step 35 did not run, or when its result is from an earlier run. The gene was already marked partly assessed because of that count, but the note did not say so.

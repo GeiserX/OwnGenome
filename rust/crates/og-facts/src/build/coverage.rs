@@ -536,8 +536,10 @@ fn caller_result_left_out(e: &Value) -> bool {
 fn caller_result(summary: &Value, e: &Value) -> (OwnerStatus, Option<String>) {
     let status = OwnerStatus::from_row(e);
     let gene = text(e, &["gene"]).unwrap_or_default();
+    // The other caller's count stands whatever step 35 left.
+    let beside = || paraphase_counted(summary, gene).then(|| PARAPHASE_COUNTED.to_owned());
     if !matches!(status, OwnerStatus::Ran | OwnerStatus::NoCall) {
-        return (status, None);
+        return (status, beside());
     }
     let owner = text(e, &["owner"]).unwrap_or_default();
     let step35 = section(summary, "parascopy");
@@ -545,7 +547,7 @@ fn caller_result(summary: &Value, e: &Value) -> (OwnerStatus, Option<String>) {
         "pypgx" => section(summary, "pypgx").map(|p| pypgx_result(p, gene, status).map(Some)),
         "cn_loci:LPA_KIV2" => section(summary, "lpa").map(|l| kiv2_result(l).map(Some)),
         "parascopy" => match step35.map(|p| parascopy_result(p, gene)) {
-            Some(Err(Unreadable)) => return (OwnerStatus::Unknown, None),
+            Some(Err(Unreadable)) => return (OwnerStatus::Unknown, beside()),
             found => found.and_then(Result::ok),
         },
         "cn_loci:HBA" => step35.and_then(|p| get(p, &["hba"])).map(count_result),
@@ -563,9 +565,7 @@ fn caller_result(summary: &Value, e: &Value) -> (OwnerStatus, Option<String>) {
         _ => None,
     };
     match found {
-        None if status == OwnerStatus::NoCall && paraphase_counted(summary, gene) => {
-            (status, Some(PARAPHASE_COUNTED.to_owned()))
-        }
+        None if status == OwnerStatus::NoCall => (status, beside()),
         None => (status, None),
         Some(Ok(found)) => (status, found),
         // The other caller's count is a finding or a limit of its own in this
@@ -1457,4 +1457,56 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
         put(row, "note", s(&clean_text(&note)));
     }
     (rows, outside)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Step 35 left nothing for this run and Paraphase counted the gene: the
+    /// note says both, and the step keeps its own status.
+    #[test]
+    fn a_count_of_paraphase_is_named_whatever_step_35_left() {
+        let summary = |older: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"sections":{{"paralogs":{{"state":"ok",{older}"data":{{"genes":[
+                    {{"gene":"SMN1","status":"called","copy_number":2}},
+                    {{"gene":"HBA1","status":"called","copy_number":2}},
+                    {{"gene":"HBA2","status":"called","copy_number":2}}
+                ]}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let note = |summary: &Value, gene: &str, owner: &str, status: &str| {
+            let row = pycompat::json::loads(&format!(
+                r#"{{"gene":"{gene}","owner":"{owner}","owner_step":"35","owner_status":"{status}"}}"#
+            ))
+            .unwrap();
+            dedicated_caller_note(summary, &[], &row).unwrap()
+        };
+        let (now, old) = (
+            summary(""),
+            summary(r#""older_files":[{"file":"S_paraphase_copy_number.tsv"}],"#),
+        );
+        for (gene, owner) in [
+            ("SMN1", "parascopy"),
+            ("HBA1", "cn_loci:HBA"),
+            ("HBA2", "cn_loci:HBA"),
+        ] {
+            for (status, says) in [
+                ("not run", "did not run"),
+                ("from an earlier run", "has a result from an earlier run"),
+                ("?", "is unknown"),
+            ] {
+                let got = note(&now, gene, owner, status);
+                assert!(got.contains(says), "{got}");
+                assert!(got.ends_with(&format!(": {PARAPHASE_COUNTED}")), "{got}");
+                // A count of an earlier run is no count of this one.
+                let got = note(&old, gene, owner, status);
+                assert!(got.ends_with(says), "{got}");
+            }
+        }
+        let got = note(&now, "GBA1", "parascopy", "not run");
+        assert!(!got.contains("Paraphase"), "{got}");
+    }
 }
