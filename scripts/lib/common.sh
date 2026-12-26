@@ -463,7 +463,7 @@ older_than_input() {
     [ -f "$f" ] && [ "$f" -nt "$result" ] || continue
     echo "${level}: the ${what} ${result} is older than its input ${f}." >&2
     echo "  ${again}" >&2
-    echo "  If ${f##*/} holds the same data and only got a new time (a copy, or a BAM made again from its CRAM), set its time back instead: touch -r '${result}' '${f}'" >&2
+    echo "  If ${f##*/} holds the same data the result was made from and only got a new time (a copy, or a BAM restored from the CRAM of the same alignment), set its time back instead: touch -r '${result}' '${f}'" >&2
     return 0
   done
   return 1

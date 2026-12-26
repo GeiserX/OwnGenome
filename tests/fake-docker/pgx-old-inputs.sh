@@ -9,8 +9,10 @@
 #   4. step 20 leaves no chrM calls of an earlier run when it fails;
 #   5. the normal orders go through: step by step, equal times, no BAM, step 07
 #      without steps 20 and 36, a BAM that is a link to the user's own file, the
-#      way out the message prints, a BAM restored from its CRAM,
-#      a BAM made from the user's own CRAM, and run-all.sh.
+#      way out the message prints, also for a BAM restored from its CRAM,
+#      a BAM made from the user's own CRAM, and run-all.sh;
+#   6. step 34 --restore never makes the BAM look older than the results there:
+#      they can come from a later alignment than the CRAM.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -167,10 +169,15 @@ rm -f "$BAM"; mv "${CASE_WORK}/own.bam" "$BAM"
 # A copy of the same BAM with a new time: the command of the message is the way out.
 fresh
 touch "$BAM"
-run_expect 1 copied step36
-way_out=$(sed -n 's/.*set its time back instead: //p' "${CASE_WORK}/copied.out" | head -n 1)
-[ -n "$way_out" ] || fail "copied: the message has no command"
-bash -c "$way_out"
+# take_way_out NAME: run the command that the message of step 36 prints
+take_way_out() {
+  run_expect 1 "$1" step36
+  local way_out
+  way_out=$(sed -n 's/.*set its time back instead: //p' "${CASE_WORK}/$1.out" | head -n 1)
+  [ -n "$way_out" ] || fail "$1: the message has no command"
+  bash -c "$way_out"
+}
+take_way_out copied
 passes copied-back
 # Archived, deleted and written back from the CRAM (step 34)
 fresh
@@ -178,10 +185,19 @@ run_expect 0 archive "${SCRIPTS}/34-cram-archive.sh" sample1 --delete-bam
 [ ! -e "$BAM" ] || fail "archive: the BAM is still there, so the restore would prove nothing"
 run_expect 0 restore "${SCRIPTS}/34-cram-archive.sh" sample1 --restore
 [ -s "$BAM" ] || fail "restore: no BAM"
-passes restored
+# Nothing tells whether the results came from these reads: each step refuses them.
+for f in "$PYP" "$CONSENSUS" "$CALLS" "$HLA"; do
+  [ "$BAM" -nt "$f" ] || fail "restore: the BAM is not newer than ${f}"
+done
+run_expect 1 restored-27 step27
+output_has restored-27 "^ERROR: the PyPGx summary ${PYP} is older than its input ${BAM}\.$"
+if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then fail "restored-27: step 27 read a result that may be of another alignment"; fi
+run_expect 1 restored-07 step07
+output_has restored-07 "^ERROR: .* ${CALLS} is older than its input ${BAM}\.$"
+take_way_out restored
+passes restored-back
 # The user's own CRAM, older than every result: the BAM is made from it first, by
-# hand as in docs/vendor-guide.md (a new time) or with step 34 --restore (the
-# CRAM's time), then the steps run.
+# hand as in docs/vendor-guide.md or with step 34 --restore, then the steps run.
 CRAM="${S}/aligned/sample1_sorted.cram"
 own_cram() { rm -f "$BAM" "$BAM".* "$CRAM" "$CRAM".*; printf 'own\n' | tee "$CRAM" > "${CRAM}.crai"; at 05 "$CRAM" "${CRAM}.crai"; }
 own_cram
@@ -190,8 +206,8 @@ fresh
 passes own-cram-converted
 own_cram
 run_expect 0 own-cram "${SCRIPTS}/34-cram-archive.sh" sample1 --restore
-{ [ -s "$BAM" ] && [ ! "$BAM" -nt "$CRAM" ]; } || fail "own-cram: the BAM is missing or newer than the CRAM it was made from"
-at 10 "${S}/vcf/sample1.vcf.gz" "${S}/vcf/sample1.vcf.gz.tbi"
+[ -s "$BAM" ] || fail "own-cram: no BAM"
+fresh
 passes own-cram-restored
 # run-all.sh reads only the results of its own run: an old one does not stop it.
 fresh
