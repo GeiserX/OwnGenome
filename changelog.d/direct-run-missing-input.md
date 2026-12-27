@@ -1,0 +1,1 @@
+- After a whole `nextflow run main.nf` without `run-all.sh`, `og run state` and the live site no longer say "not finished" for the read trimming (step 01b) when no sample started from a FASTQ, nor for steps 40, 42, 43 and 44 when no sample has a gVCF. They are "not planned" now. `process_input.tsv` has a third column, `gvcf`, for this.

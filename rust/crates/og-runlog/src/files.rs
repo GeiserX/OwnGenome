@@ -176,28 +176,62 @@ fn process_status(bytes: &[u8]) -> Option<IndexMap<String, ProcessCounts>> {
     Some(out)
 }
 
-/// Whether no sample of the run had reads, so that each one started from a VCF:
-/// main.nf's `process_input.tsv`, beside its table `table`. It writes the sample
-/// and `fastq`, `bam`, `cram` or `vcf` on each line, after the table. One that is
-/// older than the table is of another run, and says nothing, like none at all, as
-/// an earlier release leaves, and one that is not whole.
-pub fn read_from_vcf_alone(table: &Path) -> bool {
-    use pycompat::mtime::mtime;
-    let path = table.with_file_name("process_input.tsv");
-    let same_run = || Some(mtime(&path).ok()? >= mtime(table).ok()?);
-    path.is_file()
-        && same_run() == Some(true)
-        && fs::read(&path).is_ok_and(|bytes| from_vcf_alone(&bytes))
+/// What no sample of a run had, so that a step which reads it had no task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoSampleHad {
+    pub fastq: bool,
+    /// FASTQ, BAM or CRAM: each sample started from a VCF.
+    pub reads: bool,
+    /// Its own gVCF, or one that `DeepVariant` writes.
+    pub gvcf: bool,
 }
 
-fn from_vcf_alone(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|t| t.strip_prefix("sample\tinput\n")?.strip_suffix('\n'))
-        .is_some_and(|rows| {
-            rows.split('\n')
-                .all(|l| matches!(l.split_once('\t'), Some((s, "vcf")) if !s.is_empty()))
-        })
+/// main.nf's `process_input.tsv`, beside its table `table`. After the table it
+/// writes the sample, `fastq`, `bam`, `cram` or `vcf`, and `yes` or `no` for a gVCF
+/// on each line. Without the last column the gVCF is not known, so it counts as
+/// there. A record says nothing when it is older than the table (of another run),
+/// or when one line has another value or number of columns; nor does no record, as
+/// an earlier release leaves it.
+pub fn read_no_sample_had(table: &Path) -> NoSampleHad {
+    use pycompat::mtime::mtime;
+    let path = table.with_file_name("process_input.tsv");
+    let read = || {
+        let same_run = path.is_file() && mtime(&path).ok()? >= mtime(table).ok()?;
+        no_sample_had(&fs::read(&path).ok().filter(|_| same_run)?)
+    };
+    read().unwrap_or_default()
+}
+
+fn no_sample_had(bytes: &[u8]) -> Option<NoSampleHad> {
+    let text = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+    let (header, rows) = text.split_once('\n')?;
+    let with_gvcf = match header {
+        "sample\tinput\tgvcf" => true,
+        "sample\tinput" => false,
+        _ => return None,
+    };
+    let mut no = NoSampleHad {
+        fastq: true,
+        reads: true,
+        gvcf: true,
+    };
+    for row in rows.split('\n') {
+        let (sample, input, gvcf) = match (with_gvcf, &row.split('\t').collect::<Vec<_>>()[..]) {
+            (true, &[sample, input, gvcf]) => (sample, input, gvcf),
+            (false, &[sample, input]) => (sample, input, "yes"),
+            _ => return None,
+        };
+        if sample.is_empty()
+            || !["fastq", "bam", "cram", "vcf"].contains(&input)
+            || !["yes", "no"].contains(&gvcf)
+        {
+            return None;
+        }
+        no.fastq &= input != "fastq";
+        no.reads &= input == "vcf";
+        no.gvcf &= gvcf == "no";
+    }
+    Some(no)
 }
 
 /// The weblog messages of an events file: one JSON object per line; a

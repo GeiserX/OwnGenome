@@ -13,7 +13,10 @@
 #            in a resumed run by default: each publishDir line must set it
 #   unknown  Nextflow has no session to ask     -> a table, all unfinished
 #
-# Beside the table, process_input.tsv says what each sample started from.
+# Beside the table, process_input.tsv says what each sample started from, and
+# whether it has a gVCF. A stub run of main.nf itself, with a row of each kind,
+# compares that with ch_gvcf: TRAITS_SITES gets a task for each sample in it, and
+# main.nf says "traits skipped" for each of the others.
 #
 # Needs nextflow, no Docker. Without it the test says SKIP; nextflow.yml runs it
 # with ABORT_TABLE_REQUIRE=1, where that is a failure.
@@ -58,7 +61,7 @@ workflow {
     }
     def run_info = workflow
     def status_file = file("\${workflow.launchDir}/process_status.tsv")
-    def samplesheet_rows = [[sample: 'A', fastq_1: 'x'], [sample: 'B', bam: 'x', vcf: 'x'], [sample: 'C', cram: 'x'], [sample: 'D', vcf: 'x']]
+    def samplesheet_rows = [[sample: 'A', fastq_1: 'x'], [sample: 'B', bam: 'x', vcf: 'x'], [sample: 'C', cram: 'x'], [sample: 'D', vcf: 'x'], [sample: 'E', vcf: 'x', gvcf: 'x']]
 $(sed -n '/^    def input_file  = /,/^    }/p' "${REPO}/main.nf")
     run_info.onComplete {
 $(sed -n "/^ *status_file\.text = /,/^ *input_file\.text = /p" "${REPO}/main.nf")
@@ -93,7 +96,7 @@ aborted() { grep -q ' - Session aborted -- Cause: ' "${WORK}/$1/.nextflow.log"; 
 not_aborted() { ! aborted "$1"; }
 row() { [ "$(awk -F'\t' '$1 == "DONE" {print $2, $3, $4, $5, $6}' "${WORK}/$1/process_status.tsv")" = "$2" ]; }
 inputs() {  # after the table, or og takes it for an earlier run's
-  [ "$(tr '\t\n' ' ,' < "${WORK}/$1/process_input.tsv")" = "sample input,A fastq,B bam,C cram,D vcf," ] &&
+  [ "$(tr '\t\n' ' ,' < "${WORK}/$1/process_input.tsv")" = "sample input gvcf,A fastq yes,B bam no,C cram yes,D vcf no,E vcf yes," ] &&
     [ ! "${WORK}/$1/process_status.tsv" -nt "${WORK}/$1/process_input.tsv" ]
 }
 whole() { [ "$(wc -c < "${WORK}/$1/out/result")" -eq 300000000 ]; }
@@ -121,6 +124,34 @@ check outside "the next run ends well" rc outside 0
 check outside "it takes the task from the cache" row outside "0 1 0 0 0"
 check outside "the result is whole" whole outside
 check unknown "a good run without that answer still writes the table" row unknown "0 0 0 0 1"
+
+A="${REPO}/assets/stub" BAM="${REPO}/assets/stub/sample.bam,${REPO}/assets/stub/sample.bam.bai"
+CRAM="${A}/sample.cram,${A}/sample.cram.crai" VCF="${A}/sample.vcf.gz,${A}/sample.vcf.gz.tbi" GVCF="${A}/sample.g.vcf.gz,${A}/sample.g.vcf.gz.tbi"
+mkdir "${WORK}/rows"
+cat > "${WORK}/rows/sheet.csv" << EOF
+sample,sex,fastq_1,fastq_2,bam,bam_index,cram,crai,vcf,vcf_index,gvcf,gvcf_index
+fastq,male,${A}/sample_R1.fastq.gz,${A}/sample_R2.fastq.gz,,,,,,,,
+bam,male,,,${BAM},,,,,,
+cram,male,,,,,${CRAM},,,,
+bam_vcf,male,,,${BAM},,,${VCF},,
+cram_vcf,male,,,,,${CRAM},${VCF},,
+bam_gvcf,male,,,${BAM},,,${VCF},${GVCF}
+vcf,male,,,,,,,${VCF},,
+gvcf,male,,,,,,,${VCF},${GVCF}
+EOF
+rc=0
+(cd "${WORK}/rows" && nextflow run "${REPO}/main.nf" -profile test -stub --tools traits --input sheet.csv --outdir out) > "${WORK}/rows/log" 2>&1 || rc=$?
+echo "$rc" > "${WORK}/rows/rc"
+said() { awk -F'\t' -v g="$1" 'NR > 1 && $3 == g { print $1 }' "${WORK}/rows/process_input.tsv" | sort | paste -sd' ' -; }
+skipped() { sed -nE 's/.*traits skipped for ([a-z_]+):.*/\1/p' "${WORK}/rows/log" | sort -u | paste -sd' ' -; }
+no_gvcf() { [ "$(said no)" = "bam_vcf cram_vcf vcf" ] && [ "$(skipped)" = "$(said no)" ]; }
+has_gvcf() {
+  [ "$(said yes)" = "bam bam_gvcf cram fastq gvcf" ] &&
+    [ "$(awk -F'\t' '$1 == "TRAITS_SITES" { print $2 + $3 }' "${WORK}/rows/process_status.tsv")" -eq 5 ]
+}
+check rows "exit 0" rc rows 0
+check rows "the record says no gVCF for the samples that main.nf skips for that" no_gvcf
+check rows "it says yes for as many as ch_gvcf holds" has_gvcf
 echo
 if [ "$FAILS" -ne 0 ]; then echo "${FAILS} check(s) failed."; exit 1; fi
 echo "All checks passed."

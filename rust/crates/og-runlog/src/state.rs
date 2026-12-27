@@ -9,7 +9,7 @@
 //! before this run started carries `earlier_result`: that file is from an
 //! earlier run and is being redone.
 
-use crate::files::{self, ProcessCounts, RunStatus};
+use crate::files::{self, NoSampleHad, ProcessCounts, RunStatus};
 use crate::lock::{self, Owner};
 use crate::steps::{Step, stale_after};
 use crate::tasks::{self, Task, done_bad};
@@ -126,8 +126,8 @@ pub struct State<'a> {
 pub struct Inputs<'a> {
     pub status: Option<&'a RunStatus>,
     pub process_status: Option<&'a IndexMap<String, ProcessCounts>>,
-    /// Every sample of that table started from a VCF ([`files::read_from_vcf_alone`]).
-    pub from_vcf_alone: bool,
+    /// What no sample of that table had ([`files::read_no_sample_had`]).
+    pub no_sample_had: NoSampleHad,
     pub trace_tasks: Vec<Task>,
     pub event_tasks: Vec<Task>,
     /// The weblog messages, for the run's own start and end.
@@ -343,19 +343,41 @@ fn need_reads(steps: &[Step]) -> HashSet<&str> {
     }
 }
 
-/// A step that needs reads, in a run without any that ended well, has no result:
-/// none of its producers had a task. Another process of it can have had one, such
-/// as `T1K_BUILD`, which makes a reference and needs no sample.
-fn no_reads_for(step: &Step, all: &IndexMap<String, ProcessCounts>) -> bool {
+/// The step whose one process trims the FASTQ of a sample: workflows/upstream.nf
+/// gives FASTP `ch_fastq`, the rows with a FASTQ.
+const NEEDS_FASTQ: &str = "01b";
+
+/// The steps whose first process reads `ch_gvcf` of main.nf, so without a gVCF none
+/// of theirs has a task, and main.nf says "skipped" for the sample:
+/// - 40: `CONSUMER_EXPORT(ch_export_in)`, workflows/clinical.nf
+/// - 42: `TRAITS_SITES(ch_gvcf)`, main.nf
+/// - 43: `ARCHAIC_GENOTYPES(ch_vcf joined with ch_gvcf)`, main.nf
+/// - 44: `ANCIENT_SITES(ch_gvcf)`, main.nf
+const NEED_GVCF: [&str; 4] = ["40", "42", "43", "44"];
+
+/// The step had no task for a sample because no sample had what it reads, in a run
+/// that ended well. A step that needs reads (`need_reads`) has no result then: none
+/// of its producers had a task. Another process of it can have had one, such as
+/// `T1K_BUILD`, which makes a reference and needs no sample. A step that needs a
+/// FASTQ or a gVCF has no process with a task at all.
+fn had_nothing_to_read(
+    step: &Step,
+    no: NoSampleHad,
+    need_reads: &HashSet<&str>,
+    all: &IndexMap<String, ProcessCounts>,
+) -> bool {
+    let id = step.step.as_str();
+    let none = |of: &[String], had: fn(&ProcessCounts) -> bool| {
+        !of.iter().any(|p| all.get(p).is_some_and(had))
+    };
     let result = if step.producers.is_empty() {
         &step.processes
     } else {
         &step.producers
     };
-    ended_well(all)
-        && !result
-            .iter()
-            .any(|p| all.get(p).is_some_and(ProcessCounts::ran))
+    let reads = no.reads && need_reads.contains(id) && none(result, ProcessCounts::ran);
+    let first = no.fastq && id == NEEDS_FASTQ || no.gvcf && NEED_GVCF.contains(&id);
+    ended_well(all) && (reads || first && none(&step.processes, ProcessCounts::any))
 }
 
 /// The step from main.nf's end-of-run table, `rows` being its processes
@@ -484,11 +506,7 @@ fn build_run<'a>(
     if cut_off && run == RunState::Running {
         run = RunState::Stopped;
     }
-    let without_reads = if inp.from_vcf_alone {
-        need_reads(steps)
-    } else {
-        HashSet::new()
-    };
+    let need_reads = need_reads(steps);
     let mut out = Vec::with_capacity(steps.len());
     for s in steps {
         let mine: Vec<&Task> = tasks
@@ -516,7 +534,7 @@ fn build_run<'a>(
                     // well without a task of it: this run does not have it.
                     let no_row = inp.status.is_some() && !status.steps.contains_key(&s.step);
                     let left = no_row && left_out(&ps, all)
-                        || without_reads.contains(s.step.as_str()) && no_reads_for(s, all);
+                        || had_nothing_to_read(s, inp.no_sample_had, &need_reads, all);
                     (!left).then(|| state_from_process_status(s, &ps, all))
                 }
                 _ => state_from_tasks(s, &mine, inp.event_tasks.is_empty(), run),
@@ -770,7 +788,7 @@ pub struct Sources<'a> {
 pub struct RunFiles {
     pub status: Option<RunStatus>,
     pub process_status: Option<IndexMap<String, ProcessCounts>>,
-    pub from_vcf_alone: bool,
+    pub no_sample_had: NoSampleHad,
     pub events: Vec<Value>,
     pub traces: Vec<PathBuf>,
     pub sources: IndexMap<String, (String, f64)>,
@@ -801,7 +819,7 @@ impl RunFiles {
         Ok(RunFiles {
             status,
             process_status,
-            from_vcf_alone: files::read_from_vcf_alone(&pt_path),
+            no_sample_had: files::read_no_sample_had(&pt_path),
             events: files::read_events(src.events)?,
             traces: if src.traces.is_empty() {
                 trace_files(sample_dir, started)
@@ -823,7 +841,7 @@ impl RunFiles {
         let inp = Inputs {
             status: self.status.as_ref(),
             process_status: self.process_status.as_ref(),
-            from_vcf_alone: self.from_vcf_alone,
+            no_sample_had: self.no_sample_had,
             trace_tasks: tasks::trace_tasks(&self.traces, sample, tz),
             event_tasks: tasks::event_tasks(&self.events, sample),
             events: &self.events,
@@ -1455,7 +1473,7 @@ mod tests {
             "/../../../assets/steps.tsv"
         )))
         .unwrap();
-        let state = |from_vcf_alone: bool, ran: &[&str], unfinished: &[&str], id: &str| {
+        let state = |from_vcf: bool, ran: &[&str], unfinished: &[&str], id: &str| {
             let count = |on: &[&str], p: &str| i128::from(on.contains(&p));
             let all: IndexMap<String, ProcessCounts> = steps
                 .iter()
@@ -1471,7 +1489,10 @@ mod tests {
                 .collect();
             let inp = Inputs {
                 process_status: Some(&all),
-                from_vcf_alone,
+                no_sample_had: NoSampleHad {
+                    reads: from_vcf,
+                    ..NoSampleHad::default()
+                },
                 ..Inputs::default()
             };
             let st = build("S1", &steps, &inp, 0.0, &TimeZone::UTC);
@@ -1581,7 +1602,107 @@ mod tests {
         assert_eq!(now, NEEDS_READS);
     }
 
-    /// The record counts beside the table of its own run alone.
+    /// A direct run from the samples of `process_input.tsv`: a step is not planned
+    /// when none of them had the FASTQ or the gVCF it reads. In every other case it
+    /// is not finished, as in a run that was aborted at it.
+    #[test]
+    fn a_direct_run_did_not_plan_the_steps_whose_input_no_sample_had() {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        // A step that is no longer in the catalogue would never be looked at.
+        for id in NEED_GVCF.iter().chain([&NEEDS_FASTQ]) {
+            assert!(steps.iter().any(|s| s.step == *id), "{id}");
+        }
+        let d = std::env::temp_dir().join(format!("og-direct-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("nextflow")).unwrap();
+        // The state of step `id` with this record, `ran` and `cut` having a task.
+        let state = |record: Option<&str>, ran: &[&str], cut: &[&str], id: &str| {
+            let mut table = "process\tsucceeded\tcached\tfailed\tignored\tunfinished\n".to_owned();
+            let names: HashSet<&str> = steps
+                .iter()
+                .flat_map(|s| s.processes.iter().map(String::as_str))
+                .collect();
+            for p in names {
+                let (ran, cut) = (ran.contains(&p), cut.contains(&p));
+                table += &format!("{p}\t{}\t0\t0\t0\t{}\n", u8::from(ran), u8::from(cut));
+            }
+            std::fs::write(d.join("nextflow/process_status.tsv"), table).unwrap();
+            let path = d.join("nextflow/process_input.tsv");
+            let _ = std::fs::remove_file(&path);
+            if let Some(r) = record {
+                std::fs::write(&path, r).unwrap();
+            }
+            let src = Sources {
+                traces: &[],
+                events: None,
+                stale: false,
+            };
+            let run = RunFiles::read(&d, &src).unwrap();
+            let st = run.state("S1", &steps, 0.0, &TimeZone::UTC);
+            st.steps.iter().find(|o| o.step.step == id).unwrap().state
+        };
+        let (out, open) = (StepState::NotPlanned, StepState::NotFinished);
+        let ran = ["VCF_PRECHECK", "ROH"];
+        let first = [
+            ("40", "CONSUMER_EXPORT"),
+            ("42", "TRAITS_SITES"),
+            ("43", "ARCHAIC_GENOTYPES"),
+            ("44", "ANCIENT_SITES"),
+        ];
+        for (id, process) in first {
+            for (rows, want) in [
+                ("S1\tvcf\tno\n", out),
+                // main.nf writes bam for a row with a BAM and a VCF.
+                ("S1\tbam\tno\n", out),
+                ("S1\tcram\tno\nS2\tvcf\tno\n", out),
+                ("S1\tvcf\tyes\n", open),
+                ("S1\tbam\tyes\n", open),
+                ("S1\tvcf\tno\nS2\tvcf\tyes\n", open),
+                ("S1\tvcf\tyes\nS2\tbam\tno\n", open),
+            ] {
+                let record = format!("sample\tinput\tgvcf\n{rows}");
+                assert_eq!(state(Some(&record), &ran, &[], id), want, "{id} {rows}");
+                // Aborted at this step or at another, or before the VCF was checked.
+                for cut in [process, "VEP"] {
+                    assert_eq!(state(Some(&record), &ran, &[cut], id), open, "{id} {cut}");
+                }
+                assert_eq!(state(Some(&record), &ran[1..], &[], id), open, "{id}");
+            }
+            // The gVCF is not known.
+            let old = "sample\tinput\nS1\tvcf\n";
+            assert_eq!(state(Some(old), &ran, &[], id), open, "{id}");
+            assert_eq!(state(None, &ran, &[], id), open, "{id}");
+        }
+        // A part of the step ran: it is not finished, whatever the record says.
+        let part = ["VCF_PRECHECK", "TRAITS_SITES"];
+        let none = "sample\tinput\tgvcf\nS1\tvcf\tno\n";
+        assert_eq!(state(Some(none), &part, &[], "42"), open);
+
+        for (record, want) in [
+            ("sample\tinput\tgvcf\nS1\tbam\tyes\n", out),
+            ("sample\tinput\tgvcf\nS1\tcram\tyes\nS2\tvcf\tno\n", out),
+            ("sample\tinput\nS1\tbam\n", out),
+            ("sample\tinput\tgvcf\nS1\tfastq\tyes\n", open),
+            ("sample\tinput\tgvcf\nS1\tbam\tyes\nS2\tfastq\tyes\n", open),
+        ] {
+            assert_eq!(state(Some(record), &ran, &[], "01b"), want, "{record}");
+            for cut in ["FASTP", "VEP"] {
+                assert_eq!(state(Some(record), &ran, &[cut], "01b"), open, "{cut}");
+            }
+            assert_eq!(state(Some(record), &ran[1..], &[], "01b"), open);
+        }
+        assert_eq!(state(None, &ran, &[], "01b"), open);
+        // A BAM is there: the steps that need reads are not finished.
+        let bam = "sample\tinput\tgvcf\nS1\tbam\tno\n";
+        assert_eq!(state(Some(bam), &ran, &[], "04"), open);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The record counts when it is whole, beside the table of its own run alone.
     #[test]
     fn the_input_record_is_read_when_it_is_whole_and_of_this_run() {
         let d = std::env::temp_dir().join(format!("og-input-{}", std::process::id()));
@@ -1589,26 +1710,47 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let (table, record) = (d.join("process_status.tsv"), d.join("process_input.tsv"));
         std::fs::write(&table, "").unwrap();
-        assert!(!files::read_from_vcf_alone(&table), "no record");
+        // What no sample had: a FASTQ, reads, a gVCF.
+        let read = || {
+            let no = files::read_no_sample_had(&table);
+            [no.fastq, no.reads, no.gvcf]
+        };
+        let nothing = [false; 3];
+        assert_eq!(read(), nothing, "no record");
         for (text, want) in [
-            ("sample\tinput\nS1\tvcf\n", true),
-            ("sample\tinput\nS1\tvcf\nS2\tvcf\n", true),
-            ("sample\tinput\nS1\tvcf\nS2\tbam\n", false),
-            ("sample\tinput\nS1\tfastq\n", false),
-            ("sample\tinput\nS1\tvcf", false),
-            ("sample\tinput\n", false),
-            ("S1\tvcf\n", false),
-            ("", false),
+            ("sample\tinput\nS1\tvcf\n", [true, true, false]),
+            ("sample\tinput\nS1\tvcf\nS2\tbam\n", [true, false, false]),
+            ("sample\tinput\nS1\tfastq\n", nothing),
+            ("sample\tinput\tgvcf\nS1\tvcf\tno\n", [true; 3]),
+            ("sample\tinput\tgvcf\nS1\tvcf\tyes\n", [true, true, false]),
+            ("sample\tinput\tgvcf\nS1\tbam\tno\n", [true, false, true]),
+            ("sample\tinput\tgvcf\nS1\tfastq\tyes\n", nothing),
+            // One wrong line, and the whole record says nothing.
+            ("sample\tinput\tgvcf\nS1\tvcf\tno\nS2\tvcf\n", nothing),
+            ("sample\tinput\tgvcf\nS1\tvcf\tno\nS2\tvcf\t\n", nothing),
+            (
+                "sample\tinput\tgvcf\nS1\tvcf\tno\nS2\tvcf\tmaybe\n",
+                nothing,
+            ),
+            ("sample\tinput\tgvcf\nS1\tvcf\tno\nS2\tpod5\tno\n", nothing),
+            ("sample\tinput\tgvcf\nS1\tvcf\tno\tx\n", nothing),
+            ("sample\tinput\tgvcf\n\tvcf\tno\n", nothing),
+            ("sample\tinput\nS1\tvcf\tno\n", nothing),
+            ("sample\tinput\tgvcf\nS1\tvcf\tno", nothing),
+            ("sample\tinput\tgvcf\n", nothing),
+            ("sample\tinput\tother\nS1\tvcf\tno\n", nothing),
+            ("S1\tvcf\tno\n", nothing),
+            ("", nothing),
         ] {
             std::fs::write(&record, text).unwrap();
-            assert_eq!(files::read_from_vcf_alone(&table), want, "{text:?}");
+            assert_eq!(read(), want, "{text:?}");
         }
-        std::fs::write(&record, "sample\tinput\nS1\tvcf\n").unwrap();
+        std::fs::write(&record, "sample\tinput\tgvcf\nS1\tvcf\tno\n").unwrap();
         let hour = std::time::Duration::from_secs(3600);
         let later = std::time::SystemTime::now() + hour;
         let file = std::fs::File::options().write(true).open(&table).unwrap();
         file.set_modified(later).unwrap();
-        assert!(!files::read_from_vcf_alone(&table), "an earlier run's");
+        assert_eq!(read(), nothing, "an earlier run's");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
