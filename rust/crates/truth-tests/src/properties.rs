@@ -27,6 +27,8 @@ pub struct Claims {
     gaps: Evidence,
     guidance: Evidence,
     pub text: String,
+    html: String,
+    cpic: String,
     heads: BTreeMap<String, text::Head>,
 }
 
@@ -35,15 +37,25 @@ impl Claims {
         &self.heads[key]
     }
 
+    pub fn html_section(&self, key: &str) -> &str {
+        self.html
+            .split_once(&format!(r#" id="{key}">"#))
+            .expect("section in HTML report")
+            .1
+            .split_once("</section>")
+            .unwrap()
+            .0
+    }
+
     pub fn read(
-        built: &og_facts::build::Built,
+        doc: &Value,
+        warnings: &[String],
         summary: &Value,
         live: &Value,
         assessment: &Value,
         d: &Dir,
     ) -> Self {
         let mut out = Self::default();
-        let doc = json_value(&built.doc);
         for row in rows(&doc["coverage"]) {
             let key = (string(&row["panel"]), string(&row["id"]));
             let state = match row["state"].as_str().unwrap() {
@@ -77,7 +89,7 @@ impl Claims {
                 }
             }
         }
-        for warning in &built.warnings {
+        for warning in warnings {
             out.gaps.insert(("export".into(), warning.clone()));
         }
         for (source, v) in [("summary", summary), ("live", live), ("mcp", assessment)] {
@@ -105,6 +117,13 @@ impl Claims {
         let (text, failed) = text::report_using(&parsed, og_render::chapters::writer).unwrap();
         assert!(failed.is_empty(), "report writers failed: {failed:?}");
         out.text = text;
+        let (html, failed_html) =
+            og_render::html::report_using(&parsed, None, og_render::chapters::writer).unwrap();
+        assert!(
+            failed_html.is_empty(),
+            "HTML writers failed: {failed_html:?}"
+        );
+        out.html = html;
         for gap in text::gaps(&parsed, &failed).unwrap() {
             assert!(out.text.contains(&gap), "missing report gap {gap}");
             out.gaps.insert(("report".into(), gap));
@@ -113,8 +132,9 @@ impl Claims {
             out.heads
                 .insert(key.into(), text::head(&parsed, key, None).unwrap().unwrap());
         }
-        let rec = fs::read_to_string(d.path("cpic/S_cpic_recommendations.txt")).unwrap();
-        for line in rec
+        out.cpic = fs::read_to_string(d.path("cpic/S_cpic_recommendations.txt")).unwrap();
+        for line in out
+            .cpic
             .lines()
             .map(str::trim)
             .filter(|l| l.starts_with("- ") && !l.contains("]: Not given here."))
@@ -145,7 +165,10 @@ impl Claims {
         // A stronger hold can replace the previous explanation, for
         // example when a partially measured gene falls outside scope.
         for (key, note) in &self.coverage_notes {
-            let remaining = &after.coverage_notes[key];
+            let remaining = after
+                .coverage_notes
+                .get(key)
+                .unwrap_or_else(|| panic!("lost coverage limitation for {key:?}"));
             if self.coverage[key] == after.coverage[key] {
                 assert_eq!(remaining, note, "lost coverage limitation for {key:?}");
             }
@@ -172,6 +195,7 @@ impl Claims {
         assert!(!self.gaps.is_empty());
         assert!(!self.coverage_notes.is_empty());
         assert_eq!(self.confidence["CFTR"], Confidence::High);
+        assert_eq!(self.coverage[&brca1()], Assessment::Assessed);
         for (gene, drug) in [
             ("NUDT15", "azathioprine"),
             ("TPMT", "azathioprine"),
@@ -189,17 +213,54 @@ impl Claims {
                     .any(|(g, row)| g == gene && row.contains(drug))
             );
         }
-        assert!(self.guidance.iter().any(|(g, _)| g == "cpic"));
+        for (gene, drug) in [("TPMT", "azathioprine"), ("CYP2C19", "amitriptyline")] {
+            assert!(
+                self.cpic_for(gene).contains(&format!("- {drug} [CPIC")),
+                "missing {drug} under {gene}"
+            );
+            assert!(
+                self.guidance
+                    .iter()
+                    .any(|(g, line)| g == "cpic" && line.starts_with(&format!("- {drug} ["))),
+                "missing CPIC recommendation for {drug}"
+            );
+        }
+    }
+
+    pub fn cpic_for(&self, gene: &str) -> &str {
+        let head = format!("  {gene} -- ");
+        self.cpic
+            .split_once("Affected Medications:")
+            .unwrap()
+            .1
+            .split_once(&head)
+            .map_or("", |(_, block)| block.split("\n\n").next().unwrap())
+    }
+
+    pub fn brca1_not_assessed(&self) {
+        assert_eq!(
+            self.coverage[&brca1()],
+            Assessment::NotAssessed,
+            "BRCA1 coverage did not drop"
+        );
     }
 
     pub fn holds_pair(&self, gene: &str, partner: &str, drug: &str) {
         assert!(self.coverage[&("cpic".into(), gene.into())] < Assessment::Assessed);
         for item @ (source, row) in &complete().claims.guidance {
+            // A live finding may also move to review or disappear.
+            if source.starts_with("live/") {
+                continue;
+            }
             let held =
                 source == gene || source == partner || (source == "cpic" && row.contains(drug));
             assert_eq!(self.guidance.contains(item), !held, "{source}: {row}");
         }
     }
+}
+
+fn brca1() -> (String, String) {
+    (og_facts::build::ACMG_SF.into(), "BRCA1".into())
 }
 
 fn string(v: &Value) -> String {
@@ -243,4 +304,48 @@ fn rejects_added_recommendation() {
         .guidance
         .insert(("TPMT".into(), "Synthetic recommendation".into()));
     Claims::default().check(&after);
+}
+
+#[test]
+#[should_panic(expected = "lost coverage rows")]
+fn rejects_missing_coverage_row() {
+    let after = Run::with_export(Fault::LowQuality, |doc| {
+        doc["coverage"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["id"] != "BRCA1");
+    });
+    complete().claims.check(&after.claims);
+}
+
+#[test]
+#[should_panic(expected = "lost coverage limitation")]
+fn rejects_missing_coverage_limitation() {
+    let after = Run::with_export(Fault::UnreadPosition, |doc| {
+        let (panel, gene) = complete().claims.coverage_notes.keys().next().unwrap();
+        let row = doc["coverage"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["panel"] == *panel && row["id"] == *gene)
+            .unwrap();
+        row.as_object_mut().unwrap().remove("note").unwrap();
+    });
+    complete().claims.check(&after.claims);
+}
+
+#[test]
+#[should_panic(expected = "BRCA1 coverage did not drop")]
+fn rejects_assessed_gene_outside_scope() {
+    let after = Run::with_export(Fault::MissingChromosome, |doc| {
+        let row = doc["coverage"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == "BRCA1")
+            .unwrap();
+        assert_eq!(row["state"], "not_assessed");
+        row["state"] = json!("assessed");
+    });
+    after.claims.brca1_not_assessed();
 }
