@@ -638,6 +638,16 @@ fn read_optional(index: &FolderIndex, p: &Path) -> Result<Option<String>, String
     crate::read_text(p).map(Some)
 }
 
+/// The place of a section in summary.json by its key: its title and step as
+/// this version writes them, not as a saved file gives them.
+pub fn spec_of(key: &str) -> Option<&'static Spec> {
+    GROUP_A
+        .iter()
+        .chain(&group_b::GROUP_B)
+        .chain(&group_c::GROUP_C)
+        .find(|spec| spec.key == key)
+}
+
 /// Why a section that ran has no result to read, from its `data`: the step
 /// wrote its file, and the file says that it could not assess the sample. Its
 /// state is `ok`, so a reader that looks at the state alone takes its empty

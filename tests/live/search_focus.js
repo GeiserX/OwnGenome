@@ -35,6 +35,8 @@ class Element {
 }
 
 const document = {
+  events: {},
+  addEventListener(name, fn) { this.events[name] = fn; },
   documentElement: new Element('html'),
   createElement: tag => new Element(tag),
   createTextNode: () => new Element('#text'),
@@ -64,3 +66,55 @@ assert.equal(input.value, 'DEMO');
 assert.equal(box.find('a').href, '#s/demo');
 assert.ok(!box.contains(suggestion), 'the selected suggestion was replaced');
 assert.ok(document.activeElement === input, 'the new results must stay open with focus on the search field');
+
+// On a page that keeps results closed the status counts only the terms it
+// shows, so a closed result changes no word on it.
+const other = Object.assign({}, hit, { section: 'other', veil: 'closed-1' });
+const status = () => box.children.find(child => child['class'] === 'muted search-status').text;
+const load = terms => plugin.onState({ plugins: { search: { data: { terms } } } });
+const count = n => `${n} genes and rsIDs in these results. Typing searches them here, in this browser.`;
+const without = { DEMO: [hit] };
+const withClosed = { DEMO: [hit, other], CLOSEDGENE: [other], rs1: [other] };
+load(withClosed);
+assert.equal(status(), count(3));
+// Before the results answer, every hit is closed.
+window.PGP.searchHidden = () => true;
+for (const terms of [without, withClosed]) {
+  load(terms);
+  assert.equal(status(), count(0));
+}
+// Then only the tagged ones are.
+window.PGP.searchHidden = (section, anchor, tag) => section === null || !!tag;
+for (const terms of [without, withClosed]) {
+  load(terms);
+  assert.equal(status(), count(1));
+}
+// The index can arrive first: the page counts again when it has drawn the
+// results, and still leaves the closed terms out.
+window.PGP.searchHidden = () => true;
+load(withClosed);
+assert.equal(status(), count(0));
+window.PGP.searchHidden = (section, anchor, tag) => section === null || !!tag;
+document.events['pgp:cards']?.();
+assert.equal(status(), count(1), 'the results drawn after the index are counted');
+// The count follows the page when the reader opens them.
+window.PGP.searchHidden = () => false;
+plugin.onState({ plugins: { search: { data: { terms: withClosed } } } });
+assert.equal(status(), count(3));
+
+// A closed term takes no place among the 20 suggestions: the list is the
+// same with and without it.
+const letters = Array.from({ length: 20 }, (_, i) => `A${String(i + 1).padStart(2, '0')}`);
+const shown = Object.fromEntries(letters.map(term => [term, [hit]]));
+const buttons = node => [].concat(node.tag === 'button' ? [node.text] : [], ...node.children.map(buttons));
+const suggested = (terms, hidden) => {
+  window.PGP.searchHidden = hidden;
+  load(terms);
+  input.value = 'a';
+  input.events.input();
+  return buttons(box);
+};
+const veiled = (section, anchor, tag) => section === null || !!tag;
+assert.deepEqual(suggested(shown, veiled), letters);
+assert.deepEqual(suggested({ A00: [other], ...shown }, veiled), letters);
+assert.deepEqual(suggested({ A00: [other], ...shown }, () => false), ['A00', ...letters.slice(0, 19)]);

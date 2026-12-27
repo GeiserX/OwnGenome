@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # owngenome-lookup.sh — what is my genotype at an rsID, a position, or in a gene?
-# Usage: ./scripts/owngenome-lookup.sh <sample_name> <rsID|chr:pos|GENE> [more queries...]
+# Usage: ./scripts/owngenome-lookup.sh [--why] <sample_name> <rsID|chr:pos|GENE> [more queries...]
+#
+# With --why it answers another question: why do the reports have no finding
+# for it? It names what was not read, what was held back, and what was read
+# (og lookup why).
 #
 # Answers from the files the pipeline already wrote, without opening a VCF
 # by hand (docs/lookup.md):
@@ -44,7 +48,9 @@
 #         summary.json (optional)
 set -euo pipefail
 
-SAMPLE=${1:?Usage: $0 <sample_name> <rsID|chr:pos|GENE> [more queries...]}
+VERB=query
+if [ "${1:-}" = --why ]; then VERB=why; shift; fi
+SAMPLE=${1:?Usage: $0 [--why] <sample_name> <rsID|chr:pos|GENE> [more queries...]}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory (the Nextflow --outdir for Nextflow output)}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
@@ -54,7 +60,7 @@ trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
 shift
 if [ $# -eq 0 ]; then
-  echo "Usage: $0 <sample_name> <rsID|chr:pos|GENE> [more queries...]" >&2
+  echo "Usage: $0 [--why] <sample_name> <rsID|chr:pos|GENE> [more queries...]" >&2
   exit 2
 fi
 require_image OG_IMAGE BCFTOOLS_IMAGE
@@ -159,5 +165,5 @@ ARGS+=(--sample "$SAMPLE")
 # query's: 3 for one found nowhere, 2 for one that is not a query.
 rc=0
 run_in "${MOUNTS[@]}" --cpus 2 --memory 1g "$OG_IMAGE" \
-  /pgp-bin/og lookup query "${ARGS[@]}" -- "$@" || rc=$?
+  /pgp-bin/og lookup "$VERB" "${ARGS[@]}" -- "$@" || rc=$?
 exit "$rc"

@@ -34,7 +34,7 @@ rust/
   crates/og-bloodtype/  step 41, blood groups: og bloodtype report, check-markers, systems
   crates/og-ancestry/   steps 26b, 43 and 44: og ancestry-fine, og archaic, og ancient
   crates/og-reports/    the opt-in step reports of steps 45, 47, 48 and 50 to 53, and step 37's Y tree tools
-  crates/og-lookup/     the genotype lookup of scripts/owngenome-lookup.sh: og lookup query, resolve, report
+  crates/og-lookup/     the genotype lookup of scripts/owngenome-lookup.sh: og lookup query, why, resolve, report
   crates/og-fresh/      og dev freshness: the monthly freshness issue's upstream lookups, typed answers
   crates/og-recheck/    og recheck: newer databases since a run, the rerun and the ClinVar lock
   crates/og-render/     og report render|index|charts: the reports from summary.json (render: both reports, every section, called by steps 24, HTML_REPORT and generate-report.sh; a section that cannot be written says so in place and the rest is written)

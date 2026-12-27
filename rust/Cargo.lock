@@ -1101,6 +1101,7 @@ name = "og-lookup"
 version = "1.0.1"
 dependencies = [
  "memchr",
+ "og-facts",
  "og-io",
  "og-summary",
  "pycompat",
@@ -1120,12 +1121,15 @@ dependencies = [
 name = "og-mcp"
 version = "1.0.1"
 dependencies = [
+ "flate2",
  "og-facts",
  "og-live",
+ "og-lookup",
  "og-pedigree",
  "og-recheck",
  "og-render",
  "og-runlog",
+ "og-summary",
  "pycompat",
  "rmcp",
  "rustix",

@@ -12,7 +12,11 @@
 //!    (`assets/ownhealth/sensitive_genes.tsv`: APOE, the ACMG cancer and
 //!    heart genes, prion, repeats), a locus in one's padded span, or the
 //!    APOE polygenic score PGS000334.
-//! 4. The row names the gene or locus of a row hidden by 1 to 3.
+//! 4. The row is about the same variant or event as a row hidden by 1 to
+//!    3. Different alleles at one position are different variants. The
+//!    genes of a hidden row ("BRCA1,NBR2", or a deletion over many) are not
+//!    closed with it: another finding in one of them must not go missing,
+//!    or that would tell of the hidden row.
 //! 5. For a child, or while any family folder cannot be read, `open` is
 //!    ignored: 2 and 3 always apply.
 //! 6. It names another sample: the sample-identity matches and the couple
@@ -24,9 +28,10 @@
 
 use crate::config::Kind;
 use og_facts::panels::{Panels, SPAN_PAD_BP};
-use og_live::results::FindingView;
-use og_render::index::{Closable, veil_of};
+use og_live::results::{FindingView, VariantKey};
+use og_render::index::{Closable, loci_and_ends, veil_of};
 use og_runlog::files::RunStatus;
+use pycompat::json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -38,6 +43,8 @@ pub const APOE_SCORE: &str = "PGS000334";
 pub struct Lists {
     /// The ACMG SF genes, upper case.
     acmg: Vec<String>,
+    /// The padded spans of the ACMG SF genes that are not sensitive.
+    acmg_spans: Vec<(String, String, i128, i128)>,
     /// gene (upper case), chromosome, start, end (padded), group.
     sensitive: Vec<(String, String, i128, i128, String)>,
 }
@@ -54,6 +61,23 @@ impl Lists {
             ));
         }
         let pad = i128::from(SPAN_PAD_BP);
+        let mut acmg_spans = Vec::new();
+        for gene in &acmg {
+            if p.sensitive
+                .iter()
+                .any(|(s, _)| s.gene.eq_ignore_ascii_case(gene))
+            {
+                continue;
+            }
+            let (chrom, start, end) = og_summary::secondary_findings::listed_span(gene)
+                .ok_or_else(|| format!("the ACMG SF gene {gene} has no span"))?;
+            acmg_spans.push((
+                gene.clone(),
+                chrom.to_owned(),
+                (i128::from(start) - pad).max(1),
+                i128::from(end) + pad,
+            ));
+        }
         let sensitive = p
             .sensitive
             .iter()
@@ -67,7 +91,11 @@ impl Lists {
                 )
             })
             .collect();
-        Ok(Lists { acmg, sensitive })
+        Ok(Lists {
+            acmg,
+            acmg_spans,
+            sensitive,
+        })
     }
 
     /// The lists as fixed tests give them, padded as [`Lists::load`] pads.
@@ -75,6 +103,7 @@ impl Lists {
     pub fn of(acmg: &[&str], sensitive: &[(&str, &str, i128, i128, &str)]) -> Lists {
         Lists {
             acmg: acmg.iter().map(|g| g.to_uppercase()).collect(),
+            acmg_spans: Vec::new(),
             sensitive: sensitive
                 .iter()
                 .map(|(g, c, a, b, grp)| {
@@ -205,7 +234,174 @@ pub struct Ctx {
     pub act_closed: bool,
     pub sensitive_closed: bool,
     pub sf: Sf,
+    /// The closed genes and their spans.
     spans: Vec<Closable>,
+    /// What the hidden rows are about.
+    events: Vec<Event>,
+}
+
+/// The variant or event of a hidden row: its places, and its genes for a
+/// result that has no place, like a repeat or a copy number.
+#[derive(Debug, Clone)]
+struct Event {
+    places: Vec<Place>,
+    genes: BTreeSet<String>,
+}
+
+impl Event {
+    fn of(row: &FindingView) -> Event {
+        let variants = row
+            .evidence
+            .iter()
+            .filter(|(label, _)| matches!(&label[..], "Variant" | "Supporting variants"))
+            .map(|(_, value)| value);
+        let texts = [&row.viewer, &row.detail].into_iter().flatten();
+        Event {
+            places: finding_places(row, texts.chain(variants).map(String::as_str)),
+            genes: genes(row).into_iter().collect(),
+        }
+    }
+
+    /// Whether a row with the places `here` and `genes` is about this event.
+    fn is_of(&self, here: &[Place], genes: &BTreeSet<String>) -> bool {
+        if self.places.is_empty() && here.is_empty() {
+            return !genes.is_empty() && self.genes == *genes;
+        }
+        self.places
+            .iter()
+            .any(|hidden| here.iter().any(|place| same_variant(place, hidden)))
+    }
+}
+
+/// The places in `texts` of a finding, and the variant it reads: a call that
+/// needs confirmation can give that in its text only. The genome viewer's
+/// place is the place of that variant.
+fn finding_places<'a>(row: &FindingView, texts: impl IntoIterator<Item = &'a str>) -> Vec<Place> {
+    let mut out = places(texts);
+    if let Some(key) = &row.variant_key {
+        let viewer = places(row.viewer.as_deref());
+        for place in &mut out {
+            if place.allele.is_none() && viewer.iter().any(|v| v.span == place.span) {
+                place.allele = Some(key.clone());
+            }
+        }
+        let (chrom, pos) = key.place();
+        out.push(Place {
+            span: (format!("chr{chrom}"), pos.into(), pos.into()),
+            allele: Some(key.clone()),
+        });
+    }
+    out
+}
+
+/// The places a row of the summary gives for its variant or event.
+fn row_places(row: &Value) -> Vec<Place> {
+    let Value::Object(fields) = row else {
+        return Vec::new();
+    };
+    let text = |key: &str| match fields.get(key) {
+        Some(Value::Str(text)) => text.clone(),
+        Some(Value::Int(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let site = format!(
+        "{}:{} {}>{}",
+        text("chrom"),
+        text("pos"),
+        text("ref"),
+        text("alt")
+    );
+    places([&site[..], &text("variant"), &text("sv")])
+}
+
+/// Whether a row closes with the results to act on. The row that an older
+/// summary has for a deletion and a small variant in one gene tells of the
+/// deletion, whose own row can be one of them.
+fn closes_with_act(row: &FindingView) -> bool {
+    row.closes_with_act() || row.id.starts_with("two-hits-")
+}
+
+/// Where a variant is, and which one it is when the row gives its alleles.
+#[derive(Debug, Clone)]
+struct Place {
+    /// Chromosome, first and last base.
+    span: (String, i128, i128),
+    allele: Option<VariantKey>,
+}
+
+/// The places that the texts of one row give. The row can write one place
+/// with its alleles and again without them (the genome viewer's): the first
+/// says which variant it is, so the second is left out.
+fn places<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<Place> {
+    let mut out = Vec::new();
+    for text in texts {
+        for (end, span) in loci_and_ends(text) {
+            let alleles = alleles(&span, &text[end..]);
+            if alleles.is_empty() {
+                out.push(Place { span, allele: None });
+                continue;
+            }
+            out.extend(alleles.into_iter().map(|key| Place {
+                span: span.clone(),
+                allele: Some(key),
+            }));
+        }
+    }
+    let known: Vec<_> = out
+        .iter()
+        .filter(|p| p.allele.is_some())
+        .map(|p| p.span.clone())
+        .collect();
+    out.retain(|p| p.allele.is_some() || !known.contains(&p.span));
+    out
+}
+
+/// The alleles written right after a place: ` C>T`, ` C>G,T` or `:C:T`.
+/// None when one of them is not of plain bases.
+fn alleles(span: &(String, i128, i128), after: &str) -> Vec<VariantKey> {
+    let (rest, between) = match after.as_bytes().first() {
+        Some(b' ') => (after.trim_start_matches(' '), '>'),
+        Some(b':') => (&after[1..], ':'),
+        _ => return Vec::new(),
+    };
+    let Some((reference, rest)) = rest.split_once(between) else {
+        return Vec::new();
+    };
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ',' | '*' | '<' | '.'))
+        .unwrap_or(rest.len());
+    let plain = |allele: &str| {
+        !allele.is_empty()
+            && allele
+                .bytes()
+                .all(|b| matches!(b.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T' | b'N'))
+    };
+    let alts: Vec<&str> = rest[..end]
+        .trim_end_matches([',', '.'])
+        .split(',')
+        .collect();
+    if !plain(reference) || !alts.iter().all(|alt| plain(alt)) {
+        return Vec::new();
+    }
+    let (chrom, pos) = (&span.0, span.1.to_string());
+    alts.iter()
+        .filter_map(|alt| VariantKey::from_parts(chrom, &pos, reference, alt))
+        .collect()
+}
+
+/// The longest change whose place two sources can write differently.
+const SMALL_VARIANT_BP: i128 = 50;
+
+/// Whether two places are of one variant. The alleles decide when both have
+/// them. Otherwise it is the same span, or two small ones that overlap: a
+/// small variant inside a long deletion is another one.
+fn same_variant(a: &Place, b: &Place) -> bool {
+    if let (Some(a), Some(b)) = (&a.allele, &b.allele) {
+        return a == b;
+    }
+    let (a, b) = (&a.span, &b.span);
+    let small = |p: &(String, i128, i128)| p.2 - p.1 < SMALL_VARIANT_BP;
+    a == b || (a.0 == b.0 && small(a) && small(b) && a.1 <= b.2 && b.1 <= a.2)
 }
 
 /// The text of a row the rule reads: everything the row shows, and its id
@@ -230,39 +426,6 @@ fn row_text(row: &FindingView) -> String {
         t.push(' ');
     }
     t
-}
-
-/// The first `chrN:start[-end]` of `text`, with `chr` added when missing.
-fn locus(text: &str) -> Option<(String, i128, i128)> {
-    for (i, _) in text.match_indices(':') {
-        let head = &text[..i];
-        let start = head
-            .rfind(|c: char| !c.is_ascii_alphanumeric())
-            .map_or(0, |p| p + 1);
-        let chrom = &head[start..];
-        let name = chrom.strip_prefix("chr").unwrap_or(chrom);
-        let named = matches!(name, "X" | "Y" | "M" | "MT")
-            || ((1..=2).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_digit()));
-        if !named {
-            continue;
-        }
-        let rest = &text[i + 1..];
-        let num = |s: &str| -> Option<(i128, usize)> {
-            let n: String = s
-                .chars()
-                .take_while(|c| c.is_ascii_digit() || *c == ',')
-                .collect();
-            let v = n.replace(',', "").parse().ok()?;
-            Some((v, n.len()))
-        };
-        let Some((a, used)) = num(rest) else { continue };
-        let b = rest[used..]
-            .strip_prefix('-')
-            .and_then(num)
-            .map_or(a, |(b, _)| b);
-        return Some((format!("chr{name}"), a.min(b), a.max(b)));
-    }
-    None
 }
 
 /// The genes a row names: its gene field ("BRCA1,NBR2" is two) and every
@@ -302,6 +465,11 @@ impl Ctx {
         let mut base = Vec::new();
         if sf != Sf::Shown {
             base.extend(lists.acmg.iter().map(|g| gene_span("sf", g)));
+            base.extend(lists.acmg_spans.iter().map(|(g, c, a, b)| Closable {
+                id: "sf".into(),
+                gene: Some(g.clone()),
+                locus: Some((c.clone(), *a, *b)),
+            }));
             base.extend(
                 lists
                     .sensitive
@@ -322,31 +490,52 @@ impl Ctx {
             }));
             base.push(gene_span("sensitive", APOE_SCORE));
         }
-        let direct = |row: &FindingView| {
-            (act_closed && row.closes_with_act()) || veil_of(&base, &row_text(row)).is_some()
-        };
-        // Rule 4: whatever names a hidden row's genes or locus.
-        let mut spans = base.clone();
-        for row in rows.iter().filter(|r| direct(r)) {
-            spans.extend(genes(row).iter().map(|g| gene_span(&row.id, g)));
-            let place = row
-                .viewer
-                .as_deref()
-                .and_then(locus)
-                .or_else(|| row.detail.as_deref().and_then(locus));
-            if let Some(place) = place {
-                spans.push(Closable {
-                    id: row.id.clone(),
-                    gene: None,
-                    locus: Some(place),
-                });
-            }
-        }
+        // Rule 4: a hidden row closes its own variant or event, and no gene.
+        let events = rows
+            .iter()
+            .filter(|row| {
+                (act_closed && closes_with_act(row)) || veil_of(&base, &row_text(row)).is_some()
+            })
+            .map(Event::of)
+            .collect();
         Ctx {
             act_closed,
             sensitive_closed,
             sf,
-            spans,
+            spans: base,
+            events,
+        }
+    }
+
+    /// The summary without the rows of a hidden row's variant or event. The
+    /// report words some findings by what else it found ("More than one
+    /// variant of this gene"), so the shown ones are built from this.
+    pub fn without_hidden(&self, summary: &Value) -> Value {
+        let mut out = summary.clone();
+        self.drop_hidden(&mut out);
+        out
+    }
+
+    fn drop_hidden(&self, value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                if self.act_closed
+                    && let Some(Value::Object(two)) = fields.get_mut("two_hits")
+                {
+                    two.insert("genes".into(), Value::Array(Vec::new()));
+                }
+                fields.values_mut().for_each(|v| self.drop_hidden(v));
+            }
+            Value::Array(rows) => {
+                rows.retain(|row| {
+                    let here = row_places(row);
+                    !self.events.iter().any(|event| {
+                        !event.places.is_empty() && event.is_of(&here, &BTreeSet::new())
+                    })
+                });
+                rows.iter_mut().for_each(|v| self.drop_hidden(v));
+            }
+            _ => {}
         }
     }
 
@@ -387,7 +576,14 @@ pub fn visible(row: &FindingView, ctx: &Ctx) -> bool {
     if never_shown(row) {
         return false;
     }
-    !(ctx.act_closed && row.closes_with_act()) && veil_of(&ctx.spans, &row_text(row)).is_none()
+    let text = row_text(row);
+    let (here, genes) = (
+        finding_places(row, [&text[..]]),
+        genes(row).into_iter().collect(),
+    );
+    !(ctx.act_closed && closes_with_act(row))
+        && veil_of(&ctx.spans, &text).is_none()
+        && !ctx.events.iter().any(|event| event.is_of(&here, &genes))
 }
 
 #[cfg(test)]
@@ -415,6 +611,7 @@ pub(crate) mod tests {
             plan: &[],
             viewer: None,
             close_with_act: false,
+            variant_key: None,
         }
     }
 
@@ -519,20 +716,118 @@ pub(crate) mod tests {
         assert!(visible(&rows[1], &ctx));
         let shown = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
         assert!(visible(&rows[0], &shown));
-        // A hidden row closes every one of its genes for the rows that
-        // name them, not only its first (rule 4).
+    }
+
+    #[test]
+    fn a_closed_act_row_hides_its_own_event_and_no_gene() {
+        let at = |id: &str, level, gene: &str, place: Option<&str>| {
+            let mut r = row(id, level, Some(gene), "A change");
+            r.viewer = place.map(str::to_owned);
+            r
+        };
+        // The viewer gives the place alone, and the detail its alleles.
+        let alleles = |id: &str, variant: &str| {
+            let mut r = at(id, "review", "FOO5", variant.split(' ').next());
+            r.detail = Some(variant.into());
+            r
+        };
+        let mut pair = at("act-pair", "act", "FOO5", Some("chr5:100"));
+        pair.evidence = vec![(
+            "Supporting variants".into(),
+            "chr5:100 A>G and chr5:900 C>T".into(),
+        )];
         let rows = [
-            row("act-1", "act", Some("FOO1,FOO2"), "Two genes"),
-            row("cv-3", "review", Some("FOO2"), "Pathogenic change in FOO2"),
+            at("act-sv", "act", "FOO1,FOO2", Some("17:1000-90000")),
+            at("act-repeat", "act", "FOO3", None),
+            pair,
+            at("same-sv", "review", "FOO2", Some("chr17:1000-90000")),
+            at("same-repeat", "review", "FOO3", None),
+            at("second-of-pair", "review", "FOO5", Some("chr5:900")),
+            at("two-hits-foo2", "review", "FOO2", None),
+            at("in-the-sv", "review", "FOO2", Some("chr17:2000")),
+            at("no-place", "review", "FOO1", None),
+            at("in-the-repeat-gene", "review", "FOO3", Some("chr4:50")),
+            at("third", "review", "FOO5", Some("chr5:500")),
+            alleles("other-allele", "chr5:900 C>A"),
+            alleles("same-allele", "5:899 GC>GT"),
+            alleles("other-beside-an-sv", "chr17:1000 C>A"),
         ];
-        let ctx = Ctx::new(
-            &lists(),
-            &BTreeSet::from([Kind::Sensitive]),
-            false,
-            Sf::Shown,
-            &rows,
+        let shown = |open: &[Kind]| {
+            let open = open.iter().copied().collect();
+            let ctx = Ctx::new(&lists(), &open, false, Sf::Shown, &rows);
+            rows.iter()
+                .filter(|r| visible(r, &ctx))
+                .map(|r| r.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(&[Kind::Sensitive]),
+            [
+                "in-the-sv",
+                "no-place",
+                "in-the-repeat-gene",
+                "third",
+                "other-allele",
+                "other-beside-an-sv"
+            ]
         );
-        assert!(!visible(&rows[1], &ctx));
+        assert_eq!(shown(&[Kind::Act, Kind::Sensitive]).len(), rows.len());
+    }
+
+    /// The alleles after a place, in every spelling the rows have. A text
+    /// that is no pair of plain alleles gives none.
+    #[test]
+    fn alleles_are_read_after_their_place() {
+        let same = |a: &str, b: &str| {
+            let (a, b) = (places([a]), places([b]));
+            assert_eq!((a.len(), b.len()), (1, 1), "{a:?} {b:?}");
+            same_variant(&a[0], &b[0])
+        };
+        for (a, b) in [
+            ("chr13:200 C>G", "13:200 c>g"),
+            ("chr13:200 C>G", "chr13:200:C:G"),
+            ("chr13:200 AGT>AT", "chr13:200 AG>A"),
+            ("chr13:200 C>G", "chr13:200"),
+            ("chr13:200 C>G", "chr13:200 DEL"),
+            ("chr13:200 C>G", "chr13:200 C>*"),
+            ("chr13:180-210", "chr13:200 C>G"),
+        ] {
+            assert!(same(a, b) && same(b, a), "{a} {b}");
+        }
+        for (a, b) in [
+            ("chr13:200 C>G", "chr13:200 C>T"),
+            ("chr13:200 C>G", "chr13:200:C:T"),
+            ("chr13:200 CAG>C", "chr13:200 C>G"),
+            ("chr13:200 C>G", "chr13:100-90000"),
+        ] {
+            assert!(!same(a, b) && !same(b, a), "{a} {b}");
+        }
+        assert_eq!(places(["chr13:200 C>G,T, het"]).len(), 2);
+        assert_eq!(places(["chr13:200", "13:200 C>G (het)"]).len(), 1);
+        assert_eq!(places(["chr5:1 A>G and chr5:9 C>T"]).len(), 2);
+    }
+
+    #[test]
+    fn a_closed_gene_hides_its_variant_and_no_other_finding_of_a_neighbour() {
+        let at = |id: &str, gene: &str, place: &str| {
+            let mut r = row(id, "review", Some(gene), "Pathogenic change");
+            r.viewer = Some(place.into());
+            r
+        };
+        let rows = [
+            at("hidden", "BRCA1,NBR2", "chr17:1234567"),
+            at("hidden-sv", "BRCA1,NBR2", "17:1230000-1240000"),
+            at("same-variant", "NBR2", "chr17:1234567"),
+            at("same-sv", "NBR2", "chr17:1230000-1240000"),
+            at("own", "NBR2", "chr17:1234000"),
+        ];
+        let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
+        let shown: Vec<_> = rows
+            .iter()
+            .filter(|r| visible(r, &ctx))
+            .map(|r| &r.id[..])
+            .collect();
+        assert_eq!(shown, ["own"]);
     }
 
     #[test]
@@ -560,7 +855,8 @@ pub(crate) mod tests {
             .filter(|r| visible(r, &none))
             .map(|r| &r.id[..])
             .collect();
-        // cv-cftr names the gene of the closed act row (rule 4).
+        // cv-cftr is about the closed act row's gene, and neither has a
+        // place (rule 4).
         assert_eq!(shown, ["cv-gjb2"]);
         let all = BTreeSet::from([Kind::Act, Kind::Sensitive]);
         let open = Ctx::new(&lists(), &all, false, Sf::Shown, &rows);
@@ -581,10 +877,5 @@ pub(crate) mod tests {
         );
         r.viewer = Some("chr17:43030000".into());
         assert!(visible(&r, &ctx));
-        assert_eq!(
-            locus("BRCA1 17:43,057,100-43,057,101 het"),
-            Some(("chr17".into(), 43_057_100, 43_057_101))
-        );
-        assert_eq!(locus("no locus: here"), None);
     }
 }

@@ -8,10 +8,11 @@ use crate::policy::{Ctx, Sf, visible};
 use crate::root::ReadError;
 use og_facts::build::{self, GapReason, GeneAssessment, State};
 use og_live::results::FindingView;
+use og_lookup::why::{CLOSED, Why};
 use pycompat::json::Value;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The same line on every answer at this level.
 pub const NOTICE: &str = "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted.";
@@ -65,6 +66,11 @@ pub struct FindingsInput {
     #[serde(default)]
     #[schemars(regex(pattern = r"^[A-Z0-9][A-Z0-9-]{0,19}$"))]
     pub gene: Option<String>,
+    /// An rsID (rs and digits): the answer says why the report has no finding
+    /// for it. It does not filter the findings.
+    #[serde(default)]
+    #[schemars(regex(pattern = r"^rs[0-9]{1,12}$"))]
+    pub rsid: Option<String>,
     /// How many findings to return, 1 to 50 (default 10).
     #[serde(default)]
     #[schemars(range(min = 1, max = 50))]
@@ -142,6 +148,11 @@ pub struct Assessment {
     /// readable bases. Absent for a closed gene and when no exon was measured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unread_exon: Option<UnreadExon>,
+    /// For the requested gene or rsID: why the report has no finding for it,
+    /// from what the run read. Always the same words while a setting closes
+    /// results of this sample.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub why: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -324,14 +335,43 @@ fn report_version(value: &Value) -> String {
 /// The callability gate depends only on settings. The spans used to filter
 /// findings can include neighbours from a hidden row. Using those spans here
 /// would let a query for the neighbour disclose that the row exists.
+fn closed_by_settings(ctx: &Ctx) -> bool {
+    ctx.act_closed || ctx.sensitive_closed || ctx.sf != Sf::Shown
+}
+
+/// Why the report has no finding for the requested gene and rsID. While the
+/// settings close any result, that is the one closed answer, before the
+/// report is read.
+fn why(ctx: &Ctx, value: &Value, gene: Option<&str>, rsid: Option<&str>) -> Vec<String> {
+    if gene.is_none() && rsid.is_none() {
+        return Vec::new();
+    }
+    if closed_by_settings(ctx) {
+        return vec![CLOSED.to_owned()];
+    }
+    let why = Why::without_paths(value);
+    let mut lines = Vec::new();
+    if let Some(gene) = gene {
+        lines.extend(why.gene(gene));
+    }
+    if let Some(rsid) = rsid {
+        for line in why.rsid(rsid, false) {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    lines.iter().map(|line| clean(line)).collect()
+}
+
 fn gene_status(ctx: &Ctx, value: &Value, gene: &str) -> GeneAssessment {
-    if ctx.act_closed || ctx.sensitive_closed || ctx.sf != Sf::Shown {
+    if closed_by_settings(ctx) {
         return GeneAssessment::Closed;
     }
     build::gene_assessment(value, gene)
 }
 
-fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>) -> Assessment {
+fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>, rsid: Option<&str>) -> Assessment {
     let verdict = gene.map(|g| gene_status(ctx, value, g));
     let gene_status = verdict.as_ref().map(|v| {
         match v {
@@ -399,6 +439,7 @@ fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>) -> Assessment {
         scope,
         gene_status,
         unread_exon,
+        why: why(ctx, value, gene, rsid),
     }
 }
 
@@ -413,6 +454,18 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
             return Err(ToolError::new(
                 "invalid_argument",
                 "gene must be an HGNC symbol in upper case, for example CYP2C19.",
+                &[],
+            ));
+        }
+    }
+    if let Some(r) = &input.rsid {
+        let ok = r.strip_prefix("rs").is_some_and(|digits| {
+            (1..=12).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+        });
+        if !ok {
+            return Err(ToolError::new(
+                "invalid_argument",
+                "rsid must be rs and digits, for example rs4988235.",
                 &[],
             ));
         }
@@ -448,23 +501,28 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     let sample = str_at(&value, &["sample"]).unwrap_or_default().to_owned();
     og_live::results::hide_older_names(&mut value, &[&folder, &sample], &alias);
     let sf = sf_of(env, &folder);
-    let ((ctx, _had_hidden), mut shown) = og_live::results::grouped_findings(
-        &value,
-        |rows| {
-            let ctx = Ctx::new(
-                lists,
-                &opened(env, &alias),
-                is_child(env, &folder),
-                sf,
-                rows,
-            );
-            let had_hidden =
-                cfg!(feature = "planted-count-closed") && rows.iter().any(|r| !visible(r, &ctx));
-            (ctx, had_hidden)
-        },
-        |row, (ctx, _)| visible(row, ctx),
+    let unreadable = |_| read_error(ReadError::Unreadable);
+    let rows = og_live::results::findings(&value).map_err(unreadable)?;
+    let ctx = Ctx::new(
+        lists,
+        &opened(env, &alias),
+        is_child(env, &folder),
+        sf,
+        &rows,
+    );
+    let hidden: BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| !visible(r, &ctx))
+        .map(|r| &r.id[..])
+        .collect();
+    // What is hidden is decided on the whole summary, and the shown rows are
+    // built without it, so that no text of theirs tells of it.
+    let ((), mut shown) = og_live::results::grouped_findings(
+        &ctx.without_hidden(&value),
+        |_| (),
+        |row, ()| !hidden.contains(&row.id[..]) && visible(row, &ctx),
     )
-    .map_err(|_| read_error(ReadError::Unreadable))?;
+    .map_err(unreadable)?;
     shown.retain(|row| visible(row, &ctx));
     let closed = ctx.closed();
     let mut counts: BTreeMap<String, u32> = Level::ALL
@@ -479,7 +537,9 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     }
     // The planted mistake of the red control: a closed result is counted.
     #[cfg(feature = "planted-count-closed")]
-    if _had_hidden && let Some(n) = counts.values_mut().next() {
+    if !hidden.is_empty()
+        && let Some(n) = counts.values_mut().next()
+    {
         *n += 1;
     }
     let matching: Vec<&FindingView> = shown
@@ -504,7 +564,7 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         total: matching.len() as u32,
         next_offset: None,
         truncated: false,
-        assessment: assessment(&value, &ctx, input.gene.as_deref()),
+        assessment: assessment(&value, &ctx, input.gene.as_deref(), input.rsid.as_deref()),
     };
     let page: Vec<&FindingView> = matching
         .iter()
@@ -549,6 +609,7 @@ mod tests {
             plan: &[],
             viewer: None,
             close_with_act: false,
+            variant_key: None,
         };
         let result = serde_json::to_value(item(&row, &[])).unwrap();
         let kept = result["evidence"].as_array().unwrap();

@@ -561,7 +561,23 @@ fn a_query_is_an_rsid_a_gene_or_its_prefix_or_a_position() {
     );
     let a = query(&idx, "TP53");
     assert_eq!((a.kind, a.items.len()), (Kind::Gene, 0));
-    assert_eq!(query_lines(&a), ["none of these results mentions TP53"]);
+    let lines = query_lines(&a);
+    assert_eq!(
+        lines[..3],
+        [
+            "none of these results mentions TP53",
+            "why nothing more is reported:",
+            "  No step of this run reports a finding for it."
+        ]
+    );
+    // A gene with a finding says so first, and the start of other terms'
+    // names is not a gene.
+    let why = query(&idx, "brca2").why;
+    assert!(
+        why[0].starts_with("The reports have a result for it: "),
+        "{why:?}"
+    );
+    assert!(query(&idx, "brca").why.is_empty());
     let a = query(&idx, "two words");
     assert_eq!(a.kind, Kind::Error);
     assert_eq!(
@@ -731,7 +747,7 @@ fn search_js_answers_each_query_as_the_rust_rule_does() {
         const idx=JSON.parse(require('fs').readFileSync(process.argv[2]));\
         const qs=JSON.parse(process.argv[3]);\
         console.log(JSON.stringify(qs.map(q=>{const r=m(idx,q);\
-        return [r.kind,r.term,r.items.map(i=>i.section),r.suggestions]})))";
+        return [r.kind,r.term,r.items.map(i=>i.section),r.suggestions,r.why]})))";
     let qs = Value::Array(
         queries
             .iter()
@@ -764,6 +780,7 @@ fn search_js_answers_each_query_as_the_rust_rule_does() {
                             .collect(),
                     ),
                     Value::Array(a.suggestions.into_iter().map(Value::Str).collect()),
+                    Value::Array(a.why.into_iter().map(Value::Str).collect()),
                 ])
             })
             .collect(),

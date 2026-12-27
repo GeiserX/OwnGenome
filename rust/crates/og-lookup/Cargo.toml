@@ -1,6 +1,6 @@
 [package]
 name = "og-lookup"
-description = "The genotype lookup: og lookup query, resolve and report (scripts/owngenome-lookup.sh)"
+description = "The genotype lookup: og lookup query, why, resolve and report (scripts/owngenome-lookup.sh)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 memchr.workspace = true
+# What shows that a gene's reads were there (`why`), as the MCP server and
+# the OwnHealth file judge it.
+og-facts.workspace = true
 og-io.workspace = true
 og-summary.workspace = true
 pycompat.workspace = true

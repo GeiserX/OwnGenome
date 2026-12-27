@@ -2,7 +2,7 @@
 
 ## What This Does
 
-Answers "what is my genotype at rs4988235?", "what do I have at chr2:135851076?" or "what do I carry in CFTR?" from the files the pipeline already wrote. You do not open a VCF by hand.
+Answers "what is my genotype at rs4988235?", "what do I have at chr2:135851076?" or "what do I carry in CFTR?" from the files the pipeline already wrote. You do not open a VCF by hand. With `--why` it answers "why do the reports have no finding for TP53?" ([below](#why-is-there-no-finding)).
 
 - **A site** (an rsID or a GRCh38 position): your genotype from the gVCF of [step 3](03-variant-calling.md), its read depth and genotype quality, and, when you carry a variant there, its gene, consequence, ClinVar significance and gnomAD frequency from the annotated VCF of [step 13](13-vep-annotation.md). With [secondary findings](results/secondary-findings.md#turn-off-secondary-findings) off, the ClinVar lines of a variant in a secondary-only ACMG SF gene are withheld, and one line says so: "ClinVar classification withheld: secondary findings are off (gene ...)". The line is printed for variants in such a gene when the queried gene or VEP/PGP consequence annotations name it and ClinVar's `GENEINFO` does not name a nonhidden gene, with or without a ClinVar record. Real `GENEINFO` naming a nonhidden gene overrides that consequence-gene fallback, so the ClinVar classification is shown and no withheld notice is printed. When `GENEINFO` is absent or unassigned (`.`), withholding uses the queried gene and the genes the variant lies in. VEP also lists every gene within 5,000 bp as `upstream_gene_variant` or `downstream_gene_variant`; such a neighbour does not withhold the classification of a gene the variant lies in, and counts only when the variant lies in no gene.
 - **A gene**: variants from the annotated VCF when available, with the same details. Step 13 annotates only calls that pass the caller's filter, so lookup then also lists the ALT calls that failed it, from the selected gVCF or variant VCF, apart and without annotation; read them as uncertain, not as reference. A site query says so too when the call there failed the filter. Otherwise, lookup lists variants from the selected gVCF or variant VCF and omits consequence, ClinVar and gnomAD annotations. Lookup counts usable genotypes across the gene from the selected gVCF or variant VCF.
@@ -49,6 +49,12 @@ On Nextflow output, which keeps the same per-sample folders, use the output dire
 
 ```bash
 GENOME_DIR=./results REF_DIR=/path/to/data/reference ./scripts/owngenome-lookup.sh your_name CFTR
+```
+
+To ask why the reports have no finding for a query, put `--why` first:
+
+```bash
+GENOME_DIR=/path/to/data ./scripts/owngenome-lookup.sh --why your_name TP53 rs4988235
 ```
 
 A position is `chr7:117559590`, `7:117559590` or `chr7:117,559,590`; `chrM` and `chrMT` are the same. The chromosome must be one of GRCh38's (1 to 22, X, Y, M or MT) and the position must lie on it; anything else is refused as an invalid query (exit 2), not answered "no call". PLINK and AncestryDNA number X, Y, the X/Y pseudoautosomal region and MT as 23 to 26: `chr23:5000000` is refused with a hint to ask for `chrX:5000000`. A gene is its HGNC symbol as GENCODE names it (`CFTR`).
@@ -115,6 +121,36 @@ In the reports part, each entry is one line of `key=value` pairs, cut at 300 cha
 An rsID found in a site or pipeline table gives a position, not an allele. So under each `variant:` line of an rsID query, lookup says when that record is not the rsID: `this is a different variant at the same position, not rs... (this record: rs...)` when the record names other rsIDs, and its gene, consequence and ClinVar lines then belong to that other variant. When the record names no rsID, the line says `matched by position only`: the record may be the rsID or a different variant, and lookup cannot tell which. Read its gene, consequence and ClinVar lines as uncertain until you compare its REF and ALT with the rsID's alleles in dbSNP.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. That file holds only the Pathogenic and Likely pathogenic records, so the line shows a class only for a variant that release calls P/LP. For any other annotated variant it reads `not listed as pathogenic or likely pathogenic in this release`: a benign, uncertain or conflicting class in the current release is not shown, and neither is a variant ClinVar does not list. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first. A variant that the cache still calls pathogenic but the current release has downgraded shows the cache's class under the `not listed` line.
+
+### Why is there no finding?
+
+`--why` runs `og lookup why`, which reads `summary.json` and the same files as a lookup. A made-up answer:
+
+```text
+== TP53
+  No step of this run reports a finding for it.
+  Not read well enough to call: exon TP53:exon5 is 0.0% callable (bases with 10 or more reads of mapping quality 20 or more); a call needs 90.0%.
+  Steps with no result of this run: Cancer predisposition (CPSR) (step 17): did not run.
+  This is not a negative clinical test. The reports do not list variants of uncertain significance, likely benign variants or benign variants.
+```
+
+The answer gives what applies, in this order:
+
+| Line | Meaning |
+|---|---|
+| `The reports have a result for it: ...` | a section reports it; read it there. A section marked `in part from an earlier run` read some older files |
+| `This run has no result for it. The reports still show one of an earlier run: ...` | the step did not complete in this run, and the reports keep its older result |
+| `Held back, not a confirmed finding: ...` | a step saw something and did not report it as a confirmed finding: a weak call, a variant of a gene that needs two, a class 3 structural variant, a genotype with positions not read. The reports can list it for review |
+| `Not assessed: ...` | nothing of this run shows whether the gene was read: step 16b or the ClinVar screen did not run or failed, or its result is from an earlier run or cannot be read |
+| `Not read: it is outside what this run called.` | the run was limited to some regions, or has no calls on that chromosome |
+| `Not read well enough to call: ...` | [step 16b](16b-mosdepth.md) measured the gene, and a coding exon or the whole gene had too few reads |
+| `Its reads were there: ...` | step 16b measured the gene and it passed. The line gives the number of coding exons and the mean depth of the genome |
+| `Not shown to be read: ...` | step 16b has no complete result for this gene. The mean depth of the genome cannot show a gap in one gene |
+| `Steps with no result of this run: ...` | the screens that did not run, failed, or wrote a file that cannot be read |
+
+For a gene the answer then lists the calls in its coding exons that were held back, and for a site what the genotype file shows there. `Read in part` means that the genotype file does not give the base of every copy there (`0/.`, or one allele at a site with two copies), so the site is not read as reference. When the annotated VCF is older than the callset, a note says so before the class of a variant. The [live page's search](24-html-report.md) and [`og_findings`](mcp.md#answers-in-detail) give the same reasons from `summary.json` alone. `og_findings` uses fixed words and leaves out the steps' own notes, because its answers leave the computer.
+
+With [secondary findings](results/secondary-findings.md#turn-off-secondary-findings) off, a gene of that list gets one fixed answer, `closed by settings: ...`. So does an rsID or a position in such a gene, and an rsID that no fixed table places. The words are the same whether or not you have a variant there.
 
 ## Runtime
 

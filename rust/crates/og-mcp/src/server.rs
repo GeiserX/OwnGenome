@@ -53,7 +53,7 @@ pub fn tools(share: Share) -> Vec<Tool> {
         all.push(
             Tool::new(
                 "og_findings",
-                format!("The findings of a sample's report, one page at a time: by level (act, medicine, review, carrier, trust) or by gene, with counts per level. Results closed by the server's settings are neither listed nor counted. {NOT_COVERED}"),
+                format!("The findings of a sample's report, one page at a time: by level (act, medicine, review, carrier, trust) or by gene, with counts per level. For a gene or an rsID, assessment.why says why the report has no finding for it. Results closed by the server's settings are neither listed nor counted. {NOT_COVERED}"),
                 serde_json::Map::new(),
             )
             .with_input_schema::<FindingsInput>()

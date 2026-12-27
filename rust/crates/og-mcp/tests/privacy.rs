@@ -368,10 +368,17 @@ fn a_closed_act_result_leaves_no_trace() {
         }),
         "control: {v}"
     );
-    // A ClinVar hit in the gene of a closed result to act on is closed
-    // with it (rule 4). Give MUTYH a confirmed synthetic secondary
-    // finding so the fixture tests the act gate independently.
-    let mut with_sf = summary(&["CFTR", "GJB2", "MUTYH"], &[]);
+    // A ClinVar hit of the variant of a closed result to act on is closed
+    // with it (rule 4), and another hit in its gene is not. Give MUTYH a
+    // confirmed synthetic secondary finding so the fixture tests the act
+    // gate independently.
+    let own = summary(&["CFTR", "GJB2", "MUTYH"], &[]);
+    let mut with_sf = own.clone();
+    let mut same = synthetic_hit("MUTYH", "chr1", 45_332_000, ["G", "A"], "hom");
+    same["rsids"] = json!(["rs900000009"]);
+    let data = &mut with_sf["sections"]["clinvar"]["data"];
+    data["hits"].as_array_mut().unwrap().push(same);
+    data["count"] = json!(4);
     let variant = "chr1:45332000 G>A";
     with_sf["sections"]["clinical"] = json!({
         "state": "ok",
@@ -406,10 +413,13 @@ fn a_closed_act_result_leaves_no_trace() {
         }),
         "control: {v}"
     );
+    let own = genome("act-own", &own, SHOWN);
     assert_eq!(
-        answers(&server(&a, &sensitive)),
+        answers(&server(&own, &sensitive)),
         answers(&server(&c, &sensitive))
     );
+    let v = structured(&server(&c, &sensitive), "og_findings", json!({}));
+    assert_eq!(v["total"], 3, "the other MUTYH hit stays: {v}");
     // The shown rows still come back.
     let v = structured(&server(&b, &sensitive), "og_findings", json!({}));
     assert_eq!(v["total"], 2, "{v}");
@@ -756,10 +766,10 @@ fn a_run_that_does_not_record_its_secondary_findings_setting_counts_as_unknown()
 }
 
 #[test]
-fn every_gene_of_a_closed_structural_variant_is_veiled() {
-    // A class 5 deletion (a result to act on) over GENE1 and GJB2. The
-    // AnnotSV row names its first gene only, so a ClinVar row in GJB2 must
-    // be hidden through the deletion's full gene list.
+fn a_closed_structural_variant_takes_no_finding_of_its_genes() {
+    // A class 5 deletion (a result to act on) over GENE1 and GJB2. A
+    // ClinVar hit in GJB2 is a finding of its own: it stays, or its absence
+    // would tell of the deletion.
     let sensitive = [Kind::Sensitive];
     let with_sv = |genes: &[&str]| {
         let mut v = summary(&["CFTR", "GJB2"], &[]);
@@ -773,11 +783,18 @@ fn every_gene_of_a_closed_structural_variant_is_veiled() {
         v
     };
     let b = genome("sv-b", &with_sv(&["GENE1", "GJB2"]), SHOWN);
-    let c = genome("sv-c", &summary(&["CFTR"], &[]), SHOWN);
+    let c = genome("sv-c", &summary(&["CFTR", "GJB2"], &[]), SHOWN);
     assert_eq!(
         answers(&server(&b, &sensitive)),
         answers(&server(&c, &sensitive))
     );
+    let v = structured(
+        &server(&b, &sensitive),
+        "og_findings",
+        json!({"gene": "GJB2"}),
+    );
+    assert_eq!(v["total"], 1, "{v}");
+    assert!(!v.to_string().contains("GENE1"), "{v}");
     // Control: with act open, both the deletion and the GJB2 row show.
     let v = structured(
         &server(&b, &[Kind::Act, Kind::Sensitive]),
@@ -1877,6 +1894,107 @@ fn gene_callability_runs_after_the_visibility_rule() {
     );
 }
 
+/// Why a gene or an rsID has no finding: while any result is closed, one
+/// answer for every name, whether or not the sample has a pathogenic variant
+/// there. Opened, the same two samples differ.
+#[test]
+fn why_there_is_no_finding_is_one_answer_while_any_result_is_closed() {
+    let none = summary(&["CFTR"], &[]);
+    let mut hit = none.clone();
+    let mut row = synthetic_hit("MYH7", "chr14", 23_429_279, ["C", "T"], "het");
+    row["rsid"] = json!("rs900000003");
+    let hits = &mut hit["sections"]["clinvar"]["data"];
+    hits["hits"].as_array_mut().unwrap().push(row);
+    hits["count"] = json!(2);
+    add_secondary_finding(&mut hit, "MYH7", "chr14:23429279 C>T", "het");
+    let both = &[Kind::Act, Kind::Sensitive][..];
+    let child = "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\nS1\tfemale\tdad\tmum\t\tyes\tyes\ndad\tmale\t\t\tmum\tyes\tno\nmum\tfemale\t\t\tdad\tyes\tno\n";
+    let asked = [
+        json!({"gene": "MYH7"}),
+        json!({"rsid": "rs900000003"}),
+        json!({"gene": "MYH7", "rsid": "rs900000003"}),
+        json!({"gene": "CFTR"}),
+        json!({"rsid": "rs1"}),
+    ];
+    for (name, command, open, family) in [
+        ("why-act", SHOWN, &[Kind::Sensitive][..], false),
+        ("why-sensitive", SHOWN, &[Kind::Act][..], false),
+        ("why-none-open", SHOWN, &[][..], false),
+        ("why-off", OPTED_OUT, both, false),
+        ("why-unknown", "", both, false),
+        ("why-child", SHOWN, both, true),
+    ] {
+        let a = genome(&format!("{name}-a"), &none, command);
+        let b = genome(&format!("{name}-b"), &hit, command);
+        for g in [&a, &b] {
+            if family {
+                std::fs::create_dir_all(g.dir.join("genomes/fam")).unwrap();
+                std::fs::write(g.dir.join("genomes/fam/members.tsv"), child).unwrap();
+            }
+        }
+        for args in &asked {
+            let say = |g: &Genome| structured(&server(g, open), "og_findings", args.clone());
+            let (without, with) = (say(&a), say(&b));
+            assert_eq!(without.to_string(), with.to_string(), "{name} {args}");
+            assert_eq!(
+                with["assessment"]["why"],
+                json!([og_lookup::why::CLOSED]),
+                "{name} {args}"
+            );
+        }
+    }
+    let a = genome("why-open-a", &none, SHOWN);
+    let b = genome("why-open-b", &hit, SHOWN);
+    for args in &asked[..3] {
+        let say = |g: &Genome| {
+            structured(&server(g, both), "og_findings", args.clone())["assessment"]["why"].clone()
+        };
+        assert_ne!(say(&a), say(&b), "control: {args}");
+    }
+    // Nothing asked, nothing said; and no other text than an rsID.
+    let v = structured(&server(&a, both), "og_findings", json!({}));
+    assert!(v["assessment"].get("why").is_none(), "{v}");
+    for bad in ["rs", "1234", "rs12a", "RS12", "rs1234567890123"] {
+        let (text, error) = call(&server(&a, both), "og_findings", json!({"rsid": bad}));
+        assert!(error && text.contains("invalid_argument"), "{bad}: {text}");
+    }
+}
+
+/// A step 16b that left no usable result of this run, and a gene it lists as
+/// not read, each get their own reason, and no text of the summary itself.
+#[test]
+fn why_follows_the_state_of_the_callability_step() {
+    let mut v = summary(&[], &[]);
+    v["scope"] = json!({"autosomes":["chr17"],"chrx":false,"partial":true,"intervals":null});
+    v["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
+    let row = |row: Value| {
+        json!({"state":"ok","data":{"catalog_genes":catalog_genes(),"not_read":[],"not_read_owned":[],
+            "clinical_panel":{"read":[],"not_read":[row]}}})
+    };
+    let ok = |exon: &str| {
+        row(json!({"gene":"TP53","share":0.97,"status":"exon not read",
+            "worst_exon":{"exon":exon,"share":0.125}}))
+    };
+    let old = " is from an earlier run, so whether this gene was read is not known.";
+    for (name, section, want) in [
+        ("stale", json!({"state":"stale","data":{"not_read":[]}}), format!("Not assessed: the result of gene callability (step 16b){old}")),
+        ("failed", json!({"state":"failed","data":null}), "Not assessed: gene callability (step 16b) failed, so whether this gene was read is not known.".to_owned()),
+        ("empty", json!({"state":"ok","data":null}), "Not assessed: the result of gene callability (step 16b) is empty, so whether this gene was read is not known.".to_owned()),
+        ("exon", ok("TP53:exon5"), "Not read well enough to call: exon TP53:exon5 is 12.5% callable (bases with 10 or more reads of mapping quality 20 or more); a call needs 90.0%.".to_owned()),
+        ("unmeasured", row(json!({"gene":"TP53","share":1.0,"status":"coding exons not measured"})), "Not shown to be read: step 16b did not measure each of its coding exons.".to_owned()),
+        ("free-text", row(json!({"gene":"TP53","share":1.0,"status":"/data/me/S1.bam"})), "Not read well enough to call: step 16b lists it as not read.".to_owned()),
+        ("free-exon", ok("/data/me/S1.bam:exon5"), "Not read well enough to call: step 16b lists it as not read.".to_owned()),
+        ("long-exon", ok(&format!("TP53:exon{}", "9".repeat(70_000))), "Not read well enough to call: step 16b lists it as not read.".to_owned()),
+    ] {
+        v["sections"]["callability"] = section;
+        let g = genome(&format!("why-step-{name}"), &v, SHOWN);
+        let both = &[Kind::Act, Kind::Sensitive];
+        let got = structured(&server(&g, both), "og_findings", json!({"gene":"TP53"}));
+        assert_eq!(got["assessment"]["why"][1], want, "{name}: {got}");
+        assert_ne!(got["assessment"]["gene_status"], "assessed", "{name}");
+    }
+}
+
 #[test]
 fn section_states_for_steps_and_derived_sections_across_tools() {
     for key in ["clinvar", "acmg_sf", "coverage"] {
@@ -1961,6 +2079,435 @@ fn review_neighbour_query_is_identical_with_or_without_a_hidden_multi_gene_hit()
             json!({"gene":"NBR2"}),
         );
         assert_eq!(result["assessment"]["gene_status"], "closed", "{name}");
+    }
+}
+
+/// A finding of an open gene stays when a hidden row names that gene beside
+/// a closed one: taking it away would tell of the hidden row. The hidden row
+/// is a small variant, or a deletion that spans the open finding.
+#[test]
+fn a_hidden_multi_gene_row_takes_no_finding_of_an_open_gene() {
+    let mut baseline = summary(&["CFTR"], &[]);
+    let hits = |v: &mut Value, hit: Value| {
+        let data = &mut v["sections"]["clinvar"]["data"];
+        data["hits"].as_array_mut().unwrap().push(hit);
+        data["count"] = json!(data["hits"].as_array().unwrap().len());
+    };
+    let mut own = synthetic_hit("NBR2", "chr17", 1_234_000, ["C", "T"], "het");
+    own["rsids"] = json!(["rs900000006"]);
+    hits(&mut baseline, own);
+    let sv = |genes: Value| {
+        let mut section = fixture()["sections"]["annotsv"].clone();
+        let mut row = section["data"]["rows"][0].clone();
+        row["sv"] = json!("17:1230000-1240000");
+        row["acmg_class"] = json!("4");
+        row["genes"] = genes;
+        section["data"]["rows"] = json!([row]);
+        section["data"]["count"] = json!(1);
+        section["data"]["downgraded"] = json!([]);
+        section
+    };
+    let mut small = baseline.clone();
+    let hidden = synthetic_hit("BRCA1,NBR2", "chr17", 1_234_567, ["A", "G"], "het");
+    hits(&mut small, hidden);
+    let (mut before_sv, mut long) = (baseline.clone(), baseline.clone());
+    before_sv["sections"]["annotsv"] = sv(json!([]));
+    before_sv["sections"]["annotsv"]["data"]["rows"] = json!([]);
+    before_sv["sections"]["annotsv"]["data"]["count"] = json!(0);
+    long["sections"]["annotsv"] = sv(json!(["BRCA1", "NBR2"]));
+    let both = &[Kind::Act, Kind::Sensitive][..];
+    let queries = [
+        json!({"limit": 50}),
+        json!({"gene": "NBR2"}),
+        json!({"gene": "BRCA1"}),
+        json!({"rsid": "rs900000006"}),
+        json!({"rsid": "rs1"}),
+        json!({"limit": 1, "offset": 1}),
+    ];
+    for (kind, before, after) in [("small", &baseline, &small), ("long", &before_sv, &long)] {
+        for (name, command, open) in [
+            ("sensitive", SHOWN, &[Kind::Act][..]),
+            ("none-open", SHOWN, &[][..]),
+            ("optout", OPTED_OUT, both),
+            ("unknown", "", both),
+        ] {
+            let a = genome(&format!("own-{kind}-{name}-a"), before, command);
+            let b = genome(&format!("own-{kind}-{name}-b"), after, command);
+            for args in &queries {
+                let (plain, failed) = call(&server(&a, open), "og_findings", args.clone());
+                let (with, with_failed) = call(&server(&b, open), "og_findings", args.clone());
+                assert!(!failed && !with_failed);
+                assert_eq!(plain, with, "{kind} {name} {args}");
+            }
+            assert_eq!(answers(&server(&a, open)), answers(&server(&b, open)));
+            let own = structured(&server(&b, open), "og_findings", json!({"gene": "NBR2"}));
+            assert_eq!(own["total"], 1, "{kind} {name}: {own}");
+        }
+        // Control: opened, the row is there beside the other finding.
+        let open = genome(&format!("own-{kind}-open"), after, SHOWN);
+        let own = structured(&server(&open, both), "og_findings", json!({"gene": "NBR2"}));
+        assert_eq!(own["total"], 2, "{kind}: {own}");
+    }
+}
+
+/// The same while only the results to act on are closed: a class 5 deletion
+/// over an open finding, confirmed or not, and a CPSR variant of two genes.
+#[test]
+fn a_closed_act_row_of_many_genes_takes_no_finding_of_one() {
+    let mut baseline = summary(&["CFTR"], &["APC"]);
+    let mut cpsr = baseline["sections"]["cpsr"]["data"]["plp"][0].clone();
+    baseline["sections"]["cpsr"]["data"]["plp"] = json!([]);
+    let mut own = synthetic_hit("GJB2", "chr13", 20_189_546, ["C", "T"], "het");
+    own["rsids"] = json!(["rs900000010"]);
+    let data = &mut baseline["sections"]["clinvar"]["data"];
+    data["hits"].as_array_mut().unwrap().push(own);
+    data["count"] = json!(2);
+    let mut section = fixture()["sections"]["annotsv"].clone();
+    let mut row = section["data"]["rows"][0].clone();
+    section["data"]["downgraded"] = json!([]);
+    section["data"]["rows"] = json!([]);
+    section["data"]["count"] = json!(0);
+    baseline["sections"]["annotsv"] = section;
+    row["sv"] = json!("13:20180000-20200000");
+    row["acmg_class"] = json!("5");
+    row["caller"] = json!("manta");
+    row["genes"] = json!(["GENE1", "GJB2"]);
+    let deletion = |support: u8| {
+        let mut v = baseline.clone();
+        let mut row = row.clone();
+        row["support"] = json!(support);
+        v["sections"]["annotsv"]["data"]["rows"] = json!([row]);
+        v["sections"]["annotsv"]["data"]["count"] = json!(1);
+        v
+    };
+    for (key, value) in [
+        ("gene", "GENE1,GJB2"),
+        ("variant", "chr13:20190000 A>G"),
+        ("final", "Pathogenic"),
+        ("clinvar", "Pathogenic"),
+    ] {
+        cpsr[key] = json!(value);
+    }
+    let mut small = baseline.clone();
+    small["sections"]["cpsr"]["data"]["plp"] = json!([cpsr]);
+    let before = genome("many-before", &baseline, SHOWN);
+    let act_open = [Kind::Act, Kind::Sensitive];
+    for (kind, level, after) in [
+        ("confirmed", "act", deletion(2)),
+        ("possible", "review", deletion(1)),
+        ("cpsr", "review", small),
+    ] {
+        let after = genome(&format!("many-{kind}"), &after, SHOWN);
+        for open in [&[Kind::Sensitive][..], &[]] {
+            let (a, b) = (server(&before, open), server(&after, open));
+            for args in [
+                json!({"limit": 50}),
+                json!({"level": "review"}),
+                json!({"gene": "GJB2"}),
+                json!({"gene": "GENE1"}),
+                json!({"rsid": "rs900000010"}),
+                json!({"rsid": "rs1"}),
+                json!({"gene": "GJB2", "rsid": "rs1"}),
+                json!({"limit": 1, "offset": 1}),
+            ] {
+                let (plain, failed) = call(&a, "og_findings", args.clone());
+                let (with, with_failed) = call(&b, "og_findings", args.clone());
+                assert!(!failed && !with_failed);
+                assert_eq!(plain, with, "{kind} {open:?} {args}");
+            }
+            assert_eq!(answers(&a), answers(&b), "{kind} {open:?}");
+            let own = structured(&b, "og_findings", json!({"gene": "GJB2"}));
+            assert_eq!(own["total"], 1, "{kind} {open:?}: {own}");
+        }
+        // Control: opened, the row is there beside the other finding.
+        let own = structured(
+            &server(&after, &act_open),
+            "og_findings",
+            json!({"gene": "GJB2"}),
+        );
+        assert_eq!(own["total"], 2, "{kind}: {own}");
+        assert!(
+            own["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["level"] == level && i.to_string().contains("GENE1")),
+            "{kind}: {own}"
+        );
+    }
+}
+
+/// Two changes at one position with different alleles are two variants. The
+/// one that shows by itself stays while the other is closed with the results
+/// to act on. The closed one stays closed in every row and spelling of it.
+#[test]
+fn a_closed_allele_takes_no_other_allele_of_its_position() {
+    let mut baseline = summary(&["CFTR"], &["APC"]);
+    let plp = baseline["sections"]["cpsr"]["data"]["plp"][0].clone();
+    baseline["sections"]["cpsr"]["data"]["plp"] = json!([]);
+    let hit = |alleles: [&str; 2], rsid: &str| {
+        let mut hit = synthetic_hit("GJB2", "chr13", 20_189_546, alleles, "het");
+        hit["rsids"] = json!([rsid]);
+        hit
+    };
+    let push = |v: &mut Value, hit: Value| {
+        let data = &mut v["sections"]["clinvar"]["data"];
+        data["hits"].as_array_mut().unwrap().push(hit);
+        data["count"] = json!(data["hits"].as_array().unwrap().len());
+    };
+    push(&mut baseline, hit(["C", "T"], "rs900000011"));
+    let closed = |variant: &str| {
+        let (mut v, mut row) = (baseline.clone(), plp.clone());
+        for (key, value) in [
+            ("gene", "GJB2"),
+            ("variant", variant),
+            ("final", "Pathogenic"),
+            ("clinvar", "Pathogenic"),
+        ] {
+            row[key] = json!(value);
+        }
+        v["sections"]["cpsr"]["data"]["plp"] = json!([row]);
+        v
+    };
+    let point = closed("chr13:20189546 C>G");
+    let mut twice = point.clone();
+    push(&mut twice, hit(["CA", "GA"], "rs900000012"));
+    let before = genome("allele-before", &baseline, SHOWN);
+    for (kind, after) in [
+        ("point", point),
+        ("twice", twice),
+        ("padded", closed("13:20189545 GC>GG")),
+        ("deletion", closed("chr13:20189546 CAG>C")),
+    ] {
+        let after = genome(&format!("allele-{kind}"), &after, SHOWN);
+        for open in [&[Kind::Sensitive][..], &[]] {
+            let (a, b) = (server(&before, open), server(&after, open));
+            for args in [
+                json!({"limit": 50}),
+                json!({"level": "review"}),
+                json!({"gene": "GJB2"}),
+                json!({"rsid": "rs900000011"}),
+                json!({"rsid": "rs900000012"}),
+                json!({"rsid": "rs1"}),
+                json!({"gene": "GJB2", "rsid": "rs1"}),
+                json!({"limit": 1, "offset": 1}),
+            ] {
+                let (plain, failed) = call(&a, "og_findings", args.clone());
+                let (with, with_failed) = call(&b, "og_findings", args.clone());
+                assert!(!failed && !with_failed);
+                assert_eq!(plain, with, "{kind} {open:?} {args}");
+            }
+            assert_eq!(answers(&a), answers(&b), "{kind} {open:?}");
+            let own = structured(&b, "og_findings", json!({"gene": "GJB2"}));
+            assert_eq!(own["total"], 1, "{kind} {open:?}: {own}");
+            assert_eq!(ids(&own), ["clinvar-gjb2-chr13-20189546-c-t"], "{own}");
+        }
+        // Control: opened, both alleles are there.
+        let open = server(&after, &[Kind::Act, Kind::Sensitive]);
+        let own = structured(&open, "og_findings", json!({"gene": "GJB2"}));
+        assert_eq!(own["total"], 2, "{kind}: {own}");
+    }
+    // Control: the closed allele itself, also in another spelling, takes its
+    // ClinVar row with it.
+    let mut without = baseline.clone();
+    let data = &mut without["sections"]["clinvar"]["data"];
+    data["hits"].as_array_mut().unwrap().pop();
+    data["count"] = json!(1);
+    let without = genome("allele-without", &without, SHOWN);
+    // A call that needs confirmation gives its variant in its text alone.
+    let held = |variant: &str| {
+        let mut v = closed(variant);
+        v["sections"]["cpsr"]["data"]["plp"][0]["call_evidence"] =
+            json!("Confirm the synthetic call");
+        v
+    };
+    for (kind, after) in [
+        ("same", closed("chr13:20189546 C>T")),
+        ("pad", closed("chr13:20189545 GC>GT")),
+        ("held", held("chr13:20189546 C>T")),
+        ("held-pad", held("chr13:20189545 GC>GT")),
+        ("held-colons", held("13:20189546:C:T")),
+    ] {
+        let after = genome(&format!("allele-{kind}"), &after, SHOWN);
+        for open in [&[Kind::Sensitive][..], &[]] {
+            let (a, b) = (server(&without, open), server(&after, open));
+            let own = structured(&b, "og_findings", json!({"gene": "GJB2"}));
+            assert_eq!(own["total"], 0, "{kind}: {own}");
+            for args in [json!({"gene": "GJB2"}), json!({"rsid": "rs900000011"})] {
+                assert_eq!(
+                    call(&a, "og_findings", args.clone()),
+                    call(&b, "og_findings", args.clone()),
+                    "{kind} {open:?} {args}"
+                );
+            }
+            assert_eq!(answers(&a), answers(&b), "{kind} {open:?}");
+        }
+        let open = server(&after, &[Kind::Act, Kind::Sensitive]);
+        let own = structured(&open, "og_findings", json!({"gene": "GJB2"}));
+        assert_eq!(own["total"], 1, "control {kind}: {own}");
+        assert!(!own.to_string().contains("variant_key"), "{own}");
+    }
+    // The held call hides no other allele of its position.
+    let held = genome("allele-held-other", &held("chr13:20189546 C>G"), SHOWN);
+    for open in [&[Kind::Sensitive][..], &[]] {
+        assert_eq!(
+            answers(&server(&before, open)),
+            answers(&server(&held, open))
+        );
+    }
+}
+
+/// An older summary has a row for a deletion and a small variant in one
+/// gene. It tells of the deletion, so it closes with the results to act on,
+/// and the small variant reads as it does without the deletion.
+#[test]
+fn a_row_made_from_a_deletion_closes_with_act() {
+    let mut plain = summary(&["GJB2"], &[]);
+    let hit = plain["sections"]["clinvar"]["data"]["hits"][0].clone();
+    plain["sections"]["carrier"] = json!({"title": "Carrier list", "step": "06", "state": "ok",
+        "data": {"hom_or_hemizygous": [], "two_hits": {"genes": []}, "carriers": [{
+            "gene": "GJB2", "genotype": "het", "inheritance": "AR", "stars": 3,
+            "condition": "Hearing loss", "significance": "Pathogenic",
+            "variant": format!("{}:{} {}>{}", hit["chrom"].as_str().unwrap(), hit["pos"],
+                hit["ref"].as_str().unwrap(), hit["alt"].as_str().unwrap())}]}});
+    let mut both = plain.clone();
+    both["sections"]["carrier"]["data"]["two_hits"]["genes"] =
+        json!([{"gene": "GJB2", "condition": "Hearing loss"}]);
+    let a = genome("two-hits-a", &plain, SHOWN);
+    let b = genome("two-hits-b", &both, SHOWN);
+    for open in [&[Kind::Sensitive][..], &[]] {
+        assert_eq!(answers(&server(&a, open)), answers(&server(&b, open)));
+    }
+    let of = |g: &Genome, open: &[Kind]| {
+        structured(&server(g, open), "og_findings", json!({"limit": 50}))["items"].to_string()
+    };
+    assert!(of(&b, &[]).contains("GJB2"), "{}", of(&b, &[]));
+    assert!(of(&b, &[Kind::Act]).contains("two-hits-gjb2"));
+}
+
+/// A variant inside a closed gene is closed when its row names no gene, also
+/// in a summary whose collector did not filter it.
+#[test]
+fn a_row_without_a_gene_is_closed_by_its_place() {
+    let without = summary(&["CFTR"], &[]);
+    // BTD is not a sensitive gene, LDLR is.
+    for (gene, chrom, pos) in [("BTD", "chr3", 15_645_186), ("LDLR", "chr19", 11_105_600)] {
+        let mut with = without.clone();
+        let mut hit = synthetic_hit("", chrom, pos, ["G", "C"], "het");
+        hit["rsids"] = json!(["rs900000007"]);
+        let data = &mut with["sections"]["clinvar"]["data"];
+        data["hits"].as_array_mut().unwrap().push(hit);
+        data["count"] = json!(2);
+        let both = &[Kind::Act, Kind::Sensitive][..];
+        for (name, command) in [("off", OPTED_OUT), ("unknown", "")] {
+            let a = genome(&format!("place-{gene}-{name}-a"), &without, command);
+            let b = genome(&format!("place-{gene}-{name}-b"), &with, command);
+            assert_eq!(
+                answers(&server(&a, both)),
+                answers(&server(&b, both)),
+                "{gene} {name}"
+            );
+        }
+        let open = genome(&format!("place-{gene}-open"), &with, SHOWN);
+        let v = structured(&server(&open, both), "og_findings", json!({}));
+        assert_eq!(v["total"], 2, "control {gene}: {v}");
+    }
+}
+
+/// A saved note, reason or status is free text that can hold a file's name.
+/// None of it is in the server's answer to why, whatever row holds it.
+#[test]
+fn no_text_of_the_summary_is_in_the_answer_to_why() {
+    const SECRET: &str = "/data/secret/S1.bam";
+    let row = |gene: &str, extra: Value| {
+        let mut row = json!({"gene": gene, "variant": format!("chr7:100 {SECRET}"),
+            "significance": "Pathogenic", "genotype": SECRET});
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        row
+    };
+    let section =
+        |data: Value| json!({"title": SECRET, "step": SECRET, "state": "ok", "data": data});
+    let mut v = summary(&[], &[]);
+    v["sections"]["bloodtype"] = section(json!({"systems": [
+        {"system": "RhD", "phenotype": "D+", "confidence": "low", "note": SECRET},
+        {"system": "ABO", "phenotype": "not determined", "note": SECRET}]}));
+    v["sections"]["clinvar"] = section(json!({"count": 1, "hits": [
+        row("GENEA", json!({"low_confidence": true, "call_evidence": SECRET, "gq": SECRET, "dp": SECRET}))]}));
+    v["sections"]["acmg_sf"] = section(json!({
+        "clinvar_hits": [], "structural": [],
+        "high_impact": [row("GENEB", json!({"weak_call": true, "call_note": SECRET}))],
+        "not_reported": [row("GENEC", json!({"reason": SECRET})),
+            row("GENED", json!({"reason": format!("GENED is reported for {SECRET}")}))]}));
+    v["sections"]["carrier"] = section(json!({"carriers": [], "hom_or_hemizygous": [],
+        "set_aside": [row("GENEE", json!({"kind": SECRET, "name": SECRET}))],
+        "uncertain": [row("GENEF", json!({"interpretation": SECRET}))]}));
+    v["sections"]["annotsv"] = section(json!({"rows": [], "downgraded": [
+        {"genes": ["GENEG"], "sv": SECRET, "type": SECRET, "acmg_class": SECRET, "rule_detail": SECRET},
+        {"genes": ["GENEH"], "sv": "7:1-100", "type": "DEL", "acmg_class": "3", "rule_detail": SECRET}]}));
+    v["sections"]["cpic"] = section(json!({"genes": [
+        {"gene": "GENEI", "status": SECRET, "diplotype": SECRET},
+        {"gene": "GENEJ", "status": "ambiguous", "diplotype": SECRET}]}));
+    v["sections"]["expansions"] = section(json!({"flagged": [], "unsized": ["GENEK"], "loci": [
+        {"locus": "GENEK", "repeat_count": SECRET},
+        {"locus": "GENEL", "repeat_count": "10/20", "zone_label": SECRET},
+        {"locus": "GENEM", "repeat_count": "10/20", "clinical_note": SECRET},
+        {"locus": "GENEN", "repeat_count": SECRET, "status": SECRET, "pathologic_min": SECRET}]}));
+    v["sections"]["chip"] = section(json!({"calls": [], "other": SECRET, "genes": [
+        {"gene": "GENEO", "status": SECRET, "mean_depth": SECRET},
+        {"gene": "GENEP", "status": "covered", "mean_depth": SECRET, "detection_limit_vaf": SECRET}]}));
+    v["sections"]["traits"] = section(json!({"rows": [
+        {"gene": "GENEQ", "trait": SECRET, "status": SECRET, "rsid": "rs900000008"}]}));
+    v["sections"]["parascopy"] = section(json!({"smn1": {"cn": SECRET}}));
+    let g = genome("why-free-text", &v, SHOWN);
+    let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+    let saved = pycompat::json::loads(&v.to_string()).unwrap();
+    let (own, sent) = (
+        og_lookup::why::Why::new(&saved),
+        og_lookup::why::Why::without_paths(&saved),
+    );
+    let genes: Vec<String> = ["ABO", "RHD", "SMN1"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(('A'..='Q').map(|c| format!("GENE{c}")))
+        .collect();
+    let mut quoted = 0;
+    for gene in &genes {
+        let lines = sent.gene(gene);
+        assert!(!lines.join(" ").contains("secret"), "{gene}: {lines:#?}");
+        // Each row is read: the answer is not that of an unknown gene.
+        assert_ne!(lines, sent.gene("GENEZ"), "{gene}");
+        quoted += usize::from(own.gene(gene).join(" ").contains(SECRET));
+        let v = structured(&s, "og_findings", json!({"gene": gene}));
+        assert!(
+            !v["assessment"].to_string().contains("secret"),
+            "{gene}: {v}"
+        );
+    }
+    // Control: the owner's own answer quotes them, all but a number's.
+    assert!(quoted >= 17, "control: {quoted}");
+    let by_rsid = structured(&s, "og_findings", json!({"rsid": "rs900000008"}));
+    assert!(
+        !by_rsid["assessment"].to_string().contains("secret"),
+        "{by_rsid}"
+    );
+    // The whole answer on a blood group holds no note, beside a finding of
+    // its gene.
+    let mut hits = Vec::new();
+    for (gene, chrom, pos) in [("RHD", "chr1", 25_300_000), ("ABO", "chr9", 133_250_000)] {
+        hits.push(synthetic_hit(gene, chrom, pos, ["C", "T"], "het"));
+    }
+    v["sections"]["clinvar"]["data"] = json!({"count": 2, "hits": hits});
+    let g = genome("why-free-text-blood", &v, SHOWN);
+    let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+    for gene in ["RHD", "ABO"] {
+        let (text, failed) = call(&s, "og_findings", json!({"gene": gene}));
+        assert!(!failed && !text.contains("secret"), "{text}");
+        let answer: Value = serde_json::from_str(&text).unwrap();
+        let items = answer["structuredContent"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{text}");
+        assert_eq!(items[0]["gene"], gene, "{text}");
     }
 }
 

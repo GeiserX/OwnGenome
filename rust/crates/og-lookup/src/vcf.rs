@@ -245,6 +245,17 @@ impl Rec {
         Ok(idx.into_iter().flatten().any(|i| self.allele(i).is_some()))
     }
 
+    /// Whether GT gives the bases of every copy it lists. A half call
+    /// (`0/.`), an index outside the allele list and a symbolic allele
+    /// (`<*>`, or `*` for a deletion over this base) leave a copy open.
+    pub fn is_full_call(&self) -> Result<bool, Error> {
+        let (bases, _) = self.bases()?;
+        Ok(!bases.is_empty()
+            && bases
+                .iter()
+                .all(|base| base.is_some_and(|base| !SYMBOLIC.contains(&base))))
+    }
+
     /// Whether GT calls a variant allele.
     pub fn has_alt_call(&self) -> Result<bool, Error> {
         let (idx, _) = self.gt()?;
