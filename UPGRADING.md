@@ -6,7 +6,7 @@ This page says how to move an install to a newer release. It has the steps for e
 
 1. Note the release you run now, so you can go back to it: `git -C /path/to/OwnGenome describe --tags`.
 2. Read the section below for each major release you skip.
-3. Check out the new release:
+3. Let every run, setup and `og recheck` of the old release end first. An old and a new release can lock the ClinVar files in different ways, so neither waits for the other. Then check out the new release:
 
     ```bash
     cd /path/to/OwnGenome
@@ -18,7 +18,7 @@ This page says how to move an install to a newer release. It has the steps for e
     Put the release you move to in place of `vX.Y.Z`. [GitHub Releases](https://github.com/GeiserX/OwnGenome/releases) marks the newest one.
 
 4. Name your data folder for this shell: `export GENOME_DIR=/path/to/your/data`. `validate-setup.sh` and `run-all.sh` read it from the environment, so it must be exported.
-5. Run setup again with the same folder: `./scripts/setup.sh "$GENOME_DIR"`. It keeps what is already installed and current. It installs what the new release pins: the `og` binaries, images, references and databases.
+5. Run setup again with the same folder: `./scripts/setup.sh "$GENOME_DIR"`. It keeps what is already installed and current. It installs what the new release pins: the `og` binaries, images, references and databases. Do this before you use `og recheck --refresh-clinvar`: an old `og` that starts the new setup waits for itself.
 6. Check each sample before you run it: `./scripts/validate-setup.sh <sample>`.
 7. Run the sample as before: `./scripts/run-all.sh <sample> <male|female>`. A rerun reuses each finished step.
 
