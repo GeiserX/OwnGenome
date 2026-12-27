@@ -560,5 +560,5 @@ if [ "$HIT_COUNT" -gt 0 ]; then
 fi
 echo "Records whose REF differs from the reference (REF_MISMATCH): ${REF_MISMATCH}"
 if [ "$REF_MISMATCH" -gt 0 ]; then
-  echo "NOTICE: ${REF_MISMATCH} sample records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they stay as written and cannot match a ClinVar allele there. Check that the VCF was called on this reference."
+  echo "NOTICE: ${REF_MISMATCH} sample records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they stay as written and match only a ClinVar allele with the same wrong REF, so a finding there can be missed. Check that the VCF was called on this reference."
 fi
