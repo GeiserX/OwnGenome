@@ -4,7 +4,7 @@
 # highest while pgsc_calc projects a genome-wide target onto the panel and
 # scores it. Runs on an E2E run dispatched on a branch other than main (not a
 # release tag) and not traced, or with PGSC_MEASURE=1 (panel_measure_on in
-# lib.sh): it adds 35 to 80 minutes to its shard, which the scheduled, pull
+# lib.sh): it adds 35 to 85 minutes to its shard, which the scheduled, pull
 # request, main and release-tag runs do not pay. A traced run skips it, so
 # the time table keeps its row at 0 s and the one traced leg stays in its limit.
 #
@@ -14,7 +14,7 @@
 #                to a runner, 100 minutes for the whole file. The parts are
 #                joined and checked against the md5 the PGS Catalog lists.
 #                Environment overrides (honoured in any run):
-#                  PANEL_DOWNLOAD_MAX_SECONDS     hard total cap in seconds (default 1680)
+#                  PANEL_DOWNLOAD_MAX_SECONDS     hard total cap in seconds (default 1980)
 #                  PANEL_DOWNLOAD_RESERVE_SECONDS finalize reserve before cap (default 120)
 #                  PANEL_MIN_RATE_BPS             throughput floor in B/s for external-slow
 #                                                 (default 4000000, ~4.0 MB/s from docs/25-prs.md)
@@ -34,8 +34,8 @@
 # Case prs-2 projects HG002 onto the small synthetic panel on every run.
 # Removes the panel and everything else it made.
 # Its own limit, above the runner's 3600 s: the wait for the download (up to
-# 30 minutes, when EBI is slow), the site list, the target and pgsc_calc's 35
-# minutes add up to about 80.
+# 35 minutes, when EBI is slow), the site list, the target and pgsc_calc's 35
+# minutes add up to about 85.
 # case-timeout: 5400
 . "$(dirname "$0")/lib.sh"
 
@@ -58,7 +58,7 @@ if [ "${1:-}" = --download ]; then
       echo $((SECONDS - t0))
     fi
   }
-  max_seconds=${PANEL_DOWNLOAD_MAX_SECONDS:-1680}
+  max_seconds=${PANEL_DOWNLOAD_MAX_SECONDS:-1980}
   reserve_seconds=${PANEL_DOWNLOAD_RESERVE_SECONDS:-120}
   # docs/25-prs.md: 7.43 GB takes 8-31 min on a runner (~4.0-15.5 MB/s normal).
   min_rate_bps=${PANEL_MIN_RATE_BPS:-4000000}
@@ -279,9 +279,9 @@ check "step 25 (case prs-1) installed pgsc_calc" test -f "${CALC}/main.nf"
 mkdir -p "$(dirname "$MEASURE")"
 
 # --- the download prs-1 started -------------------------------------------------------
-deadline=$(( $(date +%s) + 30 * 60 ))
+deadline=$(( $(date +%s) + 35 * 60 ))
 until [ -s "$STATUS" ] || [ "$(date +%s)" -ge "$deadline" ]; do sleep 20; done
-echo "panel download: $(cat "$STATUS" 2>/dev/null || echo 'not finished after 30 minutes')"
+echo "panel download: $(cat "$STATUS" 2>/dev/null || echo 'not finished after 35 minutes')"
 read -r D_STATE D_REST < "$STATUS" 2>/dev/null || true
 if [ "${D_STATE:-}" = external-slow ]; then
   echo "[EXTERNAL-SLOW] the panel download (${D_REST})"
