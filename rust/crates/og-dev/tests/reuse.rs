@@ -1029,6 +1029,10 @@ fn a_recipe_not_set_once_on_a_line_of_its_own_is_refused() {
         "CACHE_RECIPE=3\nunset CACHE_RECIPE; : \"${CACHE_RECIPE:=1}\"",
         "CACHE_RECIPE=1\ncat <<EOF > note.txt\nCACHE_RECIPE=3\nEOF",
         "CACHE_RECIPE=3#1",
+        "CACHE_RECIPE=3\nprintf  -v CACHE_RECIPE '%s' 1",
+        "CACHE_RECIPE=3\nprintf '-v' CACHE_RECIPE '%s' 1",
+        "CACHE_RECIPE=3\nprintf 'x%n' CACHE_RECIPE",
+        "CACHE_RECIPE=3\necho \"${CACHE_RECIPE:=1}\"",
         "CACHE_RECIPE=$((3 - 2))",
     ]
     .into_iter()
@@ -1048,13 +1052,37 @@ fn a_recipe_not_set_once_on_a_line_of_its_own_is_refused() {
     assert!(passed.is_empty(), "{}", passed.join("\n"));
 }
 
+/// A `printf` that sets a variable is a command, however it is written.
+#[test]
+fn a_printf_that_sets_a_variable_needs_a_raise() {
+    for (i, (line, counts)) in [
+        ("printf  -v OPTS '%s' x", true),
+        ("printf '-v' OPTS '%s' x", true),
+        ("printf 'x%n' OPTS", true),
+        ("printf '%s, 100%% done\\n' x", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let g = Git::new(&format!("printf-{i}"));
+        let base = g.run(&["rev-parse", "HEAD"]);
+        g.edit(
+            "scripts/29-step.sh",
+            "helper in.txt",
+            &format!("{line}\nhelper in.txt"),
+        );
+        g.commit("add a line");
+        assert_eq!(g.problems(&base).len(), usize::from(counts), "{line}");
+    }
+}
+
 #[test]
 fn a_new_step_sets_its_recipe_plainly_and_reading_it_is_free() {
     let g = Git::new("new-step");
     let base = g.run(&["rev-parse", "HEAD"]);
     let step = |n: &str| {
         format!(
-            "#!/usr/bin/env bash\n# CACHE_RECIPE=9 is not set here\n{n}\n[ -n \"${{CACHE_RECIPE:-}}\" ] || exit 1\necho \"CACHE_RECIPE is $CACHE_RECIPE\"\nrun --recipe \"$CACHE_RECIPE\"\n"
+            "#!/usr/bin/env bash\n# CACHE_RECIPE=9 is not set here\n{n}\n[ -n \"${{CACHE_RECIPE:-}}\" ] || exit 1\necho \"recipe $CACHE_RECIPE\"\nrun --recipe \"$CACHE_RECIPE\"\n"
         )
     };
     g.write(
