@@ -345,10 +345,32 @@ fn weak_links(cat: &[Value]) -> IndexMap<String, &'static str> {
 /// The loci that ExpansionHunter sizes past the fragment length only as a
 /// `RareRepeat` with off-target regions, as its bundled catalog has them.
 const RARE_REPEAT_LOCI: [&str; 2] = ["FMR1", "C9ORF72"];
-// The pipeline measures no fragment length, so it cannot tell whether an
-// estimate sits at the cap: the note says what cannot be excluded, never
-// that the estimate is a lower bound.
-const FRAGMENT_LIMIT_NOTE: &str = "The repeat catalog step 09 used has no off-target regions for this locus, so ExpansionHunter cannot size an expansion longer than the sequencing fragment. No read spanned this allele, so a larger expansion cannot be excluded. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test.";
+/// The note of a record on a catalog that sizes its locus only up to the
+/// sequencing fragment, when an allele was not sized from reads that span it.
+/// ExpansionHunter can pick the other reads although a few span the allele,
+/// so only a count of 0 (`spanning`, ADSP) says that none did. The pipeline
+/// measures no fragment length, so it cannot tell whether an estimate sits at
+/// the cap: the note says what cannot be excluded, never that the estimate is
+/// a lower bound.
+fn fragment_limit_note(sizing: &[Sizing], spanning: &[String]) -> Option<String> {
+    let capped: Vec<&String> = sizing
+        .iter()
+        .zip(spanning)
+        .filter(|(z, _)| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+        .map(|(_, reads)| reads)
+        .collect();
+    if capped.is_empty() {
+        return None;
+    }
+    let why = if capped.iter().all(|reads| str_int(reads) == Some(0)) {
+        "No read spanned this allele"
+    } else {
+        "ExpansionHunter did not size this allele from reads that span it"
+    };
+    Some(format!(
+        "The repeat catalog step 09 used has no off-target regions for this locus, so ExpansionHunter cannot size an expansion longer than the sequencing fragment. {why}, so a larger expansion cannot be excluded. Rebuild the catalog with setup.sh --strchive-data and re-run steps 09 and 9b, or confirm with a clinical test."
+    ))
+}
 const FRAGMENT_LIMIT_CITATION: &str =
     "https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/04_VariantCatalogFiles.md";
 
@@ -1459,6 +1481,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
+        let limit_note = limited
+            .contains(&rep)
+            .then(|| fragment_limit_note(&sized_against(None), &sp))
+            .flatten();
         let record = repeat_holds::Record {
             locus: &rep,
             source: get("Source"),
@@ -1760,20 +1786,15 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                         item.put("clinical_note", s(&note));
                     }
                 }
-                // An allele not spanned by reads was sized against the
-                // fragment: on such a catalog its estimate is capped there.
+                // An allele not sized from spanning reads was sized against
+                // the fragment: on such a catalog its estimate is capped there.
                 // Low confidence in its in-repeat reads does not lift that.
-                if limited.contains(&rep)
-                    && clinical_status != Some("action")
-                    && sized_against(None)
-                        .iter()
-                        .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+                if clinical_status != Some("action")
+                    && let Some(limit) = &limit_note
                 {
                     let note = match item.0.get("clinical_note") {
-                        Some(Value::Str(n)) if !n.is_empty() => {
-                            format!("{n} {FRAGMENT_LIMIT_NOTE}")
-                        }
-                        _ => FRAGMENT_LIMIT_NOTE.to_owned(),
+                        Some(Value::Str(n)) if !n.is_empty() => format!("{n} {limit}"),
+                        _ => limit.clone(),
                     };
                     item.put("clinical_note", s(&note));
                     if clinical_status.is_none() {
@@ -1794,12 +1815,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         // Without Stranger the row grades nothing, but its estimate has the
         // same limit: the raw row carries the note.
         if st.is_none()
-            && limited.contains(&rep)
-            && sized_against(None)
-                .iter()
-                .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
+            && let Some(limit) = &limit_note
         {
-            item.put("clinical_note", s(FRAGMENT_LIMIT_NOTE));
+            item.put("clinical_note", s(limit));
             item.put("clinical_citation", s(FRAGMENT_LIMIT_CITATION));
         }
         // Whatever its grade, a record that reaches the disease range is

@@ -450,6 +450,10 @@ fn an_owner_ran_only_with_a_result_for_the_gene() {
         ("paralogs/S_hba_copy_number.tsv", "x\n".into(), &[("HBA1", "unknown"), ("HBA2", "unknown")]),
         ("paralogs/S_cyp21a2_psv.tsv", na.into(), &[("CYP21A2", none)]),
         ("paralogs/S_cyp21a2_psv.tsv", "x\n".into(), &[("CYP21A2", "unknown")]),
+        ("paralogs/S_cyp21a2_psv.tsv", "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nfinding\tnone\n".into(), &[("CYP21A2", "ran")]),
+        // One copy beside the finding none contradicts itself: its section
+        // is not assessed, so it is no call here.
+        ("paralogs/S_cyp21a2_psv.tsv", "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nfinding\tnone\n".into(), &[("CYP21A2", none)]),
         (
             "paralogs/S_cn_dosage.tsv",
             dosage("called", "not assessed"),
