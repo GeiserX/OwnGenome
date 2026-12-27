@@ -27,15 +27,10 @@ mkdir -p "$GENOME_DIR/X/vcf" "$GENOME_DIR/clinvar" "$TMPDIR"
 # Guard supplies a native og. Keep the pipelines intact and translate their
 # container paths so the same test runs with native or pinned bcftools.
 if ! command -v bcftools >/dev/null; then
-  mkdir bin
-  export BCFTOOLS_IMAGE
-  cat > bin/bcftools <<'BCF'
-#!/usr/bin/env bash
-exec docker run --rm -i -u "$(id -u):$(id -g)" -v "${GENOME_DIR%/*}:${GENOME_DIR%/*}" \
-  -w "$PWD" "$BCFTOOLS_IMAGE" bcftools "$@"
-BCF
-  chmod +x bin/bcftools
-  export PATH="$t/bin:$PATH"
+  # shellcheck source=pinned-bcftools.sh
+  . "$ROOT/tests/pinned-bcftools.sh"
+  image_bcftools "$t"
+  export PATH="$t/pinned-bin:$PATH"
 fi
 cat > "$CONTAINER_ENGINE" <<'ENGINE'
 #!/usr/bin/env bash
