@@ -193,6 +193,9 @@ pub const SWITCHES: &[&str] = &[
     "OWNGENOME_STALL_GRACE_SECONDS",
 ];
 
+/// Tells `scripts/run-all.sh` which run it replays, by its `started_epoch`.
+const RERUN_OF: &str = "OWNGENOME_RERUN_OF";
+
 /// The names of `meta switches` that are also in [`SWITCHES`].
 fn known(switches: &str) -> Vec<&str> {
     switches
@@ -544,6 +547,12 @@ pub fn rerun(
         c.env(name, value);
     }
     c.env("PWD", &call.dir);
+    // Another run can start before this one has the run lock. Its command is
+    // the last one then, so run-all.sh stops when the run is not this one.
+    c.env_remove(RERUN_OF);
+    if let Some(started) = meta.get("started_epoch") {
+        c.env(RERUN_OF, started);
+    }
     let rc = c.status().map(|s| s.code().unwrap_or(1)).unwrap_or(127);
     let after = files(sample_dir)?;
     let cmp = compare(

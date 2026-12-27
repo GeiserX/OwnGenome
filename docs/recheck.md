@@ -49,7 +49,7 @@ Each item gets one class:
 | `in-pipeline-release` | A pipeline release pins a newer version | Update the pipeline to that release, run `setup.sh`, then rerun |
 | `upstream-only` | Upstream has a newer release that no pipeline release pins | Nothing yet for a pinned item; for a PGS score, download it again ([step 25](25-prs.md)) |
 | `no-newer-release` | The lookup answered and nothing is newer. For ClinVar, NCBI's date may be up to 2 days later than the file's own: the line then says so, since it is most likely the same release | Nothing |
-| `unknown` | A pin with no upstream lookup, or a shipped gene table, that the run's manifest does not name (a run of an older version): nothing was compared. For the carrier list also: the last run did not run step 39, and the sample's couple table is from before that run, so it can be of an older list | Nothing; the next run records it. For the couple table, run `scripts/39-couple.sh` for the family. It does not make the command exit 1 |
+| `unknown` | A pin with no upstream lookup, or a shipped gene table, that the run's manifest does not name (a run of an older version): nothing was compared. For the carrier list also: the sample's couple table is from before the last run, which did not run step 39, or from before a report that wrote the missing manifest, so it can be of an older list | Nothing; the next run records it. For the couple table, run `scripts/39-couple.sh` for the family. It does not make the command exit 1 |
 | `error` | The lookup failed | Check again later. A failed lookup is never read as "up to date", and the command exits 1 |
 
 A newer file or pin installed here stays `rerun-ready` when its lookup fails, because that comparison needs no network. The item then keeps its `error` too, and the command still exits 1.
@@ -82,6 +82,8 @@ It refuses while another `--rerun` of the sample holds `recheck/rerun.lock`, and
 - **Nothing here can tell.** There is no lock (an older `run-all.sh`, a copied folder), or it was taken on another computer or in another container. `--rerun` refuses and names the reason. When you know that the run has ended, start `run-all.sh` for the sample again.
 
 The age of a file never decides this.
+
+Another run can start after `--rerun` read the last one. Then `run-all.sh` does not run the older command: it says so and exits 1. Run the check again.
 
 When the run ends, it compares the steps that ran a task again with the steps the check named, and records the difference. Then it checks again against the run manifest the rerun wrote, with the answers it already has, so `state.json` no longer calls ready what the rerun has just used. The script steps (04b, 14, 29, 03a to 03d) skip when their output exists, so a named one is listed as not redone: delete its output and run its script. A sample that started from FASTQ redoes more once: the first `run-all.sh` call after a run that ended with every task done starts from the BAM and VCF that run published ([the delta report](delta-report.md)), so every step after the variant calls runs again and is listed as redone but not named. Later reruns redo only what the check names.
 

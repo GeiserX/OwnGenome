@@ -522,8 +522,8 @@ pub fn action(item: &Item, sample: &str) -> String {
         }
         Class::Error => "the lookup failed; check again later".into(),
         Class::Unknown if item.item == CARRIER_TABLE && item.ran_with.is_some() => {
-            "the couple screen (step 39) did not run in the last run, so its table here is from an \
-             earlier one and can be of an older list: run ./scripts/39-couple.sh for the family"
+            "the couple screen (step 39) did not run since the manifest got this list, so its table \
+             here can be of an older one: run ./scripts/39-couple.sh for the family"
                 .into()
         }
         Class::Unknown => {
@@ -601,17 +601,23 @@ pub fn shipped_tables(root: &Path) -> IndexMap<String, String> {
         .collect()
 }
 
-/// The sample's couple table is from before its last run. The manifest names
-/// the carrier list of that run, not the one this table was made with.
-fn older_couple_table(sample: &str, sample_dir: &Path) -> bool {
+/// The sample's couple table is from before its last run, which did not screen
+/// (`screened`), or from before a report that found no manifest and wrote one.
+/// The manifest names the carrier list of that run or report, not the one this
+/// table was made with.
+fn older_couple_table(sample: &str, sample_dir: &Path, screened: bool) -> bool {
     let time = |p: String| {
         std::fs::metadata(sample_dir.join(p))
             .and_then(|m| m.modified())
             .ok()
     };
+    let run = time("logs/run_status.tsv".into());
+    // run-all.sh writes the manifest first and ends its status last.
+    let report = time("run_manifest.tsv".into()).filter(|m| Some(*m) > run);
+    let since = report.or(run.filter(|_| !screened));
     time(format!("couple/{sample}_couple_carrier.tsv"))
-        .zip(time("logs/run_status.tsv".into()))
-        .is_some_and(|(table, run)| table < run)
+        .zip(since)
+        .is_some_and(|(table, since)| table < since)
 }
 
 /// Step 09 of this run read a STRchive catalog: the copy it leaves beside
@@ -838,8 +844,7 @@ pub fn check(
             (None, _) => Class::Unknown,
             (Some(r), Some(i)) if r != i => Class::RerunReady,
             _ if *key == CARRIER_TABLE
-                && skipped.contains("39")
-                && older_couple_table(sample, &sample_dir) =>
+                && older_couple_table(sample, &sample_dir, !skipped.contains("39")) =>
             {
                 Class::Unknown
             }

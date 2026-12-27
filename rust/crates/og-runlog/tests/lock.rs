@@ -83,6 +83,26 @@ fn holder(sample: &Path) -> Running {
     Running(child)
 }
 
+/// A shell that takes the run lock as step 34 does, and hands it back when its
+/// standard input closes.
+fn step(s: &Path) -> Running {
+    let mut child = bash(
+        "LOCK_KEEP=true lock_acquire \"$1/.run-all.lock\"; echo held; read -r _ || true; \
+         lock_hand_back \"$1/.run-all.lock\"",
+        s,
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut out = String::new();
+    let mut lines = BufReader::new(child.stdout.take().unwrap());
+    while !out.ends_with("held\n") {
+        assert_ne!(lines.read_line(&mut out).unwrap(), 0, "{out}");
+    }
+    Running(child)
+}
+
 /// Both sides on one lock: og's answer, after a check that Bash agrees.
 fn owner(sample: &Path) -> Owner {
     let o = run_owner(sample);
@@ -205,23 +225,6 @@ fn a_nextflow_that_outlived_its_run_keeps_the_run_going() {
 /// stays cut off while it works, after it, and after it was killed.
 #[test]
 fn a_step_that_takes_the_lock_is_not_the_run() {
-    let step = |s: &Path| {
-        let mut child = bash(
-            "LOCK_KEEP=true lock_acquire \"$1/.run-all.lock\"; echo held; read -r _ || true; \
-             lock_hand_back \"$1/.run-all.lock\"",
-            s,
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-        let mut out = String::new();
-        let mut lines = BufReader::new(child.stdout.take().unwrap());
-        while !out.ends_with("held\n") {
-            assert_ne!(lines.read_line(&mut out).unwrap(), 0, "{out}");
-        }
-        Running(child)
-    };
     let s = sample("step");
     let mut run = holder(&s);
     let of_run = fs::read_to_string(s.join(RUN_LOCK).join("pid")).unwrap();
@@ -248,6 +251,43 @@ fn a_step_that_takes_the_lock_is_not_the_run() {
     // A step on a sample without a lock says nothing of a run.
     fs::remove_dir_all(s.join(RUN_LOCK)).unwrap();
     let _now = step(&s);
+    assert!(matches!(run_owner(&s), Owner::Unknown(_)));
+    assert!(!goes_on(&s));
+}
+
+/// A step hands the lock of a cut-off run back with two renames. A kill
+/// between them leaves that lock only under its waiting name. It still says
+/// that the run was cut off, or the sample could not be rerun.
+#[test]
+fn a_lock_that_was_not_handed_back_still_says_that_the_run_was_cut_off() {
+    let s = sample("hand-back");
+    holder(&s).stop();
+    assert_eq!(owner(&s), Owner::CutOff);
+    fs::rename(s.join(RUN_LOCK), s.join(format!("{RUN_LOCK}.before"))).unwrap();
+    assert_eq!(owner(&s), Owner::CutOff);
+    assert_eq!(run_state(&s), RunState::Stopped);
+}
+
+/// The kept lock of an earlier run ends when a new run takes the free name:
+/// after that run, it must not call the sample cut off again. A step leaves
+/// it, because a step is no run.
+#[test]
+fn a_run_ends_a_kept_lock_and_a_step_does_not() {
+    let s = sample("kept");
+    let kept = s.join(format!("{RUN_LOCK}.before"));
+    holder(&s).stop();
+    fs::rename(s.join(RUN_LOCK), &kept).unwrap();
+    let mut now = step(&s);
+    drop(now.0.stdin.take());
+    assert!(now.0.wait().unwrap().success());
+    assert!(kept.join("pid").is_file());
+    assert_eq!(owner(&s), Owner::CutOff);
+    let run = holder(&s);
+    assert!(!kept.exists());
+    assert_eq!(owner(&s), Owner::Running);
+    // The run ends well: its lock goes, and no older one speaks for it.
+    drop(run);
+    fs::remove_dir_all(s.join(RUN_LOCK)).unwrap();
     assert!(matches!(run_owner(&s), Owner::Unknown(_)));
     assert!(!goes_on(&s));
 }

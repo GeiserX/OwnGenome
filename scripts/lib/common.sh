@@ -1144,8 +1144,9 @@ lock_acquire() {
       sleep 1
     fi
   done
-  # Before the owner's name: without one, the lock says of no run that it goes on.
-  if [ "${LOCK_KEEP:-}" = true ]; then echo "${0##*/}" > "${lock}/step"; fi
+  # Before the owner's name: without one, the lock says of no run that it goes on. A run ends what the kept lock
+  # of an earlier one says (a step killed in lock_hand_back leaves it), or it would count again after this run.
+  if [ "${LOCK_KEEP:-}" = true ]; then echo "${0##*/}" > "${lock}/step"; else lock_clear "${lock}.before" || true; fi
   lock_sign "$lock"
 }
 # lock_free_name NAME: NAME, or NAME with a number when something has it: a mv onto a folder would go inside it.
