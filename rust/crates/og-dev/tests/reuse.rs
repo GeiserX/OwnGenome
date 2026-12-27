@@ -989,7 +989,6 @@ fn a_lowered_recipe_fails_whatever_else_changed() {
             "CACHE_RECIPE=2  # reads the index\n",
             "CACHE_RECIPE=1  # as before\n",
         ),
-        ("twice", plain, "CACHE_RECIPE=3\nCACHE_RECIPE=1\n"),
     ] {
         let g = Git::new(&format!("lowered-{name}"));
         g.edit("scripts/29-step.sh", "CACHE_RECIPE=1\n", then);
@@ -1009,6 +1008,66 @@ fn a_lowered_recipe_fails_whatever_else_changed() {
         g.edit("scripts/29-step.sh", now, "CACHE_RECIPE=3\n");
         g.commit("raise");
         assert!(g.problems(&base).is_empty(), "{name}");
+    }
+}
+
+/// Bash runs on what was set last: a number the check reads as a raise while
+/// the step runs with a lower one would let old outputs count as current.
+#[test]
+fn a_recipe_not_set_once_on_a_line_of_its_own_is_refused() {
+    let mut passed = Vec::new();
+    for (i, now) in [
+        "CACHE_RECIPE=3; CACHE_RECIPE=1",
+        "CACHE_RECIPE=3; export CACHE_RECIPE=1",
+        "CACHE_RECIPE=3 && CACHE_RECIPE=1",
+        "CACHE_RECIPE=3 CACHE_RECIPE=1",
+        "CACHE_RECIPE=3\nCACHE_RECIPE=1",
+        "CACHE_RECIPE=3\nexport CACHE_RECIPE=1",
+        "CACHE_RECIPE=3\ntrue; CACHE_RECIPE=1",
+        "CACHE_RECIPE=3\n(( CACHE_RECIPE -= 2 ))",
+        "CACHE_RECIPE=3\nread -r CACHE_RECIPE < old.txt",
+        "CACHE_RECIPE=3\nunset CACHE_RECIPE; : \"${CACHE_RECIPE:=1}\"",
+        "CACHE_RECIPE=1\ncat <<EOF > note.txt\nCACHE_RECIPE=3\nEOF",
+        "CACHE_RECIPE=3#1",
+        "CACHE_RECIPE=$((3 - 2))",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let g = Git::new(&format!("unclear-{i}"));
+        g.edit("scripts/29-step.sh", "CACHE_RECIPE=1", "CACHE_RECIPE=2");
+        g.commit("raise");
+        let base = g.run(&["rev-parse", "HEAD"]);
+        g.edit("scripts/29-step.sh", "CACHE_RECIPE=2", now);
+        g.commit("set the number\n\nCache-Recipe: same all (same output)");
+        let p = g.problems(&base);
+        if p.len() != 1 || !p[0].contains("29-step.sh") || !p[0].contains("is not clear") {
+            passed.push(format!("{now:?}: {p:?}"));
+        }
+    }
+    assert!(passed.is_empty(), "{}", passed.join("\n"));
+}
+
+#[test]
+fn a_new_step_sets_its_recipe_plainly_and_reading_it_is_free() {
+    let g = Git::new("new-step");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    let step = |n: &str| {
+        format!(
+            "#!/usr/bin/env bash\n# CACHE_RECIPE=9 is not set here\n{n}\n[ -n \"${{CACHE_RECIPE:-}}\" ] || exit 1\necho \"CACHE_RECIPE is $CACHE_RECIPE\"\nrun --recipe \"$CACHE_RECIPE\"\n"
+        )
+    };
+    g.write(
+        "scripts/28-step.sh",
+        &step("CACHE_RECIPE=2; CACHE_RECIPE=1"),
+    );
+    g.commit("a new step");
+    let p = g.problems(&base);
+    assert!(p.len() == 1 && p[0].contains("28-step.sh"), "{p:?}");
+    for n in ["CACHE_RECIPE=2", "CACHE_RECIPE='2'  # why"] {
+        g.write("scripts/28-step.sh", &step(n));
+        g.commit("set it plainly");
+        assert!(g.problems(&base).is_empty(), "{n}");
     }
 }
 
