@@ -117,10 +117,12 @@ fn region(h: &str) -> Option<(String, i128, i128)> {
     Some((c.to_owned(), b, e))
 }
 
-/// The paralog-specific copy number (psCN) of the row, or of its
-/// homologous region, that holds a position, with the row's aggregate
+/// The paralog-specific copy number (psCN) of the rows, or of their
+/// homologous regions, that hold a position, with the rows' aggregate
 /// value (agCN). `cn` is `None` unless the filter is PASS, the quality 20
-/// or more and the value a whole number (Parascopy's threshold).
+/// or more and the value a whole number (Parascopy's threshold). Rows that
+/// give the position different readings resolve nothing, whatever their
+/// order: the rule of `og_cn::smn`, which the SMN1 marker table reads by.
 fn cn_at_rows<'r>(
     rows: impl Iterator<Item = &'r dyn Fn(&str) -> Option<String>>,
     chrom: &str,
@@ -128,6 +130,7 @@ fn cn_at_rows<'r>(
     nothing: &str,
 ) -> CnAt {
     let pos = i128::from(pos);
+    let mut found: Vec<(f64, CnAt)> = Vec::new();
     for get in rows {
         let Some(regs) = regions(get) else { continue };
         let Some(idx) = regs
@@ -146,18 +149,59 @@ fn cn_at_rows<'r>(
         let filt = val("psCN_filter").unwrap_or_else(|| ".".into());
         let q = pycompat::num::parse_float(q_txt).ok();
         let ok = filt == "PASS" && q.is_some_and(|q| q >= 20.0) && isdigit(cn_txt);
-        return CnAt {
-            cn: if ok { crate::int(cn_txt).ok() } else { None },
-            text: format!(
-                "{cn_txt} (quality {q_txt}, filter {filt}){}",
-                if ok { "" } else { ", not resolved" }
-            ),
-            agcn: val("agCN").unwrap_or_else(|| ".".into()),
-            agcn_qual: val("agCN_qual").unwrap_or_else(|| ".".into()),
-            agcn_filter: val("agCN_filter").unwrap_or_else(|| ".".into()),
-        };
+        found.push((
+            q.unwrap_or(f64::NAN),
+            CnAt {
+                cn: if ok { crate::int(cn_txt).ok() } else { None },
+                text: format!(
+                    "{cn_txt} (quality {q_txt}, filter {filt}){}",
+                    if ok { "" } else { ", not resolved" }
+                ),
+                agcn: val("agCN").unwrap_or_else(|| ".".into()),
+                agcn_qual: val("agCN_qual").unwrap_or_else(|| ".".into()),
+                agcn_filter: val("agCN_filter").unwrap_or_else(|| ".".into()),
+            },
+        ));
     }
-    CnAt::none(nothing)
+    let readings: Vec<(Option<i128>, f64, String)> = found
+        .iter()
+        .map(|(q, r)| (r.cn, *q, r.text.clone()))
+        .collect();
+    let Some((cn, text)) = og_cn::smn::agreed(&readings) else {
+        return CnAt::none(nothing);
+    };
+    // The aggregate value of the same rows: one value, shown with its
+    // lowest quality, or nothing when the rows differ.
+    let total = |r: &CnAt| pycompat::num::parse_float(&r.agcn_qual).unwrap_or(f64::NAN);
+    let first = &found[0].1;
+    let same_total = found
+        .iter()
+        .all(|(_, r)| r.agcn == first.agcn && r.agcn_filter == first.agcn_filter);
+    let (agcn, agcn_qual, agcn_filter) = if same_total {
+        let low = found
+            .iter()
+            .map(|(_, r)| r)
+            .min_by(|a, b| {
+                total(a)
+                    .total_cmp(&total(b))
+                    .then_with(|| a.agcn_qual.cmp(&b.agcn_qual))
+            })
+            .expect("at least one row");
+        (
+            low.agcn.clone(),
+            low.agcn_qual.clone(),
+            low.agcn_filter.clone(),
+        )
+    } else {
+        (".".to_owned(), ".".to_owned(), "rows disagree".to_owned())
+    };
+    CnAt {
+        cn,
+        text,
+        agcn,
+        agcn_qual,
+        agcn_filter,
+    }
 }
 
 /// `parascopy_cn_at`: over the rows of step 35's table.
@@ -207,6 +251,15 @@ pub fn parascopy_smn1(path: &str) -> Result<(Option<i128>, String), String> {
         "no row covers SMN1 exon 7",
     );
     Ok((r.cn, r.text))
+}
+
+/// What the SMN table's reading at SMN1 exon 7 means for SMA, in one line.
+fn smn1_reading(smn1: &CnAt) -> String {
+    if smn1.cn.is_none() && smn1.text.starts_with(og_cn::smn::DISAGREE) {
+        return "SMN1 not resolved (rows of step 35's table disagree over exon 7): no carrier reading"
+            .into();
+    }
+    smn_reading(smn1.cn)
 }
 
 /// What an SMN1 copy number means for SMA, in one line.
@@ -382,7 +435,7 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
                 None if smn1.text == "no row covers exon 7" => {
                     "no row of step 35's table covers SMN1 exon 7: no carrier reading".into()
                 }
-                None => smn_reading(smn1.cn),
+                None => smn1_reading(&smn1),
             };
             (smn1, smn2, reading, t.rows.len())
         }
@@ -441,7 +494,7 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
         .set("rows", count(nrows))
         .set("hba", opt(&hp, read_hba)?)
         .set("cn_intervals", opt(&ip, read_cn_intervals)?)
-        .set("cyp21a2", opt(&cp, read_hba)?)
+        .set("cyp21a2", opt(&cp, read_cyp21a2)?)
         .set("dosage", opt(&dp, read_cn_dosage)?)
         .set("reading", s(&reading))
         .set("loci", Value::Array(loci));
@@ -757,6 +810,47 @@ fn read_hba(path: &str) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// Why a called CYP21A2 result contradicts itself: fewer gene copies than
+/// the usual two beside the finding `none`. Step 35 no longer writes such a
+/// result (the screen is then not assessed, `between_counts`), so a table
+/// that holds one is from an earlier run. `copies` and `finding` are the
+/// table's `cyp21a2_copies` and `finding` cells.
+pub fn cyp21a2_contradiction(copies: &str, finding: &str) -> Option<String> {
+    let n: i64 = copies.trim().parse().ok()?;
+    (finding.trim() == "none" && n < 2).then(|| {
+        format!(
+            "the saved result gives {n} CYP21A2 cop{} beside the finding none, which contradict each other: run step 35 again",
+            if n == 1 { "y" } else { "ies" }
+        )
+    })
+}
+
+/// Step 35's CYP21A2 table ([`read_hba`]'s layout). A called result that
+/// contradicts itself ([`cyp21a2_contradiction`]) is not assessed here: one
+/// copy must never reach a report beside "no finding".
+fn read_cyp21a2(path: &str) -> Result<Value, String> {
+    let read = read_hba(path)?;
+    let Value::Object(cells) = &read else {
+        return Ok(read);
+    };
+    let cell = |k: &str| match cells.get(k) {
+        Some(Value::Str(v)) => v.as_str(),
+        _ => "",
+    };
+    if cell("status") != "called" {
+        return Ok(read);
+    }
+    let Some(why) = cyp21a2_contradiction(cell("cyp21a2_copies"), cell("finding")) else {
+        return Ok(read);
+    };
+    Ok(Obj::new()
+        .set("status", s("not assessed"))
+        .set("cyp21a2_copies", s("."))
+        .set("reason", s("between_counts"))
+        .set("message", s(&format!("not assessed: {why}")))
+        .val())
+}
+
 /// The Paraphase regions shown gene by gene, in the order of
 /// assets/paraphase_genes.tsv.
 fn paralog_regions(assets: &str) -> Result<Vec<String>, String> {
@@ -897,6 +991,172 @@ mod tests {
         match v {
             Value::Object(o) => o.get(k),
             _ => None,
+        }
+    }
+
+    /// The SMN table's reading at SMN1 exon 7, from rows given in this order.
+    fn exon7(rows: &[&str]) -> super::CnAt {
+        const COLS: [&str; 11] = [
+            "chrom",
+            "start",
+            "end",
+            "locus",
+            "agCN_filter",
+            "agCN",
+            "agCN_qual",
+            "psCN_filter",
+            "psCN",
+            "psCN_qual",
+            "homologous_regions",
+        ];
+        let maps: Vec<std::collections::HashMap<&str, &str>> = rows
+            .iter()
+            .map(|l| COLS.iter().copied().zip(l.split('\t')).collect())
+            .collect();
+        let getters: Vec<super::Getter<'_>> = maps
+            .iter()
+            .map(|r| {
+                Box::new(move |k: &str| r.get(k).map(|v| (*v).to_owned()))
+                    as Box<dyn Fn(&str) -> Option<String>>
+            })
+            .collect();
+        super::cn_at_rows(
+            getters
+                .iter()
+                .map(|g| g.as_ref() as &dyn Fn(&str) -> Option<String>),
+            "chr5",
+            70_951_946,
+            "no row covers exon 7",
+        )
+    }
+
+    /// Two rows of the SMN table that cover exon 7 and give different
+    /// counts: neither stands, whichever comes first. This is the rule of
+    /// `og_cn::smn`, so the marker table and this section read the same.
+    #[test]
+    fn rows_that_disagree_over_exon_7_are_not_resolved_in_either_order() {
+        let one =
+            "chr5\t70951000\t70953000\tSMN1\tPASS\t4\t30\tPASS\t1,3\t40,40\tchr5:70075000-70078000";
+        let two =
+            "chr5\t70951900\t70953000\tSMN1\tPASS\t3\t30\tPASS\t2,2\t40,40\tchr5:70076000-70078000";
+        for rows in [[one, two], [two, one]] {
+            let r = exon7(&rows);
+            assert_eq!(r.cn, None, "{r:?}");
+            assert_eq!(
+                r.text,
+                "not resolved: the rows of the SMN table over this position disagree (1 (quality 40, filter PASS); 2 (quality 40, filter PASS))"
+            );
+            assert_eq!(
+                (
+                    r.agcn.as_str(),
+                    r.agcn_qual.as_str(),
+                    r.agcn_filter.as_str()
+                ),
+                (".", ".", "rows disagree")
+            );
+            assert_eq!(
+                super::smn1_reading(&r),
+                "SMN1 not resolved (rows of step 35's table disagree over exon 7): no carrier reading"
+            );
+        }
+        // Rows that agree give their count, with the lower quality shown.
+        let same =
+            "chr5\t70951900\t70953000\tSMN1\tPASS\t4\t25\tPASS\t1,3\t25,40\tchr5:70076000-70078000";
+        for rows in [[one, same], [same, one]] {
+            let r = exon7(&rows);
+            assert_eq!(r.cn, Some(1), "{r:?}");
+            assert_eq!(r.text, "1 (quality 25, filter PASS)");
+            assert_eq!(
+                (
+                    r.agcn.as_str(),
+                    r.agcn_qual.as_str(),
+                    r.agcn_filter.as_str()
+                ),
+                ("4", "25", "PASS")
+            );
+        }
+        // One row, and no row, read as before.
+        let r = exon7(&[one]);
+        assert_eq!(
+            (r.cn, r.text.as_str()),
+            (Some(1), "1 (quality 40, filter PASS)")
+        );
+        assert_eq!(exon7(&[]).text, "no row covers exon 7");
+    }
+
+    /// A CYP21A2 table of an earlier step 35 can hold one gene copy beside
+    /// the finding `none`. The summary keeps neither: the screen reads as
+    /// not assessed, with the reason and what to run.
+    #[test]
+    fn a_saved_cyp21a2_result_with_one_copy_and_no_finding_is_not_assessed() {
+        use super::{cyp21a2_contradiction, read_cyp21a2};
+        for (copies, finding) in [
+            ("2", "none"),
+            ("3", "none"),
+            ("1", "deletion"),
+            (".", "none"),
+            ("", "none"),
+        ] {
+            assert_eq!(
+                cyp21a2_contradiction(copies, finding),
+                None,
+                "{copies} {finding}"
+            );
+        }
+        assert_eq!(
+            cyp21a2_contradiction("1", "none").unwrap(),
+            "the saved result gives 1 CYP21A2 copy beside the finding none, which contradict each other: run step 35 again"
+        );
+        assert!(
+            cyp21a2_contradiction(" 0 ", " none")
+                .unwrap()
+                .starts_with("the saved result gives 0 CYP21A2 copies beside")
+        );
+        let table = |tag: &str, status: &str, copies: &str, finding: &str| {
+            let p = std::env::temp_dir().join(format!(
+                "og-summary-cyp21a2-{}-{tag}.tsv",
+                std::process::id()
+            ));
+            std::fs::write(
+                &p,
+                format!(
+                    "metric\tvalue\nstatus\t{status}\ncyp21a2_copies\t{copies}\nmodule_total\t3\n\
+                     expected_total\t4\nfinding\t{finding}\nreading\tno sign of a conversion\n"
+                ),
+            )
+            .unwrap();
+            let v = read_cyp21a2(p.to_str().unwrap()).unwrap();
+            let _ = std::fs::remove_file(&p);
+            v
+        };
+        let text = |v: &Value, k: &str| match key(v, k) {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        };
+        let held = table("one-none", "called", "1", "none");
+        assert_eq!(text(&held, "status").as_deref(), Some("not assessed"));
+        assert_eq!(text(&held, "cyp21a2_copies").as_deref(), Some("."));
+        assert_eq!(text(&held, "reason").as_deref(), Some("between_counts"));
+        assert_eq!(
+            text(&held, "message").as_deref(),
+            Some(
+                "not assessed: the saved result gives 1 CYP21A2 copy beside the finding none, which contradict each other: run step 35 again"
+            )
+        );
+        // Neither the finding nor the reading of the contradicting result
+        // is kept.
+        assert!(key(&held, "finding").is_none() && key(&held, "reading").is_none());
+        // The controls: two copies without a finding, one copy with one,
+        // and a table that is not assessed already.
+        for (tag, status, copies, finding) in [
+            ("two-none", "called", "2", "none"),
+            ("one-deletion", "called", "1", "deletion"),
+            ("not-assessed", "not assessed", "1", "none"),
+        ] {
+            let v = table(tag, status, copies, finding);
+            assert_eq!(text(&v, "status").as_deref(), Some(status), "{tag}");
+            assert_eq!(text(&v, "cyp21a2_copies").as_deref(), Some(copies), "{tag}");
+            assert_eq!(text(&v, "finding").as_deref(), Some(finding), "{tag}");
         }
     }
 

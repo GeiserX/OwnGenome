@@ -18,6 +18,7 @@
     ]
    },
    "CYP2D6": {
+    "callSource": "MATCHER",
     "sourceDiplotypes": [
      {
       "allele1": {
@@ -52,6 +53,7 @@
     ]
    },
    "CYP2D6": {
+    "callSource": "MATCHER",
     "sourceDiplotypes": [
      {
       "allele1": {

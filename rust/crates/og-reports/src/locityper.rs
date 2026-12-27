@@ -90,10 +90,11 @@ pub fn read_loci(path: &str) -> Result<Vec<(String, String)>, Error> {
     Ok(loci)
 }
 
-/// `float(v)` of a JSON value, `None` where Python raises.
+/// A JSON number, or a string that holds one; `None` for anything else. A
+/// Boolean is no number here: Locityper writes none, and `true` must not
+/// read as a quality or a distance of 1.
 fn as_float(v: Option<&Value>) -> Option<f64> {
     match v? {
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
         Value::Int(i) => Some(*i as f64),
         Value::Float(x) => Some(*x),
         Value::Str(s) => crate::float(s),
@@ -107,6 +108,21 @@ fn fmt(v: Option<&Value>, digits: usize) -> String {
     match as_float(v) {
         Some(x) if !x.is_nan() => crate::fixed(x, digits),
         _ => ".".into(),
+    }
+}
+
+/// A genotype quality with one decimal. A quality above 0 that one decimal
+/// would show as `0.0` keeps the decimals that show its first digit
+/// (`0.001`), so a called row never shows the quality of a row that is not
+/// called.
+fn quality_text(v: Option<&Value>) -> String {
+    let shown = fmt(v, 1);
+    match as_float(v) {
+        Some(q) if q.is_finite() && q > 0.0 && shown == "0.0" => (2..=17)
+            .map(|digits| crate::fixed(q, digits))
+            .find(|text| text.bytes().any(|b| matches!(b, b'1'..=b'9')))
+            .unwrap_or_else(|| format!("{q:e}")),
+        _ => shown,
     }
 }
 
@@ -224,6 +240,13 @@ fn judge(res: &Value, warns: &[String]) -> Filter {
     let wd = as_float(pycompat::value::get(res, "weight_dist").ok().flatten()).unwrap_or(f64::NAN);
     if wd.is_nan() {
         why.push("no weighted distance (the database has no haplotype alignments: setup.sh runs locityper augment)".into());
+    } else if !wd.is_finite() || wd < 0.0 {
+        // A distance is a finite number, zero or more. A negative one or an
+        // infinity is below every limit or above it by the comparison
+        // alone, and says nothing of the genotype.
+        why.push(format!(
+            "weighted distance {wd} is not a finite number, zero or more"
+        ));
     } else if wd > MAX_WEIGHT_DIST {
         why.push(format!(
             "weighted distance {} is above {}",
@@ -363,6 +386,9 @@ fn bytes_repr(b: &[u8]) -> String {
     s
 }
 
+/// What a genotype holds in place of a haplotype name it does not have.
+const PLACEHOLDERS: [&str; 6] = [".", "?", "*", "NA", "None", "null"];
+
 /// The row of one locus.
 pub fn row_for(name: &str, region: &str, gt_dir: &str, exit_code: i64) -> LocusRow {
     let not_called = |reason: String| LocusRow::NotCalled {
@@ -391,22 +417,61 @@ pub fn row_for(name: &str, region: &str, gt_dir: &str, exit_code: i64) -> LocusR
         }
         _ => String::new(),
     };
-    let haps: Vec<&str> = gt.split(',').filter(|h| !h.is_empty()).collect();
-    let [h1, h2] = haps[..] else {
-        let shown = if gt.is_empty() { "empty" } else { &gt };
-        return not_called(format!("Locityper gave no diploid genotype ({shown})"));
+    // Two haplotype names, each a name: an empty place or a placeholder
+    // (`.,.`) is no haplotype, and dropping it would make a call of the rest.
+    let haps: Vec<&str> = gt.split(',').map(crate::strip).collect();
+    let named = |h: &str| !h.is_empty() && !PLACEHOLDERS.contains(&h);
+    let (h1, h2) = match haps[..] {
+        [h1, h2] if named(h1) && named(h2) => (h1, h2),
+        _ => {
+            let shown = if gt.is_empty() { "empty" } else { &gt };
+            return not_called(format!("Locityper gave no diploid genotype ({shown})"));
+        }
     };
     let warnings = match warnings_of(&res) {
         Ok(w) => w,
         Err(e) => return not_called(format!("res.json.gz cannot be read: {e}")),
     };
-    let filter = filter_at(name, region, &res, &warnings);
+    // A genotype from no read rests on nothing, and more unexplained reads
+    // than reads is not a count. Counts Locityper did not give are left to
+    // the filter, which fails the locus and says why.
+    let reads = |k| count(&res, k).and_then(|s| s.parse::<u128>().ok());
+    match (reads("total_reads"), reads("unexpl_reads")) {
+        (Some(0), _) => {
+            return not_called(
+                "Locityper used no read at this locus, so its genotype rests on nothing".into(),
+            );
+        }
+        (Some(total), Some(unexpl)) if unexpl > total => {
+            return not_called(format!(
+                "Locityper's read counts do not fit ({unexpl} unexplained reads of {total})"
+            ));
+        }
+        _ => {}
+    }
     let get = |k| pycompat::value::get(&res, k).ok().flatten();
+    // Where the authors' filter is calibrated a passing row reads as a
+    // result, so it needs Locityper's own quality of the genotype: none (the
+    // key is absent, no number or NaN) or 0 says the genotype is not known
+    // to be right at all. Elsewhere the row already says "uncalibrated" and
+    // keeps what Locityper gave.
+    if calibrated(name, region)
+        && !as_float(get("quality")).is_some_and(|q| q.is_finite() && q > 0.0)
+    {
+        let shown = match fmt(get("quality"), 1).as_str() {
+            "." => "none".to_owned(),
+            q => q.to_owned(),
+        };
+        return not_called(format!(
+            "Locityper gave no genotype quality above 0 at this locus ({shown}), so its genotype is not a result"
+        ));
+    }
+    let filter = filter_at(name, region, &res, &warnings);
     LocusRow::Called {
         locus: name.into(),
         region: region.into(),
         haps: [h1.into(), h2.into()],
-        quality: fmt(get("quality"), 1),
+        quality: quality_text(get("quality")),
         total: count(&res, "total_reads").unwrap_or_else(|| ".".into()),
         unexplained: count(&res, "unexpl_reads").unwrap_or_else(|| ".".into()),
         weight_dist: fmt(get("weight_dist"), 3),
@@ -568,7 +633,11 @@ mod tests {
             ["x", "1", "None"]
         );
         assert_eq!(fmt(Some(&j("1e400")), 1), "inf");
-        assert_eq!(fmt(Some(&j("true")), 1), "1.0");
+        // JSON true is not the number 1: a Boolean is no measurement.
+        assert_eq!(fmt(Some(&j("true")), 1), ".");
+        assert_eq!(fmt(Some(&j("false")), 1), ".");
+        assert_eq!(as_float(Some(&j("true"))), None);
+        assert_eq!(as_float(Some(&j("1"))), Some(1.0));
         assert_eq!(fmt(Some(&j("\"x\"")), 1), ".");
     }
 }

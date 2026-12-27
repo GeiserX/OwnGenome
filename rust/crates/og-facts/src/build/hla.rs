@@ -111,15 +111,8 @@ pub(super) fn hla_support(
     // with no expression suffix.
     let carries = |called: &Value| {
         text(called, &[]).is_some_and(|called| {
-            called.split(',').all(|name| {
-                let name = name.trim();
-                let name = name.strip_prefix("HLA-").unwrap_or(name);
-                !name.ends_with(['N', 'Q'])
-                    && (name == allele
-                        || name
-                            .strip_prefix(allele)
-                            .is_some_and(|tail| tail.starts_with(':')))
-            })
+            og_steps::pgx_rules::hla_slot_match(called, allele)
+                == og_steps::pgx_rules::HlaMatch::Yes
         })
     };
     // A matching legacy T1K-only call preserves the observed marker,
@@ -303,9 +296,26 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             );
             continue;
         }
+        // Step 36 writes one whole row for a gene. Rows of the gene that
+        // differ (also in the reason alone), and a row that is cut short,
+        // are no result, in either order: the first one must not stand for
+        // the gene.
+        if consensus.as_ref().is_some_and(|(rows, _)| {
+            matches!(
+                og_pgx::sections::step36_row(rows, &gene),
+                og_pgx::sections::Step36::Conflict
+            )
+        }) {
+            ctx.leave_out(
+                &gene,
+                &marker,
+                "step 36's consensus table holds rows for the gene that disagree. Run step 36 again, then regenerate the summary",
+            );
+            continue;
+        }
         let step36 = consensus
             .as_ref()
-            .and_then(|(rows, _)| rows.iter().find(|row| row.gene == gene));
+            .and_then(|(rows, _)| og_pgx::sections::step36_rows_of(rows, &gene).next());
         let passed = step36.is_some_and(|row| row.passed);
         let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
         let HlaSupport {
@@ -339,6 +349,37 @@ pub(super) fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         } else {
             state
         };
+        // The saved state is a copy of what an earlier summary read. The
+        // saved alleles are read again here, by the one rule step 36 and
+        // the summary read an allele with, before a fact stands on them: a
+        // summary of an earlier version called a marker absent beside
+        // `HLA-B*?`, `HLA-B*57:xx`, `HLA-B*57`, `HLA-B*57:01N` or an
+        // allele of another gene. Absent needs every saved allele to be an
+        // allele name of the gene that is not of the marker's group, and
+        // present needs one that is an expressed allele of it.
+        let saved: Vec<og_steps::pgx_rules::HlaMatch> = alleles
+            .iter()
+            .map(|called| {
+                text(called, &[]).map_or(og_steps::pgx_rules::HlaMatch::Mixed, |called| {
+                    og_steps::pgx_rules::hla_slot_match(called, allele)
+                })
+            })
+            .collect();
+        let proven = match state {
+            "absent" => saved
+                .iter()
+                .all(|m| *m == og_steps::pgx_rules::HlaMatch::No),
+            "present" => saved.contains(&og_steps::pgx_rules::HlaMatch::Yes),
+            _ => true,
+        };
+        if !proven {
+            ctx.leave_out(
+                &gene,
+                &marker,
+                "the saved T1K alleles do not show whether the marker is present: one is no allele name of this gene, is typed to fewer fields than the marker, or has an expression suffix. Regenerate the summary",
+            );
+            continue;
+        }
         let present = match state {
             "present" => true,
             "absent" => false,

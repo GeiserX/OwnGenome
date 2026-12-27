@@ -135,7 +135,10 @@ pub fn pgx(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
     // What step 36 will pass to PharmCAT, from its own code.
     let tmp = Scratch::new("pgx")?;
     let calls = tmp.join("calls.tsv");
-    let consensus = tmp.join("consensus.tsv");
+    // Step 27, the summary and the health export all check the same table.
+    let dir = ctx.path("pgx_consensus");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let consensus = dir.join(format!("{sample}_pgx_consensus.tsv"));
     ctx.og(&[
         "pgx",
         "outside-calls",
@@ -283,6 +286,8 @@ pub fn pgx(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
         sample,
         "--report",
         arg(&report_path),
+        "--consensus",
+        arg(&consensus),
         "--outdir",
         arg(&cpic),
     ])
@@ -422,4 +427,55 @@ pub fn locityper(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         "--out",
         arg(&out),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_confirms_the_outside_calls_and_keeps_cyp2d6_guidance() {
+        let Some(og) = og_browser::og_or_skip("generate the demo's PGx results") else {
+            return;
+        };
+        let root = Scratch::new("medicines").unwrap();
+        let sample = "DEMO-001";
+        let ctx = Ctx {
+            repo: og_browser::repo_root(),
+            og,
+            genome_dir: root.0.clone(),
+            dir: root.join(sample),
+            sample: sample.to_owned(),
+            male: true,
+            records: 0,
+        };
+        pgx(&ctx, &mut Rng::new("1:pgx")).unwrap();
+
+        let rows = read(&ctx.path("cpic/DEMO-001_phenotypes.tsv")).unwrap();
+        for expected in [
+            "CYP2D6\t*1/*3\tIntermediate Metabolizer\tnon-normal",
+            "HLA-A\t*02:01/*24:02\t*31:01 negative\tnormal",
+            "HLA-B\t*07:02/*44:02\t*15:02 negative; *57:01 negative; *58:01 negative\tnormal",
+        ] {
+            assert!(rows.lines().any(|line| line == expected), "{rows}");
+        }
+        let report = read(&ctx.path("cpic/DEMO-001_cpic_recommendations.txt")).unwrap();
+        assert!(report.contains("CYP2D6 -- Intermediate Metabolizer:"));
+        assert!(report.contains("- codeine [CPIC, Moderate]:"));
+
+        // The summary and health export reread this table after the scratch folder is gone.
+        let saved = read(&ctx.path("pgx_consensus/DEMO-001_pgx_consensus.tsv")).unwrap();
+        for pair in [
+            "CYP2D6\t*1/*3",
+            "HLA-A\t*02:01/*24:02",
+            "HLA-B\t*07:02/*44:02",
+        ] {
+            assert!(
+                saved
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{pair}\tyes\t"))),
+                "{saved}"
+            );
+        }
+    }
 }

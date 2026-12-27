@@ -432,7 +432,7 @@ pub fn put_hla_qc(d: &Sample, nextflow: bool) {
 pub const DEPTH_CHECK: &str = "pypgx/S_cyp2d6_depth_check.tsv";
 pub fn put_pgx_evidence(d: &Sample, depth: &str) {
     d.put(PYP, "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n\
-        CYP2D6\t*2x2/*41\tUltrarapid Metabolizer\tNormal\tBAM\tcalled\t3/3 in the VCF\t50\tchr22:42127803 C>T GQ 50 AD 33,16\tPASS\tok (defining ALT genotypes verified)\n\
+        CYP2D6\t*2/*41\tNormal Metabolizer\tNormal\tBAM\tcalled\t3/3 in the VCF\t50\tchr22:42127803 C>T GQ 50 AD 33,16\tPASS\tok (defining ALT copies verified)\n\
         CYP2A6\t*1/*1\tno pypgx phenotype rule\tNormal\tBAM\tcalled\tnone\tN/A\tN/A\tnone\tN/A\n\
         GSTM1\t*0/*0\tno pypgx phenotype rule\tWholeDel2\tBAM\tcalled\tnone\tN/A\tN/A\tnone\tN/A\n\
         GSTT1\tN/A\tN/A\tN/A\tBAM\tnot callable on this reference\tN/A\tN/A\tN/A\tN/A\tN/A\n\
@@ -585,8 +585,13 @@ pub struct ExtraRepeats<'a> {
 pub fn put_extra_repeats(d: &Sample, input: ExtraRepeats<'_>) {
     use std::fmt::Write;
 
-    let format = "GT:REPCN";
+    // Each copy sized by spanning reads to exactly its count: the readings
+    // of these tracts take nothing less.
+    let format = "GT:SO:REPCN:REPCI:ADSP";
     let genotype = "0/1";
+    let per_copy = |counts: &str, f: &dyn Fn(&str) -> String| {
+        counts.split('/').map(f).collect::<Vec<_>>().join("/")
+    };
     let mut rows = VCF.to_owned();
     for (chrom, pos, reference, end, locus, id, counts) in [
         (
@@ -598,7 +603,10 @@ pub fn put_extra_repeats(d: &Sample, input: ExtraRepeats<'_>) {
         ),
     ] {
         if !counts.is_empty() {
-            writeln!(rows, "{chrom}\t{pos}\t.\t{reference}\t<STR>\t.\tPASS\tEND={end};REPID={locus};VARID={id}\t{format}\t{genotype}:{counts}").unwrap();
+            let so = per_copy(counts, &|_| "SPANNING".to_owned());
+            let ci = per_copy(counts, &|n| format!("{n}-{n}"));
+            let reads = per_copy(counts, &|_| "8".to_owned());
+            writeln!(rows, "{chrom}\t{pos}\t.\t{reference}\t<STR>\t.\tPASS\tEND={end};REPID={locus};VARID={id}\t{format}\t{genotype}:{so}:{counts}:{ci}:{reads}").unwrap();
         }
     }
     d.put(STR, &rows);

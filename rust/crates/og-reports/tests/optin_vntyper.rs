@@ -350,3 +350,61 @@ fn a_negative_with_a_subthreshold_candidate_keeps_vntypers_note() {
     let r = og_read(&d, 0, "");
     assert!(r["flag"] == "." && r["advice"] == ADVICE_NONE, "{r:?}");
 }
+
+/// A negative is Kestrel's own `Negative` row and nothing else. A row with
+/// no confidence, a confidence this reading does not know, or a `Negative`
+/// row beside a call says nothing about the VNTR: not assessed, never
+/// "VNtyper calls no MUC1 VNTR frameshift".
+#[test]
+fn only_an_explicit_negative_row_reads_negative() {
+    let t = Dir::new("sentinel");
+    let with = |conf: &str| NEG.replace("\tNegative\n", &format!("\t{conf}\n"));
+    let read = |name: &str, kestrel: &str| {
+        og_read(
+            &run_dir(&t, name, Some(kestrel), "147.94", "PASS", "0.00"),
+            0,
+            "",
+        )
+    };
+    // Control: the row VNtyper writes for a negative.
+    let r = read("neg", NEG);
+    assert_eq!(
+        (r["status"].as_str(), r["advice"].as_str()),
+        ("negative", ADVICE_NONE),
+        "{r:?}"
+    );
+    let no_column = "Motif\tVariant\tPOS\tREF\tALT\tMotif_sequence\tEstimated_Depth_AlternateVariant\tEstimated_Depth_Variant_ActiveRegion\tDepth_Score\nNone\tNone\tNone\tNone\tNone\tNone\tNone\tNone\tNone\n";
+    let a_call = "2\tInsertion\t67\tG\tGC\tCCCCACC\t416\t7110\t0.0585\tHigh_Precision*\n";
+    let beside_a_call = format!("{NEG}{a_call}");
+    // The same two rows with the call first: the order of the rows must not
+    // turn the contradiction into a positive.
+    let (header, negative) = NEG.split_once('\n').unwrap();
+    let call_first = format!("{header}\n{a_call}{negative}");
+    let unknown_first = format!(
+        "{header}\n{}{negative}",
+        a_call.replace("High_Precision*", "Medium_Precision")
+    );
+    for (name, kestrel, says) in [
+        ("empty", with(""), "no confidence"),
+        ("nocol", no_column.to_owned(), "no confidence"),
+        ("unknown", with("Medium_Precision"), "Medium_Precision"),
+        ("lower", with("negative"), "negative"),
+        ("none", with("None"), "None"),
+        ("call", call("Borderline", "Not flagged"), "Borderline"),
+        ("beside", beside_a_call, "beside"),
+        ("callfirst", call_first, "beside"),
+        ("unknownfirst", unknown_first, "beside"),
+    ] {
+        let r = read(name, &kestrel);
+        assert_eq!(r["status"], "not assessed", "{name}: {r:?}");
+        assert_eq!(r["advice"], ADVICE_NOT_ASSESSED, "{name}: {r:?}");
+        assert!(r["message"].contains(says), "{name}: {r:?}");
+        assert!(
+            !r["message"].contains("calls no"),
+            "{name}: a negative in words: {r:?}"
+        );
+    }
+    // Two Negative rows are still the one negative.
+    let r = read("twice", &format!("{NEG}{}", NEG.lines().nth(1).unwrap()));
+    assert_eq!(r["status"], "negative", "{r:?}");
+}

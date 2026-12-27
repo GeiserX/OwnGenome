@@ -288,6 +288,15 @@ else
 fi
 rm -rf "$SMN1M_WORK"
 
+# A BAM of part of the genome: its background windows are also the footprint
+# of every depth count below. A locus or an interval row whose targets or
+# controls the windows do not cover is not assessed (outside_footprint)
+# rather than read as a deletion of what was not sequenced.
+FOOTPRINT=()
+if [ -n "${PARASCOPY_DEPTH_BED:-}" ]; then
+  FOOTPRINT=(--footprint "$(cpath "$PARASCOPY_DEPTH_BED")")
+fi
+
 # HBA1/HBA2 from depth (as the PARASCOPY module): samtools bedcov over the
 # regions of the HBA row of bin/cn_loci.tsv, all MAPQ and MAPQ 1 or more (a
 # BAM with no MAPQ 0 read over the genes left out the reads that fit both),
@@ -304,7 +313,8 @@ if run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
      samtools bedcov -Q 1 "$(cpath "${HBA_WORK}/regions.bed")" "$(cpath "$BAM")" > "${HBA_WORK}/bedcov_q1.tsv" \
    && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
      /pgp-bin/og cn call --locus HBA --bedcov "$(cpath "${HBA_WORK}/bedcov.tsv")" \
-       --bedcov-mapq1 "$(cpath "${HBA_WORK}/bedcov_q1.tsv")" --table "$(cpath "${HBA_OUT}.tmp")"; then
+       --bedcov-mapq1 "$(cpath "${HBA_WORK}/bedcov_q1.tsv")" ${FOOTPRINT[@]+"${FOOTPRINT[@]}"} \
+       --table "$(cpath "${HBA_OUT}.tmp")"; then
   mv "${HBA_OUT}.tmp" "$HBA_OUT"
 else
   rm -f "${HBA_OUT}.tmp"
@@ -335,7 +345,8 @@ for loc in $DOSAGE_LOCI; do
        samtools bedcov -Q 1 "$(cpath "${d}/regions.bed")" "$(cpath "$BAM")" > "${d}/bedcov_q1.tsv" \
      && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
        /pgp-bin/og cn call --locus "$loc" --bedcov "$(cpath "${d}/bedcov.tsv")" \
-         --bedcov-mapq1 "$(cpath "${d}/bedcov_q1.tsv")" --table "$(cpath "${d}/table.tsv")"; then
+         --bedcov-mapq1 "$(cpath "${d}/bedcov_q1.tsv")" ${FOOTPRINT[@]+"${FOOTPRINT[@]}"} \
+         --table "$(cpath "${d}/table.tsv")"; then
     awk -F'\t' -v OFS='\t' -v l="$loc" 'NR > 1 {v[$1] = $2}
       END {print l, v["status"], v["copies"], v["estimate"], v["reason"], v["reading"]}' "${d}/table.tsv" \
       >> "${DOSAGE_WORK}/table.tsv"
@@ -376,7 +387,7 @@ if run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
    && run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \
      /pgp-bin/og cn call --locus CYP21A2 --bedcov "$(cpath "${CYP21_WORK}/bedcov.tsv")" \
        --bedcov-mapq1 "$(cpath "${CYP21_WORK}/bedcov_q1.tsv")" --pileup "$(cpath "${CYP21_WORK}/pileup.tsv")" \
-       --table "$(cpath "${CYP21_OUT}.tmp")"; then
+       ${FOOTPRINT[@]+"${FOOTPRINT[@]}"} --table "$(cpath "${CYP21_OUT}.tmp")"; then
   mv "${CYP21_OUT}.tmp" "$CYP21_OUT"
 else
   rm -f "${CYP21_OUT}.tmp"
@@ -394,13 +405,6 @@ rm -rf "$CYP21_WORK"
 # fails, the table is the header alone and the log says no row was assessed.
 INTERVAL_OUT="${OUTDIR}/${SAMPLE}_cn_intervals.tsv"
 INTERVAL_WORK="${OUTDIR}/cn_intervals.part"
-# A BAM of part of the genome: its background windows are also the footprint
-# of the interval rows, so a row whose targets or controls they do not cover
-# is not assessed rather than read as a deletion of what was not sequenced.
-FOOTPRINT=()
-if [ -n "${PARASCOPY_DEPTH_BED:-}" ]; then
-  FOOTPRINT=(--footprint "$(cpath "$PARASCOPY_DEPTH_BED")")
-fi
 rm -rf "$INTERVAL_OUT" "$INTERVAL_WORK"
 mkdir -p "$INTERVAL_WORK"
 if ! { run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "${PARASCOPY_IMAGE}" \

@@ -83,7 +83,10 @@ pub enum Confidence {
     HighPrecisionStar,
     HighPrecision,
     LowPrecision,
-    /// Anything else, `Negative` when Kestrel left it empty: no call.
+    /// Kestrel's own word for no call.
+    Negative,
+    /// Anything else, empty when the row has no confidence: neither a call
+    /// nor a negative.
     Other(String),
 }
 
@@ -93,7 +96,7 @@ impl Confidence {
             "High_Precision*" => Confidence::HighPrecisionStar,
             "High_Precision" => Confidence::HighPrecision,
             "Low_Precision" => Confidence::LowPrecision,
-            "" => Confidence::Other("Negative".into()),
+            "Negative" => Confidence::Negative,
             other => Confidence::Other(other.into()),
         }
     }
@@ -103,6 +106,8 @@ impl Confidence {
             Confidence::HighPrecisionStar => "High_Precision*",
             Confidence::HighPrecision => "High_Precision",
             Confidence::LowPrecision => "Low_Precision",
+            Confidence::Negative => "Negative",
+            Confidence::Other(s) if s.is_empty() => ".",
             Confidence::Other(s) => s,
         }
     }
@@ -276,7 +281,34 @@ pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Er
         "vntr_uncovered_pct",
         uncovered.map_or(".".into(), |u| crate::fixed(u, 2)),
     );
-    if !matches!(conf, Confidence::Other(_)) {
+    // A negative is Kestrel's `Negative` row and nothing else. A `Negative`
+    // row beside another kind of row contradicts itself: nothing was
+    // assessed, whichever row comes first. Every row is read for this before
+    // the first row decides anything.
+    let negatives = k
+        .iter()
+        .filter(|r| crate::strip(r.get("Confidence").unwrap_or("")) == "Negative")
+        .count();
+    let others = k.len() - negatives;
+    if negatives > 0 && others > 0 {
+        return Ok(out.not_assessed(format!(
+            "VNtyper wrote a Negative row beside {others} other result row{}, so the result is read as neither a call nor a negative.",
+            if others == 1 { "" } else { "s" }
+        )));
+    }
+    // A row with no confidence or one this reading does not know is neither
+    // a call nor a negative.
+    if let Confidence::Other(label) = &conf {
+        let what = if label.is_empty() {
+            "no confidence".to_owned()
+        } else {
+            format!("a confidence this reading does not know ({label})")
+        };
+        return Ok(out.not_assessed(format!(
+            "VNtyper's result row has {what}, so it is read as neither a call nor a negative."
+        )));
+    }
+    if conf != Confidence::Negative {
         let name = crate::strip(get("Nomenclature"));
         let variant = if name.is_empty() {
             let v = crate::strip(best.get("Variant").filter(|v| !v.is_empty()).unwrap_or("."));

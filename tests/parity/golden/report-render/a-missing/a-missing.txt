@@ -249,7 +249,7 @@
     HLA-DQB1 DQB1*02:01:01 (quality 40) / DQB1*02:02:01 (quality 30)
     HLA-DRB1 DRB1*03:01:01 (quality 40) / DRB1*07:01:01 (quality nan); low confidence (T1K quality 0 or below)
     HFE      HFE*001 (quality 20); one allele type reported (homozygous or a copy not detected) [T1K sequence allele, not the HFE C282Y/H63D genotype: that genotype comes from the variant calls (ClinVar section)]
-  Coeliac DQ: DQ2.5 present, phase unknown (HLA-DRB1 low confidence); DQ2.2 present; DQ8 absent
+  Coeliac DQ: DQ2.5 present, cis (two DQB1*02 copies, so the DQA1*05 copy shares a chromosome with one); DQ2.2 present; DQ8 absent
   DQB1*02 copies: 2
   DQA1*05 copies: 1 (the other half of DQ2.5; DQA1*05 alone is common and carries little risk)
   C*06:02 uncertain (T1K reported one allele type: homozygous, or a second copy not detected): psoriasis (Nair 2006, Am J Hum Genet)

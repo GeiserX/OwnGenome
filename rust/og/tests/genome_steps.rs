@@ -321,8 +321,8 @@ fn block(start: &str, end: &str) -> String {
     step[i..j + end.len() + 2].to_owned()
 }
 
-/// `run_in` and `cpath` for a block of step 35: og runs for real, the
-/// `samtools` lines are the case's.
+/// Run step 35's shared footprint setup before each depth block. The
+/// `samtools` lines are the case's and og runs for real.
 fn stub(samtools: &str) -> String {
     format!(
         r#"run_in() {{
@@ -336,7 +336,7 @@ fn stub(samtools: &str) -> String {
 }}
 cpath() {{ printf '%s' "$1"; }}
 "#
-    )
+    ) + &block("FOOTPRINT=()", "fi")
 }
 
 fn run_block(script: &str, env: &[(&str, &str)]) -> (i32, String) {
@@ -348,6 +348,7 @@ fn run_block(script: &str, env: &[(&str, &str)]) -> (i32, String) {
         .env("SAMPLE", "S")
         .env("PARASCOPY_IMAGE", "img")
         .env("FIX", repo("tests/fixtures/cn"))
+        .env_remove("PARASCOPY_DEPTH_BED")
         .envs(env.iter().copied())
         .output()
         .unwrap();

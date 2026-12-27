@@ -529,14 +529,7 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         b.copies = None;
         return b;
     }
-    let mut est: Vec<f64> = read.iter().filter_map(|&i| b.sites[i].estimate).collect();
-    est.sort_by(f64::total_cmp);
-    let mid = est.len() / 2;
-    let median = if est.len() % 2 == 1 {
-        est[mid]
-    } else {
-        (est[mid - 1] + est[mid]) / 2.0
-    };
+    let median = psv_median(&b.sites).expect("a site was read");
     for &i in &read {
         let e = b.sites[i].estimate.expect("read");
         b.sites[i].ratio = (median > 0.0).then(|| e / median);
@@ -555,6 +548,17 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         .min()
         .unwrap_or_else(|| round_i(median));
     let conv_names: Vec<String> = conv.iter().map(|s| s.name.clone()).collect();
+    // The sites together give fewer gene copies than usual, yet no site is
+    // far enough under to count as a lost or converted copy (a median of
+    // 1.47 rounds to 1 and is inside the margin of 2). A count of 1 beside
+    // "no finding" would contradict itself, so neither is given.
+    if conv_names.is_empty() && round_i(median) < usual {
+        b.status = Status::NotAssessed;
+        b.reason = Some(Reason::BetweenCounts);
+        b.copies = None;
+        b.reading.clear();
+        return b;
+    }
     let finding = if !conv_names.is_empty() && module_total < expected {
         Finding::Deletion
     } else if !conv_names.is_empty() {
@@ -579,10 +583,76 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         })
         .collect::<Vec<_>>()
         .join(", ");
-    b.reading = row
-        .reading_word(finding.as_str())
-        .replace("{sites}", &sites);
+    // A reading that says the gene is whole says so of the sites read: how
+    // many, and which of the row's sites had too few reads to be among them.
+    let unread: Vec<&str> = b
+        .sites
+        .iter()
+        .filter(|s| s.estimate.is_none())
+        .map(|s| s.name.as_str())
+        .collect();
+    let not_read = match unread.as_slice() {
+        [] => String::new(),
+        [one] => format!(
+            " ({one} of the {} had too few reads and was not read)",
+            count_of(row.psv.len(), "site")
+        ),
+        [most @ .., last] => format!(
+            " ({} and {last} of the {} had too few reads and were not read)",
+            most.join(", "),
+            count_of(row.psv.len(), "site")
+        ),
+    };
+    let words = row.reading_word(finding.as_str());
+    let n_read = count_of(read.len(), "site");
+    let filled = words
+        .replace("{sites}", &sites)
+        .replace("{n_sites}", &n_read)
+        .replace("{unread}", &not_read);
+    // The count of every site of the row followed by "read", as a catalog
+    // from before the placeholders words it ("at the six sites read").
+    let fixed = format!("{} read", count_of(row.psv.len(), "site"));
+    b.reading = if words.contains("{unread}") || not_read.is_empty() {
+        filled
+    } else if !words.contains("{n_sites}") && filled.contains(&fixed) {
+        // Such a catalog's count is every site of the row. With some of
+        // them not read it is wrong, so the count of the sites read takes
+        // its place, with the sites that were not read.
+        filled.replacen(&fixed, &format!("{n_read} read{not_read}"), 1)
+    } else {
+        // A reading with no place for the sites not read (the readings of
+        // a finding) still names them, at its end.
+        format!("{filled}{not_read}")
+    };
     b
+}
+
+/// The median of the gene-copy estimates of the sites read; `None` when no
+/// site was read.
+pub fn psv_median(sites: &[SiteRead]) -> Option<f64> {
+    let mut est: Vec<f64> = sites.iter().filter_map(|s| s.estimate).collect();
+    if est.is_empty() {
+        return None;
+    }
+    est.sort_by(f64::total_cmp);
+    let mid = est.len() / 2;
+    Some(if est.len() % 2 == 1 {
+        est[mid]
+    } else {
+        (est[mid - 1] + est[mid]) / 2.0
+    })
+}
+
+/// `six sites`, `one site`: a count in words up to twelve, with its noun.
+fn count_of(n: usize, noun: &str) -> String {
+    const WORDS: [&str; 13] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    let count = WORDS
+        .get(n)
+        .map_or_else(|| n.to_string(), |w| (*w).to_owned());
+    format!("{count} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]

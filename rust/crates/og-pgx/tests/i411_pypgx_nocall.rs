@@ -52,7 +52,7 @@ impl Drop for Scratch {
 fn gene(name: &str, a1: &str, a2: &str, phenotype: &str, score: Option<&str>) -> String {
     let score = score.map_or_else(String::new, |s| format!(r#", "activityScore": "{s}""#));
     format!(
-        r#""{name}": {{"sourceDiplotypes": [{{"allele1": {{"name": "{a1}"}}, "allele2": {{"name": "{a2}"}}, "label": "{a1}/{a2}", "phenotypes": ["{phenotype}"]{score}}}], "relatedDrugs": [{{"name": "codeine"}}]}}"#
+        r#""{name}": {{"callSource": "MATCHER", "sourceDiplotypes": [{{"allele1": {{"name": "{a1}"}}, "allele2": {{"name": "{a2}"}}, "label": "{a1}/{a2}", "phenotypes": ["{phenotype}"]{score}}}], "relatedDrugs": [{{"name": "codeine"}}]}}"#
     )
 }
 
@@ -108,17 +108,23 @@ fn row<'a>(rows: &'a [Vec<String>], gene: &str) -> Option<&'a Vec<String>> {
 /// CYP2D6 not called by PharmCAT, CYP2C9 called; pypgx's CYP2D6 and CYP2C9
 /// diplotypes as given.
 fn pypgx_run(name: &str, cyp2d6: &str, cyp2c9: &str) -> (String, Vec<Vec<String>>) {
+    compared(
+        name,
+        &format!(
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\nCYP2D6\t{cyp2d6}\tPoor Metabolizer\t.\tbam\nCYP2C9\t{cyp2c9}\tIndeterminate\t.\tvcf\n"
+        ),
+    )
+}
+
+/// The same report beside `table` as pypgx's summary: the recommendations
+/// text and the comparison rows.
+fn compared(name: &str, table: &str) -> (String, Vec<Vec<String>>) {
     let s = Scratch::new(name);
     let rep = report(&[
         gene("CYP2D6", "Unknown", "Unknown", "No Result", None),
         gene("CYP2C9", "*1", "*1", "Normal Metabolizer", None),
     ]);
-    let pg = s.put(
-        "pypgx.tsv",
-        &format!(
-            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\nCYP2D6\t{cyp2d6}\tPoor Metabolizer\t.\tbam\nCYP2C9\t{cyp2c9}\tIndeterminate\t.\tvcf\n"
-        ),
-    );
+    let pg = s.put("pypgx.tsv", table);
     let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
     let (rc, rec, _, comp) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
     assert_eq!(rc, 0, "{rec}");
@@ -169,6 +175,114 @@ fn a_real_pypgx_call_still_warns() {
         Some("pypgx only")
     );
     assert_eq!(row(&comp, "CYP2C9").map(|r| r[3].as_str()), Some("No"));
+}
+
+/// Step 32 writes one row for a gene, with `called` beside every diplotype
+/// it called. Rows of a gene that differ in any cell (here only the lowest
+/// genotype quality, or the count of defining variants) are no call of
+/// pypgx, in either order: a gene PharmCAT did not call gets no `pypgx
+/// only` row and no warning, and a gene PharmCAT called is unresolved, not
+/// confirmed. So is a row with a diplotype beside another status, under
+/// any spelling of the header, and every row of a table whose header names
+/// the status column twice. The controls are one row, the row twice, and
+/// the spaced header with `called`.
+#[test]
+fn pypgx_rows_that_differ_in_any_cell_or_are_not_called_are_no_pypgx_call() {
+    let head = |status: &str| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t{status}\tDefining_variants\tMin_GQ\n"
+        )
+    };
+    let d6 = |status: &str, variants: &str, gq: &str| {
+        format!("CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tbam\t{status}\t{variants}\t{gq}\n")
+    };
+    let c9 = |gq: &str| format!("CYP2C9\t*1/*1\tNormal Metabolizer\t.\tvcf\tcalled\tnone\t{gq}\n");
+    let whole = d6("called", "1/1", "50");
+    let d6_state = |name: &str, table: String| {
+        let (rec, comp) = compared(name, &table);
+        let warned = rec.contains("pypgx (step 32) called");
+        (row(&comp, "CYP2D6").map(|r| r[3].clone()), warned, comp)
+    };
+    let none = (None, false);
+    for (name, rows) in [
+        ("gq", [whole.clone(), d6("called", "1/1", "10")]),
+        ("variants", [whole.clone(), d6("called", "0/1", "50")]),
+    ] {
+        for (order, rows) in [
+            ("", rows.concat()),
+            ("-reversed", format!("{}{}", rows[1], rows[0])),
+        ] {
+            let name = format!("cells-{name}{order}");
+            let (state, warned, _) =
+                d6_state(&name, format!("{}{rows}{}", head("Status"), c9("60")));
+            assert_eq!((state, warned), none, "{name}");
+        }
+    }
+    // The rows of a gene PharmCAT called differ: unresolved, in either order.
+    for (name, rows) in [
+        ("c9", format!("{}{}", c9("60"), c9("10"))),
+        ("c9-reversed", format!("{}{}", c9("10"), c9("60"))),
+    ] {
+        let (_, _, comp) = d6_state(
+            &format!("cells-{name}"),
+            format!("{}{whole}{rows}", head("Status")),
+        );
+        let c9 = row(&comp, "CYP2C9").expect("PharmCAT called CYP2C9");
+        assert_eq!(c9[3], "unresolved", "{name}: {c9:?}");
+    }
+    // A diplotype beside another status than `called`.
+    for (name, status_head) in [
+        ("exact", "Status"),
+        ("spaced", "Status "),
+        ("upper", "STATUS"),
+    ] {
+        let table = format!(
+            "{}{}{}",
+            head(status_head),
+            d6("failed", "1/1", "50"),
+            c9("60")
+        );
+        let (state, warned, _) = d6_state(&format!("failed-{name}"), table);
+        assert_eq!((state, warned), none, "{name}");
+        let table = format!("{}{}{}", head(status_head), whole, c9("60"));
+        let (state, warned, _) = d6_state(&format!("called-{name}"), table);
+        assert_eq!(
+            (state.as_deref(), warned),
+            (Some("pypgx only"), true),
+            "{name}"
+        );
+    }
+    // The header names the status column twice: no row says which cell is
+    // its status, in either order of the two cells.
+    for (name, status) in [
+        ("failed-called", "failed\tcalled"),
+        ("called-failed", "called\tfailed"),
+    ] {
+        let table = format!(
+            "{}{}CYP2C9\t*1/*1\tNormal Metabolizer\t.\tvcf\tcalled\tcalled\tnone\t60\n",
+            head("Status\tStatus"),
+            d6(status, "1/1", "50")
+        );
+        let (state, warned, comp) = d6_state(&format!("twice-{name}"), table);
+        assert_eq!((state, warned), none, "{name}");
+        let c9 = row(&comp, "CYP2C9").expect("PharmCAT called CYP2C9");
+        assert_eq!(c9[3], "unresolved", "{name}: {c9:?}");
+    }
+    // The control: the row alone, and the row twice.
+    for (name, rows) in [("one", whole.clone()), ("twice", format!("{whole}{whole}"))] {
+        let table = format!("{}{rows}{}", head("Status"), c9("60"));
+        let (state, warned, comp) = d6_state(&format!("control-{name}"), table);
+        assert_eq!(
+            (state.as_deref(), warned),
+            (Some("pypgx only"), true),
+            "{name}"
+        );
+        assert_eq!(
+            row(&comp, "CYP2C9").map(|r| r[3].as_str()),
+            Some("Yes"),
+            "{name}"
+        );
+    }
 }
 
 const CORE_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
@@ -687,5 +801,172 @@ fn a_hyphen_part_gives_no_false_hit() {
     for line in ["co-trimoxazole 960 mg", "L-dopa 100 mg", "5-HTP 100 mg"] {
         let (col, rec) = convert_with("short-parts", &["co", "l", "5"], &format!("{line}\n"));
         assert_eq!(col, "-", "{line}: {rec}");
+    }
+}
+
+/// A summary whose header cannot be read gives no call, and every gene it
+/// names stays unresolved. The genes are the cells under the column the
+/// header calls `Gene`, wherever it stands: with the status column named
+/// twice and `Gene` in second place, the first cell of a row is a
+/// diplotype, not a gene. A header with no status column that is no
+/// earlier layout (the name is blank or misspelled) is such a header too,
+/// so a `failed` row under it is no call. A gene written in lower case is
+/// the gene: its rows are compared with those in upper case, and a single
+/// row is the gene's call.
+#[test]
+fn a_pypgx_table_with_a_damaged_header_or_a_gene_in_lower_case_is_read_by_one_rule() {
+    let state = |name: &str, table: &str| {
+        let (rec, comp) = compared(name, table);
+        (
+            row(&comp, "CYP2D6").map(|r| r[3].clone()),
+            rec.contains("pypgx (step 32) called"),
+            row(&comp, "CYP2C9").map(|r| r[3].clone()),
+        )
+    };
+    let unresolved = (None, false, Some("unresolved".to_owned()));
+    // `Gene` is the second column and `Status` is named twice.
+    let table = "Diplotype\tGene\tPhenotype\tCNV_call\tSource\tStatus\tStatus\n\
+                 *4/*4\tCYP2D6\tPoor Metabolizer\tNormal\tbam\tcalled\tcalled\n\
+                 *1/*1\tCYP2C9\tNormal Metabolizer\t.\tvcf\tcalled\tcalled\n";
+    assert_eq!(state("gene-second", table), unresolved);
+    // No status column, and no earlier layout.
+    for (name, status_head) in [("blank", ""), ("misspelled", "Statu")] {
+        let table = format!(
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t{status_head}\tDefining_variants\tMin_GQ\n\
+             CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tbam\tfailed\t1/1\t50\n\
+             CYP2C9\t*1/*1\tNormal Metabolizer\t.\tvcf\tcalled\tnone\t60\n"
+        );
+        assert_eq!(
+            state(&format!("status-{name}"), &table),
+            unresolved,
+            "{name}"
+        );
+    }
+    // One gene under two spellings: rows that differ, in either order.
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\n";
+    let d6 = "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tbam\tcalled\t1/1\t50\n";
+    let c9 = |gene: &str, gq: &str| {
+        format!("{gene}\t*1/*1\tNormal Metabolizer\t.\tvcf\tcalled\tnone\t{gq}\n")
+    };
+    for (name, rows) in [
+        (
+            "lower-first",
+            format!("{}{}", c9("cyp2c9", "60"), c9("CYP2C9", "10")),
+        ),
+        (
+            "upper-first",
+            format!("{}{}", c9("CYP2C9", "10"), c9("cyp2c9", "60")),
+        ),
+    ] {
+        let got = state(&format!("case-{name}"), &format!("{head}{d6}{rows}"));
+        assert_eq!(got.2.as_deref(), Some("unresolved"), "{name}");
+    }
+    // The control: each gene once, in lower case.
+    let table = format!(
+        "{head}{}{}",
+        d6.replace("CYP2D6", "cyp2d6"),
+        c9("cyp2c9", "60")
+    );
+    assert_eq!(
+        state("case-control", &table),
+        (Some("pypgx only".to_owned()), true, Some("Yes".to_owned()))
+    );
+}
+
+/// Two rows of a gene that are the same but for the case of the gene's
+/// name, or the spaces around it, are one row: the name is why they are
+/// rows of one gene, so it cannot make them differ. The comparison reads
+/// the call, in either order. The control is rows of the two spellings
+/// that differ in another cell.
+#[test]
+fn rows_of_one_gene_that_differ_only_in_the_case_of_its_name_are_one_call() {
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\n";
+    let d6 =
+        |gene: &str| format!("{gene}\t*4/*4\tPoor Metabolizer\tNormal\tbam\tcalled\t1/1\t50\n");
+    let c9 = |gene: &str, gq: &str| {
+        format!("{gene}\t*1/*1\tNormal Metabolizer\t.\tvcf\tcalled\tnone\t{gq}\n")
+    };
+    let state = |name: &str, rows: String| {
+        let (rec, comp) = compared(name, &format!("{head}{rows}"));
+        (
+            row(&comp, "CYP2D6").map(|r| r[3].clone()),
+            rec.contains("pypgx (step 32) called"),
+            row(&comp, "CYP2C9").map(|r| r[3].clone()),
+        )
+    };
+    let called = (Some("pypgx only".to_owned()), true, Some("Yes".to_owned()));
+    for (name, rows) in [
+        (
+            "lower-first",
+            format!(
+                "{}{}{}{}",
+                d6("cyp2d6"),
+                d6("CYP2D6"),
+                c9("cyp2c9", "60"),
+                c9("CYP2C9", "60")
+            ),
+        ),
+        (
+            "lower-last",
+            format!(
+                "{}{}{}{}",
+                d6("CYP2D6"),
+                d6(" cyp2d6 "),
+                c9("CYP2C9", "60"),
+                c9("Cyp2c9", "60")
+            ),
+        ),
+    ] {
+        assert_eq!(state(&format!("same-{name}"), rows), called, "{name}");
+    }
+    let differ = format!(
+        "{}{}{}",
+        d6("CYP2D6"),
+        c9("cyp2c9", "60"),
+        c9("CYP2C9", "10")
+    );
+    assert_eq!(
+        state("same-control", differ).2.as_deref(),
+        Some("unresolved")
+    );
+}
+
+/// A CYP2D6 diplotype of pypgx is a call only as a diplotype of star
+/// alleles, by the rule step 36 passes a result on with. A row with
+/// another text (`*4/*?`, `4/4`, a copy count of 0) is no call of pypgx:
+/// a gene PharmCAT could not call gets no `pypgx only` row and no warning.
+/// The controls are the forms pypgx writes, a tandem and a duplication
+/// among them.
+#[test]
+fn a_cyp2d6_row_of_pypgx_that_is_no_star_diplotype_is_no_pypgx_call() {
+    let mut called = Vec::new();
+    for (n, diplotype) in [
+        "*4/*?",
+        "*4/*Unknown",
+        "*4/*4|*5",
+        "4/4",
+        "*4/*4x0",
+        "*4/*4x00",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (rec, comp) = pypgx_run(&format!("no-star-{n}"), diplotype, "*1/*1");
+        if row(&comp, "CYP2D6").is_some() || rec.contains("pypgx (step 32) called") {
+            called.push(format!("{diplotype}: {:?}", row(&comp, "CYP2D6")));
+        }
+    }
+    assert!(called.is_empty(), "{called:#?}");
+    for (n, diplotype) in ["*4/*4", "*36+*10/*4", "*1/*2x2", "*1x≥3/*4", "*2/ *1"]
+        .iter()
+        .enumerate()
+    {
+        let (rec, comp) = pypgx_run(&format!("star-{n}"), diplotype, "*1/*1");
+        assert_eq!(
+            row(&comp, "CYP2D6").map(|r| r[3].as_str()),
+            Some("pypgx only"),
+            "{diplotype}"
+        );
+        assert!(rec.contains("pypgx (step 32) called"), "{diplotype}: {rec}");
     }
 }

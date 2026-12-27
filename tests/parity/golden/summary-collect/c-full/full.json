@@ -389,7 +389,7 @@
       "status": "derived",
       "reason": "",
       "dq2_5": "present",
-      "dq2_5_phase": "phase unknown (HLA-DRB1 low confidence)",
+      "dq2_5_phase": "cis (two DQB1*02 copies, so the DQA1*05 copy shares a chromosome with one)",
       "dq2_2": "present",
       "dq8": "absent",
       "dqb1_02_dose": 2,

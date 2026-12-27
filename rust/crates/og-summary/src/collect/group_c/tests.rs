@@ -1451,3 +1451,208 @@ fn y_str_counts_markers_with_no_region_in_the_marker_set() {
     assert_eq!(at(data, &["not_callable"]), &Value::Int(3));
     assert_eq!(at(data, &["no_region"]), &Value::Int(2));
 }
+
+/// The CFTR and UGT1A1 readings of a folder whose ExpansionHunter VCF holds
+/// the TG tract sized 11/12 and the two records given (`FORMAT`, then the
+/// sample cell), with a heterozygous R117H.
+fn tract_readings(name: &str, poly_t: (&str, &str), ugt1a1: (&str, &str)) -> (Value, Value) {
+    let d = Dir::new(name);
+    d.put(
+        "S/expansion_hunter/S_eh.vcf",
+        format!(
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chr7\t1\t.\tT\t<STR11>\t.\tPASS\tVARID=CFTR_TG;REPID=CFTR_TG\t{FULL}\t{tg}\n\
+             chr7\t2\t.\tT\t<STR5>\t.\tPASS\tVARID=CFTR_T;REPID=CFTR_T\t{}\t{}\n\
+             chr2\t3\t.\tA\t<STR8>\t.\tPASS\tVARID=UGT1A1;REPID=UGT1A1\t{}\t{}\n",
+            poly_t.0,
+            poly_t.1,
+            ugt1a1.0,
+            ugt1a1.1,
+            tg = "0/1:SPANNING/SPANNING:11/12:11-11/12-12:8/9",
+        ),
+    );
+    d.put(
+        "S/traits/S_traits.tsv",
+        "rsid\tgene\ttrait\tgenotype\tstatus\treading\tancestry\tnote\tpmids\n\
+rs78655421\tCFTR\tR117H\tG/A\tcalled\tr\ta\tn\tp\n",
+    );
+    let v = summary(&d, None);
+    let Value::Array(readings) = at(&v, &["sections", "expansions", "data", "readings"]) else {
+        panic!("no readings")
+    };
+    let of = |locus: &str| {
+        readings
+            .iter()
+            .find(|r| text(at(r, &["locus"])) == locus)
+            .unwrap_or_else(|| panic!("no {locus} reading"))
+            .clone()
+    };
+    (of("CFTR"), of("UGT1A1"))
+}
+
+/// The FORMAT of a record with every field the tract readings need, of one
+/// without the support type, and of one without the interval.
+const FULL: &str = "GT:SO:REPCN:REPCI:ADSP";
+const NO_SUPPORT: &str = "GT:REPCN:REPCI:ADSP";
+const NO_INTERVAL: &str = "GT:SO:REPCN:ADSP";
+
+/// "No 5T copy" and "no decreased-function TA allele" are reassurances: each
+/// needs both copies sized by spanning reads to exactly one count. An
+/// interval wider than its count, a record with no support type or no
+/// interval, and a record with one copy are not read.
+#[test]
+fn a_poly_t_or_ta_tract_is_read_only_from_two_exactly_sized_copies() {
+    let t_79 = (FULL, "0/1:SPANNING/SPANNING:7/9:7-7/9-9:8/9");
+    let ta_66 = (FULL, "0/0:SPANNING/SPANNING:7/7:7-7/7-7:5/6");
+    // The controls: both tracts read.
+    let (cftr, ugt1a1) = tract_readings("c-tract-control", t_79, ta_66);
+    assert_eq!(text(at(&cftr, &["status"])), "read");
+    assert!(text(at(&cftr, &["reading"])).starts_with("No 5T copy (7T/9T)"));
+    assert_eq!(text(at(&ugt1a1, &["status"])), "read");
+    assert_eq!(text(at(&ugt1a1, &["genotype"])), "TA6/TA6");
+    assert!(text(at(&ugt1a1, &["reading"])).contains("no decreased-function TA allele."));
+    /// A record: its FORMAT and its sample cell.
+    type Record = (&'static str, &'static str);
+    let unread: [(&str, Record, Record); 8] = [
+        // The interval of one copy reaches 5T, and TA7 (*28).
+        (
+            "interval",
+            (FULL, "1/1:SPANNING/SPANNING:7/7:5-7/7-7:8/9"),
+            (FULL, "0/0:SPANNING/SPANNING:7/7:7-8/7-7:5/6"),
+        ),
+        // No support type: nothing says spanning reads sized the copies.
+        (
+            "no-support",
+            (NO_SUPPORT, "0/1:7/9:7-7/9-9:8/9"),
+            (NO_SUPPORT, "0/0:7/7:7-7/7-7:5/6"),
+        ),
+        // No interval to check the counts against.
+        (
+            "no-interval",
+            (NO_INTERVAL, "0/1:SPANNING/SPANNING:7/9:8/9"),
+            (NO_INTERVAL, "0/0:SPANNING/SPANNING:7/7:5/6"),
+        ),
+        // One copy on an autosome is not two copies of that count.
+        (
+            "one-copy",
+            (FULL, "1:SPANNING:5:5-5:8"),
+            (FULL, "1:SPANNING:8:8-8:5"),
+        ),
+        // No count of spanning reads for one copy: a missing count is not
+        // support, whatever the other copy has.
+        (
+            "no-spanning-count",
+            (FULL, "0/1:SPANNING/SPANNING:7/9:7-7/9-9:8/."),
+            (FULL, "0/0:SPANNING/SPANNING:7/7:7-7/7-7:./6"),
+        ),
+        // One count for two copies says nothing of the second copy.
+        (
+            "one-spanning-count",
+            (FULL, "0/1:SPANNING/SPANNING:7/9:7-7/9-9:8"),
+            (FULL, "0/0:SPANNING/SPANNING:7/7:7-7/7-7:6"),
+        ),
+        // One support type for two copies, and a type this reader does not
+        // know: neither says spanning reads sized both copies.
+        (
+            "one-support-type",
+            (FULL, "0/1:SPANNING:7/9:7-7/9-9:8/9"),
+            (FULL, "0/0:SPANNING:7/7:7-7/7-7:5/6"),
+        ),
+        (
+            "unknown-support-type",
+            (FULL, "0/1:SPANNING/SOFTCLIP:7/9:7-7/9-9:8/9"),
+            (FULL, "0/0:SOFTCLIP/SPANNING:7/7:7-7/7-7:5/6"),
+        ),
+    ];
+    for (name, poly_t, ta) in unread {
+        let (cftr, _) = tract_readings(&format!("c-tract-t-{name}"), poly_t, ta_66);
+        assert_eq!(text(at(&cftr, &["status"])), "not_sized", "{name}");
+        assert_eq!(text(at(&cftr, &["phase"])), ".", "{name}");
+        let reading = text(at(&cftr, &["reading"]));
+        assert!(reading.ends_with("not read."), "{name}: {reading}");
+        assert!(!reading.contains("No 5T copy"), "{name}: {reading}");
+        let (_, ugt1a1) = tract_readings(&format!("c-tract-ta-{name}"), t_79, ta);
+        assert_eq!(text(at(&ugt1a1, &["status"])), "not_sized", "{name}");
+        assert_eq!(text(at(&ugt1a1, &["genotype"])), ".", "{name}");
+        assert_eq!(text(at(&ugt1a1, &["agreement"])), "not_compared", "{name}");
+        let reading = text(at(&ugt1a1, &["reading"]));
+        assert!(reading.ends_with("not read."), "{name}: {reading}");
+    }
+    // The reason names the interval when that is what is wider.
+    let (cftr, ugt1a1) = tract_readings("c-tract-interval-words", unread[0].1, unread[0].2);
+    assert!(
+        text(at(&cftr, &["reading"])).contains("poly-T 7/7, interval 5-7/7-7"),
+        "{}",
+        text(at(&cftr, &["reading"]))
+    );
+    assert!(
+        text(at(&ugt1a1, &["reading"])).contains("7/7, interval 7-8/7-7"),
+        "{}",
+        text(at(&ugt1a1, &["reading"]))
+    );
+    // And the missing support when that is what stops it.
+    let (cftr, ugt1a1) = tract_readings("c-tract-support-words", unread[4].1, unread[4].2);
+    for reading in [&cftr, &ugt1a1] {
+        let reading = text(at(reading, &["reading"]));
+        assert!(
+            reading.contains("no spanning reads given for each copy"),
+            "{reading}"
+        );
+    }
+}
+
+/// `SO=INREPEAT` says in-repeat reads sized the allele. A record whose own
+/// count of in-repeat reads is 0 or 1 contradicts that, at every graded
+/// locus: it never reads "In-repeat reads support" and never reaches action.
+/// A record without the count (an older format) is read as before.
+#[test]
+fn an_in_repeat_allele_needs_its_own_in_repeat_reads_at_every_graded_locus() {
+    for (gene, smaller, larger, interval, floor) in [
+        ("FMR1", 55, 230, "201-280", 201),
+        ("C9ORF72", 2, 400, "300-500", 0),
+        ("ATXN1", 30, 60, "50-70", 0),
+    ] {
+        let run = |name: &str, format: &str, reads: &str| {
+            let d = Dir::new(&format!("repeat-in-repeat-{gene}-{name}"));
+            d.put(
+                "S/expansion_hunter/S_eh_stranger.vcf",
+                format!("chr1\t100\t.\tA\t<STR{larger}>\t.\tPASS\tREPID={gene};STR_STATUS=full_mutation\t{format}\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT{reads}\n"),
+            );
+            let v = summary(&d, None);
+            let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]).clone();
+            let field = |k: &str| match &locus {
+                Value::Object(m) => m.get(k).map_or(String::new(), |v| text(v).to_owned()),
+                _ => String::new(),
+            };
+            (field("clinical_status"), field("clinical_note"))
+        };
+        // The control: twenty in-repeat reads behind the larger allele.
+        const COUNTED: &str = "GT:REPCN:REPCI:SO:ADSP:ADFL:ADIR";
+        let (status, note) = run("supported", COUNTED, ":8/0:0/0:0/20");
+        assert_eq!(status, "action", "{gene}: {note}");
+        if floor > 0 {
+            assert!(
+                note.contains(&format!(
+                    "In-repeat reads support at least {floor} repeats."
+                )),
+                "{gene}: {note}"
+            );
+        }
+        for (name, reads) in [("none", ":8/0:0/0:0/0"), ("one", ":8/0:0/0:0/1")] {
+            let (status, note) = run(name, COUNTED, reads);
+            assert_ne!(status, "action", "{gene} {name}: {note}");
+            assert!(
+                !note.contains("In-repeat reads support"),
+                "{gene} {name}: {note}"
+            );
+            assert!(
+                matches!(status.as_str(), "uncertain" | "review"),
+                "{gene} {name}: the possible expansion stays visible: {status}"
+            );
+        }
+        // No ADIR field at all: an older record, read as before.
+        const LEGACY: &str = "GT:REPCN:REPCI:SO:ADSP";
+        let (status, _) = run("legacy", LEGACY, ":8/0");
+        assert_eq!(status, "action", "{gene}");
+    }
+}

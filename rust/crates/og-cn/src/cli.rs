@@ -3,7 +3,7 @@
 //! ```text
 //! og cn bed [--catalog TSV] [--locus L ...] [--kind interval] [--psv]
 //! og cn call [--catalog TSV] --locus L --bedcov T [--bedcov-mapq1 T1] [--pileup P]
-//!            [--sex male|female|unknown] [--table OUT.tsv] [--bam-header H]
+//!            [--sex male|female|unknown] [--table OUT.tsv] [--bam-header H] [--footprint BED]
 //!            [--marker LPA_KIV2_4925 --marker-pileup P --marker-out OUT.tsv]
 //! og cn intervals [--catalog TSV] --bedcov T --sex male|female|unknown --out OUT.tsv
 //! og cn intervals [--catalog TSV] --failed --out OUT.tsv
@@ -40,7 +40,7 @@ use std::io::Write;
 
 const USAGE: &str = "usage: og cn bed [--catalog TSV] [--locus L ...] [--kind interval] [--psv]
        og cn call [--catalog TSV] --locus L --bedcov T [--bedcov-mapq1 T1] [--pileup P]
-                  [--sex male|female|unknown] [--table OUT] [--bam-header H]
+                  [--sex male|female|unknown] [--table OUT] [--bam-header H] [--footprint BED]
                   [--marker LPA_KIV2_4925 --marker-pileup P --marker-out OUT]
        og cn intervals [--catalog TSV] (--bedcov T --sex male|female|unknown [--footprint BED] | --failed) --out OUT
        og cn check-bam --header H
@@ -174,6 +174,7 @@ pub fn main(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "--bam-header",
                 "--pileup",
                 "--sex",
+                "--footprint",
                 "--marker",
                 "--marker-pileup",
                 "--marker-out",
@@ -408,7 +409,11 @@ fn call(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8, Fail> 
             py_repr(locus)
         )))
     })?;
-    let block = count(a, row, sex).map_err(|e| match e {
+    let footprint = match a.get("--footprint") {
+        Some(p) => Some(read_footprint(p).map_err(fail2)?),
+        None => None,
+    };
+    let block = count(a, row, sex, footprint.as_deref()).map_err(|e| match e {
         Count::Broken(s) => (3, Error(s)),
         Count::Input(e) => (2, e),
     })?;
@@ -445,7 +450,16 @@ impl From<Error> for Count {
     }
 }
 
-fn count(a: &Args, row: &Locus, sex: Sex) -> Result<Block, Count> {
+/// The block of one row. With a footprint (the windows of a BAM of part of
+/// the genome), a row whose targets or controls the windows do not cover is
+/// `not assessed` (outside_footprint): no read over a gene that was not
+/// sequenced is not a deletion. A zero inside the windows stays a call.
+fn count(
+    a: &Args,
+    row: &Locus,
+    sex: Sex,
+    footprint: Option<&[(String, i64, i64)]>,
+) -> Result<Block, Count> {
     let bedcov = a.get("--bedcov").expect("required");
     let m = input::read_bedcov(bedcov, row)?;
     let dp = row.depth();
@@ -467,10 +481,27 @@ fn count(a: &Args, row: &Locus, sex: Sex) -> Result<Block, Count> {
             ))
             .into());
     }
-    let block = engine::assess(row, &m, q1.as_ref(), sex).map_err(|e| match e {
-        AssessError::BrokenControl(s) => Count::Broken(s),
-        AssessError::NeedsMapq1(s) => Count::Input(Error(s)),
-    })?;
+    // The windows are asked first: a row they do not cover has no verdict
+    // from depth at all. A flank outside them has no read, which would
+    // otherwise stop the row as a broken control, and a target outside them
+    // would read as low depth or as a deletion.
+    let outside = footprint.is_some_and(|f| !engine::in_footprint(row, f));
+    let mut block = match engine::assess(row, &m, q1.as_ref(), sex) {
+        Ok(block) => block,
+        Err(AssessError::BrokenControl(_)) if outside => Block::empty(),
+        Err(AssessError::BrokenControl(s)) => return Err(Count::Broken(s)),
+        Err(AssessError::NeedsMapq1(s)) => return Err(Count::Input(Error(s))),
+    };
+    if outside {
+        block.status = Status::NotAssessed;
+        block.reason = Some(Reason::OutsideFootprint);
+        block.copies = None;
+        block.estimate = None;
+        block.ci95 = None;
+        block.class = None;
+        block.module_total = None;
+        block.reading.clear();
+    }
     if row.psv.is_empty() {
         return Ok(block);
     }

@@ -1477,6 +1477,14 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             gap: Some(gap),
         });
     }
+    if let Some(why) =
+        og_summary::collect::group_c::cyp21a2_contradiction(get("cyp21a2_copies"), get("finding"))
+    {
+        return Ok(Cyp21a2 {
+            findings: Vec::new(),
+            gap: Some(format!("CYP21A2 not assessed: {why}")),
+        });
+    }
     let what = format!(
         "CYP21A2 {} copies, RCCX module total {} of {}",
         get("cyp21a2_copies"),
@@ -1567,6 +1575,33 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_cyp21a2_copy_loss_beside_none_leaves_a_gap() {
+        let dir = std::env::temp_dir().join(format!("couple-cyp21a2-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("saved.tsv");
+        let list = CarrierList {
+            genes: HashMap::new(),
+        };
+        for copies in [2, 1, 0] {
+            std::fs::write(
+                &path,
+                format!("metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{copies}\nfinding\tnone\n"),
+            )
+            .unwrap();
+            let result = cyp21a2(path.to_str().unwrap(), &list).unwrap();
+            assert!(result.findings.is_empty());
+            if copies == 2 {
+                assert!(result.gap.is_none());
+            } else {
+                let gap = result.gap.expect("a contradictory result must leave a gap");
+                assert!(gap.contains("CYP21A2 not assessed"), "{gap}");
+                assert!(gap.contains("run step 35 again"), "{gap}");
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn zygosity_counts_a_missing_allele_in_the_ploidy() {

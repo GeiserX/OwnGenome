@@ -22106,7 +22106,8 @@
     "cyp2d6_evidence": {
      "phenotype": "Normal Metabolizer",
      "defining_filter": "PASS",
-     "quality": "ok"
+     "quality": "ok",
+     "status": "called"
     },
     "depth_check": {
      "status": "ok",
@@ -22478,7 +22479,7 @@
       "status": "derived",
       "reason": "",
       "dq2_5": "present",
-      "dq2_5_phase": "phase unknown (HLA-DRB1 low confidence)",
+      "dq2_5_phase": "cis (two DQB1*02 copies, so the DQA1*05 copy shares a chromosome with one)",
       "dq2_2": "present",
       "dq8": "absent",
       "dqb1_02_dose": 2,
@@ -22492,8 +22493,8 @@
        "association": "carbamazepine hypersensitivity reactions (found in Japanese and in Europeans; CPIC applies to any carrier, whatever the ancestry)",
        "pmids": "21149285,21428769,29392710",
        "citation": "Ozeki 2011, Hum Mol Genet; McCormack 2011, N Engl J Med; Phillips 2018, Clin Pharmacol Ther",
-       "state": "absent",
-       "reason": ""
+       "state": "uncertain",
+       "reason": "step 36 withholds this gene and gives no reason; T1K's call alone does not rule this allele out"
       },
       {
        "allele": "B*15:02",

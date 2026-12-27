@@ -1675,6 +1675,17 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 // clinical rules compare the interval with their own boundaries.
                 let mut passed = r[6] == "PASS";
                 let mut clinical_sizing = sized_against(None);
+                // SO=INREPEAT says in-repeat reads sized the allele. A record
+                // whose own count of them (ADIR) is under the floor
+                // contradicts that, at any graded locus. A record without
+                // the count (an older format) is read as before.
+                for (i, size) in clinical_sizing.iter_mut().enumerate() {
+                    if *size == Sizing::InRepeat
+                        && str_int(&ir[i]).is_some_and(|depth| depth < MIN_SPANNING)
+                    {
+                        *size = Sizing::LowConfidence;
+                    }
+                }
                 if matches!(rep.as_str(), "PRNP" | "ZFHX3") {
                     passed &= called && cn_list.len() == 2;
                     for (i, size) in clinical_sizing.iter_mut().enumerate() {
@@ -2062,11 +2073,22 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     Ok(Some((p, out.val())))
 }
 
-/// What a reading needs of a locus: its count and how well it was sized.
+/// What a reading needs of a locus: its count, how well it and each of its
+/// alleles were sized, and ExpansionHunter's interval for each allele.
 #[derive(Debug, Clone)]
 struct Sized {
     repeat_count: Value,
     sizing: Option<Sizing>,
+    /// One word per allele (`sized/sized`).
+    allele_sizing: Value,
+    /// REPCI, one interval per allele (`7-7/9-9`).
+    ci: Value,
+    /// SO as the record gives it, one support type per allele
+    /// (`SPANNING/SPANNING`).
+    support: Value,
+    /// ADSP as the record gives it, the spanning reads of each allele
+    /// (`8/9`).
+    adsp: Value,
 }
 
 /// `{locus: l}` over loci in this order, the last of a name kept.
@@ -2082,29 +2104,57 @@ fn by_locus<'a>(loci: impl Iterator<Item = (&'a String, &'a Obj)>) -> IndexMap<S
             Sized {
                 repeat_count: get("repeat_count"),
                 sizing,
+                allele_sizing: get("allele_sizing"),
+                ci: get("ci"),
+                support: get("support"),
+                adsp: get("adsp"),
             },
         )
     })
     .collect()
 }
 
-/// The two counts of a sized record, sorted.
+/// The two counts of a record with two copies, each sized by spanning reads
+/// to exactly its count, sorted. The CFTR and UGT1A1 readings say what a
+/// genotype does not hold ("no 5T copy"), so they need more than a count:
+/// a copy with no support type, an interval wider than its count (`5-7`
+/// for 7) or no interval could be another length, and one copy on an
+/// autosome is not two copies of that length.
+///
+/// The record must say so itself for each copy: two `SPANNING` support
+/// types and two counts of spanning reads, each at least [`MIN_SPANNING`].
+/// The general sizing reads one value as every allele's and takes a
+/// missing count or an unknown support type as nothing against the call;
+/// for a reading that rules a length out, a value the record does not give
+/// for a copy is support that copy does not have.
 fn counts(item: Option<&Sized>) -> Option<[i128; 2]> {
     let item = item?;
-    if !item.sizing.is_some_and(Sizing::read) {
-        return None;
-    }
-    let Value::Str(rc) = &item.repeat_count else {
+    let (Value::Str(rc), Value::Str(words), Value::Str(ci)) =
+        (&item.repeat_count, &item.allele_sizing, &item.ci)
+    else {
         return None;
     };
-    let mut c: Vec<Option<i128>> = rc.split('/').map(str_int).collect();
-    if c.len() == 1 && c[0].is_some() {
-        c.push(c[0]);
+    if !spanning_support(item) {
+        return None;
     }
-    match c[..] {
-        [Some(a), Some(b)] => Some(if a <= b { [a, b] } else { [b, a] }),
-        _ => None,
+    let c: Vec<i128> = rc.split('/').map(str_int).collect::<Option<_>>()?;
+    let [a, b] = c[..] else {
+        return None;
+    };
+    let words: Vec<&str> = words.split('/').collect();
+    if words.len() != 2 || words.iter().any(|w| Sizing::of(w) != Some(Sizing::Sized)) {
+        return None;
     }
+    let exact = |interval: &str, n: i128| {
+        interval
+            .split_once('-')
+            .is_some_and(|(lo, hi)| str_int(lo) == Some(n) && str_int(hi) == Some(n))
+    };
+    let ci: Vec<&str> = ci.split('/').collect();
+    if ci.len() != 2 || !exact(ci[0], a) || !exact(ci[1], b) {
+        return None;
+    }
+    Some(if a <= b { [a, b] } else { [b, a] })
 }
 
 fn text_of(v: &Value) -> String {
@@ -2114,8 +2164,45 @@ fn text_of(v: &Value) -> String {
     }
 }
 
+/// The record gives each of two copies its own `SPANNING` support type and
+/// its own count of spanning reads, at least [`MIN_SPANNING`] ([`counts`]).
+fn spanning_support(item: &Sized) -> bool {
+    let (Value::Str(support), Value::Str(adsp)) = (&item.support, &item.adsp) else {
+        return false;
+    };
+    let support: Vec<&str> = support.split('/').collect();
+    let reads: Vec<&str> = adsp.split('/').collect();
+    support.len() == 2
+        && support.iter().all(|so| *so == "SPANNING")
+        && reads.len() == 2
+        && reads
+            .iter()
+            .all(|n| str_int(n).is_some_and(|n| n >= MIN_SPANNING))
+}
+
+/// Why [`counts`] does not read a record: its sizing word, or for a record
+/// sized by spanning reads, the copy count, the support or the interval
+/// that stops it.
 fn sizing_text(item: &Sized) -> String {
-    item.sizing.map_or("None", Sizing::word).to_owned()
+    // A record that is read has nothing to explain, even when the line is
+    // about the other tract of its locus.
+    if item.sizing != Some(Sizing::Sized) || counts(Some(item)).is_some() {
+        return item.sizing.map_or("None", Sizing::word).to_owned();
+    }
+    let copies = match &item.repeat_count {
+        Value::Str(rc) => rc.split('/').count(),
+        _ => 0,
+    };
+    if copies != 2 {
+        return "one copy, not two".to_owned();
+    }
+    if !spanning_support(item) {
+        return "no spanning reads given for each copy".to_owned();
+    }
+    match &item.ci {
+        Value::Str(ci) if !ci.is_empty() => format!("interval {ci}"),
+        _ => "no interval".to_owned(),
+    }
 }
 
 /// What a section state other than ok says about another step's table.

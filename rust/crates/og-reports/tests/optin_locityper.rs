@@ -193,6 +193,234 @@ fn pass_everything(d: &Dir, n: usize, body: Body, success: bool, exit_code: i64)
 
 type Read = fn(&Dir, usize, Body, bool, i64) -> Row;
 
+/// At a locus where the authors' filter is calibrated, a passing row reads
+/// as a result, so it needs Locityper's own quality of the genotype: no
+/// quality, one that is no number, and a quality of 0 give no call. A locus
+/// of the user's own list keeps what Locityper gave, as "uncalibrated".
+#[test]
+fn a_calibrated_locus_without_a_positive_quality_is_not_called() {
+    use og_reports::locityper::{LocusRow, row_for};
+    let body = |quality: &str| {
+        format!(
+            r#"{{"genotype": "HG00733.1,NA19240.2"{quality}, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 0.2, "options": 120}}"#
+        )
+    };
+    let d = Dir::new("quality");
+    let row = |n: usize, locus: &str, region: &str, quality: &str| {
+        let root = d.p(&format!("gt{n}"));
+        let dir = PathBuf::from(&root).join("loci").join(locus);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("res.json.gz"), gz(body(quality).as_bytes())).unwrap();
+        fs::write(dir.join("success"), "").unwrap();
+        row_for(locus, region, &root, 0)
+    };
+    let hla = ("HLA-DQB1", "chr6:32652604-32669077");
+    let own = ("CYP2D6", "chr22:42122285-42152960");
+    for (n, (quality, shown)) in [
+        ("", "none"),
+        (r#", "quality": null"#, "none"),
+        (r#", "quality": "high""#, "none"),
+        (r#", "quality": NaN"#, "none"),
+        (r#", "quality": 0"#, "0.0"),
+        (r#", "quality": 0.0"#, "0.0"),
+        (r#", "quality": "0""#, "0.0"),
+        (r#", "quality": -3"#, "-3.0"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match row(n, hla.0, hla.1, quality) {
+            LocusRow::NotCalled { reason, .. } => assert_eq!(
+                reason,
+                format!(
+                    "Locityper gave no genotype quality above 0 at this locus ({shown}), so its genotype is not a result"
+                ),
+                "{quality}"
+            ),
+            other => panic!("{quality}: {other:?}"),
+        }
+        // The same result at a locus of the user's own list stays a row.
+        assert!(
+            matches!(row(100 + n, own.0, own.1, quality), LocusRow::Called { .. }),
+            "{quality}"
+        );
+    }
+    // The control: a quality above 0, however low, is Locityper's call.
+    for (n, quality) in [
+        r#", "quality": 5.4"#,
+        r#", "quality": 0.1"#,
+        r#", "quality": "27.8""#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            matches!(row(200 + n, hla.0, hla.1, quality), LocusRow::Called { .. }),
+            "{quality}"
+        );
+    }
+}
+
+/// JSON `true` is not the number 1 and `false` is not 0: a Boolean is no
+/// quality and no distance. At each calibrated locus a Boolean quality is
+/// no call, and a Boolean distance is no pass.
+#[test]
+fn a_boolean_is_no_quality_and_no_distance() {
+    use og_reports::locityper::{Filter, LocusRow, row_for};
+    let body = |quality: &str, dist: &str| {
+        format!(
+            r#"{{"genotype": "HG00733.1,NA19240.2", "quality": {quality}, "total_reads": 900, "unexpl_reads": 12, "weight_dist": {dist}, "options": 120}}"#
+        )
+    };
+    let d = Dir::new("boolean");
+    let mut n = 0;
+    let mut row = |locus: &str, region: &str, body: String| {
+        n += 1;
+        let root = d.p(&format!("gt{n}"));
+        let dir = PathBuf::from(&root).join("loci").join(locus);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("res.json.gz"), gz(body.as_bytes())).unwrap();
+        fs::write(dir.join("success"), "").unwrap();
+        row_for(locus, region, &root, 0)
+    };
+    for (locus, region) in [
+        ("HLA-DRB1", "chr6:32484348-32593538"),
+        ("HLA-DQB1", "chr6:32652604-32669077"),
+        ("KIR", "chr19:54723154-54868521"),
+    ] {
+        for boolean in ["true", "false"] {
+            match row(locus, region, body(boolean, "0.2")) {
+                LocusRow::NotCalled { reason, .. } => assert_eq!(
+                    reason,
+                    "Locityper gave no genotype quality above 0 at this locus (none), so its genotype is not a result",
+                    "{locus} {boolean}"
+                ),
+                other => panic!("{locus} quality {boolean}: {other:?}"),
+            }
+            match row(locus, region, body("27.8", boolean)) {
+                LocusRow::Called {
+                    weight_dist,
+                    filter,
+                    ..
+                } => {
+                    assert_eq!(weight_dist, ".", "{locus} {boolean}");
+                    assert!(matches!(filter, Filter::Fail(_)), "{locus}: {filter:?}");
+                }
+                other => panic!("{locus} distance {boolean}: {other:?}"),
+            }
+        }
+        // The control: the numbers a Boolean was read as.
+        match row(locus, region, body("1", "1")) {
+            LocusRow::Called {
+                quality,
+                weight_dist,
+                filter,
+                ..
+            } => {
+                assert_eq!((quality.as_str(), weight_dist.as_str()), ("1.0", "1.000"));
+                assert!(matches!(filter, Filter::Pass), "{locus}: {filter:?}");
+            }
+            other => panic!("{locus}: {other:?}"),
+        }
+    }
+}
+
+/// A distance is a finite number, zero or more. A negative one, or an
+/// infinity, is no pass at any calibrated locus: it is below the limit by
+/// the comparison alone. The control is the distances 0 and 1.
+#[test]
+fn a_distance_below_zero_or_infinite_is_no_pass() {
+    use og_reports::locityper::{Filter, LocusRow, row_for};
+    let body = |dist: &str| {
+        format!(
+            r#"{{"genotype": "HG00733.1,NA19240.2", "quality": 27.8, "total_reads": 900, "unexpl_reads": 12, "weight_dist": {dist}, "options": 120}}"#
+        )
+    };
+    let d = Dir::new("distance");
+    let mut n = 0;
+    let mut row = |locus: &str, region: &str, body: String| {
+        n += 1;
+        let root = d.p(&format!("gt{n}"));
+        let dir = PathBuf::from(&root).join("loci").join(locus);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("res.json.gz"), gz(body.as_bytes())).unwrap();
+        fs::write(dir.join("success"), "").unwrap();
+        row_for(locus, region, &root, 0)
+    };
+    for (locus, region) in [
+        ("HLA-DRB1", "chr6:32484348-32593538"),
+        ("HLA-DQB1", "chr6:32652604-32669077"),
+        ("KIR", "chr19:54723154-54868521"),
+    ] {
+        for dist in ["-1", "-0.001", "-1e300", r#""-inf""#, r#""inf""#, r#""-1""#] {
+            match row(locus, region, body(dist)) {
+                LocusRow::Called {
+                    filter: Filter::Fail(why),
+                    ..
+                } => assert!(
+                    why.iter()
+                        .any(|w| w.ends_with("is not a finite number, zero or more")),
+                    "{locus} {dist}: {why:?}"
+                ),
+                other => panic!("{locus} distance {dist}: {other:?}"),
+            }
+        }
+        for dist in ["0", "1", "0.0", "-0.0", r#""0.5""#, "30"] {
+            match row(locus, region, body(dist)) {
+                LocusRow::Called { filter, .. } => {
+                    assert!(matches!(filter, Filter::Pass), "{locus} {dist}: {filter:?}");
+                }
+                other => panic!("{locus} distance {dist}: {other:?}"),
+            }
+        }
+    }
+}
+
+/// A called row never shows the quality of a row that is not called: a
+/// quality above 0 that one decimal would show as `0.0` keeps the decimals
+/// that show its first digit. Every other quality keeps one decimal.
+#[test]
+fn a_small_positive_quality_is_shown_with_its_first_digit() {
+    use og_reports::locityper::{Filter, LocusRow, row_for};
+    let d = Dir::new("small-quality");
+    for (n, (given, shown)) in [
+        ("0.001", "0.001"),
+        ("0.04", "0.04"),
+        ("0.0004", "0.0004"),
+        ("0.00123", "0.001"),
+        ("1e-9", "0.000000001"),
+        ("1e-300", "1e-300"),
+        (r#""0.001""#, "0.001"),
+        ("0.1", "0.1"),
+        ("0.26", "0.3"),
+        ("5.44", "5.4"),
+        ("27.8", "27.8"),
+        ("3", "3.0"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = d.p(&format!("gt{n}"));
+        let locus = "HLA-DQB1";
+        let dir = PathBuf::from(&root).join("loci").join(locus);
+        fs::create_dir_all(&dir).unwrap();
+        let body = format!(
+            r#"{{"genotype": "HG00733.1,NA19240.2", "quality": {given}, "total_reads": 900, "unexpl_reads": 12, "weight_dist": 0.2, "options": 120}}"#
+        );
+        fs::write(dir.join("res.json.gz"), gz(body.as_bytes())).unwrap();
+        fs::write(dir.join("success"), "").unwrap();
+        match row_for(locus, "chr6:32652604-32669077", &root, 0) {
+            LocusRow::Called {
+                quality, filter, ..
+            } => {
+                assert_eq!(quality, shown, "{given}");
+                assert!(matches!(filter, Filter::Pass), "{given}: {filter:?}");
+            }
+            other => panic!("{given}: {other:?}"),
+        }
+    }
+}
+
 /// (description, held) of cases 1 to 3, read with `read`.
 fn cases(read: Read, d: &Dir) -> Vec<(&'static str, bool, Row)> {
     let mut n = 0;
@@ -424,4 +652,107 @@ fn the_cli_writes_a_row_per_bed_locus_in_order() {
     fs::write(&bad, "chr6\tx\t10\tA\n").unwrap();
     let (code, _, err) = og(&["--gt-dir", &root, "--loci", &bad, "--out", &d.p("bad.tsv")]);
     assert!(code == 1 && err.contains("ERROR"), "{code} {err}");
+}
+
+/// A genotype is two haplotype names. A placeholder in either place, an
+/// empty place, or a result from no reads at the locus is no call, on a
+/// calibrated locus and on an uncalibrated one.
+#[test]
+fn a_genotype_of_placeholders_or_from_no_reads_is_not_called() {
+    let d = Dir::new("placeholders");
+    let mut n = 100;
+    let mut row = |r: Res| {
+        n += 1;
+        og_row(&d, n, Body::Res(r), true, 0)
+    };
+    // Control: the clean call.
+    let r = row(res());
+    assert_eq!(
+        (r["status"].as_str(), r["filter"].as_str()),
+        ("called", "pass"),
+        "{r:?}"
+    );
+    for genotype in [
+        ".,.",
+        "?,?",
+        "*,*",
+        "NA,NA",
+        "None,None",
+        "HG00733.1,.",
+        ".,NA19240.2",
+        "HG00733.1,",
+        ",NA19240.2",
+        "HG00733.1,,NA19240.2",
+    ] {
+        let r = row(Res { genotype, ..res() });
+        assert_eq!(r["status"], "not called", "{genotype}: {r:?}");
+        assert_eq!(
+            (
+                r["haplotype_1"].as_str(),
+                r["haplotype_2"].as_str(),
+                r["filter"].as_str()
+            ),
+            (".", ".", "."),
+            "{genotype}: {r:?}"
+        );
+        assert!(
+            r["reason"].contains("no diploid genotype") && r["reason"].contains(genotype),
+            "{genotype}: {r:?}"
+        );
+    }
+    // No read at the locus: the two names rest on nothing.
+    let r = row(Res {
+        total: Some("0"),
+        unexpl: Some("0"),
+        ..res()
+    });
+    assert_eq!(r["status"], "not called", "{r:?}");
+    assert!(r["reason"].contains("no read at this locus"), "{r:?}");
+    // More unexplained reads than reads: the counts are not a result.
+    let r = row(Res {
+        total: Some("10"),
+        unexpl: Some("12"),
+        ..res()
+    });
+    assert_eq!(r["status"], "not called", "{r:?}");
+    assert!(r["reason"].contains("12 unexplained reads of 10"), "{r:?}");
+    // One read is a call the filter judges as before.
+    let r = row(Res {
+        total: Some("1"),
+        unexpl: Some("0"),
+        ..res()
+    });
+    assert_eq!(r["status"], "called", "{r:?}");
+    // The same on a locus outside the authors' calibration.
+    let root = d.p("uncalibrated");
+    for (i, (r, called)) in [
+        (res(), true),
+        (
+            Res {
+                genotype: ".,.",
+                ..res()
+            },
+            false,
+        ),
+        (
+            Res {
+                total: Some("0"),
+                unexpl: Some("0"),
+                ..res()
+            },
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = format!("{root}{i}");
+        gt_dir(&root, "CYP2D6", Body::Res(r), true);
+        let got = og_reports::locityper::row_for("CYP2D6", "chr22:42122285-42152960", &root, 0);
+        assert_eq!(
+            matches!(got, og_reports::locityper::LocusRow::Called { .. }),
+            called,
+            "{got:?}"
+        );
+    }
 }
