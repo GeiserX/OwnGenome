@@ -1,0 +1,1 @@
+- Step 01 (ORA to FASTQ) keeps R1 and R2 of one set through a power cut. The new files, and the list that tells them from yours, are now written to the disk itself before an older file moves, and their names before the older files are deleted. A power cut could leave a new R1 or R2 cut short after the older pair was gone, or an older R1 beside a new R2.

@@ -70,6 +70,7 @@ Pipeline helpers (the steps run these):
   og setup prune [ID...] [--dry-run] [--yes]
   og setup mask-fasta SRC BED DEST
   og setup take-name [--new] NEW FILE
+  og setup flush PATH...
   og setup unzip ZIP DEST
   og setup genetic-map --zip ZIP --out DIR CHROM...
   og setup megane-kmers --fa FASTA --out DIR [--prefix P] [--mem GB] [--threads N]
@@ -481,6 +482,7 @@ fn main() -> ExitCode {
             Some("prune") => io(og_setup::prune::cli, &rest[1..]),
             Some("mask-fasta") => ExitCode::from(og_intervals::mask::cli(&rest[1..])),
             Some("take-name") => io(og_setup::take_name::cli, &rest[1..]),
+            Some("flush") => io(og_setup::flush::cli, &rest[1..]),
             Some("unzip") => ExitCode::from(og_setup::unzip::cli(&rest[1..])),
             Some("genetic-map") => ExitCode::from(og_setup::genetic_map::cli(&rest[1..])),
             Some("megane-kmers") => ExitCode::from(og_setup::megane_kmers::cli(&rest[1..])),

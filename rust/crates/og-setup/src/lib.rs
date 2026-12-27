@@ -27,6 +27,8 @@
 //!   reference for step 50.
 //! - [`take_name`] (`og setup take-name`): the rename that gives the finished
 //!   file of a bash step its own name, and never enters a folder.
+//! - [`flush`] (`og setup flush`): files and folders of a bash step written to
+//!   the disk itself, so a power cut cannot damage them.
 //!
 //! [`og_io::zip`] reads the archives `unzip`, `genetic_map` and `revel`
 //! take. Step 11's allele-frequency panel needs no tool of its own: `og setup
@@ -39,6 +41,7 @@ pub mod components;
 pub mod disk;
 pub mod engine;
 pub mod fetch;
+pub mod flush;
 pub mod genetic_map;
 pub mod images;
 pub mod install;
