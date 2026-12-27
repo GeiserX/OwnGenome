@@ -24,7 +24,8 @@
 #      duphold's filtered calls;
 #   4. the stops: WES without --capture_bed, --capture_bed without WES, an
 #      unknown model, WES without sample_qc, WES with --intervals, a capture
-#      BED whose contigs are not the reference's (plain and bgzipped).
+#      BED whose contigs are not the reference's (plain and bgzipped), and one
+#      whose targets miss the GRCh38 coding exons.
 # The options checked in 1 and 3 are built by one function per module that
 # both the script and the stub call, so a change to what runs shows here.
 # The stubs only touch files; nothing here needs a database or an image.
@@ -197,7 +198,16 @@ stub_run nochr-gz --model_type WES --capture_bed "${NOCHR}.gz" --tools mosdepth,
 check "WES, a bgzipped BED named 1 not chr1: the run stops (exit ${RC})" test "$RC" -ne 0
 check "WES, a bgzipped BED named 1 not chr1: the message names the contigs" has "none of its contigs \\(1, 2\\) is in the reference" "$LOG"
 
-for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz; do
+# A kit whose targets lie 61 kb off the coding exons, as a GRCh37 kit's do:
+# its names are the reference's, its coordinates are not (og setup capture-bed).
+GRCH37="${CASE_TMP}/capture_grch37.bed"
+awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "exon" && ++n <= 3000 { print $4, $5 + 61000, $5 + 61120 }' \
+  "${REPO}/assets/callability_exons.tsv" > "$GRCH37"
+stub_run grch37 --model_type WES --capture_bed "$GRCH37" --tools mosdepth,sample_qc,hla_typing
+check "WES, a GRCh37 BED with chr names: the run stops (exit ${RC})" test "$RC" -ne 0
+check "WES, a GRCh37 BED with chr names: the message says so" has "capture BED ${GRCH37}: is not on GRCh38" "$LOG"
+
+for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz grch37; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
 done
 

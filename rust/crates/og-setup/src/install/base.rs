@@ -128,9 +128,6 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
         return 1;
     }
     phase(out, "Phase 2: ClinVar Database (~200 MB)");
-    let Some(guard) = clinvar::guard(&cv, out, err) else {
-        return 1;
-    };
     if !clinvar::install(r, &cv, out, err) {
         return 1;
     }
@@ -174,7 +171,6 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
         }
     }
     clinvar::conflicting(r, &cv, &mut missing, out, err);
-    drop(guard);
 
     phase(
         out,

@@ -19,11 +19,13 @@ pass() { echo "ok:   $*"; }
 mkdir -p "${WORK}/bin"
 # samtools view -H --no-PG FILE: FILE holds the header text.
 # samtools dict FASTA: FASTA.dict beside it.
+# samtools quickcheck: every FILE is whole.
 cat > "${WORK}/bin/samtools" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
   view) cat "${!#}" ;;
   dict) cat "$2.dict" ;;
+  quickcheck) ;;
   *) echo "fake samtools: $*" >&2; exit 1 ;;
 esac
 EOF

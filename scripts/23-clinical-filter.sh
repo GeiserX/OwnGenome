@@ -90,6 +90,7 @@ else
   echo "[1] Input already compressed and indexed."
 fi
 CONTAINER_INPUT=$(cpath "$INPUT")
+select_call_filter "$INPUT" "${OUTDIR}/${SAMPLE}" || exit 1
 
 # Detect available CSQ subfields and INFO tags (header only)
 VEP_FIELDS=$(run_in "${BCFTOOLS_IMAGE}" bcftools +split-vep -l "$CONTAINER_INPUT" 2>/dev/null | cut -f2 || true)
@@ -207,7 +208,7 @@ tier() {
 # tiers: a known frequency below 1%, or any record when the VEP output has no
 # frequency field at all.
 echo "[2] Ranking PASS records on their MANE Select transcript$([ -n "$FREQ_NAME" ] && echo ", leaving out those with ${FREQ_NAME} of 1% or more")..."
-rank_vcf "${SAMPLE}_rare_pass.vcf.gz" noncommon -f PASS "${CONTAINER_INPUT}"
+rank_vcf "${SAMPLE}_rare_pass.vcf.gz" noncommon -f "$CALL_FILTER" "${CONTAINER_INPUT}"
 RARE="${C}/${SAMPLE}_rare_pass.vcf.gz"
 RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
 
@@ -281,7 +282,7 @@ if [ "$HAS_HITS" -eq 1 ]; then
     # whose allele is one of them. Step 13 writes one ALT per record; a
     # record of an unsplit input is kept when any of its ALTs is a hit.
     run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
-      bcftools view -f PASS -T "${C}/${SAMPLE}_clinvar_targets.tsv" "${CONTAINER_INPUT}" \
+      bcftools view -f "$CALL_FILTER" -T "${C}/${SAMPLE}_clinvar_targets.tsv" "${CONTAINER_INPUT}" \
       | awk -F'\t' 'NR == FNR {want[$0] = 1; next} /^#/ {print; next} {
           n = split($5, alt, ",")
           for (i = 1; i <= n; i++) if (($1 "\t" $2 "\t" $4 "\t" alt[i]) in want) {print; next}
@@ -295,7 +296,7 @@ elif [ "$HAS_CUSTOM" -eq 1 ]; then
   echo "[5] Extracting ClinVar_CLNSIG pathogenic/likely pathogenic (step 13's --custom ClinVar file)..."
   CLINVAR_SOURCE="ClinVar_CLNSIG (step 13 --custom)"
   run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
-    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+    bash -o pipefail -c "bcftools view -f ${CALL_FILTER} ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c ClinVar_CLNSIG \
         -i 'ClinVar_CLNSIG~\"athogenic\" && ClinVar_CLNSIG!~\"onflicting\"' \
         -Oz -o ${C}/${SAMPLE}_clinvar_unranked.vcf.gz"
@@ -303,7 +304,7 @@ elif [ "$HAS_CLINSIG" -eq 1 ]; then
   echo "[5] Extracting VEP CLIN_SIG pathogenic/likely pathogenic (VEP's cached ClinVar; run step 6 for the current file)..."
   CLINVAR_SOURCE="VEP CLIN_SIG (cache release)"
   run_in --cpus 4 --memory 4g "${BCFTOOLS_IMAGE}" \
-    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+    bash -o pipefail -c "bcftools view -f ${CALL_FILTER} ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c CLIN_SIG \
         -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"' \
         -Oz -o ${C}/${SAMPLE}_clinvar_unranked.vcf.gz"

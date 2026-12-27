@@ -4,12 +4,15 @@
 # still ends well, and process_status.tsv holds a row of zeros for both. The
 # steps (07 and 27) did not run, so they are 'skipped' and not 'ok': the
 # reports take an 'ok' step's file as this run's, however old it is, and
-# would show the medicines of an earlier run as current.
+# would show the medicines of an earlier run as current. PyPGx (step 32) reads
+# the same VCF: it gets no task either, but its depth check reads the BAM and
+# ends well, and that task alone must not make the step ok.
 #   sequenced   PharmCAT and CPIC ran                     -> ok
 #   array       the array VCF replaced that one           -> skipped, with the
 #               reason; both reports mark the old results STALE
 #   array-bam   the same with a BAM: PGX_CONSENSUS ran, PharmCAT did not
-#                                                         -> skipped
+#               and CYP2D6_DEPTH ran, PyPGx did not       -> skipped, and the old
+#               PyPGx results are STALE; with its own task, ok
 #   optin       --allow_unfiltered true, tasks completed  -> ok
 #   cached      the same with -resume, tasks cached       -> ok, and the older
 #               files are current (the control of the STALE checks)
@@ -19,7 +22,8 @@
 #   unfinished  PharmCAT's task was still running then    -> not finished
 #   failed      PharmCAT's task failed                    -> failed, not finished
 #   notable     no process_status.tsv                     -> as before, from the exit code
-#   norow       a table with no row for the two           -> as before, from the exit code
+#               and a warning says so
+#   norow       a table with no row for the two: nothing in main.nf called them -> skipped (no task ran)
 # A fake nextflow stands in; a wrapper in front of it writes what main.nf
 # leaves. The reports are the real ones, from the host's bin/og.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -118,9 +122,28 @@ for r in "$TXT" "$HTML"; do for s in 07 27; do
 done; done
 
 mv "${CASE_WORK}/bam/aligned" "${S}/"
-PROCESS_STATUS=$(table "$NONE" "$NONE" "$NONE" $'PGX:PGX_CONSENSUS\t1\t0\t0\t0\t0') NF_LOG=$WARNING run 0 array-bam
+# The bundle makes run-all.sh select PyPGx; its results are of the sequenced VCF.
+mkdir -p "${G}/reference/pypgx-bundle" "${S}/pypgx"
+printf 'Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\nCYP2D6\t*4/*4\tPoor Metabolizer\tNormal,Normal\tNGS\tok\n' \
+  > "${S}/pypgx/sample1_pypgx_summary.tsv"
+touch -d '30 days ago' "${S}/pypgx/"*
+HELPERS=($'PGX:PGX_CONSENSUS\t1\t0\t0\t0\t0' $'PGX:CYP2D6_DEPTH\t1\t0\t0\t0\t0')
+PROCESS_STATUS=$(table "$NONE" "$NONE" "$NONE" "${HELPERS[@]}" $'PGX:PYPGX\t0\t0\t0\t0\t0') NF_LOG=$WARNING run 0 array-bam
 want array-bam 07 "$ARRAY"
 want array-bam 27 "$ARRAY"
+want array-bam 32 "$ARRAY"
+for r in "$TXT" "$HTML"; do
+  stale 32 "$r" || miss "array-bam: ${r##*/} shows step 32's old medicines as this run's"
+done
+PROCESS_STATUS=$(table "$DONE" "$DONE" "$DONE" "${HELPERS[@]}" $'PGX:PYPGX\t0\t1\t0\t0\t0') run 0 pypgx-cached --allow_unfiltered true
+want pypgx-cached 32 ok
+for r in "$TXT" "$HTML"; do
+  ! stale 32 "$r" || miss "pypgx-cached: ${r##*/} marks step 32 stale, but its task came from the cache"
+done
+PROCESS_STATUS=$(table "$DONE" "$DONE" "$DONE" "${HELPERS[@]}" $'CLINICAL:MITO_HAPLOGROUP\t0\t0\t1\t0\t0') \
+  FAILED_TASKS=$'CLINICAL:MITO_HAPLOGROUP\tfailed' run 1 pypgx-stopped --allow_unfiltered true
+want pypgx-stopped 32 'not finished'
+rm -rf "${G}/reference/pypgx-bundle" "${S}/pypgx"
 mv "${S}/aligned" "${CASE_WORK}/bam/"
 rm -f "${S}/nextflow/samplesheet.csv"
 
@@ -167,9 +190,11 @@ want failed 27 'not finished'
 run 0 notable
 want notable 07 ok
 want notable 27 ok
+grep -q 'nothing shows which steps got a task' "${CASE_WORK}/notable.out" || miss "notable: no warning that nothing shows which steps got a task"
 PROCESS_STATUS=$'CLINICAL:ROH\t1\t0\t0\t0\t0' run 0 norow
-want norow 07 ok
-want norow 27 ok
+want norow 07 'skipped (no task ran)'
+want norow 27 'skipped (no task ran)'
+want norow 11 ok
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} result(s) above are wrong"
-echo "Steps 07 and 27 are ok only when PharmCAT and CPIC ran or came from the cache; with no task they are skipped, and older medicines are marked as an earlier run's."
+echo "Steps 07, 27 and 32 are ok only when PharmCAT, CPIC and PyPGx ran or came from the cache; with no task they are skipped, and older medicines are marked as an earlier run's."

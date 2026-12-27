@@ -1,0 +1,33 @@
+# What a BAM header says about long reads, read the same way by
+# scripts/lib/input-validation.sh (long_read_signs) and by
+# rust/crates/og-steps/src/read_platform.rs (long_read_platforms).
+# tests/test_long_read_guard.sh and that file's unit test both read this table.
+# Columns: case, platforms (sorted, joined by a space; '-' for none), header (\t and \n written out).
+case	platforms	header
+pl_ont	ONT	@HD\tVN:1.6\n@RG\tID:a\tSM:s\tPL:ONT\n
+pl_ont_lower	ONT	@RG\tID:a\tSM:s\tPL:ont\n
+pl_pacbio_mixed_case	PACBIO	@RG\tID:a\tPL:PacBio\tSM:s\n
+pl_nanopore	ONT	@RG\tID:a\tSM:s\tPL:NANOPORE\n
+pl_oxford_nanopore	ONT	@RG\tID:a\tSM:s\tPL:OXFORD_NANOPORE\n
+pl_pacbio_smrt	PACBIO	@RG\tID:a\tSM:s\tPL:PACBIO_SMRT\n
+ds_basecall_model	ONT	@RG\tID:a\tSM:s\tDS:runid=r basecall_model=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n
+ds_readtype	PACBIO	@RG\tID:a\tSM:s\tDS:READTYPE=CCS;BINDINGKIT=1\n
+pg_map_ont	ONT	@RG\tID:a\tSM:s\n@PG\tID:minimap2\tPN:minimap2\tVN:2.28\tCL:minimap2 -ax map-ont ref.fa r.fq\n
+pg_map_ont_joined	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -axmap-ont ref.fa r.fq\n
+pg_lr_hq	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:/opt/bin/minimap2 -t 8 -a -x lr:hq ref.fa r.fq\n
+pg_lr_hqae	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax lr:hqae ref.fa r.fq\n
+pg_lr_hqa_is_no_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax lr:hqa ref.fa r.fq\n
+pg_lr_hqe_is_no_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax lr:hqe ref.fa r.fq\n
+pg_map_hifi	PACBIO	@PG\tID:minimap2.1\tPN:minimap2\tCL:minimap2 -a -x map-hifi ref.fa r.fq\n
+pg_map_pb	PACBIO	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax map-pb ref.fa r.fq\n
+pg_pbmm2	PACBIO	@PG\tID:pbmm2\tVN:1.13\tCL:pbmm2 align ref.fa in.bam out.bam\n
+pg_dorado_by_name	ONT	@PG\tID:basecaller\tPN:dorado\tVN:0.8.0\tCL:dorado basecaller sup pod5\n
+pg_guppy	ONT	@PG\tID:x\tCL:/usr/bin/guppy_basecaller -i fast5\n
+illumina_label_on_ont_alignment	ONT	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax map-ont ref.fa r.fq\n
+two_platforms	ONT PACBIO	@RG\tID:a\tPL:ONT\n@RG\tID:b\tPL:ILLUMINA\n@RG\tID:c\tPL:PACBIO\n
+crlf	ONT	@RG\tID:a\tSM:s\tPL:ONT\r\n
+illumina	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem ref.fa r1.fq r2.fq\n
+short_read_minimap2	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax sr ref.fa r1.fq r2.fq\n
+sample_named_like_a_tool	-	@RG\tID:a\tSM:dorado\tPL:ILLUMINA\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem ref.fa dorado_R1.fq pbmm2/map-ont.fq\n
+platform_in_a_comment	-	@RG\tID:a\tSM:s\n@CO\tPL:ONT\n@CO\tminimap2 -ax map-ont\n
+no_read_group	-	@HD\tVN:1.6\n

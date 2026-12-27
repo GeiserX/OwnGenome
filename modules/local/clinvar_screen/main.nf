@@ -53,6 +53,12 @@
     The log counts the sample records whose REF differs from the reference
     (bcftools norm -c w warns REF_MISMATCH and keeps them as written).
 
+    <id>_clinvar_ledger.tsv says, for SNVs, indels and other variants, how many
+    records the VCF holds and how many the screen read or left out (another
+    FILTER, FILTER '.' beside PASS records, a contig ClinVar lacks, a REF that
+    is not the reference's), written by bin/filter-ledger. A type whose records
+    all have FILTER '.' while another has PASS ones is a WARNING in the log.
+
     CLINVAR_CDNA_CHECK, below, runs scripts/06's cDNA read check
     (og cdna check) on these hits: <id>_clinvar_cdna_check.tsv says for
     each hit whether its alt reads look like spliced cDNA, and names a hit at
@@ -91,6 +97,7 @@ process CLINVAR_SCREEN {
     tuple val(meta), path("*_pass.vcf.gz.tbi"),  emit: pass_vcf_index
     tuple val(meta), path("${meta.id}_clinvar_deep_intronic.tsv"), emit: deep_intronic
     tuple val(meta), path("${meta.id}_clinvar_conflicting.tsv"), emit: conflicting
+    tuple val(meta), path("${meta.id}_clinvar_ledger.tsv"), emit: ledger
     path "versions.yml",                         emit: versions
 
     when:
@@ -211,6 +218,10 @@ process CLINVAR_SCREEN {
     fi
     cat norm.log >&2
     REF_MISMATCH=\$(grep -c '^REF_MISMATCH' norm.log || true)
+    # Step 2a: the ledger (bin/filter-ledger on the task PATH), as scripts/06
+    bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\n' ${vcf} \\
+        | filter-ledger "\${FILTER}" sample_dropped.txt norm.log > ${meta.id}_clinvar_ledger.tsv
+    filter-ledger --notes ${meta.id}_clinvar_ledger.tsv ${vcf}
     bcftools index -t ${meta.id}_pass.vcf.gz
     if [ "\$(bcftools index -n ${meta.id}_pass.vcf.gz)" -eq 0 ]; then
         echo "ERROR: no records left after the '\${FILTER}' filter on the shared contigs" >&2
@@ -386,6 +397,7 @@ process CLINVAR_SCREEN {
     stub:
     """
     touch ${meta.id}_clinvar_hits.vcf ${meta.id}_clinvar_hits.tsv ${meta.id}_clinvar_deep_intronic.tsv ${meta.id}_clinvar_conflicting.tsv
+    touch ${meta.id}_clinvar_ledger.tsv
     touch ${meta.id}_pass.vcf.gz
     touch ${meta.id}_pass.vcf.gz.tbi
 

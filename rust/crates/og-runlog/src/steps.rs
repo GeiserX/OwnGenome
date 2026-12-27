@@ -30,6 +30,11 @@ pub struct Step {
     /// itself: `KEY`, a prefix `PREFIX*`, either with `@self` when only a
     /// table of its own reads it (empty when the file has no `reads` column).
     pub reads: Vec<String>,
+    /// The processes that write the step's result, each of which has a task
+    /// whenever the step ran: the other processes only prepare for it or add
+    /// to it, so their tasks alone do not make the step done (empty when no
+    /// one process is always there, or the file has no `producers` column).
+    pub producers: Vec<String>,
 }
 
 /// Why the catalogue could not be read.
@@ -98,6 +103,15 @@ pub fn read_steps(path: &Path) -> Result<Vec<Step>, StepsError> {
                 .map(str::to_owned)
                 .collect())
         };
+        let optional = |c: &str| -> Vec<String> {
+            row.get(c)
+                .copied()
+                .unwrap_or("")
+                .split(',')
+                .filter(|x| !x.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
         let hours = match col("hours")? {
             "" => None,
             v => Some(
@@ -115,14 +129,8 @@ pub fn read_steps(path: &Path) -> Result<Vec<Step>, StepsError> {
             hours,
             hours_from: col("hours_from")?.to_owned(),
             hours_low: row.get("hours_low").copied().unwrap_or("").to_owned(),
-            reads: row
-                .get("reads")
-                .copied()
-                .unwrap_or("")
-                .split(',')
-                .filter(|x| !x.is_empty())
-                .map(str::to_owned)
-                .collect(),
+            reads: optional("reads"),
+            producers: optional("producers"),
         });
     }
     Ok(out)
@@ -180,6 +188,11 @@ mod tests {
         assert_eq!(s02.upstream, ["01b"]);
         assert_eq!(s02.hours, Some(5.4));
         assert_eq!(s02.hours_from, "measured");
+        // Step 02 makes its BAM by one of several processes, so none is named.
+        assert!(s02.producers.is_empty());
+        let s32 = steps.iter().find(|s| s.step == "32").unwrap();
+        assert_eq!(s32.processes, ["PYPGX", "CYP2D6_DEPTH"]);
+        assert_eq!(s32.producers, ["PYPGX"]);
         let owners = process_steps(&steps);
         assert_eq!(owners["ALIGNMENT_PRECHECK"], "02");
         assert_eq!(owners["GVCF_PRECHECK"], "03");

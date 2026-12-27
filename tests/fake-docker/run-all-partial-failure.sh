@@ -325,6 +325,16 @@ if grep -qE '^NO_SUCH_TOOL(_|$)' <<<"$PROCS"; then fail "control: a made-up tool
 eval "$(sed -n '/^tool_of() {$/,/^}$/p' "${SCRIPTS}/run-all.sh")"
 [ "$(type -t tool_of)" = function ] || fail "tool_of was not found in run-all.sh"
 read -ra SEL <<<"${KNOWN//,/ }"
+# Check the actual producer list for every plan tool and the steps added to RUNS directly.
+declare -A PRODUCERS=()
+PGP_ROOT=$REPO_ROOT
+eval "$(sed -n '/^while .*do PRODUCERS\[/p; /^PRODUCERS\[/p' "${SCRIPTS}/run-all.sh")"
+mapfile -t planned < <(awk -F'\t' -v tools=" ${SEL[*]} " '!/^#/ && $3 != "" && index(tools, " " $3 " ") {print $1}' "${PGP_ROOT}/assets/steps.tsv")
+mapfile -t direct < <(sed -nE '/^[[:space:]]*#/!s/.*RUNS\+?=\(([0-9]+[a-z]?)\).*/\1/p' "${SCRIPTS}/run-all.sh")
+[ "${#planned[@]}" -eq "${#SEL[@]}" ] && [ "${#direct[@]}" -ge 3 ] || fail "could not identify every step run-all.sh can run"
+for step in "${planned[@]}" "${direct[@]}"; do
+  [ -n "${PRODUCERS[$step]:-}" ] || miss "run-all.sh puts step ${step} in RUNS without a producer"
+done
 n=0
 while IFS='|' read -r step tool recorded procs; do
   case "$step" in 16) tool=indexcov ;; 26) tool='prs' ;; 36) tool=pharmcat recorded=yes ;; esac   # 26 is computed inside the PRS run

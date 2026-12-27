@@ -2,6 +2,9 @@
 //! descriptor releases the lock, even if its owner is killed. Never unlink
 //! a lock file: waiters may already have its inode open.
 //!
+//! The ClinVar files have one lock for their readers and their writers
+//! ([`CLINVAR_LOCK`]).
+//!
 //! The scores installer also holds a flock on its annotations directory,
 //! which Bash shares through `og setup lock-scores`. Staging folders made
 //! with `create_cleanup_dir` are removed when SIGINT, SIGTERM or SIGHUP
@@ -196,13 +199,77 @@ pub(crate) fn scores_guard(dir: &Path, out: &mut dyn Write) -> io::Result<File> 
 pub(crate) fn directory_guard(dir: &Path, label: &Path, out: &mut dyn Write) -> io::Result<File> {
     on_signals()?;
     let file = File::open(dir)?;
-    lock_directory(&file, label, out, false)?;
+    lock_open(&file, label, "another installer", out, false)?;
     Ok(file)
 }
 
-fn lock_directory(
+/// The lock file in a genome folder's `clinvar/`. A run and step 06 hold it
+/// shared while they read ClinVar (`clinvar_read_lock` in
+/// scripts/lib/common.sh), and everything that replaces those files holds it
+/// exclusive. A second lock for the writers would protect no reader.
+pub const CLINVAR_LOCK: &str = ".refresh.lock";
+
+/// `og recheck --refresh-clinvar` holds [`CLINVAR_LOCK`] and then starts
+/// `setup.sh --refresh clinvar`, which needs the same lock. A second open of
+/// the file would wait for its own parent for ever, so recheck hands its
+/// descriptor over as stdin and sets this variable to `stdin`
+/// (`CLINVAR_LOCK_HANDED` in og-recheck).
+pub const CLINVAR_LOCK_HANDED: &str = "OWNGENOME_CLINVAR_LOCK";
+
+/// Hold the ClinVar files of `dir` (`GENOME_DIR/clinvar`) until the returned
+/// file is dropped: shared to read them, exclusive to replace them.
+pub(crate) fn clinvar_lock(dir: &Path, shared: bool, out: &mut dyn Write) -> io::Result<File> {
+    on_signals()?;
+    let path = dir.join(CLINVAR_LOCK);
+    if std::env::var_os(CLINVAR_LOCK_HANDED).is_some_and(|v| v == "stdin") {
+        return handed_clinvar_lock(io::stdin(), &path);
+    }
+    let file = File::options()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(&path)?;
+    let holder = if shared {
+        "a ClinVar refresh or install"
+    } else {
+        "a run or step 06 that reads ClinVar, or another installer"
+    };
+    lock_open(&file, &path, holder, out, shared)?;
+    Ok(file)
+}
+
+/// Take over the exclusive lock the parent already holds on `fd`. A copy of a
+/// descriptor shares its lock, so asking for it again is granted at once, and
+/// closing the copy leaves the parent's lock in place. Anything else is an
+/// error, never a wait: the parent waits for this process.
+fn handed_clinvar_lock(fd: impl AsFd, path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::MetadataExt;
+    let refuse = |why: &str| {
+        io::Error::other(format!(
+            "{CLINVAR_LOCK_HANDED} is set, but {why}. Only `og recheck --refresh-clinvar` sets it: unset it, then run this again"
+        ))
+    };
+    let file = File::from(fd.as_fd().try_clone_to_owned()?);
+    let (given, wanted) = (file.metadata()?, fs::metadata(path));
+    if !wanted.is_ok_and(|w| (w.dev(), w.ino()) == (given.dev(), given.ino())) {
+        return Err(refuse(&format!("stdin is not {}", path.display())));
+    }
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(file),
+        Err(Errno::WOULDBLOCK) => Err(refuse(&format!(
+            "stdin does not hold {}: another process does",
+            path.display()
+        ))),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Take the lock of an open file or folder. When someone else has it, say
+/// that this waits for `holder`, then wait.
+fn lock_open(
     fd: impl AsFd,
     label: &Path,
+    holder: &str,
     out: &mut dyn Write,
     shared: bool,
 ) -> io::Result<()> {
@@ -225,14 +292,9 @@ fn lock_directory(
     if locked {
         return Ok(());
     }
-    let holder = if label.file_name().is_some_and(|name| name == "roh_af") {
-        "process"
-    } else {
-        "installer"
-    };
     let _ = writeln!(
         out,
-        "  Waiting for {} (held by another {holder})...",
+        "  Waiting for {} (held by {holder})...",
         label.display()
     );
     let _ = out.flush();
@@ -251,9 +313,10 @@ pub fn scores_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write
         let _ = writeln!(err, "Usage: og setup lock-scores DIR <&FD");
         return 2;
     };
-    match lock_directory(
+    match lock_open(
         io::stdin(),
         &Path::new(dir).join(".setup-scores.lock"),
+        "another installer",
         out,
         false,
     ) {
@@ -272,10 +335,34 @@ pub fn roh_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -
         let _ = writeln!(err, "Usage: og setup lock-roh DIR <&FD");
         return 2;
     };
-    match lock_directory(io::stdin(), Path::new(dir), out, true) {
+    match lock_open(io::stdin(), Path::new(dir), "another process", out, true) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(err, "ERROR: cannot lock the ROH panel directory {dir}: {e}");
+            1
+        }
+    }
+}
+
+/// Hold a shared lock on the already-open [`CLINVAR_LOCK`] of DIR, for a
+/// shell with no `flock(1)` (macOS). The shell keeps its descriptor, and the
+/// lock with it, until it ends.
+pub fn clinvar_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let [dir] = args else {
+        let _ = writeln!(err, "Usage: og setup lock-clinvar DIR <&FD");
+        return 2;
+    };
+    let path = Path::new(dir).join(CLINVAR_LOCK);
+    match lock_open(
+        io::stdin(),
+        &path,
+        "a ClinVar refresh or install",
+        out,
+        true,
+    ) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: cannot lock {}: {e}", path.display());
             1
         }
     }
@@ -847,6 +934,71 @@ mod tests {
         let (out, waited) = waiter.join().unwrap();
         assert!(out.contains("  Waiting for "), "no wait line: {out:?}");
         assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The lock a run takes with `flock -s` on `clinvar/.refresh.lock`.
+    fn clinvar_reader(dir: &Path) -> File {
+        let reader = File::options()
+            .append(true)
+            .create(true)
+            .open(dir.join(CLINVAR_LOCK))
+            .unwrap();
+        reader.lock_shared().unwrap();
+        reader
+    }
+
+    #[test]
+    fn a_clinvar_writer_waits_for_a_run_that_reads_it() {
+        let d = tmp("clinvar-writer");
+        let reader = clinvar_reader(&d);
+        // Another reader comes in beside the first one.
+        drop(clinvar_lock(&d, true, &mut std::io::sink()).unwrap());
+        let (dd, (tx, rx)) = (d.clone(), std::sync::mpsc::channel());
+        let (done, finished) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let mut out = WaitSignal(Vec::new(), Some(tx));
+            let held = clinvar_lock(&dd, false, &mut out).unwrap();
+            done.send(()).unwrap();
+            drop(held);
+            String::from_utf8(out.0).unwrap()
+        });
+        rx.recv_timeout(Duration::from_secs(60))
+            .expect("the writer took the lock a run holds");
+        assert!(finished.try_recv().is_err(), "the writer did not wait");
+        drop(reader);
+        finished
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the writer never got the lock the run let go");
+        let out = writer.join().unwrap();
+        assert!(
+            out.contains("clinvar-writer") && out.contains("a run or step 06"),
+            "{out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_handed_clinvar_lock_is_taken_over_and_stays_with_the_parent() {
+        let d = tmp("clinvar-handed");
+        let path = d.join(CLINVAR_LOCK);
+        let parent = File::options()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(&path)
+            .unwrap();
+        parent.lock().unwrap();
+        drop(handed_clinvar_lock(&parent, &path).unwrap());
+        assert!(!can_lock(&path), "the child's end let the parent's lock go");
+
+        // Another file, and the right file opened anew, are not that lock.
+        let other = File::create(d.join("other")).unwrap();
+        let e = handed_clinvar_lock(&other, &path).unwrap_err().to_string();
+        assert!(e.contains("stdin is not"), "{e}");
+        let anew = File::open(&path).unwrap();
+        let e = handed_clinvar_lock(&anew, &path).unwrap_err().to_string();
+        assert!(e.contains("another process does"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

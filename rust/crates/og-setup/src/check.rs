@@ -1336,28 +1336,29 @@ impl Check {
         }
     }
 
-    /// check_vcf_ref_bases: the REF bases of the VCF's first 1000 records
-    /// against REF_FASTA (bcftools norm -c x); true when it failed the VCF
-    /// as not GRCh38.
-    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) -> bool {
+    /// check_vcf_ref_bases: the REF bases of the VCF's records against
+    /// REF_FASTA, by the ref-anchors check VCF_PRECHECK runs
+    /// (scripts/lib/input-validation.sh, mounted read-only); true when it
+    /// failed the VCF as not GRCh38. CLAIMS_GRCH38: the header gives
+    /// GRCh38's chr1 length.
+    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str, claims_grch38: bool) -> bool {
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
-        let script = r#"set -e
-    bcftools view -h "$1" > /tmp/in.vcf
-    bcftools view -H "$1" | head -n 1000 >> /tmp/in.vcf
-    bcftools norm -c x -f "$2" -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null
-    echo "$(grep -vc '^#' /tmp/in.vcf) $(grep -vc '^#' /tmp/kept.vcf)""#;
+        let lib = self.root.join("scripts/lib/input-validation.sh");
+        let mount = format!("{}:/pgp/input-validation.sh:ro", lib.display());
         let (rc, out) = self.run_in(&[
+            "-v",
+            &mount,
             img,
-            "sh",
-            "-c",
-            script,
-            "check-vcf-ref",
+            "bash",
+            "/pgp/input-validation.sh",
+            "ref-anchors",
             &v,
             &self.ref_fasta_c,
+            &format!("{}.fai", self.ref_fasta_c),
         ]);
         let counts = if rc == 0 { out } else { String::new() };
-        let (n, kept) = vcf_counts(&counts);
-        r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref())
+        let (n, bad) = vcf_counts(&counts);
+        r.vcf_ref_bases_verdict(n.as_deref(), bad.as_deref(), claims_grch38)
     }
 
     /// The whole check; its exit status.
@@ -1874,35 +1875,51 @@ fn vcf_counts(counts: &str) -> (Option<String>, Option<String>) {
 }
 
 impl Report<'_> {
-    /// The verdict of check_vcf_ref_bases from N records read and KEPT
-    /// records whose REF matched; true when it failed the VCF as not GRCh38.
-    pub fn vcf_ref_bases_verdict(&mut self, n: Option<&str>, kept: Option<&str>) -> bool {
-        let (Some(n), Some(kept)) = (n.filter(|x| digits(x)), kept.filter(|x| digits(x))) else {
+    /// The verdict of check_vcf_ref_bases from N records compared and BAD
+    /// records whose REF differs; true when it failed the VCF as not GRCh38.
+    /// The line is VCF_PRECHECK's (modules/local/vcf_precheck/main.nf): more
+    /// than 5%, and at least three records when the header claims GRCh38.
+    pub fn vcf_ref_bases_verdict(
+        &mut self,
+        n: Option<&str>,
+        bad: Option<&str>,
+        claims_grch38: bool,
+    ) -> bool {
+        let (Some(n), Some(bad)) = (n.filter(|x| digits(x)), bad.filter(|x| digits(x))) else {
             self.warn("Could not compare the VCF's REF bases with the reference (bcftools norm failed). Check the build yourself:");
             self.say("       docs/vendor-guide.md, Genome Build.");
             return false;
         };
         let n: i64 = n.parse().unwrap_or(0);
-        let kept: i64 = kept.parse().unwrap_or(0);
+        let bad: i64 = bad.parse().unwrap_or(0);
         if n == 0 {
-            self.info("VCF has no records to compare with the reference");
+            let none = "VCF has no record that could tell GRCh38 from GRCh37, so its REF bases were not compared";
+            self.warn(&if claims_grch38 {
+                format!("{none}: only its header says that it is on GRCh38")
+            } else {
+                format!("{none}: nothing in the file shows its build")
+            });
             return false;
         }
-        let bad = n - kept;
-        if bad == 0 {
-            self.pass(&format!(
-                "VCF REF bases match the reference in all of the first {n} records"
-            ));
-        } else if bad * 20 > n {
+        let least = if claims_grch38 { 3 } else { 1 };
+        if bad >= least && bad * 20 > n {
             self.fail(&format!(
-                "VCF REF bases differ from the reference in {bad} of the first {n} records: the VCF is not on GRCh38"
+                "VCF REF bases differ from the reference in {bad} of {n} compared records: the VCF is not on GRCh38"
             ));
             self.say("       The pipeline needs GRCh38, and every position would be read on the wrong build. Get a GRCh38");
             self.say("       VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
             return true;
+        } else if n < 20 {
+            self.warn(&format!(
+                "VCF REF bases differ from the reference in {bad} of {n} compared records: too few to show the build"
+            ));
+        } else if bad == 0 {
+            self.pass(&format!(
+                "VCF REF bases match the reference in all {n} compared records"
+            ));
         } else {
             self.warn(&format!(
-                "VCF REF bases differ from the reference in {bad} of the first {n} records"
+                "VCF REF bases differ from the reference in {bad} of {n} compared records"
             ));
         }
         false
@@ -3130,8 +3147,9 @@ impl Check {
             }
         }
 
-        // Genome build from the header: chr1's ##contig length. When the
-        // header cannot tell, compare the REF bases of the first records.
+        // Genome build from the header: chr1's ##contig length. That is the
+        // file's own claim, so the REF bases are compared with the reference
+        // too, unless the header already says GRCh37.
         if has_vcf && let Some(h) = &vcf_header {
             let hl = lines(h);
             let chr1 = hl
@@ -3144,6 +3162,7 @@ impl Check {
             }
             if chr1 == "248956422" {
                 r.pass("VCF genome build: GRCh38");
+                vcf_wrong_build = self.check_vcf_ref_bases(r, &bcftools, true);
             } else if chr1 == "249250621" {
                 r.fail("VCF genome build: GRCh37/hg19 — not compatible with this pipeline");
                 vcf_wrong_build = true;
@@ -3157,7 +3176,7 @@ impl Check {
                         "VCF header has no ##contig lines, so it does not show the genome build",
                     );
                 }
-                vcf_wrong_build = self.check_vcf_ref_bases(r, &bcftools);
+                vcf_wrong_build = self.check_vcf_ref_bases(r, &bcftools, false);
             }
 
             // One sample per run: a joint-called VCF holds one column per person.
@@ -3196,6 +3215,10 @@ impl Check {
                 r.say("       calls that later steps read. Split it with -s <name> alone, without -a -c 1, so they stay.");
             } else if n == 1 {
                 r.pass(&format!("VCF holds one sample ({samples})"));
+            } else if hl.iter().any(|l| l.starts_with("#CHROM")) {
+                r.fail("VCF holds no sample: its #CHROM line names nobody after FORMAT");
+                r.say("       A sites-only file lists variants without genotypes, so no step can say what this person");
+                r.say("       carries. Use the VCF that has the person's genotype column, or start from the BAM or FASTQ.");
             }
         }
 

@@ -55,12 +55,13 @@ BLOCK="${WORK}/capture-block.sh"
 # the capture block does not set.
 awk '/^if \[ -n "\$\{CAPTURE_BED:-\}" \]; then$/ { on = 1 } on { print } on && /^fi$/ { exit }' "$SCRIPT" > "$BLOCK"
 grep -q 'merge-bed' "$BLOCK" || fail "step 16b does not merge the capture BED"
-# step16b BED: the capture block in a genome folder; prints BY_FLAG.
+# step16b BED: the capture block in a genome folder; prints BY_FLAG. The build
+# check it calls first (og_setup) has its own test: test_capture_bed_grch38.sh.
 step16b() {
   local g="${WORK}/genome"
   mkdir -p "${g}/s1/mosdepth"
   GENOME_DIR=$g PGP_ROOT=$ROOT SAMPLE=s1 OUTPUT_DIR="${g}/s1/mosdepth" CAPTURE_BED=$1 \
-    bash -c 'set -euo pipefail; . "$1"; echo "BY_FLAG=$BY_FLAG"' _ "$BLOCK"
+    bash -c 'set -euo pipefail; og_setup() { :; }; . "$1"; echo "BY_FLAG=$BY_FLAG"' _ "$BLOCK"
 }
 out=$(step16b "${WORK}/kit.bed")
 by=$(sed -n 's/^BY_FLAG=//p' <<< "$out")

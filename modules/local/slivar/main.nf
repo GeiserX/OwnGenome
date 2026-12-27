@@ -50,6 +50,11 @@ process SLIVAR_PRIORITIZE {
     script:
     def has_constraint = gnomad_constraint ? true : false
     """
+    # --- Every tier reads PASS records only: with none, all would come out empty ---
+    # VCF_PRECHECK gives an accepted unfiltered VCF as a copy whose FILTER '.' says PASS.
+    bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\n' ${vcf} | filter-ledger PASS > filter_ledger.tsv
+    filter-ledger --need-pass filter_ledger.tsv ${vcf}
+
     # --- Generate PED file for single sample (SLIVAR reads it) ---
     SAMPLE_NAME=\$(bcftools query -l ${vcf} | awk 'NR == 1')
     echo -e "\${SAMPLE_NAME}\\t\${SAMPLE_NAME}\\t0\\t0\\t0\\t-9" > ${meta.id}.ped

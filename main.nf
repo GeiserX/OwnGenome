@@ -285,15 +285,15 @@ workflow {
         // DeepVariant would stop hours later with its own message. One
         // contig in common is enough (a kit BED may list alt contigs the
         // reference leaves out). A bgzipped BED is read as it is. Names
-        // do not tell the build: a GRCh37 BED with chr names passes this
-        // check, and renaming never moves its coordinates to GRCh38.
+        // do not tell the build, and renaming never moves a GRCh37 BED's
+        // coordinates to GRCh38: og reads the coordinates, below.
         def capture = file(params.capture_bed, checkIfExists: true)
+        def bed_text = capture.name.endsWith('.gz')
+            ? new java.util.zip.GZIPInputStream(capture.newInputStream()).getText('UTF-8')
+            : capture.text
         def ref_fai = file("${params.reference}.fai")
         if (ref_fai.exists()) {
             def ref_contigs = ref_fai.readLines().collect { l -> l.split('\t')[0] }.toSet()
-            def bed_text = capture.name.endsWith('.gz')
-                ? new java.util.zip.GZIPInputStream(capture.newInputStream()).getText('UTF-8')
-                : capture.text
             def bed_contigs = bed_text.readLines()
                 .findAll { l -> l.trim() && !l.startsWith('#') && !l.startsWith('track') && !l.startsWith('browser') }
                 .collect { l -> l.split('\t')[0] }
@@ -307,6 +307,24 @@ workflow {
                       "GRCh38 BED or convert it with UCSC liftOver (docs/wes-guide.md)."
             }
         }
+        // As steps 03 and 16b: a row past the end of its GRCh38 chromosome,
+        // or targets that miss the coding exons, stop the run. The text goes
+        // through stdin, so a BED in a bucket is checked too. og stops at a
+        // malformed row and leaves the rest unread: that write error is not
+        // the one to report.
+        def bed_check = [(System.getenv('OG') ?: "${projectDir}/bin/og").toString(), 'setup', 'capture-bed', '-',
+            "${projectDir}/assets/callability_exons.tsv".toString(), params.capture_bed.toString()].execute()
+        def bed_said = new StringBuffer()
+        def bed_refused = new StringBuffer()
+        bed_check.consumeProcessOutput(bed_said, bed_refused)
+        try {
+            bed_check.outputStream.withStream { s -> s.write(bed_text.getBytes('UTF-8')) }
+        } catch (IOException ignored) { }
+        bed_check.waitForProcessOutput()
+        if (bed_check.exitValue() != 0) {
+            error(bed_refused.toString().trim().replaceFirst(/^ERROR: /, '') ?: "og setup capture-bed failed with exit ${bed_check.exitValue()} and no message")
+        }
+        log.info bed_said.toString().trim()
         def dropped = exome_dropped(tools_list)
         if (dropped) {
             log.warn "--model_type WES: not run: exome: ${dropped.join(', ')}. These steps read depth along " +
@@ -884,8 +902,8 @@ workflow {
     //   - a gVCF (or a file named like one) with pharmcat selected: PharmCAT
     //     refuses it.
     // A file not on GRCh38 stops in VCF_PRECHECK too: by its ##contig lengths,
-    // or, when the header gives none, by the REF bases of its first records,
-    // compared with --reference.
+    // and, whatever the header says, by its REF bases, compared with
+    // --reference. So does a file with no sample column.
     // A VCF with no PASS records can use a PASS working copy with
     // --allow_unfiltered. By default, an all-dot chip-to-vcf export gets a
     // PASS copy for clinical filter and slivar only.
@@ -897,6 +915,10 @@ workflow {
             [meta.id, status, counts, gvcf]
         })
         .map { id, meta, vcf, idx, status, counts, gvcf ->
+            if (counts.contains('build not proven')) {
+                log.warn "Sample '${id}': nothing proves that ${vcf.name} is on GRCh38 (${counts}). On another " +
+                         "build every result would be wrong. Check it: docs/vendor-guide.md, Genome Build."
+            }
             if (gvcf == 'blocks' && tools_list.contains('pharmcat')) {
                 error "Sample '${id}': ${vcf.name} is a gVCF (it has reference blocks: ALT <*>, <NON_REF> or '.' " +
                       "with INFO/END, ALT <*> or <NON_REF> with FORMAT/LEN, or a ##GVCFBlock header line), and " +
@@ -918,7 +940,14 @@ workflow {
         }
 
     ch_pgx_vcf = ch_vcf_checked.pass
-        .map { id, meta, vcf, idx, status, counts -> [meta, vcf, idx] }
+        .map { id, meta, vcf, idx, status, counts ->
+            if (counts.contains('half-filtered')) {
+                log.warn "Sample '${id}': ${vcf.name} is only partly filtered (${counts}). The steps read PASS " +
+                         "records only, so their results say nothing about the records of that type. Run your " +
+                         "caller's filter on them too, then run this again."
+            }
+            [meta, vcf, idx]
+        }
         .mix(
             ch_vcf_checked.unfiltered
                 .map { id, meta, vcf, idx, status, counts -> [id, meta, vcf.name, counts] }

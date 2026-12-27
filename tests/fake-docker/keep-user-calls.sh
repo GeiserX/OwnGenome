@@ -124,11 +124,16 @@ for s in 02 03; do
   n=0; for f in "${files[@]}"; do ! has "$f" 'run 2' && ! has "$f" 'run=2' || n=$((n + 1)); done
   if [ "$RC" = 0 ] && [ "$n" = "${#files[@]}" ]; then good "${s}: a rerun replaces its own files"; else wrong "${s}: a rerun of its own files: exit ${RC}, ${n} new"; fi
   if [ "$(cksum < "${CASE_WORK}/hard-${s}.gz")" = "$was" ]; then good "${s}: a hard link keeps the earlier output"; else wrong "${s}: the rerun wrote into a hard link"; fi
-  # Killed after the first rename: mv stops the run, so the first new file stands beside the older ones.
+  # Killed after the first rename, so the first new file stands beside the older ones. The rename (mv, or og setup
+  # take-name) stops the run.
   mkdir -p "${CASE_WORK}/killbin"
-  # shellcheck disable=SC2016 # the planted mv expands its own "$@", "$*" and $PPID
-  printf '#!/usr/bin/env bash\n%s "$@" || exit\ncase "$*" in *s1*.bam|*s1.g.vcf.gz) kill -9 "$PPID" ;; esac\n' "$(command -v mv)" > "${CASE_WORK}/killbin/mv"; chmod +x "${CASE_WORK}/killbin/mv"
-  run_rc "${s}-killed" env FAKE_TAG=3 PATH="${CASE_WORK}/killbin:${PATH}" "${cmd[@]}"
+  cat > "${CASE_WORK}/killbin/og" <<'KILL'
+#!/usr/bin/env bash
+if [ "${0##*/}" = mv ]; then /bin/mv "$@" || exit; else "${REAL_OG:?}" "$@" || exit; fi
+case "${0##*/} $*" in "mv "*s1*.bam | "mv "*s1.g.vcf.gz | "og setup take-name "*s1*.bam | "og setup take-name "*s1.g.vcf.gz) kill -9 "$PPID" ;; esac
+KILL
+  cp "${CASE_WORK}/killbin/og" "${CASE_WORK}/killbin/mv"; chmod +x "${CASE_WORK}/killbin/og" "${CASE_WORK}/killbin/mv"
+  run_rc "${s}-killed" env FAKE_TAG=3 REAL_OG="${OG:-${REPO_ROOT}/bin/og}" OG="${CASE_WORK}/killbin/og" PATH="${CASE_WORK}/killbin:${PATH}" "${cmd[@]}"
   [ "$RC" != 0 ] || wrong "${s}: the run was not killed"
   run_rc "${s}-after-kill" env FAKE_TAG=4 "${cmd[@]}"
   if [ "$RC" = 0 ] && { has "${files[0]}" 'run 4' || has "${files[0]}" 'run=4'; }; then good "${s}: a rerun after a kill between two renames"; else wrong "${s}: after a kill: exit ${RC}; $(tail -n 2 "${CASE_WORK}/${s}-after-kill.out")"; fi

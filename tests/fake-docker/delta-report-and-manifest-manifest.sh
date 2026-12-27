@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bin/write_manifest.sh's ancestry_panel and hla_database rows.
+# bin/write_manifest.sh's ancestry_panel and hla_database rows, and the digests
+# of the gene tables that ship with the checkout.
 #   ancestry_panel: "not installed (setup.sh --ancestry-panel)" without the
 #     panel, "<name> (installed)" with the panel and its sites list,
 #     "not used" with ANCESTRY_PANEL=none;
@@ -26,6 +27,12 @@ want() {  # want KEY TEXT WHY
   got=$(row "$1")
   [ "$got" = "$2" ] || fail "$3: ${1} reads '${got}', expected '${2}'"
 }
+
+# the shipped tables: og recheck compares these digests with a newer checkout's
+manifest tables
+for t in acmg_sf carrier_genes; do
+  want "${t}_table" "$(sha256sum "${REPO_ROOT}/assets/${t}.tsv" | cut -d' ' -f1)" "assets/${t}.tsv"
+done
 
 # ancestry_panel
 manifest no-panel
