@@ -29,6 +29,7 @@ const PLANNED: &[&str] = &[
     "setup revel",
     "sv survivor-prep",
     "sv consensus-check",
+    "sv pangenie-biallelic",
     "archaic compare",
     "archaic genomes",
     "ancestry-fine freqs",

@@ -16,6 +16,7 @@
 
 pub mod add_callers;
 pub mod consensus_check;
+pub mod pangenie_biallelic;
 pub mod postfilter;
 pub mod survivor_prep;
 

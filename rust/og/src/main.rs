@@ -84,6 +84,7 @@ Pipeline helpers (the steps run these):
   og sv postfilter [args]
   og sv survivor-prep [args]
   og sv consensus-check [args]
+  og sv pangenie-biallelic [args]
   og pgx cpic-report|step36-outside [args]
   og pgx refblock-fill|mito-merge [args]
   og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check|pypgx-depth [args]
@@ -521,6 +522,7 @@ fn main() -> ExitCode {
             Some("postfilter") => ExitCode::from(og_steps::sv::postfilter::cli(&rest[1..])),
             Some("survivor-prep") => io(og_steps::sv::survivor_prep::cli, &rest[1..]),
             Some("consensus-check") => io(og_steps::sv::consensus_check::cli, &rest[1..]),
+            Some("pangenie-biallelic") => io(og_steps::sv::pangenie_biallelic::cli, &rest[1..]),
             Some(other) => usage_error(&format!("unknown sv tool '{other}'")),
             None => usage_error("the following arguments are required: sv tool"),
         },

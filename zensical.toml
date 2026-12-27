@@ -52,6 +52,7 @@ nav = [
       { "Structural and copy number variants" = [
           { "Step 4: Structural Variant Calling (Manta)" = "04-structural-variants.md" },
           { "Step 4b: GRIDSS Structural Variant Calling" = "04b-gridss.md" },
+          { "Step 4d: PanGenie Structural Variant Genotyping" = "04d-pangenie.md" },
           { "Step 5: Structural Variant Annotation (AnnotSV)" = "05-annotsv.md" },
           { "Step 15: SV Quality Annotation with duphold" = "15-duphold.md" },
           { "Step 18: Depth-Based CNV Calling with CNVpytor" = "18-cnvpytor.md" },
