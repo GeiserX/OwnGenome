@@ -165,6 +165,16 @@ download() {
   echo "PASS $scenario"
 }
 trap 'cat "$T/log" >&2' ERR
+# A download at the floor rate ends inside the cap, the cap inside prs-1's
+# timeout, and that inside the time prs-3 waits. The panel is 7,434,464,202 bytes.
+value() { sed -nE "s/$1/\\1/p" "$2"; }
+cap=$(value '.*PANEL_DOWNLOAD_MAX_SECONDS:-([0-9]+).*' "$script")
+reserve=$(value '.*PANEL_DOWNLOAD_RESERVE_SECONDS:-([0-9]+).*' "$script")
+floor=$(value '.*PANEL_MIN_RATE_BPS:-([0-9]+).*' "$script")
+wait_min=$(value '^deadline=.* ([0-9]+) \* 60 .*' "$script")
+outer=$(value '.*timeout -k 30 ([0-9]+) bash .*' "$(dirname "$script")/prs-1-agreement.sh")
+(( (cap - reserve) * floor >= 7434464202 && outer >= cap + 30 && wait_min * 60 >= outer + 30 ))
+echo "PASS the floor rate ends inside the cap"
 download recover
 [[ $(grep -cx head "$T/calls") == 12 && $(grep -cx md5 "$T/calls") == 2 ]]
 for i in 0 1 2 3 4 8; do [[ $(grep -cx "$i-$i" "$T/calls") == 2 ]]; done
