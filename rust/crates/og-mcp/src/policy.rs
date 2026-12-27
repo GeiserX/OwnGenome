@@ -608,6 +608,7 @@ pub(crate) mod tests {
             detail: None,
             evidence: Vec::new(),
             caveat: Vec::new(),
+            finding_caveats: Vec::new(),
             plan: &[],
             viewer: None,
             close_with_act: false,

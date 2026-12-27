@@ -5,7 +5,7 @@ use super::assets::carrier_genes;
 use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, opt_int,
 };
-use super::genes::{self, OneCopy, one_copy, symbol};
+use super::genes::{self, CarrierEligibility, OneCopy, symbol};
 use super::model::obj;
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
@@ -309,9 +309,14 @@ impl Carrier {
             let gt = text::gt_of(r).to_owned();
             let key = row.key();
             let symbols: Vec<&str> = row.gene.split(',').collect();
-            let matters = |g: &str| match genes.get(g) {
-                Some(x) => OneCopy::of_row(g, &x.inheritance, x.dominant.as_deref()),
-                None => one_copy(g),
+            let matters = |g: &str| -> Option<OneCopy> {
+                match genes.get(g) {
+                    Some(x) => {
+                        CarrierEligibility::of_row(g, &x.inheritance, x.dominant.as_deref(), None)
+                            .one_copy()
+                    }
+                    None => CarrierEligibility::of_gene(g, None).one_copy(),
+                }
             };
             for g in symbols.iter().copied() {
                 let Some(x) = genes.get(g) else { continue };
@@ -567,9 +572,17 @@ impl Carrier {
 /// A gene the list marks X-linked dominant, by its inheritance or its
 /// dominant column: one changed copy can cause the condition in a female.
 fn x_dominant_gene(item: &IndexMap<String, Value>) -> bool {
-    ["inheritance", "dominant"]
-        .iter()
-        .any(|k| matches!(item.get(*k), Some(Value::Str(v)) if v == "XLD"))
+    let s = |k: &str| match item.get(k) {
+        Some(Value::Str(v)) => Some(v.as_str()),
+        _ => None,
+    };
+    CarrierEligibility::of_row(
+        s("gene").unwrap_or(""),
+        s("inheritance").unwrap_or(""),
+        s("dominant"),
+        None,
+    )
+    .is_x_dominant()
 }
 
 #[cfg(test)]

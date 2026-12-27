@@ -8,7 +8,7 @@ use super::clinvar::{
     CdnaKey, Floor, Hit, HitsVcf, VarKey, cdna_checks, check_word, names_dominant_condition,
     not_in_table, opt_int,
 };
-use super::genes::{self, OneCopy};
+use super::genes::{self, CarrierEligibility, OneCopy};
 use super::model::opt_s;
 use super::text::{self, cell, digits, stripped};
 use indexmap::IndexMap;
@@ -34,7 +34,8 @@ pub fn is_pathogenic_class(class: &str) -> bool {
 /// recessive in the panel ([`is_recessive`]), and one changed copy of it has
 /// no other reading ([`genes::recessive_only`]), whatever the panel says.
 pub fn is_recessive_only(gene: &str, variant: &str, inheritance: &str) -> bool {
-    is_recessive(variant, inheritance) && genes::recessive_only(gene)
+    is_recessive(variant, inheritance)
+        && CarrierEligibility::of_gene_field(gene, None).is_unaffected_ar_carrier()
 }
 
 /// Why one heterozygous P/LP variant of a CPSR row is not read as carrier

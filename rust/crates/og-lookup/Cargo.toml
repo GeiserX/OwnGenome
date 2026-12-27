@@ -14,6 +14,7 @@ og-facts.workspace = true
 og-io.workspace = true
 og-summary.workspace = true
 pycompat.workspace = true
+og-caveat.workspace = true
 
 [lints]
 workspace = true

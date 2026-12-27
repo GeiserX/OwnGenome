@@ -59,7 +59,7 @@ committed_hash() {
     HEAD:assets/callability_exons.tsv HEAD:assets/chip_genes.tsv \
     HEAD:assets/cpsr_acmg_primary.txt HEAD:assets/ownhealth/sensitive_genes.tsv \
     HEAD:assets/ownhealth/grch38_refget.tsv \
-    HEAD:assets/clingen_region_dosage.tsv HEAD:bin/cn_loci.tsv) || return 1
+    HEAD:assets/clingen_region_dosage.tsv HEAD:assets/caveats.tsv HEAD:assets/caveat_surfaces.tsv HEAD:bin/cn_loci.tsv) || return 1
   printf '%s\n' "$(g rev-parse HEAD:rust)" "$assets" | g hash-object --stdin
 }
 h0=$(bash "$OG" tree-hash)

@@ -141,7 +141,7 @@ pub fn unchecked(s: &Summary) -> Option<String> {
                     State::Missing => "not run".to_owned(),
                     State::Failed => "failed".to_owned(),
                     State::Unreadable => "unreadable".to_owned(),
-                    _ => raw_state(s, k),
+                    State::Ok | State::Stale | State::Other => raw_state(s, k),
                 };
                 format!("step {step} {word}")
             })

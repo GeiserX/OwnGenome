@@ -402,18 +402,21 @@ impl<'a> Screen<'a> {
         // exome, so an exon table from an earlier run shows nothing of this one.
         let old_exons = has_older(summary, "callability", "_callability_exons.bed.gz");
         let call = section(summary, "callability").filter(|_| !old_exons);
-        let unusable = match super::state(summary, "callability") {
-            _ if old_exons => Some(("other", OLD_EXONS)),
-            super::State::Stale => Some((
-                "not_run",
-                "the result of gene callability (step 16b) is from an earlier run",
-            )),
-            super::State::Failed => Some(("not_run", "gene callability (step 16b) failed")),
-            super::State::Ok if call.is_none() => Some((
-                "other",
-                "the result of gene callability (step 16b) is empty",
-            )),
-            super::State::Ok | super::State::Missing | super::State::Unreadable => None,
+        let unusable = if old_exons {
+            Some(("other", OLD_EXONS))
+        } else {
+            match super::state(summary, "callability") {
+                super::State::Stale => Some((
+                    "not_run",
+                    "the result of gene callability (step 16b) is from an earlier run",
+                )),
+                super::State::Failed => Some(("not_run", "gene callability (step 16b) failed")),
+                super::State::Ok if call.is_none() => Some((
+                    "other",
+                    "the result of gene callability (step 16b) is empty",
+                )),
+                super::State::Ok | super::State::Missing | super::State::Unreadable => None,
+            }
         };
         let panel = call.and_then(|c| get(c, &[CLINICAL_PANEL]));
         let mut unread: BTreeMap<String, &Value> = BTreeMap::new();

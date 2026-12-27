@@ -732,6 +732,8 @@ pub(crate) struct Finding {
     /// A confident CPSR P/LP call whose row names no condition: the text
     /// before the note on the missing condition.
     unnamed_plp: Option<String>,
+    /// Finding-specific caveats computed via `og-caveat` for this result.
+    extra_caveats: Vec<String>,
 }
 
 /// A ClinVar P/LP record of one allele: its class and the condition the
@@ -794,6 +796,7 @@ impl Finding {
             plan: None,
             clinvar_plp: None,
             unnamed_plp: None,
+            extra_caveats: Vec::new(),
         }
     }
 
@@ -900,6 +903,31 @@ impl Finding {
         self
     }
 
+    fn caveats(mut self, caveats: Vec<String>) -> Self {
+        for c in caveats {
+            let c = plain(&c);
+            if !c.is_empty() && !self.extra_caveats.contains(&c) {
+                self.extra_caveats.push(c);
+            }
+        }
+        self
+    }
+
+    fn merged_caveats(&self, cards: &[Obj]) -> Vec<String> {
+        let mut out: Vec<String> = cards
+            .iter()
+            .find(|c| c.get("id").is_some_and(|v| str_val(v) == self.card))
+            .and_then(|c| c.get("caveat"))
+            .map(|v| list(v).iter().map(text).collect())
+            .unwrap_or_default();
+        for extra in &self.extra_caveats {
+            if !out.iter().any(|existing| existing == extra) {
+                out.push(extra.clone());
+            }
+        }
+        out
+    }
+
     fn evidence(mut self, label: &str, value: &Value) -> Self {
         if !matches!(value, Value::Null) && !matches!(str_val(value), ".") && value != &s("") {
             self.evidence
@@ -941,7 +969,7 @@ impl Finding {
             ("af", self.af.clone()),
             ("section", int(self.level.section())),
             ("steps", card_list("steps")),
-            ("caveat", card_list("caveat")),
+            ("caveat", strings(self.merged_caveats(cards))),
             ("anchor", s(self.card)),
             ("plan", strings(self.steps())),
             ("level_words", s(self.level.words())),
@@ -1219,6 +1247,11 @@ fn merge_secondary(winner: &mut Finding, mut other: Finding) {
             _ => true,
         });
     winner.close_with_act |= other.close_with_act;
+    for extra in other.extra_caveats {
+        if !winner.extra_caveats.contains(&extra) {
+            winner.extra_caveats.push(extra);
+        }
+    }
     for gene in str_val(&winner.gene)
         .split(',')
         .chain(str_val(&other.gene).split(','))
@@ -2058,6 +2091,8 @@ pub struct FindingView {
     /// `(label, value)` pairs.
     pub evidence: Vec<(String, String)>,
     pub caveat: Vec<String>,
+    /// Finding-specific caveats (subset of `caveat`, excluding shared card caveats).
+    pub finding_caveats: Vec<String>,
     pub plan: &'static [&'static str],
     /// The locus the reads viewer opens.
     pub viewer: Option<String>,
@@ -2126,12 +2161,7 @@ fn finding_cards(summary: &Summary) -> Vec<Obj> {
 }
 
 fn finding_view(f: &Finding, cards: &[Obj]) -> FindingView {
-    let caveat = cards
-        .iter()
-        .find(|c| c.get("id").is_some_and(|v| str_val(v) == f.card))
-        .and_then(|c| c.get("caveat"))
-        .map(|v| list(v).iter().map(text).collect())
-        .unwrap_or_default();
+    let caveat = f.merged_caveats(cards);
     let gene = match &f.gene {
         Value::Null => None,
         v => Some(text(v)).filter(|g| !g.is_empty()),
@@ -2160,6 +2190,7 @@ fn finding_view(f: &Finding, cards: &[Obj]) -> FindingView {
         detail: f.detail.clone(),
         evidence,
         caveat,
+        finding_caveats: f.extra_caveats.clone(),
         viewer: f.viewer.clone(),
         close_with_act: f.close_with_act,
         variant_key: match &f.key {

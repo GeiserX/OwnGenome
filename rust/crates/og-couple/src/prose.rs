@@ -5,7 +5,7 @@ use crate::cn::SharedCn;
 use crate::findings::{Cdna, DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
-use og_summary::collect::genes::OneCopy;
+use og_summary::collect::genes::{CarrierEligibility, OneCopy};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
@@ -264,9 +264,15 @@ fn panel_condition(g: &Gene, f: &Finding) -> bool {
 /// Why one changed copy of an autosomal gene can matter for the person who
 /// has it, by the gene's row of the list; an X-linked gene has its own lines.
 fn one_copy(g: &Gene) -> Option<OneCopy> {
-    let dominant = (g.dominant == Dominant::Autosomal).then_some("AD");
+    let dominant = match g.dominant {
+        Dominant::Autosomal => Some("AD"),
+        Dominant::XLinked => Some("XLD"),
+        Dominant::No => None,
+    };
     (g.inheritance == Inheritance::Ar)
-        .then(|| OneCopy::of_row(&g.name, "AR", dominant))
+        .then(|| {
+            CarrierEligibility::of_row(&g.name, g.inheritance.code(), dominant, None).one_copy()
+        })
         .flatten()
 }
 

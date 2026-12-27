@@ -187,8 +187,9 @@ impl Coverage {
                 .and_then(|(l, _)| l.as_deref())
                 .and_then(|l| l.parse::<u64>().ok())
         };
-        let capture = matches!((length(&region), length(&total)), (Some(r), Some(t)) if r.saturating_mul(2) < t);
-        let on_target = exome || capture;
+        let on_target =
+            og_caveat::assay_from_evidence(None, exome, length(&total), length(&region))
+                == og_caveat::Assay::Exome;
         let summed = if on_target { length(&region) } else { None };
         let row = if on_target { region } else { total };
         let mut mean_depth = match row.and_then(|(_, m)| m) {

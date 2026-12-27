@@ -14,6 +14,7 @@ planted-count-closed = []
 
 [dependencies]
 pycompat.workspace = true
+og-caveat.workspace = true
 og-live.workspace = true
 og-runlog.workspace = true
 og-recheck.workspace = true
@@ -39,6 +40,8 @@ serde_json.workspace = true
 [dev-dependencies]
 # The planted loci start as step files (tests/planted_truth.rs).
 flate2.workspace = true
+og-bam.workspace = true
+og-couple.workspace = true
 
 [lints]
 workspace = true

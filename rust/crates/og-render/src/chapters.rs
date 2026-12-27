@@ -414,22 +414,31 @@ impl FrameState {
     /// failed, or part failed beside a key that ran; a stale key makes it
     /// stale; a key that ran beside one that did not makes it part not run.
     pub fn of(states: &[State]) -> FrameState {
-        let has = |s: State| states.contains(&s);
-        let ran = has(State::Ok) || has(State::Stale);
-        if has(State::Failed) || has(State::Unreadable) || has(State::Other) {
+        let (mut has_ok, mut has_stale, mut has_missing, mut has_problem) =
+            (false, false, false, false);
+        for state in states {
+            match state {
+                State::Ok => has_ok = true,
+                State::Stale => has_stale = true,
+                State::Missing => has_missing = true,
+                State::Failed | State::Unreadable | State::Other => has_problem = true,
+            }
+        }
+        let ran = has_ok || has_stale;
+        if has_problem {
             return if ran {
                 FrameState::Part
             } else {
                 FrameState::Failed
             };
         }
-        if has(State::Stale) {
+        if has_stale {
             return FrameState::Stale;
         }
-        match (has(State::Ok), has(State::Missing)) {
+        match (has_ok, has_missing) {
             (true, true) => FrameState::Incomplete,
             (true, false) => FrameState::Ok,
-            (false, _) => FrameState::Missing,
+            (false, true | false) => FrameState::Missing,
         }
     }
 

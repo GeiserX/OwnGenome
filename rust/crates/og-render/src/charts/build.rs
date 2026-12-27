@@ -629,7 +629,10 @@ fn genome(s: &Summary) -> Result<Option<Spec>, Malformed> {
             m.anchor = Some(hit_anchor(i).to_owned());
             m.locus = Some(format!("{chrom}:{}", py(pos)?));
             m.kind = Some(MarkKind::Hit);
-            m.caveat = Some(caveat("CLINVAR_FREQ_NOTE")?.to_owned());
+            let hit_ev = og_caveat::ClinvarHit::from_summary_row(h);
+            let mark_caveats =
+                og_caveat::clinvar_chart_mark_caveats(&hit_ev, &og_caveat::Context::default());
+            m.caveat = Some(mark_caveats.texts().join(" "));
             m.detail = format!(
                 "{}, {} star{one}, {}{}",
                 s_truthy(h, "significance", ".", hp)?,
