@@ -409,38 +409,35 @@ fn collect_live_card_lines(summary_str: &str, card_id: &str) -> String {
     out.join("\n")
 }
 
-fn collect_bam_cdna_stdout(tag: &str, with_construct: bool) -> String {
+/// Step 06's screen output for one hit, its reads in `bam`: the hit is clear
+/// in `clip_genomic.bam` and flagged in `clip_spliced.bam`.
+fn collect_bam_cdna_stdout(tag: &str, bam: &str, with_construct: bool) -> String {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og-bam-cdna-obs-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let hits = dir.join("hits.tsv");
-    let out_tsv = dir.join("cdna.tsv");
-    let construct_tsv = dir.join("construct.tsv");
-    let (pos, r, a) = if with_construct {
-        ("117559593", "ATCT", "A")
-    } else {
-        ("117559599", "G", "A")
+    let path = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+    let input = |name| {
+        path(
+            repo()
+                .join("rust/crates/og-bam/tests/data/reads/in")
+                .join(name),
+        )
     };
-    std::fs::write(
-        &hits,
-        format!("chrom\tpos\tref\talt\tgene\tgenotype\tsignificance\nchr7\t{pos}\t{r}\t{a}\tCFTR\thet\tPathogenic\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        &construct_tsv,
-        "chrom\tpos\tref\talt\tgene\tname\nchr7\t117559593\tATCT\tA\tCFTR\tCFTR F508del test plasmid\n",
-    )
-    .unwrap();
-    let argv: Vec<String> = vec![
+    let hits = dir.join("hits.tsv");
+    std::fs::write(&hits, "chrom\tpos\tref\talt\nchrT\t1151\tA\tC\n").unwrap();
+    let mut argv: Vec<String> = vec![
         "--hits".into(),
-        hits.to_string_lossy().into_owned(),
-        "--skip".into(),
-        "no BAM".into(),
-        "--construct".into(),
-        construct_tsv.to_string_lossy().into_owned(),
+        path(hits),
+        "--bam".into(),
+        input(bam),
+        "--exons".into(),
+        input("exons.bed"),
         "--out".into(),
-        out_tsv.to_string_lossy().into_owned(),
+        path(dir.join("cdna.tsv")),
     ];
+    if with_construct {
+        argv.extend(["--construct".into(), input("construct.tsv")]);
+    }
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let rc = og_bam::cdna::check_cli(&argv, &mut stdout, &mut stderr);
@@ -483,6 +480,7 @@ fn collect_mcp_caveats(structured: &SerdeValue, section: &str) -> String {
 /// another one, beside the same results with no construct site.
 fn clinvar_hit_observations(
     tag: &str,
+    bam: &str,
     [target_str, control_str, pair_target_str, pair_control_str]: [&str; 4],
     [mcp_target, mcp_control]: [&SerdeValue; 2],
 ) -> Observations {
@@ -536,8 +534,12 @@ fn clinvar_hit_observations(
     obs.insert(
         (Surface::OgBam, Presentation::CdnaStdout),
         SurfaceObservation {
-            target_text: collect_bam_cdna_stdout(&format!("{tag}-target"), true),
-            control_text: Some(collect_bam_cdna_stdout(&format!("{tag}-control"), false)),
+            target_text: collect_bam_cdna_stdout(&format!("{tag}-target"), bam, true),
+            control_text: Some(collect_bam_cdna_stdout(
+                &format!("{tag}-control"),
+                bam,
+                false,
+            )),
         },
     );
     obs.insert(
@@ -631,6 +633,7 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
         ("clinvar.hit", "construct_site"),
         clinvar_hit_observations(
             "clear",
+            "clip_genomic.bam",
             [
                 &target_str,
                 &control_str,
@@ -644,6 +647,7 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
         ("clinvar.hit", "construct_site_flagged"),
         clinvar_hit_observations(
             "flagged",
+            "clip_spliced.bam",
             [
                 &flagged_str,
                 &control_str,
@@ -766,17 +770,11 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
         ])
     );
 
-    // What a flagged hit says of itself never tells the reader not to doubt
-    // the call. The reports print that line once, for the section.
+    // No presentation of a flagged hit tells the reader not to doubt the call.
     let flagged_obs = &observations_by_kind[&("clinvar.hit", "construct_site_flagged")];
     for ((surface, presentation), obs) in flagged_obs {
-        let section_line = matches!(
-            presentation,
-            Presentation::ClinvarText | Presentation::ClinvarHtml | Presentation::CdnaStdout
-        );
-        assert_eq!(
-            obs.target_text.contains("not doubt the call"),
-            section_line,
+        assert!(
+            !obs.target_text.contains("not doubt the call"),
             "{}:{}: {}",
             surface.as_str(),
             presentation.as_str(),

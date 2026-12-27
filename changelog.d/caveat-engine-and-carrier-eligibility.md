@@ -1,5 +1,5 @@
 - A ClinVar hit at a known lab-construct site now says so wherever the hit is shown: on the genome chart, on its finding in the live page and in the short list of findings, in `og lookup`, in the genome facts (also for two hits on different copies of a gene) and in the answers of the MCP server. When the read check flagged the hit, the text asks to check the reads before relying on the call. It does not say then that a real carrier is more likely.
-- The ClinVar card of the live page names the hits that this text is about, also those past the end of its table.
+- The ClinVar card of the live page and both reports name the hits that this text is about, also those past the end of the table. Step 06's log prints it under the hits it is about.
 - `og_findings` gives the caveats of each finding in `caveats` and those of its section once in `section_caveats`.
 - A section of the report that failed or could not be read can no longer have the badge of a complete one.
 - An `og_findings` page over the size limit leaves out whole findings, says how many in `left_out`, and never cuts a caveat. A finding whose own caveat names a closed gene stays closed.

@@ -590,8 +590,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 w.push(format!("    {}", cdna::construct_past_cap_text(h)?));
             }
         }
-        if !cdna::construct_past_cap(&hits, 0)?.is_empty() {
-            w.push(format!("  {}", cdna::CONSTRUCT_CAVEAT));
+        for line in cdna::construct_lines(hits.iter().map(|h| h.v)) {
+            w.push(format!("  {line}"));
         }
     }
     w.extend(conflicting_text(&d)?);
@@ -687,9 +687,9 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
                 Inline::Badge(sites.text()?, Colour::Yellow),
             ),
         );
-        if !sites.is_num(0) {
-            body.insert(3, Line::Note(cdna::CONSTRUCT_CAVEAT.to_owned()));
-        }
+        let hits = list_or_empty(d, "hits")?;
+        let lines = cdna::construct_lines(hits.iter().map(|h| h.v));
+        body.splice(3..3, lines.into_iter().map(Line::Note));
     }
     if let Some(stat) = cdna_scan::stat(&s.section("clinvar"))? {
         body.insert(2, stat);
