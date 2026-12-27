@@ -24,8 +24,8 @@
 #      duphold's filtered calls;
 #   4. the stops: WES without --capture_bed, --capture_bed without WES, an
 #      unknown model, WES without sample_qc, WES with --intervals, a capture
-#      BED whose contigs are not the reference's (plain and bgzipped), and one
-#      whose targets miss the GRCh38 coding exons.
+#      BED whose contigs are not the reference's (plain and bgzipped), one
+#      whose targets miss the GRCh38 coding exons, and one that og read in part.
 # The options checked in 1 and 3 are built by one function per module that
 # both the script and the stub call, so a change to what runs shows here.
 # The stubs only touch files; nothing here needs a database or an image.
@@ -235,7 +235,16 @@ OG="${CASE_TMP}/og-long" stub_run long-refusal --model_type WES --capture_bed "$
 check "WES, a long refusal: the run stops (exit ${RC})" test "$RC" -ne 0
 check_eq "WES, a long refusal: every line of it is in the log" "$(grep -oE 'refused row [0-9]{4}' "${DIR}/run.log" | sort -u | wc -l | tr -d ' ')" 4000
 
-for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz grch37 long-refusal; do
+# An og that reads the start of the BED only and reports no fault: the rest of
+# the BED, more than a pipe holds, was never checked.
+awk 'BEGIN { for (i = 0; i < 50000; i++) printf "chr1\t%d\t%d\n", i * 200, i * 200 + 120 }' > "${CASE_TMP}/capture_long.bed"
+printf '#!/usr/bin/env bash\nhead -n 1 > /dev/null\necho "capture BED: ok"\n' > "${CASE_TMP}/og-short"
+chmod +x "${CASE_TMP}/og-short"
+OG="${CASE_TMP}/og-short" stub_run part-read --model_type WES --capture_bed "${CASE_TMP}/capture_long.bed" --tools mosdepth,sample_qc,hla_typing
+check "WES, a BED that og read in part: the run stops (exit ${RC})" test "$RC" -ne 0
+check "WES, a BED that og read in part: the message says so" has 'og setup capture-bed did not get the whole file' "$LOG"
+
+for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz grch37 long-refusal part-read; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
 done
 
