@@ -898,11 +898,12 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_
 
     // An in-repeat allele with too few in-repeat reads is low confidence, and
     // the cap of the catalog still stands.
+    let (many, few) = (":0/30\n", ":0/1\n");
     for (catalog, capped) in [(PLAIN, true), (RARE, false)] {
         let d = Dir::new("repeat-fragment-few-in-repeat");
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            FMR1.replace(":0/30\n", ":0/1\n"),
+            FMR1.replace(many, few),
         );
         d.put("S/expansion_hunter/S_eh_catalog.json", catalog);
         let v = summary(&d, None);
