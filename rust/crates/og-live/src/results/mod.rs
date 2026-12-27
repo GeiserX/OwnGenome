@@ -316,9 +316,14 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
                 }
                 "MEI_NOTE" => return Some(og_render::sections::mei::note()),
                 "ROH_NOTE" => notes::roh_note_key(get(summary.section("roh").data, "af_used")),
-                "COVERAGE_NOTE" => {
-                    notes::coverage_note_key(get(summary.section("coverage").data, "on_target"))
-                }
+                "COVERAGE_NOTE" => notes::coverage_note_key(
+                    get(summary.section("coverage").data, "on_target"),
+                    get(
+                        summary.section("callability").data,
+                        og_summary::callability::CLINICAL_PANEL,
+                    )
+                    .is_some(),
+                ),
                 name => name,
             };
             notes::text(name)

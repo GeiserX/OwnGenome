@@ -67,6 +67,22 @@ fn genes() -> Vec<(String, String, i64, i64, String)> {
         .collect()
 }
 
+/// The catalog genes listed for the ACMG SF or CPIC list alone: the summary
+/// keeps them apart from the hard-to-read genes and their counts.
+fn panel() -> Vec<String> {
+    asset("callability_genes.tsv")[1..]
+        .iter()
+        .filter(|r| r[5] == "clinical_panel")
+        .map(|r| r[0].clone())
+        .collect()
+}
+
+/// The exon rows of the hard-to-read genes.
+fn hard_exons() -> usize {
+    let panel = panel();
+    exons().iter().filter(|e| !panel.contains(&e.1)).count()
+}
+
 /// The committed exon rows: (exon, gene, chrom, start, end).
 fn exons() -> Vec<(String, String, String, i64, i64)> {
     let rows = asset("callability_exons.tsv");
@@ -135,11 +151,15 @@ fn folder(tag: &str, layout: &str, plan: &Plan, exon_table: bool) -> Dir {
 }
 
 fn collect(d: &Dir) -> Value {
+    collect_with(d, format!("{REPO}/assets"))
+}
+
+fn collect_with(d: &Dir, assets: String) -> Value {
     post::collect(&Input {
         sample: "S".into(),
         sample_dir: d.0.to_str().unwrap().to_owned(),
         declared_sex: None,
-        assets: format!("{REPO}/assets"),
+        assets,
         group: Group::A,
         tables: format!("{REPO}/bin"),
     })
@@ -237,11 +257,11 @@ fn a_gene_read_on_its_body_with_an_unread_exon_reads_exon_not_read() {
     );
     assert_eq!(num(at(w, "share")), 0.0);
     assert_eq!(unread(&v, "not_read").len(), 1, "every other gene was read");
-    let catalog = genes().len() as f64;
+    let catalog = (genes().len() - panel().len()) as f64;
     assert_eq!(num(at(data(&v), "read")), catalog - 1.0);
     assert_eq!(
         num(at(data(&v), "exons_checked")),
-        exons().len() as f64,
+        hard_exons() as f64,
         "every exon row of the committed table belongs to a catalog gene"
     );
 }
@@ -338,7 +358,7 @@ fn exon_rows_of_genes_outside_the_catalog_are_left_out() {
         false,
     );
     let mut rows = exons();
-    let catalog_exons = rows.len() as f64;
+    let catalog_exons = hard_exons() as f64;
     rows.push((
         "NOT_A_CATALOG_GENE:exon1".into(),
         "NOT_A_CATALOG_GENE".into(),
@@ -421,7 +441,7 @@ fn an_exon_table_missing_a_coding_exon_makes_the_section_unreadable() {
     let v = collect(&folder("exon-complete", "mosdepth", &plan, true));
     assert_eq!(st(at(section(&v), "state")), "ok");
     assert!(unread(&v, "not_read").is_empty(), "{:?}", data(&v));
-    assert_eq!(num(at(data(&v), "exons_checked")), all.len() as f64);
+    assert_eq!(num(at(data(&v), "exons_checked")), hard_exons() as f64);
 }
 
 /// Writes step 16b's exon table under `layout` with `rows` in their order,
@@ -645,4 +665,287 @@ fn worst_exon_uses_raw_shares_when_display_precision_ties() {
         report.genes[0].worst_exon.as_ref().unwrap().exon,
         "GENE:exon2"
     );
+}
+
+/// The entry of `gene` in the clinical panel's `key` (`read` or `not_read`).
+fn panel_entry<'a>(v: &'a Value, key: &str, gene: &str) -> Option<&'a Value> {
+    let Value::Array(rows) = at(at(data(v), "clinical_panel"), key) else {
+        panic!("{key}: {:?}", data(v));
+    };
+    rows.iter().find(|g| st(at(g, "gene")) == gene)
+}
+
+/// Each ACMG SF gene, and each CPIC gene but the mitochondrial MT-RNR1, is in
+/// the catalog with its coding exons.
+#[test]
+fn every_acmg_sf_and_cpic_gene_is_measured() {
+    let exons = exons();
+    let genes = genes();
+    let acmg = asset("acmg_sf.tsv");
+    assert_eq!(acmg.len() - 1, 84);
+    let cpic = asset("ownhealth/cpic_genes.tsv");
+    for g in acmg[1..].iter().chain(&cpic[1..]).map(|r| r[0].as_str()) {
+        let measured = genes.iter().any(|x| x.0 == g) && exons.iter().any(|x| x.1 == g);
+        assert_eq!(measured, g != "MT-RNR1", "{g}");
+    }
+    assert_eq!(panel().len(), 94);
+}
+
+/// A clinical gene that is not hard to read is judged as the others are, and
+/// is named apart: an unread TP53 is in no list of hard-to-read genes.
+#[test]
+fn a_clinical_gene_has_its_own_reading_apart_from_the_hard_genes() {
+    let plan = Plan {
+        body: &|g| if g == "MLH1" { 0.0 } else { 1.0 },
+        exon: &|x| match x {
+            "TP53:exon5" => 0.0,
+            x if x.starts_with("MLH1:") => 0.0,
+            _ => 1.0,
+        },
+    };
+    let v = collect(&folder("panel", "mosdepth", &plan, true));
+    let tp53 = panel_entry(&v, "not_read", "TP53").unwrap();
+    assert_eq!(st(at(tp53, "status")), "exon not read");
+    assert_eq!(st(at(at(tp53, "worst_exon"), "exon")), "TP53:exon5");
+    let mlh1 = panel_entry(&v, "not_read", "MLH1").unwrap();
+    assert_eq!(st(at(mlh1, "status")), "not read");
+    assert_eq!(num(at(mlh1, "share")), 0.0);
+    let ldlr = panel_entry(&v, "read", "LDLR").unwrap();
+    let coding = exons().iter().filter(|x| x.1 == "LDLR").count();
+    assert_eq!(num(at(ldlr, "exons")), coding as f64);
+    for g in ["TP53", "MLH1"] {
+        assert!(panel_entry(&v, "read", g).is_none(), "{g}");
+        assert!(entry(&v, "not_read", g).is_none(), "{g}");
+    }
+    assert!(unread(&v, "not_read").is_empty());
+    // PMS2 is on the ACMG SF list and hard to read: it stays with those.
+    assert!(!panel().contains(&"PMS2".to_owned()));
+}
+
+/// Tables that step 16b wrote before it measured the clinical genes still give
+/// the hard-to-read genes, with the catalog ID those summaries had, and say
+/// nothing about the others. A table that lacks only some of them was
+/// written from another catalog.
+#[test]
+fn a_table_from_before_the_clinical_genes_still_reads() {
+    let all = Plan {
+        body: &|_| 1.0,
+        exon: &|_| 1.0,
+    };
+    let panel = panel();
+    let write = |tag: &str, gone: &[String], no_exons: &[String]| {
+        let d = folder(tag, "mosdepth", &all, false);
+        let mut bed = String::from(HEAD);
+        for (g, chrom, s, e, _) in genes().iter().filter(|g| !gone.contains(&g.0)) {
+            bed.push_str(&format!("{chrom}\t{s}\t{e}\t{g}\t{}\n", e - s));
+        }
+        d.put_gz("mosdepth/S_callability.bed.gz", &bed);
+        let rows: Vec<_> = exons()
+            .into_iter()
+            .filter(|x| !no_exons.contains(&x.1))
+            .collect();
+        put_exons(&d, "mosdepth", &rows, &|_, n| n);
+        collect(&d)
+    };
+    let v = write("panel-before", &panel, &panel);
+    assert_eq!(st(at(section(&v), "state")), "ok", "{:?}", section(&v));
+    assert!(get(data(&v), "clinical_panel").is_none());
+    // As tests/parity/golden/summary-collect/full/full.json has it.
+    assert_eq!(
+        st(at(data(&v), "catalog_id")),
+        "335cf7f7f3bd87c4a93d70cf51851f876ed6d72c885965adb50294dc9ab2123d"
+    );
+    assert_eq!(num(at(data(&v), "catalog_genes")), 2553.0);
+    // One table from before them and one from after: the exon table may hold an
+    // unread exon of TP53, so the two are not read as a run from before.
+    let v = write("panel-new-exons", &panel, &[]);
+    assert!(
+        unreadable_note(&v).contains("S_callability.bed.gz has no row for "),
+        "{:?}",
+        section(&v)
+    );
+    let v = write("panel-old-exons", &[], &panel);
+    assert!(
+        unreadable_note(&v).contains("S_callability_exons.bed.gz has no row for "),
+        "{:?}",
+        section(&v)
+    );
+    let v = write("panel-part", &["TP53".to_owned()], &[]);
+    assert!(
+        unreadable_note(&v).contains("S_callability.bed.gz has no row for TP53"),
+        "{:?}",
+        section(&v)
+    );
+}
+
+/// An exon table that leaves out a coding exon says nothing of it, however well
+/// it reads the others: TP53 with 9 of its 10 exons is not read. That holds
+/// when the assets folder has no exon catalog (a report task given only some of
+/// the assets), when an exon is there twice, and when the folder's own catalog
+/// lacks the exon too.
+#[test]
+fn an_exon_table_with_a_coding_exon_missing_shows_no_read_gene() {
+    let missing = "TP53:exon5";
+    let all = exons();
+    let tp53: Vec<_> = all.iter().filter(|x| x.1 == "TP53").cloned().collect();
+    assert_eq!(tp53.len(), 10);
+    let mut rows: Vec<_> = all.iter().filter(|x| x.0 != missing).cloned().collect();
+    let plan = Plan {
+        body: &|_| 1.0,
+        exon: &|_| 1.0,
+    };
+    let write = |tag: &str, rows: &[(String, String, String, i64, i64)], catalog: Option<&str>| {
+        let d = folder(tag, "mosdepth", &plan, false);
+        put_exons(&d, "mosdepth", rows, &|_, n| n);
+        let assets = d.0.join("assets");
+        fs::create_dir_all(&assets).unwrap();
+        for name in ["callability_genes.tsv", "paralog_loci.tsv"] {
+            fs::copy(format!("{REPO}/assets/{name}"), assets.join(name)).unwrap();
+        }
+        if let Some(text) = catalog {
+            fs::write(assets.join("callability_exons.tsv"), text).unwrap();
+        }
+        let v = collect_with(&d, assets.to_str().unwrap().to_owned());
+        (d, v)
+    };
+    let shipped = fs::read_to_string(format!("{REPO}/assets/callability_exons.tsv")).unwrap();
+    let want = format!("S_callability_exons.bed.gz has no row for {missing} at chr17:");
+    let (_d, v) = write("exon-gone-no-catalog", &rows, None);
+    assert!(unreadable_note(&v).contains(&want), "{:?}", section(&v));
+    let (_d, v) = write("exon-gone", &rows, Some(&shipped));
+    assert!(unreadable_note(&v).contains(&want), "{:?}", section(&v));
+    rows.push(tp53[0].clone());
+    assert_eq!(rows.len(), all.len());
+    let (_d, v) = write("exon-twice", &rows, None);
+    let twice = format!(
+        "S_callability_exons.bed.gz has more than one row for {}",
+        tp53[0].0
+    );
+    assert!(unreadable_note(&v).contains(&twice), "{:?}", section(&v));
+    rows.pop();
+    let short: String = shipped
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with(&format!("{missing}\t")))
+        .collect();
+    let (_d, v) = write("exon-gone-everywhere", &rows, Some(&short));
+    assert!(panel_entry(&v, "read", "TP53").is_none());
+    let row = panel_entry(&v, "not_read", "TP53").unwrap();
+    assert_eq!(st(at(row, "status")), "coding exons not measured");
+    // Ten rows are not the ten exons: the missing one's place is taken by exon 2
+    // under another number, or by its own name at exon 2's place.
+    let exon2 = tp53.iter().find(|x| x.0 == "TP53:exon2").unwrap();
+    for (tag, name) in [("exon-other", "TP53:exon99"), ("exon-moved", missing)] {
+        let mut rows = rows.clone();
+        rows.push((
+            name.to_owned(),
+            exon2.1.clone(),
+            exon2.2.clone(),
+            exon2.3,
+            exon2.4,
+        ));
+        assert_eq!(rows.len(), all.len());
+        let (_d, v) = write(tag, &rows, Some(&short));
+        assert!(panel_entry(&v, "read", "TP53").is_none(), "{tag}");
+        let row = panel_entry(&v, "not_read", "TP53").unwrap();
+        assert_eq!(st(at(row, "status")), "coding exons not measured", "{tag}");
+    }
+    // An exon has one name, so another spelling of exon 2 is no other exon.
+    for name in [
+        "TP53:exon02",
+        "TP53:exon+2",
+        "TP53:exon0",
+        "TP53:exon100000",
+    ] {
+        let mut rows = rows.clone();
+        rows.push((
+            name.to_owned(),
+            exon2.1.clone(),
+            exon2.2.clone(),
+            exon2.3,
+            exon2.4,
+        ));
+        let (_d, v) = write("exon-spelling", &rows, Some(&short));
+        let want = format!("S_callability_exons.bed.gz: \"{name}\" is not named GENE:exonN");
+        assert!(unreadable_note(&v).contains(&want), "{:?}", section(&v));
+    }
+    // The control: each exon is there.
+    let (_d, v) = write("exon-all", &all, None);
+    assert_eq!(
+        num(at(panel_entry(&v, "read", "TP53").unwrap(), "exons")),
+        10.0
+    );
+}
+
+/// An exome's gene has the share of its coding exons summed, so a second row
+/// for an exon would count its bases twice. TP53 with exon 5 unread must not
+/// get a higher share from more rows of exon 4, nor pass on a second row that
+/// says exon 5 was read: the section is unreadable and names the exon.
+#[test]
+fn an_exon_with_more_than_one_row_cannot_raise_the_callable_share() {
+    let unread = "TP53:exon5";
+    let plan = Plan {
+        body: &|_| 1.0,
+        exon: &|_| 1.0,
+    };
+    let row = |x: &(String, String, String, i64, i64), ok: i64| {
+        format!("{}\t{}\t{}\t{}\t{ok}\n", x.2, x.3, x.4, x.0)
+    };
+    let all = exons();
+    let bed: String = std::iter::once(HEAD.to_owned())
+        .chain(
+            all.iter()
+                .map(|x| row(x, if x.0 == unread { 0 } else { x.4 - x.3 })),
+        )
+        .collect();
+    let write = |tag: &str, more: &str| {
+        let d = folder(tag, "mosdepth", &plan, false);
+        fs::write(d.0.join("run_manifest.tsv"), "run\tmodel_type\tWES\n").unwrap();
+        d.put_gz(
+            "mosdepth/S_callability_exons.bed.gz",
+            &format!("{bed}{more}"),
+        );
+        collect(&d)
+    };
+    let exon = |name: &str| all.iter().find(|x| x.0 == name).unwrap();
+
+    // One row each: the share is the read bases of the ten exons.
+    let v = write("share-once", "");
+    let bases = |keep: &dyn Fn(&str) -> bool| -> i64 {
+        all.iter()
+            .filter(|x| x.1 == "TP53" && keep(&x.0))
+            .map(|x| x.4 - x.3)
+            .sum()
+    };
+    let want = bases(&|x| x != unread) as f64 / bases(&|_| true) as f64;
+    let tp53 = panel_entry(&v, "not_read", "TP53").unwrap();
+    assert!((num(at(tp53, "share")) - want).abs() < 1e-4, "{tp53:?}");
+
+    let exon4 = exon("TP53:exon4");
+    let exon5 = exon(unread);
+    for (tag, more, name) in [
+        (
+            "share-exon4",
+            row(exon4, exon4.4 - exon4.3).repeat(3),
+            "TP53:exon4",
+        ),
+        ("share-exon5", row(exon5, exon5.4 - exon5.3), unread),
+    ] {
+        let v = write(tag, &more);
+        let want = format!("S_callability_exons.bed.gz has more than one row for {name};");
+        assert!(unreadable_note(&v).contains(&want), "{:?}", section(&v));
+    }
+}
+
+/// Without the exon table a clinical gene's body cannot stand for its coding
+/// exons: the gene is not read, and the row says why.
+#[test]
+fn a_clinical_gene_without_measured_exons_is_not_read() {
+    let plan = Plan {
+        body: &|_| 1.0,
+        exon: &|_| 1.0,
+    };
+    let v = collect(&folder("panel-no-exons", "mosdepth", &plan, false));
+    let tp53 = panel_entry(&v, "not_read", "TP53").unwrap();
+    assert_eq!(st(at(tp53, "status")), "coding exons not measured");
+    assert!(panel_entry(&v, "read", "TP53").is_none());
 }

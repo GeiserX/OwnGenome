@@ -1694,11 +1694,12 @@ fn pipeline_wide_limits_are_preserved_without_downrating_every_run() {
     );
 }
 
-/// The genes step 16b measures in this version, as its summary counts them.
+/// The hard-to-read genes step 16b measures in this version, as its summary
+/// counts them.
 fn catalog_genes() -> usize {
     include_str!("../../../../assets/callability_genes.tsv")
         .lines()
-        .filter(|l| !l.starts_with('#'))
+        .filter(|l| !l.starts_with('#') && !l.contains("\tclinical_panel\t"))
         .count()
         - 1
 }
@@ -1739,6 +1740,81 @@ fn a_gene_is_assessed_only_with_the_scope_and_the_catalogue_of_its_run() {
         .unwrap()
         .remove("catalog_genes");
     assert_eq!(status("no-catalogue", &older), "not_measured");
+    // A gene of the clinical panel needs its own coding exons read.
+    let tp53 = |name: &str, panel: Option<Value>| {
+        let mut v = v.clone();
+        if let Some(panel) = panel {
+            v["sections"]["callability"]["data"]["clinical_panel"] = panel;
+        }
+        structured(
+            &server(&genome(name, &v, SHOWN), &[Kind::Act, Kind::Sensitive]),
+            "og_findings",
+            json!({"gene":"TP53"}),
+        )["assessment"]
+            .clone()
+    };
+    let unread = |exon: &str| {
+        json!({"read":[],"not_read":[{"gene":"TP53","share":0.97,"status":"exon not read",
+            "worst_exon":{"exon":exon,"share":0.125}}]})
+    };
+    // Its answer names the unread exon and its share, and no other text of
+    // the summary.
+    for (name, panel, want, exon) in [
+        ("panel-before", None, "not_measured", Value::Null),
+        (
+            "panel-read",
+            Some(json!({"read":[{"gene":"TP53","exons":10}],"not_read":[]})),
+            "assessed",
+            Value::Null,
+        ),
+        (
+            "panel-nine-exons",
+            Some(json!({"read":[{"gene":"TP53","exons":9}],"not_read":[]})),
+            "not_measured",
+            Value::Null,
+        ),
+        (
+            "panel-unread",
+            Some(unread("TP53:exon5")),
+            "not_read",
+            json!({"exon":"TP53:exon5","callable_share":0.125}),
+        ),
+        (
+            "panel-other-gene",
+            Some(unread("BRCA1:exon5")),
+            "not_read",
+            Value::Null,
+        ),
+        (
+            "panel-other-text",
+            Some(unread("TP53:exon5 /data/someone")),
+            "not_read",
+            Value::Null,
+        ),
+        (
+            "panel-absent",
+            Some(json!({"read":[],"not_read":[]})),
+            "not_measured",
+            Value::Null,
+        ),
+    ] {
+        let got = tp53(name, panel);
+        assert_eq!(got["gene_status"], want, "{name}");
+        assert_eq!(got["unread_exon"], exon, "{name}");
+    }
+    // An exon's name has at most 5 digits and no leading zero, so a saved
+    // summary cannot make the answer long.
+    for (i, digits) in ["9".repeat(70_000), "123456".into(), "05".into(), "0".into()]
+        .iter()
+        .enumerate()
+    {
+        let got = tp53(
+            &format!("panel-digits-{i}"),
+            Some(unread(&format!("TP53:exon{digits}"))),
+        );
+        assert_eq!(got["gene_status"], "not_read", "{i}");
+        assert_eq!(got["unread_exon"], Value::Null, "{i}");
+    }
     // Without called chromosomes or intervals the scope is not known.
     v.as_object_mut().unwrap().remove("scope");
     assert_eq!(status("no-scope", &v), "partial");
@@ -1751,8 +1827,8 @@ fn gene_callability_runs_after_the_visibility_rule() {
     a["sections"]["coverage"] = json!({"state":"ok","data":{"mean_depth":35}});
     a["sections"]["callability"] = json!({"state":"ok","data":{"catalog_genes":catalog_genes(),"not_read":[],"not_read_owned":[]}});
     let mut b = a.clone();
-    b["sections"]["callability"]["data"]["not_read"] =
-        json!([{"gene":"BRCA1","share":0.0},{"gene":"CFTR","share":0.12}]);
+    b["sections"]["callability"]["data"]["not_read"] = json!([{"gene":"BRCA1","share":0.4,"worst_exon":{"exon":"BRCA1:exon10","share":0.25}},
+            {"gene":"CFTR","share":0.12}]);
     b["sections"]["callability"]["data"]["not_read_owned"] = json!([{"gene":"PMS2","share":0.1}]);
     let ask = |g: &Genome, open: &[Kind], gene: &str| {
         structured(&server(g, open), "og_findings", json!({"gene":gene}))
@@ -1768,8 +1844,14 @@ fn gene_callability_runs_after_the_visibility_rule() {
         let before = ask(&one, open, "BRCA1");
         assert_eq!(before, ask(&two, open, "BRCA1"));
         assert_eq!(before["assessment"]["gene_status"], "closed");
+        let closed = ask(&two, open, "BRCA1").to_string();
+        assert!(!closed.contains("exon"), "{closed}");
     }
     let g = genome("callability", &b, SHOWN);
+    assert_eq!(
+        ask(&g, both, "BRCA1")["assessment"]["unread_exon"],
+        json!({"exon":"BRCA1:exon10","callable_share":0.25})
+    );
     for (gene, status) in [
         ("CFTR", "not_read"),
         ("PMS2", "not_read"),

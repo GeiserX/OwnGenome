@@ -36,10 +36,12 @@ READS='key\tvalue\ninput_reads\t1000\nprimary_records\t1000\nmissing_reads\t0\nr
 
 # The callability table of a whole catalog: every gene on chr1-22 and X
 # (chrY left out, so its genes are not on this reference), a spread of
-# shares around the 90% line, one gene of length 0.
+# shares around the 90% line, one gene of length 0. The clinical_panel genes are
+# left out, as in a table from before step 16b measured them: the summary
+# reads the hard-to-read genes as before and has no clinical_panel.
 callability() {
   awk -F'\t' 'BEGIN { OFS = "\t"; print "#chrom", "start", "end", "region", "10X" }
-    /^#/ || $1 == "gene" || $4 == "." || $3 == "chrY" { next }
+    /^#/ || $1 == "gene" || $4 == "." || $3 == "chrY" || $6 == "clinical_panel" { next }
     { n++; len = $5 - $4; f = (n % 7) / 6; if (n == 5) { $5 = $4; len = 0 }
       print $3, $4, $5, $1, int(len * f) }' assets/callability_genes.tsv | gzip -n -c
 }

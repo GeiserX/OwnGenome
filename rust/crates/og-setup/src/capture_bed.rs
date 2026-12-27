@@ -13,7 +13,8 @@
 //!   would be left out without a word;
 //! - a row that ends past the end of its GRCh38 contig;
 //! - the kit's intervals miss the exons. EXONS is
-//!   `assets/callability_exons.tsv`, the coding exons of 2,482 genes. Of the
+//!   `assets/callability_exons.tsv`, the coding exons of 2,576 genes (2,482
+//!   when the shares here were measured). Of the
 //!   merged intervals of BED that lie inside the coding span of one of those
 //!   genes, a GRCh38 exome kit has 79% to 99% on a coding exon (30 files) and
 //!   the GRCh37 file of a kit 18% to 25% (31 files), measured on the kits of

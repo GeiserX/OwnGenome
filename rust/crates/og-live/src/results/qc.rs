@@ -1,6 +1,8 @@
 use super::*;
 use og_render::sections::qc;
-use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
+use og_summary::callability::{
+    CALLABLE_SHARE, CLINICAL_PANEL, OwnerCounts, OwnerStatus, format_percent,
+};
 use og_summary::qc::{LOW_DEPTH_WARN, depth_text, low_depth};
 use pycompat::fmt::general;
 
@@ -180,6 +182,20 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     counts.unknown.to_string(),
                 );
             }
+            // The ACMG SF and CPIC genes that are not hard to read, once step
+            // 16b measured them.
+            let panel = get(d, CLINICAL_PANEL);
+            let panel_unread = match panel {
+                Some(p) => {
+                    let (read, unread) = (array(p, "read")?, array(p, "not_read")?);
+                    out.fact(
+                        "Other ACMG SF and CPIC genes read",
+                        format!("{} of {}", read.len(), read.len() + unread.len()),
+                    );
+                    unread
+                }
+                None => &[],
+            };
             // The report's rule: one decimal, never at the bar when under it.
             let min = num(get(d, "min_share")).unwrap_or(CALLABLE_SHARE);
             let pct = |v: Option<&Value>| num(v).map(|n| format!("{}%", format_percent(n, min)));
@@ -198,6 +214,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     let reasons = array(g, "reasons")?
                         .iter()
                         .map(text)
+                        .map(|r| match r.as_str() {
+                            CLINICAL_PANEL => "ACMG SF or CPIC gene".to_owned(),
+                            _ => r,
+                        })
                         .collect::<Vec<_>>()
                         .join(", ");
                     cell(&s(&reasons))
@@ -212,9 +232,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             };
             let owned_rows = owned.iter().map(render_row).collect::<Read<_>>()?;
             let ordinary_rows = genes.iter().map(render_row).collect::<Read<_>>()?;
+            let panel_rows = panel_unread.iter().map(render_row).collect::<Read<_>>()?;
             out.table = Some(table(
                 &["Gene", "Status", "Bases read", "Why"],
-                [owned_rows, ordinary_rows],
+                [panel_rows, owned_rows, ordinary_rows],
             ));
         }
         "variants" => {
@@ -865,6 +886,42 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                 strings(["Not read here, called by a step of their own", "0"]),
                 strings(["Not read here, dedicated caller status unknown", "1"]),
             ]
+        );
+    }
+
+    /// The ACMG SF and CPIC genes that are not hard to read have a count and
+    /// rows of their own; the hard-to-read count leaves them out.
+    #[test]
+    fn live_callability_shows_the_clinical_genes_apart() {
+        let summary = Summary::parse(
+            r#"{"sections":{"callability":{"state":"ok","data":{
+                "min_share":0.9,"catalog_genes":120,"read":120,"not_read":[],"not_read_owned":[],
+                "clinical_panel":{
+                    "read":[{"gene":"LDLR","exons":18},{"gene":"BRCA2","exons":26}],
+                    "not_read":[{"gene":"TP53","hgnc_id":"HGNC:11998","reasons":["clinical_panel"],
+                        "share":0.97,"status":"exon not read",
+                        "worst_exon":{"exon":"TP53:exon5","share":0.0}}]}
+            }}}}"#,
+        )
+        .unwrap();
+        let shown = card("callability", &summary).unwrap();
+        assert_eq!(
+            shown.facts,
+            [
+                strings(["Hard-to-read genes read", "120 of 120"]),
+                strings(["Not read, no other step calls them", "0"]),
+                strings(["Not read here, called by a step of their own", "0"]),
+                strings(["Other ACMG SF and CPIC genes read", "2 of 3"]),
+            ]
+        );
+        assert_eq!(
+            val(&shown.table.unwrap(), "rows"),
+            &Value::Array(vec![strings([
+                "TP53",
+                "exon TP53:exon5 not read, 0.0%",
+                "97.0%",
+                "ACMG SF or CPIC gene"
+            ])])
         );
     }
 

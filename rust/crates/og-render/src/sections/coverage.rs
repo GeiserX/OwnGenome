@@ -1,11 +1,13 @@
 //! Step 16b's coverage: the mean depth over the genome, the first number of
 //! the quality-control card in both reports.
 
+use og_summary::callability::CLINICAL_PANEL;
 use og_summary::qc::depth_text;
 use pycompat::fmt::general;
 use pycompat::json::Value;
 
 use crate::model::{Malformed, Section, Summary, num};
+use crate::sections::callability::Panel;
 use crate::sections::clinvar::D;
 
 /// The label of the mean depth: an exome's mean (`on_target`) is over the
@@ -24,7 +26,8 @@ pub fn depth_label_of(on_target: Option<&Value>) -> &'static str {
 
 /// The caveat of the mean depth, by its `on_target` flag.
 pub fn depth_note(s: &Summary) -> Result<&'static str, Malformed> {
-    let key = crate::notes::coverage_note_key(s.section("coverage").get("on_target")?);
+    let panel = s.section("callability").get(CLINICAL_PANEL)?.is_some();
+    let key = crate::notes::coverage_note_key(s.section("coverage").get("on_target")?, panel);
     Ok(crate::notes::text(key).unwrap_or(crate::notes::COVERAGE_NOTE))
 }
 
@@ -55,7 +58,8 @@ pub fn low_depth_warning(s: &Summary) -> Result<Option<String>, Malformed> {
 }
 
 /// The callable coverage the run measured, said beside the low-depth
-/// warning: step 16b's share of the hard-to-read gene catalogue it read.
+/// warning: step 16b's share of the hard-to-read gene catalogue it read, and
+/// of the other ACMG SF and CPIC genes when it measured them.
 /// The summary holds no genome-wide callable share.
 pub fn callable_coverage(s: &Summary) -> Result<String, Malformed> {
     let sec = s.section("callability");
@@ -65,8 +69,15 @@ pub fn callable_coverage(s: &Summary) -> Result<String, Malformed> {
             && !read.is_none()
             && !all.is_none()
         {
+            let panel = Panel::of(&d)?.map_or_else(String::new, |p| {
+                format!(
+                    ", and {} of the {} other ACMG SF and CPIC genes",
+                    p.read,
+                    p.genes()
+                )
+            });
             return Ok(format!(
-                "Callable coverage: {} of the {} hard-to-read genes of the callability catalogue were read (step 16b)",
+                "Callable coverage: {} of the {} hard-to-read genes of the callability catalogue were read (step 16b){panel}",
                 read.text()?,
                 all.text()?
             ));
