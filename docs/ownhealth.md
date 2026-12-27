@@ -103,9 +103,9 @@ rm -f "${GENOME_DIR}/${SAMPLE}/facts/${SAMPLE}_genome_facts.json"
 ./scripts/24-html-report.sh "${SAMPLE}" && ./scripts/ownhealth-facts.sh "${SAMPLE}"
 ```
 
-It needs `summary.json` (step 24 or `generate-report.sh` writes it), `og` (`./scripts/setup.sh --og` builds it, see [The Rust core](rust.md)) and the GRCh38 reference FASTA the run used, with its `.fai`. The script runs `og` in Docker, in the image `OG_IMAGE` of `versions.env`. It takes a few seconds for a whole genome: it reads `summary.json`, the PharmCAT report and the ClinVar hits, a few reference bases per variant, and hashes the VCF, the gVCF and a chip's site list.
+It needs `summary.json` (step 24 or `generate-report.sh` writes it), `og` (`./scripts/setup.sh --og` builds it, see [The Rust core](rust.md)) and the GRCh38 reference FASTA the run used, with its `.fai`. The script runs `og` in Docker, in the image `OG_IMAGE` of `versions.env`. It takes less than a minute for a whole genome: it reads `summary.json`, the PharmCAT report and the ClinVar hits, and hashes the reference's chromosomes, the VCF, the gVCF and a chip's site list.
 
-The variant identifiers in the file are [GA4GH VRS](https://vrs.ga4gh.org/) 2.0 identifiers worked out on that reference. `og facts` refuses a reference that names none of GRCh38's chromosomes (`chr1` to `chrM`) or has one of a length other than GRCh38's. It cannot check every base, so give it the reference the run used.
+The variant identifiers in the file are [GA4GH VRS](https://vrs.ga4gh.org/) 2.0 identifiers worked out on that reference. `og facts` refuses a reference that names none of GRCh38's chromosomes (`chr1` to `chrM`), or has one whose length or bases are not a known copy's. The known copies are NCBI's GRCh38, its no-ALT analysis set (the pipeline's default) and the masked copy `setup.sh --masked-reference` makes. Upper and lower case count as the same base, and other contigs, such as decoys, are not checked. It cannot tell which of the known copies the run used, so give it that one.
 
 The same command without the script, on the host. Give `--reference` the FASTA the run used: the default below, or the file `REF_FASTA` named for the run:
 
@@ -126,4 +126,4 @@ Exit code 0 means the file was written, 1 a missing or unreadable input, 2 a wro
 | `assets/ownhealth/sensitive_genes.tsv` | OwnHealth's list of sensitive genes and their positions, copied unchanged |
 | `assets/ownhealth/VENDORED.tsv` | the OwnHealth commit and SHA-256 of each copied file. A test fails when a copy changes |
 | `assets/ownhealth/cpic_genes.tsv` | the genes with a CPIC guideline, for the coverage map |
-| `assets/ownhealth/grch38_refget.tsv` | the GA4GH refget identifier of each GRCh38 chromosome, for the VRS identifiers. `scripts/ci/build-refget-table.sh` rebuilds it |
+| `assets/ownhealth/grch38_refget.tsv` | the GA4GH refget identifier of each GRCh38 chromosome, for the VRS identifiers, and those of the known copies `og facts` accepts. `scripts/ci/build-refget-table.sh` rebuilds it |

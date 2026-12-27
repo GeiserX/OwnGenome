@@ -7,7 +7,10 @@
 #     table through a symlinked folder, exits 2 before any download, and the
 #     table is unchanged; so does an OUT that is a folder;
 #   - an md5 tool that fails stops the run, and OUT is not written;
-#   - with a working md5 tool, OUT holds chr21's row and no staging file is left.
+#   - with a working md5 tool, OUT holds chr21's row and no staging file is left;
+#   - the row's identifiers are those of the sequence, of the analysis set's copy
+#     (N at its first base here) and of that copy with the listed region masked;
+#   - a list of masked regions that is not the pinned one stops the run.
 # The script runs from a copy of its checkout layout, so a regression can only
 # cut the copy's table.
 set -euo pipefail
@@ -18,6 +21,8 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "${WORK}/repo/scripts/ci" "${WORK}/repo/assets/ownhealth"
 cp "${REPO}/scripts/ci/build-refget-table.sh" "${WORK}/repo/scripts/ci/"
 cp "${REPO}/assets/ownhealth/grch38_refget.tsv" "${WORK}/repo/assets/ownhealth/"
+printf 'GRC_EXCLUSIONS_URL=https://example.org/exclusions.bed\nGRC_EXCLUSIONS_SHA256=%s\n' \
+  "$(printf 'chr21\t2\t4\nchr2\t0\t5\n' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)" > "${WORK}/repo/versions.env"
 SCRIPT=${WORK}/repo/scripts/ci/build-refget-table.sh
 TABLE=${WORK}/repo/assets/ownhealth/grch38_refget.tsv
 ln -s "${WORK}/repo/assets/ownhealth" "${WORK}/alias"
@@ -32,6 +37,8 @@ url="" out=""
 while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift 2 ;; http*) url=$1; shift ;; *) shift ;; esac; done
 case $url in
   *assembly_report.txt) printf '21\tassembled-molecule\t21\tChromosome\tCM000683.2\t=\tNC_000021.9\tPrimary Assembly\t10\tchr21\n' > "$out" ;;
+  *no_alt_analysis_set.fna.gz) printf '>chr21  AC:CM000683.2\nNCGTA\ncgtNN\n>chr21_KI270872v1_alt x\nAAAA\n' | gzip -c > "$out" ;;
+  *exclusions*.bed) printf 'chr21\t2\t4\nchr2\t0\t5\n' > "$out" ;;
   *chr21.fna.gz) printf '>NC_000021.9 Homo sapiens chromosome 21\nACGTA\ncgtNN\n' | gzip -c > "$out" ;;
   *) exit 22 ;;
 esac
@@ -63,6 +70,14 @@ row=$(awk -F'\t' '$1 == "chr21"' "${WORK}/ok.tsv"); [ -n "$row" ] || fail "no ch
 md5=$(printf 'ACGTACGTNN' | { md5sum 2>/dev/null || md5 -q; } | cut -d' ' -f1)
 [ "$(cut -f5 <<<"$row")" = "$md5" ] || fail "chr21's MD5 is not the sequence's: ${row}"
 [ "$(cut -f3 <<<"$row")" = 10 ] || fail "chr21's length: ${row}"
+refget() { printf 'SQ.%s' "$(printf '%s' "$1" | openssl dgst -sha512 -binary | head -c 24 | base64 | tr '+/' '-_')"; }
+want="$(refget ACGTACGTNN) $(refget NCGTACGTNN) $(refget NCNNACGTNN)"
+[ "$(cut -f4,6,7 <<<"$row" | tr '\t' ' ')" = "$want" ] || fail "chr21's identifiers: ${row}, not ${want}"
+[ "$(awk -F'\t' '$1 == "chrom" {print NF}' "${WORK}/ok.tsv")" = "$(awk -F'\t' '$1 == "chrom" {print NF}' "$TABLE")" ] || fail "the checked-in table has other columns"
+sed -i.bak 's/SHA256=.*/SHA256=0/' "${WORK}/repo/versions.env"
+rc=0; CHROMS=21 PATH="${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/unpinned.tsv" >/dev/null 2>"${WORK}/err" || rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "${WORK}/unpinned.tsv" ] || fail "a list of masked regions that is not the pinned one still wrote the table"
+grep -q 'does not match GRC_EXCLUSIONS_SHA256' "${WORK}/err" || fail "no message: $(cat "${WORK}/err")"
 left=$(find "$WORK" -maxdepth 1 -name 'ok.tsv.*')
 [ -z "$left" ] || fail "staging files left: ${left}"
 echo "build-refget-table.sh keeps the checked-in table whole and writes no row without its MD5."

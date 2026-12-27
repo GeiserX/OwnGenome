@@ -17,8 +17,10 @@
 //! The identifier is the sha512t24u digest of the allele's canonical JSON,
 //! whose location is replaced by its own digest. The sequence part is the
 //! chromosome's refget identifier from `assets/ownhealth/grch38_refget.tsv`:
-//! the no-ALT analysis set the pipeline runs masks parts of chr5, chr19,
-//! chr22 and chrY, so the digest of its own sequence is not GRCh38's.
+//! the no-ALT analysis set the pipeline runs masks parts of chr5, chr14,
+//! chr19, chr21, chr22 and chrY, so the digest of its own sequence is not
+//! GRCh38's. [`sequence_id`] gives that digest, to tell a known copy of a
+//! chromosome from any other sequence of its length.
 
 use sha2::{Digest, Sha512};
 
@@ -238,6 +240,27 @@ pub fn normalize(seq: &mut dyn Bases, pos: u64, ref_: &str, alt: &str) -> Result
         end: ne,
         state,
     })
+}
+
+/// Bases read at a time to hash a whole chromosome.
+const PIECE: u64 = 1 << 20;
+
+/// The refget identifier (`SQ.…`) of the `len` bases `get(beg, end)` reads,
+/// in upper case as refget asks.
+pub fn sequence_id(
+    len: u64,
+    mut get: impl FnMut(u64, u64) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
+    let mut h = Sha512::new();
+    let mut beg = 0;
+    while beg < len {
+        let end = len.min(beg + PIECE);
+        let mut b = get(beg, end)?;
+        b.make_ascii_uppercase();
+        h.update(&b);
+        beg = end;
+    }
+    Ok(format!("SQ.{}", base64url(&h.finalize()[..24])))
 }
 
 /// The digest of the interbase stretch `[start, end)` of the sequence with
