@@ -5629,6 +5629,165 @@ fn cyp21a2_q318x_is_left_out_until_copy_assignment() {
     assert!(st(row, &["note"]).contains("copy assignment"), "{row:?}");
 }
 
+/// The CYP21A2 hit beside a left-out Q318X stays held for review, and its text
+/// names the variant the export does not list, whatever the order of the hits
+/// and with or without a phase assessment. Without a Q318X call the text says
+/// nothing of it.
+#[test]
+fn a_cyp21a2_fact_names_the_q318x_that_is_left_out() {
+    const CAH: &str = "Congenital adrenal hyperplasia due to 21-hydroxylase deficiency";
+    const NOT_LISTED: &str = "Another CYP21A2 variant, Q318X (c.955C>T), was also found. It is not listed as a finding, because short reads cannot place it on one copy of the gene.";
+    let cah = |record: String| {
+        record.replace(
+            r#""clinvar_condition":"""#,
+            &format!(r#""clinvar_condition":"{CAH}""#),
+        )
+    };
+    let other_pos = 32_040_001;
+    let other = cah(hit(
+        "chr6",
+        other_pos,
+        "CYP21A2",
+        "het",
+        "Pathogenic",
+        2,
+        None,
+    ));
+    let q318x = |genotype: &str, class: &str| {
+        cah(hit(
+            "chr6",
+            32_040_421,
+            "CYP21A2",
+            genotype,
+            class,
+            2,
+            Some("C"),
+        ))
+        .replace(&format!(r#""alt":"{}""#, snv(32_040_421).1), r#""alt":"T""#)
+    };
+    let found = q318x("het", "Pathogenic");
+    let (r, a) = snv(other_pos);
+    let unphased = format!(
+        r#","carrier":{{"state":"ok","data":{{"carriers":[{{"gene":"CYP21A2","variant":"chr6:{other_pos} {r}>{a}",
+        "genotype":"het","clinical_assessment":{{"version":8,"outcome":"unphased",
+        "witness":["chr6:{other_pos} {r}>{a}","chr6:32040421 C>T"]}}}}]}}}}"#
+    );
+    let with_genotype = |genotype: &str| format!("{},{other}", q318x(genotype, "Pathogenic"));
+    let more_than_one = "More than one CYP21A2 variant was found.";
+    for (name, hits, carrier, category, pair, named) in [
+        (
+            "q318x-first",
+            format!("{found},{other}"),
+            "",
+            "monogenic_pathogenic",
+            true,
+            true,
+        ),
+        (
+            "q318x-last",
+            format!("{other},{found}"),
+            "",
+            "monogenic_pathogenic",
+            true,
+            true,
+        ),
+        (
+            "q318x-unphased",
+            format!("{found},{other}"),
+            unphased.as_str(),
+            "monogenic_pathogenic",
+            false,
+            true,
+        ),
+        ("q318x-none", other.clone(), "", "carrier", false, false),
+        (
+            "q318x-benign",
+            format!("{},{other}", q318x("het", "Benign")),
+            "",
+            "carrier",
+            false,
+            false,
+        ),
+        (
+            "q318x-empty",
+            with_genotype(""),
+            "",
+            "monogenic_pathogenic",
+            true,
+            true,
+        ),
+        (
+            "q318x-unknown",
+            with_genotype("unknown"),
+            "",
+            "monogenic_pathogenic",
+            true,
+            true,
+        ),
+        (
+            "q318x-missing",
+            with_genotype("."),
+            "",
+            "monogenic_pathogenic",
+            true,
+            true,
+        ),
+        (
+            "q318x-haploid-ref",
+            with_genotype("0"),
+            "",
+            "carrier",
+            false,
+            false,
+        ),
+        (
+            "q318x-ref-call",
+            with_genotype("0/0"),
+            "",
+            "carrier",
+            false,
+            false,
+        ),
+        (
+            "q318x-no-call",
+            with_genotype("./."),
+            "",
+            "carrier",
+            false,
+            false,
+        ),
+        (
+            "q318x-no-alt-copy",
+            format!(
+                "{},{other}",
+                found.replacen('{', r#"{"reason":"no alt copy called (GT 0/0)","#, 1)
+            ),
+            "",
+            "carrier",
+            false,
+            false,
+        ),
+    ] {
+        let mut g = genome();
+        g.0.insert(("chr6".to_owned(), 32_040_420), b'C');
+        let dir = folder(
+            name,
+            &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}}{carrier}"#),
+        );
+        let b = build(SAMPLE, &dir, &panels(), &mut g).expect("builds");
+        let rows: Vec<&Value> = facts(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == "CYP21A2")
+            .collect();
+        assert_eq!(rows.len(), 1, "{name}: {rows:?}");
+        assert_eq!(st(rows[0], &["category"]), category, "{name}: {rows:?}");
+        let summary = st(rows[0], &["summary"]);
+        assert_eq!(summary.contains(more_than_one), pair, "{name}: {summary}");
+        assert_eq!(summary.contains(NOT_LISTED), named, "{name}: {summary}");
+        assert_eq!(summary.contains("Q318X"), named, "{name}: {summary}");
+    }
+}
+
 #[test]
 fn a_sample_name_longer_than_ownhealth_holds_is_refused() {
     let long = "S".repeat(65);

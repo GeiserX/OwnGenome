@@ -31,6 +31,17 @@ fn a_genotype_that_was_not_read_is_no_second_hit() {
     }
 }
 
+/// A reference call on one copy or on both is no hit either.
+#[test]
+fn a_reference_call_is_no_second_hit() {
+    for genotype in ["ref", "0", "0/0", "0|0"] {
+        assert!(
+            !pairs(&[hit(100, "het", ""), hit(200, genotype, "")]),
+            "{genotype}"
+        );
+    }
+}
+
 /// A call with one allele read, or a row that does not give its genotype, can
 /// still be the second hit.
 #[test]

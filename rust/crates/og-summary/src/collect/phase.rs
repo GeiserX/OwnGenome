@@ -1408,11 +1408,7 @@ pub fn multiple_hit_genes<'a>(
         {
             return;
         }
-        let genotype = hit_text(row, "genotype");
-        if matches!(genotype, "ref" | "0/0" | "0|0")
-            || no_call(genotype)
-            || hit_text(row, "reason").starts_with("no alt copy called")
-        {
+        if !counts_as_call(row) {
             return;
         }
         for gene in super::genes::symbols(names) {
@@ -1467,6 +1463,17 @@ pub fn multiple_hit_genes<'a>(
         }
     }
     multiple
+}
+
+/// Whether a saved hit counts as a call of its variant: not a reference call, not
+/// a no-call, and not a row whose reason says that no copy has the variant. A
+/// row that does not give its genotype still counts.
+pub fn counts_as_call(row: &Value) -> bool {
+    let cell = |key: &str| field(row, key).and_then(string).unwrap_or_default();
+    let genotype = cell("genotype");
+    !matches!(genotype, "ref" | "0" | "0/0" | "0|0")
+        && !no_call(genotype)
+        && !cell("reason").starts_with("no alt copy called")
 }
 
 /// A genotype with no allele read on any copy: `./.`, `.|.`. A lone `.` is a
