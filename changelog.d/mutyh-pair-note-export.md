@@ -1,0 +1,1 @@
+- With secondary findings off, the OwnHealth export now says that more than one MUTYH variant was found when the summary has no assessment of the pair, or an unclear one. The note adds that variants on both copies can cause MUTYH-associated polyposis. Before, the export left this note out when secondary findings were off.

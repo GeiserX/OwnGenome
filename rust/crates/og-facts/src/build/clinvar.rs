@@ -875,13 +875,16 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     && recessive_panel
                     && !is_primary(&gene)
                     && genes.iter().all(|g| one_copy(g).is_none())));
-        let mutyh_het = gene == "MUTYH"
+        let mutyh_row = gene == "MUTYH"
             && ar_het
-            && !hide
             && !counted_sf
             && !matches!(condition, CarrierCondition::Other);
+        // MUTYH is on CPSR's panel, so its pair is a primary result: the note
+        // on the pair stays with secondary findings off. What the ACMG list
+        // says of a single hit does not.
+        let mutyh_het = mutyh_row && !hide;
         let missing_phase =
-            unassessed_pair && !counted_sf && (mutyh_het || recessive_only || recessive_review);
+            unassessed_pair && !counted_sf && (mutyh_row || recessive_only || recessive_review);
         // A single weak call also gets an unclear assessment. It says
         // nothing about the phase of a second variant.
         let explain_phase = recessive_review
