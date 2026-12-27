@@ -1,0 +1,1 @@
+- Both reports leave out the condition of a mitochondrial ClinVar record when ClinVar gives only `not_provided` or `not_specified`. They printed that word as if it were a condition.
