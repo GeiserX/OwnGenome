@@ -7,15 +7,15 @@
 # --clinvar should be setup's P/LP subset, but nothing checked it, so a full
 # ClinVar file (clinvar_chr.vcf.gz, which sits beside it) turned benign and
 # uncertain alleles into P/LP hits. The module now applies setup's own rule
-# (og-setup install/base/clinvar.rs) to the copy it matches against, built
-# or reused from beside the source.
+# (og-setup install/base/clinvar.rs) to the normalised copy it matches
+# against, which CLINVAR_NORM makes from the run's ClinVar file.
 #
 # The module's step 1 runs here with a bcftools stand-in on plain-text VCFs:
 #   1. a full ClinVar file with Benign, Likely_benign, Uncertain_significance,
 #      Conflicting, Pathogenic, Likely_pathogenic and
 #      Pathogenic/Likely_pathogenic records keeps only the last three, with
 #      a notice naming the setup subset;
-#   2. a normalised copy reused from beside the source is filtered the same;
+#   2. the step reads CLINVAR_NORM's copy, never one beside the source file;
 #   3. setup's subset passes unchanged, with no notice;
 #   4. the rule is setup's, letter for letter;
 #   5. the isec and annotate that write the hits read that filtered copy,
@@ -33,7 +33,8 @@ trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # The module's step 1 (through the line before step 2), with the Groovy
-# escapes undone. ${clinvar} and ${reference} are Groovy's; the shell sets them.
+# escapes undone. ${clinvar}, ${clinvar_norm} and ${reference} are Groovy's; the shell
+# sets them.
 awk '/^process CLINVAR_SCREEN \{/ { on = 1 } on && /# Step 1: / { p = 1 } on && /# Step 2: / { exit } p' "$MOD" \
   | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g' > "${WORK}/step1.sh"
 [ -s "${WORK}/step1.sh" ] || fail "no step 1 found in ${MOD}"
@@ -97,11 +98,12 @@ rec() { printf 'chr1\t%s\t%s\tA\tG\t.\t.\tALLELEID=%s;CLNSIG=%s;CLNREVSTAT=crite
   rec 700 7 Pathogenic/Likely_pathogenic
 } > "${WORK}/subset.txt"
 
-# run_step1 DIR CLINVAR: step 1 in DIR; prints CLINVAR_NORM's IDs, one line.
+# run_step1 DIR CLINVAR: step 1 in DIR, with CLINVAR's copy from CLINVAR_NORM; prints CLINVAR_NORM's IDs, one line.
 run_step1() {
   local dir=$1
   mkdir -p "$dir"
-  ( cd "$dir" && SETUP_RULE="$SETUP_RULE" clinvar=$2 reference=ref.fa bash -c '
+  cp "$2" "${dir}/clinvar_norm.vcf.gz"
+  ( cd "$dir" && SETUP_RULE="$SETUP_RULE" clinvar=$2 clinvar_norm=clinvar_norm.vcf.gz reference=ref.fa bash -c '
       set -euo pipefail
       . "$1"; . "$2"
       bcftools view "$CLINVAR_PLP" | awk -F"\t" "!/^#/ { print \$3 }" | paste -sd, - > ids.txt
@@ -117,15 +119,15 @@ grep -q 'NOTICE: 4 records of .* are not Pathogenic or Likely_pathogenic .*clinv
   || fail "no notice that 4 non-P/LP records were left out: $(cat "${WORK}/t1/log.txt")"
 echo "PASS 1: a full ClinVar file keeps only its P/LP records, with a notice"
 
-# 2. The normalised copy beside the source, newer than it, is reused: still filtered.
+# 2. A copy beside the source, newer than it and of another release, is not read.
 mkdir -p "${WORK}/beside"
 cp "${WORK}/full.txt" "${WORK}/beside/clinvar_chr.vcf.gz"
-sleep 1
-cp "${WORK}/full.txt" "${WORK}/beside/clinvar_chr.norm.vcf.gz"
+touch -t 202001010000 "${WORK}/beside/clinvar_chr.vcf.gz"
+{ echo "$HEADER"; rec 800 8 Pathogenic; } > "${WORK}/beside/clinvar_chr.norm.vcf.gz"
 : > "${WORK}/beside/clinvar_chr.norm.vcf.gz.tbi"
 GOT=$(run_step1 "${WORK}/t2" "${WORK}/beside/clinvar_chr.vcf.gz")
-[ "$GOT" = "5,6,7" ] || fail "a reused normalised copy of a full ClinVar file leaves ${GOT}, want 5,6,7"
-echo "PASS 2: a reused normalised copy is filtered the same"
+[ "$GOT" = "5,6,7" ] || fail "with another release's copy beside the source the screen reads ${GOT}, want 5,6,7"
+echo "PASS 2: a copy beside the source is not read"
 
 # 3. Setup's subset passes unchanged, with no notice.
 cp "${WORK}/subset.txt" "${WORK}/clinvar_pathogenic_chr.vcf.gz"
@@ -153,13 +155,12 @@ if grep -q 'CLINVAR_NORM=clinvar_plp' "${WORK}/step1.sh"; then
 fi
 echo "PASS 4-5: setup's rule, and the hits read the filtered copy"
 
-# 6. The build check reads the whole normalised copy (t1 normalised it here,
-# t2 reused the copy beside the source), never the P/LP subset.
+# 6. The build check reads the whole normalised copy, never the P/LP subset.
 if grep -q 'og clinvar ref-check' "${WORK}/step1.sh"; then
   for t in t1 t2; do
     READ=$(cat "${WORK}/${t}/refcheck_read.txt" 2>/dev/null || true)
     case "$READ" in
-      clinvar_norm.vcf.gz|*/clinvar_chr.norm.vcf.gz) ;;
+      clinvar_norm.vcf.gz) ;;
       *) fail "${t}: og clinvar ref-check read '${READ}', want the whole normalised copy" ;;
     esac
   done

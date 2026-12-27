@@ -770,7 +770,7 @@ fi
 # to the stop after the ledger: ClinVar has one record, and none of the sample's is left after the filter.
 # shellcheck disable=SC2016  # the pattern is Groovy text
 sed "s/\${has_gvcf == 'yes' [^}]*}/--no-gvcf /" "${REPO}/modules/local/clinvar_screen/main.nf" > "${WORK}/screen.nf"
-render "${WORK}/screen.nf" clinvar=clinvar.vcf.gz floor_line= has_conflicting=no has_gvcf=no meta.id=S1 min_dp=10 min_gq=30 params.outdir=out \
+render "${WORK}/screen.nf" clinvar=clinvar.vcf.gz clinvar_norm=clinvar_norm.vcf.gz floor_line= has_conflicting=no has_gvcf=no meta.id=S1 min_dp=10 min_gq=30 params.outdir=out \
   reference_fai=ref.fa.fai reference=ref.fa sites=sites.tsv task.process=CLINVAR_SCREEN vcf=input.vcf.gz > "${WORK}/screen.sh"
 mkdir "${WORK}/screenbin"
 cat > "${WORK}/screenbin/bcftools" <<'FAKE'

@@ -24,10 +24,6 @@ main.nf	workflow	exists	} else if (tasks_file.exists()) {
 main.nf	workflow	store-dir	.collectFile(name: 'software_versions.yml', storeDir: "${params.outdir}/pipeline_info", sort: true)
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then SEL=-R OVERLAP=--regions-overlap; fi
 modules/local/bloodtype/main.nf	BLOODTYPE	nt	if [ ! "\$input" -nt "\$input.\$x" ]; then region_flag=-R; fi
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	nt	&& [ "\${NORM_BESIDE}" -nt "\$(readlink -f ${reference_fai})" ]; then
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	nt	if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ] \\
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	readlink-f	&& [ "\${NORM_BESIDE}" -nt "\$(readlink -f ${reference_fai})" ]; then
-modules/local/clinvar_screen/main.nf	CLINVAR_SCREEN	readlink-f	SRC=\$(readlink -f ${clinvar})
 modules/local/exomiser/main.nf	EXOMISER	readlink-f	JAVA_OPTS="${xmx}" EXOMISER_DATA_DIRECTORY="\$(readlink -f ${exomiser_data})" \\
 modules/local/glnexus/main.nf	GLNEXUS	readlink-f	def links = [ids, gl].transpose().collect { p -> "ln -s \"\$(readlink -f ${p[1]})\" gvcf/${p[0]}.g.vcf.gz" }.join('\n ')
 modules/local/html_report/main.nf	report_layout	index-link	ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"
@@ -200,15 +196,10 @@ scripts/05-annotsv.sh	main	contract-read:19	DELLY_VCF="${SAMPLE_DIR}/delly/${SAM
 scripts/05-annotsv.sh	main	index-guard	elif [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && depth_filtered "$FILTERED" "${SAMPLE_DIR}/duphold/${SAMPLE}_sv_duphold.vcf" "$MANTA_VCF"; then
 scripts/05-annotsv.sh	main	index-guard	if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && [ ! -f "$MANTA_VCF" ]; then
 scripts/06-clinvar-screen.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
-scripts/06-clinvar-screen.sh	main	index-guard	if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
 scripts/06-clinvar-screen.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_clinvar_run.tsv"
 scripts/06-clinvar-screen.sh	main	run-file	mv "${RUN_FILE}.part" "$RUN_FILE"
 scripts/06-clinvar-screen.sh	main	run-file	printf '%s\n' "$MADE_FROM" "$(calls_row hits "$HITS")" "$(calls_row hits "$HITS_TSV")" > "${RUN_FILE}.part"
 scripts/06-clinvar-screen.sh	main	run-file	withdraw_results "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$SCAN_TSV" "$DEEP_TSV" "$LEDGER" "$PASS_VCF" "$RUN_FILE"
-scripts/06-clinvar-screen.sh	norm_stale	index-guard	if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
-scripts/06-clinvar-screen.sh	norm_stale	index-guard	norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ] \
-scripts/06-clinvar-screen.sh	norm_stale	nt	norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ] \
-scripts/06-clinvar-screen.sh	norm_stale	nt	|| [ "${REF}.fai" -nt "$CLINVAR_NORM" ]; }
 scripts/07-pharmacogenomics.sh	main	contract-read:02	BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 scripts/07-pharmacogenomics.sh	main	contract-read:02	BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 scripts/07-pharmacogenomics.sh	main	contract-read:02	echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be a named allele, not Reference."
@@ -246,8 +237,6 @@ scripts/12-mito-haplogroup.sh	main	contract-read:02	BAM="${GENOME_DIR}/${SAMPLE}
 scripts/12-mito-haplogroup.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/12-mito-haplogroup.sh	main	contract-read:20	MUTECT2="${GENOME_DIR}/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz"
 scripts/13-vep-annotation.sh	main	index-guard	if $file && $index && [ -f "$CLINVAR" ] && [ -f "${CLINVAR}.tbi" ]; then
-scripts/13-vep-annotation.sh	main	nt	&& [ "$CLINVAR_NORM" -nt "${REF_FASTA}.fai" ]; then
-scripts/13-vep-annotation.sh	main	nt	if $USE_NORM && [ "$CLINVAR_NORM" -nt "$CLINVAR" ] \
 scripts/14-imputation-prep.sh	main	contract-read:03	GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
 scripts/14-imputation-prep.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/15-duphold.sh	main	contract-read:02	-b "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" \

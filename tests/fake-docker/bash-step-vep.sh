@@ -109,8 +109,9 @@ fi
 
 # --- ClinVar for --custom: split and left-aligned, as the sample is ----------------------
 # --custom type=exact matches an allele only as both files write it, so VEP
-# reads ClinVar normalised, from the step's own links: step 06's copy when it is newer than the file,
-# else a copy step 13 makes with step 06's commands and removes after.
+# reads ClinVar normalised: a copy step 13 makes on every run from its own links
+# with step 06's commands, and removes after. Step 06's copy is never read,
+# however new it is: its date does not say which release it was made from.
 # The index the case above removed.
 : > "${GENOME_DIR}/sample1/vcf/sample1.vcf.gz.tbi"
 C="${GENOME_DIR}/clinvar"
@@ -123,7 +124,7 @@ built_copy() { awk '/^run image=[^ ]*bcftools/ && index($0, "/genome/sample1/vep
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-own-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
 [ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
-  || fail "without step 06's copy, vep read ClinVar as written, not normalised: --custom file=$(custom_file)"
+  || fail "vep read ClinVar as written, not normalised: --custom file=$(custom_file)"
 [ "$(built_copy)" -eq 1 ] || fail "step 13 did not split and left-align ClinVar for --custom"
 [ ! -e "${V}/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz" ] || fail "step 13 left its normalised ClinVar copy behind"
 printf 'normalised\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
@@ -131,25 +132,9 @@ printf 'index\n' > "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
 touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz" "${C}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 vep-clinvar-step06-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
-[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar.tmp/clinvar_pathogenic_chr.norm.vcf.gz ] \
-  || fail "with a current step 06 copy, vep did not read it: --custom file=$(custom_file)"
-[ "$(built_copy)" -eq 0 ] || fail "step 13 normalised ClinVar again beside a current step 06 copy"
-touch -t 202001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
-: > "$FAKE_DOCKER_LOG"
-run_expect 0 vep-clinvar-stale-copy "${SCRIPTS}/13-vep-annotation.sh" sample1
 [ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
-  || fail "a step 06 copy older than ClinVar was read: --custom file=$(custom_file)"
-# A copy newer than ClinVar but older than the reference's .fai: step 06 built
-# it on the reference's contigs, so a changed reference needs a new copy.
-FAI="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
-[ -f "$FAI" ] || fail "the seeded reference has no .fai at ${FAI}"
-touch -t 203001010000 "${C}/clinvar_pathogenic_chr.norm.vcf.gz"
-touch -t 203101010000 "$FAI"
-: > "$FAKE_DOCKER_LOG"
-run_expect 0 vep-clinvar-older-than-reference "${SCRIPTS}/13-vep-annotation.sh" sample1
-[ "$(custom_file)" = /genome/sample1/vep/sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz ] \
-  || fail "a step 06 copy older than the reference's .fai was read: --custom file=$(custom_file)"
-touch "$FAI"
+  || fail "with a newer step 06 copy, vep did not read step 13's own: --custom file=$(custom_file)"
+[ "$(built_copy)" -eq 1 ] || fail "step 13 did not make its own copy beside a newer step 06 copy"
 # step 13's own copy is sorted before it is indexed.
 # shellcheck disable=SC2016  # the dollar signs are awk's
 awk '/^run image=[^ ]*bcftools/ && index($0, "bcftools norm -m -any -c w ") && index($0, "-Ou -") && index($0, "| bcftools sort -Oz -o ") && index($0, "sample1.clinvar_pathogenic_chr.norm.tmp.vcf.gz") { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG" \
