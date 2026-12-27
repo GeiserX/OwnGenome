@@ -57,7 +57,7 @@ use og_lookup::names::{flat, is_rsid, names_of};
 use og_lookup::why::{CLOSED, Why};
 use og_lookup::{Query, parse_query};
 use og_summary::collect::acmg::csq_rank;
-use og_summary::collect::text::{ReadError, cell, cell_or, each_line, info_map, rows};
+use og_summary::collect::text::{ReadError, cell, cell_or, each_vcf_line, info_map, rows};
 use pycompat::json::{Dump, Value, dumps, loads};
 use pycompat::text;
 use pycompat::value::{py_str, truthy};
@@ -251,7 +251,7 @@ fn vcf_records(
     let mut fmt: Option<Vec<String>> = None;
     let mut out = Vec::new();
     let mut visibility = og_summary::secondary_findings::VcfGenes::default();
-    each_line(path, |line| {
+    each_vcf_line(path, |line| {
         if hide && visibility.hides(line) {
             return;
         }

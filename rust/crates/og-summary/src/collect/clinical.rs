@@ -161,7 +161,7 @@ impl Slivar {
             };
             let mut n = 0;
             let mut genes = VcfGenes::default();
-            text::each_line(v, |l| {
+            text::each_vcf_line(v, |l| {
                 let hidden = hide && genes.hides(l);
                 n += usize::from(!l.starts_with('#') && !hidden);
             })

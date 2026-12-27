@@ -1062,6 +1062,83 @@ mod tests {
         )
     }
 
+    /// A clinical or slivar VCF without its `#CHROM` line is damaged, not a
+    /// filter that found nothing: the sections and the ACMG card say so. A
+    /// whole header with no variant stays a result of 0.
+    #[test]
+    fn a_vcf_without_its_header_is_unreadable() {
+        const FILEFORMAT: &str = "##fileformat=VCFv4.2\n";
+        const COLUMNS: &str = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        const CSQ: &str = "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|IMPACT|SYMBOL|MAX_AF\">\n";
+        const RECORD: &str = "chr13\t32340300\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA2|0.0001\tGT:GQ:DP:AD\t0/1:60:40:20,20\n";
+        let dir = Dir::new("vcf-without-header");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        dir.put(
+            "clinvar/S_clinvar_hits.vcf",
+            format!("{FILEFORMAT}{COLUMNS}"),
+        );
+        for (name, text, variants) in [
+            ("no header", RECORD.to_owned(), None),
+            ("cut before #CHROM", format!("{FILEFORMAT}{CSQ}"), None),
+            ("no #CHROM", format!("{FILEFORMAT}{CSQ}{RECORD}"), None),
+            ("no byte", String::new(), None),
+            ("no variant", format!("{FILEFORMAT}{CSQ}{COLUMNS}"), Some(0)),
+            (
+                "one variant",
+                format!("{FILEFORMAT}{CSQ}{COLUMNS}{RECORD}"),
+                Some(1),
+            ),
+        ] {
+            dir.put("clinical/S_clinical.vcf.gz", &text);
+            dir.put("slivar/S_prioritized.vcf.gz", &text);
+            let summary = collect(&input).unwrap().to_json();
+            let at = |path: &[&str]| {
+                path.iter().fold(&summary, |v, k| match v {
+                    Value::Object(m) => m.get(*k).unwrap_or(&Value::Null),
+                    _ => &Value::Null,
+                })
+            };
+            let text = |path: &[&str]| match at(path) {
+                Value::Str(s) => s.clone(),
+                _ => String::new(),
+            };
+            for (key, file, count) in [
+                ("clinical", "S_clinical.vcf.gz", "variants"),
+                ("slivar", "S_prioritized.vcf.gz", "prioritized"),
+            ] {
+                let state = text(&["sections", key, "state"]);
+                if let Some(n) = variants {
+                    assert_eq!(state, "ok", "{key}: {name}");
+                    assert_eq!(
+                        at(&["sections", key, "data", count]),
+                        &Value::Int(n.into()),
+                        "{key}: {name}"
+                    );
+                } else {
+                    assert_eq!(state, "unreadable", "{key}: {name}");
+                    assert_eq!(
+                        text(&["sections", key, "note"]),
+                        format!("{file}: no #CHROM line, so the file is cut or damaged"),
+                        "{key}: {name}"
+                    );
+                }
+            }
+            let card = ["sections", "acmg_sf", "data"];
+            assert_eq!(
+                at(&[&card[..], &["high_impact_checked"]].concat()),
+                &Value::Bool(variants.is_some()),
+                "{name}"
+            );
+            assert_eq!(
+                text(&[&card[..], &["high_impact_note"]].concat())
+                    .contains("clinical VCF cannot be read: S_clinical.vcf.gz: no #CHROM line"),
+                variants.is_none(),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn cpsr_uses_current_call_evidence_when_the_clinical_vcf_is_earlier() {
         let dir = Dir::new("cpsr-clinical-freshness");
