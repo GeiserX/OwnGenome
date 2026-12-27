@@ -11163,6 +11163,31 @@ fn both_copies_deleted_is_a_personal_finding() {
     assert!(st(f, &["summary"]).contains("your own health"));
 }
 
+/// Step 05 marks a call too short for Duphold's thresholds with the rule
+/// `duphold_small`, alone or beside other rules.
+#[test]
+fn a_deletion_too_short_for_duphold_says_so_in_its_limitations() {
+    let small = del("PAH", "12", 102_840_000, 102_840_250);
+    let table = sv_table(&[small]);
+    for (i, (rules, limited)) in [
+        ("duphold_small", true),
+        ("tandem_repeat;duphold_small", true),
+        ("tandem_repeat", false),
+        ("", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (head, row) = table.trim_end().split_once('\n').unwrap();
+        let ruled = format!("{head}\tRule\n{row}\t{rules}\n");
+        let b = sv_run(&format!("sv-duphold-{i}"), &but(&[(ANNOTSV, ruled)]));
+        let said = arr(only(&b), "limitations").iter().any(|l| {
+            st(l, &[]) == "Duphold depth is uncalibrated up to 300 bp and cannot confirm this call."
+        });
+        assert_eq!(said, limited, "rules {rules:?}");
+    }
+}
+
 /// On a row step 05 projected, SV_start is the first deleted base.
 #[test]
 fn a_projected_deletion_starts_one_base_later() {
