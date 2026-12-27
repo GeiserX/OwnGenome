@@ -147,13 +147,15 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             .zip(number(get(row, &["percentile_norm2"])).filter(|p| (0.0..=100.0).contains(p)))
         {
             put(&mut value, "z_norm2", Value::Float(z));
-            put(&mut value, "percentile_norm2", Value::Float(p));
+            // `percentile_norm2` is not written: OwnHealth up to 1.0.6 removes
+            // the rank and the Z values of a score it refuses, but it does not
+            // know this field and would keep it. The summary gives the rank.
             let shown = og_summary::prs::whole_percentile(p);
             let adjusted = format!("PCA-adjusted percentile {shown} (Z_norm2 {z:.2}).");
             headline = if low_match {
                 format!("{adjusted} Group rank: {headline}")
             } else {
-                format!("{headline} {adjusted}")
+                format!("Group rank: {headline} {adjusted}")
             };
             limitations.push(s("The PCA-adjusted percentile assumes a normal distribution. It cannot establish personal risk or prediction accuracy across groups."));
         }
@@ -294,7 +296,8 @@ mod tests {
             let f = from_summary(&summary);
             assert_eq!(text(&f, &["confidence", "level"]), Some(expected));
             assert_eq!(number(get(&f, &["value", "percentile"])), Some(95.));
-            assert_eq!(number(get(&f, &["value", "percentile_norm2"])), Some(50.));
+            assert!(get(&f, &["value", "percentile_norm2"]).is_none());
+            assert_eq!(number(get(&f, &["value", "z_norm2"])), Some(0.));
             assert_eq!(number(get(&f, &["value", "weight_matched_pct"])), Some(w));
             assert_eq!(
                 text(&f, &["summary"]).unwrap().starts_with("Trait: PCA"),
@@ -329,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn pca_extremes_use_bounded_labels_but_keep_the_numeric_percentile() {
+    fn pca_extremes_use_bounded_labels() {
         for (z, p, label) in [(4.0, 100.0, ">99"), (-4.0, 0.0, "<1"), (1.0, 84.1, "84")] {
             let summary = pycompat::json::loads(&format!(
                 r#"{{"sections":{{"prs":{{"state":"ok","data":{{"scores":[
@@ -344,7 +347,65 @@ mod tests {
                 headline.contains(&format!("PCA-adjusted percentile {label} (Z_norm2 {z:.2})")),
                 "{headline}"
             );
-            assert_eq!(number(get(&f, &["value", "percentile_norm2"])), Some(p));
+            assert!(get(&f, &["value", "percentile_norm2"]).is_none());
+        }
+    }
+
+    /// A reader that refuses a score removes its summary and its position
+    /// fields. So the position stays out of the texts such a reader keeps.
+    #[test]
+    fn a_position_is_only_in_the_summary_and_the_fields_a_reader_can_remove() {
+        for (case, ancestry, group, matched, weight) in [
+            ("normal", "", "EUR", "99", 97.0),
+            ("low match", "", "EUR", "71", 97.0),
+            ("low weight", "", "EUR", "99", 40.0),
+            ("mixed", r#""mixed":"True""#, "EUR", "99", 97.0),
+            (
+                "low confidence",
+                r#""low_confidence":"True""#,
+                "EUR",
+                "99",
+                97.0,
+            ),
+            ("group not evaluated", "", "AFR", "99", 97.0),
+        ] {
+            let summary = pycompat::json::loads(&format!(
+                r#"{{"sections":{{"prs":{{"state":"ok","data":{{"ancestry":{{{ancestry}}},"scores":[
+                    {{"pgs_id":"PGS000018","condition":"Trait","percentile":"91.3","group":"{group}",
+                     "matched":"{matched}","total":"100","weight_matched_pct":{weight},"evaluated_in":["EUR"],
+                     "z_norm2":1.234,"percentile_norm2":88.7}}
+                ]}}}}}}}}"#
+            ))
+            .unwrap();
+            let f = from_summary(&summary);
+            let rank = format!(
+                "Group rank: higher than 91% of the {group} reference group for this score."
+            );
+            let adjusted = "PCA-adjusted percentile 89 (Z_norm2 1.23).";
+            let said = if ancestry.is_empty() {
+                format!("Trait: {rank} {adjusted}")
+            } else {
+                format!("Trait: {adjusted} {rank}")
+            };
+            assert_eq!(text(&f, &["summary"]), Some(said.as_str()), "{case}");
+            assert!(get(&f, &["value", "percentile_norm2"]).is_none(), "{case}");
+            assert_eq!(
+                number(get(&f, &["value", "z_norm2"])),
+                Some(1.234),
+                "{case}"
+            );
+            let kept: Vec<&str> = list(&f, &["limitations"])
+                .iter()
+                .map(|l| text(l, &[]).unwrap())
+                .chain(text(&f, &["confidence", "basis"]))
+                .collect();
+            assert!(kept.len() >= 4, "{case}: {kept:?}");
+            for position in ["91", "88.7", "89", "1.23"] {
+                assert!(
+                    kept.iter().all(|t| !t.contains(position)),
+                    "{case}: {position} in {kept:?}"
+                );
+            }
         }
     }
 
