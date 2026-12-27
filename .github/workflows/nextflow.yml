@@ -464,6 +464,16 @@ jobs:
           OG_BIN: ${{ github.workspace }}/rust/target/release/og
         run: bash tests/test_exomiser_family_nf.sh
 
+      # A run that ends early while a result is still being copied: the table
+      # run-all.sh reads must not call that task finished. The Guard unit-test
+      # job has no nextflow and skips the test.
+      - name: process_status.tsv after a killed task and after an abort
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        env:
+          ABORT_TABLE_REQUIRE: '1'
+        run: bash tests/test_abort_table_nf.sh
+
       - name: A medication list in a run of more than one sample needs --medications_sample and reaches only that sample
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 10

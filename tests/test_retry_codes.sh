@@ -55,6 +55,20 @@ else
   echo "ok:   planted missing exit code 3 reported: ${out}"
 fi
 
+# once FILE: 0 when each 'retry' of FILE is for the first attempt alone. Past maxRetries Nextflow aborts on a 'retry', and
+# an abort does not wait for the results that are still being copied.
+once() { ! grep "? 'retry'" "$1" | grep -v 'task\.attempt == 1 ?'; }
+sed 's/ && task\.attempt == 1//' "${REPO}/conf/base.config" > "${WORK}/again.config"
+if once "${WORK}/again.config" > /dev/null; then
+  echo "FAIL: a planted retry of every attempt was not reported"; FAILS=$((FAILS + 1))
+else
+  echo "ok:   planted retry of every attempt reported"
+fi
+for f in conf/base.config nextflow.config; do
+  if out=$(once "${REPO}/${f}"); then echo "ok:   ${f} retries the first attempt alone"
+  else echo "FAIL: ${f} retries every attempt: ${out}"; FAILS=$((FAILS + 1)); fi
+done
+
 if out=$(compare "${REPO}/conf/base.config" "${REPO}/nextflow.config"); then
   echo "ok:   ${out}"
 else
