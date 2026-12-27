@@ -12,7 +12,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 | **Cannot detect** | — | Rare variants reliably (most are not tested, and a rare call is often a false positive), most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
 | **Raw data format** | FASTQ (reads) or BAM (aligned reads) | Text file of genotypes (no reads) |
 | **Typical file size** | 60-120 GB | 10-30 MB |
-| **Cost** | $200-1,000 | $79-229 |
+| **Cost** | €330-2,000, by lab ([prices](vendor-guide.md#30x-wgs-lab-comparison)) | About 90-170 dollars or euros, often on sale ([prices](vendor-guide.md#other-consumer-dna-tests)) |
 
 **Bottom line:** Arrays test positions that were preselected because they are common in human populations and useful for ancestry or trait prediction. They miss the rare variants that are most likely to be clinically significant. Common variants carry most of a polygenic risk score, but most scores need imputation first, and their results stay approximate. Pharmacogenomics gets only the drug-response positions your chip version tests: rare no-function alleles and CYP2D6 copy-number changes are often missed.
 
@@ -270,7 +270,6 @@ These options are for broader personal exploration, not clinical confirmation: n
 |---|---|---|---|
 | Chip alone | $0 (already have data) | ~600K | PharmCAT; PRS only for small scores |
 | Chip + imputation | $0 (free servers, but 20+ samples per job) | Millions imputed (depends on panel and R2 filter) | Better PRS |
-| Budget WGS (Novogene) | $200-400 | ~5M (observed) | Full pipeline |
-| Standard WGS (Nebula, Dante) | $300-600 | ~5M (observed) | Full pipeline + data retention |
+| 30x WGS | €330-2,000, by lab ([prices](vendor-guide.md#30x-wgs-lab-comparison)) | ~5M (observed) | Full pipeline |
 
 If you are serious about genomic analysis, WGS is worth the investment. But if you already have chip data and want to start exploring, the pharmacogenomics step delivers real value today, and the PRS step gives approximate results for the scores it can match.

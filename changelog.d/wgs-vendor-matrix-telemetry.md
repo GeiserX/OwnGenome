@@ -1,0 +1,1 @@
+- Docs: the vendor guide now compares 30x whole-genome labs in one table that you can filter and sort. Every value comes from the lab's own page or reads "Not stated". The docs site also counts clicks on partner, support and referral-hub links with its self-hosted Umami, and the tools page says so.

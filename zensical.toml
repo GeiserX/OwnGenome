@@ -15,6 +15,10 @@ repo_name = "GeiserX/OwnGenome"
 edit_uri = "edit/main/docs/"
 strict = true
 extra_css = ["stylesheets/theme.css"]
+extra_javascript = [
+  "javascripts/wgs-matrix.js",
+  "javascripts/outbound-telemetry.js",
+]
 exclude_docs = """
 [A-Z]*.md
 design/

@@ -28,7 +28,7 @@ For detailed solutions, see:
 ## FAQ
 
 **Q: How much does WGS cost?**
-$200-$1,000 depending on the vendor. Nebula/DNA Complete: $495 for 30X. Dante Labs: ~$300-600. Sequencing.com: $399. Novogene (research): ~$200-400. The pipeline itself is free.
+On 27 December 2026, a 30x genome cost from €329.99 to €1,999 at the consumer labs that show a price. The [lab comparison](vendor-guide.md#30x-wgs-lab-comparison) lists each lab. The pipeline itself is free.
 
 **Q: I only have 23andMe/AncestryDNA data. Can I use this?**
 Yes, partially. You can convert chip data to VCF and run pharmacogenomics (step 7), PRS (step 25), ClinVar screening (step 6), and ROH analysis (step 11). A rare pathogenic ClinVar hit from chip data is often a false positive: in a UK Biobank comparison, only 4.2% of the pathogenic BRCA1/BRCA2 calls made by the chip were confirmed by sequencing ([Weedon et al., BMJ 2021](https://www.bmj.com/content/372/bmj.n214)). Confirm such a hit with a clinical test before you act on it. A clean ClinVar screen is not a negative result either: sites the chip did not test are not assessed ([limitations](chip-data-guide.md#limitations-to-keep-in-mind)). You cannot run alignment, variant calling, structural variants, repeat expansions, or ancestry analysis. See the **[chip data guide](chip-data-guide.md)** for conversion instructions, which steps work, and what to expect.
@@ -67,5 +67,5 @@ No. This is a research/educational pipeline. It uses well-known open-source tool
 Supported since v0.3.0. See the [long-read guide](long-read-guide.md) for ONT and PacBio HiFi workflows using minimap2, Clair3, and Sniffles2. Most downstream VCF-based steps work as-is.
 
 **Q: My vendor's download link expired. Can I still get my data?**
-It depends on the vendor. Dante Labs deletes data after 30 days. Sequencing.com archives to cold storage (1-3 day retrieval). DNA Complete requires an active subscription. Novogene/BGI keep data for ~90 days. **Always download your raw data immediately.** See [docs/vendor-guide.md](vendor-guide.md) for vendor-specific details.
+It depends on the vendor. Dante Labs' download links last 7 days, and you can make a new one; still download within 30 days, because earlier customers lost access after that. Sequencing.com archives to cold storage (1-3 day retrieval). DNA Complete requires an active subscription. Novogene/BGI keep data for ~90 days. **Always download your raw data immediately.** See [docs/vendor-guide.md](vendor-guide.md) for vendor-specific details.
 
