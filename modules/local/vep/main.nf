@@ -36,6 +36,9 @@ process VEP_NORM {
 
     script:
     """
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
     # Temporary names after the sample id: the given VCF may have any name.
     P=${meta.id}.vep_norm_pass.tmp.vcf.gz N=${meta.id}.vep_norm_split.tmp.vcf.gz T=${meta.id}.vep_norm_contigs.tmp.tsv
     bcftools view -f PASS,. -Oz -o \$P ${vcf}

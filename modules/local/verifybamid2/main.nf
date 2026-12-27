@@ -53,6 +53,9 @@ process VERIFYBAMID2 {
     // (tests/test_verifybamid2_panel.sh runs these lines).
     def exome = params.model_type == 'WES'
     """
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
     UD=""
     if ${exome} && [ -d ${panel}/exome ]; then
         for f in ${panel}/exome/*.UD; do
