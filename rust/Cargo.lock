@@ -1277,6 +1277,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "og-truth-tests"
+version = "1.0.1"
+dependencies = [
+ "flate2",
+ "og-couple",
+ "og-facts",
+ "og-live",
+ "og-mcp",
+ "og-pgx",
+ "og-render",
+ "og-summary",
+ "pycompat",
+ "serde_json",
+]
+
+[[package]]
 name = "og-tsv"
 version = "1.0.1"
 dependencies = [

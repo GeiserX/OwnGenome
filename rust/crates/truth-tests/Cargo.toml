@@ -1,0 +1,22 @@
+[package]
+name = "og-truth-tests"
+description = "Cross-check report claims as evidence weakens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+og-pgx.workspace = true
+og-summary.workspace = true
+og-render.workspace = true
+og-live.workspace = true
+og-facts.workspace = true
+og-mcp.workspace = true
+og-couple.workspace = true
+pycompat.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
