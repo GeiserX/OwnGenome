@@ -291,6 +291,9 @@ process PRS {
         "    echo '${task.ext.pipeline_sha256}  pgsc_calc.tar.gz' | \$SUM -c -\n" +
         "    mkdir pgsc_calc-src && tar -xzf pgsc_calc.tar.gz -C pgsc_calc-src --strip-components 1 && rm -f pgsc_calc.tar.gz"
     """
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
     if ${amb_refused}; then
         echo "ERROR: ${meta.id}: --prs_keep_ambiguous needs the sample's gVCF (WGS); this row has only a VCF." >&2
         exit 1
