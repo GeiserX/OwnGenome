@@ -7,7 +7,7 @@
 | **This pipeline** | $0 (free, open source) | Every step in the [pipeline overview](pipeline-overview.md#what-a-default-run-covers) | No step uploads your data (see below) |
 | Clinical WGS interpretation | $500-5,000 | 1-page report, selected genes only | Lab retains your data |
 | Nebula/Dante report | $0-200 (included/add-on) | Web dashboard, limited depth | Data on company servers |
-| 23andMe Health | $229 | ~10 health reports from array data | Data shared with research partners |
+| 23andMe Premium Ancestry + Health | $169, then $99 a year | ~10 health reports from array data | Data shared with research partners |
 | Genetic counselor consultation | $200-500/hour | Expert interpretation of specific findings | HIPAA-protected |
 
 **The pipeline is complementary, not a replacement.** Use it for comprehensive self-analysis, then bring specific findings to a genetic counselor or physician for clinical interpretation.

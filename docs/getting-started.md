@@ -543,9 +543,9 @@ Different vendors deliver data in different formats. Here's what you need to kno
 
 | Vendor | Format You Get | Pipeline Entry Point | Notes |
 |---|---|---|---|
-| **Nebula / DNA Complete** | FASTQ + VCF | Path A (FASTQ) or Path C (VCF) | Uses BGI/MGI sequencing |
-| **Dante Labs** | FASTQ + BAM + VCF | Any path | Standard Illumina |
-| **Sequencing.com** | FASTQ + BAM + VCF | Any path | Standard Illumina |
+| **Nebula / DNA Complete** | CRAM + VCF (older orders also FASTQ) | Path A (FASTQ) or Path C (GRCh38 VCF) | Older data is BGI/MGI sequencing. No kit orders now (waitlist) |
+| **Dante Labs** | FASTQ + BAM + VCF | Path A; B or C only for GRCh38 files | Older deliveries can be GRCh37: check the header |
+| **Sequencing.com** | FASTQ + gVCF (BAM on request) | Path A; Path C after the [gVCF steps](vcf-first.md) | Illumina or MGI |
 | **Novogene / BGI** | FASTQ | Path A | BGI read names differ from Illumina but work fine |
 | **Illumina DRAGEN (clinical)** | ORA or BAM + VCF | Path D (ORA) or Path B/C | ORA needs decompression first |
 | **Oxford Nanopore** | POD5/FAST5 + BAM | [Long-read guide](long-read-guide.md) | minimap2 + Clair3 + Sniffles2 |
