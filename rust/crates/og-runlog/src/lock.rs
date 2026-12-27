@@ -8,7 +8,8 @@
 //!
 //! Step 34 takes the same lock and is no run. Its lock holds a file named
 //! `step`, and the lock of a cut-off run waits beside it as
-//! `.run-all.lock.before` until the step ends.
+//! `.run-all.lock.before` until the step ends, or for good when the step is
+//! killed as it puts that lock back.
 //!
 //! This judges a lock as `lock_place`, `lock_stale` and `lock_nextflow_group`
 //! of `scripts/lib/common.sh` do. Change both: `tests/lock.rs` holds one
@@ -36,7 +37,8 @@ pub enum Owner {
 /// The owner of the run lock in `sample_dir`.
 pub fn run_owner(sample_dir: &Path) -> Owner {
     let mut lock = sample_dir.join(RUN_LOCK);
-    if lock.join("step").exists() {
+    // Without it a kill can have come while a step handed the lock back.
+    if !lock.is_dir() || lock.join("step").exists() {
         lock = sample_dir.join(format!("{RUN_LOCK}.before"));
     }
     if !lock.is_dir() {

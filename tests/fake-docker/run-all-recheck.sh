@@ -15,6 +15,7 @@
 #   5. --rerun refuses (exit 3) while a run is going on (no 'meta finished_utc', and the run lock's owner is alive), and
 #      replays one that was killed (the same status, and the owner is gone)
 #      and starts no nextflow.
+#   6. --rerun does not run the older command when another run started after it looked.
 # The upstream answers come from an offline file: nothing here asks the network.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -99,4 +100,26 @@ run_expect 0 cut-off "${RECHECK[@]}" --rerun
 output_has cut-off 'The last run of sample1 was cut off before it ended'
 output_has cut-off "Removing stale lock .*(process ${gone} is gone)"
 [ "$(nf_lines | wc -l)" -eq "$((n + 1))" ] || fail "--rerun did not replay the run that was cut off"
+
+# 6. Another run starts between the rerun's look and its own start: its command is the newer one, so the rerun does not
+# run the older one after it. A bash in front of the real one is that other run.
+newer_clinvar 20261205
+REAL_BASH=$(command -v bash) OTHER="${CASE_WORK}/other-run"
+mkdir "$OTHER"
+cat > "${OTHER}/bash" <<SH
+#!${REAL_BASH}
+if [[ "\${1:-}" == */scripts/run-all.sh ]] && [ ! -e "${OTHER}/ran" ]; then
+  : > "${OTHER}/ran"
+  TOOLS=cpic "${REAL_BASH}" "\$1" sample1 male > "${OTHER}/out" 2>&1 || exit 99
+fi
+exec "${REAL_BASH}" "\$@"
+SH
+chmod +x "${OTHER}/bash"
+n=$(nf_lines | wc -l) rc=0
+PATH="${OTHER}:${PATH}" "${RECHECK[@]}" --rerun > "${OTHER}/rerun" 2>&1 || rc=$?
+[ -e "${OTHER}/ran" ] || fail "the other run did not start: $(cat "${OTHER}/rerun")"
+[ "$rc" -ne 99 ] || fail "the other run failed: $(cat "${OTHER}/out")"
+[ "$(nf_lines | wc -l)" -eq "$((n + 1))" ] || fail "--rerun ran the older command after a newer run: $(meta command)"
+[[ "$(meta command)" == *"TOOLS=cpic "* ]] || fail "the last command is not that of the newer run: $(meta command)"
+[ "$rc" -ne 0 ] || fail "--rerun reported success though it did not run"
 echo "OK: --rerun replays the recorded command, starts nothing when nothing is newer, refuses during a run and replays one that was cut off"

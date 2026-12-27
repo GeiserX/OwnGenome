@@ -1245,6 +1245,32 @@ fn a_couple_table_older_than_a_run_without_the_screen_is_not_called_current() {
     }
 }
 
+/// Step 24 alone writes the manifest again, with the digest of today's carrier
+/// list. The status still says that step 39 ran, but its table is of the run
+/// before, so the list of the manifest says nothing of it.
+#[test]
+fn a_manifest_that_step_24_alone_wrote_does_not_make_an_older_couple_table_current() {
+    let g = genome("couple-report-alone", Opt::default());
+    g.add_steps(&[("06", "ok"), ("24", "ok"), ("39", "ok")]);
+    let run = fs::metadata(g.status()).unwrap().modified().unwrap();
+    let minute = std::time::Duration::from_secs(60);
+    fs::create_dir_all(g.sample().join("couple")).unwrap();
+    let table = g.sample().join("couple/S1_couple_carrier.tsv");
+    fs::File::create(table)
+        .unwrap()
+        .set_modified(run - minute)
+        .unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(g.manifest())
+        .unwrap()
+        .set_modified(run + minute)
+        .unwrap();
+    let c = run_check(&g, &answers(&[]), &this_pins(), Some("3.66.0"));
+    let item = by_item(&c)["carrier_genes_table"];
+    assert_ne!(item.class, Class::NoNewerRelease, "{item:?}");
+}
+
 /// Steps 50 to 53 read pins of versions.env that change what they find: a
 /// bump of each must mark its step and the report, and nothing else.
 const OPT_IN_PINS: &[(&str, &str)] = &[
