@@ -48,6 +48,7 @@ pg_renamed_binary_by_repeated_id	ONT	@PG\tID:minimap2.1\tCL:mm2 -ax map-ont ref.
 pg_command_before_the_name	ONT	@PG\tCL:mm2-fast -ax map-ont ref.fa r.fq\tPN:minimap2\tID:aln\n
 pg_winnowmap	ONT	@PG\tID:Winnowmap\tPN:Winnowmap\tCL:winnowmap -W rep.txt -ax map-ont ref.fa r.fq\n
 pg_winnowmap_by_command	PACBIO	@PG\tID:x\tCL:/opt/bin/winnowmap -W rep.txt -ax map-pb ref.fa r.fq\n
+pg_winnowmap_clr	PACBIO	@PG\tID:x\tCL:/opt/bin/winnowmap -W rep.txt -ax map-pb-clr ref.fa r.fq\n
 pg_winnowmap_by_pn	ONT	@PG\tID:x\tPN:Winnowmap\tCL:wm -W rep.txt -ax map-ont ref.fa r.fq\n
 renamed_binary_sr_file_named_like_a_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:mm2-fast -ax sr map-ont r1.fq r2.fq\n
 samtools_files_named_minimap2_and_a_preset	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:samtools\tPN:samtools\tCL:samtools view -x map-ont -o minimap2 map-ont\n
