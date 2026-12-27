@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# What process_status.tsv says when a run ends early. A task succeeds before
+# its results are copied. An aborted Nextflow does not wait for the copies, so
+# the table must not count that task as succeeded. A real Nextflow runs a small
+# pipeline with conf/base.config and with main.nf's own writer of the table:
+#
+#   good     every task ends well               -> succeeded, not aborted
+#   killed   a task is killed on both attempts  -> no abort: the other task
+#            succeeded and its result is whole
+#   outside  an error outside every task aborts -> the other task is unfinished
+#   resume   the same launch folder again       -> that task comes from the cache
+#            and its result is copied again. That needs overwrite, which is off
+#            in a resumed run by default: each publishDir line must set it
+#   unknown  Nextflow has no session to ask     -> a table, all unfinished
+#
+# Needs nextflow, no Docker. Without it the test says SKIP; nextflow.yml runs it
+# with ABORT_TABLE_REQUIRE=1, where that is a failure.
+#
+# Run: bash tests/test_abort_table_nf.sh [CHECKOUT]
+set -euo pipefail
+
+REPO=$(cd "${1:-$(dirname "$0")/..}" && pwd)
+if ! command -v nextflow > /dev/null; then
+  if [ -n "${ABORT_TABLE_REQUIRE:-}" ]; then echo "FAIL: nextflow is not on PATH" >&2; exit 1; fi
+  echo "SKIP: nextflow is not on PATH"
+  exit 0
+fi
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+export NXF_ANSI_LOG=false
+FAILS=0
+
+cat > "${WORK}/main.nf" << EOF
+params.case = 'good'
+process DONE {
+    publishDir params.outdir, mode: 'copy', overwrite: true
+    output:
+    path 'result'
+    script:
+    'head -c 300000000 /dev/zero > result'
+}
+process OTHER {
+    input:
+    path result
+    output:
+    val true
+    script:
+    "[ \${params.case} != killed ] || exit 137"
+}
+workflow {
+    DONE()
+    OTHER(DONE.out)
+    if (params.case == 'outside') {
+        // After OTHER, so that Nextflow has counted DONE as succeeded.
+        OTHER.out.map { _r -> throw new IllegalStateException('outside every task') }
+    }
+    def run_info = workflow
+    def status_file = file("\${workflow.launchDir}/process_status.tsv")
+    run_info.onComplete {
+$(sed -n "/^ *status_file\.text = /,/}\.join('')/p" "${REPO}/main.nf")
+    }
+}
+EOF
+grep -q 'status_file.text = ' "${WORK}/main.nf" || { echo "FAIL: main.nf no longer writes process_status.tsv as this test reads it"; exit 1; }
+sed 's/nextflow\.Global\.session\./(null)./' "${WORK}/main.nf" > "${WORK}/unknown.nf"
+grep -q '(null)\.' "${WORK}/unknown.nf" || { echo "FAIL: main.nf no longer asks nextflow.Global.session"; exit 1; }
+cat > "${WORK}/test.config" << EOF
+params.max_cpus = 1
+params.max_memory = '1.GB'
+params.max_time = '1.h'
+includeConfig '${REPO}/conf/base.config'
+EOF
+
+run() {  # run FOLDER CASE [OPTION...]: the exit status goes to FOLDER/rc
+  local dir="${WORK}/$1" case=$2 rc=0
+  shift 2
+  mkdir -p "$dir"
+  (cd "$dir" && nextflow run "${WORK}/${SCRIPT:-main.nf}" -c "${WORK}/test.config" --outdir "${dir}/out" --case "$case" "$@") > "${dir}/log" 2>&1 || rc=$?
+  echo "$rc" > "${dir}/rc"
+}
+check() {  # check FOLDER WHAT COMMAND...
+  local dir=$1 what=$2
+  shift 2
+  if "$@"; then echo "PASS ${dir}: ${what}"
+  else FAILS=$((FAILS + 1)); echo "FAIL ${dir}: ${what}"; tail -n 12 "${WORK}/${dir}/log" "${WORK}/${dir}/process_status.tsv" | sed 's/^/  | /'; fi
+}
+rc() { [ "$(cat "${WORK}/$1/rc")" -eq "$2" ]; }
+aborted() { grep -q ' - Session aborted -- Cause: ' "${WORK}/$1/.nextflow.log"; }
+not_aborted() { ! aborted "$1"; }
+row() { [ "$(awk -F'\t' '$1 == "DONE" {print $2, $3, $4, $5, $6}' "${WORK}/$1/process_status.tsv")" = "$2" ]; }
+whole() { [ "$(wc -c < "${WORK}/$1/out/result")" -eq 300000000 ]; }
+
+none=$(grep -rn 'publishDir *[{"]' "${REPO}/modules" --include '*.nf' | grep -v 'overwrite: ') || none=""
+if [ -z "$none" ]; then echo "PASS modules: each publishDir line sets overwrite"
+else FAILS=$((FAILS + 1)); echo "FAIL modules: publishDir without overwrite: ${none}"; fi
+
+run good good
+run killed killed & run outside outside & wait
+check good "exit 0" rc good 0
+check good "the task succeeded" row good "1 0 0 0 0"
+check killed "exit 1" rc killed 1
+check killed "the task was tried twice" grep -q 'Re-submitted process > OTHER' "${WORK}/killed/log"
+check killed "Nextflow does not abort" not_aborted killed
+check killed "the other task succeeded" row killed "1 0 0 0 0"
+check killed "its result is whole" whole killed
+check outside "exit 1" rc outside 1
+check outside "Nextflow aborts" aborted outside
+check outside "the task that succeeded counts as unfinished" row outside "0 0 0 0 1"
+run outside good -resume & SCRIPT=unknown.nf run unknown good & wait
+check outside "the next run ends well" rc outside 0
+check outside "it takes the task from the cache" row outside "0 1 0 0 0"
+check outside "the result is whole" whole outside
+check unknown "a good run without that answer still writes the table" row unknown "0 0 0 0 1"
+echo
+if [ "$FAILS" -ne 0 ]; then echo "${FAILS} check(s) failed."; exit 1; fi
+echo "All checks passed."

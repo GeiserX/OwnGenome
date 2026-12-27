@@ -1908,7 +1908,10 @@ workflow {
     // a row of zeros. run-all.sh reads it after a failed run, so a step whose
     // tasks completed or were cached is recorded 'ok' and only a step the stop
     // cut short is 'not finished'. It is written last: the lines above do not
-    // depend on it.
+    // depend on it. A task succeeds before its results are copied, and an
+    // aborted run (an error outside every task, or a signal) ends without
+    // waiting for these copies: its succeeded and cached tasks count as
+    // unfinished too.
     def run_info    = workflow
     def run_log     = log
     def outdir      = params.outdir
@@ -2017,8 +2020,12 @@ workflow {
         }
         status_file.text = 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' +
             run_info.stats.processes.collect { r ->
-                "${r.name}\t${r.succeeded}\t${r.cached + r.stored}\t${r.failed - r.ignored - r.retries}\t${r.ignored}\t" +
-                    "${r.pending + r.submitted + r.running + r.aborted}\n"
+                def ended = r.succeeded + r.cached + r.stored
+                def copied = false   // also when the session does not say it
+                try { copied = nextflow.Global.session.aborted == false }
+                catch( _e ) { copied = false }
+                "${r.name}\t${copied ? r.succeeded : 0}\t${copied ? r.cached + r.stored : 0}\t${r.failed - r.ignored - r.retries}\t${r.ignored}\t" +
+                    "${r.pending + r.submitted + r.running + r.aborted + (copied ? 0 : ended)}\n"
             }.join('')
     }
 }
