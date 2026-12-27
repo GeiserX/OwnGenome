@@ -146,6 +146,15 @@ output_has resume 'prs \(PRS\) failed: '
 output_has resume 'telomere_hunter \(TELOMERE_HUNTER\) failed, skipped'
 statuses resume
 
+# The runs below ask for the digest of each image again, almost 300 calls in each run. This answers such a call as the
+# fake docker does (nothing, exit 0), without its start. Any other call, and an empty image, goes to the fake docker.
+cat > "${CASE_WORK}/nfbin/docker" <<'DK'
+#!/bin/sh
+case "$#:$1:$2:$3:$5" in 5:image:inspect:--format:?*:?*) exit 0 ;; esac
+exec "${REPO_ROOT}/scripts/ci/fake-docker/docker" "$@"
+DK
+chmod +x "${CASE_WORK}/nfbin/docker"
+
 # --- 2. the reports of that run -----------------------------------------------------------
 TXT="${S}/sample1_report.txt"
 HTML="${S}/sample1_report.html"
