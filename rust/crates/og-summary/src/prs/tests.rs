@@ -1314,3 +1314,109 @@ fn genotypes_read_counts_finite_ds_on_ds_only_or_missing_gt_vcfs() {
     );
     assert!(calls.lists_reference());
 }
+
+#[test]
+fn scores_keep_group_rank_and_expose_missing_weight() {
+    let d = Dir::new("scores-weighted");
+    results(&d, "adj", true);
+    formatted(&d, "pgs", "PGS000001", "Trait", 100, "0\tleft out", "", "");
+    let mut body = "1\t1\tA\tG\t1\n".repeat(99);
+    body.push_str("1\t2\tA\tG\t-12\n");
+    d.put_gz(
+        "pgs/PGS000001.txt.gz",
+        &format!("chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n{body}"),
+    );
+    d.put(
+        "adj/sample/match/sample_summary.csv",
+        "accession,match_status,count\nPGS000001,matched,99\nPGS000001,unmatched,1\n",
+    );
+    let mut log = "accession,row_nr,chr_name,match_status,effect_weight\n".to_owned();
+    for n in 0..99 {
+        log.push_str(&format!("PGS000001,{n},1,matched,1\n"));
+    }
+    log.push_str("PGS000001,99,1,unmatched,-12\n");
+    d.put_gz("adj/sample/match/sample_log.csv.gz", &log);
+    d.put_gz("adj/sample/score/sample_pgs.txt.gz","sampleset\tPGS\tSUM\tZ_norm2\tpercentile_MostSimilarPop\nsample\tPGS000001\t1.25\t-1\t94.44\nreference\tPGS000001\t10\t3\t9\n");
+    let run = || {
+        go(
+            &d,
+            &[
+                "--results",
+                &d.path("adj"),
+                "--scores",
+                &d.path("pgs"),
+                "--panel",
+                "ref",
+            ],
+        )
+    };
+    let (code, stdout, err, rows) = run();
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(&rows[1][5..8], ["99.0", "94.4", "EUR"]);
+    let cell = |key: &str| {
+        &rows[1][rows[0]
+            .iter()
+            .position(|s| s == key)
+            .unwrap_or_else(|| panic!("missing {key}"))]
+    };
+    assert_eq!(cell("Z_norm2"), "-1");
+    assert_eq!(cell("Percentile_norm2"), "15.9");
+    assert!((cell("Weight_Matched_Pct").parse::<f64>().unwrap() - 100. * 99. / 243.).abs() < 1e-6);
+    assert!(stdout.contains("missing"), "{stdout}");
+    d.put_gz(
+        "adj/sample/match/sample_log.csv.gz",
+        &log.replace(",98,1,", ",97,1,"),
+    );
+    assert!(!run().3[0].iter().any(|h| h == "Weight_Matched_Pct"));
+}
+
+#[test]
+fn rejected_candidates_do_not_dilute_coverage_and_invalid_weights_are_unknown() {
+    let mut m = Matches::default();
+    m.record("1", "-2", false);
+    m.record("1", "-2", true);
+    m.record("1", "-2", false);
+    m.record("2", "1", false);
+    assert_eq!(m.share(2, 1), Some(80.));
+    assert_eq!(m.share(3, 1), None);
+    assert_eq!(m.share(2, 2), None);
+    for w in ["0", "NaN", "inf", "NA"] {
+        let mut bad = Matches::default();
+        bad.record("0", w, true);
+        assert_eq!(bad.share(1, 1), None);
+    }
+}
+
+#[test]
+fn continuous_ranks_require_valid_scores_and_reference_calls() {
+    let d = Dir::new("continuous-rank");
+    let scores = two_scores(&d);
+    results(&d, "adj", true);
+    let res = d.path("adj");
+    let mut inputs = Inputs {
+        results: &res,
+        sampleset: "sample",
+        scores: &scores,
+        input_kind: "vcf",
+        outcome: Outcome::Scored,
+        sex: "",
+        panel: true,
+        genotypes: None,
+    };
+    for z in ["NaN", "inf", "NA", "0", "1.96"] {
+        d.put_gz("adj/sample/score/sample_pgs.txt.gz",&format!("sampleset\tPGS\tSUM\tZ_norm2\tpercentile_MostSimilarPop\nsample\tPGS000001\t1.25\t{z}\t94.44\n"));
+        let rank = match z {
+            "0" => "50.0",
+            "1.96" => "97.5",
+            _ => "",
+        };
+        assert_eq!(table(&inputs).unwrap().0[0][16], rank);
+    }
+    inputs.genotypes = Some(Genotypes {
+        called: 100,
+        hom_ref: 0,
+    });
+    let row = &table(&inputs).unwrap().0[0];
+    assert_eq!(row[6], "NA");
+    assert_eq!(row[15..17], ["", ""]);
+}

@@ -36,10 +36,11 @@ These figures come from gnomAD's short-read SV calls, not from ranges OwnGenome 
 If you ran multiple SV callers:
 - **Called by 2+ callers (Manta + Delly, or Manta + CNVpytor):** less likely to be one caller's artefact, but not validated: Manta and Delly read the same split and paired reads, so an alignment artefact can reach both
 - **Called by 1 caller only:** Lower confidence, may be false positive
+- A deletion or duplication up to 300 bp with `DH_SMALL` has no depth verdict. Its ratios cannot confirm the call.
 - **duphold DHFFC < 0.7 for deletions:** The read depth agrees with the call (it drops as expected)
 - **duphold DHBFC > 1.3 for duplications:** The read depth agrees with the call (it rises as expected). In a man's pseudoautosomal regions the cut-off is 2.6
 
-[Step 15](../15-duphold.md) already filters Manta's calls on these two cut-offs, so every deletion or duplication it kept with a value meets them. False calls can still pass.
+[Step 15](../15-duphold.md) already applies these cut-offs to Manta deletions and duplications over 300 bp. False calls can still pass.
 
 ### SV Consensus (Step 22)
 

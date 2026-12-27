@@ -386,6 +386,14 @@ fn annotsv_event(
         )
     };
     let class = x.class();
+    let mut limitations = vec![
+        "Short reads place the ends of a deletion approximately, and the copies left are taken from the caller's genotype.".to_owned(),
+    ];
+    if text(row, &["rule"]).is_some_and(|r| r.split(';').any(|rule| rule == "duphold_small")) {
+        limitations.push(
+            "Duphold depth is uncalibrated up to 300 bp and cannot confirm this call.".to_owned(),
+        );
+    }
     Ok(Event {
         seen: format!(
             "A deletion of {} bases (chr{}:{}-{end}) removes part or all of {gene}",
@@ -411,9 +419,7 @@ fn annotsv_event(
             ),
         ),
         confidence,
-        limitations: vec![
-            "Short reads place the ends of a deletion approximately, and the copies left are taken from the caller's genotype.".to_owned(),
-        ],
+        limitations,
         origin: origin(summary, "annotsv", "05"),
     })
 }

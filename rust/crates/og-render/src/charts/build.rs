@@ -439,6 +439,7 @@ fn prs_chart(s: &Summary) -> Result<Option<Spec>, Malformed> {
     }
     let at = format!("{path}.scores[]");
     let mut marks = Vec::new();
+    let mut paired = false;
     for (i, r) in list(d, "scores", path)?.iter().enumerate() {
         let other =
             matches!(get(r, "sex_check", &at)?, Some(Value::Str(x)) if x == prs::NOT_APPLICABLE);
@@ -473,20 +474,44 @@ fn prs_chart(s: &Summary) -> Result<Option<Spec>, Malformed> {
             (None, false) => format!("no percentile: {text}"),
             (None, true) => "no percentile".into(),
         };
-        if measurement {
-            m.detail = format!(
-                "a measurement, not a disease: a higher percentile predicts a higher value of this trait \
-                 ({condition}), not a higher risk; {}",
-                m.detail
-            );
+        let describe = |detail: &str| {
+            let weight = prs::weight(r);
+            if measurement {
+                format!(
+                    "a measurement, not a disease: a higher percentile predicts a higher value of this trait \
+                     ({condition}), not a higher risk; {detail}{weight}"
+                )
+            } else {
+                format!("{detail}{weight}")
+            }
+        };
+        m.detail = describe(&m.detail);
+        if let Some((rank, detail)) = prs::pca(r) {
+            paired = true;
+            let mut adjusted = m.clone();
+            adjusted.id.push_str("-pca");
+            adjusted.label = format!("PCA: {}", m.label);
+            adjusted.value = Value::Float(rank);
+            adjusted.detail = describe(&detail);
+            m.label = format!("Group: {}", m.label);
+            if prs::pca_first(d) {
+                marks.extend([adjusted, m]);
+            } else {
+                marks.extend([m, adjusted]);
+            }
+        } else {
+            marks.push(m);
         }
-        marks.push(m);
     }
     let mut sp = spec(
         "prs",
         "prs",
         Kind::Strip,
-        "Polygenic score percentiles among the reference group",
+        if paired {
+            "Group and PCA-adjusted score percentiles"
+        } else {
+            "Polygenic score percentiles among the reference group"
+        },
         "PRS_ANCESTRY_NOTE",
         marks,
     )?;
@@ -495,7 +520,14 @@ fn prs_chart(s: &Summary) -> Result<Option<Spec>, Malformed> {
         ("max", Value::Int(100)),
         (
             "unit",
-            Value::Str("percentile among the reference group".into()),
+            Value::Str(
+                if paired {
+                    "percentile"
+                } else {
+                    "percentile among the reference group"
+                }
+                .into(),
+            ),
         ),
     ]);
     Ok(Some(sp))

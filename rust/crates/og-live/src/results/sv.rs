@@ -785,6 +785,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             if !doubt.is_empty() {
                 said += &format!(" {doubt}.");
             }
+            if str_val(val(x, "rule"))
+                .split(';')
+                .any(|rule| rule == "duphold_small")
+            {
+                said += " Duphold depth is uncalibrated up to 300 bp and cannot confirm this call.";
+            }
             let class_five = text(class) == "5" && !depth_only;
             let mut finding = Finding::new(
                 if class_five && confirmed && current {
@@ -1780,6 +1786,23 @@ mod tests {
                 .any(|e| text(&list(e)[0]).starts_with("Benign-set")),
             "{:?}",
             found[0].evidence
+        );
+    }
+
+    #[test]
+    fn a_small_call_reports_the_depth_limit_on_the_card_and_finding() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": 1, "consensus": null, "rows": [
+                {"type": "DEL", "sv": "chr1:1000-1300", "acmg_class": "4", "genes": ["G1"],
+                 "caller": "manta", "support": 1, "exon_edge": "no", "population_af": null,
+                 "population_source": "", "rule":"duphold_small", "rule_detail":"Depth uncalibrated up to 300 bp"}]}}"#,
+        );
+        let shown = card("structural-variants", &summary).unwrap();
+        assert!(text(shown.table.as_ref().unwrap()).contains("Depth uncalibrated"));
+        assert!(
+            findings_of(&summary)[0]
+                .text
+                .contains("cannot confirm this call")
         );
     }
 

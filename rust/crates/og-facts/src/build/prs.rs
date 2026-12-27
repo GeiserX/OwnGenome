@@ -1,3 +1,4 @@
+use og_summary::prs::{MIN_WEIGHT_PCT, weight_note};
 use pycompat::fmt::fixed_below;
 use pycompat::json::Value;
 
@@ -15,7 +16,9 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
     // pgsc_calc's own low-confidence flag on the reference-group match, or
     // a sample between two groups (og summary collect sets it then too):
     // the percentile may rank the person among the wrong group.
-    let low_match = text(prs, &["ancestry", "low_confidence"]) == Some("True");
+    let low_match = ["low_confidence", "mixed"]
+        .iter()
+        .any(|k| text(prs, &["ancestry", k]) == Some("True"));
     let old_match = has_older(summary, "prs", "_ancestry.tsv");
     for row in list(prs, &["scores"]) {
         let (Some(pgs), Some(pct)) = (text(row, &["pgs_id"]), number(get(row, &["percentile"])))
@@ -50,12 +53,20 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             matched = fixed_below(raw, 2, MEDIUM_MATCH_PCT).parse().ok();
             limit_note = format!(", under the {MEDIUM_MATCH_PCT}% limit for medium confidence");
         }
-        let conf =
-            if raw_matched.is_some() && !under_limit && effect_shown && !low_match && !old_match {
-                "medium"
-            } else {
-                "low"
-            };
+        let weight =
+            number(get(row, &["weight_matched_pct"])).filter(|w| (0.0..=100.0).contains(w));
+        let low_weight = weight.is_some_and(|w| w < MIN_WEIGHT_PCT);
+        let conf = if raw_matched.is_some()
+            && !under_limit
+            && !low_weight
+            && effect_shown
+            && !low_match
+            && !old_match
+        {
+            "medium"
+        } else {
+            "low"
+        };
         let mut basis = format!(
             "matched {} of the score's variants{limit_note}; {group}: a published OR/HR for this group is {}",
             matched.map_or("an unknown share".to_owned(), |m| format!("{m}%")),
@@ -81,6 +92,11 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
             ("effect_evaluated_in", Value::Array(evaluated.clone())),
             ("evaluated_in", Value::Array(evaluated)),
         ]);
+        if let Some(w) = weight {
+            put(&mut value, "weight_matched_pct", Value::Float(w));
+            basis += &format!(", {}", weight_note(w));
+            limitations.push(s("Squared effect weight (Σβ²) measures coverage, not accuracy or variance explained. A missing large weight can shift the score."));
+        }
         if let Some(m) = matched {
             put(&mut value, "matched_pct", Value::Float(m));
         }
@@ -126,13 +142,27 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
                 pct.round() as i64
             )
         };
+        let mut headline = format!("{rank} for this score.");
+        if let Some((z, p)) = number(get(row, &["z_norm2"]))
+            .zip(number(get(row, &["percentile_norm2"])).filter(|p| (0.0..=100.0).contains(p)))
+        {
+            put(&mut value, "z_norm2", Value::Float(z));
+            put(&mut value, "percentile_norm2", Value::Float(p));
+            let adjusted = format!("PCA-adjusted percentile {p} (Z_norm2 {z:.2}).");
+            headline = if low_match {
+                format!("{adjusted} Group rank: {headline}")
+            } else {
+                format!("{headline} {adjusted}")
+            };
+            limitations.push(s("The PCA-adjusted percentile assumes a normal distribution. It cannot establish personal risk or prediction accuracy across groups."));
+        }
         let mut fact = obj([
             ("id", s(&fact_id("prs", "", pgs))),
             ("category", s("prs")),
             ("value", value),
             (
                 "summary",
-                s(&clean_text(&format!("{condition}: {rank} for this score."))),
+                s(&clean_text(&format!("{condition}: {headline}"))),
             ),
             (
                 "evidence",
@@ -245,6 +275,40 @@ mod tests {
             ]}}}}}}}}"#
         ))
         .unwrap();
+        from_summary(&summary)
+    }
+
+    #[test]
+    fn missing_weight_limits_confidence_and_mixed_ancestry_leads_with_pca() {
+        for (mixed, w, expected) in [
+            ("False", 40.0, "low"),
+            ("False", 89.99, "low"),
+            ("False", 90.0, "medium"),
+            ("True", 99.0, "low"),
+        ] {
+            let summary=pycompat::json::loads(&format!(r#"{{"sections":{{"prs":{{"state":"ok","data":{{"ancestry":{{"mixed":"{mixed}"}},"scores":[
+                {{"pgs_id":"PGS000018","condition":"Trait","percentile":"95","group":"EUR",
+                 "matched":"99","total":"100","weight_matched_pct":{w},"evaluated_in":["EUR"],"z_norm2":0,"percentile_norm2":50}}
+            ]}}}}}}}}"#)).unwrap();
+            let f = from_summary(&summary);
+            assert_eq!(text(&f, &["confidence", "level"]), Some(expected));
+            assert_eq!(number(get(&f, &["value", "percentile"])), Some(95.));
+            assert_eq!(number(get(&f, &["value", "percentile_norm2"])), Some(50.));
+            assert_eq!(number(get(&f, &["value", "weight_matched_pct"])), Some(w));
+            assert_eq!(
+                text(&f, &["summary"]).unwrap().starts_with("Trait: PCA"),
+                mixed == "True"
+            );
+            assert_eq!(
+                text(&f, &["confidence", "basis"])
+                    .unwrap()
+                    .contains("missing"),
+                w < 90.
+            );
+        }
+    }
+
+    fn from_summary(summary: &Value) -> Value {
         let panels = Panels::default();
         let mut genome = NoGenome;
         let mut ctx = Ctx {
@@ -258,7 +322,7 @@ mod tests {
             vcf_only: false,
             left_out: Vec::new(),
         };
-        prs_facts(&mut ctx, &summary);
+        prs_facts(&mut ctx, summary);
         assert_eq!(ctx.facts.len(), 1);
         ctx.facts.remove(0)
     }

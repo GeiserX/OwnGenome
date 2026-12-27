@@ -41,6 +41,16 @@ while IFS=$'\t' read -r chrom s e; do
   fi
 done < "${REPO}/assets/par_grch38.bed"
 
+# Signed SVLEN takes precedence over the coordinates. A second pass must
+# leave one header and one tag, including when an old tag must be removed.
+printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t1\tshort\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;SVLEN=-300;END=502\n1\t2\tlong\tN\t<DUP>\t.\tPASS\tSVTYPE=DUP;SVLEN=301;DH_SMALL\n' |
+  awk -f "$REPO/scripts/lib/duphold-small.awk" > "$WORK/tagged"
+awk -f "$REPO/scripts/lib/duphold-small.awk" "$WORK/tagged" > "$WORK/again"
+cmp "$WORK/tagged" "$WORK/again" || bad "tagging changed on a second pass"
+awk -F'\t' '/^##INFO=<ID=DH_SMALL,/ {h++} $3=="short" && $8=="SVTYPE=DEL;SVLEN=-300;END=502;DH_SMALL" {s++}
+  $3=="long" && $8=="SVTYPE=DUP;SVLEN=301" {l++} END {exit !(h==1 && s==1 && l==1)}' "$WORK/tagged" ||
+  bad "expected exactly one signed short call and one untagged long call"
+
 if command -v bcftools > /dev/null 2>&1; then
   filter() { bcftools view -H -e "$1" "${WORK}/in.vcf"; }
 elif docker info > /dev/null 2>&1; then
@@ -53,6 +63,9 @@ fi
 
 # id, chrom, POS, END, type, DHFFC, DHBFC, kept for a man, kept without a sex
 grep -v '^#' > "${WORK}/cases" <<'CASES'
+tiny_del	chr1	1000	1299	DEL	0.9	1.0	yes	yes
+edge_dup	chrX	1000000	1000300	DUP	1.0	1.0	yes	yes
+long_del	chr1	1000	1301	DEL	0.9	1.0	no	no
 in_false	chrX	1000000	1050000	DUP	1.0	2.0	no	yes
 in_real	chrX	1000000	1050000	DUP	1.5	3.0	yes	yes
 out_false	chrX	20000000	20050000	DUP	1.0	1.0	no	no
@@ -85,7 +98,9 @@ CASES
   printf '##ALT=<ID=DUP,Description="d">\n##ALT=<ID=DEL,Description="d">\n'
   printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n'
   awk -F'\t' '{printf "%s\t%s\t%s\tN\t<%s>\t.\tPASS\tSVTYPE=%s;END=%s\tGT:DHFFC:DHBFC\t0/1:%s:%s\n", $2, $3, $1, $5, $5, $4, $6, $7}' "${WORK}/cases"
-} > "${WORK}/in.vcf"
+} | awk -f "$REPO/scripts/lib/duphold-small.awk" > "${WORK}/in.vcf"
+tagged=$(awk -F'\t' '$8 ~ /;DH_SMALL$/ {print $3}' "$WORK/in.vcf")
+[ "$tagged" = $'tiny_del\nedge_dup' ] || bad "unexpected small calls: $tagged"
 
 for f in step module; do
   for sex in male female ''; do

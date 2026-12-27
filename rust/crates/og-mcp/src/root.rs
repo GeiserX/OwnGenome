@@ -245,14 +245,14 @@ mod tests {
     fn a_fifo_is_not_a_file_and_does_not_hang() {
         let d = scratch("fifo");
         let r = d.join("root");
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            r.join("S1/summary.json"),
-            FileType::Fifo,
-            Mode::from_raw_mode(0o600),
-            0,
-        )
-        .unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .args(["-m", "600"])
+                .arg(r.join("S1/summary.json"))
+                .status()
+                .unwrap()
+                .success()
+        );
         let root = Root::open(&r).unwrap();
         assert_eq!(
             root.read(&["S1", "summary.json"], 10),

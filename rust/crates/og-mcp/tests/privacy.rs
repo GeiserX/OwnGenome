@@ -1952,3 +1952,22 @@ fn review_slice_cannot_attest_to_y_and_callability_ignores_symbol_case() {
 fn review_notice_distinguishes_the_unread_list_from_a_query() {
     assert!(NOT_COVERED.contains("the full list of genes that could not be read"));
 }
+
+#[test]
+fn additional_score_measurements_stay_out_of_findings() {
+    let mut before = summary(&["CFTR"], &[]);
+    before["sections"]["prs"] = json!({"state":"ok","data":{"adjusted":true,"scores":[
+        {"pgs_id":"PGS000334","condition":"Trait","percentile":"94","group":"EUR",
+        "matched":"99","total":"100","score":"1.25"}
+    ]}});
+    let mut after = before.clone();
+    let score = &mut after["sections"]["prs"]["data"]["scores"][0];
+    score["percentile_norm2"] = json!(50);
+    score["z_norm2"] = json!(0);
+    score["weight_matched_pct"] = json!(40);
+    let a = genome("score-a", &before, SHOWN);
+    let b = genome("score-b", &after, SHOWN);
+    let open = [Kind::Act, Kind::Sensitive];
+    assert_eq!(answers(&server(&a, &open)), answers(&server(&b, &open)));
+    assert!(NOT_COVERED.contains("PCA-adjusted percentiles and weight coverage"));
+}
