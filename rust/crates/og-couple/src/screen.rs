@@ -11,7 +11,7 @@
 //!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--smn1-marker ID=SMN1_MARKER.tsv ...]
 //!                  [--par-bed PAR.bed]
 //!                  [--sample-qc ID=SAMPLE_QC.tsv ...] [--sex-check ID=INDEXCOV.ped ...]
-//!                  [--declared-sex ID=SEX ...] --out-dir D
+//!                  [--declared-sex ID={male,female,} ...] --out-dir D
 //! ```
 //!
 //! For every two samples the pedigree marks as partners, and that both have
@@ -54,7 +54,7 @@ const USAGE: &str =
                         [--smn1-marker ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
                         [--sample-qc ID=TSV] [--sex-check ID=PED]
-                        [--declared-sex ID=SEX] --out-dir OUT_DIR
+                        [--declared-sex ID={male,female,}] --out-dir OUT_DIR
 ";
 
 const SPEC: Spec = Spec {
@@ -105,7 +105,7 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         Err(code) => return code,
     };
     let mut said = Vec::new();
-    let result = run(&a, &mut said);
+    let result = run(&a, &mut said, err);
     // An empty line holds the place of a couple that was computed but, the
     // screen having stopped, never written: it says nothing.
     for line in said.iter().filter(|l| !l.is_empty()) {
@@ -264,21 +264,38 @@ struct Written {
     markdown: String,
 }
 
-fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
+fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<(), Die> {
     let req = |k: &str| a.one(k).unwrap_or_default();
     let pedigree = req("--pedigree");
     let (rows, errors) = og_pedigree::read_pedigree(pedigree)?;
     let mut declared = HashMap::new();
     for v in a.many("--declared-sex") {
-        let (k, s) = v.split_once('=').unwrap_or((v, ""));
-        let word = pycompat::text::lower(pycompat::text::strip(s, None));
-        if let Some(Some(sex)) = og_pedigree::sex_word(&word) {
-            declared.insert(k.to_owned(), sex.to_owned());
+        let Some((k, s)) = v.split_once('=').filter(|(k, _)| !k.is_empty()) else {
+            return Err(Die::one(format!("--declared-sex takes ID=SEX, got '{v}'")));
+        };
+        if !matches!(s, "male" | "female" | "") {
+            return Err(Die::one(format!(
+                "--declared-sex {v}: invalid choice: '{s}' (choose from 'male', 'female', '')"
+            )));
+        }
+        if declared.insert(k.to_owned(), s.to_owned()).is_some() {
+            return Err(Die::one(format!("--declared-sex names '{k}' twice")));
         }
     }
     let (members, more) = og_pedigree::build_members(&rows, &declared, pedigree, "the samplesheet");
     if !errors.is_empty() || !more.is_empty() {
         return Err(Die::new(errors.into_iter().chain(more).collect()));
+    }
+    let mut strangers: Vec<&String> = declared.keys().collect();
+    strangers.retain(|k| !members.contains_key(*k));
+    strangers.sort();
+    for k in strangers {
+        let family: Vec<&str> = members.keys().map(String::as_str).collect();
+        let _ = writeln!(
+            err,
+            "WARNING: --declared-sex {k}: '{k}' is not in the pedigree, so its sex is not used; the family is {}",
+            family.join(", ")
+        );
     }
     let sexes: HashMap<String, Option<String>> = members
         .iter()
