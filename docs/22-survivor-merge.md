@@ -84,6 +84,8 @@ SURVIVOR counts a caller as support for every record of its input. A record goes
 | a Delly deletion or duplication longer than 1,000 bp whose read depth (`RDCN`) does not show the change | no | the read-depth rule step 5 applies when it adds Delly's calls, with the sex and `assets/par_grch38.bed` |
 | a Manta call that step 15's depth filter (duphold) removed | no | Manta votes with `duphold/<sample>_sv_filtered.vcf.gz`, the list step 5 annotates, when it exists and is not older than Manta's calls; in Nextflow, when `duphold` runs |
 
+A Manta call with `DH_SMALL` can still vote if it passes the caller and genotype checks. The flag says that [step 15](15-duphold.md) skipped the depth thresholds for a deletion or duplication up to 300 bp.
+
 Delly genotypes every site it reports, so a PASS Delly record with `0/0` is common. Before this rule, such a record next to a Manta call read as two callers.
 
 ### One event per record

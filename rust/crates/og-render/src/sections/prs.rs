@@ -115,6 +115,53 @@ pub fn percentile(r: &Value) -> Result<String, Malformed> {
     }
 }
 
+/// Read optional numeric fields without losing zeroes to truthiness.
+fn finite(r: &Value, key: &str) -> Option<f64> {
+    let v = pycompat::value::get(r, key).ok()??;
+    py(v).ok()?.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+pub(crate) fn pca(r: &Value) -> Option<(f64, String)> {
+    let rank = finite(r, "percentile_norm2")?;
+    let z = finite(r, "z_norm2")?;
+    if !(0.0..=100.0).contains(&rank) || finite(r, "percentile").is_none() || other_sex(r).ok()? {
+        return None;
+    }
+    Some((
+        rank,
+        format!(
+            "{} (PCA-adjusted, Z_norm2 {z:.2})",
+            whole(&rank.to_string())
+        ),
+    ))
+}
+
+pub(crate) fn pca_first(d: &Value) -> bool {
+    let Ok(Some(anc)) = pycompat::value::get(d, "ancestry") else {
+        return false;
+    };
+    ["mixed", "low_confidence"]
+        .iter()
+        .any(|key| is_str(pycompat::value::get(anc, key).ok().flatten(), "True"))
+}
+
+/// The two ranks together in text and live results.
+pub fn ranks(d: &Value, r: &Value) -> Result<String, Malformed> {
+    let group = percentile(r)?;
+    Ok(match pca(r) {
+        Some((_, adjusted)) if pca_first(d) => format!("{adjusted} / {group}"),
+        Some((_, adjusted)) => format!("{group} / {adjusted}"),
+        None => group,
+    })
+}
+
+pub fn weight(r: &Value) -> String {
+    finite(r, "weight_matched_pct")
+        .filter(|w| (0.0..=100.0).contains(w))
+        .map(|w| format!(", {}", og_summary::prs::weight_note(w)))
+        .unwrap_or_default()
+}
+
 /// `", ".join(v)`: the items of a list of texts, or a text's characters.
 fn join(v: &Value, at: &str) -> Result<String, Malformed> {
     let parts = items(v, at)?
@@ -304,6 +351,13 @@ fn names_evaluations(rs: &[Value]) -> Result<bool, Malformed> {
 pub fn note(d: &Value) -> Result<String, Malformed> {
     let rs = scores(d)?;
     let mut tail = measurement_note(&rs)? + &chrx_note(&rs)? + &sex_note(&rs)?;
+    let has_pca = rs.iter().any(|r| pca(r).is_some());
+    if has_pca {
+        tail += " The PCA-adjusted percentile estimates rank from Z_norm2 under a normal distribution. It adjusts for ancestry without selecting one group. It cannot establish personal risk or how well a score predicts across groups.";
+    }
+    if rs.iter().any(|r| !weight(r).is_empty()) {
+        tail += " Squared effect weight (Σβ²) shows how much weight matched. A missing large weight can shift a score even when nearly all variants matched. This share does not measure accuracy or variance explained.";
+    }
     if let Some(skipped) = get(d, "skipped", PATH)? {
         const SKIPPED: &str = "sections.prs.data.skipped";
         for row in items(skipped, SKIPPED)? {
@@ -374,6 +428,11 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
         }
         None => String::new(),
     };
+    let heading = if has_pca {
+        "Group percentile"
+    } else {
+        "Percentile"
+    };
     let eff = if names_evaluations(&rs)? {
         format!(" {EFFECT_TEXT}")
     } else {
@@ -394,7 +453,7 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
         ),
     };
     Ok(format!(
-        "Percentile: where the score falls among the {counted}{group} samples{panel}, the group \
+        "{heading}: where the score falls among the {counted}{group} samples{panel}, the group \
          whose genetic ancestry is most similar to this sample's (pgsc_calc). {few}, so it is \
          coarse and shown as a whole number: it is least certain near 0 and 100, and >99 or <1 \
          says only that the score lies beyond nearly all of them.{low} A percentile is not a \
@@ -425,7 +484,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 need_text(&r, "pgs_id", ROW)?
             ),
         };
-        let pct = percentile(&r)?;
+        let pct = ranks(d, &r)?;
         let pct = if other_sex(&r)? {
             format!("  {pct}")
         } else if pct.is_empty() {
@@ -441,7 +500,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         } else {
             format!("  {e}")
         };
-        w.push(format!("{line}{pct}{eff}"));
+        w.push(format!("{line}{}{pct}{eff}", weight(&r)));
     }
     w.push(format!("  {}", note(d)?));
     w.push(String::new());
@@ -459,6 +518,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let rs = scores(d)?;
     let adjusted = get(d, "adjusted", PATH)?.is_some_and(truthy);
     let show_effect = adjusted && names_evaluations(&rs)?;
+    let pca_column = rs
+        .iter()
+        .any(|r| pca(r).is_some())
+        .then(|| if pca_first(d) { 4 } else { 5 });
     let mut rows = Vec::new();
     for x in &rs {
         let pct = percentile(x)?;
@@ -466,7 +529,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Cell::Text(need_text(x, "condition", ROW)?),
             Cell::Text(need_text(x, "pgs_id", ROW)?),
             Cell::Text(count(x, "score")?),
-            Cell::Text(format!("{}/{}", count(x, "matched")?, count(x, "total")?)),
+            Cell::Text(format!(
+                "{}/{}{}",
+                count(x, "matched")?,
+                count(x, "total")?,
+                weight(x)
+            )),
             Cell::Text(if !pct.is_empty() {
                 pct
             } else if let Some(why) = not_computed(x)? {
@@ -477,6 +545,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "raw score only".to_owned()
             }),
         ];
+        if let Some(at) = pca_column {
+            row.insert(
+                at,
+                Cell::Text(pca(x).map_or_else(|| NOT_AVAILABLE.to_owned(), |(_, s)| s)),
+            );
+        }
         if show_effect {
             row.push(Cell::Text(effect(x)?.0));
         }
@@ -491,6 +565,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     ]
     .map(str::to_owned)
     .to_vec();
+    if let Some(at) = pca_column {
+        head[4] = "Group percentile".to_owned();
+        head.insert(at, "PCA-adjusted percentile".to_owned());
+    }
     if show_effect {
         head.push("Effect in your group".to_owned());
     }

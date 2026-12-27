@@ -727,7 +727,25 @@
              "score",
              "matched",
              "total"
-            ]
+            ],
+            "properties": {
+             "z_norm2": {
+              "type": "number",
+              "description": "pgsc_calc Z_norm2 with mean and variance adjusted for ancestry PCs."
+             },
+             "percentile_norm2": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Standard normal CDF of Z_norm2 in percent. The empirical group rank stays in percentile."
+             },
+             "weight_matched_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Percentage of squared effect weight in matched scoring rows."
+             }
+            }
            }
           },
           "skipped": {

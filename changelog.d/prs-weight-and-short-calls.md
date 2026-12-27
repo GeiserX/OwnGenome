@@ -1,0 +1,1 @@
+- Polygenic scores now show a PCA-adjusted percentile beside the group rank when available. They warn when missing variants account for more than 10% of squared effect weight. The depth filter keeps and flags deletions and duplications up to 300 bp because the Duphold thresholds are uncertain at that size.

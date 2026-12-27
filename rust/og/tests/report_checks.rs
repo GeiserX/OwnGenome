@@ -860,12 +860,14 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
         ["1.25", "NA", "male", "not applicable to the declared sex"],
         "4c: declared female, PGS000662 (male): raw sum kept, no percentile"
     );
+    assert!(!female.contains_key("Z_norm2"));
     let (_, male, _) = sex_rows(&assets, "male", "m", male_applies, male_evals);
     assert_eq!(
         [g(&male, "Percentile"), g(&male, "Sex_Check")],
         ["94.4", "applies"],
         "4c: declared male"
     );
+    assert_eq!(g(&male, "Percentile_norm2"), "91.9");
     let (_, nosex, n_out) = sex_rows(&assets, "", "n", male_applies, male_evals);
     assert_eq!(
         [g(&nosex, "Percentile"), g(&nosex, "Sex_Check")],
@@ -895,8 +897,9 @@ fn prs_table_reads_pgsc_calc_and_the_reports_show_sex_specific_scores() {
             );
         } else {
             assert!(
-                tx.contains("percentile 94 (EUR)")
+                tx.contains("percentile 94 (EUR) / 92 (PCA-adjusted, Z_norm2 1.40)")
                     && ht.contains("<td>94 (EUR)</td>")
+                    && ht.contains("92 (PCA-adjusted, Z_norm2 1.40)")
                     && tx.contains(
                         "No sex was declared, so these sex-specific scores are shown for any sex: PGS000662 (male)."
                     )

@@ -105,7 +105,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
         "prs" => {
             let d = summary.section("prs").data;
             let scores = array(d, "scores")?;
-            if !truthy(val(d, "adjusted")) {
+            if !truthy(val(d, "adjusted")) && scores.iter().all(|r| prs::weight(r).is_empty()) {
                 out.fact("Scores", scores.len().to_string());
                 out.lines.push(prs::note(d)?);
             } else {
@@ -116,8 +116,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         Ok(vec![
                             cell(val(r, "condition")),
                             cell(val(r, "pgs_id")),
-                            cell(&s(&prs::percentile(r)?)),
-                            format!("{}/{}", text(val(r, "matched")), text(val(r, "total"))),
+                            cell(&s(&prs::ranks(d, r)?)),
+                            format!(
+                                "{}/{}{}",
+                                text(val(r, "matched")),
+                                text(val(r, "total")),
+                                prs::weight(r)
+                            ),
                             cell(&s(&effect)),
                         ])
                     })
@@ -290,6 +295,24 @@ mod tests {
                 og_render::sections::apoe::ODDS_RATIO_LIMIT
             )),
             "{hidden}"
+        );
+    }
+
+    #[test]
+    fn uncertain_placement_leads_with_the_continuous_rank() {
+        let summary=Summary::parse(r#"{"sections":{"prs":{"data":{"adjusted":true,"ancestry":{"low_confidence":"True"},"scores":[
+            {"pgs_id":"PGS000001","condition":"Trait","percentile":"94","group":"EUR",
+             "matched":"99","total":"100","weight_matched_pct":40,"z_norm2":0,"percentile_norm2":50}
+        ]}}}}"#).unwrap();
+        let adapter = card("prs", &summary).unwrap();
+        let rows = text(val(adapter.table.as_ref().unwrap(), "rows"));
+        assert!(
+            rows.contains("50 (PCA-adjusted, Z_norm2 0.00) / 94 (EUR)"),
+            "{rows}"
+        );
+        assert!(
+            rows.contains("99/100, 40.0%") && rows.contains("weight missing"),
+            "{rows}"
         );
     }
 

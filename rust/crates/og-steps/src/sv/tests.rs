@@ -3315,3 +3315,42 @@ fn survivor_prep_applies_cnvpytor_exclusion_rules() {
     assert!(!text.contains("C_GAP"), "{text}");
     assert!(!text.contains("C_Y"), "{text}");
 }
+
+#[test]
+fn survivor_preserves_the_depth_caveat_without_overriding_genotype_checks() {
+    let record =
+        |id, gt| sv_rec(id, "PASS", "DH_SMALL", "GT:DHFFC", gt).replace("END=5000", "END=1300");
+    let (out, counts) = prep_text(
+        &format!(
+            "{SV_HEAD}{}{}",
+            record("het", "0/1:1.1"),
+            record("ref", "0/0:0.2")
+        ),
+        "manta",
+    );
+    assert_eq!((counts.kept, counts.reference), (1, 1));
+    assert!(out.contains("END=1300;DH_SMALL\tGT:DHFFC\t0/1:1.1"));
+}
+
+#[test]
+fn small_duphold_calls_keep_their_class_without_depth_confirmation() {
+    let d = scratch("small-depth");
+    let rows = postfilter_rows(
+        &d,
+        &[
+            c45_row("short", 1000, 1299, "DEL", "manta", "GT:DHFFC", "0/1:0.4"),
+            c45_row("edge", 1000, 1300, "DUP", "manta", "GT:DHBFC", "0/1:1.0"),
+            c45_row("long", 1000, 1301, "DEL", "manta", "GT:DHFFC", "0/1:0.9"),
+        ]
+        .concat(),
+        None,
+    );
+    assert_eq!(rows.len(), 3);
+    for r in &rows[..2] {
+        assert_eq!(r["Depth_support"], "not checked");
+        assert_eq!(r["Review_status"], "");
+        assert_eq!(r["Rule"], "duphold_small");
+        assert!(r["Rule_detail"].contains("300 bp"));
+    }
+    assert_eq!(rows[2]["Rule"], "no_depth_support");
+}

@@ -29,7 +29,8 @@
 //!   identical interval boundaries, used for secondary findings;
 //! - `AnnotSV_class`: AnnotSV's own class; `ACMG_class` keeps it too, as
 //!   the checks never reclassify a call (see `Review_status`);
-//! - `Depth_support`: duphold's DHFFC (< 0.7 for a deletion) or DHBFC
+//! - `Depth_support`: skip duphold for DEL and DUP up to 300 bp and
+//!   flag the call without setting it aside. For larger calls, use DHFFC (< 0.7 for a deletion) or DHBFC
 //!   (> 1.3 for a duplication; > 2.6 for a man's duplication with at least
 //!   half of its bases in the PARs, `not checked` there without a sex:
 //!   `dup_depth`), else for a Delly call over 1,000 bp its
@@ -189,6 +190,7 @@ const BENIGN_TYPES: [(&str, &str); 4] = [
     ("B_ins", "Ins"),
     ("B_inv", "Inv"),
 ];
+const SMALL_DEPTH: &str = "Duphold depth is uncalibrated for calls up to 300 bp. The ratios neither confirm nor reject this call.";
 const DHFFC_MAX: f64 = 0.7;
 const DHBFC_MIN: f64 = 1.3;
 /// A man has two copies of the PARs and one of the rest of chrX and chrY,
@@ -964,6 +966,11 @@ fn depth_support(
     } else {
         "DHBFC"
     };
+    if row.get("INFO").split(';').any(|f| f == "DH_SMALL")
+        || (fmt.contains_key(key) && (1..=300).contains(&call_len(row)))
+    {
+        return ("not checked", SMALL_DEPTH.to_owned());
+    }
     // The record's own reading keeps its old meaning: `inf` and negative
     // values compare as numbers, as the parity goldens pin. Only the two
     // readings of the whole-call check below drop them.
@@ -1585,6 +1592,10 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
         } else {
             String::new()
         };
+        // Add the caveat after composing Review_status. It never sets a call aside.
+        if depth_detail == SMALL_DEPTH {
+            hits.push(("duphold_small", depth_detail));
+        }
         let set = |row: &mut HashMap<String, String>, k: &str, v: String| {
             row.insert(k.to_owned(), v);
         };

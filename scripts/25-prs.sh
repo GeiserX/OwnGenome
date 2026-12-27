@@ -563,7 +563,7 @@ echo "IMPORTANT: a polygenic score is NOT diagnostic. It estimates relative gene
 echo "predisposition; lifestyle, environment and other genes are not captured."
 if $USE_PANEL && awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next}
     c["Percentile"] && $c["Percentile"] != "NA" {found = 1} END {exit !found}' "$RESULTS_FILE"; then
-  echo "The percentile compares your score with the reference samples whose genetic"
+  echo "The group percentile compares your score with the reference samples whose genetic"
   echo "ancestry is most similar to yours. See docs/25-prs.md."
 elif $USE_PANEL; then
   echo "No percentile: the ancestry reference panel gave none for these scores (the"

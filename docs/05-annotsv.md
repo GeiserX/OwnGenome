@@ -156,6 +156,8 @@ The ACMG secondary-findings screen sets aside a deletion or duplication as commo
 
 Step 05 and Nextflow pass the GRCh38 benign BED directory to `og sv postfilter --benign-dir`. The check reads each record's own AF and can find shifted matches absent from AnnotSV's list of enclosures. It converts AnnotSV's 1-based inclusive coordinates to BED before measuring overlap. The 50% reciprocal rule is the same one the couple screen uses for common deletions.
 
+For deletions and duplications up to 300 bp, the table records `duphold_small` and sets `Depth_support` to `not checked` when the call carries the flag or the depth field. This warning alone leaves the class and review status unchanged.
+
 ### Calls the table sets aside
 
 Some class 4 and 5 calls are common or unreliable for a reason AnnotSV does not weigh. The table keeps them with AnnotSV's class in `ACMG_class` and `AnnotSV_class`, `set aside: <rule>` in `Review_status` and the reason in `Rule_detail`. Setting a call aside says the call or its region is in doubt. It is not an ACMG/ClinGen reclassification (Riggs 2020, PMID 31690835): AnnotSV's class and score are unchanged. A table an earlier version wrote has `ACMG_class` 3 over such a call and no `Review_status`; the readers still treat that call as set aside. The reports and the live page's structural-variants card list such a call apart from the class 4 and 5 calls as set aside by step 05's rules, with AnnotSV's class, the rule and `Rule_detail`, and leave it out of their count.
