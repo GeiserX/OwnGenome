@@ -421,7 +421,7 @@ long_read_signs() {
           preset = j < length(word[k]) ? substr(word[k], j + 1) : word[++k]
           if (option != "x") continue
           if (preset ~ /^(map-ont|lr:hq|lr:hqae)$/) sign("ONT", "an @PG line", preset)
-          if (preset ~ /^(map-pb|map-hifi)$/) sign("PACBIO", "an @PG line", preset)
+          if (preset ~ /^(map-pb|map-pb-clr|map-hifi)$/) sign("PACBIO", "an @PG line", preset)
         }
       }
     }'

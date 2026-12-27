@@ -118,11 +118,11 @@ fn minimap2_presets<'a>(mut words: impl Iterator<Item = &'a str>) -> Vec<&'a str
     presets
 }
 
-/// The platform of a minimap2 long-read preset.
+/// The platform of a long-read preset of minimap2 or Winnowmap (`map-pb-clr`).
 fn platform_of_preset(preset: &str) -> Option<&'static str> {
     match preset {
         "map-ont" | "lr:hq" | "lr:hqae" => Some("ONT"),
-        "map-pb" | "map-hifi" => Some("PACBIO"),
+        "map-pb" | "map-pb-clr" | "map-hifi" => Some("PACBIO"),
         _ => None,
     }
 }
