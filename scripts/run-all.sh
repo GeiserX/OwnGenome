@@ -269,6 +269,14 @@ finish_status() {
   lock_release "$RUN_LOCK"
 }
 trap finish_status EXIT
+# og recheck --rerun names the run it replays. Another run can have started while this one waited for the lock: its
+# command is the last one now, and this one is older.
+if [ -n "${OWNGENOME_RERUN_OF:-}" ] &&
+  [ "$(awk -F'\t' '$1 == "meta" && $2 == "started_epoch" { print $3; exit }' "$LOG_DIR/run_status.tsv" 2>/dev/null)" != "$OWNGENOME_RERUN_OF" ]; then
+  echo "ERROR: Another run of $SAMPLE started after --rerun had read the last one, so its older command was not run. Check again: og recheck --sample $SAMPLE" >&2
+  exit 1
+fi
+unset OWNGENOME_RERUN_OF
 # This run holds the lock, so an open-run record is of a run that is gone. What that run could not do itself is done
 # now: its outputs are marked incomplete. Nextflow's cache in this launch directory is not used either, whatever
 # --outdir this run has. A record in the --outdir alone is of a run that another sample folder started, of one of this
