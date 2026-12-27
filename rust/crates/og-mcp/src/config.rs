@@ -631,14 +631,12 @@ mod tests {
         };
         assert!(m.contains("is not a file"), "{m}");
         let fifo = d.join("fifo");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .args(["-m", "600"])
-                .arg(&fifo)
-                .status()
-                .unwrap()
-                .success()
-        );
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+        )
+        .unwrap();
         let Err(Refusal(m)) = read_file_as(&fifo, me) else {
             panic!("a FIFO was read as the config")
         };

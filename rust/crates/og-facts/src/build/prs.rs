@@ -148,7 +148,8 @@ pub(super) fn prs_facts(ctx: &mut Ctx<'_>, summary: &Value) {
         {
             put(&mut value, "z_norm2", Value::Float(z));
             put(&mut value, "percentile_norm2", Value::Float(p));
-            let adjusted = format!("PCA-adjusted percentile {p} (Z_norm2 {z:.2}).");
+            let shown = og_summary::prs::whole_percentile(p);
+            let adjusted = format!("PCA-adjusted percentile {shown} (Z_norm2 {z:.2}).");
             headline = if low_match {
                 format!("{adjusted} Group rank: {headline}")
             } else {
@@ -325,6 +326,26 @@ mod tests {
         prs_facts(&mut ctx, summary);
         assert_eq!(ctx.facts.len(), 1);
         ctx.facts.remove(0)
+    }
+
+    #[test]
+    fn pca_extremes_use_bounded_labels_but_keep_the_numeric_percentile() {
+        for (z, p, label) in [(4.0, 100.0, ">99"), (-4.0, 0.0, "<1"), (1.0, 84.1, "84")] {
+            let summary = pycompat::json::loads(&format!(
+                r#"{{"sections":{{"prs":{{"state":"ok","data":{{"scores":[
+                    {{"pgs_id":"PGS000018","condition":"Trait","percentile":"95",
+                     "group":"EUR","z_norm2":{z},"percentile_norm2":{p}}}
+                ]}}}}}}}}"#
+            ))
+            .unwrap();
+            let f = from_summary(&summary);
+            let headline = text(&f, &["summary"]).unwrap();
+            assert!(
+                headline.contains(&format!("PCA-adjusted percentile {label} (Z_norm2 {z:.2})")),
+                "{headline}"
+            );
+            assert_eq!(number(get(&f, &["value", "percentile_norm2"])), Some(p));
+        }
     }
 
     #[test]

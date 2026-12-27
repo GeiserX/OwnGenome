@@ -85,15 +85,7 @@ fn scores(d: &Value) -> Result<Vec<Value>, Malformed> {
 /// is shown as it is.
 pub fn whole(p: &str) -> String {
     match p.trim().parse::<f64>() {
-        Ok(x) if x.is_finite() => {
-            if x > 99.0 {
-                ">99".to_owned()
-            } else if x < 1.0 {
-                "<1".to_owned()
-            } else {
-                format!("{}", x.round() as i64)
-            }
-        }
+        Ok(x) if x.is_finite() => og_summary::prs::whole_percentile(x),
         _ => p.to_owned(),
     }
 }
