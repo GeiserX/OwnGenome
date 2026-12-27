@@ -54,6 +54,9 @@ fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 pass() { echo "ok:   $*"; }
 
 command -v docker >/dev/null 2>&1 || { echo "FAIL: docker is needed to run this test"; exit 1; }
+# shellcheck source=pinned-bcftools.sh
+. "${REPO}/tests/pinned-bcftools.sh"
+image_bcftools "$WORK"
 
 # write_fasta FILE NAME...: one contig of FASTA_LEN bases (3,000 unless set)
 # per NAME, the same sequence for each NAME at the same index, plus the .fai.
@@ -96,7 +99,12 @@ setup_genome() {
   done | gzip -c > "${g}/liftover/hg19ToHg38.over.chain.gz"
 }
 
-bcf() { docker run --rm -v "${1}:/g:ro" "$BCFTOOLS_IMAGE" bcftools "${@:2}"; }
+# bcf GENOME ARGS...: the bcftools of the pinned image, with /g as the name of GENOME.
+bcf() {
+  local g=$1
+  shift
+  "${WORK}/pinned-bin/bcftools" "${@/#\/g\//${g}/}"
+}
 
 # check_sites NAME WANT: the chip site list of WORK/NAME holds the positions
 # WANT (CHROM:POS lines) with their GRCh38 bases, every position of the calls
