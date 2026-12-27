@@ -228,9 +228,35 @@ chrM:909 A 0"
   else fail "${name}: no line saying the header's build 37 is taken unchecked"; fi
 }
 
-run_fixture ancestrydna ancestrydna.txt auto
-run_fixture ancestrydna-male ancestrydna.txt auto male
-run_fixture 23andme 23andme.txt auto
+# side NAME COMMAND...: run COMMAND, a conversion in its own folder with its checks, beside at most two others. Its output
+# waits in WORK/side/NAME.out, and its number of failed checks in NAME.failed, written after the last check.
+SIDES=()
+mkdir "${WORK}/side"
+side() {
+  local name=$1
+  shift
+  while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n || true; done
+  SIDES+=("$name")
+  # shellcheck disable=SC2030  # its own count, which sides_end adds
+  (FAILS=0; "$@"; echo "$FAILS" > "${WORK}/side/${name}.failed") > "${WORK}/side/${name}.out" 2>&1 &
+}
+# sides_end: wait for all of them, print what each said in the order they started, and count their failed checks. One that
+# ended before its last check is a failure too.
+sides_end() {
+  local name failed
+  wait
+  for name in "${SIDES[@]}"; do
+    cat "${WORK}/side/${name}.out"
+    failed=$(cat "${WORK}/side/${name}.failed" 2>/dev/null) || failed=""
+    # shellcheck disable=SC2031
+    if [ -n "$failed" ]; then FAILS=$((FAILS + failed)); else fail "${name}: stopped before its last check"; fi
+  done
+  SIDES=()
+}
+
+side ancestrydna run_fixture ancestrydna ancestrydna.txt auto
+side ancestrydna-male run_fixture ancestrydna-male ancestrydna.txt auto male
+side 23andme run_fixture 23andme 23andme.txt auto
 
 # --- The pseudoautosomal regions and the sex given ----------------------------
 # GRCh37 holds PAR1 on X:60,001-2,699,520 and on Y:10,001-2,649,520, so the
@@ -330,9 +356,9 @@ par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) ne
     printf "WANT none chrX:60012 %s/%s 0/1\n", b[60012], n[60012]
     printf "WANT none chrY:10000 %s 0\n", yb
   }' "${WORK}/par-male/reference_hg19/human_g1k_v37.fasta")
-for par_sex in male female none; do
-  par_g="${WORK}/par-${par_sex}"
-  par_arg=$par_sex
+# par_case SEX: the PAR file, read as SEX
+par_case() {
+  local par_sex=$1 par_g="${WORK}/par-${1}" par_arg=$1 rc want got n_x60001 n_par par_pos
   [ "$par_sex" = none ] && par_arg=
   mkdir -p "${par_g}/S1/raw"
   grep -v '^WANT' <<<"$par_rows" > "${par_g}/S1/raw/S1_raw.txt"
@@ -368,7 +394,9 @@ for par_sex in male female none; do
   if grep -q 'Pseudoautosomal rows with one letter: 2 made no-calls' "${WORK}/par-${par_sex}.log"; then
     pass "par-${par_sex}: the log counts the one-letter PAR rows made no-calls"
   else fail "par-${par_sex}: no count of the one-letter PAR rows"; fi
-done
+}
+for par_sex in male female none; do side "par-${par_sex}" par_case "$par_sex"; done
+sides_end
 # Three Y calls outside the PARs: Y:10000, and both probes of Y:9999.
 if grep -q '^WARNING: 3 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
   pass "par-female: a Y call outside the PARs warns that it conflicts with the sex given"
@@ -462,11 +490,13 @@ refused myheritage-grch38 "a header naming GRCh38" 'line 2 names genome build 38
 
 # A file already lifted to GRCh37, as the error tells the user to do, may name
 # its old build and GRCh37 on one line: it converts.
-convert 23andme-lifted S1_raw.txt auto \
-  < <(labelled '# Genotypes lifted from GRCh38 to GRCh37 by a liftover tool.' 23andme.txt)
-if [ "$rc" -eq 0 ] && [ -s "${WORK}/23andme-lifted/S1/vcf/S1.vcf.gz" ]; then
-  pass "23andme-lifted: a header naming GRCh38 and GRCh37 on one line converts"
-else fail "23andme-lifted: chip-to-vcf.sh exited ${rc} on a header naming GRCh38 and GRCh37 on one line"; fi
+lifted_case() {
+  convert 23andme-lifted S1_raw.txt auto \
+    < <(labelled '# Genotypes lifted from GRCh38 to GRCh37 by a liftover tool.' 23andme.txt)
+  if [ "$rc" -eq 0 ] && [ -s "${WORK}/23andme-lifted/S1/vcf/S1.vcf.gz" ]; then
+    pass "23andme-lifted: a header naming GRCh38 and GRCh37 on one line converts"
+  else fail "23andme-lifted: chip-to-vcf.sh exited ${rc} on a header naming GRCh38 and GRCh37 on one line"; fi
+}
 
 # het_rows MODE: a 23andMe file whose header names build 37, with 250
 # heterozygous rows on chr 1 (positions 1001-1250) of the made-up reference.
@@ -496,20 +526,22 @@ het_rows() {
     }' "$fa"
 }
 
-convert het-miss S1_raw.txt 23andme < <(het_rows miss)
-refused het-miss "250 heterozygous calls that miss the reference base under a build 37 header" \
-  '250 of 250 heterozygous calls have neither allele equal to the GRCh37'
+het_cases() {
+  convert het-miss S1_raw.txt 23andme < <(het_rows miss)
+  refused het-miss "250 heterozygous calls that miss the reference base under a build 37 header" \
+    '250 of 250 heterozygous calls have neither allele equal to the GRCh37'
 
-convert het-hit S1_raw.txt 23andme < <(het_rows hit)
-if [ "$rc" -eq 0 ]; then pass "het-hit: chip-to-vcf.sh exited 0 on 250 heterozygous calls that carry the reference base"
-else fail "het-hit: chip-to-vcf.sh exited ${rc} on 250 heterozygous calls that carry the reference base"; fi
-if grep -q 'Build check: 250 of 250 heterozygous calls carry the GRCh37 base' "${WORK}/het-hit.log"; then
-  pass "het-hit: the build check says the positions fit GRCh37"
-else fail "het-hit: no build check line for 250 of 250"; fi
-if [ -s "${WORK}/het-hit/S1/vcf/S1.vcf.gz" ]; then pass "het-hit: wrote the VCF"
-else fail "het-hit: no VCF"; fi
-if grep -q 'Input: 6000 genotyped positions' "${WORK}/het-hit.log"; then pass "het-hit: read all 6000 rows"
-else fail "het-hit: did not read all 6000 rows"; fi
+  convert het-hit S1_raw.txt 23andme < <(het_rows hit)
+  if [ "$rc" -eq 0 ]; then pass "het-hit: chip-to-vcf.sh exited 0 on 250 heterozygous calls that carry the reference base"
+  else fail "het-hit: chip-to-vcf.sh exited ${rc} on 250 heterozygous calls that carry the reference base"; fi
+  if grep -q 'Build check: 250 of 250 heterozygous calls carry the GRCh37 base' "${WORK}/het-hit.log"; then
+    pass "het-hit: the build check says the positions fit GRCh37"
+  else fail "het-hit: no build check line for 250 of 250"; fi
+  if [ -s "${WORK}/het-hit/S1/vcf/S1.vcf.gz" ]; then pass "het-hit: wrote the VCF"
+  else fail "het-hit: no VCF"; fi
+  if grep -q 'Input: 6000 genotyped positions' "${WORK}/het-hit.log"; then pass "het-hit: read all 6000 rows"
+  else fail "het-hit: did not read all 6000 rows"; fi
+}
 
 # --- A reference base that changed between the builds ------------------------
 # GRCh38 carries another base than GRCh37 at chr1 2001-2006 and chrX 2001
@@ -529,110 +561,122 @@ else fail "het-hit: did not read all 6000 rows"; fi
 # chromosome that comes back in a later file. An I/D probe (chr1 2201) is in no
 # VCF record. The site list still holds it, and the three sites left out above:
 # the chip probes them.
-refchange_g="${WORK}/refchange"
-setup_genome "$refchange_g"
-awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
-  /^>/ { c = substr($1, 2); off = 0; print; next }
-  {
-    line = $0
-    last = c == "chr1" ? 2006 : c == "chrX" ? 2001 : 0
-    for (p = 2001; p <= last; p++) if (p > off && p <= off + length(line)) {
-      k = p - off
-      line = substr(line, 1, k - 1) next_of[substr(line, k, 1)] substr(line, k + 1)
-    }
-    off += length($0)
-    print line
-  }' "${refchange_g}/reference/test38.fasta" > "${refchange_g}/reference/test38.fasta.new"
-mv "${refchange_g}/reference/test38.fasta.new" "${refchange_g}/reference/test38.fasta"
-mkdir -p "${refchange_g}/S1/raw"
-refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
-  /^>/ { c = substr($1, 2); next } c == "1" { s = s $0 } c == "X" { x = x $0 }
-  END {
-    for (p = 2001; p <= 2006; p++) { b[p] = substr(s, p, 1); n[p] = next_of[b[p]]; t[p] = next_of[n[p]] }
-    printf "# rsid\tchromosome\tposition\tgenotype\n"
-    printf "rs9200001\t1\t2001\t%s%s\n", b[2001], b[2001]
-    printf "rs9200002\t1\t2002\t%s%s\n", b[2002], n[2002]
-    printf "rs9200003\t1\t2003\t%s%s\n", n[2003], n[2003]
-    printf "rs9200004\t1\t2004\t%s%s\n", b[2004], t[2004]
-    printf "rs9200005\t1\t2101\t%s%s\n", substr(s, 2101, 1), substr(s, 2101, 1)
-    printf "rs9200006\t1\t2005\t--\n"
-    printf "rs9200007\t1\t2006\t%s%s\n", n[2006], t[2006]
-    xb = substr(x, 2001, 1)
-    printf "rs9200008\tX\t2001\t%s\n", xb
-    xc = substr(x, 2101, 1)
-    printf "rs9200009\tX\t2101\t%s\n", xc
-    printf "i9200010\t1\t2201\tDI\n"
-    # what each should be on GRCh38: the GRCh38 base, then GT with its alleles
-    printf "WANT chr1:2001 %s %s/%s 1/1\n", n[2001], b[2001], b[2001]
-    printf "WANT chr1:2002 %s %s/%s 1/0\n", n[2002], b[2002], n[2002]
-    printf "WANT chr1:2003 %s %s/%s 0/0\n", n[2003], n[2003], n[2003]
-    printf "WANT chr1:2101 %s %s/%s 0/0\n", substr(s, 2101, 1), substr(s, 2101, 1), substr(s, 2101, 1)
-    printf "WANT chrX:2001 %s %s 1\n", next_of[xb], xb
-    printf "WANT chrX:2101 %s %s 0\n", xc, xc
-  }' "${refchange_g}/reference_hg19/human_g1k_v37.fasta")
-grep -v '^WANT' <<<"$refchange_rows" > "${refchange_g}/S1/raw/S1_raw.txt"
-echo "--- refchange: chip-to-vcf.sh S1 23andme"
-rc=0
-# Ten rows with no build in the header are too few for the build check: say GRCh37.
-GENOME_DIR="$refchange_g" REF_FASTA="${refchange_g}/reference/test38.fasta" CHIP_BUILD=GRCh37 \
-  "${REPO}/scripts/chip-to-vcf.sh" S1 23andme > "${WORK}/refchange.log" 2>&1 || rc=$?
-sed 's/^/    /' "${WORK}/refchange.log"
-if [ "$rc" -eq 0 ]; then pass "refchange: chip-to-vcf.sh exited 0"
-else fail "refchange: chip-to-vcf.sh exited ${rc}"; fi
-want=$(sed -n 's/^WANT //p' <<<"$refchange_rows")
-got=$(bcf "$refchange_g" query -f '%CHROM:%POS %REF [%TGT] [%GT]\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null || true)
-if [ "$got" = "$want" ]; then
-  pass "refchange: the GRCh37 hom-ref, haploid ref, het and hom-alt calls at changed bases have their GRCh38 REF and genotype; the no-call, third-base het and multiallelic record are left out"
-else
-  fail "refchange: the records differ (want, then got)"
-  printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
-fi
-if grep -q '  2 biallelic SNP call(s) kept with REF and ALT swapped$' "${WORK}/refchange.log" \
-  && grep -q '  1 diploid homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1)$' "${WORK}/refchange.log" \
-  && grep -q '  1 haploid GRCh37-reference call(s) kept as GRCh38 non-reference (1)$' "${WORK}/refchange.log" \
-  && grep -q '  1 no-call(s) left out (no genotype to keep)$' "${WORK}/refchange.log" \
-  && grep -q '  2 reference mismatch(es) not recovered and left out' "${WORK}/refchange.log"; then
-  pass "refchange: the summary counts 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"
-else fail "refchange: the summary does not count 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"; fi
+refchange_case() {
+  local refchange_g refchange_rows want got
+  refchange_g="${WORK}/refchange"
+  setup_genome "$refchange_g"
+  awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
+    /^>/ { c = substr($1, 2); off = 0; print; next }
+    {
+      line = $0
+      last = c == "chr1" ? 2006 : c == "chrX" ? 2001 : 0
+      for (p = 2001; p <= last; p++) if (p > off && p <= off + length(line)) {
+        k = p - off
+        line = substr(line, 1, k - 1) next_of[substr(line, k, 1)] substr(line, k + 1)
+      }
+      off += length($0)
+      print line
+    }' "${refchange_g}/reference/test38.fasta" > "${refchange_g}/reference/test38.fasta.new"
+  mv "${refchange_g}/reference/test38.fasta.new" "${refchange_g}/reference/test38.fasta"
+  mkdir -p "${refchange_g}/S1/raw"
+  refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
+    /^>/ { c = substr($1, 2); next } c == "1" { s = s $0 } c == "X" { x = x $0 }
+    END {
+      for (p = 2001; p <= 2006; p++) { b[p] = substr(s, p, 1); n[p] = next_of[b[p]]; t[p] = next_of[n[p]] }
+      printf "# rsid\tchromosome\tposition\tgenotype\n"
+      printf "rs9200001\t1\t2001\t%s%s\n", b[2001], b[2001]
+      printf "rs9200002\t1\t2002\t%s%s\n", b[2002], n[2002]
+      printf "rs9200003\t1\t2003\t%s%s\n", n[2003], n[2003]
+      printf "rs9200004\t1\t2004\t%s%s\n", b[2004], t[2004]
+      printf "rs9200005\t1\t2101\t%s%s\n", substr(s, 2101, 1), substr(s, 2101, 1)
+      printf "rs9200006\t1\t2005\t--\n"
+      printf "rs9200007\t1\t2006\t%s%s\n", n[2006], t[2006]
+      xb = substr(x, 2001, 1)
+      printf "rs9200008\tX\t2001\t%s\n", xb
+      xc = substr(x, 2101, 1)
+      printf "rs9200009\tX\t2101\t%s\n", xc
+      printf "i9200010\t1\t2201\tDI\n"
+      # what each should be on GRCh38: the GRCh38 base, then GT with its alleles
+      printf "WANT chr1:2001 %s %s/%s 1/1\n", n[2001], b[2001], b[2001]
+      printf "WANT chr1:2002 %s %s/%s 1/0\n", n[2002], b[2002], n[2002]
+      printf "WANT chr1:2003 %s %s/%s 0/0\n", n[2003], n[2003], n[2003]
+      printf "WANT chr1:2101 %s %s/%s 0/0\n", substr(s, 2101, 1), substr(s, 2101, 1), substr(s, 2101, 1)
+      printf "WANT chrX:2001 %s %s 1\n", next_of[xb], xb
+      printf "WANT chrX:2101 %s %s 0\n", xc, xc
+    }' "${refchange_g}/reference_hg19/human_g1k_v37.fasta")
+  grep -v '^WANT' <<<"$refchange_rows" > "${refchange_g}/S1/raw/S1_raw.txt"
+  echo "--- refchange: chip-to-vcf.sh S1 23andme"
+  rc=0
+  # Ten rows with no build in the header are too few for the build check: say GRCh37.
+  GENOME_DIR="$refchange_g" REF_FASTA="${refchange_g}/reference/test38.fasta" CHIP_BUILD=GRCh37 \
+    "${REPO}/scripts/chip-to-vcf.sh" S1 23andme > "${WORK}/refchange.log" 2>&1 || rc=$?
+  sed 's/^/    /' "${WORK}/refchange.log"
+  if [ "$rc" -eq 0 ]; then pass "refchange: chip-to-vcf.sh exited 0"
+  else fail "refchange: chip-to-vcf.sh exited ${rc}"; fi
+  want=$(sed -n 's/^WANT //p' <<<"$refchange_rows")
+  got=$(bcf "$refchange_g" query -f '%CHROM:%POS %REF [%TGT] [%GT]\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null || true)
+  if [ "$got" = "$want" ]; then
+    pass "refchange: the GRCh37 hom-ref, haploid ref, het and hom-alt calls at changed bases have their GRCh38 REF and genotype; the no-call, third-base het and multiallelic record are left out"
+  else
+    fail "refchange: the records differ (want, then got)"
+    printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
+  fi
+  if grep -q '  2 biallelic SNP call(s) kept with REF and ALT swapped$' "${WORK}/refchange.log" \
+    && grep -q '  1 diploid homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1)$' "${WORK}/refchange.log" \
+    && grep -q '  1 haploid GRCh37-reference call(s) kept as GRCh38 non-reference (1)$' "${WORK}/refchange.log" \
+    && grep -q '  1 no-call(s) left out (no genotype to keep)$' "${WORK}/refchange.log" \
+    && grep -q '  2 reference mismatch(es) not recovered and left out' "${WORK}/refchange.log"; then
+    pass "refchange: the summary counts 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"
+  else fail "refchange: the summary does not count 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"; fi
 
-check_sites refchange "$(printf 'chr1:%s\n' 2001 2002 2003 2004 2005 2006 2101 2201; printf 'chrX:2001\nchrX:2101')"
-if grep -q '^    10 GRCh38 position(s) from 10 probed position(s) in the file, called or not$' "${WORK}/refchange.log"; then
-  pass "refchange: the summary counts the 10 probed positions"
-else fail "refchange: the summary does not count 10 probed positions"; fi
-
+  check_sites refchange "$(printf 'chr1:%s\n' 2001 2002 2003 2004 2005 2006 2101 2201; printf 'chrX:2001\nchrX:2101')"
+  if grep -q '^    10 GRCh38 position(s) from 10 probed position(s) in the file, called or not$' "${WORK}/refchange.log"; then
+    pass "refchange: the summary counts the 10 probed positions"
+  else fail "refchange: the summary does not count 10 probed positions"; fi
+}
 # --- A relative GENOME_DIR ----------------------------------------------------
 # The 23andMe fixture again, with the folder given as ./DIR, ../DIR and DIR,
 # and REF_FASTA left out (the default reference name) or relative to the
 # folder: the same records as the run with the full path, and no docker volume
 # of that name, which is what docker makes of a bare one.
-rel="rel-$(basename "$WORK")"
-rel_g="${WORK}/${rel}"
-setup_genome "$rel_g"
-for f in fasta fasta.fai dict; do cp "${rel_g}/reference/test38.${f}" "${rel_g}/reference/GRCh38_no_alt_analysis_set.${f}"; done
-mkdir -p "${rel_g}/S1/raw" "${WORK}/beside"
-cp "${REPO}/tests/fixtures/chip/23andme.txt" "${rel_g}/S1/raw/S1_raw.txt"
-full=$(bcf "${WORK}/23andme" view -H /g/S1/vcf/S1.vcf.gz)
-[ -n "$full" ] || fail "relative: the run with the full path has no record to compare with"
-while IFS='|' read -r from dir ref; do
-  rm -rf "${rel_g:?}/S1/vcf"
-  rel_rc=0
-  (cd "$from" && env GENOME_DIR="$dir" ${ref:+REF_FASTA="$ref"} "${REPO}/scripts/chip-to-vcf.sh" S1 auto) > "${WORK}/relative.log" 2>&1 || rel_rc=$?
-  what="relative: GENOME_DIR=${dir} REF_FASTA=${ref:-(not set)}"
-  if [ "$rel_rc" -eq 0 ] && [ "$(bcf "$rel_g" view -H /g/S1/vcf/S1.vcf.gz)" = "$full" ]; then pass "${what} gives the records of the full path"
-  else
-    fail "${what} exited ${rel_rc} or gave other records"
-    sed 's/^/    /' "${WORK}/relative.log"
-  fi
-done <<EOF
+relative_case() {
+  local rel rel_g rel_rc full f from dir ref what
+  rel="rel-$(basename "$WORK")"
+  rel_g="${WORK}/${rel}"
+  setup_genome "$rel_g"
+  for f in fasta fasta.fai dict; do cp "${rel_g}/reference/test38.${f}" "${rel_g}/reference/GRCh38_no_alt_analysis_set.${f}"; done
+  mkdir -p "${rel_g}/S1/raw" "${WORK}/beside"
+  cp "${REPO}/tests/fixtures/chip/23andme.txt" "${rel_g}/S1/raw/S1_raw.txt"
+  full=$(bcf "${WORK}/23andme" view -H /g/S1/vcf/S1.vcf.gz)
+  [ -n "$full" ] || fail "relative: the run with the full path has no record to compare with"
+  while IFS='|' read -r from dir ref; do
+    rm -rf "${rel_g:?}/S1/vcf"
+    rel_rc=0
+    (cd "$from" && env GENOME_DIR="$dir" ${ref:+REF_FASTA="$ref"} "${REPO}/scripts/chip-to-vcf.sh" S1 auto) > "${WORK}/relative.log" 2>&1 || rel_rc=$?
+    what="relative: GENOME_DIR=${dir} REF_FASTA=${ref:-(not set)}"
+    if [ "$rel_rc" -eq 0 ] && [ "$(bcf "$rel_g" view -H /g/S1/vcf/S1.vcf.gz)" = "$full" ]; then pass "${what} gives the records of the full path"
+    else
+      fail "${what} exited ${rel_rc} or gave other records"
+      sed 's/^/    /' "${WORK}/relative.log"
+    fi
+  done <<EOF
 ${WORK}|./${rel}|
 ${WORK}/beside|../${rel}|
 ${WORK}|${rel}|
 ${WORK}|${rel}|reference/test38.fasta
 EOF
-if docker volume inspect "$rel" > /dev/null 2>&1; then
-  fail "relative: docker made a volume named after the folder"
-  docker volume rm "$rel" > /dev/null || true
-else pass "relative: no docker volume named after the folder"; fi
+  if docker volume inspect "$rel" > /dev/null 2>&1; then
+    fail "relative: docker made a volume named after the folder"
+    docker volume rm "$rel" > /dev/null || true
+  else pass "relative: no docker volume named after the folder"; fi
+}
+
+# The longest first.
+side relative relative_case
+side refchange refchange_case
+side het het_cases
+side 23andme-lifted lifted_case
+sides_end
 
 if [ "$FAILS" -gt 0 ]; then
   echo "test_chip_to_vcf: ${FAILS} check(s) failed"
