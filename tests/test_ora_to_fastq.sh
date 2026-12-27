@@ -174,6 +174,7 @@ mkdir "${WORK}/bin"
 cat > "${WORK}/bin/mv" <<'MV'
 #!/bin/bash
 to=${*: -1} from=${*: -2:1}
+if [ -n "${MV_NO_LIST:-}" ] && [ "${to##*/}" = .og-written.sha256 ]; then exit 1; fi
 case "${0##*/} $*" in
   "mv "*.fastq.gz* | "og setup take-name "*.fastq.gz* | */old\ *)
     n=$(($(cat "$MV_COUNT") + 1)); echo "$n" > "$MV_COUNT"
@@ -182,6 +183,7 @@ case "${0##*/} $*" in
     case "$how" in
       kill) kill -KILL "$PPID"; exit 1 ;;
       fail) exit 1 ;;
+      both-names) ln "$from" "$to"; kill -KILL "$PPID"; exit 1 ;;   # a disk without rename --new, and a kill before the first name goes
       folder) mkdir "$to"; echo mine > "${to}/${from##*/}" ;;
       swap-folder) rm "$from"; mkdir "$from"; echo mine > "${from}/notes" ;;
       swap-link) rm "$from"; ln -s "$MV_LINKED" "$from" ;;
@@ -239,6 +241,20 @@ for at in 3 4; do
     pass "a folder named ${f##*/} just before the rename, with a file of that name in it: the step fails and leaves that file, and the older pair comes back"
   else fail "a folder named ${f##*/} just before the rename: $(ls -lR "$FQ")"; sed 's/^/    /' "${WORK}/out"; fi
 done
+# The same kills on a disk where take_name --new has to give a second name first: the file is there under both. With
+# fail-N, rename N fails, and the killed one is the next, as the step undoes its work.
+for case in pair:1 pair:2 pair:3 pair:4 pair:fail-3 pair:fail-4 R2:1 R2:2 R2:3 R2:fail-3; do
+  fresh 0
+  [ "${case%:*}" = pair ] || rm "$MINE"   # an older R2 alone, so one rename less
+  was=$(reads)
+  echo 0 > "$MV_COUNT"
+  case "$case" in *fail-*) how=fail next=both-names ;; *) how=both-names next="" ;; esac
+  MV_AT=${case##*[:-]} MV_HOW=$how MV_THEN=$next PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "${case}: the step was not killed"
+  both=$(find "$FQ" -name '*.fastq.gz' -links 2 | wc -l | tr -d ' ')
+  if [ "$both" -eq 2 ] && step 1 none R1 && [ "$(reads)" = "$was" ] && [ -z "$(leftovers)" ] && step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ]; then
+    pass "a step killed with a file under both its names (${case}): the next one puts back what was there (${was})"
+  else fail "a step killed with a file under both its names (${case}): ${both} names, then $(reads), not ${was}"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done
 # The user puts something of their own in the place of an older file after the step has looked at it, just before the step
 # moves the file out of the way. It stays, or the step would delete it with its own folder.
 # own FILE HOW: what the user put at FILE is there, as it was
@@ -269,6 +285,89 @@ for how in swap-folder swap-link swap-file; do
     pass "${how} at ${R2##*/} as a failed step undoes its work: it stays, and the older pair is kept where the message says"
   else fail "${how} at ${R2##*/} as a failed step undoes its work: $(ls -lR "$FQ")"; sed 's/^/    /' "${WORK}/out"; fi
 done
+# The user's file comes as a failed step takes the new R2 back, and the step is killed while it reads it in its own
+# folder. The next one gives it back. When its name is taken by then, both files stay.
+cat > "${WORK}/bin/sha256sum" <<'SUM'
+#!/bin/bash
+# The step's process ID is in the lock it holds: the parent is a subshell. KILL_READ is what the file starts with, or "back".
+case "$1" in
+  */back/*) if [ "${KILL_READ:-}" = back ] || [ "$(head -c 4 "$1")" = "${KILL_READ:-}" ]; then kill -KILL "$(cat "${1%/.orad.*}/.ora-publish.lock/pid")"; exit 1; fi ;;
+esac
+PATH=${PATH#*:}
+if command -v sha256sum > /dev/null; then exec sha256sum "$1"; else exec shasum -a 256 "$1"; fi
+SUM
+chmod +x "${WORK}/bin/sha256sum"
+for name in free taken; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  KILL_READ=mine MV_AT=4 MV_THEN=swap-file PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed as it read the user's file"
+  held=$(echo "$FQ"/.orad.*/back/"${R2##*/}")
+  [ "$(cat "$held")" = mine ] && [ ! -e "$R2" ] || fail "the user's file is not in the step's folder: $(ls -laR "$FQ")"
+  at=$R2
+  [ "$name" = free ] || { echo another > "$R2"; at=$held; }
+  if step 1 none R1 && step 1 none R1 && [ "$(cat "$at")" = mine ] && [ "$(gzip -cd "$FQ"/.orad.*/old/"${R2##*/}" | head -n 1)" = @r1 ] \
+     && { [ "$name" = free ] || { [ "$(cat "$R2")" = another ] && grep -qF "ERROR: ${held} is not a file of this step" "${WORK}/out"; }; }; then
+    pass "a step killed while it held the user's file, whose name is ${name}: the file stays, and so do the older ones"
+  else fail "a step killed while it held the user's file, whose name is ${name}:"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done
+# undo STATUS: the next run, whose orad writes nothing, with the renames counted from 0.
+undo() { echo 0 > "$MV_COUNT"; PATH="${WORK}/bin:${PATH}" step "$1" none R1; }
+# The run that puts the older pair back is killed too: at each of its renames, before it and with both names there, and as
+# it reads the new file it has just taken out of fastq/. 3 to 5 are where the first run is killed.
+again=0
+for first in 3 4 5; do for second in kill:1 kill:2 kill:3 kill:4 both-names:1 both-names:2 both-names:3 both-names:4 read; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  MV_AT=$first MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename ${first}"
+  if [ "$second" = read ]; then
+    [ "$first" -gt 3 ] || continue   # nothing new is in fastq/
+    KILL_READ=back undo 137 2> /dev/null || fail "${first}, ${second}: the second run was not killed"
+  else
+    [ "${second#*:}" -le "$((first - 1))" ] || continue   # two older files come back, after 0, 1 or 2 new ones go out
+    MV_AT=${second#*:} MV_HOW=${second%:*} undo 137 2> /dev/null || fail "${first}, ${second}: the second run was not killed"
+  fi
+  again=$((again + 1))
+  seen=$(reads)
+  case "$seen" in "r1 n1" | "n1 r1") fail "${first}, ${second}: R1 and R2 of two sets are there: ${seen}" ;; esac
+  if undo 1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ] && step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ]; then
+    pass "a step killed at rename ${first}, and the next one at ${second} (${seen}): the third one puts the older pair back"
+  else fail "a step killed at rename ${first}, and the next one at ${second} (${seen}): then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done; done
+[ "$again" -eq 20 ] || fail "${again} second kills were tried, not 20"
+# A power cut can also damage what orad wrote and the step had not moved yet. That is never the user's: it does not get a
+# name in fastq/, and the older pair comes back. 4: the new R2 is in already. 3: nothing new is. 1 and 2: an older file is.
+for at in 1 2 3 4; do for bytes in zero short; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  MV_AT=$at MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename ${at}"
+  hurt=0
+  for f in "$FQ"/.orad.*/*.fastq.gz; do
+    [ -e "$f" ] || continue
+    if [ "$bytes" = zero ]; then : > "$f"; else head -c 20 "$f" > "${WORK}/short"; cat "${WORK}/short" > "$f"; fi
+    hurt=$((hurt + 1))
+  done
+  [ "$hurt" -eq "$((at == 4 ? 1 : 2))" ] || fail "${hurt} files were damaged after rename ${at}"
+  if step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ] && step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ]; then
+    pass "a step killed at rename ${at}, and its own files damaged (${bytes}): they get no name in fastq/, and the older pair is back"
+  else fail "a step killed at rename ${at}, and its own files damaged (${bytes}): then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done; done
+# The user takes the new file away after the kill, or both are lost: there is nothing to take back, and the older pair comes.
+for lost in fastq both; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  MV_AT=4 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename 4"
+  rm "$R2"
+  [ "$lost" = fastq ] || rm "$FQ"/.orad.*/"${MINE##*/}"
+  if step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+    pass "a killed step whose new file is gone from ${lost}: the older pair is back"
+  else fail "a killed step whose new file is gone from ${lost}: then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done
+# The new pair is in, and only the list of the step's files cannot be shortened: that is no failure.
+fresh 0
+if MV_NO_LIST=1 PATH="${WORK}/bin:${PATH}" step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ] && [ -z "$(leftovers)" ] \
+   && grep -q '^WARNING: .*still lists older files' "${WORK}/out" && ! grep -q 'as it was before' "${WORK}/out" && step 0 pair R1 && [ "$(reads)" = "r1 r1" ]; then
+  pass "a list that cannot be shortened after the new pair came in is a warning"
+else fail "a list that cannot be shortened: $(reads)"; sed 's/^/    /' "${WORK}/out"; fi
 # Killed with nothing there before: the next run knows the files and completes the pair.
 rm -rf "$FQ"
 echo 0 > "$MV_COUNT"
@@ -293,7 +392,7 @@ fresh 0
 echo 0 > "$MV_COUNT"
 MV_AT=5 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed after it moved the new files"
 printf '@mine\nAC\n+\nII\n' | gzip -c > "$R2"
-if [ "$(reads)" = "n1 mine" ] && step 1 none R2 && [ "$(reads)" = "n1 mine" ] && [ -n "$(leftovers)" ]; then
+if [ "$(reads)" = "n1 mine" ] && step 1 none R1 && grep -q '^ERROR: could not put back the FASTQ files' "${WORK}/out" && [ "$(reads)" = "n1 mine" ] && [ -n "$(leftovers)" ]; then
   pass "with one own file in a set, no file of the set is moved"
 else fail "with one own file in a set: $(reads)"; sed 's/^/    /' "${WORK}/out"; fi
 

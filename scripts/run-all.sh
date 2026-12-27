@@ -230,7 +230,7 @@ lock_acquire "$RUN_LOCK"
 # shellcheck disable=SC2034  # read by run_nextflow (lib/nextflow-watchdog.sh)
 NEXTFLOW_GROUP_FILE="$RUN_LOCK/nextflow"
 # The names are this script's own: the handler below also sees the locals of the function that was running.
-RUN_ALL_PID=$BASHPID RUN_ALL_STATUS_DIR="" RUN_ALL_STARTED=false CUSTOM_PUBLICATION=""
+RUN_ALL_PID=$BASHPID RUN_ALL_STATUS_DIR="" RUN_ALL_STARTED=false CUSTOM_PUBLICATION="" RUN_ALL_CLAIM=""
 # remove_status_dir: delete the status folder mktemp made in this run's logs folder, and no other path.
 # shellcheck disable=SC2329  # called by the EXIT handler
 remove_status_dir() {
@@ -249,6 +249,8 @@ remove_status_dir() {
 finish_status() {
   local rc=$? finished
   [ "$BASHPID" = "$RUN_ALL_PID" ] || return 0
+  # Nextflow did not start, so the folder in another --outdir is not this run's any more.
+  if [ -n "$RUN_ALL_CLAIM" ] && [ "$(open_run_field "$RUN_ALL_CLAIM" run)" = "$OWNGENOME_RUN_ID" ]; then rm -f "$RUN_ALL_CLAIM" || true; fi
   if [ "$RUN_ALL_STARTED" != true ]; then
     [ -z "$RUN_ALL_STATUS_DIR" ] || remove_status_dir
     lock_release "$RUN_LOCK"
@@ -269,15 +271,15 @@ finish_status() {
 trap finish_status EXIT
 # This run holds the lock, so an open-run record is of a run that is gone. What that run could not do itself is done
 # now: its outputs are marked incomplete. Nextflow's cache in this launch directory is not used either, whatever
-# --outdir this run has. A record in the --outdir alone is of a run that another sample folder started, or this
-# folder's own record was removed.
+# --outdir this run has. A record in the --outdir alone is of a run that another sample folder started, of one of this
+# folder that was cut off before its Nextflow, or this folder's own record was removed.
 resume=(-resume) fresh=""
 recovery=""
 for record in "$S/nextflow/open-run" "$NF_OUTDIR/$SAMPLE/.owngenome-open-run"; do
   [ -e "$record" ] || continue
   cut_off=$(open_run_field "$record" outdir) run_id=$(open_run_field "$record" run) launched=$(open_run_sample "$record")
   if [ ! "$launched" -ef "$S" ] && run_going_on "$launched"; then
-    echo "ERROR: The run of $launched writes to $NF_OUTDIR/$SAMPLE now. Let it finish, or give this run another --outdir." >&2
+    open_run_busy "$launched" "$NF_OUTDIR/$SAMPLE"
     exit 1
   fi
   if open_run_cut_off "$record"; then
@@ -290,7 +292,7 @@ for record in "$S/nextflow/open-run" "$NF_OUTDIR/$SAMPLE/.owngenome-open-run"; d
   fi
   # The mark says it now. With the mark in another --outdir, the record in this launch directory stays until this run's
   # own replaces it: this run may stop before that.
-  if [ "$record" != "$S/nextflow/open-run" ]; then rm -f "$record"
+  if [ "$record" != "$S/nextflow/open-run" ]; then open_run_forget "$record" "$run_id" || exit 1
   elif [ -z "$fresh" ] || [ "${cut_off:-$NF_OUTDIR}" -ef "$NF_OUTDIR" ]; then open_run_end "$S"
   else open_run_end_there "$S"; fi
 done
@@ -303,10 +305,16 @@ if [[ -e "$sentinel" || -L "$sentinel" ]]; then
   fi
   recovery=$(cat "$sentinel") || exit 1
   [ -n "$recovery" ] || { require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE"; exit 1; }
-  for option in "$@"; do
-    case "$option" in -resume|-resume=*) require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE"; exit 2 ;; esac
-  done
   resume=() fresh=true
+fi
+# The mark can be in another --outdir than this run's.
+if [ -n "$fresh" ]; then
+  for option in "$@"; do
+    case "$option" in -resume|-resume=*)
+      ! require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || echo "ERROR: The last run of $SAMPLE was cut off, so this one starts from the beginning. Run the same command without -resume." >&2
+      exit 2 ;;
+    esac
+  done
 fi
 [ -z "$fresh" ] || echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
@@ -1166,14 +1174,17 @@ write_secondary_findings_opt_in() (
     return 1
   fi
 )
+OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+export OWNGENOME_RUN_ID
+# The folder in another --outdir is this run's from here on, or the run stops with nothing changed.
+RUN_ALL_CLAIM="$NF_OUTDIR/$SAMPLE/.owngenome-open-run"
+open_run_claim "$S" "$OWNGENOME_RUN_ID" "$NF_OUTDIR" || exit 1
 # The manifest names the databases and images this run uses. It is written only now, after every check that can stop
 # the run (input, TOOLS, DV_GPU's GPU): a run stopped by one keeps the last run's manifest beside its results and status,
 # so og recheck still sees a newer installed release (ClinVar) as pending.
 write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 # Every step that will run, before it starts: 'planned' until its result row (og run state shows the run as it goes).
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
-OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
-export OWNGENOME_RUN_ID
 bash "$SCRIPT_DIR/publish-run.sh" start "$S" "$OWNGENOME_RUN_ID"
 RUN_ALL_STARTED=true
 # Nextflow can overwrite linked attachments in a custom output directory.
@@ -1247,7 +1258,8 @@ rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 # Without the BAM these steps would write over fuller files of an earlier run.
 set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
 # From here a run that is cut off can leave half-written files, and the record says so to the next one.
-open_run_begin "$S" "$OWNGENOME_RUN_ID" "$NF_OUTDIR" || { echo "ERROR: Cannot write the record of this run in $S/nextflow and $NF_OUTDIR/$SAMPLE" >&2; exit 1; }
+open_run_begin "$S" "$OWNGENOME_RUN_ID" "$NF_OUTDIR" || { echo "ERROR: Cannot write the record of this run in $S/nextflow" >&2; exit 1; }
+RUN_ALL_CLAIM=""
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 for n in ${ASIDE_STEPS[@]+"${ASIDE_STEPS[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
@@ -1315,7 +1327,7 @@ done < <(cat "$FT" 2>/dev/null)
 # left unfinished. A failure that
 # only this table shows (failed_tasks.tsv is missing, or names no selected tool) is named here.
 AGAIN="Run the same command again."; [ -n "$recovery" ] || AGAIN="Run the same command again: -resume keeps what is done."
-MITO_ROW=$(awk -F'\t' '$1 ~ /(^|:)MITO_VARIANTS$/' "$PT" 2>/dev/null) || MITO_ROW=""
+MITO_ROW=$(awk -F'\t' '$1 ~ /(^|:)MITO_VARIANTS$/ && $2 + $3 > 0' "$PT" 2>/dev/null) || MITO_ROW=""
 while IFS=$'\t' read -r p st; do
   t=$(tool_of "$p"); case "$st" in
     bad) [ -n "${BAD[$t]:-}" ] || [ "$rc" -ne 0 ] || echo "ERROR: the pipeline ended well, but ${PT} shows a failed task of ${p##*:}. See ${NFLOG}. ${AGAIN}" >&2
@@ -1325,7 +1337,7 @@ while IFS=$'\t' read -r p st; do
   TABLE=true; [ "$st" != fin ] || MADE[${p##*:}]=1
 done < <(! process_table_whole "$PT" || awk -F'\t' 'NR > 1 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT")
 while IFS=$'\t' read -r n p; do PRODUCERS[$n]=$p; done < <(awk -F'\t' '/^#/ {next} !c {for (i = 1; i <= NF; i++) if ($i == "producers") c = i; next} {print $1 "\t" $c}' "${PGP_ROOT}/assets/steps.tsv")
-# RUNS includes 02 only when this run aligns reads and 03 only when it calls variants.
+# RUNS includes 02 only when this run aligns reads and 03 only when it calls variants, so with no task they are not skipped.
 # Other inputs reuse those files, so the shared table leaves their producers empty.
 PRODUCERS[02]=ALIGN_MINIMAP2
 PRODUCERS[03]=DEEPVARIANT
@@ -1343,7 +1355,7 @@ for n in "${RUNS[@]}"; do
   t=${TOOL_OF[$n]:-indexcov}; [ "$t" != ancestry ] || t="prs"  # step 26 is computed inside the PRS run
   r="not finished" part=0; made "$n" || part=$?
   if [ "$part" -eq 0 ] && [ -z "${OPEN[$t]:-}" ]; then r=ok
-  elif [ "$part" -eq 2 ] && [ "$rc" -eq 0 ] && "$TABLE" && [ -z "${LEFT[$t]:-}" ]; then
+  elif [ "$part" -eq 2 ] && [ "$rc" -eq 0 ] && "$TABLE" && [ -z "${LEFT[$t]:-}" ] && [[ "$n" != 0[23] || -z "${OPEN[$t]:-}" ]]; then
     r="skipped (no task ran)"
     case "$n" in 07|27|32) if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi ;; esac
   fi

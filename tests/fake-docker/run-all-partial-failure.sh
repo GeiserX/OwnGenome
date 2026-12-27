@@ -25,7 +25,10 @@
 #      outside calls PharmCAT reads) shows on its step. MULTIQC_COHORT gets no
 #      task in a run of one sample, which does not hold step 28 back;
 #   8. a run that aligns and calls itself records steps 02 and 03 as well. A
-#      run that starts from a BAM or a VCF has no row for what it reuses.
+#      run that starts from a BAM or a VCF has no row for what it reuses;
+#   9. main.nf writes a row of zeros for each process that a kind of input does
+#      not need. The table of a whole run is whole for each kind of input, and
+#      an index with no alignment leaves step 02 not finished.
 # A fake nextflow stands in; a wrapper in front of it writes the two files the
 # completion handler would. The reports are the real ones: the hook runs
 # og report render with the host's bin/og (the Guard fake-docker job builds
@@ -376,14 +379,15 @@ want consensus-stopped 28 'not finished'
 for s in 11 20; do want consensus-stopped "$s" ok; done
 
 # --- 8. a run that aligns and calls itself ------------------------------------------------
-# own SAMPLE NAME EXIT ROW...: a run of SAMPLE, stopped (EXIT 3) or not, with these process rows
+# own SAMPLE NAME EXIT ROW...: a run of SAMPLE, stopped (EXIT 3) or not, with these process rows. Nextflow ends with
+# EXIT too, or with NF_RC.
 own() {
   local id=$1 name=$2 code=$3; shift 3
   ST="${G}/${id}/logs/run_status.tsv"
   printf '%s\n' "$@" | tr ' ' '\t' > "${CASE_WORK}/own.tsv"
   awk -F'\t' '$4 > 0 {print $1 "\tfailed"}' "${CASE_WORK}/own.tsv" > "${CASE_WORK}/own.failed"
   rm -rf "${G:?}/${id}/logs"
-  run_expect "$code" "$name" env PATH="$NFPATH" FAKE_NEXTFLOW_RC="$code" PROCESS_STATUS="${CASE_WORK}/own.tsv" \
+  run_expect "$code" "$name" env PATH="$NFPATH" FAKE_NEXTFLOW_RC="${NF_RC:-$code}" PROCESS_STATUS="${CASE_WORK}/own.tsv" \
     FAILED_TASKS="${CASE_WORK}/own.failed" TOOLS=roh "${SCRIPTS}/run-all.sh" "$id" male
 }
 mkdir -p "${G}/sample2/fastq"
@@ -409,6 +413,80 @@ seed_sample "$G" sample4
 own sample4 from-vcf 0 'ALIGNMENT_PRECHECK 1 0 0 0 0' 'VCF_PRECHECK 1 0 0 0 0' 'CLINICAL:ROH 1 0 0 0 0'
 want from-vcf 11 ok
 ! grep -Eq $'^step\t0[23]\t' "$ST" || miss "from-vcf: the run has a row for a step it did not run: $(grep -E $'^step\t0[23]\t' "$ST" | tr '\n' '|')"
+
+# --- 9. the whole table of a run that ended well, for each kind of input ------------------
+# table NAME...: a row for each process of a run of one sample. The named ones had no task; one named with a '-' has no row,
+# and one with a '~' was cut off.
+table() {
+  local idle=" SOMALIER_RELATE_COHORT MULTIQC_COHORT $* "
+  awk -F'\t' -v idle="${idle//$'\n'/ }" '/^#/ || $1 == "step" || $1 == 38 || $1 == 39 {next}
+    { n = split($5, p, ","); for (i = 1; i <= n; i++) if (!seen[p[i]]++ && !index(idle, " -" p[i] " ")) {
+        cut = index(idle, " ~" p[i] " ") > 0; print p[i], (cut || index(idle, " " p[i] " ") ? 0 : 1), 0, 0, 0, cut } }' "${REPO_ROOT}/assets/steps.tsv"
+}
+# whole NAME WANT: what the reports and the next run read from the table of the run before (0: whole)
+whole() {
+  local rc=0
+  { printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n'; cat "${CASE_WORK}/own.tsv"; } > "${CASE_WORK}/process_status.tsv"
+  # shellcheck disable=SC2016  # the inner bash expands them
+  bash -c '. "$1/scripts/lib/common.sh"; pipeline_results_whole "$2"' _ "$REPO_ROOT" "$CASE_WORK" || rc=$?
+  [ "$rc" -eq "$2" ] || miss "$1: pipeline_results_whole ends with ${rc}, not $2"
+}
+READS="FASTP MINIMAP2_INDEX ALIGN_MINIMAP2"
+# The processes with no task in a run from a VCF, as main.nf wrote them for a stub run of every tool.
+NO_BAM="ALIGNMENT_PRECHECK CRAM_TO_BAM ${READS} INDEXCOV DEEPVARIANT HLA_TYPING KIR_TYPING HLA_QC_READS HLA_QC EXPANSION_HUNTER STRANGER
+  STRANGER_RFC1 TELOMERE_HUNTER MOSDEPTH MITO_VARIANTS MITO_VARIANTS_ANNOTATE MITO_DELETIONS PARASCOPY PARAPHASE_CHECK PARAPHASE
+  PARAPHASE_REPORT SOMALIER SOMALIER_RELATE VERIFYBAMID2 SAMPLE_QC Y_PILEUP Y_HAPLOGROUP Y_PRIVATE Y_STR CYP2D6_DEPTH PYPGX CYRIUS
+  PGX_CONSENSUS HAPLOCHECK TRAITS_PHASE CRAM_ARCHIVE MANTA DELLY DELLY_BCF2VCF CNVPYTOR CNVPYTOR_VCF DUPHOLD DUPHOLD_FILTER ANNOTSV
+  SURVIVOR_PREP SURVIVOR_MERGE SURVIVOR_SORT BLOODTYPE_DEPTH LPA_DEPTH LPA VNTYPER VIRAL_READS VIRAL_REPORT CHIP_MUTECT2 CHIP_ANNOTATE
+  CHIP_REPORT MEI_DEPTH MEI MEI_REPORT LOCITYPER MULTIQC"
+NO_GVCF="GVCF_PRECHECK CONSUMER_EXPORT TRAITS_SITES TRAITS ANCIENT_SITES ANCIENT_GENO ANCIENT_PCA ANCIENT_REPORT ARCHAIC_GENOTYPES
+  ARCHAIC_IBDMIX ARCHAIC_REPORT"
+# kind SAMPLE NAME PROCESS...: a run of SAMPLE that ended well, those processes without a task
+kind() {
+  local id=$1 name=$2 rows; shift 2
+  mapfile -t rows < <(table "$@")
+  own "$id" "$name" 0 "${rows[@]}"
+  want "$name" 11 ok
+  whole "$name" 0
+}
+kind sample2 fastq ALIGNMENT_PRECHECK CRAM_TO_BAM GVCF_PRECHECK
+for s in 02 03; do want fastq "$s" ok; done
+kind sample2 fastq-ready-index ALIGNMENT_PRECHECK CRAM_TO_BAM GVCF_PRECHECK -MINIMAP2_INDEX
+for s in 02 03; do want fastq-ready-index "$s" ok; done
+kind sample3 bam "$READS" CRAM_TO_BAM GVCF_PRECHECK
+want bam 03 ok
+kind sample3 cram "$READS" CRAM_ARCHIVE GVCF_PRECHECK
+kind sample4 bam-vcf "$READS" CRAM_TO_BAM DEEPVARIANT GVCF_PRECHECK
+kind sample4 vcf "$NO_BAM" "$NO_GVCF"
+kind sample4 gvcf "$NO_BAM"
+# stop SAMPLE NAME STEPS PROCESS...: the same, stopped before it had a VCF to check. Each reader sees it, and STEPS are not finished.
+stop() {
+  local id=$1 name=$2 steps=$3 rows s; shift 3
+  mapfile -t rows < <(table "$@" VCF_PRECHECK ROH)
+  own "$id" "$name" 3 "${rows[@]}"
+  for s in $steps 11; do want "$name" "$s" 'not finished'; done
+  whole "$name" 1
+}
+FROM_READS="ALIGNMENT_PRECHECK CRAM_TO_BAM GVCF_PRECHECK"
+stop sample2 fastq-trim-cut "02 03" "$FROM_READS" ~FASTP MINIMAP2_INDEX ALIGN_MINIMAP2 DEEPVARIANT
+stop sample2 fastq-align-cut "02 03" "$FROM_READS" ~ALIGN_MINIMAP2 DEEPVARIANT
+stop sample2 fastq-not-aligned "02 03" "$FROM_READS" -MINIMAP2_INDEX ALIGN_MINIMAP2 DEEPVARIANT
+stop sample2 fastq-not-called 03 "$FROM_READS" DEEPVARIANT
+want fastq-not-called 02 ok
+stop sample3 bam-not-called 03 "$READS" CRAM_TO_BAM GVCF_PRECHECK DEEPVARIANT
+stop sample3 bam-calls-cut 03 "$READS" CRAM_TO_BAM GVCF_PRECHECK ~DEEPVARIANT
+stop sample3 cram-not-converted 03 "$READS" CRAM_TO_BAM GVCF_PRECHECK CRAM_ARCHIVE DEEPVARIANT
+stop sample4 vcf-not-checked "" "$NO_BAM" "$NO_GVCF"
+stop sample4 gvcf-not-checked "" "$NO_BAM"
+# Cut short: the index is there and the reads were not aligned, with and without a failed pipeline; and no VCF was checked.
+CUT="MINIMAP2_INDEX 1 0 0 0 0|ALIGN_MINIMAP2 0 0 0 0 0|ALIGNMENT_PRECHECK 0 0 0 0 0|CRAM_TO_BAM 0 0 0 0 0|DEEPVARIANT 0 0 0 0 0|VCF_PRECHECK 0 0 0 0 0|CLINICAL:ROH 0 0 0 0 0"
+IFS='|' read -ra cut <<< "$CUT"
+own sample2 index-only 3 "${cut[@]}"
+for s in 02 03 11; do want index-only "$s" 'not finished'; done
+whole index-only 1
+NF_RC=0 own sample2 index-only-exit-0 1 "${cut[@]}"
+for s in 02 03; do want index-only-exit-0 "$s" 'not finished'; done
+output_has index-only-exit-0 '^ERROR: the pipeline ended well, but .*process_status\.tsv shows a part of step 02 that did not finish'
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} result(s) above are wrong"
 echo "After a failed pipeline each step is recorded from its own processes: completed and cached steps are ok and current in the reports, and only a step that did not finish is stale."

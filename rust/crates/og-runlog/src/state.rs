@@ -223,14 +223,15 @@ fn next_due(procs: &[String], ts: &[&Task]) -> bool {
 /// The step from its tasks so far. When its tasks all ended well but one of
 /// its producers has no task yet, or with `trace_only` a process that always
 /// follows, it is running while the run goes and not finished once the run
-/// has ended: CYP2D6_DEPTH alone writes no step 32 result. While the run goes
+/// has ended: CYP2D6_DEPTH alone writes no step 32 result. A run that stopped
+/// leaves such a step running, like one whose task it cut off. While the run goes
 /// and sends messages, a producer whose own table only adds to that of the
 /// producer before it ([`FOLLOWS`]) is not waited for: the first table can be read.
 fn state_from_tasks(
     step: &Step,
     ts: &[&Task],
     trace_only: bool,
-    finished: bool,
+    run: RunState,
 ) -> Option<StepState> {
     if ts.is_empty() {
         return None;
@@ -247,7 +248,8 @@ fn state_from_tasks(
     };
     let no_result = || {
         step.producers.iter().any(|p| {
-            !ts.iter().any(|t| t.process == *p) && (trace_only || finished || !adds_to_a_table(p))
+            !ts.iter().any(|t| t.process == *p)
+                && (trace_only || run != RunState::Running || !adds_to_a_table(p))
         })
     };
     Some(if c.failed > 0 {
@@ -257,7 +259,7 @@ fn state_from_tasks(
     } else if c.waiting > 0 {
         StepState::Waiting
     } else if no_result() || (trace_only && next_due(&step.processes, ts)) {
-        if finished {
+        if run == RunState::Finished {
             StepState::NotFinished
         } else {
             StepState::Running
@@ -268,26 +270,52 @@ fn state_from_tasks(
 }
 
 /// The processes that a whole run can leave without a task.
-const IDLE: [&str; 5] = [
+const IDLE: [&str; 8] = [
     "MULTIQC_COHORT",
     "SOMALIER_RELATE_COHORT",
     "PGX_CONSENSUS",
     "BLOODTYPE_DEPTH",
     "TRAITS_PHASE",
+    "ALIGNMENT_PRECHECK",
+    "CRAM_TO_BAM",
+    "GVCF_PRECHECK",
 ];
 
-/// HAPLOCHECK gets no task when step 20 did not run or failed, as run-all.sh
-/// reads it.
+/// HAPLOCHECK gets no task when step 20 made no calls (it did not run, had no
+/// BAM or failed), as run-all.sh reads it.
 fn no_haplocheck_task_expected(ps: &IndexMap<String, ProcessCounts>) -> bool {
     ps.get("MITO_VARIANTS")
-        .is_none_or(ProcessCounts::went_wrong)
+        .is_none_or(|r| !r.ran() || r.went_wrong())
+}
+
+/// The aligner and its index get no task in a run from a BAM or a CRAM, nor
+/// `DeepVariant` in one from a VCF: the check of that input ran in their place.
+/// An index with no alignment is a step cut short.
+fn starts_past(p: &str, ps: &IndexMap<String, ProcessCounts>) -> bool {
+    let ran = |p: &str| ps.get(p).is_some_and(ProcessCounts::ran);
+    match p {
+        "MINIMAP2_INDEX" | "ALIGN_MINIMAP2" => ran("ALIGNMENT_PRECHECK") && !ran("MINIMAP2_INDEX"),
+        "DEEPVARIANT" => ran("VCF_PRECHECK"),
+        _ => false,
+    }
+}
+
+/// None of the step's processes (`rows`) had a task in a run whose tasks all
+/// ended well, such as the read trimming in a run from a BAM. Every run checks a
+/// VCF, so one with no task of `VCF_PRECHECK` stopped before it had one.
+fn left_out(rows: &[(&str, &ProcessCounts)], all: &IndexMap<String, ProcessCounts>) -> bool {
+    !rows.iter().any(|(_, r)| r.any())
+        && all.values().any(ProcessCounts::ran)
+        && all.get("VCF_PRECHECK").is_none_or(ProcessCounts::ran)
+        && !all.values().any(|r| r.went_wrong() || r.unfinished != 0)
 }
 
 /// The step from main.nf's end-of-run table, `rows` being its processes
 /// that have a row. A process with no task had not started, so the step is
 /// not finished, except HAPLOCHECK when step 20 gave it nothing to check, the
-/// two that need two samples or more, and the three whose results steps 07, 41
-/// and 42 wait for and do without when there is no BAM. run-all.sh and
+/// two that need two samples or more, the three whose results steps 07, 41
+/// and 42 wait for and do without when there is no BAM, and those of steps 02
+/// and 03 that serve another kind of input ([`starts_past`]). run-all.sh and
 /// pipeline_results_whole (IDLE_PROCESSES, scripts/lib/common.sh) read the
 /// table by the same rules: change all. A producer with no row was never
 /// started, so the step is not finished either.
@@ -303,7 +331,9 @@ fn state_from_process_status(
         return StepState::NotFinished;
     }
     for (p, r) in rows {
-        let excused = IDLE.contains(p) || *p == "HAPLOCHECK" && no_haplocheck_task_expected(all);
+        let excused = IDLE.contains(p)
+            || *p == "HAPLOCHECK" && no_haplocheck_task_expected(all)
+            || starts_past(p, all);
         if !(r.any() || excused) {
             return StepState::NotFinished;
         }
@@ -350,6 +380,19 @@ pub fn build<'a>(
     now: f64,
     tz: &TimeZone,
 ) -> State<'a> {
+    build_run(sample, steps, inp, false, now, tz)
+}
+
+/// [`build`], with what the run lock says: `cut_off` when it shows that a run
+/// without an end record does not go on.
+fn build_run<'a>(
+    sample: &str,
+    steps: &'a [Step],
+    inp: &Inputs<'_>,
+    cut_off: bool,
+    now: f64,
+    tz: &TimeZone,
+) -> State<'a> {
     let empty = RunStatus::default();
     let status = inp.status.unwrap_or(&empty);
     let started = status.started();
@@ -360,6 +403,39 @@ pub fn build<'a>(
         || (inp.process_status.is_some() && inp.status.is_none())
         || by_events;
     let tasks = tasks::latest_tasks(inp.trace_tasks.clone(), inp.event_tasks.clone());
+    let mut run = if finished {
+        RunState::Finished
+    } else if inp.status.is_some() || !tasks.is_empty() {
+        RunState::Running
+    } else {
+        RunState::NotStarted
+    };
+    let last_heard = inp.heard.map(|h| {
+        let msgs = inp.events.iter().map(|ev| match ev {
+            Value::Object(o) => match o.get("utcTime") {
+                Some(Value::Str(t)) => parse_iso8601(t, tz).unwrap_or(0.0),
+                _ => 0.0,
+            },
+            _ => 0.0,
+        });
+        let task_times = tasks.iter().flat_map(|t| [t.start, t.end]).flatten();
+        py_max(
+            [h, started.filter(|x| *x != 0.0).unwrap_or(0.0)]
+                .into_iter()
+                .chain(msgs)
+                .chain(task_times),
+        )
+        .unwrap_or(h)
+    });
+    if let Some(h) = last_heard
+        && run == RunState::Running
+        && now - h > stale_after(steps)
+    {
+        run = RunState::Stopped;
+    }
+    if cut_off && run == RunState::Running {
+        run = RunState::Stopped;
+    }
     let mut out = Vec::with_capacity(steps.len());
     for s in steps {
         let mine: Vec<&Task> = tasks
@@ -382,8 +458,13 @@ pub fn build<'a>(
                     .collect()
             });
             let live = match inp.process_status {
-                Some(all) if !ps.is_empty() => Some(state_from_process_status(s, &ps, all)),
-                _ => state_from_tasks(s, &mine, inp.event_tasks.is_empty(), finished),
+                Some(all) if !ps.is_empty() => {
+                    // run-all.sh gave the step no row, and the pipeline ended
+                    // well without a task of it: this run does not have it.
+                    let no_row = inp.status.is_some() && !status.steps.contains_key(&s.step);
+                    (!no_row || !left_out(&ps, all)).then(|| state_from_process_status(s, &ps, all))
+                }
+                _ => state_from_tasks(s, &mine, inp.event_tasks.is_empty(), run),
             };
             state = Some(match live {
                 Some(l) => l,
@@ -440,36 +521,6 @@ pub fn build<'a>(
                 .and_then(iso),
             processes,
         });
-    }
-    let mut run = if finished {
-        RunState::Finished
-    } else if inp.status.is_some() || !tasks.is_empty() {
-        RunState::Running
-    } else {
-        RunState::NotStarted
-    };
-    let last_heard = inp.heard.map(|h| {
-        let msgs = inp.events.iter().map(|ev| match ev {
-            Value::Object(o) => match o.get("utcTime") {
-                Some(Value::Str(t)) => parse_iso8601(t, tz).unwrap_or(0.0),
-                _ => 0.0,
-            },
-            _ => 0.0,
-        });
-        let task_times = tasks.iter().flat_map(|t| [t.start, t.end]).flatten();
-        py_max(
-            [h, started.filter(|x| *x != 0.0).unwrap_or(0.0)]
-                .into_iter()
-                .chain(msgs)
-                .chain(task_times),
-        )
-        .unwrap_or(h)
-    });
-    if let Some(h) = last_heard
-        && run == RunState::Running
-        && now - h > stale_after(steps)
-    {
-        run = RunState::Stopped;
     }
     let finished_utc = status.meta.get("finished_utc").map(|v| {
         parse_utc(v, &[RUN_ALL_UTC])
@@ -721,11 +772,8 @@ impl RunFiles {
             sources: self.sources.clone(),
             heard: self.heard,
         };
-        let mut state = build(sample, steps, &inp, now, tz);
-        if state.run == RunState::Running && self.owner == Owner::CutOff {
-            state.run = RunState::Stopped;
-        }
-        state
+        let cut_off = self.owner == Owner::CutOff;
+        build_run(sample, steps, &inp, cut_off, now, tz)
     }
 }
 
@@ -908,6 +956,41 @@ mod tests {
                 want,
                 "finished {finished}, from a trace {from_trace}"
             );
+        }
+    }
+
+    /// The first table of step 20 counts only while its run goes: one that was
+    /// cut off, or that nothing was heard from, never writes the last part.
+    #[test]
+    fn a_run_that_stopped_without_the_last_part_of_a_step_did_not_do_it() {
+        let mut mito = step("20", &["MITO_VARIANTS", "MITO_VARIANTS_ANNOTATE"], None);
+        mito.producers = mito.processes.clone();
+        let steps = [mito];
+        let mut status = RunStatus::default();
+        status.meta.insert("started_epoch".into(), "100".into());
+        let first = task("1", "MITO_VARIANTS", "COMPLETED", Some(150.0));
+        let last = task("2", "MITO_VARIANTS_ANNOTATE", "COMPLETED", Some(160.0));
+        for (cut_off, heard, tasks, run, want) in [
+            (false, None, vec![first.clone()], "running", "done"),
+            (true, None, vec![first.clone()], "stopped", "running"),
+            (
+                false,
+                Some(160.0),
+                vec![first.clone()],
+                "stopped",
+                "running",
+            ),
+            (true, None, vec![first, last], "stopped", "done"),
+        ] {
+            let inp = Inputs {
+                status: Some(&status),
+                event_tasks: tasks,
+                heard,
+                ..Inputs::default()
+            };
+            let st = build_run("S1", &steps, &inp, cut_off, 1e6, &TimeZone::UTC);
+            let got = (st.run.as_str(), st.steps[0].state.as_str());
+            assert_eq!(got, (run, want), "cut off {cut_off}, heard {heard:?}");
         }
     }
 
@@ -1207,6 +1290,132 @@ mod tests {
             let table = [("PRS", true), ("PRS_SUMMARY", true)];
             assert_eq!(state_of(&table, step), StepState::Done, "{step}");
         }
+    }
+
+    /// The whole table of a run that ended well, for each kind of input. The
+    /// processes with no task are those of main.nf's own stub runs. Steps that
+    /// run-all.sh gave no row: the trimming, the alignment and the calls.
+    #[test]
+    fn a_whole_run_is_done_from_each_kind_of_input() {
+        const READS: [&str; 3] = ["FASTP", "MINIMAP2_INDEX", "ALIGN_MINIMAP2"];
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        // The states of 01b, 02 and 03 when `idle` had no task and `gone` no row.
+        let first = |idle: &[&str], gone: &str| {
+            let mut all: IndexMap<String, ProcessCounts> = IndexMap::new();
+            let mut status = RunStatus::default();
+            for s in steps.iter().filter(|s| !["38", "39"].contains(&&*s.step)) {
+                for p in s.processes.iter().filter(|p| *p != gone) {
+                    let none = p.ends_with("_COHORT") || idle.contains(&p.as_str());
+                    let succeeded = i128::from(!none);
+                    all.insert(
+                        p.clone(),
+                        ProcessCounts {
+                            succeeded,
+                            ..ProcessCounts::default()
+                        },
+                    );
+                }
+                if s.step == "11" {
+                    status.steps.insert(s.step.clone(), "planned".into());
+                }
+            }
+            let inp = Inputs {
+                status: Some(&status),
+                process_status: Some(&all),
+                ..Inputs::default()
+            };
+            let st = build("S1", &steps, &inp, 0.0, &TimeZone::UTC);
+            let mut early = Vec::new();
+            for o in &st.steps {
+                match &*o.step.step {
+                    "01b" | "02" | "03" => early.push(o.state.as_str()),
+                    "38" | "39" => {}
+                    _ if o.step.processes.is_empty() => {}
+                    _ => assert_eq!(o.state, StepState::Done, "{} {idle:?}", o.step.step),
+                }
+            }
+            early
+        };
+        let with = |more: &[&'static str]| [&READS[..], more].concat();
+        let fastq = ["ALIGNMENT_PRECHECK", "CRAM_TO_BAM", "GVCF_PRECHECK"];
+        assert_eq!(first(&fastq, ""), ["done"; 3]);
+        assert_eq!(first(&fastq, "MINIMAP2_INDEX"), ["done"; 3]);
+        let past = ["not planned", "done", "done"];
+        let bam = with(&["CRAM_TO_BAM", "GVCF_PRECHECK"]);
+        assert_eq!(first(&bam, ""), past);
+        assert_eq!(first(&bam, "MINIMAP2_INDEX"), past);
+        assert_eq!(first(&with(&["GVCF_PRECHECK"]), ""), past);
+        let calls = with(&["CRAM_TO_BAM", "DEEPVARIANT"]);
+        assert_eq!(first(&calls, ""), past);
+        let vcf = with(&[
+            "ALIGNMENT_PRECHECK",
+            "CRAM_TO_BAM",
+            "DEEPVARIANT",
+            "GVCF_PRECHECK",
+        ]);
+        assert_eq!(first(&vcf, ""), ["not planned", "not planned", "done"]);
+        // Two samples, one from reads and one from a BAM.
+        assert_eq!(first(&["CRAM_TO_BAM", "GVCF_PRECHECK"], ""), ["done"; 3]);
+        // Cut short, for each kind: the process that makes the step's result had
+        // no task, and no VCF was checked.
+        let none = "not finished";
+        let stop = |idle: &[&'static str], more: &[&'static str], gone: &str| {
+            first(&[idle, more, &["VCF_PRECHECK"]].concat(), gone)
+        };
+        let calls = "DEEPVARIANT";
+        assert_eq!(stop(&fastq, &with(&[calls]), ""), [none; 3]);
+        let index = ["ALIGN_MINIMAP2", calls];
+        assert_eq!(stop(&fastq, &index, ""), ["done", none, none]);
+        assert_eq!(stop(&fastq, &index, "MINIMAP2_INDEX"), ["done", none, none]);
+        assert_eq!(stop(&fastq, &[calls], ""), ["done", "done", none]);
+        assert_eq!(stop(&fastq, &[], ""), ["done", "done", none]);
+        let cut = [none, "done", none];
+        assert_eq!(stop(&bam, &[calls], ""), cut);
+        assert_eq!(stop(&with(&["GVCF_PRECHECK"]), &[calls], ""), cut);
+        assert_eq!(stop(&vcf, &[], ""), [none; 3]);
+        let gvcf: Vec<&str> = vcf
+            .iter()
+            .copied()
+            .filter(|p| *p != "GVCF_PRECHECK")
+            .collect();
+        assert_eq!(first(&gvcf, ""), ["not planned", "not planned", "done"]);
+        assert_eq!(stop(&gvcf, &[], ""), [none; 3]);
+    }
+
+    /// A step with no row and no task is left out only when all tasks ended
+    /// well. A planned one is not finished.
+    #[test]
+    fn a_step_without_a_row_is_left_out_of_a_run_that_ended_well() {
+        let steps = [step("01b", &["FASTP"], None), step("11", &["ROH"], None)];
+        let state = |row: Option<&str>, unfinished: i128, run_all: bool| {
+            let mut status = RunStatus::default();
+            if let Some(r) = row {
+                status.steps.insert("01b".into(), r.into());
+            }
+            let roh = ProcessCounts {
+                succeeded: 1,
+                unfinished,
+                ..ProcessCounts::default()
+            };
+            let table = IndexMap::from([
+                ("FASTP".to_owned(), ProcessCounts::default()),
+                ("ROH".to_owned(), roh),
+            ]);
+            let inp = Inputs {
+                status: run_all.then_some(&status),
+                process_status: Some(&table),
+                ..Inputs::default()
+            };
+            build("S1", &steps, &inp, 0.0, &TimeZone::UTC).steps[0].state
+        };
+        assert_eq!(state(None, 0, true), StepState::NotPlanned);
+        assert_eq!(state(None, 1, true), StepState::NotFinished);
+        assert_eq!(state(Some("planned"), 0, true), StepState::NotFinished);
+        assert_eq!(state(None, 0, false), StepState::NotFinished);
     }
 
     #[test]

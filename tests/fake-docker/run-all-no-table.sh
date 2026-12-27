@@ -132,7 +132,7 @@ recovery recovery-open "${PART}${OPEN}"
 recovery recovery-no-task "${PART}${NO_TASK}"
 recovery recovery-no-row "$PART"
 DELETIONS=$'\nX:MITO_DELETIONS\t0\t0\t0\t0\t0' IDLE=""
-for p in MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_DEPTH TRAITS_PHASE; do IDLE+=$'\n'"X:${p}"$'\t0\t0\t0\t0\t0'; done
+for p in MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_DEPTH TRAITS_PHASE ALIGNMENT_PRECHECK CRAM_TO_BAM GVCF_PRECHECK; do IDLE+=$'\n'"X:${p}"$'\t0\t0\t0\t0\t0'; done
 recovery recovery-deletions "${WHOLE}${DELETIONS}"
 for name in whole idle; do
   mark "recovery-${name}"

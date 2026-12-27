@@ -9,8 +9,9 @@
 # bump of that line needs no edit here. `plugin install` also makes the
 # plugin's folder (below). A `run` that ends well leaves process_status.tsv in
 # its folder, as main.nf does: one finished task for each process that writes a
-# step's result (assets/steps.tsv, column producers), unless the case put a
-# table there or sets FAKE_NEXTFLOW_NO_TABLE.
+# step's result (assets/steps.tsv, column producers), for the aligner and for
+# DeepVariant, and no task for the checks of another kind of input. Not when the
+# case put a table there or sets FAKE_NEXTFLOW_NO_TABLE.
 set -uo pipefail
 printf 'nextflow :: cwd=%s :: NXF_VER=%s :: %s\n' "$PWD" "${NXF_VER:-}" "$(printf '%q ' "$@")" >> "${FAKE_DOCKER_LOG:-/dev/null}"
 if [ "${1:-}" = -version ]; then
@@ -29,7 +30,9 @@ if [ "${1:-}" = run ] && [ "${FAKE_NEXTFLOW_RC:-0}" -eq 0 ] && [ -z "${FAKE_NEXT
   awk -F'\t' -v OFS='\t' '
     /^#/ { next }
     !c { for (i = 1; i <= NF; i++) if ($i == "producers") c = i; print "process", "succeeded", "cached", "failed", "ignored", "unfinished"; next }
-    { n = split($c, p, ","); for (i = 1; i <= n; i++) if (!(p[i] in seen)) { seen[p[i]] = 1; print p[i], 1, 0, 0, 0, 0 } }' \
+    { n = split($c, p, ","); for (i = 1; i <= n; i++) if (!(p[i] in seen)) { seen[p[i]] = 1; print p[i], 1, 0, 0, 0, 0 } }
+    END { print "ALIGN_MINIMAP2", 1, 0, 0, 0, 0; print "DEEPVARIANT", 1, 0, 0, 0, 0
+          n = split("ALIGNMENT_PRECHECK,CRAM_TO_BAM,GVCF_PRECHECK", p, ","); for (i = 1; i <= n; i++) print p[i], 0, 0, 0, 0, 0 }' \
     "$(dirname "$0")/../../../assets/steps.tsv" > process_status.tsv
 fi
 exit "${FAKE_NEXTFLOW_RC:-0}"

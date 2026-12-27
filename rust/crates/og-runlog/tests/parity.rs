@@ -502,6 +502,22 @@ fn eta_history_and_ranges() {
     }
 }
 
+/// A sample whose run has not started has no trace of its own: the newest one
+/// is another sample's, and its times still count.
+#[test]
+fn eta_of_a_sample_that_has_not_started_keeps_every_measurement() {
+    let st = frozen_steps();
+    let ranges = |sample: Option<&str>| {
+        let o = og_eta_on(&eta_outdir("eta-new"), sample, 8, "parity", &st);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        match pycompat::json::loads(&o.stdout).unwrap() {
+            pycompat::json::Value::Object(top) => top["steps"].clone(),
+            x => panic!("{x:?}"),
+        }
+    };
+    assert_eq!(ranges(Some("not-started")), ranges(None));
+}
+
 #[test]
 fn eta_hours_left_of_a_run_going() {
     let mk = |name: &str| {

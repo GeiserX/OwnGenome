@@ -181,6 +181,16 @@ case_of flagstat 28-multiqc.sh "$F" "${S}/aligned/sample1_flagstat.run"
 input A; FAKE_MODE=fail run_expect 0 flagstat-fails "${SCRIPTS}/28-multiqc.sh" sample1
 [ ! -e "$F" ] || bad "flagstat: the counts of input B stay after a failed flagstat of input A"
 output_has flagstat-fails 'WARNING: samtools flagstat failed'
+# Nor is a BAM that cannot be read: the report is still made, without them.
+input B; run_expect 0 flagstat-before "${SCRIPTS}/28-multiqc.sh" sample1
+[ -s "$F" ] || bad "flagstat: no counts of input B"
+mkdir "${CASE_WORK}/nosum"
+printf '#!/bin/sh\nexit 1\n' | tee "${CASE_WORK}/nosum/sha256sum" > "${CASE_WORK}/nosum/shasum"
+chmod +x "${CASE_WORK}/nosum"/*
+PATH="${CASE_WORK}/nosum:${PATH}" run_expect 0 flagstat-unread "${SCRIPTS}/28-multiqc.sh" sample1
+[ ! -e "$F" ] || bad "flagstat: older counts stay when the BAM cannot be read"
+output_has flagstat-unread 'WARNING: .* cannot be read; the report has no flagstat section'
+output_has flagstat-unread '=== MultiQC complete ==='
 M="${S}/mosdepth/sample1.mosdepth.summary.txt"
 case_of mosdepth 16b-mosdepth.sh "$M" "${S}/mosdepth/sample1.mosdepth.run"
 

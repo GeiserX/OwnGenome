@@ -53,6 +53,12 @@
 #   outdir-*         the same with --outdir: a reader of that folder sees the
 #                    cut-off run too, whatever table is in the launch folder,
 #                    until the next run clears it
+#   two, gone, early two sample folders have a sample of one name and the same
+#                    --outdir: only one run gets the folder, also when both look
+#                    at it before either says that it is its own
+#   mark-*           an explicit -resume after a run that was cut off with
+#                    another --outdir -> exit 2
+#   claim-*          a signal while the record is written -> no lock stays
 #   reused-nextflow, reused-owner   a process that started at another time has
 #                    the recorded process ID -> the run takes the lock, exit 0
 #   group-record     what run_nextflow's launcher writes into the lock -> the ID
@@ -74,11 +80,12 @@ fi
 
 FROM=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 WORK=$(mktemp -d)
-RUN_PID="" OTHER_PID=""
+RUN_PID="" OTHER_PID="" SECOND_PID=""
 # shellcheck disable=SC2329  # the EXIT handler
 cleanup() {
   [ -z "$RUN_PID" ] || kill -KILL -- "-$RUN_PID" 2>/dev/null || true
   [ -z "$OTHER_PID" ] || kill -KILL -- "-$OTHER_PID" 2>/dev/null || true
+  [ -z "$SECOND_PID" ] || kill -KILL -- "-$SECOND_PID" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -94,6 +101,7 @@ ln -s "${FROM}/assets" "${CO}/assets"
 # The publisher's stand-in: progress copies the status beside the results.
 cat > "${CO}/scripts/publish-run.sh" <<'SH'
 if [ "$1" = progress ]; then cat "$4" > "$2/logs/run_status.tsv"; fi
+if [ "$1" = start ]; then echo "$GENOME_DIR" >> "$2/published-by"; fi
 SH
 # The first report notes whether the run still has its folder and its lock.
 cat > "${CO}/scripts/24-html-report.sh" <<'SH'
@@ -144,12 +152,20 @@ before_report() {
 }
 env() { before_report "$@"; command env "$@"; }
 bash() { before_report "$@"; command bash "$@"; }
-# HOOK=die:PATTERN: kill -9 of run-all.sh just before the first command of its own that matches PATTERN
+# HOOK=die:PATTERN: kill -9 of run-all.sh just before the first command of its own that matches PATTERN. term: the same
+# with TERM. gate: it waits there until GENOME_DIR/go is made
 die_at() {
   # shellcheck disable=SC2053  # a pattern
-  if [ "$BASHPID" = "$$" ] && [[ "$BASH_COMMAND" == ${HOOK#die:} ]]; then : > "$GENOME_DIR/hook-ran"; builtin kill -KILL "$$"; fi
+  if [ "$BASHPID" = "$$" ] && [ ! -e "$GENOME_DIR/hook-ran" ] && [[ "$BASH_COMMAND" == ${HOOK#*:} ]]; then
+    : > "$GENOME_DIR/hook-ran"
+    case "$HOOK" in
+      die:*) builtin kill -KILL "$$" ;;
+      term:*) builtin kill -TERM "$$" ;;
+      gate:*) while [ ! -e "$GENOME_DIR/go" ]; do sleep 0.1; done ;;
+    esac
+  fi
 }
-case "$HOOK:$0" in die:*/run-all.sh) set -o functrace; trap die_at DEBUG ;; esac
+case "$HOOK:$0" in die:*/run-all.sh | term:*/run-all.sh | gate:*/run-all.sh) set -o functrace; trap die_at DEBUG ;; esac
 # HOOK=in-handler: the same inside the EXIT handler, where BASH_COMMAND does not change
 awk() {
   if [ "$HOOK" = in-handler ] && [ "${FUNCNAME[1]:-}" = finish_status ]; then : > "$GENOME_DIR/hook-ran"; builtin kill -KILL "$$"; fi
@@ -216,7 +232,7 @@ run() { start "$@"; finish; }
 stop() {
   local i
   for ((i = 0; i < 600; i++)); do
-    if [ -e "${S}/nextflow/running" ] || ! kill -0 "$RUN_PID" 2>/dev/null; then break; fi
+    if [ -s "${S}/nextflow/running" ] || ! kill -0 "$RUN_PID" 2>/dev/null; then break; fi
     sleep 0.1
   done
   if [ "${2:-}" = script ]; then kill "-$1" "$RUN_PID" || true; else kill "-$1" -- "-$RUN_PID" || true; fi
@@ -485,6 +501,111 @@ check outdir-again "exit 0" exits 0
 check outdir-again "it starts without -resume and says so" restarted
 check outdir-again "a reader takes the results" readable
 check outdir-again "nothing marks them any more" test -z "$(find "${RESULTS}/s1" "${S}/nextflow" -name '.owngenome-*' -o -name open-run)"
+
+# A second sample folder with a sample of that name starts with the same --outdir. It looks at the folder before the
+# first one says that it is its own, and goes on after that. Only one of the two may write there.
+# second_at_gate NAME: start the second one and wait until it has looked
+second_at_gate() {
+  ROOT_NAME=$1-b start "$1-b" HOOK='gate:OWNGENOME_RUN_ID=*'
+  B_S=$S B_G=$G B_OUT=$OUT SECOND_PID=$RUN_PID RUN_PID=""
+  for ((i = 0; i < 600; i++)); do [ ! -e "${B_G}/hook-ran" ] || break; sleep 0.1; done
+}
+# second_goes_on [PID]: let it go on, and wait for its end. PID: the first one, which still runs
+second_goes_on() {
+  : > "${B_G}/go"
+  RUN_PID=$SECOND_PID SECOND_PID=${1:-} OUT=$B_OUT S=$B_S G=$B_G
+  within 30
+}
+# not_started CASE: what the second one leaves
+not_started() {
+  check "$1" "the second one stops, exit 1" exits 1
+  check "$1" "its Nextflow did not start" test ! -e "${S}/nextflow/ran-with"
+  check "$1" "it leaves no record and no lock of its own" test -z "$(find "$S" "${RESULTS}/s1" -name open-run -o -name '*.lock')"
+  check "$1" "the published report is still the first one's" test "$(cat "${RESULTS}/s1/published-by")" = "${WORK}/$1-a/genome"
+  check "$1" "so is the record" grep -q "^sample.*/$1-a/genome/s1$" "${RESULTS}/s1/.owngenome-open-run"
+}
+RESULTS="${WORK}/results-two"
+OPTIONS=(--outdir "$RESULTS")
+second_at_gate two
+ROOT_NAME=two-a start two-a NF_WAIT=8
+A_PID=$RUN_PID A_S=$S A_G=$G A_OUT=$OUT
+for ((i = 0; i < 600; i++)); do [ ! -s "${S}/nextflow/running" ] || break; sleep 0.1; done
+second_goes_on "$A_PID"
+not_started two
+check two "a message names the first one" grep -q "ERROR: The run of .*/two-a/genome/s1 writes to ${RESULTS}/s1 now" "$OUT"
+RUN_PID=$A_PID SECOND_PID="" S=$A_S G=$A_G OUT=$A_OUT
+within 60
+check two "the first one ends well, exit 0" exits 0
+check two "nothing marks the results" test -z "$(find "${RESULTS}/s1" -name '.owngenome-*')"
+# The first one is cut off before the second one goes on: the record stays, and the next run starts from the beginning.
+RESULTS="${WORK}/results-cut"
+OPTIONS=(--outdir "$RESULTS")
+second_at_gate gone
+ROOT_NAME=gone-a start gone-a NF_WAIT=60
+stop KILL script
+kill -KILL -- "-$(cat "${S}/nextflow/running")"
+second_goes_on
+not_started gone
+check gone "a message says that it was cut off" grep -q "ERROR: A run of .*/gone-a/genome/s1 .* was cut off" "$OUT"
+ROOT_NAME=gone-b start gone-again
+within 60
+check gone "the next run ends well, exit 0" exits 0
+check gone "it starts without -resume and says so" restarted
+check gone "nothing marks the results" test -z "$(find "${RESULTS}/s1" "${S}/nextflow" -name '.owngenome-*' -o -name open-run)"
+# A run that stops before its Nextflow starts gives the folder back.
+RESULTS="${WORK}/results-early"
+OPTIONS=(--outdir "$RESULTS")
+start early HOOK='term:set_aside_steps *'
+within 30
+check early "it stopped there" test -e "${G}/hook-ran" -a ! -e "${S}/nextflow/ran-with"
+check early "no record stays" test -z "$(find "${RESULTS}/s1" "$S" -name '.owngenome-*' -o -name open-run -o -name '*.lock')"
+
+# The mark is in one --outdir and the next run has another one, or none: -resume would use the same cache.
+RESULTS="${WORK}/results-mark"
+OPTIONS=(--outdir "$RESULTS")
+ROOT_NAME=mark start mark NF_WAIT=60
+stop KILL script
+kill -KILL -- "-$(cat "${S}/nextflow/running")"
+rm "${S}/nextflow/ran-with"
+for option in -resume -resume=an-id; do
+  OPTIONS=("$option")
+  ROOT_NAME=mark start "mark$option"
+  within 60
+  check "mark$option" "exit 2" exits 2
+  check "mark$option" "Nextflow did not start" test ! -e "${S}/nextflow/ran-with"
+  check "mark$option" "a message says why" grep -q '^ERROR: .*without -resume' "$OUT"
+done
+OPTIONS=()
+ROOT_NAME=mark start mark-plain
+within 60
+check mark-plain "exit 0" exits 0
+check mark-plain "it starts without -resume and says so" restarted
+
+# The lock under which the record is looked at and written: a signal releases it, and one that a kill left is taken over.
+# claim SIGNAL: stop a claim just before it writes
+for signal in TERM INT HUP KILL; do
+  name="claim-$signal" OUT="${WORK}/claim-${signal}.out"
+  DIR="${WORK}/${name}"
+  mkdir -p "${DIR}/a/s1" "${DIR}/b/s1"
+  # shellcheck disable=SC2016  # the inner bash expands them
+  CLAIM='. "$1/scripts/lib/common.sh"; [ -z "${AT:-}" ] || mv() { : > "$AT"; sleep 20; }; open_run_claim "$2" "$3" "$4"'
+  set -m
+  AT="${DIR}/at" "$BASH" -c "$CLAIM" _ "$CO" "${DIR}/a/s1" run-a "${DIR}/out" > "$OUT" 2>&1 &
+  RUN_PID=$! CLAIM_PID=$!
+  set +m
+  for ((i = 0; i < 100; i++)); do [ ! -e "${DIR}/at" ] || break; sleep 0.1; done
+  check "$name" "the claim has the lock" test -d "${DIR}/out/s1/.owngenome-open-run.lock"
+  kill "-$signal" -- "-$RUN_PID"
+  finish
+  # The claim is a subshell, which can end after its parent.
+  for ((i = 0; i < 100; i++)); do kill -0 -- "-$CLAIM_PID" 2>/dev/null || break; sleep 0.1; done
+  if [ "$signal" = KILL ]; then check "$name" "the lock stays" test -d "${DIR}/out/s1/.owngenome-open-run.lock"
+  else check "$name" "the lock is gone" test ! -e "${DIR}/out/s1/.owngenome-open-run.lock"; fi
+  RC=0
+  "$BASH" -c "$CLAIM" _ "$CO" "${DIR}/b/s1" run-b "${DIR}/out" >> "$OUT" 2>&1 || RC=$?
+  check "$name" "the next claim gets the folder" exits 0
+  check "$name" "the record is its own, and no lock stays" test "$(sed -n '1s/run.//p' "${DIR}/out/s1/.owngenome-open-run") $(find "${DIR}/out/s1" -name '*.lock' | wc -l | tr -d ' ')" = "run-b 0"
+done
 OPTIONS=()
 
 # Only another start time says that the number of a process went to a new one. The first process of a killed run's
