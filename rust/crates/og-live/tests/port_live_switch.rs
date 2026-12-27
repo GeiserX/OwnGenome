@@ -610,8 +610,10 @@ fn aged_run(root: &Path, name: &str, age: u64) -> std::time::SystemTime {
             secs - 3600
         ),
     );
+    // Nextflow writes the trace in the machine's zone, and the server reads it so.
     let when = jiff::Timestamp::from_second(secs as i64 - 600)
         .unwrap()
+        .to_zoned(jiff::tz::TimeZone::system())
         .strftime("%Y-%m-%d %H:%M:%S.000")
         .to_string();
     let trace = root.join("pipeline_info").join(format!("trace_{name}.txt"));
