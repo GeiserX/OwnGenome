@@ -1,0 +1,1 @@
+- `og run state` and the live site no longer say that the steps for a BAM are "not finished" after a whole `nextflow run main.nf` from a VCF without `run-all.sh`. They are "not planned" now. The pipeline writes `process_input.tsv`, which says what each sample started from, beside `process_status.tsv`. The folder of an earlier run has no such file and reads as before.

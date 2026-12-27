@@ -176,6 +176,30 @@ fn process_status(bytes: &[u8]) -> Option<IndexMap<String, ProcessCounts>> {
     Some(out)
 }
 
+/// Whether no sample of the run had reads, so that each one started from a VCF:
+/// main.nf's `process_input.tsv`, beside its table `table`. It writes the sample
+/// and `fastq`, `bam`, `cram` or `vcf` on each line, after the table. One that is
+/// older than the table is of another run, and says nothing, like none at all, as
+/// an earlier release leaves, and one that is not whole.
+pub fn read_from_vcf_alone(table: &Path) -> bool {
+    use pycompat::mtime::mtime;
+    let path = table.with_file_name("process_input.tsv");
+    let same_run = || Some(mtime(&path).ok()? >= mtime(table).ok()?);
+    path.is_file()
+        && same_run() == Some(true)
+        && fs::read(&path).is_ok_and(|bytes| from_vcf_alone(&bytes))
+}
+
+fn from_vcf_alone(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|t| t.strip_prefix("sample\tinput\n")?.strip_suffix('\n'))
+        .is_some_and(|rows| {
+            rows.split('\n')
+                .all(|l| matches!(l.split_once('\t'), Some((s, "vcf")) if !s.is_empty()))
+        })
+}
+
 /// The weblog messages of an events file: one JSON object per line; a
 /// line that is not a JSON object is skipped. No file is no message.
 pub fn read_events(path: Option<&Path>) -> io::Result<Vec<Value>> {
