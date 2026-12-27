@@ -1594,3 +1594,427 @@ fn a_filtered_summary_keeps_no_withheld_sv_for_the_lookup() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `og lookup why` on a genotype file: what was read, what was held back and
+/// what the run did not call, each from the files.
+#[test]
+fn why_says_what_was_held_back_what_was_not_read_and_what_was() {
+    let dir = og_io::scratch::new_dir("og-lookup-why");
+    let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    std::fs::write(
+        path("S.g.vcf"),
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+         chr19\t11089540\t.\tA\t<NON_REF>\t.\tPASS\tEND=11089559\tGT:GQ:DP:MIN_DP\t0/0:60:35:30\n\
+         chr19\t11089560\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP\t0/1:12:35\n\
+         chr19\t11089561\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP\t0/1:60:35\n",
+    )
+    .unwrap();
+    std::fs::write(
+        path("genes.gtf"),
+        "chr19\tX\tgene\t11089431\t11133820\t.\t+\t.\tgene_name \"LDLR\";\n",
+    )
+    .unwrap();
+    let ask = |summary: &str, query: &str| {
+        std::fs::write(path("summary.json"), summary).unwrap();
+        let exons = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../assets/callability_exons.tsv")
+            .to_string_lossy()
+            .into_owned();
+        let (rc, out, err) = og(&[
+            "why",
+            "--gvcf",
+            &path("S.g.vcf"),
+            "--summary",
+            &path("summary.json"),
+            "--genes",
+            &path("genes.gtf"),
+            "--exons",
+            &exons,
+            query,
+        ]);
+        assert_eq!(rc, 0, "{err}");
+        assert!(out.starts_with(&format!("== {query}\n")), "{out}");
+        out
+    };
+    let whole = r#"{"sections":{}}"#;
+    for (query, line) in [
+        (
+            "chr19:11089545",
+            "Read: the sample has the reference base here, so there is no variant to report",
+        ),
+        (
+            "chr19:11089560",
+            "Held back: the call at this position is not used, genotype quality below 20",
+        ),
+        ("chr19:11089561", "Read: a variant is called here"),
+        (
+            "chr19:11089600",
+            "Not read: no record of the genotype file covers this position.",
+        ),
+        (
+            "LDLR",
+            "Held back in a coding exon: chr19:11089560 G>A, genotype quality below 20",
+        ),
+    ] {
+        let out = ask(whole, query);
+        assert!(out.contains(&format!("\n  {line}")), "{query}: {out}");
+        assert!(
+            out.contains("\n  No step of this run reports a finding for it.\n"),
+            "{query}: {out}"
+        );
+        assert!(
+            out.contains("Steps with no result of this run: ClinVar screen (step 06): did not run"),
+            "{query}: {out}"
+        );
+    }
+    // The run was given one gene of another chromosome.
+    let slice = r#"{"scope":{"autosomes":["chr17"],"chrx":false,"partial":true,"intervals":"chr17:7668421-7687490"},"sections":{"clinvar":{"state":"ok","data":{"hits":[]}}}}"#;
+    for query in ["LDLR", "chr19:11089600"] {
+        let out = ask(slice, query);
+        assert!(
+            out.contains("This run called only these regions: chr17:7668421-7687490."),
+            "{query}: {out}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Files for `og lookup why` and `report` at one site of LDLR and its exons.
+struct Site(PathBuf);
+
+impl Site {
+    fn new(tag: &str) -> Site {
+        let site = Site(og_io::scratch::new_dir(tag));
+        site.put(
+            "genes.gtf",
+            "chr19\tX\tgene\t11089431\t11133820\t.\t+\t.\tgene_name \"LDLR\";\n",
+        );
+        site.put("summary.json", r#"{"sections":{}}"#);
+        site.call("0/1");
+        site
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_string_lossy().into_owned()
+    }
+
+    fn put(&self, name: &str, text: &str) {
+        std::fs::write(self.0.join(name), text).unwrap();
+    }
+
+    /// The genotype file, with `gt` at chr19:11089560 (LDLR) and at an APOE
+    /// site, and a block of the same genotype after the first.
+    fn call(&self, gt: &str) {
+        self.put(
+            "S.g.vcf",
+            &format!(
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 chr19\t11089560\t.\tG\tA\t50\tPASS\t.\tGT:GQ:DP\t{gt}:60:35\n\
+                 chr19\t11089570\t.\tG\t<NON_REF>\t.\tPASS\tEND=11089580\tGT:GQ:MIN_DP\t{gt}:60:35\n\
+                 chr19\t44908684\t.\tT\tC\t50\tPASS\t.\tGT:GQ:DP\t{gt}:60:35\n"
+            ),
+        );
+    }
+
+    fn ask(&self, verb: &str, query: &str, extra: &[&str]) -> String {
+        let (g, s, genes) = (
+            self.path("S.g.vcf"),
+            self.path("summary.json"),
+            self.path("genes.gtf"),
+        );
+        let mut args = vec![verb, "--gvcf", &g, "--summary", &s, "--genes", &genes];
+        args.extend_from_slice(extra);
+        args.push(query);
+        let (rc, out, err) = og(&args);
+        assert_eq!(rc, 0, "{query}: {err}");
+        out
+    }
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A half call, one allele at a two-copy site and a deletion allele leave a
+/// copy open: the answer does not say that the sample has the reference base.
+#[test]
+fn why_does_not_read_a_partial_genotype_as_reference() {
+    let site = Site::new("og-lookup-partial");
+    let part = "\n  Read in part: the genotype file does not give the base of every copy here";
+    let reference = "Read: the sample has the reference base here";
+    for gt in ["0/.", "./0", "0|.", ".|0", "0"] {
+        site.call(gt);
+        for query in ["chr19:11089560", "chr19:11089575", "chr19:44908684"] {
+            let out = site.ask("why", query, &[]);
+            assert!(out.contains(part), "{gt} {query}: {out}");
+            assert!(
+                !out.contains(reference) && !out.contains("no variant to report"),
+                "{gt} {query}: {out}"
+            );
+            assert!(!out.contains("has a usable call"), "{gt} {query}: {out}");
+        }
+        // The genotype line of a lookup does not call it whole either.
+        let out = site.ask("query", "chr19:11089560", &[]);
+        assert!(!out.contains("homozygous reference"), "{gt}: {out}");
+    }
+    // The variant of a half call is said, and that a copy is open.
+    site.call("1/.");
+    let out = site.ask("why", "chr19:11089560", &[]);
+    assert!(
+        out.contains("Read: a variant is called here") && out.contains(part),
+        "{out}"
+    );
+    // Control: a whole genotype, and no genotype.
+    site.call("0/0");
+    for query in ["chr19:11089560", "chr19:11089575"] {
+        let out = site.ask("why", query, &[]);
+        assert!(out.contains(reference) && !out.contains(part), "{out}");
+    }
+    site.call("./.");
+    let out = site.ask("why", "chr19:11089560", &[]);
+    assert!(out.contains("Not called: "), "{out}");
+}
+
+/// A result of an earlier run is named as one in the first line and at its
+/// source, and an annotation older than the callset has its warning.
+#[test]
+fn why_says_when_a_result_or_an_annotation_is_older() {
+    let site = Site::new("og-lookup-older");
+    let hits = |state: &str, extra: &str| {
+        site.put(
+            "summary.json",
+            &format!(
+                r#"{{"sections":{{"clinvar":{{"state":"{state}"{extra},"data":{{"hits":[
+                   {{"gene":"LDLR","chrom":"chr19","pos":11089560,"ref":"G","alt":"A","significance":"Pathogenic"}},
+                   {{"gene":"CFTR","chrom":"chr7","pos":100,"ref":"G","alt":"A","low_confidence":true}}]}}}}}}}}"#
+            ),
+        );
+        let saved = std::fs::read_to_string(site.path("summary.json")).unwrap();
+        let saved = pycompat::json::loads(&saved).unwrap();
+        let why = og_lookup::why::Why::new(&saved);
+        (
+            why.gene("LDLR")[0].clone(),
+            why.gene("CFTR")[1].clone(),
+            why.is_reported("LDLR"),
+        )
+    };
+    let step = "ClinVar screen (step 06)";
+    let (first, held, reported) = hits("ok", "");
+    assert_eq!(first, format!("The reports have a result for it: {step}."));
+    assert!(held.ends_with(&format!("Source: {step}.")), "{held}");
+    assert!(reported);
+    let (first, held, reported) = hits("stale", "");
+    assert_eq!(
+        first,
+        format!(
+            "This run has no result for it. The reports still show one of an earlier run: {step}, \
+             from an earlier run."
+        )
+    );
+    assert!(
+        held.ends_with(&format!("Source: {step}, from an earlier run.")),
+        "{held}"
+    );
+    assert!(
+        !reported,
+        "the search must show the line of an older result"
+    );
+    assert!(site.ask("why", "LDLR", &[]).contains(&first));
+    let (first, _, reported) = hits("ok", r#","older_files":[{"file":"S_x.tsv"}]"#);
+    assert_eq!(
+        first,
+        format!("The reports have a result for it: {step}, in part from an earlier run.")
+    );
+    assert!(!reported);
+
+    site.put(
+        "S_vep.vcf",
+        "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence \
+         annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+         chr19\t11089560\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|LDLR\tGT:GQ:DP\t0/1:60:35\n",
+    );
+    let ann = site.path("S_vep.vcf");
+    let note = "\n  note: the annotated VCF is older than vcf/S.vcf.gz";
+    let ask = |extra: &[&str]| {
+        let mut files = vec!["--annotated", &ann];
+        files.extend_from_slice(extra);
+        site.ask("why", "chr19:11089560", &files)
+    };
+    let current = ask(&[]);
+    assert!(
+        current.contains("Its class: ") && !current.contains(note),
+        "{current}"
+    );
+    let older = ask(&["--annotated-older-than", "vcf/S.vcf.gz"]);
+    let (at, class) = (older.find(note), older.find("Its class: "));
+    assert!(at.is_some() && at < class, "{older}");
+}
+
+/// The exon table a caller names is checked as step 16b's is: a name that is
+/// not GENE:exonN after its gene, or an exon given twice, refuses the table,
+/// and no text of it is printed.
+#[test]
+fn a_malformed_exon_table_is_refused_and_not_echoed() {
+    let site = Site::new("og-lookup-bad-exons");
+    let table = |rows: &[(&str, &str)]| {
+        let rows: String = rows
+            .iter()
+            .map(|(exon, start)| format!("{exon}\tLDLR\tENST1\tchr19\t{start}\t11089700\n"))
+            .collect();
+        site.put(
+            "exons.tsv",
+            &format!("exon\tgene\ttranscript\tchrom\tstart\tend\n{rows}"),
+        );
+    };
+    let exons = site.path("exons.tsv");
+    let ask = |verb: &str| site.ask(verb, "LDLR", &["--exons", &exons]);
+    let start = "11089600";
+    table(&[("LDLR:exon1", start), ("LDLR:exon2", start)]);
+    for verb in ["query", "why"] {
+        let out = ask(verb);
+        assert!(
+            out.contains("- LDLR:exon2 chr19:11089601-11089700"),
+            "{out}"
+        );
+    }
+    // The same exon again, with its gene in another case.
+    for again in ["LDLR", "ldlr", "Ldlr"] {
+        site.put(
+            "exons.tsv",
+            &format!(
+                "exon\tgene\ttranscript\tchrom\tstart\tend\n\
+                 LDLR:exon1\tLDLR\tENST1\tchr19\t{start}\t11089700\n\
+                 {again}:exon1\t{again}\tENST1\tchr19\t11089800\t11089999\n"
+            ),
+        );
+        for verb in ["query", "why"] {
+            let out = ask(verb);
+            assert!(
+                out.contains("coding exons: not measured (")
+                    && out.contains("line 3: the exon has a row already"),
+                "{again}: {out}"
+            );
+            assert!(!out.contains("999"), "{again}: {out}");
+        }
+    }
+    let long = format!("LDLR:exon{}", "9".repeat(70_000));
+    for (name, rows) in [
+        ("70,000 digits", &[(long.as_str(), start)][..]),
+        ("six digits", &[("LDLR:exon999999", start)]),
+        ("leading zero", &[("LDLR:exon099", start)]),
+        ("free text", &[("/data/secret999.bam", start)]),
+        ("text after", &[("LDLR:exon1 /data/secret999.bam", start)]),
+        ("another gene", &[("GENE999:exon1", start)]),
+        (
+            "twice",
+            &[("LDLR:exon999", start), ("LDLR:exon999", "11089650")],
+        ),
+        ("position", &[("LDLR:exon1", "/data/secret999.bam")]),
+    ] {
+        table(rows);
+        for verb in ["query", "why"] {
+            let out = ask(verb);
+            assert!(
+                out.contains("coding exons: not measured (") && out.contains("cannot be read: "),
+                "{name}: {}",
+                &out[..out.len().min(2000)]
+            );
+            assert!(!out.contains("999"), "{name}: echoed");
+        }
+    }
+    site.put("exons.tsv", "/data/secret999.bam\n");
+    assert!(!ask("query").contains("999"));
+    // The shipped table passes.
+    let shipped =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/callability_exons.tsv");
+    let out = site.ask("query", "LDLR", &["--exons", shipped.to_str().unwrap()]);
+    assert!(
+        out.contains("coding exons (18 of the MANE Select transcript"),
+        "{out}"
+    );
+}
+
+/// A row of a filtered summary can name a closed gene under any key the
+/// lookup reads, with an rsID and no place. The answer to why does not tell
+/// that the row is there.
+#[test]
+fn why_reads_a_closed_gene_under_every_key_that_names_one() {
+    let why = |filtered: bool, row: &str| {
+        let saved = pycompat::json::loads(&format!(
+            r#"{{"secondary_findings":{},"sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{row}]}}}}}}}}"#,
+            !filtered
+        ))
+        .unwrap();
+        let why = og_lookup::why::Why::new(&saved);
+        ["rs900000001", "rs900000002", "LDLR", "CFTR"].map(|query| match query.starts_with("rs") {
+            true => why.rsid(query, false),
+            false => why.gene(query),
+        })
+    };
+    for row in [
+        r#"{"SYMBOL":"LDLR","rsid":"rs900000001"}"#,
+        r#"{"Gene":"LDLR","rsid":"rs900000002"}"#,
+        r#"{"gene":"LDLR","rsid":"rs900000001"}"#,
+        r#"{"genes":{"LDLR":1},"rsid":"rs900000001"}"#,
+        r#"{"symbol":"a receptor (LDLR)","rsid":"rs900000002"}"#,
+    ] {
+        assert_eq!(why(true, row), why(true, ""), "{row}");
+        assert_ne!(why(false, row), why(false, ""), "control: {row}");
+    }
+}
+
+/// A row of an open gene can hold an object or a list on a closed one. With
+/// secondary findings off, neither the report lines nor the answer to why
+/// gives any of it.
+#[test]
+fn a_closed_part_of_an_open_row_is_in_no_answer() {
+    let site = Site::new("og-lookup-nested");
+    let gene = |chrom, start, end, name| {
+        format!("{chrom}\tX\tgene\t{start}\t{end}\t.\t+\t.\tgene_name \"{name}\";\n")
+    };
+    let genes = [
+        gene("chr19", 11_089_431, 11_133_820, "LDLR"),
+        gene("chr7", 117_480_025, 117_668_665, "CFTR"),
+    ];
+    site.put("genes.gtf", &genes.concat());
+    let ask = |filtered: bool, inner: &str| {
+        let row = format!(r#"{{"gene":"CFTR","significance":"Pathogenic"{inner}}}"#);
+        let saved = format!(
+            r#"{{"secondary_findings":{},"sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{row}]}}}},
+               "exomiser":{{"state":"ok","data":{{"rows":[{row}]}}}}}}}}"#,
+            !filtered
+        );
+        site.put("summary.json", &saved);
+        let saved = pycompat::json::loads(&saved).unwrap();
+        let why = og_lookup::why::Why::new(&saved);
+        [
+            vec![site.ask("query", "CFTR", &[])],
+            vec![site.ask("query", "LDLR", &[])],
+            why.gene("CFTR"),
+            why.rsid("rs900000001", false),
+            why.rsid("rs900000001", true),
+            why.rsids().map(str::to_owned).collect(),
+        ]
+    };
+    let open = ask(true, "");
+    assert!(open[0].concat().contains("gene=CFTR"), "{open:?}");
+    for inner in [
+        r#","annotation":{"SYMBOL":"LDLR","rsid":"rs900000001"}"#,
+        r#","annotation":{"LDLR":"rs900000001"}"#,
+        r#","annotation":{"variant":"chr19:11105600 C>T","rsid":"rs900000001"}"#,
+        r#","annotations":[{"by_gene":{"LDLR":{"rsid":"rs900000001"}}}]"#,
+        r#","beside":["LDLR"]"#,
+        r#","annotation":{"variant":"chr19:11105600:C:T","rsid":"rs900000001"}"#,
+        r#","annotation":{"variant":"19:11105600:C:T","rsid":"rs900000001"}"#,
+        r#","annotation":{"variant":"chr19:11105600_C/T","rsid":"rs900000001"}"#,
+        r#","annotation":{"variant":"chr19:11105600-11105605","rsid":"rs900000001"}"#,
+        r#","variants":[{"variant":"chr19:11105600:C:T","rsid":"rs900000001"}]"#,
+        r#","beside":["chr19:11105600:C:T"]"#,
+    ] {
+        assert_eq!(ask(true, inner), open, "{inner}");
+        assert_ne!(ask(false, inner), ask(false, ""), "control: {inner}");
+    }
+}

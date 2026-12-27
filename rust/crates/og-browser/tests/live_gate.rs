@@ -2427,6 +2427,97 @@ fn differences(x: &str, y: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The number of terms the search box of a captured page says it holds.
+fn term_count(page: &str) -> String {
+    let end = page.find(" genes and rsIDs in").expect("a count of terms");
+    page[..end].rsplit('>').next().unwrap().to_owned()
+}
+
+/// The count of a page whose search index arrives before the page knows what
+/// to keep closed.
+fn late_count(b: &mut Browser, url: &str, core: &Path, core_text: &str) -> String {
+    let held = [("/family.json", 1500), ("/map.json", 2000)];
+    term_count(text(&capture_live(b, url, core, core_text, &held)[0]))
+}
+
+const RECOUNT: &str = "  document.addEventListener('pgp:cards', countTerms);\n";
+
+/// The count is right once the results are drawn, whichever answer is first.
+fn late_results_are_counted(b: &mut Browser, url: &str, core: &Path, bare: &str, expected: &str) {
+    assert_ne!(expected, "0");
+    assert_eq!(late_count(b, url, core, bare), expected, "the late results");
+    pass("live mode: the search counts its terms again when the results arrive after its index");
+    let search = core.with_file_name("plugins/search.js");
+    let source = fs::read_to_string(&search).unwrap();
+    fs::write(&search, replace_once(&source, RECOUNT, "")).unwrap();
+    let got = late_count(b, url, core, bare);
+    fs::write(&search, source).unwrap();
+    assert_ne!(got, expected, "control: no second count");
+    red("the search does not count again", &got);
+}
+
+// A term in the search index that only a closed finding names. The server
+// leaves such a hit out; here one is put back, so the page alone must hide it.
+const PLANT_CLOSED: &str = r#"(function () {
+  var f = window.fetch;
+  window.ogPlanted = 0;
+  function plant(v) {
+    if (!v || typeof v !== 'object') { return; }
+    if (v.terms && !Array.isArray(v.terms)) {
+      v.terms.ZZCLOSED = [{section: 'clinvar', anchor: 'clinvar', veil: 'no-open-finding', title: 'a closed card', step: '6',
+        state: 'ok', source: 'none', count: 1, mentions: [{text: 'a closed mention'}]}];
+      window.ogPlanted++;
+      return;
+    }
+    Object.keys(v).forEach(function (k) { plant(v[k]); });
+  }
+  window.fetch = function (u) {
+    var p = new URL(u && u.url || u, location.href).pathname, got = f.apply(this, arguments);
+    if (!/(\/snapshot|_search_index)\.json$/.test(p)) { return got; }
+    return got.then(function (r) {
+      return r.ok ? r.json().then(function (v) { plant(v); return new Response(JSON.stringify(v), {status: r.status, headers: r.headers}); }) : r;
+    });
+  };
+}());"#;
+
+/// On a child's page the second count holds only the terms the page may show,
+/// and the search does not show the closed one.
+fn a_closed_term_is_not_counted(
+    b: &mut Browser,
+    url: &str,
+    core: &Path,
+    source: &str,
+    expected: &str,
+) {
+    assert_ne!(expected, "0");
+    let plant = install(b, PLANT_CLOSED);
+    let got = late_count(b, url, core, source);
+    assert!(int(&eval(b, "window.ogPlanted")) > 0, "no term was planted");
+    assert_eq!(got, expected, "the count tells of a closed finding");
+    let shown = type_search(b, "ZZCLOSED");
+    assert!(
+        shown.contains("None of the results this page holds mentions ZZCLOSED")
+            && !shown.contains("a closed"),
+        "{shown}"
+    );
+    let shown = type_search(b, "ZZCLOSE");
+    assert!(!shown.contains("ZZCLOSED"), "{shown}");
+    pass("live mode: the second count leaves out a term that only a closed finding names");
+    let search = core.with_file_name("plugins/search.js");
+    let plugin = fs::read_to_string(&search).unwrap();
+    let every = replace_once(
+        &plugin,
+        "visibleTerms(index, hidden) +",
+        "visibleTerms(index) +",
+    );
+    fs::write(&search, every).unwrap();
+    let got = late_count(b, url, core, source);
+    fs::write(&search, plugin).unwrap();
+    uninstall(b, &plant);
+    assert_ne!(got, expected, "control: every term is counted");
+    red("the search counts every term", &got);
+}
+
 /// test_owngenome_live_family.py's live browser checks: in live mode
 /// an adult's and a no-act child's page
 /// make the requests of the page without the gate, in its order; the marks a
@@ -2458,9 +2549,12 @@ fn live_mode_checks(f: &mut Fixture, base: &str, core: &Path, source: &str) {
             "live mode: the page of {label} makes the requests of the page without the gate, in its order, and is the same page"
         ));
         if run == LIVE_ADULT {
+            late_results_are_counted(b, &url, core, &bare, &term_count(&gated_page));
             assert_eq!(text(&pair[1][3]), "drawn", "the adult's genome map");
             pass("live mode: the adult's page compared has its genome map drawn");
             adult_bare = items(&pair[0][2]).to_vec();
+        } else {
+            a_closed_term_is_not_counted(b, &url, core, source, &term_count(&gated_page));
         }
     }
     let first: Vec<&str> = adult_bare

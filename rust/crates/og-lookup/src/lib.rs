@@ -5,6 +5,8 @@
 //! - `og lookup query --gvcf G [--annotated A] [--summary S] [--sites T]
 //!   [--table T]... [--genes GTF] Q...` answers every query of the command
 //!   line in one process. `scripts/owngenome-lookup.sh` runs it.
+//! - `og lookup why`, with the same options, answers for each query why the
+//!   reports have no finding for it ([`why`]).
 //! - `og lookup resolve` and `og lookup report` are its two halves, with
 //!   the command lines `bin/genome_lookup.py` had.
 //!
@@ -26,6 +28,7 @@ mod report;
 mod resolve;
 mod summary;
 mod vcf;
+pub mod why;
 
 /// The summary names rule the search index shares (`og report index`).
 pub mod names {
@@ -36,6 +39,7 @@ pub mod names {
 }
 pub use query::{Query, parse as parse_query};
 
+use pycompat::text;
 use std::io::{self, Write};
 use std::path::Path;
 use vcf::{Region, Span};
@@ -104,6 +108,7 @@ pub struct Inputs {
 }
 
 const USAGE: &str = "usage: og lookup query --gvcf GVCF [--gvcf-name NAME] [--annotated VCF] [--annotated-older-than CALLSET] [--summary JSON] [--sites TSV] [--table TSV]... [--genes GTF] [--exons TSV] [--sample NAME] [--sample-alias ID]... [--] QUERY...
+       og lookup why --gvcf GVCF [the options of query] [--] QUERY...
        og lookup resolve --query Q [--sites TSV] [--table TSV]... [--genes GTF] [--annotated VCF]
        og lookup report --query Q --kind site|gene --chrom C --start N --end N [--ref BASE] [--source TEXT] --gvcf GVCF [--annotated VCF] [--annotated-older-than CALLSET] [--summary JSON] [--exons TSV] [--sample NAME] [--sample-alias ID]...
 ";
@@ -227,7 +232,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 0;
     }
     let parsed = match verb {
-        "query" => Args::parse(
+        "query" | "why" => Args::parse(
             rest,
             &[
                 "--gvcf",
@@ -292,7 +297,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return usage(
                 err,
                 &format!(
-                    "unknown lookup verb {} (choose from query, resolve, report)",
+                    "unknown lookup verb {} (choose from query, why, resolve, report)",
                     repr(other)
                 ),
             );
@@ -304,6 +309,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     };
     match verb {
         "query" => run_query(&a, out, err),
+        "why" => run_why(&a, out, err),
         "resolve" => run_resolve(&a, out, err),
         _ => run_report(&a, out, err),
     }
@@ -424,7 +430,7 @@ fn run_report(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         Err(e) => return fail(err, &e),
     };
     let query = a.get("--query").unwrap_or_default();
-    match answer(query, &row, &inp, &summary, err) {
+    match answer(query, &row, &inp, &summary, err, report::write) {
         Ok(text) => write_out(out, err, &text, 0),
         Err((text, e)) => {
             let rc = write_out(out, err, &text, 0);
@@ -448,6 +454,7 @@ fn answer(
     inp: &Inputs,
     summary: &LookupSummary,
     note: &mut dyn Write,
+    write: fn(&report::Ask, &mut String) -> Result<(), Error>,
 ) -> Result<String, (String, Error)> {
     let chrom = query::norm_chrom(&row.chrom);
     // A gene's answer measures its coding exons, read from the table here.
@@ -490,7 +497,7 @@ fn answer(
         exons: exons.as_ref().map(|(p, r)| (*p, r)),
     };
     let mut text = String::new();
-    match report::write(&ask, &mut text) {
+    match write(&ask, &mut text) {
         Ok(()) => Ok(text),
         Err(e) => Err((text, e)),
     }
@@ -596,7 +603,7 @@ fn run_query(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             Err(e) => rc = fail(err, &e),
             Ok(rows) => {
                 for row in rows {
-                    let (text, e) = match answer(q, &row, &inp, &summary, err) {
+                    let (text, e) = match answer(q, &row, &inp, &summary, err, report::write) {
                         Ok(t) => (t, None),
                         Err((t, e)) => (t, Some(e)),
                     };
@@ -621,4 +628,117 @@ fn run_query(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     }
     rc
+}
+
+/// Every query in turn: `== QUERY`, why the reports have no finding for it,
+/// and a blank line. The exit code is the last failing query's.
+fn run_why(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let mut inp = a.inputs();
+    let _spool = match Spool::stdin(&mut inp) {
+        Ok(spool) => spool,
+        Err(e) => return fail(err, &e),
+    };
+    let summary = match LookupSummary::load(&inp) {
+        Ok(summary) => summary,
+        Err(e) => return fail(err, &e),
+    };
+    let reports = match &summary.data {
+        Some(Err(e)) => return fail(err, e),
+        Some(Ok(v)) => Some(why::Why::new(v)),
+        None => None,
+    };
+    let mut rc = 0;
+    for q in &a.pos {
+        let text = match why_not(q, &inp, &summary, reports.as_ref(), err) {
+            Ok(lines) => format!("== {}\n{lines}\n", text::strip(q, None)),
+            Err(e) => {
+                rc = fail(err, &e);
+                "\n".to_owned()
+            }
+        };
+        let w = write_out(out, err, &text, 0);
+        if w != 0 {
+            return w;
+        }
+    }
+    rc
+}
+
+/// VEP names a gene for a variant up to this far from it.
+const BESIDE_GENE_BP: u64 = 5_000;
+
+/// The lines for one query. With secondary findings off, the fixed tables
+/// alone decide whether it is closed, before a file of the sample is read: an
+/// rsID that only the sample's own variants could place is closed too, or the
+/// answer would tell that the sample has it.
+fn why_not(
+    q: &str,
+    inp: &Inputs,
+    summary: &LookupSummary,
+    reports: Option<&why::Why>,
+    note: &mut dyn Write,
+) -> Result<String, Error> {
+    use og_summary::secondary_findings::{hides, hides_region};
+    let closed = || Ok(format!("  {}\n", why::CLOSED));
+    let parsed = query::parse(q)?;
+    let hide = summary.hide_secondary;
+    if let Query::Gene(gene) = &parsed
+        && hide
+        && hides(gene)
+    {
+        return closed();
+    }
+    let tables = Inputs {
+        annotated: inp.annotated.clone().filter(|_| !hide),
+        sites: inp.sites.clone(),
+        tables: inp.tables.clone(),
+        genes: inp.genes.clone(),
+        ..Inputs::default()
+    };
+    let found = match resolve::resolve_all(&[q.to_owned()], &tables).remove(0) {
+        Ok(rows) => Ok(rows),
+        // No gene table, or an rsID that no table places: the reports still
+        // answer. A symbol that is in no gene table is a mistake.
+        Err(e) if e.code == 3 && !(tables.genes.is_some() && matches!(parsed, Query::Gene(_))) => {
+            Err(e)
+        }
+        Err(e) => return Err(e),
+    };
+    let rows = found.as_deref().unwrap_or_default();
+    let near = |row: &resolve::Row| {
+        hides_region(
+            &row.chrom,
+            row.start.saturating_sub(BESIDE_GENE_BP),
+            row.end.saturating_add(BESIDE_GENE_BP),
+        )
+    };
+    if hide && !matches!(parsed, Query::Gene(_)) && (rows.is_empty() || rows.iter().any(near)) {
+        return closed();
+    }
+    let mut lines = match (reports, &parsed) {
+        (None, _) => vec![
+            "No summary.json for this sample: run scripts/generate-report.sh <sample> to add what \
+             the reports say."
+                .to_owned(),
+        ],
+        (Some(why), Query::Gene(gene)) => why.gene(gene),
+        (Some(why), Query::Rsid(rsid)) => why.rsid(rsid, true),
+        (Some(why), Query::Site(..)) => match rows.first().and_then(|row| row.rsid.as_ref()) {
+            Some(rsid) => why.rsid(rsid, true),
+            None => why.position(),
+        },
+    };
+    if let (Err(e), Query::Rsid(_)) = (&found, &parsed) {
+        lines.push(format!("Not placed: {}", e.msg));
+    }
+    let mut out: String = lines.iter().map(|line| format!("  {line}\n")).collect();
+    for row in rows {
+        if row.kind == "site"
+            && let Some(line) = reports.and_then(|why| why.outside(&row.chrom, row.start))
+        {
+            out += &format!("  {line}\n");
+        }
+        out += &answer(q, row, inp, summary, note, report::why).map_err(|(_, e)| e)?;
+    }
+    Ok(out)
 }

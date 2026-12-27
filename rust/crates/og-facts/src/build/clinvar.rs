@@ -503,7 +503,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             .split(['|', ',', '&', ';'])
             .map(genes::symbol)
             .collect();
-        if hide && genes.iter().any(|gene| secondary_findings::hides(gene)) {
+        if hide && secondary_findings::hides_row(h) {
             continue;
         }
         let is_sf = |g: &str| !hide && sf.contains_key(&(at.as_str(), g));

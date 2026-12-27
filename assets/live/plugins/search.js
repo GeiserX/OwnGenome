@@ -14,25 +14,59 @@
   'use strict';
   var SUGGESTIONS = 20;
 
-  function match(index, q) {
+  // Why the reports have no finding for a term: the lines og_lookup::why wrote into the index, or none for a term
+  // with a finding, for the start of other terms' names and for an index of an older version.
+  function whyOf(index, kind, term) {
+    var why = index && index.why;
+    if (!why || !why.answers) { return []; }
+    var names = why[kind + 's'] || {};
+    var at = Object.prototype.hasOwnProperty.call(names, term) ? names[term] : why[kind];
+    return at === null ? [] : why.answers[at] || [];
+  }
+
+  // What the page says of it. A page that keeps results closed gives the one closed answer to every query, so
+  // that no query tells whether a closed result exists.
+  function whyLines(index, r, closed) {
+    if (r.kind !== 'gene' && r.kind !== 'rsid') { return []; }
+    if (closed) { return index && index.why && index.why.closed ? [index.why.closed] : []; }
+    return r.why;
+  }
+
+  // The hits of a term that the page shows. `hidden` says which it keeps closed; without it, it shows all.
+  function visibleItems(index, t, hidden) {
+    var terms = (index && index.terms) || {};
+    var items = Object.prototype.hasOwnProperty.call(terms, t) ? terms[t] || [] : [];
+    return hidden ? items.filter(function (it) { return !hidden(it); }) : items;
+  }
+
+  // A closed hit is left out first, so that it takes no place in the list of suggestions.
+  function match(index, q, hidden) {
     q = String(q || '').trim();
     var terms = (index && index.terms) || {};
     if (/^rs\d+$/i.test(q)) {
       var t = q.toLowerCase();
-      return { kind: 'rsid', term: t, items: terms[t] || [], suggestions: [] };
+      return { kind: 'rsid', term: t, items: visibleItems(index, t, hidden), suggestions: [], why: whyOf(index, 'rsid', t) };
     }
     var site = /^(?:chr)?([0-9]{1,2}|X|Y|M|MT)[:_-]([0-9][0-9,]*)$/i.exec(q);
     if (site) {
       // Position 0 is no position (genome_lookup.parse_query refuses it too).
       var kind = parseInt(site[2].replace(/,/g, ''), 10) < 1 ? 'error' : 'site';
-      return { kind: kind, term: null, items: [], suggestions: [] };
+      return { kind: kind, term: null, items: [], suggestions: [], why: [] };
     }
     if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(q)) {
       var g = q.toUpperCase();
-      var sugg = Object.keys(terms).sort().filter(function (k) { return k !== g && k.indexOf(g) === 0; });
-      return { kind: 'gene', term: g, items: terms[g] || [], suggestions: sugg.slice(0, SUGGESTIONS) };
+      var sugg = Object.keys(terms).sort().filter(function (k) { return k !== g && k.indexOf(g) === 0 && visibleItems(index, k, hidden).length; });
+      var items = visibleItems(index, g, hidden);
+      return { kind: 'gene', term: g, items: items, suggestions: sugg.slice(0, SUGGESTIONS),
+        why: !items.length && sugg.length ? [] : whyOf(index, 'gene', g) };
     }
-    return { kind: 'error', term: null, items: [], suggestions: [] };
+    return { kind: 'error', term: null, items: [], suggestions: [], why: [] };
+  }
+
+  // How many terms have a hit the page shows. A count of every term would tell that a closed result exists.
+  function visibleTerms(index, hidden) {
+    var terms = (index && index.terms) || {};
+    return Object.keys(terms).filter(function (t) { return visibleItems(index, t, hidden).length; }).length;
   }
 
   // The step states that leave no completed result in this run. The index can still hold an earlier
@@ -57,7 +91,7 @@
     return out;
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { match: match, noHit: noHit }; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { match: match, noHit: noHit, visibleTerms: visibleTerms, whyLines: whyLines }; }
   if (!root || !root.PGP || typeof document === 'undefined') { return; }
 
   var index = null, shownKey = null, request = null, input = null, out = null, status = null;
@@ -127,14 +161,21 @@
       : null;
   }
 
+  function countTerms() {
+    if (!index) { return; }
+    status.textContent = visibleTerms(index, hidden) + ' genes and rsIDs in these results. Typing searches them here, in this browser.';
+  }
+  // The index can arrive before the results. Until then the page can keep every hit closed, so count again when the
+  // page has drawn them (person.js).
+  document.addEventListener('pgp:cards', countTerms);
+
   function show() {
     if (!out) { return; }
+    countTerms();
     out.textContent = '';
     var q = input.value;
     if (!index || !q.trim()) { document.documentElement.removeAttribute('data-pgp-search'); return; }
-    var r = match(index, q);
-    r.items = r.items.filter(function (it) { return !hidden(it); });
-    r.suggestions = r.suggestions.filter(function (t) { return (index.terms[t] || []).some(function (it) { return !hidden(it); }); });
+    var r = match(index, q, hidden);
     document.documentElement.setAttribute('data-pgp-search', String(r.items.length));
     if (r.kind === 'site') {
       out.appendChild(el('p', {}, 'The search finds gene symbols and rsIDs. A position is a question about the genotype: '
@@ -152,6 +193,11 @@
       out.appendChild(ul);
     } else {
       noHit(r.term, steps).forEach(function (t) { out.appendChild(el('p', {}, t)); });
+    }
+    var why = whyLines(index, r, !!(root.PGP.searchHidden && root.PGP.searchHidden(null, null)));
+    if (why.length) {
+      out.appendChild(el('h3', {}, 'Why nothing more is reported'));
+      why.forEach(function (t) { out.appendChild(el('p', { 'class': 'search-why' }, t)); });
     }
     if (r.suggestions.length) {
       var p = el('p', { 'class': 'suggestions' }, 'Starting with ' + r.term + ': ');
@@ -187,7 +233,6 @@
     index = data;
     input.disabled = false;
     input.placeholder = 'Gene or rsID, like BRCA2';
-    status.textContent = Object.keys(data.terms).length + ' genes and rsIDs in these results. Typing searches them here, in this browser.';
     show();
   }
 
@@ -209,6 +254,8 @@
       reportPending = state.report_pending;
       if (index) { show(); }
     }
+    // What the page keeps closed can change with the state.
+    countTerms();
     if (c && 'data' in c) {
       if (!c.data) {
         if (request || index) { clear(); }

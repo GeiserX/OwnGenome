@@ -254,7 +254,7 @@ impl CalledScope {
     }
 
     fn gap(&self, gene: &str) -> Option<GapReason> {
-        use GapReason::{OutsideScope, PartialScope, UnknownScope};
+        use GapReason::UnknownScope;
         if self.unknown {
             return Some(UnknownScope);
         }
@@ -268,7 +268,27 @@ impl CalledScope {
                 self.assay
             };
         };
-        match span.chrom {
+        self.within(span.chrom, span.start, span.end)
+    }
+
+    /// Why a one-based position gives no evidence, from the run's called
+    /// regions alone.
+    pub fn site(&self, chrom: &str, pos: u64) -> Option<GapReason> {
+        if self.unknown {
+            return Some(GapReason::UnknownScope);
+        }
+        if self.autosomes.is_none() && !self.intervals {
+            return self.assay;
+        }
+        let Some(chrom) = chromosome(chrom) else {
+            return Some(GapReason::UnknownScope);
+        };
+        self.within(&chrom, pos, pos)
+    }
+
+    fn within(&self, chrom: &str, first: u64, last: u64) -> Option<GapReason> {
+        use GapReason::{OutsideScope, PartialScope, UnknownScope};
+        match chrom {
             "chrX" if self.chrx == Some(false) => return Some(OutsideScope),
             "chrX" if self.chrx.is_none() && self.autosomes.is_some() => return Some(UnknownScope),
             // A run missing X or an autosome gives no evidence for Y or MT
@@ -294,20 +314,20 @@ impl CalledScope {
             _ => {}
         }
         if self.intervals {
-            let mut next = span.start;
-            for &(start, end) in self.ranges.get(span.chrom).into_iter().flatten() {
-                if end < next || start > span.end {
+            let mut next = first;
+            for &(start, end) in self.ranges.get(chrom).into_iter().flatten() {
+                if end < next || start > last {
                     continue;
                 }
                 if start > next {
                     return Some(PartialScope);
                 }
-                if end >= span.end {
+                if end >= last {
                     return self.assay;
                 }
                 next = end + 1;
             }
-            return Some(if next == span.start {
+            return Some(if next == first {
                 OutsideScope
             } else {
                 PartialScope
@@ -578,7 +598,84 @@ pub use verdict::GeneAssessment;
 /// Unlike the v1 mean-depth fallback, a per-gene answer only attests to a
 /// gene measured individually by step 16b.
 pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
-    let screen = Screen::new(summary);
+    GeneScreen::new(summary).assess(gene)
+}
+
+/// The same answer for many genes of one summary, with the saved evidence
+/// it rests on.
+pub struct GeneScreen<'a>(Screen<'a>);
+
+impl<'a> GeneScreen<'a> {
+    pub fn new(summary: &'a Value) -> Self {
+        Self(Screen::new(summary))
+    }
+
+    pub fn scope(&self) -> &CalledScope {
+        &self.0.scope
+    }
+
+    /// The saved row of a gene step 16b could not read.
+    pub fn unread(&self, gene: &str) -> Option<&'a Value> {
+        self.0
+            .unread
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(gene))
+            .map(|(_, row)| *row)
+    }
+
+    /// The least callable coding exon of such a gene ([`unread_exon`]).
+    pub fn unread_exon(&self, gene: &str) -> Option<UnreadExon> {
+        let (name, row) = self
+            .0
+            .unread
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(gene))?;
+        let exon = text(row, &["worst_exon", "exon"])?;
+        // Only a name step 16b gives: the summary's own text goes no further.
+        if exon_name(exon)?.0 != name {
+            return None;
+        }
+        let share =
+            number(get(row, &["worst_exon", "share"])).filter(|s| (0.0..=1.0).contains(s))?;
+        Some(UnreadExon {
+            exon: exon.to_owned(),
+            share,
+        })
+    }
+
+    /// Why no gene of this run is shown to have been read.
+    pub fn unproven(&self) -> Option<&str> {
+        self.0.unproven.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// The coding exons step 16b read of a gene of the clinical panel.
+    pub fn exons(&self, gene: &str) -> Option<i128> {
+        list(self.0.call?, &[CLINICAL_PANEL, "read"])
+            .iter()
+            .find(|row| text(row, &["gene"]).is_some_and(|name| name.eq_ignore_ascii_case(gene)))
+            .and_then(|row| int(get(row, &["exons"])))
+    }
+
+    pub fn mean_depth(&self) -> Option<f64> {
+        mean_depth(self.0.summary)
+    }
+
+    /// The genes, in upper case, whose answer can differ from that of a gene
+    /// no table names.
+    pub fn listed(&self) -> impl Iterator<Item = String> {
+        SPANS
+            .keys()
+            .cloned()
+            .chain(CATALOGUE.hard.iter().map(|gene| gene.to_ascii_uppercase()))
+            .chain(self.0.unread.keys().map(|gene| gene.to_ascii_uppercase()))
+    }
+
+    pub fn assess(&self, gene: &str) -> GeneAssessment {
+        assess(&self.0, gene)
+    }
+}
+
+fn assess(screen: &Screen<'_>, gene: &str) -> GeneAssessment {
     // MCP accepts uppercase query symbols. Preserve the catalogue spelling
     // in coverage rows and use it to retrieve the saved step 16b evidence.
     let gene = screen
@@ -596,7 +693,7 @@ pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
     {
         return NotAssessed(GapReason::NotRead);
     }
-    match GeneAssessment::screen(&screen, gene) {
+    match GeneAssessment::screen(screen, gene) {
         // Neither called chromosomes nor intervals were saved: nothing shows
         // that the screen reached this gene.
         GeneAssessment::Assessed(_)
@@ -622,21 +719,7 @@ pub struct UnreadExon {
 /// not read. Ask only after that: this names what the run holds, whatever the
 /// reader's settings are.
 pub fn unread_exon(summary: &Value, gene: &str) -> Option<UnreadExon> {
-    let screen = Screen::new(summary);
-    let (name, row) = screen
-        .unread
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(gene))?;
-    let exon = text(row, &["worst_exon", "exon"])?;
-    // Only a name step 16b gives: the summary's own text goes no further.
-    if exon_name(exon)?.0 != name {
-        return None;
-    }
-    let share = number(get(row, &["worst_exon", "share"])).filter(|s| (0.0..=1.0).contains(s))?;
-    Some(UnreadExon {
-        exon: exon.to_owned(),
-        share,
-    })
+    GeneScreen::new(summary).unread_exon(gene)
 }
 
 /// The summary lists only the unread ones of the hard-to-read genes. Such a

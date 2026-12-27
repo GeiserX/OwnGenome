@@ -842,7 +842,8 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
     })?;
     let mut out = Vec::new();
     for r in &rows {
-        if hide && text::cell(r, "gene").is_some_and(crate::secondary_findings::hides) {
+        if hide && crate::secondary_findings::hides_table_row(r, &["gene"], ("chrom", "pos", "ref"))
+        {
             continue;
         }
         let Some(pos) = digits(text::cell(r, "pos")) else {
@@ -956,7 +957,13 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
             .map(|l| Ok::<_, std::io::Error>(l.clone()));
         for r in pycompat::csv::DictReader::new(body, '\t', pycompat::csv::Quoting::Minimal) {
             let r = r.map_err(|e| format!("{}: {e}", e.exception()))?;
-            if hide && text::cell(&r, "gene").is_some_and(crate::secondary_findings::hides) {
+            if hide
+                && crate::secondary_findings::hides_table_row(
+                    &r,
+                    &["gene"],
+                    ("chrom", "pos", "ref"),
+                )
+            {
                 continue;
             }
             let Some(pos) = digits(text::cell(&r, "pos")) else {

@@ -579,7 +579,7 @@ pub(crate) fn names_dominant_condition(condition: &Value) -> bool {
 /// spelling (`200 AGT>AT`) and the minimal one (`200 AG>A`) are one key. A
 /// repeat that needs the reference to left-align is not shifted here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct VariantKey {
+pub struct VariantKey {
     chrom: String,
     pos: u64,
     ref_allele: String,
@@ -587,12 +587,7 @@ pub(crate) struct VariantKey {
 }
 
 impl VariantKey {
-    pub(crate) fn from_parts(
-        chrom: &str,
-        pos: &str,
-        ref_allele: &str,
-        alt_allele: &str,
-    ) -> Option<Self> {
+    pub fn from_parts(chrom: &str, pos: &str, ref_allele: &str, alt_allele: &str) -> Option<Self> {
         let chrom = normal_chrom(chrom)?;
         let mut pos: u64 = pos.trim().parse().ok()?;
         let mut ref_allele = ref_allele.trim().to_ascii_uppercase();
@@ -631,6 +626,11 @@ impl VariantKey {
             ref_allele,
             alt_allele,
         })
+    }
+
+    /// The chromosome, without `chr`, and the position after trimming.
+    pub fn place(&self) -> (&str, u64) {
+        (&self.chrom, self.pos)
     }
 
     pub(crate) fn parse(variant: &str) -> Option<Self> {
@@ -2064,6 +2064,9 @@ pub struct FindingView {
     /// A finding below act that stays closed with act results (a class 5
     /// structural variant whose call is not confirmed).
     pub close_with_act: bool,
+    /// The small variant the finding reads. For the visibility rule alone:
+    /// the texts of a finding do not always give it, and no answer shows it.
+    pub variant_key: Option<VariantKey>,
 }
 
 impl FindingView {
@@ -2159,6 +2162,10 @@ fn finding_view(f: &Finding, cards: &[Obj]) -> FindingView {
         caveat,
         viewer: f.viewer.clone(),
         close_with_act: f.close_with_act,
+        variant_key: match &f.key {
+            Some(Key::Allele(key)) => Some(key.clone()),
+            _ => None,
+        },
     }
 }
 

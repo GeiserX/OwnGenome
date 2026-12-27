@@ -436,12 +436,12 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             ..
         }) = &mut hits
     {
+        // ClinVar can leave GENEINFO out, so the place counts too.
         records.retain(|row| {
-            !row.get(7).is_some_and(|info| {
-                super::text::info_map(info)
-                    .get("GENEINFO")
-                    .is_some_and(|gene| crate::secondary_findings::hides(gene))
-            })
+            let cell = |i: usize| row.get(i).map_or("", String::as_str);
+            let info = super::text::info_map(cell(7));
+            let genes = info.get("GENEINFO").copied().unwrap_or_default();
+            !crate::secondary_findings::hides_variant(genes, cell(0), cell(1), cell(3))
         });
     }
     if hits.is_some() {

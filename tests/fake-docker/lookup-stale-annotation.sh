@@ -47,3 +47,9 @@ touch -t 202301010000 "$enriched"
 run_expect 0 lookup-step30-newer "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
 output_has lookup-step30-newer 'Annotation: .*/sample1_annotated[.]vcf[.]gz'
 if grep -q 'is older than vep/' "${CASE_WORK}/lookup-step30-newer.out"; then fail 'a current step 30 annotation was called older'; fi
+
+# --why asks og for the reasons, with the same files.
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 lookup-why "${SCRIPTS}/owngenome-lookup.sh" --why sample1 chr1:100
+docker_log_has ' lookup why .*--annotated /genome/sample1/vep/sample1_annotated[.]vcf[.]gz.* -- chr1:100' \
+  'lookup --why did not ask og for the reasons'
