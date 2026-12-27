@@ -982,19 +982,24 @@ fn is_message(t: &str) -> bool {
 }
 
 /// The lines of a step or library that can change its output: no blank
-/// line, comment, message or `CACHE_RECIPE=` line.
+/// line, comment, message or line that only sets `CACHE_RECIPE` to a number.
 pub fn significant(text: &str) -> Vec<String> {
+    static NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| re(r#"^CACHE_RECIPE=(["']?)[0-9]+(["']?)\s*(#.*)?$"#));
     text.lines()
         .map(str::trim)
         .filter(|t| !t.is_empty() && !t.starts_with('#') && !is_message(t))
-        .filter(|t| !t.starts_with("CACHE_RECIPE="))
+        .filter(|t| !NUMBER.is_match(t))
         .map(str::to_owned)
         .collect()
 }
 
+/// The number the step runs with: its last `CACHE_RECIPE=` line, as in bash.
 fn recipe_of(text: &str) -> Option<u64> {
     text.lines()
-        .find_map(|l| l.trim().strip_prefix("CACHE_RECIPE="))
+        .filter_map(|l| l.trim().strip_prefix("CACHE_RECIPE="))
+        .next_back()
+        .and_then(|v| v.split([' ', '\t', ';', '#']).next())
         .and_then(|v| v.trim_matches(|c| c == '"' || c == '\'').parse().ok())
 }
 
@@ -1087,7 +1092,8 @@ fn covered(root: &Path, range: &str, path: &str, step: &str, name: &str) -> Resu
 }
 
 /// Each step whose code changed since `base` without a raised CACHE_RECIPE
-/// and without a `Cache-Recipe: same` trailer for each contributing edit.
+/// and without a `Cache-Recipe: same` trailer for each contributing edit, and
+/// each whose CACHE_RECIPE is gone or lower, which no trailer excuses.
 pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let range = format!("{base}..HEAD");
     git(
@@ -1185,6 +1191,14 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
             ));
             continue;
         };
+        // An output sealed under this number by the code of back then would
+        // count as current again.
+        if n_now < n_then {
+            problems.push(format!(
+                "{rel}: CACHE_RECIPE was {n_then} at {base} and is {n_now} now. The number only goes up: an output of older code sealed under {n_now} would be reused. Raise it above {n_then}."
+            ));
+            continue;
+        }
         if n_now > n_then {
             continue;
         }

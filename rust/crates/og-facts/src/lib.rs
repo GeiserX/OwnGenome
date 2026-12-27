@@ -47,8 +47,9 @@ impl build::Genome for Fasta<'_> {
 /// Otherwise every VRS identifier would name a sequence the calls were not
 /// made on. A slice of GRCh38 (the CI fixture's) passes: a finding on a
 /// chromosome it lacks is left out, and its gene is marked partial with that
-/// reason.
-pub fn check_build(fasta: &mut Indexed, p: &panels::Panels) -> Result<(), String> {
+/// reason. Returns the chromosomes checked: the only ones an identifier may
+/// name ([`panels::Panels::keep_sequences`]).
+pub fn check_build(fasta: &mut Indexed, p: &panels::Panels) -> Result<Vec<String>, String> {
     let found: Vec<(String, u64)> = fasta
         .names()
         .iter()
@@ -80,7 +81,7 @@ pub fn check_build(fasta: &mut Indexed, p: &panels::Panels) -> Result<(), String
             ));
         }
     }
-    Ok(())
+    Ok(found.into_iter().map(|(chrom, _)| chrom).collect())
 }
 
 /// The `assets/` folder of the checkout the binary sits in, as `og summary
@@ -142,10 +143,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 fn run(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, String> {
-    let p = panels::Panels::load(&a.assets)?;
+    let mut p = panels::Panels::load(&a.assets)?;
     let mut fasta =
         Indexed::open(&a.reference).map_err(|e| format!("{}: {e}", a.reference.display()))?;
-    check_build(&mut fasta, &p)?;
+    let checked = check_build(&mut fasta, &p)?;
+    // A copy number is stated from its position alone, with no base read, so
+    // the identifiers of a chromosome nobody checked must not be at hand.
+    p.keep_sequences(&checked);
     let built = build::build_from(&a.sample, &a.dir, &a.source, &p, &mut Fasta(&mut fasta))?;
     for w in &built.warnings {
         let _ = writeln!(err, "og facts: {w}");

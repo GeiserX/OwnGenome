@@ -150,6 +150,12 @@ fn span(row: &HashMap<String, String>, path: &Path) -> Result<Span, String> {
 }
 
 impl Panels {
+    /// Keeps the refget identifiers of CHROMS only: those the reference
+    /// showed to be GRCh38's. A finding on any other chromosome is left out.
+    pub fn keep_sequences(&mut self, chroms: &[String]) {
+        self.refget.retain(|c, _| chroms.contains(c));
+    }
+
     /// Reads the lists from the assets folder.
     pub fn load(assets: &Path) -> Result<Panels, String> {
         let oh = assets.join("ownhealth");
