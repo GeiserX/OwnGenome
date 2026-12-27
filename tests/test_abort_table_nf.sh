@@ -13,6 +13,8 @@
 #            in a resumed run by default: each publishDir line must set it
 #   unknown  Nextflow has no session to ask     -> a table, all unfinished
 #
+# Beside the table, process_input.tsv says what each sample started from.
+#
 # Needs nextflow, no Docker. Without it the test says SKIP; nextflow.yml runs it
 # with ABORT_TABLE_REQUIRE=1, where that is a failure.
 #
@@ -56,8 +58,10 @@ workflow {
     }
     def run_info = workflow
     def status_file = file("\${workflow.launchDir}/process_status.tsv")
+    def samplesheet_rows = [[sample: 'A', fastq_1: 'x'], [sample: 'B', bam: 'x', vcf: 'x'], [sample: 'C', cram: 'x'], [sample: 'D', vcf: 'x']]
+$(sed -n '/^    def input_file  = /,/^    }/p' "${REPO}/main.nf")
     run_info.onComplete {
-$(sed -n "/^ *status_file\.text = /,/}\.join('')/p" "${REPO}/main.nf")
+$(sed -n "/^ *status_file\.text = /,/^ *input_file\.text = /p" "${REPO}/main.nf")
     }
 }
 EOF
@@ -88,6 +92,10 @@ rc() { [ "$(cat "${WORK}/$1/rc")" -eq "$2" ]; }
 aborted() { grep -q ' - Session aborted -- Cause: ' "${WORK}/$1/.nextflow.log"; }
 not_aborted() { ! aborted "$1"; }
 row() { [ "$(awk -F'\t' '$1 == "DONE" {print $2, $3, $4, $5, $6}' "${WORK}/$1/process_status.tsv")" = "$2" ]; }
+inputs() {  # after the table, or og takes it for an earlier run's
+  [ "$(tr '\t\n' ' ,' < "${WORK}/$1/process_input.tsv")" = "sample input,A fastq,B bam,C cram,D vcf," ] &&
+    [ ! "${WORK}/$1/process_status.tsv" -nt "${WORK}/$1/process_input.tsv" ]
+}
 whole() { [ "$(wc -c < "${WORK}/$1/out/result")" -eq 300000000 ]; }
 
 none=$(grep -rn 'publishDir *[{"]' "${REPO}/modules" --include '*.nf' | grep -v 'overwrite: ') || none=""
@@ -98,6 +106,7 @@ run good good
 run killed killed & run outside outside & wait
 check good "exit 0" rc good 0
 check good "the task succeeded" row good "1 0 0 0 0"
+check good "each sample has the input it started from" inputs good
 check killed "exit 1" rc killed 1
 check killed "the task was tried twice" grep -q 'Re-submitted process > OTHER' "${WORK}/killed/log"
 check killed "Nextflow does not abort" not_aborted killed
@@ -106,6 +115,7 @@ check killed "its result is whole" whole killed
 check outside "exit 1" rc outside 1
 check outside "Nextflow aborts" aborted outside
 check outside "the task that succeeded counts as unfinished" row outside "0 0 0 0 1"
+check outside "each sample has the input it started from" inputs outside
 run outside good -resume & SCRIPT=unknown.nf run unknown good & wait
 check outside "the next run ends well" rc outside 0
 check outside "it takes the task from the cache" row outside "0 1 0 0 0"
