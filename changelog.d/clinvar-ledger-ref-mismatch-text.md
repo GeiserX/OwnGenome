@@ -1,0 +1,1 @@
+- The ClinVar screen page now says in its `_clinvar_ledger.tsv` table that a `ref_mismatch` record can still match a ClinVar allele with the same wrong REF. The table said that such a record can match no allele.
