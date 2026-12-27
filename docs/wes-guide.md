@@ -15,7 +15,7 @@ Whole exome sequencing targets the **exons** of your genome -- the ~22,000 prote
 | **BAM size** | 80-120 GB | 5-15 GB |
 | **Variants called** | ~4-5 million | ~30,000-50,000 |
 | **Mean depth (on-target)** | 30X | 100-150X |
-| **Cost** | $200-1,000 | $100-500 |
+| **Cost** | €330-2,000, by lab ([prices](vendor-guide.md#30x-wgs-lab-comparison)) | $100-500 |
 | **Detects coding SNPs/indels** | Yes | Yes (higher depth) |
 | **Detects intronic/intergenic variants** | Yes | No |
 | **Detects structural variants** | Yes (large SVs) | Limited |
@@ -324,7 +324,7 @@ If you are choosing between the two:
 
 | Factor | WES Advantage | WGS Advantage |
 |---|---|---|
-| **Cost** | Cheaper ($100-500) | More comprehensive ($200-1,000) |
+| **Cost** | Cheaper ($100-500) | More comprehensive (€330-2,000) |
 | **Storage** | Smaller files (5-15 GB BAM) | Much larger (80-120 GB BAM) |
 | **Coding variant detection** | Higher per-base depth in exons | More even coverage; finds some coding variants an exome misses |
 | **Non-coding variants** | None | Full coverage |
