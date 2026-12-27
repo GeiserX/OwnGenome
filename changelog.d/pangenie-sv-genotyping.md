@@ -1,0 +1,2 @@
+- Optional step 04d genotypes the structural variants of the HPRC pangenome with PanGenie, and finds many of the insertions that Manta and Delly miss (`scripts/04d-pangenie.sh`, `docs/04d-pangenie.md`). It needs a 2.9 GB panel that setup does not download, and no other step reads its result yet.
+  - `og sv pangenie-biallelic` writes PanGenie's multi-allelic genotypes as one record per variant.

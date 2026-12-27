@@ -91,6 +91,7 @@ input	MOCHA_DATA	-	-	another panel for step 51
 input	LOCITYPER_DATA	-	-	another database for step 53
 input	LOCITYPER_BG_REGION	-	-	another background region for step 53
 input	long-read	-	-	scripts 02b, 03e and 04c read ONT or PacBio HiFi reads: run them by hand on long-read data
+input	pangenie	-	-	script 04d needs a 2.9 GB pangenome panel downloaded by hand (docs/04d-pangenie.md): run it by hand
 input	--pedigree	-	-	the family file of the Nextflow path (FAMILIES on run-all.sh)
 input	--exomiser_family	-	-	step 48 ranks on the family's joint call, with the members' status; only the user knows who is affected
 input	--medications	-	-	the drugs taken, for step 27's phenoconversion
@@ -153,6 +154,7 @@ image	OCTOPUS_IMAGE	EXTRA_CALLERS	-	script 03d
 image	CLAIR3_IMAGE	long-read	-	script 03e
 image	TIDDIT_IMAGE	TIDDIT	-	script 04a
 image	SNIFFLES_IMAGE	long-read	-	script 04c
+image	PANGENIE_IMAGE	pangenie	-	script 04d
 image	HAPPY_IMAGE	BENCHMARK	-	benchmark-variants.sh
 image	YLEAF_IMAGE	y_haplogroup	-	step 37
 image	HIPSTR_IMAGE	y_str	-	step 45

@@ -198,6 +198,7 @@ No single variant caller is universally best. The pipeline includes alternative 
 | [03c](https://github.com/GeiserX/OwnGenome/blob/main/scripts/03c-strelka2-germline.sh) | Strelka2 | DeepVariant (step 3) | `vcf_strelka2/` |
 | [03d](https://github.com/GeiserX/OwnGenome/blob/main/scripts/03d-octopus.sh) | Octopus | DeepVariant (step 3) | `vcf_octopus/` |
 | [04b](https://github.com/GeiserX/OwnGenome/blob/main/scripts/04b-gridss.sh) | GRIDSS | Manta (step 4) | `sv_gridss/` |
+| [04d](https://github.com/GeiserX/OwnGenome/blob/main/scripts/04d-pangenie.sh) | PanGenie (opt-in) | None | `sv_pangenie/` |
 | [benchmark](https://github.com/GeiserX/OwnGenome/blob/main/scripts/benchmark-variants.sh) | bcftools isec / hap.py | — | `benchmark/` |
 
 See [docs/benchmarking.md](benchmarking.md) for how to run and interpret results, and [docs/tool-rationale.md](tool-rationale.md) for why each default was chosen.
