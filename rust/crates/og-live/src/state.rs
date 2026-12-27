@@ -870,7 +870,7 @@ impl Live {
         let inp = Inputs {
             status: status.as_ref(),
             process_status: pt.as_ref(),
-            from_vcf_alone: files::read_from_vcf_alone(&pt_path),
+            no_sample_had: files::read_no_sample_had(&pt_path),
             trace_tasks: tasks::trace_tasks(&trace_files(d, started), name, &self.tz),
             event_tasks: tasks::event_tasks(cur, name),
             events: cur,
