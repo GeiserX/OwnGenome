@@ -896,6 +896,22 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_
     assert!(note.contains(limit), "{note}");
     assert!(!note.contains(unproven), "{note}");
 
+    // An in-repeat allele with too few in-repeat reads is low confidence, and
+    // the cap of the catalog still stands.
+    for (catalog, capped) in [(PLAIN, true), (RARE, false)] {
+        let d = Dir::new("repeat-fragment-few-in-repeat");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            FMR1.replace(":0/30\n", ":0/1\n"),
+        );
+        d.put("S/expansion_hunter/S_eh_catalog.json", catalog);
+        let v = summary(&d, None);
+        let row = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+        let note = text(at(row, &["clinical_note"]));
+        assert_eq!(note.contains(limit), capped, "{note}");
+    }
+
     // Without Stranger (step 9b) the raw rows grade nothing, but carry the
     // same note on a plain catalog, and none on a RareRepeat one or none.
     let raw = FMR1.replace(";STR_STATUS=normal,pre_mutation", "")

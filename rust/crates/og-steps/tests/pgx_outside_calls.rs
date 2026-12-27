@@ -1563,6 +1563,20 @@ fn cyp2d6_summary_of(
     alleles: &str,
     cnv: &str,
 ) -> Vec<String> {
+    cyp2d6_summary_beside(tmp, genotype, records, alleles, cnv, None)
+}
+
+/// [`cyp2d6_summary_of`], with a second sample of this GT in each record.
+fn cyp2d6_summary_beside(
+    tmp: &Scratch,
+    genotype: &str,
+    records: &[(&str, &str, &str, &str)],
+    alleles: &str,
+    cnv: &str,
+    second: Option<&str>,
+) -> Vec<String> {
+    let more = second.map_or(String::new(), |gt| format!("\t{gt}:50:20,20"));
+    let name = second.map_or("", |_| "\tS2");
     let data = tmp.0.join("pypgx-data");
     fs::create_dir_all(&data).unwrap();
     fs::copy(
@@ -1574,7 +1588,7 @@ fn cyp2d6_summary_of(
     let body: String = records
         .iter()
         .map(|(pos, r, alt, gt)| {
-            format!("chr22\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD\t{gt}:50:20,20\n")
+            format!("chr22\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD\t{gt}:50:20,20{more}\n")
         })
         .collect();
     let text = format!(
@@ -1583,7 +1597,7 @@ fn cyp2d6_summary_of(
          ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
          ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
          ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
-         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{body}"
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS{name}\n{body}"
     );
     let vcf = tmp.0.join("cyp2d6.vcf.gz");
     write_indexed_vcf(&vcf, &text);
@@ -1744,6 +1758,73 @@ fn cyp2d6_is_not_verified_against_a_structural_mark_a_copy_number_change_or_two_
                 assert!(row[9].contains(why), "{name}: {row:?}");
             }
         }
+    }
+}
+
+/// A record with a second sample is not counted, so it verifies no copy
+/// number: not of a call that the first sample contradicts, and not of one
+/// that it fits.
+#[test]
+fn cyp2d6_is_not_verified_by_a_record_of_two_samples() {
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_DOSAGE_OK;
+    for (n, (gt, second, why)) in [
+        ("0/1", None, Some("GT 0/1 has 1 ALT copy")),
+        (
+            "0/1",
+            Some("0/0"),
+            Some("no genotype of exactly one sample"),
+        ),
+        (
+            "0/1",
+            Some("1/1"),
+            Some("no genotype of exactly one sample"),
+        ),
+        (
+            "1/1",
+            Some("1/1"),
+            Some("no genotype of exactly one sample"),
+        ),
+        // The control: one sample with the variant on both copies.
+        ("1/1", None, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tmp = Scratch::new(&format!("cyp2d6-two-samples-{n}"));
+        let records = [("42128945", "C", "T", gt)];
+        let row = cyp2d6_summary_beside(&tmp, "*4/*4", &records, CYP2D6_ALLELES, "Normal", second);
+        assert_eq!(
+            row[10] == VERIFIED,
+            why.is_none(),
+            "{gt} {second:?}: {row:?}"
+        );
+        assert_eq!(row[2] == "Poor Metabolizer", why.is_none(), "{row:?}");
+        assert!(row[9].contains(why.unwrap_or("PASS")), "{row:?}");
+    }
+}
+
+/// The CYP2C19 marker is read from single-sample records only: a second
+/// sample leaves it not read, never a dosage.
+#[test]
+fn cyp2c19_marker_of_two_samples_is_no_dosage() {
+    use og_steps::pypgx_summary::{Cyp2c19Marker, cyp2c19_vcf_marker};
+    let tmp = Scratch::new("cyp2c19-two-samples");
+    for (n, (name, second, want)) in [
+        ("", "", Cyp2c19Marker::Dosage(1)),
+        ("\tS2", "\t0/1:50", Cyp2c19Marker::NotRead),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let vcf = tmp.0.join(format!("{n}.vcf.gz"));
+        let text = format!(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr10,length=133797422>\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS{name}\n\
+             chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ\t0/1:50{second}\n"
+        );
+        write_indexed_vcf(&vcf, &text);
+        let got = cyp2c19_vcf_marker(&vcf.display().to_string(), 20).unwrap();
+        assert_eq!(got, want, "{name:?}");
     }
 }
 

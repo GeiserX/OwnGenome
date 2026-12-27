@@ -632,8 +632,11 @@ fn visit_entries_of(data: &Value, gene: &str, mut visit: impl FnMut(&Value)) {
     }
     if let Some(Value::Array(results)) = field(data, "geneResults") {
         for entry in results.iter().filter(|g| matches!(g, Value::Object(_))) {
-            if two_gene_names(entry).is_some() {
-                visit(&Value::Null);
+            if let Some(names) = two_gene_names(entry) {
+                // It is an entry of the genes it names, and of no other.
+                if names.iter().any(|name| canonical_gene(name) == gene) {
+                    visit(&Value::Null);
+                }
             } else if result_gene_name(entry) == gene {
                 visit(entry);
             }
@@ -1946,6 +1949,17 @@ mod tests {
         // A listed entry with a partial call corroborates nothing.
         let partial = listed.replace("G/A", "A/.");
         assert!(!cyp2c19_core_matches(&loads(&partial).unwrap(), 1));
+        // A result that names two other genes says nothing of CYP2C19. One
+        // that names CYP2C19 and another gene is no result of either.
+        let beside = |symbol: &str, gene: &str| {
+            let results =
+                format!(r#""geneResults": [{{"geneSymbol": "{symbol}", "gene": "{gene}"}}]}}"#);
+            let report = format!("{}, {results}", &listed[..listed.len() - 1]);
+            cyp2c19_core_matches(&loads(&report).unwrap(), 1)
+        };
+        assert!(beside("TPMT", "NUDT15"));
+        assert!(!beside("CYP2C19", "NUDT15"));
+        assert!(!beside("TPMT", " cyp2c19 "));
         // Control: another gene's entry is not CYP2C19's.
         let other = listed.replace("CYP2C19", "CYP2C9");
         assert!(!cyp2c19_core_matches(&loads(&other).unwrap(), 1));

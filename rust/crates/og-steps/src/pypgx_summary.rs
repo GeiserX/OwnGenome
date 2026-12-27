@@ -250,6 +250,10 @@ fn cyp2d6_dosage_gap(
                 variant_name(v),
                 if copies == 1 { "y" } else { "ies" }
             )),
+            Some(AltSeen::One(gt, None)) if gt.is_empty() => conflicts.push(format!(
+                "{} has no genotype of exactly one sample, the call needs {want}",
+                variant_name(v)
+            )),
             Some(AltSeen::One(gt, None)) => conflicts.push(format!(
                 "{} GT {gt} gives no ALT copy number, the call needs {want}",
                 variant_name(v)
@@ -272,7 +276,8 @@ fn cyp2d6_dosage_gap(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AltSeen {
     /// One record lists the ALT: its GT, and the ALT copies that GT gives
-    /// (`None` for a GT that is not two called alleles).
+    /// (`None` for a GT that is not two called alleles). The GT is empty
+    /// when the record has none, or does not have exactly one sample.
     One(String, Option<usize>),
     /// This many records list the ALT. Each is its own count, so none of
     /// them is the count, whichever comes first.
@@ -996,6 +1001,8 @@ impl Vcf {
 
     /// A clinical marker lookup checks single-sample records. CYP2C19
     /// reads every record with the requested REF and ALT at a split site.
+    /// There, a record without exactly one sample is kept with no genotype,
+    /// so it verifies nothing and is not mistaken for a missing record.
     fn observations(
         &mut self,
         v: &str,
@@ -1038,12 +1045,15 @@ impl Vcf {
             {
                 return Ok(Vec::new());
             }
-            if search == ObservationSearch::AllMatching && f.len() != 10 {
-                continue;
-            }
+            let read_sample = search != ObservationSearch::AllMatching || f.len() == 10;
             let filter = if f[6].is_empty() { "." } else { f[6] };
             let format_index = |key: &str| f.get(8)?.split(':').position(|k| k == key);
-            let sample = |key: &str| f.get(9)?.split(':').nth(format_index(key)?);
+            let sample = |key: &str| {
+                f.get(9)
+                    .filter(|_| read_sample)?
+                    .split(':')
+                    .nth(format_index(key)?)
+            };
             let sample_filter = sample("FT").filter(|f| !matches!(*f, "" | "." | "PASS"));
             let n_alts = f[4].split(',').count();
             if require_called_alt
