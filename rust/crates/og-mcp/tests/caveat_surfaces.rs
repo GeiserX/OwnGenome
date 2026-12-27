@@ -29,6 +29,8 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
+type Observations = BTreeMap<(Surface, Presentation), SurfaceObservation>;
+
 struct SynthGenome;
 
 impl Genome for SynthGenome {
@@ -75,8 +77,8 @@ fn make_summary_json(construct: bool, with_trans_pair: bool) -> String {
         let v2 = format!("chr7:117300100 {r2}>{a2}");
         format!(
             r#","carrier":{{"state":"ok","title":"Carrier list","step":"24","data":{{"carriers":[
-                {{"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR","variant":"{v1}","genotype":"het","significance":"Pathogenic","stars":3,"assessment":"Both copies of the gene carry a pathogenic or likely pathogenic variant (trans).","assessment_variants":["{v1}","{v2}"]}},
-                {{"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR","variant":"{v2}","genotype":"het","significance":"Pathogenic","stars":3,"assessment":"Both copies of the gene carry a pathogenic or likely pathogenic variant (trans).","assessment_variants":["{v1}","{v2}"]}}
+                {{"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR","variant":"{v1}","genotype":"het","significance":"Pathogenic","stars":3,"assessment":"Both copies of the gene carry a pathogenic or likely pathogenic variant (trans).","assessment_variants":["{v1}","{v2}"],"clinical_assessment":{{"version":8,"outcome":"trans","witness":["{v1}","{v2}"]}}}},
+                {{"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR","variant":"{v2}","genotype":"het","significance":"Pathogenic","stars":3,"assessment":"Both copies of the gene carry a pathogenic or likely pathogenic variant (trans).","assessment_variants":["{v1}","{v2}"],"clinical_assessment":{{"version":8,"outcome":"trans","witness":["{v1}","{v2}"]}}}}
             ],"hom_or_hemizygous":[],"uncertain":[],"set_aside":[]}}}}"#
         )
     } else {
@@ -146,6 +148,21 @@ fn make_summary_json(construct: bool, with_trans_pair: bool) -> String {
   }}
 }}"#
     )
+}
+
+/// The same summary after the read check flagged the ClinVar hits. The CPSR
+/// row keeps its clear check.
+fn flagged(summary: &str) -> String {
+    let clear = r#""check":"clear","note":"","alt_reads":18,"alt_clipped":0"#;
+    let out = summary.replace(
+        clear,
+        &format!(
+            r#""check":"flagged","note":"{}","alt_reads":18,"alt_clipped":9"#,
+            og_caveat::CDNA_FLAG_DEFAULT
+        ),
+    );
+    assert_ne!(out, summary, "the summary has no clear read check to flag");
+    out
 }
 
 fn run_mcp_findings(name: &str, summary_str: &str) -> SerdeValue {
@@ -246,7 +263,9 @@ fn collect_chart_clinvar_caveats(summary: &Summary) -> String {
     out.join("\n")
 }
 
-fn collect_facts_limitations(doc: &PyValue) -> String {
+/// The limitations of the facts of `alleles` variants: one for a hit, two for
+/// a trans pair.
+fn collect_facts_limitations(doc: &PyValue, alleles: usize) -> String {
     let PyValue::Object(root) = doc else {
         return String::new();
     };
@@ -256,6 +275,7 @@ fn collect_facts_limitations(doc: &PyValue) -> String {
     let mut out = Vec::new();
     for f in facts {
         if let PyValue::Object(obj) = f
+            && matches!(obj.get("variants"), Some(PyValue::Array(v)) if v.len() == alleles)
             && let Some(PyValue::Array(limits)) = obj.get("limitations")
         {
             for l in limits {
@@ -279,9 +299,9 @@ fn collect_live_finding_caveats(summary_str: &str, card_id: &str) -> String {
         .join("\n")
 }
 
-/// Verify `assets/live/person.js`'s `findingLine` wires `caveatNote(f.caveat, ...)`
-/// and collect the exact `f.caveat` array emitted by `og_live::results::build`
-/// that `findingLine` renders for ClinVar findings.
+/// Verify that `findingLine` in `assets/live/person.js` draws the finding's own
+/// caveats, and collect those that `og_live::results::build` gives it. The
+/// browser test `rv_live_finding_line_caveats` reads the drawn page.
 fn collect_live_finding_line_js_caveats(summary_str: &str, card_id: &str) -> String {
     let js = std::fs::read_to_string(repo().join("assets/live/person.js")).unwrap();
     let fn_start = js
@@ -291,7 +311,7 @@ fn collect_live_finding_line_js_caveats(summary_str: &str, card_id: &str) -> Str
         .find("return li;")
         .expect("findingLine returns li");
     let body = &js[fn_start..fn_start + fn_end];
-    if !body.contains("caveatNote(f.caveat") {
+    if !body.contains("caveatNote(f.finding_caveats") {
         return String::new();
     }
     let root = pyjson::loads(summary_str).unwrap();
@@ -306,7 +326,7 @@ fn collect_live_finding_line_js_caveats(summary_str: &str, card_id: &str) -> Str
     for f in findings {
         if let PyValue::Object(fo) = f
             && matches!(fo.get("card"), Some(PyValue::Str(c)) if c == card_id)
-            && let Some(PyValue::Array(cavs)) = fo.get("caveat")
+            && let Some(PyValue::Array(cavs)) = fo.get("finding_caveats")
         {
             for c in cavs {
                 if let PyValue::Str(s) = c {
@@ -459,6 +479,110 @@ fn collect_mcp_caveats(structured: &SerdeValue, section: &str) -> String {
     out.join("\n")
 }
 
+/// What every surface says of a ClinVar hit: of the hit and its pair with
+/// another one, beside the same results with no construct site.
+fn clinvar_hit_observations(
+    tag: &str,
+    [target_str, control_str, pair_target_str, pair_control_str]: [&str; 4],
+    [mcp_target, mcp_control]: [&SerdeValue; 2],
+) -> Observations {
+    let target_sum = Summary::parse(target_str).unwrap();
+    let control_sum = Summary::parse(control_str).unwrap();
+    let mut obs = BTreeMap::new();
+    obs.insert(
+        (Surface::OgRender, Presentation::ClinvarText),
+        SurfaceObservation {
+            target_text: render_clinvar::text(&target_sum).unwrap().join("\n"),
+            control_text: Some(render_clinvar::text(&control_sum).unwrap().join("\n")),
+        },
+    );
+    obs.insert(
+        (Surface::OgRender, Presentation::ClinvarHtml),
+        SurfaceObservation {
+            target_text: collect_html_text(&render_clinvar::html(&target_sum).unwrap()),
+            control_text: Some(collect_html_text(
+                &render_clinvar::html(&control_sum).unwrap(),
+            )),
+        },
+    );
+    obs.insert(
+        (Surface::OgRender, Presentation::GenomeChartMark),
+        SurfaceObservation {
+            target_text: collect_chart_clinvar_caveats(&target_sum),
+            control_text: Some(collect_chart_clinvar_caveats(&control_sum)),
+        },
+    );
+    obs.insert(
+        (Surface::OgLive, Presentation::FindingView),
+        SurfaceObservation {
+            target_text: collect_live_finding_caveats(target_str, "clinvar"),
+            control_text: Some(collect_live_finding_caveats(control_str, "clinvar")),
+        },
+    );
+    obs.insert(
+        (Surface::OgLive, Presentation::FindingLineJs),
+        SurfaceObservation {
+            target_text: collect_live_finding_line_js_caveats(target_str, "clinvar"),
+            control_text: Some(collect_live_finding_line_js_caveats(control_str, "clinvar")),
+        },
+    );
+    obs.insert(
+        (Surface::OgLive, Presentation::ClinvarTable),
+        SurfaceObservation {
+            target_text: collect_live_card_lines(target_str, "clinvar"),
+            control_text: Some(collect_live_card_lines(control_str, "clinvar")),
+        },
+    );
+    obs.insert(
+        (Surface::OgBam, Presentation::CdnaStdout),
+        SurfaceObservation {
+            target_text: collect_bam_cdna_stdout(&format!("{tag}-target"), true),
+            control_text: Some(collect_bam_cdna_stdout(&format!("{tag}-control"), false)),
+        },
+    );
+    obs.insert(
+        (Surface::OgLookup, Presentation::ClinvarSummary),
+        SurfaceObservation {
+            target_text: collect_lookup_summary_lines(target_str, "CFTR"),
+            control_text: Some(collect_lookup_summary_lines(control_str, "CFTR")),
+        },
+    );
+    obs.insert(
+        (Surface::OgFacts, Presentation::ClinvarFact),
+        SurfaceObservation {
+            target_text: collect_facts_limitations(
+                &run_facts(&format!("{tag}-single"), target_str),
+                1,
+            ),
+            control_text: Some(collect_facts_limitations(
+                &run_facts(&format!("{tag}-control"), control_str),
+                1,
+            )),
+        },
+    );
+    obs.insert(
+        (Surface::OgFacts, Presentation::TransPairFact),
+        SurfaceObservation {
+            target_text: collect_facts_limitations(
+                &run_facts(&format!("{tag}-pair"), pair_target_str),
+                2,
+            ),
+            control_text: Some(collect_facts_limitations(
+                &run_facts(&format!("{tag}-pair-control"), pair_control_str),
+                2,
+            )),
+        },
+    );
+    obs.insert(
+        (Surface::OgMcp, Presentation::FindingItem),
+        SurfaceObservation {
+            target_text: collect_mcp_caveats(mcp_target, "clinvar"),
+            control_text: Some(collect_mcp_caveats(mcp_control, "clinvar")),
+        },
+    );
+    obs
+}
+
 #[test]
 fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
     let surfaces = parse_surfaces(SURFACES_TSV).expect("assets/caveat_surfaces.tsv parses");
@@ -469,7 +593,7 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
     // Single-hit target (construct site present) and control (clean hit).
     let target_str = make_summary_json(true, false);
     let control_str = make_summary_json(false, false);
-    let target_sum = Summary::parse(&target_str).unwrap();
+    let flagged_str = flagged(&target_str);
     let control_sum = Summary::parse(&control_str).unwrap();
 
     // Trans-pair target (one allele is a construct site) and control (neither is).
@@ -501,101 +625,34 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
         mcp_target["section_caveats"]
     );
 
-    let mut observations_by_kind: BTreeMap<
-        &str,
-        BTreeMap<(Surface, Presentation), SurfaceObservation>,
-    > = BTreeMap::new();
+    let mut observations_by_kind: BTreeMap<(&str, &str), Observations> = BTreeMap::new();
 
-    let mut clinvar_hit_obs = BTreeMap::new();
-    clinvar_hit_obs.insert(
-        (Surface::OgRender, Presentation::ClinvarText),
-        SurfaceObservation {
-            target_text: render_clinvar::text(&target_sum).unwrap().join("\n"),
-            control_text: Some(render_clinvar::text(&control_sum).unwrap().join("\n")),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgRender, Presentation::ClinvarHtml),
-        SurfaceObservation {
-            target_text: collect_html_text(&render_clinvar::html(&target_sum).unwrap()),
-            control_text: Some(collect_html_text(
-                &render_clinvar::html(&control_sum).unwrap(),
-            )),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgRender, Presentation::GenomeChartMark),
-        SurfaceObservation {
-            target_text: collect_chart_clinvar_caveats(&target_sum),
-            control_text: Some(collect_chart_clinvar_caveats(&control_sum)),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgLive, Presentation::FindingView),
-        SurfaceObservation {
-            target_text: collect_live_finding_caveats(&target_str, "clinvar"),
-            control_text: Some(collect_live_finding_caveats(&control_str, "clinvar")),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgLive, Presentation::FindingLineJs),
-        SurfaceObservation {
-            target_text: collect_live_finding_line_js_caveats(&target_str, "clinvar"),
-            control_text: Some(collect_live_finding_line_js_caveats(
+    observations_by_kind.insert(
+        ("clinvar.hit", "construct_site"),
+        clinvar_hit_observations(
+            "clear",
+            [
+                &target_str,
                 &control_str,
-                "clinvar",
-            )),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgLive, Presentation::ClinvarTable),
-        SurfaceObservation {
-            target_text: collect_live_card_lines(&target_str, "clinvar"),
-            control_text: Some(collect_live_card_lines(&control_str, "clinvar")),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgBam, Presentation::CdnaStdout),
-        SurfaceObservation {
-            target_text: collect_bam_cdna_stdout("target", true),
-            control_text: Some(collect_bam_cdna_stdout("control", false)),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgLookup, Presentation::ClinvarSummary),
-        SurfaceObservation {
-            target_text: collect_lookup_summary_lines(&target_str, "CFTR"),
-            control_text: Some(collect_lookup_summary_lines(&control_str, "CFTR")),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgFacts, Presentation::ClinvarFact),
-        SurfaceObservation {
-            target_text: collect_facts_limitations(&run_facts("single-target", &target_str)),
-            control_text: Some(collect_facts_limitations(&run_facts(
-                "single-control",
-                &control_str,
-            ))),
-        },
-    );
-    clinvar_hit_obs.insert(
-        (Surface::OgFacts, Presentation::TransPairFact),
-        SurfaceObservation {
-            target_text: collect_facts_limitations(&run_facts("pair-target", &pair_target_str)),
-            control_text: Some(collect_facts_limitations(&run_facts(
-                "pair-control",
+                &pair_target_str,
                 &pair_control_str,
-            ))),
-        },
+            ],
+            [&mcp_target, &mcp_control],
+        ),
     );
-    clinvar_hit_obs.insert(
-        (Surface::OgMcp, Presentation::FindingItem),
-        SurfaceObservation {
-            target_text: collect_mcp_caveats(&mcp_target, "clinvar"),
-            control_text: Some(collect_mcp_caveats(&mcp_control, "clinvar")),
-        },
+    observations_by_kind.insert(
+        ("clinvar.hit", "construct_site_flagged"),
+        clinvar_hit_observations(
+            "flagged",
+            [
+                &flagged_str,
+                &control_str,
+                &flagged(&pair_target_str),
+                &pair_control_str,
+            ],
+            [&run_mcp_findings("flagged", &flagged_str), &mcp_control],
+        ),
     );
-    observations_by_kind.insert("clinvar.hit", clinvar_hit_obs);
 
     let mut clinvar_sec_obs = BTreeMap::new();
     clinvar_sec_obs.insert(
@@ -626,7 +683,7 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
             control_text: None,
         },
     );
-    observations_by_kind.insert("clinvar.section", clinvar_sec_obs);
+    observations_by_kind.insert(("clinvar.section", "clinvar_ran"), clinvar_sec_obs);
 
     let mut cpsr_sec_obs = BTreeMap::new();
     cpsr_sec_obs.insert(
@@ -657,36 +714,82 @@ fn every_active_caveat_reaches_every_required_surface_non_vacuously() {
             control_text: None,
         },
     );
-    observations_by_kind.insert("cpsr.section", cpsr_sec_obs);
+    observations_by_kind.insert(("cpsr.section", "cpsr_ran"), cpsr_sec_obs);
 
     // Non-vacuous loop over EVERY active kind and EVERY active caveat listed in
     // `tests/caveat-active.tsv`: nothing listed as active can go unchecked.
-    let mut checked_caveats = 0usize;
+    // Every state that `assets/caveat_surfaces.tsv` names for the kind counts.
+    let mut checked = BTreeSet::new();
     for ak in &active {
-        let obs = observations_by_kind
-            .get(ak.kind.as_str())
-            .unwrap_or_else(|| {
-                panic!(
-                    "no conformance harness driver for active kind '{}'",
-                    ak.kind
-                )
-            });
-        for caveat_id in &ak.caveats {
-            let expected = caveat_text(caveat_id)
-                .unwrap_or_else(|| panic!("active caveat '{caveat_id}' missing from registry"));
-            check_surface_obligations(&surfaces, &ak.kind, expected, obs).unwrap_or_else(|errs| {
-                panic!(
-                    "conformance failure for active caveat '{caveat_id}' on kind '{}': {errs:?}",
-                    ak.kind
-                )
-            });
-            checked_caveats += 1;
+        let states: BTreeSet<&str> = surfaces
+            .iter()
+            .filter(|row| row.kind == ak.kind)
+            .map(|row| row.state.as_str())
+            .collect();
+        for state in states {
+            let obs = observations_by_kind
+                .get(&(ak.kind.as_str(), state))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no conformance harness driver for active kind '{}' in state '{state}'",
+                        ak.kind
+                    )
+                });
+            for caveat_id in &ak.caveats {
+                let expected = if state.ends_with("_flagged") {
+                    og_caveat::text_flagged(caveat_id)
+                } else {
+                    caveat_text(caveat_id)
+                }
+                .unwrap_or_else(|| {
+                    panic!("no text of active caveat '{caveat_id}' for state '{state}'")
+                });
+                check_surface_obligations(&surfaces, &ak.kind, state, expected, obs)
+                    .unwrap_or_else(|errs| {
+                        panic!(
+                            "conformance failure for active caveat '{caveat_id}' on kind '{}' in state '{state}': {errs:?}",
+                            ak.kind
+                        )
+                    });
+                checked.insert((caveat_id.as_str(), state));
+            }
         }
     }
     assert_eq!(
-        checked_caveats,
-        active.iter().map(|a| a.caveats.len()).sum::<usize>()
+        checked,
+        BTreeSet::from([
+            ("clinvar.construct_site", "construct_site"),
+            ("clinvar.construct_site", "construct_site_flagged"),
+            ("clinvar.freq", "clinvar_ran"),
+            ("clinvar.small_variant_scope", "clinvar_ran"),
+            ("cpsr.scope", "cpsr_ran"),
+        ])
     );
+
+    // What a flagged hit says of itself never tells the reader not to doubt
+    // the call. The reports print that line once, for the section.
+    let flagged_obs = &observations_by_kind[&("clinvar.hit", "construct_site_flagged")];
+    for ((surface, presentation), obs) in flagged_obs {
+        let section_line = matches!(
+            presentation,
+            Presentation::ClinvarText | Presentation::ClinvarHtml | Presentation::CdnaStdout
+        );
+        assert_eq!(
+            obs.target_text.contains("not doubt the call"),
+            section_line,
+            "{}:{}: {}",
+            surface.as_str(),
+            presentation.as_str(),
+            obs.target_text
+        );
+    }
+
+    // A finding in the page's short list shows its own caveats, and the card
+    // of its section shows the section's.
+    let line = collect_live_finding_line_js_caveats(&target_str, "clinvar");
+    assert_eq!(line, og_caveat::CONSTRUCT_CAVEAT);
+    let card = collect_live_card_caveats(&target_str, "clinvar");
+    assert!(card.contains(og_caveat::CLINVAR_FREQ_NOTE), "{card}");
 }
 
 #[test]

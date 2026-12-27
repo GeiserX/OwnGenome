@@ -309,6 +309,35 @@ pub fn check_registry_and_surfaces(
         }
     }
 
+    // A caveat with a second text for a flagged hit: each presentation of the
+    // first text says whether it shows the second.
+    for ak in active {
+        if !ak
+            .caveats
+            .iter()
+            .filter_map(|id| by_id.get(id.as_str()))
+            .any(|entry| entry.text_flagged.is_some())
+        {
+            continue;
+        }
+        for row in surfaces
+            .iter()
+            .filter(|r| r.kind == ak.kind && !r.state.ends_with("_flagged"))
+        {
+            let state = format!("{}_flagged", row.state);
+            if !surfaces.iter().any(|r| {
+                r.kind == row.kind && r.presentation == row.presentation && r.state == state
+            }) {
+                errors.push(format!(
+                    "no '{state}' row for '{}:{}:{}'",
+                    row.kind,
+                    row.surface.as_str(),
+                    row.presentation.as_str()
+                ));
+            }
+        }
+    }
+
     for row in surfaces {
         if active_kinds.contains(row.kind.as_str()) {
             for parent in &row.inherits {
@@ -343,16 +372,25 @@ pub fn check_registry_and_surfaces(
     }
 }
 
-/// Verify that every required `(kind, surface, presentation)` cell contains the
+/// Verify that every `(kind, surface, presentation)` cell of `state` contains the
 /// expected caveat text in its target output and omits it in its control output.
+/// A `shows=no` cell must omit it in its target output too.
 pub fn check_surface_obligations(
     surfaces: &[SurfaceRow],
     kind: &str,
+    state: &str,
     expected_text: &str,
     observed: &BTreeMap<(Surface, Presentation), SurfaceObservation>,
 ) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
-    for row in surfaces.iter().filter(|r| r.kind == kind && r.shows) {
+    let rows: Vec<_> = surfaces
+        .iter()
+        .filter(|r| r.kind == kind && r.state == state)
+        .collect();
+    if !rows.iter().any(|r| r.shows) {
+        errors.push(format!("no shows=yes row for {kind} in state {state}"));
+    }
+    for row in rows {
         let key = (row.surface, row.presentation);
         let Some(obs) = observed.get(&key) else {
             errors.push(format!(
@@ -362,6 +400,16 @@ pub fn check_surface_obligations(
             ));
             continue;
         };
+        if !row.shows {
+            if obs.target_text.contains(expected_text) {
+                errors.push(format!(
+                    "{}:{} shows the caveat of {kind} in state {state}, and its row says no",
+                    row.surface.as_str(),
+                    row.presentation.as_str()
+                ));
+            }
+            continue;
+        }
         if !obs.target_text.contains(expected_text) {
             errors.push(format!(
                 "dropped caveat on {}:{} for {kind}: expected text missing",
@@ -1076,7 +1124,7 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
         let mut ok = BTreeMap::new();
         for row in surfaces
             .iter()
-            .filter(|r| r.kind == "clinvar.hit" && r.shows)
+            .filter(|r| r.kind == "clinvar.hit" && r.state == "construct_site" && r.shows)
         {
             ok.insert(
                 (row.surface, row.presentation),
@@ -1086,9 +1134,40 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
                 },
             );
         }
+        let check = |observed: &BTreeMap<_, _>| {
+            check_surface_obligations(
+                &surfaces,
+                "clinvar.hit",
+                "construct_site",
+                crate::CONSTRUCT_CAVEAT,
+                observed,
+            )
+        };
+        assert!(check(&ok).is_ok());
+        // A state with no row checks nothing, so it fails.
         assert!(
-            check_surface_obligations(&surfaces, "clinvar.hit", crate::CONSTRUCT_CAVEAT, &ok)
-                .is_ok()
+            check_surface_obligations(
+                &surfaces,
+                "clinvar.hit",
+                "no_such_state",
+                crate::CONSTRUCT_CAVEAT,
+                &ok
+            )
+            .is_err()
+        );
+        // The cells that show the first text say no to the second.
+        let err = check_surface_obligations(
+            &surfaces,
+            "clinvar.hit",
+            "construct_site_flagged",
+            crate::CONSTRUCT_CAVEAT,
+            &ok,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.iter().filter(|e| e.contains("its row says no")).count(),
+            4,
+            "{err:?}"
         );
 
         // Red control 1: drop caveat on one presentation.
@@ -1097,9 +1176,7 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
             .get_mut(&(Surface::OgFacts, Presentation::ClinvarFact))
             .unwrap()
             .target_text = "no caveat here".to_owned();
-        let err =
-            check_surface_obligations(&surfaces, "clinvar.hit", crate::CONSTRUCT_CAVEAT, &dropped)
-                .unwrap_err();
+        let err = check(&dropped).unwrap_err();
         assert!(
             err.iter().any(|e| e.contains("og-facts:clinvar-fact")),
             "{err:?}"
@@ -1111,12 +1188,28 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
             .get_mut(&(Surface::OgRender, Presentation::GenomeChartMark))
             .unwrap()
             .control_text = Some(crate::CONSTRUCT_CAVEAT.to_owned());
-        let err =
-            check_surface_obligations(&surfaces, "clinvar.hit", crate::CONSTRUCT_CAVEAT, &leaked)
-                .unwrap_err();
+        let err = check(&leaked).unwrap_err();
         assert!(
             err.iter()
                 .any(|e| e.contains("og-render:genome-chart-mark")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_text_for_flagged_hits_needs_a_row_on_every_presentation() {
+        let active = parse_active("kind\tcaveats\nclinvar.hit\tclinvar.construct_site\n").unwrap();
+        let mut surfaces = parse_surfaces(crate::SURFACES_TSV).unwrap();
+        surfaces.retain(|r| r.kind == "clinvar.hit");
+        check_registry_and_surfaces(crate::registry(), &surfaces, &active, None).unwrap();
+        surfaces.retain(|r| {
+            r.presentation != Presentation::ClinvarSummary || r.state != "construct_site_flagged"
+        });
+        let err =
+            check_registry_and_surfaces(crate::registry(), &surfaces, &active, None).unwrap_err();
+        assert!(
+            err.iter()
+                .any(|e| e.contains("clinvar.hit:og-lookup:clinvar-summary")),
             "{err:?}"
         );
     }

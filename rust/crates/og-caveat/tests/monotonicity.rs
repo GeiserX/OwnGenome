@@ -7,7 +7,8 @@
 use og_caveat::conformance::{check_registry_and_surfaces, parse_active, parse_surfaces};
 use og_caveat::{
     Assay, Caveats, CdnaCheck, ClinvarHit, Context, CpsrRow, Evidence, SURFACES_TSV,
-    clinvar_hit_caveats, cpsr_row_caveats, evaluate, registry, run_caveats,
+    clinvar_chart_mark_caveats, clinvar_hit_active_caveats, clinvar_hit_caveats, cpsr_row_caveats,
+    evaluate, registry, run_caveats,
 };
 use std::path::Path;
 
@@ -81,6 +82,29 @@ fn clinvar_hit_caveats_are_monotone_across_full_evidence_lattice() {
     }
 
     let ctx = Context::default();
+    // A result never says that its reads are flagged and that its call is not
+    // to be doubted. It still says that the site is a known construct site.
+    for hit in &hits {
+        let all = [
+            clinvar_hit_caveats(hit, &ctx),
+            clinvar_hit_active_caveats(hit, &ctx),
+            clinvar_chart_mark_caveats(hit, &ctx),
+        ];
+        for caveats in &all {
+            assert_eq!(
+                caveats.contains_id("clinvar.construct_site"),
+                hit.construct_site.is_some(),
+                "{hit:?}"
+            );
+            let said = caveats.texts().join(" ");
+            let flagged = matches!(hit.cdna_check, CdnaCheck::Flagged { .. });
+            assert_eq!(
+                said.contains("not doubt the call"),
+                hit.construct_site.is_some() && !flagged,
+                "{hit:?}: {said}"
+            );
+        }
+    }
     let evaluated: Vec<_> = hits
         .iter()
         .map(|h| clinvar_hit_caveats(h, &ctx).ids())

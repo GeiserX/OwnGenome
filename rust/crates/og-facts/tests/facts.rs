@@ -4297,6 +4297,88 @@ fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
     assert_eq!(st(facts[0], &["read_check", "reason"]), "no BAM");
 }
 
+/// A hit at a known lab-construct site says so in its fact's limitations, once,
+/// in the wording for what the read check found, and a pair says it for its
+/// hits. A hit that the read check flagged joins no pair: the two hits stay two
+/// facts, each with its own text only.
+#[test]
+fn a_construct_site_caveat_reaches_each_fact_and_its_pair() {
+    use og_caveat::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_CAVEAT};
+    let sites = [5_227_100, 5_227_104];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr11:{pos} {reference}>{alternate}")
+    });
+    let clear = r#"{"check":"clear","note":"","construct":"HBB test site"}"#;
+    let flagged = r#"{"check":"flagged","note":"check the reads","construct":"HBB test site"}"#;
+    let elsewhere = r#"{"check":"clear","note":"","construct":null}"#;
+    let limits = |name: &str, checks: [&str; 2]| -> Vec<Vec<String>> {
+        let hits = sites
+            .iter()
+            .zip(checks)
+            .map(|(pos, cdna)| {
+                hit("chr11", *pos, "HBB", "het", "Pathogenic", 2, None).replacen(
+                    "\"clinvar_condition\"",
+                    &format!("\"cdna\":{cdna},\"clinvar_condition\""),
+                    1,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = keys
+            .iter()
+            .map(|key| {
+                format!(
+                    r#"{{"gene":"HBB","variant":"{key}","genotype":"het",
+                    "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    keys[0], keys[1]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let (b, _) = run(
+            name,
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let facts = fact(&b, "monogenic_pathogenic", "HBB");
+        let pair = usize::from(!checks.contains(&flagged));
+        assert_eq!(facts.len(), 2 - pair, "{name}: {facts:?}");
+        let mut out: Vec<Vec<String>> = facts
+            .iter()
+            .map(|f| {
+                assert_eq!(arr(f, "variants").len(), 1 + pair, "{name}");
+                match get(f, &["limitations"]) {
+                    Some(_) => arr(f, "limitations")
+                        .iter()
+                        .map(|l| st(l, &[]).to_owned())
+                        .collect(),
+                    None => Vec::new(),
+                }
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let (plain, doubt) = (
+        CONSTRUCT_CAVEAT.to_owned(),
+        CONSTRUCT_FLAGGED_CAVEAT.to_owned(),
+    );
+    assert_eq!(limits("site-none", [elsewhere; 2]), [Vec::<String>::new()]);
+    assert_eq!(limits("site-one", [clear, elsewhere]), [[plain.clone()]]);
+    assert_eq!(limits("site-both", [clear; 2]), [[plain.clone()]]);
+    assert_eq!(
+        limits("site-one-flagged", [flagged, clear]),
+        [[plain], [doubt.clone()]]
+    );
+    assert_eq!(
+        limits("site-both-flagged", [flagged; 2]),
+        [[doubt.clone()], [doubt]]
+    );
+}
+
 #[test]
 fn proven_gjb2_trans_keeps_equivalent_dfnb1a_names() {
     let sites = [20_189_400, 20_189_404];

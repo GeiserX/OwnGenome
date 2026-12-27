@@ -372,6 +372,54 @@ mod tests {
         }
     }
 
+    /// The shared classification gives every gene the answer that the rules
+    /// before it gave: the list's columns, then the one-copy risks.
+    #[test]
+    fn the_classification_agrees_with_the_rules_before_it_for_every_gene() {
+        let columns = |inheritance: &str, dominant: &str, gene: &str| match (inheritance, dominant)
+        {
+            ("XLD", _) | (_, "XLD") => Some(OneCopy::XDominant),
+            (_, "AD" | "SD") => Some(OneCopy::Dominant),
+            _ => ONE_COPY_RISK.contains(&gene).then_some(OneCopy::Risk),
+        };
+        let conditions = [
+            "",
+            "not provided",
+            "Demo syndrome, autosomal dominant 2",
+            "Hypophosphatasia, Semidominant",
+            "Demo syndrome, autosomal recessive",
+        ];
+        let mut seen = [0; 4];
+        for gene in KNOWN.values() {
+            let name = gene.symbol;
+            let before = match gene.listed {
+                Some((inheritance, dominant)) => columns(inheritance, dominant, name),
+                None if ONE_COPY_RISK.contains(&name) => Some(OneCopy::Risk),
+                None => Some(OneCopy::Dominant),
+            };
+            assert_eq!(one_copy(name), before, "{name}");
+            seen[before.map_or(0, |why| 1 + why as usize)] += 1;
+            assert_eq!(
+                recessive_only(name),
+                before.is_none() && gene.listed.is_some_and(|(mode, _)| mode == "AR"),
+                "{name}"
+            );
+            // Whether two hits in the gene are read as a pair.
+            for condition in conditions {
+                assert_eq!(
+                    CarrierEligibility::of_gene(name, Some(condition))
+                        .one_copy()
+                        .is_none(),
+                    before.is_none() && !super::super::clinvar::names_dominant_condition(condition),
+                    "{name}: {condition}"
+                );
+            }
+        }
+        // Each answer is there, so no arm of the comparison is empty.
+        assert!(seen.iter().sum::<usize>() > 3_000, "{seen:?}");
+        assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
+    }
+
     #[test]
     fn only_one_listed_gene_with_no_other_reading_is_recessive_only() {
         for gene in ["CFTR", " cftr", "PAH", "CFTR|"] {

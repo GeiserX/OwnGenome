@@ -19,6 +19,11 @@ pub const SURFACES_TSV: &str = include_str!("../../../../assets/caveat_surfaces.
 /// Canonical wording for a known lab-construct site (`clinvar.construct_site`).
 pub const CONSTRUCT_CAVEAT: &str = "Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.";
 
+/// The wording of `clinvar.construct_site` for a hit that the read check
+/// flagged: [`CONSTRUCT_CAVEAT`] says not to doubt the call, and here there is
+/// a reason to.
+pub const CONSTRUCT_FLAGGED_CAVEAT: &str = "This is a known lab-construct site and the read check flagged this hit, so its reads may come from cDNA or a lab construct, not from this genome. Check the reads before relying on the call.";
+
 /// Canonical default note when the cDNA read check flags a hit without a custom note.
 pub const CDNA_FLAG_DEFAULT: &str = "possible cDNA/transgene contamination: check the reads";
 
@@ -97,6 +102,8 @@ pub struct RegistryEntry {
     pub owner: Option<String>,
     pub emission: Emission,
     pub text: String,
+    /// The text for a hit that the read check flagged, when it is another one.
+    pub text_flagged: Option<String>,
 }
 
 fn split_list(raw: &str) -> Vec<String> {
@@ -131,6 +138,7 @@ pub fn parse_registry(tsv: &str) -> Result<Vec<RegistryEntry>, String> {
         "owner",
         "stdout",
         "text",
+        "text_flagged",
     ];
     let cols: Vec<&str> = header.split('\t').collect();
     if cols != expected {
@@ -142,9 +150,9 @@ pub fn parse_registry(tsv: &str) -> Result<Vec<RegistryEntry>, String> {
     let mut seen = BTreeSet::new();
     for (idx, line) in lines {
         let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() != 8 {
+        if fields.len() != 9 {
             return Err(format!(
-                "caveats.tsv line {}: expected 8 columns, got {}",
+                "caveats.tsv line {}: expected 9 columns, got {}",
                 idx + 1,
                 fields.len()
             ));
@@ -184,6 +192,11 @@ pub fn parse_registry(tsv: &str) -> Result<Vec<RegistryEntry>, String> {
         if text.is_empty() {
             return Err(format!("caveats.tsv line {}: empty text", idx + 1));
         }
+        let text_flagged = match fields[8].trim() {
+            "" => return Err(format!("caveats.tsv line {}: empty text_flagged", idx + 1)),
+            "." => None,
+            s => Some(s.to_owned()),
+        };
         out.push(RegistryEntry {
             id: id.to_owned(),
             scope,
@@ -193,6 +206,7 @@ pub fn parse_registry(tsv: &str) -> Result<Vec<RegistryEntry>, String> {
             owner,
             emission,
             text: text.to_owned(),
+            text_flagged,
         });
     }
     Ok(out)
@@ -212,6 +226,14 @@ pub fn text(id: &str) -> Option<&'static str> {
         .iter()
         .find(|entry| entry.id == id)
         .map(|entry| entry.text.as_str())
+}
+
+/// The registry text of `id` for a flagged hit, when it has one of its own.
+pub fn text_flagged(id: &str) -> Option<&'static str> {
+    registry()
+        .iter()
+        .find(|entry| entry.id == id)
+        .and_then(|entry| entry.text_flagged.as_deref())
 }
 
 /// Sequencing assay class inferred from run metadata or mosdepth coverage spans.
@@ -615,7 +637,11 @@ pub fn clinvar_hit_caveats(hit: &ClinvarHit, ctx: &Context) -> Caveats {
         out.push(Caveat {
             id: "clinvar.construct_site",
             scope: Scope::Finding,
-            text: CONSTRUCT_CAVEAT.to_owned(),
+            text: match &hit.cdna_check {
+                CdnaCheck::Flagged { .. } => CONSTRUCT_FLAGGED_CAVEAT,
+                CdnaCheck::Clear | CdnaCheck::NotChecked { .. } => CONSTRUCT_CAVEAT,
+            }
+            .to_owned(),
         });
     }
     match &hit.cdna_check {
@@ -691,21 +717,6 @@ pub fn clinvar_hit_active_caveats(hit: &ClinvarHit, ctx: &Context) -> Caveats {
     let mut out = Caveats::new();
     for c in all.iter() {
         if c.id == "clinvar.construct_site" {
-            out.push(c.clone());
-        }
-    }
-    out
-}
-
-/// Evaluate finding-level ClinVar caveats for views that surface read-check
-/// status in a dedicated field (excludes `clinvar.cdna_not_checked`, keeps
-/// construct-site, flagged cDNA, low-confidence, unphased combined, and call
-/// evidence caveats).
-pub fn clinvar_hit_finding_caveats(hit: &ClinvarHit, ctx: &Context) -> Caveats {
-    let all = clinvar_hit_caveats(hit, ctx);
-    let mut out = Caveats::new();
-    for c in all.iter() {
-        if c.id != "clinvar.cdna_not_checked" {
             out.push(c.clone());
         }
     }
@@ -806,6 +817,10 @@ mod tests {
     #[test]
     fn registry_constants_match_tsv_verbatim() {
         assert_eq!(text("clinvar.construct_site"), Some(CONSTRUCT_CAVEAT));
+        assert_eq!(
+            text_flagged("clinvar.construct_site"),
+            Some(CONSTRUCT_FLAGGED_CAVEAT)
+        );
         assert_eq!(text("clinvar.freq"), Some(CLINVAR_FREQ_NOTE));
         assert_eq!(
             text("clinvar.small_variant_scope"),

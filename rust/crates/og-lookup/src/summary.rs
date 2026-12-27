@@ -293,39 +293,35 @@ fn cdna_line(h: &Value) -> Option<String> {
     let Some(Value::Object(c)) = o.get("cdna") else {
         return None;
     };
-    if is(c.get("check"), "not_checked") {
-        return unchecked(c.get("note"));
-    }
-    let active_caveats = og_caveat::clinvar_hit_active_caveats(
-        &og_caveat::ClinvarHit::from_summary_row(h),
-        &og_caveat::Context::default(),
-    );
-    let construct_label = match c.get("construct").filter(|v| truthy(v)) {
+    let construct = match c.get("construct").filter(|v| truthy(v)) {
         Some(Value::Str(construct)) => Some(construct.as_str()),
         _ => None,
     };
-    if !is(c.get("check"), "flagged") {
-        if active_caveats.is_empty() {
-            return None;
+    let caveats = og_caveat::clinvar_hit_active_caveats(
+        &og_caveat::ClinvarHit::from_summary_row(h),
+        &og_caveat::Context::default(),
+    );
+    let mut line = if is(c.get("check"), "not_checked") {
+        unchecked(c.get("note"))?
+    } else if is(c.get("check"), "flagged") {
+        let mut line = "cDNA/transgene read check: flagged".to_owned();
+        if let Some(Value::Str(note)) = c.get("note").filter(|v| truthy(v)) {
+            line += &format!(" - {note}");
         }
-        let mut line = match construct_label {
-            Some(construct) => format!("known lab-construct site ({construct})"),
-            None => "known lab-construct site".to_owned(),
-        };
-        for cav in active_caveats.iter() {
-            line += &format!(" - {}", cav.text);
-        }
-        return Some(line);
+        line
+    } else if caveats.is_empty() {
+        return None;
+    } else {
+        String::new()
+    };
+    match construct {
+        Some(site) if line.is_empty() => line = format!("known lab-construct site ({site})"),
+        Some(site) => line += &format!(" (construct: {site})"),
+        None if line.is_empty() => line = "known lab-construct site".to_owned(),
+        None => {}
     }
-    let mut line = "cDNA/transgene read check: flagged".to_owned();
-    if let Some(Value::Str(note)) = c.get("note").filter(|v| truthy(v)) {
-        line += &format!(" - {note}");
-    }
-    if let Some(construct) = construct_label {
-        line += &format!(" (construct: {construct})");
-    }
-    for cav in active_caveats.iter() {
-        line += &format!(" - {}", cav.text);
+    for caveat in caveats.iter() {
+        line += &format!(" - {}", caveat.text);
     }
     Some(line)
 }
@@ -688,7 +684,7 @@ mod tests {
             genea(&s)[1],
             format!(
                 "    - cDNA/transgene read check: flagged (construct: a vector) - {}",
-                og_caveat::CONSTRUCT_CAVEAT
+                og_caveat::CONSTRUCT_FLAGGED_CAVEAT
             )
         );
         let clear_construct = clinvar_hit(
@@ -709,6 +705,18 @@ mod tests {
         let s = clinvar_hit(r#"{"check": "not_checked", "note": "no BAM"}"#, "");
         let line = "    - cDNA/transgene read check: not checked - no BAM";
         assert_eq!(genea(&s)[1], line);
+        // At a known construct site it says that too.
+        let s = clinvar_hit(
+            r#"{"check": "not_checked", "note": "no BAM", "construct": "a vector"}"#,
+            "",
+        );
+        assert_eq!(
+            genea(&s)[1],
+            format!(
+                "{line} (construct: a vector) - {}",
+                og_caveat::CONSTRUCT_CAVEAT
+            )
+        );
         // A row of the ACMG or carrier card, and a section without a table.
         let s: Summary = Ok(v(
             r#"{"sections": {"carrier": {"title": "Carriers", "state": "ok", "step": "06",
