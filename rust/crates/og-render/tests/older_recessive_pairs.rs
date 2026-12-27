@@ -140,3 +140,16 @@ fn an_assessed_pair_keeps_its_answer() {
         }
     }
 }
+
+/// Two hits that can pair hold each other for review. A third one that cannot,
+/// here the common allele of partial deficiency, keeps the result it has alone.
+#[test]
+fn a_third_hit_that_cannot_pair_keeps_its_result() {
+    let rows = [
+        row("BTD", "chr3:15645186 G>C", ""),
+        row("BTD", "chr3:15645190 G>C", ""),
+        row("BTD", "chr3:15645290 G>C", ""),
+    ];
+    check("the pair alone", &rows[1..], "", 0, 2, true);
+    check("a pair and a third hit", &rows, "", 1, 2, true);
+}

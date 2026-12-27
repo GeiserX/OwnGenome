@@ -7,6 +7,7 @@ use og_render::sections::{
     smn1, two_hits,
 };
 use og_summary::collect::genes::{self, OneCopy, one_copy, symbols};
+use og_summary::collect::phase::MultipleHits;
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
     if !truthy(sf) || truthy(val(sf, "unavailable")) {
@@ -926,8 +927,9 @@ fn is_x_dominant(c: &Value) -> bool {
     str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
 }
 
-/// The genes with two hits and no saved pair with its two variants.
-pub(super) fn unwitnessed_pairs(summary: &Summary) -> BTreeSet<&str> {
+/// The hits of each gene with two or more, without the pairs that have a saved
+/// assessment.
+pub(super) fn unwitnessed_pairs(summary: &Summary) -> MultipleHits<'_> {
     let car = data(summary, "carrier");
     let cards = [
         data(summary, "acmg_sf"),
@@ -944,22 +946,24 @@ pub(super) fn unwitnessed_pairs(summary: &Summary) -> BTreeSet<&str> {
             .iter()
             .flat_map(|card| rows(val(card, "clinvar_hits"))),
     ) {
-        if carrier_interpretation(row).is_some_and(|(_, witness)| witness.len() == 2) {
-            pairs.remove(str_val(val(row, "gene")));
+        if let Some((_, witness)) = carrier_interpretation(row)
+            && witness.len() == 2
+        {
+            pairs.settle(str_val(val(row, "gene")), &witness);
         }
     }
     pairs
 }
 
-/// The gene of `pairs` a heterozygous ClinVar hit is one of two hits in, when
+/// The gene in which `pairs` holds a heterozygous ClinVar hit, when
 /// the summary holds no assessment of them.
 pub(super) fn pair_gene<'a>(
     summary: &Summary,
-    pairs: &BTreeSet<&str>,
+    pairs: &MultipleHits,
     hit: &'a Value,
 ) -> Option<&'a str> {
     let gene = genes::symbol(str_val(val(hit, "gene")));
-    if str_val(val(hit, "genotype")) != "het" || !pairs.contains(gene) {
+    if str_val(val(hit, "genotype")) != "het" || !pairs.holds(gene, hit) {
         return None;
     }
     if gene == "MUTYH" {

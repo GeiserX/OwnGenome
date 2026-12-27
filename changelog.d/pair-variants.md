@@ -1,0 +1,1 @@
+- In a recessive gene with three ClinVar variants, the report and the live page now decide for each variant. A third variant that cannot be part of the pair, for example a mild allele or one that ClinVar lists for another condition, keeps the result it has alone. A variant that a saved assessment of the two others does not cover is still held for review on the live page.
