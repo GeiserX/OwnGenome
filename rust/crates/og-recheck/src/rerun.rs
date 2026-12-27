@@ -6,6 +6,7 @@
 use crate::files::append_log;
 use crate::{CLINVAR_LOCK, CLINVAR_LOCK_HANDED, Check, now_epoch, now_utc};
 use indexmap::IndexMap;
+use og_runlog::lock::{Owner, RUN_LOCK};
 use og_runlog::state::{RunFiles, RunState, Sources, State, StepState};
 use og_runlog::steps::Step;
 use pycompat::json::Value;
@@ -40,9 +41,21 @@ fn state<'s>(files: &RunFiles, sample: &str, steps: &'s [Step]) -> State<'s> {
     files.state(sample, steps, now_epoch(), &jiff::tz::TimeZone::system())
 }
 
-/// Whether a run of the sample is going on (no end record).
-pub fn running(sample: &str, sample_dir: &Path, steps: &[Step]) -> bool {
-    files(sample_dir).is_ok_and(|f| state(&f, sample, steps).run == RunState::Running)
+/// Why the sample's last run may still read and write its files, `None` when
+/// it ended or was cut off. A run without an end record goes on only when its
+/// run lock says so. Without an answer from the lock it is kept safe too, and
+/// the text says how to get out of that.
+fn busy(sample: &str, files: &RunFiles, run: RunState) -> Option<String> {
+    if run != RunState::Running {
+        return None;
+    }
+    Some(match &files.owner {
+        Owner::Unknown(why) => format!(
+            "the last run of {sample} has no end record (logs/run_status.tsv has no finished_utc), \
+             and {why}. If it has ended, start run-all.sh for {sample} again"
+        ),
+        _ => format!("a run of {sample} is going on (it holds {sample}/{RUN_LOCK})"),
+    })
 }
 
 /// The steps of which a task ran in this run (done, not taken from the
@@ -435,13 +448,10 @@ pub fn rerun(
     }
     let before = files(sample_dir)?;
     let last = state(&before, sample, steps);
-    if last.run == RunState::Running {
+    if let Some(why) = busy(sample, &before, last.run) {
         return Ok(Rerun::Refused(
             3,
-            format!(
-                "a run of {sample} is going on (logs/run_status.tsv has no finished_utc): not rerunning. \
-                 When it has ended, run this again."
-            ),
+            format!("not rerunning: {why}. When it has ended, run this again."),
         ));
     }
     let meta = before.status.map(|s| s.meta).unwrap_or_default();
@@ -496,10 +506,13 @@ pub fn rerun(
     // check says: a replay that failed can already have written the new
     // database date into the manifest, so the check finds nothing newer
     // while that step's results still come from the old one.
-    let incomplete = last
-        .steps
-        .iter()
-        .any(|s| matches!(s.state, StepState::Failed | StepState::NotFinished));
+    // One that was cut off has no result for its last steps at all.
+    let cut_off = last.run == RunState::Stopped;
+    let incomplete = cut_off
+        || last
+            .steps
+            .iter()
+            .any(|s| matches!(s.state, StepState::Failed | StepState::NotFinished));
     // Nothing installed here is newer than what the run used, and the run
     // ended with every step done: a replay would redo no step, yet
     // run-all.sh can still take hours. A newer release upstream changes
@@ -516,6 +529,9 @@ pub fn rerun(
         return Ok(Rerun::NothingToRedo(why.into()));
     }
     let started = now_utc();
+    if cut_off {
+        println!("The last run of {sample} was cut off before it ended.");
+    }
     println!("Rerunning: {cmd}");
     let _ = std::io::stdout().flush();
     append_log(log, &[[&started, "rerun-start", "", "", &cmd]])?;
@@ -600,9 +616,9 @@ pub fn launch_dir_command(dir: &Path) -> Option<String> {
     })
 }
 
-/// The samples of `genome_dir` (a folder with `logs/run_status.tsv`)
-/// whose run is going on.
-pub fn running_samples(genome_dir: &Path, steps: &[Step]) -> Vec<String> {
+/// Why a run of a sample of `genome_dir` (a folder with
+/// `logs/run_status.tsv`) may still read its files, one text per sample.
+fn busy_samples(genome_dir: &Path, steps: &[Step]) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(genome_dir) else {
         return vec![];
     };
@@ -613,9 +629,15 @@ pub fn running_samples(genome_dir: &Path, steps: &[Step]) -> Vec<String> {
     names.sort();
     names
         .into_iter()
-        .filter(|n| {
-            let d = genome_dir.join(n);
-            d.join("logs").join("run_status.tsv").is_file() && running(n, &d, steps)
+        .filter_map(|n| {
+            let d = genome_dir.join(&n);
+            if !d.join("logs").join("run_status.tsv").is_file() {
+                return None;
+            }
+            match files(&d) {
+                Ok(f) => busy(&n, &f, state(&f, &n, steps).run),
+                Err(e) => Some(format!("{n}/logs/run_status.tsv cannot be read ({e})")),
+            }
         })
         .collect()
 }
@@ -624,10 +646,9 @@ pub fn running_samples(genome_dir: &Path, steps: &[Step]) -> Vec<String> {
 /// GENOME_DIR. The ClinVar files are shared by every sample, so a run of any
 /// of them blocks the refresh: `run-all.sh` and step 06 hold the lock shared
 /// while they read the files, and wait while this holds it. A run with no
-/// lock (a bare Nextflow run, an older checkout) is caught by its
-/// `logs/run_status.tsv`. The lock is let go before `--rerun` starts
-/// `run-all.sh`, which takes it shared. Returns the exit code and, on a
-/// refusal, why.
+/// such lock (an older checkout) is caught by its `logs/run_status.tsv`. The
+/// lock is let go before `--rerun` starts `run-all.sh`, which takes it shared.
+/// Returns the exit code and, on a refusal, why.
 pub fn refresh_clinvar(
     genome_dir: &Path,
     setup: &Path,
@@ -644,13 +665,13 @@ pub fn refresh_clinvar(
             )),
         ));
     }
-    let busy = running_samples(genome_dir, steps);
+    let busy = busy_samples(genome_dir, steps);
     if !busy.is_empty() {
         return Ok((
             3,
             Some(format!(
-                "a run of {} is going on: not refreshing the ClinVar files it reads.",
-                busy.join(", ")
+                "not refreshing the ClinVar files, which every sample's run reads: {}.",
+                busy.join("; ")
             )),
         ));
     }

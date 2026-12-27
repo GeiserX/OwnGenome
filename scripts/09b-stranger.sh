@@ -130,6 +130,17 @@ else
   STRANGER_RAN=1
 fi
 
+# The motif counts read the BAM, which the record above does not name: a sample
+# aligned again keeps the ExpansionHunter VCF until step 09 runs. So each motif
+# table has a record of its own. motif_current TABLE: true when TABLE is of the
+# BAM there is now. With the BAM gone (step 34 --delete-bam), its counts stay.
+# A BAM that has no index yet is there: og cannot count its reads, but a table
+# of another BAM is not current beside it.
+BAM_KEY=""
+if [ -f "$BAM" ]; then BAM_KEY="image=${PYPGX_IMAGE} $(input_stamp "$BAM")"; fi
+motif_current() { [ -z "$BAM_KEY" ] || made_from "${1%.tsv}.run" "$BAM_KEY" "$1"; }
+motif_made() { if [ -n "$BAM_KEY" ]; then record_made "${1%.tsv}.run" "$BAM_KEY" "$1"; else rm -f "${1%.tsv}.run"; fi; }
+
 # RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low
 # count as full_mutation, so the flag says nothing until the motif is known.
 # When RFC1 is flagged, og str motif counts the pentamer motif of the
@@ -139,9 +150,9 @@ fi
 # og reads the BAM itself and writes a relative path from OUTPUT_DIR.
 RFC1_FLAG=$(awk -F'\t' '!/^#/ && $8 ~ /(^|;)REPID=RFC1(;|$)/ && $8 ~ /(^|;)STR_STATUS=[^;]*(pre|full)_mutation/ {print "yes"; exit}' "$OUT_VCF")
 if [ -z "$RFC1_FLAG" ]; then
-  rm -f "$MOTIF_TSV"
+  rm -f "$MOTIF_TSV" "${MOTIF_TSV%.tsv}.run"
 elif [ -z "$STRANGER_RAN" ] && [ -s "$MOTIF_TSV" ] && [ "$MOTIF_TSV" -nt "$OUT_VCF" ] \
-     && ! grep -q $'\tnot_checked\t' "$MOTIF_TSV"; then
+     && ! grep -q $'\tnot_checked\t' "$MOTIF_TSV" && motif_current "$MOTIF_TSV"; then
   # A not_checked table (no BAM last time) is redone, so a BAM that appeared
   # since gets counted.
   echo "RFC1 motif count already exists: ${MOTIF_TSV}"
@@ -157,6 +168,7 @@ else
   run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
     /pgp-bin/og str motif --vcf "$(cpath "$OUT_VCF")" --out "${SAMPLE}_rfc1_motif.tsv.part" "${MOTIF_ARGS[@]}" ${CAT_ARGS[@]+"${CAT_ARGS[@]}"}
   mv "${MOTIF_TSV}.part" "$MOTIF_TSV"
+  motif_made "$MOTIF_TSV"
   echo "RFC1 motif: ${MOTIF_TSV}"
 fi
 
@@ -165,9 +177,9 @@ fi
 # catalog that names motifs, and again whenever Stranger ran; a not_checked
 # table (no BAM last time) is redone, as RFC1's is.
 if [ "${#CAT_ARGS[@]}" -eq 0 ]; then
-  rm -f "$OTHER_TSV"
+  rm -f "$OTHER_TSV" "${OTHER_TSV%.tsv}.run"
 elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER_TSV" ] \
-     || grep -q $'\tnot_checked\t' "$OTHER_TSV"; then
+     || grep -q $'\tnot_checked\t' "$OTHER_TSV" || ! motif_current "$OTHER_TSV"; then
   if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
     MOTIF_ARGS=(--bam "$(cpath "$BAM")")
   else
@@ -179,9 +191,10 @@ elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER
     --out "${SAMPLE}_str_motifs.tsv.part" "${MOTIF_ARGS[@]}"
   if [ -e "${OTHER_TSV}.part" ]; then
     mv "${OTHER_TSV}.part" "$OTHER_TSV"
+    motif_made "$OTHER_TSV"
     echo "Motif counts at other loci: ${OTHER_TSV}"
   else
-    rm -f "$OTHER_TSV"
+    rm -f "$OTHER_TSV" "${OTHER_TSV%.tsv}.run"
   fi
 fi
 

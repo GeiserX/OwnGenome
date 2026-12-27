@@ -99,7 +99,7 @@ check "the BAM is kept without --delete-bam" test -s "${A}/${C}_sorted.bam"
 # --- 2b. a second run while the first holds the lock -------------------------------------
 # The first archive runs in the background. Once it is writing its CRAM (the
 # .part.cram is there), a second archive with --delete-bam starts: it must stop
-# on the sample's lock, leave the BAM, and the first must end with a checked
+# on the sample's run lock, leave the BAM, and the first must end with a checked
 # CRAM.
 "${REPO}/scripts/34-cram-archive.sh" "$C" > "${CASE_TMP}/first.log" 2>&1 &
 FIRST=$!
@@ -112,7 +112,7 @@ check "the first archive is writing its CRAM when the second starts" test -e "${
 run_step 34-cram-archive.sh "$C" --delete-bam
 check "the second archive refuses (exit ${STEP_RC})" test "$STEP_RC" -ne 0
 check "it says another run holds the sample's lock" \
-  has "another archive or restore of ${C} is running: it holds ${A}/${C}_sorted.lock" "$(cat "$STEP_LOG")"
+  has "another archive or restore of ${C} is running: it holds ${G}/${C}/.run-all.lock" "$(cat "$STEP_LOG")"
 check "the BAM is kept, unchanged" test "$(md5sum < "${A}/${C}_sorted.bam" 2>/dev/null)" = "$BAM_SUM"
 FIRST_RC=0
 wait "$FIRST" || FIRST_RC=$?

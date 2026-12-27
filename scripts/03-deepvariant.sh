@@ -59,7 +59,7 @@ if [[ ! "$VCF_OUT_DIR" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$VCF_OUT_DIR" = . ] || [ "$
   echo "ERROR: VCF_OUT_DIR must be a directory name inside the sample directory, got '${VCF_OUT_DIR}'." >&2
   exit 2
 fi
-INTERVALS=${INTERVALS:-}
+INTERVALS=$(region_list "${INTERVALS:-}") || exit 2
 DV_MEM=${DV_MEM:-32g}
 case "${DV_GPU:-}" in
   ''|0|false) DV_GPU=false ;;
@@ -118,7 +118,7 @@ if [ "$MODEL_TYPE" = WES ]; then
     *) CAPTURE_BED="${PWD}/${CAPTURE_BED}" ;;
   esac
   case "$CAPTURE_BED" in
-    *.bed.gz) CAPTURE_C=/pgp/capture.bed.gz ;;
+    *.[Bb][Ee][Dd].[Gg][Zz]) CAPTURE_C=/pgp/capture.bed.gz ;;
     *) CAPTURE_C=/pgp/capture.bed ;;
   esac
   CAPTURE_MOUNT=(-v "${CAPTURE_BED}:${CAPTURE_C}:ro")

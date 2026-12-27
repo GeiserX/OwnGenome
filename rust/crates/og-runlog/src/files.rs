@@ -4,7 +4,8 @@
 use indexmap::IndexMap;
 use og_io::{Lines, Utf8};
 use pycompat::json::{Value, loads};
-use std::fs::File;
+use std::collections::HashSet;
+use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::Path;
 
@@ -104,53 +105,75 @@ impl ProcessCounts {
         .iter()
         .any(|&n| n != 0)
     }
+
+    /// A task finished or came from the cache.
+    pub fn ran(&self) -> bool {
+        self.succeeded != 0 || self.cached != 0
+    }
+
+    /// A task failed, ignored or not.
+    pub fn went_wrong(&self) -> bool {
+        self.failed != 0 || self.ignored != 0
+    }
 }
 
-/// `{process name without the workflow prefix: counts}`; `None` without
-/// the file. A row whose cells do not match the header, or whose counts are
-/// not whole numbers, is left out.
+/// The header of main.nf's table.
+const PROCESS_STATUS: [&str; 6] = [
+    "process",
+    "succeeded",
+    "cached",
+    "failed",
+    "ignored",
+    "unfinished",
+];
+
+/// `{process name without the workflow prefix: counts}`; `None` without the
+/// file, and for one that is not whole. main.nf writes the header, then one
+/// row for each process, with five counts of 1 to 18 plain digits, and ends the
+/// last line. One wrong row shows that the file was cut short or edited, and
+/// then no other row is believed. run-all.sh reads the table by the same rules
+/// (`process_table_whole`, scripts/lib/common.sh): change both. A header alone
+/// is of a run that ended before it had a process: no step is done by it.
 pub fn read_process_status(path: &Path) -> io::Result<Option<IndexMap<String, ProcessCounts>>> {
-    let Some(lines) = lines(path)? else {
+    if !path.is_file() {
         return Ok(None);
+    }
+    Ok(process_status(&fs::read(path)?))
+}
+
+fn process_status(bytes: &[u8]) -> Option<IndexMap<String, ProcessCounts>> {
+    let text = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+    let mut rows = text.split('\n').map(|l| l.split('\t').collect::<Vec<_>>());
+    if rows.next()? != PROCESS_STATUS {
+        return None;
+    }
+    let count = |v: &str| {
+        let digits = (1..=18).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| v.parse().ok()).flatten()
     };
-    let mut it = lines.iter();
-    let header: Vec<&str> = it.next().map_or(vec![""], |h| h.split('\t').collect());
+    let mut seen = HashSet::new();
     let mut out = IndexMap::new();
-    for line in it {
-        let c: Vec<&str> = line.split('\t').collect();
-        if c.len() != header.len() {
-            continue;
-        }
-        let mut r: IndexMap<&str, &str> = IndexMap::new();
-        for (k, v) in header.iter().zip(&c) {
-            r.insert(k, v);
-        }
-        let int = |k: &str| r.get(k).and_then(|v| pycompat::num::parse_int(v).ok());
-        let (Some(succeeded), Some(cached), Some(failed), Some(ignored), Some(unfinished)) = (
-            int("succeeded"),
-            int("cached"),
-            int("failed"),
-            int("ignored"),
-            int("unfinished"),
-        ) else {
-            continue;
+    for row in rows {
+        let [process, succeeded, cached, failed, ignored, unfinished] = row[..] else {
+            return None;
         };
-        let Some(process) = r.get("process") else {
-            continue;
-        };
+        let named = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b':';
+        if process.is_empty() || !process.bytes().all(named) || !seen.insert(process) {
+            return None;
+        }
         let name = process.rsplit(':').next().unwrap_or(process);
         out.insert(
             name.to_owned(),
             ProcessCounts {
-                succeeded,
-                cached,
-                failed,
-                ignored,
-                unfinished,
+                succeeded: count(succeeded)?,
+                cached: count(cached)?,
+                failed: count(failed)?,
+                ignored: count(ignored)?,
+                unfinished: count(unfinished)?,
             },
         );
     }
-    Ok(Some(out))
+    Some(out)
 }
 
 /// The weblog messages of an events file: one JSON object per line; a
@@ -352,19 +375,65 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// The Bash reader's answer to the same table.
+    fn whole_in_bash(table: &Path) -> bool {
+        let common = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/lib/common.sh");
+        std::process::Command::new("bash")
+            .args(["-c", ". \"$0\"; process_table_whole \"$1\""])
+            .args([common.as_path(), table])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    /// One wrong row, and the table says nothing, here and in run-all.sh.
     #[test]
-    fn process_status_rows() {
+    fn a_process_table_counts_only_when_it_is_whole() {
         let d = tmp("ps");
         let p = d.join("ps.tsv");
-        std::fs::write(
-            &p,
-            "process\tsucceeded\tcached\tfailed\tignored\tunfinished\nW:A\t1\t0\t0\t0\t0\nB\tx\t0\t0\t0\t0\nC\t1\t0\n",
-        )
-        .unwrap();
+        let head = "process\tsucceeded\tcached\tfailed\tignored\tunfinished\n";
+        let good = format!("{head}W:A\t1\t0\t0\t0\t0\nB\t0\t12\t0\t0\t0\n");
+        std::fs::write(&p, &good).unwrap();
         let ps = read_process_status(&p).unwrap().unwrap();
-        assert_eq!(ps.len(), 1);
-        assert_eq!(ps["A"].succeeded, 1);
+        assert_eq!((ps["A"].succeeded, ps["B"].cached), (1, 12));
+        assert!(whole_in_bash(&p));
+        std::fs::write(&p, good.replace("\t12\t", "\t999999999999999999\t")).unwrap();
+        assert!(read_process_status(&p).unwrap().is_some() && whole_in_bash(&p));
+        std::fs::write(&p, head).unwrap();
+        assert_eq!(read_process_status(&p).unwrap(), Some(IndexMap::new()));
+        assert!(!whole_in_bash(&p));
+        for bad in [
+            String::new(),
+            good.replace("succeeded\tcached", "cached\tsucceeded"),
+            good.replace("\tunfinished\n", "\n"),
+            good.replacen(head, "", 1),
+            good.replace("\t12\t", "\t1bad\t"),
+            good.replace("\t12\t", "\t-1\t"),
+            good.replace("\t12\t", "\t+1\t"),
+            good.replace("\t12\t", "\t 1\t"),
+            good.replace("\t12\t", "\t\t"),
+            good.replace("\t12\t", "\t1.0\t"),
+            // More than a count can be, up to the sum that has no i128.
+            good.replace("\t12\t", "\t1000000000000000000\t"),
+            good.replace("\t0\t12\t", &format!("\t{}\t1\t", i128::MAX)),
+            good.replace("\t0\t12\t", &format!("\t1\t{}\t", "9".repeat(60))),
+            // Cut short: in a row, after a count, and before the end of a line.
+            format!("{good}C\t1\t0\n"),
+            format!("{good}C\t1\t0\t0\t0"),
+            format!("{good}C\t1\t0\t0\t0\t\n"),
+            good.trim_end().to_owned(),
+            format!("{good}C\t1\t0\t0\t0\t0\t0\n"),
+            format!("{good}\n"),
+            format!("{good}\t1\t0\t0\t0\t0\n"),
+            format!("{good}W:A\t0\t0\t0\t0\t1\n"),
+            good.replace('\n', "\r\n"),
+        ] {
+            std::fs::write(&p, &bad).unwrap();
+            assert_eq!(read_process_status(&p).unwrap(), None, "{bad:?}");
+            assert!(!whole_in_bash(&p), "{bad:?}");
+        }
         std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(read_process_status(&p).unwrap(), None);
     }
 
     #[test]

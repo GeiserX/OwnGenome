@@ -28,6 +28,17 @@ When `run-all.sh` ends, however it ends, a `planned` row gives way to the step's
 
 `og dev steps-check` keeps the catalogue true (`cargo test -p og-dev` runs it on the checkout; build og first with `cargo build -p og`, as the same package's install-manifest tests run the og binary): every step `run-all.sh` plans has its row with the same label and tool, the recorded steps are the ones `og summary collect` checks for stale results, every report section belongs to the row of its step, every process in `modules/local` belongs to a step, and the tools are the ones `main.nf` accepts.
 
+## What the run's state means
+
+| State | Meaning |
+|---|---|
+| `running` | `run_status.tsv` has no `finished_utc` row, and nothing shows that the run was cut off |
+| `stopped` | It has no `finished_utc` row, and the run lock `<sample>/.run-all.lock` shows that the run was cut off: the process that took it is gone and left no Nextflow, or the computer restarted since |
+| `finished` | `run-all.sh` ended, or the pipeline did in a run without `run-all.sh` |
+| `not started` | No status file and no task |
+
+A lock that was taken on another computer or in another container says nothing here, so that run stays `running`. The same holds for `og` in a container that reads a run of the host.
+
 ## What a step's state means
 
 | State | Meaning |
@@ -42,7 +53,9 @@ When `run-all.sh` ends, however it ends, a `planned` row gives way to the step's
 
 A result row of `run-all.sh` always wins over what the tasks say. Before that row exists, `process_status.tsv` decides, and before that the trace and the events.
 
-In `process_status.tsv`, a process with no task had not started, so its step is `not finished`. The one exception is `HAPLOCHECK` when step 20 did not run or failed: it never gets a task then. A step whose producer (the `producers` column of the catalogue) is not in the file, or has no task yet, is not `done` either, whatever its other processes did. `run-all.sh` reads the file the same way. After a pipeline that ended well it records such a step as `skipped`, because nothing is left to finish.
+In `process_status.tsv`, a process with no task had not started, so its step is `not finished`. Six processes are exceptions, because they get no task in some runs. `HAPLOCHECK` gets none when step 20 did not run or failed. `MULTIQC_COHORT` and `SOMALIER_RELATE_COHORT` get none in a run of one sample. `PGX_CONSENSUS` (step 36), `BLOODTYPE_DEPTH` (step 41) and `TRAITS_PHASE` (step 42) get none without a BAM. A step whose producer (the `producers` column of the catalogue) is not in the file, or has no task yet, is not `done` either, whatever its other processes did. `run-all.sh` reads the file the same way, and so do the reports after a `run-all.sh` that was killed. After a pipeline that ended well it records a step as `skipped` when none of its producers had a task, because nothing is left to finish. When only a part of the step ended, such as `MITO_VARIANTS` without `MITO_VARIANTS_ANNOTATE`, the step is `not finished` and `run-all.sh` exits 1.
+
+The file counts only when it is whole. It has its header, one row or more, and the end of the last line. Each row has six columns: a process that no other row names, and five counts in digits. One wrong row shows that the file was cut short or changed, so no other row is believed either. When the pipeline ended well and left no such file, nothing shows which steps ran: `run-all.sh` then says so, records every step of the pipeline as `not finished` and exits 1.
 
 A `waiting` or `running` step whose report file is older than the run start has `earlier_result`: that file comes from an earlier run and is being redone. It is not stale yet; the reports call it stale only if the step does not end `ok`.
 

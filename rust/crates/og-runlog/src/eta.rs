@@ -830,7 +830,7 @@ pub fn estimate<'s>(outdir: &Path, steps: &'s [Step], a: &EtaArgs<'_>) -> io::Re
                 },
             )?;
             let st = files.state(sample, steps, a.now, a.tz);
-            if st.run == crate::state::RunState::Running {
+            if st.run != crate::state::RunState::Finished {
                 let started = st
                     .started
                     .and_then(iso)

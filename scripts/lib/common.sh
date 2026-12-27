@@ -844,6 +844,12 @@ _bgzf_complete() {
   [ "$last" = "1f8b08040000000000ff0600424302001b0003000000000000000000" ]
 }
 
+# has_sha256 FILE SHA256: FILE holds the bytes that SHA256 was made from. Not when
+# the checksum tool failed: what it printed by then proves nothing.
+has_sha256() { local got; got=$(_digest sha256 "$1") && [ -n "$got" ] && [ "$got" = "$2" ]; }
+# same_bytes FILE SHA256: the same, and FILE is a plain file, not a link to one.
+# A look at its size cannot tell that: a file of zeros can have the right one.
+same_bytes() { [ -f "$1" ] && [ ! -L "$1" ] && has_sha256 "$1" "$2"; }
 # take_name [--new] NEW FILE: rename NEW to FILE, over a file that is there, or
 # with --new only when nothing is. Never with mv: with a folder, or a link to one,
 # at that name it puts NEW inside, over a file of that name in there, and such a
@@ -1027,6 +1033,13 @@ old_strchive_note() {
 # killed between make_new_dir's claim and writing the PID). A PID counts only
 # with the start time recorded beside it, since the system gives the PID of an
 # ended process to a new one.
+# A PID also counts only where it was given. The lock names its computer, the
+# boot and the PID namespace (lock_host), and lock_place reads them. This
+# computer restarted since: the owner is gone, whatever has its PID now. Another
+# computer that shares the folder, or another container: nothing here shows
+# whether the owner still runs, so the lock is never taken over, however old it
+# is. The next run waits, and says how to remove the lock by hand.
+# With LOCK_NOWAIT=true a lock that is held is an error, not a wait.
 # Only the run that made DIR.takeover removes a stale lock, and it reads the
 # owner again first: another waiter may have taken the lock over since. A run
 # killed in that moment leaves DIR.takeover behind. No run removes it on its
@@ -1037,9 +1050,19 @@ old_strchive_note() {
 # before lock_acquire: run_in then labels the containers with the lock. While
 # one of a killed run still runs the lock is not taken, and lock_release
 # leaves it when the step itself ends before its container.
+# The stale lock of a run is also what says that the run has stopped (og run
+# state, og recheck). A step that takes the run's lock but is no run sets
+# LOCK_KEEP=true: the stale lock then goes to LOCK.before (LOCK_KEPT), and
+# lock_hand_back puts it back when the step ends. Its own lock holds a file
+# named step, so nobody takes it for the lock of a run that goes on.
+# What somebody else put into one of these folders is never deleted (lock_clear).
 CONTAINER_LOCK=""
+LOCK_HOST=""
+LOCK_KEPT=""
 lock_acquire() {
-  local lock=$1 owner pid group left tries=0 none=0
+  local lock=$1 owner pid place holder group left old tries=0 none=0 told=""
+  LOCK_KEPT=""
+  [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
   until make_new_dir "$lock"; do
     if [ ! -e "${lock}.claim" ] && [ ! -d "$lock" ]; then
       # A holder can release the directory between make_new_dir and this check.
@@ -1049,14 +1072,25 @@ lock_acquire() {
     fi
     none=0
     owner=$(lock_owner "$lock")
-    pid=${owner%% *}
+    pid=${owner%%|*} place=$(lock_place "$owner")
     if ! lock_stale "$lock" "$owner"; then
       tries=0
-      echo "  Waiting for ${lock} (held by process ${pid:-starting})..."
+      holder="process ${pid:-starting}"
+      [ "$place" != elsewhere ] || holder+=" on ${owner##* }"
+      if [ "$place" = elsewhere ] && [ -z "$told" ]; then
+        told=1
+        printf '  %s is held by %s. Nothing here shows whether that run still goes on.\n  If you know that it has ended, remove the lock with: rm -r "%s"\n' "$lock" "$holder" "$lock" >&2
+      fi
+      if [ "${LOCK_NOWAIT:-}" = true ]; then
+        printf 'ERROR: %s is held by %s.\n' "$lock" "$holder" >&2
+        return 1
+      fi
+      echo "  Waiting for ${lock} (held by ${holder})..."
       sleep 5
       continue
     fi
-    if group=$(lock_nextflow_group "$lock"); then
+    # No process outlives a restart, and its process group number can be another's now.
+    if [ "$place" = here ] && group=$(lock_nextflow_group "$lock"); then
       printf 'ERROR: An earlier run (process %s) was killed, but its Nextflow (process group %s) still runs and writes results.\n' "$pid" "$group" >&2
       printf '  Wait until it ends, or stop it with: kill -- -%s\n  Then run the same command again. The lock is %s.\n' "$group" "$lock" >&2
       return 1
@@ -1065,19 +1099,38 @@ lock_acquire() {
       printf 'ERROR: An earlier run (process %s) was killed, but %s\n  Then run the same command again. The lock is %s.\n' "$pid" "$left" "$lock" >&2
       return 1
     fi
+    old=""
     if make_new_dir "${lock}.takeover"; then
       # A claim goes only when it is old itself: a new one can be of a run that looks at this lock now.
       if [ "$(lock_owner "$lock")" = "$owner" ] && lock_stale "$lock" "$owner" &&
-        { { [ -d "$lock" ] && mv "$lock" "${lock}.stale.$$" 2>/dev/null; } || older_than_a_minute "${lock}.claim"; }; then
-        if [ -n "$pid" ]; then
+        { { [ -d "$lock" ] && old=$(lock_free_name "${lock}.stale.$$") && mv "$lock" "$old" 2>/dev/null; } || older_than_a_minute "${lock}.claim"; }; then
+        if [ "$place" = gone ]; then
+          echo "  Removing stale lock ${lock} (this computer restarted since process ${pid:-starting} took it)."
+        elif [ -n "$pid" ]; then
           echo "  Removing stale lock ${lock} (process ${pid} is gone)."
         else
           echo "  Removing stale lock ${lock} (no owner after a minute)."
         fi
       fi
       if older_than_a_minute "${lock}.claim"; then rm -f "${lock}.claim"; fi
+      [ -d "$old" ] || old=""
+      if [ -n "$old" ] && [ "${LOCK_KEEP:-}" = true ] && [ -n "$pid" ]; then
+        if [ -e "${old}/step" ]; then
+          # A step like this one was killed: what it kept is still the lock of the run, when it kept one.
+          [ ! -s "${lock}.before/pid" ] || LOCK_KEPT="${lock}.before"
+        elif lock_clear "${lock}.before" && mv "$old" "${lock}.before" 2>/dev/null; then
+          LOCK_KEPT="${lock}.before"
+        else
+          mv "$old" "$lock" 2>/dev/null || true
+          rmdir "${lock}.takeover" 2>/dev/null || true
+          printf 'ERROR: The lock of the run that was cut off cannot be kept while this step works: %s is in the way. Move it, then run this again.\n' "${lock}.before" >&2
+          return 2
+        fi
+      elif [ -n "$old" ]; then
+        lock_clear "${lock}.before" || true
+      fi
       rmdir "${lock}.takeover" 2>/dev/null || true
-      rm -rf "${lock}.stale.$$"
+      [ -z "$old" ] || lock_clear "$old" || true
     elif [ "$((tries += 1))" -gt 30 ]; then
       if [ ! -e "${lock}.takeover" ] && [ -e "${lock}.takeover.claim" ]; then
         printf 'ERROR: The stale lock %s cannot be removed: %s is there.\n' "$lock" "${lock}.takeover.claim" >&2
@@ -1091,23 +1144,86 @@ lock_acquire() {
       sleep 1
     fi
   done
-  process_start "$$" > "${lock}/start"
-  echo "$$" > "${lock}/pid"
+  # Before the owner's name: without one, the lock says of no run that it goes on.
+  if [ "${LOCK_KEEP:-}" = true ]; then echo "${0##*/}" > "${lock}/step"; fi
+  lock_sign "$lock"
 }
-# lock_owner LOCK: "PID START" as the lock records them, each empty when it is not there.
+# lock_free_name NAME: NAME, or NAME with a number when something has it: a mv onto a folder would go inside it.
+lock_free_name() {
+  local name=$1 n=1
+  while [ -e "$name" ] || [ -L "$name" ]; do n=$((n + 1)) name="${1}-${n}"; done
+  printf '%s\n' "$name"
+}
+# lock_empty DIR: remove DIR, a lock, by the files a lock has. Any other file in it was put there by somebody, so DIR
+# stays with it, and this fails. So it does when DIR is no folder of its own.
+lock_empty() {
+  local f
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  for f in pid start host nextflow step; do [ -d "$1/$f" ] || rm -f "$1/$f" || true; done
+  rmdir "$1" 2>/dev/null
+}
+# lock_clear DIR: the same for a lock that counts no more, and say so when DIR stays.
+lock_clear() {
+  ! lock_empty "$1" || return 0
+  printf 'NOTE: %s stays: it holds something that is not part of a lock. Move that away, then remove what is left.\n' "$1" >&2
+  return 1
+}
+# lock_sign DIR: write this run's name into DIR, the PID last: a DIR with one says all there is to say about its owner.
+lock_sign() {
+  [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
+  echo "$LOCK_HOST" > "$1/host"
+  process_start "$$" > "$1/start"
+  echo "$$" > "$1/pid"
+}
+# lock_owner LOCK: "PID|START|HOST" as the lock records them, each empty when it is not there. A lock of an older
+# version names no host.
 lock_owner() {
-  printf '%s %s\n' "$(cat "$1/pid" 2>/dev/null || true)" "$(cat "$1/start" 2>/dev/null || true)"
+  printf '%s|%s|%s\n' "$(cat "$1/pid" 2>/dev/null || true)" "$(cat "$1/start" 2>/dev/null || true)" "$(cat "$1/host" 2>/dev/null || true)"
+}
+# lock_host: "BOOT NAMESPACE MACHINE NAME" of this computer, "-" for what the system does not tell. A process ID means
+# something only within one boot and one PID namespace. Two computers can have one name, so the start of the machine ID
+# goes with it. og run state and og recheck read the same line (rust/crates/og-runlog/src/lock.rs): change both.
+lock_host() {
+  local boot="" space="" machine="" name
+  if [ -r /proc/sys/kernel/random/boot_id ]; then
+    boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || boot=""
+    space=$(readlink /proc/self/ns/pid 2>/dev/null) || space=""
+    machine=$(head -c 32 /etc/machine-id 2>/dev/null) || machine=""
+    [[ "$machine" =~ ^[0-9a-f]{32}$ ]] || machine=""
+  elif [ -x /usr/sbin/ioreg ]; then
+    boot=$(/usr/sbin/sysctl -n kern.bootsessionuuid 2>/dev/null) || boot=""
+    space=none
+    machine=$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '$2 == "IOPlatformUUID" { print $4 }') || machine=""
+  fi
+  name=$(uname -n 2>/dev/null) || name=""
+  printf '%s %s %s %s\n' "${boot:--}" "${space:--}" "$(printf '%.12s' "${machine:--}")" "${name:--}"
+}
+# lock_place OWNER: where the process ID in OWNER (lock_owner's line) was given. here: this boot of this computer. gone:
+# an earlier boot of it. elsewhere: another computer or container. An older version's lock counts as here.
+lock_place() {
+  local boot space machine name b s m n
+  [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
+  [ -n "${1##*|}" ] || { echo here; return; }
+  read -r boot space machine name <<< "${1##*|}"
+  read -r b s m n <<< "$LOCK_HOST"
+  if [ "$boot" != - ] && [ "$boot $space" = "$b $s" ]; then echo here
+  elif [ "$machine" = - ] || [ "$space $machine $name" != "$s $m $n" ]; then echo elsewhere
+  elif [ "$boot" = - ] || [ "$b" = - ]; then echo here
+  else echo gone; fi
 }
 # lock_stale LOCK OWNER: true when OWNER (lock_owner's line) is gone.
 lock_stale() {
-  local pid=${2%% *} start=${2#* }
+  local pid start
+  case "$(lock_place "$2")" in gone) return 0 ;; elsewhere) return 1 ;; esac
+  IFS='|' read -r pid start _ <<< "$2"
   if [ -z "$pid" ]; then
     # The folder can be missing, when the run was killed with its claim alone.
     if [ -e "${1}.claim" ]; then older_than_a_minute "${1}.claim"; else older_than_a_minute "$1"; fi
     return
   fi
   kill -0 "$pid" 2>/dev/null || return 0
-  [ -n "$start" ] && [ "$start" != "$(process_start "$pid")" ]
+  process_reused "$pid" "$start"
 }
 older_than_a_minute() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
 # lock_label LOCK: the label of the containers that write under LOCK, one name for the folder however it was reached.
@@ -1142,33 +1258,204 @@ process_start() {
     LC_ALL=C ps -o lstart= -p "$1" | tr -d ' '
   fi
 }
+# process_reused PID START: true only when the system says when PID, which runs, was started, and that is not START: the
+# number of an ended process went to a new one. No answer proves nothing. The process can have ended since the caller saw
+# it, or ps does not work, or the lock has no START because it did not work then. og goes by the same rule (reused in
+# rust/crates/og-runlog/src/lock.rs): change both.
+process_reused() {
+  local now
+  [ -n "$2" ] && now=$(process_start "$1") && [ -n "$now" ] && [ "$now" != "$2" ]
+}
 # lock_nextflow_group LOCK: print the process group LOCK's owner recorded for Nextflow, while a process of it runs.
 lock_nextflow_group() {
   local group start
   read -r group start 2>/dev/null < "$1/nextflow" || return 1
-  [[ "$group" =~ ^[1-9][0-9]+$ ]] && kill -0 -- "-$group" 2>/dev/null || return 1
-  # With the first process gone, its tasks can still run in the group.
-  ! kill -0 "$group" 2>/dev/null || [ "$(process_start "$group")" = "$start" ] || return 1
+  [[ "$group" =~ ^[1-9][0-9]+$ ]] || return 1
+  if kill -0 "$group" 2>/dev/null && process_reused "$group" "$start"; then return 1; fi
+  # The group last: its first process can end during the look at it, and its tasks still run.
+  kill -0 -- "-$group" 2>/dev/null || return 1
   echo "$group"
 }
-# lock_release LOCK: remove it when it is this run's own, or has no PID yet.
+# lock_mine LOCK: true when it is this run's own, or has no PID yet. A lock that was removed by hand can be another
+# run's by now, also one with the same PID on another computer.
+lock_mine() {
+  local pid start owner
+  owner=$(lock_owner "$1")
+  IFS='|' read -r pid start _ <<< "$owner"
+  [ "$(lock_place "$owner")" = here ] || return 1
+  [ -n "$pid" ] || return 0
+  [ "$pid" = "$$" ] && ! process_reused "$$" "$start"
+}
+# lock_hand_back LOCK: end this step's hold on LOCK. The lock of a cut-off run that lock_acquire kept (LOCK_KEEP=true)
+# goes back in its place, else LOCK is released. LOCK.claim keeps every other run out while the two are exchanged.
+lock_hand_back() {
+  local tries=0 mine
+  if [ -z "$LOCK_KEPT" ] || [ ! -d "$LOCK_KEPT" ] || [ ! -d "$1" ] || ! lock_mine "$1"; then lock_release "$1"; return; fi
+  # Another run that looks at the lock right now has the claim for a moment.
+  until (set -C; : > "${1}.claim") 2>/dev/null; do
+    [ "$((tries += 1))" -le 20 ] || { lock_release "$1"; return; }
+    sleep 0.1
+  done
+  mine=$(lock_free_name "${1}.mine.$$")
+  if mv "$1" "$mine" 2>/dev/null; then mv "$LOCK_KEPT" "$1" 2>/dev/null || true; fi
+  rm -f "${1}.claim"
+  lock_clear "$mine" || true
+}
+# lock_release LOCK: remove it when it is this run's own (lock_mine). With a file in it that no lock has it goes to
+# LOCK.old.PID, since the next run needs the name.
 lock_release() {
-  local pid left
-  pid=$(cat "$1/pid" 2>/dev/null || true)
-  if [ -n "$pid" ] && [ "$pid" != "$$" ]; then return 0; fi
+  local left old
+  lock_mine "$1" || return 0
   if [ "$1" = "${CONTAINER_LOCK:-}" ] && [ -d "$1" ] && left=$(lock_containers "$1"); then
     printf 'WARNING: This step ends, but %s\n  The lock %s stays, and the next run looks again.\n' "$left" "$1" >&2
     return 0
   fi
-  rm -rf "$1"
+  ! lock_empty "$1" || return 0
+  old=$(lock_free_name "${1}.old.$$")
+  mv "$1" "$old" 2>/dev/null || old=$1
+  lock_clear "$old" || true
 }
 
-# Readers must stop before opening a report input after a driver was signalled.
+# process_table_whole TABLE: true when TABLE is the process_status.tsv that
+# main.nf writes as a run ends, all of it: its header, then one row or more, each
+# with a process of its own and five counts of 1 to 18 plain digits, and the end
+# of the last line. One wrong row shows that the file was cut short or edited,
+# and then no other row is believed. og run state reads the table by the same rules
+# (read_process_status, rust/crates/og-runlog/src/files.rs): change both.
+process_table_whole() {
+  [ -f "$1" ] && [ -s "$1" ] && [ -z "$(tail -c 1 "$1")" ] &&
+    LC_ALL=C awk -F'\t' '
+      NR == 1 { if ($0 != "process\tsucceeded\tcached\tfailed\tignored\tunfinished") { bad = 1; exit }; next }
+      NF != 6 || $1 !~ /^[A-Za-z0-9_:]+$/ || $1 in seen { bad = 1; exit }
+      { seen[$1] = 1; for (i = 2; i <= 6; i++) if ($i !~ /^[0-9]+$/ || length($i) > 18) { bad = 1; exit } }
+      END { exit (bad || NR < 2) }' "$1" 2>/dev/null
+}
+
+# pipeline_finished_without_failures LAUNCH_DIR: true when main.nf wrote its
+# table there as it ended, at least one task finished or came from the cache,
+# and none failed, was ignored or was unfinished. A table with no such row says
+# nothing about how the pipeline ended.
+pipeline_finished_without_failures() {
+  local table="$1/process_status.tsv"
+  [[ ! -e "$1/failed_tasks.tsv" && ! -L "$1/failed_tasks.tsv" ]] && process_table_whole "$table" &&
+    awk -F'\t' 'NR > 1 { bad += $4 + $5 + $6; ran += $2 + $3 } END { exit (bad || !ran) }' "$table"
+}
+# IDLE_PROCESSES: a process that is in the table with no task had not started when
+# the pipeline ended, and its step did not finish. Except these, which a whole run
+# can leave without one: the two that need two samples or more, and the three whose
+# results steps 07, 41 and 42 wait for and do without when there is no BAM. And
+# HAPLOCHECK, when step 20 made no Mutect2 calls that it could read. og run state
+# goes by the same rules (state_from_process_status, rust/crates/og-runlog/src/
+# state.rs): change both.
+IDLE_PROCESSES=" MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_DEPTH TRAITS_PHASE "
+
+# pipeline_results_whole LAUNCH_DIR: the same, and no step has only a part of its
+# result (assets/steps.tsv). When one of the processes that write it (producers)
+# finished or came from the cache, each of them did, and none of the step's other
+# processes is there without a task (IDLE_PROCESSES). run-all.sh calls each other
+# step not finished, by the same rules. Only this ends the mark of incomplete
+# outputs, and only this shows that a pipeline ended well after its run-all.sh was
+# killed. The choice of the input reads pipeline_finished_without_failures: the
+# table of an older release has no row for a process that is new.
+pipeline_results_whole() {
+  pipeline_finished_without_failures "$1" &&
+    awk -F'\t' -v idle="$IDLE_PROCESSES" '
+      FNR == NR {
+        if (/^#/) next
+        if (!made_by) { for (i = 1; i <= NF; i++) { if ($i == "producers") made_by = i; if ($i == "processes") all = i }; next }
+        want[$1] = $made_by; parts[$1] = $all; next
+      }
+      FNR > 1 { sub(/.*:/, "", $1); if ($2 + $3 > 0) made[$1] = 1; else none[$1] = 1 }
+      END {
+        if (!("MITO_VARIANTS" in made || "MITO_VARIANTS" in none)) delete none["HAPLOCHECK"]
+        # Without PyPGx it runs for Cyrius (tool_of, run-all.sh).
+        if (!("PYPGX" in made || "PYPGX" in none)) parts["21"] = parts["21"] ",CYP2D6_DEPTH"
+        for (s in want) {
+          n = split(want[s], p, ","); got = 0
+          for (i = 1; i <= n; i++) got += (p[i] in made)
+          if (!got) continue
+          if (got < n) part = 1
+          n = split(parts[s], p, ",")
+          for (i = 1; i <= n; i++) if (p[i] in none && !index(idle, " " p[i] " ")) part = 1
+        }
+        exit (part || !made_by || !all)
+      }' "${PGP_ROOT}/assets/steps.tsv" "$1/process_status.tsv"
+}
+
+# The open-run record, SAMPLE_DIR/nextflow/open-run. A driver that gets a
+# signal marks its outputs incomplete itself. One that is killed, or whose
+# computer goes down, cannot. So run-all.sh writes this record just before
+# Nextflow can publish a file, and removes it once it has read how the pipeline
+# ended. A record that is still there with no run going on is a run that was
+# cut off in between: its files may be half written, and nothing else says so.
+# With another --outdir the files are in OUTDIR/<sample>, whose readers never
+# look at SAMPLE_DIR. So that folder gets a record too, .owngenome-open-run. Its
+# sample line names SAMPLE_DIR, where the run's lock and its table are.
+# open_run_begin SAMPLE_DIR RUN_ID OUTDIR
+open_run_begin() {
+  local record="$1/nextflow/open-run" there="$3/${1##*/}"
+  [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
+  printf 'run\t%s\nhost\t%s\noutdir\t%s\nend\n' "$2" "$LOCK_HOST" "$3" > "$record.part" &&
+    mv -f "$record.part" "$record" || return 1
+  [ ! "$there" -ef "$1" ] || return 0
+  if ! { mkdir -p "$there" &&
+    printf 'run\t%s\nhost\t%s\noutdir\t%s\nsample\t%s\nend\n' "$2" "$LOCK_HOST" "$3" "$(cd "$1" && pwd -P)" > "$there/.owngenome-open-run.part" &&
+    mv -f "$there/.owngenome-open-run.part" "$there/.owngenome-open-run"; }; then rm -f "$record"; return 1; fi
+}
+# open_run_end SAMPLE_DIR: remove the record of its run, in another --outdir first.
+open_run_end() {
+  open_run_end_there "$1"
+  rm -f "$1/nextflow/open-run"
+}
+# open_run_end_there SAMPLE_DIR: remove only the one in another --outdir, unless it is of another sample folder's run.
+open_run_end_there() {
+  local there
+  there="$(open_run_field "$1/nextflow/open-run" outdir)/${1##*/}/.owngenome-open-run"
+  [ ! "$(open_run_sample "$there")" -ef "$1" ] || rm -f "$there"
+}
+# open_run_field RECORD NAME: the value of NAME, or nothing.
+open_run_field() { awk -F'\t' -v n="$2" '$1 == n { sub(/^[^\t]*\t/, ""); print; exit }' "$1" 2>/dev/null; }
+# open_run_sample RECORD: the folder with the lock and the table of the run.
+open_run_sample() {
+  local dir
+  dir=$(open_run_field "$1" sample)
+  [ -n "$dir" ] || { dir=${1%/*} dir=${dir%/nextflow}; }
+  printf '%s\n' "$dir"
+}
+# open_run_cut_off RECORD: true when RECORD is there and does not belong to a
+# pipeline that ended well by itself: a killed run-all.sh can leave a Nextflow
+# that goes on to the end. After a restart that table proves nothing, since the
+# files it speaks of may never have reached the disk.
+open_run_cut_off() {
+  [ -e "$1" ] || return 1
+  [ "$(lock_place "||$(open_run_field "$1" host)")" != here ] || ! pipeline_results_whole "$(open_run_sample "$1")/nextflow"
+}
+# run_going_on SAMPLE_DIR: true while the run lock has a live owner, one that
+# cannot be judged from here, or a Nextflow that outlived it. The lock of a step
+# that is no run (LOCK_KEEP) says nothing of the run before it: a step takes it
+# only when no run goes on. A lock that names no owner yet has started nothing.
+run_going_on() {
+  local lock="$1/.run-all.lock" owner
+  [ -d "$lock" ] && [ ! -e "$lock/step" ] || return 1
+  owner=$(lock_owner "$lock")
+  [ -n "${owner%%|*}" ] || return 1
+  ! lock_stale "$lock" "$owner" || { [ "$(lock_place "$owner")" = here ] && lock_nextflow_group "$lock" >/dev/null; }
+}
+
+# Readers must stop before opening a report input after a driver was signalled
+# or was cut off.
 require_complete_pipeline_outputs() {
-  local marker="$1/$2/.owngenome-incomplete"
-  [ ! -e "$marker" ] && [ ! -L "$marker" ] && return 0
-  printf 'ERROR: Outputs may be incomplete. Rerun this sample without -resume. See %s.\n' "$marker" >&2
-  return 1
+  local marker="$1/$2/.owngenome-incomplete" record
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    printf 'ERROR: Outputs may be incomplete. Rerun this sample without -resume. See %s.\n' "$marker" >&2
+    return 1
+  fi
+  for record in "$1/$2/nextflow/open-run" "$1/$2/.owngenome-open-run"; do
+    if open_run_cut_off "$record" && ! run_going_on "$(open_run_sample "$record")"; then
+      printf 'ERROR: Outputs may be incomplete: the last run was cut off while its pipeline wrote them. Run run-all.sh for this sample again. See %s.\n' "$record" >&2
+      return 1
+    fi
+  done
 }
 
 mark_incomplete_pipeline_outputs() (
@@ -1204,6 +1491,33 @@ pipeline_images() {
       printf '%s\n' "${!name}"
     fi
   done < "${PGP_ROOT}/versions.env"
+}
+
+# region_list VALUE: the regions of INTERVALS (--intervals) as DeepVariant gets
+# them and run_manifest.tsv records them: one line, single spaces, nothing for
+# a VALUE of spaces alone. Each is a contig or contig:start-end, 1-based and
+# inclusive, a number in plain digits or with a comma before each three. Anything
+# else is refused here, before hours of work, and no character that a shell
+# reads gets through. "true" is what Nextflow makes of an --intervals without a
+# value, and kit.bed would pass as the name of a contig. region_list() of
+# modules/local/deepvariant/main.nf is the same rule for the pipeline, and
+# tests/test_region_list.sh holds the two together.
+region_list() {
+  local r a b regions=()
+  read -r -d '' -a regions <<< "$1" || true
+  for r in ${regions[@]+"${regions[@]}"}; do
+    a=1 b=1
+    if [[ "$r" =~ \.[Bb][Ee][Dd](\.[Bb]?[Gg][Zz])?(:|$) ]]; then
+      printf "ERROR: '%s' is a BED, and DeepVariant's regions are contigs or contig:start-end. The BED of a capture kit goes in CAPTURE_BED (--capture_bed). Only step 29 takes a BED as INTERVALS, with SOMATIC=true and the path below /genome.\n" "$r" >&2
+      return 1
+    fi
+    if [[ "$r" =~ ^.+:([0-9]+|[0-9]{1,3}(,[0-9]{3})+)-([0-9]+|[0-9]{1,3}(,[0-9]{3})+)$ ]]; then a=${BASH_REMATCH[1]//,/} b=${BASH_REMATCH[3]//,/}; fi
+    if [[ "$r" =~ ^(true|false)$ || ! "$r" =~ ^(HLA-[A-Z0-9]+\*[0-9A-Z:]+|[A-Za-z0-9_.][A-Za-z0-9_.-]*)(:([0-9]+|[0-9]{1,3}(,[0-9]{3})+)-([0-9]+|[0-9]{1,3}(,[0-9]{3})+))?$ ]] || ((10#$a < 1 || 10#$b < 10#$a)); then
+      printf "ERROR: '%s' is not a region. Give contigs or contig:start-end (1-based, the start not after the end), with spaces between them: \"chr20:10000001-10500000 chr22\".\n" "$r" >&2
+      return 1
+    fi
+  done
+  printf '%s\n' "${regions[*]:-}"
 }
 
 # scatter_beds DIR [INTERVALS]: split the calling of a single-process caller

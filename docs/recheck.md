@@ -75,7 +75,13 @@ bin/og recheck --sample your_sample --rerun --refresh-clinvar   # refresh ClinVa
 
 A rerun redoes only the steps of `rerun-ready` items. When the check names none and the run ended with no step failed or not finished, `--rerun` says "Not rerunning" and starts nothing, because `run-all.sh` would only repeat the whole run. A run that left a step failed or not finished is replayed anyway: a replay that failed can already have written the new database date into the manifest, so the check finds nothing newer while that step still holds the old results. It exits 0, or 1 when a lookup failed. A newer release upstream changes nothing until it is downloaded: for a `refresh-available` ClinVar, add `--refresh-clinvar`. To run it again anyway, run the command in `logs/run_status.tsv` by hand.
 
-It refuses while a run of the sample is going on (`run_status.tsv` has no `finished_utc`), and while another `--rerun` of the sample holds `recheck/rerun.lock`. A run that was killed without its exit trap leaves no `finished_utc` either: run `run-all.sh` by hand once, and the next check can rerun again.
+It refuses while another `--rerun` of the sample holds `recheck/rerun.lock`, and while a run of the sample is going on. A run without a `finished_utc` row in `run_status.tsv` is one of three things, and the run lock `<sample>/.run-all.lock` tells which:
+
+- **It is going on.** The process that took the lock still runs, or the Nextflow it started does. `--rerun` refuses.
+- **It was cut off.** The process is gone, or the computer restarted since. `--rerun` says so and replays the run, whether something newer is installed or not.
+- **Nothing here can tell.** There is no lock (an older `run-all.sh`, a copied folder), or it was taken on another computer or in another container. `--rerun` refuses and names the reason. When you know that the run has ended, start `run-all.sh` for the sample again.
+
+The age of a file never decides this.
 
 When the run ends, it compares the steps that ran a task again with the steps the check named, and records the difference. Then it checks again against the run manifest the rerun wrote, with the answers it already has, so `state.json` no longer calls ready what the rerun has just used. The script steps (04b, 14, 29, 03a to 03d) skip when their output exists, so a named one is listed as not redone: delete its output and run its script. A sample that started from FASTQ redoes more once: the first `run-all.sh` call after a run that ended with every task done starts from the BAM and VCF that run published ([the delta report](delta-report.md)), so every step after the variant calls runs again and is listed as redone but not named. Later reruns redo only what the check names.
 
@@ -87,7 +93,7 @@ The ClinVar files are shared by every sample of `$GENOME_DIR`, and one lock cove
 
 - **Who reads.** `run-all.sh` holds the lock shared from its start to its end, and `scripts/06-clinvar-screen.sh` while it runs. A run that starts during a refresh waits for it ("Waiting for the ClinVar refresh ..."). The scripts take the lock with `flock`, or with `og` where `flock` is missing, as on macOS. If neither works, the run goes on with a warning.
 - **Who writes.** `setup.sh --refresh clinvar`, and a `setup.sh` that has ClinVar files to install or build, hold it exclusive. They wait while a run holds it ("Waiting for ... (held by a run or step 06 that reads ClinVar, or another installer)"). A `setup.sh` that finds ClinVar whole does not wait.
-- **`--refresh-clinvar`** does not wait: it refuses (exit 3) while a run holds the lock, and while any sample's `logs/run_status.tsv` says a run is going on, which covers a run of an older checkout. It holds the lock while `setup.sh` replaces the files, and lets go before the rerun starts.
+- **`--refresh-clinvar`** does not wait: it refuses (exit 3) while a run holds the lock, and while a run of any sample is going on or may be, by the rule above. This covers a run of an older checkout. A run that was cut off does not block it. It holds the lock while `setup.sh` replaces the files, and lets go before the rerun starts.
 
 A bare `nextflow run` and `scripts/13-vep-annotation.sh` started by hand take no lock: do not refresh ClinVar while one of them runs.
 

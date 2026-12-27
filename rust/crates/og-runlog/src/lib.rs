@@ -8,6 +8,8 @@
 //! - [`tasks`]: the sample's tasks from trace rows and weblog messages, one
 //!   per task, the last attempt winning.
 //! - [`state`]: where the run stands, step by step (`og run state`).
+//! - [`lock`]: whether a run without an end record still goes on, from the
+//!   lock `run-all.sh` holds while it runs.
 //! - [`eta`]: this box's step history and the hours a run has left
 //!   (`og run eta`).
 //! - [`headroom`]: each task's peak memory against its request, and how full
@@ -26,6 +28,7 @@ pub mod eta;
 pub mod files;
 pub mod headroom;
 pub mod host;
+pub mod lock;
 pub mod state;
 pub mod steps;
 pub mod tasks;

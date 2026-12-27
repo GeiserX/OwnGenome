@@ -604,27 +604,126 @@ fn state_json_is_replaced_whole_and_log_tsv_only_grows() {
     assert!(state.contains("\"sample\": \"S1\"") && state.ends_with("}\n"));
 }
 
+/// The run lock of `sample_dir`, taken by process `pid` on `host`: "" is a
+/// lock of an older version, which names no computer.
+fn run_lock(sample_dir: &Path, pid: u32, host: &str) {
+    let lock = sample_dir.join(".run-all.lock");
+    fs::create_dir_all(&lock).unwrap();
+    fs::write(lock.join("pid"), format!("{pid}\n")).unwrap();
+    if !host.is_empty() {
+        fs::write(lock.join("host"), format!("{host}\n")).unwrap();
+    }
+}
+
+/// The ID of a process that has ended.
+fn ended_process() -> u32 {
+    let mut c = std::process::Command::new("true").spawn().unwrap();
+    c.wait().unwrap();
+    c.id()
+}
+
+/// A status without an end record is a run that goes on only when its lock
+/// says so. A run that was killed, or cut off by a power loss, is replayed: it
+/// must not block its sample for ever. One that nothing here can judge stays
+/// safe, and the message gives the way out.
 #[test]
-fn rerun_refuses_while_a_run_is_going_on() {
-    let g = genome(
-        "running",
-        Opt {
-            running: true,
-            ..Opt::default()
-        },
-    );
-    let off = fix("offline.json");
-    let (rc, _, err) = cli(&[
-        "--sample",
-        "S1",
-        "--genome-dir",
-        s(&g.root),
-        "--offline",
-        s(&off),
-        "--rerun",
-    ]);
-    assert_eq!(rc, 3);
-    assert!(err.contains("going on"), "{err}");
+fn rerun_refuses_a_live_or_unknown_run_and_replays_one_that_was_cut_off() {
+    let open = |name: &str| {
+        let g = genome(
+            &format!("open-{name}"),
+            Opt {
+                running: true,
+                ..Opt::default()
+            },
+        );
+        let ran = g.root.parent().unwrap().join("ran");
+        stub_run_all(&g, &format!("touch '{}'", s(&ran)));
+        (g, ran)
+    };
+    let rerun = |g: &Genome, name: &str| {
+        let off = answers_file(&format!("open-{name}-a"), &[]);
+        cli(&[
+            "--sample",
+            "S1",
+            "--genome-dir",
+            s(&g.root),
+            "--offline",
+            s(&off),
+            "--rerun",
+        ])
+    };
+    let elsewhere = "b0 none 0123456789ab box-b";
+    let me = std::process::id();
+    for (name, lock, want) in [
+        ("live", Some((me, "")), "a run of S1 is going on"),
+        ("elsewhere", Some((me, elsewhere)), "(box-b)"),
+        ("no-lock", None, "no run lock says whether it still goes on"),
+    ] {
+        let (g, ran) = open(name);
+        if let Some((pid, host)) = lock {
+            run_lock(&g.sample(), pid, host);
+        }
+        let (rc, out, err) = rerun(&g, name);
+        assert_eq!(rc, 3, "{name}: {out}{err}");
+        assert!(err.contains(want), "{name}: {err}");
+        assert_eq!(
+            err.contains("start run-all.sh for S1 again"),
+            name != "live",
+            "{name}: {err}"
+        );
+        assert_eq!(err.contains("is going on"), name == "live", "{name}: {err}");
+        assert!(!ran.exists(), "{name}: run-all.sh ran");
+    }
+    let (g, ran) = open("cut-off");
+    run_lock(&g.sample(), ended_process(), "");
+    let (rc, out, err) = rerun(&g, "cut-off");
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(ran.exists(), "run-all.sh did not run: {out}");
+}
+
+/// One sample's run that was cut off long ago must not block a ClinVar
+/// refresh for every other sample. A live one, and one that nothing here can
+/// judge, do.
+///
+/// Each case refreshes a genome folder of its own, once. So no case meets the
+/// lock of a refresh before it: a child that another test starts at that
+/// moment inherits the lock, and holds it until its exec.
+#[test]
+fn a_run_that_was_cut_off_does_not_block_a_clinvar_refresh() {
+    let refresh = |name: &str, pid: Option<u32>| {
+        let g = genome(name, Opt::default());
+        let other = g.root.join("S2");
+        fs::create_dir_all(other.join("logs")).unwrap();
+        fs::write(
+            other.join("logs/run_status.tsv"),
+            "meta\tstarted_epoch\t1000\n",
+        )
+        .unwrap();
+        if let Some(pid) = pid {
+            run_lock(&other, pid, "");
+        }
+        let setup = g.root.parent().unwrap().join("setup.sh");
+        og_io::write_executable_script(&setup, "#!/bin/sh\nexit 0\n", 0o755).unwrap();
+        crate::rerun::refresh_clinvar(&g.root, &setup, &steps()).unwrap()
+    };
+    for (name, pid, want) in [
+        (
+            "refresh-unknown",
+            None,
+            "the last run of S2 has no end record",
+        ),
+        (
+            "refresh-live",
+            Some(std::process::id()),
+            "a run of S2 is going on",
+        ),
+    ] {
+        let (rc, why) = refresh(name, pid);
+        let why = why.unwrap_or_default();
+        assert_eq!(rc, 3, "{name}: {why}");
+        assert!(why.contains(want), "{name}: {why}");
+    }
+    assert_eq!(refresh("refresh-cut-off", Some(ended_process())), (0, None));
 }
 
 #[test]

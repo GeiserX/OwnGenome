@@ -34,7 +34,25 @@
 #                    group, Nextflow and the lock stay
 #   killed-task      then Nextflow alone is killed and its task still runs
 #                    -> the same
-#   killed-ended     then nothing of it runs -> the run takes the lock, exit 0
+#   killed-ended     then nothing of it runs -> the run takes the lock and
+#                    starts without -resume, exit 0
+#   killed-whole     kill -9 of the script alone, and Nextflow goes on to a good
+#                    end -> the next run resumes, exit 0
+#   restarted        the computer restarted, and a live process has the recorded
+#                    process ID and start time now -> the run takes the lock and
+#                    starts without -resume, though a table of a good end is there.
+#                    Without a machine ID (an empty /etc/machine-id, as in many
+#                    containers) nothing tells a restart from another computer:
+#                    the run waits, as in other-box
+#   other-box        the lock of a run on another computer, whose process ID is
+#                    free here -> the run waits and names that computer
+#   cut-*            the crash table: the script dies by kill -9 at one point,
+#                    and the same command runs again -> exit 0, the same status
+#                    rows as a run that nothing cut, a file of the user's as it
+#                    was, and -resume, except after a cut while Nextflow ran
+#   outdir-*         the same with --outdir: a reader of that folder sees the
+#                    cut-off run too, whatever table is in the launch folder,
+#                    until the next run clears it
 #   reused-nextflow, reused-owner   a process that started at another time has
 #                    the recorded process ID -> the run takes the lock, exit 0
 #   group-record     what run_nextflow's launcher writes into the lock -> the ID
@@ -64,7 +82,7 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
-FAILS=0
+FAILS=0 OPTIONS=()
 CO="${WORK}/checkout" BIN="${WORK}/bin"
 mkdir -p "${CO}/scripts/lib" "${CO}/bin" "$BIN"
 cp "${FROM}/scripts/run-all.sh" "${FROM}/scripts/cyrius-constraints.txt" "${CO}/scripts/"
@@ -90,7 +108,7 @@ cp "${FROM}/scripts/ci/fake-docker/java" "$BIN/"
 cat > "${BIN}/nextflow" <<'SH'
 #!/usr/bin/env bash
 [ "${1:-}" != -version ] || { echo "nextflow version ${NXF_VER:-}"; exit 0; }
-printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nROH\t1\t0\t0\t0\t0\n' > process_status.tsv
+printf '%s\n' "$*" > ran-with
 echo $$ > running
 if [ -n "${NF_WAIT:-}" ]; then
   # Like Nextflow, end a moment after TERM. The sleep outlives it, as a task can.
@@ -98,6 +116,8 @@ if [ -n "${NF_WAIT:-}" ]; then
   sleep "$NF_WAIT" &
   wait "$!"
 fi
+# As the pipeline does, the table comes last: one that was cut leaves none.
+printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nROH\t1\t0\t0\t0\t0\n' > process_status.tsv
 exit "${NF_RC:-0}"
 SH
 chmod +x "${BIN}/docker" "${BIN}/nextflow"
@@ -124,6 +144,17 @@ before_report() {
 }
 env() { before_report "$@"; command env "$@"; }
 bash() { before_report "$@"; command bash "$@"; }
+# HOOK=die:PATTERN: kill -9 of run-all.sh just before the first command of its own that matches PATTERN
+die_at() {
+  # shellcheck disable=SC2053  # a pattern
+  if [ "$BASHPID" = "$$" ] && [[ "$BASH_COMMAND" == ${HOOK#die:} ]]; then : > "$GENOME_DIR/hook-ran"; builtin kill -KILL "$$"; fi
+}
+case "$HOOK:$0" in die:*/run-all.sh) set -o functrace; trap die_at DEBUG ;; esac
+# HOOK=in-handler: the same inside the EXIT handler, where BASH_COMMAND does not change
+awk() {
+  if [ "$HOOK" = in-handler ] && [ "${FUNCNAME[1]:-}" = finish_status ]; then : > "$GENOME_DIR/hook-ran"; builtin kill -KILL "$$"; fi
+  command awk "$@"
+}
 SH
 
 # terminal.sh FILE COMMAND...: run it in a terminal of its own, close that once FILE exists, end with its exit status
@@ -168,7 +199,7 @@ start() {
   set -m
   env -i PATH="${BIN}:${PATH}" HOME="$WORK" TMPDIR="$WORK" BASH_ENV="${WORK}/hook.bash" HOOK="" GENOME_DIR="$G" \
     SKIP_VALIDATION=true INPUT=vcf TOOLS=roh EH_CATALOG="${WORK}/no-catalog" "$@" \
-    "$BASH" "${CO}/scripts/run-all.sh" s1 female > "$OUT" 2>&1 &
+    "$BASH" "${CO}/scripts/run-all.sh" s1 female ${OPTIONS[@]+"${OPTIONS[@]}"} > "$OUT" 2>&1 &
   RUN_PID=$!
   set +m
 }
@@ -315,6 +346,23 @@ ROOT_NAME=killed start killed-ended
 within 30
 check killed-ended "exit 0" exits 0
 check killed-ended "the folder and the lock are gone" test ! -e "${S}/.run-all.lock"
+# Nobody marked the outputs of the killed run, so the next one has to find out by itself.
+resumed() { grep -q -- ' -resume ' "${S}/nextflow/ran-with"; }
+restarted() { ! resumed && grep -q 'Restarting s1 without -resume' "$OUT"; }
+settled() { [ ! -e "${S}/nextflow/open-run" ] && [ ! -e "${S}/.owngenome-incomplete" ]; }
+check killed-ended "it starts without -resume and says so" restarted
+check killed-ended "nothing marks the outputs any more" settled
+
+ROOT_NAME=whole start killed-whole NF_WAIT=3
+stop KILL script
+group=$(cat "${S}/nextflow/running")
+for ((i = 0; i < 300; i++)); do kill -0 -- "-${group}" 2>/dev/null || break; sleep 0.1; done
+check killed-whole "Nextflow went on to its end" test -s "${S}/nextflow/process_status.tsv"
+ROOT_NAME=whole start killed-whole
+within 30
+check killed-whole "exit 0" exits 0
+check killed-whole "it resumes" resumed
+check killed-whole "nothing marks the outputs any more" settled
 
 set -m
 sleep 300 &
@@ -334,6 +382,159 @@ for case in nextflow owner; do
   check "reused-$case" "the folder and the lock are gone" released
   check "reused-$case" "the other process still runs" kill -0 "$OTHER_PID"
 done
+
+# shellcheck disable=SC2016  # the inner bash expands them
+here=$("$BASH" -c '. "$1/scripts/lib/common.sh"; lock_host' _ "$FROM" 2>/dev/null) || here=""
+# shellcheck disable=SC2016
+other_start=$("$BASH" -c '. "$1/scripts/lib/common.sh"; process_start "$2"' _ "$FROM" "$OTHER_PID")
+# left_lock CASE HOST PID START: the lock of an earlier run
+left_lock() {
+  local lock="${WORK}/$1/genome/s1/.run-all.lock"
+  mkdir -p "$lock" "${lock%/*}/nextflow"
+  echo "$2" > "${lock}/host"
+  echo "$4" > "${lock}/start"
+  echo "$3" > "${lock}/pid"
+}
+left_lock restarted "an-earlier-boot ${here#* }" "$OTHER_PID" "$other_start"
+printf 'run\tr1\nhost\t%s\noutdir\t%s\nend\n' "an-earlier-boot ${here#* }" "${WORK}/restarted/genome" > "${WORK}/restarted/genome/s1/nextflow/open-run"
+printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nROH\t1\t0\t0\t0\t0\n' > "${WORK}/restarted/genome/s1/nextflow/process_status.tsv"
+# waits CASE PID NAME: the lock of PID on the computer NAME is not judged from here
+waits() {
+  check "$1" "the run waits and names the computer" grep -q "held by process $2 on $3" "$OUT"
+  check "$1" "it says how to remove the lock" grep -qF "rm -r \"${S}/.run-all.lock\"" "$OUT"
+  check "$1" "the lock is still that run's" grep -qx "$2" "${S}/.run-all.lock/pid"
+  check "$1" "Nextflow did not start" test ! -e "${S}/nextflow/ran-with"
+}
+start restarted
+# The file decides, not lock_host: the test must see it when that misses an ID.
+if [ -e /proc/sys/kernel/random/boot_id ] && ! grep -qE '^[0-9a-f]{32}' /etc/machine-id 2>/dev/null; then
+  echo "NOTE restarted: no machine ID here, so the lock must stay until the user removes it"
+  within 8
+  waits restarted "$OTHER_PID" "${here##* }"
+else
+  echo "NOTE restarted: this computer has a machine ID, so the run must clear the lock by itself"
+  within 30
+  check restarted "exit 0" exits 0
+  check restarted "a message says why the lock is stale" grep -q 'this computer restarted since process' "$OUT"
+  check restarted "it starts without -resume and says so" restarted
+  check restarted "the folder and the lock are gone" released
+  check restarted "nothing marks the outputs any more" settled
+fi
+left_lock other-box "a-boot none 0123456789ab other-box" 99999999 1
+start other-box
+within 8
+waits other-box 99999999 other-box
+
+# The crash table. A column of times is all that may differ from the run that nothing cut.
+rows() { grep '^step' "${S}/logs/run_status.tsv" | sort; }
+ROOT_NAME=ok start uncut
+within 60
+whole=$(rows)
+# cut POINT PATTERN RESUME: die at POINT, run again, compare
+cut() {
+  local name="cut-$1"
+  mkdir -p "${WORK}/${name}/genome/s1/roh"
+  echo mine > "${WORK}/${name}/genome/s1/roh/mine.txt"
+  ROOT_NAME=$name start "$name" HOOK="$2"
+  within 60
+  check "$name" "the script died there" test "$RC" -eq 137 -a -e "${G}/hook-ran"
+  ROOT_NAME=$name start "${name}-again"
+  within 60
+  check "$name" "exit 0" exits 0
+  check "$name" "the status is that of a whole run" test "$(rows)" = "$whole"
+  check "$name" "the end is recorded once" ended
+  check "$name" "the lock is gone" test ! -e "${S}/.run-all.lock"
+  check "$name" "nothing marks the outputs any more" settled
+  check "$name" "the user's file is as it was" grep -qx mine "${S}/roh/mine.txt"
+  if [ "$3" = resume ]; then check "$name" "it resumes" resumed; else check "$name" "it starts without -resume and says so" restarted; fi
+}
+cut after-lock 'die:trap finish_status EXIT' resume
+cut before-status 'die:STATUS=*' resume
+cut before-pipeline 'die:open_run_begin *' resume
+cut at-launch 'die:*run_nextflow *' fresh
+# shellcheck disable=SC2016  # the command as run-all.sh has it
+cut after-pipeline 'die:open_run_end "$S"' resume
+cut at-report 'die:*24-html-report.sh*' resume
+cut at-end in-handler resume
+
+# With --outdir the results are elsewhere, and their readers look only there.
+RESULTS="${WORK}/results"
+OPTIONS=(--outdir "$RESULTS")
+# readable: a step would read the results in --outdir
+# shellcheck disable=SC2016  # the inner bash expands them
+readable() { "$BASH" -c '. "$1/scripts/lib/common.sh"; require_complete_pipeline_outputs "$2" s1' _ "$CO" "$RESULTS" >> "$OUT" 2>&1; }
+refuses() { ! readable && grep -q "Outputs may be incomplete: the last run was cut off .*See ${RESULTS}/s1/.owngenome-open-run" "$OUT"; }
+ROOT_NAME=outdir start outdir-killed NF_WAIT=60
+stop KILL script
+check outdir-killed "a reader waits for nothing while Nextflow still writes" readable
+kill -KILL -- "-$(cat "${S}/nextflow/running")"
+check outdir-killed "a reader of --outdir refuses the results" refuses
+printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' > "${S}/nextflow/process_status.tsv"
+check outdir-killed "a table with no task in it is no proof of a good end" refuses
+printf 'ROH\t0\t0\t0\t0\t0\n' >> "${S}/nextflow/process_status.tsv"
+check outdir-killed "nor is one whose processes had no task" refuses
+printf 'ROH\t1\t0\t0\t0\t0\nMITO_VARIANTS\t1\t0\t0\t0\t0\n' > "${S}/nextflow/rows"
+{ printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n'; cat "${S}/nextflow/rows"; } > "${S}/nextflow/process_status.tsv"
+check outdir-killed "nor is one without the last part of step 20" refuses
+printf 'MITO_VARIANTS_ANNOTATE\t0\t1\t0\t0\t0\n' >> "${S}/nextflow/process_status.tsv"
+check outdir-killed "one with every part of it is" readable
+rm "${S}/nextflow/process_status.tsv" "${S}/nextflow/rows"
+ROOT_NAME=outdir start outdir-again
+within 60
+check outdir-again "exit 0" exits 0
+check outdir-again "it starts without -resume and says so" restarted
+check outdir-again "a reader takes the results" readable
+check outdir-again "nothing marks them any more" test -z "$(find "${RESULTS}/s1" "${S}/nextflow" -name '.owngenome-*' -o -name open-run)"
+OPTIONS=()
+
+# Only another start time says that the number of a process went to a new one. The first process of a killed run's
+# Nextflow can end just when the lock is looked at, and ps can give no answer, now or when the run wrote its lock. A task
+# of that Nextflow, or the run itself, still runs, so the lock stays.
+kill -KILL -- "-$OTHER_PID"
+wait "$OTHER_PID" 2>/dev/null || true
+for case in first-ends no-answer not-recorded other-start owner-no-answer owner-other-start; do
+  LOCK="${WORK}/${case}.lock" OUT="${WORK}/start-${case}.out"
+  mkdir "$LOCK"
+  set -m
+  # shellcheck disable=SC2016  # the inner bash expands it
+  "$BASH" -c 'sleep 300 & : > "$1"; wait' _ "${LOCK}.up" &
+  OTHER_PID=$!
+  set +m
+  for ((i = 0; i < 100; i++)); do [ ! -e "${LOCK}.up" ] || break; sleep 0.1; done
+  was=before
+  case "$case" in not-recorded | *other-start) now=now ;; *) now="" ;; esac
+  [ "$case" != not-recorded ] || was=""
+  case "$case" in
+    owner*) echo "$OTHER_PID" > "${LOCK}/pid"; echo "$was" > "${LOCK}/start" ;;
+    *) echo 99999999 > "${LOCK}/pid"; echo "$OTHER_PID $was" > "${LOCK}/nextflow" ;;
+  esac
+  RC=0
+  # shellcheck disable=SC2016  # the inner bash expands them
+  CASE=$case NOW=$now LOCK_NOWAIT=true "$BASH" -c '. "$1/scripts/lib/common.sh"
+    process_start() {
+      if [ "$CASE" = first-ends ]; then kill -KILL "$1"; fi
+      [ -z "$NOW" ] || echo "$NOW"
+    }
+    lock_acquire "$2"' _ "$FROM" "$LOCK" > "$OUT" 2>&1 || RC=$?
+  case "$case" in
+    *other-start)
+      check "$case" "the lock is taken over" exits 0
+      check "$case" "it is the new run's" grep -qvx -e 99999999 -e "$OTHER_PID" "${LOCK}/pid" ;;
+    *)
+      check "$case" "the lock is not taken" exits 1
+      check "$case" "it is the run's as before" grep -qx -e 99999999 -e "$OTHER_PID" "${LOCK}/pid"
+      case "$case" in owner*) said="is held by process ${OTHER_PID}[.]" ;; *) said="its Nextflow (process group ${OTHER_PID}) still runs" ;; esac
+      check "$case" "a message says who runs" grep -q "$said" "$OUT" ;;
+  esac
+  check "$case" "the task still runs" kill -0 -- "-$OTHER_PID"
+  kill -KILL -- "-$OTHER_PID"
+  wait "$OTHER_PID" 2>/dev/null || true
+done
+OTHER_PID=""
+# A run that gets no answer at its end still knows its own lock.
+# shellcheck disable=SC2016  # the inner bash expands them
+"$BASH" -c '. "$1/scripts/lib/common.sh"; lock_acquire "$2"; process_start() { :; }; lock_release "$2"' _ "$FROM" "${WORK}/own.lock" > "$OUT" 2>&1
+check own-no-answer "the lock is gone" test ! -e "${WORK}/own.lock"
 
 # A stand-in for process_start prints the ID it is asked for: the real start times of the launcher and of a child it just
 # forked are often equal, so they do not show which process was read.

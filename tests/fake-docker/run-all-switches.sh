@@ -22,6 +22,9 @@
 #                  container writes can be linked too; copy when it cannot be,
 #                  when work/ holds another user's BAM, or with a Nextflow
 #                  config of the user's own
+#   INTERVALS      the last --intervals wins; text that is no region stops the
+#                  run with exit 2; genome and chip are step 29's and do not
+#                  reach the pipeline (a BED: run-all-interval-beds.sh)
 #   -bg            refused with exit 2 before nextflow: run-all.sh would go on
 #                  at once and write the step results before the run ended
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -73,7 +76,8 @@ grep -qE $'^step\t04b\t(ok|failed)$' "${G}/sample1/logs/run_status.tsv" || fail 
 [ -s "${G}/sample1/logs/24-html-report.log" ] || fail "the reports did not run after the script-only steps"
 
 # Without ALIGN_DIR again: the row from the ALIGN_DIR run is not reused
-run_expect 0 plain2 env TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male
+run_expect 0 plain2 env TOOLS=pharmcat INTERVALS=genome "${SCRIPTS}/run-all.sh" sample1 male
+lacks_arg --intervals "with INTERVALS=genome, a word of step 29"
 [ "$(row)" = "sample1,,,${A},${A}.bai,,,male" ] || fail "the ALIGN_DIR run's row was kept without ALIGN_DIR: $(row)"
 
 # The publish mode of the BAM and the CRAM; the other results are always copied. A fake `id` makes run-all.sh run as root, who may link any
@@ -219,6 +223,13 @@ rm -rf "${G}/sample1"/vcf_* "${G}/sample1/benchmark" "${G}/sample1/vcf/sample1.v
 n=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
 run_expect 2 bg env TOOLS=pharmcat "${SCRIPTS}/run-all.sh" sample1 male -bg
 output_has bg "ERROR: run-all.sh does not take -bg"
+# INTERVALS and --intervals in a form DeepVariant does not read: refused before the last run's status is replaced.
+cp "${G}/sample1/logs/run_status.tsv" "${CASE_WORK}/status.before"
+run_expect 2 badregion env TOOLS=pharmcat INTERVALS=chr1,chr2 "${SCRIPTS}/run-all.sh" sample1 male
+output_has badregion "'chr1,chr2' is not a region"
+run_expect 2 badregion-option env TOOLS=pharmcat INTERVALS=chr20 "${SCRIPTS}/run-all.sh" sample1 male --intervals chr1:5-2
+output_has badregion-option "'chr1:5-2' is not a region"
+cmp -s "${G}/sample1/logs/run_status.tsv" "${CASE_WORK}/status.before" || fail "a refused region replaced the last run's status"
 run_expect 2 badtool env TOOLS=pharmcat,clinvar_screen "${SCRIPTS}/run-all.sh" sample1 male
 output_has badtool "unknown step 'clinvar_screen' in TOOLS"
 run_expect 2 badcaller env EXTRA_CALLERS=gatk,bogus "${SCRIPTS}/run-all.sh" sample1 male

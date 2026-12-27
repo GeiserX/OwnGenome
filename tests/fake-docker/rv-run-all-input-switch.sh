@@ -60,6 +60,8 @@ run_expect 0 vcf env INPUT=vcf TOOLS=consumer_export,traits,archaic,ancient \
 expect_sheet "$header" "${sample},,,,,${vcf},${vcf}.tbi,female"
 output_has vcf '^Starting from the existing VCF: reusing variant calls$'
 
+# A run that stopped before its end leaves no table: the next one goes on with the same input.
+rm "${root}/nextflow/process_status.tsv"
 run_expect 0 auto_resume "${launcher[@]}"
 expect_sheet "$header" "${sample},,,,,${vcf},${vcf}.tbi,female"
 output_has auto_resume '^Starting from the existing VCF: reusing variant calls$'

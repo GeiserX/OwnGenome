@@ -32,7 +32,20 @@ export SAMPLE=your_name
 ./scripts/01-ora-to-fastq.sh $SAMPLE /path/to/oradata /path/to/${SAMPLE}_S1_L001_R2_001.fastq.ora
 ```
 
-orad writes into a temporary folder inside the output folder. The step fails when orad exits 0 but wrote no `.fastq.gz`, or wrote one that does not start with a whole FASTQ record (a header, the bases, a `+` line and as many qualities as bases). Then nothing reaches the output folder. A file left there by an earlier call, such as R1 when you decompress R2, does not count. When orad fails, its partial file is removed too.
+Before orad starts, the step checks that it may write the output name. It never replaces a FASTQ that it did not write itself, so it stops there, not after hours of work.
+
+orad writes into a temporary folder inside the output folder. The step then reads each `.fastq.gz` to its end. It fails when orad exits 0 but one of these is true:
+
+- orad wrote no `.fastq.gz`.
+- The gzip data of a file is cut short or damaged.
+- A record is not whole: a header, at least one base, a `+` line and as many qualities as bases.
+- One call wrote R1 and R2, and they have different numbers of reads.
+
+Then nothing reaches the output folder. A file left there by an earlier call, such as R1 when you decompress R2, does not count. When orad fails, its partial file is removed too. The temporary folder of a call that was killed goes at the next call.
+
+One call that writes R1 and R2 puts both in the output folder, or none. When a file cannot be moved, the files that were there before go back. When the call is killed at that moment, R1 is missing until the next call, which puts the older files back first. So a new R1 never stands beside an older R2. Two calls can also run at the same moment. Just before a call moves its own files, it looks again for what a killed call left. It puts older files back only when every file of that pair is still the one the killed call moved. When one of them is not, it stops, moves nothing and names the folder. Something of yours can also take the name of an older file after the step has looked at it: a folder, a link or another FASTQ. The call then fails and leaves it there. Reading a whole-genome FASTQ to its end adds some minutes.
+
+Two separate calls for R1 and R2 are compared by the name of the first read only: the step warns when the other mate in the folder starts with another read, as after you convert a new R1 and not yet its R2. Steps 1b and 2 compare the read counts of the two files.
 
 The output lands in `${GENOME_DIR}/${SAMPLE}/fastq/` and keeps the ORA file's name (`..._R1_001.fastq.gz`). Step 1b and step 2 read `${SAMPLE}_R1.fastq.gz` and `${SAMPLE}_R2.fastq.gz`, so rename the two files. If the sample was split across several lanes, skip this rename and use the join below:
 

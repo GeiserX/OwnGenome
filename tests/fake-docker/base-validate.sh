@@ -54,6 +54,10 @@ with_free 150 run_expect 0 disk-resume "${SCRIPTS}/validate-setup.sh" sample1
 output_has disk-resume "\[WARN\].*Free disk space: 150 GB, under the 200 GB minimum, but .*/sample1/nextflow/work exists"
 output_has disk-resume 'a redone alignment'
 output_lacks disk-resume '\[FAIL\].*Free disk space'
+# A run that was cut off while it wrote results starts from the beginning, so its work directory saves no space.
+printf 'run\tr1\nend\n' > "${GENOME_DIR}/sample1/nextflow/open-run"
+with_free 150 run_expect 1 disk-cut-off "${SCRIPTS}/validate-setup.sh" sample1
+output_has disk-cut-off '\[FAIL\].*Free disk space: 150 GB, under the 200 GB minimum'
 rm -rf "${GENOME_DIR}/sample1/nextflow"
 
 # --- a FASTQ-only sample: a FASTQ start needs more space than a BAM start ------------

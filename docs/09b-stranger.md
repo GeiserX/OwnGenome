@@ -45,6 +45,8 @@ Step 09 must run first:
 
 `STRANGER_REPEATS` picks the catalog (above). `ALIGN_DIR` (default `aligned`) names the BAM folder for the RFC1 motif count. The output is written to a temporary name and renamed when Stranger succeeds, so a failed run leaves no empty or partial VCF that a rerun would take as done.
 
+A rerun keeps a motif table when Stranger did not run again and the table's run record matches the image and the BAM (by its size, modification time and the sha256 of its first and last MiB). A new alignment counts the motifs again, also when the VCF did not change. When the new BAM has no index (`.bai`) yet, its motifs cannot be counted, and the old table goes. When you deleted the BAM, the table stays as it is.
+
 ## Output
 
 | File | Description |
@@ -52,6 +54,7 @@ Step 09 must run first:
 | `expansion_hunter/<sample>_eh_stranger.vcf` | Annotated VCF with `STR_STATUS` and disease metadata in INFO fields |
 | `expansion_hunter/<sample>_rfc1_motif.tsv` | Only when Stranger flags RFC1: the repeat motif of the reads at the locus and a verdict (see the RFC1 note below) |
 | `expansion_hunter/<sample>_str_motifs.tsv` | One row per flagged motif locus when the selected catalog supplies `PathogenicMotifs`. The columns match the RFC1 motif table. |
+| `expansion_hunter/<sample>_rfc1_motif.run`, `expansion_hunter/<sample>_str_motifs.run` | The image and the BAM each motif table was counted with |
 
 Key INFO fields added by Stranger:
 
