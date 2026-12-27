@@ -1,0 +1,3 @@
+lookup	gene-annotated	stdout	a call that failed the filter of the caller is listed in a gene as its raw VCF GT and "no usable call" with the reason, as for one site, not as two alleles and a zygosity
+lookup	gene-indexed	stdout	a call that failed the filter of the caller is listed in a gene as its raw VCF GT and "no usable call" with the reason, as for one site, not as two alleles and a zygosity
+lookup	gene-no-annotation	stdout	a call that failed the filter of the caller is listed in a gene as its raw VCF GT and "no usable call" with the reason, as for one site, not as two alleles and a zygosity

@@ -4,7 +4,7 @@
   variants called in the gene (gVCF; no annotated VCF from step 13, so no consequence, ClinVar or gnomAD):
   - chr7:250 C>T C/T (heterozygous; depth 33, genotype quality 40, QUAL 42.5)
   - chr7:500 ACGT>A ACGT/A (heterozygous; depth 29, genotype quality 35, QUAL 38)
-  - chr7:600 G>A G/A (heterozygous; depth 4, genotype quality 5, QUAL 3.1, filter RefCall)
+  - chr7:600 G>A VCF GT 0/1 (no usable call: genotype quality below 20; depth 4, genotype quality 5, QUAL 3.1, filter RefCall)
   - chr7:650 T>G G/G (homozygous; depth 40, genotype quality 50, QUAL 50)
   - chr7:660 A>C,G C|G (heterozygous; depth 18, genotype quality 20, QUAL 30)
   - chr7:670 A>C ./C (half call; no depth or quality recorded)
