@@ -11,7 +11,9 @@
 #   3. The same exome run is reused; other capture regions are called again;
 #      a whole-genome run after the exome one is called again.
 #   4. MODEL_TYPE=WES without CAPTURE_BED, or with no region on a reference
-#      contig, stops before Strelka2 is configured.
+#      contig, stops before Strelka2 is configured. So does a BED on GRCh37,
+#      whose contig names are the reference's (og setup capture-bed, as in
+#      step 03), also over a finished run.
 #   5. run-all.sh --model_type WES --capture_bed <bed> with
 #      EXTRA_CALLERS=strelka2 reaches 03c in exome mode.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -52,9 +54,9 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook"
 
 SD="${G}/sample1/vcf_strelka2"
 BED="${CASE_WORK}/capture.bed"
-# A kit BED: header lines, an extra column, a contig the reference lacks, a
-# CRLF line ending, rows out of order.
-printf 'track name=kit\nbrowser position chr1:1-2\n# targets\nchr1\t5000\t6000\ttarget2\nchrUn_kit\t1\t50\nchr1\t100\t200\r\n' > "$BED"
+# A kit BED: header lines, an extra column, a contig of GRCh38 the reference
+# lacks, a CRLF line ending, rows out of order.
+printf 'track name=kit\nbrowser position chr1:1-2\n# targets\nchr1\t5000\t6000\ttarget2\nchr1_KI270766v1_alt\t1\t50\nchr1\t100\t200\r\n' > "$BED"
 CONFIGURE='configureStrelkaGermlineWorkflow\.py --bam /genome/sample1/aligned/sample1_sorted\.bam --referenceFasta /genome/reference/GRCh38_no_alt_analysis_set\.fasta'
 
 # --- 1. a whole genome ----------------------------------------------------------------------
@@ -98,11 +100,18 @@ docker_log_has "${CONFIGURE} --runDir " "step 03c reused the exome run for a who
 run_expect 1 wes-no-bed env MODEL_TYPE=WES "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_has wes-no-bed '^ERROR: MODEL_TYPE=WES needs CAPTURE_BED'
 if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 03c started a container for an exome without CAPTURE_BED"; fi
-printf 'chrUn_kit\t1\t50\n' > "${CASE_WORK}/other.bed"
+printf 'chr1_KI270766v1_alt\t1\t50\n' > "${CASE_WORK}/other.bed"
 : > "$FAKE_DOCKER_LOG"
 run_expect 1 wes-other-contigs env MODEL_TYPE=WES CAPTURE_BED="${CASE_WORK}/other.bed" "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_has wes-other-contigs 'has no region on a contig of the reference'
 if grep -q 'configureStrelkaGermlineWorkflow' "$FAKE_DOCKER_LOG"; then fail "step 03c configured Strelka2 with no capture region"; fi
+
+# GRCh37's chr1 is longer than GRCh38's.
+printf 'chr1\t100\t200\nchr1\t249000000\t249250000\n' > "${CASE_WORK}/grch37.bed"
+: > "$FAKE_DOCKER_LOG"
+run_expect 1 wes-grch37 env MODEL_TYPE=WES CAPTURE_BED="${CASE_WORK}/grch37.bed" "${SCRIPTS}/03c-strelka2-germline.sh" sample1
+output_has wes-grch37 '^ERROR: capture BED .*grch37\.bed: is not on GRCh38'
+if grep -q 'configureStrelkaGermlineWorkflow\|rm -rf' "$FAKE_DOCKER_LOG"; then fail "step 03c went on with a GRCh37 capture BED"; fi
 
 # --- 5. through run-all.sh ------------------------------------------------------------------
 rm -rf "$SD"

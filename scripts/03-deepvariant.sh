@@ -109,6 +109,8 @@ if [ "$MODEL_TYPE" = WES ]; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
+  # A GRCh37 BED with chr names would run to the end on the wrong regions.
+  og_setup capture-bed "$CAPTURE_BED" "${PGP_ROOT}/assets/callability_exons.tsv" || exit 1
   # docker run -v takes a source without a slash as a named volume, so a
   # relative path (targets.bed) is made absolute first.
   case "$CAPTURE_BED" in
@@ -156,9 +158,13 @@ refuse_unknown "To keep both, write this step's VCF to a folder of its own: VCF_
 
 dict_c=""
 if [ -s "$REF_DICT" ]; then dict_c=$(cpath "$REF_DICT"); fi
+# The WGS and WES models are trained on short reads: named to the check, it
+# refuses a long-read BAM. PACBIO and ONT_R104 are the models for one.
+SHORT_READ_MODEL=""
+case "$MODEL_TYPE" in WGS|WES) SHORT_READ_MODEL=$MODEL_TYPE ;; esac
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/scripts/lib/input-validation.sh:/pgp-input-validation.sh:ro" \
   "$SAMTOOLS_IMAGE" bash /pgp-input-validation.sh alignment "$(cpath "$BAM")" \
-  "$REF_FASTA_C" "${REF_FASTA_C}.fai" "$dict_c"
+  "$REF_FASTA_C" "${REF_FASTA_C}.fai" "$dict_c" "$SHORT_READ_MODEL"
 
 # DeepVariant's ONT model is trained on R10.4 reads, and DeepVariant has no
 # model for older nanopore chemistry (R9.4.1): it would still write a VCF,

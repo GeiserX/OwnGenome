@@ -43,6 +43,12 @@
 # "# not checked: run setup.sh --refresh clinvar", never zero rows.
 # The summary counts the sample records whose REF differs from the reference
 # (bcftools norm -c w warns REF_MISMATCH and keeps them as written).
+# clinvar/${SAMPLE}_clinvar_ledger.tsv says, for SNVs, indels and other
+# variants, how many records the VCF holds and how many of them the screen read
+# or left out: another FILTER, FILTER '.' beside PASS records, a contig ClinVar
+# lacks, a REF that is not the reference's (bin/filter-ledger). A type whose
+# records all have FILTER '.' while another has PASS ones is a WARNING: the
+# hits say nothing about it.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name>}
@@ -71,6 +77,7 @@ GVCF="${GENOME_DIR}/${SAMPLE}/${VCF_DIR}/${SAMPLE}.g.vcf.gz"
 SITES=${CLINVAR_ALWAYS_REPORT:-${PGP_ROOT}/assets/deep_intronic_sites.tsv}
 DEEP_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_deep_intronic.tsv"
 SCAN_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_cdna_scan.tsv"
+LEDGER="${OUTPUT_DIR}/${SAMPLE}_clinvar_ledger.tsv"
 MIN_GQ=${CLINVAR_MIN_GQ:-30}
 MIN_DP=${CLINVAR_MIN_DP:-10}
 for v in "CLINVAR_MIN_GQ=${MIN_GQ}" "CLINVAR_MIN_DP=${MIN_DP}"; do
@@ -85,7 +92,7 @@ PASS_VCF="${OUTPUT_DIR}/${SAMPLE}_pass.vcf.gz"
 # <sample>_clinvar_run.tsv: the calls these hits are made from, for the steps
 # that read the hits (hits_of_other_calls).
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_clinvar_run.tsv"
-withdraw_results "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$SCAN_TSV" "$DEEP_TSV" "$PASS_VCF" "$RUN_FILE"
+withdraw_results "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$SCAN_TSV" "$DEEP_TSV" "$LEDGER" "$PASS_VCF" "$RUN_FILE"
 
 require_clinvar_ready "$GENOME_DIR" || exit 1
 
@@ -263,7 +270,7 @@ if [ -n "$SAMPLE_DROPPED" ]; then
   DROPPED_REGIONS="${OUTPUT_DIR}/${SAMPLE}_dropped_contigs.tsv"
   printf '%s\n' "$SAMPLE_DROPPED" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$DROPPED_REGIONS"
   LEFT_OUT=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    sh -c "bcftools view -H -f '${FILTER}' -R '$(cpath "$DROPPED_REGIONS")' '$(cpath "$VCF")' | wc -l" | tr -d ' ')
+    bash -o pipefail -c "bcftools view -H -f '${FILTER}' -R '$(cpath "$DROPPED_REGIONS")' '$(cpath "$VCF")' | wc -l" | tr -d ' ')
   echo "NOTICE: ${LEFT_OUT:-0} '${FILTER}' records left out: they lie on $(grep -c . <<< "$SAMPLE_DROPPED") contigs that ClinVar or the reference lacks (first ones: $(head -5 <<< "$SAMPLE_DROPPED" | paste -sd, -))"
   rm -f "$DROPPED_REGIONS"
 fi
@@ -286,7 +293,14 @@ if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
 fi
 cat "$NORM_LOG" >&2
 REF_MISMATCH=$(grep -c '^REF_MISMATCH' "$NORM_LOG" || true)
-rm -f "$NORM_LOG"
+
+# Step 2a: the ledger, one row for each type of variant: what the FILTER choice
+# above and the contigs left out took away, and what is left to match.
+OFF_CONTIGS="${OUTPUT_DIR}/${SAMPLE}_off_contigs.txt"
+printf '%s\n' "$SAMPLE_DROPPED" > "$OFF_CONTIGS"
+bcftools_run bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\n' "$(cpath "$VCF")" \
+  | "${PGP_ROOT}/bin/filter-ledger" "$FILTER" "$OFF_CONTIGS" "$NORM_LOG" > "${LEDGER}.part"
+rm -f "$NORM_LOG" "$OFF_CONTIGS"
 
 PASS_COUNT=$(bcftools_run bcftools index -n "$(cpath "$PASS_VCF")")
 if [ "$PASS_COUNT" -eq 0 ]; then
@@ -503,6 +517,7 @@ mv "${HITS}.part" "$HITS"
 mv "${HITS_TSV}.part" "$HITS_TSV"
 mv "${CDNA_TSV}.part" "$CDNA_TSV"
 mv "${SCAN_TSV}.part" "$SCAN_TSV"
+mv "${LEDGER}.part" "$LEDGER"
 printf '%s\n' "$MADE_FROM" "$(calls_row hits "$HITS")" "$(calls_row hits "$HITS_TSV")" > "${RUN_FILE}.part"
 mv "${RUN_FILE}.part" "$RUN_FILE"
 
@@ -512,6 +527,8 @@ echo "Hits: ${HITS} (sample records carrying a ClinVar Pathogenic/Likely_pathoge
 echo "Table: ${HITS_TSV}"
 echo "cDNA read check: ${CDNA_TSV}"
 echo "cDNA scan of every exon: ${SCAN_TSV}"
+echo "Records read and left out, by type: ${LEDGER}"
+"${PGP_ROOT}/bin/filter-ledger" --notes "$LEDGER" "$INPUT_VCF"
 echo "Known deep intronic sites, always reported: ${DEEP_TSV}"
 awk -F'\t' 'NR > 1 {printf "  %s %s %s:%s %s>%s: %s%s\n", $5, $6, $1, $2, $3, $4, $8, ($9 != "" ? ", " $9 : "")}' "$DEEP_TSV"
 echo "Count: ${HIT_COUNT} pathogenic hits"

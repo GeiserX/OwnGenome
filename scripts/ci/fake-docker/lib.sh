@@ -266,6 +266,11 @@ mk() {
     *) mkdir -p "$(dirname "$h")"; : > "$h" ;;
   esac
 }
+# What bin/filter-ledger counts (steps 06, 23 and 31): one PASS call, so a
+# placeholder VCF is not taken for one with nothing to read.
+case " $* " in
+  *' bcftools query -f %CHROM\t%POS\t%REF\t%ALT\t%FILTER\n '*) printf 'chr1\t100\tA\tG\tPASS\n'; exit 0 ;;
+esac
 # A tracked report is promoted by the real publisher, which reads its JSON.
 if [ "$#" -ge 3 ] && [ "$1 $2 $3" = '/pgp-bin/og report render' ]; then
   run_id= summary= search= charts=

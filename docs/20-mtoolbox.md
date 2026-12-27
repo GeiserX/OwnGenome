@@ -97,6 +97,8 @@ Investigate the first failed command in the shifted pass if the warning returns 
 
 ### ClinVar and gnomAD beside each call
 
+The step holds [the ClinVar lock](recheck.md#the-clinvar-lock) from its start, as step 6 does. A refresh of ClinVar waits until it ends, so the step cannot read a new VCF with an old index.
+
 The last stage (`og mito annotate`, in `OG_IMAGE`) writes `${SAMPLE}_chrM_annotated.tsv`: one row per allele of the filtered VCF, with
 
 - ClinVar's record of the same allele from `clinvar/clinvar_chr.vcf.gz`, the ClinVar file `setup.sh` installs: `clinvar_id`, `clinvar_significance` (CLNSIG), `clinvar_review` (CLNREVSTAT) and `clinvar_condition` (CLNDN);

@@ -140,6 +140,8 @@ if [ -n "${CAPTURE_BED:-}" ]; then
     echo "ERROR: CAPTURE_BED not found: ${CAPTURE_BED}" >&2
     exit 1
   fi
+  # Measured over a GRCh37 BED's regions, the coverage would look healthy.
+  og_setup capture-bed "$CAPTURE_BED" "${PGP_ROOT}/assets/callability_exons.tsv" || exit 1
   # mosdepth counts a base once per BED row in its total_region line, so a
   # base two overlapping kit rows share would count twice in the on-target
   # mean: it measures the merged regions (bin/merge-bed), written beside its

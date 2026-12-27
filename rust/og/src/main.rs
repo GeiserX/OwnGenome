@@ -69,6 +69,7 @@ Pipeline helpers (the steps run these):
   og setup plan [--for INSTALLER,...|--all]
   og setup prune [ID...] [--dry-run] [--yes]
   og setup mask-fasta SRC BED DEST
+  og setup take-name [--new] NEW FILE
   og setup unzip ZIP DEST
   og setup genetic-map --zip ZIP --out DIR CHROM...
   og setup megane-kmers --fa FASTA --out DIR [--prefix P] [--mem GB] [--threads N]
@@ -469,6 +470,8 @@ fn main() -> ExitCode {
             )),
             Some("lock-scores") => io(og_setup::lock::scores_lock_cli, &rest[1..]),
             Some("lock-roh") => io(og_setup::lock::roh_lock_cli, &rest[1..]),
+            Some("lock-clinvar") => io(og_setup::lock::clinvar_lock_cli, &rest[1..]),
+            Some("capture-bed") => io(og_setup::capture_bed::cli, &rest[1..]),
             Some("ported") => io(og_setup::install::ported_cli, &rest[1..]),
             Some("flags") => io(og_setup::install::flags_cli, &rest[1..]),
             Some("fetch") => io(og_setup::fetch::cli, &rest[1..]),
@@ -477,6 +480,7 @@ fn main() -> ExitCode {
             Some("plan") => io(og_setup::plan::cli, &rest[1..]),
             Some("prune") => io(og_setup::prune::cli, &rest[1..]),
             Some("mask-fasta") => ExitCode::from(og_intervals::mask::cli(&rest[1..])),
+            Some("take-name") => io(og_setup::take_name::cli, &rest[1..]),
             Some("unzip") => ExitCode::from(og_setup::unzip::cli(&rest[1..])),
             Some("genetic-map") => ExitCode::from(og_setup::genetic_map::cli(&rest[1..])),
             Some("megane-kmers") => ExitCode::from(og_setup::megane_kmers::cli(&rest[1..])),

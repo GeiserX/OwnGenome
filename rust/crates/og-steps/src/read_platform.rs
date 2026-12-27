@@ -1,5 +1,5 @@
-//! `og longread platform BAM`: the long-read platforms a BAM's read groups
-//! name, so a step built for short reads can stay off long reads.
+//! `og longread platform BAM`: the long-read platforms a BAM's header names,
+//! so a step built for short reads can stay off long reads.
 //!
 //! ExpansionHunter (step 09) sizes repeats from short-read evidence classes
 //! (spanning, flanking and in-repeat reads of one fixed length), and
@@ -9,32 +9,122 @@
 //! 09 and 10 run this first and skip the tool when it names a platform.
 //!
 //! It reads the header as `og paraphase check-bam` does (no htslib), and
-//! prints the long-read platforms (`ONT`, `PACBIO`) of the `@RG` `PL` tags,
-//! upper case, sorted, once each, on one line separated by spaces. A short-
-//! read BAM, or one with no `PL`, prints nothing. Exit 0 either way, 2 when
-//! the BAM cannot be read.
+//! prints the long-read platforms (`ONT`, `PACBIO`) it shows, sorted, once
+//! each, on one line separated by spaces. A platform shows in
+//!   - an `@RG` `PL`: `ONT` or `PACBIO`, or a name archives write for them;
+//!   - an `@RG` `DS` word: `basecall_model=` (nanopore), `READTYPE=` (PacBio);
+//!   - an `@PG` line: dorado, guppy or pbmm2, or a long-read minimap2 preset.
+//!
+//! The `@PG` lines count because a BAM with no `PL`, or one relabelled
+//! `PL:ILLUMINA`, still names the aligner that wrote it. A short-read BAM
+//! prints nothing. Exit 0 either way, 2 when the BAM cannot be read.
+//!
+//! `long_read_signs` in `scripts/lib/input-validation.sh` reads the same
+//! signs before DeepVariant's short-read models, in an image without `og` and
+//! from a CRAM too. `tests/fixtures/read_platform_cases.tsv` holds both to
+//! the same answers.
 
 use std::io::Write;
 
-use crate::paraphase::{bam_header, platforms};
+use crate::paraphase::bam_header;
 
 const USAGE: &str = "usage: og longread platform BAM
-  Prints the long-read platforms (ONT, PACBIO) the BAM's @RG PL tags name,
+  Prints the long-read platforms (ONT, PACBIO) the BAM's @RG and @PG lines name,
   on one line; nothing for a short-read BAM. Exit 2 when the BAM cannot be read.
 ";
 
-/// The platforms whose reads the short-read steps 09 and 10 cannot read.
-pub const LONG_READ_PLATFORMS: [&str; 2] = ["ONT", "PACBIO"];
-
-/// The long-read platforms of a SAM header's `@RG` `PL` tags, upper case,
-/// sorted, once each.
-pub fn long_read_platforms(header: &str) -> Vec<String> {
-    let mut found: Vec<String> = platforms(header)
-        .into_iter()
-        .map(|(_, pl)| pl.trim().to_ascii_uppercase())
-        .filter(|pl| LONG_READ_PLATFORMS.contains(&pl.as_str()))
+/// The long-read platform a read group's `PL` names, under the names archives
+/// and vendors write too (`NANOPORE`, `OXFORD_NANOPORE`, `PACBIO_SMRT`).
+pub fn platform_of_pl(pl: &str) -> Option<&'static str> {
+    let key: String = pl
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
         .collect();
-    found.sort();
+    match key.as_str() {
+        "ONT" | "NANOPORE" | "OXFORDNANOPORE" => Some("ONT"),
+        "PACBIO" | "PACBIOSMRT" => Some("PACBIO"),
+        _ => None,
+    }
+}
+
+/// The long-read platform a word of a read group's `DS` marks: the model a
+/// nanopore basecaller records, or PacBio's read type.
+pub fn platform_of_ds_word(word: &str) -> Option<&'static str> {
+    let has = |key: &str| word.strip_prefix(key).is_some_and(|v| !v.is_empty());
+    if has("basecall_model=") {
+        Some("ONT")
+    } else if has("READTYPE=") {
+        Some("PACBIO")
+    } else {
+        None
+    }
+}
+
+/// The platform of a program that reads long reads only, by its name or path.
+fn platform_of_program(name: &str) -> Option<&'static str> {
+    let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    match base.split('.').next().unwrap_or("") {
+        "dorado" => Some("ONT"),
+        "pbmm2" => Some("PACBIO"),
+        p if p.starts_with("guppy") => Some("ONT"),
+        _ => None,
+    }
+}
+
+/// The platform of a minimap2 long-read preset, alone or behind its option
+/// (`-axmap-ont`).
+fn platform_of_preset(word: &str) -> Option<&'static str> {
+    let preset = word
+        .strip_prefix('-')
+        .and_then(|w| w.split_once('x'))
+        .filter(|(flags, _)| flags.chars().all(|c| c.is_ascii_alphabetic()))
+        .map_or(word, |(_, preset)| preset);
+    match preset {
+        "map-ont" | "lr:hq" | "lr:hqae" => Some("ONT"),
+        "map-pb" | "map-hifi" => Some("PACBIO"),
+        _ => None,
+    }
+}
+
+/// The long-read platforms an `@PG` line shows, with the word that shows each.
+pub fn program_signs(line: &str) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    for tag in line.trim_end_matches('\r').split('\t').skip(1) {
+        match tag.split_once(':') {
+            Some(("PN" | "ID", name)) => {
+                found.extend(platform_of_program(name).map(|p| (p, name.to_owned())));
+            }
+            Some(("CL", command)) => {
+                let mut words = command.split(' ').filter(|w| !w.is_empty());
+                let program = words.next().unwrap_or("");
+                found.extend(platform_of_program(program).map(|p| (p, program.to_owned())));
+                found
+                    .extend(words.filter_map(|w| platform_of_preset(w).map(|p| (p, w.to_owned()))));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The long-read platforms a SAM header shows, sorted, once each.
+pub fn long_read_platforms(header: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    for line in header.split('\n') {
+        if line.starts_with("@RG\t") {
+            for tag in line.trim_end_matches('\r').split('\t').skip(1) {
+                if let Some(pl) = tag.strip_prefix("PL:") {
+                    found.extend(platform_of_pl(pl));
+                } else if let Some(ds) = tag.strip_prefix("DS:") {
+                    found.extend(ds.split([' ', ';']).filter_map(platform_of_ds_word));
+                }
+            }
+        } else if line.starts_with("@PG\t") {
+            found.extend(program_signs(line).into_iter().map(|(p, _)| p));
+        }
+    }
+    found.sort_unstable();
     found.dedup();
     found
 }
@@ -124,6 +214,31 @@ mod tests {
         let none = bam(&d, "none.bam", "@HD\tVN:1.6\n");
         assert_eq!(run(&[&none]), (0, String::new(), String::new()));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn every_shared_header_case_reads_as_the_shell_check_reads_it() {
+        // tests/test_long_read_guard.sh reads the same table through
+        // scripts/lib/input-validation.sh.
+        let table = include_str!("../../../../tests/fixtures/read_platform_cases.tsv");
+        let mut cases = 0;
+        for row in table
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.starts_with("case\t") && !l.is_empty())
+        {
+            let cells: Vec<&str> = row.split('\t').collect();
+            let [name, want, header] = cells[..] else {
+                panic!("not three columns: {row}");
+            };
+            let header = header
+                .replace("\\t", "\t")
+                .replace("\\r", "\r")
+                .replace("\\n", "\n");
+            let want = if want == "-" { "" } else { want };
+            assert_eq!(long_read_platforms(&header).join(" "), want, "{name}");
+            cases += 1;
+        }
+        assert!(cases >= 20, "only {cases} cases read");
     }
 
     #[test]

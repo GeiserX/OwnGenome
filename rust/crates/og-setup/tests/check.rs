@@ -205,6 +205,72 @@ fn vcf_samples_are_the_columns_after_format() {
     }
 }
 
+/// The REF comparison's verdict is VCF_PRECHECK's: more than 5% different is
+/// another build, and under a header that claims GRCh38 it takes three records.
+#[test]
+fn the_ref_bases_overrule_a_header_that_claims_grch38() {
+    // (compared, different, header claims GRCh38, refused, text)
+    for (n, bad, claims, refused, text) in [
+        (
+            "1600",
+            "1180",
+            true,
+            true,
+            "1180 of 1600 compared records: the VCF is not on GRCh38",
+        ),
+        ("1600", "1180", false, true, "the VCF is not on GRCh38"),
+        ("20", "2", true, false, "2 of 20 compared records"),
+        ("20", "2", false, true, "the VCF is not on GRCh38"),
+        ("20", "3", true, true, "the VCF is not on GRCh38"),
+        ("1000", "50", false, false, "50 of 1000 compared records"),
+        (
+            "1000",
+            "0",
+            true,
+            false,
+            "match the reference in all 1000 compared records",
+        ),
+        ("7", "0", true, false, "too few to show the build"),
+        (
+            "0",
+            "0",
+            true,
+            false,
+            "only its header says that it is on GRCh38",
+        ),
+        (
+            "0",
+            "0",
+            false,
+            false,
+            "nothing in the file shows its build",
+        ),
+    ] {
+        let mut out = Vec::new();
+        let mut r = Report::new(&mut out, Colors::default());
+        assert_eq!(
+            r.vcf_ref_bases_verdict(Some(n), Some(bad), claims),
+            refused,
+            "{n} {bad} {claims}"
+        );
+        assert_eq!(r.failures > 0, refused);
+        // Too few records to show the build are never passed in silence.
+        if n.parse::<u32>().unwrap() < 20 {
+            assert_eq!(r.warnings, 1, "{n} {bad} {claims}");
+        }
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(text), "{n} {bad} {claims}: {out}");
+    }
+    let mut out = Vec::new();
+    let mut r = Report::new(&mut out, Colors::default());
+    assert!(!r.vcf_ref_bases_verdict(None, None, true));
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .contains("Could not compare")
+    );
+}
+
 /// fastp's report, laid out as fastp writes it (one key per line, tabs): the
 /// count is summary.after_filtering's, not before_filtering's and not
 /// read1_after_filtering's, on that layout and on one line; no count without

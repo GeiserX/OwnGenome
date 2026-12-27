@@ -99,6 +99,97 @@ contig_map() {
     }' "$fai" "$work/header" "$work/index" > "$output"
 }
 
+# Where GRCh37 and GRCh38 give a base the same position (Ensembl's GRCh37 to
+# GRCh38 chain, the runs over 20 kb), and chrM: a REF base there says nothing
+# about the build. So do the PARs of chrY, which the reference has as N.
+same_position_awk='
+function same_position(id, pos) {
+  if (id == "chr1") return pos <= 177417
+  if (id == "chr2") return pos <= 776114
+  if (id == "chr4") return pos <= 36443
+  if (id == "chr5") return pos <= 26899
+  if (id == "chr6") return pos <= 904746
+  if (id == "chr7") return pos <= 232484
+  if (id == "chr9") return pos <= 12712751
+  if (id == "chr11") return pos <= 1076496
+  if (id == "chr18") return pos <= 764213 || (pos > 2156047 && pos <= 2271120) || (pos > 3644294 && pos <= 4738360)
+  if (id == "chr19") return pos <= 993376
+  if (id == "chrY") return pos <= 2781479 || pos > 56887902
+  return id == "chrM"
+}'
+
+# telling_records MOST: of the VCF records on stdin, the contig as FASTA names
+# it, position and REF of those that can tell GRCh38 from another build (see
+# ref_anchors, which has fai), each once. MOST: a number, or "window" for the
+# first of each 5 Mb. How many it read goes to $work/scanned.
+telling_records() {
+  awk -F '\t' -v OFS='\t' -v most="$1" -v scanned="$work/scanned" "$canonical_contig_awk$same_position_awk"'
+    NR == FNR { bp[$1] = $2; next }
+    {
+      records++
+      if (most != "window" && n >= most) next
+      id = canonical($1)
+      if (!(id in bp) || $2 + 0 < 1 || $2 + length($4) - 1 > bp[id] + 0 || $4 !~ /^[ACGTacgt]+$/) next
+      if (same_position(id, $2 + 0)) next
+      # One base is one piece of evidence, however many records repeat it.
+      if ((id, $2 + 0, toupper($4)) in told) next
+      if (most == "window" && ((id, int($2 / 5000000)) in seen)) next
+      told[id, $2 + 0, toupper($4)] = 1; seen[id, int($2 / 5000000)] = 1; n++
+      print id, $2, $4
+    }
+    END { print records + 0 > scanned }' "$fai" -
+}
+
+# ref_anchors VCF FASTA FAI prints "COMPARED DIFFERENT": how many records of
+# VCF were compared with FASTA, and how many of those have another REF base.
+# The ##contig lines are only what the file says about itself; the bases at
+# its own positions are evidence. On GRCh38 none or almost none differ, on
+# another build about three in four do. Only records that can tell the builds
+# apart are compared. Left out: a contig or position FASTA lacks, a REF with a
+# letter other than A, C, G or T (a gVCF block may start on N), and
+# same_position. Of the others it takes the first 1000, a repeated one counted
+# once, and one from each window of 100 kb every 5 Mb of chr1-22, X and Y,
+# found with the index (without a usable index the first 1000 alone). A file can
+# start with many records that are left out (chrM, the first bases of chr1), or
+# that repeat one, so it reads on for those 1000, up to record 1,000,000. The
+# caller gives the verdict, also on too few of them.
+ref_anchors() {
+  local vcf=$1 fasta=$2 fai=$3 compared kept scan
+  # Both names of a contig, as VCF may not have been normalized.
+  awk -F '\t' -v OFS='\t' '$1 ~ /^chr([1-9]|1[0-9]|2[0-2]|X|Y)$/ {
+    for (s = 2500000; s < $2; s += 5000000) { print $1, s, s + 100000; print substr($1, 4), s, s + 100000 }
+  }' "$fai" > "$work/windows.bed"
+  # Most files have their 1000 in the first few thousand records; only then is more read, again from the start.
+  for scan in 1000 30000 1000000; do
+    bcftools head -h 0 -n "$scan" "$vcf" | telling_records 1000 > "$work/anchors"
+    [ "$(wc -l < "$work/anchors")" -lt 1000 ] && [ "$(cat "$work/scanned")" -eq "$scan" ] || break
+  done
+  if bcftools view --no-version -H -R "$work/windows.bed" "$vcf" 2> "$work/windows.log" | telling_records window > "$work/spread"; then
+    cat "$work/spread" >> "$work/anchors"
+  else
+    head -n 5 "$work/windows.log" >&2
+  fi
+  # Only what the comparison reads: no FILTER, INFO or genotype that the short
+  # header would have to define. bcftools norm needs the contigs to write.
+  awk -F '\t' -v OFS='\t' '
+    BEGIN { print "##fileformat=VCFv4.2" }
+    NR == FNR { print "##contig=<ID=" $1 ",length=" $2 ">"; next }
+    FNR == 1 { print "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO" }
+    !(($1, $2, $3) in seen) { seen[$1, $2, $3] = 1; print $1, $2, ".", $3, ".", ".", ".", "." }' \
+    "$fai" "$work/anchors" > "$work/anchors.vcf"
+  compared=$(grep -vc '^#' "$work/anchors.vcf" || true)
+  if [ "$compared" -eq 0 ]; then
+    echo "0 0"
+    return 0
+  fi
+  if ! bcftools norm --no-version -c x -f "$fasta" -o "$work/anchors-kept.vcf" "$work/anchors.vcf" 2> "$work/norm.log"; then
+    head -n 5 "$work/norm.log" >&2
+    return 1
+  fi
+  kept=$(grep -vc '^#' "$work/anchors-kept.vcf" || true)
+  echo "$compared $((compared - kept))"
+}
+
 # PGP_ names are OwnGenome's own: its steps write INFO keys and header lines
 # with that prefix and later steps trust them. In a user's VCF they come from
 # elsewhere, for example from one of our result files given back as input, so
@@ -268,21 +359,70 @@ verify_pair_record() {
   fi
 }
 
-# A fifth argument names the DeepVariant model that will call this file. Those
-# models (WGS, WES) are trained on short reads, so a read group marked as
-# PacBio or Oxford Nanopore is refused: its calls would come from the wrong model.
+# long_read_signs < HEADER: each sign that a SAM header is of long reads, as
+# "PLATFORM<tab>who says it<tab>the sign", PLATFORM being ONT or PACBIO:
+#   @RG PL   ONT or PACBIO, or a name archives write for them (NANOPORE,
+#            OXFORD_NANOPORE, PACBIO_SMRT)
+#   @RG DS   basecall_model= (nanopore basecallers), READTYPE= (PacBio)
+#   @PG      dorado, guppy or pbmm2 by its PN, its ID or its command, or a
+#            long-read preset of minimap2 as a word of the command line
+# A BAM with no PL, or one relabelled PL:ILLUMINA, still names its aligner.
+# og longread platform (rust/crates/og-steps/src/read_platform.rs) reads the
+# same signs, and tests/fixtures/read_platform_cases.tsv holds both to it.
+long_read_signs() {
+  awk -F '\t' '
+    function sign(platform, who, what) { print platform "\t" who "\t" what }
+    function program(name) {
+      name = tolower(name); sub(/^.*\//, "", name); sub(/[.].*$/, "", name)
+      return name == "dorado" || name ~ /^guppy/ ? "ONT" : (name == "pbmm2" ? "PACBIO" : "")
+    }
+    { sub(/\r$/, "") }
+    $1 == "@RG" {
+      for (i = 2; i <= NF; i++) {
+        if ($i ~ /^PL:/) {
+          pl = toupper(substr($i, 4)); key = pl; gsub(/[^A-Z0-9]/, "", key)
+          if (key ~ /^(ONT|NANOPORE|OXFORDNANOPORE)$/) sign("ONT", "a read group", "PL:" pl)
+          if (key ~ /^(PACBIO|PACBIOSMRT)$/) sign("PACBIO", "a read group", "PL:" pl)
+        } else if ($i ~ /^DS:/) {
+          n = split(substr($i, 4), word, /[ ;]/)
+          for (k = 1; k <= n; k++) {
+            if (word[k] ~ /^basecall_model=./) sign("ONT", "a read group", word[k])
+            if (word[k] ~ /^READTYPE=./) sign("PACBIO", "a read group", word[k])
+          }
+        }
+      }
+    }
+    $1 == "@PG" {
+      for (i = 2; i <= NF; i++) {
+        value = substr($i, 4)
+        if ($i ~ /^(PN|ID):/ && program(value) != "") sign(program(value), "an @PG line", value)
+        if ($i !~ /^CL:/) continue
+        n = split(value, word, " ")
+        if (n && program(word[1]) != "") sign(program(word[1]), "an @PG line", word[1])
+        for (k = 2; k <= n; k++) {
+          preset = word[k]; sub(/^-[A-Za-z]*x/, "", preset)
+          if (preset ~ /^(map-ont|lr:hq|lr:hqae)$/) sign("ONT", "an @PG line", preset)
+          if (preset ~ /^(map-pb|map-hifi)$/) sign("PACBIO", "an @PG line", preset)
+        }
+      }
+    }'
+}
+
+# A fifth argument names the DeepVariant model that will call this file, when
+# that model is one for short reads (WGS, WES). A header that shows PacBio or
+# Oxford Nanopore reads is then refused: the calls would come from the wrong model.
 check_alignment() {
   local input=$1 reference=$2 fai=$3 dict=$4 call_model=${5:-}
+  # The header of a file cut short is whole, so every check below would pass
+  # and the callers would read what is left of the reads.
+  samtools quickcheck "$input" >&2 ||
+    fail "$input: fails samtools quickcheck. It is cut short (a copy or a write that did not end), names no reference sequence, or is not a BAM or CRAM. Copy it again and compare the checksums, or make it again."
   samtools view -H --no-PG "$input" > "$work/alignment"
-  if [ -n "$call_model" ]; then
-    local long_read
-    long_read=$(awk -F '\t' '$1 == "@RG" {
-        for (i = 2; i <= NF; i++)
-          if ($i ~ /^PL:/ && toupper(substr($i, 4)) ~ /^(PACBIO|ONT)$/) { print toupper(substr($i, 4)); exit }
-      }' "$work/alignment")
-    if [ -n "$long_read" ]; then
-      fail "$input: a read group says PL:${long_read}, long reads, but this row has no VCF, so DeepVariant's ${call_model} model would call it. That model is trained on short reads. Give the row a VCF from a long-read caller (Clair3, or DeepVariant with its PACBIO or ONT model) beside the BAM, for example from scripts/03e-clair3.sh (docs/long-read-guide.md)."
-    fi
+  long_read_signs < "$work/alignment" > "$work/long-reads"
+  if [ -n "$call_model" ] && [ -s "$work/long-reads" ]; then
+    local platform who what
+    IFS=$'\t' read -r platform who what < "$work/long-reads"
+    fail "$input: ${who} says ${what}, ${platform} long reads, and DeepVariant's ${call_model} model would call them. That model is trained on short reads. In a samplesheet, give the row a VCF from a long-read caller (Clair3, or DeepVariant with its PACBIO or ONT model) beside the BAM, for example from scripts/03e-clair3.sh. For scripts/03-deepvariant.sh, set MODEL_TYPE=PACBIO or MODEL_TYPE=ONT_R104 (docs/long-read-guide.md)."
   fi
   if grep -Eq $'^@SQ(\t[^\t]*)*\tM5:' "$work/alignment"; then
     # A dictionary older than the FASTA may hold the M5s of bases the FASTA
@@ -416,10 +556,7 @@ check_alignment() {
 DUP_SAMPLE_READS=${DUP_SAMPLE_READS:-100000}
 duplicate_advisory() {
   local input=$1 reference=$2 flagged
-  if grep -Eiq $'^@RG\t(.*\t)?PL:(PACBIO|ONT|NANOPORE)(\t|$)' "$work/alignment" ||
-    grep -Eq '^@PG.*(pbmm2|dorado|guppy|map-hifi|map-ont|map-pb|lr:hq)' "$work/alignment"; then
-    return 0
-  fi
+  [ ! -s "$work/long-reads" ] || return 0
   if grep -Eiq '^@PG.*(markdup|markduplicates|bammarkduplicates|dedup)' "$work/alignment"; then
     return 0
   fi
@@ -432,12 +569,13 @@ duplicate_advisory() {
 
 # record-pair is for a producer that received both outputs from one execution.
 # bind-pair is for a verified external run whose evidence the operator records.
-command=${1:?Expected normalize, alignment, check-pair, bind-pair or record-pair}
+command=${1:?Expected normalize, ref-anchors, alignment, check-pair, bind-pair or record-pair}
 shift
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case "$command" in
   normalize) normalize_variant "$@" ;;
+  ref-anchors) ref_anchors "$@" ;;
   own-names) own_names "$@" ;;
   own-filter) own_filter ;;
   alignment) check_alignment "$@" ;;

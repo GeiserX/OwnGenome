@@ -65,7 +65,8 @@ process ALIGNMENT_PRECHECK {
 
     // call_model: the DeepVariant model that will call a row with no VCF, or
     // '' for a row that brings its VCF. The checker refuses a long-read BAM
-    // (@RG PL:PACBIO or PL:ONT) that a short-read model would call.
+    // (by its @RG or @PG lines) that a short-read model would call, and a file
+    // samtools quickcheck refuses, such as one a copy cut short.
     input:
     tuple val(meta), path(alignment), path(index), val(call_model)
     path reference

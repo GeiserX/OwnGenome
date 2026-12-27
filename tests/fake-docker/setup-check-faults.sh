@@ -123,17 +123,17 @@ shift
 case "$1:$2:$3" in
   bcftools:view:-h)
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
-  sh:-c:*)
-    sh -n -c "$3" || exit
-    [ "${5:-}" = /genome/sample1/vcf/sample1.vcf.gz ] || exit 3
-    [ "${6:-}" = "/genome/reference/GRCh38's.fasta" ] || exit 4
-    echo '1000 262' ;;
+  bash:/pgp/input-validation.sh:ref-anchors)
+    [ "${4:-}" = /genome/sample1/vcf/sample1.vcf.gz ] || exit 3
+    [ "${5:-}" = "/genome/reference/GRCh38's.fasta" ] || exit 4
+    [ "${6:-}" = "/genome/reference/GRCh38's.fasta.fai" ] || exit 5
+    echo '1000 738' ;;
 esac
 HOOK
 chmod +x "${CASE_WORK}/vcf-hook"
 run_expect 1 "apostrophe-og" env \
   REF_FASTA="$quoted_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-hook" "$validator" sample1
-output_has "apostrophe-og" 'VCF REF bases differ from the reference in 738 of the first 1000 records'
+output_has "apostrophe-og" 'VCF REF bases differ from the reference in 738 of 1000 compared records'
 
 copy="${CASE_WORK}/checkout"
 mkdir -p "$copy/scripts" "$copy/assets" "$copy/rust"
@@ -187,15 +187,16 @@ shift
 case "$1:$2:$3" in
   bcftools:view:-h)
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
-  sh:-c:*)
+  bash:/pgp/input-validation.sh:ref-anchors)
     want="/genome/reference/GRCh38_nl.fasta"$'\n'
-    [ "${6:-}" = "$want" ] || exit 4
-    echo '5 1' ;;
+    [ "${5:-}" = "$want" ] || exit 4
+    [ "${6:-}" = "${want}.fai" ] || exit 5
+    echo '5 4' ;;
 esac
 HOOK
 chmod +x "${CASE_WORK}/vcf-nl-hook"
 run_expect 1 "trailing-nl-ref-og" env     REF_FASTA="$nl_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-nl-hook" "$validator" sample1
-output_has "trailing-nl-ref-og" 'VCF REF bases differ from the reference in 4 of the first 5 records'
+output_has "trailing-nl-ref-og" 'VCF REF bases differ from the reference in 4 of 5 compared records'
 
 # Reject a non-UTF-8 resolved work directory before probing the engine.
 raw_fe=$(printf '\376')

@@ -24,7 +24,7 @@
 #                  default sets THREADS=${THREADS:-N} before sourcing this file.
 #   CONTAINER_ENGINE  docker by default.
 # and the helpers validate_sample, require_image, cpath, run_in, require_docker_for_gpu,
-# require_nvidia_gpu, have_output, withdraw_results, hits_of_other_calls, same_calls, depth_filtered, wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
+# require_nvidia_gpu, have_output, withdraw_results, hits_of_other_calls, same_calls, depth_filtered, wrote_vcf, is_file, take_name, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
@@ -85,20 +85,31 @@ require_clinvar_ready() {
 }
 
 # clinvar_read_lock GENOME_DIR: hold GENOME_DIR/clinvar/.refresh.lock shared on
-# fd 7 until the calling script ends. bin/og recheck --refresh-clinvar holds it
-# while it replaces the ClinVar files every sample shares, so the caller waits
-# for a refresh going on and a refresh refuses while the caller reads. Without
-# flock (macOS: brew install flock) nothing waits here. Call it from the
-# script's own shell, not from $(...) or a pipeline: fd 7 must stay open.
+# fd 7 until the calling script ends. setup.sh and bin/og recheck
+# --refresh-clinvar hold it while they replace the ClinVar files every sample
+# shares, so the caller waits for a refresh going on, a refresh by setup.sh
+# waits for the caller, and one by recheck refuses while the caller reads. og
+# takes the lock where flock(1) is missing (macOS). A lock that cannot be taken
+# is a warning: the run goes on, and says what nothing prevents. Call it from
+# the script's own shell, not from $(...) or a pipeline: fd 7 must stay open.
 clinvar_read_lock() {
-  local lock="$1/clinvar/.refresh.lock"
-  if [ -d "$1/clinvar" ] && command -v flock >/dev/null 2>&1; then
-    [ -e "$lock" ] || : 2>/dev/null >> "$lock" || true
-    if [ -r "$lock" ]; then
-      exec 7<"$lock"
-      flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${lock} to end ..."; flock -s 7; }
+  local lock="$1/clinvar/.refresh.lock" held=false
+  [ -d "$1/clinvar" ] || return 0
+  [ -e "$lock" ] || : 2>/dev/null >> "$lock" || true
+  if [ -r "$lock" ]; then
+    exec 7<"$lock"
+    if command -v flock >/dev/null 2>&1; then
+      if flock -s -n 7; then
+        held=true
+      else
+        echo "Waiting for the ClinVar refresh that holds ${lock} to end ..."
+        if flock -s 7; then held=true; fi
+      fi
+    elif og_setup lock-clinvar "$1/clinvar" <&7; then
+      held=true
     fi
   fi
+  [ "$held" = true ] || echo "WARNING: could not lock ${lock}, so nothing stops a ClinVar refresh from replacing the files while they are read. Do not run setup.sh --refresh clinvar until this ends." >&2
 }
 
 # The marker survives argument expansion, even when the caller masks the
@@ -833,30 +844,54 @@ _bgzf_complete() {
   [ "$last" = "1f8b08040000000000ff0600424302001b0003000000000000000000" ]
 }
 
-# atomic_out FILE COMMAND [ARGS...]: run COMMAND with its standard output in
-# FILE.tmp, and rename that to FILE only when COMMAND exits 0 and wrote
-# something. Otherwise FILE.tmp is removed, FILE is left as it was and the
-# exit code is returned, so a failed image pull or a crash never leaves an
-# empty FILE behind for the next run to accept.
-atomic_out() {
-  local out=$1 rc=0
+# take_name [--new] NEW FILE: rename NEW to FILE, over a file that is there, or
+# with --new only when nothing is. Never with mv: with a folder, or a link to one,
+# at that name it puts NEW inside, over a file of that name in there, and such a
+# folder can come after every look at the name. This is one rename(2), which
+# never enters a folder (rust/crates/og-setup/src/lib.rs).
+take_name() { "$(og_bin)" setup take-name "$@"; }
+
+# atomic_out FILE COMMAND [ARGS...]: run COMMAND with its standard output in a
+# new file beside FILE, and rename that to FILE only when COMMAND exits 0 and
+# wrote something. Otherwise the new file is removed, FILE is left as it was
+# and the exit code is returned, so a failed image pull or a crash never leaves
+# an empty FILE behind for the next run to accept.
+# The new file is in a folder of this call's own (.FILE.XXXXXX), so two calls
+# for one FILE never write, test or rename each other's. It all runs in a
+# subshell, whose traps remove the folder when a signal stops the call and
+# leave the caller's traps alone. A caller that is gone by then gets no FILE:
+# the next run may have made a newer one. A FILE that is a folder, or a link to
+# one, is refused: the rename would put the new file inside it and say nothing.
+atomic_out() (
+  out=$1 rc=0
   shift
-  rm -f "${out}.tmp"
-  "$@" > "${out}.tmp" || rc=$?
-  if [ "$rc" -eq 0 ] && [ ! -s "${out}.tmp" ]; then
+  if [ -d "$out" ]; then
+    echo "ERROR: ${out} is a folder, or a link to one, not a file: not written." >&2
+    exit 1
+  fi
+  part=$(mktemp -d "$(dirname -- "$out")/.${out##*/}.XXXXXX") || exit 1
+  trap 'rm -rf "$part"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  "$@" > "${part}/out" || rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "${part}/out" ]; then
     echo "ERROR: $1 wrote nothing for ${out}." >&2
     rc=1
   fi
-  if [ "$rc" -ne 0 ]; then
-    rm -f "${out}.tmp"
-    return "$rc"
+  [ "$rc" -eq 0 ] || exit "$rc"
+  if ! kill -0 "$$" 2>/dev/null; then
+    echo "ERROR: the step that asked for ${out} is gone: not written." >&2
+    exit 1
   fi
-  mv -f "${out}.tmp" "$out"
-}
+  take_name "${part}/out" "$out"
+)
 
 # _digest md5|sha256|sum FILE: the checksum of FILE (sum = BSD sum, the
-# format of Ensembl's CHECKSUMS files; only its first field is printed).
-_digest() {
+# format of Ensembl's CHECKSUMS files; only its first field is printed). It fails
+# when the tool does, whatever the tool printed and whatever the caller has set.
+_digest() (
+  set -o pipefail
   case "$1" in
     md5)
       if command -v md5sum >/dev/null 2>&1; then md5sum "$2" | awk '{print $1}'
@@ -867,7 +902,7 @@ _digest() {
     sum) sum "$2" | awk '{print $1 + 0}' ;;
     *) echo "ERROR: unknown checksum type '${1}'" >&2; return 2 ;;
   esac
-}
+)
 
 # consumer_sites_current TABLE: true when the step-40 site table has the format
 # og consumer export reads, a "## table_format: 2" line. og consumer
@@ -880,9 +915,11 @@ consumer_sites_current() {
   [ "$f" = 2 ]
 }
 
-# og_bin: the og that downloads, OG when set (the unit tests set it),
-# else bin/og of this checkout.
-og_bin() { printf '%s' "${OG:-${PGP_ROOT}/bin/og}"; }
+# og_bin: the og that downloads and renames, OG when set (the unit tests set
+# it), else bin/og of this checkout. OG is read once, as this file is sourced:
+# steps 38 and 49 have an array of that name later on.
+OG_GIVEN=${OG:-}
+og_bin() { printf '%s' "${OG_GIVEN:-${PGP_ROOT}/bin/og}"; }
 
 # og_setup TOOL ARGS: `og setup TOOL ARGS`, reading the table and versions.env
 # of this checkout (PGP_ROOT).

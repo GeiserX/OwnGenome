@@ -187,9 +187,11 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     };
     let this_hla = this_pins.get("HLA_DB_RELEASE");
+    let tables = crate::shipped_tables(&root);
     let here = Here {
         pins: &this_pins,
         hla: this_hla.map(String::as_str),
+        tables: &tables,
     };
     let inner: Box<dyn Answers> = match one("offline") {
         Some(f) => match Offline::read(Path::new(f)) {

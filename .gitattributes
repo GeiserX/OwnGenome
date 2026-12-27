@@ -4,6 +4,9 @@
 # Shell scripts
 *.sh text eol=lf linguist-language=Shell
 
+# The last columns of a row can be empty, so a line can end in a tab: git diff --check must not call that an error.
+assets/steps.tsv whitespace=-blank-at-eol
+
 # Documentation
 *.md text eol=lf
 

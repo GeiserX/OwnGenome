@@ -4,7 +4,7 @@
 //! interlock with `scripts/run-all.sh` and step 06.
 
 use crate::files::append_log;
-use crate::{CLINVAR_LOCK, Check, now_epoch, now_utc};
+use crate::{CLINVAR_LOCK, CLINVAR_LOCK_HANDED, Check, now_epoch, now_utc};
 use indexmap::IndexMap;
 use og_runlog::state::{RunFiles, RunState, Sources, State, StepState};
 use og_runlog::steps::Step;
@@ -18,7 +18,11 @@ fn open_lock(path: &Path) -> std::io::Result<File> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    OpenOptions::new().append(true).create(true).open(path)
+    OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)
 }
 
 fn files(sample_dir: &Path) -> std::io::Result<RunFiles> {
@@ -650,9 +654,14 @@ pub fn refresh_clinvar(
             )),
         ));
     }
+    // setup.sh replaces the files under this same lock. It gets this
+    // descriptor, which holds it: opening the file anew, it would wait for
+    // this process, which waits for it.
     let rc = Command::new(setup)
         .args(["--refresh", "clinvar"])
         .arg(genome_dir)
+        .stdin(lock.try_clone()?)
+        .env(CLINVAR_LOCK_HANDED, "stdin")
         .status()
         .map(|s| s.code().unwrap_or(1))
         .unwrap_or(127);

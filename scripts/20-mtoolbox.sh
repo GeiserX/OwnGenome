@@ -64,6 +64,10 @@ HAPLOCHECK="${OUTPUT_DIR}/${SAMPLE}_haplocheck"
 # a stage that fails now leaves none behind: the report, step 07 (MT-RNR1) and
 # step 12 read them, and would take them for this run's. One rm tries every file,
 # even when one cannot go.
+# The step holds the ClinVar refresh lock shared on fd 7 until it ends, as step
+# 06 does: stage 6 reads the files that were ready here, and not a new VCF
+# with an old index because a refresh came in between.
+clinvar_read_lock "$GENOME_DIR"
 clinvar_ready=true
 require_clinvar_ready "$GENOME_DIR" || clinvar_ready=false
 rm -f "${OUTPUT_DIR}/${SAMPLE}_mtdna_copies.tsv" "${OUTPUT_DIR}/${SAMPLE}_chrM_deletions.tsv" \

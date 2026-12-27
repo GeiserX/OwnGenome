@@ -86,6 +86,7 @@ elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
 else
   echo "  VCF already compressed and indexed."
 fi
+select_call_filter "$INPUT" "${OUTDIR}/${SAMPLE}" || exit 1
 
 # ── Step 2: Detect available annotation fields ────────────────────────
 echo ""
@@ -184,7 +185,7 @@ rank() {
 }
 S="/genome/${SAMPLE}/slivar"
 RANKED="${S}/${SAMPLE}_ranked.vcf.gz"
-run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools view -f PASS "${CONTAINER_INPUT}" \
+run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools view -f "$CALL_FILTER" "${CONTAINER_INPUT}" \
   | rank noncommon \
   | run_in -i --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools view -Oz -o "$RANKED"
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools index -f -t "$RANKED"
@@ -362,7 +363,7 @@ if [ "$HAS_HITS" -eq 1 ]; then
   cut -f1,2 "$ALLELES" | sort -u > "$TARGETS"
   if [ -s "$TARGETS" ]; then
     run_in --cpus 2 --memory 4g "${BCFTOOLS_IMAGE}" \
-      bcftools view -f PASS -T "${S}/${SAMPLE}_clinvar_targets.tsv" "${CONTAINER_INPUT}" \
+      bcftools view -f "$CALL_FILTER" -T "${S}/${SAMPLE}_clinvar_targets.tsv" "${CONTAINER_INPUT}" \
       | awk -F'\t' 'NR == FNR {want[$0] = 1; next} /^#/ {print; next} {
           n = split($5, alt, ",")
           for (i = 1; i <= n; i++) if (($1 "\t" $2 "\t" $4 "\t" alt[i]) in want) {print; next}
@@ -375,14 +376,14 @@ elif [ "$HAS_CUSTOM" -eq 1 ]; then
   echo "  [c] clinvar_pathogenic: ClinVar_CLNSIG pathogenic/likely pathogenic (step 13's --custom ClinVar file)..."
   run_in --cpus 2 --memory 4g \
     "${BCFTOOLS_IMAGE}" \
-    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+    bash -o pipefail -c "bcftools view -f ${CALL_FILTER} ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c ClinVar_CLNSIG \
         -i 'ClinVar_CLNSIG~\"athogenic\" && ClinVar_CLNSIG!~\"onflicting\"'" > "$CLINVAR_UNRANKED"
 elif [ "$HAS_CLINVAR" -eq 1 ]; then
   echo "  [c] clinvar_pathogenic: VEP CLIN_SIG pathogenic/likely pathogenic (VEP's cached ClinVar; run step 6 for the current file)..."
   run_in --cpus 2 --memory 4g \
     "${BCFTOOLS_IMAGE}" \
-    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+    bash -o pipefail -c "bcftools view -f ${CALL_FILTER} ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c CLIN_SIG \
         -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"'" > "$CLINVAR_UNRANKED"
 else

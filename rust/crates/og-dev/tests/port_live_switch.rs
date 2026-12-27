@@ -54,7 +54,7 @@ const IDLE: &str = "every row is a step run-all.sh runs or a process of main.nf"
 #[test]
 fn this_checkout_passes_every_check() {
     let out = check(&repo()).unwrap();
-    assert_eq!(out.len(), 10, "{out:?}");
+    assert_eq!(out.len(), 11, "{out:?}");
     assert_eq!(failing(&out), Vec::<&str>::new(), "{out:?}");
 }
 
@@ -71,6 +71,7 @@ fn planted_row() -> Row {
         hours: None,
         hours_from: String::new(),
         hours_low: String::new(),
+        producers: vec![],
     }
 }
 
@@ -188,6 +189,26 @@ fn each_check_fails_on_its_planted_mistake() {
             code.clone(),
         ),
         (
+            // A step run-all.sh records with no process that makes its
+            // result could never be ok.
+            "every recorded step with processes names which of them write its result",
+            edit(&|r| {
+                if r.step == "32" {
+                    r.producers.clear();
+                }
+            }),
+            code.clone(),
+        ),
+        (
+            "every recorded step with processes names which of them write its result",
+            edit(&|r| {
+                if r.step == "32" {
+                    r.producers = vec!["CYRIUS".into()];
+                }
+            }),
+            code.clone(),
+        ),
+        (
             "the tools are main.nf's known tools",
             edit(&|r| {
                 if r.step == "34" {
@@ -298,7 +319,7 @@ fn planted_checkout(dir: &Path) {
         }
     }
     let mut steps = fs::read_to_string(r.join("assets/steps.tsv")).unwrap();
-    steps.push_str("99\tPlanted\t\tno\t\t\t\t\t\t\t\n");
+    steps.push_str("99\tPlanted\t\tno\t\t\t\t\t\t\t\t\n");
     fs::write(dir.join("assets/steps.tsv"), steps).unwrap();
 }
 
@@ -318,7 +339,7 @@ fn the_command_passes_this_checkout_and_fails_a_planted_row() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(
         out.lines().filter(|l| l.starts_with("ok ")).count(),
-        10,
+        11,
         "{out}"
     );
 

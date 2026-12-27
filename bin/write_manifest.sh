@@ -25,8 +25,11 @@
 #            pinned release, installed or not), cpsr_clinvar_release (the ClinVar release in the PCGR
 #            bundle CPSR uses), pypgx_bundle, ancestry_panel (pgsc_calc's panel,
 #            installed or not), hla_database (the newest IPD-IMGT/HLA release
-#            named in the hla.dat the run used), pgs:<ID> (the header lines of
-#            each PGS scoring file)
+#            named in the hla.dat the run used), acmg_sf_table and
+#            carrier_genes_table (the sha256 of assets/acmg_sf.tsv and
+#            assets/carrier_genes.tsv: og recheck compares them with those of
+#            a newer checkout), pgs:<ID> (the header lines of each PGS scoring
+#            file)
 #
 # MODEL_TYPE: WES records the exome model; WGS clears it. If unset, preserve
 # a WES row from the existing manifest when refreshing its other rows.
@@ -245,6 +248,12 @@ elif compgen -G "${GENOME_DIR}/${SAMPLE}/hla*/*_hla_genotype.tsv" >/dev/null; th
 else
   row data hla_database "not installed (setup.sh installs it)"
 fi
+# The gene tables of this checkout that decide what the reports (step 24) and
+# the couple screen (step 39) list.
+for t in acmg_sf carrier_genes; do
+  f="${PGP_ROOT}/assets/${t}.tsv"
+  [ ! -r "$f" ] || row data "${t}_table" "$(_digest sha256 "$f")"
+done
 for f in "${GENOME_DIR}"/prs_scores/*.txt.gz; do
   [ -f "$f" ] || continue
   id=$(basename "$f" .txt.gz)
