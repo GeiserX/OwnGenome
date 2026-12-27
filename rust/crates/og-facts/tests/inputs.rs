@@ -364,6 +364,7 @@ fn a_secondary_findings_opt_out_names_no_raw_file() {
 #[test]
 fn the_command_writes_the_hosts_paths() {
     let dir = folder("cli");
+    let assets = dir.parent().unwrap().join("assets");
     put(&dir.join("aligned/SYN-01_sorted.bam"), "bam");
     let host = "/srv/made-up/genomes/SYN-01";
     sheet(
@@ -383,16 +384,48 @@ fn the_command_writes_the_hosts_paths() {
         "--reference",
         fa.to_str().unwrap(),
         "--assets",
-        repo().join("assets").to_str().unwrap(),
+        assets.to_str().unwrap(),
         "--host-dir",
         host,
     ]
     .map(str::to_owned)
     .to_vec();
     let (mut out, mut err) = (Vec::new(), Vec::new());
+    // The table as it ships does not list these made-up bases: no file.
+    let written = dir.join("facts/SYN-01_genome_facts.json");
+    let shipped = repo().join("assets");
+    std::os::unix::fs::symlink(shipped.canonicalize().unwrap(), &assets).unwrap();
+    assert_eq!(og_facts::cli(&args, &mut out, &mut err), 1);
+    let said = String::from_utf8(std::mem::take(&mut err)).unwrap();
+    assert!(
+        said.contains("chrM has GRCh38's length but not its bases"),
+        "{said}"
+    );
+    assert!(!written.exists(), "a refused reference left a facts file");
+    // Assets whose table lists them.
+    std::fs::remove_file(&assets).unwrap();
+    std::fs::create_dir_all(assets.join("ownhealth")).unwrap();
+    for (from, to) in [
+        (shipped.clone(), assets.clone()),
+        (shipped.join("ownhealth"), assets.join("ownhealth")),
+    ] {
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let link = to.join(e.file_name());
+            if e.file_name() != "ownhealth" && e.file_name() != "grch38_refget.tsv" {
+                std::os::unix::fs::symlink(e.path().canonicalize().unwrap(), link).unwrap();
+            }
+        }
+    }
+    let id = og_facts::vrs::sequence_id(16569, |b, e| Ok(vec![b'A'; (e - b) as usize])).unwrap();
+    let table = std::fs::read_to_string(shipped.join("ownhealth/grch38_refget.tsv")).unwrap();
+    let rcrs = "SQ.k3grVkjY-hoWcCUojHw6VU6GE3MZ8Sct";
+    let listed_too = table.replacen(&format!("{rcrs}\t{rcrs}\n"), &format!("{id}\t{rcrs}\n"), 1);
+    assert_ne!(listed_too, table);
+    put(&assets.join("ownhealth/grch38_refget.tsv"), &listed_too);
     let rc = og_facts::cli(&args, &mut out, &mut err);
     assert_eq!(rc, 0, "{}", String::from_utf8_lossy(&err));
-    let text = std::fs::read_to_string(dir.join("facts/SYN-01_genome_facts.json")).unwrap();
+    let text = std::fs::read_to_string(&written).unwrap();
     // `OG_FACTS_SAMPLE_OUT` keeps the file for a check by OwnHealth's own importer.
     if let Ok(keep) = std::env::var("OG_FACTS_SAMPLE_OUT") {
         std::fs::write(keep, &text).unwrap();

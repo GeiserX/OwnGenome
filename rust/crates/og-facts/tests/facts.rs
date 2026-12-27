@@ -2601,17 +2601,83 @@ fn a_reference_without_grch38_names_is_refused() {
     let fa = dir.join("ref.fa");
     std::fs::write(&fa, b">1\nACGT\n").unwrap();
     std::fs::write(dir.join("ref.fa.fai"), b"1\t4\t3\t4\t5\n").unwrap();
-    let idx = og_intervals::fasta::Indexed::open(&fa).unwrap();
-    let e = og_facts::check_build(&idx, &panels()).unwrap_err();
+    let mut idx = og_intervals::fasta::Indexed::open(&fa).unwrap();
+    let e = og_facts::check_build(&mut idx, &panels()).unwrap_err();
     assert!(e.contains("none of GRCh38's chromosomes"), "{e}");
     std::fs::write(&fa, b">chrM\nACGT\n").unwrap();
     std::fs::write(dir.join("ref.fa.fai"), b"chrM\t4\t6\t4\t5\n").unwrap();
-    let idx = og_intervals::fasta::Indexed::open(&fa).unwrap();
+    let mut idx = og_intervals::fasta::Indexed::open(&fa).unwrap();
     assert!(
-        og_facts::check_build(&idx, &panels())
+        og_facts::check_build(&mut idx, &panels())
             .unwrap_err()
             .contains("16569")
     );
+}
+
+#[test]
+fn only_a_known_copy_of_a_chromosome_is_grch38() {
+    let dir = std::env::temp_dir().join(format!("og-facts-{}-copies", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fa = dir.join("ref.fa");
+    let check = |bases: &str, p: &Panels| {
+        std::fs::write(&fa, format!(">chrM\n{bases}\n")).unwrap();
+        std::fs::write(
+            dir.join("ref.fa.fai"),
+            format!("chrM\t{0}\t6\t{0}\t{1}\n", bases.len(), bases.len() + 1),
+        )
+        .unwrap();
+        og_facts::check_build(&mut og_intervals::fasta::Indexed::open(&fa).unwrap(), p)
+    };
+    let bases = "ACGT".repeat(16_569 / 4) + "N";
+    let id = og_facts::vrs::sequence_id(bases.len() as u64, |b, e| {
+        Ok(bases.as_bytes()[b as usize..e as usize].to_vec())
+    })
+    .unwrap();
+    // GRCh38's name and length with other bases: refused, whatever the calls.
+    let e = check(&bases, &panels()).unwrap_err();
+    assert!(
+        e.contains("chrM has GRCh38's length but not its bases"),
+        "{e}"
+    );
+    assert!(e.contains(&id), "{e}");
+    // The same bases pass as any of the three listed copies, in either case.
+    for k in 0..3 {
+        let mut p = panels();
+        p.known_copies.get_mut("chrM").unwrap()[k] = id.clone();
+        assert_eq!(check(&bases, &p), Ok(()));
+        assert_eq!(check(&bases.to_lowercase(), &p), Ok(()));
+        // One changed base is another sequence.
+        let e = check(&bases.replacen('A', "G", 1), &p).unwrap_err();
+        assert!(e.contains("not its bases"), "{e}");
+        // A chromosome with no listed copy is never taken on its length.
+        p.known_copies.remove("chrM");
+        assert!(check(&bases, &p).is_err());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_known_copies_are_ncbis_and_differ_only_where_masked() {
+    let p = panels();
+    assert_eq!(p.known_copies.len(), 25);
+    let differ = |k: usize, from: usize| {
+        let mut v: Vec<&str> = p
+            .known_copies
+            .iter()
+            .filter(|(_, c)| c[k] != c[from])
+            .map(|(n, _)| n.as_str())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(
+        differ(1, 0),
+        ["chr14", "chr19", "chr21", "chr22", "chr5", "chrY"]
+    );
+    assert_eq!(differ(2, 1), ["chr13", "chr16", "chr21", "chr9", "chrX"]);
+    for (chrom, c) in &p.known_copies {
+        assert_eq!(c[0], p.refget[chrom].0, "{chrom}");
+    }
 }
 
 #[test]

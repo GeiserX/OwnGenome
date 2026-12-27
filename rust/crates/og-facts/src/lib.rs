@@ -30,9 +30,9 @@ use pycompat::json::{self, Dump};
 const USAGE: &str = "usage: og facts --sample S --sample-dir DIR --reference FASTA [--assets DIR] [--out FILE]\n                [--samplesheet FILE] [--host-dir DIR]\n";
 
 /// The uncompressed reference FASTA, read through its `.fai`.
-pub struct Fasta(pub Indexed);
+pub struct Fasta<'a>(pub &'a mut Indexed);
 
-impl build::Genome for Fasta {
+impl build::Genome for Fasta<'_> {
     fn get(&mut self, chrom: &str, beg: u64, end: u64) -> Result<Vec<u8>, String> {
         self.0
             .fetch(chrom, beg, end)
@@ -42,28 +42,43 @@ impl build::Genome for Fasta {
 }
 
 /// The reference must name at least one of GRCh38's chromosomes (`chr1` to
-/// `chrM`), and each it has must have GRCh38's length, or every VRS
-/// identifier would name the wrong sequence. A slice of GRCh38 (the CI
-/// fixture's) passes: a finding on a chromosome it lacks is left out, and
-/// its gene is marked partial with that reason.
-pub fn check_build(fasta: &Indexed, p: &panels::Panels) -> Result<(), String> {
-    let mut found = 0;
-    for (chrom, (_, len)) in &p.refget {
-        if let Some(e) = fasta.entry(chrom) {
-            if e.len != *len {
-                return Err(format!(
-                    "the reference's {chrom} has {} bases, GRCh38's has {len}: not a GRCh38 reference",
-                    e.len
-                ));
-            }
-            found += 1;
-        }
-    }
-    if found == 0 {
+/// `chrM`), and each it has must be a known copy of GRCh38's: its length, and
+/// bases whose refget identifier `assets/ownhealth/grch38_refget.tsv` lists.
+/// Otherwise every VRS identifier would name a sequence the calls were not
+/// made on. A slice of GRCh38 (the CI fixture's) passes: a finding on a
+/// chromosome it lacks is left out, and its gene is marked partial with that
+/// reason.
+pub fn check_build(fasta: &mut Indexed, p: &panels::Panels) -> Result<(), String> {
+    let found: Vec<(String, u64)> = fasta
+        .names()
+        .iter()
+        .filter(|n| p.refget.contains_key(*n))
+        .filter_map(|n| Some((n.clone(), fasta.entry(n)?.len)))
+        .collect();
+    if found.is_empty() {
         return Err(
             "the reference names none of GRCh38's chromosomes (chr1 to chr22, chrX, chrY, chrM): not a GRCh38 reference"
                 .to_owned(),
         );
+    }
+    // The lengths first: they cost nothing, the bases of a genome take seconds.
+    for (chrom, len) in &found {
+        let want = p.refget[chrom].1;
+        if *len != want {
+            return Err(format!(
+                "the reference's {chrom} has {len} bases, GRCh38's has {want}: not a GRCh38 reference"
+            ));
+        }
+    }
+    for (chrom, len) in &found {
+        let id = vrs::sequence_id(*len, |beg, end| {
+            build::Genome::get(&mut Fasta(fasta), chrom, beg, end)
+        })?;
+        if !p.known_copies.get(chrom).is_some_and(|k| k.contains(&id)) {
+            return Err(format!(
+                "the reference's {chrom} has GRCh38's length but not its bases ({id} is not a sequence of NCBI's GRCh38, its no-ALT analysis set or the masked copy of setup.sh --masked-reference): the identifiers in the file would name bases the calls were not made on"
+            ));
+        }
     }
     Ok(())
 }
@@ -128,10 +143,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 fn run(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, String> {
     let p = panels::Panels::load(&a.assets)?;
-    let fasta =
+    let mut fasta =
         Indexed::open(&a.reference).map_err(|e| format!("{}: {e}", a.reference.display()))?;
-    check_build(&fasta, &p)?;
-    let built = build::build_from(&a.sample, &a.dir, &a.source, &p, &mut Fasta(fasta))?;
+    check_build(&mut fasta, &p)?;
+    let built = build::build_from(&a.sample, &a.dir, &a.source, &p, &mut Fasta(&mut fasta))?;
     for w in &built.warnings {
         let _ = writeln!(err, "og facts: {w}");
     }

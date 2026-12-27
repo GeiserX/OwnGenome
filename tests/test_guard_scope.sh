@@ -321,7 +321,7 @@ fi
 # The heavy jobs skip on a pull request that is not a batch tip. tip-jobs
 # lists them from their if:, each needs guard-scope, ci-ok accepts their skip
 # only through the heavy output, and the light jobs never read it.
-want='chrome fake-docker helper-binaries images og-musl parity unit-tests'
+want='chrome fake-docker helper-binaries images og-musl parity reuse unit-tests'
 got=$("$S" tip-jobs | paste -sd' ' -)
 if [ "$got" = "$want" ]; then ok "the jobs that run only on batch tips and main: ${got}"; else bad "tip-jobs: '${got}', want '${want}'"; fi
 for j in $("$S" tip-jobs); do

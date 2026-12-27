@@ -845,6 +845,7 @@ dependencies = [
  "og-ancestry",
  "og-bam",
  "og-bloodtype",
+ "og-cache",
  "og-chip",
  "og-clinvar",
  "og-cn",
@@ -928,6 +929,16 @@ dependencies = [
  "indexmap",
  "pycompat",
  "regex",
+]
+
+[[package]]
+name = "og-cache"
+version = "1.0.1"
+dependencies = [
+ "og-io",
+ "rustix",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -481,6 +481,17 @@ jobs:
           MEDICATIONS_SAMPLE_REQUIRE: '1'
         run: bash tests/test_medications_sample.sh
 
+      # A real task published by copy under nextflow.config: the index keeps
+      # the bytes and time that make it trusted beside its data, also when a
+      # resumed run publishes it again. With copyAttributes off the same check
+      # must fail. The Guard unit-test job has no nextflow and skips the test.
+      - name: Published copies keep each index newer than its data
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 5
+        env:
+          PUBLISH_COPY_REQUIRE: '1'
+        run: bash tests/test_publish_copy_index.sh
+
       # The real scripts of VNTYPER, ARCHAIC_IBDMIX and MANTA, with stand-ins
       # for their tools. VNTYPER works in /opt/vntyper, which the runner's
       # user cannot make; without that folder the test fails here instead of

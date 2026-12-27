@@ -57,6 +57,8 @@ Run a genome (https://geiserx.github.io/OwnGenome/getting-started/):
                        experimental: a local, read-only MCP server over a run and its report, for an AI client (https://geiserx.github.io/OwnGenome/mcp/)
 
 Pipeline helpers (the steps run these):
+  og cache hit|seal|recipe|digest|id [args]
+                       reuse a step's outputs only when they are the ones its inputs make
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)
   og map svg [args]
@@ -239,6 +241,7 @@ const DEV_USAGE: &str = "  og dev freshness [--out FILE] [--sections a,b] | --up
 /// change here.
 const OWN_HELP: &[&str] = &[
     "run",
+    "cache",
     "recheck",
     "clinvar",
     "lookup",
@@ -460,6 +463,10 @@ fn main() -> ExitCode {
         }
         "map" if rest.first().is_some_and(|v| v == "svg") => io(og_map::svg::cli, &rest[1..]),
         "map" => map::run(rest, tree_hash()),
+        "cache" => {
+            og_cache::cli::set_og_id(tree_hash());
+            io(og_cache::cli::cli, rest)
+        }
         "setup" => match rest.first().map(String::as_str) {
             Some("check") => io(og_setup::check::cli, &rest[1..]),
             // Not io(): an installer runs containers and downloads whose
