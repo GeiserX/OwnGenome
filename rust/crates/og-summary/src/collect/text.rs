@@ -85,6 +85,25 @@ pub fn each_line(path: &str, mut f: impl FnMut(&str)) -> Result<(), ReadError> {
     Ok(())
 }
 
+/// [`each_line`] of a VCF that a step wrote. `#CHROM` is the last line of a
+/// VCF header, so a file without it lost its header or was cut inside it:
+/// that is an error, never a filter that found nothing. Step 38 has the same
+/// rule for these files.
+pub fn each_vcf_line(path: &str, mut f: impl FnMut(&str)) -> Result<(), ReadError> {
+    let mut header = false;
+    each_line(path, |l| {
+        header |= l.starts_with("#CHROM");
+        f(l);
+    })?;
+    if header {
+        return Ok(());
+    }
+    Err(ReadError::Other(format!(
+        "{}: no #CHROM line, so the file is cut or damaged",
+        basename(path)
+    )))
+}
+
 /// Table lines keep their endings so quoted fields may span lines.
 fn table_lines<R: std::io::BufRead>(
     mut lines: og_io::Lines<R>,

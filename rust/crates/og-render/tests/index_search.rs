@@ -408,6 +408,44 @@ fn a_prose_gene_field_and_a_locus_key_give_their_symbols() {
     assert!(!lookup_says(&work, &loc, "HTT").contains("none of the reports mentions"));
 }
 
+/// A summary written before its VCFs lost their headers: the index refuses
+/// each file, as the summary does now, and says so.
+#[test]
+fn a_vcf_without_its_header_adds_no_entry() {
+    let work = Dir::new("no-header");
+    let dir = sample(&work, "vcf");
+    let summary = collect(&dir);
+    for (key, file) in [
+        ("clinical", "clinical/SYNTH_clinical.vcf.gz"),
+        ("slivar", "slivar/SYNTH_prioritized.vcf.gz"),
+    ] {
+        // The section's own findings stay: they are in the summary.
+        let without = table_entries(&index(&summary, None), key);
+        assert_ne!(
+            table_entries(&index(&summary, Some(&dir)), key),
+            without,
+            "control: {key}"
+        );
+        let path = Path::new(&dir).join(file);
+        let whole = og_io::open(&path).unwrap();
+        let records: String = std::io::BufRead::lines(whole)
+            .map(|l| l.unwrap() + "\n")
+            .filter(|l| !l.starts_with("#CHROM"))
+            .collect();
+        std::fs::write(&path, records).unwrap();
+        let mut warn = Vec::new();
+        let idx = build(&summary, Some(&dir), &[], &mut warn).expect("the index");
+        assert_eq!(table_entries(&idx, key), without, "{key}");
+        let warn = String::from_utf8(warn).unwrap();
+        assert!(
+            warn.contains(&format!(
+                "[WARN] {key}: cannot read {file} for the search index: no #CHROM line"
+            )),
+            "{warn}"
+        );
+    }
+}
+
 #[test]
 fn the_tsv_and_the_vcf_form_give_the_same_index() {
     let work = Dir::new("forms");

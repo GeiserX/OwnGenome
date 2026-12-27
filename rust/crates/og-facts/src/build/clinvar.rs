@@ -3,7 +3,7 @@ use std::path::Path;
 
 use pycompat::json::Value;
 
-use super::{Ctx, get, has_older, int, list, obj, origin, put, s, section, text};
+use super::{Ctx, State, get, has_older, int, list, obj, origin, put, s, section, state, text};
 use crate::panels::Carrier;
 use crate::rules::{clean_text, fact_id, gene_ok};
 use og_summary::collect::{
@@ -431,6 +431,18 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             Some(((text(h, &["variant"])?, gene), acmg_counted(h)))
         })
         .collect();
+    // A hit that ClinVar names for another condition can count by its effect
+    // on the protein, which only step 23's clinical VCF gives.
+    let condition_review = if state(summary, "clinical") == State::Unreadable
+        && get(
+            summary,
+            &["sections", "acmg_sf", "data", "high_impact_checked"],
+        ) == Some(&Value::Bool(false))
+    {
+        "the ClinVar condition needs review before assigning a panel condition, and the clinical VCF (step 23) could not be read, so the variant's effect on the protein is not known"
+    } else {
+        "the ClinVar condition needs review before assigning a panel condition"
+    };
     let condition_mismatch =
         |hit: &Value| get(hit, &["condition_not_acmg"]) == Some(&Value::Bool(true));
     let acmg_cards: [&[&str]; 2] = [
@@ -560,11 +572,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         }
         if condition_mismatch(h) || mismatches.contains(&(at.as_str(), gene.as_str())) {
             ctx.sv.add_sequence_call(&gene, false);
-            ctx.leave_out(
-                &gene,
-                &format!("{sig} {gene} {at}"),
-                "the ClinVar condition needs review before assigning a panel condition",
-            );
+            ctx.leave_out(&gene, &format!("{sig} {gene} {at}"), condition_review);
             continue;
         }
         let lacks_read_quality = int(get(h, &["gq"])).is_none() && int(get(h, &["dp"])).is_none();

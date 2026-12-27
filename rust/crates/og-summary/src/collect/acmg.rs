@@ -812,7 +812,7 @@ impl ClinicalVcf {
         let mut genes = crate::secondary_findings::VcfGenes::default();
         let mut records = 0;
         let mut scan = HighScan::default();
-        text::each_line(path, |l| {
+        text::each_vcf_line(path, |l| {
             if hide && genes.hides(l) {
                 return;
             }
