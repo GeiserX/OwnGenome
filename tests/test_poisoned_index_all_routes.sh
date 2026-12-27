@@ -40,14 +40,10 @@ mkdir -p "$GENOME_DIR/reference/somalier"
 : > "$GENOME_DIR/reference/somalier/sites.hg38.vcf.gz"
 printf 'chr1\t100\nchr2\t200\n' > "$panel/panel/positions.tsv"
 if ! command -v bcftools >/dev/null; then
-  mkdir bin
-  cat > bin/bcftools <<'BCF'
-#!/usr/bin/env bash
-exec docker run --rm -i -u "$(id -u):$(id -g)" -v "${GENOME_DIR%/*}:${GENOME_DIR%/*}" \
-  -w "$PWD" "$BCFTOOLS_IMAGE" bcftools "$@"
-BCF
-  chmod +x bin/bcftools
-  export PATH="$t/bin:$PATH"
+  # shellcheck source=pinned-bcftools.sh
+  . "$ROOT/tests/pinned-bcftools.sh"
+  image_bcftools "$t"
+  export PATH="$t/pinned-bin:$PATH"
 fi
 
 # The engine. SUPPLIED names the files no call may get.

@@ -179,7 +179,13 @@ calls() {
   printf 'chr1\t151\t.\tACG\tA\t50\t%s\tCSQ=-|%s\t%s\n' "$2" "$csq" "$call"
   printf 'chr2\t101\t.\tA\tG\t50\t%s\tCSQ=G|%s\t%s\n' "$1" "$csq" "$call"
 }
-put() { calls "$@" | bcftools view -Oz -o "$OUT" -; bcftools index -f -t "$OUT"; }
+# The results of the step before get an old time: bcftools index replaces no index
+# that is as new as its file, to the second, and these runs take less than one.
+put() {
+  calls "$@" | bcftools view -Oz -o "$OUT" -
+  bcftools index -f -t "$OUT"
+  if [ -d "${S}/slivar" ]; then find "${S}/slivar" -type f -exec touch -t 202001010000 {} +; fi
+}
 # step NAME SCRIPT [VAR=VALUE...]: run a step on S1; its exit code goes to RC,
 # its log to NAME.log.
 step() {
