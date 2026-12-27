@@ -1,16 +1,16 @@
-id	scope	kinds	evidence_fields	context_keys	owner	stdout	text
-clinvar.construct_site	finding	clinvar.hit	cdna.construct	.	06	yes	Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.
-clinvar.cdna_flagged	finding	clinvar.hit	cdna.check,cdna.note	.	06	yes	The cDNA read check flagged this hit: {note}
-clinvar.cdna_not_checked	finding	clinvar.hit	cdna.check,cdna.note	.	06	yes	Reads were not checked for cDNA or lab-construct contamination ({reason}).
-clinvar.low_confidence	finding	clinvar.hit	low_confidence,call_doubt	.	06	yes	Low-confidence call{detail}: check the reads.
-clinvar.unphased_combined	finding	clinvar.hit	combined_allele,joined,phase_unresolved	.	06	yes	Put together from separate calls that are not phased, so its parts may sit on different copies of the gene.
-clinvar.call_evidence	finding	clinvar.hit	call_evidence	.	06	yes	{evidence}
-clinvar.freq	section	clinvar.section,clinvar.hit	.	.	06	yes	Check every P/LP hit's population frequency. A hit above 1% in gnomAD argues against a high-penetrance dominant condition, but some recessive and founder alleles are that common (CFTR p.Phe508del, HFE p.Cys282Tyr): read the condition's inheritance and the ClinVar review before setting a hit aside. A hit whose frequency is unknown has not been checked. Some variants once reported as pathogenic were later found to be benign and common in groups that had been studied less; check the condition-specific record and the variant's frequency in the matching population.
-clinvar.small_variant_scope	section	clinvar.section,clinvar.hit	.	.	06	yes	The screen reads only the small variants (single bases and short insertions or deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an all-clear: structural variants, repeat expansions, variants ClinVar does not list and genes that could not be read reliably are not screened. A hit needs clinical confirmation before any decision.
-cpsr.scope	section	cpsr.section,cpsr.row	.	.	17	yes	CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. No row does not rule out an inherited cancer risk: large deletions, genes outside its panel and family history are not part of this screen.
-cpsr.cdna_flagged	finding	cpsr.row	cdna.check,cdna.note	.	17	yes	The cDNA read check flagged this hit: {note}
-cpsr.low_confidence	finding	cpsr.row	low_confidence,call_doubt	.	17	yes	Low-confidence call{detail}: check the reads.
-run.interval_limited	run	run	.	intervals	.	yes	Interval-limited run: variants outside the supplied intervals were not read.
-run.exome_capture	run	run	.	assay	.	yes	Exome capture: non-coding regions and uncaptured exons are outside the assay.
-run.array_input	run	run	.	chip	.	yes	Genotyping array input: only assayed array sites are present, with no sequencing reads to inspect.
-report.secondary_findings_filtered	section	acmg_sf.section	secondary_findings	.	.	report-only	Secondary findings are hidden by this report's settings.
+id	scope	kinds	evidence_fields	context_keys	owner	stdout	text	text_flagged
+clinvar.construct_site	finding	clinvar.hit	cdna.construct	.	06	yes	Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.	This is a known lab-construct site and the read check flagged this hit, so its reads may come from cDNA or a lab construct, not from this genome. Check the reads before relying on the call.
+clinvar.cdna_flagged	finding	clinvar.hit	cdna.check,cdna.note	.	06	yes	The cDNA read check flagged this hit: {note}	.
+clinvar.cdna_not_checked	finding	clinvar.hit	cdna.check,cdna.note	.	06	yes	Reads were not checked for cDNA or lab-construct contamination ({reason}).	.
+clinvar.low_confidence	finding	clinvar.hit	low_confidence,call_doubt	.	06	yes	Low-confidence call{detail}: check the reads.	.
+clinvar.unphased_combined	finding	clinvar.hit	combined_allele,joined,phase_unresolved	.	06	yes	Put together from separate calls that are not phased, so its parts may sit on different copies of the gene.	.
+clinvar.call_evidence	finding	clinvar.hit	call_evidence	.	06	yes	{evidence}	.
+clinvar.freq	section	clinvar.section,clinvar.hit	.	.	06	yes	Check every P/LP hit's population frequency. A hit above 1% in gnomAD argues against a high-penetrance dominant condition, but some recessive and founder alleles are that common (CFTR p.Phe508del, HFE p.Cys282Tyr): read the condition's inheritance and the ClinVar review before setting a hit aside. A hit whose frequency is unknown has not been checked. Some variants once reported as pathogenic were later found to be benign and common in groups that had been studied less; check the condition-specific record and the variant's frequency in the matching population.	.
+clinvar.small_variant_scope	section	clinvar.section,clinvar.hit	.	.	06	yes	The screen reads only the small variants (single bases and short insertions or deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an all-clear: structural variants, repeat expansions, variants ClinVar does not list and genes that could not be read reliably are not screened. A hit needs clinical confirmation before any decision.	.
+cpsr.scope	section	cpsr.section,cpsr.row	.	.	17	yes	CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. No row does not rule out an inherited cancer risk: large deletions, genes outside its panel and family history are not part of this screen.	.
+cpsr.cdna_flagged	finding	cpsr.row	cdna.check,cdna.note	.	17	yes	The cDNA read check flagged this hit: {note}	.
+cpsr.low_confidence	finding	cpsr.row	low_confidence,call_doubt	.	17	yes	Low-confidence call{detail}: check the reads.	.
+run.interval_limited	run	run	.	intervals	.	yes	Interval-limited run: variants outside the supplied intervals were not read.	.
+run.exome_capture	run	run	.	assay	.	yes	Exome capture: non-coding regions and uncaptured exons are outside the assay.	.
+run.array_input	run	run	.	chip	.	yes	Genotyping array input: only assayed array sites are present, with no sequencing reads to inspect.	.
+report.secondary_findings_filtered	section	acmg_sf.section	secondary_findings	.	.	report-only	Secondary findings are hidden by this report's settings.	.
