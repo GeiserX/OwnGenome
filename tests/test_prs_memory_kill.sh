@@ -31,7 +31,8 @@ nxf_trace() {
 }
 nxf_trace
 SH
-printf 'sleep 20\n' > "${WORK}/.command.sh"
+# exec: a sleep left behind by the killed bash would hold the output until it ends.
+printf 'exec sleep 20\n' > "${WORK}/.command.sh"
 # wrapped KILL: the exit status of the wrapper after SIGKILL to the program
 # (one), or to the watcher and then the program (both). Its error output is in err.KILL.
 wrapped() {
