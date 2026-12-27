@@ -3,7 +3,14 @@ use og_mcp::config::{Kind, Settings, Share};
 use og_mcp::server::Server;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub fn read(d: &Dir, summary: &Value) -> (Value, Value) {
+pub struct Answers {
+    pub report: Value,
+    pub assessment: Value,
+    pub cftr: Value,
+    pub screen_status: Value,
+}
+
+pub fn read(d: &Dir, summary: &Value) -> Answers {
     d.put("genomes/S/summary.json", &summary.to_string());
     d.put(
         "genomes/S/logs/run_status.tsv",
@@ -32,8 +39,27 @@ pub fn read(d: &Dir, summary: &Value) -> (Value, Value) {
         assert_ne!(result.is_error, Some(true), "{result:?}");
         result.structured_content.unwrap()
     };
-    (
-        call("og_status", json!({}))["samples"][0]["report"].take(),
-        call("og_findings", json!({"gene":"BRCA1"}))["assessment"].take(),
-    )
+    let report = call("og_status", json!({}))["samples"][0]["report"].take();
+    let assessment = call("og_findings", json!({"gene":"BRCA1"}))["assessment"].take();
+    let cftr = call("og_findings", json!({"gene":"CFTR"}))["items"].take();
+
+    // Unrelated optional steps in the full run always leave gaps. Also
+    // query a summary of just the measured screens, keeping their real
+    // states and scope. MCP must notice unreadable sections even when
+    // the saved summary predates the collector's gap list.
+    let mut screen = summary.clone();
+    screen["sections"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| matches!(key.as_str(), "clinvar" | "coverage" | "callability" | "roh"));
+    screen["not_run"] = json!([]);
+    screen["not_assessed"] = json!(og_facts::build::NOT_ASSESSED);
+    d.put("genomes/S/summary.json", &screen.to_string());
+    let screen_status = call("og_findings", json!({"gene":"BRCA1"}))["assessment"]["status"].take();
+    Answers {
+        report,
+        assessment,
+        cftr,
+        screen_status,
+    }
 }

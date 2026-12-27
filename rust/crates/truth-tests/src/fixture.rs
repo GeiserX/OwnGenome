@@ -81,6 +81,12 @@ pub fn collect(d: &Dir, fault: Fault) -> Value {
         _ => hits(),
     };
     d.put(HITS, &hit);
+    // A missing structural screen would make BRCA1 partial even before
+    // the small-variant screen loses a chromosome.
+    d.put("annotsv/S_sv_class4_5_checked.tsv",
+        "AnnotSV_ID\tSV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\n");
+    d.put("annotsv/S_annotsv_status.tsv",
+        "status\tinput_svs\tannotated_svs\tunannotated_svs\tclassified_svs\nclassified\t2\t2\t0\t2\n");
     pgx(d, fault);
     let mut summary = json_value(
         &post::collect(&Input {
@@ -107,28 +113,26 @@ fn pgx(d: &Dir, fault: Fault) {
     let outside = "*1/*1";
     let mut genes = json!({});
     let mut drugs = json!({});
-    for (drug, text, function, a, b) in [
+    for (drug, text, a, b) in [
         (
             "azathioprine",
             "Synthetic thiopurine guidance.",
-            "Intermediate Metabolizer",
-            ("TPMT", "*1/*3A"),
-            ("NUDT15", "*1/*2"),
+            ("TPMT", "*1/*3A", "Intermediate Metabolizer"),
+            ("NUDT15", "*1/*2", "Intermediate Metabolizer"),
         ),
         (
             "amitriptyline",
             "Synthetic tricyclic guidance.",
-            "Normal Metabolizer",
-            ("CYP2C19", "*38/*38"),
-            ("CYP2D6", outside),
+            ("CYP2C19", "*1/*2", "Intermediate Metabolizer"),
+            ("CYP2D6", outside, "Normal Metabolizer"),
         ),
     ] {
-        for (gene, label) in [a, b] {
+        for (gene, label, function) in [a, b] {
             genes[gene] = json!({"geneSymbol":gene,"sourceDiplotypes":[{"gene":gene,"label":label,"phenotypes":[function]}]});
         }
         drugs[drug] = json!({"guidelines":[{"annotations":[{
             "classification":"Strong","drugRecommendation":text,
-            "phenotypes":{(a.0):function,(b.0):function},
+            "phenotypes":{(a.0):a.2,(b.0):b.2},
             "genotypes":[{"diplotypes":[{"gene":a.0,"label":a.1},{"gene":b.0,"label":b.1}]}]
         }]}]});
     }
@@ -178,4 +182,13 @@ fn pgx(d: &Dir, fault: Fault) {
         ]),
         0
     );
+}
+
+pub fn directory(fault: Fault) -> Dir {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    Dir::new(&format!(
+        "weakening-{fault:?}-{}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
 }
