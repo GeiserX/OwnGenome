@@ -21,12 +21,13 @@
 #
 # Columns: a record is counted once, in its type's row. records = pass +
 # unfiltered ('.') + failed, and selected = off_contig + ref_mismatch +
-# screened. ref_mismatch: REF is not the reference's base, so the record can
-# match nothing. state: ok, none (no record of the type), or half_filtered
-# (this type has only '.' records to offer, while another type has PASS ones,
-# so none of it is screened). A record with an indel allele is an indel, one
-# with a symbolic allele or a longer substitution is other. A reference row
-# (ALT '.', <*> or <NON_REF> alone) is no variant and is not counted.
+# screened. ref_mismatch: REF is not the reference's base, so the record
+# matches only a ClinVar allele with the same wrong REF. state: ok, none (no
+# record of the type), or half_filtered (this type has only '.' records to
+# offer, while another type has PASS ones, so none of it is screened). A
+# record with an indel allele is an indel, one with a symbolic allele or a
+# longer substitution is other. A reference row (ALT '.', <*> or <NON_REF>
+# alone) is no variant and is not counted.
 set -euo pipefail
 usage() { echo "usage: filter-ledger PASS|.,PASS [OFF_CONTIGS [NORM_LOG]] | --notes LEDGER [NAME] | --need-pass LEDGER [NAME]" >&2; exit 2; }
 
