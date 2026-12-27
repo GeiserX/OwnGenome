@@ -210,7 +210,8 @@ for kind in tbi csi; do
       case "$route:$kind" in 06-*:csi|07-*:csi|26b-*:csi) refusal="ERROR: File not found: ${v}.tbi" ;; esac
       if [ "$route" = owngenome-lookup ]; then set -- X chr2:200; else set -- X; fi
       status=0
-      bash "$ROOT/scripts/$route.sh" "$@" > route.log 2>&1 < /dev/null || status=$?
+      # Step 25 has read its copy before it asks for score files. No address answers here, so the test needs no network.
+      PGS_BASE_URL=http://127.0.0.1:9 FETCH_TRIES=1 bash "$ROOT/scripts/$route.sh" "$@" > route.log 2>&1 < /dev/null || status=$?
       expect "${route%%-*}" "$label" route.log "$status" "$refusal"
       if [ "$route" = owngenome-lookup ] && ! grep -q 'A/G' route.log; then
         cat route.log >&2
