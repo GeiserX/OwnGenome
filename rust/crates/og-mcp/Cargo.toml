@@ -18,7 +18,9 @@ og-live.workspace = true
 og-runlog.workspace = true
 og-recheck.workspace = true
 og-render.workspace = true
+og-summary.workspace = true
 og-facts.workspace = true
+og-lookup.workspace = true
 og-pedigree.workspace = true
 shlex.workspace = true
 # The confined reader: openat without following links, fstat.
@@ -33,6 +35,10 @@ tokio = { version = "1", default-features = false, features = ["rt", "io-std", "
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+
+[dev-dependencies]
+# The planted loci start as step files (tests/planted_truth.rs).
+flate2.workspace = true
 
 [lints]
 workspace = true

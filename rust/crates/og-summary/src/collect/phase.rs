@@ -1383,7 +1383,7 @@ pub fn multiple_hit_genes<'a>(
     let mut alleles = BTreeMap::<&str, BTreeMap<VKey, bool>>::new();
     let mut add = |row: &'a Value, excluded: bool| {
         let names = hit_text(row, "gene");
-        if hide_secondary && crate::secondary_findings::hides(names) {
+        if hide_secondary && crate::secondary_findings::hides_row(row) {
             return;
         }
         let Some(key) = saved_allele(row) else {

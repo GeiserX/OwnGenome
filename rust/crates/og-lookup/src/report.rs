@@ -64,7 +64,10 @@ pub fn read_exons(path: &str) -> Result<Vec<Exon>, Error> {
     let text = std::fs::read_to_string(path).map_err(|e| Error::io(&e, path))?;
     let mut head: Option<Vec<&str>> = None;
     let mut out = Vec::new();
-    for line in text.lines() {
+    let mut seen = std::collections::HashSet::new();
+    for (at, line) in text.lines().enumerate() {
+        // A message gives the line's number and none of its text.
+        let at = at + 1;
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
@@ -75,8 +78,8 @@ pub fn read_exons(path: &str) -> Result<Vec<Exon>, Error> {
                 .all(|k| c.contains(k))
             {
                 return Err(Error::value(format!(
-                    "{path}: not a coding-exon table (columns {})",
-                    c.join(", ")
+                    "{path}: not a coding-exon table: line {at} does not name the columns exon, \
+                     gene, chrom, start and end"
                 )));
             }
             head = Some(c);
@@ -87,20 +90,36 @@ pub fn read_exons(path: &str) -> Result<Vec<Exon>, Error> {
                 .position(|x| *x == k)
                 .and_then(|i| c.get(i))
                 .copied()
-                .ok_or_else(|| Error::value(format!("{path}: a row has no {k} column")))
+                .ok_or_else(|| Error::value(format!("{path}: line {at} has no {k} column")))
         };
         let num = |k: &str| -> Result<u64, Error> {
             get(k)?
                 .parse()
-                .map_err(|_| Error::value(format!("{path}: {k} is not a position: {line}")))
+                .map_err(|_| Error::value(format!("{path}: line {at}: {k} is not a position")))
         };
+        // The rules step 16b's reader has for its exon table: a name of
+        // another shape, or an exon given twice, refuses the whole table.
+        let (name, gene) = (get("exon")?, get("gene")?);
+        let Some((_, number)) =
+            og_summary::collect::sections::exon_name(name).filter(|(of, _)| *of == gene)
+        else {
+            return Err(Error::value(format!(
+                "{path}: line {at}: the exon is not named GENE:exonN after its gene"
+            )));
+        };
+        // A gene is asked for in any case, so `ldlr:exon1` is LDLR's too.
+        if !seen.insert((text::upper(gene), number)) {
+            return Err(Error::value(format!(
+                "{path}: line {at}: the exon has a row already"
+            )));
+        }
         let (start, end) = (num("start")?, num("end")?);
         if end <= start {
             continue;
         }
         out.push(Exon {
-            name: get("exon")?.to_owned(),
-            gene: text::upper(get("gene")?),
+            name: name.to_owned(),
+            gene: text::upper(gene),
             chrom: norm_chrom(get("chrom")?),
             first: start + 1,
             last: end,
@@ -128,6 +147,163 @@ pub fn write(a: &Ask, out: &mut String) -> Result<(), Error> {
     } else {
         gene(a, out)
     }
+}
+
+/// Held variants of a gene named in one answer of [`why`].
+const HELD_SHOWN: usize = 5;
+
+/// What the genotype file shows of a region with no reported finding: for a
+/// site the call there, for a gene its coding exons and the calls in them
+/// that were held back. No genotype is written, so a held call at an APOE
+/// site cannot name an allele.
+pub fn why(a: &Ask, out: &mut String) -> Result<(), Error> {
+    let chrom = norm_chrom(&a.row.chrom);
+    if a.row.kind == "site" {
+        return site_why(a, &chrom, a.row.start, out);
+    }
+    push(out, "  In the genotype file:");
+    coding_exons(a, &chrom, a.row.start, a.row.end, out)?;
+    let Some((_, Ok(rows))) = a.exons else {
+        return Ok(());
+    };
+    let exons = gene_exons(rows, &text::upper(a.query), &chrom, a.row.start, a.row.end);
+    let held: Vec<(&Rec, String)> = a
+        .gvcf
+        .records
+        .iter()
+        .filter(|r| {
+            !r.is_block()
+                && !apoe_site(&r.chrom, r.pos)
+                && r.has_alt_call().unwrap_or(false)
+                && exons
+                    .iter()
+                    .any(|x| r.chrom == chrom && r.pos <= x.last && x.first <= r.end)
+        })
+        .filter_map(|r| call_problem(r).map(|problem| (r, problem)))
+        .collect();
+    for (r, problem) in held.iter().take(HELD_SHOWN) {
+        push(
+            out,
+            format!(
+                "  Held back in a coding exon: {}:{} {}>{}, {problem} ({}).",
+                contig_name(&r.chrom),
+                r.pos,
+                r.ref_,
+                r.real_alts().join(","),
+                depth_text(r)
+            ),
+        );
+    }
+    if held.len() > HELD_SHOWN {
+        push(
+            out,
+            format!(
+                "  Held back in its coding exons too: {} more calls.",
+                held.len() - HELD_SHOWN
+            ),
+        );
+    }
+    Ok(())
+}
+
+fn site_why(a: &Ask, chrom: &str, pos: u64, out: &mut String) -> Result<(), Error> {
+    let cover: Vec<&Rec> = a
+        .gvcf
+        .records
+        .iter()
+        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
+        .collect();
+    let Some(r) = site_record(&cover, pos) else {
+        push(
+            out,
+            "  Not read: no record of the genotype file covers this position.",
+        );
+        return Ok(());
+    };
+    let evidence = depth_text(r);
+    if let Some(problem) = call_problem(r) {
+        push(
+            out,
+            format!("  Held back: the call at this position is not used, {problem} ({evidence})."),
+        );
+        return Ok(());
+    }
+    if !r.has_call()? {
+        push(
+            out,
+            format!("  Not called: the genotype file has no genotype here ({evidence})."),
+        );
+        return Ok(());
+    }
+    // As the lookup's own genotype line reads it: a half call, or one allele
+    // where the sample has two copies, says nothing of the other copy.
+    let full =
+        r.is_full_call()? && (r.gt()?.0.len() > 1 || biologically_haploid(chrom, pos, a.summary));
+    let open = "the genotype file does not give the base of every copy here, so this position is \
+        not fully read";
+    if apoe_site(chrom, pos) {
+        push(
+            out,
+            if full {
+                format!("  Read: this position has a usable call ({evidence}).")
+            } else {
+                format!("  Read in part: {open} ({evidence}).")
+            },
+        );
+        push(out, format!("  {}", summary::APOE_WARNING));
+        return Ok(());
+    }
+    if !full && !r.has_alt_call()? {
+        push(out, format!("  Read in part: {open} ({evidence})."));
+        return Ok(());
+    }
+    if !r.has_alt_call()? {
+        push(
+            out,
+            format!(
+                "  Read: the sample has the reference base here, so there is no variant to report \
+                 ({evidence})."
+            ),
+        );
+        return Ok(());
+    }
+    push(
+        out,
+        format!("  Read: a variant is called here ({evidence})."),
+    );
+    if !full {
+        push(out, format!("  Read in part: {open}."));
+    }
+    // With secondary findings off, the class of a variant can come from a
+    // closed gene beside this one: say none.
+    let Some(ann) = a.ann.filter(|_| !a.hide_secondary) else {
+        return Ok(());
+    };
+    let here: Vec<&Rec> = ann
+        .records
+        .iter()
+        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
+        .collect();
+    if let Some(note) = older_note(a).filter(|_| !here.is_empty()) {
+        push(out, format!("  {note}"));
+    }
+    for r in here {
+        if let Some(line) = other_allele(a.query, r, &ann.csq) {
+            push(out, format!("  {}", line.trim()));
+        }
+        let class: Vec<String> = annotation_lines(r, &ann.csq, None, "", false)
+            .into_iter()
+            .filter(|line| {
+                ["consequence", "ClinVar", "clinical significance", "highest"]
+                    .iter()
+                    .any(|label| line.starts_with(label))
+            })
+            .collect();
+        if !class.is_empty() {
+            push(out, format!("  Its class: {}.", class.join("; ")));
+        }
+    }
+    Ok(())
 }
 
 fn push(out: &mut String, line: impl AsRef<str>) {
@@ -454,27 +630,11 @@ fn also_inside(
     ))
 }
 
-/// The genotype lines of one position of the gVCF.
-fn site_genotype(
-    gvcf: &Region,
-    chrom: &str,
-    pos: u64,
-    ref_: &str,
-    summary: Option<&Summary>,
-) -> Result<Vec<String>, Error> {
-    let cover: Vec<&Rec> = gvcf
-        .records
-        .iter()
-        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
-        .collect();
-    if cover.is_empty() {
-        return Ok(vec![
-            "genotype: no call (no gVCF record covers this position)".into(),
-        ]);
-    }
-    let has_alt = |r: &&Rec| r.has_alt_call().unwrap_or(false);
-    let usable_alt = |r: &&Rec| has_alt(r) && call_problem(r).is_none();
-    let r = cover
+/// The record that answers for `pos` among the ones that cover it.
+fn site_record<'a>(cover: &[&'a Rec], pos: u64) -> Option<&'a Rec> {
+    let has_alt = |r: &&&Rec| r.has_alt_call().unwrap_or(false);
+    let usable_alt = |r: &&&Rec| has_alt(r) && call_problem(r).is_none();
+    cover
         .iter()
         .find(|r| r.pos == pos && !r.is_block() && usable_alt(r))
         // A usable record at the position, then a usable ALT that spans it:
@@ -499,7 +659,28 @@ fn site_genotype(
                 .find(|r| r.is_block() && call_problem(r).is_none())
         })
         .or_else(|| cover.iter().find(|r| r.is_block()))
-        .unwrap_or(&cover[0]);
+        .or_else(|| cover.first())
+        .copied()
+}
+
+/// The genotype lines of one position of the gVCF.
+fn site_genotype(
+    gvcf: &Region,
+    chrom: &str,
+    pos: u64,
+    ref_: &str,
+    summary: Option<&Summary>,
+) -> Result<Vec<String>, Error> {
+    let cover: Vec<&Rec> = gvcf
+        .records
+        .iter()
+        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
+        .collect();
+    let Some(r) = site_record(&cover, pos) else {
+        return Ok(vec![
+            "genotype: no call (no gVCF record covers this position)".into(),
+        ]);
+    };
     let (bases, phased) = r.bases()?;
     let mut lines = Vec::new();
     // A homozygous or homozygous-reference line from the small-variant calls

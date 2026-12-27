@@ -38,7 +38,8 @@ mod structural;
 use apoe_lpa::{apoe_fact, lpa_fact};
 use clinvar::clinvar_facts;
 pub use coverage::{
-    Basis, CalledScope, GapReason, GeneAssessment, UnreadExon, gene_assessment, unread_exon,
+    Basis, CalledScope, GapReason, GeneAssessment, GeneScreen, UnreadExon, gene_assessment,
+    unread_exon,
 };
 use coverage::{clinvar_scope_note, coverage};
 use hla::hla_facts;

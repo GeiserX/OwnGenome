@@ -5,16 +5,12 @@
 
 use crate::Error;
 use og_summary::collect::no_result;
+use og_summary::secondary_findings::{GENE_KEYS, filtered, shown_data};
 use pycompat::json::{JsonError, Value};
 use pycompat::text;
 use pycompat::value::{py_str, truthy};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-
-/// Keys of a summary entry that name a gene. "locus" is how the repeat
-/// expansions, the CFTR/UGT1A1/SLC6A4 readings and the Locityper rows name
-/// theirs (HTT, CFTR, HLA-DRB1).
-const GENE_KEYS: [&str; 6] = ["gene", "genes", "Gene", "SYMBOL", "symbol", "locus"];
 
 /// The warning before the APOE lines, in the reports and in a lookup.
 pub const APOE_WARNING: &str = "APOE and Alzheimer's disease: a risk factor, not a diagnosis. Many \
@@ -417,7 +413,11 @@ pub fn lines(
             unread.push((rank, format!("{title} (step {step}, {state})")));
             continue;
         }
-        let data = sec_o.get("data").filter(|v| truthy(v));
+        let data = sec_o
+            .get("data")
+            .filter(|v| truthy(v))
+            .map(|d| shown_data(filtered(summary), key, d));
+        let data = data.as_deref();
         // Its rows may be from an earlier run: said with a match and without.
         if key == "annotsv"
             && let Some(Value::Object(d)) = data

@@ -410,9 +410,8 @@ impl Summary {
                     .filter(|s| self.secondary_findings || s.spec.key != "acmg_sf")
                     .map(|s| {
                         let mut value = s.to_json();
-                        // PGx is a primary result of its own analysis, even for an ACMG gene.
                         if !self.secondary_findings
-                            && !matches!(s.spec.key, "pharmcat" | "cpic" | "pypgx" | "cyrius")
+                            && !crate::secondary_findings::PGX_SECTIONS.contains(&s.spec.key)
                         {
                             crate::secondary_findings::prune_rows(&mut value);
                         }

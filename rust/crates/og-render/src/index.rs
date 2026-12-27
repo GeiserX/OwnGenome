@@ -34,6 +34,12 @@
 //! veil, only on an item that names a result a child's page keeps closed
 //! (its gene, or a locus inside it), is that result's id ([`Closable`]).
 //!
+//! `why` holds the answers to "why is there no reported finding for X?"
+//! ([`og_lookup::why`]): `{closed, answers: [[line]], genes: {GENE: n},
+//! rsids: {RSID: n}, gene, rsid}`. n is the answer's place in answers, null
+//! for a name the reports have a finding for; gene and rsid are the answer
+//! for a name that is not listed.
+//!
 //! A query ([`query`], and the same rule in search.js, which a cargo test
 //! runs under node) is an rsID, a gene symbol (a prefix also lists the terms
 //! it starts: BRCA gives BRCA1 and BRCA2) or a position, which the index
@@ -48,6 +54,7 @@ use std::io::Write;
 
 use indexmap::IndexMap;
 use og_lookup::names::{flat, is_rsid, names_of};
+use og_lookup::why::{CLOSED, Why};
 use og_lookup::{Query, parse_query};
 use og_summary::collect::acmg::csq_rank;
 use og_summary::collect::text::{ReadError, cell, cell_or, each_line, info_map, rows};
@@ -206,9 +213,11 @@ fn table_records(
         .iter()
         .filter(|r| {
             !hide
-                || !["GENE", "SYMBOL"]
-                    .iter()
-                    .any(|key| og_summary::secondary_findings::hides(cell_or(r, key)))
+                || !og_summary::secondary_findings::hides_table_row(
+                    r,
+                    &["GENE", "SYMBOL"],
+                    ("CHROM", "POS", "REF"),
+                )
         })
         .map(|r| {
             let c = |k: &str| cell(r, k).unwrap_or("None").to_owned();
@@ -334,7 +343,12 @@ fn table_path(sample_dir: &str, src: &str) -> String {
 /// Every `chrom:pos` or `chrom:start-end` in `text`, as (`chrN`, low,
 /// high): a chromosome `1`-`99`, X, Y, M or MT, with an optional `chr`,
 /// not right after a letter or digit; commas in the numbers are dropped.
-fn loci(s: &str) -> Vec<(String, i128, i128)> {
+pub fn loci(s: &str) -> Vec<(String, i128, i128)> {
+    loci_and_ends(s).into_iter().map(|(_, l)| l).collect()
+}
+
+/// [`loci`], each with the byte of `s` where it ends.
+pub fn loci_and_ends(s: &str) -> Vec<(usize, (String, i128, i128))> {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -342,7 +356,7 @@ fn loci(s: &str) -> Vec<(String, i128, i128)> {
         let free = i == 0 || !b[i - 1].is_ascii_alphanumeric();
         match free.then(|| locus_at(b, i)).flatten() {
             Some((end, found)) => {
-                out.push(found);
+                out.push((end, found));
                 i = end;
             }
             None => i += 1,
@@ -542,7 +556,11 @@ pub fn build(
             }
         };
         let mut found = Vec::new();
-        if let Some(d) = s.get("data").filter(|d| truthy(d)) {
+        let data = s
+            .get("data")
+            .filter(|d| truthy(d))
+            .map(|d| og_summary::secondary_findings::shown_data(hide, key, d));
+        if let Some(d) = &data {
             walk(d, &BTreeSet::new(), &mut found);
         }
         for (d, names) in found {
@@ -631,8 +649,95 @@ pub fn build(
         top.get("generated_utc").cloned().unwrap_or(Value::Null),
     );
     idx.insert("terms".to_owned(), Value::Object(out));
+    idx.insert("why".to_owned(), why_block(summary));
     og_summary::secondary_findings::mark_filtered_sidecar(&mut idx, summary);
     Ok(Value::Object(idx))
+}
+
+/// The answers of [`Why`], each written once. A name whose answer is that
+/// of an unlisted name is left out.
+fn why_block(summary: &Value) -> Value {
+    let why = Why::new(summary);
+    let mut answers: Vec<Vec<String>> = Vec::new();
+    let mut place = |lines: Vec<String>| {
+        let at = answers.iter().position(|a| *a == lines).unwrap_or_else(|| {
+            answers.push(lines);
+            answers.len() - 1
+        });
+        Value::Int(at as i128)
+    };
+    // No gene symbol is a dash, and no dbSNP entry is rs0.
+    let gene = place(why.gene("-"));
+    let rsid = place(why.rsid("rs0", false));
+    let mut listed = |names: Vec<String>, other: &Value, lines: &dyn Fn(&str) -> Vec<String>| {
+        let mut map = IndexMap::new();
+        for name in names {
+            let lines = lines(&name);
+            let at = if lines != [CLOSED] && why.is_reported(&name) {
+                Value::Null
+            } else {
+                place(lines)
+            };
+            if at != *other {
+                map.insert(name, at);
+            }
+        }
+        Value::Object(map)
+    };
+    let genes = listed(why.listed().into_iter().collect(), &gene, &|g| why.gene(g));
+    let rsids = listed(why.rsids().map(str::to_owned).collect(), &rsid, &|r| {
+        why.rsid(r, false)
+    });
+    let answers = answers
+        .into_iter()
+        .map(|lines| Value::Array(lines.into_iter().map(Value::Str).collect()))
+        .collect();
+    Value::Object(
+        [
+            ("closed", Value::Str(CLOSED.to_owned())),
+            ("answers", Value::Array(answers)),
+            ("genes", genes),
+            ("rsids", rsids),
+            ("gene", gene),
+            ("rsid", rsid),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect(),
+    )
+}
+
+/// The answer the index holds for a gene or an rsID; none for a name the
+/// reports have a finding for, and for an index of an older version.
+fn why_of(index: &Value, kind: Kind, term: &str) -> Vec<String> {
+    let at = |v: &Value, key: &str| match v {
+        Value::Object(o) => o.get(key).cloned(),
+        _ => None,
+    };
+    let (names, other) = match kind {
+        Kind::Gene => ("genes", "gene"),
+        Kind::Rsid => ("rsids", "rsid"),
+        Kind::Site | Kind::Error => return Vec::new(),
+    };
+    let Some(why) = at(index, "why") else {
+        return Vec::new();
+    };
+    let place = at(&why, names)
+        .and_then(|names| at(&names, term))
+        .or_else(|| at(&why, other));
+    let (Some(Value::Int(n)), Some(Value::Array(answers))) = (place, at(&why, "answers")) else {
+        return Vec::new();
+    };
+    match usize::try_from(n).ok().and_then(|n| answers.get(n)) {
+        Some(Value::Array(lines)) => lines
+            .iter()
+            .filter_map(|line| match line {
+                Value::Str(line) => Some(line.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What a query asks.
@@ -667,6 +772,9 @@ pub struct Answer {
     /// For a gene: up to [`SUGGESTIONS`] other terms that start with it, in
     /// order.
     pub suggestions: Vec<String>,
+    /// Why the reports have no finding for the term. Empty when they have
+    /// one, and for the start of other terms' names (BRC).
+    pub why: Vec<String>,
     /// For a position or a query that is none of these: what to do instead.
     pub hint: Option<String>,
 }
@@ -680,6 +788,7 @@ pub fn query(index: &Value, q: &str) -> Answer {
         term: None,
         items: Vec::new(),
         suggestions: Vec::new(),
+        why: Vec::new(),
         hint: Some(hint),
     };
     let parsed = match parse_query(q) {
@@ -718,11 +827,17 @@ pub fn query(index: &Value, q: &str) -> Answer {
             .cloned()
             .collect();
     }
+    let why = if items.is_empty() && !suggestions.is_empty() {
+        Vec::new()
+    } else {
+        why_of(index, kind, &term)
+    };
     Answer {
         kind,
         term: Some(term),
         items,
         suggestions,
+        why,
         hint: None,
     }
 }
@@ -786,6 +901,10 @@ pub fn query_lines(a: &Answer) -> Vec<String> {
                 ));
             }
         }
+    }
+    if !a.why.is_empty() {
+        out.push("why nothing more is reported:".to_owned());
+        out.extend(a.why.iter().map(|line| format!("  {line}")));
     }
     if !a.suggestions.is_empty() {
         out.push(format!(
@@ -1055,8 +1174,8 @@ mod tests {
 
 #[cfg(test)]
 mod secondary_findings_tests {
-    use super::build;
-    use pycompat::json::{dumps, loads};
+    use super::{CLOSED, build, query};
+    use pycompat::json::{Value, dumps, loads};
     use std::fs;
 
     #[test]
@@ -1075,11 +1194,168 @@ mod secondary_findings_tests {
             &mut Vec::new(),
         ).unwrap();
         fs::remove_dir_all(dir).unwrap();
+        // The fixed list of closed genes is in `why`, the same for every
+        // sample, and each of them gets the closed answer.
+        for gene in og_summary::secondary_findings::withheld_genes() {
+            assert_eq!(query(&index, gene).why, [CLOSED], "{gene}");
+        }
+        assert_eq!(query(&index, "rs99101").why, [CLOSED]);
+        assert_ne!(query(&index, "BRCA1").why, [CLOSED]);
+        let Value::Object(parts) = &index else {
+            panic!("{index:?}")
+        };
+        let terms = dumps(&parts["terms"], &Default::default()).unwrap();
+        assert!(terms.contains("BRCA1"), "{terms}");
+        assert!(!terms.contains("MYH7"), "{terms}");
         let index = dumps(&index, &Default::default()).unwrap();
-        assert!(index.contains("BRCA1"), "{index}");
-        assert!(
-            !index.contains("MYH7") && !index.contains("rs99101"),
-            "{index}"
-        );
+        assert!(!index.contains("rs99101"), "{index}");
+    }
+
+    /// A filtered summary of an earlier version can hold a hit in a closed
+    /// gene that names no gene. The index gives neither its rsID nor its
+    /// place. A row of another gene in a shared span stays.
+    #[test]
+    fn saved_row_in_a_closed_span_is_not_indexed() {
+        let hit = |gene: &str, at: &str, rsid: &str| {
+            format!(r#"{{"gene":"{gene}",{at},"rsids":["{rsid}"],"significance":"Pathogenic"}}"#)
+        };
+        let index = |hits: &[String]| {
+            let summary = format!(
+                r#"{{"secondary_findings":false,"sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{}]}}}},
+                   "carrier":{{"state":"ok","data":{{"carriers":[{}]}}}}}}}}"#,
+                hits.join(","),
+                hits.join(",")
+            );
+            build(&loads(&summary).unwrap(), None, &[], &mut Vec::new()).unwrap()
+        };
+        let text = |index: &Value| dumps(index, &Default::default()).unwrap();
+        let ldlr = r#""chrom":"chr19","pos":11105600,"ref":"C","alt":"T""#;
+        let fas = hit("FAS", r#""variant":"chr10:88960000 C>T""#, "rs99110");
+        let open = index(std::slice::from_ref(&fas));
+        for closed in [
+            hit("", ldlr, "rs99111"),
+            hit("LOC1", ldlr, "rs99111"),
+            hit(".", r#""variant":"19:11105600 C>T""#, "rs99111"),
+            // No place, and the gene under another key of the summary.
+            r#"{"SYMBOL":"LDLR","rsid":"rs99111"}"#.to_owned(),
+            r#"{"Gene":"LDLR","rsid":"rs99111"}"#.to_owned(),
+            r#"{"genes":{"LDLR":1},"rsid":"rs99111"}"#.to_owned(),
+        ] {
+            let index = index(&[fas.clone(), closed]);
+            assert_eq!(text(&index), text(&open));
+            assert_eq!(query(&index, "rs99111").why, [CLOSED]);
+        }
+        assert!(text(&open).contains("rs99110"), "{}", text(&open));
+    }
+
+    /// A ranked gene of the symptom step holds its variants in the spelling
+    /// of that step. One in a closed gene is not in the index.
+    #[test]
+    fn a_ranked_variant_in_a_closed_span_is_not_indexed() {
+        let index = |filtered: bool, second: &str| {
+            let summary = format!(
+                r#"{{"secondary_findings":{},"sections":{{"exomiser":{{"state":"ok","data":{{"genes":[
+                   {{"gene":"CFTR","rank":"1","variants":[{{"variant":"chr7:117559590:ATCT:A","rsid":"rs99110"}}{second}]}}]}}}}}}}}"#,
+                !filtered
+            );
+            build(&loads(&summary).unwrap(), None, &[], &mut Vec::new()).unwrap()
+        };
+        let text = |index: &Value| dumps(index, &Default::default()).unwrap();
+        let open = index(true, "");
+        assert!(text(&open).contains("rs99110"), "{}", text(&open));
+        for place in [
+            "chr19:11105600:C:T",
+            "19:11105600:C:T",
+            "chr19:11105600-11105605",
+        ] {
+            let second = format!(r#",{{"variant":"{place}","rsid":"rs99111"}}"#);
+            let filtered = index(true, &second);
+            assert_eq!(text(&filtered), text(&open), "{place}");
+            assert_eq!(query(&filtered, "rs99111").why, [CLOSED], "{place}");
+            assert!(
+                text(&index(false, &second)).contains("rs99111"),
+                "control: {place}"
+            );
+        }
+    }
+
+    /// The text of a row of an open gene gives the fields of the objects and
+    /// lists inside it. What a closed gene has there is not in the index.
+    #[test]
+    fn a_closed_part_of_an_open_row_is_not_indexed() {
+        let index = |filtered: bool, inner: &str| {
+            let row = format!(r#"{{"gene":"CFTR","significance":"Pathogenic"{inner}}}"#);
+            let summary = format!(
+                r#"{{"secondary_findings":{},"sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{row}]}}}},
+                   "exomiser":{{"state":"ok","data":{{"rows":[{row}]}}}}}}}}"#,
+                !filtered
+            );
+            build(&loads(&summary).unwrap(), None, &[], &mut Vec::new()).unwrap()
+        };
+        let text = |index: &Value| dumps(index, &Default::default()).unwrap();
+        let mentions = |index: &Value| {
+            let Value::Object(parts) = index else {
+                panic!("{index:?}")
+            };
+            text(&parts["terms"])
+        };
+        let open = index(true, "");
+        assert!(mentions(&open).contains("gene=CFTR"), "{}", text(&open));
+        for (inner, named) in [
+            (
+                r#","annotation":{"SYMBOL":"LDLR","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (r#","annotation":{"LDLR":"rs99111"}"#, "rs99111"),
+            (
+                r#","annotation":{"chrom":"chr19","pos":11105600,"ref":"C","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (
+                r#","annotation":{"variant":"chr19:11105600 C>T","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (
+                r#","annotations":[{"by_gene":{"LDLR":{"rsid":"rs99111"}}}]"#,
+                "rs99111",
+            ),
+            (r#","beside":["LDLR"]"#, "LDLR"),
+            (
+                r#","annotation":{"variant":"chr19:11105600:C:T","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (
+                r#","annotation":{"variant":"19:11105600:C:T","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (
+                r#","annotation":{"variant":"chr19:11105600_C/T","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (
+                r#","annotation":{"variant":"chr19:11105600-11105605","rsid":"rs99111"}"#,
+                "rs99111",
+            ),
+            (r#","beside":["chr19:11105600:C:T"]"#, "11105600"),
+            (
+                r#","by_variant":{"chr19:11105600:C:T":"rs99111"}"#,
+                "rs99111",
+            ),
+        ] {
+            let filtered = index(true, inner);
+            let terms = mentions(&filtered);
+            assert!(
+                ["LDLR", "rs99111", "11105600"]
+                    .iter()
+                    .all(|x| !terms.contains(x)),
+                "{inner}: {terms}"
+            );
+            assert_eq!(text(&filtered), text(&open), "{inner}");
+            assert_eq!(query(&filtered, "rs99111").why, [CLOSED], "{inner}");
+            assert!(
+                mentions(&index(false, inner)).contains(named),
+                "control: {inner}"
+            );
+        }
     }
 }

@@ -10,7 +10,7 @@ use super::acmg::{self, ClinicalVcf};
 use super::model::obj;
 use super::phase::Context;
 use super::text::{self, cell, digits};
-use crate::secondary_findings::{VcfGenes, hides};
+use crate::secondary_findings::{VcfGenes, hides_table_row};
 use indexmap::IndexMap;
 use og_bam::comphet::PROVENANCE_COLUMN;
 use pycompat::csv::DictRow;
@@ -28,9 +28,12 @@ fn visible_rows(path: &str, gene_columns: &[&str], hide: bool) -> Result<Vec<Dic
     let mut rows = rows_or_note(path)?;
     if hide {
         rows.retain(|row| {
-            !gene_columns
-                .iter()
-                .any(|key| cell(row, key).is_some_and(hides))
+            // The table of pairs gives two places.
+            ![("POS", "REF"), ("POS_1", "REF_1"), ("POS_2", "REF_2")]
+                .into_iter()
+                .any(|(pos, reference)| {
+                    hides_table_row(row, gene_columns, ("CHROM", pos, reference))
+                })
         });
     }
     Ok(rows)

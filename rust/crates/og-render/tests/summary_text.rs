@@ -2600,8 +2600,7 @@ fn a_withheld_cpsr_gene_is_in_no_report_and_no_search_index_after_the_opt_out() 
     );
     let index = |value: &Value| {
         let dir = d.path("").display().to_string();
-        let built = og_render::index::build(value, Some(&dir), &[], &mut std::io::sink()).unwrap();
-        dumps(&built, &Dump::default()).unwrap()
+        og_render::index::build(value, Some(&dir), &[], &mut std::io::sink()).unwrap()
     };
     let save = || {
         let value = d.collect();
@@ -2633,7 +2632,11 @@ fn a_withheld_cpsr_gene_is_in_no_report_and_no_search_index_after_the_opt_out() 
         &report.unwrap(),
         &["MYH7 14:23400000 G>A (het;", "BRCA1 17:43045700 A>C (het;"],
     );
-    assert!(index(&shown).contains("MYH7"));
+    let terms = |index: &Value| match index {
+        Value::Object(parts) => dumps(&parts["terms"], &Dump::default()).unwrap(),
+        _ => panic!("{index:?}"),
+    };
+    assert!(terms(&index(&shown)).contains("MYH7"));
 
     // The saved summary still holds the row: no report, and no name on stderr.
     d.put(SF_MARKER, "false\n");
@@ -2670,9 +2673,15 @@ fn a_withheld_cpsr_gene_is_in_no_report_and_no_search_index_after_the_opt_out() 
     );
     assert!(!report.contains("MYH7"), "{report}");
     let index = index(&withheld);
+    let terms = terms(&index);
     assert!(
-        index.contains("BRCA1") && !index.contains("MYH7"),
-        "{index}"
+        terms.contains("BRCA1") && !terms.contains("MYH7"),
+        "{terms}"
+    );
+    // The gene's own answer is the fixed one of every closed gene.
+    assert_eq!(
+        og_render::index::query(&index, "MYH7").why,
+        [og_lookup::why::CLOSED]
     );
 }
 

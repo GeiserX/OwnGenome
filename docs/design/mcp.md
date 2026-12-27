@@ -194,6 +194,7 @@ Output:
 - `assessment.status` considers run-specific gaps, partial scope, failed, stale or unreadable sections and the requested gene. The five fixed pipeline limitations stay visible even when the run is `assessed`.
 - `assessment.scope` and `report.scope` describe `autosomes`, `chrx`, `partial`, `unknown` and an `intervals` flag. Interval coordinates and filenames stay local.
 - `assessment.gene_status` checks only the settings before examining gene evidence. It returns `closed` for every gene unless both `act` and `sensitive` are open and secondary findings are `shown`. A hidden multi-gene finding must never change the callability response for a neighbouring gene. For a permitted gene the server checks the saved scope and step 16b evidence. A gene outside the measurement catalogue cannot be certified from the genome mean alone. `assessment.unread_exon` (`exon`, `callable_share`) is looked up only after that check, for a permitted gene that was `not_read`. It holds an exon name the server has checked, never other text of the summary.
+- `assessment.why` answers why the report has no finding for the requested gene or rsID. It follows the same rule: while any result is closed it is one constant text, chosen before the report is read.
 
 ### 4.3 Later tools
 
@@ -317,14 +318,14 @@ pub fn visible(row: &FindingView, ctx: &Ctx) -> bool
 - the `open` set of the alias.
 - the run's secondary-findings setting.
 - whether the sample is treated as a child (rule 5).
-- the gene lists: `assets/acmg_sf.tsv` (84 genes), `assets/ownhealth/sensitive_genes.tsv` (spans of 77 genes, padded by `SPAN_PAD_BP`), and the APOE score `PGS000334`.
+- the gene lists: `assets/acmg_sf.tsv` (84 genes), `assets/ownhealth/sensitive_genes.tsv` (spans of 77 genes, padded by `SPAN_PAD_BP`), the spans of the ACMG SF genes it does not hold (`assets/carrier_genes.tsv` and `assets/acmg_sf_extra_spans.tsv`, with the same padding), and the APOE score `PGS000334`.
 
 A row's text is its gene field, title, text, detail, viewer locus, id (with `-` read as a space) and evidence. A row is hidden when any of these holds:
 
-1. **Secondary findings off or unknown.** The row's text names any of the 84 ACMG SF genes as a word. Or it names a locus in the span of an ACMG SF gene of the sensitive list. Every gene of a multi-gene row counts. Nothing reopens it.
-2. **Act closed.** The row's level is `act` and `act` is not open.
+1. **Secondary findings off or unknown.** The row's text names any of the 84 ACMG SF genes as a word. Or it names a locus in the padded span of an ACMG SF gene. Every gene of a multi-gene row counts. Nothing reopens it.
+2. **Act closed.** `act` is not open, and the row's level is `act`, or the report closes the row with the results to act on: a CPSR row, an unconfirmed class 5 structural variant, or the row an older summary has for a deletion and a small variant in one gene.
 3. **Sensitive closed.** The row's text names a sensitive gene, a locus in its padded span, or `PGS000334`, and `sensitive` is not open. `og_live::results` has no `gate` field and emits no traits or polygenic-score rows. A later card view that adds them must check `gene == "APOE"`, the spans and the score id itself, never only a slug.
-4. **Names a hidden row.** The row's text names a gene of a row hidden by rules 1 to 3. Or it names a locus of such a row: its viewer locus or the locus in its detail. The genes of a row are its gene field and its `genes` list. A structural variant names only its first gene in the gene field, so `genes` carries the rest. The check is `og_render::index::veil_of`, as on the live site's home page.
+4. **Is about a hidden row's event.** The row gives the locus of a row hidden by rules 1 to 3: the same span, or two spans under 50 bp that overlap. When both rows give alleles, the alleles decide: a `C>T` and a `C>G` at one position are two variants, and two spellings of one change (`200 AGT>AT` and `200 AG>A`) are one. The loci of the hidden row are its viewer locus, the loci in its detail and the variants its evidence names. A repeat or a copy number has no locus, so there the row must give none too and name the same genes. A hidden row never closes its genes. A deletion can cover many genes, and a finding of one of them that went away with the deletion would tell that the deletion exists. For the same reason the shown findings are built from the summary without the rows of a hidden event: the report words some findings by what else it found, like "More than one MUTYH variant was found".
 5. **Child or unknown family.** `open` is ignored when a family lists the sample with a parent, or when the family state cannot be read. Rules 2 and 3 then always apply. A scan of the confined root descriptor finds the family folders. The sample is a child after any error while listing the root, a link at the top, or a folder or marker the scan cannot open or stat. The folder names `og_live::family::families` finds must equal the scan's, or the sample is a child too. Only then is `og_live::runs::child_of` asked.
 6. **Names another sample.** The sample-identity rows (`same-person`, `possible-same-person`) and the couple screen carry the other sample's folder name in their text and evidence. This version serves one sample at a time under its alias, so these rows never leave.
 7. **Unreadable.** A placeholder for a row the report could not read never leaves. What that row held, and so whether rules 1 to 4 would hide it, cannot be told.
@@ -340,7 +341,7 @@ The secondary-findings setting is read in the pipeline's order. The pipeline tak
     - A command that also sets `TOOLS` is `unknown` unless it sets `=true`. A run limited to some steps may sit on an earlier opted-out run.
 4. No status file, no command, a command of another shape, or any other value is `unknown`.
 
-The 15 ACMG SF genes outside the sensitive list have no span table yet, so rule 1 catches them by name only. Every v0 finding row names its gene. PR 5 adds their spans before any tool takes a position (section 4.3).
+Rule 1 catches a row by the span of a gene also when the row names no gene, as a ClinVar record without `GENEINFO` does. The words of `assessment.why` are fixed. The server puts in them only names from the shipped tables, numbers, and loci that it has checked, and never a note, a reason or an evidence text of `summary.json`: such a text can hold a file name.
 
 ### 7.2 What runs after the rule
 
