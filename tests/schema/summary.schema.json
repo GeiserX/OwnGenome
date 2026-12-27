@@ -2422,7 +2422,8 @@
               "enum": [
                "not read",
                "exon not read",
-               "not on this reference"
+               "not on this reference",
+               "not assessed on an exome"
               ]
              },
              "worst_exon": {
@@ -2440,6 +2441,97 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
+               }
+              }
+             }
+            }
+           }
+          },
+          "clinical_panel": {
+           "type": "object",
+           "required": [
+            "read",
+            "not_read"
+           ],
+           "additionalProperties": false,
+           "properties": {
+            "read": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "required": [
+               "gene",
+               "exons"
+              ],
+              "additionalProperties": false,
+              "properties": {
+               "gene": {
+                "type": "string"
+               },
+               "exons": {
+                "type": "integer",
+                "minimum": 1
+               }
+              }
+             }
+            },
+            "not_read": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "required": [
+               "gene",
+               "share",
+               "status",
+               "reasons"
+              ],
+              "properties": {
+               "gene": {
+                "type": "string"
+               },
+               "reasons": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                 "enum": [
+                  "clinical_panel"
+                 ]
+                }
+               },
+               "share": {
+                "type": [
+                 "number",
+                 "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+               },
+               "status": {
+                "enum": [
+                 "not read",
+                 "exon not read",
+                 "coding exons not measured",
+                 "not on this reference",
+                 "not assessed on an exome"
+                ]
+               },
+               "worst_exon": {
+                "type": "object",
+                "required": [
+                 "exon",
+                 "share"
+                ],
+                "properties": {
+                 "exon": {
+                  "type": "string",
+                  "pattern": ":exon[0-9]+$"
+                 },
+                 "share": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                 }
+                }
                }
               }
              }
@@ -2478,7 +2570,8 @@
               "enum": [
                "not read",
                "exon not read",
-               "not on this reference"
+               "not on this reference",
+               "not assessed on an exome"
               ]
              },
              "worst_exon": {

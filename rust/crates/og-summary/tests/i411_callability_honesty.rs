@@ -80,15 +80,15 @@ impl Drop for Dir {
     }
 }
 
-/// The shipped catalog's rows: gene, chrom, start, end, owner.
-fn catalog() -> Vec<[String; 5]> {
+/// The shipped catalog's rows: gene, chrom, start, end, owner, reasons.
+fn catalog() -> Vec<[String; 6]> {
     let text = fs::read_to_string(format!("{REPO}/assets/callability_genes.tsv")).unwrap();
     text.lines()
         .filter(|l| !l.starts_with('#'))
         .skip(1)
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            [f[0], f[2], f[3], f[4], f[6]].map(str::to_owned)
+            [f[0], f[2], f[3], f[4], f[6], f[5]].map(str::to_owned)
         })
         .collect()
 }
@@ -99,7 +99,7 @@ fn catalog() -> Vec<[String; 5]> {
 fn folder(tag: &str, table: &str, ok: impl Fn(&str, i64) -> i64) -> Dir {
     let d = Dir::new(tag);
     let mut bed = String::from("#chrom\tstart\tend\tregion\t10X\n");
-    for [gene, chrom, start, end, _] in catalog() {
+    for [gene, chrom, start, end, ..] in catalog() {
         if start == "." {
             continue;
         }
@@ -162,10 +162,13 @@ fn owned(v: &Value) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
-/// The owned genes of the catalog, with a position or not (an ALT-only
+/// The owned hard-to-read genes of the catalog, with a position or not (an ALT-only
 /// gene step 08 types).
 fn owned_in_catalog() -> usize {
-    catalog().iter().filter(|r| r[4] != ".").count()
+    catalog()
+        .iter()
+        .filter(|r| r[4] != "." && r[5] != "clinical_panel")
+        .count()
 }
 
 #[test]
@@ -530,7 +533,7 @@ fn a_share_under_ninety_percent_keeps_four_decimals() {
         .iter()
         .find(|g| st(get(g, "gene")) == "SMN1")
         .expect("SMN1 is listed");
-    let [_, _, start, end, _] = catalog().into_iter().find(|r| r[0] == "SMN1").unwrap();
+    let [_, _, start, end, ..] = catalog().into_iter().find(|r| r[0] == "SMN1").unwrap();
     let n: i64 = end.parse::<i64>().unwrap() - start.parse::<i64>().unwrap();
     let want = ((n * 8988 / 10000) as f64 / n as f64 * 10000.0).round() / 10000.0;
     assert_eq!(want, 0.8988, "SMN1 is {n} bases long");

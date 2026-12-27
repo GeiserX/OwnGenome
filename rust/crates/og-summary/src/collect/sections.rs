@@ -6,13 +6,14 @@
 use super::group_c::util::os_note;
 use super::model::{Manifest, RunStatus, Section, State, is_stale, obj, opt_s};
 pub use crate::callability::OwnerStatus;
-use crate::callability::{CALLABLE_SHARE, CallableBases};
+use crate::callability::{CALLABLE_SHARE, CLINICAL_PANEL, CallableBases};
 use crate::{basename, float, int, text_lines};
 use indexmap::IndexMap;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
+use std::sync::LazyLock;
 
 /// The data of one section.
 #[derive(Debug, Clone, PartialEq)]
@@ -337,6 +338,9 @@ pub enum Reading {
     /// The body reached the share, a coding exon did not (step 16b's exon
     /// table): the gene is not read.
     ExonNotRead(f64),
+    /// A gene of the clinical panel whose body reached the share, in a table
+    /// with none of its coding exons: whether they were read is not known.
+    ExonsNotMeasured(f64),
     NotOnReference,
     /// An exome, judged on coding exons: the exon table has none of this
     /// gene, so its capture cannot be judged.
@@ -352,6 +356,7 @@ impl Reading {
             Reading::Read(_) => "read",
             Reading::NotRead(_) => "not read",
             Reading::ExonNotRead(_) => "exon not read",
+            Reading::ExonsNotMeasured(_) => "coding exons not measured",
             Reading::NotOnReference => "not on this reference",
             Reading::NotAssessedExome => "not assessed on an exome",
             Reading::NoY => "no Y chromosome",
@@ -360,7 +365,10 @@ impl Reading {
 
     fn share(&self) -> Value {
         match self {
-            Reading::Read(s) | Reading::NotRead(s) | Reading::ExonNotRead(s) => Value::Float(*s),
+            Reading::Read(s)
+            | Reading::NotRead(s)
+            | Reading::ExonNotRead(s)
+            | Reading::ExonsNotMeasured(s) => Value::Float(*s),
             Reading::NotOnReference | Reading::NotAssessedExome | Reading::NoY => Value::Null,
         }
     }
@@ -386,8 +394,42 @@ pub struct Gene {
     /// Its worst coding exon, when step 16b measured exons and one was
     /// under the share.
     pub worst_exon: Option<WorstExon>,
+    /// The coding exons step 16b's exon table measured.
+    pub exons: usize,
     /// On chrY outside the pseudoautosomal regions: only a Y carries it.
     pub y_specific: bool,
+}
+
+impl Gene {
+    /// The summary's row of a gene that was not read. A gene with an owner
+    /// says what the owner's step left, another gives its HGNC id.
+    fn unread_row(&self) -> Value {
+        let mut m = vec![("gene", Value::Str(self.gene.clone()))];
+        if let Some(owner) = &self.owner {
+            let run = self.owner_run.as_ref();
+            m.push(("owner", Value::Str(owner.clone())));
+            m.push(("owner_step", opt_s(run.map(|r| r.step))));
+            m.push(("owner_status", opt_s(run.map(|r| r.status.word()))));
+        } else {
+            m.push(("hgnc_id", Value::Str(self.hgnc_id.clone())));
+        }
+        m.push((
+            "reasons",
+            Value::Array(self.reasons.iter().map(|r| Value::Str(r.clone())).collect()),
+        ));
+        m.push(("share", self.reading.share()));
+        m.push(("status", Value::Str(self.reading.word().into())));
+        if let Some(w) = &self.worst_exon {
+            m.push((
+                "worst_exon",
+                obj([
+                    ("exon", Value::Str(w.exon.clone())),
+                    ("share", Value::Float(w.share)),
+                ]),
+            ));
+        }
+        obj(m)
+    }
 }
 
 /// The step that calls an owned gene, and what it left for this sample.
@@ -551,8 +593,13 @@ fn table_status(
 #[derive(Debug, Clone, PartialEq)]
 pub struct Callability {
     pub min_depth: i128,
+    /// The hard-to-read genes of the catalog.
     pub genes: Vec<Gene>,
-    /// The coding exons of catalog genes step 16b's exon table measured;
+    /// The catalog's other genes, listed for the ACMG SF or CPIC list alone.
+    /// `None` when the table is from a catalog that did not have them: then
+    /// nothing says how well any of them was read.
+    pub clinical_panel: Option<Vec<Gene>>,
+    /// The coding exons of the hard-to-read genes step 16b's exon table measured;
     /// `None` when there was no exon table (a folder from before it).
     pub exons_checked: Option<usize>,
     /// An exome with the exon table: each gene judged on its coding exons,
@@ -625,12 +672,13 @@ fn thresholds(table: &str) -> Result<Thresholds, String> {
 
 struct MeasuredExon {
     exon: String,
-    number: u64,
+    number: u32,
     counts: CallableBases,
 }
 
-/// Each gene's coding exons as one: their bases and callable bases.
-type ExonSums = HashMap<String, CallableBases>;
+/// Each gene's coding exons as one: their bases and callable bases, and how
+/// many exons those are.
+type ExonSums = HashMap<String, (CallableBases, usize)>;
 
 /// One row of `assets/callability_exons.tsv`: a coding exon of a catalog
 /// gene, its interval 0-based and end-exclusive as in a BED file.
@@ -642,8 +690,69 @@ pub struct ExpectedExon {
     pub end: i128,
 }
 
+/// The exon catalog this version ships.
+static SHIPPED_EXONS: LazyLock<Vec<ExpectedExon>> = LazyLock::new(|| {
+    include_str!("../../../../../assets/callability_exons.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let [exon, gene, _, chrom, start, end] = c[..] else {
+                return None;
+            };
+            Some(ExpectedExon {
+                exon: exon.to_owned(),
+                gene: gene.to_owned(),
+                chrom: chrom.to_owned(),
+                start: start.parse().ok()?,
+                end: end.parse().ok()?,
+            })
+        })
+        .collect()
+});
+
+/// The coding exons this version's exon catalog has for `gene`.
+fn shipped_exons(gene: &str) -> &'static [&'static ExpectedExon] {
+    static BY_GENE: LazyLock<HashMap<&str, Vec<&ExpectedExon>>> = LazyLock::new(|| {
+        let mut by_gene: HashMap<&str, Vec<&ExpectedExon>> = HashMap::new();
+        for x in SHIPPED_EXONS.iter() {
+            by_gene.entry(x.gene.as_str()).or_default().push(x);
+        }
+        by_gene
+    });
+    BY_GENE.get(gene).map_or(&[], Vec::as_slice)
+}
+
+/// How many they are: a gene of the clinical panel was read only when step 16b
+/// measured each of them.
+pub fn coding_exons(gene: &str) -> usize {
+    shipped_exons(gene).len()
+}
+
+/// The gene and the exon number of a name `GENE:exonN`, written as the exon
+/// catalog writes it: 1 to 5 digits and no leading zero, so an exon has one
+/// name, and a name read from a file has a bounded length.
+pub fn exon_name(name: &str) -> Option<(&str, u32)> {
+    let (gene, digits) = name.rsplit_once(":exon")?;
+    let plain = (1..=5).contains(&digits.len())
+        && !digits.starts_with('0')
+        && digits.bytes().all(|b| b.is_ascii_digit());
+    (plain && !gene.is_empty())
+        .then(|| digits.parse().ok())
+        .flatten()
+        .map(|number| (gene, number))
+}
+
+/// The interval of each row of an exon table, by the exon's name.
+type Measured<'a> = HashMap<&'a str, (&'a str, i128, i128)>;
+
+fn measured_at(measured: &Measured, x: &ExpectedExon) -> bool {
+    measured.get(x.exon.as_str()) == Some(&(x.chrom.as_str(), x.start, x.end))
+}
+
 /// Reads `assets/callability_exons.tsv`, or `None` when the assets folder
-/// has none (then the exon table cannot be checked for missing rows).
+/// has none (then the shipped catalog checks the exon table).
 pub fn read_exon_catalog(assets: &str) -> Result<Option<Vec<ExpectedExon>>, String> {
     const NAME: &str = "callability_exons.tsv";
     if !crate::is_file(crate::join(assets, NAME)) {
@@ -672,37 +781,40 @@ pub fn read_exon_catalog(assets: &str) -> Result<Option<Vec<ExpectedExon>>, Stri
 /// Read the exon table against the catalog. Keep each gene's least
 /// callable unread exon, using its exon number to break exact ties, and
 /// each gene's coding exons summed.
-/// With the exon catalog, every coding exon of a catalog gene with a
-/// position on a chromosome of the gene table (`contigs`) must have its
-/// row, at the same interval: an exon without a row was never measured,
-/// so its gene could otherwise read as read.
+/// Every coding exon of a catalog gene with a position on a chromosome of the
+/// gene table (`contigs`) must have its row, at the interval the exon catalog
+/// gives: an exon without a row was never measured, so its gene could
+/// otherwise read as read. An exon with two rows is refused too.
 fn worst_unread_exons(
-    catalog: &[CatalogRow],
-    expected: Option<&[ExpectedExon]>,
+    catalog: &[&CatalogRow],
+    expected: &[ExpectedExon],
     contigs: &HashSet<&str>,
-    table: &str,
-) -> Result<(HashMap<String, MeasuredExon>, usize, ExonSums), String> {
-    let name = basename(table);
-    let (_, rows) = thresholds(table)?;
+    name: &str,
+    rows: &[ThresholdRow],
+    measured: &Measured,
+) -> Result<(HashMap<String, MeasuredExon>, ExonSums), String> {
     let genes: HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
     let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
     let mut sums: ExonSums = HashMap::new();
-    let mut checked = 0;
-    for ThresholdRow { region, counts, .. } in &rows {
+    let mut seen: HashSet<&str> = HashSet::new();
+    for ThresholdRow { region, counts, .. } in rows {
         let counts = *counts;
-        let Some((gene, number)) = region
-            .rsplit_once(":exon")
-            .and_then(|(gene, n)| n.parse::<u64>().ok().map(|number| (gene, number)))
-        else {
+        let Some((gene, number)) = exon_name(region) else {
             return Err(format!("{name}: {region:?} is not named GENE:exonN"));
         };
         if !genes.contains(gene) {
             continue;
         }
-        checked += 1;
+        // mosdepth writes one row for each exon. A second one would count its
+        // bases twice in the gene's share.
+        if !seen.insert(region) {
+            return Err(format!(
+                "{name} has more than one row for {region}; delete it and run step 16b again"
+            ));
+        }
         sums.entry(gene.to_owned())
-            .and_modify(|c| *c = c.add(counts))
-            .or_insert(counts);
+            .and_modify(|(c, n)| (*c, *n) = (c.add(counts), *n + 1))
+            .or_insert((counts, 1));
         if counts.is_read() {
             continue;
         }
@@ -722,29 +834,23 @@ fn worst_unread_exons(
             );
         }
     }
-    if let Some(expected) = expected {
-        let placed: HashSet<&str> = catalog
-            .iter()
-            .filter(|r| r.start != ".")
-            .map(|r| r.gene.as_str())
-            .collect();
-        let measured: HashMap<&str, (&str, i128, i128)> = rows
-            .iter()
-            .map(|r| (r.region.as_str(), (r.chrom.as_str(), r.start, r.end)))
-            .collect();
-        for x in expected
-            .iter()
-            .filter(|x| placed.contains(x.gene.as_str()) && contigs.contains(x.chrom.as_str()))
-        {
-            if measured.get(x.exon.as_str()) != Some(&(x.chrom.as_str(), x.start, x.end)) {
-                return Err(format!(
-                    "{name} has no row for {} at {}:{}-{}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again",
-                    x.exon, x.chrom, x.start, x.end
-                ));
-            }
+    let placed: HashSet<&str> = catalog
+        .iter()
+        .filter(|r| r.start != ".")
+        .map(|r| r.gene.as_str())
+        .collect();
+    for x in expected
+        .iter()
+        .filter(|x| placed.contains(x.gene.as_str()) && contigs.contains(x.chrom.as_str()))
+    {
+        if !measured_at(measured, x) {
+            return Err(format!(
+                "{name} has no row for {} at {}:{}-{}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again",
+                x.exon, x.chrom, x.start, x.end
+            ));
         }
     }
-    Ok((worst, checked, sums))
+    Ok((worst, sums))
 }
 
 /// Identify the full step 16b gene list, including genes absent from the
@@ -772,6 +878,13 @@ pub struct CatalogRow {
     pub owner: String,
     /// A Parascopy gene's table in `assets/paralog_loci.tsv`.
     pub table: Option<String>,
+}
+
+impl CatalogRow {
+    /// Listed for the ACMG SF or CPIC list alone, not as hard to read.
+    pub fn clinical_panel(&self) -> bool {
+        self.reasons == CLINICAL_PANEL
+    }
 }
 
 /// Reads the catalog: its comment lines left out, cells as written.
@@ -832,8 +945,13 @@ impl Callability {
     /// Step 16b's per-gene table (mosdepth `--thresholds` of one depth over
     /// the catalog's genes: chrom, start, end, gene, bases at the depth)
     /// read against the catalog.
-    /// Without the exon catalog, an exon table is not checked for missing
-    /// rows; the summary passes it (`read_exon_catalog`).
+    /// A gene table with a row for none of the clinical panel's genes, though it
+    /// has rows on their chromosomes, is from a catalog before them: the
+    /// hard-to-read genes are read as ever and the panel stays unmeasured. Not
+    /// so when the exon table beside it holds their exons: the two tables are
+    /// then of two catalogs, and neither is read.
+    /// The exon table is checked for missing rows against the exon catalog of
+    /// the assets folder (`read_exon_catalog`), else against the shipped one.
     pub fn read(catalog: &[CatalogRow], table: &str) -> Result<Callability, String> {
         Self::read_with_index(
             catalog,
@@ -866,12 +984,43 @@ impl Callability {
         // no row at all is not on the sample's reference; a gene missing from
         // a chromosome that has rows means another catalog wrote the table.
         let contigs: HashSet<&str> = rows.iter().map(|c| c.chrom.as_str()).collect();
+        let sample = name.strip_suffix("_callability.bed.gz");
+        // Step 16b's exon table beside it, when that step measured exons.
+        let exon_table = sample.and_then(|s| {
+            let p =
+                std::path::Path::new(table).with_file_name(format!("{s}_callability_exons.bed.gz"));
+            index.is_file(&p).then(|| p.to_string_lossy().into_owned())
+        });
+        let exon_rows = match &exon_table {
+            Some(p) => Some((basename(p), thresholds(p)?.1)),
+            None => None,
+        };
+        let before_panel = {
+            let mut due = catalog
+                .iter()
+                .filter(|r| r.clinical_panel() && contigs.contains(r.chrom.as_str()))
+                .peekable();
+            let panel: HashSet<&str> = catalog
+                .iter()
+                .filter(|r| r.clinical_panel())
+                .map(|r| r.gene.as_str())
+                .collect();
+            let exons = exon_rows.iter().flat_map(|(_, rows)| rows).any(|x| {
+                x.region
+                    .rsplit_once(":exon")
+                    .is_some_and(|(gene, _)| panel.contains(gene))
+            });
+            !exons && due.peek().is_some() && !due.any(|r| bases.contains_key(r.gene.as_str()))
+        };
+        let catalog: Vec<&CatalogRow> = catalog
+            .iter()
+            .filter(|r| !(before_panel && r.clinical_panel()))
+            .collect();
         // The table is <sample folder>/mosdepth/ (bash) or coverage/ (Nextflow)
         // <s>_callability.bed.gz: the owner steps write into the same folder.
         let folder = std::path::Path::new(table)
             .parent()
             .and_then(|p| p.parent());
-        let sample = name.strip_suffix("_callability.bed.gz");
         // run-all.sh's run status, which tells a file of this run from one an
         // earlier run left (Folder::open has read it already; a run status it
         // could not read stopped the summary before this reader).
@@ -880,24 +1029,25 @@ impl Callability {
             .filter(|p| index.allows(p))
             .and_then(|p| std::fs::read_to_string(p).ok())
             .map(|t| RunStatus::parse(&t));
-        // Step 16b's exon table beside it, when that step measured exons:
-        // the worst coding exon of each catalog gene.
-        let exon_table = sample.and_then(|s| {
-            let p =
-                std::path::Path::new(table).with_file_name(format!("{s}_callability_exons.bed.gz"));
-            index.is_file(&p).then(|| p.to_string_lossy().into_owned())
-        });
-        let (worst, exons_checked, sums) = match &exon_table {
-            Some(p) => {
-                let (w, n, sums) = worst_unread_exons(catalog, expected_exons, &contigs, p)?;
-                (w, Some(n), sums)
+        let measured: Measured = exon_rows
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .map(|r| (r.region.as_str(), (r.chrom.as_str(), r.start, r.end)))
+            .collect();
+        // The worst coding exon of each catalog gene.
+        let (worst, sums) = match &exon_rows {
+            Some((name, rows)) => {
+                let expected = expected_exons.unwrap_or(&SHIPPED_EXONS);
+                worst_unread_exons(&catalog, expected, &contigs, name, rows, &measured)?
             }
-            None => (HashMap::new(), None, HashMap::new()),
+            None => (HashMap::new(), HashMap::new()),
         };
         let on_exons = exome && exon_table.is_some();
         let mut genes = Vec::with_capacity(catalog.len());
+        let mut panel = Vec::new();
         let mut tables = HashMap::new();
         for r in catalog {
+            let exons = sums.get(r.gene.as_str());
             let (reading, worst_exon) = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
                 (Reading::NotOnReference, None)
             } else {
@@ -913,16 +1063,25 @@ impl Callability {
                     exon: w.exon.clone(),
                     share: w.counts.summary_share(),
                 });
+                // A clinical gene is read only with each of its coding exons
+                // measured where it lies, whatever exon catalog the assets
+                // folder has: a count of rows does not show which they are.
+                let coding = shipped_exons(&r.gene);
+                let complete = !r.clinical_panel()
+                    || (!coding.is_empty() && coding.iter().all(|x| measured_at(&measured, x)));
                 let reading = if on_exons {
-                    match sums.get(r.gene.as_str()) {
+                    match exons {
                         None => Reading::NotAssessedExome,
-                        Some(c) if worst_exon.is_none() => Reading::Read(c.summary_share()),
-                        Some(c) => Reading::NotRead(c.summary_share()),
+                        Some((c, _)) if worst_exon.is_some() => Reading::NotRead(c.summary_share()),
+                        Some((c, _)) if complete => Reading::Read(c.summary_share()),
+                        Some((c, _)) => Reading::ExonsNotMeasured(c.summary_share()),
                     }
                 } else if !read {
                     Reading::NotRead(share)
                 } else if worst_exon.is_some() {
                     Reading::ExonNotRead(share)
+                } else if !complete {
+                    Reading::ExonsNotMeasured(share)
                 } else {
                     Reading::Read(share)
                 };
@@ -937,7 +1096,12 @@ impl Callability {
                 }),
                 _ => None,
             };
-            genes.push(Gene {
+            let list = if r.clinical_panel() {
+                &mut panel
+            } else {
+                &mut genes
+            };
+            list.push(Gene {
                 gene: r.gene.clone(),
                 hgnc_id: r.hgnc_id.clone(),
                 reasons: r.reasons.split(',').map(str::to_owned).collect(),
@@ -945,13 +1109,17 @@ impl Callability {
                 owner_run,
                 reading,
                 worst_exon,
+                exons: exons.map_or(0, |(_, n)| *n),
                 y_specific: y_specific(r),
             });
         }
         Ok(Callability {
             min_depth,
+            exons_checked: exon_table
+                .is_some()
+                .then(|| genes.iter().map(|g| g.exons).sum()),
             genes,
-            exons_checked,
+            clinical_panel: (!panel.is_empty()).then_some(panel),
             on_exons,
         })
     }
@@ -986,35 +1154,7 @@ impl Callability {
                         !matches!(g.reading, Reading::Read(_) | Reading::NoY)
                             && g.owner.is_some() == owned
                     })
-                    .map(|g| {
-                        let who = if owned {
-                            ("owner", opt_s(g.owner.as_deref()))
-                        } else {
-                            ("hgnc_id", Value::Str(g.hgnc_id.clone()))
-                        };
-                        let mut m = vec![("gene", Value::Str(g.gene.clone())), who];
-                        if owned {
-                            let run = g.owner_run.as_ref();
-                            m.push(("owner_step", opt_s(run.map(|r| r.step))));
-                            m.push(("owner_status", opt_s(run.map(|r| r.status.word()))));
-                        }
-                        m.push((
-                            "reasons",
-                            Value::Array(g.reasons.iter().map(|r| Value::Str(r.clone())).collect()),
-                        ));
-                        m.push(("share", g.reading.share()));
-                        m.push(("status", Value::Str(g.reading.word().into())));
-                        if let Some(w) = &g.worst_exon {
-                            m.push((
-                                "worst_exon",
-                                obj([
-                                    ("exon", Value::Str(w.exon.clone())),
-                                    ("share", Value::Float(w.share)),
-                                ]),
-                            ));
-                        }
-                        obj(m)
-                    })
+                    .map(Gene::unread_row)
                     .collect(),
             )
         };
@@ -1082,6 +1222,36 @@ impl Callability {
             .collect();
         if !collapsed.is_empty() {
             m.push(("read_collapsed", Value::Array(collapsed)));
+        }
+        // Apart from the hard-to-read genes, so none of these reads as one. A
+        // gene that was read is named with its coding exons: a reader that
+        // finds a gene in neither list knows that it was not measured.
+        if let Some(panel) = &self.clinical_panel {
+            let (read, unread): (Vec<&Gene>, Vec<&Gene>) = panel
+                .iter()
+                .partition(|g| matches!(g.reading, Reading::Read(_)));
+            m.push((
+                CLINICAL_PANEL,
+                obj([
+                    (
+                        "read",
+                        Value::Array(
+                            read.iter()
+                                .map(|g| {
+                                    obj([
+                                        ("gene", Value::Str(g.gene.clone())),
+                                        ("exons", Value::Int(g.exons as i128)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "not_read",
+                        Value::Array(unread.into_iter().map(Gene::unread_row).collect()),
+                    ),
+                ]),
+            ));
         }
         obj(m)
     }

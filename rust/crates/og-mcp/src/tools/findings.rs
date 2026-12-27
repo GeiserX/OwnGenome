@@ -138,6 +138,20 @@ pub struct Assessment {
     /// Callability for the requested gene only. A closed result reveals no reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gene_status: Option<String>,
+    /// For a gene that was `not_read`: its coding exon with the lowest share of
+    /// readable bases. Absent for a closed gene and when no exon was measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread_exon: Option<UnreadExon>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct UnreadExon {
+    /// The gene and the exon's number in its MANE Select transcript, for
+    /// example `TP53:exon5`.
+    pub exon: String,
+    /// The share of the exon's bases, 0 to 1, with 10 or more reads of mapping
+    /// quality 20 or more.
+    pub callable_share: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -332,6 +346,16 @@ fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>) -> Assessment {
         }
         .to_owned()
     });
+    // A closed gene has the verdict `Closed`, so nothing is looked up for it.
+    let unread_exon = match (&verdict, gene) {
+        (Some(GeneAssessment::NotAssessed(GapReason::NotRead)), Some(gene)) => {
+            build::unread_exon(value, gene).map(|x| UnreadExon {
+                exon: x.exon,
+                callable_share: x.share,
+            })
+        }
+        _ => None,
+    };
     let mut not_run = strings(value, "not_run");
     let not_assessed = strings(value, "not_assessed");
     let scope = scope(value);
@@ -374,6 +398,7 @@ fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>) -> Assessment {
         not_assessed,
         scope,
         gene_status,
+        unread_exon,
     }
 }
 

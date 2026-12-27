@@ -17,6 +17,11 @@ const DISPLAY_STEP_SHARE: f64 = DISPLAY_STEP / 100.0;
 /// The cutoff carried in summary.json.
 pub const CALLABLE_SHARE: f64 = MIN_NUMERATOR as f64 / MIN_DENOMINATOR as f64;
 
+/// The reason of a gene `assets/callability_genes.tsv` lists only because the
+/// ACMG SF or CPIC list names it. It is not a hard-to-read gene, so its
+/// result has a place of its own in the summary (`clinical_panel`).
+pub const CLINICAL_PANEL: &str = "clinical_panel";
+
 /// Read a saved summary. Check the original cutoff token before converting
 /// it to a float can conceal unsupported precision. A repeat count that
 /// cannot be graded loses the grade an older version gave it.

@@ -300,9 +300,18 @@ fn pypgx_now(dir: &Path, rows: &str, depth: &str) {
     .unwrap();
 }
 
+/// The hard-to-read genes of step 16b's catalogue, as a summary counts them.
+fn hard_genes() -> usize {
+    og_summary::collect::sections::read_catalog(repo().join("assets").to_str().unwrap())
+        .unwrap()
+        .iter()
+        .filter(|r| r.reasons != "clinical_panel")
+        .count()
+}
+
 fn full_sections() -> String {
     let p = panels();
-    let catalog_genes = p.callability.len();
+    let catalog_genes = hard_genes();
     let lpa: Vec<String> = p
         .lpa
         .iter()
@@ -1239,8 +1248,8 @@ fn a_gene_is_assessed_only_with_evidence_that_it_was_read() {
     assert!(st(brca1, &["note"]).contains("mean depth"), "{brca1:?}");
     let (b, _) = run("read", &full_sections());
     assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "assessed");
-    // TP53 is not in assets/callability_genes.tsv: step 16b never checked
-    // it, only the mean depth stands for it, and its row says so.
+    // This summary is from before step 16b measured TP53: only the mean depth
+    // stands for it, and its row says so.
     let tp53 = coverage(&b, "TP53")[0];
     assert_eq!(st(tp53, &["state"]), "assessed");
     let limit = "not necessarily read well";
@@ -1287,6 +1296,370 @@ fn a_gene_off_the_callability_catalogue_carries_the_reports_coverage_scope() {
             "COVERAGE_NOTE lost {part:?}: {report}"
         );
         assert!(note.contains(part), "the TP53 row lost {part:?}: {note}");
+    }
+}
+
+/// Step 16b's callability section as the collector writes it, for a run whose
+/// tables hold the genes `measured` keeps, with the share of each gene's body
+/// and of each coding exon at 10x.
+fn step_16b(dir: &Path, measured: impl Fn(&str) -> bool, share: impl Fn(&str) -> f64) -> String {
+    use og_summary::collect::sections::{Callability, Data, read_catalog, read_exon_catalog};
+    let assets = repo().join("assets");
+    let assets = assets.to_str().unwrap();
+    let catalog = read_catalog(assets).unwrap();
+    let mut genes = String::from("#chrom\tstart\tend\tregion\t10X\n");
+    let mut exons = genes.clone();
+    for r in catalog
+        .iter()
+        .filter(|r| r.start != "." && measured(&r.gene))
+    {
+        let bases = (share(&r.gene) * 10_000.0) as i64;
+        genes += &format!("{}\t0\t10000\t{}\t{bases}\n", r.chrom, r.gene);
+    }
+    for x in read_exon_catalog(assets).unwrap().unwrap() {
+        if measured(&x.gene) {
+            let bases = (share(&x.exon) * (x.end - x.start) as f64) as i128;
+            exons += &format!("{}\t{}\t{}\t{}\t{bases}\n", x.chrom, x.start, x.end, x.exon);
+        }
+    }
+    let table = dir.join("S_callability.bed.gz");
+    std::fs::write(&table, genes).unwrap();
+    std::fs::write(dir.join("S_callability_exons.bed.gz"), exons).unwrap();
+    let call = Callability::read(&catalog, table.to_str().unwrap()).unwrap();
+    json::dumps(&Data::Callability(call).to_json(), &json::Dump::default()).unwrap()
+}
+
+/// A 30x genome whose reads miss coding exons of TP53, BRCA2 and MLH1. Until
+/// step 16b measured them, the mean depth alone made all three "assessed";
+/// now each states its measured gap, and LDLR, read in full, stays assessed
+/// with nothing to add.
+#[test]
+fn an_unread_clinical_gene_is_not_assessed_on_the_mean_depth() {
+    use og_facts::build::{Basis, GapReason, GeneAssessment, gene_assessment};
+    let panel: Vec<String> =
+        og_summary::collect::sections::read_catalog(repo().join("assets").to_str().unwrap())
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.reasons == "clinical_panel")
+            .map(|r| r.gene)
+            .collect();
+    let share = |name: &str| match name {
+        "TP53" => 0.97,
+        "TP53:exon5" => 0.0,
+        "BRCA2" => 0.42,
+        "BRCA2:exon11" => 0.08,
+        x if x == "MLH1" || x.starts_with("MLH1:") => 0.0,
+        _ => 1.0,
+    };
+    let run = |name: &str, call: &dyn Fn(&Path) -> String| {
+        let dir = folder(name, "");
+        let sections = format!(
+            r#""coverage":{{"state":"ok","data":{{"mean_depth":30.0}}}},
+               "clinvar":{{"state":"ok","data":{{"hits":[]}}}},
+               "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"count":0,"rows":[],"downgraded":[],"consensus":null}}}},
+               "callability":{{"state":"ok","data":{}}}"#,
+            call(&dir)
+        );
+        let autosomes: Vec<String> = (1..=22).map(|n| format!("\"chr{n}\"")).collect();
+        let summary = format!(
+            r#"{{"scope":{{"autosomes":[{}],"chrx":true,"intervals":null,"partial":false}},"sections":{{{sections}}}}}"#,
+            autosomes.join(",")
+        );
+        let summary = json::loads(&summary).unwrap();
+        let dir = folder(name, &sections);
+        (
+            build(SAMPLE, &dir, &panels(), &mut genome()).unwrap(),
+            summary,
+        )
+    };
+
+    // The same reads, in the tables of a step 16b that did not measure them.
+    let (before, saved) = run("panel-before", &|dir| {
+        step_16b(dir, |g| !panel.iter().any(|p| p == g), share)
+    });
+    for gene in ["TP53", "BRCA2", "MLH1", "LDLR"] {
+        let row = coverage(&before, gene)[0];
+        assert_eq!(st(row, &["state"]), "assessed", "{gene}: {row:?}");
+        assert!(
+            st(row, &["note"]).contains("assessed on mean depth only"),
+            "{gene}: {row:?}"
+        );
+        assert!(
+            matches!(
+                gene_assessment(&saved, gene),
+                GeneAssessment::Partial(GapReason::NotMeasured)
+            ),
+            "{gene}"
+        );
+    }
+
+    let (now, saved) = run("panel-now", &|dir| step_16b(dir, |_| true, share));
+    for (gene, state, fraction, gap) in [
+        (
+            "TP53",
+            "partial",
+            0.97,
+            "97.0% of the gene had 10 or more reads of mapping quality 20 or more. \
+             Exon TP53:exon5 was not read (0.0% callable)",
+        ),
+        (
+            "BRCA2",
+            "partial",
+            0.42,
+            "42.0% of the gene had 10 or more reads of mapping quality 20 or more. \
+             Exon BRCA2:exon11 was not read (8.0% callable)",
+        ),
+        (
+            "MLH1",
+            "not_assessed",
+            0.0,
+            "0.0% of the gene had 10 or more reads of mapping quality 20 or more. \
+             Exon MLH1:exon1 was not read (0.0% callable)",
+        ),
+    ] {
+        let row = coverage(&now, gene)[0];
+        assert_eq!(
+            (
+                st(row, &["panel"]),
+                st(row, &["state"]),
+                st(row, &["reason"]),
+                st(row, &["note"])
+            ),
+            ("acmg_sf_v3.3", state, "low_depth", gap),
+            "{gene}"
+        );
+        assert_eq!(
+            get(row, &["fraction_callable"]),
+            Some(&Value::Float(fraction)),
+            "{gene}"
+        );
+        assert!(
+            matches!(
+                gene_assessment(&saved, gene),
+                GeneAssessment::NotAssessed(GapReason::NotRead)
+            ),
+            "{gene}"
+        );
+    }
+    let ldlr = coverage(&now, "LDLR")[0];
+    assert_eq!(
+        (st(ldlr, &["state"]), st(ldlr, &["note"])),
+        ("assessed", "")
+    );
+    assert!(matches!(
+        gene_assessment(&saved, "LDLR"),
+        GeneAssessment::Assessed(w) if w.basis() == Basis::Measured
+    ));
+    // A carrier gene that no step 16b table holds keeps the mean-depth limit,
+    // which now names what is measured.
+    let other = panels()
+        .carrier
+        .iter()
+        .map(|c| c.span.gene.clone())
+        .find(|g| st(coverage(&now, g)[0], &["note"]).contains("mean depth only"))
+        .unwrap();
+    assert!(
+        st(coverage(&now, &other)[0], &["note"]).contains("hard-to-read, ACMG SF and CPIC genes"),
+        "{other}"
+    );
+    let ids = |b: &Built| -> Vec<String> {
+        arr(&b.doc, "coverage")
+            .iter()
+            .map(|c| st(c, &["id"]).to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&before), ids(&now), "the map names the same genes");
+
+    // A run that measured the panel and has no result for a gene of it, or no
+    // coding exon, cannot call it assessed.
+    for (name, from, to, note) in [
+        (
+            "panel-hole",
+            r#"{"gene": "LDLR", "exons": 18}"#,
+            r#"{"gene": "LDLR", "exons": 0}"#,
+            "has no result for this gene",
+        ),
+        (
+            "panel-exon-gone",
+            r#"{"gene": "LDLR", "exons": 18}"#,
+            r#"{"gene": "LDLR", "exons": 17}"#,
+            "has no result for this gene",
+        ),
+        (
+            "panel-malformed",
+            r#""clinical_panel": {"read": ["#,
+            r#""clinical_panel": {"was": ["#,
+            "could not be verified",
+        ),
+    ] {
+        let (b, _) = run(name, &|dir| {
+            let data = step_16b(dir, |_| true, share);
+            assert!(data.contains(from), "{from}");
+            data.replacen(from, to, 1)
+        });
+        let ldlr = coverage(&b, "LDLR")[0];
+        assert_ne!(st(ldlr, &["state"]), "assessed", "{name}");
+        assert!(st(ldlr, &["note"]).contains(note), "{name}: {ldlr:?}");
+    }
+}
+
+/// Step 16b's result shows that a gene was read only when it is this run's and
+/// holds that gene. TP53 with 9 of its 10 coding exons measured, an exon table
+/// from an earlier run, a result that could not be read and a list without
+/// CYP2C19 each leave a gap, on a genome as on an exome. PharmCAT's call of
+/// CYP2C19 stands on its sites and hides none of them, and the answer for the
+/// gene alone agrees.
+#[test]
+fn a_gap_in_the_gene_callability_result_is_never_assessed() {
+    use og_facts::build::{GapReason, GeneAssessment, gene_assessment};
+    let run = |name: &str, edit: &dyn Fn(&str) -> String, older: bool| {
+        let data = step_16b(&folder(name, ""), |_| true, |_| 1.0);
+        let mut sections = format!(
+            r#""coverage":{{"state":"ok","data":{{"mean_depth":30.0}}}},
+               "clinvar":{{"state":"ok","data":{{"hits":[]}}}},
+               "pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+               "cpic":{{"state":"ok","source":"cpic/{SAMPLE}_phenotypes.tsv","data":{{"genes":[
+                   {{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}}]}}}},
+               "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"count":0,"rows":[],"downgraded":[],"consensus":null}}}},
+               "callability":{}"#,
+            edit(&format!(r#"{{"state":"ok","data":{data}}}"#))
+        );
+        if older {
+            sections = with_older(
+                &sections,
+                "callability",
+                &format!("mosdepth/{SAMPLE}_callability_exons.bed.gz"),
+            );
+        }
+        let autosomes: Vec<String> = (1..=22).map(|n| format!("\"chr{n}\"")).collect();
+        let summary = format!(
+            r#"{{"scope":{{"autosomes":[{}],"chrx":true,"intervals":null,"partial":false}},"sections":{{{sections}}}}}"#,
+            autosomes.join(",")
+        );
+        (
+            build(SAMPLE, &folder(name, &sections), &panels(), &mut genome()).unwrap(),
+            json::loads(&summary).unwrap(),
+        )
+    };
+    let cut = |from: &'static str, to: &'static str| {
+        move |s: &str| {
+            assert_eq!(s.matches(from).count(), 1, "{from}");
+            s.replace(from, to)
+        }
+    };
+    let state = |b: &Built, gene: &str| {
+        let row = coverage(b, gene)[0];
+        (
+            st(row, &["state"]).to_owned(),
+            st(row, &["note"]).to_owned(),
+        )
+    };
+    let same = |s: &str| s.to_owned();
+
+    // The control: this run's own table, each exon read.
+    let (b, saved) = run("gap-none", &same, false);
+    for gene in ["TP53", "PMS2", "CYP2C19"] {
+        assert_eq!(
+            state(&b, gene),
+            ("assessed".into(), String::new()),
+            "{gene}"
+        );
+        let verdict = gene_assessment(&saved, gene);
+        assert!(matches!(verdict, GeneAssessment::Assessed(_)), "{gene}");
+    }
+
+    let nine = cut(
+        r#"{"gene": "TP53", "exons": 10}"#,
+        r#"{"gene": "TP53", "exons": 9}"#,
+    );
+    let (b, saved) = run("gap-nine-exons", &nine, false);
+    let (tp53, note) = state(&b, "TP53");
+    assert_eq!(tp53, "partial");
+    assert!(note.contains("has no result for this gene"), "{note}");
+    assert!(matches!(
+        gene_assessment(&saved, "TP53"),
+        GeneAssessment::Partial(GapReason::NotMeasured)
+    ));
+
+    // An exon table an earlier run left beside this run's gene table.
+    let (b, saved) = run("gap-older", &same, true);
+    for (gene, want) in [
+        ("TP53", "not_assessed"),
+        ("PMS2", "not_assessed"),
+        ("CYP2C19", "partial"),
+    ] {
+        let (got, note) = state(&b, gene);
+        assert_eq!(got, want, "{gene}");
+        assert!(note.contains("is from an earlier run"), "{gene}: {note}");
+        assert!(
+            matches!(
+                gene_assessment(&saved, gene),
+                GeneAssessment::NotAssessed(GapReason::NotMeasured)
+            ),
+            "{gene}"
+        );
+    }
+
+    let no_cyp2c19 = |s: &str| {
+        let at = s.find(r#"{"gene": "CYP2C19", "exons": "#).unwrap();
+        let end = at + s[at..].find("}, ").unwrap() + 3;
+        format!("{}{}", &s[..at], &s[end..])
+    };
+    let (b, saved) = run("gap-cyp2c19", &no_cyp2c19, false);
+    let (got, note) = state(&b, "CYP2C19");
+    assert_eq!(got, "partial");
+    assert!(
+        note.contains("the PGx call stands on the sites that define it")
+            && note.contains("has no result for this gene"),
+        "{note}"
+    );
+    assert!(matches!(
+        gene_assessment(&saved, "CYP2C19"),
+        GeneAssessment::Partial(GapReason::NotMeasured)
+    ));
+    assert_eq!(state(&b, "TP53").0, "assessed");
+
+    // No result of this run: it is from an earlier one, the step failed, or the
+    // section holds no data.
+    for (name, section, why) in [
+        (
+            "gap-stale",
+            r#"{"state":"stale","data":{"catalog_genes":2553,"not_read":[]}}"#,
+            "is from an earlier run",
+        ),
+        ("gap-failed", r#"{"state":"failed","data":null}"#, "failed"),
+        ("gap-null", r#"{"state":"ok","data":null}"#, "is empty"),
+        ("gap-no-data", r#"{"state":"ok"}"#, "is empty"),
+    ] {
+        let (b, saved) = run(name, &|_| section.to_owned(), false);
+        for (gene, want) in [("TP53", "not_assessed"), ("CYP2C19", "partial")] {
+            let (got, note) = state(&b, gene);
+            assert_eq!(got, want, "{name} {gene}");
+            assert!(note.contains(why), "{name} {gene}: {note}");
+            assert!(
+                matches!(
+                    gene_assessment(&saved, gene),
+                    GeneAssessment::NotAssessed(GapReason::NotMeasured)
+                ),
+                "{name} {gene}"
+            );
+        }
+    }
+
+    let unreadable = |_: &str| {
+        r#"{"state":"unreadable","note":"S_callability.bed.gz has no row for TP53"}"#.to_owned()
+    };
+    let (b, saved) = run("gap-unreadable", &unreadable, false);
+    assert_eq!(state(&b, "TP53").0, "not_assessed");
+    assert_eq!(state(&b, "CYP2C19").0, "partial");
+    for gene in ["TP53", "CYP2C19"] {
+        assert!(
+            matches!(
+                gene_assessment(&saved, gene),
+                GeneAssessment::NotAssessed(GapReason::Unreadable("callability"))
+            ),
+            "{gene}"
+        );
     }
 }
 
@@ -13091,7 +13464,7 @@ fn saved_catalogue_controls_gene_assessment_and_mean_depth_note() {
 
     let assets = repo().join("assets");
     let mut catalog = read_catalog(assets.to_str().unwrap()).unwrap();
-    let total = catalog.len();
+    let total = hard_genes();
     let dir = folder("saved-catalogue", &full_sections());
     let table = dir.join("depth.tsv");
     // Generate the saved IDs via the real collector, including genes on

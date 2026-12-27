@@ -3,9 +3,13 @@
 //! read, apart from the ones a step of their own calls. A share prints at one
 //! decimal, so 0.8988 reads 89.9%, never the 90% a gene needs; a gene whose
 //! body passed names the coding exon that did not; an owned gene says when
-//! its own step did not run.
+//! its own step did not run. The genes measured only because the ACMG SF or
+//! CPIC list names them have lines of their own, apart from the hard-to-read
+//! ones.
 
-use og_summary::callability::{OwnerCounts, OwnerStatus, format_cutoff, format_percent};
+use og_summary::callability::{
+    CLINICAL_PANEL, OwnerCounts, OwnerStatus, format_cutoff, format_percent,
+};
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, State, Summary};
 use crate::notes::CALLABILITY_NOTE;
@@ -34,8 +38,60 @@ fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
             format_percent(w.at("share")?.num()?, min)
         );
     }
+    if g.at("status")?.is("coding exons not measured") {
+        out += "; coding exons not measured";
+    }
     out.push(')');
     Ok(out)
+}
+
+/// The ACMG SF and CPIC genes that are not among the hard-to-read ones, as
+/// step 16b measured them.
+pub struct Panel<'a> {
+    pub read: usize,
+    pub not_read: Vec<D<'a>>,
+}
+
+impl<'a> Panel<'a> {
+    /// `None` for a summary from before step 16b measured them.
+    pub fn of(d: &D<'a>) -> Result<Option<Panel<'a>>, Malformed> {
+        let Some(p) = d.get(CLINICAL_PANEL)? else {
+            return Ok(None);
+        };
+        Ok(Some(Panel {
+            read: p.at("read")?.len()?,
+            not_read: p.at("not_read")?.items()?,
+        }))
+    }
+
+    pub fn genes(&self) -> usize {
+        self.read + self.not_read.len()
+    }
+
+    fn lines(&self, min: f64) -> Result<Vec<String>, Malformed> {
+        let mut out = vec![format!(
+            "The other ACMG SF and CPIC genes, checked the same way with each of their coding \
+             exons: {} of {} were read.",
+            self.read,
+            self.genes()
+        )];
+        if !self.not_read.is_empty() {
+            let names = self
+                .not_read
+                .iter()
+                .map(|g| match g.opt("owner")? {
+                    Some(_) => owned_gene(g, min, OwnerStatus::from_row(g.v)),
+                    None => gene(g, min),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            out.push(format!(
+                "ACMG SF and CPIC genes not read well enough for a 'no finding' ({}): {}",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+        Ok(out)
+    }
 }
 
 /// An owned gene and its owner, with the run status if a current result is unconfirmed.
@@ -201,6 +257,9 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
             ran.join(", ")
         ));
     }
+    if let Some(panel) = Panel::of(d)? {
+        out.extend(panel.lines(min)?);
+    }
     Ok(out)
 }
 
@@ -265,6 +324,16 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             body.push(Line::Stat(
                 "Not read here, dedicated caller status unknown".to_owned(),
                 Inline::Badge(counts.unknown.to_string(), Colour::Gray),
+            ));
+        }
+        if let Some(panel) = Panel::of(&d)? {
+            body.push(Line::Stat(
+                "Other ACMG SF and CPIC genes read".to_owned(),
+                Inline::Text(format!("{} of {}", panel.read, panel.genes())),
+            ));
+            body.push(Line::Stat(
+                "Other ACMG SF and CPIC genes not read".to_owned(),
+                count_badge(panel.not_read.len()),
             ));
         }
         body.extend(lines(&d)?.into_iter().map(Line::Note));

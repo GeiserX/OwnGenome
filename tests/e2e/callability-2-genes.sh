@@ -106,23 +106,32 @@ check_eq "MOSDEPTH's table is step 16b's" "$(gzip -dc "$N_CAL" 2>/dev/null | md5
 
 # --- 2. the reports, with the real catalog -------------------------------------------
 REAL="${REPO}/assets/callability_genes.tsv"
-# expected TABLE [EXON_TABLE]: the genes with no owner that are ALT-only, have no row (a
-# contig the BAM lacks), are under 90% at 10x, or, when step 16b's exon table is given,
-# have a coding exon (a GENE:exonN row) under 90% at 10x, by awk
+# expected LIST TABLE [EXON_TABLE]: the genes with no owner that are ALT-only, have no row
+# (a contig the BAM lacks), are under 90% at 10x, or, when step 16b's exon table is given,
+# have a coding exon (a GENE:exonN row) under 90% at 10x, by awk. LIST hard: the
+# hard-to-read genes; LIST panel: the clinical_panel genes, with an owner or not, and
+# all of them when there is no exon table (each needs its coding exons measured).
 expected() {
-  local exons=${2:-}
-  awk -F'\t' 'function sh(ok, n) {return n > 0 ? ok / n : 0}
+  local list=$1 exons=${3:-}
+  awk -F'\t' -v list="$list" -v exons="$exons" 'function sh(ok, n) {return n > 0 ? ok / n : 0}
     FILENAME == ARGV[1] {if (!/^#/) share[$4] = sh($5, $3 - $2); next}
     FILENAME == ARGV[2] {if (!/^#/) {split($4, p, ":exon"); s = sh($5, $3 - $2)
       if (!(p[1] in worst) || s < worst[p[1]]) worst[p[1]] = s}; next}
-    !/^#/ && $1 != "gene" && $7 == "." && ($4 == "." || share[$1] < 0.9 || (($1 in worst) && worst[$1] < 0.9)) {n++}
-    END {print n + 0}' <(gzip -dc "$1") <(if [ -n "$exons" ] && [ -s "$exons" ]; then gzip -dc "$exons"; fi) "$REAL"
+    /^#/ || $1 == "gene" || (list == "panel") != ($6 == "clinical_panel") {next}
+    list == "panel" && exons == "" {n++; next}
+    (list == "panel" || $7 == ".") && ($4 == "." || share[$1] < 0.9 || (($1 in worst) && worst[$1] < 0.9)) {n++}
+    END {print n + 0}' <(gzip -dc "$2") <(if [ -n "$exons" ] && [ -s "$exons" ]; then gzip -dc "$exons"; fi) "$REAL"
 }
 # listed SUMMARY_JSON: the section's state and its count of genes not read with no owner,
 # with the chrY genes a sample with no Y leaves out of the count (no_y_chromosome)
 listed() {
   jq -r '.sections.callability | "\(.state) \((.data.not_read // [] | length) + (.data.no_y_chromosome // [] | length))"' "$1" 2>&1
 }
+# panel_listed SUMMARY_JSON: its count of clinical_panel genes not read, and all of them
+panel_listed() {
+  jq -r '.sections.callability.data.clinical_panel | "\(.not_read | length) of \((.read | length) + (.not_read | length))"' "$1" 2>&1
+}
+P_ALL=$(awk -F'\t' '!/^#/ && $6 == "clinical_panel"' "$REAL" | wc -l | tr -d ' ')
 B_T="${GENOME_DIR}/${SAMPLE}/mosdepth/${SAMPLE}_callability.bed.gz"
 check "bash: step 16b wrote the per-gene table" test -s "$B_T"
 # mosdepth writes no row on a contig the BAM lacks, and the fixture holds 13 of the 24
@@ -132,9 +141,12 @@ check_eq "bash: its rows are the catalog genes with a position on the BAM's cont
   "$(gzip -dc "$B_T" 2>/dev/null | grep -vc '^#')" \
   "$(awk -F'\t' -v c="$CONTIGS" 'BEGIN {n = split(c, a, " "); for (i = 1; i <= n; i++) on[a[i]] = 1}
      !/^#/ && $4 ~ /^[0-9]+$/ && ($3 in on)' "$REAL" | wc -l | tr -d ' ')"
-B_N=$(expected "$B_T" "${GENOME_DIR}/${SAMPLE}/mosdepth/${SAMPLE}_callability_exons.bed.gz")
+B_E="${GENOME_DIR}/${SAMPLE}/mosdepth/${SAMPLE}_callability_exons.bed.gz"
+B_N=$(expected hard "$B_T" "$B_E")
 check_eq "bash: step 24's summary lists the genes the catalog query gives" \
   "$(listed "${GENOME_DIR}/${SAMPLE}/summary.json")" "ok ${B_N}"
+check_eq "bash: step 24's summary lists the ACMG SF and CPIC genes apart" \
+  "$(panel_listed "${GENOME_DIR}/${SAMPLE}/summary.json")" "$(expected panel "$B_T" "$B_E") of ${P_ALL}"
 check "bash: step 24's HTML report has the section with that count" grep -qF \
   "Not read, and no other step calls them (${B_N}): " "${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html"
 
@@ -143,9 +155,11 @@ check "Nextflow: the pipeline's MOSDEPTH published the per-gene table" test -s "
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 nf_run report "    HTML_REPORT(channel.of([[id: '${SAMPLE}', sex: 'male'], file('${VCF}'),
         [file('${N_T}'), file('${REAL}'), file('${REPO}/assets/acmg_sf.tsv'), file('${REPO}/assets/carrier_genes.tsv')]]))"
-N_N=$(expected "$N_T")
+N_N=$(expected hard "$N_T")
 check_eq "Nextflow: HTML_REPORT's summary lists the genes the catalog query gives" \
   "$(listed "${CASE_TMP}/report/${SAMPLE}/summary.json")" "ok ${N_N}"
+check_eq "Nextflow: with no exon table, no ACMG SF or CPIC gene is called read" \
+  "$(panel_listed "${CASE_TMP}/report/${SAMPLE}/summary.json")" "$(expected panel "$N_T") of ${P_ALL}"
 check "Nextflow: its HTML report has the section with that count" grep -qF \
   "Not read, and no other step calls them (${N_N}): " "${CASE_TMP}/report/${SAMPLE}/${SAMPLE}_report.html"
 

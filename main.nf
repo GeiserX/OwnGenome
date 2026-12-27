@@ -1699,7 +1699,8 @@ workflow {
     // did not run for, or whose task failed and was ignored; that step's slot
     // is null and drops out of the list. The join also makes the report wait
     // for every selected step it shows, the SV consensus merge included.
-    // The ACMG SF rules, the carrier list, the gene callability table, the
+    // The ACMG SF rules, the carrier list, the gene and exon catalogs of step
+    // 16b (the report checks its exon table against the second), the
     // confirmed mtDNA variants and the two paralog catalogs (step 35's loci,
     // step 35b's regions) the report applies, the step catalogue, which
     // maps each --tools name to its sections, and the PGS score list, whose
@@ -1709,7 +1710,7 @@ workflow {
     // beside og, as it reads bin/hla_alleles.tsv. Add a file to this list as
     // [file(...)]: List + Path adds each folder name of the path as an
     // input of its own.
-    def report_assets = ["acmg_sf.tsv", "carrier_genes.tsv", "callability_genes.tsv", "mito_confirmed.tsv",
+    def report_assets = ["acmg_sf.tsv", "carrier_genes.tsv", "callability_genes.tsv", "callability_exons.tsv", "mito_confirmed.tsv",
                          "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv", "pgs_scores.tsv", "par_grch38.bed", "str_penetrance_ranges.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
     ch_report_inputs = ch_vcf
         .map { meta, vcf, idx -> [meta.id, meta, vcf] }

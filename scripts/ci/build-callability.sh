@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build-callability.sh: rebuild assets/callability_genes.tsv, the genes where
-# short reads often cannot be placed, so a "no finding" there needs a reading
-# of its own (step 16b measures each one, the report lists the ones it could
-# not read).
+# a "no finding" needs a reading of its own: the ones where short reads often
+# cannot be placed, and the other genes of the ACMG SF and CPIC lists (step
+# 16b measures each one, the report lists the ones it could not read).
 #
 # Usage: scripts/ci/build-callability.sh [OUT]   (default: assets/callability_genes.tsv)
 #        scripts/ci/build-callability.sh --list    the downloads, one "NAME URL SHA256" per line
@@ -39,16 +39,23 @@
 #                      copies in people, one in GRCh38
 #   ALT-only           the gene is on an ALT scaffold and nowhere on chr1-22,
 #                      X, Y or M, so the default no-ALT reference cannot hold it
+#   clinical_panel     a gene of assets/acmg_sf.tsv or
+#                      assets/ownhealth/cpic_genes.tsv to which no reason above
+#                      applies: it is not listed as hard to read. A gene of
+#                      those lists with no MANE Select coding exon stops the
+#                      build; one on chrM (MT-RNR1) has no row, as step 16b
+#                      does not measure chrM.
 #
 # and the step that calls it with a method of its own (owner): parascopy for
 # the genes of assets/paralog_loci.tsv, pypgx for the bam genes of
 # assets/pgx_genes.tsv that step 32 can call on the no-ALT reference,
 # cn_loci:<locus> for a gene a gene row of bin/cn_loci.tsv names (its locus,
 # the locus up to its first '_', or a target name), in that order; '.' for
-# none. A change to one of those three files changes the owners, so rebuild
-# after it. Before them, a short list in og dev build callability gives the
-# ALT-only genes step 08 types with T1K their owner: hla for HLA-DRB3 and
-# HLA-DRB4, kir for the KIR genes of its opt-in KIR pass.
+# none. A change to one of those three files changes the owners, and a change
+# to one of the two gene lists the clinical_panel rows, so rebuild after it.
+# Before them, a short list in og dev build callability gives the ALT-only
+# genes step 08 types with T1K their owner: hla for HLA-DRB3 and HLA-DRB4, kir
+# for the KIR genes of its opt-in KIR pass.
 #
 # assets/paralog_loci.tsv names owners only; it is not a source of rows. The
 # rows say where short reads fail by the measures above, gene body by gene

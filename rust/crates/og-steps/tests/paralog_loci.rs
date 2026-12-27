@@ -49,7 +49,8 @@ const CROSS_CHECKS: [&str; 3] = ["paraphase", "cn-depth", "none"];
 const CN_DEPTH_EXEMPT: [(&str, &str); 1] = [("RHCE.gz", "RHD")];
 /// The catalog genes assets/callability_genes.tsv does not list.
 /// build-callability.sh takes its genes from GIAB's CMRG list and genome
-/// stratifications only, never from this catalog: seven are pseudogenes,
+/// stratifications and from the ACMG SF and CPIC lists, never from this
+/// catalog: seven are pseudogenes,
 /// which it leaves out as not protein-coding, and none of its reasons
 /// applies to DEFA3. A new catalog gene missing there, or one of these
 /// listed, changes this set and goes red: rebuild, or extend the set.
