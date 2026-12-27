@@ -16,6 +16,7 @@ fault-escape-apos-39 = []
 
 [dependencies]
 pycompat.workspace = true
+og-caveat.workspace = true
 og-io.workspace = true
 og-lookup.workspace = true
 og-summary.workspace = true

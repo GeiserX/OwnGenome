@@ -2211,7 +2211,9 @@ fn other_state(st: State) -> &'static str {
     match st {
         State::Stale => "from an earlier run",
         State::Failed => "its step failed in the last run",
-        _ => "unreadable",
+        State::Unreadable => "unreadable",
+        State::Missing => "not run",
+        State::Ok => "ok",
     }
 }
 

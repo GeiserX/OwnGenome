@@ -9,7 +9,7 @@ use crate::sections::clinvar::D;
 /// Said once beside the construct mark in both reports, as step 06's log
 /// says it (`og-bam` cdna.rs): a real carrier of a founder allele such as
 /// LRRK2 G2019S is far more common than a sample with construct DNA in it.
-pub const CONSTRUCT_CAVEAT: &str = "Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.";
+pub use og_caveat::CONSTRUCT_CAVEAT;
 
 /// Step 06's read check of one ClinVar (or CPSR) hit. A hit at a known
 /// construct site always shows its read counts when they were measured.

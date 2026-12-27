@@ -599,6 +599,7 @@
     add(li, el('a', { 'class': 't', href: findingHref(f) }, f.title), U.findingLevel(f.level, f.level_words));
     if (f.detail) { add(li, el('span', { 'class': 'gene' }, f.detail)); }
     add(li, el('span', { 'class': 'x' }, f.text));
+    if (f.caveat && f.caveat.length) { add(li, caveatNote(f.caveat, f.id, moreName(f))); }
     return li;
   }
 

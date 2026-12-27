@@ -149,8 +149,11 @@ impl<'a> Section<'a> {
     pub fn done(&self) -> Inline {
         let (text, colour) = match self.state {
             State::Stale => ("Stale", Colour::Yellow),
-            _ if self.older => ("In part older", Colour::Yellow),
-            _ => ("Complete", Colour::State),
+            State::Ok if self.older => ("In part older", Colour::Yellow),
+            State::Ok => ("Complete", Colour::State),
+            State::Failed => ("Failed", Colour::Red),
+            State::Unreadable | State::Other => ("Unreadable", Colour::Gray),
+            State::Missing => ("Not run", Colour::Gray),
         };
         Inline::Badge(text.to_owned(), colour)
     }

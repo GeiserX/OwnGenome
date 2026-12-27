@@ -6,7 +6,7 @@ use og_render::sections::{
     acmg_sf, annotsv, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser,
     parascopy, smn1, two_hits,
 };
-use og_summary::collect::genes::{self, OneCopy, one_copy, symbols};
+use og_summary::collect::genes::{self, CarrierEligibility, OneCopy, one_copy, symbols};
 use og_summary::collect::phase::MultipleHits;
 
 fn sf_rows(summary: &Summary, sf: &Value) -> Read<Vec<acmg_sf::Row>> {
@@ -925,7 +925,17 @@ fn dominant_gene<'a>(c: &'a Value, hits: &'a [Value]) -> Option<&'a str> {
 /// A gene whose X-linked condition is dominant, by the list's dominant
 /// column or its inheritance column: one changed copy can cause signs.
 fn is_x_dominant(c: &Value) -> bool {
-    str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
+    let dom = match str_val(val(c, "dominant")) {
+        "" => None,
+        d => Some(d),
+    };
+    CarrierEligibility::of_row(
+        str_val(val(c, "gene")),
+        str_val(val(c, "inheritance")),
+        dom,
+        None,
+    )
+    .is_x_dominant()
 }
 
 /// The hits of each gene with two or more, without the pairs that have a saved
@@ -974,8 +984,9 @@ pub(super) fn pair_gene<'a>(
     let mut listed = carrier_rows(data(summary, "carrier"))
         .filter(|row| str_val(val(row, "gene")) == gene)
         .peekable();
-    (genes::one_copy(gene).is_none()
-        && !names_dominant_condition(val(hit, "clinvar_condition"))
+    (CarrierEligibility::of_gene(gene, Some(str_val(val(hit, "clinvar_condition"))))
+        .one_copy()
+        .is_none()
         && (listed.peek().is_none()
             || listed.any(|row| carrier::unassessed_pair(row, hits, pairs))))
     .then_some(gene)

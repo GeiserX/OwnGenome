@@ -504,8 +504,27 @@ fn counts_pages_and_related_come_from_shown_rows_only() {
     let g = genome("related", &fixture(), SHOWN);
     for open in [vec![Kind::Act], vec![Kind::Act, Kind::Sensitive]] {
         let s = server(&g, &open);
-        let all = structured(&s, "og_findings", json!({"limit": 50}));
-        let shown: BTreeSet<String> = ids(&all).into_iter().collect();
+        let mut all_pages = Vec::new();
+        let mut all_ids = Vec::new();
+        let mut all_items = Vec::new();
+        let mut all_offset = 0;
+        loop {
+            let page = structured(
+                &s,
+                "og_findings",
+                json!({"limit": 50, "offset": all_offset}),
+            );
+            all_ids.extend(ids(&page));
+            all_items.extend(page["items"].as_array().unwrap().iter().cloned());
+            let next = page.get("next_offset").and_then(Value::as_u64);
+            all_pages.push(page);
+            match next {
+                Some(n) => all_offset = n,
+                None => break,
+            }
+        }
+        let all = &all_pages[0];
+        let shown: BTreeSet<String> = all_ids.iter().cloned().collect();
         assert_eq!(all["total"].as_u64().unwrap() as usize, shown.len());
         let counted: u64 = all["counts"]
             .as_object()
@@ -533,8 +552,8 @@ fn counts_pages_and_related_come_from_shown_rows_only() {
                 None => break,
             }
         }
-        assert_eq!(paged, ids(&all));
-        for item in all["items"].as_array().unwrap() {
+        assert_eq!(paged, all_ids);
+        for item in &all_items {
             let related = item["related"].as_array().unwrap();
             assert!(related.len() <= 6);
             for r in related {
@@ -556,8 +575,10 @@ fn counts_pages_and_related_come_from_shown_rows_only() {
             assert!(!shown.contains("clinvar-cftr-chr7-117559590-atct-a"));
         } else {
             for hidden in ["BRCA1", "MUTYH", "MSH2"] {
-                let text = all.to_string();
-                assert!(!text.contains(hidden), "{hidden} is in the answer");
+                for page in &all_pages {
+                    let text = page.to_string();
+                    assert!(!text.contains(hidden), "{hidden} is in the answer");
+                }
             }
         }
     }

@@ -15,7 +15,7 @@ use crate::{html, text};
 use og_summary::collect::carrier::{can_pair, pair_stays_carrier};
 use og_summary::collect::clinvar::names_dominant_condition;
 use og_summary::collect::cpsr::{not_a_carrier_row, shared_gene};
-use og_summary::collect::genes::{OneCopy, one_copy};
+use og_summary::collect::genes::{CarrierEligibility, OneCopy, one_copy};
 use og_summary::collect::phase::{
     MultipleHits, UNCLEAR, UNPHASED, multiple_hit_genes, multiple_hit_note,
 };
@@ -43,7 +43,13 @@ fn field<'a>(row: &'a Value, key: &str) -> &'a str {
 /// Whether `row` is a heterozygous call in a gene the list marks X-linked
 /// dominant, by its inheritance or its dominant column.
 fn x_dominant_het(row: &Value) -> bool {
-    (field(row, "inheritance") == "XLD" || field(row, "dominant") == "XLD") && is_het(row)
+    let dom = match field(row, "dominant") {
+        "" => None,
+        d => Some(d),
+    };
+    is_het(row)
+        && CarrierEligibility::of_row(field(row, "gene"), field(row, "inheritance"), dom, None)
+            .is_x_dominant()
 }
 
 /// Whether the genotype of `row` is one changed copy beside an unchanged one,
@@ -91,9 +97,13 @@ pub const X_LINKED_UNREAD: &str = "X-linked, and the call does not say how many 
 /// ([`clinvar_hits`]).
 pub fn one_copy_gene<'a>(row: &'a Value, hits: &'a [Value]) -> Option<(&'a str, OneCopy)> {
     let gene = field(row, "gene");
-    let own = one_copy(gene).filter(|why| *why != OneCopy::XDominant);
-    if own.is_some() || matches!(field(row, "dominant"), "AD" | "SD") {
-        return Some((gene, own.unwrap_or(OneCopy::Dominant)));
+    let dom = match field(row, "dominant") {
+        "" => None,
+        d => Some(d),
+    };
+    let elig = CarrierEligibility::of_saved_row(gene, field(row, "inheritance"), dom, None);
+    if let Some(why) = elig.one_copy().filter(|why| *why != OneCopy::XDominant) {
+        return Some((gene, why));
     }
     Some(field(row, "dominant_gene"))
         .filter(|other| !other.is_empty())

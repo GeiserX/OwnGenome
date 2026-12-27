@@ -12,6 +12,7 @@ fault-inject = ["og-runlog/fault-inject"]
 
 [dependencies]
 pycompat.workspace = true
+og-caveat.workspace = true
 indexmap.workspace = true
 og-nf.workspace = true
 og-dev.workspace = true

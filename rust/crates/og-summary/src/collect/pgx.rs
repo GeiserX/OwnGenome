@@ -1115,13 +1115,19 @@ impl Cyp2d6 {
             Some(Data::Cpic(c)) => c.cyp2d6(),
             _ => None,
         };
-        let pd = match (&pypgx.data, pypgx.state) {
-            (Some(Data::Pypgx(p)), State::Ok) => Some(p),
-            _ => None,
+        let pd = match pypgx.state {
+            State::Ok => match &pypgx.data {
+                Some(Data::Pypgx(p)) => Some(p),
+                _ => None,
+            },
+            State::Missing | State::Failed | State::Stale | State::Unreadable => None,
         };
-        let cy = match (&cyrius.data, cyrius.state) {
-            (Some(Data::Cyrius(c)), State::Ok) => Some(c),
-            _ => None,
+        let cy = match cyrius.state {
+            State::Ok => match &cyrius.data {
+                Some(Data::Cyrius(c)) => Some(c),
+                _ => None,
+            },
+            State::Missing | State::Failed | State::Stale | State::Unreadable => None,
         };
         let failed = |s: &Section| {
             (s.state == State::Failed).then(|| Value::Str(format!("failed (step {})", s.spec.step)))

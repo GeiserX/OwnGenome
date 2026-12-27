@@ -1,0 +1,2 @@
+report-charts	all	all_charts.json	Genome chart marks for ClinVar hits at a known lab-construct site or with a flagged cDNA read check now include those shared og-caveat caveats alongside the population-frequency caveat.
+report-charts	all-history	all-history_charts.json	Genome chart marks for ClinVar hits at a known lab-construct site or with a flagged cDNA read check now include those shared og-caveat caveats alongside the population-frequency caveat.

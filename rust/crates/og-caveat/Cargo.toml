@@ -1,0 +1,13 @@
+[package]
+name = "og-caveat"
+description = "Single-source caveat registry, shared pure caveat evaluation functions over existing step and summary evidence, and surface conformance guards"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pycompat.workspace = true
+
+[lints]
+workspace = true
