@@ -945,18 +945,18 @@ pub fn delly(
     Ok((out, skip))
 }
 
-/// Why the band of an FMR1 allele that no read spanned is not established, by
-/// the catalog step 09 ran on; `None` when that catalog sizes FMR1 past the
-/// sequencing fragment. Step 09 copies its catalog beside the VCF
+/// Why the band of an FMR1 allele not sized from spanning reads is not
+/// established, by the catalog step 09 ran on; `None` when that catalog sizes
+/// FMR1 past the sequencing fragment. Step 09 copies its catalog beside the VCF
 /// (`<id>_eh_catalog.json`; the Nextflow couple task stages it beside
 /// `<id>_eh.vcf`) and writes no copy for the catalog inside the image, which
 /// sizes FMR1 past the fragment. A VCF of any other name says nothing about
 /// its catalog, and neither does a copy that cannot be read or lacks FMR1.
 fn fmr1_unspanned_note(vcf: &str) -> Option<&'static str> {
-    const PLAIN: &str = ", not spanned by reads on a catalog that sizes FMR1 only up to the \
-        sequencing fragment: a larger expansion cannot be excluded";
-    const UNKNOWN: &str = ", not spanned by reads, and the repeat catalog of this call is not \
-        known: a larger expansion cannot be excluded";
+    const PLAIN: &str = ", not sized from reads that span it, on a catalog that sizes FMR1 \
+        only up to the sequencing fragment: a larger expansion cannot be excluded";
+    const UNKNOWN: &str = ", not sized from reads that span it, and the repeat catalog of this \
+        call is not known: a larger expansion cannot be excluded";
     let Some(stem) = vcf.strip_suffix("_eh.vcf") else {
         return Some(UNKNOWN);
     };
@@ -1019,7 +1019,7 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Repeats, 
                 .position(|k| *k == "REPCI")
                 .and_then(|i| vals.get(i));
             let cn = cn.copied().unwrap_or(".");
-            // Of each allele that no read spanned, why that matters.
+            // Of each allele not sized from spanning reads, why that matters.
             let unspanned: Vec<Option<&str>> = fmt
                 .iter()
                 .position(|k| *k == "SO")

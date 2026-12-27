@@ -674,13 +674,19 @@ fn get_str<'a>(v: &'a Value, key: &str) -> &'a str {
     }
 }
 
-/// Whether step 35's HBA or CYP21A2 table (metric, value) has a count.
+/// Whether step 35's table of metrics (HBA, CYP21A2) has a count.
 pub fn metric_table_called(path: &str) -> Result<bool, String> {
     match pairs(path)?.iter().find(|(k, _)| k == "status") {
         Some((_, v)) if v == "called" => Ok(true),
         Some((_, v)) if v == "not assessed" => Ok(false),
         _ => Err(format!("{} has no status row", base(path))),
     }
+}
+
+/// [`metric_table_called`] for the CYP21A2 table: a called result that
+/// contradicts itself is not assessed in its section, so it is no call.
+pub fn cyp21a2_called(path: &str) -> Result<bool, String> {
+    Ok(metric_table_called(path)? && get_str(&read_cyp21a2(path)?, "status") == "called")
 }
 
 /// Whether step 35's gene-dosage table has a count for a locus.

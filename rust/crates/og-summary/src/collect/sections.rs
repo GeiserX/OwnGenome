@@ -554,7 +554,8 @@ fn called_genes(owner: &str, path: &str) -> Option<Result<Called, String>> {
             None => Called::All,
             Some(g) => Called::Genes(g.into_iter().map(str::to_owned).collect()),
         }),
-        "cn_loci:HBA" | "cn_loci:CYP21A2" => c::metric_table_called(path).map(Called::all_or_none),
+        "cn_loci:HBA" => c::metric_table_called(path).map(Called::all_or_none),
+        "cn_loci:CYP21A2" => c::cyp21a2_called(path).map(Called::all_or_none),
         "cn_loci:HP" | "cn_loci:CCL3L1" | "cn_loci:LCE3BC" => {
             c::dosage_called(path, owner.trim_start_matches("cn_loci:")).map(Called::all_or_none)
         }

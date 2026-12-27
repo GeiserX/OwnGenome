@@ -834,6 +834,7 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_
         "\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t",
         "1/2:30/150:30-30/140-160:SPANNING/INREPEAT:12/0:4/0:0/30\n",
     );
+    const CALL: &str = ":SPANNING/INREPEAT:12/0:4/0:0/30\n";
     const C9: &str = concat!(
         "chr9\t27573484\t.\tC\t<STR6>,<STR55>\t.\tPASS\tREPID=C9ORF72;STR_STATUS=normal,full_mutation",
         "\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t",
@@ -911,6 +912,35 @@ fn a_fragment_capped_fmr1_or_c9orf72_estimate_says_a_larger_expansion_cannot_be_
         assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
         let note = text(at(row, &["clinical_note"]));
         assert_eq!(note.contains(limit), capped, "{note}");
+    }
+
+    // One read spans the in-repeat allele: the cap stands, but the note does
+    // not say that none did. Without a count it does not say so either.
+    let one = ":SPANNING/INREPEAT:12/1:4/0:0/30\n";
+    let uncounted = ":SPANNING/INREPEAT:.:4/0:0/30\n";
+    let (none_did, not_sized) = ("No read spanned", "from reads that span it");
+    for (stranger, call, says, not) in [
+        (true, FMR1.to_owned(), none_did, not_sized),
+        (true, FMR1.replace(CALL, one), not_sized, none_did),
+        (true, FMR1.replace(CALL, uncounted), not_sized, none_did),
+        (false, FMR1.replace(CALL, one), not_sized, none_did),
+    ] {
+        let d = Dir::new("repeat-fragment-one-spanning");
+        if stranger {
+            d.put("S/expansion_hunter/S_eh_stranger.vcf", &call);
+        } else {
+            let raw = call.replace(";STR_STATUS=normal,pre_mutation", "");
+            d.put("S/expansion_hunter/S_eh.vcf", raw);
+        }
+        d.put("S/expansion_hunter/S_eh_catalog.json", PLAIN);
+        let v = summary(&d, None);
+        let row = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        let note = text(at(row, &["clinical_note"]));
+        assert!(
+            note.contains(limit) && note.contains(says),
+            "{call}: {note}"
+        );
+        assert!(!note.contains(not), "{call}: {note}");
     }
 
     // Without Stranger (step 9b) the raw rows grade nothing, but carry the

@@ -14,7 +14,9 @@
 
 mod chrm;
 mod cn;
-pub use cn::{cyp21a2_contradiction, dosage_called, metric_table_called, parascopy_called};
+pub use cn::{
+    cyp21a2_called, cyp21a2_contradiction, dosage_called, metric_table_called, parascopy_called,
+};
 mod hla;
 pub use hla::{hla_typed_genes, kir_typed_genes, quality as t1k_quality, saved_t1k_rows_conflict};
 mod optin;
