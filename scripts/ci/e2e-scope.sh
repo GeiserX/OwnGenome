@@ -103,7 +103,7 @@ tracked() {
 }
 
 check() {
-  local bad="" all base c globs g f hit gl out
+  local bad="" all base c globs g f gl out
   [ -f "$PATHS" ] || die "no table ${PATHS}"
   all=$(cases); base=$(base_cases)
   for c in "${SMOKE[@]}"; do
@@ -119,37 +119,45 @@ check() {
       if (($1 in isbase) && $2 != "-") print "base case " $1 ": its row must be -, the base leg runs every base case"
     }
     END { for (k in known) if (!(k in seen)) print "case " k " has no row: add one with the globs of the files it runs" }' | sort)
-  local -A have=() hits=() outside=()
+  local -A have=() known=() hits=() outside=()
   local scope_globs=() case_globs=() p
   for p in "${SCOPE_DIRS[@]}"; do scope_globs+=("${p}/*"); done
   scope_globs+=("${SCOPE_FILES[@]}")
   mapfile -t files < <(tracked)
   for f in "${files[@]}"; do have[$f]=1; done
+  # The files that each glob with a wildcard matches, found in one pass. awk drops
+  # the files that do not begin as the glob does up to its wildcard: matching
+  # every tracked file to every glob in bash takes seconds.
+  while IFS=$'\t' read -r g f; do
+    # shellcheck disable=SC2053  # g is a glob on purpose
+    [ -z "${outside[$g]:-}" ] && [[ $f == $g ]] || continue
+    hits[$g]=1
+    in_list "$f" "${scope_globs[@]}" || outside[$g]=$f
+  done < <(awk -F'\t' '
+    FILENAME == ARGV[1] {
+      if (NF != 2 || $0 ~ /^[[:space:]]*#/) next
+      n = split($2, g, " ")
+      for (i = 1; i <= n; i++) if (match(g[i], /[*?[]/)) begins[g[i]] = substr(g[i], 1, RSTART - 1)
+      next
+    }
+    { for (x in begins) if (begins[x] == "" || index($0, begins[x]) == 1) print x "\t" $0 }' "$PATHS" <(printf '%s\n' "${files[@]}"))
   while IFS=$'\t' read -r c globs; do
     [ "$globs" = "-" ] && continue
     read -ra gl <<< "$globs"
     for g in "${gl[@]}"; do
-      # Many rows share a glob. The files it matches are looked up once.
-      if [ -z "${hits[$g]:-}" ]; then
+      # Many rows share a glob. Each is looked up once.
+      if [ -z "${known[$g]:-}" ]; then
+        known[$g]=1
         case_globs+=("$g")
-        hit=0 out=""
         if [[ $g != *[*?[]* ]]; then
-          [ -n "${have[$g]:-}" ] && hit=1
-          in_list "$g" "${scope_globs[@]}" || out=$g
-        else
-          for f in "${files[@]}"; do
-            # shellcheck disable=SC2053  # g is a glob on purpose
-            [[ $f == $g ]] || continue
-            hit=1
-            in_list "$f" "${scope_globs[@]}" || { out=$f; break; }
-          done
+          hits[$g]=${have[$g]:-}
+          in_list "$g" "${scope_globs[@]}" || outside[$g]=$g
         fi
-        hits[$g]=$hit outside[$g]=$out
       fi
-      [ "${hits[$g]}" = 1 ] || bad+=$'\n'"case ${c}: ${g} matches no tracked file"
+      [ "${hits[$g]:-}" = 1 ] || bad+=$'\n'"case ${c}: ${g} matches no tracked file"
       # A file outside the e2e scope never starts a run, so a glob that
       # reaches one would let a change to it merge untested.
-      out=${outside[$g]}
+      out=${outside[$g]:-}
       [ -z "$out" ] || bad+=$'\n'"case ${c}: ${g} matches ${out}, which is outside the e2e scope (SCOPE_DIRS, SCOPE_FILES): a change to it would run no case"
     done
   done < <(rows_of "$PATHS" | awk -F'\t' 'NF == 2')
