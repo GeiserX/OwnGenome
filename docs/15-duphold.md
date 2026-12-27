@@ -39,21 +39,13 @@ docker run --rm \
 ```
 
 ## The Depth Filter
-The script then writes `duphold/${SAMPLE}_sv_filtered.vcf.gz` with its index: the same calls without the deletions and duplications the depth does not support. It is the filter of the Nextflow `DUPHOLD_FILTER`, and step 5 (AnnotSV) annotates this file. The tags are FORMAT fields, so the expression uses `FMT/<tag>[0]` (the first sample):
+Both entry points keep deletions and duplications up to and including 300 bp and add the INFO flag `DH_SMALL`. The filter uses the absolute value of `SVLEN`, or `END - POS` when the length is missing or zero. The ratios remain in FORMAT. At this size the pipeline uses neither ratio to confirm or reject a call. The published deletion benchmark does not establish a duplication threshold at this size either.
 
-```bash
-# Drop deletions with DHFFC >= 0.7 and duplications with DHBFC <= 1.3;
-# other SV types, and records without a value, stay.
-docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
-  bcftools view \
-  -e '(INFO/SVTYPE="DEL" && FMT/DHFFC[0] >= 0.7) || (INFO/SVTYPE="DUP" && FMT/DHBFC[0] <= 1.3)' \
-  -Oz -o /genome/${SAMPLE}/duphold/${SAMPLE}_sv_filtered.vcf.gz \
-  /genome/${SAMPLE}/duphold/${SAMPLE}_sv_duphold.vcf
-docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
-  bcftools index -t /genome/${SAMPLE}/duphold/${SAMPLE}_sv_filtered.vcf.gz
-```
+The Bash script and Nextflow use the same filter. [Step 5](05-annotsv.md) reads the filtered VCF. For longer calls with a depth value, the filter reads the first sample. It removes deletions with DHFFC of 0.7 or more and duplications with DHBFC of 1.3 or less. It keeps other types and calls without a reading.
 
-In a man (declared with `./scripts/15-duphold.sh <sample> male`, or to `run-all.sh`), a duplication with at least half of its bases in the pseudoautosomal regions (PARs, `assets/par_grch38.bed`) needs DHBFC above 2.6, not 1.3, because duphold divides the call's median depth by that of the positions of the same chromosome with a similar GC content (of the whole chromosome when there are too few of them), and a man has two copies of the PARs and one of the rest of chrX, so normal depth reads about 2 there and a real gain about 3. With less than half of the call in the PARs the median comes from the part outside, so 1.3 holds. With no sex given, 1.3 holds everywhere here, and [step 5](05-annotsv.md) writes `not checked` for such a call.
+For a man, declare the sex with `./scripts/15-duphold.sh <sample> male` or in `run-all.sh`. A duplication over 300 bp with at least half its bases in the pseudoautosomal regions (PARs, `assets/par_grch38.bed`) needs DHBFC above 2.6. A man has two copies of the PARs and one of the rest of chrX. Duphold compares the median depth with sites of similar GC content on the same chromosome. It uses the whole chromosome if there are too few sites. Normal depth in a PAR therefore reads about 2 and a real gain about 3.
+
+When less than half the call lies in the PARs, the median comes from outside and the threshold stays at 1.3. Without a declared sex, the filter uses 1.3 everywhere for longer calls. [Step 5](05-annotsv.md) writes `not checked` for the PAR case.
 
 The script prints how many records it kept. How many SVs the filter removes from a real genome has not been measured here.
 

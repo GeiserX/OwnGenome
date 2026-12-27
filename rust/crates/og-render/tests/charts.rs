@@ -1166,3 +1166,24 @@ fn prs_strip_names_a_measurement_score_and_is_not_a_risk_axis() {
     );
     assert!(pr.svg.contains("Predicted HDL cholesterol (PGS000064)"));
 }
+
+#[test]
+fn mixed_scores_plot_pca_before_the_empirical_rank_and_keep_weight_warnings() {
+    let mut s = fixture();
+    set(
+        &mut s,
+        &["sections", "prs", "data"],
+        r#"{"adjusted":true,"ancestry":{"mixed":"True"},"scores":[
+        {"pgs_id":"PGS000001","condition":"Trait","percentile":"94","group":"EUR",
+         "z_norm2":0,"percentile_norm2":50,"weight_matched_pct":40}
+    ]}"#,
+    );
+    let c = chart(&s, "prs");
+    assert_eq!(c.marks.len(), 2);
+    assert_eq!(c.marks[0].value, Value::Float(50.));
+    assert!(c.marks[0].detail.contains("Z_norm2 0.00"));
+    assert_eq!(c.marks[1].value, Value::Float(94.));
+    assert!(c.marks[1].detail.contains("94 (EUR)"));
+    assert!(c.marks.iter().all(|m| m.detail.contains("weight missing")));
+    assert!(c.svg.contains("PCA: Trait"));
+}

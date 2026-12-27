@@ -24,6 +24,7 @@ og-runlog.workspace = true
 og-vcf.workspace = true
 indexmap.workspace = true
 memchr.workspace = true
+libm = "0.2"
 sha2.workspace = true
 
 [dev-dependencies]

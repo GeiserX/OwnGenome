@@ -228,6 +228,20 @@ pub fn prs(c: &Ctx<'_>) -> Out {
         if r.get("Percentile_Note").is_some() {
             row.put("percentile_note", s(&or(r, "Percentile_Note", "")));
         }
+        // Optional numeric measurements. A zero Z or weight share is valid.
+        if !pct.is_empty()
+            && let Some(z) = num(r.get("Z_norm2").flatten()).filter(|z| z.is_finite())
+            && let Some(rank) =
+                num(r.get("Percentile_norm2").flatten()).filter(|p| (0.0..=100.0).contains(p))
+        {
+            row.put("z_norm2", Value::Float(z));
+            row.put("percentile_norm2", Value::Float(rank));
+        }
+        if let Some(w) =
+            num(r.get("Weight_Matched_Pct").flatten()).filter(|p| (0.0..=100.0).contains(p))
+        {
+            row.put("weight_matched_pct", Value::Float(w));
+        }
         // A score pgsc_calc did not compute (Score_SUM NA): its match rate
         // says why (under pgsc_calc's 75% minimum overlap).
         if r.get("Score_SUM") == Some(Some("NA")) {

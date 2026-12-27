@@ -133,9 +133,28 @@ pub struct Inputs<'a> {
     pub genotypes: Option<Genotypes>,
 }
 
-/// One row of the table: the 16 cells of [`COLUMNS`] with
+/// One row of the table: the cells of [`COLUMNS`] with
 /// [`EFFECT_COLUMNS`] and [`NOTE_COLUMN`] before Input.
-pub type TableRow = [String; 16];
+pub type TableRow = [String; 19];
+const OPTIONAL: [&str; 3] = ["Z_norm2", "Percentile_norm2", "Weight_Matched_Pct"];
+
+/// Use the same warning threshold as variant-count coverage in facts.
+pub const MIN_WEIGHT_PCT: f64 = 90.0;
+
+pub fn weight_note(pct: f64) -> String {
+    let shown = pycompat::fmt::fixed_below(pct, 1, MIN_WEIGHT_PCT);
+    let warning = if pct < MIN_WEIGHT_PCT {
+        " (substantial weight missing)"
+    } else {
+        ""
+    };
+    format!("{shown}% of squared effect weight matched{warning}")
+}
+
+/// Percentile under a standard normal model, separate from the empirical rank.
+fn norm_percentile(z: f64) -> f64 {
+    50.0 * libm::erfc(-z * std::f64::consts::FRAC_1_SQRT_2)
+}
 
 /// The called genotypes of the file pgsc_calc scored (the score positions,
 /// and with a panel the panel's), and how many of them are reference calls.
@@ -372,9 +391,64 @@ fn below_rates(text: &str) -> Result<HashMap<String, f64>, String> {
     Ok(out)
 }
 
-/// PGS id to the chrX rows pgsc_calc's match logs matched; nothing when
-/// there is no log or a log lacks the columns.
-fn chrx_matched(results: &str, sampleset: &str) -> Result<Option<HashMap<String, i64>>, String> {
+/// The detailed log is ordered by accession and row_nr. A scoring row may
+/// have multiple candidate matches. Count its weight once, even when the
+/// matching candidate comes after a rejected one. Keep only the last row.
+#[derive(Default)]
+struct Matches {
+    x: i64,
+    no_chromosome: bool,
+    last: Option<(u64, f64, bool)>,
+    invalid: bool,
+    rows: i64,
+    matched: i128,
+    total_weight: f64,
+    matched_weight: f64,
+}
+
+impl Matches {
+    fn record(&mut self, row: &str, weight: &str, matched: bool) {
+        let (Ok(n), Ok(w)) = (row.parse::<u64>(), weight.parse::<f64>()) else {
+            self.invalid = true;
+            return;
+        };
+        if let Some((prev, beta, counted)) = self.last {
+            if n < prev || (n == prev && w != beta) {
+                self.invalid = true;
+                return;
+            }
+            if n == prev && (counted || !matched) {
+                return;
+            }
+        }
+        let square = w * w;
+        if self.last.is_none_or(|(prev, _, _)| n != prev) {
+            self.rows += 1;
+            self.total_weight += square;
+        }
+        if matched {
+            self.matched += 1;
+            self.matched_weight += square;
+        }
+        self.last = Some((n, w, matched));
+    }
+
+    // Require a complete log, including the unmatched weights. In particular,
+    // do not present a share when a strand check omitted rows before matching.
+    fn share(&self, rows: i64, matched: i128) -> Option<f64> {
+        (!self.invalid
+            && self.rows == rows
+            && self.matched == matched
+            && self.total_weight.is_finite()
+            && self.total_weight > 0.0)
+            .then(|| self.matched_weight / self.total_weight * 100.0)
+    }
+}
+
+fn matches_by_score(
+    results: &str,
+    sampleset: &str,
+) -> Result<Option<HashMap<String, Matches>>, String> {
     let dir = join(&join(results, sampleset), "match");
     let mut logs: Vec<String> = fs::read_dir(&dir)
         .into_iter()
@@ -408,24 +482,43 @@ fn chrx_matched(results: &str, sampleset: &str) -> Result<Option<HashMap<String,
             .map_err(|e| format!("{p}: {e}"))?;
         let head = one_row(&line)?;
         let col = |k: &str| head.iter().rposition(|h| h == k);
-        let (Some(acc), Some(chr), Some(status)) =
-            (col("accession"), col("chr_name"), col("match_status"))
-        else {
+        let (Some(acc), Some(status)) = (col("accession"), col("match_status")) else {
             return Ok(None);
         };
-        // Python's `len(r) > max(c.values())`: every column of the header.
-        let need = head.len() - 1;
+        let chr = col("chr_name");
+        let weights = col("row_nr").zip(col("effect_weight"));
         while lines
             .read_line(&mut line)
             .map_err(|e| format!("{p}: {e}"))?
         {
-            // Most lines are not on chrX; split only those that may be.
-            if !line.contains(",X,") && !line.contains(",23,") {
+            if weights.is_none() && chr.is_some() && !line.contains(",X,") && !line.contains(",23,")
+            {
                 continue;
             }
-            let r = one_row(&line)?;
-            if r.len() > need && (r[chr] == "X" || r[chr] == "23") && r[status] == "matched" {
-                *out.entry(pgs_id_of(&r[acc])).or_insert(0) += 1;
+            // Millions of ordinary rows per score. Borrow their fields and
+            // use the CSV parser only for quoted cells.
+            let quoted;
+            let mut fields: Vec<&str> = Vec::with_capacity(head.len());
+            if line.contains('"') {
+                quoted = one_row(&line)?;
+                fields.extend(quoted.iter().map(String::as_str));
+            } else {
+                fields.extend(line.trim_end_matches(['\r', '\n']).split(','));
+            }
+            if fields.len() < head.len() {
+                return Ok(None);
+            }
+            let score: &mut Matches = match out.get_mut(fields[acc]) {
+                Some(score) => score,
+                None => out.entry(pgs_id_of(fields[acc])).or_default(),
+            };
+            let matched = fields[status] == "matched";
+            score.no_chromosome |= chr.is_none();
+            if matched && chr.is_some_and(|c| matches!(fields[c], "X" | "23")) {
+                score.x += 1;
+            }
+            if let Some((row, weight)) = weights {
+                score.record(fields[row], fields[weight], matched);
             }
         }
     }
@@ -522,6 +615,8 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         HashMap::new(),
         HashMap::new(),
     );
+    let mut norm = HashMap::new();
+    let mut matches = None;
     let mut pops: Option<DictRow> = None;
     // The unrelated reference samples of the sample's group: the people
     // pgsc_calc ranks the score among for its percentile.
@@ -563,6 +658,11 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                     return Ok(()); // the reference panel's own samples
                 }
                 let pid = pgs_id_of(get(&r, "PGS"));
+                if let Ok(z) = get(&r, "Z_norm2").parse::<f64>()
+                    && z.is_finite()
+                {
+                    norm.insert(pid.clone(), z);
+                }
                 sums.insert(pid.clone(), fmt_num(r.get("SUM").flatten()));
                 if let Some(p) = r
                     .get("percentile_MostSimilarPop")
@@ -621,14 +721,17 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                 }
                 pops = Some(p);
             }
+            matches = matches_by_score(res, ss)?;
             if i.panel && !chrx_scored.is_empty() {
                 // chrX rows given to pgsc_calc that its matches did not keep.
-                if let Some(xm) = chrx_matched(res, ss)? {
+                if let Some(xm) = &matches
+                    && !xm.values().any(|m| m.no_chromosome)
+                {
                     for pid in &chrx_scored {
                         let text: &String = &chrx[pid];
                         let first = text.split_whitespace().next().unwrap_or("");
                         let n_x = crate::int(first)?;
-                        let got = i128::from(xm.get(pid).copied().unwrap_or(0));
+                        let got = i128::from(xm.get(pid).map_or(0, |v| v.x));
                         if got == 0 {
                             chrx.insert(
                                 pid.clone(),
@@ -708,6 +811,19 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         };
         let evaluated_in: Vec<&str> = ev.iter().map(|e| e.ancestry.as_str()).collect();
         let label = label.clone().unwrap_or_else(|| pid.clone());
+        // Never recover a withheld percentile via the continuous adjustment.
+        let z = norm.get(pid).copied().filter(|_| {
+            check != SEX_NOT_APPLICABLE
+                && !below
+                && p.parse::<f64>().is_ok_and(|p| (0.0..=100.0).contains(&p))
+                && sums
+                    .get(pid)
+                    .is_some_and(|v| v.parse::<f64>().is_ok_and(f64::is_finite))
+        });
+        let weight = matches
+            .as_ref()
+            .and_then(|log| log.get(pid))
+            .and_then(|v| v.share(*t, m));
         let extra = [
             chrx.get(pid).cloned().unwrap_or_default(),
             ambig.get(pid).cloned().unwrap_or_default(),
@@ -716,6 +832,9 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             evaluated_in.join(";"),
             eff,
             note.to_owned(),
+            z.map_or_else(String::new, |z| general(z, 10)),
+            z.map_or_else(String::new, |z| fixed(norm_percentile(z), 1)),
+            weight.map(|w| w.to_string()).unwrap_or_default(),
             i.input_kind.to_owned(),
         ];
         let head: [String; 8] = if below {
@@ -811,16 +930,27 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
 }
 
 /// The stdout line of one row.
-fn line(r: &TableRow) -> String {
+fn line(r: &TableRow, pca_first: bool) -> String {
     let mut extra = if r[6] == "NA" {
         String::new()
     } else {
         format!(", percentile {} among {}", r[6], r[7])
     };
+    if !r[15].is_empty() {
+        let adjusted = format!(", PCA-adjusted percentile {} (Z_norm2 {})", r[16], r[15]);
+        if pca_first {
+            extra.insert_str(0, &adjusted);
+        } else {
+            extra.push_str(&adjusted);
+        }
+    }
     if r[11] == SEX_NOT_APPLICABLE {
         extra = format!(", {}-specific: {SEX_NOT_APPLICABLE}, no percentile", r[10]);
     } else if r[11] == SEX_NOT_DECLARED {
         extra.push_str(&format!(", {}-specific score: {SEX_NOT_DECLARED}", r[10]));
+    }
+    if let Ok(w) = r[17].parse() {
+        extra.push_str(&format!(", {}", weight_note(w)));
     }
     if !r[13].is_empty() {
         extra.push_str(&format!(", effect in that group {}", r[13]));
@@ -858,10 +988,15 @@ fn mixed_note(rows: &[TableRow], ancestry: &Ancestry) -> Option<String> {
     let Some((true, second)) = mixed(&probs, pop) else {
         return None;
     };
+    let rank = if rows.iter().any(|r| !r[15].is_empty()) {
+        "each group percentile"
+    } else {
+        "each percentile"
+    };
     Some(format!(
         "NOTE: the ancestry classifier gave both {pop} (probability {}) and {second} (probability \
          {}) {MIXED_MIN} or more: the sample may lie between them or match no reference group \
-         well, and each percentile ranks it among {pop} samples only, so it may not fit",
+         well, and {rank} ranks it among {pop} samples only, so it may not fit",
         kv(&format!("probability_{pop}")),
         kv(&format!("probability_{second}"))
     ))
@@ -902,6 +1037,7 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
         let keep = |k: usize| match k {
             12 | 13 => evaluated,
             14 => noted,
+            15..=17 => rows.iter().any(|r| !r[k].is_empty()),
             _ => true,
         };
         // A condition or an effect can hold a tab: such a cell is quoted, so
@@ -911,6 +1047,7 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             .iter()
             .chain(&EFFECT_COLUMNS)
             .chain([&NOTE_COLUMN])
+            .chain(&OPTIONAL)
             .chain(&COLUMNS[12..])
             .enumerate()
             .filter(|(k, _)| keep(*k))
@@ -945,8 +1082,13 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             }
             write_file(anc, b.as_bytes())?;
         }
+        let mixed = mixed_note(&rows, &ancestry);
+        let pca_first = mixed.is_some()
+            || ancestry
+                .iter()
+                .any(|(k, v)| k == "population_low_confidence" && v == "True");
         for r in &rows {
-            writeln!(out, "{}", line(r)).map_err(|e| e.to_string())?;
+            writeln!(out, "{}", line(r, pca_first)).map_err(|e| e.to_string())?;
         }
         if let Some(g) = inputs.genotypes.filter(|g| !g.lists_reference()) {
             writeln!(
@@ -958,7 +1100,7 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             )
             .map_err(|e| e.to_string())?;
         }
-        if let Some(n) = mixed_note(&rows, &ancestry) {
+        if let Some(n) = mixed {
             writeln!(out, "{n}").map_err(|e| e.to_string())?;
         }
         Ok(())
