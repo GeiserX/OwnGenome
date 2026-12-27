@@ -338,6 +338,48 @@ fn secondary_findings_opted_out_leave_no_trace() {
     );
 }
 
+/// A closed hit at a known lab-construct site has a caveat of its own, and the
+/// ClinVar card a line that names the hit. Neither tells of it.
+#[test]
+fn a_closed_hit_at_a_construct_site_leaves_no_trace() {
+    let with = |gene: Option<&str>, check: &str| {
+        let mut v = summary(&["CFTR", "GJB2"], &[]);
+        if let Some(gene) = gene {
+            let (chrom, pos) = match gene {
+                "PAH" => ("chr12", 102840000),
+                _ => ("chr3", 15645186),
+            };
+            let mut hit = synthetic_hit(gene, chrom, pos, ["G", "C"], "het");
+            hit["cdna"] = json!({"check": check, "note": "", "alt_reads": 12, "alt_clipped": 0,
+                "ref_reads": 30, "ref_clipped": 0, "construct": "a test vector"});
+            let data = &mut v["sections"]["clinvar"]["data"];
+            data["hits"].as_array_mut().unwrap().push(hit);
+        }
+        v
+    };
+    let both = [Kind::Act, Kind::Sensitive];
+    let none = genome("construct-none", &with(None, "clear"), OPTED_OUT);
+    let none = answers(&server(&none, &both));
+    for check in ["clear", "flagged", "not_checked"] {
+        let g = genome("construct-btd", &with(Some("BTD"), check), OPTED_OUT);
+        assert_eq!(answers(&server(&g, &both)), none, "{check}");
+    }
+    // The same hit in an open gene has its caveat, and so has the hit in the
+    // closed gene once it is open.
+    for (name, gene, command) in [
+        ("construct-pah", "PAH", OPTED_OUT),
+        ("construct-open", "BTD", SHOWN),
+    ] {
+        let g = genome(name, &with(Some(gene), "flagged"), command);
+        let out = structured(&server(&g, &both), "og_findings", json!({"gene": gene}));
+        assert_eq!(out["total"], 1, "{out}");
+        assert_eq!(
+            out["items"][0]["caveats"],
+            json!([og_caveat::CONSTRUCT_FLAGGED_CAVEAT])
+        );
+    }
+}
+
 #[test]
 fn a_closed_act_result_leaves_no_trace() {
     // APC: a result to act on (CPSR), in a gene no other row names.
