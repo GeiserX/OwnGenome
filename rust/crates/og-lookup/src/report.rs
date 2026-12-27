@@ -256,9 +256,10 @@ fn filter_flag(r: &Rec) -> String {
     }
 }
 
-/// The genotype and its label for a listed variant. A genotype that failed
-/// its own filter (FORMAT/FT) is no usable call: its raw VCF GT is shown with
-/// that label, never an allele pair and a zygosity.
+/// The genotype and its label for a listed variant. A call that cannot be used
+/// ([`call_problem`]) shows its raw VCF GT with the reason, as the answer for one
+/// site does, never an allele pair and a zygosity. A chrM call names no zygosity,
+/// so only its own filter (FORMAT/FT) does that there.
 fn listed_call(
     r: &Rec,
     bases: &[Option<&str>],
@@ -267,10 +268,13 @@ fn listed_call(
     pos: u64,
     summary: Option<&Summary>,
 ) -> (String, String) {
-    match sample_filter(r) {
-        Some(ft) => (
+    let problem = sample_filter(r)
+        .map(|ft| format!("sample genotype failed its filter (FT={ft})"))
+        .or_else(|| (!is_mito(chrom)).then(|| call_problem(r)).flatten());
+    match problem {
+        Some(problem) => (
             format!("VCF GT {}", r.fmt("GT").unwrap_or(".")),
-            format!("no usable call: sample genotype failed its filter (FT={ft})"),
+            format!("no usable call: {problem}"),
         ),
         None => (
             fmt_gt(bases, phased),
@@ -2440,7 +2444,7 @@ mod tests {
             "{gene}"
         );
         assert!(
-            gene.contains("  - chr7:200 G>A G/A (heterozygous; filter LowQual; "),
+            gene.contains("  - chr7:200 G>A VCF GT 0/1 (no usable call: record failed the caller's filter; filter LowQual; "),
             "{gene}"
         );
         let site = run("site", 200, 200);
