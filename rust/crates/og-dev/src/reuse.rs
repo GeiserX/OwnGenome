@@ -981,11 +981,14 @@ fn is_message(t: &str) -> bool {
     true
 }
 
+/// A line that sets `CACHE_RECIPE` to a number and does nothing else; a
+/// comment may follow after a space (`3#x` is no number to bash).
+static NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"^CACHE_RECIPE=(?:([0-9]+)|"([0-9]+)"|'([0-9]+)')(?:\s+#.*)?$"#));
+
 /// The lines of a step or library that can change its output: no blank
 /// line, comment, message or line that only sets `CACHE_RECIPE` to a number.
 pub fn significant(text: &str) -> Vec<String> {
-    static NUMBER: LazyLock<Regex> =
-        LazyLock::new(|| re(r#"^CACHE_RECIPE=(["']?)[0-9]+(["']?)\s*(#.*)?$"#));
     text.lines()
         .map(str::trim)
         .filter(|t| !t.is_empty() && !t.starts_with('#') && !is_message(t))
@@ -994,13 +997,30 @@ pub fn significant(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The number the step runs with: its last `CACHE_RECIPE=` line, as in bash.
-fn recipe_of(text: &str) -> Option<u64> {
-    text.lines()
-        .filter_map(|l| l.trim().strip_prefix("CACHE_RECIPE="))
-        .next_back()
-        .and_then(|v| v.split([' ', '\t', ';', '#']).next())
-        .and_then(|v| v.trim_matches(|c| c == '"' || c == '\'').parse().ok())
+/// The number the step runs with; None when it sets none. Bash runs on what
+/// was set last, by whatever command, so only one form is read as a number:
+/// one line in the whole step that sets it and does nothing else. `Err` is
+/// the line that sets, reads in or unsets it any other way, or a second time.
+fn recipe_of(text: &str) -> Result<Option<u64>, String> {
+    // The name anywhere but in `$CACHE_RECIPE` or `${CACHE_RECIPE…}`, or a
+    // default assigned inside the braces.
+    static WRITES: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(^|[^${A-Za-z0-9_])CACHE_RECIPE\b|\{CACHE_RECIPE:?="));
+    let mut found = None;
+    for t in text.lines().map(str::trim) {
+        if t.starts_with('#') || is_message(t) || !WRITES.is_match(t) {
+            continue;
+        }
+        let number = NUMBER.captures(t).and_then(|m| {
+            let v = m.iter().skip(1).flatten().next()?;
+            v.as_str().parse().ok()
+        });
+        if number.is_none() || found.is_some() {
+            return Err(t.to_owned());
+        }
+        found = number;
+    }
+    Ok(found)
 }
 
 /// A library's functions (name → significant body lines) and its top-level lines.
@@ -1093,7 +1113,8 @@ fn covered(root: &Path, range: &str, path: &str, step: &str, name: &str) -> Resu
 
 /// Each step whose code changed since `base` without a raised CACHE_RECIPE
 /// and without a `Cache-Recipe: same` trailer for each contributing edit, and
-/// each whose CACHE_RECIPE is gone or lower, which no trailer excuses.
+/// each whose CACHE_RECIPE is gone, lower or not one plain line, which no
+/// trailer excuses.
 pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let range = format!("{base}..HEAD");
     git(
@@ -1179,13 +1200,24 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
     steps.sort();
     for rel in steps {
         let now = fs::read_to_string(root.join(&rel)).unwrap_or_default();
+        // Asked of every step, a new one too, so no base ever holds a number
+        // that cannot be read.
+        let n_now = match recipe_of(&now) {
+            Ok(n) => n,
+            Err(line) => {
+                problems.push(format!(
+                    "{rel}: `{line}`: the number the step runs with is not clear. Set CACHE_RECIPE once, as CACHE_RECIPE=<number> on a line of its own."
+                ));
+                continue;
+            }
+        };
         let Some(then) = at(root, base, &rel) else {
             continue;
         };
-        let Some(n_then) = recipe_of(&then) else {
+        let Ok(Some(n_then)) = recipe_of(&then) else {
             continue; // the step takes up receipts in this change
         };
-        let Some(n_now) = recipe_of(&now) else {
+        let Some(n_now) = n_now else {
             problems.push(format!(
                 "{rel}: CACHE_RECIPE was {n_then} at {base} and is gone now. A step that keeps receipts keeps its number; raise it instead."
             ));
