@@ -16,9 +16,10 @@ use og_summary::collect::carrier::{can_pair, pair_stays_carrier};
 use og_summary::collect::clinvar::names_dominant_condition;
 use og_summary::collect::cpsr::{not_a_carrier_row, shared_gene};
 use og_summary::collect::genes::{OneCopy, one_copy};
-use og_summary::collect::phase::{UNCLEAR, UNPHASED, multiple_hit_genes, multiple_hit_note};
+use og_summary::collect::phase::{
+    MultipleHits, UNCLEAR, UNPHASED, multiple_hit_genes, multiple_hit_note,
+};
 use pycompat::json::Value;
-use std::collections::BTreeSet;
 
 const TITLE: &str = "Carrier List (this sample)";
 
@@ -77,7 +78,7 @@ pub enum Group {
     Review,
 }
 
-pub fn group(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> Group {
+pub fn group(row: &Value, hits: &[Value], pairs: &MultipleHits) -> Group {
     if x_dominant_het(row) {
         Group::XDominant
     } else if unassessed_pair(row, hits, pairs)
@@ -99,15 +100,15 @@ fn open_assessment(row: &Value) -> bool {
     interpretation(row).is_some_and(|(meaning, _)| matches!(meaning, UNPHASED | UNCLEAR))
 }
 
-/// The genes of the carrier list with two hits that can pair and are then no
-/// carrier findings, whatever the summary says of them. `cards`: the ACMG cards, which can hold a hit of
+/// The genes of the carrier list with two hits that can pair, and those hits.
+/// They are then no carrier findings, whatever the summary says of them. `cards`: the ACMG cards, which can hold a hit of
 /// their own.
 pub fn pair_genes<'a>(
     carrier: &'a Value,
     hits: &'a [Value],
     cards: impl IntoIterator<Item = &'a Value>,
     hide_secondary: bool,
-) -> BTreeSet<&'a str> {
+) -> MultipleHits<'a> {
     multiple_hit_genes(
         hits,
         Some(carrier),
@@ -121,11 +122,11 @@ pub fn pair_genes<'a>(
 /// summary saved no assessment of the pair. The two can be on both copies, so
 /// the row is not a carrier finding. The current collector saves an assessment
 /// or a reason to confirm the call with each such row.
-pub fn unassessed_pair(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> bool {
+pub fn unassessed_pair(row: &Value, hits: &[Value], pairs: &MultipleHits) -> bool {
     let gene = field(row, "gene");
     field(row, "genotype") == "het"
         && interpretation(row).is_none()
-        && pairs.contains(gene)
+        && pairs.holds(gene, row)
         && (gene == "MUTYH"
             || (field(row, "call_evidence").is_empty()
                 && !names_dominant_condition(field(row, "clinvar_condition"))
@@ -139,7 +140,7 @@ struct Split<'a> {
     uncertain: Vec<D<'a>>,
 }
 
-fn split<'a>(c: &D<'a>, hits: &[Value], pairs: &BTreeSet<&str>) -> Result<Split<'a>, Malformed> {
+fn split<'a>(c: &D<'a>, hits: &[Value], pairs: &MultipleHits) -> Result<Split<'a>, Malformed> {
     let saved = |key: &str| c.opt(key)?.map_or(Ok(Vec::new()), |rows| rows.items());
     let mut out = Split {
         carriers: Vec::new(),
@@ -169,7 +170,7 @@ fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
-fn row(x: &D<'_>, hits: &[Value], pairs: &BTreeSet<&str>) -> Result<String, Malformed> {
+fn row(x: &D<'_>, hits: &[Value], pairs: &MultipleHits) -> Result<String, Malformed> {
     Ok(format!(
         "{} ({}; {}): {} {}, ClinVar {}{}{}{}{}",
         x.s("gene")?,
@@ -206,7 +207,7 @@ const UNPHASED_ALLELE: &str = "; put together from separate calls that are not p
 /// changed copy can matter by itself, ClinVar names a dominant condition for
 /// the change, or a hit of the allele speaks against it. Empty for every other
 /// row, and for a hit's reason the row gives itself ([`marks`]).
-fn one_copy_note(row: &Value, hits: &[Value], pairs: &BTreeSet<&str>) -> String {
+fn one_copy_note(row: &Value, hits: &[Value], pairs: &MultipleHits) -> String {
     if field(row, "genotype") != "het" || interpretation(row).is_some() {
         return String::new();
     }
@@ -257,7 +258,7 @@ fn call_note(x: &D<'_>) -> Result<String, Malformed> {
 
 /// Why a row is held or is not a carrier finding, for the live page's table:
 /// the marks of its call and of its gene, `""` for none.
-pub fn held_note(x: &D<'_>, hits: &[Value], pairs: &BTreeSet<&str>) -> Result<String, Malformed> {
+pub fn held_note(x: &D<'_>, hits: &[Value], pairs: &MultipleHits) -> Result<String, Malformed> {
     let note = call_note(x)? + &one_copy_note(x.v, hits, pairs);
     Ok(note.trim_start_matches("; ").to_owned())
 }

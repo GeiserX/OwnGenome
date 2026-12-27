@@ -307,3 +307,29 @@ fn a_mutyh_pair_stays_held() {
     assert_eq!(levels, ["review", "review"], "{said}");
     assert!(said.contains("More than one MUTYH"), "{said}");
 }
+
+/// A saved assessment names two variants. A third one of the gene that it does
+/// not name is still not assessed, on its card and among the ClinVar hits.
+#[test]
+fn a_saved_pair_does_not_settle_a_third_variant() {
+    const THIRD: Site = ("chr7", 117_559_790, "G", "A");
+    let pair = assessed("hom_or_hemizygous", "trans", 8, PAIR);
+    let card = pair.replace(
+        r#""carriers":[]"#,
+        r#""carriers":[{"gene":"CFTR","variant":"chr7:117559790 G>A","genotype":"het",
+        "inheritance":"AR","significance":"Pathogenic","stars":2,
+        "condition":"Cystic fibrosis","low_confidence":false}]"#,
+    );
+    assert_ne!(card, pair);
+    let (count, mut levels, said) = page(&card, "CFTR", &[]);
+    levels.sort();
+    assert_eq!(count, "0", "{said}");
+    assert_eq!(levels, ["act", "act", "review"], "{said}");
+    assert_eq!(said.matches("More than one CFTR").count(), 1, "{said}");
+    // The hits of the two assessed variants keep the words of the assessment.
+    let (_, _, said) = page(&card, "CFTR", &[CFTR[0], CFTR[1], THIRD]);
+    let held = said.matches("More than one CFTR").count();
+    let (_, _, two) = page(&pair, "CFTR", &CFTR);
+    assert_eq!(two.matches("More than one CFTR").count(), 0, "{two}");
+    assert!((1..=2).contains(&held), "{held}: {said}");
+}
