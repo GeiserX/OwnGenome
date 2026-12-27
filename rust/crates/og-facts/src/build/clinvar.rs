@@ -42,6 +42,23 @@ fn cyp21a2_q318x(chrom: &str, pos: u64, r: &str, a: &str) -> bool {
         && a.as_bytes().eq_ignore_ascii_case(&site.pseudo)
 }
 
+/// Whether a hit is a pathogenic Q318X call, which the export leaves out. What
+/// counts as a call is the pair rule's own test. The pair rule also looks at
+/// the condition; a Q318X listed for another condition was still found.
+fn found_q318x(h: &Value) -> bool {
+    let at = |key: &str| text(h, &[key]).unwrap_or_default();
+    let class = at("significance").to_ascii_lowercase();
+    at("gene")
+        .split(['|', ',', '&', ';'])
+        .any(|gene| genes::symbol(gene) == "CYP21A2")
+        && class.contains("pathogenic")
+        && !class.contains("conflicting")
+        && phase::counts_as_call(h)
+        && int(get(h, &["pos"]))
+            .and_then(|pos| u64::try_from(pos).ok())
+            .is_some_and(|pos| cyp21a2_q318x(at("chrom"), pos, at("ref"), at("alt")))
+}
+
 pub(super) fn inheritance(t: &str) -> Option<&'static str> {
     match t {
         "AD" => Some("AD"),
@@ -461,6 +478,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     let cdna_unread = text(data, &["cdna_unread"]);
     let old_check = has_older(summary, "clinvar", "_clinvar_cdna_check.tsv");
+    let q318x_left_out = list(data, &["hits"]).iter().any(found_q318x);
     for h in list(data, &["hits"]) {
         let (Some(chrom), Some(pos), Some(r), Some(a)) = (
             text(h, &["chrom"]),
@@ -969,6 +987,11 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             } else if call_unsure || joined_only {
                 summary_text.push_str(" This is not exported as a carrier finding. The condition on the panel is recessive, so one changed copy alone usually does not cause it.");
             }
+        }
+        // The pair is counted before Q318X is left out, so the reader is told
+        // which variant the export does not list.
+        if gene == "CYP21A2" && q318x_left_out {
+            summary_text.push_str(" Another CYP21A2 variant, Q318X (c.955C>T), was also found. It is not listed as a finding, because short reads cannot place it on one copy of the gene.");
         }
         // The biallelic rule for polyposis can leave a single MUTYH hit
         // outside the counted list even when the call itself is sound.
