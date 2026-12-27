@@ -190,6 +190,18 @@ case "${0##*/} $*" in
       swap-file) rm "$from"; echo mine > "$from" ;;
     esac ;;
 esac
+# ON_DISK lists what was flushed and each rename, in their order: a file as its inode and its checksum.
+case "${0##*/} $*" in
+  "og setup flush "*)
+    echo flush >> "$ON_DISK"
+    if [ "$(grep -c '^flush$' "$ON_DISK")" -eq "${FLUSH_AT:-0}" ]; then exit 1; fi
+    "$REAL_OG" "$@" || exit 1
+    for f in "${@:3}"; do
+      if [ -d "$f" ]; then echo "folder ${f##*/}"; else echo "file $(ls -i "$f" | awk '{ print $1 }') $(cksum < "$f")"; fi
+    done >> "$ON_DISK"
+    exit 0 ;;
+  "og setup take-name "*.fastq.gz | "mv "*/old\ *) echo "rename ${to##*/}" >> "$ON_DISK" ;;
+esac
 if [ "${0##*/}" = og ]; then exec "$REAL_OG" "$@"; fi
 exec /bin/mv "$@"
 MV
@@ -197,7 +209,8 @@ cp "${WORK}/bin/mv" "${WORK}/bin/og"
 chmod +x "${WORK}/bin/mv" "${WORK}/bin/og"
 export MV_COUNT="${WORK}/mv.count" MV_AT=0 MV_HOW=fail MV_LINKED="${WORK}/linked" REAL_OG="${OG:-${REPO}/bin/og}"
 echo 0 > "$MV_COUNT"
-export OG="${WORK}/bin/og"
+export OG="${WORK}/bin/og" ON_DISK="${WORK}/on.disk"
+: > "$ON_DISK"
 # reads: the first read of R1 and of R2 in fastq/, "-" for a file that is not there
 reads() {
   local f
@@ -351,6 +364,85 @@ for at in 1 2 3 4; do for bytes in zero short; do
     pass "a step killed at rename ${at}, and its own files damaged (${bytes}): they get no name in fastq/, and the older pair is back"
   else fail "a step killed at rename ${at}, and its own files damaged (${bytes}): then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
 done; done
+# A power cut keeps only what was on the disk by then. cut_power FILE...: each of these files that was not flushed as it is
+# now is cut short, as the disk can leave it. A step is killed at the moment of the cut.
+cut_power() {
+  local f
+  for f in "$@"; do
+    [ -f "$f" ] || { fail "a power cut: ${f} is not there"; continue; }
+    # shellcheck disable=SC2012  # a plain name, and stat has other options on macOS
+    grep -qxF "file $(ls -i "$f" | awk '{ print $1 }') $(cksum < "$f")" "$ON_DISK" && continue
+    head -c "$(($(wc -c < "$f") / 2))" "$f" > "${WORK}/short"
+    cat "${WORK}/short" > "$f"
+  done
+}
+# The step's own rm, killed with the step when it has deleted the first of the older files.
+cat > "${WORK}/bin/rm" <<'RM'
+#!/bin/bash
+if [ -n "${KILL_RM:-}" ] && [ "$1" = -rf ] && [ -d "$2/replaced" ]; then
+  echo delete >> "$ON_DISK"
+  /bin/rm -f "$2"/replaced/*_R1_*
+  kill -KILL "$PPID"
+  exit 1
+fi
+exec /bin/rm "$@"
+RM
+chmod +x "${WORK}/bin/rm"
+# power: what a power cut left, for the message of a failed check
+power() { fail "$1: then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; }
+# The next run has just taken the new R2 out of fastq/ again, and has not looked at it yet.
+fresh 0
+: > "$ON_DISK"
+echo 0 > "$MV_COUNT"
+MV_AT=4 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename 4"
+KILL_READ=back undo 137 2> /dev/null || fail "the second run was not killed as it read the new R2"
+cut_power "$FQ"/.orad.*/back/"${R2##*/}"
+if step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+  pass "a power cut before the step looks at the new R2 it took back: the file is whole, and the older pair is back"
+else power "a power cut before the step looks at the new R2 it took back"; fi
+# The new pair is in, and the older one is being deleted.
+fresh 0
+: > "$ON_DISK"
+echo 0 > "$MV_COUNT"
+KILL_RM=1 PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed as it deleted the older pair"
+cut_power "$MINE" "$R2"
+if [ "$(reads 2> /dev/null)" = "n1 n1" ] && gzip -t "$MINE" "$R2" 2> /dev/null && step 1 none R1 && [ "$(reads)" = "n1 n1" ] && [ -z "$(leftovers)" ]; then
+  pass "a power cut while the older pair is deleted: the new pair is whole, and stays"
+else power "a power cut while the older pair is deleted"; fi
+# The list of the new files is short: with R1 alone in it, the new R2 would stay beside the older R1.
+fresh 0
+: > "$ON_DISK"
+echo 0 > "$MV_COUNT"
+MV_AT=4 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename 4"
+cut_power "$FQ"/.orad.*/set
+if step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+  pass "a power cut after the new R2 came in: the list of the new files is whole, and the older pair is back"
+else power "a power cut after the new R2 came in"; fi
+# A rename is on the disk when its folder is: the new names before the older files lose theirs, and those before they go.
+fresh 0
+: > "$ON_DISK"
+PATH="${WORK}/bin:${PATH}" KILL_RM=1 step 137 otherpair R1 2> /dev/null || fail "the step was not killed as it deleted the older pair"
+said=$(sed -E 's/\.orad\..*/stage/; s/^file .*/file/; s/s1_S1_L001_(R[12])_001\.fastq\.gz/\1/' "$ON_DISK" | paste -sd, -)
+want="flush,file,file,file,file,folder stage,folder fastq,rename R1,rename R2,rename R2,rename R1,flush,folder fastq,folder stage,rename replaced,flush,folder stage,delete"
+if [ "$said" = "$want" ]; then pass "each file and folder is on the disk before the step that relies on it"
+else fail "what is on the disk, in this order: ${said}"; fi
+# The disk cannot write one of them: the step fails, and the older pair is back.
+for at in 1 2 3; do
+  fresh 0
+  : > "$ON_DISK"
+  if FLUSH_AT=$at PATH="${WORK}/bin:${PATH}" step 1 otherpair R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ] && step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ]; then
+    pass "flush ${at} fails: the step fails, and the older pair is back"
+  else power "flush ${at} fails"; fi
+done
+# The older files are back but maybe not on the disk: they keep their folder, and the next run ends the work.
+fresh 0
+: > "$ON_DISK"
+echo 0 > "$MV_COUNT"
+MV_AT=4 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename 4"
+: > "$ON_DISK"
+if FLUSH_AT=1 PATH="${WORK}/bin:${PATH}" step 1 none R1 && [ -n "$(leftovers)" ] && step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+  pass "the older pair that came back is not on the disk: the folder of the killed run stays until it is"
+else power "the older pair that came back is not on the disk"; fi
 # The user takes the new file away after the kill, or both are lost: there is nothing to take back, and the older pair comes.
 for lost in fastq both; do
   fresh 0

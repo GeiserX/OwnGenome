@@ -856,6 +856,8 @@ same_bytes() { [ -f "$1" ] && [ ! -L "$1" ] && has_sha256 "$1" "$2"; }
 # folder can come after every look at the name. This is one rename(2), which
 # never enters a folder (rust/crates/og-setup/src/lib.rs).
 take_name() { "$(og_bin)" setup take-name "$@"; }
+# flush PATH...: what is in these files, and the names in these folders, are on the disk when this returns.
+flush() { "$(og_bin)" setup flush "$@"; }
 
 # atomic_out FILE COMMAND [ARGS...]: run COMMAND with its standard output in a
 # new file beside FILE, and rename that to FILE only when COMMAND exits 0 and
