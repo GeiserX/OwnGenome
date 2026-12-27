@@ -36,6 +36,8 @@
 # read. The CRAM is looked at once more just before that. A checksum tool that
 # fails proves nothing, also when it prints the right sum. A restore ends well only
 # when the BAM and its index are, and one that fails leaves no BAM at its name.
+# An older CRAM is back, with its files, when a new archive fails or is stopped,
+# also after the new files got their names. After a kill the next run puts it back.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
@@ -437,6 +439,7 @@ done
 # It comes later still, when the step does its last checks. This stands for the programs that the step calls then. WHEN:
 #   rename  just before AT gives up its name, or a link of that name is deleted
 #   read    just after the whole of READ was read for its TIMES-th time: the second time of the BAM and of the CRAM is the last
+#   delete  just before the BAM that was set aside, and its index, are deleted
 #   stat    just before the sizes and times of the BAM that was set aside are asked for the TIMES-th time: the second is the last
 # HOW: a new file or link takes the place of AT, or the new bytes go into the file that is there, or it is cut to nothing, or
 # it goes, or a hidden file comes beside it, or the tool that read prints the right sum and fails, or a signal ends the step.
@@ -466,8 +469,12 @@ if [ "${0##*/}" = mktemp ]; then
   echo "$made"; exit
 fi
 rc=0 last=""
+# THEN: once it came, the step is killed when it has deleted that file
+if [ -n "${THEN:-}" ] && [ -e "${CASE_WORK}/came" ] && [ "${0##*/}:$*" = "rm:-f $THEN" ]; then
+  /bin/rm -f "$THEN"; kill -KILL "$(cat "${GENOME_DIR}/${WHO}/.run-all.lock/pid")"; exit
+fi
 case "${0##*/}:$WHEN:$*" in
-  "og:rename:setup take-name --new ${WAITS:-$AT} "* | "mv:rename:$AT "* | "rm:rename:-f $AT") comes ;;
+  "og:rename:setup take-name --new ${WAITS:-$AT} "* | "mv:rename:$AT "* | "rm:rename:-f $AT" | "rm:delete:-f "*".bam.old."*) comes ;;
   "stat:stat:-c "*".old."*)
     echo >> "${CASE_WORK}/reads"
     [ "$(wc -l < "${CASE_WORK}/reads")" -ne "$TIMES" ] || comes ;;
@@ -737,6 +744,197 @@ for file in cram cram.crai cram.checksum cram.flagstat; do for kind in folder li
   [ -s "${A}/sample1_sorted.bam" ] && [ -e "${A}/sample1_sorted.bam.bai" ] || fail "the BAM was deleted beside a ${kind} that took the name of ${file}"
   rm -f "${A}/sample1_sorted.cram"*
 done; done
+
+# An older CRAM is there, and the new attempt fails when files of the new one have their names already: the older one is back
+# with its files, byte for byte, and nothing of the attempt stays.
+older_there() {
+  local f
+  rm -rf "${A}/sample1_sorted.cram"*
+  for f in cram cram.crai cram.checksum cram.flagstat; do echo "older ${f}" > "${A}/sample1_sorted.${f}"; done
+}
+older_kept() {
+  local f
+  for f in cram cram.crai cram.checksum cram.flagstat; do
+    [ "$(cat "${A}/sample1_sorted.${f}" 2>&1)" = "older ${f}" ] || fail "${1}: the older ${f} is not back: $(ls "$A")"
+  done
+  [ -z "$(find "$A" -name '*.part.*' -o -name '*.older.*')" ] || fail "${1}: a file of the attempt was left: $(ls "$A")"
+  [ -s "${A}/sample1_sorted.bam" ] && [ -e "${A}/sample1_sorted.bam.bai" ] || fail "${1}: the BAM is gone"
+  rm -rf "${A}/previous"
+}
+for file in cram cram.crai cram.checksum; do for case in cut:archive mine:--delete-bam; do
+  KIND=${case%%:*} mode=${case#*:}
+  older_there
+  late "older${mode}" "$file" "$KIND" "$mode"
+  older_kept "older${mode}-${KIND}-${file}"
+done; done
+# The same when the CRAM is cut short at the last look of all.
+older_there
+last_check older-last 1 stat cut "${A}/sample1_sorted.cram"
+older_kept older-last
+# A kill at that look: nothing says yet that the new CRAM is the one that was checked, so the older one is back.
+again() { FAKE_QUICKCHECK_FAIL=cram run_expect 1 "$1" "${SCRIPTS}/34-cram-archive.sh" sample1; }
+older_there
+last_check older-look 137 stat KILL
+flock "${A}/sample1_sorted.lock" true
+mv "${SORTED}.old."*/* "$A/"; rmdir "${SORTED}.old."*
+again older-after-look
+older_kept older-look
+# The CRAM is cut short at that look, and a kill comes when the step has taken it away, before the older one is back.
+older_there
+THEN="${A}/sample1_sorted.cram" last_check older-late 137 stat cut "${A}/sample1_sorted.cram"
+flock "${A}/sample1_sorted.lock" true
+rm -f "${A}/"*.part.*
+again older-after-late
+older_kept older-late
+# A kill when the BAM is about to be deleted comes after the last look, and the BAM can be gone: the new CRAM stays, and
+# the older one goes.
+older_there
+last_check older-counts 137 delete KILL
+flock "${A}/sample1_sorted.lock" true
+rm -rf "${SORTED}.old."*; cp -p "${CASE_WORK}/old/"* "$A/"
+again older-after-counts
+if [ ! -s "${A}/sample1_sorted.cram" ] || grep -q older "${A}/sample1_sorted.cram"*; then fail "older-counts: the checked CRAM is gone: $(ls "$A")"; fi
+[ -z "$(find "$A" -name '*.older.*')" ] || fail "older-counts: the older files were left: $(ls "$A")"
+# The step is stopped while it deletes the BAM: the new CRAM is all that is left of its reads, so it stays. The next run, here
+# the restore, deletes the older one.
+older_there
+last_check older-deleted 143 delete TERM
+flock "${A}/sample1_sorted.lock" true
+[ ! -e "$SORTED" ] || fail "older-deleted: the BAM was not deleted"
+if [ ! -s "${A}/sample1_sorted.cram" ] || grep -q older "${A}/sample1_sorted.cram"{,.crai,.checksum}; then fail "older-deleted: the BAM is gone, and so is the CRAM made from it: $(ls "$A")"; fi
+run_expect 0 older-after-deleted "${SCRIPTS}/34-cram-archive.sh" sample1 --restore
+[ -z "$(find "$A" -name '*.older.*')" ] || fail "older-deleted: the older files were left: $(ls "$A")"
+rm -f "$SORTED"*; cp -p "${CASE_WORK}/old/"* "$A/"
+# The step is stopped, or killed, when a new file has just got its name. After a kill the next run puts the older ones
+# back before it does anything else, here a run that fails before it writes a CRAM of its own.
+mkdir "${CASE_WORK}/stopbin"
+cat > "${CASE_WORK}/stopbin/og" <<'STOP'
+#!/usr/bin/env bash
+rc=0
+"$REAL_OG" "$@" || rc=$?
+if [[ "$*" == "setup take-name "*".${FROM:-part}."*" $LATE" ]]; then
+  : > "${CASE_WORK}/came"; kill "-$KIND" "$(cat "${GENOME_DIR}/sample1/.run-all.lock/pid")"
+fi
+exit "$rc"
+STOP
+chmod +x "${CASE_WORK}/stopbin/og"
+# stopped CASE FILE SIGNAL: --delete-bam ends by SIGNAL when the new FILE has its name, or with FROM=older the older one
+stopped() {
+  local rc=137
+  [ "$3" = KILL ] || rc=143
+  rm -f "${CASE_WORK}/came"
+  LATE="${A}/sample1_sorted.$2" KIND=$3 OG="${CASE_WORK}/stopbin/og" run_expect "$rc" "$1" "${SCRIPTS}/34-cram-archive.sh" sample1 --delete-bam
+  [ -e "${CASE_WORK}/came" ] || fail "$1: $2 never got its name"
+  flock "${A}/sample1_sorted.lock" true   # what the step had started has ended
+}
+for file in cram.checksum cram.crai cram cram.flagstat; do
+  older_there
+  stopped "older-term-${file}" "$file" TERM
+  rm -f "${A}/"*.part.*   # the next run deletes these
+  older_kept "older-term-${file}"
+  older_there
+  stopped "older-kill-${file}" "$file" KILL
+  FAKE_QUICKCHECK_FAIL=cram run_expect 1 "older-after-kill-${file}" "${SCRIPTS}/34-cram-archive.sh" sample1
+  older_kept "older-after-kill-${file}"
+done
+# A restore after a kill takes no CRAM away and reads none that had no last check. It says where the older one is and what to
+# do, and that works without the BAM.
+mkdir "${CASE_WORK}/bam"
+all_of() { (cd "$A" && find . -type f ! -name '*.lock' -exec cksum {} + | sort -k 3); }
+restore_stops() {
+  local before
+  before=$(all_of)
+  run_expect 1 "$1" "${SCRIPTS}/34-cram-archive.sh" sample1 --restore
+  output_has "$1" "$2"
+  [ "$(all_of)" = "$before" ] || fail "$1: the restore changed a file: $(ls "$A")"
+}
+restored() {
+  run_expect 0 "$1" "${SCRIPTS}/34-cram-archive.sh" sample1 --restore
+  [ -s "$SORTED" ] || fail "$1: no BAM"
+  rm -f "$SORTED"*; mv "${CASE_WORK}/bam/"* "$A/"
+}
+killed_at() { older_there; stopped "$1" "$2" KILL; rm -f "${A}/"*.part.*; mv "$SORTED" "${SORTED}.bai" "${CASE_WORK}/bam/"; }
+KILLED='^ERROR: an archive of sample1 was killed before its last check had ended[.] The older CRAM is in .*/sample1_sorted[.]cram[.]older[.].*Nothing was changed'
+HINT='An archive that was killed left the older CRAM in .*/sample1_sorted[.]cram[.]older[.].*/[.]'
+killed_at older-hint cram.checksum
+restore_stops older-hint-restore "${HINT} First move sample1_sorted[.]cram and its .* keep them[.] Move the sample1_sorted[.][*] files of that folder"
+mkdir "${CASE_WORK}/new"; mv "${A}/sample1_sorted.cram.checksum" "${CASE_WORK}/new/"
+mv "${A}/sample1_sorted.cram.older."*/sample1_sorted.* "$A/"; rm -r "${A}/sample1_sorted.cram.older."* "${CASE_WORK}/new"
+rm "${A}/sample1_sorted.cram.checksum"   # these lines are no checksum of a CRAM
+restored older-hint-done
+# Killed when only the CRAM was in the folder: the index at its name is the older one too, so nothing is to be moved away.
+older_there
+rm "${A}/sample1_sorted.cram.checksum"
+mkdir "${A}/sample1_sorted.cram.older.aaaaaa"; mv "${A}/sample1_sorted.cram" "${A}/sample1_sorted.cram.older.aaaaaa/"
+mv "$SORTED" "${SORTED}.bai" "${CASE_WORK}/bam/"
+restore_stops older-first-restore "${HINT} Move the sample1_sorted[.][*] files of that folder"
+mv "${A}/sample1_sorted.cram.older.aaaaaa/"* "$A/"; rmdir "${A}/sample1_sorted.cram.older.aaaaaa"
+restored older-first-done
+# Killed when the BAM was gone: the new CRAM is all that is left of its reads. Without its index the restore stops, and
+# nothing tells the user to put the older one in its place.
+older_there
+last_check older-only 137 delete KILL
+flock "${A}/sample1_sorted.lock" true
+rm -rf "${SORTED}.old."* "${A}/sample1_sorted.cram.crai"
+restore_stops older-only-restore '^ERROR: File not found: .*/sample1_sorted[.]cram[.]crai'
+output_lacks older-only-restore 'older CRAM|older[.]'
+cp -p "${CASE_WORK}/old/"* "$A/"
+# The older CRAM is a link.
+older_there
+mv "${A}/sample1_sorted.cram" "${CASE_WORK}/away.cram"; ln -s "${CASE_WORK}/away.cram" "${A}/sample1_sorted.cram"
+stopped older-link cram.checksum KILL
+rm "${CASE_WORK}/away.cram" "${A}/"*.part.*; mv "$SORTED" "${SORTED}.bai" "${CASE_WORK}/bam/"
+rm -f "${A}/sample1_sorted.cram.older."*/{put,*.checksum,*.crai,*.flagstat}
+restore_stops older-link-restore "${HINT} Move the"
+mv "${CASE_WORK}/bam/"* "$A/"
+for file in cram cram.flagstat; do
+  killed_at "older-new-${file}" "$file"
+  restore_stops "older-new-${file}-restore" "$KILLED"
+  mv "${A}/sample1_sorted.cram.older."* "${CASE_WORK}/set-away"
+  restored "older-new-${file}-done"
+  rm -r "${CASE_WORK}/set-away"
+done
+# Another program's file keeps the folder there. It holds no CRAM any more, so it stops nothing.
+older_there
+run_expect 0 older-side-first "${SCRIPTS}/34-cram-archive.sh" sample1
+mkdir "${A}/sample1_sorted.cram.older.aaaaaa"; : > "${A}/sample1_sorted.cram.older.aaaaaa/.DS_Store"
+run_expect 0 older-side "${SCRIPTS}/34-cram-archive.sh" sample1
+[ -e "${A}/sample1_sorted.cram.older.aaaaaa/.DS_Store" ] || fail "older-side: the file of another program is gone"
+rm -r "${A}/sample1_sorted.cram.older.aaaaaa"
+# The CRAM and its index are flushed to the disk before the BAM gives up its name. One that cannot be flushed keeps the BAM.
+mkdir "${CASE_WORK}/syncbin"
+cat > "${CASE_WORK}/syncbin/sync" <<'SYNC'
+#!/usr/bin/env bash
+if [ -e "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam" ]; then echo "$*" >> "${CASE_WORK}/synced"; fi
+case "$*" in *.cram*) exit "$SYNC_RC" ;; esac
+SYNC
+chmod +x "${CASE_WORK}/syncbin/sync"
+older_there
+SYNC_RC=1 PATH="${CASE_WORK}/syncbin:${PATH}" run_expect 1 older-sync "${SCRIPTS}/34-cram-archive.sh" sample1 --delete-bam
+grep -qxF "${A}/sample1_sorted.cram ${A}/sample1_sorted.cram.crai" "${CASE_WORK}/synced" || fail "older-sync: the CRAM was not flushed"
+older_kept older-sync
+# The new files hold the same bytes as the older ones: a run that was killed takes none of them for its own.
+run_expect 0 older-same-first "${SCRIPTS}/34-cram-archive.sh" sample1
+for f in cram cram.crai cram.checksum cram.flagstat; do cp "${A}/sample1_sorted.${f}" "${CASE_WORK}/same.${f}"; done
+for file in cram.checksum cram again; do
+  if [ "$file" != again ]; then stopped "older-same-${file}" "$file" KILL
+  else   # the run that puts the older files back is killed too
+    stopped older-same-once cram KILL
+    FROM=older stopped older-same-twice cram.crai KILL
+  fi
+  FAKE_QUICKCHECK_FAIL=cram run_expect 1 "older-same-after-${file}" "${SCRIPTS}/34-cram-archive.sh" sample1
+  for f in cram cram.crai cram.checksum cram.flagstat; do
+    cmp "${A}/sample1_sorted.${f}" "${CASE_WORK}/same.${f}" || fail "older-same-${file}: the older ${f} is gone"
+  done
+done
+# When the attempt ends well, only the new files are there.
+older_there
+run_expect 0 older-replaced "${SCRIPTS}/34-cram-archive.sh" sample1
+for f in cram cram.crai cram.checksum cram.flagstat; do
+  cmp "${A}/sample1_sorted.${f}" "${CASE_WORK}/same.${f}" || fail "older-replaced: ${f} is not the new one"
+done
+[ -z "$(find "$A" -name '*.older.*')" ] || fail "older-replaced: the older files were left: $(ls "$A")"
+rm -f "${A}/sample1_sorted.cram"*
 
 run_expect 0 cram-keep "${SCRIPTS}/34-cram-archive.sh" sample1
 [ -s "${A}/sample1_sorted.cram" ] && [ -e "${A}/sample1_sorted.cram.crai" ] || fail "no checked CRAM"
