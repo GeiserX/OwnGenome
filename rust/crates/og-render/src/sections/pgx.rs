@@ -609,7 +609,14 @@ pub fn cyp2d6_weak_evidence(pd: &Section<'_>) -> Result<Option<String>, Malforme
         (filter.as_str(), &["", "PASS", "none", "N/A"][..]),
         (
             quality.as_str(),
-            &["", "ok", "N/A", "ok (defining ALT genotypes verified)"][..],
+            &[
+                "",
+                "ok",
+                "N/A",
+                // Step 32 with the ALT copies counted, and before it.
+                "ok (defining ALT copies verified)",
+                "ok (defining ALT genotypes verified)",
+            ][..],
         ),
     ]
     .into_iter()

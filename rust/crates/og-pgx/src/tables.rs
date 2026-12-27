@@ -99,6 +99,15 @@ pub fn read_pypgx(path: &str) -> Result<HashMap<String, PypgxCall>, PyErr> {
     read_pypgx_with_marker(path).map(|(calls, _)| calls)
 }
 
+/// How the diplotype of a gene starts when pypgx's summary gives no result
+/// for it that can be used: the reason follows, up to `)`. The comparison
+/// reads such a gene as unresolved.
+pub const PYPGX_NO_RESULT: &str = "not called (";
+
+/// The diplotype of a gene that pypgx's summary lists in rows that differ:
+/// no call.
+pub const PYPGX_ROWS_DIFFER: &str = "not called (the rows of the gene differ)";
+
 /// The same table, with the verified rs4244285-A dosage step 32 recorded
 /// for CYP2C19.
 ///
@@ -106,61 +115,138 @@ pub fn read_pypgx(path: &str) -> Result<HashMap<String, PypgxCall>, PyErr> {
 /// blank (or anything else) when step 32 verified none. `Defining_variants`
 /// is display text; it is read only for a saved summary that predates the
 /// `Core_dosage` column.
+///
+/// The header and the rows of a gene are read by the rules of
+/// `og_steps::pgx_rules`, the ones step 36 and the summary use, so the
+/// three readers give one answer for one table. A gene has no result
+/// (a diplotype that starts with [`PYPGX_NO_RESULT`], and no cell of any
+/// of its rows) when its rows differ in any column, whatever their order,
+/// when its row holds a diplotype beside another status than `called`, and
+/// when the header names a column twice. For CYP2C19 the review of its
+/// core marker is then needed and no dosage is verified, so a row that
+/// asks for the review is never dropped for another row.
 pub(crate) fn read_pypgx_with_marker(
     path: &str,
 ) -> Result<(HashMap<String, PypgxCall>, Option<usize>), PyErr> {
-    let (header, rows) = dict_rows(&read_text(path)?)?;
-    let structured = header
-        .as_ref()
-        .is_some_and(|h| h.iter().any(|name| name == "Core_dosage"));
+    use og_steps::pgx_rules::Columns;
+    use og_steps::pgx_rules::{GeneRows, pypgx_columns, pypgx_gene_rows, pypgx_uncalled_status};
+    let (_, rows) = dict_rows(&read_text(path)?)?;
+    let no_result = |gene: &str, why: &str| PypgxCall {
+        diplotype: format!("{PYPGX_NO_RESULT}{why})"),
+        phenotype: if gene == "CYP2C19" {
+            crate::report::CYP2C19_REVIEW.to_owned()
+        } else {
+            String::new()
+        },
+        cnv: String::new(),
+    };
     let mut out = HashMap::new();
     let mut core_dosage = None;
-    for r in &rows {
-        let gene = strip(cell(r, "Gene").unwrap_or(""), None);
-        if !gene.is_empty() {
-            let get = |k| strip(cell(r, k).unwrap_or(""), None);
-            let phenotype = get("Phenotype");
-            if gene == "CYP2C19" {
-                core_dosage = if structured {
-                    match get("Core_dosage") {
-                        "0" => Some(0),
-                        "1" => Some(1),
-                        "2" => Some(2),
-                        _ => None,
+    let columns = match pypgx_columns(&rows) {
+        Ok(columns) => columns,
+        Err(why) => {
+            // No cell can be read as a result. The genes the table names
+            // are the cells under every column the header calls `Gene`,
+            // wherever it stands: each of them has no result.
+            let why = format!("the summary {why}");
+            let names = rows.first().map_or(&[][..], |r| r.names());
+            for r in &rows {
+                for col in Columns::positions(names, "Gene") {
+                    let gene = pypgx_gene(r.cells().get(col).map_or("", String::as_str));
+                    if !gene.is_empty() {
+                        out.insert(gene.clone(), no_result(&gene, &why));
                     }
-                } else if phenotype == crate::report::CYP2C19_REVIEW {
-                    match get("Defining_variants") {
-                        "rs4244285-A observed (1 copy)" => Some(1),
-                        "rs4244285-A observed (2 copies)" => Some(2),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
+                }
             }
-            out.insert(
-                gene.to_owned(),
-                PypgxCall {
-                    diplotype: get("Diplotype").to_owned(),
-                    phenotype: phenotype.to_owned(),
-                    cnv: get("CNV_call").to_owned(),
-                },
-            );
+            return Ok((out, None));
         }
+    };
+    let structured = columns.has("Core_dosage");
+    for r in &rows {
+        // The gene under its one name ([`pypgx_gene`]): the rows of
+        // `cyp2c19` and `CYP2C19` are rows of one gene, and the result is
+        // filed under the name every reader of the map asks for.
+        let gene = pypgx_gene(columns.cell(r, "Gene"));
+        if gene.is_empty() || out.contains_key(&gene) {
+            continue;
+        }
+        let gene = gene.as_str();
+        let row = match pypgx_gene_rows(&columns, &rows, gene) {
+            GeneRows::One(row) => row,
+            _ => {
+                out.insert(
+                    gene.to_owned(),
+                    no_result(gene, "the rows of the gene differ"),
+                );
+                continue;
+            }
+        };
+        if let Some(status) = pypgx_uncalled_status(&columns, row) {
+            let why = if status.is_empty() {
+                "its row has a diplotype and no status".to_owned()
+            } else {
+                format!("its row has the status {status}")
+            };
+            out.insert(gene.to_owned(), no_result(gene, &why));
+            continue;
+        }
+        let get = |k| columns.cell(row, k);
+        let phenotype = get("Phenotype");
+        if gene == "CYP2C19" {
+            core_dosage = if structured {
+                match get("Core_dosage") {
+                    "0" => Some(0),
+                    "1" => Some(1),
+                    "2" => Some(2),
+                    _ => None,
+                }
+            } else if phenotype == crate::report::CYP2C19_REVIEW {
+                match get("Defining_variants") {
+                    "rs4244285-A observed (1 copy)" => Some(1),
+                    "rs4244285-A observed (2 copies)" => Some(2),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        }
+        out.insert(
+            gene.to_owned(),
+            PypgxCall {
+                diplotype: get("Diplotype").to_owned(),
+                phenotype: phenotype.to_owned(),
+                cnv: get("CNV_call").to_owned(),
+            },
+        );
     }
     Ok((out, core_dosage))
+}
+
+/// The name of a gene as the map of pypgx's calls files it: without the
+/// spaces around it and in upper case, as PharmCAT and step 32 write a
+/// gene. `cyp2c19` is CYP2C19: the map has one entry for the two.
+pub fn pypgx_gene(name: &str) -> String {
+    og_steps::pgx_rules::gene_name(name)
+}
+
+/// pypgx's call of `gene` in the map of [`read_pypgx`], whatever the case
+/// of `gene`.
+pub fn pypgx_call<'a>(calls: &'a HashMap<String, PypgxCall>, gene: &str) -> Option<&'a PypgxCall> {
+    calls.get(&pypgx_gene(gene))
 }
 
 /// A diplotype pypgx actually called. `Indeterminate` is no call, in any
 /// case and in any form: pypgx writes it for a gene it could not call,
 /// step 32 writes it for CYP2D6 when the depth check fails, and a
 /// diplotype with an Indeterminate allele (`*1/Indeterminate`) names no
-/// diplotype either. The rule is [`og_steps::pgx_rules::is_call`], the one
-/// summary.json counts with: two alleles, neither a no-call text of
-/// [`og_steps::pgx_rules::NO_CALL`], and one diplotype, not pypgx's
-/// `;`-joined list of possible ones.
-pub fn pypgx_called(diplotype: &str) -> bool {
-    og_steps::pgx_rules::is_call(diplotype)
+/// diplotype either. The rule is [`og_steps::pgx_rules::is_gene_call`],
+/// the one summary.json counts with: two alleles, neither a no-call text
+/// of [`og_steps::pgx_rules::NO_CALL`], and one diplotype, not pypgx's
+/// `;`-joined list of possible ones. A CYP2D6 diplotype must also be one
+/// of star alleles, as step 36 asks of it: `*4/*?` and `4/4` are no call
+/// of pypgx to compare PharmCAT's with.
+pub fn pypgx_called(gene: &str, diplotype: &str) -> bool {
+    og_steps::pgx_rules::is_gene_call(gene, diplotype)
 }
 
 // --- step 36 -------------------------------------------------------------
@@ -175,7 +261,19 @@ pub struct ConsensusRow {
     pub reason: String,
     /// `None` when the table has no Evidence column.
     pub evidence: Option<String>,
+    /// The row is not one step 36 writes: it is cut short (it has no cell
+    /// under a column of the header), it holds no result or another
+    /// outside-call value than `yes` or `no`, in a table that has the
+    /// column, it passes on a result that is no call of its gene
+    /// ([`og_steps::pgx_rules::is_passed_call`]), or the header names a
+    /// column twice. It says nothing of its
+    /// gene. A row with an empty reason is whole: its reader says that no
+    /// reason was given.
+    pub malformed: bool,
 }
+
+/// The columns of step 36's consensus table, in step 36's spelling.
+const CONSENSUS_COLUMNS: [&str; 5] = ["Gene", "Result", "Outside_call", "Reason", "Evidence"];
 
 /// The rows of step 36's consensus table that name a gene.
 pub fn read_consensus(path: &str) -> Result<Vec<ConsensusRow>, PyErr> {
@@ -183,19 +281,101 @@ pub fn read_consensus(path: &str) -> Result<Vec<ConsensusRow>, PyErr> {
 }
 
 /// Parses the consensus from a snapshot of the table's contents.
+///
+/// The header is read as `og_steps::pgx_rules::Columns` reads it (a name
+/// without the spaces around it, in any case), so `"Outside_call "` is the
+/// column. A quoted gene name is the gene: the table is read as CSV.
 pub fn parse_consensus(contents: &str) -> Result<Vec<ConsensusRow>, PyErr> {
+    use og_steps::pgx_rules::Columns;
     let (_, rows) = dict_rows(&universal_newlines(contents))?;
+    let columns = Columns::of(&rows, &CONSENSUS_COLUMNS);
+    let twice = columns.is_err();
+    let columns = columns.unwrap_or_default();
+    let gene_cols = Columns::positions(rows.first().map_or(&[][..], |r| r.names()), "Gene");
     Ok(rows
         .iter()
-        .filter(|r| !strip(cell(r, "Gene").unwrap_or(""), None).is_empty())
-        .map(|r| ConsensusRow {
-            gene: cell(r, "Gene").unwrap_or_default().to_owned(),
-            result: cell_or(r, "Result", ""),
-            passed: cell(r, "Outside_call") == Some("yes"),
-            reason: cell_or(r, "Reason", ""),
-            evidence: r.get("Evidence").map(|_| cell_or(r, "Evidence", "")),
+        .flat_map(|r| {
+            // The gene's name without the spaces around it, as every reader
+            // of the table groups its rows: a row of `CYP2D6 ` is a row of
+            // CYP2D6, and must not hide beside another one. Under a header
+            // that names a column twice no cell is read as a result. Such a
+            // row is a damaged row of every gene it names, under every
+            // column the header calls `Gene`, wherever each stands: with
+            // only the first one read, the order of two `Gene` columns
+            // chose the gene, and an empty first cell dropped the row.
+            let mut genes: Vec<&str> = Vec::new();
+            if twice {
+                for col in &gene_cols {
+                    let gene = strip(r.cells().get(*col).map_or("", String::as_str), None);
+                    if !gene.is_empty() && !genes.contains(&gene) {
+                        genes.push(gene);
+                    }
+                }
+            } else {
+                let gene = columns.cell(r, "Gene");
+                if !gene.is_empty() {
+                    genes.push(gene);
+                }
+            }
+            // The result, the reason and the evidence are read once, here,
+            // without the spaces around them: every reader compares them,
+            // stores them and looks at how a reason starts, and all must
+            // see one text. `yes` is exactly `yes`.
+            let raw = |key: &str| columns.get(r, key).flatten().unwrap_or("");
+            let trimmed = |key: &str| columns.cell(r, key).to_owned();
+            let outside = raw("Outside_call");
+            let result = trimmed("Result");
+            let blank = |key: &str| columns.has(key) && columns.cell(r, key).is_empty();
+            // A row that ends before a column of the header.
+            let short = CONSENSUS_COLUMNS
+                .iter()
+                .any(|key| columns.get(r, key) == Some(None));
+            let row = ConsensusRow {
+                gene: String::new(),
+                passed: outside == "yes",
+                reason: trimmed("Reason"),
+                evidence: columns.has("Evidence").then(|| trimmed("Evidence")),
+                malformed: twice
+                    || short
+                    || blank("Result")
+                    || (columns.has("Outside_call") && !matches!(outside, "yes" | "no")),
+                result,
+            };
+            genes
+                .into_iter()
+                .map(|gene| ConsensusRow {
+                    gene: gene.to_owned(),
+                    // A row that passes a call on names the call, a call
+                    // of its gene: `yes` with no result (also in a table
+                    // with no `Result` column), with a no-call text
+                    // (`indeterminate`, `.`, `N/A`) or with an allele
+                    // that is one (`*4/Indeterminate`) is no row step 36
+                    // writes, and confirms no call.
+                    malformed: row.malformed
+                        || (row.passed && !og_steps::pgx_rules::is_passed_call(gene, &row.result)),
+                    ..row.clone()
+                })
+                .collect::<Vec<_>>()
         })
         .collect())
+}
+
+/// The columns of step 36's table that the header of `contents` does not
+/// have, read as [`parse_consensus`] reads the header. A table with no row
+/// under its header has none of them: nothing in it can be read. None is
+/// reported for a table that cannot be parsed or names a column twice,
+/// which [`parse_consensus`] answers for.
+pub fn consensus_missing_columns(contents: &str) -> Vec<&'static str> {
+    let Ok((_, rows)) = dict_rows(&universal_newlines(contents)) else {
+        return Vec::new();
+    };
+    match og_steps::pgx_rules::Columns::of(&rows, &CONSENSUS_COLUMNS) {
+        Ok(columns) => CONSENSUS_COLUMNS
+            .into_iter()
+            .filter(|key| !columns.has(key))
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 // --- medications and inhibitors ------------------------------------------
@@ -679,6 +859,83 @@ mod tests {
         p.to_str().unwrap().to_owned()
     }
 
+    /// A row of `CYP2D6 ` is a row of CYP2D6: a name with spaces around it
+    /// must not make a second gene that hides beside the first.
+    #[test]
+    fn the_gene_of_a_consensus_row_is_read_without_the_spaces_around_it() {
+        let rows = parse_consensus(
+            "Gene\tResult\tOutside_call\tReason\tEvidence\n\
+             CYP2D6\t*4/*4\tyes\tagree\tpypgx, Cyrius\n\
+             CYP2D6 \tindeterminate\tno\tdisagree\tpypgx, Cyrius\n\
+             \u{20}HLA-B\u{20}\t*15:02/*07:02\tyes\tT1K\tT1K\n\
+             \u{20}\tx\tyes\tno gene\tnone\n",
+        )
+        .unwrap();
+        let genes: Vec<(&str, bool)> = rows.iter().map(|r| (r.gene.as_str(), r.passed)).collect();
+        assert_eq!(
+            genes,
+            [("CYP2D6", true), ("CYP2D6", false), ("HLA-B", true)]
+        );
+    }
+
+    /// A row of the consensus that step 36 did not write whole is marked:
+    /// one cut short, one with no result, one with another outside-call
+    /// value than `yes` or `no`, and every row under a header that names a
+    /// column twice. A whole row is not, also with an empty reason, with a
+    /// spaced or lower-case header, or with its gene in quotes.
+    #[test]
+    fn a_consensus_row_that_step_36_did_not_write_whole_is_marked() {
+        let head = "Gene\tResult\tOutside_call\tReason\tEvidence\n";
+        let marked = |table: &str| -> Vec<(String, bool)> {
+            parse_consensus(table)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.gene, r.malformed))
+                .collect()
+        };
+        let one = |table: String| marked(&table);
+        let whole = [("HLA-B".to_owned(), false)];
+        let damaged = [("HLA-B".to_owned(), true)];
+        for row in [
+            "HLA-B\tindeterminate\tno\tT1K and OptiType disagree at two fields\tT1K\n",
+            "HLA-B\tindeterminate\tno\t\t\n",
+            "\"HLA-B\"\tindeterminate\tno\tT1K and OptiType disagree at two fields\tT1K\n",
+        ] {
+            assert_eq!(one(format!("{head}{row}")), whole, "{row:?}");
+        }
+        for row in [
+            "HLA-B\tindeterminate\tno\n",
+            "HLA-B\tindeterminate\n",
+            "HLA-B\tindeterminate\tno\tT1K and OptiType disagree at two fields\n",
+            "HLA-B\t\tno\tT1K and OptiType disagree at two fields\tT1K\n",
+            "HLA-B\tindeterminate\tNo\tT1K and OptiType disagree at two fields\tT1K\n",
+            "HLA-B\tindeterminate\t\tT1K and OptiType disagree at two fields\tT1K\n",
+        ] {
+            assert_eq!(one(format!("{head}{row}")), damaged, "{row:?}");
+        }
+        let row = "HLA-B\t*07:02/*08:01\tyes\tT1K (step 08)\tT1K\n";
+        let spelled = "gene \tRESULT\t outside_call\tReason\tEvidence\n";
+        let rows = parse_consensus(&format!("{spelled}{row}")).unwrap();
+        assert!(rows[0].passed && !rows[0].malformed, "{rows:?}");
+        assert_eq!(rows[0].result, "*07:02/*08:01");
+        let twice = "Gene\tResult\tOutside_call\tOutside_call\tReason\n";
+        assert_eq!(
+            one(format!(
+                "{twice}HLA-B\t*07:02/*08:01\tno\tyes\tT1K (step 08)\n"
+            )),
+            damaged
+        );
+        // A table from before the Evidence column is whole without it.
+        let earlier = "Gene\tResult\tOutside_call\tReason\n";
+        assert_eq!(
+            one(format!(
+                "{earlier}HLA-B\t*07:02/*08:01\tyes\tT1K (step 08)\n"
+            )),
+            whole
+        );
+        assert!(consensus_missing_columns(&format!("{earlier}{row}")) == ["Evidence"]);
+    }
+
     #[test]
     fn medication_lines_name_every_drug() {
         let p = tmp(
@@ -776,7 +1033,7 @@ mod tests {
     #[test]
     fn indeterminate_is_no_pypgx_call() {
         for d in ["*1/*4", " *1/*1 ", "Reference/rs9923231"] {
-            assert!(pypgx_called(d), "{d}");
+            assert!(pypgx_called("CYP2C19", d), "{d}");
         }
         for d in [
             "",
@@ -798,7 +1055,87 @@ mod tests {
             "*1/.",
             "*1/*2;*1/*3",
         ] {
-            assert!(!pypgx_called(d), "{d}");
+            assert!(!pypgx_called("CYP2C19", d), "{d}");
+        }
+    }
+
+    /// Step 32 writes one row for a gene. Rows of a gene that differ are no
+    /// result, whatever their order: the last one must not stand for the
+    /// gene. For CYP2C19 the review of its core marker is then needed and
+    /// no dosage is verified, so a row that asks for the review is never
+    /// dropped for a called row after it.
+    #[test]
+    fn rows_of_a_gene_that_differ_are_no_call_and_keep_the_cyp2c19_review() {
+        const REVIEW: &str = crate::report::CYP2C19_REVIEW;
+        let head = "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\n";
+        let review =
+            format!("CYP2C19\tIndeterminate\t{REVIEW}\trs4244285-A needs verification\t1\n");
+        let called = "CYP2C19\t*2/*2\tPoor Metabolizer\t\t\n".to_owned();
+        let dosed = "CYP2C19\t*2/*2\tPoor Metabolizer\t\t2\n".to_owned();
+        let normal = "CYP2C19\t*1/*1\tNormal Metabolizer\t\t0\n".to_owned();
+        let spaced = "CYP2C19 \t *2/*2\tPoor Metabolizer \t\t 2\n".to_owned();
+        let read = |name: &str, rows: &[&String]| {
+            let rows: String = rows.iter().map(|r| r.as_str()).collect();
+            read_pypgx_with_marker(&tmp(name, &format!("{head}{rows}"))).unwrap()
+        };
+        for (i, rows) in [
+            [&review, &called],
+            [&called, &review],
+            [&review, &dosed],
+            [&dosed, &review],
+            [&called, &dosed],
+            [&dosed, &called],
+            [&normal, &dosed],
+            [&dosed, &normal],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (calls, dosage) = read(&format!("differ-{i}.tsv"), rows);
+            assert_eq!(dosage, None, "{i}");
+            let c = &calls["CYP2C19"];
+            assert_eq!(
+                (c.diplotype.as_str(), c.phenotype.as_str(), c.cnv.as_str()),
+                (PYPGX_ROWS_DIFFER, REVIEW, ""),
+                "{i}"
+            );
+            assert!(!pypgx_called("CYP2C19", &c.diplotype), "{i}");
+        }
+        // A third row that repeats the first does not undo the difference.
+        let (calls, dosage) = read("differ-three.tsv", &[&dosed, &review, &dosed]);
+        assert_eq!(dosage, None);
+        assert_eq!(calls["CYP2C19"].phenotype, REVIEW);
+        // Another gene has no review to keep: no call, and CYP2C19's own
+        // row keeps its dosage.
+        let d6 = "CYP2D6\t*1/*1\tNormal Metabolizer\t\t\n".to_owned();
+        let d6_other = "CYP2D6\t*4/*4\tPoor Metabolizer\t\t\n".to_owned();
+        for (i, rows) in [[&d6, &dosed, &d6_other], [&d6_other, &dosed, &d6]]
+            .iter()
+            .enumerate()
+        {
+            let (calls, dosage) = read(&format!("differ-other-{i}.tsv"), rows);
+            assert_eq!(dosage, Some(2), "{i}");
+            let c = &calls["CYP2D6"];
+            assert_eq!(
+                (c.diplotype.as_str(), c.phenotype.as_str()),
+                (PYPGX_ROWS_DIFFER, ""),
+                "{i}"
+            );
+            assert_eq!(calls["CYP2C19"].diplotype, "*2/*2", "{i}");
+        }
+        // The control: one row, and rows that say the same.
+        for (i, rows) in [vec![&dosed], vec![&dosed, &dosed], vec![&dosed, &spaced]]
+            .iter()
+            .enumerate()
+        {
+            let (calls, dosage) = read(&format!("same-{i}.tsv"), rows);
+            assert_eq!(dosage, Some(2), "{i}");
+            let c = &calls["CYP2C19"];
+            assert_eq!(
+                (c.diplotype.as_str(), c.phenotype.as_str()),
+                ("*2/*2", "Poor Metabolizer"),
+                "{i}"
+            );
         }
     }
 

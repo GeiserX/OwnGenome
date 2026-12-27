@@ -7,6 +7,7 @@ const EXAMPLE: &str = r#"{
     "pharmcatVersion": "synthetic",
     "genes": {
         "CYP2D6": {
+            "callSource": "MATCHER",
             "sourceDiplotypes": [{
                 "label": "*1/*3",
                 "allele1": {"name": "*1"},

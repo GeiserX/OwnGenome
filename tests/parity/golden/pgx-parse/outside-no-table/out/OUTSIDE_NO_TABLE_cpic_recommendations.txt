@@ -24,10 +24,10 @@ Calls From Other Tools (outside calls, step 36):
 
   Could not read the consensus table (FileNotFoundError: [Errno 2] No such file or directory: 'absent.tsv').
   Run step 36 again, then steps 07 and 27.
-  WARNING: PharmCAT's report has the outside call CYP2D6 *1/*4, which the consensus does not pass on: the report is older than step 36's last run.
-           Rerun step 07, then this step. No drug guidance is given for CYP2D6 here. Drugs affected by CYP2D6: codeine.
-  WARNING: PharmCAT's report has the outside call HLA-B *57:01/*08:01, which the consensus does not pass on: the report is older than step 36's last run.
-           Rerun step 07, then this step. No drug guidance is given for HLA-B here. Drugs affected by HLA-B: abacavir.
+  WARNING: PharmCAT's report has the outside call CYP2D6 *1/*4, which cannot be verified: step 36's consensus table was not read.
+           Run step 36, then step 07, then this step. No drug guidance is given for CYP2D6 here. Drugs affected by CYP2D6: codeine.
+  WARNING: PharmCAT's report has the outside call HLA-B *57:01/*08:01, which cannot be verified: step 36's consensus table was not read.
+           Run step 36, then step 07, then this step. No drug guidance is given for HLA-B here. Drugs affected by HLA-B: abacavir.
 
 Uncallable Genes:
 ------------------------------------------------------------------------

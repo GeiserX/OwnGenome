@@ -2342,6 +2342,11 @@ fn site_numbers(v: &str) -> Option<(f64, f64)> {
 /// og cn call on a CYP21A2 genome; `mapq0` is the share of every segment's
 /// depth from MAPQ 0 reads (0.1 as HG002's reads give over the two targets).
 fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
+    cyp_call_with(&catalog_path(), bed, pileup, mapq0)
+}
+
+/// [`cyp_call`] with another catalog than the repository's.
+fn cyp_call_with(catalog: &str, bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let w = Scratch::new(&format!(
         "cyp-{}",
@@ -2366,7 +2371,7 @@ fn cyp_call(bed: &str, pileup: &str, mapq0: f64) -> Cyp {
     let (_, out, _) = og_cn(&[
         "call",
         "--catalog",
-        &catalog_path(),
+        catalog,
         "--locus",
         "CYP21A2",
         "--bedcov",
@@ -2428,7 +2433,12 @@ fn the_committed_cyp21a2_fixtures_are_the_generators_and_call_right() {
         (b.v("status"), b.copies(), b.total(), b.v("finding")),
         (Some("called"), Some(2), Some(4), Some("none"))
     );
-    assert_eq!(b.v("reading").unwrap_or_default(), r.reading_word("none"));
+    assert_eq!(
+        b.v("reading").unwrap_or_default(),
+        r.reading_word("none")
+            .replace("{n_sites}", "six sites")
+            .replace("{unread}", "")
+    );
     let b = &got["deletion"];
     assert_eq!(
         (b.v("status"), b.copies(), b.total(), b.v("finding")),
@@ -2679,4 +2689,431 @@ fn a_v281l_conversion_reads_as_a_non_classic_allele() {
     let classic = cyp_call(&bed, &pile, 0.1);
     let reading = classic.v("reading").unwrap_or_default();
     assert!(!reading.contains("non-classic"), "{reading}");
+}
+
+/// A CYP21A2 pileup with the named sites cut to one read each, so the screen
+/// cannot read them.
+fn cyp_thin(r: &Locus, pileup: &str, sites: &[&str]) -> String {
+    let cut: Vec<String> = r
+        .psv
+        .iter()
+        .filter(|p| sites.contains(&p.name.as_str()))
+        .flat_map(|p| [(p.gene_pos + 1).to_string(), (p.pseudo_pos + 1).to_string()])
+        .collect();
+    pileup
+        .lines()
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            if cut.iter().any(|p| p == c[1]) {
+                format!("{}\t{}\tN\t1\tC\tI\n", c[0], c[1])
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect()
+}
+
+/// A reading with no place for the sites that were not read still names
+/// them: a finding's reading, and the reading of a catalog whose words hold
+/// a fixed count. Such a catalog's "six sites read" is never said of fewer
+/// sites: the count of the sites read takes its place.
+#[test]
+fn a_cyp21a2_reading_names_the_sites_not_read_whatever_its_words() {
+    let r = cyp_row();
+    let w = Scratch::new("cyp-fixed-words");
+    let fixed = w.put(
+        "cn_loci.tsv",
+        &read(&catalog_path())
+            .replace("{n_sites}", "six sites")
+            .replace("{unread}", ""),
+    );
+    let note = " (PSV_In2G and PSV_I172N of the six sites had too few reads and were not read)";
+    let cut = ["PSV_In2G", "PSV_I172N"];
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[]);
+    // The control: every site read, the fixed words stand as they are.
+    let whole = cyp_call_with(&fixed, &bed, &pile, 0.1);
+    let reading = whole.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("at the six sites read; short reads see"),
+        "{reading}"
+    );
+    assert!(!reading.contains("not read"), "{reading}");
+    let thin = cyp_call_with(&fixed, &bed, &cyp_thin(&r, &pile, &cut), 0.1);
+    let reading = thin.v("reading").unwrap_or_default();
+    assert_eq!(thin.v("finding"), Some("none"));
+    assert!(
+        reading.contains(&format!("at the four sites read{note}; short reads see")),
+        "{reading}"
+    );
+    assert!(!reading.contains("six sites read"), "{reading}");
+    // One site read of the six.
+    let most = [
+        "PSV_In2G",
+        "PSV_I172N",
+        "PSV_V237E",
+        "PSV_V281L",
+        "PSV_Q318X",
+    ];
+    let one = cyp_call_with(&fixed, &bed, &cyp_thin(&r, &pile, &most), 0.1);
+    assert_eq!(one.v("status"), Some("called"));
+    let reading = one.v("reading").unwrap_or_default();
+    assert!(reading.contains("at the one site read ("), "{reading}");
+    assert!(!reading.contains("six sites read"), "{reading}");
+    // A conversion at a site that was read, with two sites not read.
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_V281L", 1.0)]);
+    let b = cyp_call(&bed, &cyp_thin(&r, &pile, &cut), 0.1);
+    let reading = b.v("reading").unwrap_or_default();
+    assert_eq!(b.v("finding"), Some("conversion"));
+    assert!(reading.ends_with(note), "{reading}");
+}
+
+/// The reading of a screen that found nothing says how many sites it read
+/// and names the ones it could not read. A screen of one site never says it
+/// read six.
+#[test]
+fn the_cyp21a2_reading_counts_the_sites_that_were_read() {
+    let r = cyp_row();
+    let words = [
+        "six sites",
+        "five sites",
+        "four sites",
+        "three sites",
+        "two sites",
+        "one site",
+    ];
+    for (total, finding) in [(4.0, "none"), (3.0, "pseudogene_deletion")] {
+        let (bed, pile) = cyp_fixture(&r, total, &[]);
+        for unread in 0..CYP_SITES.len() {
+            let cut = &CYP_SITES[..unread];
+            let b = cyp_call(&bed, &cyp_thin(&r, &pile, cut), 0.1);
+            assert_eq!(
+                (b.v("status"), b.v("finding"), b.copies()),
+                (Some("called"), Some(finding), Some(2)),
+                "{unread} sites not read, module total {total}"
+            );
+            let reading = b.v("reading").unwrap_or_default();
+            assert!(!reading.contains('{'), "{reading}");
+            let named = match cut {
+                [] => String::new(),
+                [one] => format!(" ({one} of the six sites had too few reads and was not read)"),
+                [most @ .., last] => format!(
+                    " ({} and {last} of the six sites had too few reads and were not read)",
+                    most.join(", ")
+                ),
+            };
+            let want = if finding == "none" {
+                format!("at the {} read{named}; short reads see", words[unread])
+            } else {
+                format!("CYP21A2 kept at every site read{named}: most often")
+            };
+            assert!(
+                reading.contains(&want),
+                "{unread} sites not read, module total {total}: want {want:?} in {reading:?}"
+            );
+            if unread > 0 {
+                assert!(!reading.contains("six sites read"), "{reading}");
+            }
+        }
+    }
+    // Every site read: the words are the ones the catalog had before.
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[]);
+    let reading = cyp_call(&bed, &pile, 0.1)
+        .v("reading")
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        reading.starts_with(
+            "no sign of the 30 kb chimeric deletion or of a pseudogene conversion at the six sites read; short reads"
+        ),
+        "{reading}"
+    );
+}
+
+/// With the gene's share of the reads the same at every site, whatever that
+/// share is, a called screen never gives fewer than two CYP21A2 copies
+/// beside a finding that says the gene is whole. A share that puts the
+/// copies between one and two is not assessed.
+#[test]
+fn a_cyp21a2_screen_never_gives_one_copy_and_no_finding() {
+    let r = cyp_row();
+    for total in [4.0_f64, 3.0] {
+        let reads = (15.0 * total) as usize;
+        for k in 0..=reads {
+            let all: Vec<(&str, f64)> = CYP_SITES.iter().map(|n| (*n, k as f64 / 15.0)).collect();
+            let (bed, pile) = cyp_fixture(&r, total, &all);
+            let b = cyp_call(&bed, &pile, 0.1);
+            let whole = matches!(b.v("finding"), Some("none" | "pseudogene_deletion"));
+            if b.v("status") == Some("called") {
+                assert!(
+                    !whole || b.copies() >= Some(2),
+                    "{k} of {reads} reads, module total {total}: {:?} copies with finding {:?}",
+                    b.copies(),
+                    b.v("finding")
+                );
+            } else {
+                assert_eq!(
+                    (b.copies(), b.v("finding"), b.v("reading")),
+                    (None, None, None),
+                    "{k} of {reads} reads, module total {total}"
+                );
+            }
+        }
+    }
+    // 22 of 60 reads carry the gene's base at every site: 1.47 copies, which
+    // rounds to 1 and is not low enough to count as a changed copy.
+    let all: Vec<(&str, f64)> = CYP_SITES.iter().map(|n| (*n, 22.0 / 15.0)).collect();
+    for total in [4.0, 3.0] {
+        let (bed, pile) = cyp_fixture(&r, total, &all);
+        let b = cyp_call(&bed, &pile, 0.1);
+        assert_eq!(
+            (b.v("status"), b.copies(), b.v("finding"), b.v("reason")),
+            (Some("not assessed"), None, None, Some("between_counts")),
+            "module total {total}: {b:?}"
+        );
+        let message = b.v("message").unwrap_or_default();
+        assert!(
+            message.contains("CYP21A2 copies, between 1 and 2"),
+            "{message}"
+        );
+        // The sites keep their own numbers for the reader.
+        assert_eq!(b.sites.len(), CYP_SITES.len(), "{b:?}");
+    }
+    // The controls on each side of the gap are still called.
+    for (k, copies, finding) in [(20.0, 1, "conversion"), (23.0, 2, "none")] {
+        let all: Vec<(&str, f64)> = CYP_SITES.iter().map(|n| (*n, k / 15.0)).collect();
+        let (bed, pile) = cyp_fixture(&r, 4.0, &all);
+        let b = cyp_call(&bed, &pile, 0.1);
+        assert_eq!(
+            (b.v("status"), b.copies(), b.v("finding")),
+            (Some("called"), Some(copies), Some(finding)),
+            "{k} of 60 reads: {b:?}"
+        );
+    }
+}
+
+/// A BAM of part of the genome that holds a locus's flanks and not its
+/// genes has no read over the genes. With the windows given, `og cn call`
+/// leaves such a locus not assessed; a zero inside the windows stays a call.
+#[test]
+fn og_cn_call_leaves_a_locus_outside_the_footprint_not_assessed() {
+    let (c, w) = (cat(), Scratch::new("call-footprint"));
+    let cp = catalog_path();
+    let hrow = &c.loci["HBA"];
+    let m = means(&[
+        ("flank_left", 30.0),
+        ("HBA2", 0.0),
+        ("HBA1", 0.0),
+        ("flank_right", 30.0),
+    ]);
+    let (a, tab) = (w.path("a.tsv"), w.path("t.tsv"));
+    bedcov(&a, hrow, &m, true);
+    let run = |footprint: Option<&str>| -> Vec<(String, String)> {
+        let _ = std::fs::remove_file(&tab);
+        let mut args = vec![
+            "call",
+            "--catalog",
+            &cp,
+            "--locus",
+            "HBA",
+            "--bedcov",
+            &a,
+            "--bedcov-mapq1",
+            &a,
+            "--table",
+            &tab,
+        ];
+        if let Some(f) = footprint {
+            args.extend_from_slice(&["--footprint", f]);
+        }
+        let (rc, _, err) = og_cn(&args);
+        assert_eq!(rc, 0, "{err}");
+        table(&tab)
+    };
+    let bed = |chrom: &str, spans: &[(i64, i64)]| -> String {
+        spans
+            .iter()
+            .map(|(s, e)| format!("{chrom}\t{s}\t{e}\n"))
+            .collect()
+    };
+    let flanks: Vec<(i64, i64)> = hrow.controls.iter().map(|s| (s.start, s.end)).collect();
+    let genes: Vec<(i64, i64)> = hrow.targets.iter().map(|s| (s.start, s.end)).collect();
+    let whole: Vec<(i64, i64)> = flanks.iter().chain(&genes).copied().collect();
+    let mut short = whole.clone();
+    short.last_mut().unwrap().1 -= 1;
+    // Control: without the windows, and with windows over the whole locus,
+    // no read over the genes is a call of no gene.
+    let full = w.put("full.bed", &bed(&hrow.chrom, &whole));
+    for fp in [None, Some(full.as_str())] {
+        let t = run(fp);
+        assert_eq!(
+            (get(&t, "status"), get(&t, "alpha_globin_genes")),
+            ("called", "0"),
+            "{fp:?}: {t:?}"
+        );
+    }
+    let only_flanks = w.put("flanks.bed", &bed(&hrow.chrom, &flanks));
+    let one_base_short = w.put("short.bed", &bed(&hrow.chrom, &short));
+    for fp in [&only_flanks, &one_base_short] {
+        let t = run(Some(fp));
+        assert_eq!(
+            (
+                get(&t, "status"),
+                get(&t, "alpha_globin_genes"),
+                get(&t, "estimate")
+            ),
+            ("not assessed", ".", "."),
+            "{fp}: {t:?}"
+        );
+        let message = get(&t, "message");
+        assert!(
+            message.starts_with("not assessed: outside_footprint") && !message.contains("Hb Bart"),
+            "{fp}: {message}"
+        );
+    }
+    // The CYP21A2 screen takes the same windows.
+    let r = cyp_row();
+    let (cov, pile) = cyp_fixture(&r, 3.0, &[]);
+    let (b, p) = (w.put("cyp.tsv", &cov), w.put("cyp.pileup", &pile));
+    // A tenth of the depth from reads of mapping quality 0, as in `cyp_call`.
+    let q = w.put(
+        "cyp.q.tsv",
+        &cov.lines()
+            .map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                format!(
+                    "{}\t{:?}\n",
+                    c[..4].join("\t"),
+                    c[4].parse::<f64>().unwrap() * 0.9
+                )
+            })
+            .collect::<String>(),
+    );
+    let spans = |skip: &str| -> Vec<(i64, i64)> {
+        r.targets
+            .iter()
+            .chain(&r.controls)
+            .filter(|s| s.name != skip)
+            .map(|s| (s.start, s.end))
+            .collect()
+    };
+    for (skip, want) in [
+        ("", ("called", "2", "pseudogene_deletion", ".")),
+        (
+            "CYP21A1P_BODY",
+            ("not assessed", ".", ".", "outside_footprint"),
+        ),
+    ] {
+        let fp = w.put("cyp.bed", &bed(&r.chrom, &spans(skip)));
+        let _ = std::fs::remove_file(&tab);
+        let (rc, _, err) = og_cn(&[
+            "call",
+            "--catalog",
+            &cp,
+            "--locus",
+            "CYP21A2",
+            "--bedcov",
+            &b,
+            "--bedcov-mapq1",
+            &q,
+            "--pileup",
+            &p,
+            "--footprint",
+            &fp,
+            "--table",
+            &tab,
+        ]);
+        assert_eq!(rc, 0, "{err}");
+        let t = table(&tab);
+        assert_eq!(
+            (
+                get(&t, "status"),
+                get(&t, "cyp21a2_copies"),
+                get(&t, "finding"),
+                get(&t, "reason")
+            ),
+            want,
+            "without {skip:?}: {t:?}"
+        );
+    }
+    // Windows that cannot be read are refused, never taken as "no windows".
+    let bad = w.put("bad.bed", "chr16\tx\t10\n");
+    let (rc, _, err) = og_cn(&[
+        "call",
+        "--catalog",
+        &cp,
+        "--locus",
+        "HBA",
+        "--bedcov",
+        &a,
+        "--bedcov-mapq1",
+        &a,
+        "--footprint",
+        &bad,
+        "--table",
+        &tab,
+    ]);
+    assert!(rc != 0 && err.contains("bad.bed"), "{rc} {err}");
+}
+
+/// The windows are asked before the depths. A flank outside them has no
+/// read, and without them that stops the row as a broken control: with them
+/// the row is outside the footprint, which is what is true of it.
+#[test]
+fn og_cn_call_reads_the_footprint_before_a_control_with_no_read() {
+    let (c, w) = (cat(), Scratch::new("call-footprint-first"));
+    let cp = catalog_path();
+    let hrow = &c.loci["HBA"];
+    let m = means(&[
+        ("flank_left", 30.0),
+        ("HBA2", 30.0),
+        ("HBA1", 30.0),
+        ("flank_right", 0.0),
+    ]);
+    let (a, tab) = (w.path("a.tsv"), w.path("t.tsv"));
+    bedcov(&a, hrow, &m, true);
+    let run = |footprint: Option<&str>| {
+        let _ = std::fs::remove_file(&tab);
+        let mut args = vec![
+            "call",
+            "--catalog",
+            &cp,
+            "--locus",
+            "HBA",
+            "--bedcov",
+            &a,
+            "--bedcov-mapq1",
+            &a,
+            "--table",
+            &tab,
+        ];
+        if let Some(f) = footprint {
+            args.extend_from_slice(&["--footprint", f]);
+        }
+        og_cn(&args)
+    };
+    let bed = |skip: &str| -> String {
+        hrow.targets
+            .iter()
+            .chain(&hrow.controls)
+            .filter(|s| s.name != skip)
+            .map(|s| format!("{}\t{}\t{}\n", hrow.chrom, s.start, s.end))
+            .collect()
+    };
+    // Control: with no windows, and with windows over the whole row, the
+    // flank with no read is a broken control.
+    let whole = w.put("whole.bed", &bed(""));
+    for fp in [None, Some(whole.as_str())] {
+        let (rc, _, err) = run(fp);
+        assert_eq!(rc, 3, "{fp:?}: {err}");
+        assert!(err.contains("BROKEN_CONTROL"), "{fp:?}: {err}");
+    }
+    let without = w.put("without.bed", &bed("flank_right"));
+    let (rc, _, err) = run(Some(&without));
+    assert_eq!(rc, 0, "{err}");
+    let t = table(&tab);
+    assert_eq!(get(&t, "status"), "not assessed", "{t:?}");
+    assert!(
+        get(&t, "message").starts_with("not assessed: outside_footprint"),
+        "{t:?}"
+    );
 }

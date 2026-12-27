@@ -57,7 +57,7 @@ pub const HLA_GENES: [&str; 2] = ["HLA-A", "HLA-B"];
 /// The class I genes OptiType types.
 pub const OPTITYPE_GENES: [&str; 3] = ["HLA-A", "HLA-B", "HLA-C"];
 /// Diplotype texts that are no call, compared lower-cased.
-pub const NO_CALL: [&str; 9] = [
+pub const NO_CALL: [&str; 20] = [
     "",
     "none",
     "n/a",
@@ -67,9 +67,38 @@ pub const NO_CALL: [&str; 9] = [
     "not called",
     "unknown",
     ".",
+    "?",
+    "no_call",
+    "no call",
+    "uncalled",
+    "missing",
+    "undetermined",
+    "no result",
+    "not evaluated",
+    "not determined",
+    "not available",
+    "null",
 ];
-/// The pypgx summary checked each CYP2D6 defining ALT in the sample's GT.
-pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
+
+/// Whether `text` says that there is no call: one of [`NO_CALL`], in any
+/// case, without the spaces around it, and with `_`, `-` and runs of
+/// spaces read as one space (`No_Call`, `not-called`, `No  Result`).
+/// Every reader of a call or of an allele asks this one rule, so a
+/// spelling that one of them takes for no call is no call in all of them.
+pub fn no_call_text(text: &str) -> bool {
+    let words = pycompat::text::lower(strip(text)).replace(['_', '-'], " ");
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    NO_CALL.contains(&words.as_str())
+}
+/// The pypgx summary checked that the sample's GT carries each CYP2D6
+/// defining ALT on as many copies as a plain two-copy call needs. This is
+/// the proof a one-caller CYP2D6 result rests on.
+pub const CYP2D6_GT_DOSAGE_OK: &str = "ok (defining ALT copies verified)";
+/// What step 32 wrote before it counted the copies: each defining ALT was
+/// in the sample's GT, on any number of copies, for any kind of call. It
+/// still reads as a quality with nothing weak in it, and it is no proof: a
+/// run that has it is from before the copies were counted.
+pub const CYP2D6_GT_PRESENT: &str = "ok (defining ALT genotypes verified)";
 /// The reason a lone CYP2D6 caller is not passed on.
 pub(crate) const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
@@ -156,9 +185,9 @@ pub(crate) fn strip(s: &str) -> &str {
     pycompat::text::strip(s, None)
 }
 
-/// `d.lower() in NO_CALL`.
+/// [`no_call_text`].
 fn no_call(d: &str) -> bool {
-    NO_CALL.contains(&pycompat::text::lower(d).as_str())
+    no_call_text(d)
 }
 
 // --- HLA --------------------------------------------------------------------
@@ -180,6 +209,116 @@ fn suffix(name: &str) -> Option<char> {
     let last = rev.next()?;
     let before = rev.next()?;
     ("NLSCAQ".contains(last) && before.is_ascii_digit()).then_some(last)
+}
+
+/// One HLA allele name, read strictly: the locus (`B`, `DQB1`; `HLA-` in
+/// front of it is optional), `*`, one to four fields of two to four ASCII
+/// digits joined by `:`, and at most one expression suffix right after the
+/// last field (`B*57`, `HLA-B*57:01`, `DQB1*02:01:01`, `B*57:01:01N`).
+/// `B*?`, `B*57:xx`, `B*57:1`, `B*57:01:` and `B*57:01N:01` are none.
+///
+/// Step 36, the summary and the export all read an allele through this
+/// one parser, and they read every candidate of T1K's field
+/// ([`hla_slot`]) before one of them is cut short or chosen. A text one
+/// of them refuses is so an allele name in none of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HlaName {
+    /// The locus without `HLA-`.
+    pub locus: String,
+    /// The numeric fields, as written.
+    pub fields: Vec<String>,
+    /// The expression suffix, one of `N`, `L`, `S`, `C`, `A`, `Q`.
+    pub suffix: Option<char>,
+}
+
+impl HlaName {
+    pub fn parse(name: &str) -> Option<HlaName> {
+        let (locus, rest) = bare_hla_name(name).split_once('*')?;
+        let symbol = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+        if locus.is_empty() || !locus.bytes().all(symbol) {
+            return None;
+        }
+        let (rest, suffix) = match rest.chars().last() {
+            Some(letter) if "NLSCAQ".contains(letter) => (&rest[..rest.len() - 1], Some(letter)),
+            _ => (rest, None),
+        };
+        let fields: Vec<&str> = rest.split(':').collect();
+        let field = |f: &&str| (2..=4).contains(&f.len()) && f.bytes().all(|b| b.is_ascii_digit());
+        ((1..=4).contains(&fields.len()) && fields.iter().all(field)).then(|| HlaName {
+            locus: locus.to_owned(),
+            fields: fields.into_iter().map(str::to_owned).collect(),
+            suffix,
+        })
+    }
+}
+
+/// Every candidate of one T1K allele field (candidates are separated by
+/// commas) as an allele name of `gene`, or `None` when one of them is no
+/// allele name ([`HlaName`]) or names another locus. One candidate that
+/// cannot be read leaves the whole field unread: nothing says that the
+/// copy is one of the others.
+pub fn hla_slot(gene: &str, allele: &str) -> Option<Vec<HlaName>> {
+    let locus = bare_hla_name(gene);
+    let names = allele
+        .split(',')
+        .map(HlaName::parse)
+        .collect::<Option<Vec<_>>>()?;
+    names.iter().all(|n| n.locus == locus).then_some(names)
+}
+
+/// A field step 36 can judge: every candidate is an allele name of the
+/// gene with two fields or more ([`hla_slot`]). PharmCAT answers for an
+/// allele of two fields.
+fn passable_slot(gene: &str, allele: &str) -> bool {
+    hla_slot(gene, allele).is_some_and(|names| names.iter().all(|n| n.fields.len() >= 2))
+}
+
+/// How one T1K allele field stands to an allele group (`B*57:01`,
+/// `DQB1*02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlaMatch {
+    /// Every candidate is an expressed allele of the group.
+    Yes,
+    /// No candidate is of the group.
+    No,
+    /// Neither: the field cannot be read ([`hla_slot`]), only some
+    /// candidates are of the group, one is typed to fewer fields than the
+    /// group and fits it so far (`B*57`), or one of the group has an
+    /// expression suffix other than `L` (`B*57:01N`, `B*57:01:01Q`).
+    Mixed,
+}
+
+/// [`HlaMatch`] of T1K's allele field `allele` and `group`. The fields are
+/// compared after the expression suffix is taken off, so `B*57:01N` is of
+/// the group `B*57:01` as `B*57:01:01N` is: not expressed as written, and
+/// not a copy that rules the group out.
+pub fn hla_slot_match(allele: &str, group: &str) -> HlaMatch {
+    let Some(group) = HlaName::parse(group) else {
+        return HlaMatch::Mixed;
+    };
+    let Some(names) = hla_slot(&group.locus, allele) else {
+        return HlaMatch::Mixed;
+    };
+    let hits: Vec<HlaMatch> = names
+        .iter()
+        .map(|n| {
+            let shared = n.fields.len().min(group.fields.len());
+            if n.fields[..shared] != group.fields[..shared] {
+                HlaMatch::No
+            } else if n.fields.len() < group.fields.len() || n.suffix.is_some_and(|s| s != 'L') {
+                HlaMatch::Mixed
+            } else {
+                HlaMatch::Yes
+            }
+        })
+        .collect();
+    if hits.iter().all(|h| *h == HlaMatch::Yes) {
+        HlaMatch::Yes
+    } else if hits.iter().all(|h| *h == HlaMatch::No) {
+        HlaMatch::No
+    } else {
+        HlaMatch::Mixed
+    }
 }
 
 /// `'HLA-B*57:01:01:02'` cut to `'*57:01'`. An expression suffix stays:
@@ -251,6 +390,11 @@ fn and_list(items: &[String]) -> String {
 /// which candidate we picked: the call is ambiguous and is not passed.
 /// A tie or a null that names no such allele changes no PharmCAT answer.
 pub fn pharmcat_ambiguity(gene: &str, alleles: &[&str]) -> Option<String> {
+    // Every candidate is read before one is cut to two fields: a text
+    // that is no allele name must not pass as the name it starts with.
+    if alleles.iter().any(|a| !passable_slot(gene, a)) {
+        return Some(NO_HLA_ALLELE_NAME.to_owned());
+    }
     let lists: Vec<Vec<String>> = alleles.iter().map(|a| candidates(gene, a)).collect();
     let mut possible = Vec::new();
     let mut causes: Vec<String> = Vec::new();
@@ -363,10 +507,12 @@ pub fn read_t1k(path: &str, genes: &[&str]) -> Result<T1k, Error> {
                     .get(i + 2)
                     .and_then(|q| pycompat::num::parse_float(q).ok())
                     .unwrap_or(-1.0);
+                // Every candidate stays, an empty one too (`HLA-B*57:01,`,
+                // `,HLA-B*57:01`, a bare `HLA-`): [`hla_slot`] must see
+                // the field as T1K wrote it, before anything is dropped.
                 let name = name
                     .split(',')
                     .map(bare_hla_name)
-                    .filter(|name| !name.is_empty())
                     .map(|name| format!("HLA-{name}"))
                     .collect::<Vec<_>>()
                     .join(",");
@@ -423,12 +569,28 @@ pub fn read_optitype(path: &str) -> Result<OptiType, Error> {
                 .and_then(|i| rows[1].get(i))
                 .map_or("", |v| strip(v));
             if !v.is_empty() && !no_call(v) {
-                let v = if v.starts_with(&format!("{letter}*")) {
+                let bare = if v.starts_with(&format!("{letter}*")) {
                     &v[letter.len()..]
                 } else {
                     v
                 };
-                calls.push(two_fields(v, gene));
+                // A text that is no allele name of the gene stays as
+                // written: it is the same as no name T1K can give.
+                // OptiType may write the locus (`B*57:01`, `HLA-B*57:01`)
+                // or leave it out.
+                let full = if v.contains('*') && !v.starts_with('*') {
+                    v.to_owned()
+                } else {
+                    format!("{letter}*{}", v.trim_start_matches('*'))
+                };
+                // One cell is one allele: a cell of several candidates
+                // (`B*57:01:01,B*15:02`) is none, and must not be cut to
+                // its first.
+                if !full.contains(',') && passable_slot(gene, &full) {
+                    calls.push(two_fields(bare, gene));
+                } else {
+                    calls.push(v.to_owned());
+                }
             }
         }
         out.push((gene, calls));
@@ -647,6 +809,12 @@ pub fn hla_row(
         };
         evidence = format!("T1K: {evidence}; OptiType: {said}");
     }
+    // Every candidate of every allele is read first, before a tie is cut
+    // to one name or a name to two fields (`HLA-B*57:01:xx` is no
+    // `*57:01`, and `HLA-B*07:01,HLA-B*?` is no `*07:01`).
+    if alleles.iter().any(|a| !passable_slot(gene, &a.name)) {
+        return Row::withheld(gene, "indeterminate", NO_HLA_ALLELE_NAME, &evidence);
+    }
     if alleles.iter().any(Allele::unusable) {
         return Row::withheld(gene, "indeterminate", UNUSABLE_T1K_ALLELE, &evidence);
     }
@@ -695,23 +863,35 @@ pub fn hla_row(
                     );
                 }
                 reason.push_str(&suffix_notes(&pair, &names));
-                Row {
-                    gene,
-                    decision: Decision::Passed(names.join("/")),
-                    reason,
-                    evidence,
-                }
+                passed_hla(gene, &names, reason, evidence)
             }
         }
         None => {
             let (names, notes) = stand_in(&pair);
-            Row {
-                gene,
-                decision: Decision::Passed(names.join("/")),
-                reason: format!("T1K (step 08){notes}"),
-                evidence,
-            }
+            passed_hla(gene, &names, format!("T1K (step 08){notes}"), evidence)
         }
+    }
+}
+
+/// Step 36's reason for withholding an HLA gene whose result is not two
+/// HLA allele names of that gene.
+pub const NO_HLA_ALLELE_NAME: &str =
+    "a caller's allele is no HLA allele name of two fields or more";
+
+/// The row that passes `names` on for an HLA gene, when they are a result
+/// step 36 can pass ([`is_passed_call`]); the gene is withheld otherwise.
+/// The names come from the callers' files, so a text in the place of an
+/// allele (`HLA-A*?`) would else go to PharmCAT as written.
+fn passed_hla(gene: &'static str, names: &[String], reason: String, evidence: String) -> Row {
+    let result = names.join("/");
+    if !is_passed_call(gene, &result) {
+        return Row::withheld(gene, "indeterminate", NO_HLA_ALLELE_NAME, &evidence);
+    }
+    Row {
+        gene,
+        decision: Decision::Passed(result),
+        reason,
+        evidence,
     }
 }
 
@@ -794,17 +974,177 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
 
 // --- CYP2D6 -----------------------------------------------------------------
 
-/// A diplotype that is a call: not a no-call text, two alleles, one call.
-/// An allele that is a no-call text (`*1/Indeterminate`), or any text that
-/// names Indeterminate, is no call either, so it can neither agree nor
-/// disagree with the other caller.
+/// A diplotype that is a call: not a no-call text, one call, and exactly
+/// two haplotypes, each one allele or a tandem of alleles joined by `+`
+/// (`*36x2+*10`). An allele that is a no-call text (`*1/Indeterminate`,
+/// `*4+?/*1`), or any text that names Indeterminate, is no call either,
+/// so it can neither agree nor disagree with the other caller.
+///
+/// A text with three parts is no diplotype, whatever the parts are: `/`
+/// stands only between the two haplotypes. `*4/*4/*4` names no pair, and
+/// `*4/N/A` is `*4` beside a no-call (`N/A`) whose own `/` hid it from a
+/// check of each part.
 pub fn is_call(diplotype: &str) -> bool {
     let d = strip(diplotype);
+    let resolved = |haplotype: &str| haplotype.split('+').all(|allele| !no_call(strip(allele)));
     !no_call(d)
-        && d.contains('/')
         && !d.contains(';')
-        && !d.split('/').any(|a| no_call(strip(a)))
+        && d.split('/').count() == 2
+        && d.split('/').all(resolved)
         && !pycompat::text::lower(d).contains("indeterminate")
+}
+
+/// A star allele by its grammar: `*`, a number, at most two capital
+/// letters (`*4A`, `*10B`), at most one suballele number after a dot
+/// (`*4.013`), and at most one copy count (`x2`, `xN`, `x≥3`, `x>=3`).
+/// A copy count is a whole number of 1 or more, written without a zero in
+/// front: an allele with no copy (`*4x0`) is not there, and `x00` and
+/// `x02` are no counts a caller writes.
+/// The rule names what a star allele is made of, so a text it does not
+/// know (`*?`, `*Unknown`, `*.`, `*4|*5`, a bare `4`, a space) is none,
+/// whatever it stands for.
+pub fn star_allele(allele: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let count = |s: &str| digits(s) && !s.starts_with('0');
+    let Some(name) = allele.strip_prefix('*') else {
+        return false;
+    };
+    let (name, copies) = match name.split_once('x') {
+        Some((name, copies)) => (name, Some(copies)),
+        None => (name, None),
+    };
+    let counted = copies.is_none_or(|copies| {
+        copies == "N"
+            || count(copies)
+            || copies
+                .strip_prefix('≥')
+                .or_else(|| copies.strip_prefix(">="))
+                .is_some_and(count)
+    });
+    let (name, suballele) = match name.split_once('.') {
+        Some((name, suballele)) => (name, Some(suballele)),
+        None => (name, None),
+    };
+    let number = name.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    counted && suballele.is_none_or(digits) && digits(number) && name.len() - number.len() <= 2
+}
+
+/// A diplotype of star alleles: exactly two haplotypes around one `/`,
+/// each one star allele ([`star_allele`]) or a tandem of them joined by
+/// `+` (`*36+*10`). The spaces around the text, around a haplotype and
+/// around an allele of a tandem are not read, as the comparison of two
+/// callers does not read them ([`same_diplotype`]): Cyrius's `*2/ *1` is
+/// `*2/*1`. A space or any other sign inside an allele (`* 4`) makes it
+/// no allele.
+pub fn star_diplotype(diplotype: &str) -> bool {
+    let d = strip(diplotype);
+    d.split('/').count() == 2
+        && d.split('/')
+            .all(|h| h.split('+').all(|allele| star_allele(strip(allele))))
+}
+
+/// A diplotype of star alleles without the spaces [`star_diplotype`] does
+/// not read: the text step 36 writes for PharmCAT.
+fn compact_diplotype(diplotype: &str) -> String {
+    let haplotype = |h: &str| h.split('+').map(strip).collect::<Vec<_>>().join("+");
+    diplotype
+        .split('/')
+        .map(haplotype)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// An HLA allele as step 36 names one: `*`, then two to four fields of two
+/// to four digits joined by `:`, and at most one expression suffix
+/// (`*57:01`, `*02:53N`, `*02:01:01:01`). PharmCAT answers for an allele
+/// of two fields, so a name of one field (`*02`) is none, and neither is a
+/// text that is no number (`*?`, `*Unknown`).
+pub fn hla_allele(allele: &str) -> bool {
+    let Some(fields) = allele.strip_prefix('*') else {
+        return false;
+    };
+    let fields = match suffix(fields) {
+        Some(_) => &fields[..fields.len() - 1],
+        None => fields,
+    };
+    let field = |f: &str| (2..=4).contains(&f.len()) && f.bytes().all(|c| c.is_ascii_digit());
+    (2..=4).contains(&fields.split(':').count()) && fields.split(':').all(field)
+}
+
+/// A CYP2D6 result that a caller resolved: a diplotype of star alleles
+/// ([`star_diplotype`]). Every reader that takes a CYP2D6 call from a
+/// caller, from step 36's table or from PharmCAT's report asks this one
+/// rule, so a text that one of them refuses is refused by all.
+pub fn is_cyp2d6_call(diplotype: &str) -> bool {
+    is_call(diplotype) && star_diplotype(diplotype)
+}
+
+/// A diplotype that is a call of `gene`: for CYP2D6 a diplotype of star
+/// alleles ([`is_cyp2d6_call`]), for any other gene a call by
+/// [`is_call`]. The gene is asked under its one name ([`gene_name`]).
+/// Step 32 asks this before it writes `called`, and step 27 and the
+/// summary ask it of the row they read, so a CYP2D6 text that step 36
+/// refuses (`*4/*?`, `4/4`) is a call of the gene in none of them.
+pub fn is_gene_call(gene: &str, diplotype: &str) -> bool {
+    if gene_name(gene) == "CYP2D6" {
+        is_cyp2d6_call(diplotype)
+    } else {
+        is_call(diplotype)
+    }
+}
+
+/// Whether `reason`, the reason step 36 gives for withholding an HLA gene,
+/// is one that leaves T1K's own pair as T1K typed it: T1K did not run or
+/// typed no allele, its rows conflict, an allele has a quality of 0 or
+/// below, a tie or an expression suffix touches a drug allele, T1K typed
+/// one allele, or the second caller is missing, made no call or typed one
+/// allele. A reader that judges a marker by T1K's pair already reads each
+/// of these from T1K's table. Any other reason (an allele that is no
+/// allele name, a reason this reader does not know, no reason at all) may
+/// say that the pair is not to be trusted, so the pair alone then shows
+/// no marker to be absent.
+pub fn hla_reason_keeps_t1k_pair(reason: &str) -> bool {
+    let reason = strip(reason);
+    [
+        "HLA typing (step 08) did not run",
+        "T1K reported no allele",
+        CONFLICTING_T1K_ROWS,
+        ONE_HLA_ALLELE,
+        NO_OPTITYPE,
+        "OptiType, the second caller, made no call",
+        "OptiType reported only one allele",
+    ]
+    .contains(&reason)
+        // An earlier step 36 wrote the reason without its last words.
+        || reason.starts_with("T1K gives an allele quality 0")
+        || reason.starts_with("ambiguous: ")
+}
+
+/// A result that step 36 can have passed to PharmCAT for `gene`, a gene of
+/// its table in any case: a call ([`is_call`]) whose alleles are names of
+/// that gene by its grammar. A CYP2D6 result is a diplotype of star
+/// alleles ([`is_cyp2d6_call`]), and a result of HLA-A or HLA-B is two HLA
+/// allele names ([`hla_allele`]). Any other gene's result needs only to be
+/// a call.
+///
+/// Step 36 writes `yes` only beside such a result, and it asks this rule
+/// before it passes a result on. A row that says `yes` beside another text
+/// (`indeterminate`, `.`, `N/A`, `*4/Indeterminate`, `*4/*?`, `4/4`,
+/// `*?/*08:01`) passed no call on, so it must confirm none.
+pub fn is_passed_call(gene: &str, result: &str) -> bool {
+    let gene = gene_name(gene);
+    // A row of the table may name an HLA gene without its prefix (`B`).
+    let hla = HLA_GENES
+        .iter()
+        .any(|g| *g == gene || g.strip_prefix("HLA-") == Some(gene.as_str()));
+    if hla {
+        let d = strip(result);
+        is_call(d) && d.split('/').count() == 2 && d.split('/').all(hla_allele)
+    } else if gene == "CYP2D6" {
+        is_cyp2d6_call(result)
+    } else {
+        is_call(result)
+    }
 }
 
 /// Equal up to the order of the two alleles and the spelling of repeated
@@ -864,28 +1204,335 @@ fn cell(row: &pycompat::csv::DictRow, key: &str) -> String {
     strip(row.get(key).flatten().unwrap_or("")).to_owned()
 }
 
+/// The columns of step 32's summary, in step 32's spelling.
+pub const PYPGX_COLUMNS: [&str; 12] = [
+    "Gene",
+    "Diplotype",
+    "Phenotype",
+    "CNV_call",
+    "Source",
+    "Status",
+    "Defining_variants",
+    "Min_GQ",
+    "Weakest_variant",
+    "Defining_filter",
+    "Quality",
+    "Core_dosage",
+];
+
+/// The header of a table a step wrote, as every reader of the table takes
+/// it. A name is read without the spaces around it, and a name of `known`
+/// in any case is that column: `"Status "` and `status` are `Status`. A
+/// reader that asked the header for the exact name would find no such
+/// column, and would then read the table as one from before the column.
+#[derive(Debug, Clone, Default)]
+pub struct Columns {
+    cols: std::collections::HashMap<String, usize>,
+}
+
+impl Columns {
+    /// The header `names`. `Err` holds the name of a column the header
+    /// gives more than once: no reader can say which of the two cells is
+    /// the column's, so no cell of such a table is read.
+    pub fn new(names: &[String], known: &[&str]) -> Result<Self, String> {
+        let mut cols = std::collections::HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for (col, name) in names.iter().enumerate() {
+            let name = strip(name);
+            if name.is_empty() {
+                continue;
+            }
+            let name = known
+                .iter()
+                .find(|k| k.eq_ignore_ascii_case(name))
+                .map_or(name, |k| *k);
+            // A name is one column in any case, also a name that is not in
+            // `known`: `ActivityScore` and `activityscore` are one column
+            // named twice.
+            if !seen.insert(name.to_ascii_lowercase()) {
+                return Err(name.to_owned());
+            }
+            cols.insert(name.to_owned(), col);
+        }
+        Ok(Columns { cols })
+    }
+
+    /// The header of `rows` (none without a row).
+    pub fn of(rows: &[pycompat::csv::DictRow], known: &[&str]) -> Result<Self, String> {
+        Self::new(rows.first().map_or(&[], |r| r.names()), known)
+    }
+
+    /// The places of the columns that `names` gives the name `key`, read
+    /// as [`Columns::new`] reads a name. It also answers for a header that
+    /// `new` refuses, so a reader can still say which genes a table it
+    /// cannot read names.
+    pub fn positions(names: &[String], key: &str) -> Vec<usize> {
+        names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| strip(name).eq_ignore_ascii_case(key))
+            .map(|(col, _)| col)
+            .collect()
+    }
+
+    /// Whether the header has the column.
+    pub fn has(&self, key: &str) -> bool {
+        self.cols.contains_key(key)
+    }
+
+    /// The place of the column in a row (`None` without the column).
+    pub fn col(&self, key: &str) -> Option<usize> {
+        self.cols.get(key).copied()
+    }
+
+    /// `row.get(key)` under this header: `None` without the column,
+    /// `Some(None)` for a row too short to reach it.
+    pub fn get<'a>(&self, row: &'a pycompat::csv::DictRow, key: &str) -> Option<Option<&'a str>> {
+        let col = *self.cols.get(key)?;
+        Some(row.cells().get(col).map(String::as_str))
+    }
+
+    /// `(row.get(key) or "").strip()` under this header.
+    pub fn cell<'a>(&self, row: &'a pycompat::csv::DictRow, key: &str) -> &'a str {
+        strip(self.get(row, key).flatten().unwrap_or(""))
+    }
+}
+
+/// The columns of the summaries step 32 wrote before `Status` that are
+/// not in [`PYPGX_COLUMNS`].
+const PYPGX_EARLIER_COLUMNS: [&str; 2] = ["ActivityScore", "SV_detected"];
+
+/// The evidence columns that step 32 has only ever written beside
+/// `Status`. One of them in a header with no `Status` is a current table
+/// that lost its status column, not an earlier one.
+const PYPGX_STATUS_ONLY: [&str; 4] = ["Min_GQ", "Weakest_variant", "Defining_filter", "Quality"];
+
+/// The header of step 32's summary ([`Columns`] over [`PYPGX_COLUMNS`]).
+///
+/// `Err` holds what is wrong with the header, as the words that follow
+/// "the summary": no cell of such a table is read, by any reader.
+///
+/// A header that names a column twice is refused. So is a header with no
+/// `Status` column that is not one of the earlier layouts. A summary from
+/// before the column is read by its diplotypes alone, which is the looser
+/// rule, so a table gets it only when its header shows that it is such a
+/// summary: every column has a name that step 32 has written, none is an
+/// evidence column that came with `Status` (`PYPGX_STATUS_ONLY`), and no
+/// row holds a cell past the header. A current table whose `Status` name
+/// is blank or misspelled (`Statu`) fails this, whatever its cells say.
+pub fn pypgx_columns(rows: &[pycompat::csv::DictRow]) -> Result<Columns, String> {
+    let names = rows.first().map_or(&[][..], |r| r.names());
+    let columns = Columns::new(names, &PYPGX_COLUMNS)
+        .map_err(|column| format!("names the column {column} more than once"))?;
+    if columns.has("Status") || names.is_empty() {
+        return Ok(columns);
+    }
+    const NO_STATUS: &str = "has no Status column";
+    let filled = |col: usize| {
+        rows.iter()
+            .any(|r| r.cells().get(col).is_some_and(|c| !strip(c).is_empty()))
+    };
+    for (col, name) in names.iter().enumerate() {
+        let name = strip(name);
+        if name.is_empty() {
+            // Empty names at the end of the header, over empty cells, are
+            // no column. Any other one hides what its cells are.
+            if filled(col) || names[col + 1..].iter().any(|n| !strip(n).is_empty()) {
+                return Err(format!("{NO_STATUS} and a column with no name"));
+            }
+            continue;
+        }
+        let known = PYPGX_COLUMNS
+            .iter()
+            .chain(&PYPGX_EARLIER_COLUMNS)
+            .find(|k| k.eq_ignore_ascii_case(name));
+        match known {
+            None => {
+                return Err(format!(
+                    "{NO_STATUS} and the column {name}, which step 32 never wrote"
+                ));
+            }
+            Some(k) if PYPGX_STATUS_ONLY.contains(k) => {
+                return Err(format!(
+                    "{NO_STATUS} beside the column {k}, which step 32 writes only with it"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    // Every cell past the header counts, however far past it: a limit
+    // would let a status hide behind enough empty cells.
+    let past_header = |r: &pycompat::csv::DictRow| {
+        r.cells()
+            .iter()
+            .skip(names.len())
+            .any(|c| !strip(c).is_empty())
+    };
+    if rows.iter().any(past_header) {
+        return Err(format!(
+            "{NO_STATUS} and a row with more cells than its header"
+        ));
+    }
+    Ok(columns)
+}
+
+/// What the rows of step 32's summary say of one gene.
+#[derive(Debug, Clone, Copy)]
+pub enum GeneRows<'a> {
+    /// No row names the gene.
+    None,
+    /// One row, or several that say the same.
+    One(&'a pycompat::csv::DictRow),
+    /// Rows that differ: no result, whatever their order.
+    Differ,
+}
+
+/// The cells of a row as two rows are compared: without the spaces around
+/// them, and without the empty cells at the end.
+///
+/// The cell under `gene_col` is compared as the gene's one name
+/// ([`gene_name`]): the rows are rows of one gene because their names are
+/// the same without regard to case, so `cyp2d6` and `CYP2D6` must not make
+/// two rows with the same cells differ.
+fn compared_cells(row: &pycompat::csv::DictRow, gene_col: Option<usize>) -> Vec<String> {
+    let mut cells: Vec<String> = row
+        .cells()
+        .iter()
+        .enumerate()
+        .map(|(col, cell)| {
+            if Some(col) == gene_col {
+                gene_name(cell)
+            } else {
+                strip(cell).to_owned()
+            }
+        })
+        .collect();
+    while cells.last().is_some_and(|c| c.is_empty()) {
+        cells.pop();
+    }
+    cells
+}
+
+/// A gene's name in its one form: without the spaces around it and in
+/// upper case. Every reader groups, stores and looks up a gene of step
+/// 32's tables under this form, so `cyp2d6 ` and `CYP2D6` are one gene.
+pub fn gene_name(name: &str) -> String {
+    strip(name).to_ascii_uppercase()
+}
+
+/// The one result of `gene` among the `rows` of step 32's summary. Step 32
+/// writes one row for a gene, so rows of the gene that differ in any cell
+/// come from a damaged or hand-edited table. No row of them can be chosen
+/// over another, and no cell of one may stand beside a cell of another.
+/// Every column counts, also one this reader does not use: steps 27 and 36
+/// and the summary must give the same answer for one table. The gene's
+/// name is compared without the spaces around it and without regard to
+/// case, and the cells without the spaces around them.
+pub fn pypgx_gene_rows<'a>(
+    columns: &Columns,
+    rows: impl IntoIterator<Item = &'a pycompat::csv::DictRow>,
+    gene: &str,
+) -> GeneRows<'a> {
+    let gene = gene_name(gene);
+    let gene_col = columns.col("Gene");
+    let mut of_gene = rows
+        .into_iter()
+        .filter(|r| gene_name(columns.cell(r, "Gene")) == gene);
+    let Some(first) = of_gene.next() else {
+        return GeneRows::None;
+    };
+    let cells = compared_cells(first, gene_col);
+    if of_gene.any(|r| compared_cells(r, gene_col) != cells) {
+        GeneRows::Differ
+    } else {
+        GeneRows::One(first)
+    }
+}
+
+/// The status of a row whose diplotype is a call that step 32 did not
+/// make: `Some` with the row's status (`""` for none) when the diplotype
+/// is a call by [`is_call`] and the status is not `called`.
+///
+/// Step 32 writes `called` beside every diplotype it called, and `failed`
+/// or `no call` otherwise, so a diplotype beside another status, or beside
+/// none, is not a call step 32 made. Only a summary from before the
+/// `Status` column has no status to read: its header names no such column,
+/// and its rows are judged by their diplotype alone.
+pub fn pypgx_uncalled_status<'a>(
+    columns: &Columns,
+    row: &'a pycompat::csv::DictRow,
+) -> Option<&'a str> {
+    if !columns.has("Status") || !is_call(columns.cell(row, "Diplotype")) {
+        return None;
+    }
+    Some(columns.cell(row, "Status")).filter(|status| *status != "called")
+}
+
+/// Whether a row with this status counts in the summary's count of called
+/// genes: `called`, the status step 32 writes beside a diplotype it
+/// called, and `ok` and `normal`, which earlier summaries and fixtures
+/// hold in that place. Every other status, and none, does not count,
+/// whatever the row's diplotype: the list names what counts, so a text it
+/// does not know (`depth check failed`, `invalid`) never does.
+///
+/// This is the wider of two rules. A reader that takes a call from a row
+/// ([`pypgx_uncalled_status`]) needs the status `called` itself.
+pub fn pypgx_status_counts(status: &str) -> bool {
+    matches!(strip(status), "called" | "ok" | "normal")
+}
+
+/// What step 36 says in place of pypgx's diplotype when the summary lists
+/// CYP2D6 in rows that differ.
+pub const PYPGX_ROWS_DIFFER: &str = "its summary lists CYP2D6 in rows that differ";
+
 /// pypgx's CYP2D6 diplotype (`""` when its summary has no CYP2D6 row) and
 /// what is weak in the evidence for it: step 32's `Defining_filter` when it
 /// is not `PASS` and its `Quality` when it is not `ok`, `"; "`-joined
 /// (`""` when neither is, or the summary is older than those columns).
+/// A header that names a column twice, rows of the gene that differ, and a
+/// diplotype in a row whose status is not `called`, give a text that is no
+/// call, in place of the diplotype.
 fn read_pypgx(path: &str) -> Result<(String, String), Error> {
-    let got = dict_rows(path, |row| {
-        (cell(row, "Gene") == "CYP2D6").then(|| {
-            let filter = cell(row, "Defining_filter");
-            let quality = cell(row, "Quality");
-            let fine: [(String, &[&str]); 2] = [
-                (filter, &["", "PASS", "none", "N/A"]),
-                (quality, &["", "ok", "N/A", CYP2D6_GT_OK]),
-            ];
-            let weak: Vec<String> = fine
-                .into_iter()
-                .filter(|(v, ok)| !ok.contains(&v.as_str()))
-                .map(|(v, _)| v)
-                .collect();
-            (cell(row, "Diplotype"), weak.join("; "))
-        })
+    let mut rows = Vec::new();
+    dict_rows::<()>(path, |row| {
+        rows.push(row.clone());
+        None
     })?;
-    Ok(got.unwrap_or_default())
+    let columns = match pypgx_columns(&rows) {
+        Ok(columns) => columns,
+        Err(why) => return Ok((format!("its summary {why}"), String::new())),
+    };
+    let row = match pypgx_gene_rows(&columns, &rows, "CYP2D6") {
+        GeneRows::None => return Ok(Default::default()),
+        GeneRows::Differ => return Ok((PYPGX_ROWS_DIFFER.to_owned(), String::new())),
+        GeneRows::One(row) => row,
+    };
+    let diplotype = columns.cell(row, "Diplotype").to_owned();
+    if let Some(status) = pypgx_uncalled_status(&columns, row) {
+        return Ok((
+            if status.is_empty() {
+                "its CYP2D6 row has a diplotype and no status".to_owned()
+            } else {
+                format!("its CYP2D6 row has the status {status}, not called")
+            },
+            String::new(),
+        ));
+    }
+    let filter = columns.cell(row, "Defining_filter").to_owned();
+    let quality = columns.cell(row, "Quality").to_owned();
+    let fine: [(String, &[&str]); 2] = [
+        (filter, &["", "PASS", "none", "N/A"]),
+        (
+            quality,
+            &["", "ok", "N/A", CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT],
+        ),
+    ];
+    let weak: Vec<String> = fine
+        .into_iter()
+        .filter(|(v, ok)| !ok.contains(&v.as_str()))
+        .map(|(v, _)| v)
+        .collect();
+    Ok((diplotype, weak.join("; ")))
 }
 
 /// `(genotype, filter)` of the first sample row of Cyrius's TSV.
@@ -896,19 +1543,296 @@ fn read_cyrius(path: &str) -> Result<(String, String), Error> {
     Ok(got.unwrap_or_default())
 }
 
-/// `(status, message)` of the CYP2D6 depth check's `key<TAB>value` table.
-fn read_depth_check(path: &str) -> Result<(String, String), Error> {
-    let (mut status, mut message) = (String::new(), String::new());
-    for line in TextLines::open(path, Utf8::Strict)? {
-        let line = line.map_err(|e| Error::io(&e, path))?;
-        let (k, v) = chomp(&line).split_once('\t').unwrap_or((chomp(&line), ""));
-        match k {
-            "status" => v.clone_into(&mut status),
-            "message" => v.clone_into(&mut message),
-            _ => {}
+/// The status of a depth check whose table gives more than one status,
+/// and not the same one each time. It is never `ok`.
+pub const DEPTH_STATUS_DIFFERS: &str = "unreliable (the depth check gives more than one status)";
+
+/// The one status among the `statuses` that a depth check's table gives
+/// under one key: the `status` rows of the CYP2D6 check, or the rows of
+/// one gene of the other check. `None` without a row.
+///
+/// The check writes one status. Rows that give another one come from a
+/// damaged table, and none of them can be chosen over another, so they
+/// give [`DEPTH_STATUS_DIFFERS`], whatever their order. Step 36 and the
+/// summary both read the check through this rule: with the last row
+/// deciding, `unreliable` before `ok` passed the check and the reverse
+/// failed it.
+pub fn depth_check_status<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut statuses = statuses.into_iter();
+    let first = statuses.next()?;
+    Some(if statuses.all(|status| status == first) {
+        first
+    } else {
+        DEPTH_STATUS_DIFFERS
+    })
+}
+
+/// The status of a depth check with a status row that gives no status:
+/// the line ends at the key, or its value is empty. It is never `ok`.
+pub const DEPTH_STATUS_DAMAGED: &str = "unreliable (a status row of the depth check has no value)";
+
+/// The status of a gene whose depth check cannot be read as written: the
+/// table's header is not the one the check writes, or a row of the gene
+/// is cut short, holds more cells than the header, or holds a cell with
+/// damaged quotes. It is never `ok`.
+pub const DEPTH_TABLE_DAMAGED: &str =
+    "unreliable (the depth check's table is cut short or damaged)";
+
+/// A cell of a depth check's table without the quotes around it, as a
+/// reader of tab-separated text takes `"status"`. The spaces around the
+/// cell are not part of it: they are cut before the quotes are read, so
+/// ` "status"` is a quoted cell too. `None` for a cell with damaged
+/// quotes: any cell that holds a quote and is not one whole text between
+/// two quotes with none inside (`status"`, `"GSTM1`, `GS"TM1`, `""ok""`).
+/// The checks write no quote, so such a cell is not one of theirs, and it
+/// is refused, not guessed at. A cell with no quote is as written.
+///
+/// Every reader takes the quotes off before it compares a key, a gene or
+/// a status: read with them, `"status"` was no status row and `"GSTM1"`
+/// was no row of GSTM1, so an `unreliable` in quotes hid beside an `ok`.
+/// A quote at one end only did the same (`status"` was a key of its own),
+/// so one damaged cell makes the whole table damaged for every reader.
+fn unquoted(cell: &str) -> Option<&str> {
+    let text = strip(cell);
+    if !text.contains('"') {
+        return Some(cell);
+    }
+    text.strip_prefix('"')?
+        .strip_suffix('"')
+        .filter(|inner| !inner.contains('"'))
+}
+
+/// The CYP2D6 depth check's `key<TAB>value` table, as every reader of the
+/// file takes it.
+pub struct DepthCheck<'a> {
+    /// The one status of the table (`None` without a status row):
+    /// [`DEPTH_STATUS_DAMAGED`] when a status row has no value, else the
+    /// one of [`depth_check_status`].
+    pub status: Option<&'a str>,
+    /// Every other row with a value: its key without the spaces around it,
+    /// and the value as written.
+    pub fields: Vec<(&'a str, &'a str)>,
+}
+
+/// Reads the `lines` of the CYP2D6 depth check. Step 36 and the summary
+/// both read the file through this function, so the two cannot differ on
+/// a line.
+///
+/// A key is read without the quotes and the spaces around it and without
+/// regard to case, so `status ` and `"status"` are the status row: read by
+/// its exact text, such a key hid an `unreliable` from both readers. A
+/// status is read without quotes around it too. A status row with no
+/// value (the line ends at the key, or the value is empty), and a key or a
+/// status with damaged quotes (`unquoted`), is a damaged row, and so is
+/// any other row with a value in damaged quotes. The table then has no
+/// status to trust, whatever its other rows say.
+pub fn depth_check_table<'a>(lines: impl IntoIterator<Item = &'a str>) -> DepthCheck<'a> {
+    let (mut statuses, mut damaged, mut fields) = (Vec::new(), false, Vec::new());
+    for line in lines {
+        let (key, value) = match line.split_once('\t') {
+            Some((key, value)) => (key, Some(value)),
+            None => (line, None),
+        };
+        let Some(key) = unquoted(key).map(strip) else {
+            damaged = true;
+            continue;
+        };
+        if key.eq_ignore_ascii_case("status") {
+            match value.map(unquoted) {
+                Some(Some(value)) if !strip(value).is_empty() => statuses.push(value),
+                _ => damaged = true,
+            }
+        } else if let Some(value) = value {
+            // A value with damaged quotes is a damaged row too, also in a
+            // row that is no status row.
+            damaged |= unquoted(value).is_none();
+            fields.push((key, value));
         }
     }
-    Ok((status, message))
+    let status = if damaged {
+        Some(DEPTH_STATUS_DAMAGED)
+    } else {
+        depth_check_status(statuses)
+    };
+    DepthCheck { status, fields }
+}
+
+/// The columns every reader of the gene depth check takes a cell from.
+const GENE_DEPTH_COLUMNS: [&str; 3] = ["gene", "status", "message"];
+
+/// The verdicts of the gene depth check (`og pgx pypgx-depth`'s table: a
+/// header line, then a row of `gene`, `status`, `message` and the depths),
+/// one for each gene in the order of its first row: the gene under its one
+/// name ([`gene_name`]), its status and its message.
+///
+/// The check writes one row for a gene. Rows of a gene whose statuses
+/// differ give [`DEPTH_STATUS_DIFFERS`], whatever their order, and a row
+/// with no status gives [`DEPTH_STATUS_DAMAGED`]; the message then says
+/// which. Step 32, which makes a copy-number call `no call (depth check)`
+/// from this table, and the summary both read it through this function:
+/// with the last row deciding, `unreliable` before `ok` kept the call and
+/// the reverse dropped it.
+///
+/// The first line must be the header: it names `gene`, `status` and
+/// `message`, and names no column twice, each name read without the
+/// quotes and the spaces around it and without regard to case. A cell is
+/// taken by the name of its column, not by its place. Without such a
+/// header no cell can be read, and every gene the table names gives
+/// [`DEPTH_TABLE_DAMAGED`]: with the first line skipped unread, a table
+/// that had lost its header lost its first row with it, and that row's
+/// `unreliable` beside a later `ok` left the gene `ok`. A row must hold a
+/// cell for each column of the header and no more, and no cell of it may
+/// have damaged quotes (`unquoted`): a row that is cut short after the
+/// status (`GSTM1<TAB>ok`) is no row the check writes, and it gives the
+/// gene [`DEPTH_TABLE_DAMAGED`] too.
+///
+/// A cell with damaged quotes, in any row and any column, and a row that
+/// has a cell and names no gene, damage the whole table: every gene it
+/// names gives [`DEPTH_TABLE_DAMAGED`]. Such a row may be a row of any
+/// gene (` "GSTM1` beside `GSTM1`), so skipping it, or reading it as a
+/// gene of its own, let its `unreliable` hide beside another row's `ok`.
+pub fn gene_depth_verdicts<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+) -> Vec<(String, String, String)> {
+    let lines: Vec<&str> = lines.into_iter().collect();
+    let header: Vec<Option<&str>> = lines.first().map_or_else(Vec::new, |line| {
+        line.split('\t').map(|c| unquoted(c).map(strip)).collect()
+    });
+    let named = |name: &str| -> Vec<usize> {
+        (0..header.len())
+            .filter(|i| header[*i].is_some_and(|c| c.eq_ignore_ascii_case(name)))
+            .collect()
+    };
+    let once = header.iter().enumerate().all(|(i, name)| {
+        name.is_some_and(|name| !name.is_empty() && named(name).first() == Some(&i))
+    });
+    let (gene_cols, status_cols, message_cols) = (
+        named(GENE_DEPTH_COLUMNS[0]),
+        named(GENE_DEPTH_COLUMNS[1]),
+        named(GENE_DEPTH_COLUMNS[2]),
+    );
+    // A gene's name from a cell, also from one with damaged quotes: the
+    // row is refused, and it is a row of the gene its cell names without
+    // any quote in it.
+    let gene_of = |cell: &str| gene_name(&cell.replace('"', ""));
+    // One cell with damaged quotes, in any row and any column, or a row
+    // that names no gene and is not blank, is a table the check did not
+    // write: no row of it is read alone, because the damaged row may be a
+    // row of any gene.
+    let blank = |cell: &&str| strip(cell).is_empty();
+    let whole = lines.iter().enumerate().all(|(row, line)| {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let nameless = row > 0
+            && !gene_cols.is_empty()
+            && !cells.iter().all(blank)
+            && gene_cols
+                .iter()
+                .all(|col| cells.get(*col).is_none_or(|cell| gene_of(cell).is_empty()));
+        !nameless && cells.iter().all(|cell| unquoted(cell).is_some())
+    });
+    let (&[gene_col], &[status_col], &[message_col], true, true) = (
+        gene_cols.as_slice(),
+        status_cols.as_slice(),
+        message_cols.as_slice(),
+        once,
+        whole,
+    ) else {
+        // No header to read the cells by. The genes are the cells under
+        // each column named `gene`; with none, the first line is taken
+        // for a row, and the genes are the first cells.
+        let (cols, rows) = if gene_cols.is_empty() {
+            (vec![0], &lines[..])
+        } else {
+            (gene_cols.clone(), lines.get(1..).unwrap_or_default())
+        };
+        let mut genes: Vec<String> = Vec::new();
+        for line in rows {
+            let cells: Vec<&str> = line.split('\t').collect();
+            for gene in cols.iter().filter_map(|col| cells.get(*col)) {
+                let gene = gene_of(gene);
+                if !gene.is_empty() && !genes.contains(&gene) {
+                    genes.push(gene);
+                }
+            }
+        }
+        return genes
+            .into_iter()
+            .map(|gene| {
+                let why = if whole {
+                    "the header of the depth check is not the one the check writes"
+                } else {
+                    "a row of the depth check names no gene, or a cell has damaged quotes"
+                };
+                (gene, DEPTH_TABLE_DAMAGED.to_owned(), why.to_owned())
+            })
+            .collect();
+    };
+    // Per gene: the status of each row (`None` for one with no status),
+    // whether a row is damaged, and the first row's message.
+    let mut said: Vec<(String, Vec<Option<&str>>, bool, &str)> = Vec::new();
+    for line in lines.iter().skip(1) {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let gene = gene_of(cells.get(gene_col).copied().unwrap_or(""));
+        if gene.is_empty() {
+            continue;
+        }
+        let text = |col: usize| cells.get(col).copied().and_then(unquoted);
+        let status = text(status_col).filter(|status| !strip(status).is_empty());
+        let damaged = cells.len() != header.len() || cells.iter().any(|c| unquoted(c).is_none());
+        let message = text(message_col).unwrap_or("");
+        match said.iter_mut().find(|(named, ..)| *named == gene) {
+            Some((_, statuses, any, _)) => {
+                statuses.push(status);
+                *any |= damaged;
+            }
+            None => said.push((gene, vec![status], damaged, message)),
+        }
+    }
+    said.into_iter()
+        .map(|(gene, statuses, damaged, message)| {
+            if statuses.iter().any(Option::is_none) {
+                let why = format!("a row of the depth check gives {gene} no status");
+                return (gene, DEPTH_STATUS_DAMAGED.to_owned(), why);
+            }
+            if damaged {
+                let why = format!("a row of the depth check for {gene} is cut short or damaged");
+                return (gene, DEPTH_TABLE_DAMAGED.to_owned(), why);
+            }
+            let status = depth_check_status(statuses.into_iter().flatten()).unwrap_or_default();
+            if status == DEPTH_STATUS_DIFFERS {
+                let why = format!("the depth check gives {gene} more than one status");
+                return (gene, status.to_owned(), why);
+            }
+            (gene, status.to_owned(), message.to_owned())
+        })
+        .collect()
+}
+
+/// `(status, message)` of the CYP2D6 depth check's `key<TAB>value` table,
+/// read by [`depth_check_table`].
+fn read_depth_check(path: &str) -> Result<(String, String), Error> {
+    let mut lines = Vec::new();
+    for line in TextLines::open(path, Utf8::Strict)? {
+        let line = line.map_err(|e| Error::io(&e, path))?;
+        lines.push(chomp(&line).to_owned());
+    }
+    let check = depth_check_table(lines.iter().map(String::as_str));
+    let status = check.status.unwrap_or_default();
+    // The message belongs to one of the rows: it is no reason for a table
+    // whose status rows differ or are damaged.
+    let message = if status == DEPTH_STATUS_DIFFERS {
+        "the CYP2D6 depth check gives more than one status".to_owned()
+    } else if status == DEPTH_STATUS_DAMAGED {
+        "a status row of the CYP2D6 depth check has no value".to_owned()
+    } else {
+        check
+            .fields
+            .iter()
+            .rev()
+            .find(|(key, _)| *key == "message")
+            .map_or_else(String::new, |(_, value)| (*value).to_owned())
+    };
+    Ok((status.to_owned(), message))
 }
 
 /// The decision for CYP2D6 from the files given (`None`: the step did not
@@ -922,8 +1846,13 @@ pub(crate) fn cyp2d6_row(
     let cy = cyrius.map(read_cyrius).transpose()?;
     let dc = depth.map(read_depth_check).transpose()?;
 
-    let pg_ok = pg.as_ref().is_some_and(|(d, _)| is_call(d));
-    let cy_ok = cy.as_ref().is_some_and(|(g, f)| is_call(g) && f == "PASS");
+    // A caller's result is a call only as a diplotype of star alleles
+    // (`is_cyp2d6_call`): two callers that agree on `4/4` or `*4/*?` agree
+    // on no call, and nothing of it is passed on.
+    let pg_ok = pg.as_ref().is_some_and(|(d, _)| is_cyp2d6_call(d));
+    let cy_ok = cy
+        .as_ref()
+        .is_some_and(|(g, f)| is_cyp2d6_call(g) && f == "PASS");
     // A call on weak evidence is flagged, not withheld: Cyrius is a second,
     // distinct caller, so its agreement is the second line of evidence. It
     // is not an independent check: both read depth from the same alignment.
@@ -983,7 +1912,7 @@ pub(crate) fn cyp2d6_row(
     }
     Ok(Row {
         gene: "CYP2D6",
-        decision: Decision::Passed(pg),
+        decision: Decision::Passed(compact_diplotype(&pg)),
         reason: "pypgx and Cyrius agree; the depth check passed".to_owned(),
         evidence,
     })
@@ -1535,6 +2464,358 @@ mod tests {
 
         let row = cyp2d6_row(Some(&clean), Some(&cy), Some(&ok)).unwrap();
         assert_eq!(row.evidence, "pypgx: *1/*4; Cyrius: *4/*1; depth check: ok");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Step 32 writes one CYP2D6 row. Rows of the gene that differ are no
+    /// call of pypgx, whatever their order: the first row must not be the
+    /// one compared with Cyrius.
+    #[test]
+    fn cyp2d6_rows_of_pypgx_that_differ_are_no_call_in_either_order() {
+        let d = tmp("pg-differ");
+        let header = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n";
+        let a = "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\tcalled\n";
+        let b = "CYP2D6\t*10/*10\tIntermediate Metabolizer\tNormal\tBAM\tcalled\n";
+        // The same call beside another copy number.
+        let c = "CYP2D6\t*4/*4\tPoor Metabolizer\tWholeDup1\tBAM\tcalled\n";
+        // The same row with spaces around its cells.
+        let spaced = "CYP2D6 \t *4/*4\tPoor Metabolizer \tNormal\tBAM\tcalled\n";
+        let head = "Sample\tGenotype\tFilter\n";
+        let cy = put(&d, "c.tsv", &format!("{head}S\t*4/*4\tPASS\n"));
+        let ok = put(&d, "ok.tsv", "status\tok\nmessage\t\n");
+        let decide = |rows: &str| {
+            let pg = put(&d, "p.tsv", &format!("{header}{rows}"));
+            cyp2d6_row(Some(&pg), Some(&cy), Some(&ok)).unwrap()
+        };
+        // The control: one row, and rows that say the same, pass.
+        for rows in [a.to_owned(), format!("{a}{a}"), format!("{a}{spaced}")] {
+            let row = decide(&rows);
+            assert_eq!(row.decision, Decision::Passed("*4/*4".to_owned()), "{rows}");
+        }
+        for rows in [
+            format!("{a}{b}"),
+            format!("{b}{a}"),
+            format!("{a}{c}"),
+            format!("{c}{a}"),
+            format!("{a}{a}{b}"),
+            format!("{b}{a}{a}"),
+        ] {
+            let row = decide(&rows);
+            assert_eq!(row.decision, Decision::Withheld("indeterminate"), "{rows}");
+            assert_eq!(row.reason, ONE_CALLER, "{rows}");
+            assert_eq!(
+                row.evidence,
+                format!("pypgx: no call ({PYPGX_ROWS_DIFFER}); Cyrius: *4/*4; depth check: ok"),
+                "{rows}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A header names a column however it spells it, and never twice.
+    #[test]
+    fn a_header_names_each_column_once_in_any_spelling() {
+        let names = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let columns = Columns::new(
+            &names(&["Gene", " status ", "DIPLOTYPE", "Other ", ""]),
+            &PYPGX_COLUMNS,
+        )
+        .unwrap();
+        for key in ["Gene", "Status", "Diplotype", "Other"] {
+            assert!(columns.has(key), "{key}");
+        }
+        // A name that is not one of the table's keeps its own case.
+        assert!(!columns.has("OTHER"));
+        // A table of an earlier step 32 has no status column.
+        let earlier = Columns::new(&names(&["Gene", "Diplotype"]), &PYPGX_COLUMNS).unwrap();
+        assert!(!earlier.has("Status"));
+        for twice in [
+            ["Status", "Status"],
+            ["Status", "status "],
+            [" STATUS", "Status"],
+        ] {
+            assert_eq!(
+                Columns::new(&names(&twice), &PYPGX_COLUMNS).unwrap_err(),
+                "Status",
+                "{twice:?}"
+            );
+        }
+        // An empty name is no column, so two of them are no fault.
+        assert!(Columns::new(&names(&["Gene", "", ""]), &PYPGX_COLUMNS).is_ok());
+    }
+
+    /// The summary's count of called genes takes a row only with a status
+    /// on its list. A status it does not know never counts.
+    #[test]
+    fn only_a_listed_status_counts_as_called() {
+        for status in ["called", " called ", "ok", "normal"] {
+            assert!(pypgx_status_counts(status), "{status:?}");
+        }
+        for status in [
+            "",
+            " ",
+            "failed",
+            "Called",
+            "no call",
+            "no call (depth check)",
+            "not callable on this reference",
+            "depth check failed",
+            "not called",
+            "invalid",
+        ] {
+            assert!(!pypgx_status_counts(status), "{status:?}");
+        }
+    }
+
+    /// A header with no status column is an earlier layout only when it
+    /// shows that: every name is one step 32 has written, and none is an
+    /// evidence column that came with `Status`. A current table whose
+    /// status name is blank or misspelled is refused.
+    #[test]
+    fn a_header_without_status_must_be_an_earlier_layout() {
+        let d = tmp("pg-header");
+        let columns = |name: &str, table: &str| {
+            let mut rows = Vec::new();
+            dict_rows::<()>(&put(&d, name, table), |row| {
+                rows.push(row.clone());
+                None
+            })
+            .unwrap();
+            pypgx_columns(&rows).map(|c| c.has("Status"))
+        };
+        for (name, head) in [
+            (
+                "first",
+                "Gene\tDiplotype\tPhenotype\tActivityScore\tSV_detected\tSource",
+            ),
+            ("second", "Gene\tDiplotype\tPhenotype\tSV_detected\tSource"),
+            ("third", "Gene\tDiplotype\tPhenotype\tCNV_call\tSource"),
+            ("short", "Gene\tDiplotype"),
+            (
+                "marker",
+                "gene\tDIPLOTYPE\tPhenotype\tDefining_variants\tCore_dosage",
+            ),
+            ("tail", "Gene\tDiplotype\tPhenotype\t"),
+        ] {
+            let cells = head.split('\t').count().min(3);
+            let row = ["CYP2D6", "*1/*2", "Normal Metabolizer"][..cells].join("\t");
+            assert_eq!(
+                columns(name, &format!("{head}\n{row}\n")),
+                Ok(false),
+                "{name}"
+            );
+        }
+        let cells = "CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\tfailed";
+        for (name, head, why) in [
+            (
+                "blank",
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t",
+                "has no Status column and a column with no name",
+            ),
+            (
+                "misspelled",
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatu",
+                "has no Status column and the column Statu, which step 32 never wrote",
+            ),
+            (
+                "cut",
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource",
+                "has no Status column and a row with more cells than its header",
+            ),
+            (
+                "evidence",
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tquality",
+                "has no Status column beside the column Quality, which step 32 writes only with it",
+            ),
+            (
+                "blank-inside",
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t\tCore_dosage",
+                "has no Status column and a column with no name",
+            ),
+        ] {
+            let table = format!("{head}\n{cells}\n");
+            assert_eq!(columns(name, &table), Err(why.to_owned()), "{name}");
+        }
+        // The same tables with the status column are current ones.
+        let table = format!("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n{cells}\n");
+        assert_eq!(columns("current", &table), Ok(true));
+    }
+
+    /// The CYP2D6 depth check is read by one function. Its status key
+    /// counts without the spaces around it and in any case, and a status
+    /// row with no value leaves the table with no status to trust.
+    #[test]
+    fn a_depth_table_reads_a_padded_key_and_refuses_a_status_row_with_no_value() {
+        fn status(text: &str) -> Option<&str> {
+            depth_check_table(text.lines()).status
+        }
+        assert_eq!(status("metric\tvalue\n"), None);
+        assert_eq!(status("status\tok\n"), Some("ok"));
+        assert_eq!(status("status \tok\n STATUS\tok\n"), Some("ok"));
+        for text in [
+            "status \tunreliable\nstatus\tok\n",
+            "status\tok\n status\tunreliable\n",
+            "Status\tunreliable\nstatus\tok\n",
+        ] {
+            assert_eq!(status(text), Some(DEPTH_STATUS_DIFFERS), "{text:?}");
+        }
+        for text in [
+            "status\n",
+            "status\nstatus\tok\n",
+            "status\tok\nstatus\n",
+            "status\t\nstatus\tok\n",
+            "status\tok\nstatus\t  \n",
+            "status \nstatus\tok\n",
+        ] {
+            assert_eq!(status(text), Some(DEPTH_STATUS_DAMAGED), "{text:?}");
+        }
+        let check = depth_check_table("status\tok\n message \tfit\nbare\n".lines());
+        assert_eq!(check.fields, [("message", "fit")]);
+        assert_ne!(DEPTH_STATUS_DAMAGED, "ok");
+    }
+
+    /// The gene depth check gives one verdict for a gene, under the gene's
+    /// one name. Rows of a gene that differ, and a row with no status, are
+    /// never `ok`, in either order.
+    #[test]
+    fn gene_depth_verdicts_are_one_for_a_gene_and_never_ok_when_its_rows_differ() {
+        let head = "gene\tstatus\tmessage\n";
+        let verdicts = |rows: &str| gene_depth_verdicts(format!("{head}{rows}").lines());
+        let one = |gene: &str, status: &str, message: &str| {
+            vec![(gene.to_owned(), status.to_owned(), message.to_owned())]
+        };
+        assert_eq!(verdicts("GSTM1\tok\tfit\n"), one("GSTM1", "ok", "fit"));
+        assert_eq!(
+            verdicts(" gstm1 \tok\tfit\nGSTM1\tok\tfit\n"),
+            one("GSTM1", "ok", "fit")
+        );
+        assert_eq!(
+            verdicts("GSTM1\tok\n"),
+            one(
+                "GSTM1",
+                DEPTH_TABLE_DAMAGED,
+                "a row of the depth check for GSTM1 is cut short or damaged"
+            )
+        );
+        for rows in [
+            "GSTM1\tunreliable\tshallow\nGSTM1\tok\tfit\n",
+            "GSTM1\tok\tfit\nGSTM1\tunreliable\tshallow\n",
+            "gstm1\tunreliable\tshallow\nGSTM1\tok\tfit\n",
+        ] {
+            assert_eq!(
+                verdicts(rows),
+                one(
+                    "GSTM1",
+                    DEPTH_STATUS_DIFFERS,
+                    "the depth check gives GSTM1 more than one status"
+                ),
+                "{rows:?}"
+            );
+        }
+        for rows in [
+            "GSTM1\nGSTM1\tok\tfit\n",
+            "GSTM1\tok\tfit\nGSTM1\n",
+            "GSTM1\t\tfit\n",
+        ] {
+            assert_eq!(
+                verdicts(rows),
+                one(
+                    "GSTM1",
+                    DEPTH_STATUS_DAMAGED,
+                    "a row of the depth check gives GSTM1 no status"
+                ),
+                "{rows:?}"
+            );
+        }
+        assert_eq!(verdicts("\tok\tfit\n"), Vec::new());
+    }
+
+    /// A depth check gives one status. Statuses that differ are never
+    /// `ok`, in either order.
+    #[test]
+    fn depth_statuses_that_differ_are_not_ok_in_either_order() {
+        assert_eq!(depth_check_status([]), None);
+        assert_eq!(depth_check_status(["ok"]), Some("ok"));
+        assert_eq!(depth_check_status(["ok", "ok"]), Some("ok"));
+        for statuses in [
+            ["unreliable", "ok"],
+            ["ok", "unreliable"],
+            ["ok", "ok "],
+            ["", "ok"],
+        ] {
+            assert_eq!(
+                depth_check_status(statuses),
+                Some(DEPTH_STATUS_DIFFERS),
+                "{statuses:?}"
+            );
+        }
+        assert_ne!(DEPTH_STATUS_DIFFERS, "ok");
+    }
+
+    /// Step 32 writes `called` beside every diplotype it called. A CYP2D6
+    /// row with a diplotype and another status, or none, is no call of
+    /// pypgx, also when Cyrius agrees with the diplotype.
+    #[test]
+    fn a_cyp2d6_row_of_pypgx_without_the_status_called_is_no_call() {
+        let d = tmp("pg-status");
+        let header =
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_filter\tQuality\n";
+        let head = "Sample\tGenotype\tFilter\n";
+        let cy = put(&d, "c.tsv", &format!("{head}S\t*4/*4\tPASS\n"));
+        let ok = put(&d, "ok.tsv", "status\tok\nmessage\t\n");
+        let decide = |status: &str| {
+            let pg = put(
+                &d,
+                "p.tsv",
+                &format!(
+                    "{header}CYP2D6\t*4/*4\tPoor Metabolizer\tNormal\tBAM\t{status}\tPASS\t{CYP2D6_GT_DOSAGE_OK}\n"
+                ),
+            );
+            cyp2d6_row(Some(&pg), Some(&cy), Some(&ok)).unwrap()
+        };
+        for status in ["failed", "no call", "", "Called", "no call (depth check)"] {
+            let row = decide(status);
+            assert_eq!(
+                row.decision,
+                Decision::Withheld("indeterminate"),
+                "{status:?}"
+            );
+            assert_eq!(row.reason, ONE_CALLER, "{status:?}");
+            let said = if status.is_empty() {
+                "its CYP2D6 row has a diplotype and no status".to_owned()
+            } else {
+                format!("its CYP2D6 row has the status {status}, not called")
+            };
+            assert_eq!(
+                row.evidence,
+                format!("pypgx: no call ({said}); Cyrius: *4/*4; depth check: ok"),
+                "{status:?}"
+            );
+        }
+        // The controls: the status step 32 writes, also with spaces around
+        // it, and a summary from before the column.
+        for status in ["called", " called "] {
+            assert_eq!(
+                decide(status).decision,
+                Decision::Passed("*4/*4".to_owned()),
+                "{status:?}"
+            );
+        }
+        let older = put(&d, "older.tsv", "Gene\tDiplotype\nCYP2D6\t*4/*4\n");
+        let row = cyp2d6_row(Some(&older), Some(&cy), Some(&ok)).unwrap();
+        assert_eq!(row.decision, Decision::Passed("*4/*4".to_owned()));
+        // A row that is no call keeps its own wording.
+        let pg = put(
+            &d,
+            "p.tsv",
+            &format!("{header}CYP2D6\tIndeterminate\t\tN/A\tBAM\tno call\t\t\n"),
+        );
+        let row = cyp2d6_row(Some(&pg), Some(&cy), Some(&ok)).unwrap();
+        assert!(
+            row.evidence.starts_with("pypgx: no call (Indeterminate);"),
+            "{}",
+            row.evidence
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 

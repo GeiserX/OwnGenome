@@ -9,7 +9,11 @@ use super::scan::FolderIndex;
 use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
-use og_steps::pgx_rules::{CYP2D6_GT_OK, is_call, same_diplotype};
+use og_steps::pgx_rules::{
+    CYP2D6_GT_DOSAGE_OK, Columns, GeneRows, depth_check_table, gene_depth_verdicts, gene_name,
+    is_cyp2d6_call, is_gene_call, pypgx_columns, pypgx_gene_rows, pypgx_status_counts,
+    pypgx_uncalled_status, same_diplotype,
+};
 use og_steps::pypgx_summary::{DEPTH_STATUS, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
@@ -44,11 +48,6 @@ fn get_default(r: &DictRow, key: &str) -> Value {
         None => Value::Str(String::new()),
         Some(v) => opt_s(v),
     }
-}
-
-/// `row[key]` as JSON: a `KeyError` note without the column.
-fn need(r: &DictRow, key: &str) -> Result<Value, String> {
-    text::need(r, key).map(opt_s)
 }
 
 /// Identity and timestamps of the file that supplied an output. Comparing
@@ -387,7 +386,7 @@ pub struct Pypgx {
     pub not_callable: Vec<Value>,
     pub low_gq: Vec<Value>,
     /// phenotype, defining_filter, quality of the CYP2D6 row.
-    pub cyp2d6_evidence: Option<[String; 3]>,
+    pub cyp2d6_evidence: Option<[String; 4]>,
     pub depth_check: Option<IndexMap<String, String>>,
     /// Gene to the status of its depth check (`og pgx pypgx-depth`), for
     /// the BAM genes but CYP2D6.
@@ -409,18 +408,10 @@ fn has_cnv(v: &str) -> bool {
 /// call, or a copy-number call. A gene pypgx failed on, cannot call on this
 /// reference, or whose depth check failed has none.
 pub(super) fn pypgx_called_genes(path: &str) -> Result<HashSet<String>, String> {
-    Ok(rows_or_note(path)?
-        .iter()
-        .filter(|r| {
-            let (status, cnv) = (stripped(r, "Status"), stripped(r, "CNV_call"));
-            lower(status) != "failed"
-                && status != NOT_CALLABLE
-                && status != DEPTH_STATUS
-                && (is_call(stripped(r, "Diplotype"))
-                    || (has_cnv(cnv) && lower(cnv) != "indeterminate"))
-        })
-        .map(|r| stripped(r, "Gene").to_owned())
-        .collect())
+    let sample = crate::basename(path).trim_end_matches("_pypgx_summary.tsv");
+    let (_, called) =
+        Pypgx::from_rows(path, sample, &FolderIndex::default(), &rows_or_note(path)?)?;
+    Ok(called)
 }
 
 /// Whether the gene depth check is the one the summary was written from.
@@ -429,18 +420,50 @@ pub(super) fn pypgx_called_genes(path: &str) -> Result<HashSet<String>, String> 
 /// `no call (depth check)` otherwise. The file name binds the check to the
 /// sample, not to the run, so a check whose verdicts disagree with the rows
 /// is left from another run and attests nothing.
-fn depth_check_matches(check: &IndexMap<String, String>, rows: &[DictRow]) -> bool {
+fn depth_check_matches(
+    check: &IndexMap<String, String>,
+    columns: &Columns,
+    rows: &[DictRow],
+) -> bool {
     rows.iter().all(|r| {
-        let (gene, status) = (stripped(r, "Gene"), stripped(r, "Status"));
-        if upper(stripped(r, "Source")) != "BAM"
+        // The gene under its one name, as the check files it.
+        let (gene, status) = (
+            gene_name(columns.cell(r, "Gene")),
+            columns.cell(r, "Status"),
+        );
+        if upper(columns.cell(r, "Source")) != "BAM"
             || gene == "CYP2D6"
             || status == NOT_CALLABLE
             || lower(status) == "failed"
         {
             return true;
         }
-        check.get(gene).is_some_and(|v| v == "ok") == (status != DEPTH_STATUS)
+        check.get(&gene).is_some_and(|v| v == "ok") == (status != DEPTH_STATUS)
     })
+}
+
+/// What the summary says of the copy number of a gene whose kept row the
+/// gene depth check beside it does not confirm ([`kept_without_ok`]).
+const DEPTH_CHECK_UNCONFIRMED: &str = "not called: its depth check does not confirm the call";
+
+/// Whether `r` is a row that step 32 kept (it is not `no call (depth
+/// check)`) of a gene whose depth check, in the file beside the summary,
+/// does not say `ok`: it gives the gene another status, statuses that
+/// differ, a damaged row, or no row. Step 32 keeps such a row only after
+/// an `ok`, so the row and the file are not of one run, and nothing
+/// attests the row's call. The rows of [`depth_check_matches`] are the
+/// rows this is asked of.
+fn kept_without_ok(check: &IndexMap<String, String>, columns: &Columns, r: &DictRow) -> bool {
+    let (gene, status) = (
+        gene_name(columns.cell(r, "Gene")),
+        columns.cell(r, "Status"),
+    );
+    upper(columns.cell(r, "Source")) == "BAM"
+        && gene != "CYP2D6"
+        && status != NOT_CALLABLE
+        && lower(status) != "failed"
+        && status != DEPTH_STATUS
+        && check.get(&gene).is_none_or(|v| v != "ok")
 }
 
 /// A JSON object key from a cell that may be `None` (`json.dumps` writes `null`).
@@ -451,7 +474,7 @@ fn key_text(v: Option<&str>) -> String {
 impl Pypgx {
     pub fn read(path: &str, s: &str) -> Result<Pypgx, String> {
         let index = FolderIndex::default();
-        let mut data = Self::from_rows(path, s, &index, &rows_or_note(path)?)?;
+        let (mut data, _) = Self::from_rows(path, s, &index, &rows_or_note(path)?)?;
         let comp = Self::comparison_path(path, s);
         if index.is_file(&comp) {
             data.count_comparison(&rows_or_note(&comp)?);
@@ -474,7 +497,7 @@ impl Pypgx {
             |e| text_open_note(path, e),
             |file, _| rows_from_file(path, file),
         )?;
-        let mut data = Self::from_rows(path, s, index, &rows)?;
+        let (mut data, _) = Self::from_rows(path, s, index, &rows)?;
         let comp = Self::comparison_path(path, s);
         if let Some(report) = report_mtime
             && index.is_file(&comp)
@@ -536,40 +559,177 @@ impl Pypgx {
         self.unresolved_comparisons = unresolved;
     }
 
+    /// Read the summary and the genes with a result for the callability table.
+    /// A copy-number call alone counts there, but not in the diplotype count.
     fn from_rows(
         path: &str,
         s: &str,
         index: &FolderIndex,
         rows: &[DictRow],
-    ) -> Result<Pypgx, String> {
-        // A called gene is one whose diplotype is a call by
-        // `og_steps::pgx_rules::is_call`, the rule of step 32's Status column
-        // and of step 36: `*1/Indeterminate`, one allele or several
-        // diplotypes are not.
-        let called = rows
-            .iter()
-            .filter(|r| is_call(stripped(r, "Diplotype")))
-            .count();
-        let cyp_row = rows.iter().find(|r| cell(r, "Gene") == Some("CYP2D6"));
-        let cyp = cyp_row.and_then(|r| cell(r, "Diplotype")).unwrap_or("");
-        let mut cnv_call = IndexMap::new();
+    ) -> Result<(Pypgx, HashSet<String>), String> {
+        // The header as step 36 and step 27 read it
+        // (`og_steps::pgx_rules::Columns`): `"Status "` is the column
+        // `Status`. A header that names a column twice, or that has no
+        // status column and is no earlier layout, gives no cell that can
+        // be read, so the table is not read at all.
+        // A table with no `Gene` column and no `Status` column was never
+        // one of step 32's, and it keeps the note it always had.
+        let columns = pypgx_columns(rows).map_err(|why| {
+            let names = rows.first().map_or(&[][..], |r| r.names());
+            if why.starts_with("has no Status column")
+                && Columns::positions(names, "Gene").is_empty()
+            {
+                format!("KeyError: {}", crate::repr("Gene"))
+            } else {
+                format!("the header {why}")
+            }
+        })?;
+        // `row["Gene"]`: a `KeyError` note without the column.
+        fn gene_of<'a>(columns: &Columns, r: &'a DictRow) -> Result<Option<&'a str>, String> {
+            columns
+                .get(r, "Gene")
+                .ok_or_else(|| format!("KeyError: {}", crate::repr("Gene")))
+        }
+        // Rows of a gene that differ in any cell are no result of the
+        // gene, in either order (`og_steps::pgx_rules::pypgx_gene_rows`).
+        let differ = |r: &DictRow| {
+            let gene = columns.cell(r, "Gene");
+            !gene.is_empty() && matches!(pypgx_gene_rows(&columns, rows, gene), GeneRows::Differ)
+        };
+        // A called gene is a named gene whose diplotype is a call of the
+        // gene by `og_steps::pgx_rules::is_gene_call` (`*1/Indeterminate`,
+        // one allele or several diplotypes are not, and neither is a
+        // CYP2D6 text that is no diplotype of star alleles), in a row with a status that counts
+        // (`og_steps::pgx_rules::pypgx_status_counts`: `called`, and `ok`
+        // and `normal` of earlier tables), or in a table from before the
+        // status column. A gene whose rows differ is not one. The count is
+        // of genes, not of rows: a gene is counted once, under its name in
+        // any case, and a row with no gene name is no gene. This is a
+        // count for the reader. A call is taken from a row only by the
+        // stricter rule below.
+        // The total is a count of genes too, by the same name: two rows
+        // of one gene are one gene of the table, called or not.
+        let dir = text::dirname(path);
+        // The gene depth check beside the summary: one status for a gene,
+        // read by the reader of step 32
+        // (`og_steps::pgx_rules::gene_depth_verdicts`), so rows of a gene
+        // that differ, a damaged row and a damaged header are not `ok`.
+        let gdc = crate::join(dir, &format!("{s}_pypgx_depth_check.tsv"));
+        let gene_check: Option<IndexMap<String, String>> = if index.is_file(&gdc) {
+            let lines = text::lines(&gdc).map_err(|e| e.note())?;
+            Some(
+                gene_depth_verdicts(lines.iter().map(String::as_str))
+                    .into_iter()
+                    .map(|(gene, status, _)| (gene, status))
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        // The genes of kept rows that this check does not confirm. Such a
+        // row is not counted as a call and gives no copy number: a summary
+        // that is collected again beside a check that speaks against it
+        // must not keep the call. A summary with no check file beside it
+        // (a run from before the check) is read as it was.
+        let unconfirmed: Vec<String> = gene_check.as_ref().map_or_else(Vec::new, |check| {
+            rows.iter()
+                .filter(|r| kept_without_ok(check, &columns, r))
+                .map(|r| gene_name(columns.cell(r, "Gene")))
+                .collect()
+        });
+        let mut named_genes: Vec<String> = Vec::new();
+        let mut called_genes = HashSet::new();
         for r in rows {
-            let status = stripped(r, "Status");
-            if upper(stripped(r, "Source")) != "BAM" || status == NOT_CALLABLE {
+            let gene = gene_name(columns.cell(r, "Gene"));
+            if !gene.is_empty() && !named_genes.contains(&gene) {
+                named_genes.push(gene.clone());
+            }
+            if !gene.is_empty()
+                && !called_genes.contains(&gene)
+                && is_gene_call(&gene, columns.cell(r, "Diplotype"))
+                && (!columns.has("Status") || pypgx_status_counts(columns.cell(r, "Status")))
+                && !differ(r)
+                && !unconfirmed.contains(&gene)
+            {
+                called_genes.insert(gene);
+            }
+        }
+        let called = called_genes.len();
+        // Step 32 writes one CYP2D6 row: its diplotype, its evidence, its
+        // source and its copy-number call are one result. Rows of the gene
+        // that differ are no result, in either order, and no cell of one
+        // may stand beside a cell of another. Step 36 reads the rows by the
+        // same rule.
+        let cyp_rows = pypgx_gene_rows(&columns, rows, "CYP2D6");
+        let cyp_differ = matches!(cyp_rows, GeneRows::Differ);
+        // The row's diplotype is a call only with the status `called`
+        // (`og_steps::pgx_rules::pypgx_uncalled_status`): beside another
+        // status, or none, it is shown as no call, with no evidence for it.
+        let cyp_no_status = match cyp_rows {
+            GeneRows::One(r) => pypgx_uncalled_status(&columns, r).map(|status| match status {
+                "" => "not called: its row has a diplotype and no status".to_owned(),
+                status => format!("not called: its row has the status {status}, not called"),
+            }),
+            _ => None,
+        };
+        let cyp_row = match cyp_rows {
+            GeneRows::One(r) if cyp_no_status.is_none() => Some(r),
+            _ => None,
+        };
+        let cyp = match &cyp_no_status {
+            Some(why) => why.as_str(),
+            None => cyp_row
+                .and_then(|r| columns.get(r, "Diplotype").flatten())
+                .unwrap_or(""),
+        };
+        let mut cnv_call = IndexMap::new();
+        if cyp_differ {
+            cnv_call.insert(
+                "CYP2D6".to_owned(),
+                "not called: pypgx's summary lists CYP2D6 in more than one row, and the rows differ"
+                    .to_owned(),
+            );
+        }
+        for r in rows {
+            let status = columns.cell(r, "Status");
+            if upper(columns.cell(r, "Source")) != "BAM" || status == NOT_CALLABLE {
                 continue;
             }
-            let v = stripped(r, "CNV_call");
-            let gene = key_text(text::need(r, "Gene")?);
-            let call = if has_cnv(v) {
-                v.to_owned()
-            } else if lower(status) == "failed" || upper(stripped(r, "Diplotype")) == "FAILED" {
+            // The copy-number call is one cell of the gene's one result.
+            // Rows of a gene that differ give none, for every gene pypgx
+            // calls from the BAM: with the last row deciding, the order of
+            // two rows chose between `Normal` and a duplication.
+            if differ(r) {
+                let gene = gene_name(columns.cell(r, "Gene"));
+                let said = format!(
+                    "not called: pypgx's summary lists {gene} in more than one row, and the rows differ"
+                );
+                cnv_call.entry(gene).or_insert(said);
+                continue;
+            }
+            let v = columns.cell(r, "CNV_call");
+            // The call is filed under the gene's one name, so a row of
+            // `cyp2d6 ` is found where CYP2D6 is looked up.
+            let gene = gene_of(&columns, r)?.map_or_else(|| key_text(None), gene_name);
+            // The status is read before the cell: a row that says `failed`
+            // or `no call (depth check)` gives no copy number, whatever its
+            // `CNV_call` cell holds. Read the other way round, a deletion
+            // in the cell of such a row was shown as the gene's call.
+            let depth_withheld =
+                lower(status).contains("depth check") || lower(v).contains("depth check");
+            let call = if unconfirmed.contains(&gene) {
+                DEPTH_CHECK_UNCONFIRMED.to_owned()
+            } else if lower(status) == "failed" || upper(columns.cell(r, "Diplotype")) == "FAILED" {
                 "not called: pypgx failed".to_owned()
-            } else if (status.contains("depth check") || v.contains("depth check"))
-                && gene == "CYP2D6"
-            {
+            } else if depth_withheld && gene == "CYP2D6" {
                 "not called: the CYP2D6 depth check failed".to_owned()
-            } else if status.contains("depth check") || v.contains("depth check") {
+            } else if depth_withheld {
                 "not called: its depth check failed".to_owned()
+            } else if has_cnv(v) {
+                if !gene.is_empty() && lower(v) != "indeterminate" {
+                    called_genes.insert(gene.clone());
+                }
+                v.to_owned()
             } else {
                 "not called: pypgx gave no copy-number call".to_owned()
             };
@@ -578,14 +738,14 @@ impl Pypgx {
         let mut not_callable = Vec::new();
         for r in rows
             .iter()
-            .filter(|r| stripped(r, "Status") == NOT_CALLABLE)
+            .filter(|r| columns.cell(r, "Status") == NOT_CALLABLE)
         {
-            not_callable.push(need(r, "Gene")?);
+            not_callable.push(opt_s(gene_of(&columns, r)?));
         }
         let mut low_gq = Vec::new();
-        for r in rows.iter().filter(|r| stripped(r, "Quality") == LOW_GQ) {
-            let gene = need(r, "Gene")?;
-            let min = stripped(r, "Min_GQ");
+        for r in rows.iter().filter(|r| columns.cell(r, "Quality") == LOW_GQ) {
+            let gene = opt_s(gene_of(&columns, r)?);
+            let min = columns.cell(r, "Min_GQ");
             let min_gq = if pycompat::text::isdigit(min) {
                 opt_int(crate::int(min).ok())
             } else {
@@ -593,29 +753,41 @@ impl Pypgx {
             };
             low_gq.push(obj([
                 ("gene", gene),
-                ("diplotype", Value::Str(stripped(r, "Diplotype").to_owned())),
+                (
+                    "diplotype",
+                    Value::Str(columns.cell(r, "Diplotype").to_owned()),
+                ),
                 ("min_gq", min_gq),
                 (
                     "weakest",
-                    Value::Str(stripped(r, "Weakest_variant").to_owned()),
+                    Value::Str(columns.cell(r, "Weakest_variant").to_owned()),
                 ),
             ]));
         }
         let cyp2d6_evidence = cyp_row.map(|r| {
             [
-                stripped(r, "Phenotype").to_owned(),
-                stripped(r, "Defining_filter").to_owned(),
-                stripped(r, "Quality").to_owned(),
+                columns.cell(r, "Phenotype").to_owned(),
+                columns.cell(r, "Defining_filter").to_owned(),
+                columns.cell(r, "Quality").to_owned(),
+                columns.cell(r, "Status").to_owned(),
             ]
         });
-        let dir = text::dirname(path);
         let dc = crate::join(dir, &format!("{s}_cyp2d6_depth_check.tsv"));
         let depth_check = if index.is_file(&dc) {
-            let mut kv: IndexMap<String, String> = IndexMap::new();
-            for line in text::lines(&dc).map_err(|e| e.note())? {
-                if let Some((k, v)) = line.split_once('\t') {
-                    kv.insert(k.to_owned(), v.to_owned());
-                }
+            // The file is read by the reader of step 36
+            // (`og_steps::pgx_rules::depth_check_table`), so the two give
+            // one status for one file: status rows that differ are not
+            // `ok`, whichever comes last, and neither is a status row with
+            // no value or a table whose status key has spaces around it.
+            let lines = text::lines(&dc).map_err(|e| e.note())?;
+            let check = depth_check_table(lines.iter().map(String::as_str));
+            let mut kv: IndexMap<String, String> = check
+                .fields
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            if let Some(status) = check.status {
+                kv.insert("status".to_owned(), status.to_owned());
             }
             Some(
                 DEPTH_CHECK_KEYS
@@ -626,22 +798,10 @@ impl Pypgx {
         } else {
             None
         };
-        let gdc = crate::join(dir, &format!("{s}_pypgx_depth_check.tsv"));
-        let gene_depth_check = if index.is_file(&gdc) {
-            let mut m: IndexMap<String, String> = IndexMap::new();
-            for line in text::lines(&gdc).map_err(|e| e.note())?.into_iter().skip(1) {
-                let f: Vec<&str> = line.split('\t').collect();
-                if let [gene, status, ..] = f[..] {
-                    m.insert(gene.to_owned(), status.to_owned());
-                }
-            }
-            // Only the check this summary was written from attests a gene.
-            depth_check_matches(&m, rows).then_some(m)
-        } else {
-            None
-        };
-        Ok(Pypgx {
-            genes_total: rows.len(),
+        // Only the check this summary was written from attests a gene.
+        let gene_depth_check = gene_check.filter(|m| depth_check_matches(m, &columns, rows));
+        let summary = Pypgx {
+            genes_total: named_genes.len(),
             genes_called: called,
             cyp2d6: if cyp.is_empty() { "not called" } else { cyp }.to_owned(),
             cnv_call,
@@ -653,7 +813,8 @@ impl Pypgx {
             comparison: None,
             unresolved_comparisons: 0,
             conflict_genes: Vec::new(),
-        })
+        };
+        Ok((summary, called_genes))
     }
 
     pub fn to_json(&self) -> Value {
@@ -675,13 +836,14 @@ impl Pypgx {
             Value::Array(self.not_callable.clone()),
         );
         m.insert("low_gq".into(), Value::Array(self.low_gq.clone()));
-        if let Some([p, f, q]) = &self.cyp2d6_evidence {
+        if let Some([p, f, q, status]) = &self.cyp2d6_evidence {
             m.insert(
                 "cyp2d6_evidence".into(),
                 obj([
                     ("phenotype", Value::Str(p.clone())),
                     ("defining_filter", Value::Str(f.clone())),
                     ("quality", Value::Str(q.clone())),
+                    ("status", Value::Str(status.clone())),
                 ]),
             );
         }
@@ -811,33 +973,73 @@ pub struct Cyp2d6 {
     pub probable: Option<Probable>,
 }
 
-/// The PyPGx evidence needed to keep a probable, one-caller CYP2D6 call.
+/// The PyPGx evidence needed to keep a probable, one-caller CYP2D6 call:
+/// step 32 gave the row the status `called`, the depth check passed, every
+/// defining variant passed, and step 32 counted the ALT copies
+/// ([`CYP2D6_GT_DOSAGE_OK`]). The quality step 32 wrote before it counted
+/// them ([`CYP2D6_GT_PRESENT`](og_steps::pgx_rules::CYP2D6_GT_PRESENT)) is
+/// no proof: such a run needs step 32 again. A row with the proof and
+/// another status, or none, was not written by the step that counts
+/// copies: that step writes `called` beside every call.
 pub fn verified_cyp2d6_evidence(
+    status: Option<&str>,
     depth_status: Option<&str>,
     defining_filter: Option<&str>,
     quality: Option<&str>,
 ) -> bool {
-    depth_status == Some("ok") && defining_filter == Some("PASS") && quality == Some(CYP2D6_GT_OK)
+    status == Some("called")
+        && depth_status == Some("ok")
+        && defining_filter == Some("PASS")
+        && quality == Some(CYP2D6_GT_DOSAGE_OK)
+}
+
+/// [`verified_cyp2d6_evidence`] for `diplotype`, which must be a call the
+/// proof can be for: one star allele on each side, with no duplication,
+/// tandem, hybrid, structural allele or `*1`
+/// ([`cyp2d6_two_copy_call`](og_steps::pypgx_summary::cyp2d6_two_copy_call)),
+/// and with `cnv`, pypgx's copy-number call of the gene in the same row, an
+/// explicit `Normal`. A saved row that pairs the proof with another kind of
+/// call, another copy number or none was not written by the step that
+/// counts copies.
+pub fn verified_cyp2d6_call(
+    diplotype: &str,
+    cnv: Option<&str>,
+    status: Option<&str>,
+    depth_status: Option<&str>,
+    defining_filter: Option<&str>,
+    quality: Option<&str>,
+) -> bool {
+    og_steps::pypgx_summary::cyp2d6_two_copy_call(diplotype)
+        && cnv.is_some_and(og_steps::pypgx_summary::cyp2d6_cnv_normal)
+        && verified_cyp2d6_evidence(status, depth_status, defining_filter, quality)
 }
 
 /// `probable_cyp2d6`: pypgx's call when it is the only usable one.
 fn probable(
     diplotype: &str,
-    evidence: Option<&[String; 3]>,
+    cnv: Option<&str>,
+    evidence: Option<&[String; 4]>,
     cyrius: Option<&Cyrius>,
     depth_status: Option<&str>,
 ) -> Option<Probable> {
-    if !is_call(diplotype) {
+    if !is_cyp2d6_call(diplotype) {
         return None;
     }
     if let Some(c) = cyrius
-        && is_call(&c.genotype)
+        && is_cyp2d6_call(&c.genotype)
         && c.filter.as_deref() == Some("PASS")
     {
         return None;
     }
-    let [_, filter, quality] = evidence?;
-    if !verified_cyp2d6_evidence(depth_status, Some(filter), Some(quality)) {
+    let [_, filter, quality, status] = evidence?;
+    if !verified_cyp2d6_call(
+        diplotype,
+        cnv,
+        Some(status),
+        depth_status,
+        Some(filter),
+        Some(quality),
+    ) {
         return None;
     }
     Some(Probable {
@@ -864,15 +1066,39 @@ fn read_consensus(
             return Ok(None);
         }
     }
-    let rows = text::rows(&p).map_err(|e| e.text())?;
-    let Some(row) = rows.iter().find(|r| stripped(r, "Gene") == "CYP2D6") else {
+    // A table that cannot be read as text says so in the words of before.
+    text::rows(&p).map_err(|e| e.text())?;
+    // The table is read by `og_pgx::tables::parse_consensus` and the gene
+    // is judged by `og_pgx::sections::step36_row`: the parser and the rule
+    // of step 27, the export and the HLA section. Step 36 writes one whole
+    // CYP2D6 row. Rows that differ (in the result, in whether it is passed
+    // on, in the reason or in the evidence) are no result, in either order,
+    // and a row that is cut short or damaged passes nothing on.
+    use og_pgx::sections::{Step36, step36_row, step36_rows_of};
+    const UNREADABLE: &str = "step 36's consensus table cannot be read";
+    let contents = fs::read_to_string(&p).map_err(|_| UNREADABLE.to_owned())?;
+    let rows = og_pgx::tables::parse_consensus(&contents).map_err(|_| UNREADABLE.to_owned())?;
+    let mut of_gene = step36_rows_of(&rows, "CYP2D6");
+    let Some(row) = of_gene.next() else {
         return Ok(None);
     };
-    Ok(Some(Consensus {
-        result: text::cell_or(row, "Result").to_owned(),
-        passed_to_pharmcat: cell(row, "Outside_call") == Some("yes"),
-        reason: text::cell_or(row, "Reason").to_owned(),
-        source: Some(rel),
+    let no_result = |reason: &str| Consensus {
+        result: "unreadable".into(),
+        passed_to_pharmcat: false,
+        reason: reason.into(),
+        source: Some(rel.clone()),
+    };
+    Ok(Some(match step36_row(&rows, "CYP2D6") {
+        Step36::Conflict if row.malformed || of_gene.any(|r| r.malformed) => {
+            no_result("step 36's consensus table holds a CYP2D6 row that is cut short or damaged")
+        }
+        Step36::Conflict => no_result("step 36's consensus table holds CYP2D6 rows that disagree"),
+        _ => Consensus {
+            result: row.result.clone(),
+            passed_to_pharmcat: row.passed,
+            reason: row.reason.clone(),
+            source: Some(rel),
+        },
     }))
 }
 
@@ -901,11 +1127,15 @@ impl Cyp2d6 {
             (s.state == State::Failed).then(|| Value::Str(format!("failed (step {})", s.spec.step)))
         };
         let pg = pd.map(|p| p.cyp2d6.as_str());
-        let pg_ok = pg.is_some_and(is_call);
-        let cy_ok = cy.is_some_and(|c| is_call(&c.genotype) && c.filter.as_deref() == Some("PASS"));
+        // A caller's result is a call by step 36's rule for the gene
+        // (`og_steps::pgx_rules::is_cyp2d6_call`), so the two agree on no
+        // text that step 36 would not pass on (`4/4`, `*4/*?`).
+        let pg_ok = pg.is_some_and(is_cyp2d6_call);
+        let cy_ok =
+            cy.is_some_and(|c| is_cyp2d6_call(&c.genotype) && c.filter.as_deref() == Some("PASS"));
         let cy_txt = cy.map(|c| {
             let mut t = c.genotype.clone();
-            if is_call(&t) && !cy_ok {
+            if is_cyp2d6_call(&t) && !cy_ok {
                 let f = c
                     .filter
                     .as_deref()
@@ -949,6 +1179,7 @@ impl Cyp2d6 {
         let probable = match (pg_ok, pd) {
             (true, Some(p)) => probable(
                 &p.cyp2d6,
+                p.cnv_call.get("CYP2D6").map(String::as_str),
                 p.cyp2d6_evidence.as_ref(),
                 cy,
                 // A depth check of an earlier run says nothing of this call.
@@ -1028,44 +1259,156 @@ mod tests {
         assert!(json_load("[1]").is_ok());
     }
 
+    /// Step 36 writes one CYP2D6 row. Rows that differ are no result,
+    /// whichever comes first: the summary must not keep the first as the
+    /// consensus.
+    #[test]
+    fn consensus_rows_that_disagree_are_no_result_in_either_order() {
+        let dir = std::env::temp_dir().join(format!("og-summary-consensus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = "Gene\tResult\tOutside_call\tReason\tEvidence\n";
+        let passed = "CYP2D6\t*1/*4\tyes\tpypgx and Cyrius agree\t-\n";
+        let withheld = "CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\t-\n";
+        let other = "CYP2D6\t*1/*5\tyes\tpypgx and Cyrius agree\t-\n";
+        let hla = "HLA-B\tnot typed\tno\tHLA typing (step 08) did not run\t-\n";
+        let read = |rows: &[&str]| {
+            let p = dir.join("consensus.tsv");
+            std::fs::write(&p, format!("{head}{}", rows.concat())).unwrap();
+            read_consensus(
+                Some((
+                    p.to_string_lossy().into_owned(),
+                    "pgx_consensus/consensus.tsv".to_owned(),
+                )),
+                dir.to_str().unwrap(),
+                [None, None],
+            )
+            .unwrap()
+        };
+        for rows in [
+            [passed, withheld],
+            [withheld, passed],
+            [passed, other],
+            [other, passed],
+        ] {
+            let c = read(&rows).unwrap();
+            assert_eq!(
+                (c.result.as_str(), c.passed_to_pharmcat),
+                ("unreadable", false),
+                "{rows:?}"
+            );
+            assert_eq!(
+                c.reason,
+                "step 36's consensus table holds CYP2D6 rows that disagree"
+            );
+        }
+        // The controls: one row, the same row twice, a row of another gene.
+        for rows in [vec![passed], vec![passed, passed], vec![hla, passed]] {
+            let c = read(&rows).unwrap();
+            assert_eq!(
+                (c.result.as_str(), c.passed_to_pharmcat),
+                ("*1/*4", true),
+                "{rows:?}"
+            );
+        }
+        assert!(read(&[hla]).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The checks of step 32's probable CYP2D6 call, from
     /// tests/test_pgx_outside_calls.py, which tested the Python rule before
     /// this port replaced it.
     #[test]
     fn pypgx_alone_is_probable_only_on_clean_evidence() {
-        let ev = |filter: &str, quality: &str| {
+        let with_status = |filter: &str, quality: &str, status: &str| {
             Some([
                 "Ultrarapid Metabolizer".to_owned(),
                 filter.to_owned(),
                 quality.to_owned(),
+                status.to_owned(),
             ])
         };
+        let ev = |filter: &str, quality: &str| with_status(filter, quality, "called");
         let cy = |g: &str, f: &str| Cyrius {
             genotype: g.into(),
             filter: Some(f.into()),
         };
-        let p = |e: Option<[String; 3]>, c: Option<&Cyrius>, depth: &str| {
-            probable("*2x2/*41", e.as_ref(), c, Some(depth))
+        let p = |e: Option<[String; 4]>, c: Option<&Cyrius>, depth: &str| {
+            probable("*2/*41", Some("Normal"), e.as_ref(), c, Some(depth))
         };
         assert_eq!(
-            p(ev("PASS", CYP2D6_GT_OK), None, "ok"),
+            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), None, "ok"),
             Some(Probable {
-                diplotype: "*2x2/*41".into(),
+                diplotype: "*2/*41".into(),
                 phenotype: "Normal Metabolizer".into()
             })
         );
+        // Step 32 writes `called` beside every call: the proof beside
+        // another status, or none, is not its proof of a call.
+        for status in ["failed", "no call", "", "Called", "no call (depth check)"] {
+            assert!(
+                p(with_status("PASS", CYP2D6_GT_DOSAGE_OK, status), None, "ok").is_none(),
+                "status {status:?}"
+            );
+        }
+        // The quality of a run from before the copies were counted, and the
+        // proof beside a call it cannot be for, keep no call.
+        assert!(
+            p(
+                ev("PASS", og_steps::pgx_rules::CYP2D6_GT_PRESENT),
+                None,
+                "ok"
+            )
+            .is_none(),
+            "the unversioned quality"
+        );
+        for structural in [
+            "*2x2/*41",
+            "*4/*5",
+            "*36+*10/*4",
+            "*4/*13",
+            "*4/*36",
+            "*4/*1",
+            // Copy counts of CPIC's allele table, written with `≥`.
+            "*1x≥3/*4",
+            "*2x≥3/*4",
+            "*4x≥3/*4",
+            "*4/*2x≥3",
+            "*4xN/*41",
+        ] {
+            let e = ev("PASS", CYP2D6_GT_DOSAGE_OK);
+            assert!(
+                probable(structural, Some("Normal"), e.as_ref(), None, Some("ok")).is_none(),
+                "{structural}"
+            );
+        }
+        // pypgx's copy-number call of the same row: only an explicit Normal
+        // goes with the proof.
+        for cnv in [
+            None,
+            Some("WholeDup1"),
+            Some("N/A"),
+            Some("."),
+            Some(""),
+            Some("not called: pypgx gave no copy-number call"),
+        ] {
+            let e = ev("PASS", CYP2D6_GT_DOSAGE_OK);
+            assert!(
+                probable("*2/*41", cnv, e.as_ref(), None, Some("ok")).is_none(),
+                "{cnv:?}"
+            );
+        }
         let none = cy("None", "Not_assigned_to_haplotypes");
         assert!(
-            p(ev("PASS", CYP2D6_GT_OK), Some(&none), "ok").is_some(),
+            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), Some(&none), "ok").is_some(),
             "Cyrius ran, no call"
         );
         assert!(
-            p(ev("PASS", CYP2D6_GT_OK), None, "unreliable").is_none(),
+            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), None, "unreliable").is_none(),
             "a failed depth check"
         );
-        let call = cy("*2x2/*41", "PASS");
+        let call = cy("*2/*41", "PASS");
         assert!(
-            p(ev("PASS", CYP2D6_GT_OK), Some(&call), "ok").is_none(),
+            p(ev("PASS", CYP2D6_GT_DOSAGE_OK), Some(&call), "ok").is_none(),
             "two callers decide"
         );
         for (filter, quality) in [
@@ -1086,9 +1429,10 @@ mod tests {
             p(None, None, "ok").is_none(),
             "a summary without the columns"
         );
-        let verified = ev("PASS", CYP2D6_GT_OK);
-        assert!(probable("*2x2/*41", verified.as_ref(), None, None).is_none());
-        assert!(probable("None", verified.as_ref(), None, Some("ok")).is_none());
+        let verified = ev("PASS", CYP2D6_GT_DOSAGE_OK);
+        let normal = Some("Normal");
+        assert!(probable("*2/*41", normal, verified.as_ref(), None, None).is_none());
+        assert!(probable("None", normal, verified.as_ref(), None, Some("ok")).is_none());
     }
 
     /// A step 27 warning names its drug on the indented lines below it; the
@@ -1257,6 +1601,56 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["CYP2B6=unreliable", "GSTM1=ok"]
         );
+    }
+
+    /// The gene depth check gives one status for a gene. Two rows of a
+    /// gene that say `ok` and something else are not `ok`, whichever comes
+    /// last, so the check does not attest the summary's called row.
+    #[test]
+    fn a_gene_depth_check_with_two_statuses_for_a_gene_attests_nothing_in_either_order() {
+        let head = "gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1\n";
+        let ok = "GSTM1\tok\tGSTM1 depth is fit for a copy-number call\t0.10\t0.10\t30.00\t29.90\n";
+        let unreliable =
+            "GSTM1\tunreliable\tGSTM1 copy number unreliable (depth)\t4.00\t3.90\t4.10\t4.00\n";
+        let read = |name: &str, check: String| {
+            let dir = std::env::temp_dir().join(format!(
+                "og-summary-pgx-gene-depth-{name}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&dir).unwrap();
+            let summary = dir.join("S_pypgx_summary.tsv");
+            std::fs::write(
+                &summary,
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+                 GSTM1\t*0/*0\tIndeterminate\tWholeDel2\tBAM\tcalled\n",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("S_pypgx_depth_check.tsv"),
+                format!("{head}{check}"),
+            )
+            .unwrap();
+            let pypgx = Pypgx::read(summary.to_str().unwrap(), "S");
+            let called = pypgx_called_genes(summary.to_str().unwrap());
+            std::fs::remove_dir_all(&dir).unwrap();
+            let checked = pypgx.unwrap().gene_depth_check;
+            assert_eq!(
+                called.unwrap().contains("GSTM1"),
+                checked.is_some(),
+                "{name}"
+            );
+            checked
+        };
+        assert_eq!(read("two", format!("{unreliable}{ok}")), None);
+        assert_eq!(read("two-reversed", format!("{ok}{unreliable}")), None);
+        for (name, check) in [("one", ok.to_owned()), ("twice", format!("{ok}{ok}"))] {
+            let checked = read(name, check).unwrap();
+            assert_eq!(
+                checked.get("GSTM1").map(String::as_str),
+                Some("ok"),
+                "{name}"
+            );
+        }
     }
 
     /// A depth check left from an earlier run sits beside the new summary

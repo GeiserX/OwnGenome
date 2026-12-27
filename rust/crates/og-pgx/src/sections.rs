@@ -3,7 +3,7 @@
 
 use crate::guidance::{GuidanceMap, gene_drugs};
 use crate::pyio::PyErr;
-use crate::report::{GeneCall, STEP36_GENES, Score, position_read, text, truthy_field};
+use crate::report::{GeneCall, PositionRead, Score, position_genotype};
 use crate::status::{Status, is_normal};
 use crate::tables::{
     ClinvarHit, ConsensusRow, Contraindication, Inhibitors, Medication, PypgxCall, ReportIf,
@@ -90,39 +90,59 @@ pub fn fallback_lines(calls: &[GeneCall], data: &Value) -> Vec<String> {
         } else {
             "no single result"
         };
-        let Some(v) = position_read(data, &c.gene, sp.rsid) else {
-            lines.push(format!(
-                "  {} -- PharmCAT has {what}, and its report lists no genotype at {}: not callable.",
-                c.gene, sp.rsid
-            ));
-            continue;
+        let (alleles, call) = match position_genotype(data, &c.gene, sp.rsid) {
+            PositionRead::Absent => {
+                lines.push(format!(
+                    "  {} -- PharmCAT has {what}, and its report lists no genotype at {}: not callable.",
+                    c.gene, sp.rsid
+                ));
+                continue;
+            }
+            PositionRead::Read { bases, shown }
+                if bases.iter().all(|a| a == sp.reference || a == sp.variant) =>
+            {
+                (bases, shown)
+            }
+            PositionRead::Read { shown, .. } => {
+                lines.push(format!(
+                    "  {} -- PharmCAT has {what}; {} reads {shown}, not two of {} and {}: not callable.",
+                    c.gene, sp.rsid, sp.reference, sp.variant
+                ));
+                continue;
+            }
+            PositionRead::Unclear(calls) => {
+                let got = match calls.as_slice() {
+                    [call] if call.is_empty() => {
+                        "has no genotype in the VCF PharmCAT read".to_owned()
+                    }
+                    [call] => format!(
+                        "reads {call}, not two of {} and {}",
+                        sp.reference, sp.variant
+                    ),
+                    // Several rows: reads of one sample that give no one
+                    // complete genotype.
+                    calls => format!(
+                        "has {} reads in the report that give no one complete genotype ({})",
+                        calls.len(),
+                        calls
+                            .iter()
+                            .map(|call| if call.is_empty() {
+                                "none"
+                            } else {
+                                call.as_str()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
+                };
+                lines.push(format!(
+                    "  {} -- PharmCAT has {what}; {} {got}: not callable.",
+                    c.gene, sp.rsid
+                ));
+                continue;
+            }
         };
-        let call = truthy_field(v, "call").map(text).unwrap_or_default();
-        let alleles: Vec<&str> = if call.is_empty() {
-            Vec::new()
-        } else {
-            call.split(['/', '|']).collect()
-        };
-        if alleles.len() != 2
-            || alleles
-                .iter()
-                .any(|a| *a != sp.reference && *a != sp.variant)
-        {
-            let got = if call.is_empty() {
-                "has no genotype in the VCF PharmCAT read".to_owned()
-            } else {
-                format!(
-                    "reads {call}, not two of {} and {}",
-                    sp.reference, sp.variant
-                )
-            };
-            lines.push(format!(
-                "  {} -- PharmCAT has {what}; {} {got}: not callable.",
-                c.gene, sp.rsid
-            ));
-            continue;
-        }
-        let n = alleles.iter().filter(|a| **a == sp.variant).count();
+        let n = alleles.iter().filter(|a| *a == sp.variant).count();
         let head = format!(
             "PharmCAT has {what} for {}; {FALLBACK_LABEL}: {} reads {call}, {}.",
             c.gene,
@@ -154,25 +174,28 @@ pub fn called_position_lines(c: &GeneCall, data: &Value) -> Vec<String> {
     if c.outside || !matches!(c.status(), Status::Unclassified | Status::Incomplete) {
         return Vec::new();
     }
-    let read = position_read(data, &c.gene, sp.rsid)
-        .and_then(|v| truthy_field(v, "call"))
-        .map(text)
-        .and_then(|call| {
-            let alleles: Vec<&str> = call.split(['/', '|']).collect();
-            (alleles.len() == 2
-                && alleles
-                    .iter()
-                    .all(|a| *a == sp.reference || *a == sp.variant))
-            .then(|| {
-                let n = alleles.iter().filter(|a| **a == sp.variant).count();
-                (format!("{} reads {call}", sp.rsid), n)
-            })
-        });
+    // Every row for the position, in every entry of the gene: a genotype
+    // counts only when all of them give the same complete one. Rows that
+    // differ, or one without a complete genotype, give no rule at all,
+    // from the read or from the diplotype.
+    let read = match position_genotype(data, &c.gene, sp.rsid) {
+        PositionRead::Absent => None,
+        PositionRead::Read { bases, shown }
+            if bases.iter().all(|a| a == sp.reference || a == sp.variant) =>
+        {
+            let n = bases.iter().filter(|a| *a == sp.variant).count();
+            Some((format!("{} reads {shown}", sp.rsid), n))
+        }
+        PositionRead::Read { .. } | PositionRead::Unclear(_) => return Vec::new(),
+    };
     let (how, n) = match (read, sp.star) {
         (Some(r), _) => r,
         // Several candidate diplotypes: only the copies every one of them
-        // carries are certain.
-        (None, Some(star)) if !c.labels.is_empty() => {
+        // carries are certain. A diplotype with an allele PharmCAT could
+        // not name (`*3/Unknown`) gives no count: the copy it does not
+        // name may be the variant or not, and the dose rule needs the
+        // count.
+        (None, Some(star)) if !c.labels.is_empty() && !c.partial() => {
             let n = c
                 .labels
                 .iter()
@@ -288,7 +311,12 @@ fn matches_call(c: &GeneCall, other: &str) -> bool {
                 [x, y] => x == a && y == a,
                 _ => false,
             },
-            None => alleles == target,
+            // A CYP2D6 tandem spelled copy by copy (`*36+*36+*10`) and with
+            // a count (`*36x2+*10`) is one call, as step 36 reads it.
+            None => {
+                alleles == target
+                    || (c.gene == "CYP2D6" && og_steps::pgx_rules::same_diplotype(label, other))
+            }
         }
     };
     if c.labels.is_empty() {
@@ -339,16 +367,24 @@ pub(crate) fn compare_with_core_hold(
     pypgx: &HashMap<String, PypgxCall>,
     held_call: Option<&GeneCall>,
 ) -> Vec<Comparison> {
+    // A gene is one row, under PharmCAT's spelling when PharmCAT lists it:
+    // pypgx's map files a gene in upper case ([`crate::tables::pypgx_gene`]).
     let genes: BTreeSet<&str> = calls
         .iter()
         .map(|c| c.gene.as_str())
-        .chain(pypgx.keys().map(String::as_str))
+        .chain(
+            pypgx
+                .keys()
+                .map(String::as_str)
+                .filter(|k| !calls.iter().any(|c| c.gene.eq_ignore_ascii_case(k))),
+        )
         .collect();
     let mut rows = Vec::new();
     for gene in genes {
-        let pg = pypgx.get(gene);
-        let held_call = held_call
-            .filter(|call| call.gene == gene && pg.is_some_and(|p| pypgx_called(&p.diplotype)));
+        let pg = crate::tables::pypgx_call(pypgx, gene);
+        let held_call = held_call.filter(|call| {
+            call.gene == gene && pg.is_some_and(|p| pypgx_called(gene, &p.diplotype))
+        });
         let c = held_call.or_else(|| calls.iter().find(|c| c.gene == gene));
         let pc_ok = c.is_some_and(|c| c.called && !c.ambiguous());
         let pc_dip = match c {
@@ -375,12 +411,19 @@ pub(crate) fn compare_with_core_hold(
         } else {
             (pg_dip, pg_phen)
         };
-        let pg_ok = pypgx_called(&pg_dip);
+        let pg_ok = pypgx_called(gene, &pg_dip);
         let (matched, called_by) = match (pc_ok, pg_ok) {
             (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
             (false, false) => continue,
             (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
+            // pypgx's summary gives the gene no result that can be used:
+            // its rows differ, its row holds a diplotype beside another
+            // status than `called`, or its header names a column twice.
+            // That is not pypgx saying that the gene has no call.
+            (true, false) if pg_dip.starts_with(crate::tables::PYPGX_NO_RESULT) => {
+                ("unresolved", "unresolved")
+            }
             (true, false) => ("PharmCAT only", "PharmCAT only"),
             (true, true)
                 if c.is_some_and(|c| matches_call(c, &pypgx_as_pharmcat(gene, &pg_dip))) =>
@@ -500,11 +543,11 @@ pub fn pypgx_warnings(
             }
             continue;
         }
-        let Some(p) = pypgx.get(&c.gene) else {
+        let Some(p) = crate::tables::pypgx_call(pypgx, &c.gene) else {
             continue;
         };
         if c.phenotype == crate::report::CYP2C19_REVIEW {
-            if pypgx_called(&p.diplotype) && !is_normal(&p.phenotype) {
+            if pypgx_called(&c.gene, &p.diplotype) && !is_normal(&p.phenotype) {
                 lines.push(
                     "  NOTE: The PyPGx CYP2C19 call was excluded from guidance pending confirmation."
                         .to_owned(),
@@ -515,7 +558,7 @@ pub fn pypgx_warnings(
         if p.phenotype == crate::report::CYP2C19_REVIEW {
             continue;
         }
-        if !pypgx_called(&p.diplotype) {
+        if !pypgx_called(&c.gene, &p.diplotype) {
             continue;
         }
         let what = if c.status() == Status::Incomplete {
@@ -564,23 +607,119 @@ pub fn pypgx_warnings(
 
 // --- outside calls (step 36) ---------------------------------------------
 
-/// Marks every outside call of a step 36 gene that the consensus did not
-/// pass on, with the same diplotype, as not called, and returns their
-/// indexes. Such a call comes from an earlier step 36 run that step 07 has
-/// not replaced, so it must give no drug guidance.
-pub fn unconfirm_outside(calls: &mut [GeneCall], rows: &[ConsensusRow]) -> Vec<usize> {
-    let mut passed: HashMap<&str, &str> = HashMap::new();
-    for r in rows.iter().filter(|r| r.passed) {
-        passed.insert(&r.gene, &r.result);
+/// What step 36's consensus table says of one gene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step36<'a> {
+    /// No row names the gene.
+    NoRow,
+    /// Its rows pass this one result on to PharmCAT.
+    Passed(&'a str),
+    /// Its rows hold this one result back.
+    Withheld(&'a str),
+    /// Its rows disagree (in the result, in whether it is passed on, in
+    /// the reason or in the evidence), or one of them is damaged. No row
+    /// of them stands.
+    Conflict,
+}
+
+/// A gene's name as the rows of step 36's table are grouped by it: without
+/// regard to case, and an HLA gene of the table (`HLA-A`, `HLA-B`) with or
+/// without its `HLA-` prefix, so `hla-b` and `B` are rows of HLA-B.
+/// [`crate::tables::parse_consensus`] has cut the spaces and the quotes
+/// around the name.
+///
+/// The prefix is read only on those genes. Any other name is itself:
+/// `HLA-CYP2D6` is no row of CYP2D6, and must not confirm its call.
+fn step36_gene(name: &str) -> String {
+    let name = name.to_ascii_uppercase();
+    let locus = name.strip_prefix("HLA-").unwrap_or(&name);
+    match og_steps::pgx_rules::HLA_GENES
+        .iter()
+        .find(|gene| gene.strip_prefix("HLA-") == Some(locus))
+    {
+        Some(gene) => (*gene).to_owned(),
+        None => name,
     }
+}
+
+/// The rows of step 36's table that name `gene` (`step36_gene`).
+pub fn step36_rows_of<'a>(
+    rows: &'a [ConsensusRow],
+    gene: &str,
+) -> impl Iterator<Item = &'a ConsensusRow> + use<'a> {
+    let gene = step36_gene(gene);
+    rows.iter().filter(move |r| step36_gene(&r.gene) == gene)
+}
+
+/// The one verdict of step 36's table on `gene`. Step 36 writes one whole
+/// row for a gene, so rows that differ, and a row that is cut short or
+/// holds a value step 36 never writes ([`ConsensusRow::malformed`]), come
+/// from a damaged or hand-edited table: none of them confirms a call or
+/// says why one was held back, whatever their order. Rows differ when one
+/// passes a result on and another holds it back, and when they give
+/// another result, another reason or other evidence. A reader takes the
+/// reason and the evidence of the first row, so they are one text.
+pub fn step36_row<'a>(rows: &'a [ConsensusRow], gene: &str) -> Step36<'a> {
+    let mut of_gene = step36_rows_of(rows, gene).peekable();
+    let Some(first) = of_gene.peek().copied() else {
+        return Step36::NoRow;
+    };
+    let text = |cell: &str| strip(cell, None).to_owned();
+    if of_gene.any(|r| {
+        r.malformed
+            || r.passed != first.passed
+            || !og_steps::pgx_rules::same_diplotype(&r.result, &first.result)
+            || text(&r.reason) != text(&first.reason)
+            || r.evidence.as_deref().map(text) != first.evidence.as_deref().map(text)
+    }) {
+        return Step36::Conflict;
+    }
+    if first.passed {
+        Step36::Passed(&first.result)
+    } else {
+        Step36::Withheld(&first.result)
+    }
+}
+
+/// What the phenotype column says of an outside call step 36 does not
+/// confirm.
+pub const OUTSIDE_UNCONFIRMED: &str = "outside call not confirmed by step 36";
+
+/// What the phenotype column says of a call of a step 36 gene whose source
+/// the report does not give.
+pub const SOURCE_UNKNOWN: &str = "call not used: the report does not say where it came from";
+
+/// Marks every call of a step 36 gene that nothing stands behind as not
+/// called, and returns their indexes. Such a call must give no drug
+/// guidance. PharmCAT's own call (`callSource` `MATCHER`) stands by itself.
+/// An outside call stands only when the consensus passes on the same
+/// diplotype: a gene whose rows disagree ([`Step36::Conflict`]) confirms
+/// nothing, and with no row at all (an empty table, or none given) no
+/// outside call of these genes stands. A call whose source the report does
+/// not give (`NONE`, no `callSource`, or another value) never stands:
+/// nothing shows that it is PharmCAT's own or the one step 36 passed on.
+pub fn unconfirm_outside(calls: &mut [GeneCall], rows: &[ConsensusRow]) -> Vec<usize> {
     let mut stale = Vec::new();
     for (i, c) in calls.iter_mut().enumerate() {
-        let confirmed = passed
-            .get(c.gene.as_str())
-            .is_some_and(|p| matches_call(c, p));
-        if c.outside && c.called && STEP36_GENES.contains(&c.gene.as_str()) && !confirmed {
+        // Step 36's own comparison reads a tandem spelled copy by copy and
+        // with a count as one call, so this one does too.
+        let confirmed = match step36_row(rows, &c.gene) {
+            Step36::Passed(p) => {
+                matches_call(c, p)
+                    || c.labels
+                        .iter()
+                        .any(|l| og_steps::pgx_rules::same_diplotype(l, p))
+            }
+            Step36::NoRow | Step36::Withheld(_) | Step36::Conflict => false,
+        };
+        if c.needs_step36() && !(c.outside && confirmed) {
             c.called = false;
-            c.phenotype = "outside call not confirmed by step 36".to_owned();
+            c.phenotype = if c.outside {
+                OUTSIDE_UNCONFIRMED
+            } else {
+                SOURCE_UNKNOWN
+            }
+            .to_owned();
             stale.push(i);
         }
     }
@@ -596,19 +735,65 @@ fn affected(gene: &str, names: &[String]) -> String {
     }
 }
 
-/// The warning for each outside call the consensus does not pass on.
-pub fn stale_lines(stale: &[&GeneCall], guidance: &GuidanceMap, related: &Related) -> Vec<String> {
+/// The warning for each call [`unconfirm_outside`] withdrew. `rows` is the
+/// consensus table that was read, or `None` when none was given or it could
+/// not be read. The warning says what is known and no more: why the report
+/// and the table differ is not known here.
+pub fn stale_lines(
+    stale: &[&GeneCall],
+    guidance: &GuidanceMap,
+    related: &Related,
+    rows: Option<&[ConsensusRow]>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for c in stale {
         let names = gene_drugs(&c.gene, guidance, related);
+        let (gene, diplotype) = (&c.gene, &c.diplotype);
+        let (what, recovery) = if !c.outside {
+            (
+                format!(
+                    "the call {gene} {diplotype} and does not say where it came from (its callSource is not MATCHER or OUTSIDE), so the call is not used."
+                ),
+                "Rerun step 07, then this step.",
+            )
+        } else {
+            match rows.map(|rows| step36_row(rows, gene)) {
+                None => (
+                    format!(
+                        "the outside call {gene} {diplotype}, which cannot be verified: step 36's consensus table was not read."
+                    ),
+                    "Run step 36, then step 07, then this step.",
+                ),
+                Some(Step36::Conflict) => (
+                    format!(
+                        "the outside call {gene} {diplotype}, which cannot be verified: the consensus table's rows for the gene disagree."
+                    ),
+                    "Run step 36 again, then step 07, then this step.",
+                ),
+                Some(Step36::NoRow) => (
+                    format!(
+                        "the outside call {gene} {diplotype}, which the consensus does not pass on: its table has no row for the gene."
+                    ),
+                    "Rerun step 07, then this step.",
+                ),
+                Some(Step36::Withheld(now)) => (
+                    format!(
+                        "the outside call {gene} {diplotype}, which the consensus does not pass on: it holds the gene back ({now})."
+                    ),
+                    "Rerun step 07, then this step.",
+                ),
+                Some(Step36::Passed(now)) => (
+                    format!(
+                        "the outside call {gene} {diplotype}, which the consensus does not pass on: it passes on {now}."
+                    ),
+                    "Rerun step 07, then this step.",
+                ),
+            }
+        };
+        lines.push(format!("  WARNING: PharmCAT's report has {what}"));
         lines.push(format!(
-            "  WARNING: PharmCAT's report has the outside call {} {}, which the consensus does not pass on: the report is older than step 36's last run.",
-            c.gene, c.diplotype
-        ));
-        lines.push(format!(
-            "           Rerun step 07, then this step. No drug guidance is given for {} here.{}",
-            c.gene,
-            affected(&c.gene, &names)
+            "           {recovery} No drug guidance is given for {gene} here.{}",
+            affected(gene, &names)
         ));
     }
     lines
@@ -1081,20 +1266,9 @@ pub fn contraindication_lines(
         .filter(|h| is_plp(h.clnsig.as_deref()))
         .map(|h| (h, hit_genes(h.geneinfo.as_deref())))
         .collect();
-    // The distinct variants of each gene, for the two-variant rule.
-    let mut variants: HashMap<&str, HashSet<(&str, &str, &str, &str)>> = HashMap::new();
-    for (h, genes) in &plp {
-        for gene in genes {
-            variants.entry(gene.as_str()).or_default().insert((
-                h.chrom.as_str(),
-                h.pos.as_str(),
-                h.ref_.as_str(),
-                h.alt.as_str(),
-            ));
-        }
-    }
-    // The distinct alleles of each gene: a part of a combined record that is
-    // itself a hit of the gene is not counted again.
+    // The distinct alleles of each gene, for the two-variant rules: a part
+    // of a combined record that is itself a hit of the gene is not counted
+    // again.
     let alleles = |gene: &str| -> usize {
         let keys: HashSet<String> = plp
             .iter()
@@ -1124,7 +1298,6 @@ pub fn contraindication_lines(
     for (h, genes) in &plp {
         for gene in genes {
             let where_ = format!("{gene} {}:{} {}>{}", h.chrom, h.pos, h.ref_, h.alt);
-            let n = variants.get(gene.as_str()).map_or(0, HashSet::len);
             for r in table.iter().filter(|r| &r.gene == gene) {
                 let on_list = r
                     .names
@@ -1169,8 +1342,11 @@ pub fn contraindication_lines(
                             "  WARNING: {head}, both copies changed in this recessive gene{on}."
                         ));
                     }
-                    ReportIf::Biallelic if n >= 2 => lines.push(format!(
-                        "  WARNING: {head}, {n} variants in {gene}, a recessive gene (phase not known){on}."
+                    // A combined record and its PGP_PART_OF parts are one
+                    // event, as for the X-linked rule above.
+                    ReportIf::Biallelic if alleles(gene) >= 2 => lines.push(format!(
+                        "  WARNING: {head}, {} variants in {gene}, a recessive gene (phase not known){on}.",
+                        alleles(gene)
                     )),
                     ReportIf::Biallelic => {
                         lines.push(format!("  NOTE: {head}{on}."));
@@ -1207,6 +1383,38 @@ pub fn contraindication_lines(
 mod tests {
     use super::*;
 
+    /// Rows of one gene that disagree confirm nothing, in either order,
+    /// also when one of them names the gene with a space after it.
+    #[test]
+    fn rows_of_a_gene_spelled_with_spaces_disagree_in_either_order() {
+        let head = "Gene\tResult\tOutside_call\tReason\tEvidence\n";
+        let passed = "CYP2D6\t*4/*4\tyes\tagree\tpypgx, Cyrius\n";
+        for spelled in ["CYP2D6 ", " CYP2D6", "CYP2D6\u{a0}", "CYP2D6"] {
+            let withheld = format!("{spelled}\tindeterminate\tno\tdisagree\tpypgx, Cyrius\n");
+            for table in [
+                format!("{head}{passed}{withheld}"),
+                format!("{head}{withheld}{passed}"),
+            ] {
+                let rows = crate::tables::parse_consensus(&table).unwrap();
+                assert!(
+                    matches!(step36_row(&rows, "CYP2D6"), Step36::Conflict),
+                    "{table:?}"
+                );
+            }
+            // The control: the row alone is the gene's one verdict.
+            let rows = crate::tables::parse_consensus(&format!("{head}{withheld}")).unwrap();
+            assert!(
+                matches!(step36_row(&rows, "CYP2D6"), Step36::Withheld(_)),
+                "{spelled:?}"
+            );
+        }
+        let rows = crate::tables::parse_consensus(&format!("{head}{passed}")).unwrap();
+        assert!(matches!(
+            step36_row(&rows, "CYP2D6"),
+            Step36::Passed("*4/*4")
+        ));
+    }
+
     #[test]
     fn single_position_alleles_match_pypgx() {
         assert_eq!(
@@ -1226,6 +1434,7 @@ mod tests {
         GeneCall {
             gene: gene.to_owned(),
             outside: false,
+            source: crate::report::CallSource::Matcher,
             diplotype: diplotype.to_owned(),
             phenotype: "Intermediate Metabolizer".to_owned(),
             called: true,
@@ -1261,6 +1470,35 @@ mod tests {
         assert_eq!(matched("CYP2C9", "*1/*12", "*1/*12"), "Yes");
     }
 
+    /// pypgx's rows of a gene differ: it has a result for the gene, and its
+    /// summary does not say which. Beside a PharmCAT call the comparison is
+    /// unresolved, not a gene that only PharmCAT called.
+    #[test]
+    fn pypgx_rows_that_differ_leave_the_comparison_unresolved() {
+        let compared = |pypgx: &str| {
+            let p = HashMap::from([(
+                "CYP2C9".to_owned(),
+                PypgxCall {
+                    diplotype: pypgx.to_owned(),
+                    phenotype: String::new(),
+                    cnv: String::new(),
+                },
+            )]);
+            let rows = compare(&[call("CYP2C9", "*1/*2")], &p);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            (rows[0].matched, rows[0].called_by)
+        };
+        assert_eq!(
+            compared(crate::tables::PYPGX_ROWS_DIFFER),
+            ("unresolved", "unresolved")
+        );
+        // The control: a gene pypgx did not call.
+        assert_eq!(
+            compared("Indeterminate"),
+            ("PharmCAT only", "PharmCAT only")
+        );
+    }
+
     #[test]
     fn a_male_g6pd_call_matches_pharmcat_on_one_or_two_x() {
         let pc = |gene: &str, diplotype: &str| {
@@ -1287,6 +1525,38 @@ mod tests {
         ));
         // MALE means one X only for G6PD.
         assert!(!matches_call(&pc("CYP2D6", "*1/*1"), "*1/MALE"));
+    }
+
+    /// The comparison of PharmCAT's CYP2D6 call with pypgx's reads a tandem
+    /// spelled copy by copy and with a count as one call, in either order
+    /// of the two alleles. Another number of copies is another call, and
+    /// the rule is CYP2D6's alone.
+    #[test]
+    fn a_cyp2d6_tandem_spelled_two_ways_is_one_call() {
+        let pc = |gene: &str, diplotype: &str| {
+            GeneCall::single(
+                gene.to_owned(),
+                diplotype.to_owned(),
+                "Normal".to_owned(),
+                true,
+            )
+        };
+        for (pharmcat, pypgx, same) in [
+            ("*1/*36+*36+*10", "*1/*36x2+*10", true),
+            ("*36x2+*10/*1", "*1/*36+*36+*10", true),
+            ("*1/*36+*36+*10", "*1/*36x3+*10", false),
+            ("*1/*36+*10", "*1/*36x2+*10", false),
+        ] {
+            assert_eq!(
+                matches_call(&pc("CYP2D6", pharmcat), pypgx),
+                same,
+                "{pharmcat} and {pypgx}"
+            );
+        }
+        assert!(!matches_call(
+            &pc("CYP2C19", "*1/*36+*36+*10"),
+            "*1/*36x2+*10"
+        ));
     }
 
     #[test]
@@ -1363,6 +1633,7 @@ mod tests {
         let call = GeneCall {
             gene: "CYP2C19".to_owned(),
             outside: false,
+            source: crate::report::CallSource::Matcher,
             diplotype: "*1/*2 (1 of 2 possible)".to_owned(),
             phenotype: "Intermediate Metabolizer".to_owned(),
             called: true,
@@ -1391,11 +1662,202 @@ mod tests {
         assert_eq!(rows[0].matched, "No");
     }
 
+    /// Step 36 writes one row for a gene. Rows that differ are from a
+    /// damaged or hand-edited table: none confirms the outside call,
+    /// whichever comes first.
+    #[test]
+    fn rows_of_one_gene_that_disagree_confirm_no_outside_call() {
+        let call = || GeneCall {
+            outside: true,
+            source: crate::report::CallSource::Outside,
+            ..GeneCall::single(
+                "CYP2D6".to_owned(),
+                "*1/*4".to_owned(),
+                "Intermediate Metabolizer".to_owned(),
+                true,
+            )
+        };
+        let row = |result: &str, passed: bool| ConsensusRow {
+            gene: "CYP2D6".to_owned(),
+            passed,
+            result: result.to_owned(),
+            reason: "test".to_owned(),
+            evidence: None,
+            malformed: false,
+        };
+        let passed = row("*1/*4", true);
+        for (what, other) in [
+            ("withheld", row("indeterminate", false)),
+            ("another pair passed", row("*1/*5", true)),
+            ("the same pair withheld", row("*1/*4", false)),
+        ] {
+            for rows in [
+                vec![passed.clone(), other.clone()],
+                vec![other.clone(), passed.clone()],
+            ] {
+                assert_eq!(step36_row(&rows, "CYP2D6"), Step36::Conflict, "{what}");
+                let mut calls = vec![call()];
+                assert_eq!(unconfirm_outside(&mut calls, &rows), [0], "{what}");
+                assert!(!calls[0].called, "{what}");
+            }
+        }
+        // The controls: one row, the same row twice, a tandem spelled two
+        // ways, and rows of another gene beside it.
+        let rows = vec![passed.clone(), passed.clone()];
+        assert_eq!(step36_row(&rows, "CYP2D6"), Step36::Passed("*1/*4"));
+        let mut calls = vec![call()];
+        assert!(unconfirm_outside(&mut calls, &rows).is_empty());
+        assert!(calls[0].called);
+        let tandem = vec![row("*36+*36+*10/*1", true), row("*36x2+*10/*1", true)];
+        assert_eq!(
+            step36_row(&tandem, "CYP2D6"),
+            Step36::Passed("*36+*36+*10/*1")
+        );
+        let mixed = vec![
+            passed.clone(),
+            ConsensusRow {
+                gene: "HLA-B".to_owned(),
+                ..row("not typed", false)
+            },
+        ];
+        assert_eq!(step36_row(&mixed, "CYP2D6"), Step36::Passed("*1/*4"));
+        assert_eq!(step36_row(&mixed, "HLA-B"), Step36::Withheld("not typed"));
+        assert_eq!(step36_row(&mixed, "HLA-A"), Step36::NoRow);
+        // No row at all, in an empty table or with none given: the outside
+        // call of a step 36 gene does not stand.
+        let mut calls = vec![call()];
+        assert_eq!(unconfirm_outside(&mut calls, &[]), [0]);
+        // PharmCAT's own call of the gene is not step 36's to confirm.
+        let mut calls = vec![GeneCall {
+            outside: false,
+            source: crate::report::CallSource::Matcher,
+            ..call()
+        }];
+        assert!(unconfirm_outside(&mut calls, &[]).is_empty());
+        assert!(calls[0].called);
+    }
+
+    /// A call of a step 36 gene stands as PharmCAT's own only with the
+    /// source `MATCHER`. An outside call stands when the table passes its
+    /// diplotype on, and a call with no known source never does, whatever
+    /// the table says.
+    #[test]
+    fn unconfirm_outside_keeps_no_call_of_unknown_source() {
+        use crate::report::CallSource::{Matcher, Outside, Unknown};
+        let call = |source| GeneCall {
+            source,
+            outside: source == Outside,
+            ..GeneCall::single(
+                "CYP2D6".to_owned(),
+                "*4/*4".to_owned(),
+                "Poor Metabolizer".to_owned(),
+                true,
+            )
+        };
+        let row = |result: &str, passed: bool| ConsensusRow {
+            gene: "CYP2D6".to_owned(),
+            passed,
+            result: result.to_owned(),
+            reason: String::new(),
+            evidence: None,
+            malformed: false,
+        };
+        let tables: [(&str, Vec<ConsensusRow>); 4] = [
+            ("passed", vec![row("*4/*4", true)]),
+            ("withdrawn", vec![row("indeterminate", false)]),
+            ("another", vec![row("*1/*4", true)]),
+            ("empty", Vec::new()),
+        ];
+        for (table, rows) in &tables {
+            for (source, stands) in [
+                (Matcher, true),
+                (Outside, *table == "passed"),
+                (Unknown, false),
+            ] {
+                let mut calls = vec![call(source)];
+                let stale = unconfirm_outside(&mut calls, rows);
+                assert_eq!(calls[0].called, stands, "{table} {source:?}");
+                assert_eq!(stale.is_empty(), stands, "{table} {source:?}");
+                if !stands {
+                    let want = if source == Outside {
+                        OUTSIDE_UNCONFIRMED
+                    } else {
+                        SOURCE_UNKNOWN
+                    };
+                    assert_eq!(calls[0].phenotype, want, "{table} {source:?}");
+                }
+            }
+        }
+    }
+
+    /// The warning says what is known. Without a table that was read it
+    /// says the call cannot be verified, never that the report is older
+    /// than a step 36 run: nothing here shows which of the two is older.
+    #[test]
+    fn the_warning_of_a_withdrawn_call_claims_nothing_it_cannot_know() {
+        use crate::report::CallSource::{Outside, Unknown};
+        let call = |source| {
+            let mut c = GeneCall::single(
+                "CYP2D6".to_owned(),
+                "*4/*4".to_owned(),
+                "Poor Metabolizer".to_owned(),
+                true,
+            );
+            c.source = source;
+            c.outside = source == Outside;
+            c
+        };
+        let row = |result: &str, passed: bool| ConsensusRow {
+            gene: "CYP2D6".to_owned(),
+            passed,
+            result: result.to_owned(),
+            reason: String::new(),
+            evidence: None,
+            malformed: false,
+        };
+        let (guidance, related) = (GuidanceMap::default(), Related::default());
+        let lines = |c: &GeneCall, rows: Option<&[ConsensusRow]>| {
+            stale_lines(&[c], &guidance, &related, rows).join("\n")
+        };
+        let outside = call(Outside);
+        let no_table = lines(&outside, None);
+        assert!(
+            no_table.contains("the outside call CYP2D6 *4/*4, which cannot be verified: step 36's consensus table was not read.")
+                && no_table.contains("Run step 36, then step 07, then this step. No drug guidance is given for CYP2D6 here."),
+            "{no_table}"
+        );
+        for (rows, want) in [
+            (vec![], "its table has no row for the gene."),
+            (
+                vec![row("indeterminate", false)],
+                "it holds the gene back (indeterminate).",
+            ),
+            (vec![row("*1/*4", true)], "it passes on *1/*4."),
+            (
+                vec![row("*4/*4", true), row("*1/*4", true)],
+                "the consensus table's rows for the gene disagree.",
+            ),
+        ] {
+            let text = lines(&outside, Some(&rows));
+            assert!(text.contains(want), "{want}: {text}");
+        }
+        let unknown = lines(&call(Unknown), Some(&[row("*4/*4", true)]));
+        assert!(
+            unknown.contains("the call CYP2D6 *4/*4 and does not say where it came from")
+                && unknown.contains("so the call is not used."),
+            "{unknown}"
+        );
+        for text in [&no_table, &unknown] {
+            assert!(!text.contains("older than"), "{text}");
+        }
+    }
+
     #[test]
     fn unconfirm_outside_keeps_confirmed_multi_label_call() {
         let mut calls = vec![GeneCall {
             gene: "CYP2D6".to_owned(),
             outside: true,
+            source: crate::report::CallSource::Outside,
             diplotype: "*1/*2 (1 of 2 possible)".to_owned(),
             phenotype: "Normal Metabolizer".to_owned(),
             called: true,
@@ -1411,10 +1873,50 @@ mod tests {
             result: "*1/*2".to_owned(),
             reason: "confirmed".to_owned(),
             evidence: None,
+            malformed: false,
         }];
         let stale = unconfirm_outside(&mut calls, &rows);
         assert!(stale.is_empty());
         assert!(calls[0].called);
         assert_eq!(calls[0].phenotype, "Normal Metabolizer");
+    }
+
+    /// A tandem spelled copy by copy (`*36+*36+*10`) and with a count
+    /// (`*36x2+*10`) is one call, as step 36 reads it: the outside call is
+    /// confirmed. Another count is another call.
+    #[test]
+    fn unconfirm_outside_reads_a_tandem_spelled_either_way_as_one_call() {
+        let call = |label: &str| GeneCall {
+            gene: "CYP2D6".to_owned(),
+            outside: true,
+            source: crate::report::CallSource::Outside,
+            diplotype: label.to_owned(),
+            phenotype: "Normal Metabolizer".to_owned(),
+            called: true,
+            labels: vec![label.to_owned()],
+            phenotypes: vec!["Normal Metabolizer".to_owned()],
+            note: None,
+            scores: Vec::new(),
+            unread: Vec::new(),
+        };
+        let row = |result: &str| ConsensusRow {
+            gene: "CYP2D6".to_owned(),
+            passed: true,
+            result: result.to_owned(),
+            reason: "confirmed".to_owned(),
+            evidence: None,
+            malformed: false,
+        };
+        for (label, passed, confirmed) in [
+            ("*1/*36+*36+*10", "*1/*36x2+*10", true),
+            ("*36x2+*10/*1", "*1/*36+*36+*10", true),
+            ("*1/*36+*36+*10", "*1/*36x3+*10", false),
+            ("*1/*36+*10", "*1/*36x2+*10", false),
+        ] {
+            let mut calls = vec![call(label)];
+            let stale = unconfirm_outside(&mut calls, &[row(passed)]);
+            assert_eq!(stale.is_empty(), confirmed, "{label} against {passed}");
+            assert_eq!(calls[0].called, confirmed, "{label} against {passed}");
+        }
     }
 }

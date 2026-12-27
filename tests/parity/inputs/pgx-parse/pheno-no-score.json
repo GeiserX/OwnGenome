@@ -2,6 +2,7 @@
  "pharmcatVersion": "3.4.0",
  "genes": {
   "CYP2D6": {
+   "callSource": "MATCHER",
    "sourceDiplotypes": [
     {
      "allele1": {

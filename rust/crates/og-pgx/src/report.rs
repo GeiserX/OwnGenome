@@ -2,7 +2,8 @@
 //!
 //! PharmCAT 3.x writes `genes` as a flat `{gene: GeneReport}` map; 2.x
 //! nested it by guidance source (`{source: {gene: GeneReport}}`); older
-//! versions used a list, and some a `geneResults` list. All four are read.
+//! versions used a list, and some a `geneResults` list. All four are read,
+//! and a report that holds more than one of them is read as one report.
 //! A field of an unexpected JSON type reads as missing, where the Python
 //! stopped with a traceback.
 
@@ -14,13 +15,135 @@ use pycompat::value::{py_str, truthy};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
-/// The allele names that mean "no call".
-const NO_CALL_NAMES: [&str; 5] = ["", "unknown", "none", "?", "n/a"];
-
 /// The genes step 36 (`og pgx outside-calls`) can pass to PharmCAT. Any
 /// other outside call, such as MT-RNR1 from step 20's chrM calls, never
 /// appears in its table, so the table cannot confirm or refute it.
 pub const STEP36_GENES: [&str; 3] = ["CYP2D6", "HLA-A", "HLA-B"];
+
+/// A gene's name in its one form: without the spaces around it and in
+/// upper case, as PharmCAT writes a gene. Every entry of the report, in
+/// every layout, is filed under this form before anything is asked of the
+/// name: whether the gene is one of step 36's, whether two entries are of
+/// one gene, and which drug annotations are the gene's. Asked of the name
+/// as written, `cyp2d6` was no gene of step 36, so its outside call needed
+/// no consensus, and it still met the annotations a report keyed `cyp2d6`.
+///
+/// PharmCAT writes one gene with small letters, `CYP2C cluster`. It keeps
+/// that spelling, which is its one form.
+pub fn canonical_gene(name: &str) -> String {
+    const CLUSTER: &str = "CYP2C cluster";
+    let name = og_steps::pgx_rules::gene_name(name);
+    if name.eq_ignore_ascii_case(CLUSTER) {
+        CLUSTER.to_owned()
+    } else {
+        name
+    }
+}
+
+/// The phenotype of a gene whose diplotype in the report is no resolved
+/// call ([`resolved_call`]).
+pub const UNRESOLVED_DIPLOTYPE: &str =
+    "not called: PharmCAT's report gives a diplotype that is no resolved call";
+
+/// Whether `label`, a diplotype the report gives `gene`, is a resolved
+/// call, wherever the report says the call came from. A gene of step 36
+/// is asked step 36's own rule for it
+/// ([`og_steps::pgx_rules::is_passed_call`]): a CYP2D6 diplotype of star
+/// alleles, an HLA result of two allele names. Any other gene's label must
+/// not be a no-call text as a whole, and must hold no `N/A` and no
+/// `Indeterminate` in the place of an allele: PharmCAT names its alleles
+/// in many forms (`Reference`, `c.1905+1G>A`, one name for a gene with one
+/// copy, `rs9923231 reference (C)`), so no one grammar fits them. What is
+/// asked of them is what any form has: one haplotype or two, and a name in
+/// the place of one at least. A label whose haplotypes are all no-call
+/// texts (`?/?`, `./.`) names nothing, and a label of three haplotypes or
+/// more that are star alleles or no-call texts (`*1/*1/*1`) is no pair.
+///
+/// A label of such a gene with one allele PharmCAT could not name
+/// (`*38/Unknown`, `*1/?`) is still a resolved call here, so the readers
+/// keep what was observed of the gene. It is a partial call
+/// ([`partial_call`]): it takes no drug guidance, under its own gene or
+/// under a gene whose recommendation rests on it too.
+///
+/// PharmCAT's own call (`MATCHER`) is asked too. Read by its source alone,
+/// a CYP2D6 entry with `indeterminate`, `*4/N/A` or `*4/*4/*4` in the
+/// place of a diplotype was a call that needed no consensus.
+pub fn resolved_call(gene: &str, label: &str) -> bool {
+    if STEP36_GENES.contains(&gene) {
+        return og_steps::pgx_rules::is_passed_call(gene, label);
+    }
+    let alleles = label_alleles(label);
+    let unnamed = alleles.iter().filter(|a| unnamed_allele(a)).count();
+    // `N/A` says the field does not apply: beside an allele it leaves no
+    // pair that was observed, as a third part does.
+    let not_applicable = alleles.iter().any(|a| a.eq_ignore_ascii_case("n/a"));
+    let no_pair = alleles.len() > 2
+        && alleles
+            .iter()
+            .all(|a| unnamed_allele(a) || a.starts_with('*'));
+    !og_steps::pgx_rules::no_call_text(label)
+        && !not_applicable
+        && !lower(label).contains("indeterminate")
+        && unnamed < alleles.len()
+        && !no_pair
+}
+
+/// The alleles of a diplotype label: its parts between `/` and `|` (the
+/// separator of a phased pair), each without the spaces around it. `N/A`
+/// is one part, with or without spaces in it and after the `*` of a star
+/// allele (`*1/ N/A`, `N / A`, `*1/*N/A`): its own `/` is no separator. Every reader that asks something of the alleles
+/// of a label splits it here, so no spelling of the separator or of the
+/// space around an allele hides one from a rule.
+pub fn label_alleles(label: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in label.split(['/', '|']).map(|part| strip(part, None)) {
+        match out.last_mut() {
+            // `N/A` after the `*` of a star allele (`*N/A`) is `N/A` too.
+            Some(last)
+                if part.eq_ignore_ascii_case("a")
+                    && strip(last.strip_prefix('*').unwrap_or(last), None)
+                        .eq_ignore_ascii_case("n") =>
+            {
+                "N/A".clone_into(last);
+            }
+            _ => out.push(part.to_owned()),
+        }
+    }
+    out
+}
+
+/// A text in the place of an allele that names none: a no-call text
+/// ([`og_steps::pgx_rules::no_call_text`]: `Unknown`, `?`, `.`, `N/A`,
+/// `No Result`, `Indeterminate`, `Not Called`, `Not Evaluated`, nothing,
+/// in any case), alone or after the `*` of a star allele (`*?`,
+/// `*Unknown`). This is the one vocabulary for an allele: the report
+/// reader, the guidance reader and the export all ask it.
+pub fn unnamed_allele(allele: &str) -> bool {
+    let allele = strip(allele, None);
+    og_steps::pgx_rules::no_call_text(allele.strip_prefix('*').unwrap_or(allele))
+}
+
+/// Whether every allele of `label` names none ([`label_alleles`],
+/// [`unnamed_allele`]): `Unknown/Unknown`, `?|?`, `N/A`, `No Result`,
+/// nothing.
+pub fn unnamed_label(label: &str) -> bool {
+    label_alleles(label).iter().all(|a| unnamed_allele(a))
+}
+
+/// Whether `label`, a diplotype the report gives `gene`, is a call with an
+/// allele PharmCAT could not name beside one it named (`*38/Unknown`,
+/// `*1/?`, `*1|.`, `*1/No Result`): a resolved call ([`resolved_call`])
+/// of a gene that is not step 36's, with a no-call text in the place of
+/// an allele. What was observed stands, and the genotype is not known, so
+/// no recommendation for a genotype or for its phenotype is the sample's.
+pub fn partial_call(gene: &str, label: &str) -> bool {
+    !STEP36_GENES.contains(&gene)
+        && resolved_call(gene, label)
+        && label_alleles(label).iter().any(|a| unnamed_allele(a))
+}
+
+/// What a reader says of a partial call ([`partial_call`]).
+pub const ONE_ALLELE_UNNAMED: &str = "PharmCAT could not call one allele";
 
 /// `str(v)` for a value Python formats into text; a value whose `repr` this
 /// port does not carry reads as its JSON-free best effort.
@@ -49,6 +172,39 @@ pub fn list<'a>(d: &'a Value, key: &str) -> &'a [Value] {
     }
 }
 
+/// Where PharmCAT's report says a gene's call came from (`callSource`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallSource {
+    /// `MATCHER`: PharmCAT's own call from the VCF.
+    Matcher,
+    /// `OUTSIDE`: another tool gave the call.
+    Outside,
+    /// `NONE`, no `callSource`, or a value this reader does not know. The
+    /// report does not say the call is PharmCAT's own, so it is not read as
+    /// one.
+    Unknown,
+}
+
+impl CallSource {
+    /// Reads `callSource` of a gene entry, whatever its case and the spaces
+    /// around it.
+    fn of(g: &Value) -> CallSource {
+        match field(g, "callSource") {
+            Some(Value::Str(s)) => match s.trim().to_ascii_uppercase().as_str() {
+                "MATCHER" => CallSource::Matcher,
+                "OUTSIDE" => CallSource::Outside,
+                _ => CallSource::Unknown,
+            },
+            _ => CallSource::Unknown,
+        }
+    }
+}
+
+/// The phenotype of a gene the report lists more than once with entries
+/// that differ (see [`parse_genes`]).
+pub const CONFLICTING_ENTRIES: &str =
+    "not called: PharmCAT's report lists this gene more than once, with different results";
+
 /// One gene of the report: what PharmCAT called and how to read it.
 ///
 /// `labels` are all the diplotypes PharmCAT lists for the gene. More than
@@ -60,6 +216,9 @@ pub struct GeneCall {
     pub gene: String,
     /// PharmCAT's `callSource` is `OUTSIDE`: another tool gave the call.
     pub outside: bool,
+    /// Where the report says the call came from. `outside` is
+    /// `source == CallSource::Outside`.
+    pub source: CallSource,
     /// The first diplotype, with `(1 of N possible)` when there are more.
     pub diplotype: String,
     pub phenotype: String,
@@ -87,6 +246,7 @@ impl GeneCall {
         GeneCall {
             gene,
             outside: false,
+            source: CallSource::Unknown,
             labels: vec![diplotype.clone()],
             phenotypes: vec![phenotype.clone()],
             diplotype,
@@ -122,6 +282,17 @@ impl GeneCall {
         self.called && self.phenotypes.len() > 1
     }
 
+    /// Called, with a possible diplotype that has an allele PharmCAT could
+    /// not name ([`partial_call`]). The call keeps what was observed and
+    /// takes no drug guidance.
+    pub fn partial(&self) -> bool {
+        self.called
+            && self
+                .labels
+                .iter()
+                .any(|label| partial_call(&self.gene, label))
+    }
+
     /// Called with one result that rests on positions PharmCAT never read.
     /// It is [`Status::Incomplete`] unless its phenotype names a changed
     /// function, which stays non-normal with its drug list.
@@ -147,9 +318,53 @@ impl GeneCall {
         }
     }
 
-    /// An outside call of a gene step 36 passes on.
+    /// An outside entry for a step 36 gene. Step 27 checks for the
+    /// consensus table even when the entry gives no resolved call.
     pub fn step36_outside(&self) -> bool {
-        self.outside && self.called && STEP36_GENES.contains(&self.gene.as_str())
+        self.outside && STEP36_GENES.contains(&self.gene.as_str())
+    }
+
+    /// A call of a step 36 gene that only step 36's consensus table can
+    /// confirm: an outside call, or a call whose source the report does not
+    /// give as PharmCAT's own (`callSource` is `NONE`, missing or unknown).
+    /// Only `MATCHER` says the call is PharmCAT's own from the VCF.
+    pub fn needs_step36(&self) -> bool {
+        self.called
+            && self.source != CallSource::Matcher
+            && STEP36_GENES.contains(&self.gene.as_str())
+    }
+
+    /// The same evidence in two entries of one gene: where the call came
+    /// from, whether there is one, its possible diplotypes with their
+    /// phenotypes and scores, and the positions not read.
+    ///
+    /// A score that was not given is no evidence: an entry with a list of
+    /// diplotypes that carry no `activityScore` and an entry in a layout
+    /// with no such list say the same of the scores. Scores that were
+    /// given are compared as they are.
+    fn same_entry(&self, other: &GeneCall) -> bool {
+        let given = |call: &GeneCall| {
+            if call.scores.iter().all(Option::is_none) {
+                Vec::new()
+            } else {
+                call.scores.clone()
+            }
+        };
+        let rest = |call: &GeneCall| GeneCall {
+            scores: Vec::new(),
+            ..call.clone()
+        };
+        given(self) == given(other) && rest(self) == rest(other)
+    }
+
+    /// The call that stands for a gene whose entries differ: no result.
+    fn conflicting(gene: String) -> GeneCall {
+        GeneCall::single(
+            gene,
+            "conflicting entries".to_owned(),
+            CONFLICTING_ENTRIES.to_owned(),
+            false,
+        )
     }
 }
 
@@ -211,20 +426,32 @@ fn vkorc1_phenotype(label: &str) -> Option<String> {
     Some((sp.spell)(n))
 }
 
-/// (label, phenotype, called) of one diplotype object.
-fn one_diplotype(dip: &Value) -> (String, String, bool) {
-    // A present allele: its name, or "" (a missing or null name, or an
-    // allele that is not an object).
-    let names: Vec<String> = ["allele1", "allele2"]
+/// The name of each allele a diplotype object holds: the name, or "" for
+/// an allele that is given and has no name (an object with a missing or
+/// null name, an empty object, a value that is no object). PharmCAT writes
+/// `"allele2": null` beside the label of a diplotype with one allele
+/// (MT-RNR1 `1555A>G`, G6PD of one copy), so a `null` beside a label is no
+/// allele. Without a label the names are all there is: an allele key that
+/// is there and names nothing is then an allele without a name, and only a
+/// key that is not there is no allele.
+fn allele_names(dip: &Value) -> Vec<String> {
+    let labelled = truthy_field(dip, "label").is_some();
+    ["allele1", "allele2"]
         .iter()
-        .filter_map(|a| truthy_field(dip, a))
-        .map(|a| {
-            field(a, "name")
+        .filter_map(|key| field(dip, key))
+        .filter(|allele| !(labelled && matches!(allele, Value::Null)))
+        .map(|allele| {
+            field(allele, "name")
                 .filter(|n| truthy(n))
                 .map(text)
                 .unwrap_or_default()
         })
-        .collect();
+        .collect()
+}
+
+/// (label, phenotype, called) of one diplotype object.
+fn one_diplotype(dip: &Value) -> (String, String, bool) {
+    let names = allele_names(dip);
     let label = match truthy_field(dip, "label") {
         Some(l) => text(l),
         None => {
@@ -247,9 +474,7 @@ fn one_diplotype(dip: &Value) -> (String, String, bool) {
     let called = if names.is_empty() {
         !lower(&label).starts_with("unknown")
     } else {
-        names
-            .iter()
-            .any(|n| !NO_CALL_NAMES.contains(&lower(strip(n, None)).as_str()))
+        names.iter().any(|n| !unnamed_allele(n))
     };
     let phenos: Vec<String> = match field(dip, "phenotypes") {
         Some(Value::Array(a)) => a.iter().filter(|p| truthy(p)).map(text).collect(),
@@ -275,7 +500,8 @@ fn one_diplotype(dip: &Value) -> (String, String, bool) {
 
 /// The positions of a gene object's `variants` that PharmCAT never read and
 /// that define an allele: no `call` (PharmCAT 3.4.0 writes `"call": null`; a
-/// missing field and a blank string are read the same way) and a non-empty
+/// missing field, a blank string and a genotype with a no-call text in the
+/// place of a base, such as `./.` or `A/.`, are read the same way) and a non-empty
 /// `alleles`, the alleles PharmCAT's definitions place there. Each is named
 /// by its rsID, else `chromosome:position`, else its position, once, in the
 /// report's order.
@@ -285,9 +511,14 @@ pub fn unread_positions(g: &Value) -> Vec<String> {
         if !matches!(v, Value::Object(_)) {
             continue;
         }
-        let call = truthy_field(v, "call").map(text).unwrap_or_default();
+        // A genotype with a part that names no base (`./.`, `.|.`, `A/.`,
+        // `N/A`, `No Result`, nothing) was not read, by the rule every
+        // reader asks of an allele ([`unnamed_allele`]).
+        let read = truthy_field(v, "call")
+            .map(text)
+            .is_some_and(|call| !label_alleles(&call).iter().any(|base| unnamed_allele(base)));
         let defines = list(v, "alleles").iter().any(truthy);
-        if !strip(&call, None).is_empty() || !defines {
+        if read || !defines {
             continue;
         }
         let pos = truthy_field(v, "position").map(text);
@@ -326,28 +557,38 @@ pub(crate) fn cyp2c19_review_call() -> GeneCall {
 ///
 /// A complete diploid call counts its A copies, including zero. With one
 /// base unread, either dosage in the resulting range is possible.
-fn cyp2c19_core_dosage(gene: &Value) -> Option<RangeInclusive<usize>> {
-    let mut core = list(gene, "variants")
-        .iter()
-        .filter(|v| variant_has_rsid(v, "rs4244285"));
-    let v = core.next()?;
-    if core.next().is_some() {
-        return None;
-    }
-    let Some(Value::Str(call)) = field(v, "call") else {
-        return None;
+fn cyp2c19_row_dosage(call: Option<&str>) -> CoreEvidence {
+    // A row with no genotype is a position that was not read: it is no
+    // evidence, and [`unread_positions`] names it.
+    let Some(call) = call.filter(|call| !unnamed_label(call)) else {
+        return CoreEvidence::Absent;
     };
-    let (first, second) = call.split_once(['/', '|'])?;
-    if second.contains(['/', '|']) {
-        return None;
-    }
-    let bases = [first, second];
-    let copies = bases.iter().filter(|b| **b == "A").count();
+    let bases = label_alleles(call);
+    let copies = bases.iter().filter(|b| *b == "A").count();
     let unread = bases
         .iter()
-        .filter(|base| !matches!(**base, "A" | "C" | "G" | "T"))
+        .filter(|base| !matches!(base.as_str(), "A" | "C" | "G" | "T"))
         .count();
-    (unread < 2).then_some(copies..=copies + unread)
+    if bases.len() == 2 && unread < 2 {
+        CoreEvidence::Dosage(copies..=copies + unread)
+    } else {
+        // A genotype that is there and cannot be read is no proof of no A.
+        CoreEvidence::Conflict
+    }
+}
+
+/// The evidence of every rs4244285 row of one CYP2C19 entry together
+/// ([`CoreEvidence::with`]).
+fn cyp2c19_entry_evidence(gene: &Value) -> CoreEvidence {
+    list(gene, "variants")
+        .iter()
+        .filter(|v| variant_has_rsid(v, "rs4244285"))
+        .map(|v| match field(v, "call") {
+            Some(Value::Str(call)) => cyp2c19_row_dosage(Some(call)),
+            Some(other) if truthy(other) => CoreEvidence::Conflict,
+            _ => cyp2c19_row_dosage(None),
+        })
+        .fold(CoreEvidence::Absent, CoreEvidence::with)
 }
 
 /// The rs4244285-A evidence of every CYP2C19 entry of a report together.
@@ -357,50 +598,94 @@ enum CoreEvidence {
     Absent,
     /// The entries that read the marker agree on this dosage range.
     Dosage(RangeInclusive<usize>),
-    /// Two entries report different dosages.
+    /// Two reads report different dosages, or one cannot be read.
     Conflict,
 }
 
+impl CoreEvidence {
+    /// Two reads of the marker together. Every row of every entry is a
+    /// read of the same sample: reads of one dosage keep it, a row with no
+    /// genotype adds nothing, and reads that differ, or one that cannot be
+    /// read, leave a conflict, in any order.
+    fn with(self, other: CoreEvidence) -> CoreEvidence {
+        match (self, other) {
+            (CoreEvidence::Absent, other) => other,
+            (this, CoreEvidence::Absent) => this,
+            (CoreEvidence::Dosage(a), CoreEvidence::Dosage(b)) if a == b => CoreEvidence::Dosage(a),
+            _ => CoreEvidence::Conflict,
+        }
+    }
+}
+
+/// Each entry of `gene` (in its one form, [`canonical_gene`]) in a report,
+/// in every collection it holds: the `genes` section, in any layout, and
+/// the `geneResults` list. What PharmCAT read at a position belongs to the
+/// sample, so an entry of one collection is held to the bases an entry of
+/// the other one read.
+fn visit_entries_of(data: &Value, gene: &str, mut visit: impl FnMut(&Value)) {
+    if let Some(genes) = field(data, "genes") {
+        visit_gene_entries(genes, |name, entry| {
+            if name == gene {
+                visit(entry);
+            }
+        });
+    }
+    if let Some(Value::Array(results)) = field(data, "geneResults") {
+        for entry in results.iter().filter(|g| matches!(g, Value::Object(_))) {
+            if two_gene_names(entry).is_some() {
+                visit(&Value::Null);
+            } else if result_gene_name(entry) == gene {
+                visit(entry);
+            }
+        }
+    }
+}
+
+/// Each CYP2C19 entry of a report ([`visit_entries_of`]).
+fn visit_cyp2c19_entries(data: &Value, visit: impl FnMut(&Value)) {
+    visit_entries_of(data, "CYP2C19", visit);
+}
+
+/// The gene of a `geneResults` entry: `gene` names it, else `geneSymbol`.
+/// A `gene` that names nothing does not hide the other field.
+fn result_gene_name(entry: &Value) -> String {
+    own_gene_names(entry).last().map_or_else(
+        || canonical_gene(&field(entry, "gene").map_or_else(|| "Unknown".to_owned(), text)),
+        |name| canonical_gene(name),
+    )
+}
+
 /// The marker evidence belongs to the sample. Check each CYP2C19 entry
-/// against the dosage reported across all its guidance sources.
-fn cyp2c19_report_evidence(genes: &Value) -> CoreEvidence {
+/// against the dosage reported across all its guidance sources and both
+/// collections ([`visit_cyp2c19_entries`]).
+fn cyp2c19_report_evidence(data: &Value) -> CoreEvidence {
     let mut evidence = CoreEvidence::Absent;
-    visit_gene_entries(genes, |name, entry| {
-        if name != "CYP2C19" {
-            return;
-        }
-        if let Some(dosage) = cyp2c19_core_dosage(entry) {
-            evidence = match &evidence {
-                CoreEvidence::Absent => CoreEvidence::Dosage(dosage),
-                CoreEvidence::Dosage(d) if *d == dosage => CoreEvidence::Dosage(dosage),
-                _ => CoreEvidence::Conflict,
-            };
-        }
+    visit_cyp2c19_entries(data, |entry| {
+        evidence = evidence.clone().with(cyp2c19_entry_evidence(entry));
     });
     evidence
 }
 
 /// A partial PharmCAT call cannot corroborate an independent dosage.
 pub(crate) fn cyp2c19_core_matches(data: &Value, copies: usize) -> bool {
-    let Some(genes) = field(data, "genes") else {
-        return false;
-    };
     let mut found = false;
     let mut matches = true;
-    visit_gene_entries(genes, |name, entry| {
-        if name == "CYP2C19" {
-            found = true;
-            matches &= cyp2c19_core_dosage(entry) == Some(copies..=copies);
-        }
+    visit_cyp2c19_entries(data, |entry| {
+        found = true;
+        matches &= cyp2c19_entry_evidence(entry) == CoreEvidence::Dosage(copies..=copies);
     });
     found && matches
 }
 
 /// The gene name of an entry of a `genes` list: `geneSymbol`, else `gene`.
 fn listed_gene_name(entry: &Value) -> String {
-    field(entry, "geneSymbol")
+    if let Some(name) = own_gene_names(entry).first() {
+        return canonical_gene(name);
+    }
+    let name = field(entry, "geneSymbol")
         .or_else(|| field(entry, "gene"))
-        .map_or_else(|| "Unknown".to_owned(), text)
+        .map_or_else(|| "Unknown".to_owned(), text);
+    canonical_gene(&name)
 }
 
 /// Each gene entry of a `genes` section, in any layout [`parse_genes`]
@@ -410,16 +695,105 @@ fn visit_gene_entries(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
         Value::Object(_) => visit_gene_objects(genes, visit),
         Value::Array(entries) => {
             for entry in entries.iter().filter(|e| matches!(e, Value::Object(_))) {
-                visit(&listed_gene_name(entry), entry);
+                match two_gene_names(entry) {
+                    Some(names) => names
+                        .iter()
+                        .for_each(|name| visit(&canonical_gene(name), &Value::Null)),
+                    None => visit(&listed_gene_name(entry), entry),
+                }
             }
         }
         _ => {}
     }
 }
 
+/// The two genes of a list entry that names one in `geneSymbol` and
+/// another one in `gene` (`cyp2d6` is no other gene than `CYP2D6`). A list
+/// entry has no key, so its own names are all that say which gene it is
+/// of, and with two of them nothing says which. Such an entry is a call of
+/// neither gene, as an entry of a map filed under one gene that names
+/// another one is ([`visit_gene_objects`]). Every list layout reads it so:
+/// with one field read before the other, the entry gave the first gene a
+/// call that the second field denied.
+fn two_gene_names(entry: &Value) -> Option<[&str; 2]> {
+    match own_gene_names(entry).as_slice() {
+        [symbol, gene] if !symbol.eq_ignore_ascii_case(gene) => Some([symbol, gene]),
+        _ => None,
+    }
+}
+
+/// The gene names an entry gives itself: `geneSymbol` and `gene`, each
+/// without the spaces around it. A value that names nothing (`null`, a
+/// text of spaces, a value that is no text) is no name, so it does not
+/// stand in front of the other field.
+fn own_gene_names(entry: &Value) -> Vec<&str> {
+    ["geneSymbol", "gene"]
+        .into_iter()
+        .filter_map(|key| match field(entry, key) {
+            Some(Value::Str(name)) => Some(strip(name, None)),
+            _ => None,
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The genes an entry names itself ([`own_gene_names`]) that are another
+/// gene than `key`, the one the entry is filed under (`cyp2d6` is no other
+/// gene than `CYP2D6`). PharmCAT files an entry under its own name, so a
+/// name that differs is found only in a damaged report, and nothing says
+/// which of the genes the entry is of. Both fields are read: with
+/// `geneSymbol` read first, a `null` or a blank there hid another gene in
+/// `gene`.
+fn other_gene_names(key: &str, entry: &Value) -> Vec<String> {
+    let mut others: Vec<String> = Vec::new();
+    for name in own_gene_names(entry) {
+        if !name.eq_ignore_ascii_case(key) && !others.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+            others.push(name.to_owned());
+        }
+    }
+    others
+}
+
+/// Each named value of a `genes` map, in PharmCAT's 3.x layout (gene names
+/// at the top) or its 2.x layout (gene names under each guidance source).
+///
+/// A name is read in the gene's one form ([`canonical_gene`]), so
+/// `" CYP2D6 "` and `cyp2d6` are entries of CYP2D6. A name whose value is no gene entry (`"CYP2D6": null`, a text,
+/// an object with no result in it) is visited too, with that value: the
+/// report names the gene and gives no result for it, which is not the same
+/// as a report that does not name it.
+///
+/// A key whose value is an object with no diplotype list can be a guidance
+/// source of the 2.x layout or a gene with no result, and nothing in the
+/// value says which: a gene entry with no result may hold other objects
+/// (`"metadata": {}`), as a source section does. So the value is visited
+/// both ways. It is an entry of the key, and each of its members is an
+/// entry of the member's name. A name that is no gene (`CPIC`, `metadata`)
+/// then gets an entry with no result, which lists no gene and meets no
+/// other entry.
+///
+/// An entry filed under one gene that names another one in `geneSymbol`
+/// or in `gene` is a call of none of them: one entry must never give two genes a call, which
+/// is all a recommendation for the two together needs. Both names get an
+/// entry with no result. Alone it lists no gene, and beside an entry that
+/// calls one of the two it is a result that differs, in either order.
 fn visit_gene_objects(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
     let Value::Object(genes) = genes else { return };
+    let mut entry_of = |key: &str, value: &Value| {
+        let others = other_gene_names(key, value);
+        if others.is_empty() {
+            visit(key, value);
+        } else {
+            visit(key, &Value::Null);
+            for other in &others {
+                visit(&canonical_gene(other), &Value::Null);
+            }
+        }
+    };
     for (key, value) in genes {
+        // The key under the gene's one name ([`canonical_gene`]).
+        let key = &canonical_gene(key);
+        entry_of(key, value);
         let Value::Object(entry) = value else {
             continue;
         };
@@ -428,12 +802,11 @@ fn visit_gene_objects(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
             || (key == "CYP2C19" && entry.contains_key("variants"))
         {
             // PharmCAT 3.x: the key names the gene.
-            visit(key, value);
-        } else {
-            // PharmCAT 2.x: the key names the guidance source.
-            for (gene, value) in entry {
-                visit(gene, value);
-            }
+            continue;
+        }
+        // PharmCAT 2.x: the key may name the guidance source.
+        for (gene, value) in entry {
+            entry_of(&canonical_gene(gene), value);
         }
     }
 }
@@ -453,7 +826,7 @@ fn explains_cyp2c19_core(dip: Option<&Value>, label: &str, dosage: &RangeInclusi
     });
     let (first, second) = match names {
         [Some(a), Some(b)] => (a, b),
-        [None, None] => match label.split_once('/') {
+        [None, None] => match label.split_once(['/', '|']) {
             Some(names) => names,
             None => return false,
         },
@@ -463,7 +836,7 @@ fn explains_cyp2c19_core(dip: Option<&Value>, label: &str, dosage: &RangeInclusi
     let copies = names.iter().filter(|name| **name == "*2").count();
     names
         .iter()
-        .all(|name| !NO_CALL_NAMES.contains(&lower(name).as_str()) && !name.contains(['/', ';']))
+        .all(|name| !unnamed_allele(name) && !name.contains(['/', '|', ';']))
         && *dosage == (copies..=copies)
 }
 
@@ -482,11 +855,23 @@ fn diplotype_call(
     }
     let source =
         truthy_field(g, "sourceDiplotypes").or_else(|| truthy_field(g, "recommendationDiplotypes"));
-    let dips: Vec<&Value> = match source {
-        Some(Value::Array(a)) => a.iter().filter(|d| matches!(d, Value::Object(_))).collect(),
-        _ => Vec::new(),
+    let (dips, malformed): (Vec<&Value>, usize) = match source {
+        Some(Value::Array(a)) => {
+            let dips: Vec<&Value> = a.iter().filter(|d| matches!(d, Value::Object(_))).collect();
+            let malformed = a.len() - dips.len();
+            (dips, malformed)
+        }
+        _ => (Vec::new(), 0),
     };
     let mut parsed: Vec<_> = dips.iter().map(|d| one_diplotype(d)).collect();
+    // An entry of the list that is no diplotype object (`null`, a text) is
+    // a possible diplotype that cannot be read: it stands in the list as
+    // one that is no call, after the ones that can be read, so it leaves
+    // the gene with no result as an empty object does.
+    parsed.extend(std::iter::repeat_n(
+        ("?".to_owned(), UNRESOLVED_DIPLOTYPE.to_owned(), false),
+        malformed,
+    ));
     // A called VKORC1 that PharmCAT gave no phenotype takes its -1639
     // genotype, which the non-normal rule reads.
     let mut derived = false;
@@ -509,27 +894,19 @@ fn diplotype_call(
             parsed.push((label, phenotype, called));
         }
     }
-    let needs_review = name == "CYP2C19"
-        && match core {
-            CoreEvidence::Absent => false,
-            CoreEvidence::Conflict => true,
-            CoreEvidence::Dosage(dosage) => {
-                // A complete G/G read shows no A copy, so a no-call leaves
-                // nothing unexplained: it stays an ordinary no-call.
-                let zero = *dosage == (0..=0);
-                (parsed.is_empty() && !zero)
-                    || parsed
-                        .iter()
-                        .enumerate()
-                        .any(|(index, (label, _, called))| {
-                            if *called {
-                                !explains_cyp2c19_core(dips.get(index).copied(), label, dosage)
-                            } else {
-                                !zero
-                            }
-                        })
-            }
-        };
+    // The allele names of a diplotype are asked too, of every gene: a
+    // label that reads as a call must not stand over names that say
+    // another thing. A gene of step 36 needs names that are a call of it,
+    // and any gene needs names that are the alleles of the label
+    // ([`names_contradict_label`]).
+    let named_unresolved = dips.iter().any(|dip| {
+        let names = allele_names(dip);
+        !names.is_empty()
+            && ((STEP36_GENES.contains(&name.as_str()) && !resolved_call(&name, &names.join("/")))
+                || names_contradict_label(&name, dip, &names))
+    });
+    withhold_unresolved(&name, &mut parsed, named_unresolved);
+    let needs_review = cyp2c19_needs_review(&name, core, &parsed, &dips);
 
     let source = build_gene_call(name, g, &dips, parsed).map(|mut c| {
         if derived {
@@ -549,6 +926,125 @@ fn diplotype_call(
     }
 }
 
+/// Whether the report's own marker evidence holds a CYP2C19 entry for
+/// review: the bases read at rs4244285 across the report conflict, or
+/// they show a dosage that the entry's diplotypes (`parsed`, with the
+/// diplotype objects `dips` when the layout has them) do not explain.
+/// Every layout asks this one rule of its entries, a scalar entry of
+/// `geneResults` as an entry of `genes`.
+fn cyp2c19_needs_review(
+    name: &str,
+    core: &CoreEvidence,
+    parsed: &[(String, String, bool)],
+    dips: &[&Value],
+) -> bool {
+    name == "CYP2C19"
+        && match core {
+            CoreEvidence::Absent => false,
+            CoreEvidence::Conflict => true,
+            CoreEvidence::Dosage(dosage) => {
+                // A complete G/G read shows no A copy, so a no-call leaves
+                // nothing unexplained: it stays an ordinary no-call.
+                let zero = *dosage == (0..=0);
+                (parsed.is_empty() && !zero)
+                    || parsed
+                        .iter()
+                        .enumerate()
+                        .any(|(index, (label, _, called))| {
+                            if *called {
+                                !explains_cyp2c19_core(dips.get(index).copied(), label, dosage)
+                            } else {
+                                !zero
+                            }
+                        })
+            }
+        }
+}
+
+/// Whether the allele names of a diplotype object say another thing than
+/// its `label`. Two things are asked, and each is one a label cannot
+/// answer for the names:
+///
+/// - The label must show as many alleles that name none
+///   ([`unnamed_allele`]) as the names do. A label of `*1/*1` over the
+///   names `*1` and `Unknown` hides an allele PharmCAT could not name.
+/// - A name is one allele. A star allele name with a `/` or a `|` in it
+///   (`*1/*1` as the name of one allele) is a diplotype in the place of an
+///   allele, so the names do not say what the label says.
+/// - When the label and the names are all star alleles, they must be as
+///   many, and the same alleles, in either order. A label of `*4/*4` over
+///   `*1` and `*1` is a damaged entry: nothing says which of the two is
+///   the result. For CYP2D6, two names that spell the two haplotypes of
+///   the label in another way (`*36x2+*10` and `*36+*36+*10`) are the
+///   same alleles, by the comparator step 36 compares its callers with.
+///
+/// PharmCAT does not always write the label from the names (CFTR's
+/// `Reference/Reference` stands over two long allele names), so a label
+/// in other words than its names is no contradiction. A diplotype without
+/// a label or without a name has nothing to compare.
+fn names_contradict_label(gene: &str, dip: &Value, names: &[String]) -> bool {
+    let Some(label) = truthy_field(dip, "label").map(text) else {
+        return false;
+    };
+    if names.is_empty() {
+        return false;
+    }
+    let unnamed = |alleles: &[String]| alleles.iter().filter(|a| unnamed_allele(a)).count();
+    let shown = label_alleles(&label);
+    if unnamed(&shown) != unnamed(names) {
+        return true;
+    }
+    let named: Vec<String> = names.iter().map(|n| strip(n, None).to_owned()).collect();
+    let star = |allele: &String| allele.starts_with('*');
+    if named
+        .iter()
+        .any(|n| star(n) && !unnamed_allele(n) && n.contains(['/', '|']))
+    {
+        return true;
+    }
+    if !(shown.iter().all(star) && named.iter().all(star)) {
+        return false;
+    }
+    if shown.len() != named.len() {
+        return true;
+    }
+    let sorted = |alleles: &[String]| {
+        let mut alleles = alleles.to_vec();
+        alleles.sort();
+        alleles
+    };
+    if sorted(&shown) == sorted(&named) {
+        return false;
+    }
+    // Two haplotypes, each given on its own, in two spellings of their
+    // repeated copies. The slots are joined only here, after the count.
+    !(gene == "CYP2D6"
+        && shown.len() == 2
+        && og_steps::pgx_rules::same_diplotype(&shown.join("/"), &named.join("/")))
+}
+
+/// Makes every diplotype of a gene no call when one of them that reads as
+/// a call is no resolved call ([`resolved_call`]), when `named_unresolved`
+/// says that the allele names of one are none or speak against its label,
+/// or when one of them is a call and another one is none. The diplotypes
+/// of one entry are one result, so one of them that cannot be read leaves
+/// none to stand for the gene. Every one of them is asked, whatever its
+/// place in the list, so the result is the same in any order.
+fn withhold_unresolved(gene: &str, parsed: &mut [(String, String, bool)], named_unresolved: bool) {
+    let called = parsed.iter().any(|(_, _, called)| *called);
+    let uncalled = parsed.iter().any(|(_, _, called)| !*called);
+    if (called && (named_unresolved || uncalled))
+        || parsed
+            .iter()
+            .any(|(label, _, called)| *called && !resolved_call(gene, label))
+    {
+        for (_, phenotype, called) in parsed.iter_mut() {
+            *called = false;
+            *phenotype = UNRESOLVED_DIPLOTYPE.to_owned();
+        }
+    }
+}
+
 fn build_gene_call(
     name: String,
     g: &Value,
@@ -557,7 +1053,9 @@ fn build_gene_call(
 ) -> Option<GeneCall> {
     let (first_label, first_phenotype, called) = parsed.first()?.clone();
     if dips.is_empty() {
-        return Some(GeneCall::single(name, first_label, first_phenotype, called));
+        let mut call = GeneCall::single(name, first_label, first_phenotype, called);
+        provenance(&mut call, g);
+        return Some(call);
     }
     let mut phenotypes: Vec<String> = Vec::new();
     for (_, p, _) in &parsed {
@@ -577,7 +1075,8 @@ fn build_gene_call(
             );
         }
     }
-    let outside = matches!(field(g, "callSource"), Some(Value::Str(s)) if s == "OUTSIDE");
+    let source = CallSource::of(g);
+    let outside = source == CallSource::Outside;
     // An outside call reads no position; PharmCAT marks none of its
     // positions missing either.
     let unread = if called && !outside {
@@ -588,6 +1087,7 @@ fn build_gene_call(
     Some(GeneCall {
         gene: name,
         outside,
+        source,
         unread,
         diplotype: label,
         phenotype,
@@ -600,6 +1100,25 @@ fn build_gene_call(
             .map(|d| field(d, "activityScore").and_then(score))
             .collect(),
     })
+}
+
+/// Where a call written in a layout without a diplotype list came from, and
+/// which of its positions were not read: the same two facts the list layout
+/// gives ([`build_gene_call`]). Without them an outside call of step 36 would
+/// read as PharmCAT's own, and a call that may hide an allele as complete.
+fn provenance(call: &mut GeneCall, g: &Value) {
+    call.source = CallSource::of(g);
+    call.outside = call.source == CallSource::Outside;
+    // The entry's own activity score, when it gives one: the score of its
+    // one diplotype, as a diplotype of the list layout carries it.
+    if let Some(score) = field(g, "activityScore").and_then(score) {
+        call.scores = vec![Some(score)];
+    }
+    // An outside call reads no position; PharmCAT marks none of its
+    // positions missing either.
+    if call.called && !call.outside {
+        call.unread = unread_positions(g);
+    }
 }
 
 /// What [`parse_genes`] found.
@@ -625,54 +1144,114 @@ pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCa
         return (Parsed::UnknownFormat, None);
     };
     let mut calls = Vec::new();
+    // The genes of entries that give no diplotype at all.
+    let mut empty: Vec<String> = Vec::new();
     let mut held_call = None;
-    let core = top
-        .get("genes")
-        .map_or(CoreEvidence::Absent, cyp2c19_report_evidence);
+    let core = cyp2c19_report_evidence(data);
+    // Every collection the report holds is read, and their entries are
+    // reconciled together below: a report with a `genes` section and a
+    // `geneResults` list is one report, so an entry of one that differs
+    // from an entry of the other leaves the gene with no result. With
+    // `geneResults` read only when there was no `genes`, a call in `genes`
+    // stood beside a `geneResults` entry that spoke against it.
+    let mut known = false;
     match top.get("genes") {
         Some(genes @ Value::Object(_)) => {
+            known = true;
             visit_gene_objects(genes, |name, value| {
-                calls.extend(diplotype_call(
-                    name.to_owned(),
-                    value,
-                    &core,
-                    false,
-                    &mut held_call,
-                ));
+                match diplotype_call(name.to_owned(), value, &core, false, &mut held_call) {
+                    Some(call) => calls.push(call),
+                    None => empty.push(name.to_owned()),
+                }
             });
         }
         Some(Value::Array(entries)) => {
-            calls.extend(entries.iter().filter_map(|entry| {
-                diplotype_call(listed_gene_name(entry), entry, &core, true, &mut held_call)
-            }));
-        }
-        _ => match top.get("geneResults") {
-            Some(Value::Array(results)) => {
-                for gr in results.iter().filter(|g| matches!(g, Value::Object(_))) {
-                    let get = |k: &str, d: &str| field(gr, k).map_or_else(|| d.to_owned(), text);
-                    let dl = get("diplotype", "N/A");
-                    let called = dl != "N/A" && dl != "Unknown/Unknown";
-                    calls.push(GeneCall::single(
-                        get("gene", "Unknown"),
-                        dl,
-                        get("phenotype", "N/A"),
-                        called,
-                    ));
+            known = true;
+            for entry in entries {
+                // An entry that names two genes is a call of neither: each
+                // gets an entry with no result.
+                if let Some(names) = two_gene_names(entry) {
+                    empty.extend(names.map(canonical_gene));
+                    continue;
+                }
+                let name = listed_gene_name(entry);
+                match diplotype_call(name.clone(), entry, &core, true, &mut held_call) {
+                    Some(call) => calls.push(call),
+                    None if matches!(entry, Value::Object(_)) => empty.push(name),
+                    None => {}
                 }
             }
-            _ => return (Parsed::UnknownFormat, None),
-        },
+        }
+        _ => {}
     }
-    // The first entry of a gene stands for it, unless a later CYP2C19 entry
-    // holds the gene for review: an entry without the position read must
-    // not hide another entry's unexplained A.
+    if let Some(Value::Array(results)) = top.get("geneResults") {
+        known = true;
+        for gr in results.iter().filter(|g| matches!(g, Value::Object(_))) {
+            if let Some(names) = two_gene_names(gr) {
+                empty.extend(names.map(canonical_gene));
+                continue;
+            }
+            let get = |k: &str, d: &str| field(gr, k).map_or_else(|| d.to_owned(), text);
+            let name = result_gene_name(gr);
+            let dl = get("diplotype", "N/A");
+            let called = dl != "N/A" && dl != "Unknown/Unknown";
+            let mut parsed = vec![(dl, get("phenotype", "N/A"), called)];
+            withhold_unresolved(&name, &mut parsed, false);
+            // The same marker check an entry of `genes` gets.
+            let needs_review = cyp2c19_needs_review(&name, &core, &parsed, &[]);
+            let (dl, phenotype, called) = parsed.remove(0);
+            let mut call = GeneCall::single(name, dl, phenotype, called);
+            provenance(&mut call, gr);
+            if needs_review {
+                if held_call.is_none() && call.called {
+                    held_call = Some(call);
+                }
+                calls.push(cyp2c19_review_call());
+            } else {
+                calls.push(call);
+            }
+        }
+    }
+    if !known {
+        return (Parsed::UnknownFormat, None);
+    }
+    // Every entry of a gene is read before one stands for it, so the result
+    // does not depend on their order. A CYP2C19 entry that holds the gene
+    // for review holds it wherever it is: an entry without the position
+    // read must not hide another entry's unexplained A. Entries that differ
+    // (in source, call, diplotypes, phenotypes or positions not read) leave
+    // the gene with no result: neither can be chosen over the other.
     let review = |c: &GeneCall| c.gene == "CYP2C19" && !c.called && c.phenotype == CYP2C19_REVIEW;
     let mut out: Vec<GeneCall> = Vec::with_capacity(calls.len());
+    let mut differ: Vec<String> = Vec::new();
     for c in calls {
-        match out.iter_mut().find(|o| o.gene == c.gene) {
+        match out
+            .iter_mut()
+            .find(|o| o.gene.eq_ignore_ascii_case(&c.gene))
+        {
             None => out.push(c),
             Some(o) if review(&c) && !review(o) => *o = c,
-            Some(_) => {}
+            Some(o) if review(o) || o.same_entry(&c) => {}
+            Some(_) => differ.push(c.gene),
+        }
+    }
+    // An entry of a gene with no diplotype (an empty or null list and no
+    // scalar call, or a name with `null` or another value that is no entry)
+    // says the gene has no call there. Alone it lists no gene, as before.
+    // Beside an entry that calls the gene it is a second result that
+    // differs, in either order. The entries of a gene are the ones under
+    // its name in any case: `cyp2d6` is no other gene than CYP2D6.
+    for gene in empty {
+        if out
+            .iter()
+            .any(|o| o.gene.eq_ignore_ascii_case(&gene) && o.called)
+        {
+            differ.push(gene);
+        }
+    }
+    for o in &mut out {
+        if differ.iter().any(|d| d.eq_ignore_ascii_case(&o.gene)) && !review(o) {
+            *o = GeneCall::conflicting(o.gene.clone());
         }
     }
     let parsed = if out.is_empty() {
@@ -701,20 +1280,68 @@ pub fn related_drugs(data: &Value) -> HashMap<String, Vec<String>> {
                 .filter_map(|d| truthy_field(d, "name"))
                 .map(text)
                 .collect();
-            (!names.is_empty()).then(|| (name.clone(), names))
+            (!names.is_empty()).then(|| (canonical_gene(name), names))
         })
         .collect()
 }
 
-/// The entry of PharmCAT's `variants` list for `rsid` in `gene` (3.x flat
-/// report), or `None` when the report lists none.
-pub fn position_read<'a>(data: &'a Value, gene: &str, rsid: &str) -> Option<&'a Value> {
-    let g = field(field(data, "genes")?, gene)?;
-    let variants = match truthy_field(g, "variants") {
-        Some(Value::Array(a)) => a.as_slice(),
-        _ => &[],
+/// What a report read at one position of a gene, over every `variants` row
+/// for it in every entry of the gene ([`position_genotype`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PositionRead {
+    /// The report lists no row for the position.
+    Absent,
+    /// Every row gives the same complete genotype: its two bases, and the
+    /// genotype as the first row writes it, without spaces.
+    Read { bases: [String; 2], shown: String },
+    /// The rows do not give one complete genotype: one has no genotype,
+    /// one has a part that names no base, one is no pair, or two differ.
+    /// Each row's genotype as written, "" for none.
+    Unclear(Vec<String>),
+}
+
+/// The genotype a report read at `rsid` of `gene`. Every row for the
+/// position is asked, in every entry of the gene and in every collection
+/// and layout (`visit_entries_of`): the `genes` map, by gene or by
+/// source, the `genes` list, and `geneResults`. The rows are reads of one
+/// sample, so they give a genotype only when all of them give the same
+/// pair of bases, whatever their order and the order of the two bases. A
+/// row without a complete genotype, or two rows that differ, give none.
+pub fn position_genotype(data: &Value, gene: &str, rsid: &str) -> PositionRead {
+    let mut calls: Vec<String> = Vec::new();
+    visit_entries_of(data, &canonical_gene(gene), |entry| {
+        for v in list(entry, "variants") {
+            if variant_has_rsid(v, rsid) {
+                calls.push(match field(v, "call") {
+                    Some(Value::Str(call)) => strip(call, None).to_owned(),
+                    Some(other) if truthy(other) => text(other),
+                    _ => String::new(),
+                });
+            }
+        }
+    });
+    let pair = |call: &String| -> Option<[String; 2]> {
+        let mut bases = label_alleles(call);
+        if bases.len() != 2 || bases.iter().any(|base| unnamed_allele(base)) {
+            return None;
+        }
+        bases.sort();
+        let second = bases.pop()?;
+        Some([bases.pop()?, second])
     };
-    variants.iter().find(|v| variant_has_rsid(v, rsid))
+    let Some(first) = calls.first() else {
+        return PositionRead::Absent;
+    };
+    match pair(first) {
+        Some(bases) if calls.iter().all(|call| pair(call).as_ref() == Some(&bases)) => {
+            let separator = if first.contains('|') { "|" } else { "/" };
+            PositionRead::Read {
+                bases,
+                shown: label_alleles(first).join(separator),
+            }
+        }
+        _ => PositionRead::Unclear(calls),
+    }
 }
 
 fn variant_has_rsid(variant: &Value, rsid: &str) -> bool {
@@ -775,6 +1402,311 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_without_a_diplotype_list_keeps_the_call_source_and_the_unread_positions() {
+        // The two facts of a gene object that no diplotype carries: where
+        // the call came from, and which defining positions were not read.
+        let entries = r#"{"gene": "CYP2D6", "diplotype": "*1/*4",
+                "phenotype": "Intermediate Metabolizer", "callSource": "OUTSIDE",
+                "variants": [{"position": 9, "dbSnpId": "rs3892097", "call": null, "alleles": ["*4"]}]},
+            {"gene": "NUDT15", "diplotype": "*1/*2",
+                "phenotype": "Intermediate Metabolizer", "callSource": "MATCHER",
+                "variants": [
+                    {"position": 1, "dbSnpId": "rs116855232", "call": null, "alleles": ["*3"]},
+                    {"position": 2, "dbSnpId": "rs746071566", "call": "G/G", "alleles": ["*2"]}]},
+            {"gene": "TPMT", "diplotype": "*1/*3A", "phenotype": "Intermediate Metabolizer"}"#;
+        for layout in ["genes", "geneResults"] {
+            let c = calls(&format!(r#"{{"{layout}": [{entries}]}}"#));
+            assert_eq!(c.len(), 3, "{layout}");
+            // An outside call of a step 36 gene is known as one, and reads
+            // no position.
+            assert!(c[0].outside && c[0].step36_outside(), "{layout}");
+            assert!(c[0].unread.is_empty(), "{layout}");
+            // PharmCAT's own call with a defining position not read.
+            assert!(!c[1].outside, "{layout}");
+            assert_eq!(c[1].unread, ["rs116855232"], "{layout}");
+            assert!(c[1].incomplete(), "{layout}");
+            // The control: nothing said, nothing marked.
+            assert!(!c[2].outside && c[2].unread.is_empty(), "{layout}");
+            assert!(!c[2].incomplete(), "{layout}");
+        }
+    }
+
+    #[test]
+    fn step36_lists_an_outside_hla_entry_even_when_it_lacks_a_second_allele() {
+        let report = r#"{"genes":{"HLA-B":{"callSource":"OUTSIDE","sourceDiplotypes":[{
+            "label":"*57:01","phenotypes":["n/a"],"allele1":{"name":"*57:01"},"allele2":null
+        }]}}}"#;
+        for (source, listed) in [("OUTSIDE", true), ("MATCHER", false)] {
+            let entries = calls(&report.replace("OUTSIDE", source));
+            assert_eq!(entries.len(), 1);
+            let entry = &entries[0];
+            assert_eq!(entry.gene, "HLA-B");
+            assert!(!entry.called && !entry.needs_step36(), "{source}");
+            assert_eq!(entry.step36_outside(), listed, "{source}");
+        }
+    }
+
+    /// `callSource` is read whatever its case and the spaces around it, and
+    /// only `MATCHER` says a call is PharmCAT's own: a called step 36 gene
+    /// with any other source needs step 36 behind it.
+    #[test]
+    fn only_a_matcher_source_makes_a_step36_gene_pharmcats_own_call() {
+        use CallSource::{Matcher, Outside, Unknown};
+        let entry = dip("*4", "*4", "Poor Metabolizer");
+        let with = |source: &str| {
+            let json = format!(
+                r#"{{"genes": {{"CYP2D6": {}, {source}}}, "TPMT": {}, {source}}}}}}}"#,
+                &entry[..entry.len() - 1],
+                &entry[..entry.len() - 1],
+            );
+            calls(&json)
+        };
+        for (source, want) in [
+            (r#""callSource": "MATCHER""#, Matcher),
+            (r#""callSource": " matcher ""#, Matcher),
+            (r#""callSource": "OUTSIDE""#, Outside),
+            (r#""callSource": "OUTSIDE ""#, Outside),
+            (r#""callSource": "outside""#, Outside),
+            (r#""callSource": "NONE""#, Unknown),
+            (r#""callSource": "INFERRED""#, Unknown),
+            (r#""callSource": """#, Unknown),
+            (r#""callSource": null"#, Unknown),
+            (r#""callSource": 7"#, Unknown),
+            // No source at all.
+            (r#""pad": 0"#, Unknown),
+        ] {
+            let c = with(source);
+            assert_eq!(c[0].source, want, "{source}");
+            assert_eq!(c[0].outside, want == Outside, "{source}");
+            assert_eq!(c[0].step36_outside(), want == Outside, "{source}");
+            assert_eq!(c[0].needs_step36(), want != Matcher, "{source}");
+            // TPMT is not a gene of step 36: its source asks for nothing.
+            assert!(
+                c[0].called && c[1].called && !c[1].needs_step36(),
+                "{source}"
+            );
+        }
+        // The layout without a diplotype list reads the source the same way.
+        let listed = |source: &str| {
+            calls(&format!(
+                r#"{{"geneResults": [{{"gene": "CYP2D6", "diplotype": "*4/*4", "phenotype": "Poor Metabolizer"{source}}}]}}"#
+            ))
+        };
+        assert_eq!(listed("")[0].source, Unknown);
+        assert_eq!(listed(r#", "callSource": "outside ""#)[0].source, Outside);
+        assert_eq!(listed(r#", "callSource": "Matcher""#)[0].source, Matcher);
+        // A gene with no call needs nothing confirmed.
+        let none = calls(
+            r#"{"genes": {"CYP2D6": {"callSource": "NONE", "sourceDiplotypes": [{"label": "Unknown/Unknown", "phenotypes": []}]}}}"#,
+        );
+        assert!(!none[0].called && !none[0].needs_step36());
+    }
+
+    /// Two entries of one gene that differ leave the gene with no result,
+    /// whichever comes first. The first one must not stand for the gene: a
+    /// `MATCHER` entry before an `OUTSIDE` one would pass an outside call
+    /// off as PharmCAT's own.
+    #[test]
+    fn entries_of_a_gene_that_differ_leave_no_call_in_either_order() {
+        let entry = |source: &str, a2: &str, phenotype: &str| {
+            let d = dip("*4", a2, phenotype);
+            format!(r#"{}, "callSource": "{source}"}}"#, &d[..d.len() - 1])
+        };
+        let matcher = entry("MATCHER", "*4", "Poor Metabolizer");
+        let outside = entry("OUTSIDE", "*4", "Poor Metabolizer");
+        let another = entry("MATCHER", "*10", "Intermediate Metabolizer");
+        let phenotype = entry("MATCHER", "*4", "Intermediate Metabolizer");
+        let nested = |first: &str, second: &str| {
+            format!(
+                r#"{{"genes": {{"CPIC": {{"CYP2D6": {first}}}, "DPWG": {{"CYP2D6": {second}}}}}}}"#
+            )
+        };
+        let listed = |first: &str, second: &str| {
+            let e = |e: &str| format!(r#"{}, "gene": "CYP2D6"}}"#, &e[..e.len() - 1]);
+            format!(r#"{{"genes": [{}, {}]}}"#, e(first), e(second))
+        };
+        for (what, other) in [
+            ("source", &outside),
+            ("diplotype", &another),
+            ("phenotype", &phenotype),
+        ] {
+            for (first, second) in [(&matcher, other), (other, &matcher)] {
+                for json in [nested(first, second), listed(first, second)] {
+                    let c = calls(&json);
+                    assert_eq!(c.len(), 1, "{what}: {json}");
+                    assert!(
+                        !c[0].called
+                            && c[0].phenotype == CONFLICTING_ENTRIES
+                            && c[0].status() == crate::Status::NotCalled
+                            && !c[0].needs_step36(),
+                        "{what}: {:?}",
+                        c[0]
+                    );
+                }
+            }
+        }
+        // The control: the same entry twice is one call.
+        for json in [nested(&matcher, &matcher), listed(&outside, &outside)] {
+            let c = calls(&json);
+            assert!(
+                c.len() == 1 && c[0].called && c[0].diplotype == "*4/*4",
+                "{c:?}"
+            );
+        }
+    }
+
+    /// An entry of a gene with no diplotype (an empty list, `null`, or no
+    /// list at all) says the gene has no call there. Beside an entry that
+    /// calls the gene it is a second result that differs, so the called
+    /// entry must not stand for the gene, whichever comes first.
+    #[test]
+    fn an_entry_without_a_diplotype_differs_from_a_called_one_in_either_order() {
+        let d = dip("*4", "*4", "Poor Metabolizer");
+        let called = format!(r#"{}, "callSource": "MATCHER"}}"#, &d[..d.len() - 1]);
+        let nested = |first: &str, second: &str| {
+            format!(
+                r#"{{"genes": {{"CPIC": {{"CYP2D6": {first}}}, "DPWG": {{"CYP2D6": {second}}}}}}}"#
+            )
+        };
+        let listed = |first: &str, second: &str| {
+            let e = |e: &str| format!(r#"{}, "gene": "CYP2D6"}}"#, &e[..e.len() - 1]);
+            format!(r#"{{"genes": [{}, {}]}}"#, e(first), e(second))
+        };
+        for empty in [
+            r#"{"callSource": "NONE", "sourceDiplotypes": []}"#,
+            r#"{"callSource": "NONE", "sourceDiplotypes": null}"#,
+            r#"{"callSource": "NONE"}"#,
+            r#"{"callSource": "NONE", "sourceDiplotypes": [], "recommendationDiplotypes": []}"#,
+        ] {
+            for (first, second) in [(called.as_str(), empty), (empty, called.as_str())] {
+                for json in [nested(first, second), listed(first, second)] {
+                    let c = calls(&json);
+                    assert_eq!(c.len(), 1, "{json}");
+                    assert!(
+                        !c[0].called
+                            && c[0].phenotype == CONFLICTING_ENTRIES
+                            && c[0].status() == crate::Status::NotCalled,
+                        "{json}: {:?}",
+                        c[0]
+                    );
+                }
+            }
+            // Alone, or twice, the entry lists no gene, as before.
+            for json in [
+                nested(empty, empty),
+                format!(r#"{{"genes": {{"CPIC": {{"CYP2D6": {empty}}}}}}}"#),
+            ] {
+                assert_eq!(parse_genes(&loads(&json).unwrap()), Parsed::Empty, "{json}");
+            }
+            // And it takes nothing from another gene's call.
+            let other = format!(
+                r#"{{"genes": {{"CPIC": {{"CYP2D6": {called}}}, "DPWG": {{"CYP2C19": {empty}}}}}}}"#
+            );
+            let c = calls(&other);
+            assert!(
+                c.len() == 1 && c[0].called && c[0].diplotype == "*4/*4",
+                "{c:?}"
+            );
+        }
+    }
+
+    /// A gene's name is read without the spaces around it, and a name whose
+    /// value is no entry (`null`, a text, a number, a list, an object with
+    /// no entry in it) says the report names the gene and gives no result
+    /// for it. Beside an entry that calls the gene, each is a second result
+    /// that differs, so the called entry must not stand for the gene,
+    /// whichever comes first.
+    #[test]
+    fn a_name_with_no_entry_or_with_spaces_differs_from_a_called_entry_in_either_order() {
+        let d = dip("*4", "*4", "Poor Metabolizer");
+        let called = format!(r#"{}, "callSource": "MATCHER"}}"#, &d[..d.len() - 1]);
+        let empty = r#"{"callSource": "NONE", "sourceDiplotypes": []}"#;
+        let conflict = |json: &str| {
+            let c = calls(json);
+            assert_eq!(c.len(), 1, "{json}");
+            assert!(
+                c[0].gene == "CYP2D6"
+                    && !c[0].called
+                    && c[0].phenotype == CONFLICTING_ENTRIES
+                    && c[0].status() == crate::Status::NotCalled,
+                "{json}: {:?}",
+                c[0]
+            );
+        };
+        // PharmCAT 2.x: the genes under each guidance source.
+        let nested = |a: (&str, &str), b: (&str, &str)| {
+            format!(
+                r#"{{"genes": {{"CPIC": {{"{}": {}}}, "DPWG": {{"{}": {}}}}}}}"#,
+                a.0, a.1, b.0, b.1
+            )
+        };
+        // PharmCAT 3.x: the genes at the top.
+        let flat = |a: (&str, &str), b: (&str, &str)| {
+            format!(r#"{{"genes": {{"{}": {}, "{}": {}}}}}"#, a.0, a.1, b.0, b.1)
+        };
+        let own = ("CYP2D6", called.as_str());
+        for other in [
+            ("CYP2D6", "null"),
+            ("CYP2D6", r#""no result""#),
+            ("CYP2D6", "0"),
+            ("CYP2D6", "false"),
+            ("CYP2D6", "[]"),
+            ("CYP2D6", "{}"),
+            ("CYP2D6", r#"{"phenotype": "Poor Metabolizer"}"#),
+            (" CYP2D6 ", empty),
+            ("CYP2D6 ", "null"),
+            (" CYP2D6", r#"{"callSource": "NONE"}"#),
+            ("\\tCYP2D6\\n", empty),
+        ] {
+            conflict(&nested(own, other));
+            conflict(&nested(other, own));
+            // One JSON object holds a name once: the flat layout can hold
+            // the gene twice only under names that differ in their spaces.
+            if other.0 != "CYP2D6" {
+                conflict(&flat(own, other));
+                conflict(&flat(other, own));
+            }
+        }
+        // A list entry is named by its `gene`, read the same way.
+        let listed = |first: &str, second: &str| format!(r#"{{"genes": [{first}, {second}]}}"#);
+        let entry = |e: &str, name: &str| format!(r#"{}, "gene": "{name}"}}"#, &e[..e.len() - 1]);
+        let (a, b) = (entry(&called, "CYP2D6"), entry(empty, " CYP2D6 "));
+        conflict(&listed(&a, &b));
+        conflict(&listed(&b, &a));
+        // The controls. Entries that call the gene the same under names
+        // that differ in their spaces are one call of the gene.
+        for json in [
+            nested(own, (" CYP2D6 ", &called)),
+            flat(own, ("CYP2D6 ", &called)),
+            flat((" CYP2D6", &called), own),
+            r#"{"geneResults": [{"gene": " CYP2D6 ", "diplotype": "*4/*4", "phenotype": "Poor Metabolizer"}]}"#
+                .to_owned(),
+        ] {
+            let c = calls(&json);
+            assert!(
+                c.len() == 1 && c[0].gene == "CYP2D6" && c[0].called && c[0].diplotype == "*4/*4",
+                "{json}: {c:?}"
+            );
+        }
+        // Alone, a name with no entry lists no gene, as before.
+        for json in [
+            r#"{"genes": {"CPIC": {"CYP2D6": null}}}"#,
+            r#"{"genes": {"CYP2D6": null}}"#,
+            r#"{"genes": {"CPIC": null, "DPWG": {}}}"#,
+        ] {
+            assert_eq!(parse_genes(&loads(json).unwrap()), Parsed::Empty, "{json}");
+        }
+        // And it takes nothing from another gene's call.
+        for other in [("CYP2C19", "null"), ("DPWG", "null"), ("note", r#""text""#)] {
+            let c = calls(&flat(own, other));
+            assert!(
+                c.len() == 1 && c[0].called && c[0].diplotype == "*4/*4",
+                "{other:?}: {c:?}"
+            );
+        }
+    }
+
+    #[test]
     fn nothing_parsed_is_not_an_all_clear() {
         assert_eq!(
             parse_genes(&loads(r#"{"metadata": {}}"#).unwrap()),
@@ -813,19 +1745,32 @@ mod tests {
             one_diplotype(&v),
             ("Unknown/ n/a ".to_owned(), "No Result".to_owned(), false)
         );
+        // Without a label, a second allele that is given and names nothing
+        // is an allele without a name; only a key that is not there is no
+        // allele. Beside a label, `null` is PharmCAT's diplotype of one
+        // allele.
         let v = loads(r#"{"allele1": {"name": "*1"}, "allele2": null}"#).unwrap();
         assert_eq!(
             one_diplotype(&v),
-            ("*1".to_owned(), "no phenotype assigned".to_owned(), true)
+            ("*1/?".to_owned(), "no phenotype assigned".to_owned(), true)
         );
+        for one in [
+            r#"{"allele1": {"name": "*1"}}"#,
+            r#"{"label": "*1", "allele1": {"name": "*1"}, "allele2": null}"#,
+        ] {
+            assert_eq!(
+                one_diplotype(&loads(one).unwrap()),
+                ("*1".to_owned(), "no phenotype assigned".to_owned(), true)
+            );
+        }
         let v = loads(r#"{"label": "Unknown/Unknown", "phenotype": "n/a"}"#).unwrap();
         assert_eq!(
             one_diplotype(&v),
             ("Unknown/Unknown".to_owned(), "No Result".to_owned(), false)
         );
         let v = loads(r#"{"allele1": {"name": null}, "allele2": {}}"#).unwrap();
-        // An empty allele object is not a present allele.
-        assert_eq!(one_diplotype(&v).0, "?");
+        // An empty allele object is an allele without a name.
+        assert_eq!(one_diplotype(&v).0, "?/?");
     }
 
     #[test]
@@ -1057,14 +2002,20 @@ mod tests {
             entry(&unexplained)
         );
         assert!(held(&cyp2c19_call(&listed)));
-        // Without a reason for review the first source still stands.
+        // Without a reason for review, sources that give one call stand.
         let c = cyp2c19_call(&nested(&explained, &cyp2c19("*1", "*2", None)));
         assert!(c.called && c.diplotype == "*1/*2", "{c:?}");
-        let c = cyp2c19_call(&nested(
-            &cyp2c19("*1", "*1", None),
-            &cyp2c19("*1", "*17", None),
-        ));
-        assert_eq!(c.diplotype, "*1/*1");
+        // Sources that give two calls leave no call, whichever comes first.
+        for (first, second) in [("*1", "*17"), ("*17", "*1")] {
+            let c = cyp2c19_call(&nested(
+                &cyp2c19("*1", first, None),
+                &cyp2c19("*1", second, None),
+            ));
+            assert!(
+                !c.called && c.phenotype == CONFLICTING_ENTRIES,
+                "{first} {second}: {c:?}"
+            );
+        }
         // A later held entry replaces an accepted first one, in its place.
         let mixed = format!(
             r#"{{"genes": {{"CPIC": {{"CYP2C19": {}, "CYP2D6": {}}}, "DPWG": {{"CYP2C19": {unexplained}}}}}}}"#,
@@ -1086,10 +2037,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            position_read(&d, "CYP4F2", "rs2108622").map(|v| text(field(v, "call").unwrap())),
-            Some("C/T".to_owned())
+            position_genotype(&d, "CYP4F2", "rs2108622"),
+            PositionRead::Read {
+                bases: ["C".to_owned(), "T".to_owned()],
+                shown: "C/T".to_owned()
+            }
         );
-        assert!(position_read(&d, "CYP4F2", "rs2").is_none());
-        assert!(position_read(&d, "VKORC1", "rs9923231").is_none());
+        assert_eq!(position_genotype(&d, "CYP4F2", "rs2"), PositionRead::Absent);
+        assert_eq!(
+            position_genotype(&d, "VKORC1", "rs9923231"),
+            PositionRead::Absent
+        );
     }
 }

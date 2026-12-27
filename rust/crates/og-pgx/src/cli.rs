@@ -43,8 +43,8 @@ const VERBS: &str = "
                   comparison; --medications, --consensus and --contraindications add sections;
                   --marker-vcf, for an exome (PyPGx does not run), checks CYP2C19 against
                   rs4244285 in the VCF as PyPGx's summary would, or says it was not done
-  step36-outside  prints the step 36 genes (CYP2D6, HLA-A, HLA-B) the report calls from an
-                  outside call, one per line
+  step36-outside  lists step 36 genes (CYP2D6, HLA-A, HLA-B) with outside entries in the
+                  report, including unresolved calls, one per line
   origin          prints whether step 07's report in SAMPLE_DIR/vcf was made from the VCF
                   there now: same, other or unknown (P.json: the pipeline's report)
   An optional option given as an empty string counts as not given.
@@ -569,11 +569,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         .filter(|r| !r.passed)
         .map(|r| r.gene.clone())
         .collect();
-    let stale = if a.consensus.is_some() {
-        unconfirm_outside(&mut calls, &consensus)
-    } else {
-        Vec::new()
-    };
+    // Without `--consensus` the table is empty, and an empty table confirms
+    // no outside call of a step 36 gene: the report may be older than the
+    // step 36 run whose table is gone. An outside call of another gene
+    // (MT-RNR1 from step 20) is not step 36's and stays.
+    let stale = unconfirm_outside(&mut calls, &consensus);
     // A withdrawn outside call also withdraws the guidance PharmCAT chose
     // with it for another gene (phenytoin under CYP2C9 needs HLA-B).
     let withdrawn: std::collections::BTreeSet<String> =
@@ -605,9 +605,8 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
     }
-    let mut pypgx_review = pypgx
-        .get("CYP2C19")
-        .is_some_and(|p| p.phenotype == CYP2C19_REVIEW);
+    let mut pypgx_review =
+        crate::tables::pypgx_call(&pypgx, "CYP2C19").is_some_and(|p| p.phenotype == CYP2C19_REVIEW);
     // Without a pypgx summary the VCF's marker takes its place in the check.
     let marker = a.marker_vcf.as_deref().map(|path| {
         cyp2c19_vcf_marker(path, DEFAULT_GQ_FLOOR).map_err(|e| {
@@ -880,13 +879,18 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         );
     }
 
-    if a.consensus.is_some() {
+    if a.consensus.is_some() || !stale.is_empty() {
         lines.extend([
             "Calls From Other Tools (outside calls, step 36):".to_owned(),
             rule(),
             String::new(),
         ]);
-        if let Some(e) = &consensus_error {
+        if a.consensus.is_none() {
+            lines.push(
+                "  No consensus table was given, so no outside call is confirmed.".to_owned(),
+            );
+            lines.push("  Run step 36, then steps 07 and 27.".to_owned());
+        } else if let Some(e) = &consensus_error {
             lines.push(format!("  Could not read the consensus table ({e})."));
             lines.push("  Run step 36 again, then steps 07 and 27.".to_owned());
         } else {
@@ -898,7 +902,8 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
         let stale: Vec<&GeneCall> = stale.iter().map(|&i| &calls[i]).collect();
-        lines.extend(stale_lines(&stale, &guidance, &related));
+        let read = (a.consensus.is_some() && consensus_error.is_none()).then_some(&consensus[..]);
+        lines.extend(stale_lines(&stale, &guidance, &related, read));
         lines.push(String::new());
     }
 
@@ -996,7 +1001,10 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         } else {
             let warn = pypgx_warnings(&calls, &pypgx, &guidance, &related, &held_back);
             if warn.is_empty() {
-                let tail = if held_back.iter().any(|g| pypgx.contains_key(g)) {
+                let tail = if held_back
+                    .iter()
+                    .any(|g| crate::tables::pypgx_call(&pypgx, g).is_some())
+                {
                     let mut held: Vec<&str> = held_back.iter().map(String::as_str).collect();
                     held.sort_unstable();
                     format!(
@@ -1103,10 +1111,9 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     0
 }
 
-/// `og pgx step36-outside`: prints, one per line, the step 36 genes
-/// (CYP2D6, HLA-A, HLA-B) PharmCAT's report calls from an outside call: the
-/// ones a missing consensus table leaves unconfirmed. Step 27 runs it to
-/// decide whether to ask for step 36 again.
+/// `og pgx step36-outside` lists each step 36 gene with an outside
+/// entry in the report, one per line. Step 27 uses this list to warn
+/// about a missing consensus table even if the entry is unresolved.
 pub fn step36_outside(report: &str) -> u8 {
     let data: Value = match load_json(report) {
         Ok(d) => d,

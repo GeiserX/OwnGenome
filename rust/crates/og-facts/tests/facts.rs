@@ -68,12 +68,155 @@ fn hit(
 }
 
 /// step 36's CYP2D6 block: PharmCAT made no call, pypgx a probable one.
-const CYP2D6_PROBABLE: &str = r#"{"calls":{"PharmCAT":"not called","pypgx":"*4/*5"},"agree":null,"consensus":null,
-    "probable":{"diplotype":"*4/*5","phenotype":"Poor Metabolizer","label":"probable (one caller: pypgx)"}}"#;
+const CYP2D6_PROBABLE: &str = r#"{"calls":{"PharmCAT":"not called","pypgx":"*3/*4"},"agree":null,"consensus":null,
+    "probable":{"diplotype":"*3/*4","phenotype":"Poor Metabolizer","label":"probable (one caller: pypgx)"}}"#;
 
 /// Writes the invented sample folder and returns it.
 fn folder(name: &str, sections: &str) -> PathBuf {
     folder_with(name, sections, CYP2D6_PROBABLE)
+}
+
+/// Makes CYP2D6 in the folder's PharmCAT report PharmCAT's own call from the
+/// VCF. The shared report holds it as an outside call of step 36, and a fact
+/// that rests on an outside call is checked against step 36's table.
+fn cyp2d6_own_call(dir: &Path) {
+    let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+    let report = std::fs::read_to_string(&path).unwrap();
+    let outside = r#""geneSymbol":"CYP2D6","chr":null,"phased":false,"callSource":"OUTSIDE""#;
+    assert_eq!(report.matches(outside).count(), 1);
+    std::fs::write(
+        path,
+        report.replace(outside, &outside.replace("OUTSIDE", "MATCHER")),
+    )
+    .unwrap();
+}
+
+/// Makes `pair` the CYP2D6 call of the folder's PharmCAT report, and the
+/// diplotype its recommendations are for. The shared report holds `*1/*3`.
+fn cyp2d6_report_pair(dir: &Path, pair: &str) {
+    let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+    let report = std::fs::read_to_string(&path).unwrap();
+    let old = r#""gene":"CYP2D6","label":"*1/*3""#;
+    assert!(report.contains(old));
+    let mut report = report.replace(old, &format!(r#""gene":"CYP2D6","label":"{pair}""#));
+    // The allele names say what the label says, as PharmCAT writes them.
+    if let Some((first, second)) = pair.split_once('/') {
+        for (key, was, name) in [("allele1", "*1", first), ("allele2", "*3", second)] {
+            let old = format!(r#""{key}":{{"gene":"CYP2D6","name":"{was}","#);
+            assert!(report.contains(&old));
+            report = report.replace(
+                &old,
+                &format!(r#""{key}":{{"gene":"CYP2D6","name":"{name}","#),
+            );
+        }
+    }
+    std::fs::write(path, report).unwrap();
+}
+
+/// Leaves the folder as a run does when step 36 hands `pair` to PharmCAT:
+/// the report holds it as CYP2D6's outside call, and step 36's table passes
+/// it on.
+fn cyp2d6_handed_over(dir: &Path, pair: &str) {
+    cyp2d6_report_pair(dir, pair);
+    std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        format!(
+            "Gene\tResult\tOutside_call\tReason\tEvidence\nCYP2D6\t{pair}\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Rewrites the folder's PharmCAT report.
+fn edit_report(dir: &Path, change: impl Fn(&str) -> String) {
+    let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+    let report = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, change(&report)).unwrap();
+}
+
+/// Where `gene`'s diplotype list starts and ends in `report` (the text
+/// between the brackets of its `sourceDiplotypes`).
+fn diplotype_list(report: &str, gene: &str) -> (usize, usize) {
+    let entry = format!(r#""{gene}":{{"geneSymbol":"{gene}""#);
+    let at = report.find(&entry).expect("the report holds the gene");
+    let key = r#""sourceDiplotypes":["#;
+    let open = at + report[at..].find(key).expect("its diplotypes") + key.len();
+    let close = open
+        + report[open..]
+            .find("]}")
+            .expect("the end of its diplotypes");
+    (open, close)
+}
+
+/// One diplotype of a PharmCAT report: `label` with its two alleles and
+/// `phenotype`.
+fn report_diplotype(gene: &str, label: &str, phenotype: &str) -> String {
+    let (a, b) = label.split_once('/').unwrap_or((label, ""));
+    let allele = |name: &str| {
+        if name.is_empty() {
+            "null".to_owned()
+        } else {
+            format!(r#"{{"gene":"{gene}","name":"{name}","function":null}}"#)
+        }
+    };
+    format!(
+        r#"{{"gene":"{gene}","label":"{label}","phenotypes":["{phenotype}"],"activityScore":null,"outsidePhenotype":false,"allele1":{},"allele2":{}}}"#,
+        allele(a),
+        allele(b)
+    )
+}
+
+/// Makes `diplotypes` (JSON objects, see [`report_diplotype`]) the call of
+/// `gene` in the folder's PharmCAT report. The saved summary and the report
+/// are two copies of one run: a test that changes a saved row changes the
+/// report with it, unless it tests what happens when they differ.
+fn report_call(dir: &Path, gene: &str, diplotypes: &[String]) {
+    edit_report(dir, |report| {
+        let (open, close) = diplotype_list(report, gene);
+        format!(
+            "{}{}{}",
+            &report[..open],
+            diplotypes.join(","),
+            &report[close..]
+        )
+    });
+}
+
+/// Marks `rsid` as a position of `gene` that PharmCAT did not read, in the
+/// folder's PharmCAT report.
+fn report_unread(dir: &Path, gene: &str, rsid: &str) {
+    edit_report(dir, |report| {
+        let (_, close) = diplotype_list(report, gene);
+        format!(
+            r#"{}],"variants":[{{"dbSnpId":"{rsid}","call":null,"alleles":["*99"]}}{}"#,
+            &report[..close],
+            &report[close..]
+        )
+    });
+}
+
+/// [`run`], with the folder's PharmCAT report changed by `report` first.
+fn run_with(name: &str, sections: &str, report: impl Fn(&Path)) -> (Built, PathBuf) {
+    let dir = folder(name, sections);
+    report(&dir);
+    let built = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
+    (built, dir)
+}
+
+/// Writes step 36's consensus table of the folder: its header and `rows`.
+fn step36_rows(dir: &Path, rows: &[&str]) {
+    std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+    let mut text = "Gene\tResult\tOutside_call\tReason\tEvidence\n".to_owned();
+    for row in rows {
+        text.push_str(row);
+        text.push('\n');
+    }
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        text,
+    )
+    .unwrap();
 }
 
 fn folder_with(name: &str, sections: &str, cyp2d6: &str) -> PathBuf {
@@ -87,6 +230,18 @@ fn folder_with(name: &str, sections: &str, cyp2d6: &str) -> PathBuf {
         dir.join(format!("pharmcat/{SAMPLE}.report.json")),
     )
     .unwrap();
+    // The saved rows of `full_sections` are the report's calls. The docs
+    // example holds MT-RNR1 as m.1555A>G, and the saved row as the
+    // reference, so the folder's report gets the reference too.
+    report_call(
+        &dir,
+        "MT-RNR1",
+        &[report_diplotype(
+            "MT-RNR1",
+            "Reference",
+            "normal risk of aminoglycoside-induced hearing loss",
+        )],
+    );
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), b"calls").unwrap();
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz.tbi")), b"calls index").unwrap();
     std::fs::write(dir.join(format!("vcf/{SAMPLE}.g.vcf.gz")), b"gvcf").unwrap();
@@ -110,7 +265,39 @@ fn folder_with(name: &str, sections: &str, cyp2d6: &str) -> PathBuf {
         "sections":{{{sections}}}}}"#
     );
     std::fs::write(dir.join("summary.json"), summary).unwrap();
+    // The saved proof of `full_sections` is of pypgx's probable call
+    // (`CYP2D6_PROBABLE`). It is a copy of step 32's files, which a run
+    // leaves beside it: the export reads them as they are now.
+    pypgx_now(&dir, &pypgx_row("*3/*4", "called", "Normal"), "ok");
     dir
+}
+
+/// The header of step 32's summary in the folders of these tests.
+const PYPGX_HEAD: &str =
+    "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_filter\tQuality\n";
+
+/// A CYP2D6 row of step 32's summary with verified evidence: `pair` with
+/// `status` and the copy-number call `cnv`.
+fn pypgx_row(pair: &str, status: &str, cnv: &str) -> String {
+    format!(
+        "CYP2D6\t{pair}\tPoor Metabolizer\t{cnv}\tBAM\t{status}\tPASS\tok (defining ALT copies verified)\n"
+    )
+}
+
+/// Writes step 32's files of the folder as they are now: its summary with
+/// `rows` under [`PYPGX_HEAD`], and the CYP2D6 depth check with `depth`.
+fn pypgx_now(dir: &Path, rows: &str, depth: &str) {
+    std::fs::create_dir_all(dir.join("pypgx")).unwrap();
+    std::fs::write(
+        dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
+        format!("{PYPGX_HEAD}{rows}"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(format!("pypgx/{SAMPLE}_cyp2d6_depth_check.tsv")),
+        format!("status\t{depth}\n"),
+    )
+    .unwrap();
 }
 
 fn full_sections() -> String {
@@ -132,7 +319,8 @@ fn full_sections() -> String {
         "annotsv":{{"state":"ok","source":"annotsv/{SAMPLE}_sv_class4_5_checked.tsv","data":{{"count":0,"rows":[],"downgraded":[],"consensus":null}}}},
         "coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
         "pypgx":{{"state":"ok","data":{{
-            "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"ok (defining ALT genotypes verified)"}},
+            "cyp2d6":"*3/*4","cnv_call":{{"CYP2D6":"Normal"}},
+            "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"ok (defining ALT copies verified)","status":"called"}},
             "depth_check":{{"status":"ok"}}
         }}}},
         "clinvar":{{"state":"ok","source":"clinvar/{SAMPLE}_clinvar_hits.vcf","data":{{"call_floor":{{"GQ":30,"DP":10}},"hits":[
@@ -636,7 +824,7 @@ fn pgx_calls_carry_terms_and_guidance_and_cyp2d6_its_caller() {
     // "-1639 GG" is spelled as the term the importer reads.
     assert_eq!(st(vk, &["value", "phenotype"]), "-1639 G/G");
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
-    assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5");
+    assert_eq!(st(d6, &["value", "diplotype"]), "*3/*4");
     assert_eq!(st(d6, &["confidence", "level"]), "medium", "one caller");
     assert!(fact(&b, "pgx", "DPYD").is_empty(), "not called: no fact");
     assert!(fact(&b, "pgx", "HLA-B").is_empty(), "HLA comes from T1K");
@@ -938,7 +1126,7 @@ fn pgx_and_hla_facts_carry_their_call_state() {
     assert_eq!(state("CYP2C19"), "ref");
     assert_eq!(state("ABCG2"), "ref");
     assert_eq!(state("VKORC1"), "ref");
-    assert_eq!(state("CYP2D6"), "alt", "*4/*5");
+    assert_eq!(state("CYP2D6"), "alt", "*3/*4");
     // A call whose words OwnHealth does not read is kept with its call_state.
     assert_eq!(state("MT-RNR1"), "ref");
     let mt = fact(&b, "pgx", "MT-RNR1")[0];
@@ -1209,7 +1397,15 @@ fn a_call_never_sits_beside_not_assessed_nor_assessed_with_an_allele_missing() {
             r#""gene":"CYP3A4","diplotype":"*1/*1""#,
             r#""gene":"CYP3A4","diplotype":"*1/Unknown""#,
         );
-    let (b, _) = run("call-one-unknown", &one_unknown);
+    let (b, _) = run_with("call-one-unknown", &one_unknown, |dir| {
+        for (gene, pair) in [("CYP2C19", "*38/Unknown"), ("CYP3A4", "*1/Unknown")] {
+            report_call(
+                dir,
+                gene,
+                &[report_diplotype(gene, pair, "Normal Metabolizer")],
+            );
+        }
+    });
     for g in ["CYP2C19", "CYP3A4"] {
         assert_eq!(
             st(fact(&b, "pgx", g)[0], &["value", "call_state"]),
@@ -1365,88 +1561,994 @@ fn cyp2d6_is_high_only_when_two_callers_agree() {
         "{row:?}"
     );
     assert!(st(row, &["note"]).contains("Rerun step 07"), "{row:?}");
-    // Step 36 withheld its consensus (indeterminate): PharmCAT's call stays,
-    // unconfirmed, as before.
+    // Step 36 withheld its consensus (indeterminate): PharmCAT's own call
+    // from the VCF stays, unconfirmed, as before.
     let unsure = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*1","Cyrius":"*1/*1"},"agree":true,
         "consensus":{"result":"indeterminate","passed_to_pharmcat":false,"reason":"the depth check failed","source":null},"probable":null}"#;
     let dir = folder_with("d6-unsure", &called, unsure);
+    cyp2d6_report_pair(&dir, "*1/*4");
+    cyp2d6_own_call(&dir);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
     assert_eq!(st(d6, &["confidence", "level"]), "medium");
     assert_eq!(st(d6, &["value", "diplotype"]), "*1/*4");
-    // Not handed over, but PharmCAT called the same pair (in the other order): confirmed.
+    // The same call as an outside call of step 36, which the table no longer
+    // stands behind: nothing verifies it, so it is left out, not kept at medium.
+    let dir = folder_with("d6-unsure-outside", &called, unsure);
+    cyp2d6_report_pair(&dir, "*1/*4");
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    assert!(
+        st(coverage(&b, "CYP2D6")[0], &["note"]).contains("its outside call cannot be checked"),
+        "{:?}",
+        coverage(&b, "CYP2D6")
+    );
+    // PharmCAT's own call from the VCF is the pair the two callers agree on
+    // (in the other order), and step 36's table passes that pair on now:
+    // confirmed.
     let same = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*4/*1","Cyrius":"*4/*1"},"agree":true,
-        "consensus":{"result":"*4/*1","passed_to_pharmcat":false,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
+        "consensus":{"result":"*4/*1","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
+    let passed_on = "CYP2D6\t*4/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let not_passed = "CYP2D6\t*4/*1\tno\tpypgx and Cyrius agree\tpypgx, Cyrius";
     let dir = folder_with("d6-same", &called, same);
+    cyp2d6_report_pair(&dir, "*1/*4");
+    cyp2d6_own_call(&dir);
+    step36_rows(&dir, &[passed_on]);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     assert_eq!(
         st(fact(&b, "pgx", "CYP2D6")[0], &["confidence", "level"]),
         "high"
     );
+    // The saved agreement is a copy of step 36's table. Without the table,
+    // or with a table that says something else now or does not pass the
+    // pair on, PharmCAT's own call stays, and the copy gives it no `high`.
+    let another = "CYP2D6\t*1/*1\tno\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let no_row = "HLA-A\t*01:01/*02:01\tyes\tT1K (step 08)\tT1K";
+    for (name, rows, why) in [
+        (
+            "no-table",
+            None,
+            "cannot be checked: step 36's consensus table is missing or unreadable",
+        ),
+        (
+            "held-back",
+            Some(vec![not_passed]),
+            "is no longer passed on by step 36",
+        ),
+        (
+            "other-table",
+            Some(vec![another]),
+            "is not what step 36's consensus table holds now (*1/*1)",
+        ),
+        (
+            "no-row",
+            Some(vec![no_row]),
+            "is not in step 36's consensus table now",
+        ),
+        (
+            "rows-disagree",
+            Some(vec![not_passed, another]),
+            "cannot be checked: step 36's consensus table holds CYP2D6 rows that disagree",
+        ),
+        (
+            "rows-disagree-reversed",
+            Some(vec![another, not_passed]),
+            "cannot be checked: step 36's consensus table holds CYP2D6 rows that disagree",
+        ),
+    ] {
+        let dir = folder_with(&format!("d6-same-{name}"), &called, same);
+        cyp2d6_report_pair(&dir, "*1/*4");
+        cyp2d6_own_call(&dir);
+        if let Some(rows) = rows {
+            step36_rows(&dir, &rows);
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let d6 = fact(&b, "pgx", "CYP2D6")[0];
+        assert_eq!(st(d6, &["confidence", "level"]), "medium", "{name}: {d6:?}");
+        assert_eq!(st(d6, &["value", "diplotype"]), "*1/*4", "{name}");
+        assert!(
+            !format!("{:?}", get(d6, &["evidence", "tools"])).contains("Cyrius"),
+            "{name}: {d6:?}"
+        );
+        assert!(
+            b.warnings.iter().any(|w| w.contains(&format!(
+                "CYP2D6: the agreement of the two callers in the saved summary {why}"
+            ))),
+            "{name}: {:?}",
+            b.warnings
+        );
+    }
+    // Handed over: the report holds the agreed pair as an outside call, and
+    // step 36's table still passes it on.
     let agree = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*4","Cyrius":"*1/*4"},"agree":true,
         "consensus":{"result":"*1/*4","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
     let dir = folder_with("d6-agree", &called, agree);
+    cyp2d6_handed_over(&dir, "*1/*4");
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     assert_eq!(
         st(fact(&b, "pgx", "CYP2D6")[0], &["confidence", "level"]),
         "high"
+    );
+    // The same saved agreement without step 36's table: the outside call
+    // cannot be checked, so it is not exported at high, or at all.
+    let dir = folder_with("d6-agree-no-table", &called, agree);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    // Rows of the gene that disagree confirm nothing, in either order: a
+    // passing row beside a withheld one, or beside another passing pair.
+    let passed = "CYP2D6\t*1/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let withheld = "CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius";
+    let other_pair = "CYP2D6\t*1/*5\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    // A row that names the gene with a space after it is a row of the gene.
+    let spaced = withheld.replacen("CYP2D6", "CYP2D6 ", 1);
+    let spaced = spaced.as_str();
+    for (name, rows) in [
+        ("passed-withheld", [passed, withheld]),
+        ("withheld-passed", [withheld, passed]),
+        ("passed-other", [passed, other_pair]),
+        ("other-passed", [other_pair, passed]),
+        ("passed-withheld-spaced", [passed, spaced]),
+        ("withheld-spaced-passed", [spaced, passed]),
+    ] {
+        let dir = folder_with(&format!("d6-agree-{name}"), &called, agree);
+        cyp2d6_handed_over(&dir, "*1/*4");
+        step36_rows(&dir, &rows);
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        assert!(fact(&b, "pgx", "CYP2D6").is_empty(), "{name}");
+        assert!(
+            st(coverage(&b, "CYP2D6")[0], &["note"])
+                .contains("its outside call is not the one step 36 now passes on"),
+            "{name}: {:?}",
+            coverage(&b, "CYP2D6")
+        );
+    }
+    // PharmCAT's report gives two possible outside diplotypes. One
+    // diplotype must be in all three places: the first of the report (the
+    // one exported), the saved agreement and the table as it is now.
+    let two_labels = |dir: &Path, first: &str, second: &str| {
+        let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+        let report = std::fs::read_to_string(&path).unwrap();
+        let one = r#"{"gene":"CYP2D6","label":"*1/*4","phenotypes":["Intermediate Metabolizer"]"#;
+        let at = report
+            .find(one)
+            .expect("the outside diplotype of the report");
+        let end = at + report[at..].find("}}").unwrap() + 2;
+        let diplotype = &report[at..end];
+        // Each diplotype with its own allele names, as PharmCAT writes it.
+        let with = |label: &str| {
+            let second = label.split_once('/').map_or("", |(_, second)| second);
+            diplotype
+                .replace("*1/*4", label)
+                .replace(r#""name":"*4""#, &format!(r#""name":"{second}""#))
+        };
+        let both = format!("{},{}", with(first), with(second));
+        std::fs::write(path, format!("{}{both}{}", &report[..at], &report[end..])).unwrap();
+    };
+    for (name, labels, table, high) in [
+        // The control: the first label is the agreed pair the table passes on.
+        ("first-label", ["*1/*4", "*1/*5"], passed, true),
+        // The table passes the other label on: it is not the saved agreement.
+        ("table-second-label", ["*1/*4", "*1/*5"], other_pair, false),
+        // The saved agreement is the second label, not the one exported.
+        ("saved-second-label", ["*1/*5", "*1/*4"], passed, false),
+    ] {
+        let dir = folder_with(&format!("d6-two-labels-{name}"), &called, agree);
+        cyp2d6_handed_over(&dir, "*1/*4");
+        two_labels(&dir, labels[0], labels[1]);
+        step36_rows(&dir, &[table]);
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let d6 = fact(&b, "pgx", "CYP2D6");
+        if high {
+            assert_eq!(st(d6[0], &["confidence", "level"]), "high", "{name}");
+            assert_eq!(st(d6[0], &["value", "diplotype"]), "*1/*4", "{name}");
+        } else {
+            assert!(d6.is_empty(), "{name}: {d6:?}");
+        }
+    }
+    // PharmCAT's report is gone, is not JSON, or does not hold the gene:
+    // where the saved row's call came from cannot be checked. It may be the
+    // outside call of an earlier step 36 run, so the saved agreement gives
+    // it nothing without the table, or with a table that withholds the gene.
+    for (state, report) in [
+        ("missing", None),
+        ("not-json", Some("{")),
+        ("no-genes", Some(r#"{"genes":{}}"#)),
+        (
+            "other-gene",
+            Some(
+                r#"{"genes":{"CYP2C19":{"sourceDiplotypes":[{"label":"*38/*38","phenotypes":["Normal Metabolizer"]}]}}}"#,
+            ),
+        ),
+    ] {
+        for (table, rows) in [
+            ("no-table", None),
+            ("withheld", Some([withheld])),
+            ("other-pair", Some([other_pair])),
+        ] {
+            let name = format!("d6-report-{state}-{table}");
+            let dir = folder_with(&name, &called, agree);
+            let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+            match report {
+                Some(text) => std::fs::write(&path, text).unwrap(),
+                None => std::fs::remove_file(&path).unwrap(),
+            }
+            if let Some(rows) = rows {
+                step36_rows(&dir, &rows);
+            }
+            let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+            let d6 = fact(&b, "pgx", "CYP2D6");
+            assert!(d6.is_empty(), "{name}: {d6:?}");
+            assert_eq!(
+                st(coverage(&b, "CYP2D6")[0], &["state"]),
+                "partial",
+                "{name}"
+            );
+        }
+    }
+    // A report that gives the gene without a diplotype list (the listed
+    // and the older layouts) still says where the call came from.
+    for (layout, source, exported) in [
+        ("genes", "OUTSIDE", false),
+        ("geneResults", "OUTSIDE", false),
+        ("genes", "MATCHER", true),
+        ("geneResults", "MATCHER", true),
+    ] {
+        let name = format!("d6-scalar-{layout}-{source}");
+        let dir = folder_with(&name, &called, agree);
+        std::fs::write(
+            dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+            format!(
+                r#"{{"{layout}":[{{"gene":"CYP2D6","diplotype":"*1/*4",
+                "phenotype":"Intermediate Metabolizer","callSource":"{source}"}}]}}"#
+            ),
+        )
+        .unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let d6 = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(!d6.is_empty(), exported, "{name}: {d6:?}");
+        if exported {
+            // PharmCAT's own call, with no table behind the agreement.
+            assert_eq!(st(d6[0], &["confidence", "level"]), "medium", "{name}");
+        } else {
+            assert!(
+                st(coverage(&b, "CYP2D6")[0], &["note"])
+                    .contains("its outside call cannot be checked"),
+                "{name}: {:?}",
+                coverage(&b, "CYP2D6")
+            );
+        }
+    }
+    // And with a table that now passes another pair on.
+    let dir = folder_with("d6-agree-other-table", &called, agree);
+    cyp2d6_handed_over(&dir, "*1/*4");
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        "Gene\tResult\tOutside_call\tReason\tEvidence\nCYP2D6\t*1/*5\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius\n",
+    )
+    .unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    assert!(
+        st(coverage(&b, "CYP2D6")[0], &["note"])
+            .contains("its outside call is not the one step 36 now passes on"),
+        "{:?}",
+        coverage(&b, "CYP2D6")
     );
     // PharmCAT's table says "not called", but step 36 handed it the agreed
     // call: the fact is the agreed call, and its gene is assessed, never
     // "not assessed" beside the call.
     let handed = r#"{"calls":{"PharmCAT":"not called","pypgx":"*1/*4","Cyrius":"*1/*4"},"agree":true,
         "consensus":{"result":"*1/*4","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
-    let dir = folder_with("d6-handed", &full_sections(), handed);
+    // Without the table that hands it over, the saved copy is no call.
+    let dir = folder_with("d6-handed-no-table", &full_sections(), handed);
+    cyp2d6_own_call(&dir);
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
-    assert_eq!(
-        st(fact(&b, "pgx", "CYP2D6")[0], &["value", "diplotype"]),
-        "*1/*4"
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    assert_eq!(st(coverage(&b, "CYP2D6")[0], &["state"]), "partial");
+    // The table passes the pair on, but PharmCAT's report holds its own
+    // call of another pair (*1/*3): the report is not of the agreed call,
+    // so the saved agreement and the table give no fact.
+    let dir = folder_with("d6-handed-other-report", &full_sections(), handed);
+    cyp2d6_own_call(&dir);
+    step36_rows(&dir, &[passed]);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+    let row = coverage(&b, "CYP2D6")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(
+        st(row, &["note"]).contains(
+            "PharmCAT's report does not give the call the two callers agree on (*1/*4) now. Rerun step 07"
+        ),
+        "{row:?}"
     );
+    // The report holds the agreed pair as the outside call, and the table
+    // passes it on: the fact is the agreed call.
+    let dir = folder_with("d6-handed", &full_sections(), handed);
+    cyp2d6_handed_over(&dir, "*1/*4");
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6 = fact(&b, "pgx", "CYP2D6")[0];
+    assert_eq!(st(d6, &["value", "diplotype"]), "*1/*4");
+    assert_eq!(st(d6, &["confidence", "level"]), "high");
     assert_eq!(st(coverage(&b, "CYP2D6")[0], &["state"]), "assessed");
     // A probable call from one caller stays partial.
     let (b, _) = run("d6-probable", &full_sections());
     assert_eq!(st(coverage(&b, "CYP2D6")[0], &["state"]), "partial");
 }
 
+/// A saved CYP2D6 row that no agreement of the two callers stands behind is
+/// PharmCAT's own call only when its report says so. With the report gone,
+/// not JSON or without the gene, the row may be the outside call of an
+/// earlier step 36 run: it is no fact.
+#[test]
+fn a_saved_cyp2d6_row_is_no_fact_when_the_report_cannot_say_where_its_call_came_from() {
+    let not_called = r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#;
+    assert_eq!(full_sections().matches(not_called).count(), 1);
+    let called = full_sections().replace(
+        not_called,
+        r#"{"gene":"CYP2D6","diplotype":"*1/*4","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#,
+    );
+    // Cyrius gave no call: step 36 has no verdict on PharmCAT's call.
+    let one_caller = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*1/*4","Cyrius":"not called"},"agree":null,
+        "consensus":null,"probable":null}"#;
+    let own = r#"{"genes":[{"gene":"CYP2D6","diplotype":"*1/*4",
+        "phenotype":"Intermediate Metabolizer","callSource":"MATCHER"}]}"#;
+    for (state, report, exported) in [
+        ("missing", None, false),
+        ("not-json", Some("{"), false),
+        ("no-genes", Some(r#"{"genes":{}}"#), false),
+        // The control: the report holds the call as PharmCAT's own.
+        ("own-call", Some(own), true),
+    ] {
+        let name = format!("d6-source-{state}");
+        let dir = folder_with(&name, &called, one_caller);
+        let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+        match report {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let d6 = fact(&b, "pgx", "CYP2D6");
+        if exported {
+            assert_eq!(st(d6[0], &["value", "diplotype"]), "*1/*4", "{name}");
+            continue;
+        }
+        assert!(d6.is_empty(), "{name}: {d6:?}");
+        let row = coverage(&b, "CYP2D6")[0];
+        assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+        assert!(
+            st(row, &["note"]).contains("where PharmCAT's call came from cannot be checked"),
+            "{name}: {row:?}"
+        );
+    }
+}
+
+/// The saved summary holds a called CYP2D6 row and the agreement of the two
+/// callers on its diplotype, passed on to PharmCAT. Both are copies. The
+/// row is a fact only when PharmCAT's report gives that call now, and says
+/// where it came from: its own call (`MATCHER`), or an outside call that
+/// step 36's table passes on now. `high` needs the table to pass the pair
+/// on, whoever made the call.
+#[test]
+fn a_saved_cyp2d6_agreement_needs_the_call_and_its_source_in_the_report() {
+    let not_called = r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#;
+    let called = full_sections().replace(
+        not_called,
+        r#"{"gene":"CYP2D6","diplotype":"*4/*4","phenotype":"Poor Metabolizer","status":"non-normal"}"#,
+    );
+    assert_ne!(called, full_sections());
+    let agreed = r#"{"calls":{"PharmCAT":"*4/*4","pypgx":"*4/*4","Cyrius":"*4/*4"},"agree":true,
+        "consensus":{"result":"*4/*4","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
+    let report = |source: Option<&str>, label: &str, phenotype: &str| {
+        let source = source.map_or(String::new(), |s| format!(r#""callSource":"{s}","#));
+        let phenotypes = if phenotype.is_empty() {
+            String::new()
+        } else {
+            format!(r#""{phenotype}""#)
+        };
+        format!(
+            r#"{{"genes":{{"CYP2D6":{{{source}"sourceDiplotypes":[{{"label":"{label}","phenotypes":[{phenotypes}]}}]}}}}}}"#
+        )
+    };
+    let no_call = report(Some("NONE"), "Unknown/Unknown", "");
+    let own = |source: Option<&str>| report(source, "*4/*4", "Poor Metabolizer");
+    let passed = "CYP2D6\t*4/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let held_back = "CYP2D6\t*4/*4\tno\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let withdrawn = "CYP2D6\tindeterminate\tno\tthe depth check failed\t-";
+    // (name, the report, step 36's table, the confidence of the fact)
+    type Scenario<'a> = (&'a str, Option<String>, Option<&'a str>, Option<&'a str>);
+    let cases: Vec<Scenario> = vec![
+        // The controls: the report gives the call, with a source.
+        (
+            "own-passed",
+            Some(own(Some("MATCHER"))),
+            Some(passed),
+            Some("high"),
+        ),
+        (
+            "outside-passed",
+            Some(own(Some("OUTSIDE"))),
+            Some(passed),
+            Some("high"),
+        ),
+        (
+            "outside-spaced-passed",
+            Some(own(Some("OUTSIDE "))),
+            Some(passed),
+            Some("high"),
+        ),
+        (
+            "outside-lower-passed",
+            Some(own(Some("outside"))),
+            Some(passed),
+            Some("high"),
+        ),
+        // PharmCAT's own call stays without `high` when the table does not
+        // pass the pair on now.
+        (
+            "own-held-back",
+            Some(own(Some("MATCHER"))),
+            Some(held_back),
+            Some("medium"),
+        ),
+        (
+            "own-withdrawn",
+            Some(own(Some("MATCHER"))),
+            Some(withdrawn),
+            Some("medium"),
+        ),
+        (
+            "own-no-table",
+            Some(own(Some("MATCHER"))),
+            None,
+            Some("medium"),
+        ),
+        // No report, or a report without the call: the saved row is no fact.
+        ("no-report-held-back", None, Some(held_back), None),
+        ("no-report-passed", None, Some(passed), None),
+        (
+            "no-call-held-back",
+            Some(no_call.clone()),
+            Some(held_back),
+            None,
+        ),
+        ("no-call-passed", Some(no_call.clone()), Some(passed), None),
+        ("no-call-no-table", Some(no_call), None, None),
+        (
+            "another-pair-passed",
+            Some(report(Some("MATCHER"), "*1/*4", "Intermediate Metabolizer")),
+            Some(passed),
+            None,
+        ),
+        // An outside call the table does not pass on now, however spelled.
+        (
+            "outside-held-back",
+            Some(own(Some("OUTSIDE"))),
+            Some(held_back),
+            None,
+        ),
+        (
+            "outside-spaced-withdrawn",
+            Some(own(Some("OUTSIDE "))),
+            Some(withdrawn),
+            None,
+        ),
+        (
+            "outside-lower-withdrawn",
+            Some(own(Some("outside"))),
+            Some(withdrawn),
+            None,
+        ),
+        (
+            "outside-lower-no-table",
+            Some(own(Some("outside"))),
+            None,
+            None,
+        ),
+        // A call with no known source is never read as PharmCAT's own.
+        (
+            "source-none-passed",
+            Some(own(Some("NONE"))),
+            Some(passed),
+            None,
+        ),
+        (
+            "source-none-withdrawn",
+            Some(own(Some("NONE"))),
+            Some(withdrawn),
+            None,
+        ),
+        ("source-absent-passed", Some(own(None)), Some(passed), None),
+        (
+            "source-absent-withdrawn",
+            Some(own(None)),
+            Some(withdrawn),
+            None,
+        ),
+        ("source-absent-no-table", Some(own(None)), None, None),
+        (
+            "source-other-passed",
+            Some(own(Some("INFERRED"))),
+            Some(passed),
+            None,
+        ),
+    ];
+    for (name, report, table, confidence) in cases {
+        let dir = folder_with(&format!("d6-agreement-{name}"), &called, agreed);
+        let path = dir.join(format!("pharmcat/{SAMPLE}.report.json"));
+        match report {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        if let Some(row) = table {
+            step36_rows(&dir, &[row]);
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let d6 = fact(&b, "pgx", "CYP2D6");
+        match confidence {
+            Some(level) => {
+                assert_eq!(d6.len(), 1, "{name}");
+                assert_eq!(
+                    st(d6[0], &["confidence", "level"]),
+                    level,
+                    "{name}: {:?}",
+                    d6[0]
+                );
+                assert_eq!(st(d6[0], &["value", "diplotype"]), "*4/*4", "{name}");
+            }
+            None => {
+                assert!(d6.is_empty(), "{name}: {d6:?}");
+                let row = coverage(&b, "CYP2D6")[0];
+                assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn probable_cyp2d6_requires_verified_saved_evidence() {
-    let ok = "ok (defining ALT genotypes verified)";
+    // The proof step 32 writes when the ALT copy number of every defining
+    // variant fits the call, and the one an earlier caller wrote when it
+    // had only seen that each variant was there.
+    let ok = "ok (defining ALT copies verified)";
+    let presence_only = "ok (defining ALT genotypes verified)";
+    let depth_ok = r#","depth_check":{"status":"ok"}"#;
+    // The CYP2D6 row of pypgx's saved section: its diplotype and its
+    // copy-number call.
+    let row =
+        |call: &str, cnv: &str| format!(r#""cyp2d6":"{call}","cnv_call":{{"CYP2D6":"{cnv}"}},"#);
+    // The status step 32 gave the row is part of the saved proof.
+    let sections_with = |evidence: &str, depth: &str, row: &str, status: &str| {
+        format!(
+            r#""cpic":{{"state":"ok","data":{{"genes":[
+                {{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}}
+            ]}}}},
+            "pypgx":{{"state":"ok","data":{{
+                {row}"cyp2d6_evidence":{{"defining_filter":"PASS","quality":"{evidence}"{status}}}{depth}
+            }}}}"#
+        )
+    };
+    let sections = |evidence: &str, depth: &str, row: &str| {
+        sections_with(evidence, depth, row, r#","status":"called""#)
+    };
+    // Step 32 writes `called` beside every call. The proof beside another
+    // status, or beside none, is not its proof of a call: no fact. The
+    // control is `verified-depth` below, the same folder with `called`.
+    for (name, status) in [
+        ("status-failed", r#","status":"failed""#),
+        ("status-no-call", r#","status":"no call""#),
+        ("status-blank", r#","status":"""#),
+        ("status-missing", ""),
+    ] {
+        let (b, _) = run(
+            name,
+            &sections_with(ok, depth_ok, &row("*3/*4", "Normal"), status),
+        );
+        let calls = fact(&b, "pgx", "CYP2D6");
+        assert!(calls.is_empty(), "{name}: {calls:?}");
+        assert_eq!(
+            st(coverage(&b, "CYP2D6")[0], &["state"]),
+            "partial",
+            "{name}"
+        );
+    }
     for (name, evidence, depth, expected) in [
         ("legacy-missing-depth", "ok", "", false),
         ("verified-missing-depth", ok, "", false),
-        (
-            "legacy-quality",
-            "ok",
-            r#","depth_check":{"status":"ok"}"#,
-            false,
-        ),
+        ("legacy-quality", "ok", depth_ok, false),
+        // The earlier proof is no proof of the copy number.
+        ("presence-only-proof", presence_only, depth_ok, false),
         (
             "failed-depth",
             ok,
             r#","depth_check":{"status":"unreliable"}"#,
             false,
         ),
-        (
-            "verified-depth",
-            ok,
-            r#","depth_check":{"status":"ok"}"#,
-            true,
-        ),
+        ("verified-depth", ok, depth_ok, true),
     ] {
-        let sections = format!(
-            r#""cpic":{{"state":"ok","data":{{"genes":[
-                {{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}}
-            ]}}}},
-            "pypgx":{{"state":"ok","data":{{
-                "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"{evidence}"}}{depth}
-            }}}}"#
-        );
-        let (b, _) = run(name, &sections);
+        let (b, _) = run(name, &sections(evidence, depth, &row("*3/*4", "Normal")));
         let calls = fact(&b, "pgx", "CYP2D6");
         assert_eq!(!calls.is_empty(), expected, "{name}: {calls:?}");
         if expected {
-            assert_eq!(st(calls[0], &["value", "diplotype"]), "*4/*5");
+            assert_eq!(st(calls[0], &["value", "diplotype"]), "*3/*4");
         }
+    }
+    // A call with a deletion, a duplication or a hybrid is no plain two-copy
+    // call: the count of ALT copies cannot prove it, whatever the saved
+    // proof says. Neither is one with an allele pypgx marks structural
+    // (`*13`, `*36`) or with `*1`, which no variant defines. The proof is
+    // also of one row: that row's copy-number call must be an explicit
+    // Normal, and its diplotype the probable one. The control is the same
+    // folder with a plain call, a Normal copy number and the same row.
+    for (name, call, phenotype, saved_row, expected) in [
+        (
+            "deletion",
+            "*4/*5",
+            "Poor Metabolizer",
+            row("*4/*5", "Normal"),
+            false,
+        ),
+        (
+            "duplication",
+            "*2x2/*4",
+            "Normal Metabolizer",
+            row("*2x2/*4", "Normal"),
+            false,
+        ),
+        (
+            "tandem",
+            "*36+*10/*4",
+            "Intermediate Metabolizer",
+            row("*36+*10/*4", "Normal"),
+            false,
+        ),
+        (
+            "hybrid",
+            "*68+*4/*4",
+            "Poor Metabolizer",
+            row("*68+*4/*4", "Normal"),
+            false,
+        ),
+        (
+            "structural-allele-13",
+            "*4/*13",
+            "Poor Metabolizer",
+            row("*4/*13", "Normal"),
+            false,
+        ),
+        (
+            "structural-allele-36",
+            "*4/*36",
+            "Poor Metabolizer",
+            row("*4/*36", "Normal"),
+            false,
+        ),
+        (
+            "reference-allele",
+            "*4/*1",
+            "Intermediate Metabolizer",
+            row("*4/*1", "Normal"),
+            false,
+        ),
+        (
+            "copy-number-duplication",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*4", "WholeDup1"),
+            false,
+        ),
+        (
+            "copy-number-not-called",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*4", "not called: pypgx gave no copy-number call"),
+            false,
+        ),
+        (
+            "copy-number-na",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*4", "N/A"),
+            false,
+        ),
+        (
+            "copy-number-dot",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*4", "."),
+            false,
+        ),
+        (
+            "copy-number-empty",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*4", ""),
+            false,
+        ),
+        (
+            "copy-number-absent",
+            "*4/*4",
+            "Poor Metabolizer",
+            r#""cyp2d6":"*4/*4","#.to_owned(),
+            false,
+        ),
+        (
+            "another-row",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*10", "Normal"),
+            false,
+        ),
+        (
+            "no-row",
+            "*4/*4",
+            "Poor Metabolizer",
+            r#""cnv_call":{"CYP2D6":"Normal"},"#.to_owned(),
+            false,
+        ),
+        (
+            "plain",
+            "*4/*4",
+            "Poor Metabolizer",
+            row("*4/*4", "Normal"),
+            true,
+        ),
+    ] {
+        let probable = format!(
+            r#"{{"calls":{{"PharmCAT":"not called","pypgx":"{call}"}},"agree":null,"consensus":null,
+            "probable":{{"diplotype":"{call}","phenotype":"{phenotype}","label":"probable (one caller: pypgx)"}}}}"#
+        );
+        let dir = folder_with(
+            &format!("probable-{name}"),
+            &sections(ok, depth_ok, &saved_row),
+            &probable,
+        );
+        // pypgx's table, as it is now, holds the probable call with its
+        // proof: only the saved copy of the proof is at fault here.
+        pypgx_now(&dir, &pypgx_row(call, "called", "Normal"), "ok");
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let calls = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(!calls.is_empty(), expected, "{name}: {calls:?}");
+        if !expected {
+            assert!(
+                b.warnings
+                    .iter()
+                    .any(|w| w.contains("lacks verified CYP2D6 evidence")),
+                "{name}: {:?}",
+                b.warnings
+            );
+        }
+    }
+}
+
+/// The saved proof of a probable CYP2D6 call is a copy of step 32's row.
+/// The fact goes out only while pypgx's table and the depth check, as they
+/// are on disk now, give the same call with the same proof. A table that
+/// fails the gene, calls another pair or copy number, lists the gene in
+/// rows that differ, names its status column twice or is gone is another
+/// run than the saved one: no fact, so none of PharmCAT's guidance. The
+/// control is the same folder with the table of the saved run.
+#[test]
+fn a_saved_probable_cyp2d6_call_needs_the_same_proof_in_the_pypgx_table_now() {
+    // The saved summary of a whole run: PharmCAT made no CYP2D6 call, and
+    // pypgx's saved row holds the pair with its proof.
+    let row = r#""cyp2d6":"*3/*4""#;
+    let saved = full_sections();
+    assert_eq!(saved.matches(row).count(), 1);
+    let saved = saved.replace(row, r#""cyp2d6":"*4/*4""#);
+    let probable = r#"{"calls":{"PharmCAT":"not called","pypgx":"*4/*4"},"agree":null,"consensus":null,
+        "probable":{"diplotype":"*4/*4","phenotype":"Poor Metabolizer","label":"probable (one caller: pypgx)"}}"#;
+    let same = pypgx_row("*4/*4", "called", "Normal");
+    let other = pypgx_row("*10/*10", "called", "Normal");
+    let export = |name: &str, now: &dyn Fn(&Path)| {
+        let dir = folder_with(&format!("probable-now-{name}"), &saved, probable);
+        // PharmCAT's report holds the pair as its own call, with guidance.
+        cyp2d6_report_pair(&dir, "*4/*4");
+        cyp2d6_own_call(&dir);
+        report_call(
+            &dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", "*4/*4", "Poor Metabolizer")],
+        );
+        now(&dir);
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let table = |dir: &Path| dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv"));
+    type Now<'a> = Box<dyn Fn(&Path) + 'a>;
+    let rows = |rows: String, depth: &'static str| -> Now<'_> {
+        Box::new(move |dir: &Path| pypgx_now(dir, &rows, depth))
+    };
+    let cases: Vec<(&str, Now<'_>)> = vec![
+        ("failed", rows(pypgx_row("*4/*4", "failed", "Normal"), "ok")),
+        (
+            "no-call",
+            rows(pypgx_row("*4/*4", "no call", "Normal"), "ok"),
+        ),
+        ("another-pair", rows(other.clone(), "ok")),
+        (
+            "duplication",
+            rows(pypgx_row("*4/*4", "called", "WholeDup1"), "ok"),
+        ),
+        ("rows-differ", rows(format!("{same}{other}"), "ok")),
+        ("rows-differ-reversed", rows(format!("{other}{same}"), "ok")),
+        ("depth", rows(same.clone(), "unreliable")),
+        (
+            "earlier-proof",
+            rows(
+                same.replace("ok (defining ALT copies verified)", "ok"),
+                "ok",
+            ),
+        ),
+        (
+            "status-twice",
+            Box::new(|dir: &Path| {
+                std::fs::write(
+                    table(dir),
+                    format!(
+                        "{}{}",
+                        PYPGX_HEAD.replace("Status", "Status\tStatus"),
+                        same.replace("called", "failed\tcalled")
+                    ),
+                )
+                .unwrap();
+            }),
+        ),
+        (
+            "gone",
+            Box::new(|dir: &Path| std::fs::remove_file(table(dir)).unwrap()),
+        ),
+    ];
+    for (name, now) in &cases {
+        let b = export(name, now);
+        let calls = fact(&b, "pgx", "CYP2D6");
+        assert!(calls.is_empty(), "{name}: {calls:?}");
+        let cover = coverage(&b, "CYP2D6")[0];
+        assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+        assert!(
+            b.warnings.iter().any(|w| w.contains(
+                "PyPGx's summary, as it is now, does not give the saved probable call with verified CYP2D6 evidence"
+            )),
+            "{name}: {:?}",
+            b.warnings
+        );
+    }
+    let b = export("same", &|dir| pypgx_now(dir, &same, "ok"));
+    let calls = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(calls.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
+    assert_eq!(st(calls[0], &["value", "diplotype"]), "*4/*4");
+    assert_eq!(st(calls[0], &["confidence", "level"]), "medium");
+    assert!(!arr(calls[0], "drug_guidance").is_empty(), "{:?}", calls[0]);
+}
+
+/// The table and the depth check, as they are on disk now, are read by
+/// the rules of the summary and of step 36. A depth check that gives two
+/// statuses is not `ok`, whichever comes last. A table whose status
+/// column has lost its name, or has another name, is no table of an
+/// earlier step 32, so its `failed` row is no call. No fact in any of
+/// these, and so none of PharmCAT's guidance. The control is the table of
+/// the saved run with one depth status.
+#[test]
+fn a_saved_probable_cyp2d6_call_needs_one_depth_status_and_a_status_column_now() {
+    let row = r#""cyp2d6":"*3/*4""#;
+    let saved = full_sections();
+    assert_eq!(saved.matches(row).count(), 1);
+    let saved = saved.replace(row, r#""cyp2d6":"*4/*4""#);
+    let probable = r#"{"calls":{"PharmCAT":"not called","pypgx":"*4/*4"},"agree":null,"consensus":null,
+        "probable":{"diplotype":"*4/*4","phenotype":"Poor Metabolizer","label":"probable (one caller: pypgx)"}}"#;
+    let same = pypgx_row("*4/*4", "called", "Normal");
+    let export = |name: &str, now: &dyn Fn(&Path)| {
+        let dir = folder_with(&format!("probable-rules-{name}"), &saved, probable);
+        cyp2d6_report_pair(&dir, "*4/*4");
+        cyp2d6_own_call(&dir);
+        report_call(
+            &dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", "*4/*4", "Poor Metabolizer")],
+        );
+        now(&dir);
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let depth = |dir: &Path, text: &str| {
+        pypgx_now(dir, &same, "ok");
+        std::fs::write(
+            dir.join(format!("pypgx/{SAMPLE}_cyp2d6_depth_check.tsv")),
+            text,
+        )
+        .unwrap();
+    };
+    let table = |dir: &Path, status_head: &str| {
+        pypgx_now(dir, &same, "ok");
+        std::fs::write(
+            dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
+            format!(
+                "{}{}",
+                PYPGX_HEAD.replace("Status", status_head),
+                same.replace("called", "failed")
+            ),
+        )
+        .unwrap();
+    };
+    type Now<'a> = Box<dyn Fn(&Path) + 'a>;
+    let cases: Vec<(&str, Now<'_>)> = vec![
+        (
+            "depth-unreliable-ok",
+            Box::new(|dir: &Path| depth(dir, "status\tunreliable\nstatus\tok\n")),
+        ),
+        (
+            "depth-ok-unreliable",
+            Box::new(|dir: &Path| depth(dir, "status\tok\nstatus\tunreliable\n")),
+        ),
+        (
+            "depth-spaced-ok",
+            Box::new(|dir: &Path| depth(dir, "status\tok \nstatus\tok\n")),
+        ),
+        (
+            "status-misspelled",
+            Box::new(|dir: &Path| table(dir, "Statu")),
+        ),
+        ("status-blank", Box::new(|dir: &Path| table(dir, ""))),
+        // A status row with no value, and a status key with a space after
+        // it, beside an `ok` row.
+        (
+            "depth-bare-ok",
+            Box::new(|dir: &Path| depth(dir, "status\nstatus\tok\n")),
+        ),
+        (
+            "depth-ok-bare",
+            Box::new(|dir: &Path| depth(dir, "status\tok\nstatus\n")),
+        ),
+        (
+            "depth-padded-unreliable-ok",
+            Box::new(|dir: &Path| depth(dir, "status \tunreliable\nstatus\tok\n")),
+        ),
+        (
+            "depth-ok-padded-unreliable",
+            Box::new(|dir: &Path| depth(dir, "status\tok\nstatus \tunreliable\n")),
+        ),
+        // A status key in quotes is the status key, beside an `ok` row, and
+        // a key with a damaged quote leaves no status to trust.
+        (
+            "depth-quoted-unreliable-ok",
+            Box::new(|dir: &Path| depth(dir, "\"status\"\tunreliable\nstatus\tok\n")),
+        ),
+        (
+            "depth-ok-quoted-unreliable",
+            Box::new(|dir: &Path| depth(dir, "status\tok\n\"status\"\tunreliable\n")),
+        ),
+        (
+            "depth-open-quote-unreliable-ok",
+            Box::new(|dir: &Path| depth(dir, "\"status\tunreliable\nstatus\tok\n")),
+        ),
+    ];
+    // Every case runs, so a failure names all the cases that gave a fact.
+    let mut exported = Vec::new();
+    for (name, now) in &cases {
+        let b = export(name, now);
+        if !fact(&b, "pgx", "CYP2D6").is_empty() {
+            exported.push(*name);
+            continue;
+        }
+        let cover = coverage(&b, "CYP2D6")[0];
+        assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+    }
+    assert!(
+        exported.is_empty(),
+        "a CYP2D6 fact went out for: {exported:?}"
+    );
+    for (name, text) in [
+        ("depth-one", "status\tok\n"),
+        ("depth-twice", "status\tok\nstatus\tok\n"),
+        ("depth-padded", "status \tok\n"),
+        ("depth-quoted", "\"status\"\tok\n"),
+    ] {
+        let b = export(name, &|dir| depth(dir, text));
+        let calls = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(calls.len(), 1, "{name}: {:?}", coverage(&b, "CYP2D6"));
+        assert_eq!(st(calls[0], &["value", "diplotype"]), "*4/*4", "{name}");
+        assert!(
+            !arr(calls[0], "drug_guidance").is_empty(),
+            "{name}: {:?}",
+            calls[0]
+        );
     }
 }
 
@@ -1457,17 +2559,19 @@ fn absent_saved_pypgx_evidence_only_needs_a_summary_refresh_when_the_source_is_c
     ]}}"#;
     for (name, quality, needs_rerun) in [
         ("legacy-source", "ok", true),
+        // The proof of an earlier caller, which had not counted the copies.
         (
-            "current-source",
+            "presence-only-source",
             "ok (defining ALT genotypes verified)",
-            false,
+            true,
         ),
+        ("current-source", "ok (defining ALT copies verified)", false),
     ] {
         let dir = folder(name, sections);
-        std::fs::create_dir(dir.join("pypgx")).unwrap();
+        std::fs::create_dir_all(dir.join("pypgx")).unwrap();
         std::fs::write(
             dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
-            format!("Gene\tDiplotype\tPhenotype\tDefining_filter\tQuality\nCYP2D6\t*4/*5\tPoor Metabolizer\tPASS\t{quality}\n"),
+            format!("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_filter\tQuality\nCYP2D6\t*3/*4\tPoor Metabolizer\tNormal\tBAM\tcalled\tPASS\t{quality}\n"),
         )
         .unwrap();
         std::fs::write(
@@ -3308,9 +4412,19 @@ fn an_x_linked_dominant_gene_is_never_a_carrier_finding() {
 #[test]
 fn an_ambiguous_pgx_call_is_left_out_and_its_gene_partial() {
     let ambiguous = r#"{"gene":"CYP2C9","diplotype":"*1/*2 (1 of 2 possible)","phenotype":"ambiguous: one of Normal Metabolizer, Intermediate Metabolizer","status":"ambiguous"},"#;
-    let (b, _) = run(
+    let (b, _) = run_with(
         "pgx-ambiguous",
         &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{ambiguous}"), 1),
+        |dir| {
+            report_call(
+                dir,
+                "CYP2C9",
+                &[
+                    report_diplotype("CYP2C9", "*1/*2", "Normal Metabolizer"),
+                    report_diplotype("CYP2C9", "*1/*3", "Intermediate Metabolizer"),
+                ],
+            );
+        },
     );
     assert!(fact(&b, "pgx", "CYP2C9").is_empty(), "{:?}", facts(&b));
     let row = coverage(&b, "CYP2C9")[0];
@@ -3330,12 +4444,13 @@ fn an_incomplete_pgx_call_is_left_out_and_its_gene_partial() {
     let normal = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
     let sections = full_sections();
     assert!(sections.contains(normal));
-    let (b, _) = run(
+    let (b, _) = run_with(
         "pgx-incomplete",
         &sections.replace(
             normal,
             r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer [incomplete: positions not read: rs4244285]","status":"incomplete"}"#,
         ),
+        |dir| report_unread(dir, "CYP2C19", "rs4244285"),
     );
     assert!(fact(&b, "pgx", "CYP2C19").is_empty(), "{:?}", facts(&b));
     let row = coverage(&b, "CYP2C19")[0];
@@ -3350,9 +4465,10 @@ fn a_non_normal_pgx_call_with_unread_positions_keeps_its_phenotype_at_medium_con
     // keeps the phenotype without the mark, on the fact and on its
     // guidance; its confidence is medium and its gene partial.
     let nat2 = r#"{"gene":"NAT2","diplotype":"*1/*1","phenotype":"Rapid Metabolizer [incomplete: positions not read: rs200893121]","status":"non-normal"},"#;
-    let (b, _) = run(
+    let (b, _) = run_with(
         "pgx-unread-non-normal",
         &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{nat2}"), 1),
+        |dir| report_unread(dir, "NAT2", "rs200893121"),
     );
     let found = fact(&b, "pgx", "NAT2");
     assert_eq!(found.len(), 1, "{:?}", facts(&b));
@@ -3398,9 +4514,14 @@ fn a_phenotype_from_pharmcats_drug_annotations_keeps_its_term_at_medium_confiden
         let nat2 = format!(
             r#"{{"gene":"NAT2","diplotype":"*1/*1","phenotype":"Rapid Metabolizer [{note}]{extra}","status":"non-normal"}},"#
         );
-        let (b, _) = run(
+        let (b, _) = run_with(
             name,
             &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{nat2}"), 1),
+            |dir| {
+                if !extra.is_empty() {
+                    report_unread(dir, "NAT2", "rs200893121");
+                }
+            },
         );
         let found = fact(&b, "pgx", "NAT2");
         assert_eq!(found.len(), 1, "{name}: {:?}", facts(&b));
@@ -3419,14 +4540,384 @@ fn a_phenotype_from_pharmcats_drug_annotations_keeps_its_term_at_medium_confiden
     }
 }
 
+/// The mark of a saved row names the positions PharmCAT never read. A row
+/// that marks other positions than the report does now is a copy of
+/// another report: no fact. The control is the row with the report's own
+/// position.
+#[test]
+fn a_saved_mark_of_other_positions_than_the_reports_is_no_fact() {
+    let note = og_pgx::guidance::INDETERMINATE_NOTE;
+    let built = |name: &str, saved: &str| {
+        let nat2 = format!(
+            r#"{{"gene":"NAT2","diplotype":"*1/*1","phenotype":"Rapid Metabolizer [{note}] [incomplete: positions not read: {saved}]","status":"non-normal"}},"#
+        );
+        run_with(
+            name,
+            &full_sections().replacen("\"genes\":[", &format!("\"genes\":[{nat2}"), 1),
+            |dir| report_unread(dir, "NAT2", "rs200893121"),
+        )
+        .0
+    };
+    let b = built("unread-same", "rs200893121");
+    let found = fact(&b, "pgx", "NAT2");
+    assert_eq!(found.len(), 1, "{:?}", coverage(&b, "NAT2"));
+    assert_eq!(st(found[0], &["confidence", "level"]), "medium");
+    for (name, saved) in [
+        ("unread-other", "rs456"),
+        ("unread-more", "rs200893121, rs456"),
+        ("unread-fewer", ""),
+        ("unread-case", "RS200893121"),
+    ] {
+        let b = built(name, saved);
+        let found = fact(&b, "pgx", "NAT2");
+        assert!(found.is_empty(), "{name}: {found:?}");
+        let row = coverage(&b, "NAT2")[0];
+        assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+        assert!(
+            st(row, &["note"]).contains(&format!(
+                "PharmCAT's report has positions of the gene that it did not read (rs200893121), and the saved summary names others ({saved})"
+            )),
+            "{name}: {row:?}"
+        );
+    }
+}
+
+/// A saved row is a copy of the gene's result in PharmCAT's report. Without
+/// a result of the gene in the report as it is now, nothing shows that the
+/// row is the current result: no fact, and the gene is partial. The report
+/// may be missing or unreadable, may not name the gene, or may name it with
+/// no diplotype (an empty list, `null`, or `null` in place of the entry).
+/// The control is the same folder with the report as the run left it.
+#[test]
+fn a_saved_row_without_a_result_in_the_report_is_no_fact() {
+    let entry = r#""CYP2C19":{"geneSymbol":"CYP2C19""#;
+    let renamed = r#""CYP2C19_gone":{"geneSymbol":"CYP2C19_gone""#;
+    let rename = |report: &str, with: &str| {
+        assert_eq!(report.matches(entry).count(), 1);
+        report.replace(entry, &format!("{with}{renamed}"))
+    };
+    let omitted = |dir: &Path| edit_report(dir, |report| rename(report, ""));
+    let named_null = |dir: &Path| edit_report(dir, |report| rename(report, r#""CYP2C19":null,"#));
+    let named_text =
+        |dir: &Path| edit_report(dir, |report| rename(report, r#""CYP2C19":"no result","#));
+    let empty_list = |dir: &Path| report_call(dir, "CYP2C19", &[]);
+    let null_list = |dir: &Path| {
+        edit_report(dir, |report| {
+            let (open, close) = diplotype_list(report, "CYP2C19");
+            format!("{}null{}", &report[..open - 1], &report[close + 1..])
+        });
+    };
+    let missing = |dir: &Path| {
+        std::fs::remove_file(dir.join(format!("pharmcat/{SAMPLE}.report.json"))).unwrap();
+    };
+    let unreadable = |dir: &Path| edit_report(dir, |_| "not a report".to_owned());
+    let no_genes = |dir: &Path| edit_report(dir, |_| r#"{"genes":{}}"#.to_owned());
+    type State<'a> = (&'a str, &'a dyn Fn(&Path));
+    let states: [State; 8] = [
+        ("omitted", &omitted),
+        ("named-null", &named_null),
+        ("named-text", &named_text),
+        ("empty-list", &empty_list),
+        ("null-list", &null_list),
+        ("missing", &missing),
+        ("unreadable", &unreadable),
+        ("no-genes", &no_genes),
+    ];
+    for (name, change) in states {
+        let (b, _) = run_with(&format!("no-entry-{name}"), &full_sections(), change);
+        let found = fact(&b, "pgx", "CYP2C19");
+        assert!(found.is_empty(), "{name}: {found:?}");
+        let row = coverage(&b, "CYP2C19")[0];
+        assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+        assert!(
+            st(row, &["note"]).contains("PharmCAT's report gives no result of the gene now"),
+            "{name}: {row:?}"
+        );
+        // The other genes keep their own rows while the report holds them.
+        let others = !fact(&b, "pgx", "VKORC1").is_empty();
+        let whole_report_gone = matches!(name, "missing" | "unreadable" | "no-genes");
+        assert_eq!(others, !whole_report_gone, "{name}");
+    }
+    let (b, _) = run("no-entry-control", &full_sections());
+    let found = fact(&b, "pgx", "CYP2C19");
+    assert_eq!(found.len(), 1);
+    assert_eq!(st(found[0], &["confidence", "level"]), "high");
+    assert_eq!(st(coverage(&b, "CYP2C19")[0], &["state"]), "assessed");
+}
+
+/// pypgx's probable CYP2D6 call is supported without PharmCAT, so the fact
+/// stays. The guidance is PharmCAT's: it goes with the fact only from a
+/// call of the report that has a source to trust and the fact's phenotype.
+/// A call whose source the report does not give (`NONE`, or no
+/// `callSource`), and a call with another phenotype, bring none. The
+/// control is PharmCAT's own call with the same phenotype.
+#[test]
+fn a_probable_cyp2d6_fact_takes_guidance_only_from_a_trusted_call_of_its_phenotype() {
+    let source = r#""geneSymbol":"CYP2D6","chr":null,"phased":false,"callSource":"OUTSIDE""#;
+    let with_source = |dir: &Path, to: &str| {
+        edit_report(dir, |report| {
+            assert_eq!(report.matches(source).count(), 1);
+            report.replace(source, to)
+        });
+    };
+    let cases: [(&str, String, &str, Option<&str>); 5] = [
+        (
+            "none",
+            source.replace("OUTSIDE", "NONE"),
+            "Poor Metabolizer",
+            Some("PharmCAT's report does not say where it came from"),
+        ),
+        (
+            "no-source",
+            source.replace(r#","callSource":"OUTSIDE""#, ""),
+            "Poor Metabolizer",
+            Some("PharmCAT's report does not say where it came from"),
+        ),
+        (
+            "other-phenotype",
+            source.replace("OUTSIDE", "MATCHER"),
+            "Intermediate Metabolizer",
+            Some(
+                "PharmCAT's report gives this call the phenotype Intermediate Metabolizer, and the call exported here has the phenotype Poor Metabolizer",
+            ),
+        ),
+        (
+            "none-other-phenotype",
+            source.replace("OUTSIDE", "NONE"),
+            "Normal Metabolizer",
+            Some("PharmCAT's report does not say where it came from"),
+        ),
+        (
+            "trusted",
+            source.replace("OUTSIDE", "MATCHER"),
+            "Poor Metabolizer",
+            None,
+        ),
+    ];
+    for (name, to, phenotype, why) in cases {
+        let (b, _) = run_with(
+            &format!("probable-guidance-{name}"),
+            &full_sections(),
+            |dir| {
+                // The report gives the probable pair, and its recommendations
+                // are for that pair. Step 36 passes nothing on.
+                cyp2d6_report_pair(dir, "*3/*4");
+                report_call(
+                    dir,
+                    "CYP2D6",
+                    &[report_diplotype("CYP2D6", "*3/*4", phenotype)],
+                );
+                with_source(dir, &to);
+                step36_rows(
+                    dir,
+                    &["CYP2D6\tindeterminate\tno\tonly one caller made a call\tpypgx"],
+                );
+            },
+        );
+        let found = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(found.len(), 1, "{name}: {:?}", coverage(&b, "CYP2D6"));
+        let d6 = found[0];
+        assert_eq!(st(d6, &["value", "diplotype"]), "*3/*4", "{name}");
+        assert_eq!(
+            st(d6, &["value", "phenotype"]),
+            "Poor Metabolizer",
+            "{name}"
+        );
+        assert_eq!(st(d6, &["confidence", "level"]), "medium", "{name}");
+        let limits = format!("{:?}", arr(d6, "limitations"));
+        match why {
+            Some(why) => {
+                assert!(get(d6, &["drug_guidance"]).is_none(), "{name}: {d6:?}");
+                assert!(
+                    limits.contains("PharmCAT's drug guidance for CYP2D6 is left out")
+                        && limits.contains(why),
+                    "{name}: {limits}"
+                );
+            }
+            None => {
+                assert!(!arr(d6, "drug_guidance").is_empty(), "{name}: {d6:?}");
+                assert!(!limits.contains("is left out"), "{name}: {limits}");
+            }
+        }
+    }
+}
+
+/// The agreed pair that stands in for a saved row with no single call is
+/// supported by the two read-level callers. Its guidance is PharmCAT's, and
+/// goes with the fact only when the report's call of the pair has the
+/// phenotype CPIC's table gives the pair. The pair *4/*5 has no function:
+/// a report that calls it an Intermediate Metabolizer brings no guidance.
+#[test]
+fn an_agreed_pair_that_stands_in_takes_no_guidance_of_another_phenotype() {
+    let agreed = r#"{"calls":{"PharmCAT":"not called","pypgx":"*4/*5","Cyrius":"*4/*5"},"agree":true,
+        "consensus":{"result":"*4/*5","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
+    for (name, phenotype, guided) in [
+        ("same", "Poor Metabolizer", true),
+        ("other", "Intermediate Metabolizer", false),
+        ("normal", "Normal Metabolizer", false),
+    ] {
+        let dir = folder_with(&format!("handed-guidance-{name}"), &full_sections(), agreed);
+        cyp2d6_handed_over(&dir, "*4/*5");
+        // The report's call of the pair is PharmCAT's own: an outside call
+        // of a row that says not called brings no guidance at all.
+        cyp2d6_own_call(&dir);
+        report_call(
+            &dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", "*4/*5", phenotype)],
+        );
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let found = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(found.len(), 1, "{name}: {:?}", coverage(&b, "CYP2D6"));
+        let d6 = found[0];
+        assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5", "{name}");
+        assert_eq!(st(d6, &["confidence", "level"]), "high", "{name}");
+        let limits = format!("{:?}", arr(d6, "limitations"));
+        if guided {
+            assert!(!arr(d6, "drug_guidance").is_empty(), "{name}: {d6:?}");
+            assert!(!limits.contains("is left out"), "{name}: {limits}");
+        } else {
+            assert!(get(d6, &["drug_guidance"]).is_none(), "{name}: {d6:?}");
+            assert!(
+                limits.contains(&format!(
+                    "PharmCAT's drug guidance for CYP2D6 is left out: PharmCAT's report gives this call the phenotype {phenotype}, and the call exported here has the phenotype Poor Metabolizer"
+                )),
+                "{name}: {limits}"
+            );
+        }
+    }
+}
+
+/// CPIC's table gives some pairs no phenotype (a copy count it does not
+/// list). The agreed pair that stands in for the saved row is still the
+/// genome's call, so the fact stays. Nothing shows that the phenotype of
+/// PharmCAT's report, which chose the guidance, is the pair's: the guidance
+/// is left out, whatever phenotype the report names.
+#[test]
+fn an_agreed_pair_with_no_phenotype_in_cpic_table_takes_no_guidance() {
+    let pair = "*1/*10x3";
+    let agreed = format!(
+        r#"{{"calls":{{"PharmCAT":"not called","pypgx":"{pair}","Cyrius":"{pair}"}},"agree":true,
+        "consensus":{{"result":"{pair}","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null}},"probable":null}}"#
+    );
+    for (name, phenotype) in [
+        ("poor", "Poor Metabolizer"),
+        ("normal", "Normal Metabolizer"),
+        ("indeterminate", "Indeterminate"),
+        ("no-result", "No Result"),
+    ] {
+        let dir = folder_with(
+            &format!("handed-no-phenotype-{name}"),
+            &full_sections(),
+            &agreed,
+        );
+        cyp2d6_handed_over(&dir, pair);
+        cyp2d6_own_call(&dir);
+        report_call(
+            &dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", pair, phenotype)],
+        );
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let found = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(found.len(), 1, "{name}: {:?}", coverage(&b, "CYP2D6"));
+        let d6 = found[0];
+        assert_eq!(st(d6, &["value", "diplotype"]), pair, "{name}");
+        assert!(get(d6, &["value", "phenotype"]).is_none(), "{name}: {d6:?}");
+        assert!(get(d6, &["drug_guidance"]).is_none(), "{name}: {d6:?}");
+        let limits = format!("{:?}", arr(d6, "limitations"));
+        assert!(
+            limits.contains(&format!(
+                "PharmCAT's drug guidance for CYP2D6 is left out: PharmCAT's report gives this call the phenotype {phenotype}, and CPIC's table gives {pair} none to check it against"
+            )),
+            "{name}: {limits}"
+        );
+    }
+}
+
+/// The agreed pair that stands in for a saved row can be PharmCAT's own
+/// call in the report (`MATCHER`), on positions PharmCAT never read. The
+/// agreement does not read those positions for PharmCAT: the fact gets what
+/// a saved row with that mark gets. A phenotype that names no changed
+/// function is not proven, so no fact. Another phenotype keeps the fact, at
+/// medium confidence, with the positions named. The control is the same
+/// call with every position read.
+#[test]
+fn an_agreed_pair_that_stands_in_keeps_the_positions_pharmcat_never_read() {
+    let agreed = |pair: &str| {
+        format!(
+            r#"{{"calls":{{"PharmCAT":"not called","pypgx":"{pair}","Cyrius":"{pair}"}},"agree":true,
+        "consensus":{{"result":"{pair}","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null}},"probable":null}}"#
+        )
+    };
+    for (name, pair, phenotype, unread, want) in [
+        ("read", "*4/*5", "Poor Metabolizer", false, Some("high")),
+        ("unread", "*4/*5", "Poor Metabolizer", true, Some("medium")),
+        (
+            "normal-read",
+            "*2/*35",
+            "Normal Metabolizer",
+            false,
+            Some("high"),
+        ),
+        ("normal-unread", "*2/*35", "Normal Metabolizer", true, None),
+    ] {
+        let dir = folder_with(
+            &format!("handed-unread-{name}"),
+            &full_sections(),
+            &agreed(pair),
+        );
+        cyp2d6_handed_over(&dir, pair);
+        cyp2d6_own_call(&dir);
+        report_call(
+            &dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", pair, phenotype)],
+        );
+        if unread {
+            report_unread(&dir, "CYP2D6", "rs16947");
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let found = fact(&b, "pgx", "CYP2D6");
+        let row = coverage(&b, "CYP2D6")[0];
+        match want {
+            Some(level) => {
+                assert_eq!(found.len(), 1, "{name}: {row:?}");
+                let d6 = found[0];
+                assert_eq!(st(d6, &["value", "diplotype"]), pair, "{name}");
+                assert_eq!(st(d6, &["confidence", "level"]), level, "{name}: {d6:?}");
+                assert_eq!(
+                    st(d6, &["confidence", "basis"])
+                        .contains("PharmCAT never read a defining position: rs16947"),
+                    unread,
+                    "{name}: {d6:?}"
+                );
+                assert_eq!(
+                    st(row, &["state"]),
+                    if unread { "partial" } else { "assessed" },
+                    "{name}: {row:?}"
+                );
+            }
+            None => {
+                assert!(found.is_empty(), "{name}: {found:?}");
+                assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+                assert!(
+                    st(row, &["note"]).contains("PharmCAT never read a position that defines one of its alleles, so its call is not proven"),
+                    "{name}: {row:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn guidance_belongs_to_the_call_the_fact_holds() {
     // PharmCAT's report holds an outside CYP2D6 call (*1/*3) that step 27
-    // did not confirm; the fact holds pypgx's probable *4/*5, so none of
+    // did not confirm; the fact holds pypgx's probable *3/*4, so none of
     // the *1/*3 guidance goes with it.
     let (b, _) = run("guidance-stale-outside", &full_sections());
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
-    assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5");
+    assert_eq!(st(d6, &["value", "diplotype"]), "*3/*4");
     assert!(get(d6, &["drug_guidance"]).is_none(), "{d6:?}");
     // PharmCAT's own call keeps its guidance.
     assert!(!arr(fact(&b, "pgx", "CYP2C19")[0], "drug_guidance").is_empty());
@@ -3593,52 +5084,453 @@ fn export_withholds_conflicting_cpic_rows_without_scope() {
 
 #[test]
 fn an_outside_call_step_27_did_not_confirm_brings_no_guidance_even_on_the_same_pair() {
-    // The report's outside CYP2D6 call is *1/*3, step 27 did not confirm it,
-    // and pypgx's probable call is the same *1/*3: the diplotypes match, so
-    // only the outside rule keeps PharmCAT's guidance off the fact.
-    let same = r#"{"calls":{"PharmCAT":"not called","pypgx":"*3/*1"},"agree":null,"consensus":null,
-        "probable":{"diplotype":"*3/*1","phenotype":"Intermediate Metabolizer","label":"probable (one caller: pypgx)"}}"#;
-    let dir = folder_with("guidance-outside-same", &full_sections(), same);
+    // The report's outside CYP2D6 call is *4/*3, step 27 did not confirm it,
+    // and pypgx's probable call is the same pair, *3/*4: the diplotypes
+    // match, so only the outside rule keeps PharmCAT's guidance off the fact.
+    let dir = folder("guidance-outside-same", &full_sections());
+    cyp2d6_report_pair(&dir, "*4/*3");
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
-    assert_eq!(st(d6, &["value", "diplotype"]), "*3/*1");
+    assert_eq!(st(d6, &["value", "diplotype"]), "*3/*4");
     assert!(get(d6, &["drug_guidance"]).is_none(), "{d6:?}");
 }
 
 #[test]
-fn a_called_row_holding_another_pair_than_the_report_brings_no_guidance() {
-    // The report's CYP2C19 call (PharmCAT's own matcher, one diplotype) is
-    // *38/*38, while the row of step 27 holds *1/*2: only the diplotype
-    // check keeps the *38/*38 guidance off the *1/*2 fact.
-    let other = full_sections().replace(
-        r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#,
-        r#"{"gene":"CYP2C19","diplotype":"*1/*2","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#,
-    );
-    let (b, _) = run("guidance-other-pair", &other);
-    let c19 = fact(&b, "pgx", "CYP2C19")[0];
-    assert_eq!(st(c19, &["value", "diplotype"]), "*1/*2");
-    assert!(get(c19, &["drug_guidance"]).is_none(), "{c19:?}");
+fn a_saved_row_that_is_not_the_reports_result_is_no_fact() {
+    // The saved row is a copy of the gene's call in PharmCAT's report. A
+    // row with another pair, another phenotype or another state than the
+    // report gives now is of another run: no fact, and the gene is partial.
+    let saved = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    assert!(full_sections().contains(saved));
+    let row = |diplotype: &str, phenotype: &str, status: &str| {
+        full_sections().replace(
+            saved,
+            &format!(
+                r#"{{"gene":"CYP2C19","diplotype":"{diplotype}","phenotype":"{phenotype}","status":"{status}"}}"#
+            ),
+        )
+    };
+    let c19 = |pair: &str, phenotype: &str| report_diplotype("CYP2C19", pair, phenotype);
+    let poor = [c19("*2/*2", "Poor Metabolizer")];
+    let two = [
+        c19("*1/*2", "Intermediate Metabolizer"),
+        c19("*2/*2", "Poor Metabolizer"),
+    ];
+    let none = [c19("Unknown/Unknown", "No Result")];
+    // (name, the saved row, the report's call, the reason)
+    let cases: [(&str, String, &[String], &str); 6] = [
+        (
+            "another-pair",
+            row("*1/*2", "Intermediate Metabolizer", "non-normal"),
+            &[],
+            "which the saved summary holds as *1/*2, another call than PharmCAT's report gives",
+        ),
+        (
+            "another-phenotype",
+            row("*2/*2", "Normal Metabolizer", "normal"),
+            &poor,
+            "which the saved summary holds as Normal Metabolizer, another phenotype than PharmCAT's report gives (Poor Metabolizer)",
+        ),
+        (
+            "report-ambiguous",
+            row("*2/*2", "Poor Metabolizer", "non-normal"),
+            &two,
+            "PharmCAT's report holds the gene as ambiguous now, and the saved summary holds it as non-normal",
+        ),
+        (
+            "report-not-called",
+            row("*2/*2", "Poor Metabolizer", "non-normal"),
+            &none,
+            "PharmCAT's report holds the gene as not called now, and the saved summary holds it as non-normal",
+        ),
+        (
+            "saved-ambiguous",
+            row(
+                "*1/*2 (1 of 2 possible)",
+                "ambiguous: one of Intermediate Metabolizer, Poor Metabolizer",
+                "ambiguous",
+            ),
+            &poor,
+            "which the saved summary holds with more than one possible result",
+        ),
+        (
+            "report-unread",
+            row("*2/*2", "Poor Metabolizer", "non-normal"),
+            &poor,
+            "and the saved summary does not say so",
+        ),
+    ];
+    for (name, sections, call, why) in cases {
+        let (b, _) = run_with(&format!("row-gap-{name}"), &sections, |dir| {
+            if !call.is_empty() {
+                report_call(dir, "CYP2C19", call);
+            }
+            if name == "report-unread" {
+                report_unread(dir, "CYP2C19", "rs12248560");
+            }
+        });
+        assert!(
+            fact(&b, "pgx", "CYP2C19").is_empty(),
+            "{name}: {:?}",
+            facts(&b)
+        );
+        let cover = coverage(&b, "CYP2C19")[0];
+        assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+        let note = st(cover, &["note"]);
+        assert!(note.contains(why), "{name}: {note}");
+        assert!(note.ends_with("Regenerate the summary"), "{name}: {note}");
+    }
+    // The controls: each saved row beside the report it is a copy of.
+    for (name, sections, call) in [
+        (
+            "poor",
+            row("*2/*2", "Poor Metabolizer", "non-normal"),
+            &poor[..],
+        ),
+        ("normal", full_sections(), &[][..]),
+    ] {
+        let (b, _) = run_with(&format!("row-same-{name}"), &sections, |dir| {
+            if !call.is_empty() {
+                report_call(dir, "CYP2C19", call);
+            }
+        });
+        let found = fact(&b, "pgx", "CYP2C19");
+        assert_eq!(found.len(), 1, "{name}: {:?}", coverage(&b, "CYP2C19"));
+        assert_eq!(st(found[0], &["confidence", "level"]), "high", "{name}");
+        assert_eq!(
+            st(coverage(&b, "CYP2C19")[0], &["state"]),
+            "assessed",
+            "{name}"
+        );
+    }
 }
+
+/// A report that lists a gene in two entries that differ gives the gene no
+/// result (step 27 writes `not called`). A saved row with a call is then
+/// not a copy of that report: no fact at any confidence, in either order
+/// of the entries. An entry with no diplotype beside a called one is such
+/// a second entry.
+#[test]
+fn a_gene_the_report_lists_twice_with_entries_that_differ_is_no_fact() {
+    let saved = r#"{"gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let sections = full_sections().replace(
+        saved,
+        r#"{"gene":"CYP2C19","diplotype":"*2/*2","phenotype":"Poor Metabolizer","status":"non-normal"}"#,
+    );
+    assert!(sections.contains(r#""diplotype":"*2/*2""#));
+    let entry = |list: &str| {
+        format!(r#"{{"geneSymbol":"CYP2C19","callSource":"MATCHER","sourceDiplotypes":{list}}}"#)
+    };
+    let called = entry(&format!(
+        "[{}]",
+        report_diplotype("CYP2C19", "*2/*2", "Poor Metabolizer")
+    ));
+    let another = entry(&format!(
+        "[{}]",
+        report_diplotype("CYP2C19", "*1/*2", "Intermediate Metabolizer")
+    ));
+    let empty = r#"{"geneSymbol":"CYP2C19","callSource":"NONE","sourceDiplotypes":[]}"#;
+    let null = r#"{"geneSymbol":"CYP2C19","callSource":"NONE","sourceDiplotypes":null}"#;
+    let report = |first: &str, second: &str| {
+        format!(r#"{{"genes":{{"CPIC":{{"CYP2C19":{first}}},"DPWG":{{"CYP2C19":{second}}}}}}}"#)
+    };
+    for (name, second) in [
+        ("another", another.as_str()),
+        ("empty", empty),
+        ("null", null),
+    ] {
+        for (order, text) in [
+            ("", report(&called, second)),
+            ("-reversed", report(second, &called)),
+        ] {
+            let name = format!("two-entries-{name}{order}");
+            let (b, _) = run_with(&name, &sections, |dir| edit_report(dir, |_| text.clone()));
+            let found = fact(&b, "pgx", "CYP2C19");
+            assert!(found.is_empty(), "{name}: {found:?}");
+            let cover = coverage(&b, "CYP2C19")[0];
+            assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+            let note = st(cover, &["note"]);
+            assert!(
+                note.contains(
+                    "PharmCAT's report holds the gene as not called now, and the saved summary holds it as non-normal"
+                ) && note.ends_with("Regenerate the summary"),
+                "{name}: {note}"
+            );
+        }
+    }
+    // The control: the same entry twice is one call, and the fact stands.
+    let (b, _) = run_with("two-entries-same", &sections, |dir| {
+        edit_report(dir, |_| report(&called, &called))
+    });
+    let found = fact(&b, "pgx", "CYP2C19");
+    assert_eq!(found.len(), 1, "{:?}", coverage(&b, "CYP2C19"));
+    assert_eq!(st(found[0], &["confidence", "level"]), "high");
+    assert_eq!(st(found[0], &["value", "diplotype"]), "*2/*2");
+}
+
+/// CYP2D6 at `high` rests on the two callers that agree and on the outside
+/// call in PharmCAT's report. The saved row's phenotype is still a copy of
+/// the report's: a saved `Normal Metabolizer` beside a reported `Poor
+/// Metabolizer` is no fact. An empty second entry of the gene takes the
+/// call away in the same way.
+#[test]
+fn a_confirmed_cyp2d6_row_is_no_fact_with_another_phenotype_than_the_reports() {
+    let row = |phenotype: &str, status: &str| {
+        full_sections().replace(
+            r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+            &format!(
+                r#"{{"gene":"CYP2D6","diplotype":"*4/*4","phenotype":"{phenotype}","status":"{status}"}}"#
+            ),
+        )
+    };
+    let agreed = r#"{"calls":{"PharmCAT":"*4/*4","pypgx":"*4/*4","Cyrius":"*4/*4"},"agree":true,
+        "consensus":{"result":"*4/*4","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
+    let poor = |dir: &Path| {
+        cyp2d6_handed_over(dir, "*4/*4");
+        report_call(
+            dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", "*4/*4", "Poor Metabolizer")],
+        );
+    };
+    // The control: the saved row is the report's result.
+    let dir = folder_with(
+        "d6-phenotype-same",
+        &row("Poor Metabolizer", "non-normal"),
+        agreed,
+    );
+    poor(&dir);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6 = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(d6.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
+    assert_eq!(st(d6[0], &["confidence", "level"]), "high");
+    assert_eq!(st(d6[0], &["value", "phenotype"]), "Poor Metabolizer");
+
+    let dir = folder_with(
+        "d6-phenotype-other",
+        &row("Normal Metabolizer", "normal"),
+        agreed,
+    );
+    poor(&dir);
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6 = fact(&b, "pgx", "CYP2D6");
+    assert!(d6.is_empty(), "{d6:?}");
+    let cover = coverage(&b, "CYP2D6")[0];
+    assert_eq!(st(cover, &["state"]), "partial", "{cover:?}");
+    let note = st(cover, &["note"]);
+    assert!(
+        note.contains(
+            "which the saved summary holds as Normal Metabolizer, another phenotype than PharmCAT's report gives (Poor Metabolizer)"
+        ) && note.ends_with("Regenerate the summary"),
+        "{note}"
+    );
+
+    // PharmCAT's own call of the agreed pair, and a second entry of the
+    // gene that holds no diplotype, in either order.
+    let called = format!(
+        r#"{{"geneSymbol":"CYP2D6","callSource":"MATCHER","sourceDiplotypes":[{}]}}"#,
+        report_diplotype("CYP2D6", "*4/*4", "Poor Metabolizer")
+    );
+    let report = |first: &str, second: &str| {
+        format!(r#"{{"genes":{{"CPIC":{{"CYP2D6":{first}}},"DPWG":{{"CYP2D6":{second}}}}}}}"#)
+    };
+    let passed = "CYP2D6\t*4/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    for (name, list) in [("empty", "[]"), ("null", "null")] {
+        let empty =
+            format!(r#"{{"geneSymbol":"CYP2D6","callSource":"NONE","sourceDiplotypes":{list}}}"#);
+        for (order, text) in [
+            ("", report(&called, &empty)),
+            ("-reversed", report(&empty, &called)),
+        ] {
+            let name = format!("d6-entry-{name}{order}");
+            let dir = folder_with(&name, &row("Poor Metabolizer", "non-normal"), agreed);
+            step36_rows(&dir, &[passed]);
+            edit_report(&dir, |_| text.clone());
+            let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+            let d6 = fact(&b, "pgx", "CYP2D6");
+            assert!(d6.is_empty(), "{name}: {d6:?}");
+            let cover = coverage(&b, "CYP2D6")[0];
+            assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+        }
+    }
+    // The control: the called entry alone, with the table behind it.
+    let dir = folder_with(
+        "d6-entry-one",
+        &row("Poor Metabolizer", "non-normal"),
+        agreed,
+    );
+    step36_rows(&dir, &[passed]);
+    edit_report(&dir, |_| {
+        format!(r#"{{"genes":{{"CPIC":{{"CYP2D6":{called}}}}}}}"#)
+    });
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let d6 = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(d6.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
+    assert_eq!(st(d6[0], &["confidence", "level"]), "high");
+}
+
+/// A state of PharmCAT's report: its name, the change that makes it, and
+/// the reason the export gives for leaving the fact out.
+type ReportState<'a> = (&'a str, &'a dyn Fn(&Path), &'a str);
 
 #[test]
 fn a_consensus_handed_over_replaces_an_ambiguous_cyp2d6_row() {
     // Step 27 marks CYP2D6 ambiguous, but the two read-level callers agree
-    // on *4/*5 and step 36 handed it to PharmCAT: the fact is *4/*5 at high
-    // confidence, without the ambiguous row's diplotype or phenotype.
+    // on *4/*5, step 36 handed it to PharmCAT and PharmCAT's report gives it
+    // now: the fact is *4/*5 at high confidence, without the ambiguous
+    // row's diplotype or phenotype.
     let ambiguous = full_sections().replace(
         r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
         r#"{"gene":"CYP2D6","diplotype":"*1/*4 (1 of 2 possible)","phenotype":"ambiguous: one of Normal Metabolizer, Intermediate Metabolizer","status":"ambiguous"}"#,
     );
     let agreed = r#"{"calls":{"PharmCAT":"*1/*4","pypgx":"*4/*5","Cyrius":"*4/*5"},"agree":true,
         "consensus":{"result":"*4/*5","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
-    let dir = folder_with("d6-ambiguous-handed", &ambiguous, agreed);
-    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
-    let d6 = fact(&b, "pgx", "CYP2D6")[0];
-    assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5", "{d6:?}");
-    assert!(get(d6, &["value", "phenotype"]).is_none(), "{d6:?}");
-    assert_eq!(st(d6, &["confidence", "level"]), "high", "{d6:?}");
-    assert!(format!("{:?}", get(d6, &["evidence", "tools"])).contains("Cyrius"));
-    assert_eq!(st(coverage(&b, "CYP2D6")[0], &["state"]), "assessed");
+    let passed = "CYP2D6\t*4/*5\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    // The saved row is ambiguous or not called, the two callers agree, and
+    // PharmCAT's report gives the agreed call now: as the outside call step
+    // 36 handed over, or as PharmCAT's own call of the same pair.
+    let not_called = full_sections();
+    for (saved, sections) in [("ambiguous", &ambiguous), ("not-called", &not_called)] {
+        for own in [false, true] {
+            let name = format!("d6-handed-{saved}-{own}");
+            let dir = folder_with(&name, sections, agreed);
+            cyp2d6_handed_over(&dir, "*4/*5");
+            if own {
+                cyp2d6_own_call(&dir);
+            }
+            let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+            let d6 = fact(&b, "pgx", "CYP2D6");
+            assert_eq!(d6.len(), 1, "{name}: {:?}", coverage(&b, "CYP2D6"));
+            let d6 = d6[0];
+            assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5", "{name}: {d6:?}");
+            assert!(get(d6, &["value", "phenotype"]).is_none(), "{name}: {d6:?}");
+            assert_eq!(st(d6, &["confidence", "level"]), "high", "{name}: {d6:?}");
+            assert!(format!("{:?}", get(d6, &["evidence", "tools"])).contains("Cyrius"));
+            assert_eq!(st(coverage(&b, "CYP2D6")[0], &["state"]), "assessed");
+        }
+    }
+    // The table says what step 36 handed to PharmCAT, not that PharmCAT's
+    // report holds it. A report that is missing, does not call the gene,
+    // lists it twice with entries that differ, or gives another pair is
+    // not of that call: no fact, whatever the table passes on.
+    let no_call = |dir: &Path| {
+        edit_report(dir, |report| {
+            let outside =
+                r#""geneSymbol":"CYP2D6","chr":null,"phased":false,"callSource":"OUTSIDE""#;
+            assert_eq!(report.matches(outside).count(), 1);
+            report.replace(outside, &outside.replace("OUTSIDE", "NONE"))
+        });
+        report_call(
+            dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", "Unknown/Unknown", "No Result")],
+        );
+    };
+    let two_entries = |dir: &Path| {
+        let entry = |pair: &str| {
+            format!(
+                r#"{{"CYP2D6":{{"geneSymbol":"CYP2D6","callSource":"MATCHER","sourceDiplotypes":[{}]}}}}"#,
+                report_diplotype("CYP2D6", pair, "Poor Metabolizer")
+            )
+        };
+        edit_report(dir, |_| {
+            format!(
+                r#"{{"genes":{{"CPIC":{},"DPWG":{}}}}}"#,
+                entry("*4/*5"),
+                entry("*4/*4")
+            )
+        });
+    };
+    let another_pair = |dir: &Path| {
+        cyp2d6_own_call(dir);
+        cyp2d6_report_pair(dir, "*1/*4");
+    };
+    let missing = |dir: &Path| {
+        std::fs::remove_file(dir.join(format!("pharmcat/{SAMPLE}.report.json"))).unwrap();
+    };
+    let not_given = "PharmCAT's report does not give the call the two callers agree on (*4/*5) now. Rerun step 07, then regenerate the summary";
+    let reports: [ReportState<'_>; 4] = [
+        (
+            "missing",
+            &missing,
+            "where PharmCAT's call came from cannot be checked",
+        ),
+        ("no-call", &no_call, not_given),
+        ("two-entries", &two_entries, not_given),
+        ("another-pair", &another_pair, not_given),
+    ];
+    for (saved, sections) in [("ambiguous", &ambiguous), ("not-called", &not_called)] {
+        for (name, change, why) in &reports {
+            let name = format!("d6-handed-{saved}-report-{name}");
+            let dir = folder_with(&name, sections, agreed);
+            step36_rows(&dir, &[passed]);
+            change(&dir);
+            let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+            let d6 = fact(&b, "pgx", "CYP2D6");
+            assert!(d6.is_empty(), "{name}: {d6:?}");
+            let row = coverage(&b, "CYP2D6")[0];
+            assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+            assert!(st(row, &["note"]).contains(why), "{name}: {row:?}");
+        }
+    }
+    // The saved agreement stands in for the saved row's call here, so it
+    // also needs the table as it is now. PharmCAT's own call of the agreed
+    // pair needs no table to stand, so only the table decides: with none,
+    // with the gene withheld, with another pair, or with rows that
+    // disagree, there is no call to export.
+    let withheld = "CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius";
+    let other = "CYP2D6\t*4/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let not_passed = "CYP2D6\t*4/*5\tno\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    for (name, rows, why) in [
+        (
+            "no-table",
+            vec![],
+            "cannot be checked: step 36's consensus table is missing or unreadable",
+        ),
+        (
+            "withheld",
+            vec![withheld],
+            "is not what step 36's consensus table holds now (indeterminate)",
+        ),
+        (
+            "other",
+            vec![other],
+            "is not what step 36's consensus table holds now (*4/*4)",
+        ),
+        (
+            "not-passed",
+            vec![not_passed],
+            "is no longer passed on by step 36",
+        ),
+        (
+            "disagree",
+            vec![passed, withheld],
+            "cannot be checked: step 36's consensus table holds CYP2D6 rows that disagree",
+        ),
+        (
+            "disagree-reversed",
+            vec![withheld, passed],
+            "cannot be checked: step 36's consensus table holds CYP2D6 rows that disagree",
+        ),
+    ] {
+        let dir = folder_with(&format!("d6-ambiguous-handed-{name}"), &ambiguous, agreed);
+        cyp2d6_own_call(&dir);
+        cyp2d6_report_pair(&dir, "*4/*5");
+        if !rows.is_empty() {
+            step36_rows(&dir, &rows);
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let d6 = fact(&b, "pgx", "CYP2D6");
+        assert!(d6.is_empty(), "{name}: {d6:?}");
+        let row = coverage(&b, "CYP2D6")[0];
+        assert_eq!(st(row, &["state"]), "partial", "{name}: {row:?}");
+        assert!(
+            st(row, &["note"]).contains(&format!(
+                "the agreement of the two callers in the saved summary {why}"
+            )),
+            "{name}: {row:?}"
+        );
+    }
 }
 
 #[test]
@@ -4175,12 +6067,26 @@ fn secondary_findings_opt_out_refuses_a_previous_summary() {
 
 #[test]
 fn secondary_findings_opt_out_preserves_cpic_coverage() {
+    // A saved row is a fact only beside the same result in PharmCAT's
+    // report, so the folder names its report and the report holds the rows.
     let dir = folder(
         "sf-opt-out-pgx",
-        r#""cpic":{"state":"ok","data":{"genes":[
-            {"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"},
-            {"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}
-        ]}}"#,
+        &format!(
+            r#""pharmcat":{{"state":"ok","source":"pharmcat/{SAMPLE}.report.json","data":{{"version":"3.4.0"}}}},
+            "cpic":{{"state":"ok","data":{{"genes":[
+            {{"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"}},
+            {{"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}}
+        ]}}}}"#
+        ),
+    );
+    report_call(
+        &dir,
+        "RYR1",
+        &[report_diplotype(
+            "RYR1",
+            "*1/*2",
+            "Malignant Hyperthermia Susceptibility",
+        )],
     );
     std::fs::write(
         dir.join(og_summary::secondary_findings::PREFERENCE),
@@ -5127,6 +7033,118 @@ fn hla_facts_withhold_conflicting_rows_even_with_legacy_passed_consensus() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
 }
 
+/// Step 36 writes one row for a gene. Rows of an HLA gene that differ are
+/// no result, in either order, also when one names the gene with a space
+/// after it: the first row must not stand for the gene.
+#[test]
+fn hla_rows_of_step36_that_disagree_are_no_fact_in_either_order() {
+    let head = "Gene\tResult\tOutside_call\tReason\tEvidence\n";
+    let passed =
+        "HLA-B\t*57:01/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields\tT1K\n";
+    let export = |name: &str, rows: &[&str]| {
+        let sections = r#""hla":{"state":"ok","data":{
+            "loci":[{"gene":"HLA-B","alleles":["HLA-B*57:01:01","HLA-B*08:01:01"],"low_confidence":false}],
+            "derived":{"alleles":[{"allele":"B*57:01","kind":"drug","state":"present"}]},
+            "optitype":{"genes":[{"gene":"HLA-B","agree":"yes","optitype":"*57:01/*08:01"}]}
+        }}"#;
+        let dir = folder(name, sections);
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            format!("{head}{}", rows.concat()),
+        )
+        .unwrap();
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    // The control: the one passing row.
+    let b = export("hla-rows-one", &[passed]);
+    let hla = fact(&b, "hla", "HLA-B");
+    assert_eq!(hla.len(), 1, "{:?}", coverage(&b, "HLA-B"));
+    assert_eq!(st(hla[0], &["value", "call_state"]), "alt");
+    for (n, gene) in ["HLA-B", "HLA-B "].into_iter().enumerate() {
+        let withheld =
+            format!("{gene}\tindeterminate\tno\tT1K and OptiType disagree at two fields\tT1K\n");
+        let other = format!("{gene}\t*07:02/*08:01\tyes\tT1K (step 08)\tT1K\n");
+        for (k, rows) in [
+            [passed, withheld.as_str()],
+            [withheld.as_str(), passed],
+            [passed, other.as_str()],
+            [other.as_str(), passed],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let name = format!("hla-rows-{n}-{k}");
+            let b = export(&name, rows);
+            let hla = fact(&b, "hla", "HLA-B");
+            assert!(hla.is_empty(), "{name}: {hla:?}");
+            let cover = coverage(&b, "HLA-B")[0];
+            assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+            assert!(
+                st(cover, &["note"])
+                    .contains("step 36's consensus table holds rows for the gene that disagree"),
+                "{name}: {cover:?}"
+            );
+        }
+    }
+}
+
+/// Two rows of an HLA gene that both withhold it, for other reasons, are
+/// two results too: the first one must not decide what T1K's call alone
+/// says of a marker. A row that names the gene in quotes is a row of the
+/// gene, and a row cut short says nothing of it: neither can hide beside
+/// the passing row. No fact, in either order. The control is the passing
+/// row alone.
+#[test]
+fn hla_rows_of_step36_with_other_reasons_or_damage_are_no_fact_in_either_order() {
+    let head = "Gene\tResult\tOutside_call\tReason\tEvidence\n";
+    let one_allele = "HLA-B\tindeterminate\tno\tOptiType reported only one allele\tT1K, OptiType\n";
+    let disagree =
+        "HLA-B\tindeterminate\tno\tT1K and OptiType disagree at two fields\tT1K, OptiType\n";
+    let quoted = disagree.replacen("HLA-B", "\"HLA-B\"", 1);
+    let cut = "HLA-B\tindeterminate\tno\n";
+    let export = |name: &str, rows: &str| {
+        let sections = r#""hla":{"state":"ok","data":{
+            "loci":[{"gene":"HLA-B","alleles":["HLA-B*57:01:01","HLA-B*08:01:01"],"low_confidence":false}],
+            "derived":{"alleles":[{"allele":"B*57:01","kind":"drug","state":"present"}]},
+            "optitype":{"genes":[{"gene":"HLA-B","agree":"yes","optitype":"*57:01/*08:01"}]}
+        }}"#;
+        let dir = folder(name, sections);
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            format!("{head}{rows}"),
+        )
+        .unwrap();
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let passed =
+        "HLA-B\t*57:01/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields\tT1K\n";
+    let b = export("hla-withheld-passed", passed);
+    let hla = fact(&b, "hla", "HLA-B");
+    assert_eq!(hla.len(), 1, "{:?}", coverage(&b, "HLA-B"));
+    assert_eq!(st(hla[0], &["value", "call_state"]), "alt");
+    for (name, rows) in [
+        ("reasons", format!("{one_allele}{disagree}")),
+        ("reasons-reversed", format!("{disagree}{one_allele}")),
+        ("quoted", format!("{passed}{quoted}")),
+        ("quoted-reversed", format!("{quoted}{passed}")),
+        ("cut", format!("{passed}{cut}")),
+        ("cut-reversed", format!("{cut}{passed}")),
+    ] {
+        let b = export(&format!("hla-withheld-{name}"), &rows);
+        let hla = fact(&b, "hla", "HLA-B");
+        assert!(hla.is_empty(), "{name}: {hla:?}");
+        let cover = coverage(&b, "HLA-B")[0];
+        assert_eq!(st(cover, &["state"]), "partial", "{name}: {cover:?}");
+        assert!(
+            st(cover, &["note"])
+                .contains("step 36's consensus table holds rows for the gene that disagree"),
+            "{name}: {cover:?}"
+        );
+    }
+}
+
 #[test]
 fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     let sections = r#""hla":{"state":"ok","data":{
@@ -5982,11 +8000,19 @@ fn the_consensus_confirms_a_cyp2d6_call_spelled_with_tandem_copies() {
     // out as a conflict.
     let called = full_sections().replace(
         r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
-        r#"{"gene":"CYP2D6","diplotype":"*1/*36+*36+*10","phenotype":"Normal Metabolizer","status":"normal"}"#,
+        r#"{"gene":"CYP2D6","diplotype":"*1/*36+*36+*10","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#,
     );
     let same = r#"{"calls":{"PharmCAT":"*1/*36+*36+*10","pypgx":"*1/*36x2+*10","Cyrius":"*1/*36+*36+*10"},"agree":true,
         "consensus":{"result":"*1/*36x2+*10","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null},"probable":null}"#;
     let dir = folder_with("d6-tandem", &called, same);
+    // The report holds the outside call copy by copy; step 36's table
+    // writes it with a count, as the saved consensus does.
+    cyp2d6_handed_over(&dir, "*1/*36+*36+*10");
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        "Gene\tResult\tOutside_call\tReason\tEvidence\nCYP2D6\t*1/*36x2+*10\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius\n",
+    )
+    .unwrap();
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
     let d6 = fact(&b, "pgx", "CYP2D6");
     assert_eq!(d6.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
@@ -6105,9 +8131,20 @@ fn an_unclear_mt_rnr1_result_is_an_unconfirmed_no_call_never_no_finding() {
     let row = format!(
         r#"{{"gene":"MT-RNR1","diplotype":"Unknown","phenotype":"{why}","status":"unclear"}}"#
     );
-    let (b, _) = run(
+    // The report holds what step 07 handed PharmCAT: the sentence as an
+    // outside phenotype, with no allele.
+    let (b, _) = run_with(
         "pgx-unclear",
         &format!("{}{row}{}", &sections[..at], &sections[end..]),
+        |dir| {
+            report_call(
+                dir,
+                "MT-RNR1",
+                &[format!(
+                    r#"{{"gene":"MT-RNR1","label":"{why}","phenotypes":["{why}"],"activityScore":null,"outsidePhenotype":true,"allele1":null,"allele2":null}}"#
+                )],
+            );
+        },
     );
     // A reader that asks for the facts of a drug's gene gets one, with the
     // whole sentence, and no call, phenotype or guidance.
@@ -6185,6 +8222,51 @@ fn a_derived_vkorc1_genotype_is_exported_with_its_derivation() {
         "{:?}",
         b.warnings
     );
+}
+
+/// The guidance PharmCAT's report gives a gene is for the report's phenotype
+/// of it. A saved row with another phenotype is not a copy of that report,
+/// so it is no fact: neither the phenotype nor any drug guidance goes out.
+#[test]
+fn a_saved_phenotype_that_is_not_the_reports_brings_no_fact_and_no_guidance() {
+    let export = |name: &str, saved: &str| {
+        let sections = full_sections().replace(
+            r#""gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 reference (C)","phenotype":"-1639 GG","status":"normal""#,
+            &format!(
+                r#""gene":"VKORC1","diplotype":"rs9923231 reference (C)/rs9923231 variant (T)","phenotype":"{saved}","status":"non-normal""#
+            ),
+        );
+        assert!(sections.contains(saved), "the VKORC1 row was replaced");
+        let dir = folder(name, &sections);
+        std::fs::copy(
+            repo().join("tests/fixtures/pharmcat/pharmcat-3.2.0-vkorc1-het.json"),
+            dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+        )
+        .unwrap();
+        build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds")
+    };
+    let same = export("own-pheno-same", "-1639 GA");
+    let vk = fact(&same, "pgx", "VKORC1")[0];
+    assert!(!arr(vk, "drug_guidance").is_empty(), "{vk:?}");
+    assert_eq!(st(coverage(&same, "VKORC1")[0], &["state"]), "assessed");
+
+    let other = export("own-pheno-other", "-1639 AA");
+    let vk = fact(&other, "pgx", "VKORC1");
+    assert!(vk.is_empty(), "{vk:?}");
+    let row = coverage(&other, "VKORC1")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    let note = st(row, &["note"]);
+    assert!(
+        note.contains("PharmCAT's report gives a result of VKORC1, ")
+            && note.contains("-1639 AA")
+            && note.ends_with("Regenerate the summary"),
+        "{row:?}"
+    );
+    let warfarin = facts(&other)
+        .iter()
+        .filter(|f| format!("{f:?}").contains("warfarin"))
+        .count();
+    assert_eq!(warfarin, 0, "no fact carries warfarin guidance");
 }
 
 /// PharmCAT 3.1 and 3.2 spell a heterozygous VKORC1 -1639 genotype `AG`,
@@ -6868,14 +8950,26 @@ fn a_combined_recommendation_is_left_out_while_a_changed_other_gene_has_an_unrea
             Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15, which is incomplete here (positions not read: rs116855232). See the PharmCAT report."))),
         "{tpmt:?}"
     );
-    // The control: the position read, the fact keeps the recommendation.
-    let b = changed("thiopurine-changed-read", true);
-    let rows = arr(fact(&b, "pgx", "TPMT")[0], "drug_guidance");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        st(&rows[0], &["recommendation"]),
-        "Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate."
+    // NUDT15's own fact holds the same recommendation: it is the row for
+    // the pair, and its own call is the unsettled half.
+    let nudt15 = fact(&b, "pgx", "NUDT15")[0];
+    assert!(get(nudt15, &["drug_guidance"]).is_none(), "{nudt15:?}");
+    assert!(
+        arr(nudt15, "limitations").iter().any(|note| matches!(note,
+            Value::Str(note) if note.contains("azathioprine is for a combined genotype and also depends on NUDT15's own call, which is incomplete here (positions not read: rs116855232). See the PharmCAT report."))),
+        "{nudt15:?}"
     );
+    // The control: the position read, both facts keep the recommendation.
+    let b = changed("thiopurine-changed-read", true);
+    for gene in ["TPMT", "NUDT15"] {
+        let rows = arr(fact(&b, "pgx", gene)[0], "drug_guidance");
+        assert_eq!(rows.len(), 1, "{gene}");
+        assert_eq!(
+            st(&rows[0], &["recommendation"]),
+            "Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate.",
+            "{gene}"
+        );
+    }
 }
 
 /// The export of a CYP2C19 sample whose PharmCAT report gives a
@@ -6885,6 +8979,22 @@ fn a_combined_recommendation_is_left_out_while_a_changed_other_gene_has_an_unrea
 /// `consensus` the CYP2D6 row of step 36's table as it is now (no table
 /// when `None`).
 fn amitriptyline_export(name: &str, cyp2d6: &str, consensus: Option<&str>) -> Built {
+    let annotation = r#"{"classification":"Strong",
+                "drugRecommendation":"Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal.",
+                "phenotypes":{"CYP2C19":"Normal Metabolizer","CYP2D6":"Normal Metabolizer"},
+                "genotypes":[{"diplotypes":[
+                    {"gene":"CYP2C19","label":"*38/*38"},{"gene":"CYP2D6","label":"*1/*1"}]}]}"#;
+    amitriptyline_export_with(name, cyp2d6, consensus, annotation)
+}
+
+/// As [`amitriptyline_export`], with the report's one amitriptyline
+/// annotation given.
+fn amitriptyline_export_with(
+    name: &str,
+    cyp2d6: &str,
+    consensus: Option<&str>,
+    annotation: &str,
+) -> Built {
     let sections = full_sections().replace(
         r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
         r#"{"gene":"CYP2D6","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#,
@@ -6898,18 +9008,222 @@ fn amitriptyline_export(name: &str, cyp2d6: &str, consensus: Option<&str>) -> Bu
         )
         .unwrap();
     }
-    let report = r#"{"genes":{
-            "CYP2C19":{"sourceDiplotypes":[{"label":"*38/*38","phenotypes":["Normal Metabolizer"]}]},
-            "CYP2D6":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}
-        },"drugs":{"CPIC Guideline Annotation":{"amitriptyline":{
-            "guidelines":[{"annotations":[{"classification":"Strong",
-                "drugRecommendation":"Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal.",
-                "phenotypes":{"CYP2C19":"Normal Metabolizer","CYP2D6":"Normal Metabolizer"},
-                "genotypes":[{"diplotypes":[
-                    {"gene":"CYP2C19","label":"*38/*38"},{"gene":"CYP2D6","label":"*1/*1"}]}]}]}]
-        }}}}"#;
+    let report = format!(
+        r#"{{"genes":{{
+            "CYP2C19":{{"sourceDiplotypes":[{{"label":"*38/*38","phenotypes":["Normal Metabolizer"]}}]}},
+            "CYP2D6":{{"callSource":"OUTSIDE","sourceDiplotypes":[{{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}}]}}
+        }},"drugs":{{"CPIC Guideline Annotation":{{"amitriptyline":{{
+            "guidelines":[{{"annotations":[{annotation}]}}]
+        }}}}}}}}"#
+    );
     std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
     build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+/// An implication names its gene before the colon, in any case. The
+/// amitriptyline recommendation here names CYP2C19 and has an implication
+/// for CYP2D6, whose outside call step 36 now withholds: it rests on a
+/// result nothing stands behind, so the CYP2C19 fact carries no guidance,
+/// under `cyp2d6` and `CyP2D6` as under `CYP2D6`. A word of ordinary text
+/// before the colon is no gene, and the recommendation stays.
+#[test]
+fn an_implication_for_a_withheld_gene_in_another_case_brings_no_guidance() {
+    let withheld = "CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius";
+    let guided = |name: &str, implication: &str| {
+        let annotation = format!(
+            r#"{{"classification":"Strong",
+                "drugRecommendation":"Synthetic recommendation that rests on another gene too.",
+                "implications":["{implication}: Synthetic implication."],
+                "phenotypes":{{"CYP2C19":"Normal Metabolizer"}},
+                "genotypes":[{{"diplotypes":[{{"gene":"CYP2C19","label":"*38/*38"}}]}}]}}"#
+        );
+        let b = amitriptyline_export_with(name, &cyp2d6_agreed(true), Some(withheld), &annotation);
+        let c19 = fact(&b, "pgx", "CYP2C19")[0];
+        get(c19, &["drug_guidance"]).is_some()
+    };
+    assert!(guided("implied-case-words", "Note"));
+    let mut released = Vec::new();
+    for (n, gene) in ["CYP2D6", "cyp2d6", "CyP2D6", "hla-b"].iter().enumerate() {
+        if guided(&format!("implied-case-{n}"), gene) {
+            released.push(*gene);
+        }
+    }
+    assert!(
+        released.is_empty(),
+        "guidance released beside: {released:?}"
+    );
+}
+
+#[test]
+fn a_partial_call_with_several_diplotypes_never_reports_a_candidate_as_observed() {
+    let gene = "CYP2C19";
+    let phenotype = "Intermediate Metabolizer";
+    let mut observations = Vec::new();
+    for (first, second) in [("*1/*2", "*1/Unknown"), ("*1/Unknown", "*1/*2")] {
+        let candidates = [first, second].map(|label| report_diplotype(gene, label, phenotype));
+        // Even a saved row without the count must respect the report's full list.
+        for suffix in [" (1 of 2 possible)", ""] {
+            let row = format!(
+                r#"{{"gene":"{gene}","diplotype":"{first}{suffix}","phenotype":"{phenotype}","status":"non-normal"}}"#
+            );
+            let (b, _) = run_with(
+                &format!("partial-candidates-{}", observations.len()),
+                &with_cpic_rows(&full_sections(), &row),
+                |dir| report_call(dir, gene, &candidates),
+            );
+            let f = fact(&b, "pgx", gene)[0];
+            assert!(get(f, &["value", "phenotype"]).is_none(), "{f:?}");
+            assert_eq!(st(f, &["value", "call_state"]), "no_call");
+            assert!(get(f, &["drug_guidance"]).is_none(), "{f:?}");
+            assert_eq!(st(f, &["confidence", "level"]), "low");
+            assert_eq!(
+                st(f, &["confidence", "basis"]),
+                og_pgx::report::ONE_ALLELE_UNNAMED
+            );
+            let coverage = coverage(&b, gene)[0];
+            assert_eq!(st(coverage, &["state"]), "partial");
+            assert_eq!(st(coverage, &["reason"]), "other");
+            observations.push((
+                get(f, &["value", "diplotype"]).cloned(),
+                st(f, &["summary"]).to_owned(),
+            ));
+        }
+    }
+    assert_eq!(
+        observations,
+        vec![
+            (
+                None,
+                "CYP2C19: PharmCAT could not call one allele.".to_owned()
+            );
+            4
+        ]
+    );
+}
+
+#[test]
+fn a_partial_call_exports_only_the_observed_allele_and_no_phenotype() {
+    let why = og_pgx::report::ONE_ALLELE_UNNAMED;
+    for (i, (gene, label, observed, keep)) in [
+        ("TPMT", "*1/Unknown", "*1", false),
+        ("NUDT15", "*1/Unknown", "*1", false),
+        ("CYP3A4", "*1/Unknown", "*1", false),
+        ("CYP2C19", "*38/Unknown", "*38", false),
+        ("TPMT", "Unknown/*1", "*1", false),
+        ("NUDT15", "?/*1", "*1", false),
+        ("CYP3A4", "*1/?", "*1", false),
+        (
+            "ABCG2",
+            "rs2231142 reference (G)/Unknown",
+            "rs2231142 reference (G)",
+            false,
+        ),
+        ("CYP2C19", "*2/Unknown", "*2", true),
+        ("CYP2C19", "*1/Unknown", "*1", true),
+        (
+            "DPYD",
+            "c.1905+1G>A (*2A)/Unknown",
+            "c.1905+1G>A (*2A)",
+            true,
+        ),
+        ("CYP2C19", "Unknown/*2", "*2", true),
+        ("CYP2C19", "?/*2", "*2", true),
+        ("CYP2C19", "*2/?", "*2", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (phenotype, status) = if keep {
+            ("Intermediate Metabolizer", "non-normal")
+        } else {
+            ("Normal Metabolizer", "normal")
+        };
+        let row = format!(
+            r#"{{"gene":"{gene}","diplotype":"{label}","phenotype":"{phenotype}","status":"{status}"}}"#
+        );
+        let dip = report_diplotype(gene, label, phenotype);
+        let report = format!(
+            r#"{{"genes":{{"{gene}":{{"sourceDiplotypes":[{dip}]}}}},
+            "drugs":{{"CPIC Guideline Annotation":{{"azathioprine":{{"guidelines":[{{"annotations":[{{
+                "classification":"Strong","drugRecommendation":"Synthetic recommendation.",
+                "phenotypes":{{"{gene}":"{phenotype}"}},
+                "genotypes":[{{"diplotypes":[{{"gene":"{gene}","label":"{label}"}}]}}]
+            }}]}}]}}}}}}}}"#
+        );
+        let (b, _) = run_with(
+            &format!("partial-export-{i}"),
+            &with_cpic_rows(&full_sections(), &row),
+            |dir| {
+                std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), &report).unwrap()
+            },
+        );
+        let facts = fact(&b, "pgx", gene);
+        assert_eq!(facts.len(), 1, "{gene} {label}: {:?}", b.warnings);
+        let f = facts[0];
+        assert!(get(f, &["value", "phenotype"]).is_none(), "{f:?}");
+        assert_eq!(
+            get(f, &["value", "diplotype"]),
+            keep.then(|| Value::Str(label.replace('?', "Unknown")))
+                .as_ref(),
+            "{f:?}"
+        );
+        assert_eq!(st(f, &["value", "call_state"]), "no_call");
+        assert_eq!(
+            st(f, &["summary"]),
+            format!("{gene}: {observed} observed; {why}.")
+        );
+        assert_eq!(st(f, &["confidence", "level"]), "low");
+        assert_eq!(st(f, &["confidence", "basis"]), why);
+        assert!(
+            arr(f, "limitations").iter().any(
+                |v| matches!(v, Value::Str(s) if s.contains("drug guidance") && s.contains(why))
+            ),
+            "{f:?}"
+        );
+        assert!(get(f, &["drug_guidance"]).is_none(), "{f:?}");
+        let row = coverage(&b, gene)[0];
+        assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+        assert_eq!(st(row, &["reason"]), "other", "{row:?}");
+        assert!(st(row, &["note"]).contains(why), "{row:?}");
+    }
+}
+
+/// PharmCAT could not name one allele of a call (`*1/Unknown`, `*1/?`,
+/// `*1/.`), or gives three haplotypes (`*1/*1/*1`). The genotype is then
+/// not known. What was observed may stay as a fact with the call state
+/// `no_call`, never at high confidence, and no recommendation goes out:
+/// none under the gene, and none for the two genes together under the
+/// other one. The control is the pair with two named alleles.
+#[test]
+fn a_call_with_an_allele_pharmcat_could_not_name_is_not_high_and_brings_no_guidance() {
+    let normal = ("*1/*1", "Normal");
+    let b = thiopurine_export_of("partial-control", true, normal, normal);
+    let genes: Vec<String> = pgx_guidance(&b).into_iter().map(|g| g.0).collect();
+    assert_eq!(genes, ["NUDT15", "TPMT"]);
+    let mut wrong = Vec::new();
+    for (n, label) in ["*1/Unknown", "Unknown/*1", "*1/?", "*1/.", "*1/*1/*1"]
+        .iter()
+        .enumerate()
+    {
+        for (gene, tpmt, nudt15) in [
+            ("TPMT", (*label, "Normal"), normal),
+            ("NUDT15", normal, (*label, "Normal")),
+        ] {
+            let b = thiopurine_export_of(&format!("partial-{n}-{gene}"), true, tpmt, nudt15);
+            let guidance = pgx_guidance(&b);
+            if !guidance.is_empty() {
+                wrong.push(format!("{gene} {label}: guidance {guidance:?}"));
+            }
+            for f in fact(&b, "pgx", gene) {
+                let level = st(f, &["confidence", "level"]);
+                let state = st(f, &["value", "call_state"]);
+                if level == "high" || state != "no_call" {
+                    wrong.push(format!("{gene} {label}: {level}, {state}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// The saved CYP2D6 block of a sample whose two read-level callers agree on
@@ -6937,6 +9251,21 @@ fn a_combined_recommendation_is_left_out_while_the_other_genes_outside_call_is_s
             })
             .unwrap_or_else(|| panic!("no combined-genotype note: {c19:?}"))
     };
+    // CYP2D6's own fact rests on the same outside call: it is left out with
+    // the reason, never exported at high confidence with the recommendation
+    // that is held under CYP2C19.
+    let own_fact_left_out = |b: &Built, why: &str| {
+        let own = fact(b, "pgx", "CYP2D6");
+        assert!(own.is_empty(), "{own:?}");
+        let row = coverage(b, "CYP2D6")[0];
+        assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+        assert!(
+            st(row, &["note"]).contains(&format!(
+                "CYP2D6 *1/*1 was left out of this file: its outside call {why}"
+            )),
+            "{row:?}"
+        );
+    };
     // Step 36 ran again and now withholds CYP2D6; PharmCAT's report and the
     // saved step 27 row still hold the old outside call.
     let b = amitriptyline_export(
@@ -6950,6 +9279,7 @@ fn a_combined_recommendation_is_left_out_while_the_other_genes_outside_call_is_s
         "{:?}",
         guidance_note(&b)
     );
+    own_fact_left_out(&b, "is not the one step 36 now passes on");
     // The saved summary has step 36 withholding CYP2D6, so nothing stands
     // behind the outside call PharmCAT's report holds.
     let b = amitriptyline_export(
@@ -6964,6 +9294,10 @@ fn a_combined_recommendation_is_left_out_while_the_other_genes_outside_call_is_s
         "{:?}",
         guidance_note(&b)
     );
+    own_fact_left_out(
+        &b,
+        "is not the agreed, passed-on call the saved summary holds",
+    );
     // No step 36 table at all: the outside call cannot be checked.
     let b = amitriptyline_export("amitriptyline-no-table", &cyp2d6_agreed(true), None);
     assert!(
@@ -6973,15 +9307,215 @@ fn a_combined_recommendation_is_left_out_while_the_other_genes_outside_call_is_s
         "{:?}",
         guidance_note(&b)
     );
+    own_fact_left_out(
+        &b,
+        "cannot be checked: step 36's consensus table is missing or unreadable",
+    );
     // The control: step 36 passes *1/*1 on and the saved summary agrees.
     let b = amitriptyline_export("amitriptyline-verified", &cyp2d6_agreed(true), Some(passed));
-    let c19 = fact(&b, "pgx", "CYP2C19")[0];
-    let rows = arr(c19, "drug_guidance");
-    assert_eq!(rows.len(), 1, "{c19:?}");
-    assert_eq!(
-        st(&rows[0], &["recommendation"]),
-        "Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal."
+    for gene in ["CYP2C19", "CYP2D6"] {
+        let own = fact(&b, "pgx", gene)[0];
+        let rows = arr(own, "drug_guidance");
+        assert_eq!(rows.len(), 1, "{own:?}");
+        assert_eq!(
+            st(&rows[0], &["recommendation"]),
+            "Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal."
+        );
+        assert_eq!(st(own, &["confidence", "level"]), "high", "{own:?}");
+    }
+}
+
+/// Every drug recommendation of an export's PGx facts: the gene whose fact
+/// carries it, the drug and the words.
+fn pgx_guidance(b: &Built) -> std::collections::BTreeSet<(String, String, String)> {
+    facts(b)
+        .iter()
+        .filter(|f| st(f, &["category"]) == "pgx")
+        .flat_map(|f| {
+            arr(f, "drug_guidance").iter().map(|g| {
+                (
+                    st(f, &["gene"]).to_owned(),
+                    st(g, &["drug"]).to_owned(),
+                    st(g, &["recommendation"]).to_owned(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The confidence of each PGx fact, as a rank.
+fn pgx_confidence(b: &Built) -> HashMap<String, u8> {
+    facts(b)
+        .iter()
+        .filter(|f| st(f, &["category"]) == "pgx")
+        .map(|f| {
+            let rank = match st(f, &["confidence", "level"]) {
+                "high" => 3,
+                "medium" => 2,
+                "low" => 1,
+                other => panic!("confidence {other:?}: {f:?}"),
+            };
+            (st(f, &["gene"]).to_owned(), rank)
+        })
+        .collect()
+}
+
+/// The property of a degraded export against the complete one: it gives a
+/// subset of the recommendations, none of `joint` (the words of the
+/// recommendation made for the degraded gene together with another), and no
+/// PGx fact at a higher confidence.
+fn assert_degraded_export(what: &str, complete: &Built, degraded: &Built, joint: &str) {
+    let (before, after) = (pgx_guidance(complete), pgx_guidance(degraded));
+    assert!(
+        before
+            .iter()
+            .filter(|(_, _, rec)| rec.ends_with(joint))
+            .count()
+            >= 2,
+        "{what}: the complete export gives the combined recommendation under both genes: {before:?}"
     );
+    assert!(
+        after.is_subset(&before),
+        "{what}: the degraded export gives a recommendation the complete one does not: {:?}",
+        after.difference(&before).collect::<Vec<_>>()
+    );
+    let still: Vec<_> = after
+        .iter()
+        .filter(|(_, _, rec)| rec.ends_with(joint))
+        .collect();
+    assert!(
+        still.is_empty(),
+        "{what}: the combined recommendation is still given: {still:?}"
+    );
+    let before = pgx_confidence(complete);
+    for (gene, rank) in pgx_confidence(degraded) {
+        assert!(
+            before.get(&gene).is_some_and(|b| rank <= *b),
+            "{what}: {gene} has confidence rank {rank}, {:?} in the complete export",
+            before.get(&gene)
+        );
+    }
+}
+
+#[test]
+fn a_degraded_export_gives_no_combined_recommendation_and_no_higher_confidence() {
+    // TPMT and NUDT15, both intermediate; NUDT15's *3 position read or not.
+    let im = |name: &str, read: bool| {
+        let (tpmt, nudt15) = (("*1/*3A", "Intermediate"), ("*1/*2", "Intermediate"));
+        thiopurine_export_of(name, read, tpmt, nudt15)
+    };
+    let joint = "Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate.";
+    assert_degraded_export(
+        "NUDT15 position not read",
+        &im("mono-thiopurine", true),
+        &im("mono-thiopurine-unread", false),
+        joint,
+    );
+    // CYP2C19 with CYP2D6 as a step 36 outside call.
+    let passed = "CYP2D6\t*1/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius";
+    let complete = amitriptyline_export("mono-amitriptyline", &cyp2d6_agreed(true), Some(passed));
+    let joint = "Synthetic joint recommendation for CYP2C19 normal and CYP2D6 normal.";
+    for (what, saved, table) in [
+        (
+            "withheld",
+            true,
+            Some("CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius"),
+        ),
+        (
+            "another-call",
+            true,
+            Some("CYP2D6\t*1/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius"),
+        ),
+        (
+            "no-row",
+            true,
+            Some("HLA-A\t*01:01/*02:01\tyes\tT1K (step 08)\tT1K"),
+        ),
+        ("no-table", true, None),
+        ("saved-withheld", false, Some(passed)),
+        // Rows of the gene that disagree confirm nothing, in either order.
+        (
+            "passed-withheld",
+            true,
+            Some(
+                "CYP2D6\t*1/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius\nCYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius",
+            ),
+        ),
+        (
+            "withheld-passed",
+            true,
+            Some(
+                "CYP2D6\tindeterminate\tno\tpypgx and Cyrius disagree\tpypgx, Cyrius\nCYP2D6\t*1/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius",
+            ),
+        ),
+        (
+            "passed-other",
+            true,
+            Some(
+                "CYP2D6\t*1/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius\nCYP2D6\t*1/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius",
+            ),
+        ),
+        (
+            "other-passed",
+            true,
+            Some(
+                "CYP2D6\t*1/*4\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius\nCYP2D6\t*1/*1\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius",
+            ),
+        ),
+    ] {
+        let degraded = amitriptyline_export(
+            &format!("mono-amitriptyline-{what}"),
+            &cyp2d6_agreed(saved),
+            table,
+        );
+        assert_degraded_export(&format!("CYP2D6 {what}"), &complete, &degraded, joint);
+    }
+    // CYP2C9 with HLA-B as a step 36 outside call.
+    let now = "HLA-B\t*07:02/*58:01\tyes\tT1K (step 08)\tT1K";
+    let before = "HLA-B\t*07:02/*58:01\tyes\tT1K and OptiType (step 08), which agree at two fields\tT1K, OptiType";
+    let complete = phenytoin_export("mono-phenytoin", now, now, HLA_PAIR, None);
+    let joint = "Synthetic joint recommendation for CYP2C9 normal and HLA-B*15:02 negative.";
+    assert_eq!(
+        pgx_guidance(&complete)
+            .iter()
+            .filter(|(_, _, rec)| rec.ends_with(joint))
+            .map(|(gene, _, _)| gene.as_str())
+            .collect::<Vec<_>>(),
+        ["CYP2C9"],
+        "HLA genes have no PGx fact of their own (hla_facts)"
+    );
+    for (what, saved, alleles, comparison) in [
+        ("other-run", before, HLA_PAIR, None),
+        ("one-allele", now, r#""HLA-B*07:02:01""#, None),
+        (
+            "another-pair",
+            now,
+            r#""HLA-B*07:02:01","HLA-B*15:02:01""#,
+            None,
+        ),
+        ("callers-disagree", now, HLA_PAIR, Some("no")),
+    ] {
+        let degraded = phenytoin_export(
+            &format!("mono-phenytoin-{what}"),
+            saved,
+            now,
+            alleles,
+            comparison,
+        );
+        let (was, is) = (pgx_guidance(&complete), pgx_guidance(&degraded));
+        assert!(is.is_subset(&was), "HLA-B {what}: {is:?}");
+        assert!(
+            !is.iter().any(|(_, _, rec)| rec.ends_with(joint)),
+            "HLA-B {what}: {is:?}"
+        );
+        let was = pgx_confidence(&complete);
+        for (gene, rank) in pgx_confidence(&degraded) {
+            assert!(
+                was.get(&gene).is_some_and(|b| rank <= *b),
+                "HLA-B {what}: {gene}"
+            );
+        }
+    }
 }
 
 const HLA_PAIR: &str = r#""HLA-B*07:02:01","HLA-B*58:01:01""#;
@@ -6995,6 +9529,21 @@ fn phenytoin_export(
     alleles: &str,
     comparison: Option<&str>,
 ) -> Built {
+    phenytoin_export_of(name, saved, Some(live), alleles, comparison, &|r| r, &|s| s)
+}
+
+/// As [`phenytoin_export`], with no step 36 table when `live` is `None`,
+/// and with PharmCAT's report and the summary's sections changed by
+/// `change_report` and `change_sections`.
+fn phenytoin_export_of(
+    name: &str,
+    saved: &str,
+    live: Option<&str>,
+    alleles: &str,
+    comparison: Option<&str>,
+    change_report: &dyn Fn(String) -> String,
+    change_sections: &dyn Fn(String) -> String,
+) -> Built {
     let table = |row: &str| format!("Gene\tResult\tOutside_call\tReason\tEvidence\n{row}\n");
     let comparison = comparison.map_or(String::new(), |agree| {
         format!(r#""optitype":{{"genes":[{{"gene":"HLA-B","agree":"{agree}","optitype":"*07:02/*58:01"}}]}},"#)
@@ -7005,9 +9554,11 @@ fn phenytoin_export(
             r#"{"gene":"CYP2C19","diplotype":"*38/*38""#,
             r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"},{"gene":"CYP2C19","diplotype":"*38/*38""#,
         )
+        // The saved row is a copy of the report's call below: its diplotype
+        // and its phenotype.
         .replace(
-            r#"{"gene":"HLA-B","diplotype":"*57:01/*58:01""#,
-            r#"{"gene":"HLA-B","diplotype":"*07:02/*58:01""#,
+            r#"{"gene":"HLA-B","diplotype":"*57:01/*58:01","phenotype":"HLA-B*58:01 positive""#,
+            r#"{"gene":"HLA-B","diplotype":"*07:02/*58:01","phenotype":"HLA-B*15:02 negative""#,
         )
         .replace(
             r#""data":{"loci":["#,
@@ -7016,13 +9567,15 @@ fn phenytoin_export(
                 sha256_hex(table(saved).as_bytes())
             ),
         );
-    let dir = folder(name, &sections);
-    std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
-    std::fs::write(
-        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
-        table(live),
-    )
-    .unwrap();
+    let dir = folder(name, &change_sections(sections));
+    if let Some(live) = live {
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            table(live),
+        )
+        .unwrap();
+    }
     let report = r#"{"genes":{
             "CYP2C9":{"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]},
             "HLA-B":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*07:02/*58:01","phenotypes":["HLA-B*15:02 negative"]}]}
@@ -7033,8 +9586,233 @@ fn phenytoin_export(
                 "genotypes":[{"diplotypes":[
                     {"gene":"CYP2C9","label":"*1/*1"},{"gene":"HLA-B","label":"*07:02/*58:01"}]}]}]}]
         }}}}"#;
+    let report = change_report(report.to_owned());
+    json::loads(&report).unwrap_or_else(|e| panic!("{e:?}: {report}"));
     std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
     build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+/// The pair of [`phenytoin_export`], CYP2C9 with HLA-B from step 36, with
+/// each gene degraded in each input: CYP2C9 in PharmCAT's report and in its
+/// saved row, HLA-B in the report and in step 36's table (its saved side is
+/// the HLA summary, in the test above).
+#[test]
+fn the_phenytoin_pair_is_left_out_when_either_gene_is_degraded_in_either_input() {
+    let now = "HLA-B\t*07:02/*58:01\tyes\tT1K (step 08)\tT1K";
+    let withheld = "HLA-B\tnot typed\tno\tHLA typing (step 08) did not run\t-";
+    let another = "HLA-B\t*07:02/*44:02\tyes\tT1K (step 08)\tT1K";
+    let joint = "Synthetic joint recommendation for CYP2C9 normal and HLA-B*15:02 negative.";
+    let complete = phenytoin_export("pair-phenytoin", now, now, HLA_PAIR, None);
+    assert!(
+        pgx_guidance(&complete)
+            .iter()
+            .any(|(gene, _, rec)| gene == "CYP2C9" && rec == joint),
+        "the complete export gives the joint recommendation under CYP2C9"
+    );
+    let c9 =
+        r#""CYP2C9":{"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]},"#;
+    let c9_row = r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"}"#;
+    let hla = r#""HLA-B":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*07:02/*58:01","phenotypes":["HLA-B*15:02 negative"]}]}"#;
+    let tuple = r#"{"gene":"CYP2C9","label":"*1/*1"},{"gene":"HLA-B","label":"*07:02/*58:01"}"#;
+    let report = |old: &'static str, new: &'static str| {
+        move |r: String| {
+            assert_eq!(r.matches(old).count(), 1, "{old}");
+            r.replace(old, new)
+        }
+    };
+    type Change = Box<dyn Fn(String) -> String>;
+    let same: fn() -> Change = || Box::new(|x| x);
+    let cases: Vec<(&str, Change, Change, Option<String>)> = vec![
+        // CYP2C9 in PharmCAT's report.
+        (
+            "c9-dropped",
+            Box::new(report(c9, "")),
+            same(),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-no-result",
+            Box::new(report(
+                c9,
+                r#""CYP2C9":{"sourceDiplotypes":[{"label":"Unknown/Unknown","phenotypes":[]}]},"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-unread",
+            Box::new(report(
+                c9,
+                r#""CYP2C9":{"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}],
+                    "variants":[{"position":7,"dbSnpId":"rs1057910","call":null,"alleles":["*3"]}]},"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-two-results",
+            Box::new(report(
+                c9,
+                r#""CYP2C9":{"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]},
+                    {"label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}]},"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-another-genotype",
+            Box::new(report(
+                c9,
+                r#""CYP2C9":{"sourceDiplotypes":[{"label":"*1/*3","phenotypes":["Intermediate Metabolizer"]}]},"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        // The joint annotation's genotype.
+        (
+            "c9-unknown-genotype",
+            Box::new(report(
+                tuple,
+                r#"{"gene":"CYP2C9","label":"Unknown/Unknown"},{"gene":"HLA-B","label":"*07:02/*58:01"}"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        (
+            "hla-unknown-genotype",
+            Box::new(report(
+                tuple,
+                r#"{"gene":"CYP2C9","label":"*1/*1"},{"gene":"HLA-B","label":"Unknown/Unknown"}"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        // CYP2C9's row in the saved summary.
+        (
+            "c9-row-absent",
+            same(),
+            Box::new(report(
+                c9_row,
+                r#"{"gene":"NAT2","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+            )),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-row-not-called",
+            same(),
+            Box::new(report(
+                c9_row,
+                r#"{"gene":"CYP2C9","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#,
+            )),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-row-unread-mark",
+            same(),
+            Box::new(report(
+                c9_row,
+                r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer [incomplete: positions not read: rs1057910]","status":"incomplete"}"#,
+            )),
+            Some(now.to_owned()),
+        ),
+        (
+            "c9-row-another-diplotype",
+            same(),
+            Box::new(report(
+                c9_row,
+                r#"{"gene":"CYP2C9","diplotype":"*1/*3","phenotype":"Intermediate Metabolizer","status":"non-normal"}"#,
+            )),
+            Some(now.to_owned()),
+        ),
+        // HLA-B in PharmCAT's report.
+        (
+            "hla-dropped",
+            Box::new(report(
+                hla,
+                r#""NAT2":{"sourceDiplotypes":[{"label":"*4/*4","phenotypes":["Rapid Metabolizer"]}]}"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        (
+            "hla-another-genotype",
+            Box::new(report(
+                hla,
+                r#""HLA-B":{"callSource":"OUTSIDE","sourceDiplotypes":[{"label":"*07:02/*44:02","phenotypes":["HLA-B*15:02 negative"]}]}"#,
+            )),
+            same(),
+            Some(now.to_owned()),
+        ),
+        // Step 36's table as it is now. The saved HLA summary read the same
+        // table in each case, so only what the table says holds the pair.
+        (
+            "hla-table-withheld",
+            same(),
+            same(),
+            Some(withheld.to_owned()),
+        ),
+        (
+            "hla-table-another",
+            same(),
+            same(),
+            Some(another.to_owned()),
+        ),
+        (
+            "hla-table-no-row",
+            same(),
+            same(),
+            Some("HLA-A\t*01:01/*02:01\tyes\tT1K (step 08)\tT1K".to_owned()),
+        ),
+        ("hla-table-missing", same(), same(), None),
+        (
+            "hla-table-passed-withheld",
+            same(),
+            same(),
+            Some(format!("{now}\n{withheld}")),
+        ),
+        (
+            "hla-table-withheld-passed",
+            same(),
+            same(),
+            Some(format!("{withheld}\n{now}")),
+        ),
+        (
+            "hla-table-two-passed",
+            same(),
+            same(),
+            Some(format!("{now}\n{another}")),
+        ),
+        (
+            "hla-table-two-passed-reversed",
+            same(),
+            same(),
+            Some(format!("{another}\n{now}")),
+        ),
+    ];
+    for (what, change_report, change_sections, live) in &cases {
+        let degraded = phenytoin_export_of(
+            &format!("pair-phenytoin-{what}"),
+            live.as_deref().unwrap_or(now),
+            live.as_deref(),
+            HLA_PAIR,
+            None,
+            change_report,
+            change_sections,
+        );
+        let (was, is) = (pgx_guidance(&complete), pgx_guidance(&degraded));
+        assert!(is.is_subset(&was), "{what}: {is:?}");
+        assert!(
+            !is.iter().any(|(_, _, rec)| rec.ends_with(joint)),
+            "{what}: the joint recommendation is still given: {is:?}"
+        );
+        let was = pgx_confidence(&complete);
+        for (gene, rank) in pgx_confidence(&degraded) {
+            assert!(
+                was.get(&gene).is_some_and(|b| rank <= *b),
+                "{what}: {gene} has a higher confidence"
+            );
+        }
+    }
 }
 
 #[test]
@@ -8701,6 +11479,62 @@ fn cyp21a2_q318x_beside_a_deletion_needs_review_first() {
     }
 }
 
+/// A saved CYP21A2 result is a copy of step 35's table. One made before
+/// step 35 refused such a result can hold the finding none beside fewer
+/// than two copies, or beside no count: neither rules a deletion out, so
+/// the gene is partial. Two copies beside the finding clear it, and three
+/// are left out as before.
+#[test]
+fn a_saved_cyp21a2_result_that_contradicts_itself_does_not_clear_the_gene() {
+    let two = r#""cyp21a2_copies": "2", "#;
+    let saved = |name: &str, copies: Option<&str>| {
+        sv_run_with(
+            &format!("sv-cyp-saved-{name}"),
+            &full_sections(),
+            &quiet(),
+            |summary| {
+                assert_eq!(summary.matches(two).count(), 1, "{summary}");
+                let cell = copies.map_or(String::new(), |n| {
+                    two.replace(r#""2""#, &format!(r#""{n}""#))
+                });
+                summary.replace(two, &cell)
+            },
+        )
+    };
+    let b = saved("two", Some("2"));
+    assert!(structural(&b).is_empty());
+    assert_eq!(covered(&b, "CYP21A2").0, "assessed");
+    for (name, copies, why) in [
+        (
+            "one",
+            Some("1"),
+            "the saved result gives 1 CYP21A2 copy beside the finding none",
+        ),
+        (
+            "zero",
+            Some("0"),
+            "the saved result gives 0 CYP21A2 copies beside the finding none",
+        ),
+        (
+            "missing",
+            None,
+            "the saved result of step 35 gives no count of CYP21A2 copies beside its finding",
+        ),
+        (
+            "no-number",
+            Some("two"),
+            "the saved result of step 35 gives no count of CYP21A2 copies beside its finding",
+        ),
+        ("three", Some("3"), "a count of 3 CYP21A2 copies"),
+    ] {
+        let b = saved(name, copies);
+        assert!(structural(&b).is_empty(), "{name}");
+        let (state, _, note) = covered(&b, "CYP21A2");
+        assert_eq!(state, "partial", "{name}: {note}");
+        assert!(note.contains(why), "{name}: {note}");
+    }
+}
+
 /// The alpha-globin count is one number for two genes, so it names neither.
 #[test]
 fn a_lost_alpha_globin_gene_marks_both_genes() {
@@ -10291,4 +13125,1327 @@ fn prs_confidence_tests_90_before_rounding_and_formats_percentile_like_render() 
         "74.6 must format as 75%: {:?}",
         st(f20, &["summary"])
     );
+}
+
+/// `sections` with the rows of step 27's gene table replaced by `rows`.
+fn with_cpic_rows(sections: &str, rows: &str) -> String {
+    let start = sections.find(r#""cpic":{"#).expect("the cpic section");
+    let key = r#""genes":["#;
+    let open = start + sections[start..].find(key).expect("its gene rows") + key.len();
+    let close = open + sections[open..].find("]}}").expect("the end of the rows");
+    format!("{}{rows}{}", &sections[..open], &sections[close..])
+}
+
+/// One gene of a joint recommendation, as PharmCAT reports it and step 27
+/// saves it.
+#[derive(Clone, Copy)]
+struct PairGene {
+    gene: &'static str,
+    label: &'static str,
+    phenotype: &'static str,
+    /// Another diplotype of the gene, with another phenotype.
+    other: (&'static str, &'static str),
+    /// A call step 36 hands to PharmCAT. CYP2D6 here: the HLA genes have no
+    /// PGx fact of their own, and their checks have their own tests.
+    outside: bool,
+}
+
+const fn pair_gene(
+    gene: &'static str,
+    label: &'static str,
+    phenotype: &'static str,
+    other: (&'static str, &'static str),
+) -> PairGene {
+    PairGene {
+        gene,
+        label,
+        phenotype,
+        other,
+        outside: false,
+    }
+}
+
+const NM: &str = "Normal Metabolizer";
+const IM: &str = "Intermediate Metabolizer";
+const PAIR_CYP2C9: PairGene = pair_gene("CYP2C9", "*1/*1", NM, ("*1/*3", IM));
+const PAIR_CYP2C19: PairGene = pair_gene("CYP2C19", "*38/*38", NM, ("*1/*2", IM));
+const PAIR_SLCO1B1: PairGene = pair_gene(
+    "SLCO1B1",
+    "*1/*1",
+    "Normal Function",
+    ("*1/*5", "Decreased Function"),
+);
+const CPIC_SOURCE: &str = "CPIC Guideline Annotation";
+const FDA_SOURCE: &str = "FDA Label Annotation";
+
+/// The pairs of genes the checked-in PharmCAT reports give a joint
+/// recommendation for, with a drug of each and the source that has it,
+/// less CYP2C9 with HLA-B (`phenytoin_export`: an HLA gene's call is checked
+/// against the HLA summary). The og-pgx test
+/// `the_pairs_are_those_of_the_checked_in_reports` keeps the list of pairs
+/// whole.
+const EXPORT_PAIRS: [(&str, &str, PairGene, PairGene); 7] = [
+    (
+        "amitriptyline",
+        CPIC_SOURCE,
+        PAIR_CYP2C19,
+        PairGene {
+            outside: true,
+            ..pair_gene("CYP2D6", "*1/*1", NM, ("*1/*4", IM))
+        },
+    ),
+    (
+        "azathioprine",
+        CPIC_SOURCE,
+        pair_gene("NUDT15", "*1/*1", NM, ("*1/*2", IM)),
+        pair_gene("TPMT", "*1/*1", NM, ("*1/*3A", IM)),
+    ),
+    (
+        "desflurane",
+        CPIC_SOURCE,
+        pair_gene(
+            "CACNA1S",
+            "Reference/Reference",
+            "Uncertain Susceptibility",
+            (
+                "Reference/c.520C>T",
+                "Malignant Hyperthermia Susceptibility",
+            ),
+        ),
+        pair_gene(
+            "RYR1",
+            "Reference/Reference",
+            "Uncertain Susceptibility",
+            (
+                "Reference/c.1840C>T",
+                "Malignant Hyperthermia Susceptibility",
+            ),
+        ),
+    ),
+    ("fluvastatin", CPIC_SOURCE, PAIR_CYP2C9, PAIR_SLCO1B1),
+    (
+        "rosuvastatin",
+        CPIC_SOURCE,
+        pair_gene(
+            "ABCG2",
+            "rs2231142 reference (G)/rs2231142 reference (G)",
+            "Normal Function",
+            (
+                "rs2231142 reference (G)/rs2231142 variant (T)",
+                "Decreased Function",
+            ),
+        ),
+        PAIR_SLCO1B1,
+    ),
+    (
+        "sertraline",
+        CPIC_SOURCE,
+        pair_gene("CYP2B6", "*1/*1", NM, ("*1/*6", IM)),
+        PAIR_CYP2C19,
+    ),
+    (
+        "warfarin",
+        FDA_SOURCE,
+        PAIR_CYP2C9,
+        pair_gene(
+            "VKORC1",
+            "rs9923231 reference (C)/rs9923231 reference (C)",
+            "-1639 GG",
+            ("rs9923231 reference (C)/rs9923231 variant (T)", "-1639 AG"),
+        ),
+    ),
+];
+
+/// What is wrong with one gene of a pair, and in which input.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PairFault {
+    // PharmCAT's report (step 07).
+    Dropped,
+    NoResult,
+    Unread,
+    TwoResults,
+    AnotherGenotype,
+    /// The joint annotation lists the gene's diplotype with another
+    /// diplotype of the other gene, and the other gene's diplotype in a
+    /// genotype that leaves the gene out.
+    PartialGenotype,
+    /// The joint annotation's genotype names the gene with no result.
+    UnknownGenotype,
+    /// The report holds a second entry of the gene that differs from the
+    /// first: PharmCAT's own call beside the outside call of a gene handed
+    /// over, another diplotype for any other gene.
+    TwoEntries,
+    /// The same two entries, the second one first.
+    TwoEntriesReversed,
+    /// The joint annotation depends on the gene (it has an implication for
+    /// it) and gives no genotype and no phenotype of it.
+    UncheckableDependency,
+    /// The joint annotation has an implication for the gene, and names it
+    /// in no genotype and in no phenotype (the key is not there).
+    OmittedDependency,
+    /// The same annotation, and PharmCAT gives the gene no result.
+    OmittedDependencyNoResult,
+    /// The report holds a second entry of the gene with an empty diplotype
+    /// list: the gene has no call there.
+    EmptyEntry,
+    /// The same two entries, the empty one first.
+    EmptyEntryReversed,
+    /// The same, with `null` for the empty entry's diplotype list.
+    NullEntry,
+    /// The same two entries, the `null` one first.
+    NullEntryReversed,
+    /// The report names the gene a second time with `null` in place of an
+    /// entry: the gene is named there with no result.
+    NamedNull,
+    /// The same, the `null` first.
+    NamedNullReversed,
+    /// The second entry, with an empty diplotype list, names the gene with
+    /// spaces around it.
+    SpacedEmptyEntry,
+    /// The same two entries, the empty one first.
+    SpacedEmptyEntryReversed,
+    /// The second entry names the gene with spaces around it and holds no
+    /// diplotype list, but another object (`metadata`), as a guidance
+    /// source of the 2.x layout does.
+    NestedEmptyEntry,
+    /// The same two entries, the one with no result first.
+    NestedEmptyEntryReversed,
+    /// Not a fault: no genotype of the joint annotation names the gene, so
+    /// only the annotation's phenotype speaks for it.
+    PhenotypeOnly,
+    // The gene's row in the saved summary (step 27's table).
+    RowAbsent,
+    RowNotCalled,
+    RowAmbiguous,
+    RowIncomplete,
+    RowUnreadMark,
+    RowAnotherDiplotype,
+    /// The row holds the report's diplotype with another phenotype.
+    RowAnotherPhenotype,
+    /// The same row, under a joint annotation that names the gene by its
+    /// phenotype alone ([`PairFault::PhenotypeOnly`]).
+    RowAnotherPhenotypeOnly,
+    /// A complete row and then an incomplete one of the gene.
+    RowTwoRows,
+    /// The incomplete row and then the complete one.
+    RowTwoRowsReversed,
+    // The source PharmCAT's report gives for the call of a gene handed over.
+    /// `NONE` beside a called diplotype.
+    SourceNone,
+    /// No `callSource` at all.
+    SourceMissing,
+    /// A value that is not `MATCHER` or `OUTSIDE`.
+    SourceUnknown,
+    /// Not a fault: `OUTSIDE` with a space after it.
+    OutsideSpaced,
+    /// Not a fault: `outside` in lower case.
+    OutsideLower,
+    /// `OUTSIDE ` while step 36's table withholds the gene.
+    OutsideSpacedTableWithheld,
+    /// `outside` while step 36's table withholds the gene.
+    OutsideLowerTableWithheld,
+    // Step 36's table as it is now, for a gene handed to PharmCAT.
+    TableWithheld,
+    TableAnotherCall,
+    TableNoRow,
+    TableMissing,
+    TablePassedThenWithheld,
+    TableWithheldThenPassed,
+    /// The withheld row names the gene with a space after it.
+    TablePassedThenWithheldSpaced,
+    TableWithheldSpacedThenPassed,
+    TableTwoPassed,
+    TableTwoPassedReversed,
+    /// The saved summary has step 36 withholding the gene.
+    SavedWithheld,
+}
+
+impl PairFault {
+    /// PharmCAT gives the gene no result.
+    fn no_result(self) -> bool {
+        matches!(self, Self::NoResult | Self::OmittedDependencyNoResult)
+    }
+
+    /// The joint annotation has an implication for the gene and nothing to
+    /// check the gene's call against.
+    fn implied_only(self) -> bool {
+        matches!(
+            self,
+            Self::UncheckableDependency | Self::OmittedDependency | Self::OmittedDependencyNoResult
+        )
+    }
+}
+
+const REPORT_FAULTS: [PairFault; 22] = [
+    PairFault::Dropped,
+    PairFault::NoResult,
+    PairFault::Unread,
+    PairFault::TwoResults,
+    PairFault::AnotherGenotype,
+    PairFault::PartialGenotype,
+    PairFault::UnknownGenotype,
+    PairFault::TwoEntries,
+    PairFault::TwoEntriesReversed,
+    PairFault::UncheckableDependency,
+    PairFault::OmittedDependency,
+    PairFault::OmittedDependencyNoResult,
+    PairFault::EmptyEntry,
+    PairFault::EmptyEntryReversed,
+    PairFault::NullEntry,
+    PairFault::NullEntryReversed,
+    PairFault::NamedNull,
+    PairFault::NamedNullReversed,
+    PairFault::SpacedEmptyEntry,
+    PairFault::SpacedEmptyEntryReversed,
+    PairFault::NestedEmptyEntry,
+    PairFault::NestedEmptyEntryReversed,
+];
+const SAVED_FAULTS: [PairFault; 10] = [
+    PairFault::RowAbsent,
+    PairFault::RowNotCalled,
+    PairFault::RowAmbiguous,
+    PairFault::RowIncomplete,
+    PairFault::RowUnreadMark,
+    PairFault::RowAnotherDiplotype,
+    PairFault::RowAnotherPhenotype,
+    PairFault::RowAnotherPhenotypeOnly,
+    PairFault::RowTwoRows,
+    PairFault::RowTwoRowsReversed,
+];
+const TABLE_FAULTS: [PairFault; 16] = [
+    PairFault::SourceNone,
+    PairFault::SourceMissing,
+    PairFault::SourceUnknown,
+    PairFault::OutsideSpacedTableWithheld,
+    PairFault::OutsideLowerTableWithheld,
+    PairFault::TableWithheld,
+    PairFault::TableAnotherCall,
+    PairFault::TableNoRow,
+    PairFault::TableMissing,
+    PairFault::TablePassedThenWithheld,
+    PairFault::TableWithheldThenPassed,
+    PairFault::TablePassedThenWithheldSpaced,
+    PairFault::TableWithheldSpacedThenPassed,
+    PairFault::TableTwoPassed,
+    PairFault::TableTwoPassedReversed,
+    PairFault::SavedWithheld,
+];
+
+fn pair_joint_words(sides: &[PairGene; 2]) -> String {
+    format!(
+        "Synthetic joint recommendation for {} and {}.",
+        sides[0].gene, sides[1].gene
+    )
+}
+
+fn pair_alone(g: &PairGene) -> (String, String, String) {
+    (
+        g.gene.to_owned(),
+        format!("only{}", g.gene.to_lowercase()),
+        format!("Synthetic recommendation for {} alone.", g.gene),
+    )
+}
+
+/// The export of a sample whose PharmCAT report holds the two genes, the
+/// joint recommendation of `drug` under `source`, and a CPIC recommendation
+/// for each gene alone; `fault` is what is wrong with one gene, and
+/// `swapped` puts the second gene first in every input.
+fn pair_export(
+    name: &str,
+    drug: &str,
+    source: &str,
+    sides: [PairGene; 2],
+    fault: Option<(usize, PairFault)>,
+    swapped: bool,
+) -> Built {
+    use PairFault as F;
+    let fault_of = |i: usize| fault.filter(|(at, _)| *at == i).map(|(_, f)| f);
+    let order: [usize; 2] = if swapped { [1, 0] } else { [0, 1] };
+    let rows: Vec<String> = order
+        .iter()
+        .filter_map(|i| {
+            let g = &sides[*i];
+            let row = |diplotype: &str, phenotype: &str, status: &str| {
+                format!(
+                    r#"{{"gene":"{}","diplotype":"{diplotype}","phenotype":"{phenotype}","status":"{status}"}}"#,
+                    g.gene
+                )
+            };
+            let mark = format!("{} [incomplete: positions not read: rs7]", g.phenotype);
+            Some(match fault_of(*i) {
+                Some(F::RowAbsent) => return None,
+                Some(F::RowNotCalled) => row("Unknown/Unknown", "No Result", "not called"),
+                Some(F::RowAmbiguous) => row(
+                    &format!("{} (1 of 2 possible)", g.label),
+                    &format!("ambiguous: one of {}, {}", g.phenotype, g.other.1),
+                    "ambiguous",
+                ),
+                Some(F::RowIncomplete) => row(g.label, &mark, "incomplete"),
+                Some(F::RowUnreadMark) => row(g.label, &mark, "non-normal"),
+                Some(F::RowAnotherDiplotype) => row(g.other.0, g.other.1, "non-normal"),
+                Some(F::RowAnotherPhenotype | F::RowAnotherPhenotypeOnly) => {
+                    row(g.label, g.other.1, "non-normal")
+                }
+                Some(F::RowTwoRows) => format!(
+                    "{},{}",
+                    row(g.label, g.phenotype, "normal"),
+                    row(g.label, &mark, "incomplete")
+                ),
+                Some(F::RowTwoRowsReversed) => format!(
+                    "{},{}",
+                    row(g.label, &mark, "incomplete"),
+                    row(g.label, g.phenotype, "normal")
+                ),
+                _ => row(g.label, g.phenotype, "normal"),
+            })
+        })
+        .collect();
+    let sections = with_cpic_rows(&full_sections(), &rows.join(","));
+    // CYP2D6 handed to PharmCAT: the saved agreement and step 36's table.
+    let handed = sides.iter().position(|g| g.outside);
+    let handed_fault = handed.and_then(fault_of);
+    let cyp2d6 = match handed {
+        Some(i) => {
+            assert_eq!((sides[i].gene, sides[i].label), ("CYP2D6", "*1/*1"));
+            cyp2d6_agreed(handed_fault != Some(F::SavedWithheld))
+        }
+        None => CYP2D6_PROBABLE.to_owned(),
+    };
+    let dir = folder_with(name, &sections, &cyp2d6);
+    if let Some(i) = handed {
+        let g = &sides[i];
+        let row = |result: &str, passed: &str| {
+            format!(
+                "{}\t{result}\t{passed}\tpypgx and Cyrius\tpypgx, Cyrius",
+                g.gene
+            )
+        };
+        let passed = row(g.label, "yes");
+        let withheld = row("indeterminate", "no");
+        let withheld_spaced = withheld.replacen(g.gene, &format!("{} ", g.gene), 1);
+        let another = row(g.other.0, "yes");
+        let rows: Option<Vec<String>> = match handed_fault {
+            Some(
+                F::TableWithheld | F::OutsideSpacedTableWithheld | F::OutsideLowerTableWithheld,
+            ) => Some(vec![withheld]),
+            Some(F::TableAnotherCall) => Some(vec![another]),
+            Some(F::TableNoRow) => Some(vec![
+                "HLA-A\t*01:01/*02:01\tyes\tT1K (step 08)\tT1K".to_owned(),
+            ]),
+            Some(F::TableMissing) => None,
+            Some(F::TablePassedThenWithheld) => Some(vec![passed, withheld]),
+            Some(F::TableWithheldThenPassed) => Some(vec![withheld, passed]),
+            Some(F::TablePassedThenWithheldSpaced) => Some(vec![passed, withheld_spaced]),
+            Some(F::TableWithheldSpacedThenPassed) => Some(vec![withheld_spaced, passed]),
+            Some(F::TableTwoPassed) => Some(vec![passed, another]),
+            Some(F::TableTwoPassedReversed) => Some(vec![another, passed]),
+            _ => Some(vec![passed]),
+        };
+        if let Some(rows) = rows {
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            step36_rows(&dir, &rows);
+        }
+    }
+    let dip = |label: &str, phenotype: &str| {
+        format!(r#"{{"label":"{label}","phenotypes":["{phenotype}"]}}"#)
+    };
+    let gene_json = |i: usize| -> Option<String> {
+        let g = &sides[i];
+        let f = fault_of(i);
+        if f == Some(F::Dropped) {
+            return None;
+        }
+        let dips = match f {
+            Some(f) if f.no_result() => r#"{"label":"Unknown/Unknown","phenotypes":[]}"#.to_owned(),
+            Some(F::TwoResults) => format!(
+                "{},{}",
+                dip(g.label, g.phenotype),
+                dip(g.other.0, g.other.1)
+            ),
+            Some(F::AnotherGenotype) => dip(g.other.0, g.other.1),
+            _ => dip(g.label, g.phenotype),
+        };
+        let call_source = match (f, g.outside) {
+            (Some(F::NoResult | F::OmittedDependencyNoResult | F::SourceNone), _) => "NONE",
+            (Some(F::SourceUnknown), _) => "INFERRED",
+            (Some(F::OutsideSpaced | F::OutsideSpacedTableWithheld), _) => "OUTSIDE ",
+            (Some(F::OutsideLower | F::OutsideLowerTableWithheld), _) => "outside",
+            (_, true) => "OUTSIDE",
+            (_, false) => "MATCHER",
+        };
+        let call_source = if f == Some(F::SourceMissing) {
+            String::new()
+        } else {
+            format!(r#""callSource":"{call_source}","#)
+        };
+        let variants = if f == Some(F::Unread) {
+            r#","variants":[{"position":7,"dbSnpId":"rs7","call":null,"alleles":["*99"]}]"#
+        } else {
+            ""
+        };
+        Some(format!(
+            r#""{}":{{{call_source}"sourceDiplotypes":[{dips}]{variants}}}"#,
+            g.gene
+        ))
+    };
+    let mut genes: Vec<String> = order.iter().filter_map(|i| gene_json(*i)).collect();
+    // A second entry of the gene, in a section of its own (the layout that
+    // lists the genes of each guidance source), after the first entry or
+    // before it.
+    if let Some((x, at @ (F::TwoEntries | F::TwoEntriesReversed))) = fault {
+        let g = &sides[x];
+        let second = if g.outside {
+            dip(g.label, g.phenotype)
+        } else {
+            dip(g.other.0, g.other.1)
+        };
+        let section = format!(
+            r#""DPWG":{{"{}":{{"callSource":"MATCHER","sourceDiplotypes":[{second}]}}}}"#,
+            g.gene
+        );
+        if at == F::TwoEntries {
+            genes.push(section);
+        } else {
+            genes.insert(0, section);
+        }
+    }
+    // A second entry that holds no diplotype: the gene has no call there.
+    // So does the gene's name with `null` in place of an entry, and an
+    // empty entry under the gene's name with spaces around it.
+    if let Some((
+        x,
+        at @ (F::EmptyEntry
+        | F::EmptyEntryReversed
+        | F::NullEntry
+        | F::NullEntryReversed
+        | F::NamedNull
+        | F::NamedNullReversed
+        | F::SpacedEmptyEntry
+        | F::SpacedEmptyEntryReversed
+        | F::NestedEmptyEntry
+        | F::NestedEmptyEntryReversed),
+    )) = fault
+    {
+        let gene = sides[x].gene;
+        let nested = format!(r#"{{"geneSymbol":"{gene}","callSource":"NONE","metadata":{{}}}}"#);
+        let (name, value) = match at {
+            F::EmptyEntry | F::EmptyEntryReversed => (
+                gene.to_owned(),
+                r#"{"callSource":"NONE","sourceDiplotypes":[]}"#,
+            ),
+            F::NullEntry | F::NullEntryReversed => (
+                gene.to_owned(),
+                r#"{"callSource":"NONE","sourceDiplotypes":null}"#,
+            ),
+            F::NamedNull | F::NamedNullReversed => (gene.to_owned(), "null"),
+            F::NestedEmptyEntry | F::NestedEmptyEntryReversed => {
+                (format!(" {gene} "), nested.as_str())
+            }
+            _ => (
+                format!(" {gene} "),
+                r#"{"callSource":"NONE","sourceDiplotypes":[]}"#,
+            ),
+        };
+        let section = format!(r#""DPWG":{{"{name}":{value}}}"#);
+        if matches!(
+            at,
+            F::EmptyEntry | F::NullEntry | F::NamedNull | F::SpacedEmptyEntry | F::NestedEmptyEntry
+        ) {
+            genes.push(section);
+        } else {
+            genes.insert(0, section);
+        }
+    }
+    let uncheckable = match fault {
+        Some((x, f)) if f.implied_only() => Some(x),
+        _ => None,
+    };
+    // The annotation leaves the gene's phenotype key out.
+    let omitted = match fault {
+        Some((x, F::OmittedDependency | F::OmittedDependencyNoResult)) => Some(x),
+        _ => None,
+    };
+    let phenotypes: Vec<String> = order
+        .iter()
+        .filter(|i| omitted != Some(**i))
+        .map(|i| {
+            let phenotype = if uncheckable == Some(*i) {
+                "N/A"
+            } else {
+                sides[*i].phenotype
+            };
+            format!(r#""{}":"{phenotype}""#, sides[*i].gene)
+        })
+        .collect();
+    let implications = uncheckable.map_or(String::new(), |x| {
+        format!(
+            r#""implications":["{}: Synthetic implication."],"#,
+            sides[x].gene
+        )
+    });
+    let genotype = |labels: [Option<&str>; 2]| {
+        let diplotypes: Vec<String> = order
+            .iter()
+            .filter_map(|i| {
+                let gene = sides[*i].gene;
+                labels[*i].map(|l| format!(r#"{{"gene":"{gene}","label":"{l}"}}"#))
+            })
+            .collect();
+        format!(r#"{{"diplotypes":[{}]}}"#, diplotypes.join(","))
+    };
+    let own = [Some(sides[0].label), Some(sides[1].label)];
+    let genotypes: Vec<String> = match fault {
+        Some((x, F::PartialGenotype)) => {
+            let (mut first, mut second) = (own, own);
+            first[1 - x] = Some(sides[1 - x].other.0);
+            second[x] = None;
+            vec![genotype(first), genotype(second)]
+        }
+        Some((x, F::UnknownGenotype)) => {
+            let mut one = own;
+            one[x] = Some("Unknown/Unknown");
+            vec![genotype(one)]
+        }
+        Some((x, f))
+            if matches!(f, F::PhenotypeOnly | F::RowAnotherPhenotypeOnly) || f.implied_only() =>
+        {
+            let mut one = own;
+            one[x] = None;
+            vec![genotype(one)]
+        }
+        _ => vec![genotype(own)],
+    };
+    let alone = |g: &PairGene| {
+        let (_, drug, words) = pair_alone(g);
+        format!(
+            r#""{drug}":{{"guidelines":[{{"annotations":[{{"classification":"Strong",
+                "drugRecommendation":"{words}","phenotypes":{{"{gene}":"{}"}},
+                "genotypes":[{{"diplotypes":[{{"gene":"{gene}","label":"{}"}}]}}]}}]}}]}}"#,
+            g.phenotype,
+            g.label,
+            gene = g.gene,
+        )
+    };
+    let joint = format!(
+        r#""{drug}":{{"guidelines":[{{"annotations":[{{"classification":"Strong",{implications}
+            "drugRecommendation":"{}","phenotypes":{{{}}},"genotypes":[{}]}}]}}]}}"#,
+        pair_joint_words(&sides),
+        phenotypes.join(","),
+        genotypes.join(","),
+    );
+    let drugs = if source == CPIC_SOURCE {
+        format!(
+            r#""{CPIC_SOURCE}":{{{joint},{},{}}}"#,
+            alone(&sides[0]),
+            alone(&sides[1])
+        )
+    } else {
+        format!(
+            r#""{CPIC_SOURCE}":{{{},{}}},"{source}":{{{joint}}}"#,
+            alone(&sides[0]),
+            alone(&sides[1])
+        )
+    };
+    let report = format!(r#"{{"genes":{{{}}},"drugs":{{{drugs}}}}}"#, genes.join(","));
+    json::loads(&report).unwrap_or_else(|e| panic!("{e:?}: {report}"));
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+/// The property of [`assert_degraded_export`] for every pair of
+/// [`EXPORT_PAIRS`], each gene of it, every fault of PharmCAT's report and
+/// of the saved summary (and of step 36's table for a gene handed over),
+/// and both orders of the genes. The recommendation for the other gene
+/// alone stays in every case, and both stay when only the joint annotation
+/// is at fault.
+#[test]
+fn every_joint_pair_is_left_out_when_either_gene_is_degraded_in_either_input() {
+    use PairFault as F;
+    let mut builds = 0;
+    let mut controls_built = 0;
+    // The cases where the other gene's fact does not say why the pair is
+    // not given.
+    let mut silent: Vec<String> = Vec::new();
+    for (n, (drug, _, a, b)) in EXPORT_PAIRS.iter().enumerate() {
+        let sides = [*a, *b];
+        let joint = pair_joint_words(&sides);
+        // CPIC's rows are exported: the pair is checked as one of them,
+        // whatever source has it in the checked-in reports.
+        let export = |name: &str, fault: Option<(usize, PairFault)>, swapped: bool| {
+            pair_export(
+                &format!("pair{n}-{name}"),
+                drug,
+                CPIC_SOURCE,
+                sides,
+                fault,
+                swapped,
+            )
+        };
+        let complete = export("complete", None, false);
+        let given = pgx_guidance(&complete);
+        let mut expected = std::collections::BTreeSet::from([pair_alone(a), pair_alone(b)]);
+        for g in &sides {
+            expected.insert((g.gene.to_owned(), (*drug).to_owned(), joint.clone()));
+        }
+        assert_eq!(given, expected, "{drug}: the complete export");
+        assert_eq!(
+            pgx_guidance(&export("complete-swapped", None, true)),
+            given,
+            "{drug}: the order of the genes changes nothing"
+        );
+        for i in [0, 1] {
+            let (x, y) = (&sides[i], &sides[1 - i]);
+            // The controls: a gene the joint annotation names by phenotype
+            // alone, whose call has that phenotype in both inputs, and an
+            // outside call whose source is spelled another way, hold
+            // nothing back.
+            let controls = [F::PhenotypeOnly, F::OutsideSpaced, F::OutsideLower];
+            for control in controls
+                .iter()
+                .filter(|c| x.outside || **c == F::PhenotypeOnly)
+            {
+                for swapped in [false, true] {
+                    let name = format!("g{i}-{control:?}-{swapped}").to_lowercase();
+                    assert_eq!(
+                        pgx_guidance(&export(&name, Some((i, *control)), swapped)),
+                        given,
+                        "{drug}, {} {control:?}: a control",
+                        x.gene
+                    );
+                    controls_built += 1;
+                }
+            }
+            let faults = REPORT_FAULTS
+                .iter()
+                .chain(&SAVED_FAULTS)
+                .chain(TABLE_FAULTS.iter().filter(|_| x.outside))
+                // An outside call reads no position, so none can be unread.
+                .filter(|f| !(x.outside && **f == F::Unread));
+            for fault in faults {
+                for swapped in [false, true] {
+                    let order = if swapped { "-swapped" } else { "" };
+                    let name = format!("g{i}-{fault:?}{order}").to_lowercase();
+                    let what = format!("{drug}, {} {fault:?}{order}", x.gene);
+                    let degraded = export(&name, Some((i, *fault)), swapped);
+                    builds += 1;
+                    assert_degraded_export(&what, &complete, &degraded, &joint);
+                    let after = pgx_guidance(&degraded);
+                    assert!(
+                        after.contains(&pair_alone(y)),
+                        "{what}: the recommendation for {} alone is gone: {after:?}",
+                        y.gene
+                    );
+                    if matches!(
+                        fault,
+                        F::PartialGenotype
+                            | F::UnknownGenotype
+                            | F::UncheckableDependency
+                            | F::OmittedDependency
+                    ) {
+                        assert!(
+                            after.contains(&pair_alone(x)),
+                            "{what}: the recommendation for {} alone is gone: {after:?}",
+                            x.gene
+                        );
+                    }
+                    // The other gene's fact says why the pair is not given.
+                    let other = fact(&degraded, "pgx", y.gene);
+                    assert_eq!(other.len(), 1, "{what}: {other:?}");
+                    if !arr(other[0], "limitations").iter().any(|note| matches!(note,
+                            Value::Str(n) if n.contains(&format!("{drug} is for a combined genotype"))))
+                    {
+                        silent.push(what);
+                    }
+                }
+            }
+        }
+    }
+    // 32 faults at each gene of each pair, less the unread position of the
+    // one outside call, and the 16 states of its source and its table, in
+    // both orders.
+    assert_eq!(builds, 2 * (EXPORT_PAIRS.len() * 2 * 32 - 1 + 16));
+    // One control at each gene, and two more at the one outside call.
+    assert_eq!(controls_built, 2 * (EXPORT_PAIRS.len() * 2 + 2));
+    // An outside call the saved summary itself withdrew (its row says not
+    // called, or holds another call than the two callers agree on) takes
+    // the pair's rows with it before they are matched. The other gene's
+    // fact then has no note of the pair. Every other case has the note.
+    assert_eq!(
+        silent,
+        [
+            "amitriptyline, CYP2D6 RowNotCalled",
+            "amitriptyline, CYP2D6 RowNotCalled-swapped",
+            "amitriptyline, CYP2D6 RowAnotherDiplotype",
+            "amitriptyline, CYP2D6 RowAnotherDiplotype-swapped",
+        ]
+    );
+}
+
+/// A pair under a source the export does not take recommendations from (the
+/// FDA's warfarin row for CYP2C9 with VKORC1) is never exported.
+#[test]
+fn a_joint_recommendation_of_a_source_that_is_not_exported_is_left_out() {
+    let mut seen = 0;
+    for (n, (drug, source, a, b)) in EXPORT_PAIRS.iter().enumerate() {
+        if *source == CPIC_SOURCE {
+            continue;
+        }
+        seen += 1;
+        let sides = [*a, *b];
+        let joint = pair_joint_words(&sides);
+        for (k, fault) in [
+            None,
+            Some((0, PairFault::Unread)),
+            Some((1, PairFault::RowAbsent)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = pair_export(
+                &format!("other-source{n}-{k}"),
+                drug,
+                source,
+                sides,
+                fault,
+                false,
+            );
+            let given = pgx_guidance(&b);
+            assert!(
+                !given.iter().any(|(_, _, rec)| rec.ends_with(&joint)),
+                "{drug} {fault:?}: {given:?}"
+            );
+            if fault.is_none() {
+                // The control: the recommendations for each gene alone.
+                assert_eq!(
+                    given,
+                    std::collections::BTreeSet::from([
+                        pair_alone(&sides[0]),
+                        pair_alone(&sides[1])
+                    ]),
+                    "{drug}"
+                );
+            }
+        }
+    }
+    assert_eq!(seen, 1, "the pairs of another source than CPIC");
+}
+
+/// The export checks every saved row against PharmCAT's report as it is
+/// now. That check must never fire on a run's own data: for each checked-in
+/// PharmCAT report, the rows step 27 writes from it are the report's own
+/// result, so no fact is left out for differing from the report.
+#[test]
+fn a_runs_own_rows_are_never_left_out_for_differing_from_its_report() {
+    let cell = |c: &str| c.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut reports: Vec<PathBuf> = Vec::new();
+    for folder in ["tests/fixtures/pharmcat", "tests/parity/inputs/pgx-parse"] {
+        for entry in std::fs::read_dir(repo().join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "json") {
+                reports.push(path);
+            }
+        }
+    }
+    reports.sort();
+    let (mut swept, mut rows_seen, mut facts_seen) = (0, 0, 0);
+    for (n, report) in reports.iter().enumerate() {
+        let out =
+            std::env::temp_dir().join(format!("og-facts-{}-own-rows-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        let rc = og_pgx::main(&[
+            "cpic-report".to_owned(),
+            "--sample".to_owned(),
+            SAMPLE.to_owned(),
+            "--report".to_owned(),
+            report.to_str().unwrap().to_owned(),
+            "--outdir".to_owned(),
+            out.to_str().unwrap().to_owned(),
+        ]);
+        let table = std::fs::read_to_string(out.join(format!("{SAMPLE}_phenotypes.tsv")));
+        let _ = std::fs::remove_dir_all(&out);
+        // A file step 27 does not read as a report has no rows to check.
+        let (0, Ok(table)) = (rc, table) else {
+            continue;
+        };
+        let rows: Vec<String> = table
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let cells: Vec<&str> = line.split('\t').collect();
+                let [gene, diplotype, phenotype, status] = cells[..] else {
+                    return None;
+                };
+                Some(format!(
+                    r#"{{"gene":"{}","diplotype":"{}","phenotype":"{}","status":"{}"}}"#,
+                    cell(gene),
+                    cell(diplotype),
+                    cell(phenotype),
+                    cell(status)
+                ))
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        swept += 1;
+        rows_seen += rows.len();
+        let name = report.file_name().unwrap().to_str().unwrap().to_owned();
+        let dir = folder(
+            &format!("own-rows-{n}"),
+            &with_cpic_rows(&full_sections(), &rows.join(",")),
+        );
+        std::fs::copy(report, dir.join(format!("pharmcat/{SAMPLE}.report.json"))).unwrap();
+        let b =
+            build(SAMPLE, &dir, &panels(), &mut genome()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        facts_seen += facts(&b)
+            .iter()
+            .filter(|f| st(f, &["category"]) == "pgx")
+            .count();
+        for w in &b.warnings {
+            assert!(
+                !w.contains("PharmCAT's report gives a result of")
+                    && !w.contains("PharmCAT's report holds the gene as")
+                    && !w.contains("and the saved summary does not say so")
+                    && !w.contains("and the saved summary names others")
+                    && !w.contains("PharmCAT's report gives no result of the gene now"),
+                "{name}: {w}"
+            );
+        }
+    }
+    // The sweep read real reports and exported real facts.
+    assert!(swept >= 50, "{swept} reports");
+    assert!(rows_seen >= 160, "{rows_seen} rows");
+    assert!(facts_seen >= 100, "{facts_seen} facts");
+}
+
+/// The agreed pair that stands in for a saved row with no single call is
+/// a call: two resolved haplotypes. A saved agreement on a text of three
+/// parts, or on a pair with a no-call in the place of an allele, is no
+/// agreement on a call, also when step 36's table passes the same text on
+/// and PharmCAT's report holds it as the outside call. No fact goes out,
+/// and so none of PharmCAT's guidance. The control is a pair.
+#[test]
+fn a_saved_agreement_on_a_text_that_is_no_diplotype_is_no_fact() {
+    let agreed = |pair: &str| {
+        format!(
+            r#"{{"calls":{{"PharmCAT":"not called","pypgx":"{pair}","Cyrius":"{pair}"}},"agree":true,
+        "consensus":{{"result":"{pair}","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null}},"probable":null}}"#
+        )
+    };
+    let export = |name: &str, pair: &str| {
+        let dir = folder_with(
+            &format!("agreed-text-{name}"),
+            &full_sections(),
+            &agreed(pair),
+        );
+        cyp2d6_handed_over(&dir, pair);
+        report_call(
+            &dir,
+            "CYP2D6",
+            &[report_diplotype("CYP2D6", pair, "Poor Metabolizer")],
+        );
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let b = export("control", "*4/*5");
+    let found = fact(&b, "pgx", "CYP2D6");
+    assert_eq!(found.len(), 1, "{:?}", coverage(&b, "CYP2D6"));
+    assert_eq!(st(found[0], &["value", "diplotype"]), "*4/*5");
+    assert_eq!(st(found[0], &["confidence", "level"]), "high");
+    // Every case runs, so a failure names all the texts that gave a fact.
+    let mut exported = Vec::new();
+    for (name, pair) in [
+        ("three", "*4/*4/*4"),
+        ("na", "*4/N/A"),
+        ("na-first", "N/A/*4"),
+        ("indeterminate", "*4/Indeterminate"),
+        ("question", "*4/?"),
+        ("missing", "*4/missing"),
+        ("uncalled", "*4/uncalled"),
+        ("tandem", "*4/*36+?"),
+    ] {
+        let b = export(name, pair);
+        if !fact(&b, "pgx", "CYP2D6").is_empty() {
+            exported.push(pair);
+            continue;
+        }
+        let cover = coverage(&b, "CYP2D6")[0];
+        assert_ne!(st(cover, &["state"]), "assessed", "{name}: {cover:?}");
+    }
+    assert!(
+        exported.is_empty(),
+        "a CYP2D6 fact went out for: {exported:?}"
+    );
+}
+
+/// A CYP2D6 fact needs a resolved call in PharmCAT's report, also when
+/// the report says the call is PharmCAT's own (`MATCHER`), and also under
+/// another spelling of the gene's name. A saved row and a report that hold
+/// the same text that names no resolved pair (`indeterminate`, `.`,
+/// `*4/Indeterminate`, `*4/N/A`, `*4/*4/*4`, `*4/*?`, `4/4`) give no fact,
+/// with or without step 36's table, and an outside call of `cyp2d6` with
+/// no table that passes it on gives none either. The controls are the
+/// call `*4/*4` from each source, under the gene's name in upper case and
+/// in lower case.
+#[test]
+fn a_cyp2d6_text_that_is_no_resolved_call_is_no_fact_from_any_source() {
+    let not_called = r#"{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}"#;
+    let saved = |pair: &str| {
+        let called = full_sections().replace(
+            not_called,
+            &format!(
+                r#"{{"gene":"CYP2D6","diplotype":"{pair}","phenotype":"Poor Metabolizer","status":"non-normal"}}"#
+            ),
+        );
+        assert_ne!(called, full_sections());
+        let agreed = format!(
+            r#"{{"calls":{{"PharmCAT":"{pair}","pypgx":"{pair}","Cyrius":"{pair}"}},"agree":true,
+        "consensus":{{"result":"{pair}","passed_to_pharmcat":true,"reason":"pypgx and Cyrius agree","source":null}},"probable":null}}"#
+        );
+        (called, agreed)
+    };
+    let report = |gene: &str, source: &str, label: &str| {
+        format!(
+            r#"{{"genes":{{"{gene}":{{"callSource":"{source}","sourceDiplotypes":[{{"label":"{label}","phenotypes":["Poor Metabolizer"]}}]}}}}}}"#
+        )
+    };
+    let export = |name: &str, gene: &str, source: &str, pair: &str, table: bool| {
+        let (called, agreed) = saved(pair);
+        let dir = folder_with(&format!("d6-resolved-{name}"), &called, &agreed);
+        std::fs::write(
+            dir.join(format!("pharmcat/{SAMPLE}.report.json")),
+            report(gene, source, pair),
+        )
+        .unwrap();
+        if table {
+            step36_rows(
+                &dir,
+                &[&format!(
+                    "CYP2D6\t{pair}\tyes\tpypgx and Cyrius agree\tpypgx, Cyrius"
+                )],
+            );
+        }
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    // Every case runs, so a failure names all the cases that gave a fact.
+    let mut exported = Vec::new();
+    for (n, pair) in [
+        "indeterminate",
+        ".",
+        "*4/Indeterminate",
+        "*4/N/A",
+        "*4/*4/*4",
+        "*4/*?",
+        "*4/*Unknown",
+        "*4/*4|*5",
+        "4/4",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (source, table) in [("MATCHER", false), ("MATCHER", true), ("OUTSIDE", true)] {
+            let name = format!("text-{n}-{source}-{table}");
+            let b = export(&name, "CYP2D6", source, pair, table);
+            if !fact(&b, "pgx", "CYP2D6").is_empty() {
+                exported.push(format!("{pair} ({source}, table {table})"));
+            }
+        }
+    }
+    for (name, gene) in [
+        ("lower", "cyp2d6"),
+        ("mixed", "Cyp2D6"),
+        ("padded", " cyp2d6 "),
+    ] {
+        let b = export(&format!("spelling-{name}"), gene, "OUTSIDE", "*4/*4", false);
+        if !fact(&b, "pgx", "CYP2D6").is_empty() {
+            exported.push(format!("an outside call of {gene:?} with no table"));
+        }
+    }
+    assert!(
+        exported.is_empty(),
+        "a CYP2D6 fact went out for: {exported:#?}"
+    );
+    for (name, gene, source, table, level) in [
+        ("own", "CYP2D6", "MATCHER", false, "medium"),
+        ("own-lower", "cyp2d6", "MATCHER", false, "medium"),
+        ("own-passed", "CYP2D6", "MATCHER", true, "high"),
+        ("outside-passed", "CYP2D6", "OUTSIDE", true, "high"),
+        ("outside-lower-passed", "cyp2d6", "OUTSIDE", true, "high"),
+    ] {
+        let b = export(&format!("control-{name}"), gene, source, "*4/*4", table);
+        let d6 = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(d6.len(), 1, "{name}: {:?}", coverage(&b, "CYP2D6"));
+        assert_eq!(st(d6[0], &["confidence", "level"]), level, "{name}");
+    }
+}
+
+/// A saved HLA summary is a copy of what an earlier summary read, and an
+/// earlier version called a marker absent beside a text that is no allele
+/// name. The export reads the saved alleles again, by the one rule step
+/// 36 and the summary read an allele with, before it writes a negative:
+/// a text that is no name of the gene, a name of one field, an allele of
+/// another gene and an allele of the marker's group with an expression
+/// suffix all leave the marker out, never `present: false`. This holds
+/// for a summary with no step 36 table and no saved digest too. The
+/// control is a pair of whole names of other alleles.
+#[test]
+fn a_saved_hla_negative_is_exported_only_beside_alleles_that_rule_the_marker_out() {
+    let export = |name: &str, alleles: &str, state: &str| {
+        let sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":[{alleles}],"low_confidence":false}}],
+                "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"{state}"}}]}}
+            }}}}"#
+        );
+        let dir = folder(name, &sections);
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        fact(&b, "hla", "HLA-B")
+            .first()
+            .map(|f| st(f, &["value", "call_state"]).to_owned())
+    };
+    assert_eq!(
+        export(
+            "hla-saved-control",
+            r#""HLA-B*07:02:01","HLA-B*08:01:01""#,
+            "absent"
+        )
+        .as_deref(),
+        Some("ref")
+    );
+    assert_eq!(
+        export(
+            "hla-saved-present",
+            r#""HLA-B*57:01:01","HLA-B*08:01:01""#,
+            "present"
+        )
+        .as_deref(),
+        Some("alt")
+    );
+    let mut wrong = Vec::new();
+    for (n, text) in [
+        "HLA-B*?",
+        "HLA-B*57:xx",
+        "HLA-B*57",
+        "HLA-B*57:1",
+        "HLA-B*57:01:",
+        "HLA-B*57:01N",
+        "HLA-B*57:01:01Q",
+        "HLA-C*07:01:01",
+        "HLA-B*07:02:01,HLA-B*?",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (place, alleles) in [
+            ("first", format!(r#""{text}","HLA-B*08:01:01""#)),
+            ("last", format!(r#""HLA-B*08:01:01","{text}""#)),
+        ] {
+            let got = export(&format!("hla-saved-{n}-{place}"), &alleles, "absent");
+            if got.is_some() {
+                wrong.push(format!("{text}, {place}: {got:?}"));
+            }
+        }
+    }
+    // A saved `present` beside a text that only starts as the marker.
+    let got = export(
+        "hla-saved-present-text",
+        r#""HLA-B*57:01:xx","HLA-B*08:01:01""#,
+        "present",
+    );
+    if got.is_some() {
+        wrong.push(format!("present beside HLA-B*57:01:xx: {got:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An allele PharmCAT could not name is none in any spelling, with any
+/// space around it and after either separator of a pair. Such a call is
+/// never exported at high confidence, keeps the call state `no_call` when
+/// it is exported, and brings no recommendation under either gene.
+#[test]
+fn an_unnamed_allele_in_any_spelling_is_never_high_and_brings_no_guidance() {
+    let normal = ("*1/*1", "Normal");
+    let b = thiopurine_export_of("spelled-control", true, normal, normal);
+    let genes: Vec<String> = pgx_guidance(&b).into_iter().map(|g| g.0).collect();
+    assert_eq!(genes, ["NUDT15", "TPMT"]);
+    let mut wrong = Vec::new();
+    for (n, label) in [
+        "*1/ N/A",
+        "N/A /*1",
+        "*1|?",
+        "*1/No Result",
+        "*1/Not Called",
+        "*1 / Unknown",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (gene, tpmt, nudt15) in [
+            ("TPMT", (*label, "Normal"), normal),
+            ("NUDT15", normal, (*label, "Normal")),
+        ] {
+            let b = thiopurine_export_of(&format!("spelled-{n}-{gene}"), true, tpmt, nudt15);
+            let guidance = pgx_guidance(&b);
+            if !guidance.is_empty() {
+                wrong.push(format!("{gene} {label:?}: guidance {guidance:?}"));
+            }
+            for f in fact(&b, "pgx", gene) {
+                let level = st(f, &["confidence", "level"]);
+                let state = st(f, &["value", "call_state"]);
+                if level == "high" || state != "no_call" {
+                    wrong.push(format!("{gene} {label:?}: {level}, {state}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The export reads the report's own call of a gene, made over every
+/// possible diplotype the report lists, and never the first label alone.
+/// A second diplotype with an allele PharmCAT could not name, a second
+/// one that is no call, and allele names that speak against the label
+/// each leave the gene with no genotype: nothing at high confidence, no
+/// call state but `no_call`, and no recommendation under either gene, in
+/// either order of the list. The control is the complete pair.
+#[test]
+fn the_export_reads_every_possible_diplotype_and_the_allele_names_of_a_call() {
+    let normal = ("*1/*1", "Normal");
+    let whole =
+        r#""TPMT":{"sourceDiplotypes":[{"label":"*1/*1","phenotypes":["Normal Metabolizer"]}]}"#;
+    let export = |name: &str, diplotypes: &str, shown: &str| {
+        let row = thiopurine_annotation(
+            "Synthetic joint recommendation for TPMT normal and NUDT15 normal.",
+            normal,
+            normal,
+        );
+        let dir = thiopurine_folder(
+            name,
+            true,
+            normal,
+            normal,
+            "Normal Metabolizer",
+            &row,
+            |sections| {
+                let saved = r#"{"gene":"TPMT","diplotype":"*1/*1","#;
+                assert!(sections.contains(saved));
+                sections.replace(saved, &format!(r#"{{"gene":"TPMT","diplotype":"{shown}","#))
+            },
+        );
+        edit_report(&dir, |report| {
+            assert!(report.contains(whole));
+            report.replace(
+                whole,
+                &format!(r#""TPMT":{{"sourceDiplotypes":[{diplotypes}]}}"#),
+            )
+        });
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let dip = |label: &str| format!(r#"{{"label":"{label}","phenotypes":["Normal Metabolizer"]}}"#);
+    let b = export("candidates-control", &dip("*1/*1"), "*1/*1");
+    let genes: Vec<String> = pgx_guidance(&b).into_iter().map(|g| g.0).collect();
+    assert_eq!(genes, ["NUDT15", "TPMT"]);
+    assert_eq!(
+        st(fact(&b, "pgx", "TPMT")[0], &["confidence", "level"]),
+        "high"
+    );
+    let mut wrong = Vec::new();
+    let mut judge = |what: &str, b: &Built| {
+        let guidance = pgx_guidance(b);
+        if !guidance.is_empty() {
+            wrong.push(format!("{what}: guidance {guidance:?}"));
+        }
+        for f in fact(b, "pgx", "TPMT") {
+            let level = st(f, &["confidence", "level"]);
+            let state = st(f, &["value", "call_state"]);
+            if level == "high" || state != "no_call" {
+                wrong.push(format!("{what}: {level}, {state}"));
+            }
+        }
+    };
+    for (n, pair) in [["*1/*1", "*1/Unknown"], ["*1/*1", "Unknown/Unknown"]]
+        .iter()
+        .enumerate()
+    {
+        for (way, first, second) in [
+            ("forward", pair[0], pair[1]),
+            ("backward", pair[1], pair[0]),
+        ] {
+            let b = export(
+                &format!("candidates-{n}-{way}"),
+                &format!("{},{}", dip(first), dip(second)),
+                &format!("{first} (1 of 2 possible)"),
+            );
+            judge(&format!("{pair:?} {way}"), &b);
+        }
+    }
+    for (n, names) in [
+        ["*1", "Unknown"],
+        ["*1", "?"],
+        ["*1", "N/A"],
+        ["*3A", "*3A"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let named = format!(
+            r#"{{"label":"*1/*1","phenotypes":["Normal Metabolizer"],"allele1":{{"name":"{}"}},"allele2":{{"name":"{}"}}}}"#,
+            names[0], names[1]
+        );
+        let b = export(&format!("names-{n}"), &named, "*1/*1");
+        judge(&format!("*1/*1 over {names:?}"), &b);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A defining position whose genotype has a no-call text in the place of
+/// a base (`./.`, `.|.`, `C/.`, `N/A`, `No Result`) was not read. The
+/// normal call that rests on it is not proven, so the recommendation for
+/// the two genes together goes out under neither gene. The control is
+/// the position read as `C/C`.
+#[test]
+fn a_defining_position_with_a_no_call_genotype_holds_the_joint_recommendation() {
+    let normal = ("*1/*1", "Normal");
+    let export = |name: &str, call: &str| {
+        let row = thiopurine_annotation(
+            "Synthetic joint recommendation for TPMT normal and NUDT15 normal.",
+            normal,
+            normal,
+        );
+        let dir = thiopurine_folder(
+            name,
+            true,
+            normal,
+            normal,
+            "Normal Metabolizer",
+            &row,
+            |sections| sections,
+        );
+        edit_report(&dir, |report| {
+            let read = r#""call":"C/C""#;
+            assert!(report.contains(read));
+            report.replace(read, &format!(r#""call":"{call}""#))
+        });
+        build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+    };
+    let b = export("unread-control", "C/C");
+    let genes: Vec<String> = pgx_guidance(&b).into_iter().map(|g| g.0).collect();
+    assert_eq!(genes, ["NUDT15", "TPMT"]);
+    let mut wrong = Vec::new();
+    for (n, call) in ["./.", ".|.", "C/.", "N/A", "No Result", " ./. ", "?/?"]
+        .iter()
+        .enumerate()
+    {
+        let b = export(&format!("unread-{n}"), call);
+        let guidance = pgx_guidance(&b);
+        if !guidance.is_empty() {
+            wrong.push(format!("{call:?}: guidance {guidance:?}"));
+        }
+        for f in fact(&b, "pgx", "NUDT15") {
+            if st(f, &["confidence", "level"]) == "high" {
+                wrong.push(format!("{call:?}: NUDT15 at high"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

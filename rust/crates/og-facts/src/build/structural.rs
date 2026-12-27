@@ -613,15 +613,39 @@ fn counted_events(ctx: &mut Ctx<'_>, summary: &Value, hide: bool, out: &mut Even
                 "a CYP21A2 gene conversion",
                 "the copy count does not say which changes it carried over or on which copy",
             ),
-            Some(_) => {
-                if let Some(n) = copies.filter(|n| *n > 2) {
-                    ctx.leave_out_sv(
+            // No deletion and no conversion: the screen is clear only with
+            // a count of the usual two copies beside it. The saved summary
+            // is a copy of step 35's table, and one made before step 35
+            // refused such a result can hold fewer copies beside this
+            // finding, or none. Neither rules a deletion out.
+            Some(finding) => match copies {
+                Some(n) if n < 2 => {
+                    let why = og_summary::collect::group_c::cyp21a2_contradiction(
+                        &n.to_string(),
+                        finding,
+                    )
+                    .unwrap_or_else(|| {
+                        format!(
+                            "the saved result gives {n} CYP21A2 cop{} beside the finding {finding}, which contradict each other: run step 35 again",
+                            if n == 1 { "y" } else { "ies" }
+                        )
+                    });
+                    ctx.sv_unread(
                         "CYP21A2",
-                        &format!("a count of {n} CYP21A2 copies, where 2 are usual,"),
-                        "the count does not say where the extra copy lies or whether it works",
+                        &format!("{why}, so a deletion of CYP21A2 is not ruled out"),
                     );
                 }
-            }
+                Some(n) if n > 2 => ctx.leave_out_sv(
+                    "CYP21A2",
+                    &format!("a count of {n} CYP21A2 copies, where 2 are usual,"),
+                    "the count does not say where the extra copy lies or whether it works",
+                ),
+                Some(_) => {}
+                None => ctx.sv_unread(
+                    "CYP21A2",
+                    "the saved result of step 35 gives no count of CYP21A2 copies beside its finding, so a deletion of CYP21A2 is not ruled out: run step 35 again",
+                ),
+            },
             None => ctx.sv_unread(
                 "CYP21A2",
                 "the copies of CYP21A2 were not counted (step 35), so a deletion of CYP21A2 is not ruled out",

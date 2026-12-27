@@ -165,6 +165,222 @@ fn case3_both_agree_and_the_depth_check_passed() {
     );
 }
 
+/// What `og pgx outside-calls` writes for this pypgx summary, with Cyrius's
+/// `*1/*2` and a depth check that passed: the outside-call file and the
+/// CYP2D6 row of the consensus.
+fn cyp2d6_with_pypgx(tag: &str, pypgx: &str) -> (String, String) {
+    let tmp = Scratch::new(tag);
+    let summary = tmp.path("pypgx.tsv");
+    fs::write(&summary, pypgx).unwrap();
+    let (calls, cons) = (tmp.path("calls.tsv"), tmp.path("consensus.tsv"));
+    let args: Vec<String> = [
+        "--calls",
+        &calls,
+        "--consensus",
+        &cons,
+        "--pypgx",
+        &summary,
+        "--cyrius",
+        &fx(CYRIUS_12.1),
+        "--depth-check",
+        &fx(DEPTH_OK.1),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = outside_calls_cli(&args, &mut out, &mut err);
+    assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+    let row = fs::read_to_string(cons)
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("CYP2D6\t"))
+        .unwrap()
+        .to_owned();
+    (fs::read_to_string(calls).unwrap(), row)
+}
+
+const ONE_CALLER_ROW: &str = "CYP2D6\tindeterminate\tno\tone caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
+const AGREED_ROW: &str = "CYP2D6\t*1/*2\tyes\tpypgx and Cyrius agree; the depth check passed\tpypgx: *1/*2; Cyrius: *1/*2; depth check: ok";
+
+/// Step 32 writes one CYP2D6 row. Rows of the gene that differ are no call
+/// of pypgx, whatever their order: the row that agrees with Cyrius must not
+/// be the one compared when it comes first.
+#[test]
+fn case16_cyp2d6_rows_of_pypgx_that_differ_pass_nothing_in_either_order() {
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n";
+    let agrees = "CYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM\tcalled\n";
+    let other = "CYP2D6\t*10/*10\tIntermediate Metabolizer\tNormal\tBAM\tcalled\n";
+    let other_cnv = "CYP2D6\t*1/*2\tNormal Metabolizer\tWholeDup1\tBAM\tcalled\n";
+    for (tag, rows) in [
+        ("agrees-other", format!("{agrees}{other}")),
+        ("other-agrees", format!("{other}{agrees}")),
+        ("agrees-cnv", format!("{agrees}{other_cnv}")),
+        ("cnv-agrees", format!("{other_cnv}{agrees}")),
+    ] {
+        let (calls, row) = cyp2d6_with_pypgx(&format!("rows-{tag}"), &format!("{head}{rows}"));
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            row,
+            format!(
+                "{ONE_CALLER_ROW}\tpypgx: no call (its summary lists CYP2D6 in rows that differ); Cyrius: *1/*2; depth check: ok"
+            ),
+            "{tag}"
+        );
+    }
+    // The control: one row, and the same row twice.
+    for (tag, rows) in [
+        ("one", agrees.to_owned()),
+        ("twice", format!("{agrees}{agrees}")),
+    ] {
+        let (calls, row) = cyp2d6_with_pypgx(&format!("rows-{tag}"), &format!("{head}{rows}"));
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(row, AGREED_ROW, "{tag}");
+    }
+}
+
+/// Step 32 writes `called` beside every diplotype it called. A CYP2D6 row
+/// with a diplotype and another status, or none, is no call of pypgx, also
+/// when Cyrius gives the same diplotype.
+#[test]
+fn case17_a_cyp2d6_row_of_pypgx_without_the_status_called_passes_nothing() {
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_filter\tQuality\n";
+    let row = |status: &str| {
+        format!(
+            "{head}CYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM\t{status}\tPASS\tok (defining ALT copies verified)\n"
+        )
+    };
+    for (tag, status, said) in [
+        (
+            "failed",
+            "failed",
+            "its CYP2D6 row has the status failed, not called",
+        ),
+        (
+            "no-call",
+            "no call",
+            "its CYP2D6 row has the status no call, not called",
+        ),
+        ("blank", "", "its CYP2D6 row has a diplotype and no status"),
+        (
+            "case",
+            "CALLED",
+            "its CYP2D6 row has the status CALLED, not called",
+        ),
+    ] {
+        let (calls, got) = cyp2d6_with_pypgx(&format!("status-{tag}"), &row(status));
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            got,
+            format!("{ONE_CALLER_ROW}\tpypgx: no call ({said}); Cyrius: *1/*2; depth check: ok"),
+            "{tag}"
+        );
+    }
+    let (calls, got) = cyp2d6_with_pypgx("status-called", &row("called"));
+    assert_eq!(calls, "CYP2D6\t*1/*2\n");
+    assert_eq!(got, AGREED_ROW);
+}
+
+/// Step 32 writes one CYP2D6 row. Two rows with the same diplotype and
+/// copy number that differ in any other cell (the lowest genotype quality,
+/// the count of defining variants) are two results: no call of pypgx,
+/// whatever their order. Step 27 and the summary read the rows the same
+/// way. The control is the row alone, and the row twice.
+#[test]
+fn case18_cyp2d6_rows_of_pypgx_that_differ_in_any_cell_pass_nothing_in_either_order() {
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\n";
+    let row = |variants: &str, gq: &str| {
+        format!(
+            "CYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM\tcalled\t{variants}\t{gq}\tchr22:42127941 G>A GQ 50 AD 20,20\tPASS\tok (defining ALT copies verified)\n"
+        )
+    };
+    let whole = row("1/1 in the VCF", "50");
+    let low_gq = row("1/1 in the VCF", "10");
+    let fewer = row("0/1 in the VCF", "50");
+    for (tag, rows) in [
+        ("whole-gq", format!("{whole}{low_gq}")),
+        ("gq-whole", format!("{low_gq}{whole}")),
+        ("whole-fewer", format!("{whole}{fewer}")),
+        ("fewer-whole", format!("{fewer}{whole}")),
+    ] {
+        let (calls, row) = cyp2d6_with_pypgx(&format!("cells-{tag}"), &format!("{head}{rows}"));
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            row,
+            format!(
+                "{ONE_CALLER_ROW}\tpypgx: no call (its summary lists CYP2D6 in rows that differ); Cyrius: *1/*2; depth check: ok"
+            ),
+            "{tag}"
+        );
+    }
+    for (tag, rows) in [
+        ("one", whole.clone()),
+        ("twice", format!("{whole}{whole}")),
+        // Spaces at the end of a cell are no other value.
+        (
+            "spaced",
+            format!("{whole}{}", whole.replace("\t50\t", "\t50 \t")),
+        ),
+    ] {
+        let (calls, row) = cyp2d6_with_pypgx(&format!("cells-{tag}"), &format!("{head}{rows}"));
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(row, AGREED_ROW, "{tag}");
+    }
+}
+
+/// The status column is `Status` however the header spells it: with a
+/// space after it, or in another case. A row that says `failed` there
+/// passes nothing. A header that names the column twice cannot say which
+/// cell is the status, so the summary gives no call, in either order of
+/// the two cells. The controls are the same headers with `called`, and a
+/// table of an earlier step 32, which has no status column at all.
+#[test]
+fn case19_a_status_column_of_pypgx_that_is_spaced_or_named_twice_passes_nothing() {
+    let cells = "CYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM";
+    let table = |status_head: &str, status: &str| {
+        format!("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t{status_head}\n{cells}\t{status}\n")
+    };
+    for (tag, status_head) in [
+        ("spaced", "Status "),
+        ("led", " Status"),
+        ("upper", "STATUS"),
+    ] {
+        let (calls, got) = cyp2d6_with_pypgx(&format!("head-{tag}"), &table(status_head, "failed"));
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            got,
+            format!(
+                "{ONE_CALLER_ROW}\tpypgx: no call (its CYP2D6 row has the status failed, not called); Cyrius: *1/*2; depth check: ok"
+            ),
+            "{tag}"
+        );
+        let (calls, got) =
+            cyp2d6_with_pypgx(&format!("head-{tag}-called"), &table(status_head, "called"));
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(got, AGREED_ROW, "{tag}");
+    }
+    for (tag, status_head, status) in [
+        ("failed-called", "Status\tStatus", "failed\tcalled"),
+        ("called-failed", "Status\tStatus", "called\tfailed"),
+        ("called-twice", "Status\tStatus", "called\tcalled"),
+        ("spaced-twin", "Status\tStatus ", "failed\tcalled"),
+    ] {
+        let (calls, got) = cyp2d6_with_pypgx(&format!("twice-{tag}"), &table(status_head, status));
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            got,
+            format!(
+                "{ONE_CALLER_ROW}\tpypgx: no call (its summary names the column Status more than once); Cyrius: *1/*2; depth check: ok"
+            ),
+            "{tag}"
+        );
+    }
+    // An earlier step 32 wrote no status column: its row is read as before.
+    let legacy = format!("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\n{cells}\n");
+    let (calls, got) = cyp2d6_with_pypgx("head-legacy", &legacy);
+    assert_eq!(calls, "CYP2D6\t*1/*2\n");
+    assert_eq!(got, AGREED_ROW);
+}
+
 #[test]
 fn case4_depth_unreliable_or_not_run() {
     case(
@@ -1314,4 +1530,1704 @@ fn case14_a_bam_gene_that_failed_its_depth_check_is_indeterminate() {
 
 fn og_bam_header() -> &'static str {
     "gene\tstatus\tmessage\tdepth_all\tdepth_mapq1\tcontrol_depth_all\tcontrol_depth_mapq1"
+}
+
+/// CYP2D6 rows in the layout of pypgx's `allele-table.csv`: `*4` by one
+/// GRCh38 core variant, `*2` by two, `*41` by those two and one more, `*1`
+/// and the `*5` deletion by none.
+const CYP2D6_ALLELES: &str =
+    "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV
+CYP2D6,*1,1,Normal Function,N/A,N/A,N/A,N/A,FALSE
+CYP2D6,*2,1,Normal Function,N/A,N/A,\"22-42126611-C-G,22-42127941-G-A\",N/A,FALSE
+CYP2D6,*4,0,No Function,N/A,N/A,22-42128945-C-T,N/A,FALSE
+CYP2D6,*41,0.25,Decreased Function,N/A,N/A,\"22-42126611-C-G,22-42127803-C-T,22-42127941-G-A\",N/A,FALSE
+CYP2D6,*5,0,No Function,N/A,N/A,N/A,N/A,TRUE
+";
+
+/// Step 32's CYP2D6 row for pypgx's `genotype`, with these records in the
+/// VCF: (position, REF, ALT, GT), each PASS at GQ 50.
+fn cyp2d6_summary(
+    tmp: &Scratch,
+    genotype: &str,
+    records: &[(&str, &str, &str, &str)],
+) -> Vec<String> {
+    cyp2d6_summary_of(tmp, genotype, records, CYP2D6_ALLELES, "Normal")
+}
+
+/// [`cyp2d6_summary`] with pypgx's allele table as `alleles` and its
+/// copy-number call of the gene as `cnv`.
+fn cyp2d6_summary_of(
+    tmp: &Scratch,
+    genotype: &str,
+    records: &[(&str, &str, &str, &str)],
+    alleles: &str,
+    cnv: &str,
+) -> Vec<String> {
+    let data = tmp.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::copy(
+        fixtures().join("summary/gene-table.csv"),
+        data.join("gene-table.csv"),
+    )
+    .unwrap();
+    fs::write(data.join("allele-table.csv"), alleles).unwrap();
+    let body: String = records
+        .iter()
+        .map(|(pos, r, alt, gt)| {
+            format!("chr22\t{pos}\t.\t{r}\t{alt}\t50\tPASS\t.\tGT:GQ:AD\t{gt}:50:20,20\n")
+        })
+        .collect();
+    let text = format!(
+        "##fileformat=VCFv4.2\n\
+         ##contig=<ID=chr22,length=50818468>\n\
+         ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+         ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+         ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{body}"
+    );
+    let vcf = tmp.0.join("cyp2d6.vcf.gz");
+    write_indexed_vcf(&vcf, &text);
+    let outbase = tmp.0.join("out");
+    results_zip(
+        &outbase.join("CYP2D6/results.zip"),
+        genotype,
+        "Indeterminate",
+        cnv,
+    );
+    let out = tmp.path("cyp2d6.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: vec!["CYP2D6".to_owned()],
+        vcf_genes: Vec::new(),
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        depth_check: None,
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A `*4/*4` call with the `*4` variant on both copies is verified by the
+/// genotypes only as a plain two-copy call that one record stands behind.
+/// pypgx's own marks say when it is not one: the allele table's `SV` mark
+/// of an allele (or a table that does not say), and its copy-number call of
+/// the gene. Two records of the variant give no one ALT copy number.
+#[test]
+fn cyp2d6_is_not_verified_against_a_structural_mark_a_copy_number_change_or_two_records() {
+    type Record = (&'static str, &'static str, &'static str, &'static str);
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_DOSAGE_OK;
+    const HELD: &str = "Indeterminate (CYP2D6 variant evidence)";
+    let hom: Record = ("42128945", "C", "T", "1/1");
+    let het: Record = ("42128945", "C", "T", "0/1");
+    let marked = CYP2D6_ALLELES.replace(
+        "CYP2D6,*4,0,No Function,N/A,N/A,22-42128945-C-T,N/A,FALSE",
+        "CYP2D6,*4,0,No Function,N/A,N/A,22-42128945-C-T,N/A,TRUE",
+    );
+    assert_ne!(marked, CYP2D6_ALLELES);
+    let unmarked: String = CYP2D6_ALLELES
+        .lines()
+        .map(|line| format!("{}\n", line.rsplit_once(',').unwrap().0))
+        .collect();
+    assert!(unmarked.starts_with("Gene,") && !unmarked.contains("SV"));
+    /// A case: its name, the allele table, pypgx's copy-number call, the
+    /// records, and what the Defining_filter cell says when not verified.
+    type Case<'a> = (&'a str, &'a str, &'a str, Vec<Record>, Option<&'a str>);
+    let cases: Vec<Case> = vec![
+        ("control", CYP2D6_ALLELES, "Normal", vec![hom], None),
+        // No copy-number call shows nothing: only an explicit Normal says
+        // the gene is two plain copies.
+        (
+            "no-copy-number-call",
+            CYP2D6_ALLELES,
+            "N/A",
+            vec![hom],
+            Some("pypgx gave no copy-number call"),
+        ),
+        (
+            "copy-number-dot",
+            CYP2D6_ALLELES,
+            ".",
+            vec![hom],
+            Some("pypgx gave no copy-number call"),
+        ),
+        (
+            "copy-number-empty",
+            CYP2D6_ALLELES,
+            "",
+            vec![hom],
+            Some("pypgx gave no copy-number call"),
+        ),
+        (
+            "structural-mark",
+            &marked,
+            "Normal",
+            vec![hom],
+            Some("not a plain two-copy call"),
+        ),
+        (
+            "no-structural-column",
+            &unmarked,
+            "Normal",
+            vec![hom],
+            Some("pypgx's allele table does not say whether *4 is a structural allele"),
+        ),
+        (
+            "duplication",
+            CYP2D6_ALLELES,
+            "WholeDup1",
+            vec![hom],
+            Some("pypgx's copy-number call is WholeDup1"),
+        ),
+        (
+            "deletion",
+            CYP2D6_ALLELES,
+            "WholeDel1",
+            vec![hom],
+            Some("pypgx's copy-number call is WholeDel1"),
+        ),
+        (
+            "copy-number-not-settled",
+            CYP2D6_ALLELES,
+            "Indeterminate",
+            vec![hom],
+            Some("pypgx's copy-number call is Indeterminate"),
+        ),
+        (
+            "two-records-alike",
+            CYP2D6_ALLELES,
+            "Normal",
+            vec![hom, hom],
+            Some("is in 2 records, which give no one ALT copy number"),
+        ),
+        (
+            "two-records-differ",
+            CYP2D6_ALLELES,
+            "Normal",
+            vec![hom, het],
+            Some("is in 2 records, which give no one ALT copy number"),
+        ),
+        (
+            "two-records-differ-reversed",
+            CYP2D6_ALLELES,
+            "Normal",
+            vec![het, hom],
+            Some("is in 2 records, which give no one ALT copy number"),
+        ),
+    ];
+    for (name, alleles, cnv, records, why) in cases {
+        let tmp = Scratch::new(&format!("cyp2d6-marks-{name}"));
+        let row = cyp2d6_summary_of(&tmp, "*4/*4", &records, alleles, cnv);
+        assert_eq!(
+            (row[1].as_str(), row[5].as_str()),
+            ("*4/*4", "called"),
+            "{name}: {row:?}"
+        );
+        match why {
+            None => assert_eq!(
+                (row[2].as_str(), row[9].as_str(), row[10].as_str()),
+                ("Poor Metabolizer", "PASS", VERIFIED),
+                "{name}: {row:?}"
+            ),
+            Some(why) => {
+                assert_eq!(row[2], HELD, "{name}: {row:?}");
+                assert_ne!(row[10], VERIFIED, "{name}: {row:?}");
+                assert!(row[9].contains(why), "{name}: {row:?}");
+            }
+        }
+    }
+}
+
+/// pypgx alone is taken at its word for CYP2D6 only when the VCF shows each
+/// defining variant on as many copies as the call needs. One copy of the
+/// `*4` variant does not verify `*4/*4`. A call with a duplication, a
+/// hybrid or the deletion has copies a diploid genotype cannot count, so
+/// the genotypes verify none of them.
+#[test]
+fn cyp2d6_is_verified_only_when_the_alt_copies_fit_a_two_copy_call() {
+    /// A record: position, REF, ALT and the sample's GT.
+    type Record = (&'static str, &'static str, &'static str, &'static str);
+    /// A case: its name, pypgx's call, the records, the phenotype when
+    /// verified, and what the Defining_filter cell says when it is not.
+    type Case = (
+        &'static str,
+        &'static str,
+        Vec<Record>,
+        Option<&'static str>,
+        &'static str,
+    );
+    const VERIFIED: &str = og_steps::pgx_rules::CYP2D6_GT_DOSAGE_OK;
+    const HELD: &str = "Indeterminate (CYP2D6 variant evidence)";
+    let (c611, c803, c941, c945) = (
+        ("42126611", "C", "G"),
+        ("42127803", "C", "T"),
+        ("42127941", "G", "A"),
+        ("42128945", "C", "T"),
+    );
+    let at = |(pos, r, alt): (&'static str, &'static str, &'static str), gt: &'static str| {
+        (pos, r, alt, gt)
+    };
+    let cases: Vec<Case> = vec![
+        (
+            "hom-on-het",
+            "*4/*4",
+            vec![at(c945, "0/1")],
+            None,
+            "the call needs 2",
+        ),
+        (
+            "hom-on-hom",
+            "*4/*4",
+            vec![at(c945, "1/1")],
+            Some("Poor Metabolizer"),
+            "",
+        ),
+        (
+            "hom-second-alt",
+            "*4/*4",
+            vec![("42128945", "C", "A,T", "2/2")],
+            Some("Poor Metabolizer"),
+            "",
+        ),
+        (
+            "hom-on-two-alts",
+            "*4/*4",
+            vec![("42128945", "C", "A,T", "1/2")],
+            None,
+            "the call needs 2",
+        ),
+        (
+            "het-pair",
+            "*2/*4",
+            vec![at(c611, "0/1"), at(c941, "0/1"), at(c945, "0/1")],
+            Some("Intermediate Metabolizer"),
+            "",
+        ),
+        (
+            "het-on-hom",
+            "*2/*4",
+            vec![at(c611, "0/1"), at(c941, "0/1"), at(c945, "1/1")],
+            None,
+            "the call needs 1",
+        ),
+        (
+            "shared-variants",
+            "*2/*41",
+            vec![at(c611, "1/1"), at(c803, "0/1"), at(c941, "1/1")],
+            Some("Normal Metabolizer"),
+            "",
+        ),
+        (
+            "shared-on-het",
+            "*2/*41",
+            vec![at(c611, "0/1"), at(c803, "0/1"), at(c941, "1/1")],
+            None,
+            "the call needs 2",
+        ),
+        (
+            "same-allele-twice",
+            "*2/*2",
+            vec![at(c611, "1/1"), at(c941, "1/1")],
+            Some("Normal Metabolizer"),
+            "",
+        ),
+        (
+            "duplication",
+            "*2x2/*4",
+            vec![at(c611, "0/1"), at(c941, "0/1"), at(c945, "0/1")],
+            None,
+            "not a plain two-copy call",
+        ),
+        (
+            "deletion",
+            "*4/*5",
+            vec![at(c945, "1/1")],
+            None,
+            "not a plain two-copy call",
+        ),
+        (
+            "hybrid",
+            "*4+*2/*4",
+            vec![at(c611, "0/1"), at(c941, "0/1"), at(c945, "1/1")],
+            None,
+            "not a plain two-copy call",
+        ),
+        // The reference allele has no variant to verify: held as before.
+        (
+            "reference",
+            "*1/*4",
+            vec![at(c945, "0/1")],
+            None,
+            "CYP2D6 reference allele not verified",
+        ),
+    ];
+    for (name, genotype, records, verified, why) in cases {
+        let tmp = Scratch::new(&format!("cyp2d6-dosage-{name}"));
+        let row = cyp2d6_summary(&tmp, genotype, &records);
+        assert_eq!(
+            (row[1].as_str(), row[5].as_str()),
+            (genotype, "called"),
+            "{name}: {row:?}"
+        );
+        match verified {
+            Some(phenotype) => assert_eq!(
+                (row[2].as_str(), row[9].as_str(), row[10].as_str()),
+                (phenotype, "PASS", VERIFIED),
+                "{name}: {row:?}"
+            ),
+            None => {
+                assert_eq!(row[2], HELD, "{name}: {row:?}");
+                assert_ne!(row[10], VERIFIED, "{name}: {row:?}");
+                assert!(row[9].contains(why), "{name}: {row:?}");
+            }
+        }
+    }
+}
+
+/// A table of this step 32 whose status column has lost its name, or has a
+/// name that is not `Status`, is no table of an earlier step 32. An
+/// earlier table shows what it is: every column has a name step 32 has
+/// written, and no cell stands past the header. Any other header with no
+/// status column gives no call, whatever the cell says, so a row that
+/// `failed` is not read as a call. The controls are the three layouts
+/// earlier versions of step 32 wrote.
+#[test]
+fn case20_a_pypgx_table_with_a_damaged_status_name_is_no_earlier_layout() {
+    let cells = "CYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM";
+    let short = |status_head: &str, status: &str| {
+        format!("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t{status_head}\n{cells}\t{status}\n")
+    };
+    let whole = |status_head: &str, status: &str| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\t{status_head}\tDefining_variants\tMin_GQ\tWeakest_variant\tDefining_filter\tQuality\tCore_dosage\n\
+             {cells}\t{status}\t1/1 in the VCF\t50\tchr22:42127941 G>A GQ 50 AD 20,20\tPASS\tok (defining ALT copies verified)\t\n"
+        )
+    };
+    let no_call = format!("{ONE_CALLER_ROW}\tpypgx: no call (its summary has no Status column ");
+    for (tag, status_head) in [("blank", ""), ("misspelled", "Statu"), ("spaces", "  ")] {
+        for status in ["failed", "called"] {
+            for (layout, table) in [
+                ("short", short(status_head, status)),
+                ("whole", whole(status_head, status)),
+            ] {
+                let tag = format!("damaged-{tag}-{status}-{layout}");
+                let (calls, got) = cyp2d6_with_pypgx(&tag, &table);
+                assert_eq!(calls, "", "{tag}");
+                assert!(got.starts_with(&no_call), "{tag}: {got}");
+            }
+        }
+    }
+    // The header ends before the status cell: the row has a cell more.
+    let cut = format!("Gene\tDiplotype\tPhenotype\tCNV_call\tSource\n{cells}\tfailed\n");
+    let (calls, got) = cyp2d6_with_pypgx("damaged-cut", &cut);
+    assert_eq!(calls, "");
+    assert_eq!(
+        got,
+        format!(
+            "{ONE_CALLER_ROW}\tpypgx: no call (its summary has no Status column and a row with more cells than its header); Cyrius: *1/*2; depth check: ok"
+        )
+    );
+    assert_eq!(
+        cyp2d6_with_pypgx("damaged-misspelled-exact", &short("Statu", "failed")).1,
+        format!(
+            "{ONE_CALLER_ROW}\tpypgx: no call (its summary has no Status column and the column Statu, which step 32 never wrote); Cyrius: *1/*2; depth check: ok"
+        )
+    );
+    for (tag, table) in [
+        (
+            "first",
+            "Gene\tDiplotype\tPhenotype\tActivityScore\tSV_detected\tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\t2.0\tNo\tBAM\n",
+        ),
+        (
+            "second",
+            "Gene\tDiplotype\tPhenotype\tSV_detected\tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\tNo\tBAM\n",
+        ),
+        (
+            "third",
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM\n",
+        ),
+        ("current", &whole("Status", "called")),
+    ] {
+        let (calls, got) = cyp2d6_with_pypgx(&format!("earlier-{tag}"), table);
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(got, AGREED_ROW, "{tag}");
+    }
+}
+
+/// The depth check gives one status. A check that says `unreliable` and
+/// `ok` passes nothing, whichever comes last, and so does `ok` beside any
+/// other text. The control is `ok` alone and `ok` twice.
+#[test]
+fn case21_depth_statuses_that_differ_pass_nothing_in_either_order() {
+    let run = |tag: &str, depth: &str| {
+        let tmp = Scratch::new(tag);
+        let check = tmp.path("depth.tsv");
+        fs::write(&check, depth).unwrap();
+        let (calls, cons) = (tmp.path("calls.tsv"), tmp.path("consensus.tsv"));
+        let args: Vec<String> = [
+            "--calls",
+            &calls,
+            "--consensus",
+            &cons,
+            "--pypgx",
+            &fx(PYPGX_12.1),
+            "--cyrius",
+            &fx(CYRIUS_12.1),
+            "--depth-check",
+            &check,
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = outside_calls_cli(&args, &mut out, &mut err);
+        assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+        let row = fs::read_to_string(cons)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("CYP2D6\t"))
+            .unwrap()
+            .to_owned();
+        (fs::read_to_string(calls).unwrap(), row)
+    };
+    let ok = "status\tok\n";
+    let unreliable = "status\tunreliable\nmessage\treads are multi-mapped\n";
+    for (tag, depth) in [
+        ("unreliable-ok", format!("{unreliable}{ok}")),
+        ("ok-unreliable", format!("{ok}{unreliable}")),
+        ("ok-spaced", format!("{ok}status\tok \n")),
+        ("spaced-ok", format!("status\tok \n{ok}")),
+    ] {
+        let (calls, row) = run(&format!("depth-{tag}"), &depth);
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            row,
+            "CYP2D6\tindeterminate\tno\tthe CYP2D6 depth check gives more than one status\
+             \tpypgx: *1/*2; Cyrius: *1/*2; depth check: unreliable (the depth check gives more than one status)",
+            "{tag}"
+        );
+    }
+    for (tag, depth) in [("one", ok.to_owned()), ("twice", format!("{ok}{ok}"))] {
+        let (calls, row) = run(&format!("depth-{tag}"), &depth);
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(row, AGREED_ROW, "{tag}");
+    }
+}
+
+/// What `og pgx outside-calls` writes for this depth check, with pypgx's
+/// and Cyrius's `*1/*2`: the outside-call file and the CYP2D6 row of the
+/// consensus.
+fn cyp2d6_with_depth(tag: &str, depth: &str) -> (String, String) {
+    let tmp = Scratch::new(tag);
+    let check = tmp.path("depth.tsv");
+    fs::write(&check, depth).unwrap();
+    let (calls, cons) = (tmp.path("calls.tsv"), tmp.path("consensus.tsv"));
+    let args: Vec<String> = [
+        "--calls",
+        &calls,
+        "--consensus",
+        &cons,
+        "--pypgx",
+        &fx(PYPGX_12.1),
+        "--cyrius",
+        &fx(CYRIUS_12.1),
+        "--depth-check",
+        &check,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = outside_calls_cli(&args, &mut out, &mut err);
+    assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+    let row = fs::read_to_string(cons)
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("CYP2D6\t"))
+        .unwrap()
+        .to_owned();
+    (fs::read_to_string(calls).unwrap(), row)
+}
+
+/// A status row of the depth check that gives no status (the line ends
+/// at the key, or the value is empty) is a damaged row: the check has no
+/// status to trust, beside an `ok` row or alone, and the reason says so.
+/// The control is the `ok` row alone.
+#[test]
+fn case22_a_depth_status_row_with_no_value_passes_nothing() {
+    let ok = "status\tok\n";
+    let (calls, row) = cyp2d6_with_depth("depth-cut-control", ok);
+    assert_eq!(calls, "CYP2D6\t*1/*2\n");
+    assert_eq!(row, AGREED_ROW);
+    for (tag, depth) in [
+        ("bare-ok", format!("status\n{ok}")),
+        ("ok-bare", format!("{ok}status\n")),
+        ("bare", "status\n".to_owned()),
+        ("blank-ok", format!("status\t\n{ok}")),
+        ("ok-blank", format!("{ok}status\t\n")),
+        ("spaces-ok", format!("status\t  \n{ok}")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("depth-cut-{tag}"), &depth);
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            row,
+            "CYP2D6\tindeterminate\tno\ta status row of the CYP2D6 depth check has no value\
+             \tpypgx: *1/*2; Cyrius: *1/*2; depth check: unreliable (a status row of the depth check has no value)",
+            "{tag}"
+        );
+    }
+}
+
+/// The status key of the depth check counts without the spaces around it
+/// and in any case, so `unreliable` under `status ` is not hidden from
+/// the `ok` row beside it, in either order. The controls are a padded key
+/// with `ok`, alone and beside the plain one.
+#[test]
+fn case26_a_depth_status_under_a_padded_key_is_not_hidden() {
+    let ok = "status\tok\n";
+    for (tag, depth) in [
+        ("padded-first", format!("status \tunreliable\n{ok}")),
+        ("padded-last", format!("{ok}status \tunreliable\n")),
+        ("led-first", format!(" status\tunreliable\n{ok}")),
+        ("upper-first", format!("STATUS\tunreliable\n{ok}")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("depth-key-{tag}"), &depth);
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            row,
+            "CYP2D6\tindeterminate\tno\tthe CYP2D6 depth check gives more than one status\
+             \tpypgx: *1/*2; Cyrius: *1/*2; depth check: unreliable (the depth check gives more than one status)",
+            "{tag}"
+        );
+    }
+    let (calls, row) = cyp2d6_with_depth(
+        "depth-key-padded-alone",
+        "status \tunreliable\nmessage\treads are multi-mapped\n",
+    );
+    assert_eq!(calls, "");
+    assert_eq!(
+        row,
+        "CYP2D6\tindeterminate\tno\treads are multi-mapped\tpypgx: *1/*2; Cyrius: *1/*2; depth check: unreliable"
+    );
+    for (tag, depth) in [
+        ("padded", "status \tok\n".to_owned()),
+        ("padded-twice", format!(" Status\tok\n{ok}")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("depth-key-ok-{tag}"), &depth);
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(row, AGREED_ROW, "{tag}");
+    }
+}
+
+/// A header with no status column is an earlier layout only when no row
+/// has a filled cell past it, however far past it. The control is a row
+/// with empty cells past the header.
+#[test]
+fn case23_a_cell_far_past_the_header_is_not_an_earlier_layout() {
+    let head = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\n";
+    let cells = "CYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM";
+    for tabs in [1, 64, 65, 66, 400] {
+        let table = format!("{head}{cells}{}failed\n", "\t".repeat(tabs));
+        let (calls, got) = cyp2d6_with_pypgx(&format!("far-{tabs}"), &table);
+        assert_eq!(calls, "", "{tabs} tabs");
+        assert_eq!(
+            got,
+            format!(
+                "{ONE_CALLER_ROW}\tpypgx: no call (its summary has no Status column and a row with more cells than its header); Cyrius: *1/*2; depth check: ok"
+            ),
+            "{tabs} tabs"
+        );
+    }
+    let (calls, got) =
+        cyp2d6_with_pypgx("far-empty", &format!("{head}{cells}{}\n", "\t".repeat(70)));
+    assert_eq!(calls, "CYP2D6\t*1/*2\n");
+    assert_eq!(got, AGREED_ROW);
+}
+
+/// A header names no column twice, in any case: `ActivityScore` and
+/// `activityscore` are one column named twice, so the table is no
+/// earlier layout and gives no call. The control is the earlier layout
+/// with each name once.
+#[test]
+fn case27_a_column_named_twice_in_two_cases_is_no_earlier_layout() {
+    let once = "Gene\tDiplotype\tPhenotype\tActivityScore\tSV_detected\tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\t2.0\tNo\tBAM\n";
+    let (calls, got) = cyp2d6_with_pypgx("twice-case-control", once);
+    assert_eq!(calls, "CYP2D6\t*1/*2\n");
+    assert_eq!(got, AGREED_ROW);
+    for (tag, table, named) in [
+        (
+            "activity",
+            "Gene\tDiplotype\tPhenotype\tActivityScore\tactivityscore\tSV_detected\tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\t2.0\t0.0\tNo\tBAM\n",
+            "activityscore",
+        ),
+        (
+            "sv",
+            "Gene\tDiplotype\tPhenotype\tSV_DETECTED\tSV_detected \tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\tNo\tYes\tBAM\n",
+            "SV_detected",
+        ),
+    ] {
+        let (calls, got) = cyp2d6_with_pypgx(&format!("twice-case-{tag}"), table);
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            got,
+            format!(
+                "{ONE_CALLER_ROW}\tpypgx: no call (its summary names the column {named} more than once); Cyrius: *1/*2; depth check: ok"
+            ),
+            "{tag}"
+        );
+    }
+}
+
+/// Two rows of CYP2D6 that are the same but for the case of the gene's
+/// name, or the spaces around it, are one row: the call passes, in
+/// either order, as it does for one row in lower case. The control is
+/// rows of the two spellings whose diplotypes differ.
+#[test]
+fn case25_rows_of_cyp2d6_under_two_spellings_of_its_name_are_one_row() {
+    let current = "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n";
+    let row = |gene: &str| format!("{gene}\t*1/*2\tNormal Metabolizer\tNormal\tBAM\tcalled\n");
+    for (tag, rows) in [
+        ("lower-first", format!("{}{}", row("cyp2d6"), row("CYP2D6"))),
+        (
+            "lower-last",
+            format!("{}{}", row("CYP2D6"), row(" cyp2d6 ")),
+        ),
+        ("lower-alone", row("cyp2d6")),
+    ] {
+        let (calls, got) =
+            cyp2d6_with_pypgx(&format!("spelling-{tag}"), &format!("{current}{rows}"));
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(got, AGREED_ROW, "{tag}");
+    }
+    let differ = format!(
+        "{current}{}{}",
+        row("cyp2d6"),
+        row("CYP2D6").replace("*1/*2", "*1/*4")
+    );
+    let (calls, got) = cyp2d6_with_pypgx("spelling-differ", &differ);
+    assert_eq!(calls, "");
+    assert!(got.starts_with("CYP2D6\tindeterminate\tno\t"), "{got}");
+}
+
+/// Step 32 reads one verdict for a gene from the gene depth check. Rows
+/// of a gene that differ, and a row with no status, are no `ok`: the copy
+/// number is no call and the gene is not counted as called, whichever
+/// row comes last. The gene's name counts without the spaces around it
+/// and in any case. The controls are the `ok` row alone, twice, and under
+/// a padded name in lower case.
+#[test]
+fn case24_gene_depth_rows_that_differ_are_no_copy_number_in_either_order() {
+    let data = fx("summary");
+    let gstm1 = |tag: &str, check: &str| {
+        let tmp = Scratch::new(&format!("24-depth-{tag}"));
+        let path = tmp.path("depth_check.tsv");
+        fs::write(&path, format!("{}\n{check}", og_bam_header())).unwrap();
+        let (code, so, se, rows) =
+            summary(&tmp, &["--pypgx-data", &data, "--depth-check", &path], None);
+        assert_eq!(code, 0, "{tag}: {se}");
+        let row = rows.iter().find(|r| r[0] == "GSTM1").unwrap().clone();
+        let called = so
+            .lines()
+            .find_map(|l| l.strip_prefix("Genes called: "))
+            .unwrap_or_else(|| panic!("{tag}: {so}"))
+            .to_owned();
+        (row, called, se)
+    };
+    let ok = "GSTM1\tok\tGSTM1 depth is fit for a copy-number call\t0.10\t0.10\t30.00\t29.90\n";
+    let shallow = "GSTM1\tunreliable\tGSTM1 copy number unreliable (depth): VDR has under 10x\t3.00\t2.90\t4.00\t3.90\n";
+    let (kept, called_with, _) = gstm1("ok", ok);
+    assert_eq!(
+        (kept[1].as_str(), kept[3].as_str(), kept[5].as_str()),
+        ("*0/*0", "WholeDel2", "called")
+    );
+    let (dropped, called_without, _) = gstm1("shallow", shallow);
+    assert_eq!(dropped[5], "no call (depth check)");
+    assert_ne!(called_with, called_without);
+    for (tag, check, why) in [
+        (
+            "unreliable-ok",
+            format!("{shallow}{ok}"),
+            "the depth check gives GSTM1 more than one status",
+        ),
+        (
+            "ok-unreliable",
+            format!("{ok}{shallow}"),
+            "the depth check gives GSTM1 more than one status",
+        ),
+        (
+            "lower-unreliable-ok",
+            format!("{}{ok}", shallow.replacen("GSTM1", "gstm1", 1)),
+            "the depth check gives GSTM1 more than one status",
+        ),
+        (
+            "cut-ok",
+            format!("GSTM1\n{ok}"),
+            "a row of the depth check gives GSTM1 no status",
+        ),
+        (
+            "ok-cut",
+            format!("{ok}GSTM1\n"),
+            "a row of the depth check gives GSTM1 no status",
+        ),
+    ] {
+        let (g, called, se) = gstm1(tag, &check);
+        assert_eq!(
+            g[1..6],
+            [
+                "Indeterminate",
+                "Indeterminate (depth check)",
+                "N/A (depth check)",
+                "BAM",
+                "no call (depth check)"
+            ],
+            "{tag}: {g:?}"
+        );
+        assert_eq!(called, called_without, "{tag}");
+        assert!(se.contains(why), "{tag}: {se}");
+    }
+    for (tag, check) in [
+        ("twice", format!("{ok}{ok}")),
+        ("lower-padded", ok.replacen("GSTM1", " gstm1 ", 1)),
+    ] {
+        let (g, called, _) = gstm1(tag, &check);
+        assert_eq!(g, kept, "{tag}");
+        assert_eq!(called, called_with, "{tag}");
+    }
+}
+
+/// A key or a status of the CYP2D6 depth check in quotes is the key or
+/// the status: `"status"` is the status row, so an `unreliable` under it
+/// is not hidden from the `ok` row beside it, in either order. A key that
+/// opens a quote and does not close it is a damaged row, and the check
+/// then has no status to trust. The controls are an `ok` under the quoted
+/// key, alone and beside the plain one, and a quoted `ok`.
+#[test]
+fn case28_a_depth_status_under_a_quoted_key_is_not_hidden() {
+    let ok = "status\tok\n";
+    for (tag, depth) in [
+        ("quoted-first", format!("\"status\"\tunreliable\n{ok}")),
+        ("quoted-last", format!("{ok}\"status\"\tunreliable\n")),
+        ("padded-first", format!(" \"Status\" \tunreliable\n{ok}")),
+        ("value-first", format!("status\t\"unreliable\"\n{ok}")),
+        ("value-last", format!("{ok}status\t\"unreliable\"\n")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("depth-quote-{tag}"), &depth);
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(
+            row,
+            "CYP2D6\tindeterminate\tno\tthe CYP2D6 depth check gives more than one status\
+             \tpypgx: *1/*2; Cyrius: *1/*2; depth check: unreliable (the depth check gives more than one status)",
+            "{tag}"
+        );
+    }
+    for (tag, depth) in [
+        ("open-first", format!("\"status\tunreliable\n{ok}")),
+        ("open-last", format!("{ok}\"status\tunreliable\n")),
+        ("inner-first", format!("\"sta\"\"tus\"\tunreliable\n{ok}")),
+        ("open-value", format!("{ok}status\t\"unreliable\n")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("depth-quote-{tag}"), &depth);
+        assert_eq!(calls, "", "{tag}");
+        assert!(
+            row.starts_with("CYP2D6\tindeterminate\tno\t"),
+            "{tag}: {row}"
+        );
+    }
+    for (tag, depth) in [
+        ("quoted", "\"status\"\tok\n".to_owned()),
+        ("quoted-twice", format!("\"status\"\tok\n{ok}")),
+        ("quoted-value", format!("status\t\"ok\"\n{ok}")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("depth-quote-ok-{tag}"), &depth);
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(row, AGREED_ROW, "{tag}");
+    }
+}
+
+/// Step 32 reads the gene depth check by its header. The first line must
+/// name `gene`, `status` and `message`, each once in any case, and a cell
+/// is taken by the name of its column. A table with no header, with a
+/// column named twice, with a row cut short after the status, or with a
+/// gene in quotes whose rows differ, gives GSTM1 no copy number and does
+/// not count it as called, whichever row comes last. The controls are
+/// whole rows under the header as written, under a header in another
+/// order with the cells in that order, and with the names in quotes.
+#[test]
+fn case29_a_gene_depth_table_is_read_by_a_whole_header_and_whole_rows() {
+    let data = fx("summary");
+    let gstm1 = |tag: &str, table: &str| {
+        let tmp = Scratch::new(&format!("29-depth-{tag}"));
+        let path = tmp.path("depth_check.tsv");
+        fs::write(&path, table).unwrap();
+        let (code, so, se, rows) =
+            summary(&tmp, &["--pypgx-data", &data, "--depth-check", &path], None);
+        assert_eq!(code, 0, "{tag}: {se}");
+        let row = rows.iter().find(|r| r[0] == "GSTM1").unwrap().clone();
+        let called = so
+            .lines()
+            .find_map(|l| l.strip_prefix("Genes called: "))
+            .unwrap_or_else(|| panic!("{tag}: {so}"))
+            .to_owned();
+        (row, called)
+    };
+    let head = format!("{}\n", og_bam_header());
+    let depths = "\t0.10\t0.10\t30.00\t29.90\n";
+    let ok = format!("GSTM1\tok\tGSTM1 depth is fit for a copy-number call{depths}");
+    let shallow = format!("GSTM1\tunreliable\tGSTM1 copy number unreliable (depth){depths}");
+    let (kept, called_with) = gstm1("ok", &format!("{head}{ok}"));
+    assert_eq!(
+        (kept[1].as_str(), kept[3].as_str(), kept[5].as_str()),
+        ("*0/*0", "WholeDel2", "called")
+    );
+    let (dropped, called_without) = gstm1("shallow", &format!("{head}{shallow}"));
+    assert_eq!(dropped[5], "no call (depth check)");
+    assert_ne!(called_with, called_without);
+    let twice = head.replacen("status\t", "status\tSTATUS\t", 1);
+    let swapped = head.replacen("gene\tstatus", "status\tgene", 1);
+    // Every case runs, so a failure names all the cases that kept the call.
+    let mut kept_call = Vec::new();
+    for (tag, table) in [
+        ("no-header-unreliable-ok", format!("{shallow}{ok}")),
+        ("no-header-ok-unreliable", format!("{ok}{shallow}")),
+        ("no-header-ok-ok", format!("{ok}{ok}")),
+        (
+            "no-status-column",
+            format!("{}{ok}", head.replacen("status", "state", 1)),
+        ),
+        (
+            "no-gene-column",
+            format!("{}{ok}", head.replacen("gene", "name", 1)),
+        ),
+        (
+            "no-message-column",
+            format!("{}{ok}", head.replacen("message", "note", 1)),
+        ),
+        (
+            "status-twice",
+            format!("{twice}GSTM1\tok\tunreliable\tshallow{depths}"),
+        ),
+        (
+            "status-twice-reversed",
+            format!("{twice}GSTM1\tunreliable\tok\tfit{depths}"),
+        ),
+        (
+            "gene-twice",
+            format!(
+                "{}GSTM1\tGSTM1\tok\tfit{depths}",
+                head.replacen("gene\t", "gene\tGene \t", 1)
+            ),
+        ),
+        ("header-order-not-the-rows", format!("{swapped}{ok}")),
+        ("cut-after-status", format!("{head}GSTM1\tok\n")),
+        ("cut-after-message", format!("{head}GSTM1\tok\tfit\n")),
+        (
+            "one-cell-more",
+            format!("{head}{}\t1\n", ok.trim_end_matches('\n')),
+        ),
+        (
+            "quoted-unreliable-ok",
+            format!("{head}{}{ok}", shallow.replacen("GSTM1", "\"GSTM1\"", 1)),
+        ),
+        (
+            "ok-quoted-unreliable",
+            format!("{head}{ok}{}", shallow.replacen("GSTM1", "\"GSTM1\"", 1)),
+        ),
+        (
+            "open-quote-unreliable-ok",
+            format!("{head}{}{ok}", shallow.replacen("GSTM1", "\"GSTM1", 1)),
+        ),
+        (
+            "ok-quoted-status-unreliable",
+            format!(
+                "{head}{ok}{}",
+                shallow.replacen("unreliable", "\"unreliable\"", 1)
+            ),
+        ),
+    ] {
+        let (g, called) = gstm1(tag, &table);
+        if g[5] != "no call (depth check)" || called != called_without {
+            kept_call.push(tag);
+            continue;
+        }
+        assert_eq!(
+            g[1..5],
+            [
+                "Indeterminate",
+                "Indeterminate (depth check)",
+                "N/A (depth check)",
+                "BAM"
+            ],
+            "{tag}: {g:?}"
+        );
+    }
+    assert!(
+        kept_call.is_empty(),
+        "GSTM1 kept its call for: {kept_call:?}"
+    );
+    for (tag, table) in [
+        ("twice", format!("{head}{ok}{ok}")),
+        (
+            "header-order",
+            format!("{swapped}ok\tGSTM1\tGSTM1 depth is fit for a copy-number call{depths}"),
+        ),
+        (
+            "quoted-names",
+            format!(
+                "{}{}",
+                head.replacen("gene\tstatus", "\"Gene\"\t\" status \"", 1),
+                ok.replacen("GSTM1\tok", "\"GSTM1\"\t\"ok\"", 1)
+            ),
+        ),
+    ] {
+        let (g, called) = gstm1(tag, &table);
+        assert_eq!(g, kept, "{tag}");
+        assert_eq!(called, called_with, "{tag}");
+    }
+}
+
+/// What `og pgx outside-calls` writes when pypgx and Cyrius both give
+/// `diplotype`, with a depth check that passed: the outside-call file and
+/// the CYP2D6 row of the consensus.
+fn cyp2d6_agreeing_on(tag: &str, diplotype: &str) -> (String, String) {
+    let tmp = Scratch::new(tag);
+    let (pypgx, cyrius) = (tmp.path("pypgx.tsv"), tmp.path("cyrius.tsv"));
+    fs::write(
+        &pypgx,
+        format!(
+            "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+             CYP2D6\t{diplotype}\tPoor Metabolizer\tNormal\tBAM\tcalled\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &cyrius,
+        format!("Sample\tGenotype\tFilter\nS1\t{diplotype}\tPASS\n"),
+    )
+    .unwrap();
+    let (calls, cons) = (tmp.path("calls.tsv"), tmp.path("consensus.tsv"));
+    let args: Vec<String> = [
+        "--calls",
+        &calls,
+        "--consensus",
+        &cons,
+        "--pypgx",
+        &pypgx,
+        "--cyrius",
+        &cyrius,
+        "--depth-check",
+        &fx(DEPTH_OK.1),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = outside_calls_cli(&args, &mut out, &mut err);
+    assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+    let row = fs::read_to_string(cons)
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("CYP2D6\t"))
+        .unwrap()
+        .to_owned();
+    (fs::read_to_string(calls).unwrap(), row)
+}
+
+/// A diplotype is two haplotypes. A text with three parts (`*4/*4/*4`),
+/// or with a no-call in the place of an allele (`*4/N/A`, `*4/?`, a part
+/// of a tandem), is no call of either caller, so the two cannot agree on
+/// it and nothing is passed on. The rule is the one every reader of a
+/// diplotype uses. The controls are a pair, a tandem and a duplication.
+#[test]
+fn case30_a_text_that_is_not_two_resolved_haplotypes_is_no_call_to_agree_on() {
+    use og_steps::pgx_rules::is_call;
+    let unresolved = [
+        "*4/N/A",
+        "N/A/*4",
+        "*4/*4/*4",
+        "*4/*4/",
+        "*1/*2/*3/*4",
+        "*4/?",
+        "?/*4",
+        "*4/NA",
+        "*4/.",
+        "*4/none",
+        "*4/Unknown",
+        "*4/no_call",
+        "*4/No Call",
+        "*4/uncalled",
+        "*4/missing",
+        "*4/*36+?",
+        "*4/+*10",
+        "*4+/*10",
+        "no_call",
+        "uncalled",
+        "missing",
+        "?",
+    ];
+    let mut passed = Vec::new();
+    for (n, diplotype) in unresolved.iter().enumerate() {
+        if is_call(diplotype) {
+            passed.push(format!("{diplotype} is a call"));
+        }
+        let (calls, row) = cyp2d6_agreeing_on(&format!("30-unresolved-{n}"), diplotype);
+        if !calls.is_empty() || !row.starts_with("CYP2D6\tindeterminate\tno\t") {
+            passed.push(format!("{diplotype} was passed on: {row}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+    for (n, diplotype) in ["*4/*4", "*1/*36x2+*10", "*1x2/*4", "*68+*4/*5"]
+        .iter()
+        .enumerate()
+    {
+        assert!(is_call(diplotype), "{diplotype}");
+        let (calls, row) = cyp2d6_agreeing_on(&format!("30-control-{n}"), diplotype);
+        assert_eq!(calls, format!("CYP2D6\t{diplotype}\n"), "{diplotype}");
+        assert!(
+            row.starts_with(&format!("CYP2D6\t{diplotype}\tyes\t")),
+            "{diplotype}: {row}"
+        );
+    }
+}
+
+/// A quote at one end of a cell of the CYP2D6 depth check, or inside it,
+/// is a damaged cell, and one damaged cell leaves the check with no status
+/// to trust: `status"` beside `status` must not be a key of its own that
+/// hides its `unreliable`, in either order, and neither must a damaged
+/// value in a row that is no status row. The controls are whole quotes.
+#[test]
+fn case31_a_quote_at_one_end_of_a_depth_check_cell_hides_no_status() {
+    let ok = "status\tok\n";
+    let mut passed = Vec::new();
+    for (tag, depth) in [
+        ("close-key-first", format!("status\"\tunreliable\n{ok}")),
+        ("close-key-last", format!("{ok}status\"\tunreliable\n")),
+        (
+            "padded-open-key-first",
+            format!(" \"status\tunreliable\n{ok}"),
+        ),
+        (
+            "padded-open-key-last",
+            format!("{ok} \"status\tunreliable\n"),
+        ),
+        ("inner-key-first", format!("sta\"tus\tunreliable\n{ok}")),
+        ("inner-key-last", format!("{ok}sta\"tus\tunreliable\n")),
+        ("close-value", format!("{ok}status\tunreliable\"\n")),
+        ("padded-open-value", format!("status\t \"unreliable\n{ok}")),
+        ("other-row-open-value", format!("{ok}message\t\"shallow\n")),
+        ("other-row-close-key", format!("{ok}message\"\tshallow\n")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("31-quote-{tag}"), &depth);
+        if !calls.is_empty() || !row.starts_with("CYP2D6\tindeterminate\tno\t") {
+            passed.push(format!("{tag}: {row}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+    for (tag, depth) in [
+        ("padded-quoted-key", " \"status\" \tok\n".to_owned()),
+        ("quoted-message", format!("{ok}\"message\"\t\"fit\"\n")),
+    ] {
+        let (calls, row) = cyp2d6_with_depth(&format!("31-quote-ok-{tag}"), &depth);
+        assert_eq!(calls, "CYP2D6\t*1/*2\n", "{tag}");
+        assert_eq!(row, AGREED_ROW, "{tag}");
+    }
+}
+
+/// A cell with a quote at one end, in any row and any column of the gene
+/// depth check, and a row that names no gene, damage the whole table: such
+/// a row may be a row of any gene, so GSTM1 keeps no copy number beside
+/// it, whichever row comes last. Read as a gene of its own, ` "GSTM1` hid
+/// its `unreliable` beside the `ok` of `GSTM1`. The control is the table
+/// with whole quotes.
+#[test]
+fn case32_a_damaged_quote_in_the_gene_depth_table_keeps_no_copy_number() {
+    let data = fx("summary");
+    let gstm1 = |tag: &str, table: &str| {
+        let tmp = Scratch::new(&format!("32-depth-{tag}"));
+        let path = tmp.path("depth_check.tsv");
+        fs::write(&path, table).unwrap();
+        let (code, so, se, rows) =
+            summary(&tmp, &["--pypgx-data", &data, "--depth-check", &path], None);
+        assert_eq!(code, 0, "{tag}: {se}");
+        let row = rows.iter().find(|r| r[0] == "GSTM1").unwrap().clone();
+        let called = so
+            .lines()
+            .find_map(|l| l.strip_prefix("Genes called: "))
+            .unwrap_or_else(|| panic!("{tag}: {so}"))
+            .to_owned();
+        (row, called)
+    };
+    let head = format!("{}\n", og_bam_header());
+    let depths = "\t0.10\t0.10\t30.00\t29.90\n";
+    let ok = format!("GSTM1\tok\tGSTM1 depth is fit for a copy-number call{depths}");
+    let shallow = format!("GSTM1\tunreliable\tGSTM1 copy number unreliable (depth){depths}");
+    let (kept, called_with) = gstm1("ok", &format!("{head}{ok}"));
+    assert_eq!(
+        (kept[1].as_str(), kept[3].as_str(), kept[5].as_str()),
+        ("*0/*0", "WholeDel2", "called")
+    );
+    let (_, called_without) = gstm1("shallow", &format!("{head}{shallow}"));
+    let named = |name: &str| shallow.replacen("GSTM1", name, 1);
+    let mut kept_call = Vec::new();
+    for (tag, table) in [
+        (
+            "padded-open-first",
+            format!("{head}{}{ok}", named(" \"GSTM1")),
+        ),
+        (
+            "padded-open-last",
+            format!("{head}{ok}{}", named(" \"GSTM1")),
+        ),
+        ("close-first", format!("{head}{}{ok}", named("GSTM1\""))),
+        ("close-last", format!("{head}{ok}{}", named("GSTM1\""))),
+        ("inner-first", format!("{head}{}{ok}", named("GS\"TM1"))),
+        ("inner-last", format!("{head}{ok}{}", named("GS\"TM1"))),
+        (
+            "doubled-last",
+            format!("{head}{ok}{}", named("\"\"GSTM1\"\"")),
+        ),
+        (
+            "close-status-last",
+            format!(
+                "{head}{ok}{}",
+                shallow.replacen("unreliable", "unreliable\"", 1)
+            ),
+        ),
+        (
+            "open-message-other-gene",
+            format!("{head}{ok}GSTT1\tunreliable\t\"shallow{depths}"),
+        ),
+        ("no-gene-last", format!("{head}{ok}{}", named(""))),
+        ("no-gene-first", format!("{head}{}{ok}", named(" "))),
+        (
+            "open-header",
+            format!("{}{ok}", head.replacen("status", "\"status", 1)),
+        ),
+    ] {
+        let (g, called) = gstm1(tag, &table);
+        if g[5] != "no call (depth check)" || called != called_without {
+            kept_call.push(tag);
+        }
+    }
+    assert!(
+        kept_call.is_empty(),
+        "GSTM1 kept its call for: {kept_call:?}"
+    );
+    let (g, called) = gstm1(
+        "whole-quotes",
+        &format!(
+            "{head}{}",
+            ok.replacen("GSTM1\tok", " \"GSTM1\" \t\"ok\"", 1)
+        ),
+    );
+    assert_eq!(g, kept);
+    assert_eq!(called, called_with);
+}
+
+/// A CYP2D6 result is a diplotype of star alleles by their grammar: `*`,
+/// a number, at most two capital letters, a suballele number and a copy
+/// count, two haplotypes, tandems joined by `+`. Two callers that give the
+/// same other text (`*4/*?`, `*4/*Unknown`, `4/4`) agree on no call, and
+/// nothing of it reaches PharmCAT's input. The controls are the forms the
+/// callers and PharmCAT write.
+#[test]
+fn case33_two_callers_that_agree_on_a_text_that_is_no_star_diplotype_pass_nothing() {
+    use og_steps::pgx_rules::{is_cyp2d6_call, is_passed_call, star_allele};
+    let no_diplotype = [
+        "*4/*?",
+        "*?/*4",
+        "*4/*Unknown",
+        "*4/*unknown",
+        "*4/*4+*.",
+        "*4/*.",
+        "*4/*4|*5",
+        "*4|*5",
+        "4/4",
+        "*4/4",
+        "*4/*",
+        "*4/**4",
+        "*4/*4x",
+        "*4/*4x2x2",
+        "*4/*4.",
+        "*4/*.4",
+        "*4/*4.1.2",
+        "*4/*x2",
+        "*4/*4ABC",
+        "*4/*4a",
+        "*4/*-4",
+        "*4/* 4",
+        "*4/*4 or *5",
+        "*4/(*4)",
+        "*4/[*4]",
+        "*4/*N",
+        "*4/*4≥3",
+    ];
+    let mut passed = Vec::new();
+    for (n, diplotype) in no_diplotype.iter().enumerate() {
+        if is_cyp2d6_call(diplotype) || is_passed_call("cyp2d6", diplotype) {
+            passed.push(format!("{diplotype} is a CYP2D6 call"));
+        }
+        let (calls, row) = cyp2d6_agreeing_on(&format!("33-no-star-{n}"), diplotype);
+        if !calls.is_empty()
+            || !row.starts_with("CYP2D6\tindeterminate\tno\tno caller made a call\t")
+        {
+            passed.push(format!("{diplotype} was passed on: {row}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+    for allele in ["*?", "*", "4", "*4|*5", "*Unknown", "*.", "* 4", "*4 "] {
+        assert!(!star_allele(allele), "{allele}");
+    }
+    // The spaces around a haplotype are not read, and are not passed on.
+    assert!(is_cyp2d6_call(" *4 / *4 "));
+    let (calls, row) = cyp2d6_agreeing_on("33-spaces", "*36 + *10 / *4");
+    assert_eq!(calls, "CYP2D6\t*36+*10/*4\n", "{row}");
+    for (n, diplotype) in [
+        "*4/*4",
+        "*4A/*10B",
+        "*1.001/*4.013",
+        "*1x≥3/*4",
+        "*1x>=3/*4",
+        "*2xN/*4",
+        "*2x2/*4",
+        "*36+*10/*68+*4",
+        "*1/*36x2+*10",
+        "*139/*5",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(is_cyp2d6_call(diplotype), "{diplotype}");
+        assert!(is_passed_call("CYP2D6", diplotype), "{diplotype}");
+        let (calls, row) = cyp2d6_agreeing_on(&format!("33-star-{n}"), diplotype);
+        assert_eq!(calls, format!("CYP2D6\t{diplotype}\n"), "{diplotype}");
+        assert!(
+            row.starts_with(&format!("CYP2D6\t{diplotype}\tyes\t")),
+            "{diplotype}: {row}"
+        );
+    }
+}
+
+/// An HLA result is two allele names of two fields or more, each field a
+/// number. A text in the place of an allele in T1K's file (`HLA-A*?`,
+/// `HLA-A*Unknown`, a name of one field) is no name, so the gene is held
+/// back, with one caller and with two that agree on the text, and nothing
+/// of it reaches PharmCAT's input. The controls are names of two fields,
+/// with more fields and with an expression suffix.
+#[test]
+fn case34_an_hla_allele_that_is_no_allele_name_is_not_passed_on() {
+    use og_steps::pgx_rules::{hla_allele, is_passed_call};
+    let hla_a = |tag: &str, first: &str, second: &str, optitype: Option<[&str; 2]>| {
+        let tmp = Scratch::new(&format!("34-hla-{tag}"));
+        let (t1k, calls, cons) = (
+            tmp.path("t1k.tsv"),
+            tmp.path("calls.tsv"),
+            tmp.path("consensus.tsv"),
+        );
+        fs::write(
+            &t1k,
+            format!("HLA-A\t2\t{first}\t50.0\t60\t{second}\t50.0\t60\n"),
+        )
+        .unwrap();
+        let mut args: Vec<String> = ["--calls", &calls, "--consensus", &cons, "--hla", &t1k]
+            .map(str::to_owned)
+            .to_vec();
+        if let Some([a1, a2]) = optitype {
+            let path = tmp.path("optitype.tsv");
+            fs::write(
+                &path,
+                format!(
+                    "\tA1\tA2\tB1\tB2\tC1\tC2\tReads\tObjective\n0\t{a1}\t{a2}\tB*07:02\tB*44:02\tC*07:02\tC*05:01\t100\t90.0\n"
+                ),
+            )
+            .unwrap();
+            args.extend(["--optitype".to_owned(), path]);
+        }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = outside_calls_cli(&args, &mut out, &mut err);
+        assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+        let row = fs::read_to_string(cons)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("HLA-A\t"))
+            .unwrap()
+            .to_owned();
+        (fs::read_to_string(calls).unwrap(), row)
+    };
+    let mut passed = Vec::new();
+    for (tag, first, second, optitype) in [
+        ("mark", "HLA-A*?", "HLA-A*08:01:01", None),
+        ("mark-last", "HLA-A*08:01:01", "HLA-A*?", None),
+        (
+            "mark-two-callers",
+            "HLA-A*?",
+            "HLA-A*08:01:01",
+            Some(["A*?", "A*08:01"]),
+        ),
+        ("word", "HLA-A*Unknown", "HLA-A*08:01:01", None),
+        (
+            "word-two-callers",
+            "HLA-A*Unknown",
+            "HLA-A*08:01:01",
+            Some(["A*Unknown", "A*08:01"]),
+        ),
+        ("one-field", "HLA-A*02", "HLA-A*08:01:01", None),
+        ("letters", "HLA-A*AB:CD", "HLA-A*08:01:01", None),
+        ("bare", "HLA-A", "HLA-A*08:01:01", None),
+    ] {
+        let (calls, row) = hla_a(tag, first, second, optitype);
+        if !calls.is_empty() || !row.starts_with("HLA-A\tindeterminate\tno\t") {
+            passed.push(format!("{tag}: {row}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+    for result in [
+        "*?/*08:01",
+        "*08:01/*?",
+        "*02/*08:01",
+        "4/4",
+        "*08:01",
+        "*08:01/*08:01/*08:01",
+    ] {
+        assert!(!is_passed_call("HLA-A", result), "{result}");
+        assert!(!is_passed_call("b", result), "{result}");
+    }
+    for allele in [
+        "*?", "*02", "*2:1", "02:01", "*02:01X", "*02:01:", "*02::01", "*02:01 ",
+    ] {
+        assert!(!hla_allele(allele), "{allele}");
+    }
+    for allele in [
+        "*02:01",
+        "*57:01",
+        "*02:53N",
+        "*02:01:01:01",
+        "*15:02:01",
+        "*02:101",
+    ] {
+        assert!(hla_allele(allele), "{allele}");
+    }
+    for (tag, first, second, optitype, want) in [
+        (
+            "two-fields",
+            "HLA-A*02:01:01",
+            "HLA-A*08:01:01",
+            None,
+            "*02:01/*08:01",
+        ),
+        (
+            "two-callers",
+            "HLA-A*02:01:01",
+            "HLA-A*08:01:01",
+            Some(["A*02:01", "A*08:01"]),
+            "*02:01/*08:01",
+        ),
+        (
+            "suffix",
+            "HLA-A*02:53:01N",
+            "HLA-A*08:01:01",
+            None,
+            "*02:53/*08:01",
+        ),
+    ] {
+        let (calls, row) = hla_a(tag, first, second, optitype);
+        assert_eq!(calls, format!("HLA-A\t{want}\n"), "{tag}: {row}");
+        assert!(
+            row.starts_with(&format!("HLA-A\t{want}\tyes\t")),
+            "{tag}: {row}"
+        );
+    }
+}
+
+/// A copy count of a star allele is a whole number of 1 or more, written
+/// without a zero in front. An allele with no copy (`*4x0`) is not there,
+/// so a diplotype with one is no CYP2D6 call: two callers that agree on it
+/// pass nothing on. The controls are counts of 1 and more.
+#[test]
+fn case35_a_copy_count_of_a_star_allele_is_one_or_more() {
+    use og_steps::pgx_rules::{is_cyp2d6_call, is_passed_call, star_allele};
+    let mut passed = Vec::new();
+    for (n, diplotype) in [
+        "*4/*4x0",
+        "*4x0/*4",
+        "*4/*4x00",
+        "*4/*4x02",
+        "*4/*4x≥0",
+        "*4/*4x>=0",
+        "*1/*36x0+*10",
+    ]
+    .iter()
+    .enumerate()
+    {
+        if is_cyp2d6_call(diplotype) || is_passed_call("CYP2D6", diplotype) {
+            passed.push(format!("{diplotype} is a CYP2D6 call"));
+        }
+        let (calls, row) = cyp2d6_agreeing_on(&format!("35-zero-{n}"), diplotype);
+        if !calls.is_empty()
+            || !row.starts_with("CYP2D6\tindeterminate\tno\tno caller made a call\t")
+        {
+            passed.push(format!("{diplotype} was passed on: {row}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+    for allele in ["*4x0", "*4x00", "*4x01", "*4x≥0", "*4x>=0"] {
+        assert!(!star_allele(allele), "{allele}");
+    }
+    for allele in [
+        "*4x1", "*4x2", "*4x10", "*4x≥1", "*4x>=3", "*4xN", "*10", "*100",
+    ] {
+        assert!(star_allele(allele), "{allele}");
+    }
+}
+
+/// Step 32 asks CYP2D6's own rule before it writes `called`: a text of
+/// pypgx that is no diplotype of star alleles is `no call` in its
+/// summary, so no later reader meets it as a call. The controls are calls
+/// step 32 does write `called` for.
+#[test]
+fn case36_step_32_calls_cyp2d6_only_with_a_diplotype_of_star_alleles() {
+    let status = og_steps::pypgx_summary::SUMMARY_HEADER
+        .iter()
+        .position(|name| *name == "Status")
+        .unwrap();
+    let mut called = Vec::new();
+    for (n, genotype) in ["*4/*?", "*4/*Unknown", "*4/*4|*5", "4/4", "*4/*4x0"]
+        .iter()
+        .enumerate()
+    {
+        let tmp = Scratch::new(&format!("36-step32-{n}"));
+        let row = cyp2d6_summary(&tmp, genotype, &[]);
+        if row[status] != "no call" {
+            called.push(format!("{genotype}: {}", row[status]));
+        }
+    }
+    assert!(called.is_empty(), "{called:#?}");
+    for (n, genotype) in ["*1/*1", "*1/*5", "*1x2/*1"].iter().enumerate() {
+        let tmp = Scratch::new(&format!("36-step32-star-{n}"));
+        assert_eq!(
+            cyp2d6_summary(&tmp, genotype, &[])[status],
+            "called",
+            "{genotype}"
+        );
+    }
+}
+
+/// Every candidate of each of T1K's alleles is read whole before a tie is
+/// cut to one name or a name to two fields. A candidate that is no allele
+/// name of the row's gene leaves the gene with no result: a third field
+/// that is no number (`HLA-B*57:01:xx`), a tie with a text that is none
+/// (`HLA-B*07:01:01,HLA-B*?`, in either order), a field of one digit, an
+/// empty field, a suffix that is not at the end, and an allele of another
+/// gene. The controls are whole names, a tie of two names PharmCAT acts
+/// on neither of, and a suffix at the end of the last field.
+#[test]
+fn case37_every_hla_candidate_is_read_whole_before_one_is_cut_or_chosen() {
+    use og_steps::pgx_rules::NO_HLA_ALLELE_NAME;
+    let hla_b = |tag: &str, first: &str, second: &str, optitype: Option<[&str; 2]>| {
+        let tmp = Scratch::new(&format!("37-hla-{tag}"));
+        let (t1k, calls, cons) = (
+            tmp.path("t1k.tsv"),
+            tmp.path("calls.tsv"),
+            tmp.path("consensus.tsv"),
+        );
+        fs::write(
+            &t1k,
+            format!("HLA-B\t2\t{first}\t50.0\t60\t{second}\t50.0\t60\n"),
+        )
+        .unwrap();
+        let mut args: Vec<String> = ["--calls", &calls, "--consensus", &cons, "--hla", &t1k]
+            .map(str::to_owned)
+            .to_vec();
+        if let Some([b1, b2]) = optitype {
+            let path = tmp.path("optitype.tsv");
+            fs::write(
+                &path,
+                format!(
+                    "\tA1\tA2\tB1\tB2\tC1\tC2\tReads\tObjective\n0\tA*01:01\tA*02:01\t{b1}\t{b2}\tC*07:02\tC*05:01\t100\t90.0\n"
+                ),
+            )
+            .unwrap();
+            args.extend(["--optitype".to_owned(), path]);
+        }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = outside_calls_cli(&args, &mut out, &mut err);
+        assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+        let row = fs::read_to_string(cons)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("HLA-B\t"))
+            .unwrap()
+            .to_owned();
+        (fs::read_to_string(calls).unwrap(), row)
+    };
+    for (tag, first, second, want) in [
+        ("whole", "HLA-B*57:01:01", "HLA-B*08:01:01", "*57:01/*08:01"),
+        (
+            "tie",
+            "HLA-B*07:02:01,HLA-B*07:05:01",
+            "HLA-B*08:01:01",
+            "*07:02/*08:01",
+        ),
+        (
+            "suffix",
+            "HLA-B*07:02:01N",
+            "HLA-B*08:01:01",
+            "*07:02/*08:01",
+        ),
+    ] {
+        let (_, row) = hla_b(tag, first, second, None);
+        assert!(
+            row.starts_with(&format!("HLA-B\t{want}\tyes\t")),
+            "{tag}: {row}"
+        );
+    }
+    let mut passed = Vec::new();
+    for (tag, first, second, optitype) in [
+        ("third-field", "HLA-B*57:01:xx", "HLA-B*08:01:01", None),
+        (
+            "third-field-two-callers",
+            "HLA-B*57:01:xx",
+            "HLA-B*08:01:01",
+            Some(["B*57:01", "B*08:01"]),
+        ),
+        (
+            "tie-mark-last",
+            "HLA-B*07:01:01,HLA-B*?",
+            "HLA-B*08:01:01",
+            None,
+        ),
+        (
+            "tie-mark-first",
+            "HLA-B*?,HLA-B*07:01:01",
+            "HLA-B*08:01:01",
+            None,
+        ),
+        (
+            "tie-mark-second-allele",
+            "HLA-B*08:01:01",
+            "HLA-B*07:01:01,HLA-B*?",
+            None,
+        ),
+        ("one-digit", "HLA-B*57:1", "HLA-B*08:01:01", None),
+        ("empty-field", "HLA-B*57:01:", "HLA-B*08:01:01", None),
+        ("inner-suffix", "HLA-B*07:02N:01", "HLA-B*08:01:01", None),
+        ("other-gene", "HLA-C*07:01:01", "HLA-B*08:01:01", None),
+        (
+            "second-caller-third-field",
+            "HLA-B*07:02:01",
+            "HLA-B*08:01:01",
+            Some(["B*07:02:xx", "B*08:01"]),
+        ),
+    ] {
+        let (calls, row) = hla_b(tag, first, second, optitype);
+        if !row.starts_with("HLA-B\tindeterminate\tno\t") || calls.contains("HLA-B") {
+            passed.push(format!("{tag}: {row}"));
+        } else if optitype.is_none() && !row.contains(NO_HLA_ALLELE_NAME) {
+            passed.push(format!("{tag}: another reason: {row}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+}
+
+/// A candidate of T1K's allele field that is empty is a candidate that
+/// cannot be read: a comma at the end or at the start, two commas, and a
+/// bare `HLA-` leave the gene with no result, by the same rule as a text
+/// that is no allele name. OptiType gives one allele in a cell: a cell
+/// with several is none, and its first one must not be taken as the
+/// call. The controls are the same alleles written whole.
+#[test]
+fn case38_an_empty_hla_candidate_and_an_optitype_cell_of_several_alleles_pass_nothing() {
+    use og_steps::pgx_rules::NO_HLA_ALLELE_NAME;
+    let hla_b = |tag: &str, first: &str, second: &str, optitype: Option<[&str; 2]>| {
+        let tmp = Scratch::new(&format!("38-hla-{tag}"));
+        let (t1k, calls, cons, conc) = (
+            tmp.path("t1k.tsv"),
+            tmp.path("calls.tsv"),
+            tmp.path("consensus.tsv"),
+            tmp.path("concordance.tsv"),
+        );
+        fs::write(
+            &t1k,
+            format!("HLA-B\t2\t{first}\t50.0\t60\t{second}\t50.0\t60\n"),
+        )
+        .unwrap();
+        let mut args: Vec<String> = ["--calls", &calls, "--consensus", &cons, "--hla", &t1k]
+            .map(str::to_owned)
+            .to_vec();
+        let mut agree = String::new();
+        if let Some([b1, b2]) = optitype {
+            let path = tmp.path("optitype.tsv");
+            fs::write(
+                &path,
+                format!(
+                    "\tA1\tA2\tB1\tB2\tC1\tC2\tReads\tObjective\n0\tA*01:01\tA*02:01\t{b1}\t{b2}\tC*07:02\tC*05:01\t100\t90.0\n"
+                ),
+            )
+            .unwrap();
+            og_steps::pgx_rules::hla_concordance(&t1k, &path, &conc).unwrap();
+            agree = fs::read_to_string(&conc)
+                .unwrap()
+                .lines()
+                .find(|l| l.starts_with("HLA-B\t"))
+                .unwrap_or_default()
+                .to_owned();
+            args.extend(["--optitype".to_owned(), path]);
+        }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = outside_calls_cli(&args, &mut out, &mut err);
+        assert_eq!(code, 0, "{tag}: {}", String::from_utf8_lossy(&err));
+        let row = fs::read_to_string(cons)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("HLA-B\t"))
+            .unwrap()
+            .to_owned();
+        (fs::read_to_string(calls).unwrap(), row, agree)
+    };
+    let other = "HLA-B*08:01:01";
+    let (_, row, _) = hla_b("whole", "HLA-B*57:01:01", other, None);
+    assert!(row.starts_with("HLA-B\t*57:01/*08:01\tyes\t"), "{row}");
+    let (_, row, agree) = hla_b(
+        "whole-two-callers",
+        "HLA-B*57:01:01",
+        other,
+        Some(["B*57:01:01", "B*08:01"]),
+    );
+    assert!(row.starts_with("HLA-B\t*57:01/*08:01\tyes\t"), "{row}");
+    assert!(agree.contains("\tyes"), "{agree}");
+    let mut passed = Vec::new();
+    for (tag, first, second) in [
+        ("comma-last", "HLA-B*57:01:01,", other),
+        ("comma-first", ",HLA-B*57:01:01", other),
+        ("two-commas", "HLA-B*57:01:01,,HLA-B*57:01:02", other),
+        ("bare-prefix", "HLA-B*57:01:01,HLA-", other),
+        ("comma-last-second-allele", other, "HLA-B*57:01:01,"),
+    ] {
+        let (calls, row, _) = hla_b(tag, first, second, None);
+        if !row.starts_with("HLA-B\tindeterminate\tno\t")
+            || !row.contains(NO_HLA_ALLELE_NAME)
+            || calls.contains("HLA-B")
+        {
+            passed.push(format!("{tag}: {row}"));
+        }
+    }
+    for (tag, cells) in [
+        ("cell-of-two", ["B*57:01:01,B*15:02", "B*08:01"]),
+        ("cell-of-two-last", ["B*57:01", "B*08:01:01,B*15:02"]),
+        ("cell-comma-last", ["B*57:01,", "B*08:01"]),
+    ] {
+        let (calls, row, agree) = hla_b(tag, "HLA-B*57:01:01", other, Some(cells));
+        if !row.starts_with("HLA-B\tindeterminate\tno\t") || calls.contains("HLA-B") {
+            passed.push(format!("{tag}: {row}"));
+        }
+        if agree.contains("\tyes") {
+            passed.push(format!("{tag}: the callers agree: {agree}"));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
 }

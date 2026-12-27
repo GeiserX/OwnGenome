@@ -778,6 +778,28 @@ mod tests {
         }
     }
 
+    /// The repository's `call psv` rows leave the number of sites read to
+    /// the call: a count written into the catalog would stay the same when
+    /// some sites had too few reads.
+    #[test]
+    fn the_repository_psv_rows_leave_the_count_of_sites_read_to_the_call() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin/cn_loci.tsv");
+        let cat = Catalog::load(path).unwrap();
+        let mut rows = 0;
+        for (name, locus) in cat.loci.iter().filter(|(_, l)| !l.psv.is_empty()) {
+            rows += 1;
+            let none = locus.reading_word("none");
+            assert!(
+                none.contains("{n_sites}") && none.contains("{unread}"),
+                "{name}: {none}"
+            );
+            for word in ["two", "three", "four", "five", "six"] {
+                assert!(!none.contains(&format!("{word} sites")), "{name}: {none}");
+            }
+        }
+        assert!(rows > 0, "no call psv row in the catalog");
+    }
+
     #[test]
     fn the_repository_catalog_loads() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin/cn_loci.tsv");

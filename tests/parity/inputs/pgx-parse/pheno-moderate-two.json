@@ -1,6 +1,7 @@
 {
  "genes": {
   "CYP2D6": {
+   "callSource": "MATCHER",
    "sourceDiplotypes": [
     {
      "label": "*1/*41",

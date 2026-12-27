@@ -1,7 +1,7 @@
 //! The drug guidance PharmCAT's report matched to the sample, and the
 //! drug lists of a gene.
 
-use crate::report::{GeneCall, field, list, text, truthy_field};
+use crate::report::{GeneCall, canonical_gene, field, list, text, truthy_field};
 use crate::status::Status;
 use pycompat::json::Value;
 use pycompat::text::{lower, split, strip};
@@ -152,6 +152,12 @@ pub struct Guidance {
     /// annotation gives each one. Filtered by PharmCAT's applicable-implication
     /// rule so non-applicable genes are excluded.
     pub co_genes: Vec<CoGene>,
+    /// The annotation's complete genotypes, each the (gene, diplotype label)
+    /// pairs PharmCAT lists together, sorted by gene. `labels` and the
+    /// co-genes' labels are these merged per gene, which loses which label
+    /// goes with which: an annotation for (A, X) and (B, Y) is not one for
+    /// (A, Y).
+    pub tuples: BTreeSet<Vec<(String, String)>>,
     /// PharmCAT's caveats on the drug for this source (`messages` of the
     /// drug), as plain text; those PharmCAT ties to another gene are left out.
     pub messages: Vec<String>,
@@ -168,7 +174,7 @@ pub struct CoGene {
 
 impl Guidance {
     /// The fields that distinguish recommendations in the report.
-    fn shown(&self) -> (&str, &Source, &str, &str, &str) {
+    pub fn shown(&self) -> (&str, &Source, &str, &str, &str) {
         (
             &self.drug,
             &self.source,
@@ -257,9 +263,10 @@ fn drug_messages(rep: &Value) -> Vec<(String, String)> {
             continue;
         };
         let msg = collapse(&decode_entities(&strip_tags(&msg)));
+        // The gene under its one name, as the entries are keyed.
         let gene = field(m, "matches")
             .and_then(|x| truthy_field(x, "gene"))
-            .map(text)
+            .map(|gene| canonical_gene(&text(gene)))
             .unwrap_or_default();
         if !msg.is_empty() && !out.iter().any(|(g, t)| *g == gene && *t == msg) {
             out.push((gene, msg));
@@ -275,24 +282,44 @@ fn add_annotation(
     source: &Source,
     messages: &[(String, String)],
 ) {
-    let phen = match truthy_field(ann, "phenotypes") {
-        Some(Value::Object(p)) => Some(p),
-        _ => None,
+    // A gene is named in its one form ([`canonical_gene`]) wherever the
+    // annotation names it: in the phenotypes, in the genotypes and in the
+    // implications. The entries are keyed by that form, as the calls are,
+    // so an annotation keyed `cyp2d6` is an annotation of CYP2D6 and is
+    // held or released with CYP2D6's call.
+    let phen: Vec<(String, &Value)> = match truthy_field(ann, "phenotypes") {
+        Some(Value::Object(p)) => p.iter().map(|(k, v)| (canonical_gene(k), v)).collect(),
+        _ => Vec::new(),
     };
+    // Two spellings of one gene with phenotypes that differ say nothing
+    // that can be read for the gene: the annotation gives no entry.
+    if phen
+        .iter()
+        .any(|(gene, value)| phen.iter().any(|(g, v)| g == gene && v != value))
+    {
+        return;
+    }
     let mut labels: Vec<(String, BTreeSet<String>)> = Vec::new();
+    let mut tuples: BTreeSet<Vec<(String, String)>> = BTreeSet::new();
     for gt in list(ann, "genotypes") {
+        let mut tuple: Vec<(String, String)> = Vec::new();
         for dp in list(gt, "diplotypes") {
             let Some(gene) = truthy_field(dp, "gene") else {
                 continue;
             };
-            let gene = text(gene);
+            let gene = canonical_gene(&text(gene));
             let label = truthy_field(dp, "label").map(text).unwrap_or_default();
+            tuple.push((gene.clone(), label.clone()));
             match labels.iter_mut().find(|(g, _)| *g == gene) {
                 Some((_, set)) => {
                     set.insert(label);
                 }
                 None => labels.push((gene, BTreeSet::from([label]))),
             }
+        }
+        if !tuple.is_empty() {
+            tuple.sort();
+            tuples.insert(tuple);
         }
     }
     // Strip literal tags before decoding so comparisons stay in the text.
@@ -320,16 +347,20 @@ fn add_annotation(
         }
         _ => String::new(),
     };
-    let mut genes: Vec<&str> = phen
-        .map(|p| p.keys().map(String::as_str).collect())
-        .unwrap_or_default();
-    for (g, _) in &labels {
+    let mut genes: Vec<&str> = Vec::new();
+    for g in phen
+        .iter()
+        .map(|(g, _)| g)
+        .chain(labels.iter().map(|(g, _)| g))
+    {
         if !genes.contains(&g.as_str()) {
             genes.push(g);
         }
     }
     let phenotype_of = |gene: &str| {
-        phen.and_then(|p| p.get(gene))
+        phen.iter()
+            .find(|(g, _)| g == gene)
+            .map(|(_, v)| *v)
             .filter(|v| pycompat::value::truthy(v))
             .map(text)
             .unwrap_or_default()
@@ -341,11 +372,27 @@ fn add_annotation(
             .map(|(_, s)| s.clone())
             .unwrap_or_default()
     };
-    let mut dependencies: BTreeSet<String> = genes.iter().map(|g| (*g).to_owned()).collect();
+    // A gene the annotation names only in its implications. The
+    // recommendation rests on that gene's result too, with no genotype and
+    // no phenotype to check it against, so it is a dependency of the other
+    // genes' entries (and holds them: `unresolved_co_genes_held`). It gets
+    // no entry of its own, which would match any call of it.
+    let implied: Vec<String> = implication_genes(ann)
+        .into_iter()
+        .filter(|g| !genes.contains(&g.as_str()))
+        .collect();
+    let mut dependencies: BTreeSet<String> = genes
+        .iter()
+        .map(|g| (*g).to_owned())
+        .chain(implied.iter().cloned())
+        .collect();
     // PharmCAT can list an undetermined diplotype for a gene that has no
     // implication for this recommendation (HLA-A in some carbamazepine rows).
+    // A gene the annotation gives a phenotype stays a dependency: the
+    // recommendation is then for that phenotype, whatever the genotype says.
     for (gene, diplotypes) in &labels {
         if diplotypes.iter().all(|label| undetermined_diplotype(label))
+            && unknown(&phenotype_of(gene))
             && !has_implication(ann, gene)
         {
             dependencies.remove(gene);
@@ -362,9 +409,11 @@ fn add_annotation(
     for gene in &genes {
         let co_genes = genes
             .iter()
-            .filter(|other| *other != gene && dependencies.contains(**other))
+            .copied()
+            .chain(implied.iter().map(String::as_str))
+            .filter(|other| other != gene && dependencies.contains(*other))
             .map(|other| CoGene {
-                gene: (*other).to_owned(),
+                gene: other.to_owned(),
                 labels: labels_of(other),
                 phenotype: phenotype_of(other),
             })
@@ -378,6 +427,7 @@ fn add_annotation(
             labels: labels_of(gene),
             phenotype: phenotype_of(gene),
             co_genes,
+            tuples: tuples.clone(),
             messages: messages
                 .iter()
                 .filter(|(g, _)| g.is_empty() || g == gene)
@@ -391,15 +441,57 @@ fn add_annotation(
     }
 }
 
+/// A label that names a diplotype PharmCAT did not determine: every
+/// allele of it names none, by the report reader's one rule
+/// ([`crate::report::unnamed_label`]). A label of nothing is no label.
 fn undetermined_diplotype(label: &str) -> bool {
-    let label = label.trim();
-    label.eq_ignore_ascii_case("n/a")
-        || label.split('/').all(|allele| {
-            matches!(
-                lower(allele.trim()).as_str(),
-                "unknown" | "undetermined" | "indeterminate" | "no result" | "?"
-            )
-        })
+    !label.trim().is_empty() && crate::report::unnamed_label(label)
+}
+
+/// The genes an annotation's implications name with a real implication
+/// (`"CYP2D6: Reduced metabolism"`), in their order. A name is a gene
+/// symbol: capital letters, digits, `-` and `/`, starting with a letter,
+/// and then words of letters only (`CYP2C cluster`). An implication with
+/// other text before its colon names no gene.
+///
+/// The symbol is looked for in the name as PharmCAT writes a gene, in
+/// capitals, when the name is a gene in another case: a gene this reader
+/// has a drug list for or that step 36 passes on (`cyp2d6`, `Hla-B`), or
+/// a one-word name with a digit in it (`cyp3a4`). Read by its case alone,
+/// `cyp2d6: ...` named no gene, and a recommendation that rests on a
+/// withdrawn CYP2D6 was given under its other gene. A word of ordinary
+/// text before the colon (`Note`, `Other considerations`) is no gene in
+/// either case.
+fn implication_genes(ann: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in list(ann, "implications") {
+        let Value::Str(item) = item else { continue };
+        let Some((name, _)) = item.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        let canonical = canonical_gene(name);
+        let known = STATIC_DRUGS.iter().any(|(gene, _)| *gene == canonical)
+            || crate::report::STEP36_GENES.contains(&canonical.as_str())
+            || canonical == "CYP2C cluster"
+            || (!name.contains(' ') && name.bytes().any(|b| b.is_ascii_digit()));
+        // The spelling the symbol is looked for in: PharmCAT's own for a
+        // gene in another case, else the name as written.
+        let written = if known { canonical.as_str() } else { name };
+        let mut words = written.split(' ');
+        let symbol = words.next().is_some_and(|first| {
+            first.starts_with(|c: char| c.is_ascii_uppercase())
+                && first
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '-' | '/'))
+        }) && words
+            .all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()));
+        let name = canonical;
+        if symbol && has_implication(ann, &name) && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
 }
 
 fn has_implication(ann: &Value, gene: &str) -> bool {
@@ -409,7 +501,7 @@ fn has_implication(ann: &Value, gene: &str) -> bool {
         };
         item.split_once(':').is_some_and(|(name, implication)| {
             let implication = implication.trim();
-            name.trim() == gene
+            canonical_gene(name) == canonical_gene(gene)
                 && !implication.is_empty()
                 && !implication.eq_ignore_ascii_case("n/a")
         })
@@ -432,18 +524,7 @@ pub fn withdraw_dependent(guidance: &mut GuidanceMap, withdrawn: &BTreeSet<Strin
 /// A label or phenotype PharmCAT gives a gene it has no result for, such
 /// as `Unknown/Unknown`: the recommendation then assumes nothing about it.
 fn unknown(value: &str) -> bool {
-    let value = lower(strip(value, None));
-    value.is_empty()
-        || matches!(
-            value.as_str(),
-            "no result" | "n/a" | "indeterminate" | "undetermined" | "?"
-        )
-        || value.split('/').all(|part| {
-            matches!(
-                part.trim(),
-                "unknown" | "undetermined" | "indeterminate" | "no result" | "?"
-            )
-        })
+    crate::report::unnamed_label(value)
 }
 
 /// Why a recommendation does not hold for this sample: each applicable
@@ -452,8 +533,10 @@ fn unknown(value: &str) -> bool {
 /// is for a TPMT and a NUDT15 genotype together, so it must not stand under
 /// TPMT while NUDT15 is incomplete, unresolved, not called or another
 /// genotype. An empty list means every applicable co-gene matches.
-/// `held` names the applicable co-genes whose outside call the current step
-/// 36 table or saved summary does not verify, and why.
+/// `held` names the genes whose result something outside this report does
+/// not stand behind (the current step 36 table for an outside call, the
+/// saved summary's own row for the gene), each with why, worded to follow
+/// the gene's name: `whose outside call ...`, `which the saved summary ...`.
 pub fn unresolved_co_genes_held(
     entry: &Guidance,
     calls: &[GeneCall],
@@ -468,7 +551,7 @@ pub fn unresolved_co_genes_held(
     for co in &entry.co_genes {
         let gene = &co.gene;
         if let Some(why) = held.get(gene) {
-            out.push(format!("{gene}, whose outside call {why}"));
+            out.push(format!("{gene}, {why}"));
             continue;
         }
         let Some(call) = calls.iter().find(|c| c.gene == *gene) else {
@@ -489,6 +572,11 @@ pub fn unresolved_co_genes_held(
             }
             Status::Ambiguous => Some(format!(
                 "{gene}, which has more than one possible result here"
+            )),
+            // One allele has no name, so the genotype is not known: a row
+            // that names the same text (`*1/Unknown`) is for no genotype.
+            _ if call.partial() => Some(format!(
+                "{gene}, of which PharmCAT could not call one allele here"
             )),
             // Not only Status::Incomplete: a call that already names a changed
             // function is NonNormal, and an unread position can still hide a
@@ -516,7 +604,12 @@ pub fn unresolved_co_genes_held(
             }),
             // The row names a genotype, and the call gives none to compare.
             _ if !labels.is_empty() => Some(format!("{gene}, which has no genotype here")),
-            _ => None,
+            // The recommendation depends on the gene (it has an implication
+            // for it) and gives no genotype and no known phenotype of it:
+            // nothing shows that this sample's call is the one it is for.
+            _ => Some(format!(
+                "{gene}, for which this recommendation names no genotype and no phenotype to check the call against"
+            )),
         };
         out.extend(reason);
     }
@@ -528,6 +621,11 @@ pub fn unresolved_co_genes_held(
 pub struct MatchedGuidance<'a> {
     pub common: Vec<&'a Guidance>,
     pub varying: Vec<&'a Guidance>,
+    /// The gene the guidance was matched for, with its possible diplotypes
+    /// and the positions of its own call that were not read.
+    gene: String,
+    labels: Vec<String>,
+    unread: Vec<String>,
 }
 
 /// For each drug and source, prefer entries naming the diplotype.
@@ -557,17 +655,30 @@ fn matching_label<'a>(call: &GeneCall, label: &str, entries: &'a [Guidance]) -> 
 }
 
 /// Recommendations must apply to every diplotype the report could have called.
+///
+/// A call with an allele PharmCAT could not name ([`GeneCall::partial`])
+/// matches nothing: its genotype is not known, so a row for the same text
+/// or for the phenotype beside it is not the sample's.
 pub fn matching<'a>(call: &GeneCall, entries: &'a [Guidance]) -> MatchedGuidance<'a> {
+    let entries = if call.partial() { &[][..] } else { entries };
     let mut matches = call
         .labels
         .iter()
         .map(|label| matching_label(call, label, entries));
     let first = matches.next().unwrap_or_default();
+    let matched = |common, varying| MatchedGuidance {
+        common,
+        varying,
+        gene: call.gene.clone(),
+        labels: call.labels.clone(),
+        unread: if call.incomplete() {
+            call.unread.clone()
+        } else {
+            Vec::new()
+        },
+    };
     if call.labels.len() <= 1 {
-        return MatchedGuidance {
-            common: first,
-            varying: Vec::new(),
-        };
+        return matched(first, Vec::new());
     }
 
     let mut shared: BTreeSet<_> = first.into_iter().map(Guidance::shown).collect();
@@ -581,7 +692,7 @@ pub fn matching<'a>(call: &GeneCall, entries: &'a [Guidance]) -> MatchedGuidance
         .iter()
         .filter(|entry| applicable.contains(&entry.shown()))
         .partition(|entry| shared.contains(&entry.shown()));
-    MatchedGuidance { common, varying }
+    matched(common, varying)
 }
 
 /// `re.sub(r"<[^>]+>", " ", s)`: each HTML tag becomes a space.
@@ -667,10 +778,13 @@ pub fn gene_drugs(
 }
 
 impl<'a> MatchedGuidance<'a> {
-    /// The common rows, each text once, with what holds it back
-    /// ([`unresolved_co_genes_held`]; empty when it applies). Rows that read
-    /// the same can depend on different co-gene genotypes: the first that
-    /// applies stands for them, and the first of all only when none does.
+    /// The common rows, each text once, with what holds it back (empty when
+    /// it applies). Rows that read the same can depend on different co-gene
+    /// genotypes: for each combination of the possible diplotypes of the
+    /// gene and of its co-genes, the first row for it that applies stands
+    /// for them. The text is given only when every combination has such a
+    /// row; otherwise the first row that does not apply is returned with
+    /// its reasons.
     pub fn common_rows(
         &self,
         calls: &[GeneCall],
@@ -678,20 +792,193 @@ impl<'a> MatchedGuidance<'a> {
     ) -> Vec<(&'a Guidance, Vec<String>)> {
         let mut rows: Vec<(&'a Guidance, Vec<String>)> = Vec::new();
         for &entry in &self.common {
-            let same = rows
-                .iter_mut()
-                .find(|(row, _)| row.shown() == entry.shown());
-            if same.as_ref().is_some_and(|(_, why)| why.is_empty()) {
+            if rows.iter().any(|(row, _)| row.shown() == entry.shown()) {
                 continue;
             }
-            let why = unresolved_co_genes_held(entry, calls, held);
-            match same {
-                Some(row) if why.is_empty() => *row = (entry, why),
-                Some(_) => {}
-                None => rows.push((entry, why)),
-            }
+            let same: Vec<&'a Guidance> = self
+                .common
+                .iter()
+                .copied()
+                .filter(|e| e.shown() == entry.shown())
+                .collect();
+            rows.push(self.resolve(&same, calls, held));
         }
         rows
+    }
+
+    /// One row for the rows that read the same ([`Self::common_rows`]).
+    fn resolve(
+        &self,
+        same: &[&'a Guidance],
+        calls: &[GeneCall],
+        held: &HashMap<String, String>,
+    ) -> (&'a Guidance, Vec<String>) {
+        let labels: Vec<Option<&str>> = if self.labels.is_empty() {
+            vec![None]
+        } else {
+            self.labels.iter().map(|l| Some(l.as_str())).collect()
+        };
+        // A co-gene with several possible diplotypes of one phenotype is
+        // taken one diplotype at a time, so that the rows are checked
+        // against each combination the sample may have. (Different
+        // phenotypes make the co-gene ambiguous, which holds every row.)
+        let mut several: Vec<&GeneCall> = Vec::new();
+        for co in same.iter().flat_map(|e| &e.co_genes) {
+            if let Some(call) = calls.iter().find(|c| c.gene == co.gene)
+                && call.labels.len() > 1
+                && !call.ambiguous()
+                && !several.iter().any(|c| c.gene == call.gene)
+            {
+                several.push(call);
+            }
+        }
+        let mut narrowed: Vec<Vec<GeneCall>> = vec![Vec::new()];
+        for call in several {
+            narrowed = narrowed
+                .iter()
+                .flat_map(|done| {
+                    call.labels.iter().map(move |label| {
+                        let mut next = done.clone();
+                        next.push(GeneCall {
+                            labels: vec![label.clone()],
+                            ..call.clone()
+                        });
+                        next
+                    })
+                })
+                .collect();
+        }
+        let mut shown = None;
+        for label in labels {
+            for co_calls in &narrowed {
+                // The narrowed calls come first: a gene is looked up by name.
+                let all: Vec<GeneCall>;
+                let calls = if co_calls.is_empty() {
+                    calls
+                } else {
+                    all = co_calls.iter().chain(calls).cloned().collect();
+                    &all
+                };
+                let mut first_held = None;
+                let mut applies = None;
+                for &entry in same
+                    .iter()
+                    .filter(|e| label.is_none_or(|l| e.labels.is_empty() || e.labels.contains(l)))
+                {
+                    let why = self.unresolved(entry, label, calls, held);
+                    if why.is_empty() {
+                        applies = Some(entry);
+                        break;
+                    }
+                    first_held.get_or_insert((entry, why));
+                }
+                match (applies, first_held) {
+                    (Some(entry), _) => {
+                        shown.get_or_insert(entry);
+                    }
+                    (None, Some(row)) => return row,
+                    (None, None) => {}
+                }
+            }
+        }
+        (shown.unwrap_or(same[0]), Vec::new())
+    }
+
+    /// Why `entry` does not hold for the gene's possible diplotype `label`:
+    /// the gene's own call when a recommendation for a combined genotype
+    /// rests on it and one of its positions was not read, each co-gene
+    /// whose call does not establish its part ([`unresolved_co_genes_held`]),
+    /// and then a combination of genotypes the annotation does not list.
+    ///
+    /// A recommendation for the gene alone is not held by an unread
+    /// position here: a call that already names a changed function keeps
+    /// its drug list ([`GeneCall::incomplete`]). A recommendation for two
+    /// genes together is for one exact pair, so it is held under both genes
+    /// while either call is incomplete.
+    fn unresolved(
+        &self,
+        entry: &Guidance,
+        label: Option<&str>,
+        calls: &[GeneCall],
+        held: &HashMap<String, String>,
+    ) -> Vec<String> {
+        let mut why = Vec::new();
+        let combined = !entry.rec.is_empty() && !entry.co_genes.is_empty();
+        if combined && let Some(held) = held.get(&self.gene) {
+            why.push(format!("{}'s own result, {held}", self.gene));
+        } else if combined && !self.unread.is_empty() {
+            why.push(format!(
+                "{}'s own call, which is incomplete here (positions not read: {})",
+                self.gene,
+                self.unread.join(", ")
+            ));
+        }
+        why.extend(unresolved_co_genes_held(entry, calls, held));
+        if why.is_empty() && combined {
+            why.extend(self.unlisted_combination(entry, label, calls));
+        }
+        why
+    }
+
+    /// A combination of the gene's diplotype `label` with the co-genes'
+    /// possible diplotypes that none of the annotation's genotypes lists.
+    /// One genotype must name every gene of the combination with that
+    /// diplotype: a genotype that leaves out a gene another genotype of the
+    /// annotation names, or names it with no result, is for fewer genes and
+    /// does not stand for the pair. (A gene the recommendation does not
+    /// depend on is not a co-gene, so it is not in the combination. A gene
+    /// no genotype of the annotation names has only the annotation's
+    /// phenotype to go by, which [`unresolved_co_genes_held`] has compared
+    /// with the call before this runs.)
+    fn unlisted_combination(
+        &self,
+        entry: &Guidance,
+        label: Option<&str>,
+        calls: &[GeneCall],
+    ) -> Option<String> {
+        if entry.tuples.is_empty() {
+            return None;
+        }
+        let own: Vec<(&str, &str)> = label.map(|l| (self.gene.as_str(), l)).into_iter().collect();
+        let mut combinations = vec![own];
+        for co in &entry.co_genes {
+            let Some(call) = calls.iter().find(|c| c.gene == co.gene) else {
+                continue;
+            };
+            if call.labels.is_empty() {
+                continue;
+            }
+            combinations = combinations
+                .iter()
+                .flat_map(|combination| {
+                    call.labels.iter().map(|l| {
+                        let mut next = combination.clone();
+                        next.push((co.gene.as_str(), l.as_str()));
+                        next
+                    })
+                })
+                .collect();
+        }
+        let named: BTreeSet<&str> = entry
+            .tuples
+            .iter()
+            .flatten()
+            .map(|(gene, _)| gene.as_str())
+            .collect();
+        let listed = |combination: &[(&str, &str)]| {
+            entry.tuples.iter().any(|tuple| {
+                combination
+                    .iter()
+                    .filter(|(gene, _)| named.contains(gene))
+                    .all(|(gene, label)| tuple.iter().any(|(g, l)| g == gene && l == label))
+            })
+        };
+        let unlisted = combinations.iter().find(|c| !listed(c))?;
+        let pairs: Vec<String> = unlisted.iter().map(|(g, l)| format!("{g} {l}")).collect();
+        Some(format!(
+            "{}, a combination of genotypes this recommendation does not list",
+            pairs.join(" with ")
+        ))
     }
 
     /// An unscoped row must also be checked against recommendations that
@@ -749,6 +1036,14 @@ pub fn drug_lines(
     related: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let gene = &call.gene;
+    // The genotype of a call with an allele PharmCAT could not name is not
+    // known: no recommendation and no drug list is given as the sample's.
+    if call.partial() {
+        return vec![format!(
+            "    Drug guidance: not given here. {} of {gene}, so no recommendation for a genotype is this sample's. See the PharmCAT HTML report.",
+            crate::report::ONE_ALLELE_UNNAMED
+        )];
+    }
     let all = guidance.get(gene).map_or(&[][..], Vec::as_slice);
     let matched = matching(call, all);
     if !matched.common.is_empty() || !matched.varying.is_empty() {
@@ -889,8 +1184,13 @@ pub const INDETERMINATE_NOTE: &str =
 /// annotation that says Indeterminate, No Result or n/a disagrees; one with
 /// no phenotype for the gene says nothing. Several possible diplotypes must
 /// also get the same guidance before this fallback infers their phenotype.
+/// A partial call has no genotype to infer a phenotype for.
 pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<String> {
-    if !call.called || call.ambiguous() || lower(strip(&call.phenotype, None)) != "indeterminate" {
+    if !call.called
+        || call.partial()
+        || call.ambiguous()
+        || lower(strip(&call.phenotype, None)) != "indeterminate"
+    {
         return None;
     }
     let entries = guidance.get(&call.gene).map_or(&[][..], Vec::as_slice);
@@ -934,12 +1234,145 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_partial_call_cannot_inherit_a_phenotype_from_drug_annotations() {
+        let report = pycompat::json::loads(
+            r#"{"drugs":{"CPIC Guideline Annotation":{"clopidogrel":{"guidelines":[{"annotations":[{
+                "classification":"Strong","drugRecommendation":"Synthetic recommendation.",
+                "phenotypes":{"CYP2C19":"Intermediate Metabolizer"},
+                "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*2/Unknown"}]}]
+            }]}]}}}}"#,
+        )
+        .unwrap();
+        let guidance = drug_guidance(&report);
+        let call = |pair: &str| {
+            GeneCall::single("CYP2C19".into(), pair.into(), "Indeterminate".into(), true)
+        };
+        assert_eq!(
+            drug_level_phenotype(&call("*2/*38"), &guidance).as_deref(),
+            Some("Intermediate Metabolizer")
+        );
+        let partial = call("*2/Unknown");
+        assert!(partial.partial());
+        assert_eq!(drug_level_phenotype(&partial, &guidance), None);
+    }
+
+    #[test]
     fn the_hla_a_fallback_names_carbamazepine_only() {
         // CPIC 2017: HLA-A*31:01 guides carbamazepine; its oxcarbazepine
         // recommendation rests on HLA-B*15:02, and evidence for HLA-A*31:01
         // with oxcarbazepine is insufficient.
         assert_eq!(static_drugs("HLA-A"), Some("carbamazepine"));
         assert!(static_drugs("HLA-B").is_some_and(|d| d.split(',').any(|x| x == "oxcarbazepine")));
+    }
+
+    #[test]
+    fn an_implication_names_its_gene_only_with_a_gene_symbol_and_a_real_implication() {
+        let ann = |implications: &str| {
+            pycompat::json::loads(&format!(r#"{{"implications": {implications}}}"#)).unwrap()
+        };
+        let genes = |implications: &str| implication_genes(&ann(implications));
+        assert_eq!(
+            genes(
+                r#"["CYP2D6: impaired", " HLA-B : positive", "CYP2D6: again",
+                    "MT-RNR1: x", "IFNL3/4: x", "CYP2C cluster: x"]"#
+            ),
+            ["CYP2D6", "HLA-B", "MT-RNR1", "IFNL3/4", "CYP2C cluster"]
+        );
+        // A gene in another case is the gene.
+        assert_eq!(
+            genes(
+                r#"["cyp2d6: impaired", "Hla-B: x", "cyp3a4: x", "tpmt: x", "cyp2c cluster: x"]"#
+            ),
+            ["CYP2D6", "HLA-B", "CYP3A4", "TPMT", "CYP2C cluster"]
+        );
+        // No implication, no gene, or other text before the colon.
+        for none in [
+            r#"["CYP2D6: ", "CYP2D6: n/a", "CYP2D6: N/A"]"#,
+            r#"["CYP2D6 impaired", ": impaired", "Note: read this", "see CYP2D6: x"]"#,
+            r#"["2D6: impaired", "CYP2D6  x: impaired", "note: read this"]"#,
+            r#"["Other considerations: x", "cyp2d6 poor: x", "see cyp2d6: x"]"#,
+            r#"[7, null, {"CYP2D6": "impaired"}]"#,
+            r#""CYP2D6: impaired""#,
+            "null",
+        ] {
+            assert!(genes(none).is_empty(), "{none}: {:?}", genes(none));
+        }
+    }
+
+    /// A gene the annotation names only in its implications is a dependency
+    /// of the other gene's entry, with nothing to check it against, and
+    /// gets no entry of its own.
+    #[test]
+    fn a_gene_named_only_in_the_implications_is_a_dependency_without_an_entry() {
+        let report = |implications: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"drugs": {{"CPIC Guideline Annotation": {{"amitriptyline": {{
+                    "name": "amitriptyline", "guidelines": [{{"annotations": [{{
+                    "classification": "Strong", {implications}
+                    "drugRecommendation": "Synthetic joint recommendation.",
+                    "phenotypes": {{"CYP2C19": "Poor Metabolizer"}},
+                    "genotypes": [{{"diplotypes": [{{"gene": "CYP2C19", "label": "*2/*2"}}]}}]
+                    }}]}}]}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let co_genes = |implications: &str| -> Vec<(String, Vec<String>)> {
+            drug_guidance(&report(implications))
+                .into_iter()
+                .map(|(gene, entries)| {
+                    let co = entries
+                        .iter()
+                        .flat_map(|e| e.co_genes.iter().map(|c| c.gene.clone()))
+                        .collect();
+                    (gene, co)
+                })
+                .collect()
+        };
+        let own = |co: &[&str]| {
+            vec![(
+                "CYP2C19".to_owned(),
+                co.iter().map(|g| (*g).to_owned()).collect::<Vec<_>>(),
+            )]
+        };
+        // The control: no implication for another gene, no dependency.
+        assert_eq!(co_genes(""), own(&[]));
+        assert_eq!(
+            co_genes(r#""implications": ["CYP2C19: impaired"],"#),
+            own(&[])
+        );
+        assert_eq!(
+            co_genes(r#""implications": ["CYP2D6: n/a", "CYP2C19: impaired"],"#),
+            own(&[])
+        );
+        assert_eq!(
+            co_genes(r#""implications": ["CYP2D6: impaired", "CYP2C19: impaired"],"#),
+            own(&["CYP2D6"])
+        );
+        // The dependency holds the entry whatever the gene's call is: the
+        // annotation gives nothing to compare the call with.
+        let data = report(r#""implications": ["CYP2D6: impaired"],"#);
+        let guidance = drug_guidance(&data);
+        let entry = &guidance.iter().find(|(g, _)| *g == "CYP2C19").unwrap().1[0];
+        for call in [
+            GeneCall::single(
+                "CYP2D6".into(),
+                "*4/*4".into(),
+                "Poor Metabolizer".into(),
+                true,
+            ),
+            GeneCall::single(
+                "CYP2D6".into(),
+                "Unknown/Unknown".into(),
+                "No Result".into(),
+                false,
+            ),
+        ] {
+            assert!(
+                !unresolved_co_genes_held(entry, &[call], &HashMap::new()).is_empty(),
+                "{entry:?}"
+            );
+        }
+        assert!(!unresolved_co_genes_held(entry, &[], &HashMap::new()).is_empty());
     }
 
     #[test]
@@ -979,6 +1412,7 @@ mod tests {
                 labels: BTreeSet::from(["*1/*1".to_owned()]),
                 phenotype: phenotype.into(),
             }],
+            tuples: BTreeSet::new(),
             messages: Vec::new(),
         };
         let normal = "Normal Metabolizer";
@@ -1010,11 +1444,203 @@ mod tests {
         // An outside call its tool could not settle is no call.
         let unclear = GeneCall {
             outside: true,
+            source: crate::report::CallSource::Outside,
             called: false,
             ..call(&format!("{} (step 36)", crate::status::UNCLEAR))
         };
         assert_eq!(unclear.status(), Status::Unclear);
         assert_eq!(held(normal, unclear), ["NUDT15, which is not called here"]);
+    }
+
+    const A: &str = "*1/*3A";
+    const B: &str = "*1/*3C";
+    const X: &str = "*1/*2";
+    const Y: &str = "*1/*3";
+
+    /// A report whose azathioprine annotations each list the (TPMT, NUDT15)
+    /// genotype pairs given, all with one recommendation. An empty NUDT15
+    /// label makes a genotype that names TPMT alone.
+    fn paired(annotations: &[&[(&str, &str)]]) -> GuidanceMap {
+        let annotations: Vec<String> = annotations
+            .iter()
+            .map(|pairs| {
+                let genotypes: Vec<String> = pairs
+                    .iter()
+                    .map(|(tpmt, nudt15)| {
+                        let nudt15 = if nudt15.is_empty() {
+                            String::new()
+                        } else {
+                            format!(r#",{{"gene":"NUDT15","label":"{nudt15}"}}"#)
+                        };
+                        format!(
+                            r#"{{"diplotypes":[{{"gene":"TPMT","label":"{tpmt}"}}{nudt15}]}}"#
+                        )
+                    })
+                    .collect();
+                format!(
+                    r#"{{"classification":"Strong","drugRecommendation":"Synthetic paired recommendation.",
+                    "phenotypes":{{"TPMT":"Intermediate Metabolizer","NUDT15":"Intermediate Metabolizer"}},
+                    "genotypes":[{}]}}"#,
+                    genotypes.join(",")
+                )
+            })
+            .collect();
+        let json = format!(
+            r#"{{"drugs":{{"CPIC Guideline Annotation":{{
+                "azathioprine":{{"guidelines":[{{"annotations":[{}]}}]}}
+            }}}}}}"#,
+            annotations.join(",")
+        );
+        drug_guidance(&pycompat::json::loads(&json).unwrap())
+    }
+
+    /// Whether the paired recommendation is given under TPMT and under
+    /// NUDT15 for a sample with these possible diplotypes of each.
+    fn given(guidance: &GuidanceMap, tpmt: &[&str], nudt15: &[&str]) -> (bool, bool) {
+        let call = |gene: &str, labels: &[&str]| GeneCall {
+            labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+            ..GeneCall::single(
+                gene.to_owned(),
+                labels[0].to_owned(),
+                "Intermediate Metabolizer".to_owned(),
+                true,
+            )
+        };
+        let calls = [call("TPMT", tpmt), call("NUDT15", nudt15)];
+        let under = |own: &GeneCall| {
+            let rows = matching(own, &guidance[&own.gene]).common_rows(&calls, &HashMap::new());
+            assert!(rows.len() <= 1, "{rows:?}");
+            rows.iter().any(|(_, why)| why.is_empty())
+        };
+        (under(&calls[0]), under(&calls[1]))
+    }
+
+    #[test]
+    fn a_combined_recommendation_is_for_the_genotype_pairs_its_annotation_lists() {
+        // One annotation for (A, X) and (B, Y): not for (A, Y) or (B, X).
+        for pairs in [[(A, X), (B, Y)], [(B, Y), (A, X)]] {
+            let guidance = paired(&[&pairs]);
+            for (tpmt, nudt15, listed) in [(A, X, true), (B, Y, true), (A, Y, false), (B, X, false)]
+            {
+                assert_eq!(
+                    given(&guidance, &[tpmt], &[nudt15]),
+                    (listed, listed),
+                    "TPMT {tpmt} with NUDT15 {nudt15}"
+                );
+            }
+        }
+        // A sample whose two genes each have two possible diplotypes needs
+        // all four pairs, in one annotation or in several.
+        let all = [(A, X), (A, Y), (B, X), (B, Y)];
+        for guidance in [
+            paired(&[&all]),
+            paired(&[&all[..2], &all[2..]]),
+            paired(&[&all[..1], &all[1..2], &all[2..3], &all[3..]]),
+        ] {
+            assert_eq!(given(&guidance, &[A, B], &[X, Y]), (true, true));
+            assert_eq!(given(&guidance, &[B], &[Y, X]), (true, true));
+        }
+        let guidance = paired(&[&[(A, X), (B, Y)]]);
+        assert_eq!(given(&guidance, &[A, B], &[X, Y]), (false, false));
+        assert_eq!(given(&guidance, &[A, B], &[X]), (false, false));
+    }
+
+    #[test]
+    fn a_genotype_that_leaves_a_gene_out_does_not_stand_for_the_pair() {
+        // (A, X) is listed in full. B is listed with no NUDT15, or with
+        // NUDT15 without a result: that is not (B, X), and not (B, Y).
+        for partial in [(B, ""), (B, "Unknown/Unknown")] {
+            for pairs in [[(A, X), partial], [partial, (A, X)]] {
+                let guidance = paired(&[&pairs]);
+                let what = format!("{pairs:?}");
+                assert_eq!(given(&guidance, &[A], &[X]), (true, true), "{what}");
+                assert_eq!(given(&guidance, &[B], &[X]), (false, false), "{what}");
+                assert_eq!(given(&guidance, &[B], &[Y]), (false, false), "{what}");
+                assert_eq!(given(&guidance, &[A, B], &[X]), (false, false), "{what}");
+            }
+        }
+        // A genotype that names NUDT15 with no result, alone: the annotation
+        // still gives NUDT15 a phenotype, so it is for the pair, and it
+        // lists no genotype of the pair.
+        let guidance = paired(&[&[(B, "Unknown/Unknown")]]);
+        assert_eq!(given(&guidance, &[B], &[X]), (false, false));
+        // The control, an annotation whose genotypes never name NUDT15: only
+        // its phenotype speaks for the gene, and the call has that phenotype.
+        let guidance = paired(&[&[(B, "")]]);
+        assert_eq!(given(&guidance, &[B], &[X]), (true, true));
+        assert_eq!(given(&guidance, &[A], &[X]), (false, false));
+    }
+
+    #[test]
+    fn a_row_for_one_possible_diplotype_does_not_stand_for_the_others() {
+        // Two annotations with the same words: one for (A, X), one for
+        // (B, Y). A sample that is A or B, with NUDT15 X, has the pair
+        // (B, X), which neither lists: the (A, X) row must not release it.
+        for annotations in [[[(A, X)], [(B, Y)]], [[(B, Y)], [(A, X)]]] {
+            let guidance = paired(&[&annotations[0], &annotations[1]]);
+            assert_eq!(given(&guidance, &[A, B], &[X]), (false, false));
+            assert_eq!(given(&guidance, &[B, A], &[X]), (false, false));
+            // The controls: each listed pair alone.
+            assert_eq!(given(&guidance, &[A], &[X]), (true, true));
+            assert_eq!(given(&guidance, &[B], &[Y]), (true, true));
+        }
+        // The same words for (A, X) and (B, X), in one annotation or in
+        // two: the sample that is A or B with X gets them either way.
+        for guidance in [
+            paired(&[&[(A, X), (B, X)]]),
+            paired(&[&[(A, X)], &[(B, X)]]),
+        ] {
+            assert_eq!(given(&guidance, &[A, B], &[X]), (true, true));
+        }
+    }
+
+    #[test]
+    fn a_changed_gene_with_an_unread_position_keeps_only_its_own_recommendations() {
+        let json = r#"{"drugs":{"CPIC Guideline Annotation":{
+            "azathioprine":{"guidelines":[{"annotations":[{"classification":"Strong",
+                "drugRecommendation":"For the pair.",
+                "phenotypes":{"TPMT":"Intermediate Metabolizer","NUDT15":"Intermediate Metabolizer"},
+                "genotypes":[{"diplotypes":[{"gene":"TPMT","label":"*1/*3A"},{"gene":"NUDT15","label":"*1/*2"}]}]}]}]},
+            "thioguanine":{"guidelines":[{"annotations":[{"classification":"Strong",
+                "drugRecommendation":"For NUDT15 alone.",
+                "phenotypes":{"NUDT15":"Intermediate Metabolizer"},
+                "genotypes":[{"diplotypes":[{"gene":"NUDT15","label":"*1/*2"}]}]}]}]}
+        }}}"#;
+        let guidance = drug_guidance(&pycompat::json::loads(json).unwrap());
+        let im = "Intermediate Metabolizer";
+        let tpmt = GeneCall::single("TPMT".into(), "*1/*3A".into(), im.into(), true);
+        let read = GeneCall::single("NUDT15".into(), "*1/*2".into(), im.into(), true);
+        let unread = GeneCall {
+            unread: vec!["rs116855232".to_owned()],
+            ..read.clone()
+        };
+        let rows = |nudt15: &GeneCall| -> Vec<(String, Vec<String>)> {
+            matching(nudt15, &guidance["NUDT15"])
+                .common_rows(&[tpmt.clone(), nudt15.clone()], &HashMap::new())
+                .into_iter()
+                .map(|(row, why)| (row.rec.clone(), why))
+                .collect()
+        };
+        assert_eq!(
+            rows(&read),
+            [
+                ("For the pair.".to_owned(), Vec::new()),
+                ("For NUDT15 alone.".to_owned(), Vec::new())
+            ]
+        );
+        assert_eq!(
+            rows(&unread),
+            [
+                (
+                    "For the pair.".to_owned(),
+                    vec![
+                        "NUDT15's own call, which is incomplete here (positions not read: rs116855232)"
+                            .to_owned()
+                    ]
+                ),
+                ("For NUDT15 alone.".to_owned(), Vec::new())
+            ]
+        );
     }
 
     fn cyp2c19_drug_lines(drug: &str, diplotype: &str, annotations: &str) -> Vec<String> {
@@ -1044,6 +1670,7 @@ mod tests {
             labels: BTreeSet::from([label.to_owned()]),
             phenotype: "Rapid Metabolizer".to_owned(),
             co_genes: Vec::new(),
+            tuples: BTreeSet::new(),
             messages: Vec::new(),
         };
         let guidance = GuidanceMap::from([(
@@ -1086,6 +1713,7 @@ mod tests {
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
             phenotype: "Rapid Metabolizer".to_owned(),
             co_genes: Vec::new(),
+            tuples: BTreeSet::new(),
             messages: Vec::new(),
         };
         let entries = [

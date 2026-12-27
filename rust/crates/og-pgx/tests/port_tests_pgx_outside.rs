@@ -206,15 +206,41 @@ fn case9_hla_passed_on() {
 /// Case 10: outside calls the consensus does not pass on.
 #[test]
 fn case10_a_stale_report() {
+    // No table given at all: nothing confirms the outside calls of the
+    // step 36 genes, whatever the reason the table was left out.
     let plain = cpic("10plain", DOCS, None, Table::None);
+    for gene in ["CYP2D6", "HLA-B"] {
+        assert!(
+            !medications(&plain).contains(&format!("  {gene} -- ")),
+            "10 without the table, the example's {gene} outside call gets no drug guidance"
+        );
+        assert!(
+            plain.contains(&format!(
+                "WARNING: PharmCAT's report has the outside call {gene} "
+            )),
+            "10 without the table, the report names the {gene} outside call"
+        );
+    }
     assert!(
-        medications(&plain).contains("  CYP2D6 -- "),
-        "10 control: without the table, the example's CYP2D6 has drug guidance"
+        plain.contains("No consensus table was given, so no outside call is confirmed."),
+        "10 without the table, the report says that none was given"
     );
     assert!(
-        medications(&plain).contains("  HLA-B -- "),
-        "10 control: without the table, the example's HLA-B has drug guidance"
+        medications(&plain).contains("  NAT2 -- "),
+        "10 control: without the table, PharmCAT's own NAT2 call keeps its drug guidance"
     );
+    // The control: the table that passed both calls on confirms them.
+    let both = format!(
+        "{HEADER}HLA-B\t*15:02/*57:01\tyes\tT1K (step 08)\t-\n\
+         CYP2D6\t*1/*3\tyes\ttwo callers agree\t-\n"
+    );
+    let confirmed = cpic("10confirmed", DOCS, None, Table::Text(both));
+    for gene in ["CYP2D6", "HLA-B"] {
+        assert!(
+            medications(&confirmed).contains(&format!("  {gene} -- ")),
+            "10 control: with its row, the example's {gene} has drug guidance"
+        );
+    }
     let other = cpic("10other", DOCS, None, Table::Text(hla_other()));
     assert!(
         !medications(&other).contains("  HLA-B -- "),
@@ -445,14 +471,15 @@ fn case12_passed_gene_absent_from_json_is_listed_as_missing() {
 }
 
 /// Case 13: step 36 passed CYP2D6, and the PharmCAT JSON (geneResults layout)
-/// has a called, non-outside CYP2D6 *4/*4 Poor Metabolizer result. Drug
-/// guidance is still shown, so the Step 36 warning does not claim guidance is
-/// withheld and Uncallable Genes does not list CYP2D6.
+/// has a called CYP2D6 *4/*4 Poor Metabolizer result that is PharmCAT's own
+/// (`callSource` `MATCHER`). Drug guidance is still shown, so the Step 36
+/// warning does not claim guidance is withheld and Uncallable Genes does
+/// not list CYP2D6.
 #[test]
 fn case13_passed_gene_with_non_outside_call_keeps_guidance_and_accurate_warning() {
     let text = r#"{
         "geneResults": [
-            {"gene": "CYP2D6", "diplotype": "*4/*4", "phenotype": "Poor Metabolizer"}
+            {"gene": "CYP2D6", "diplotype": "*4/*4", "phenotype": "Poor Metabolizer", "callSource": "MATCHER"}
         ]
     }"#;
     let tmp = Scratch::new("13-non-outside-call");
@@ -476,4 +503,102 @@ fn case13_passed_gene_with_non_outside_call_keeps_guidance_and_accurate_warning(
         !uncallable.contains("CYP2D6 -- passed by step 36"),
         "13 called non-outside CYP2D6 must not be listed as uncallable: {uncallable}"
     );
+}
+
+/// A row of step 36 says `yes` only beside a call of its gene: two
+/// resolved haplotypes, of star alleles for CYP2D6 and of allele names
+/// for an HLA gene. A row that says `yes` beside a no-call text, beside a
+/// pair with a no-call in the place of an allele, or beside a text of
+/// three parts, is no row step 36 writes: it is damaged, and it confirms
+/// no outside call. The controls are the calls step 36 passes on.
+#[test]
+fn case14_a_row_that_passes_a_no_call_on_is_damaged_and_confirms_nothing() {
+    use og_pgx::sections::{Step36, step36_row};
+    use og_pgx::tables::parse_consensus;
+    let rows = |gene: &str, result: &str| {
+        parse_consensus(&format!("{HEADER}{gene}\t{result}\tyes\ttest\ttest\n")).unwrap()
+    };
+    for (gene, result) in [
+        ("CYP2D6", "*4/*4"),
+        ("CYP2D6", "*1/*36x2+*10"),
+        ("cyp2d6", "*68+*4/*5"),
+        ("HLA-B", "*57:01/*08:01"),
+        ("HLA-A", "*02:53/*31:01"),
+        ("B", "*07:02/*08:67N"),
+        ("HLA-B", "*07:02:01/*08:01:01:01"),
+        ("CYP2D6", "*4A/*1x≥3"),
+        ("CYP2D6", "*4.013/*2xN"),
+    ] {
+        let rows = rows(gene, result);
+        assert!(!rows[0].malformed, "{gene} {result}");
+        assert_eq!(step36_row(&rows, gene), Step36::Passed(result), "{gene}");
+    }
+    // Every case runs, so a failure names all the rows that passed.
+    let mut passed = Vec::new();
+    for gene in ["CYP2D6", "HLA-A", "HLA-B", "hla-b", "B"] {
+        let own = if gene == "CYP2D6" { "*4" } else { "*57:01" };
+        let mut results: Vec<String> = [
+            "indeterminate",
+            "Indeterminate",
+            ".",
+            "N/A",
+            "n/a",
+            "na",
+            "?",
+            "none",
+            "no_call",
+            "no call",
+            "uncalled",
+            "unknown",
+            "missing",
+            "not called",
+            "failed",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        for half in [
+            "Indeterminate",
+            "N/A",
+            "?",
+            ".",
+            "na",
+            "none",
+            "unknown",
+            "missing",
+            "",
+            // A text that is no allele name by the gene's grammar.
+            "*?",
+            "*Unknown",
+            "*.",
+            "*",
+            "4",
+            "*4|*5",
+            "* 4",
+        ] {
+            results.push(format!("{own}/{half}"));
+            results.push(format!("{half}/{own}"));
+        }
+        results.push(format!("{own}/{own}/{own}"));
+        results.push(own.to_owned());
+        results.push(format!("{own};{own}/{own}"));
+        // An HLA name of one field: PharmCAT answers for two.
+        if gene != "CYP2D6" {
+            results.push("*07/*08".to_owned());
+            results.push(format!("{own}/*07"));
+        }
+        // A name of another kind of gene.
+        results.push(if gene == "CYP2D6" {
+            "4/4".to_owned()
+        } else {
+            "*57:01/*x".to_owned()
+        });
+        for result in results {
+            let rows = rows(gene, &result);
+            if rows.len() != 1 || !rows[0].malformed || step36_row(&rows, gene) != Step36::Conflict
+            {
+                passed.push(format!("{gene} {result:?}"));
+            }
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
 }
