@@ -372,11 +372,13 @@ pub fn checks(rows: &[Row], code: &Code) -> Vec<Outcome> {
         .filter(|p| !procs.contains_key(*p))
         .copied()
         .collect();
-    // Step 26 runs inside PRS, so rows 25 and 26 both name it, and no
-    // other row may.
+    // Step 26 runs inside PRS and PRS_SUMMARY publishes its table, so rows 25
+    // and 26 both name the two, and no other row may.
     let twice: Vec<String> = procs
         .iter()
-        .filter(|(p, v)| v.len() > 1 && !(**p == "PRS" && v[..] == ["25", "26"]))
+        .filter(|(p, v)| {
+            v.len() > 1 && !(matches!(**p, "PRS" | "PRS_SUMMARY") && v[..] == ["25", "26"])
+        })
         .map(|(p, v)| format!("{p} in {v:?}"))
         .collect();
     let extra: Vec<&str> = procs

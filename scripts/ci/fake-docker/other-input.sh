@@ -15,7 +15,7 @@ goes() { # goes NAME [VAR=VALUE...]: the run starts Nextflow
   local n; n=$(calls)
   run_expect 0 "$1" env "${@:2}" "${SCRIPTS}/run-all.sh" s1 male
   [ "$(calls)" -eq $((n + 1)) ] || fail "$1: Nextflow was not started"
-  # main.nf writes this as a run ends; the fake Nextflow does not
+  # The table of a run that called the variants and nothing else
   printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nDEEPVARIANT\t1\t0\t0\t0\t0\n' > "${S}/nextflow/process_status.tsv"
 }
 stops() { # stops NAME [VAR=VALUE...]: exit 2 before Nextflow, with the way on

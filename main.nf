@@ -34,6 +34,7 @@ include { REPORTING    } from './workflows/reporting'
 include { FAMILY       } from './workflows/family'
 include { ALIGNMENT_PRECHECK; GVCF_PRECHECK } from './modules/local/input_validation/main'
 include { VCF_PRECHECK } from './modules/local/vcf_precheck/main'
+include { region_list } from './modules/local/deepvariant/main'
 include { CRAM_TO_BAM  } from './modules/local/cram_archive/main'
 include { CRAM_ARCHIVE } from './modules/local/cram_archive/main'
 include { TRAITS_SITES } from './modules/local/traits/main'
@@ -266,12 +267,13 @@ workflow {
         error "--model_type must be WGS (a whole genome) or WES (an exome), got '${params.model_type}'. " +
               "It picks DeepVariant's model; the pipeline takes paired short reads."
     }
+    def regions = region_list(params.intervals)
     if (params.model_type == 'WES') {
         if (!params.capture_bed) {
             error "--model_type WES needs --capture_bed, the BED of the capture kit's target regions " +
                   "(docs/wes-guide.md): DeepVariant calls those regions and mosdepth measures them."
         }
-        if (params.intervals) {
+        if (regions) {
             error "--intervals and --capture_bed both set DeepVariant's regions. Give one BED: the capture " +
                   "regions cut to the regions you want (bedtools intersect), as --capture_bed."
         }
@@ -615,7 +617,7 @@ workflow {
             error "--glnexus_preset must be DeepVariantWGS or DeepVariantWES, got '${glnexus_preset}'."
         }
         def supplied_gvcfs = samplesheet_rows.any { row -> family_ids.contains(row.sample) && row.gvcf }
-        if (supplied_gvcfs || params.intervals) {
+        if (supplied_gvcfs || regions) {
             if (!glnexus_preset) {
                 error "--pedigree with supplied gVCFs or --intervals requires --glnexus_preset. " +
                       "Use DeepVariantWES for verified exome or targeted capture inputs, or DeepVariantWGS for verified WGS inputs."

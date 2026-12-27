@@ -16,7 +16,7 @@
 #   folder    FILE is a folder, a link to one, or becomes one while the command
 #             runs -> exit 1, and nothing is written into that folder
 #   late      it becomes one just before the rename, and holds a file with the
-#             name of the new one: atomic_out and put_new
+#             name of the new one: atomic_out, put_new and put_set
 #             (keep-user-files.sh) exit 1, and that file is as it was
 # No container runs. The helper before the fix fails "two", "stopped", "folder"
 # and "late". One that asks for $$ alone fails "worker".
@@ -156,9 +156,10 @@ writer() {
     case "$1" in
       atomic_out) atomic_out "$f" echo new ;;
       put_new) echo new > "$2/.new/out"; put_new "$2/.new/out" "$f" ;;
+      put_set) echo new > "$2/.new/file"; put_set "$2/.new" "$2" file ;;
     esac' _ "$@"
 }
-for name in atomic_out put_new; do for kind in folder link; do
+for name in atomic_out put_new put_set; do for kind in folder link; do
   last="${CASE_WORK}/last-${name}-${kind}"
   mkdir "$last"
   PATH="${CASE_WORK}/latebin:${PATH}" OG="${CASE_WORK}/latebin/og" run_rc "late-${name}-${kind}" writer "$name" "$last"

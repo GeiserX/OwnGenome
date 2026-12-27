@@ -5,6 +5,13 @@
 # the ORA file's name), none writes nothing, empty writes a gzip with no
 # record, zero writes a 0-byte file, at writes a gzip of a lone '@', short a
 # record with fewer qualities than bases, crash exits 3 after a partial write.
+# late, cut, header and tail write a good first record and a fault after it: fewer
+# qualities, a record cut short, no @, and a gzip without its last bytes; blank
+# writes a second record without bases or qualities. pair writes both mates of
+# the file, uneven R2 with a record less. other and otherpair are good and pair
+# with other reads. stop is killed with the step. during is a third pair, and
+# while it is written another conversion of the same file runs and is killed at
+# its rename KILL_AT.
 #
 # The case that matters: step 01 runs once for R1 and once for R2 into the
 # same fastq/ folder, so the R1 file from the first call must not make an R2
@@ -35,18 +42,38 @@ while [ $# -gt 0 ]; do
 done
 name=$(basename "${file%.ora}").gz
 case "${FAKE_ORAD:-good}" in
-  good) printf '@r1\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}" ;;
+  good) printf '@r1 1:N:0\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}" ;;
+  other) printf '@n1 1:N:0\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}" ;;
+  blank) printf '@r1\nACGT\n+\nIIII\n@r2\n\n+\n\n' | gzip -c > "${out}/${name}" ;;
   none) : ;;
   empty) gzip -c < /dev/null > "${out}/${name}" ;;
   zero) : > "${out}/${name}" ;;
   at) printf '@' | gzip -c > "${out}/${name}" ;;
   short) printf '@r1\nACGT\n+\nII\n' | gzip -c > "${out}/${name}" ;;
   crash) printf '@r1\nAC' | gzip -c > "${out}/${name}"; exit 3 ;;
+  late) printf '@r1\nACGT\n+\nIIII\n@r2\nACGT\n+\nII\n' | gzip -c > "${out}/${name}" ;;
+  cut) printf '@r1\nACGT\n+\nIIII\n@r2\nACGT\n' | gzip -c > "${out}/${name}" ;;
+  header) printf '@r1\nACGT\n+\nIIII\nr2\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}" ;;
+  tail) printf '@r1\nACGT\n+\nIIII\n' | gzip -c > "${out}/x"; head -c "$(($(wc -c < "${out}/x") - 8))" "${out}/x" > "${out}/${name}"; rm "${out}/x" ;;
+  pair|uneven)
+    printf '@r1\nACGT\n+\nIIII\n@r2\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}"
+    n=8; [ "$FAKE_ORAD" = pair ] || n=4
+    printf '@r1\nTTTT\n+\nIIII\n@r2\nTTTT\n+\nIIII\n' | head -n "$n" | gzip -c > "${out}/${name/_R1_/_R2_}" ;;
+  otherpair)
+    printf '@n1\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}"
+    printf '@n1\nTTTT\n+\nIIII\n' | gzip -c > "${out}/${name/_R1_/_R2_}" ;;
+  during)
+    echo 0 > "$MV_COUNT"
+    PATH="${SLOW_BIN}:${PATH}" MV_AT=$KILL_AT MV_HOW=kill FAKE_ORAD=otherpair \
+      bash "$STEP" s1 "${file%/in/*}/oraref" "$file" > "${file%/in/*}/out.other" 2>&1 || true
+    printf '@b1\nACGT\n+\nIIII\n' | gzip -c > "${out}/${name}"
+    printf '@b1\nTTTT\n+\nIIII\n' | gzip -c > "${out}/${name/_R1_/_R2_}" ;;
+  stop) printf '@r1\nAC' | gzip -c > "${out}/${name}"; kill -KILL "$PPID" ;;
 esac
 FAKE
 chmod +x "${WORK}/orad"
 
-export GENOME_DIR="${WORK}/genome" ORAD="${WORK}/orad"
+export GENOME_DIR="${WORK}/genome" ORAD="${WORK}/orad" STEP SLOW_BIN="${WORK}/bin"
 mkdir -p "${GENOME_DIR}" "${WORK}/oraref" "${WORK}/in"
 for r in R1 R2; do printf 'ora\n' > "${WORK}/in/s1_S1_L001_${r}_001.fastq.ora"; done
 FQ="${GENOME_DIR}/s1/fastq"
@@ -74,11 +101,25 @@ else fail "an orad that wrote nothing for R2 did not fail the step"; fi
 # A gzip with no record, a 0-byte file, a lone '@' and a record cut short:
 # each fails, and none reaches fastq/.
 for m in empty zero at short; do
-  if step 1 "$m" R2 && grep -q 'does not start with a whole FASTQ record' "${WORK}/out" \
+  if step 1 "$m" R2 && grep -q 'is not a whole FASTQ: ' "${WORK}/out" \
      && [ ! -e "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && [ -z "$(leftovers)" ]; then
     pass "FAKE_ORAD=${m}: a .fastq.gz with no whole first record fails the step and is not kept"
   else fail "FAKE_ORAD=${m}: a .fastq.gz with no whole first record did not fail the step, or was kept"; fi
 done
+
+# A fault after the first record: the whole file is read before it is kept.
+while read -r m why; do
+  if step 1 "$m" R2 && grep -q "is not a whole FASTQ: ${why}" "${WORK}/out" \
+     && [ ! -e "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && [ -z "$(leftovers)" ]; then
+    pass "FAKE_ORAD=${m}: a fault after the first record fails the step (${why})"
+  else fail "FAKE_ORAD=${m}: a fault after the first record did not fail the step, or not with '${why}'"; fi
+done <<'CASES'
+late record 2 has 4 bases and 2 qualities
+cut record 2 is cut short
+header record 2 has no @ header
+blank record 2 has no bases
+tail it is not a whole gzip file
+CASES
 
 # orad fails after a partial write: the step fails and the partial file goes.
 if step 3 crash R2 && [ ! -e "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && [ -z "$(leftovers)" ]; then
@@ -98,6 +139,206 @@ else fail "a missing ORA reference directory did not name the oradata/ folder:";
 if step 0 good R2 && [ -s "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && [ -s "${FQ}/s1_S1_L001_R1_001.fastq.gz" ]; then
   pass "a good R2 run adds its file next to R1"
 else fail "a good R2 run did not add its file"; fi
+
+# A FASTQ of the user's with the name orad will use: refused before orad runs, and left as it was.
+MINE="${FQ}/s1_S1_L001_R1_001.fastq.gz"
+printf '@mine\nAC\n+\nII\n' | gzip -c > "$MINE"
+SUM=$(cksum < "$MINE")
+if step 1 crash R1 && grep -q 'cannot prove it wrote' "${WORK}/out" && [ "$(cksum < "$MINE")" = "$SUM" ]; then
+  pass "a FASTQ that the step did not write is not replaced, and orad does not run"
+else fail "a FASTQ that the step did not write was replaced, or orad ran"; fi
+# The second file of a pair is one the step did not write: none of the two is moved.
+rm -f "$MINE" "${FQ}/s1_S1_L001_R2_001.fastq.gz"
+printf '@mine\nAC\n+\nII\n' | gzip -c > "${FQ}/s1_S1_L001_R2_001.fastq.gz"
+SUM=$(cksum < "${FQ}/s1_S1_L001_R2_001.fastq.gz")
+if step 1 pair R1 && grep -q 'cannot prove it wrote' "${WORK}/out" && [ ! -e "$MINE" ] && [ -z "$(leftovers)" ] \
+   && [ "$(cksum < "${FQ}/s1_S1_L001_R2_001.fastq.gz")" = "$SUM" ]; then
+  pass "one file of the user's among those orad wrote: none is moved"
+else fail "a pair was moved in part, or over a file of the user's"; fi
+rm -f "${FQ}/s1_S1_L001_R2_001.fastq.gz"
+if step 1 uneven R1 && grep -q 'mates of different length' "${WORK}/out" && [ ! -e "$MINE" ] && [ -z "$(leftovers)" ]; then
+  pass "mates with another number of reads fail the step"
+else fail "mates with another number of reads were kept"; fi
+if step 0 pair R1 && [ -s "$MINE" ] && [ -s "${FQ}/s1_S1_L001_R2_001.fastq.gz" ] && step 0 pair R1; then
+  pass "both mates are moved, and a rerun replaces the step's own files"
+else fail "a whole pair was not kept, or a rerun refused the step's own files"; fi
+
+# A new pair takes the place of an older one: both files or none. The K-th
+# rename of a FASTQ (or of the folder that keeps the older ones) fails, takes
+# the step with it, or finds that the user has just put something at one of its two
+# names: a folder where the file goes, or a folder, a link to one or another file in the
+# place of the file to move. At no moment is an R1 there beside the R2 of another set.
+# This stands for mv and for og, so it does not matter which of the two renames.
+R2="${FQ}/s1_S1_L001_R2_001.fastq.gz"
+mkdir "${WORK}/bin"
+cat > "${WORK}/bin/mv" <<'MV'
+#!/bin/bash
+to=${*: -1} from=${*: -2:1}
+case "${0##*/} $*" in
+  "mv "*.fastq.gz* | "og setup take-name "*.fastq.gz* | */old\ *)
+    n=$(($(cat "$MV_COUNT") + 1)); echo "$n" > "$MV_COUNT"
+    how=""
+    if [ "$n" -eq "$MV_AT" ]; then how=$MV_HOW; elif [ "$n" -eq "$((MV_AT + 1))" ]; then how=${MV_THEN:-}; fi
+    case "$how" in
+      kill) kill -KILL "$PPID"; exit 1 ;;
+      fail) exit 1 ;;
+      folder) mkdir "$to"; echo mine > "${to}/${from##*/}" ;;
+      swap-folder) rm "$from"; mkdir "$from"; echo mine > "${from}/notes" ;;
+      swap-link) rm "$from"; ln -s "$MV_LINKED" "$from" ;;
+      swap-file) rm "$from"; echo mine > "$from" ;;
+    esac ;;
+esac
+if [ "${0##*/}" = og ]; then exec "$REAL_OG" "$@"; fi
+exec /bin/mv "$@"
+MV
+cp "${WORK}/bin/mv" "${WORK}/bin/og"
+chmod +x "${WORK}/bin/mv" "${WORK}/bin/og"
+export MV_COUNT="${WORK}/mv.count" MV_AT=0 MV_HOW=fail MV_LINKED="${WORK}/linked" REAL_OG="${OG:-${REPO}/bin/og}"
+echo 0 > "$MV_COUNT"
+export OG="${WORK}/bin/og"
+# reads: the first read of R1 and of R2 in fastq/, "-" for a file that is not there
+reads() {
+  local f
+  for f in "$MINE" "$R2"; do
+    if [ -e "$f" ]; then gzip -cd "$f" | sed -n '1s/^@//p'; else echo -; fi
+  done | paste -sd' ' -
+}
+fresh() { rm -rf "$FQ"; step "$@" pair R1 || fail "no older pair to start from"; }
+moves=0
+for how in fail kill; do
+  for at in 1 2 3 4 5 6; do
+    fresh 0
+    echo 0 > "$MV_COUNT"
+    rc=0
+    MV_AT=$at MV_HOW=$how PATH="${WORK}/bin:${PATH}" FAKE_ORAD=otherpair \
+      bash "$STEP" s1 "${WORK}/oraref" "${WORK}/in/s1_S1_L001_R1_001.fastq.ora" > "${WORK}/out" 2>&1 || rc=$?
+    [ "$(cat "$MV_COUNT")" -ge "$at" ] || { [ "$rc" -eq 0 ] && [ "$(reads)" = "n1 n1" ] || fail "a run no rename failed in: exit ${rc}, $(reads)"; break; }
+    moves=$((moves + 1))
+    seen=$(reads)
+    case "$seen" in "r1 n1" | "n1 r1") fail "rename ${at} (${how}): R1 and R2 of two sets are there: ${seen}" ;; esac
+    if [ "$how" = fail ]; then
+      if [ "$rc" -eq 1 ] && [ "$seen" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+        pass "rename ${at} fails: the step fails, and the older pair is back"
+      else fail "rename ${at} fails: exit ${rc}, R1 and R2 are ${seen}"; sed 's/^/    /' "${WORK}/out"; fi
+    else
+      [ "$rc" -eq 137 ] || fail "rename ${at}: the step was not killed (exit ${rc})"
+      # The next run puts the older pair back before its orad starts, here one that writes nothing.
+      if step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ] && step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ]; then
+        pass "a step killed at rename ${at} (R1 and R2: ${seen}): the next one puts the older pair back"
+      else fail "a step killed at rename ${at} (${seen}): then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -la "$FQ"; fi
+    fi
+  done
+done
+[ "$moves" -ge 8 ] || fail "only ${moves} renames were tried"
+for at in 3 4; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  [ "$at" = 3 ] && f=$R2 || f=$MINE   # R1 comes last
+  if MV_AT=$at MV_HOW=folder PATH="${WORK}/bin:${PATH}" step 1 otherpair R1 && [ "$(cat "$f"/*)" = mine ] && [ "$(ls -A "$f")" = "${f##*/}" ] \
+     && rm -r "$f" && step 1 none R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+    pass "a folder named ${f##*/} just before the rename, with a file of that name in it: the step fails and leaves that file, and the older pair comes back"
+  else fail "a folder named ${f##*/} just before the rename: $(ls -lR "$FQ")"; sed 's/^/    /' "${WORK}/out"; fi
+done
+# The user puts something of their own in the place of an older file after the step has looked at it, just before the step
+# moves the file out of the way. It stays, or the step would delete it with its own folder.
+# own FILE HOW: what the user put at FILE is there, as it was
+own() {
+  case "$2" in
+    swap-folder) [ "$(cat "$1/notes")" = mine ] ;;
+    swap-link) [ -L "$1" ] && [ "$(cat "$1/notes")" = mine ] ;;
+    swap-file) [ "$(cat "$1")" = mine ] ;;
+  esac
+}
+mkdir "$MV_LINKED"
+echo mine > "${MV_LINKED}/notes"
+for how in swap-folder swap-link swap-file; do
+  for at in 1 2; do
+    fresh 0
+    echo 0 > "$MV_COUNT"
+    f=$MINE other=$R2
+    [ "$at" = 1 ] || f=$R2 other=$MINE
+    if MV_AT=$at MV_HOW=$how PATH="${WORK}/bin:${PATH}" step 1 otherpair R1 && own "$f" "$how" && [ "$(gzip -cd "$other" | head -n 1)" = @r1 ] && [ -z "$(leftovers)" ]; then
+      pass "${how} at ${f##*/} just before it is moved away: the step fails, and all that was there stays"
+    else fail "${how} at ${f##*/} just before it is moved away: $(ls -lR "$FQ")"; sed 's/^/    /' "${WORK}/out"; fi
+  done
+  # The new R1 does not get its name, and as the new R2 is taken back the same comes in its place.
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  if MV_AT=4 MV_THEN=$how PATH="${WORK}/bin:${PATH}" step 1 otherpair R1 && own "$R2" "$how" && [ ! -e "$MINE" ] \
+     && [ "$(gzip -cd "$FQ"/.orad.*/old/s1_S1_L001_R1_001.fastq.gz | head -n 1)" = @r1 ] && [ -s "$(leftovers)/old/s1_S1_L001_R2_001.fastq.gz" ]; then
+    pass "${how} at ${R2##*/} as a failed step undoes its work: it stays, and the older pair is kept where the message says"
+  else fail "${how} at ${R2##*/} as a failed step undoes its work: $(ls -lR "$FQ")"; sed 's/^/    /' "${WORK}/out"; fi
+done
+# Killed with nothing there before: the next run knows the files and completes the pair.
+rm -rf "$FQ"
+echo 0 > "$MV_COUNT"
+MV_AT=2 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 pair R1 2> /dev/null || fail "the step was not killed between the two moves"
+half=$(reads)
+if [ "$half" = "- r1" ] && [ -n "$(leftovers)" ] && step 0 pair R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ]; then
+  pass "after a first run killed between the two moves the next one completes the pair and removes what was left"
+else fail "a first run killed between the two moves was not completed by the next one: $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -la "$FQ"; fi
+# Somebody puts an own R1 there after such a kill: it stays, and so do the older files, where the message says.
+fresh 0
+echo 0 > "$MV_COUNT"
+MV_AT=3 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed after it moved the older files"
+printf '@mine\nAC\n+\nII\n' | gzip -c > "$MINE"
+SUM=$(cksum < "$MINE")
+if step 1 none R2 && grep -q '^ERROR: could not put back the FASTQ files' "${WORK}/out" && [ "$(cksum < "$MINE")" = "$SUM" ] \
+   && [ "$(gzip -cd "$FQ"/.orad.*/old/s1_S1_L001_R1_001.fastq.gz | head -n 1)" = @r1 ]; then
+  pass "an own file in the place of an older one is not written over, and the older one is kept"
+else fail "an own file in the place of an older one:"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+
+# The same after both new files came in: one of them is the user's now, so the other one does not move either.
+fresh 0
+echo 0 > "$MV_COUNT"
+MV_AT=5 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed after it moved the new files"
+printf '@mine\nAC\n+\nII\n' | gzip -c > "$R2"
+if [ "$(reads)" = "n1 mine" ] && step 1 none R2 && [ "$(reads)" = "n1 mine" ] && [ -n "$(leftovers)" ]; then
+  pass "with one own file in a set, no file of the set is moved"
+else fail "with one own file in a set: $(reads)"; sed 's/^/    /' "${WORK}/out"; fi
+
+# Two conversions at once: the second one starts, and while its orad works the first one is killed as it replaces the
+# pair. What the first one left goes out before the pair of the second comes in, so no later run takes it for its own.
+for at in 1 2 3 4 5; do
+  fresh 0
+  if KILL_AT=$at step 0 during R1 && grep -q 'which a killed run left' "${WORK}/out" && [ "$(reads)" = "b1 b1" ] && [ -z "$(leftovers)" ] \
+     && step 1 none R1 && [ "$(reads)" = "b1 b1" ] && [ -z "$(leftovers)" ]; then
+    pass "a conversion killed at rename ${at} while another one decompresses: the pair of the other one is whole, and stays"
+  else fail "a conversion killed at rename ${at} while another one decompresses: then $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done
+# A newer pair that the step wrote, and recorded, stands where the killed run was at work: it is not taken for that run's.
+for at in 1 2 3 4 5; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  MV_AT=$at MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed at rename ${at}"
+  printf '@b1\nACGT\n+\nIIII\n' | gzip -c > "$MINE"
+  printf '@b1\nTTTT\n+\nIIII\n' | gzip -c > "$R2"
+  (. "${REPO}/scripts/lib/common.sh"; . "${REPO}/scripts/lib/keep-user-files.sh"; wrote "$MINE" "$R2")
+  step 1 none R1 || fail "a run whose orad wrote nothing did not fail"
+  if [ "$(reads)" = "b1 b1" ]; then pass "a newer pair stays whole beside what a run killed at rename ${at} left"
+  else fail "a newer pair beside what a run killed at rename ${at} left: $(reads)"; sed 's/^/    /' "${WORK}/out"; fi
+done
+# The half of a run on another computer: nothing here shows that it ended, so no pair goes in beside it.
+fresh 0
+echo 0 > "$MV_COUNT"
+MV_AT=4 MV_HOW=kill PATH="${WORK}/bin:${PATH}" step 137 otherpair R1 2> /dev/null || fail "the step was not killed between the two new files"
+echo 'b0 none 0123456789ab box-b' > "$(leftovers)/host"
+if step 1 pair R1 && grep -q '^ERROR: .*/\.orad\..* on box-b\.' "${WORK}/out" && [ "$(reads)" = "- n1" ] && [ -n "$(leftovers)" ]; then
+  pass "no pair is moved in beside the half of a run that may still go on elsewhere"
+else fail "beside the half of a run on another computer: $(reads)"; sed 's/^/    /' "${WORK}/out"; fi
+
+# One mate per call: a new R1 beside the R2 of an older set is said, and the R2 that belongs to it is not.
+rm -rf "$FQ"
+if ! step 0 good R1 || ! step 0 good R2 || grep -q WARNING "${WORK}/out"; then fail "two mates of one set gave a warning, or were refused"; fi
+if step 0 other R1 && grep -q '^WARNING: s1_S1_L001_R2_001.fastq.gz in .* does not start with the same read as s1_S1_L001_R1_001.fastq.gz' "${WORK}/out" \
+   && step 0 other R2 && ! grep -q WARNING "${WORK}/out"; then
+  pass "a mate of another set beside the new one is named, until it is converted too"
+else fail "a mate of another set was not named, or the right one was"; sed 's/^/    /' "${WORK}/out"; fi
+# orad and the step are killed: what orad wrote goes with the next run.
+step 137 stop R2 2>/dev/null || fail "the step was not killed with its orad"
+if [ -n "$(leftovers)" ] && step 0 good R2 && [ -z "$(leftovers)" ]; then
+  pass "the folder of a killed run is removed by the next one"
+else fail "the folder of a killed run stays"; fi
 
 if [ "$FAILS" -gt 0 ]; then echo "${FAILS} check(s) failed"; exit 1; fi
 echo "All step 01 orad checks passed."

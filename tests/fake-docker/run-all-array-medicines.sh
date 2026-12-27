@@ -21,8 +21,6 @@
 #   stopped     another step stopped the pipeline         -> not finished
 #   unfinished  PharmCAT's task was still running then    -> not finished
 #   failed      PharmCAT's task failed                    -> failed, not finished
-#   notable     no process_status.tsv                     -> as before, from the exit code
-#               and a warning says so
 #   norow       a table with no row for the two: nothing in main.nf called them -> skipped (no task ran)
 # A fake nextflow stands in; a wrapper in front of it writes what main.nf
 # leaves. The reports are the real ones, from the host's bin/og.
@@ -78,7 +76,7 @@ ARRAY='skipped (genotyping array VCF: runs only with --allow_unfiltered true)'
 
 # table PREPROCESS PHARMCAT CPIC [ROW...]: process_status.tsv's rows; each of the three is its five counts.
 table() {
-  printf '%s\t%s\n' VCF_PRECHECK $'1\t0\t0\t0\t0' PGX:CLINVAR_SCREEN $'1\t0\t0\t0\t0' CLINICAL:ROH $'1\t0\t0\t0\t0' \
+  printf '%s\t%s\n' VCF_PRECHECK $'1\t0\t0\t0\t0' PGX:CLINVAR_SCREEN $'1\t0\t0\t0\t0' PGX:CLINVAR_CDNA_CHECK $'1\t0\t0\t0\t0' CLINICAL:ROH $'1\t0\t0\t0\t0' \
     PGX:PHARMCAT_PREPROCESS "${1// /$'\t'}" PGX:PHARMCAT "${2// /$'\t'}" PGX:CPIC_LOOKUP "${3// /$'\t'}"
   shift 3
   [ $# -eq 0 ] || printf '%s\n' "$@"
@@ -186,11 +184,7 @@ PROCESS_STATUS=$(table "$DONE" '0 0 1 0 0' "$NONE") FAILED_TASKS=$'PGX:PHARMCAT\
 want failed 07 failed
 want failed 27 'not finished'
 
-# --- no table, or a table without the two -------------------------------------------------
-run 0 notable
-want notable 07 ok
-want notable 27 ok
-grep -q 'nothing shows which steps got a task' "${CASE_WORK}/notable.out" || miss "notable: no warning that nothing shows which steps got a task"
+# --- a table without the two (no table at all: run-all-no-table.sh) ------------------------
 PROCESS_STATUS=$'CLINICAL:ROH\t1\t0\t0\t0\t0' run 0 norow
 want norow 07 'skipped (no task ran)'
 want norow 27 'skipped (no task ran)'

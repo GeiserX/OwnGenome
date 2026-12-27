@@ -358,7 +358,7 @@ fn state_a_run_that_ended() {
     fs::write(
         s.join("nextflow/process_status.tsv"),
         "process\tsucceeded\tcached\tfailed\tignored\tunfinished\n\
-         W:FASTP\t1\t0\t0\t0\t0\nW:ALIGN_MINIMAP2\t0\t0\t0\t0\t1\nW:CRAM_TO_BAM\t0\t0\t0\t0\t0\nHAPLOCHECK\t0\t0\t0\t0\t0\nbad\trow\n",
+         W:FASTP\t1\t0\t0\t0\t0\nW:ALIGN_MINIMAP2\t0\t0\t0\t0\t1\nW:CRAM_TO_BAM\t0\t0\t0\t0\t0\nHAPLOCHECK\t0\t0\t0\t0\t0\n",
     )
     .unwrap();
     let mut rs = fs::read_to_string(s.join("logs/run_status.tsv")).unwrap();

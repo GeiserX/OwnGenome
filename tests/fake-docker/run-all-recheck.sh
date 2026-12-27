@@ -12,7 +12,8 @@
 #      and one more row in recheck/log.tsv (the log only grows);
 #   4. control: with one argument dropped from the 'meta command' row the
 #      replayed nextflow line differs, so check 3 can fail;
-#   5. --rerun refuses (exit 3) while a run is going on (no 'meta finished_utc')
+#   5. --rerun refuses (exit 3) while a run is going on (no 'meta finished_utc', and the run lock's owner is alive), and
+#      replays one that was killed (the same status, and the owner is gone)
 #      and starts no nextflow.
 # The upstream answers come from an offline file: nothing here asks the network.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
@@ -84,8 +85,18 @@ third=$(nf_lines | tail -1)
 
 # 5. A run going on: no rerun
 grep -v $'^meta\tfinished_utc\t' "$ST" > "${ST}.new" && mv "${ST}.new" "$ST"
+mkdir "${S}/.run-all.lock"
+echo "$$" > "${S}/.run-all.lock/pid"
 n=$(nf_lines | wc -l)
 run_expect 3 running "${RECHECK[@]}" --rerun
 output_has running 'is going on'
 [ "$(nf_lines | wc -l)" -eq "$n" ] || fail "--rerun started nextflow while a run was going on"
-echo "OK: --rerun replays the recorded command, starts nothing when nothing is newer and refuses during a run"
+sleep 0 &
+gone=$!
+wait "$gone"
+echo "$gone" > "${S}/.run-all.lock/pid"
+run_expect 0 cut-off "${RECHECK[@]}" --rerun
+output_has cut-off 'The last run of sample1 was cut off before it ended'
+output_has cut-off "Removing stale lock .*(process ${gone} is gone)"
+[ "$(nf_lines | wc -l)" -eq "$((n + 1))" ] || fail "--rerun did not replay the run that was cut off"
+echo "OK: --rerun replays the recorded command, starts nothing when nothing is newer, refuses during a run and replays one that was cut off"

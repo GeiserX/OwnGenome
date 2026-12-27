@@ -61,6 +61,69 @@ put_new() {
   for ((i = 0; i < $#; i += 2)); do _forget_older "${a[i + 1]}" || return 1; done
 }
 
+# put_set STAGE DIR NAME...: put the new files STAGE/NAME into DIR, all or none.
+# STAGE is a folder of this run in DIR. Name first the file no reader can do
+# without: the older files leave in this order and the new ones come in the
+# other way round, so while DIR holds a part of a set, that one is missing and
+# never stands beside a file of another set. When it fails, and after a run that
+# was killed in it, undo_set puts the older files back. STAGE/set lists the new
+# files with their sha256, so undo_set can tell them from those of any other run.
+# Two runs never do this in one DIR at once: the caller holds a lock, and under
+# it first calls undo_set for every other STAGE in DIR that has an old/.
+# The caller has looked that every older file is one a step wrote, but another can
+# take its name after that look. So each one is looked at again once it is in
+# STAGE/old, where no other program puts files. Only a file is ever moved: a folder
+# in STAGE would be deleted with it. A file that no step wrote goes back with the rest.
+put_set() {
+  local stage=$1 dir=$2 n i s
+  shift 2
+  local names=("$@")
+  : > "${stage}/set" || return 1
+  for n in "$@"; do
+    s=$(_digest sha256 "${stage}/${n}") && [ -n "$s" ] && printf '%s  %s\n' "$s" "$n" >> "${stage}/set" || return 1
+  done
+  cat "${stage}/set" >> "${dir}/.og-written.sha256" && mkdir "${stage}/old" || return 1
+  for n in "$@"; do
+    if [ ! -e "${dir}/${n}" ] && [ ! -L "${dir}/${n}" ]; then continue; fi
+    take_name --new "${dir}/${n}" "${stage}/old/${n}" || return 1
+    _recorded "${stage}/old/${n}" "$dir" || { echo "ERROR: ${dir}/${n} is not the file that was there a moment ago, and no step wrote it." >&2; return 1; }
+  done
+  for ((i = $# - 1; i >= 0; i--)); do take_name --new "${stage}/${names[i]}" "${dir}/${names[i]}" || return 1; done
+  mv "${stage}/old" "${stage}/replaced" || return 1   # from here on the new set counts
+  for n in "$@"; do _forget_older "${dir}/${n}" || return 1; done
+}
+# undo_set STAGE DIR: DIR as it was before a put_set that did not finish. It
+# looks at the whole set first. When one file in DIR is neither the one this
+# STAGE put there nor an older one it had not moved yet, somebody else put it
+# there since: then nothing at all is moved, DIR keeps the set it has, and the
+# older files stay in STAGE/old. A file that changes after that look is seen
+# once it is back in STAGE, and returned. The caller deletes STAGE only when
+# this ends well.
+undo_set() {
+  local stage=$1 dir=$2 n s i names=()
+  [ -d "${stage}/old" ] || return 0
+  while read -r s n; do
+    [ -n "$n" ] || return 1
+    names+=("$n")
+    if [ -e "${stage}/${n}" ] || [ ! -e "${dir}/${n}" ]; then
+      # Not in DIR yet, or gone from it: DIR has its older file still, or none.
+      [ ! -e "${stage}/old/${n}" ] || { [ ! -e "${dir}/${n}" ] && [ ! -L "${dir}/${n}" ]; } || return 1
+    else
+      same_bytes "${dir}/${n}" "$s" || return 1
+    fi
+  done < "${stage}/set"
+  for n in "${names[@]}"; do
+    if [ -e "${stage}/${n}" ] || [ ! -e "${dir}/${n}" ]; then continue; fi
+    take_name --new "${dir}/${n}" "${stage}/${n}" || return 1
+    { s=$(_digest sha256 "${stage}/${n}") && grep -qxF -- "${s}  ${n}" "${stage}/set"; } || { take_name --new "${stage}/${n}" "${dir}/${n}"; return 1; }
+  done
+  for ((i = ${#names[@]} - 1; i >= 0; i--)); do
+    n=${names[i]}
+    [ ! -e "${stage}/old/${n}" ] || take_name --new "${stage}/old/${n}" "${dir}/${n}" || return 1
+  done
+  rmdir "${stage}/old"
+}
+
 # refuse_unknown HINT FILE...: stop before any work when one of the files is
 # there and no step is known to have written it. HINT says how to keep both.
 refuse_unknown() {

@@ -142,5 +142,42 @@ KILL
   refused "${s}-edited" "$([ "$s" = 02 ] && echo ALIGN_DIR || echo VCF_OUT_DIR)" "${files[0]}" "${cmd[@]}"
 done
 
+# run-all.sh with INPUT=fastq writes aligned/<s>_sorted.bam. Every byte of the BAM that is there has to be the byte of the
+# run's own copy in work/. The user's BAM here has the size, the time, the first MiB and the last MiB of that copy.
+# shellcheck source=../../scripts/ci/fake-docker/keep-files.sh
+. "${REPO_ROOT}/scripts/ci/fake-docker/keep-files.sh"
+bam_with() { head -c 1500000 /dev/zero; printf '%s' "$1"; head -c 1500000 /dev/zero; }
+bam_with pipeline > "${CASE_WORK}/pipeline.bam"; bam_with of-users > "${CASE_WORK}/middle.bam"; echo short > "${CASE_WORK}/short.bam"
+align() { local name=$1; shift; run_rc "$name" env "$@" "${SCRIPTS}/run-all.sh" m1 male --publish_dir_mode copy; }
+# A tool that fails says nothing about the BAM. cut fails only as it was once called for this.
+mkdir -p "${CASE_WORK}/cutbin" "${CASE_WORK}/cmpbin"
+# shellcheck disable=SC2016  # the new script expands them
+printf '#!/bin/sh\n[ "$*" != -f2,4,5 ] || exit 1\nexec "%s" "$@"\n' "$(command -v cut)" > "${CASE_WORK}/cutbin/cut"
+printf '#!/bin/sh\nexit 2\n' > "${CASE_WORK}/cmpbin/cmp"
+chmod +x "${CASE_WORK}/cutbin/cut" "${CASE_WORK}/cmpbin/cmp"
+sample m1 fq
+align first-m1
+{ [ "$RC" = 0 ] && cmp "$B" "${CASE_WORK}/pipeline.bam"; } || fail "the first run did not publish its BAM"
+# A part of the run's own BAM, without an index, is what a stopped copy leaves, so it is moved and the run goes on. With one
+# other byte in the middle it is not that (other-part), and the run stops.
+for case in own middle cut cmp part other-part; do
+  user="${CASE_WORK}/${case}.user" path=$PATH input=fastq before=$(aside "$B")
+  case "$case" in
+    own) cp "${CASE_WORK}/pipeline.bam" "$user" ;;
+    middle) cp "${CASE_WORK}/middle.bam" "$user" ;;
+    cut) cp "${CASE_WORK}/short.bam" "$user"; path="${CASE_WORK}/cutbin:${PATH}" ;;
+    cmp) cp "${CASE_WORK}/pipeline.bam" "$user"; path="${CASE_WORK}/cmpbin:${PATH}" ;;
+    part) head -c 2700000 "${CASE_WORK}/pipeline.bam" > "$user"; input=auto ;;
+    other-part) head -c 2700000 "${CASE_WORK}/middle.bam" > "$user"; input=auto ;;
+  esac
+  touch -r "$B" "$user"; rm "$B" "${B}.bai"; cp -p "$user" "$B"
+  align "again-${case}" INPUT="$input" PATH="$path"
+  new=$(aside "$B" | grep -vxF "${before:-none}" || true) want=0 at=$B
+  case "$case" in own) ;; other-part) want=2 ;; *) at=$new ;; esac
+  if [ "$RC" = "$want" ] && [ -f "$at" ] && cmp -s "$at" "$user" && { [ "$at" = "$new" ] || [ -z "$new" ]; }; then good "run-all.sh: ${case}"
+  else wrong "run-all.sh: ${case}: exit ${RC}, new in previous/: ${new:-nothing}"; fi
+  cp "${CASE_WORK}/pipeline.bam" "$B"; : > "${B}.bai"
+done
+
 [ "$bad" -eq 0 ] || fail "${bad} case(s) wrong"
-echo "steps 02 and 03 and the chip converter keep what is not theirs"
+echo "steps 02 and 03, the chip converter and run-all.sh keep what is not theirs"

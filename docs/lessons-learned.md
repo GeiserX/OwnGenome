@@ -775,3 +775,60 @@ pipeline despite the match. For piped input, use `grep ... > /dev/null` so
 ### free-disk hid a cleanup that failed
 - **Failed:** `.github/actions/free-disk` ran its deletions and the image prune in the background and never read their exit codes, so a failed part showed only as fewer GB freed.
 - **Fix:** each part is waited for; a failure is a warning and a line in the job summary, and the step still passes. `tests/test_e2e_data_cache.sh` plants a failing `rm` and a failing prune.
+
+## Shared files and what a screen left out (2026-12)
+
+### Two locks for one set of files protect nothing
+- **Failed:** `setup.sh --refresh clinvar` replaced the ClinVar files while a run was reading them. The run could match its first steps against one release and its last ones against another.
+- **Why:** runs held `clinvar/.refresh.lock`, and setup locked the `clinvar/` folder itself. Each lock worked, and neither side ever saw the other's. `og recheck --refresh-clinvar` did take the runs' lock, so the fault showed only in a refresh by hand.
+- **Fix:** one lock file for every reader and every writer. `og recheck` holds it and starts `setup.sh`, so it hands its open descriptor over as stdin: a second open of the same file would wait for its own parent for ever. The case `tests/fake-docker/clinvar-refresh-lock.sh` covers both.
+
+### One PASS record hid every record without a filter
+- **Failed:** a VCF whose caller had filtered its SNVs and left every indel at FILTER `.` went through steps 06, 23 and 31 with no word about its indels. "0 indel hits" and "no indel was read" looked the same.
+- **Why:** each step asked one question of the whole file, "is there a PASS record?", and the answer for the SNVs decided for the indels too. Steps 23 and 31 did not even ask: on a VCF of `.` records alone, step 31 ended well with empty tables, and step 23 stopped without a reason.
+- **Fix:** `bin/filter-ledger` counts the records by type, FILTER and reason left out. Step 06 publishes the table, and the steps, their Nextflow modules and `VCF_PRECHECK` use the same counts to warn or stop. `tests/test_filter_ledger.sh` runs the three steps on such a VCF.
+
+### A helper's task made a step with no result `ok`
+- **Failed:** step 32 on a genotyping-array VCF with a BAM ended `ok`, though PyPGx had not run. The report then took an earlier run's PyPGx file for this run's and showed its medicines as current.
+- **Why:** a step's result was read from all its processes together. The depth check read the BAM and ended well, and only PharmCAT and CPIC were asked by name whether they had run. The same rule called a selected step `ok` when nothing in the workflow had called it.
+- **Fix:** `assets/steps.tsv` names the processes that write each step's result (`producers`). `run-all.sh` and `og run state` ask those, and `og dev steps-check` fails when a recorded step names none. A step of several parts is `ok` only when its last part ended too: step 20 used to be `ok` from `MITO_VARIANTS` while `MITO_VARIANTS_ANNOTATE` was unfinished. A pipeline that ends well and leaves no table, or one that is not whole, gives no step `ok`. The first version of this check looked at each row by itself, so it believed the rows of a table with a wrong header or a cut row. The cases `tests/fake-docker/run-all-array-medicines.sh` and `run-all-no-table.sh` cover it.
+
+### `mv` onto a folder ended well, and the BAM was deleted
+- **Failed:** with a folder named `<sample>_sorted.cram`, or a link to one, step 34 moved the checked CRAM inside that folder, ended with exit 0 and deleted the BAM. No reader found the CRAM.
+- **Why:** `mv FILE NAME` puts FILE inside NAME when NAME is a folder. The step had checked the CRAM under its `.part` name and took the exit code of `mv` for proof that it was now at its own name.
+- **Fix:** the step refuses such a name before it starts and again before it moves a file. It deletes the BAM only when the CRAM and its index are plain files at their own names with the sizes that were checked. `tests/fake-docker/qc-steps-33-34.sh` covers it.
+
+### A process number was trusted after a restart
+- **Failed:** after a power cut, a sample could not run until someone removed its lock by hand, or `og recheck` said for ever that the run was going on. On a folder shared by two computers, one could take over the lock of a run that was alive on the other.
+- **Why:** the lock held a process number and a start time. Both mean something only within one boot of one computer, and in one container. `og` did not read the lock at all: it took a status file without an end record for a live run.
+- **Fix:** the lock names the boot, the process namespace, the machine and its name. The same computer after a restart means that the owner is gone. Another computer or container means that nobody here can tell, and then the lock stays and the message says how to remove it. `og` reads it by the same rule, and `rust/crates/og-runlog/tests/lock.rs` holds the Rust side against the Bash side.
+
+### No answer was taken for another process
+- **Failed:** a new run could take the lock while a task of the old run's Nextflow still wrote files.
+- **Why:** the first process of that Nextflow ended between two looks at it. `ps` then gave no start time, and "no start time" is not the recorded one, so the lock's reader took the number for that of a new process.
+- **Fix:** only two start times that are both known and differ prove that a number was given to a new process. In every other case the process group decides, and it is looked at last. `scripts/lib/common.sh` and `rust/crates/og-runlog/src/lock.rs` have the same rule, and `tests/test_run_all_exit_handler.sh` covers it.
+
+### Cleanup that lives in a trap does not survive `kill -9`
+- **Failed:** a run that was killed while Nextflow copied results was resumed by the next one, and a half-written file could stay as a result.
+- **Why:** the mark "these results are incomplete" was written by the signal handler. SIGKILL and a power cut run no handler.
+- **Fix:** write the fact before the danger, not after it. `run-all.sh` writes `nextflow/open-run` before Nextflow can publish a file and removes it once it has read how the pipeline ended. With `--outdir` on another folder, it writes the same record beside the results there, because the reports read that folder and not `nextflow/`. `tests/test_run_all_exit_handler.sh` kills the launcher at each step in between.
+
+### One temporary name for two writers
+- **Failed:** two calls of `atomic_out` for one file wrote into the same `.part` file. The first to finish renamed a file that held both.
+- **Why:** the temporary name was made from the target's name alone.
+- **Fix:** each call makes its own folder beside the target with `mktemp`, and only a whole file is renamed. The case `tests/fake-docker/atomic-out-writers.sh` runs two writers at once.
+
+### `mv` into a folder that has the file's name
+- **Failed:** another program made a folder with the name of a result just before the step moved the result there. `mv` put the file into that folder, over a file of the same name, and the step's cleanup then deleted it.
+- **Why:** `mv FILE NAME` means another thing when NAME is a folder. A look at NAME before the `mv` does not help, because the folder can come after the look.
+- **Fix:** `take_name` in `scripts/lib/common.sh` renames with `og setup take-name`. That is one `rename(2)`, which fails on a folder and never enters it. Before a step deletes the source of a file, it compares the SHA-256 of the file at its final name, not its size.
+
+### The size, the time and both ends of a file are not the file
+- **Failed:** `34-cram-archive.sh --delete-bam` deleted a BAM that had replaced the archived one while the step worked. The two differed in one read in the middle.
+- **Why:** the step compared the stamp that the run records use: size, time, first MiB and last MiB. That stamp says cheaply whether to compute a result again. It does not prove that two files are the same. `run-all.sh` used it too, to tell its own BAM from yours, and with `INPUT=fastq --publish_dir_mode copy` wrote over a BAM that differed only in the middle.
+- **Fix:** the step reads the whole BAM and its index before it writes the CRAM and again before it deletes them, and compares the SHA-256. The second time, both have left their names for a folder of the step's own, so no other file can come between the check and the deletion. Neither is deleted before both are right. The CRAM and its index are read once more after them, because they can go while a large BAM is read. The last look is one `stat` of all four files, the CRAM and its index last. `run-all.sh` compares every byte of the two BAMs, and a tool that fails means that the BAM is yours. `tests/fake-docker/qc-steps-33-34.sh` and `keep-user-calls.sh` cover it.
+
+### A result was fresh because the file next to it was
+- **Failed:** after a new alignment, step 28 showed the read counts of the old BAM, and step 9b kept motif counts from its reads.
+- **Why:** step 28 asked only whether the file was there. Step 9b compared its VCF, which a new alignment need not change.
+- **Fix:** each table has its own run record with the stamp of the BAM that was read. The case `tests/fake-docker/bash-step-other-input.sh` covers both.

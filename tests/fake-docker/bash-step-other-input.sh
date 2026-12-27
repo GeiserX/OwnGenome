@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Steps 04 (Manta), 09b (Stranger) and 16b (mosdepth) with another input under
-# the same name: each must make its result again, not keep the first input's.
+# Steps 04 (Manta), 09b (Stranger), 16b (mosdepth) and 28 (MultiQC's samtools
+# flagstat) with another input under the same name: each must make its result
+# again, not keep the first input's.
 # The swap keeps an old file time (mv and cp -p do), the first input's result
 # has no record (as v1.0.1 left it) or a record of another file, and one case
 # is a result the pipeline wrote over the script's. An unchanged input is not
 # worked on twice. Each fake tool writes its input's text into its result.
+# Step 09b's two motif tables come from the BAM, so a new BAM alone makes them
+# again, with Stranger's own result kept; a BAM that is gone takes no count away.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -39,7 +42,17 @@ case " $* " in
     : > "${S}/manta/results/variants/diploidSV.vcf.gz.tbi" ;;
   *" stranger "*)
     echo x >> "${CASE_WORK:?}/stranger.runs"
-    printf '##fileformat=VCFv4.2\n##calls=%s\n#CHROM\tPOS\n' "$(who "${S}/expansion_hunter/sample1_eh.vcf")" ;;
+    printf '##fileformat=VCFv4.2\n##calls=%s\n#CHROM\tPOS\n' "$(who "${S}/expansion_hunter/sample1_eh.vcf")"
+    printf 'chr4\t39348424\t.\tA\t<STR400>\t.\tPASS\tREPID=RFC1;STR_STATUS=full_mutation\n' ;;
+  *" og str motif "*|*"/og str motif "*)
+    echo x >> "${CASE_WORK:?}/motif.runs"
+    out="" bam="not_checked"
+    while [ $# -gt 0 ]; do case "$1" in --out) out=$2 ;; --bam) bam=$(who "${GENOME_DIR}${2#/genome}") ;; esac; shift; done
+    printf 'locus\tverdict\treads\nRFC1\t%s\t1\n' "$bam" > "${S}/expansion_hunter/${out}" ;;
+  *" samtools flagstat "*)
+    echo x >> "${CASE_WORK:?}/flagstat.runs"
+    [ "${FAKE_MODE:-ok}" = ok ] || exit 1
+    printf '100 + 0 in total, %s\n' "$(who "${S}/aligned/sample1_sorted.bam")" ;;
   *"/callability.part/c "*) printf '#chrom\tstart\tend\tregion\t10X\n' | gzip -c > "${S}/mosdepth/callability.part/c.thresholds.bed.gz" ;;
   *" mosdepth "*)
     echo x >> "${CASE_WORK:?}/mosdepth.runs"
@@ -125,6 +138,49 @@ else
   gzip -cd "$V" | grep input_ >/dev/null || bad "manta: no new calls after the container moved the old folder"
 fi
 case_of stranger 09b-stranger.sh "${S}/expansion_hunter/sample1_eh_stranger.vcf" "${S}/expansion_hunter/sample1_eh_stranger.run"
+# The motif tables: the ExpansionHunter VCF stays, the BAM alone is another one.
+printf '[{"LocusId": "RFC1", "NormalMax": 11, "PathogenicMotifs": ["AAGGG"]}]\n' > "${S}/expansion_hunter/sample1_eh_catalog.json"
+input A
+MOTIFS=("${S}/expansion_hunter/sample1_rfc1_motif.tsv" "${S}/expansion_hunter/sample1_str_motifs.tsv")
+motifs_of() {  # motifs_of A|B WHEN
+  local m
+  for m in "${MOTIFS[@]}"; do grep -q "input_$1" "$m" 2>/dev/null || bad "motif, $2: ${m##*/} is not of input ${1}: $(grep -o 'input_.\|not_checked' "$m" 2>/dev/null || echo none)"; done
+}
+run_expect 0 motif-A "${SCRIPTS}/09b-stranger.sh" sample1; motifs_of A "first run"
+m=$(runs motif) n=$(runs stranger)
+run_expect 0 motif-A-again "${SCRIPTS}/09b-stranger.sh" sample1
+[ "$(runs motif)" -eq "$m" ] || bad "motif: an unchanged BAM was read twice"
+printf 'BAM of input_B\n' > "$BAM"; touch -t 202001010000 "$BAM"
+run_expect 0 motif-B "${SCRIPTS}/09b-stranger.sh" sample1; motifs_of B "the BAM is now of input B"
+[ "$(runs stranger)" -eq "$n" ] || bad "stranger: a new BAM alone made Stranger run again"
+rm -f "${MOTIFS[@]/%.tsv/.run}"
+printf 'BAM of input_A\n' > "$BAM"; touch -t 202001010000 "$BAM"
+run_expect 0 motif-norecord "${SCRIPTS}/09b-stranger.sh" sample1; motifs_of A "no record"
+mv "$BAM" "${BAM}.away"
+run_expect 0 motif-no-bam "${SCRIPTS}/09b-stranger.sh" sample1; motifs_of A "the BAM is gone"
+mv "${BAM}.away" "$BAM"
+# Another BAM without its index: og cannot count its reads yet, and the counts of the one before are not its own.
+# So also without a record, as v1.0.1 left the tables.
+for with in record norecord; do
+  printf 'BAM of input_A\n' > "$BAM"; touch -t 202001010000 "$BAM"
+  rm -f "${MOTIFS[@]}"
+  run_expect 0 "motif-indexed-$with" "${SCRIPTS}/09b-stranger.sh" sample1; motifs_of A "before the index goes"
+  [ "$with" = record ] || rm -f "${MOTIFS[@]/%.tsv/.run}"
+  printf 'BAM of input_B\n' > "$BAM"; touch -t 202001010000 "$BAM"; mv "${BAM}.bai" "${BAM}.bai.away"
+  run_expect 0 "motif-unindexed-$with" "${SCRIPTS}/09b-stranger.sh" sample1
+  for m in "${MOTIFS[@]}"; do
+    if grep -q input_A "$m"; then bad "motif, another BAM without its index (${with}): ${m##*/} still has the counts of input A"; fi
+  done
+  mv "${BAM}.bai.away" "${BAM}.bai"
+  run_expect 0 "motif-reindexed-$with" "${SCRIPTS}/09b-stranger.sh" sample1; motifs_of B "the index is there now"
+done
+rm -f "${S}/expansion_hunter/sample1_eh_catalog.json"
+F="${S}/aligned/sample1_flagstat.txt"
+case_of flagstat 28-multiqc.sh "$F" "${S}/aligned/sample1_flagstat.run"
+# A flagstat that fails is no reason to show the counts of the BAM before.
+input A; FAKE_MODE=fail run_expect 0 flagstat-fails "${SCRIPTS}/28-multiqc.sh" sample1
+[ ! -e "$F" ] || bad "flagstat: the counts of input B stay after a failed flagstat of input A"
+output_has flagstat-fails 'WARNING: samtools flagstat failed'
 M="${S}/mosdepth/sample1.mosdepth.summary.txt"
 case_of mosdepth 16b-mosdepth.sh "$M" "${S}/mosdepth/sample1.mosdepth.run"
 

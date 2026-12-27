@@ -37,6 +37,7 @@ case "${*:2}" in
   *"samtools view "*".part.bam"*) printf 'bam\n' > "${A}.part.bam"; exit 0 ;;
   *"samtools index "*".part.cram"*) : > "${A}.part.cram.crai"; exit 0 ;;
   *"samtools index "*".part.bam"*) : > "${A}.part.bam.bai"; exit 0 ;;
+  *"samtools view -H"*) printf '@HD\tVN:1.6\n@PG\tID:samtools\tCL:samtools view -C --output-fmt-option store_md=1 --output-fmt-option store_nm=1\n'; exit 0 ;;
   *"samtools flagstat"*) echo '10 + 0 in total'; exit 0 ;;
   *"samtools checksum"*) printf '# header\nall 10 abc\n'; exit 0 ;;
 esac

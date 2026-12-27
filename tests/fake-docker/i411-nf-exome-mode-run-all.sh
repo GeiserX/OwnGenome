@@ -105,11 +105,16 @@ for s in 10 11 15 16 22; do [ "$(row "$s")" = ok ] || fail "WGS: step ${s} reads
 [ "$TL" = roh,mosdepth,telomere_hunter,manta,delly,duphold,survivor_merge ] || fail "WGS: --tools is '${TL}'"
 [ -z "$(not_run_steps)" ] || fail "WGS: steps read '${NOT_RUN}': $(not_run_steps)"
 output_lacks wgs 'not run: exome'
-# An interval filename can contain text that looks like an option.
-intervals="${CASE_WORK}/capture:--model_type=WES.bed"
-cp "$BED" "$intervals"
-run_expect 0 wgs-interval env TOOLS=mosdepth "${SCRIPTS}/run-all.sh" sample1 male --intervals "$intervals"
-require_model 'default WGS with option-shaped interval filename' ''
-grep -qF -- "--intervals $(printf '%q' "$intervals")" <<< "$(last_nf)" || fail "nextflow was not given the interval filename"
+# An option's filename can contain text that looks like an option.
+shaped="${CASE_WORK}/capture:--model_type=WES.bed"
+cp "$BED" "$shaped"
+run_expect 0 wgs-filename env TOOLS=mosdepth "${SCRIPTS}/run-all.sh" sample1 male --delly_exclude "$shaped"
+require_model 'default WGS with an option-shaped filename' ''
+grep -qF -- "--delly_exclude $(printf '%q' "$shaped")" <<< "$(last_nf)" || fail "nextflow was not given the filename"
+# --intervals takes regions. No task mounts a BED given there, so DeepVariant would stop on it after the alignment.
+runs=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
+run_expect 2 wgs-interval-file env TOOLS=mosdepth "${SCRIPTS}/run-all.sh" sample1 male --intervals "$shaped"
+output_has wgs-interval-file 'WES\.bed. is a BED, and '
+[ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" = "$runs" ] || fail "nextflow started with a BED file as --intervals"
 echo "PASS: run-all.sh records an exome's dropped steps as skipped (not run: exome), never ok"
 [ "$model_fail" -eq 0 ]

@@ -223,7 +223,7 @@ for mode in "$@"; do
             touch "$GENOME_DIR/$sample/aligned/${sample}_sorted.bam"{,.bai}
             printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\n%s,,,,,%s,%s,female\n' \
                 "$sample" "$GENOME_DIR/$sample/vcf/$sample.vcf.gz" "$GENOME_DIR/$sample/vcf/$sample.vcf.gz.tbi" > "$launch/samplesheet.csv"
-            printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' > "$launch/process_status.tsv"
+            printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\nCOPY_FILE\t1\t0\t0\t0\t0\n' > "$launch/process_status.tsv"
             # A child shell keeps the library's top-level settings out of this test.
             bash -euo pipefail -c '. "$1/scripts/lib/common.sh"; mark_incomplete_pipeline_outputs "$2" "$3" interrupted' \
                 _ "$checkout" "$GENOME_DIR" "$sample" ;;
