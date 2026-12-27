@@ -167,9 +167,9 @@ VSH=$(cat "${CASE_TMP}/validate-nocontig_shift.log")
 check "no ##contig lines: validate-setup says the header does not show the build" \
   has '\[WARN\].*VCF header has no (chr1 length|##contig lines), so it does not show the genome build' "$V38"
 check "no ##contig lines, GRCh38 records: the REF spot-check passes (real bcftools norm)" \
-  has '\[OK\].*VCF REF bases match the reference in all of the first [0-9]+ records' "$V38"
+  has '\[OK\].*VCF REF bases match the reference in all [0-9]+ compared records' "$V38"
 check "no ##contig lines, shifted records: the REF spot-check fails" \
-  has '\[FAIL\].*VCF REF bases differ from the reference in [0-9]+ of the first [0-9]+ records: the VCF is not on GRCh38' "$VSH"
+  has '\[FAIL\].*VCF REF bases differ from the reference in [0-9]+ of [0-9]+ compared records: the VCF is not on GRCh38' "$VSH"
 check "the spot-check ran on both (never a 'could not compare')" \
   lacks 'Could not compare the VCF' "${V38}${VSH}"
 

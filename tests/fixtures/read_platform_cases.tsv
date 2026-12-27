@@ -14,6 +14,7 @@ ds_basecall_model	ONT	@RG\tID:a\tSM:s\tDS:runid=r basecall_model=dna_r10.4.1_e8.
 ds_readtype	PACBIO	@RG\tID:a\tSM:s\tDS:READTYPE=CCS;BINDINGKIT=1\n
 pg_map_ont	ONT	@RG\tID:a\tSM:s\n@PG\tID:minimap2\tPN:minimap2\tVN:2.28\tCL:minimap2 -ax map-ont ref.fa r.fq\n
 pg_map_ont_joined	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -axmap-ont ref.fa r.fq\n
+pg_map_ont_x_joined	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -a -t8 -xmap-ont ref.fa r.fq\n
 pg_lr_hq	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:/opt/bin/minimap2 -t 8 -a -x lr:hq ref.fa r.fq\n
 pg_lr_hqae	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax lr:hqae ref.fa r.fq\n
 pg_lr_hqa_is_no_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax lr:hqa ref.fa r.fq\n
@@ -29,5 +30,28 @@ crlf	ONT	@RG\tID:a\tSM:s\tPL:ONT\r\n
 illumina	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem ref.fa r1.fq r2.fq\n
 short_read_minimap2	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax sr ref.fa r1.fq r2.fq\n
 sample_named_like_a_tool	-	@RG\tID:a\tSM:dorado\tPL:ILLUMINA\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem ref.fa dorado_R1.fq pbmm2/map-ont.fq\n
+pg_map_ont_after_option_values	ONT	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -t 8 -o out.sam -R x -ax map-ont ref.fa r.fq\n
+pg_map_hifi_x_joined	PACBIO	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -a -xmap-hifi ref.fa r.fq\n
+pg_map_ont_versioned_program	ONT	@PG\tID:mm\tCL:/opt/minimap2-2.28_x64-linux/minimap2-2.28 -ax map-ont ref.fa r.fq\n
+output_named_like_a_preset	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:samtools\tPN:samtools\tCL:samtools view -b -o map-ont in.sam\n
+samtools_input_named_like_a_preset	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:samtools\tPN:samtools\tCL:samtools sort map-ont\n
+bwa_reference_named_like_a_preset	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem map-ont r1.fq r2.fq\n
+bwa_output_named_like_a_preset	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem -o map-ont ref.fa r1.fq r2.fq\n
+x_option_of_another_program	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:samtools\tPN:samtools\tCL:samtools view -x map-ont in.bam\n
+sr_reference_named_like_a_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax sr map-ont r1.fq r2.fq\n
+sr_file_after_a_flag	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -x sr -a map-ont r1.fq r2.fq\n
+sr_output_named_like_a_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax sr -o map-hifi ref.fa r1.fq r2.fq\n
+sr_output_named_x	-	@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -ax sr -ox map-ont r1.fq r2.fq\n
+pg_renamed_binary_by_pn	ONT	@PG\tID:aln\tPN:minimap2\tVN:2.28\tCL:mm2-fast -ax map-ont ref.fa r.fq\n
+pg_renamed_binary_by_id	PACBIO	@PG\tID:minimap2\tCL:/opt/mm2 -ax map-hifi ref.fa r.fq\n
+pg_renamed_binary_by_repeated_id	ONT	@PG\tID:minimap2.1\tCL:mm2 -ax map-ont ref.fa r.fq\n@PG\tID:minimap2-5E3A\tCL:mm2 -ax map-ont ref.fa r.fq\n
+pg_command_before_the_name	ONT	@PG\tCL:mm2-fast -ax map-ont ref.fa r.fq\tPN:minimap2\tID:aln\n
+pg_winnowmap	ONT	@PG\tID:Winnowmap\tPN:Winnowmap\tCL:winnowmap -W rep.txt -ax map-ont ref.fa r.fq\n
+pg_winnowmap_by_command	PACBIO	@PG\tID:x\tCL:/opt/bin/winnowmap -W rep.txt -ax map-pb ref.fa r.fq\n
+pg_winnowmap_by_pn	ONT	@PG\tID:x\tPN:Winnowmap\tCL:wm -W rep.txt -ax map-ont ref.fa r.fq\n
+renamed_binary_sr_file_named_like_a_preset	-	@PG\tID:minimap2\tPN:minimap2\tCL:mm2-fast -ax sr map-ont r1.fq r2.fq\n
+samtools_files_named_minimap2_and_a_preset	-	@RG\tID:a\tSM:s\tPL:ILLUMINA\n@PG\tID:samtools\tPN:samtools\tCL:samtools view -x map-ont -o minimap2 map-ont\n
+winnowmap_sr_kmers_named_like_a_preset	-	@PG\tID:Winnowmap\tPN:Winnowmap\tCL:winnowmap -W map-ont -ax sr ref.fa r1.fq r2.fq\n
+winnowmap_kmers_named_x	-	@PG\tID:Winnowmap\tPN:Winnowmap\tCL:winnowmap -ax asm5 -Wx map-ont q.fa\n
 platform_in_a_comment	-	@RG\tID:a\tSM:s\n@CO\tPL:ONT\n@CO\tminimap2 -ax map-ont\n
 no_read_group	-	@HD\tVN:1.6\n

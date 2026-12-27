@@ -483,7 +483,10 @@ pub(super) fn conflicting(
             "[OK] ClinVar conflicting subset (records some labs call pathogenic, step 06) built."
         );
     } else {
-        keep::rm_rf(&[&stage], err);
+        // Without the lock, the folder can be another installer's.
+        if held.is_some() {
+            keep::rm_rf(&[&stage], err);
+        }
         let _ = writeln!(
             out,
             "[WARN] Could not build the conflicting ClinVar subset; step 06 says the records were not checked."
@@ -643,6 +646,51 @@ mod tests {
         let (done, err) = publish_files(&[CONFLICTING]);
         assert!(done, "{err}");
         assert!(!marker.exists());
+    }
+
+    /// An installer that cannot take the lock leaves the staging folder, which
+    /// can be the one of the installer that holds it, and still says what lacks.
+    #[test]
+    fn without_the_lock_the_conflicting_staging_folder_stays() {
+        let scratch = Scratch::new("no-lock");
+        let dir = scratch.0.join("clinvar");
+        let theirs = dir.join(".build-conflicting/theirs");
+        fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        fs::write(&theirs, b"half a subset").unwrap();
+        fs::write(dir.join(CHR), b"VCF").unwrap();
+        let run = Run {
+            root: scratch.0.clone(),
+            vars: crate::install::Vars::from_map(std::collections::BTreeMap::new()),
+            script: "setup.sh".to_owned(),
+            genome: scratch.0.to_str().unwrap().to_owned(),
+            pins: indexmap::IndexMap::new(),
+            og: PathBuf::from("og"),
+        };
+        let build = || {
+            let (mut missing, mut out, mut err) = (Missing::default(), Vec::new(), Vec::new());
+            conflicting(
+                &run,
+                dir.to_str().unwrap(),
+                &mut missing,
+                &mut out,
+                &mut err,
+            );
+            let said = String::from_utf8([out, err].concat()).unwrap();
+            assert!(said.contains("Could not build the conflicting"), "{said}");
+            assert_eq!(missing.len(), 1, "{said}");
+            said
+        };
+        // A folder in the place of the lock file: no one can open that to lock it.
+        let lock = dir.join(".refresh.lock");
+        fs::create_dir(&lock).unwrap();
+        let said = build();
+        assert!(said.contains("ERROR: cannot lock ClinVar in "), "{said}");
+        assert_eq!(fs::read(&theirs).unwrap(), b"half a subset");
+        // With the lock the folder is this installer's, and goes.
+        fs::remove_dir(&lock).unwrap();
+        let said = build();
+        assert!(!said.contains("cannot lock"), "{said}");
+        assert!(!theirs.parent().unwrap().exists());
     }
 
     #[test]

@@ -70,8 +70,9 @@
     none differ; on another build most do. More than 5% different stops here,
     naming the count and the rate (a line drawn, not measured); under GRCh38
     lengths it takes three such records, so one odd record in a small file is
-    not a build. Fewer than 20 compared records, or a failed bcftools norm,
-    prove no build: the run goes on, and main.nf warns with the count.
+    not a build. Fewer than 20 compared records can stop the run by that rule
+    too. When they do not, or bcftools norm fails, nothing proves the build:
+    the run goes on, and main.nf warns with the count.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -102,6 +103,10 @@ process VCF_PRECHECK {
     def declared_sex = meta.sex ? meta.sex.toString().toLowerCase() : ''
     def sex_check = params.sex_check?.toString() == 'warn' ? 'warn' : 'fail'
     """
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
+
     # The user's index is never read: a stale one, or one made for another
     # file, hides a contig from every reader (bcftools index -s reads the
     # contigs from the index), the alias check of normalize first. The index
@@ -279,7 +284,7 @@ process VCF_PRECHECK {
     # SNVs alone) is then read by none of them: main.nf warns with this text.
     if [ "\${N_PASS}" -gt 0 ] && [ "\${N_DOT}" -gt 0 ]; then
         bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\n' "checked/${vcf.name}" | filter-ledger PASS > filter_ledger.tsv
-        filter-ledger --notes filter_ledger.tsv ${vcf.name} >&2
+        filter-ledger --notes filter_ledger.tsv "${vcf.name}" >&2
         FILTER_COUNTS+=\$(awk -F'\\t' '\$NF == "half_filtered" { printf "; half-filtered: %d %s records with no PASS", \$3, \$1 }' filter_ledger.tsv)
     fi
     FILTER_COUNTS+="\${BUILD_NOTE}"

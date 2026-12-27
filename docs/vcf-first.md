@@ -31,7 +31,7 @@ Before any analysis, `VCF_PRECHECK` reads each VCF once. It stops the run, namin
 
 What the check cannot catch:
 
-- **The build, when the REF bases cannot be compared.** With fewer than 20 records that can tell the builds apart, or when `bcftools norm` fails, the run goes on and warns that nothing proves the build, with the count. Check the build yourself then: [Genome Build](vendor-guide.md#genome-build-grch37-hg19-vs-grch38-hg38).
+- **The build, when the REF bases cannot be compared.** Fewer than 20 records that can tell the builds apart prove no build. They still stop the run when more than 5% of them differ from the reference, and at least three when the header gives GRCh38's lengths. Otherwise, or when `bcftools norm` fails, the run goes on and warns that nothing proves the build, with the count. Check the build yourself then: [Genome Build](vendor-guide.md#genome-build-grch37-hg19-vs-grch38-hg38).
 - **The sex of a sparse VCF.** Fewer than 100 such chrX calls, as in some chip VCFs, is too few to read the sex, and the task log of `VCF_PRECHECK` says "sex not checked". A row with no `sex` is not checked either.
 - **Unplaced scaffolds.** Records on contigs outside the 25 main ones (`GL000195.1`, `KI270706.1`), other than PLINK's numeric codes above, keep their names after the rename. The ClinVar screen leaves out records on contigs that ClinVar or the reference lacks and says how many. Nothing else reads them.
 

@@ -859,12 +859,15 @@ take_name() { "$(og_bin)" setup take-name "$@"; }
 # The new file is in a folder of this call's own (.FILE.XXXXXX), so two calls
 # for one FILE never write, test or rename each other's. It all runs in a
 # subshell, whose traps remove the folder when a signal stops the call and
-# leave the caller's traps alone. A caller that is gone by then gets no FILE:
-# the next run may have made a newer one. A FILE that is a folder, or a link to
-# one, is refused: the rename would put the new file inside it and say nothing.
-atomic_out() (
-  out=$1 rc=0
-  shift
+# leave the caller's traps alone. A caller that is gone by then, be it the step
+# or one background worker of it, gets no FILE: the next run may have made a
+# newer one. ($$ is the step in a worker too, so the caller hands its own
+# BASHPID in.) A FILE that is a folder, or a link to one, is refused: the rename
+# would put the new file inside it and say nothing.
+atomic_out() { _atomic_out "$BASHPID" "$@"; }
+_atomic_out() (
+  asked_by=$1 out=$2 rc=0
+  shift 2
   if [ -d "$out" ]; then
     echo "ERROR: ${out} is a folder, or a link to one, not a file: not written." >&2
     exit 1
@@ -880,7 +883,7 @@ atomic_out() (
     rc=1
   fi
   [ "$rc" -eq 0 ] || exit "$rc"
-  if ! kill -0 "$$" 2>/dev/null; then
+  if ! kill -0 "$asked_by" 2>/dev/null; then
     echo "ERROR: the step that asked for ${out} is gone: not written." >&2
     exit 1
   fi

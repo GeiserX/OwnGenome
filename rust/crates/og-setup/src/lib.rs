@@ -89,20 +89,14 @@ pub mod take_name {
             }
             done => done,
         };
+        // No look at FILE after this: another writer may have put its own there.
         moved.map_err(|e| match e.kind() {
             _ if file.is_dir() => folder(),
             ErrorKind::AlreadyExists => {
                 format!("{} is there already: not written.", file.display())
             }
             _ => format!("{} cannot get its name: {e}", file.display()),
-        })?;
-        match fs::symlink_metadata(file) {
-            Ok(is) if is.is_file() && is.len() == was.len() => Ok(()),
-            _ => Err(format!(
-                "{} is not the whole file that was moved there.",
-                file.display()
-            )),
-        }
+        })
     }
 
     fn rename(new: &Path, file: &Path, only_new: bool) -> io::Result<()> {
@@ -110,22 +104,32 @@ pub mod take_name {
             return fs::rename(new, file);
         }
         match renameat_with(CWD, new, CWD, file, RenameFlags::NOREPLACE) {
-            // This disk cannot do it in one go: look, then rename. (Two of
-            // these are one number on Linux, so this is no match pattern.)
+            // This disk has no such rename. (Two of these are one number on
+            // Linux, so this is no match pattern.)
             Err(e)
                 if [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) =>
             {
-                if fs::symlink_metadata(file).is_ok() {
-                    return Err(ErrorKind::AlreadyExists.into());
-                }
-                fs::rename(new, file)
+                link_then_remove(new, file)
             }
             done => Ok(done?),
         }
     }
 
+    /// NEW gets the name FILE, when nothing is there, by a second name for it:
+    /// link(2) refuses a name that is taken, in one go. Then the name NEW goes.
+    /// Only a disk without links either is left with a look and then a rename,
+    /// which can write over a file that comes between the two.
+    fn link_then_remove(new: &Path, file: &Path) -> io::Result<()> {
+        match fs::hard_link(new, file) {
+            Ok(()) => fs::remove_file(new),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
+            Err(_) if fs::symlink_metadata(file).is_ok() => Err(ErrorKind::AlreadyExists.into()),
+            Err(_) => fs::rename(new, file),
+        }
+    }
+
     /// No rename goes from one disk to another. So NEW is copied beside FILE,
-    /// the copy is renamed, and then NEW goes.
+    /// the whole copy is renamed, and then NEW goes.
     fn from_another_disk(
         new: &Path,
         was: &Metadata,
@@ -140,7 +144,12 @@ pub mod take_name {
         let mut from = File::open(new)?;
         let mut to = File::create_new(&copy)?;
         let done = io::copy(&mut from, &mut to)
-            .and_then(|_| to.set_permissions(was.permissions()))
+            .and_then(|n| {
+                if n != was.len() {
+                    return Err(io::Error::other("its copy is not the whole file"));
+                }
+                to.set_permissions(was.permissions())
+            })
             .and_then(|()| to.set_modified(was.modified()?))
             .and_then(|()| to.sync_all())
             .and_then(|()| rename(&copy, file, only_new));
@@ -285,6 +294,83 @@ pub mod take_name {
             // Only `to` and `mine/` are left, so no copy.
             assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
             assert_eq!(fs::read_dir(d.join("mine")).unwrap().count(), 1);
+            fs::remove_dir_all(&d).unwrap();
+        }
+
+        /// Two writers of one file, whose files differ in size. Each one that
+        /// moved its file says so, whatever the other put there since.
+        #[test]
+        fn a_second_writer_makes_no_false_failure() {
+            let d = tmp("writers");
+            let to = d.join("to");
+            std::thread::scope(|s| {
+                for body in ["a", "the other"] {
+                    let (out, to) = (d.join(body), &to);
+                    s.spawn(move || {
+                        for n in 0..3000 {
+                            fs::write(&out, body).unwrap();
+                            assert_eq!(take(&out, to, false), Ok(()), "{body} {n}");
+                        }
+                    });
+                }
+            });
+            assert!(["a", "the other"].contains(&text(to).as_str()));
+            fs::remove_dir_all(&d).unwrap();
+        }
+
+        /// Where NOREPLACE does not work, of two that want one name only the
+        /// first gets it, and the other keeps its file.
+        #[test]
+        fn only_one_new_file_gets_a_name_by_a_link() {
+            let d = tmp("link");
+            for n in 0..2000 {
+                let to = d.join(format!("to{n}"));
+                let start = std::sync::Barrier::new(2);
+                let took = std::thread::scope(|s| {
+                    ["a", "b"]
+                        .map(|body| {
+                            let (out, to, start) = (d.join(body), &to, &start);
+                            s.spawn(move || {
+                                fs::write(&out, body).unwrap();
+                                start.wait();
+                                link_then_remove(&out, to).map_err(|e| e.kind())
+                            })
+                        })
+                        .map(|t| t.join().unwrap())
+                });
+                let (first, other) = if took[0].is_ok() {
+                    ("a", "b")
+                } else {
+                    ("b", "a")
+                };
+                assert!(took.contains(&Ok(())), "{n}: {took:?}");
+                assert!(
+                    took.contains(&Err(ErrorKind::AlreadyExists)),
+                    "{n}: {took:?}"
+                );
+                assert_eq!(text(to), first);
+                assert!(!d.join(first).exists() && text(d.join(other)) == other);
+            }
+            // A link to nothing is a name that is taken too.
+            symlink(d.join("nowhere"), d.join("dangling")).unwrap();
+            let said = link_then_remove(&d.join("out"), &d.join("dangling")).unwrap_err();
+            assert_eq!(said.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(text(d.join("out")), "new");
+            fs::remove_dir_all(&d).unwrap();
+        }
+
+        /// The copy on the other disk is compared with the file before it gets
+        /// the name.
+        #[test]
+        fn a_copy_that_is_not_whole_gets_no_name() {
+            let d = tmp("short");
+            let (out, to) = (d.join("out"), d.join("to"));
+            fs::write(d.join("longer"), "new and longer").unwrap();
+            let was = fs::symlink_metadata(d.join("longer")).unwrap();
+            assert!(from_another_disk(&out, &was, &to, false).is_err());
+            assert!(!to.exists() && text(out) == "new");
+            // `out`, `longer` and `mine/`, so no copy.
+            assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
             fs::remove_dir_all(&d).unwrap();
         }
 

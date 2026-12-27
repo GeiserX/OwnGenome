@@ -11,13 +11,15 @@
 #             caller's own traps run
 #   orphan    the calling step is killed with kill -9 -> its output never takes
 #             the place of FILE, which the next run may have made by then
+#   worker    the same for one background worker of a step that goes on, as
+#             run_parallel starts them: $$ is the step there, not the worker
 #   folder    FILE is a folder, a link to one, or becomes one while the command
 #             runs -> exit 1, and nothing is written into that folder
 #   late      it becomes one just before the rename, and holds a file with the
 #             name of the new one: atomic_out and put_new
 #             (keep-user-files.sh) exit 1, and that file is as it was
 # No container runs. The helper before the fix fails "two", "stopped", "folder"
-# and "late".
+# and "late". One that asks for $$ alone fails "worker".
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -98,6 +100,24 @@ writer=$(cat "${CASE_WORK}/orphan.half")
 : > "${CASE_WORK}/orphan.go"
 until_gone "$writer"
 check "orphan: the output of a killed step does not replace the file" is "$(whole before)"
+
+# shellcheck disable=SC2016  # the inner bash expands it
+sed 's/^atomic_out .*/{ echo "$BASHPID" > "${CASE_WORK}\/worker"; atomic_out "$F" halves "$name"; } \& wait "$!" || :\nuntil [ -e "${CASE_WORK}\/step.go" ]; do sleep 0.1; done/' \
+  "${CASE_WORK}/step" > "${CASE_WORK}/step-worker"
+chmod +x "${CASE_WORK}/step-worker"
+"${CASE_WORK}/step-worker" in-worker & pid=$!
+until_file "${CASE_WORK}/in-worker.half"
+worker=$(cat "${CASE_WORK}/worker")
+kill -KILL "$worker"
+until_gone "$worker"
+writer=$(cat "${CASE_WORK}/in-worker.half")
+: > "${CASE_WORK}/in-worker.go"
+until_gone "$writer"
+check "worker: the step that started it still runs" kill -0 "$pid"
+: > "${CASE_WORK}/step.go"
+wait "$pid" || true
+check "worker: the output of a killed worker does not replace the file" is "$(whole before)"
+check "worker: nothing else is left" only_file
 
 # mv onto a folder puts the file inside it and says nothing.
 D="${CASE_WORK}/other"

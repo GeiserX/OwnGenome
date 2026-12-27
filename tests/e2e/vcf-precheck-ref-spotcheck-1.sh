@@ -80,7 +80,7 @@ check "GRCh38 without contig lengths: no build stop" lacks 'is not on GRCh38' "$
 check_ge "GRCh38 without contig lengths: ROH file has segments" \
   "$(grep -c '^RG' "${NF_OUT}/${SAMPLE}/roh/${SAMPLE}_roh.txt" 2>/dev/null || true)" 1
 # The task log of this run's VCF_PRECHECK: the spot-check ran and found no difference.
-TASK_OUT=$(grep -rh --include=.command.out "^${SAMPLE}: REF bases differ" \
+TASK_OUT=$(grep -rh --include=.command.err "^${SAMPLE}: REF bases differ" \
   "${E2E_WORK}/nf-work-intake" 2>/dev/null | sort -u)
 echo "    VCF_PRECHECK said: ${TASK_OUT}"
 check "GRCh38 without contig lengths: VCF_PRECHECK compared the records and none differ" \
