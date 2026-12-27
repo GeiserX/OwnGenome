@@ -72,7 +72,7 @@ const CLINVAR_NO_CLASS: &str = "not_provided";
 const NO_CLASS_TEXT: &str = "no classification provided";
 
 /// The conditions of a CLNDN list, without the placeholders ClinVar puts beside
-/// a named one; `None` when it names none.
+/// a named one, or in place of one; `None` when it names none.
 fn named_conditions(list: &str) -> Option<String> {
     let named: Vec<&str> = list
         .split('|')
@@ -105,10 +105,12 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
             |c| format!("ClinVar {NO_CLASS_TEXT} (condition: {c})"),
         )
     } else {
-        format!(
-            "ClinVar {cv} ({}; {})",
-            val(g("clinvar_review")?)?,
-            condition.unwrap_or(listed)
+        let review = val(g("clinvar_review")?)?;
+        // `.` says that the file gives no condition; a placeholder says nothing.
+        let absent = listed == ".";
+        condition.or(absent.then_some(listed)).map_or_else(
+            || format!("ClinVar {cv} ({review})"),
+            |c| format!("ClinVar {cv} ({review}; {c})"),
         )
     };
     let gn = if val(g("gnomad_af_hom")?)? == "." {
@@ -723,7 +725,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     },
                     g("clinvar_review")?,
                     match g("clinvar_condition")? {
-                        Cell::Text(list) => Cell::Text(named_conditions(&list).unwrap_or(list)),
+                        Cell::Text(list) => {
+                            Cell::Text(named_conditions(&list).unwrap_or_else(|| ".".into()))
+                        }
                         other => other,
                     },
                     match (gnomad_filtered(v)?, g("gnomad_af_hom")?) {
