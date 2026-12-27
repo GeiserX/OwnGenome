@@ -404,8 +404,10 @@ fn same_variant(a: &Place, b: &Place) -> bool {
     a == b || (a.0 == b.0 && small(a) && small(b) && a.1 <= b.2 && b.1 <= a.2)
 }
 
-/// The text of a row the rule reads: everything the row shows, and its id
-/// split into words.
+/// The text of a row the rule reads: everything the row shows of itself, its
+/// own caveats too, and its id split into words. The caveats of its section
+/// are the same for every genome and name genes that no result is in, so they
+/// do not count.
 fn row_text(row: &FindingView) -> String {
     let mut t = String::new();
     for part in [
@@ -423,6 +425,10 @@ fn row_text(row: &FindingView) -> String {
         t.push_str(label);
         t.push(' ');
         t.push_str(value);
+        t.push(' ');
+    }
+    for caveat in &row.finding_caveats {
+        t.push_str(caveat);
         t.push(' ');
     }
     t
@@ -616,7 +622,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn lists() -> Lists {
+    pub(crate) fn lists() -> Lists {
         Lists::of(
             &["BRCA1", "ATP7B", "MAX"],
             &[
