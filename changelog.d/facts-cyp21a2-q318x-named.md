@@ -1,0 +1,1 @@
+- When a sample has CYP21A2 Q318X (c.955C>T) and another pathogenic CYP21A2 variant, the OwnHealth export lists only the other one, because short reads cannot place Q318X on one copy of the gene. The text of the listed finding now says that Q318X was also found and why it is not listed. Before, it could say that more than one variant was found while the export held one.
