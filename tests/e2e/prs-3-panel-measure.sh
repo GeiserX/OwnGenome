@@ -69,9 +69,13 @@ if [ "${1:-}" = --download ]; then
   bytes_done=0
   refused=0
   last_connect_fail=0
+  size=
+  # No connection was made. A broken TLS handshake (35) counts only once the
+  # HEAD has worked: before that, our own TLS setup could be at fault.
   is_connect_error() {
     case "$1" in
       6|7) return 0 ;;
+      35) [ -n "$size" ] ;;
       *) return 1 ;;
     esac
   }
@@ -93,7 +97,7 @@ if [ "${1:-}" = --download ]; then
       echo "panel download: measured ${bytes_done} bytes in ${elapsed}s (${rate_bps} B/s, ${rate_mb}MB/s), refused ${refused}"
       case "$stage" in
         budget-range-*)
-          if (( bytes_done > 0 && rate_bps < min_rate_bps )); then
+          if (( last_connect_fail == 1 || (bytes_done > 0 && rate_bps < min_rate_bps) )); then
             result="external-slow $stage cap $max_seconds rate ${rate_mb}MB/s refused $refused"
             out_rc=75
           else
@@ -152,11 +156,13 @@ if [ "${1:-}" = --download ]; then
     fi
     sleep "$delay"
   }
+  # A refused connection does not use up one of the 16 attempts: it is tried
+  # again until too little time is left to download any range.
   metadata() {
-    local attempt max rc
-    for ((attempt=1; attempt<=16; attempt++)); do
-      last_connect_fail=0
+    local attempt=1 max rc
+    while (( attempt <= 16 )); do
       max=$(curl_timeout 30) || return 1
+      last_connect_fail=0
       echo "panel download: $stage attempt $attempt/16 at $(elapsed_seconds)s"
       rc=0
       curl "${transport[@]}" --max-time "$max" "$@" || rc=$?
@@ -164,8 +170,11 @@ if [ "${1:-}" = --download ]; then
       if is_connect_error "$rc"; then
         refused=$((refused + 1))
         last_connect_fail=1
+        sleep_within_budget 30 "$reserve_seconds" || return 1
+        continue
       fi
-      (( attempt == 16 )) || sleep_within_budget 30 || { last_connect_fail=0; return 1; }
+      (( attempt == 16 )) || sleep_within_budget 30 || return 1
+      attempt=$((attempt + 1))
     done
     return 1
   }
@@ -194,10 +203,15 @@ if [ "${1:-}" = --download ]; then
 
   # About 55 MiB per request for the 7.4 GB panel. Requeue only failed or
   # short ranges in each group with exponential backoff (5/15/45/135/180 s),
-  # keeping the other parts until assembly in order.
+  # keeping the other parts until assembly in order. A round whose only
+  # failures are refused connections is not one of the 6 attempts: EBI can
+  # refuse for longer than those last, so it is tried again every 20 s until
+  # the budget ends.
   chunk=$(( (size + 127) / 128 ))
   declare -A lengths
   stage=ranges
+  # When the budget ends before the first range, refusals took it.
+  (( refused == 0 )) || last_connect_fail=1
   echo "panel download: $size bytes in ranges of $chunk, up to 8 at a time"
   for ((base=0; base<size; base+=8*chunk)); do
     ranges=()
@@ -214,7 +228,8 @@ if [ "${1:-}" = --download ]; then
     fi
     pending=("${ranges[@]}")
     backoff=5
-    for ((attempt=1; attempt<=6; attempt++)); do
+    attempt=1
+    while (( attempt <= 6 )); do
       max=$(curl_timeout 120 "$reserve_seconds") || { stage="budget-range-${pending[0]}"; exit 1; }
       pids=()
       for range in "${pending[@]}"; do
@@ -224,6 +239,7 @@ if [ "${1:-}" = --download ]; then
       done
       retry=()
       attempt_connect_fail=0
+      attempt_other_fail=0
       connect_fail_range=
       for i in "${!pending[@]}"; do
         range=${pending[i]}
@@ -235,6 +251,8 @@ if [ "${1:-}" = --download ]; then
             refused=$((refused + 1))
             attempt_connect_fail=1
             [ -n "$connect_fail_range" ] || connect_fail_range=$range
+          else
+            attempt_other_fail=1
           fi
           echo "panel download: failed range $range/$size attempt $attempt/6 at $(elapsed_seconds)s (curl exit $rc)"
           rm -f "$scratch/$range" "$scratch/$range.headers" || exit 1
@@ -243,7 +261,13 @@ if [ "${1:-}" = --download ]; then
           bytes_done=$((bytes_done + lengths[$range]))
         fi
       done
+      last_connect_fail=$((attempt_connect_fail && ! attempt_other_fail))
       (( ${#retry[@]} )) || break
+      if (( last_connect_fail == 1 )); then
+        pending=("${retry[@]}")
+        sleep_within_budget 20 "$reserve_seconds" || { stage="budget-range-${retry[0]}"; exit 1; }
+        continue
+      fi
       if (( attempt == 6 )); then
         last_connect_fail=$attempt_connect_fail
         stage="range-${connect_fail_range:-${retry[0]}}"
@@ -253,6 +277,7 @@ if [ "${1:-}" = --download ]; then
       sleep_within_budget "$backoff" "$reserve_seconds" || { stage="budget-range-${retry[0]}"; exit 1; }
       backoff=$((backoff * 3))
       (( backoff <= 180 )) || backoff=180
+      attempt=$((attempt + 1))
     done
     stage=assembly
     for range in "${ranges[@]}"; do
