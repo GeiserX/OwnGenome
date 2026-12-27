@@ -151,6 +151,17 @@ pub fn weight_note(pct: f64) -> String {
     format!("{shown}% of squared effect weight matched{warning}")
 }
 
+/// Use bounded labels for report text even if the numeric percentile rounds to 0 or 100.
+pub fn whole_percentile(x: f64) -> String {
+    if x > 99.0 {
+        ">99".to_owned()
+    } else if x < 1.0 {
+        "<1".to_owned()
+    } else {
+        (x.round() as i64).to_string()
+    }
+}
+
 /// Percentile under a standard normal model, separate from the empirical rank.
 fn norm_percentile(z: f64) -> f64 {
     50.0 * libm::erfc(-z * std::f64::consts::FRAC_1_SQRT_2)
@@ -394,10 +405,10 @@ fn below_rates(text: &str) -> Result<HashMap<String, f64>, String> {
 /// The detailed log is ordered by accession and row_nr. A scoring row may
 /// have multiple candidate matches. Count its weight once, even when the
 /// matching candidate comes after a rejected one. Keep only the last row.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Matches {
     x: i64,
-    no_chromosome: bool,
+    incomplete_x: bool,
     last: Option<(u64, f64, bool)>,
     invalid: bool,
     rows: i64,
@@ -445,10 +456,7 @@ impl Matches {
     }
 }
 
-fn matches_by_score(
-    results: &str,
-    sampleset: &str,
-) -> Result<Option<HashMap<String, Matches>>, String> {
+fn matches_by_score(results: &str, sampleset: &str) -> HashMap<String, Matches> {
     let dir = join(&join(results, sampleset), "match");
     let mut logs: Vec<String> = fs::read_dir(&dir)
         .into_iter()
@@ -459,9 +467,21 @@ fn matches_by_score(
         .map(|n| format!("{dir}/{n}"))
         .collect();
     logs.sort();
-    if logs.is_empty() {
-        return Ok(None);
+    let mut out = HashMap::new();
+    for path in logs {
+        // The detailed logs are optional. Only commit a file's counts after
+        // reading through its gzip trailer, so partial reads cannot look complete.
+        if let Ok(scores) = read_match_log(&path, &out) {
+            out.extend(scores);
+        }
     }
+    out
+}
+
+fn read_match_log(
+    p: &str,
+    previous: &HashMap<String, Matches>,
+) -> Result<HashMap<String, Matches>, String> {
     let one_row = |line: &str| -> Result<Vec<String>, String> {
         Reader::new(
             std::iter::once(Ok::<_, io::Error>(line)),
@@ -474,55 +494,52 @@ fn matches_by_score(
         .map_err(|e| e.to_string())
     };
     let mut out = HashMap::new();
-    for p in logs {
-        let mut lines = text_lines(&p)?;
-        let mut line = String::new();
-        lines
-            .read_line(&mut line)
-            .map_err(|e| format!("{p}: {e}"))?;
-        let head = one_row(&line)?;
-        let col = |k: &str| head.iter().rposition(|h| h == k);
-        let (Some(acc), Some(status)) = (col("accession"), col("match_status")) else {
-            return Ok(None);
+    let mut lines = text_lines(p)?;
+    let mut line = String::new();
+    lines.read_line(&mut line).map_err(|e| e.to_string())?;
+    let head = one_row(&line)?;
+    let col = |k: &str| head.iter().rposition(|h| h == k);
+    let (Some(acc), Some(status)) = (col("accession"), col("match_status")) else {
+        return Ok(out);
+    };
+    let chr = col("chr_name");
+    let weights = col("row_nr").zip(col("effect_weight"));
+    while lines.read_line(&mut line).map_err(|e| e.to_string())? {
+        // Millions of ordinary rows per score. Borrow their fields and
+        // use the CSV parser only for quoted cells.
+        let quoted;
+        let mut fields: Vec<&str> = Vec::with_capacity(head.len());
+        if line.contains('"') {
+            quoted = one_row(&line)?;
+            fields.extend(quoted.iter().map(String::as_str));
+        } else {
+            fields.extend(line.trim_end_matches(['\r', '\n']).split(','));
+        }
+        let Some(&accession) = fields.get(acc) else {
+            continue;
         };
-        let chr = col("chr_name");
-        let weights = col("row_nr").zip(col("effect_weight"));
-        while lines
-            .read_line(&mut line)
-            .map_err(|e| format!("{p}: {e}"))?
-        {
-            if weights.is_none() && chr.is_some() && !line.contains(",X,") && !line.contains(",23,")
-            {
-                continue;
-            }
-            // Millions of ordinary rows per score. Borrow their fields and
-            // use the CSV parser only for quoted cells.
-            let quoted;
-            let mut fields: Vec<&str> = Vec::with_capacity(head.len());
-            if line.contains('"') {
-                quoted = one_row(&line)?;
-                fields.extend(quoted.iter().map(String::as_str));
-            } else {
-                fields.extend(line.trim_end_matches(['\r', '\n']).split(','));
-            }
-            if fields.len() < head.len() {
-                return Ok(None);
-            }
-            let score: &mut Matches = match out.get_mut(fields[acc]) {
-                Some(score) => score,
-                None => out.entry(pgs_id_of(fields[acc])).or_default(),
-            };
-            let matched = fields[status] == "matched";
-            score.no_chromosome |= chr.is_none();
-            if matched && chr.is_some_and(|c| matches!(fields[c], "X" | "23")) {
-                score.x += 1;
-            }
-            if let Some((row, weight)) = weights {
-                score.record(fields[row], fields[weight], matched);
-            }
+        let score: &mut Matches = match out.get_mut(accession) {
+            Some(score) => score,
+            None => out
+                .entry(pgs_id_of(accession))
+                .or_insert_with_key(|pid| previous.get(pid).cloned().unwrap_or_default()),
+        };
+        // A missing weight need not obscure a usable chromosome and status.
+        let status = fields.get(status).copied().unwrap_or_default();
+        let matched = status == "matched";
+        match chr.and_then(|c| fields.get(c)).copied() {
+            None | Some("") => score.incomplete_x = true,
+            Some("X" | "23") if matched => score.x += 1,
+            Some("X" | "23") if status.is_empty() => score.incomplete_x = true,
+            _ => {}
+        }
+        if fields.len() != head.len() || status.is_empty() {
+            score.invalid = true;
+        } else if let Some((row, weight)) = weights {
+            score.record(fields[row], fields[weight], matched);
         }
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// The `probability_<group>` rows of step 26's ancestry table that hold a
@@ -616,7 +633,7 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         HashMap::new(),
     );
     let mut norm = HashMap::new();
-    let mut matches = None;
+    let mut matches = HashMap::new();
     let mut pops: Option<DictRow> = None;
     // The unrelated reference samples of the sample's group: the people
     // pgsc_calc ranks the score among for its percentile.
@@ -721,31 +738,30 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                 }
                 pops = Some(p);
             }
-            matches = matches_by_score(res, ss)?;
+            matches = matches_by_score(res, ss);
             if i.panel && !chrx_scored.is_empty() {
                 // chrX rows given to pgsc_calc that its matches did not keep.
-                if let Some(xm) = &matches
-                    && !xm.values().any(|m| m.no_chromosome)
-                {
-                    for pid in &chrx_scored {
-                        let text: &String = &chrx[pid];
-                        let first = text.split_whitespace().next().unwrap_or("");
-                        let n_x = crate::int(first)?;
-                        let got = i128::from(xm.get(pid).map_or(0, |v| v.x));
-                        if got == 0 {
-                            chrx.insert(
-                                pid.clone(),
-                                format!("{n_x} left out (not matched in the panel run)"),
-                            );
-                        } else if got < n_x {
-                            chrx.insert(
-                                pid.clone(),
-                                format!(
-                                    "{got} scored, {} left out (not matched in the panel run)",
-                                    n_x - got
-                                ),
-                            );
-                        }
+                for pid in &chrx_scored {
+                    let Some(score) = matches.get(pid).filter(|m| !m.incomplete_x) else {
+                        continue;
+                    };
+                    let text: &String = &chrx[pid];
+                    let first = text.split_whitespace().next().unwrap_or("");
+                    let n_x = crate::int(first)?;
+                    let got = i128::from(score.x);
+                    if got == 0 {
+                        chrx.insert(
+                            pid.clone(),
+                            format!("{n_x} left out (not matched in the panel run)"),
+                        );
+                    } else if got < n_x {
+                        chrx.insert(
+                            pid.clone(),
+                            format!(
+                                "{got} scored, {} left out (not matched in the panel run)",
+                                n_x - got
+                            ),
+                        );
                     }
                 }
             }
@@ -820,10 +836,7 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
                     .get(pid)
                     .is_some_and(|v| v.parse::<f64>().is_ok_and(f64::is_finite))
         });
-        let weight = matches
-            .as_ref()
-            .and_then(|log| log.get(pid))
-            .and_then(|v| v.share(*t, m));
+        let weight = matches.get(pid).and_then(|v| v.share(*t, m));
         let extra = [
             chrx.get(pid).cloned().unwrap_or_default(),
             ambig.get(pid).cloned().unwrap_or_default(),

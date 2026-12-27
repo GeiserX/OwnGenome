@@ -120,19 +120,13 @@ process DUPHOLD_FILTER {
         fi
     } | tee ${meta.id}_sv_filtered.log
 
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
-    END_VERSIONS
+    printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
 
     stub:
     """
     touch ${meta.id}_sv_filtered.vcf.gz ${meta.id}_sv_filtered.vcf.gz.tbi ${meta.id}_sv_filtered.log
 
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
-    END_VERSIONS
+    printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
 }
