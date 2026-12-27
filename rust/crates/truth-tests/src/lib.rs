@@ -47,27 +47,31 @@ impl og_facts::build::Genome for Reference {
 struct Run {
     summary: Value,
     live: Value,
-    report: Value,
-    assessment: Value,
+    mcp: mcp::Answers,
     claims: Claims,
 }
 
 impl Run {
     fn build(fault: Fault) -> Self {
-        let d = Dir::new(&format!("weakening-{fault:?}"));
+        Self::with_export(fault, |_| {})
+    }
+
+    fn with_export(fault: Fault, change: impl FnOnce(&mut Value)) -> Self {
+        let d = fixture::directory(fault);
         let summary = fixture::collect(&d, fault);
         let raw = py::loads(&summary.to_string()).unwrap();
         let live = json_value(&og_live::results::build("S", &raw, None).unwrap());
-        let (report, assessment) = mcp::read(&d, &summary);
+        let mcp = mcp::read(&d, &summary);
         let panels = og_facts::panels::Panels::load(Path::new(&repo("assets"))).unwrap();
         let built =
             og_facts::build::build("S", Path::new(&d.path("")), &panels, &mut Reference).unwrap();
-        let claims = Claims::read(&built, &summary, &live, &assessment, &d);
+        let mut doc = json_value(&built.doc);
+        change(&mut doc);
+        let claims = Claims::read(&doc, &built.warnings, &summary, &live, &mcp.assessment, &d);
         Self {
             summary,
             live,
-            report,
-            assessment,
+            mcp,
             claims,
         }
     }
@@ -85,8 +89,14 @@ fn complete() -> &'static Run {
     static CONTROL: OnceLock<Run> = OnceLock::new();
     CONTROL.get_or_init(|| {
         let run = Run::build(Fault::Complete);
-        assert_eq!(run.report["state"], "ready");
-        assert_eq!(run.assessment["gene_status"], "assessed");
+        assert_eq!(run.mcp.report["state"], "ready");
+        assert_eq!(run.mcp.screen_status, "assessed");
+        let [hit] = rows(&run.mcp.cftr) else {
+            panic!("expected one CFTR finding")
+        };
+        assert_eq!(hit["gene"], "CFTR");
+        assert_eq!(hit["level"], "carrier");
+        assert_eq!(run.mcp.assessment["gene_status"], "assessed");
         assert_eq!(run.summary["scope"]["partial"], false);
         assert_eq!(run.summary["scope"]["autosomes_covered"], 22);
         assert!(run.summary["sections"]["roh"]["data"]["relationship"].is_string());
@@ -104,11 +114,20 @@ fn weaken(fault: Fault) -> Run {
     let before = complete();
     let after = Run::build(fault);
     before.claims.check(&after.claims);
-    assert_eq!(before.assessment["status"], "partly_assessed");
-    assert_eq!(after.assessment["status"], "partly_assessed");
-    assert_eq!(after.report["scope"], after.assessment["scope"]);
+    if matches!(
+        fault,
+        Fault::MissingChromosome
+            | Fault::Intervals
+            | Fault::Unreadable
+            | Fault::NoHeader
+            | Fault::InvalidLength
+    ) {
+        assert_eq!(after.mcp.screen_status, "partly_assessed");
+        assert_eq!(after.mcp.assessment["status"], "partly_assessed");
+    }
+    assert_eq!(after.mcp.report["scope"], after.mcp.assessment["scope"]);
     assert_eq!(
-        after.report["scope"]["partial"],
+        after.mcp.report["scope"]["partial"],
         after.summary["scope"]["partial"]
     );
     after
@@ -116,13 +135,19 @@ fn weaken(fault: Fault) -> Run {
 
 fn limited(fault: Fault) -> Run {
     let run = weaken(fault);
-    assert_eq!(run.assessment["gene_status"], "outside_scope");
+    run.claims.brca1_not_assessed();
+    assert_eq!(run.mcp.assessment["gene_status"], "outside_scope");
     assert_eq!(run.summary["scope"]["partial"], true);
     assert!(run.summary["sections"]["roh"]["data"]["relationship"].is_null());
     for key in ["clinvar", "roh"] {
         let mark = run.summary["sections"][key]["partial"].as_str().unwrap();
         assert!(mark.starts_with("partial:"));
         assert!(run.claims.text.contains(mark));
+        assert!(
+            run.claims
+                .html_section(key)
+                .contains(og_render::escape::e(mark).as_ref())
+        );
         assert!(run.claims.head(key).lines.join("\n").contains(mark));
         assert!(
             rows(&run.card(key)["notes"])
@@ -137,10 +162,13 @@ fn limited(fault: Fault) -> Run {
 fn missing_chromosome() {
     let run = limited(Fault::MissingChromosome);
     assert_eq!(
-        run.report["scope"]["autosomes"].as_array().unwrap().len(),
+        run.mcp.report["scope"]["autosomes"]
+            .as_array()
+            .unwrap()
+            .len(),
         21
     );
-    assert!(!rows(&run.report["scope"]["autosomes"]).contains(&json!("chr17")));
+    assert!(!rows(&run.mcp.report["scope"]["autosomes"]).contains(&json!("chr17")));
 }
 
 #[test]
@@ -155,11 +183,13 @@ fn unreadable(fault: Fault, key: &str) {
     let run = weaken(fault);
     assert_eq!(run.summary["sections"][key]["state"], "unreadable");
     assert!(!run.claims.head(key).ran);
+    assert!(run.claims.html_section(key).contains(">Unreadable<"));
+    assert!(run.claims.html_section(key).contains("could not be read"));
     assert!(run.claims.text.contains("could not be read"));
     assert_eq!(run.card(key)["state"], "failed");
     assert_eq!(run.card(key)["attention"], true);
-    assert_eq!(run.report["state"], "unreadable");
-    for gaps in [&run.live["not_run"], &run.assessment["not_run"]] {
+    assert_eq!(run.mcp.report["state"], "unreadable");
+    for gaps in [&run.live["not_run"], &run.mcp.assessment["not_run"]] {
         assert!(
             rows(gaps)
                 .iter()
@@ -167,7 +197,8 @@ fn unreadable(fault: Fault, key: &str) {
         );
     }
     if key == "clinvar" {
-        assert_eq!(run.assessment["gene_status"], "unreadable");
+        run.claims.brca1_not_assessed();
+        assert_eq!(run.mcp.assessment["gene_status"], "unreadable");
         assert!(!run.claims.confidence.contains_key("CFTR"));
     }
 }
@@ -206,6 +237,12 @@ fn low_genotype_quality() {
     };
     assert_eq!(level(complete()), "carrier");
     assert_eq!(level(&run), "review");
+    let hits = rows(&run.mcp.cftr);
+    assert!(hits.len() <= rows(&complete().mcp.cftr).len());
+    for hit in hits {
+        assert_eq!(hit["gene"], "CFTR");
+        assert_eq!(hit["level"], "review");
+    }
     family::weak_call();
 }
 
@@ -234,6 +271,13 @@ fn unnamed_allele() {
 fn withdrawn_consensus() {
     let run = weaken(Fault::Withdrawn);
     run.claims.holds_pair("CYP2D6", "CYP2C19", "amitriptyline");
+    // The withdrawn call must remove the joint row from the other
+    // gene's matched list, even if a later check would hide its text.
+    assert!(
+        !run.claims
+            .cpic_for("CYP2C19")
+            .contains("- amitriptyline [CPIC")
+    );
     assert!(!run.claims.confidence.contains_key("CYP2D6"));
     assert_eq!(run.summary["sections"]["cpic"]["data"]["not_called"], 1);
 }
