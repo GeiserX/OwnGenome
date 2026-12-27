@@ -21,7 +21,8 @@
 #     gets --tandem-repeats with the tandem-repeat map setup.sh installs;
 #     without it, runs as before and says so.
 #   duphold (15): writes duphold/<sample>_sv_filtered.vcf.gz with the filter
-#     expression of the Nextflow DUPHOLD_FILTER, and its index.
+#     expression of the Nextflow DUPHOLD_FILTER, and its index. bcftools
+#     reads all of duphold's annotated VCF, with DH_SMALL on the short DEL.
 #   AnnotSV (05): builds its input from that file, the input of the Nextflow
 #     ANNOTSV, and annotates it; without it, or when it is not from Manta's
 #     calls, whatever the file times say, from Manta's calls with a note.
@@ -69,9 +70,15 @@ case "$args" in
     printf '%s\n' sample1 ;;
   *" bcftools stats "*)
     printf 'SN\t0\tnumber of records:\t1\n' ;;
+  *" duphold -v "*)
+    o=$(sed -n 's/.* -o \([^ ]*\) .*/\1/p' <<<"$args")
+    cp "${CASE_WORK}/annotated.vcf" "$(host_path "$o")"
+    exit 0 ;;
   *" bcftools view -e "*)
-    # The expression and the files of a filter call, one per line
-    printf '%s\n' "${5}" "${*: -1}" > "${CASE_WORK}/bcftools-filter" ;;
+    # The expression and the input of a filter call, one per line, and what it
+    # reads on standard input
+    printf '%s\n' "${5}" "${*: -1}" > "${CASE_WORK}/bcftools-filter"
+    if [ "${*: -1}" = - ]; then cat > "${CASE_WORK}/bcftools-filter.vcf"; fi ;;
   *" bcftools view -i "*)
     # The expression and the input of an include call, one per line
     printf '%s\n' "${5}" "${*: -1}" > "${CASE_WORK}/bcftools-include" ;;
@@ -239,6 +246,11 @@ output_lacks sniffles-tr 'NOTE: no tandem-repeat map'
 # --- duphold --------------------------------------------------------------------------
 mkdir -p "${GENOME_DIR}/sample1/manta/results/variants"
 printf 'placeholder\n' > "${GENOME_DIR}/sample1/manta/results/variants/diploidSV.vcf.gz"
+# What the fake duphold writes: a deletion of 300 bp and one of 301 bp
+{ printf '##fileformat=VCFv4.2\n##FORMAT=<ID=DHFFC,Number=1,Type=Float,Description="duphold depth fold-change">\n'
+  printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n'
+  printf 'chr20\t1000\tshort\tN\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=1300;SVLEN=-300\tGT:DHFFC\t0/1:0.9\n'
+  printf 'chr20\t5000\tlong\tN\t<DEL>\t50\tPASS\tSVTYPE=DEL;END=5301;SVLEN=-301\tGT:DHFFC\t0/1:0.5\n'; } > "${CASE_WORK}/annotated.vcf"
 run_expect 0 duphold "${SCRIPTS}/15-duphold.sh" sample1
 D="${GENOME_DIR}/sample1/duphold"
 [ -f "${D}/sample1_sv_filtered.vcf.gz" ] && [ -f "${D}/sample1_sv_filtered.vcf.gz.tbi" ] \
@@ -250,8 +262,16 @@ WANT=$(SEX='' bash -c "${RULE}"'; printf "%s" "${FILTER_EXPR:-}"')
 [ -n "$WANT" ] || fail "no filter expression found in modules/local/duphold/main.nf"
 [ "$(sed -n 1p "${CASE_WORK}/bcftools-filter" 2>/dev/null)" = "$WANT" ] \
   || fail "step 15 did not filter with DUPHOLD_FILTER's expression (${WANT}): $(sed -n 1p "${CASE_WORK}/bcftools-filter" 2>/dev/null)"
-[ "$(sed -n 2p "${CASE_WORK}/bcftools-filter" 2>/dev/null)" = /genome/sample1/duphold/sample1_sv_duphold.vcf ] \
-  || fail "step 15 did not filter duphold's annotated VCF"
+# bcftools reads standard input: duphold's VCF, line for line, plus DH_SMALL's
+# header line and the flag on the short deletion alone.
+[ "$(sed -n 2p "${CASE_WORK}/bcftools-filter" 2>/dev/null)" = - ] \
+  || fail "step 15 did not filter the VCF it tags: $(sed -n 2p "${CASE_WORK}/bcftools-filter" 2>/dev/null)"
+grep -v '^##INFO=<ID=DH_SMALL,Number=0,Type=Flag,' "${CASE_WORK}/bcftools-filter.vcf" > "${CASE_WORK}/tagged.vcf" || true
+[ "$(($(wc -l < "${CASE_WORK}/bcftools-filter.vcf") - $(wc -l < "${CASE_WORK}/tagged.vcf")))" -eq 1 ] \
+  || fail "step 15 did not declare DH_SMALL once in the VCF it filters"
+awk 'BEGIN { FS = OFS = "\t" } $3 == "short" { $8 = $8 ";DH_SMALL" } { print }' "${CASE_WORK}/annotated.vcf" \
+  | diff - "${CASE_WORK}/tagged.vcf" \
+  || fail "step 15 did not filter duphold's annotated VCF with DH_SMALL on the 300 bp deletion alone"
 output_has duphold 'Filtered: .*sample1_sv_filtered\.vcf\.gz'
 
 # --- AnnotSV --------------------------------------------------------------------------
