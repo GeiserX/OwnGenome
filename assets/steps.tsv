@@ -14,9 +14,10 @@
 # upstream, then the reports; the Nextflow workflow checks that a stub rerun with a new ClinVar file redoes
 # exactly the steps it names.
 # producers: the processes that write the step's result, so each has a task whenever the step has one: the
-# others only prepare for it or add to it. scripts/run-all.sh records a step ok only when each of its
-# producers had a task that finished or came from the cache. Empty when no one process is always there (02
-# and 03, by what the run starts from) or the step has no process.
+# others only prepare for it or run for some samples. The last process that follows a producer is one too.
+# scripts/run-all.sh records a step ok only when each of its producers had a task that finished or came from
+# the cache. Empty when no one process is always there (02 and 03, by what the run starts from) or the step
+# has no process.
 # og dev steps-check checks this table against run-all.sh, main.nf, modules/local and the summary's sections.
 step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	reads	producers
 01b	fastp (read trimming)		no	FASTP			0.33	measured	0.25		FASTP
@@ -30,11 +31,11 @@ step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	
 04a	TIDDIT		yes			02					
 04b	GRIDSS		yes			02	8	estimate			
 05	AnnotSV	annotsv	yes	ANNOTSV	annotsv	15,19,18	0.03	measured	0.0166	ANNOTSV_ANNOTATIONS_VERSION,ANNOTSV_IMAGE	ANNOTSV
-06	ClinVar screen	clinvar	yes	CLINVAR_SCREEN,CLINVAR_CDNA_CHECK	clinvar,carrier,acmg_sf	03	0.02	measured	0.0083	clinvar_file_date,clinvar_conflicting@self	CLINVAR_SCREEN
+06	ClinVar screen	clinvar	yes	CLINVAR_SCREEN,CLINVAR_CDNA_CHECK	clinvar,carrier,acmg_sf	03	0.02	measured	0.0083	clinvar_file_date,clinvar_conflicting@self	CLINVAR_SCREEN,CLINVAR_CDNA_CHECK
 07	PharmCAT	pharmcat	yes	PHARMCAT_PREPROCESS,PHARMCAT	pharmcat	03	0.02	measured	0.0083	PHARMCAT_IMAGE	PHARMCAT
 08	HLA typing (T1K)	hla_typing	yes	T1K_BUILD,HLA_TYPING,KIR_BUILD,KIR_TYPING,HLA_QC_READS,HLA_QC	hla	02	1.09	measured	0.5833	hla_database	HLA_TYPING
 09	ExpansionHunter	expansion_hunter	yes	EXPANSION_HUNTER	expansions	02	0.01	measured	0.0005	STRCHIVE_VERSION,STRCHIVE_EH_SHA256,STRCHIVE_LOCI_SHA256	EXPANSION_HUNTER
-09b	Stranger	stranger	yes	STRANGER,STRANGER_RFC1		09	0.01	measured	0.0002	STRCHIVE_VERSION,STRCHIVE_EH_SHA256,STRCHIVE_LOCI_SHA256	STRANGER
+09b	Stranger	stranger	yes	STRANGER,STRANGER_RFC1		09	0.01	measured	0.0002	STRCHIVE_VERSION,STRCHIVE_EH_SHA256,STRCHIVE_LOCI_SHA256	STRANGER,STRANGER_RFC1
 10	TelomereHunter	telomere_hunter	yes	TELOMERE_HUNTER	telomere	02	1.53	measured	1.1833		TELOMERE_HUNTER
 11	ROH	roh	yes	ROH	roh	03	0.01	measured	0.0027		ROH
 12	Mito haplogroup	mito_haplogroup	yes	MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHECK	haplogroup	03,20	0.01	measured	0.0011		MITO_HAPLOGROUP
@@ -43,16 +44,16 @@ step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	
 15	duphold	duphold	yes	DUPHOLD,DUPHOLD_FILTER		04	0.07	measured	0.05		DUPHOLD_FILTER
 16	indexcov (sex check)		yes	INDEXCOV	sex_check	02	0.01	measured	0.0002		INDEXCOV
 16b	mosdepth	mosdepth	yes	MOSDEPTH	coverage,callability	02	0.05	measured	0.0333		MOSDEPTH
-17	CPSR	cpsr	yes	CPSR,CPSR_CDNA_CHECK	cpsr	03	0.6	measured	0.2833	PCGR_DATA_BUNDLE,cpsr_clinvar_release	CPSR
+17	CPSR	cpsr	yes	CPSR,CPSR_CDNA_CHECK	cpsr	03	0.6	measured	0.2833	PCGR_DATA_BUNDLE,cpsr_clinvar_release	CPSR,CPSR_CDNA_CHECK
 18	CNVpytor	cnvpytor	yes	CNVPYTOR,CNVPYTOR_VCF	cnvpytor	02	0.33	measured	0.2333		CNVPYTOR_VCF
 19	Delly	delly	yes	DELLY,DELLY_BCF2VCF	delly	02	3.32	measured	0.35		DELLY_BCF2VCF
-20	Mito variants (Mutect2)	mito_variants	yes	MITO_VARIANTS,MITO_VARIANTS_ANNOTATE,MITO_DELETIONS	mito	02	0.03	measured	0.0166	clinvar_file_date@self	MITO_VARIANTS
+20	Mito variants (Mutect2)	mito_variants	yes	MITO_VARIANTS,MITO_VARIANTS_ANNOTATE,MITO_DELETIONS	mito	02	0.03	measured	0.0166	clinvar_file_date@self	MITO_VARIANTS,MITO_VARIANTS_ANNOTATE
 21	Cyrius CYP2D6	cyrius	yes	CYRIUS	cyrius	02	0.25	estimate			CYRIUS
 22	SV consensus merge	survivor_merge	yes	SURVIVOR_PREP,SURVIVOR_MERGE,SURVIVOR_SORT	sv_consensus	04,19,18	0.01	measured	0.0005		SURVIVOR_SORT
 23	Clinical filter	clinical_filter	yes	CLINICAL_FILTER	clinical	13	0.11	measured	0.0416		CLINICAL_FILTER
 24	HTML report	html_report	no	HTML_REPORT			0.05	estimate		acmg_sf_table,carrier_genes_table	HTML_REPORT
 25	PRS	prs	yes	PRS_PREPARE,PRS_SCORE_SITES,PRS,PRS_SUMMARY	prs	03	1.47	measured	1	pgs:*	PRS_SUMMARY
-26	Ancestry (pgsc_calc)	ancestry	yes	PRS		25					PRS
+26	Ancestry (pgsc_calc)	ancestry	yes	PRS,PRS_SUMMARY		25					PRS_SUMMARY
 26b	Fine-grained ancestry	ancestry_fine	yes	ANCESTRY_FINE_GENOTYPE,ANCESTRY_FINE_FRACTIONS,ANCESTRY_FINE_PHASE,ANCESTRY_FINE_PAINT,ANCESTRY_FINE_REPORT	ancestry_fine	03					ANCESTRY_FINE_REPORT
 27	CPIC lookup	cpic	yes	CPIC_LOOKUP	cpic	06,07,32,36	0.01	measured	0.0008	PHARMCAT_IMAGE	CPIC_LOOKUP
 28	MultiQC	multiqc	yes	MULTIQC,MULTIQC_COHORT		16b	0.01	measured	0.0008		MULTIQC

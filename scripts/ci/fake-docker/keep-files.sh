@@ -15,12 +15,12 @@ calls() { grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG" || true; }
 # before it is stopped, and publish-cut the file it was copying then: half of it is
 # there. The task folders in work/ keep the files, and a task whose files or whose
 # .exitcode are not all there runs again in a new folder, as in a real run. tasks.run
-# gets the name of each task that ran.
+# gets the name of each task that ran. pipeline.bam, when there, is the BAM that the alignment writes.
 mkdir -p "${CASE_WORK}/publish"
 cat > "${CASE_WORK}/publish/nextflow" <<'NF'
 #!/usr/bin/env bash
 set -euo pipefail
-"${REAL_FAKE_NEXTFLOW:?}" "$@"
+FAKE_NEXTFLOW_NO_TABLE=1 "${REAL_FAKE_NEXTFLOW:?}" "$@"   # a run that is stopped leaves no process_status.tsv
 [ "${1:-}" != -version ] || exit 0
 sheet="" out="" work="" mode=link
 while [ $# -gt 1 ]; do
@@ -53,7 +53,7 @@ task() {
   return 1
 }
 if [ -n "$f1" ]; then
-  task aa ALIGN_MINIMAP2 "${s}_sorted.bam" "${s}_sorted.bam.bai" || { echo 'BAM of the pipeline' > "${t}/${s}_sorted.bam"; echo bai > "${t}/${s}_sorted.bam.bai"; echo 0 > "${t}/.exitcode"; }
+  task aa ALIGN_MINIMAP2 "${s}_sorted.bam" "${s}_sorted.bam.bai" || { cat "${CASE_WORK}/pipeline.bam" 2>/dev/null > "${t}/${s}_sorted.bam" || echo 'BAM of the pipeline' > "${t}/${s}_sorted.bam"; echo bai > "${t}/${s}_sorted.bam.bai"; echo 0 > "${t}/.exitcode"; }
   put "$t" aligned "${s}_sorted.bam" "${s}_sorted.bam.bai"
 fi
 if [ -z "$vcf" ]; then

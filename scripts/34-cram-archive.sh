@@ -17,8 +17,10 @@
 # this run, and never when it failed. --restore writes the BAM back the same
 # way, checked against the CRAM, for the bash steps, which read the BAM (the
 # Nextflow pipeline reads a CRAM row itself; see docs/34-cram-archive.md).
-# Archive and restore take the sample's lock, aligned/<sample>_sorted.lock:
-# while one runs, a second one stops with an error instead of racing it.
+# Archive and restore take the sample's run lock, <sample>/.run-all.lock, as
+# run-all.sh does, and then the BAM's own, aligned/<sample>_sorted.lock: while
+# one of them runs, a second one stops with an error instead of racing it, and
+# the BAM never goes away under the steps of a run.
 set -euo pipefail
 
 SAMPLE=${1:?Usage: $0 <sample_name> [--delete-bam | --restore]}
@@ -45,6 +47,51 @@ for f in "$REF_FASTA" "${REF_FASTA}.fai"; do
   [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }
 done
 
+[ -d "$ALN" ] || { echo "ERROR: Directory not found: ${ALN}" >&2; exit 1; }
+# files_ready: the files this mode reads are there, and no folder has the name
+# of one it writes. Before the locks, so a call that cannot work changes
+# nothing, and again under them.
+files_ready() {
+  local f old at
+  if [ "$MODE" = --restore ]; then set -- "$CRAM" "${CRAM}.crai"; else set -- "$BAM" "${BAM}.bai"; fi
+  names_free || return 1
+  for f in "$@"; do
+    [ -f "$f" ] && continue
+    echo "ERROR: File not found: ${f}" >&2
+    # Only a folder that holds the BAM or its index: after a deletion that ended, a
+    # file of another program can be all that is in it.
+    for old in "${BAM}.old."*/; do
+      at="${old}${BAM##*/}"
+      [ -f "$at" ] || [ -L "$at" ] || [ -f "${at}.bai" ] || [ -L "${at}.bai" ] || continue
+      echo "  A --delete-bam that was killed left files in ${old}. Keep them: its last check had not ended, so they can hold reads that the CRAM does not. Move them back to ${ALN}/, then run this again." >&2
+    done
+    return 1
+  done
+}
+# names_free: no file this step writes has the name of a folder, or of a link to
+# one. mv would put the new file inside that folder and say nothing.
+names_free() {
+  local f
+  for f in "$BAM" "${BAM}.bai" "${BAM}.checksum" "${BAM}.flagstat" "$CRAM" "${CRAM}.crai" "${CRAM}.checksum" "${CRAM}.flagstat"; do
+    [ ! -d "$f" ] || { echo "ERROR: ${f} is a folder, or a link to one, and this step needs a file of that name. Move it away, then run this again. Nothing was changed." >&2; return 1; }
+  done
+}
+files_ready || exit 1
+# run-all.sh holds this lock from its start to its end, and many of its steps
+# read the BAM. It locks the sample's folder in GENOME_DIR, not the one in another
+# --outdir. Always this lock first and the BAM's second, as the
+# CRAM_ARCHIVE task of a run takes them, so no two wait for each other.
+# The lock of a run that was cut off is taken over, and goes back when this step
+# ends: og run state and og recheck read from it that the run has stopped.
+RUN_LOCK="${SAMPLE_DIR}/.run-all.lock"
+rc=0
+LOCK_NOWAIT=true LOCK_KEEP=true lock_acquire "$RUN_LOCK" || rc=$?
+if [ "$rc" -eq 1 ]; then
+  echo "ERROR: a run-all.sh run or another archive or restore of ${SAMPLE} is running: it holds ${RUN_LOCK}. Let it finish, then run this again." >&2
+fi
+[ "$rc" -eq 0 ] || exit 1
+trap 'lock_hand_back "$RUN_LOCK"' EXIT
+
 # One archive or restore of a sample at a time. A second run on the same
 # sample (another terminal, or a Nextflow CRAM_ARCHIVE task that reads this
 # BAM, which takes the same lock) would delete or overwrite the files this one
@@ -54,7 +101,6 @@ done
 # on its own. It is opened read-only: a Nextflow task running as root may have
 # made it.
 LOCK="${ALN}/${SAMPLE}_sorted.lock"
-[ -d "$ALN" ] || { echo "ERROR: Directory not found: ${ALN}" >&2; exit 1; }
 if command -v flock >/dev/null 2>&1; then
   [ -e "$LOCK" ] || : >> "$LOCK"
   exec 9<"$LOCK"
@@ -63,8 +109,9 @@ if command -v flock >/dev/null 2>&1; then
     exit 1
   fi
 else
-  echo "WARNING: flock is not installed (on macOS: brew install flock), so nothing stops a second archive or restore of ${SAMPLE} from running beside this one." >&2
+  echo "WARNING: flock is not installed (on macOS: brew install flock), so nothing stops a CRAM_ARCHIVE task of a bare Nextflow run on ${SAMPLE} from running beside this one." >&2
 fi
+files_ready || exit 1
 
 # flagstat FILE_IN_CONTAINER OUT: samtools flagstat of a BAM or CRAM, to OUT.
 # flagstat takes no --reference; a CRAM gets the reference as an input option.
@@ -96,11 +143,16 @@ same_reads() {
 # default, which regenerates them. Both sides of a check decode the same way.
 CRAM_DECODE=(--input-fmt-option decode_md=0)
 
-# md_stored CRAM_IN_CONTAINER: the last program that wrote the CRAM stored MD
-# and NM (its @PG command line has store_md=1 and store_nm=1).
+# cram_header CRAM_IN_CONTAINER: its header. A header that cannot be read is an
+# error of its own: it says nothing about how the CRAM was written.
+cram_header() {
+  local header
+  header=$(run_in "$SAMTOOLS_IMAGE" samtools view -H --no-PG "$1") && [ -n "$header" ] && printf '%s\n' "$header"
+}
+# md_stored HEADER: the last program that wrote the CRAM stored MD and NM (its
+# @PG command line has store_md=1 and store_nm=1).
 md_stored() {
-  run_in "$SAMTOOLS_IMAGE" samtools view -H --no-PG "$1" \
-    | awk '/^@PG/ { last = $0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }'
+  awk '/^@PG/ { last = $0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }' <<< "$1"
 }
 
 # The checksum reads every block, unlike flagstat. Use all record fields and
@@ -123,53 +175,110 @@ same_content() {
   fi
 }
 
-if [ "$MODE" = --restore ]; then
-  for f in "$CRAM" "${CRAM}.crai"; do
-    [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }
+# The checks read the .part files, and what counts afterwards is the file at the
+# real name. So the sha256 of a .part file is taken before its checks, and the
+# file at the real name must have it at the end.
+# place NEW FILE SHA256 [--new]: NEW, which has that sha256, gets the name FILE
+# (take_name). PUT has every file that got its name so.
+declare -A PUT=()
+place() {
+  PUT[$2]=$3
+  take_name ${4:+"$4"} "$1" "$2" && return 0
+  # NEW is still there, so what FILE is now was there before.
+  [ ! -e "$1" ] || PUT[$2]=""
+  return 1
+}
+# take_back: after a failure no file stays at a name that place gave. The very
+# file it put there goes, and so does an empty one. Any other holds data that is
+# not this step's to delete, and moves to previous/.
+take_back() {
+  local f
+  for f in ${PUT[@]+"${!PUT[@]}"}; do
+    if [ -z "${PUT[$f]}" ] || [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
+    if [ ! -s "$f" ] || same_bytes "$f" "${PUT[$f]}"; then
+      rm -f "$f"
+    else
+      echo "ERROR: ${f} is not the file that this step put there, or it cannot be read. It is kept, under another name:" >&2
+      set_previous_aside "$f" >&2 || true
+    fi
   done
-  if [ -e "$BAM" ]; then
+}
+
+if [ "$MODE" = --restore ]; then
+  if [ -e "$BAM" ] || [ -L "$BAM" ]; then
     echo "ERROR: ${BAM} exists already; there is nothing to restore. Remove it first to write it again." >&2
     exit 1
   fi
   echo "Writing ${BAM} from ${CRAM}..."
-  # fail_restore WHY: remove the partial BAM and its index, then stop.
+  # The CRAM's checksum as it is read now. The one written with the CRAM is
+  # what this one is compared with, so it is never written over. Nor is the one
+  # of the original BAM, which the restored BAM must match: a CRAM that changed
+  # since agrees with the BAM made from it, and with nothing that is older.
+  NOW="${ALN}/${SAMPLE}_sorted.part.cram.checksum" MADE="" ORIGINAL="${BAM}.checksum"
+  # fail_restore WHY: remove the partial BAM, its index and what this restore put in place, then stop.
   fail_restore() {
-    rm -f "${ALN}/${SAMPLE}_sorted.part.bam" "${ALN}/${SAMPLE}_sorted.part.bam.bai" "${ALN}/${SAMPLE}_sorted.part.bam.flagstat" "${ALN}/${SAMPLE}_sorted.part.bam.checksum"
+    rm -f "${ALN}/${SAMPLE}_sorted.part.bam" "${ALN}/${SAMPLE}_sorted.part.bam.bai" "${ALN}/${SAMPLE}_sorted.part.bam.flagstat" "${ALN}/${SAMPLE}_sorted.part.bam.checksum" "$NOW" || true
+    take_back
     echo "ERROR: $1 Nothing was kept." >&2
     exit 1
   }
-  rm -f "${ALN}/${SAMPLE}_sorted.part.bam" "${ALN}/${SAMPLE}_sorted.part.bam.bai"
-  if ! md_stored "${C}.cram"; then
+  NO_PLACE="The restored BAM could not be put in place with its index and checksums."
+  rm -f "${ALN}/${SAMPLE}_sorted.part.bam" "${ALN}/${SAMPLE}_sorted.part.bam.bai" "$NOW"
+  HEADER=$(cram_header "${C}.cram") || fail_restore "samtools could not read the header of the CRAM, which says how to decode it."
+  if md_stored "$HEADER"; then
+    if [ -s "${CRAM}.checksum" ]; then MADE="${CRAM}.checksum"; fi
+  else
     CRAM_DECODE=()
     echo "  The CRAM has no stored MD/NM tags: the BAM gets them regenerated from the reference."
   fi
   run_in --cpus "$THREADS" --memory 4g "$SAMTOOLS_IMAGE" \
     samtools view -@ "$THREADS" -b --reference "$REF_FASTA_C" ${CRAM_DECODE[@]+"${CRAM_DECODE[@]}"} \
       -o "${C}.part.bam" "${C}.cram" || fail_restore "samtools could not write the BAM from the CRAM."
+  BAM_SHA=$(_digest sha256 "${ALN}/${SAMPLE}_sorted.part.bam") || fail_restore "The BAM written from the CRAM cannot be read."
   run_in --cpus "$THREADS" --memory 2g "$SAMTOOLS_IMAGE" \
     samtools index -@ "$THREADS" "${C}.part.bam" || fail_restore "samtools could not index the BAM."
+  BAI_SHA=$(_digest sha256 "${ALN}/${SAMPLE}_sorted.part.bam.bai") || fail_restore "The index of the BAM cannot be read."
   flagstat "${C}.cram" "${ALN}/${SAMPLE}_sorted.cram.flagstat" || fail_restore "samtools flagstat failed on the CRAM."
   flagstat "${C}.part.bam" "${ALN}/${SAMPLE}_sorted.part.bam.flagstat" || fail_restore "samtools flagstat failed on the BAM."
   run_in "$SAMTOOLS_IMAGE" samtools quickcheck -v "${C}.part.bam" || fail_restore "The BAM fails samtools quickcheck."
   same_reads "${ALN}/${SAMPLE}_sorted.part.bam.flagstat" "${ALN}/${SAMPLE}_sorted.cram.flagstat" \
     || fail_restore "The BAM written from the CRAM does not hold the same reads."
-  content_checksum "${C}.cram" "${CRAM}.checksum" || fail_restore "samtools checksum failed on the CRAM."
+  content_checksum "${C}.cram" "$NOW" || fail_restore "samtools checksum failed on the CRAM."
+  if [ -n "$MADE" ] && ! same_content "$MADE" "$NOW"; then
+    fail_restore "The CRAM does not hold what ${MADE} recorded when it was written: it changed since, or that file belongs to another CRAM. If you know that the CRAM is right, move that file away and run this again."
+  fi
   content_checksum "${C}.part.bam" "${ALN}/${SAMPLE}_sorted.part.bam.checksum" || fail_restore "samtools checksum failed on the BAM."
-  same_content "${ALN}/${SAMPLE}_sorted.part.bam.checksum" "${CRAM}.checksum" \
+  same_content "${ALN}/${SAMPLE}_sorted.part.bam.checksum" "$NOW" \
     || fail_restore "The restored BAM content differs from the CRAM."
-  mv -f "${ALN}/${SAMPLE}_sorted.part.bam.checksum" "${BAM}.checksum"
-  mv -f "${ALN}/${SAMPLE}_sorted.part.bam.bai" "${BAM}.bai"
-  mv -f "${ALN}/${SAMPLE}_sorted.part.bam" "$BAM"
+  names_free || fail_restore "The BAM could not get its name."   # again: the work above takes hours
+  if [ -e "$ORIGINAL" ] || [ -L "$ORIGINAL" ]; then
+    same_content "$ORIGINAL" "${ALN}/${SAMPLE}_sorted.part.bam.checksum" \
+      || fail_restore "The restored BAM does not hold what ${ORIGINAL} recorded of the original BAM: the CRAM changed since it was written, or that file is of another BAM. If you know that the CRAM is right, move that file away and run this again."
+    rm -f "${ALN}/${SAMPLE}_sorted.part.bam.checksum"
+  else
+    [ -n "$MADE" ] || echo "NOTE: no checksum of the original BAM or of this CRAM from when it was written is here, so the BAM is checked against the CRAM as it is now." >&2
+    SUM="${ALN}/${SAMPLE}_sorted.part.bam.checksum"
+    SUM_SHA=$(_digest sha256 "$SUM") || fail_restore "The checksum of the BAM cannot be read."
+    place "$SUM" "$ORIGINAL" "$SUM_SHA" --new || fail_restore "$NO_PLACE"
+  fi
+  if [ -e "${CRAM}.checksum" ] || [ -L "${CRAM}.checksum" ]; then rm -f "$NOW"
+  else
+    SUM_SHA=$(_digest sha256 "$NOW") || fail_restore "The checksum of the CRAM cannot be read."
+    place "$NOW" "${CRAM}.checksum" "$SUM_SHA" --new || fail_restore "$NO_PLACE"
+  fi
+  place "${ALN}/${SAMPLE}_sorted.part.bam.bai" "${BAM}.bai" "$BAI_SHA" || fail_restore "$NO_PLACE"
+  place "${ALN}/${SAMPLE}_sorted.part.bam" "$BAM" "$BAM_SHA" --new || fail_restore "$NO_PLACE"
+  # The index is newer than the BAM once both are in place. The BAM keeps the
+  # time it was written at now, never the CRAM's: a step that compares times
+  # would take a result older than this BAM for a current one.
+  touch -c "${BAM}.bai" || true
+  echo "Checking that the BAM at its name is the one that was checked..."
+  { same_bytes "${BAM}.bai" "$BAI_SHA" && same_bytes "$BAM" "$BAM_SHA"; } \
+    || fail_restore "The BAM and the index that were checked are not both at ${BAM} and ${BAM}.bai."
   rm -f "${ALN}/${SAMPLE}_sorted.part.bam.flagstat"
-  # The index is newer than the BAM once both are in place.
-  touch "${BAM}.bai"
   echo "=== Step 34 complete: ${BAM} restored and checked against the CRAM ==="
   exit 0
 fi
-
-for f in "$BAM" "${BAM}.bai"; do
-  [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }
-done
 
 # The CRAM is written under a .part name and takes its real name only after
 # the check, so a CRAM that exists was checked. An older CRAM is replaced, not
@@ -181,17 +290,29 @@ discard() {
   exit 1
 }
 rm -f "$PART" "${PART}.crai" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.checksum"
+# With --delete-bam, the SHA-256 of the whole BAM and of its index before anything
+# reads them. Their size, time and ends are not enough: a BAM that differs only in
+# the middle can have the same ones.
+if [ "$MODE" = --delete-bam ]; then
+  echo "Reading ${BAM}..."
+  BAM_LINK=$(readlink "$BAM") || BAM_LINK=""   # what it names, when it is a link
+  BAI_LINK=$(readlink "${BAM}.bai") || BAI_LINK=""
+  { BAM_WAS=$(_digest sha256 "$BAM") && BAI_WAS=$(_digest sha256 "${BAM}.bai") && [ -n "$BAM_WAS" ] && [ -n "$BAI_WAS" ]; } \
+    || { echo "ERROR: the BAM or its index cannot be read." >&2; exit 1; }
+fi
 echo "Writing ${CRAM}..."
 run_in --cpus "$THREADS" --memory 4g "$SAMTOOLS_IMAGE" \
   samtools view -@ "$THREADS" -C --reference "$REF_FASTA_C" \
     --output-fmt-option store_md=1 --output-fmt-option store_nm=1 \
     -o "${C}.part.cram" "${C}.bam" || discard "samtools could not write the CRAM."
+CRAM_SHA=$(_digest sha256 "$PART") || discard "The CRAM cannot be read."
 
 echo "Checking the CRAM against the BAM..."
 run_in "$SAMTOOLS_IMAGE" samtools quickcheck -v "${C}.part.cram" \
   || discard "The CRAM fails samtools quickcheck (truncated, or not a CRAM)."
 run_in --cpus "$THREADS" --memory 2g "$SAMTOOLS_IMAGE" \
   samtools index -@ "$THREADS" "${C}.part.cram" || discard "samtools could not index the CRAM."
+CRAI_SHA=$(_digest sha256 "${PART}.crai") || discard "The index of the CRAM cannot be read."
 flagstat "${C}.bam" "${ALN}/${SAMPLE}_sorted.bam.flagstat" || discard "samtools flagstat failed on the BAM."
 flagstat "${C}.part.cram" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" || discard "samtools flagstat failed on the CRAM."
 same_reads "${ALN}/${SAMPLE}_sorted.bam.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" \
@@ -200,11 +321,27 @@ content_checksum "${C}.bam" "${BAM}.checksum" || discard "samtools checksum fail
 content_checksum "${C}.part.cram" "${PART}.checksum" || discard "samtools checksum failed on the CRAM."
 same_content "${BAM}.checksum" "${PART}.checksum" \
   || discard "The CRAM content differs from the BAM."
-mv -f "${PART}.checksum" "${CRAM}.checksum"
-mv -f "${PART}.crai" "${CRAM}.crai"
-mv -f "$PART" "$CRAM"
-mv -f "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.cram.flagstat"
-touch "${CRAM}.crai"
+# Again: the work above takes hours.
+names_free || discard "The CRAM could not get its name."
+# lost WHAT FILE: stop, because FILE is not the one that was checked. The files
+# this run gave a name go too: a CRAM at that name counts as a checked one.
+lost() {
+  rm -f "$PART" "${PART}.crai" "${PART}.flagstat" "${PART}.checksum" || true
+  take_back
+  echo "ERROR: the $1 that was checked is not at ${2}. The BAM is kept. Look at ${ALN}/, then run this again." >&2
+  exit 1
+}
+SUM_SHA=$(_digest sha256 "${PART}.checksum") || discard "The checksum of the CRAM cannot be read."
+FLAGSTAT_SHA=$(_digest sha256 "${PART}.flagstat") || discard "The flagstat of the CRAM cannot be read."
+place "${PART}.checksum" "${CRAM}.checksum" "$SUM_SHA" || lost checksum "${CRAM}.checksum"
+place "${PART}.crai" "${CRAM}.crai" "$CRAI_SHA" || lost index "${CRAM}.crai"
+place "$PART" "$CRAM" "$CRAM_SHA" || lost CRAM "$CRAM"
+place "${PART}.flagstat" "${CRAM}.flagstat" "$FLAGSTAT_SHA" || lost flagstat "${CRAM}.flagstat"
+touch -c "${CRAM}.crai" || true
+echo "Checking that the CRAM at its name is the one that was checked..."
+same_bytes "${CRAM}.checksum" "$SUM_SHA" || lost checksum "${CRAM}.checksum"
+same_bytes "${CRAM}.crai" "$CRAI_SHA" || lost index "${CRAM}.crai"
+same_bytes "$CRAM" "$CRAM_SHA" || lost CRAM "$CRAM"
 
 BAM_KB=$(du -k "$BAM" | awk '{ print $1 }')
 CRAM_KB=$(du -k "$CRAM" | awk '{ print $1 }')
@@ -212,8 +349,77 @@ echo "  BAM:  $((BAM_KB / 1024)) MB"
 echo "  CRAM: $((CRAM_KB / 1024)) MB ($(awk -v c="$CRAM_KB" -v b="$BAM_KB" 'BEGIN { printf "%d", b ? 100 * c / b : 0 }')% of the BAM)"
 echo "The CRAM can only be read with ${REF_FASTA}: keep that file as long as you keep the CRAM."
 
+# The BAM and its index give up their names before the last look at them, and move to
+# OLD, a folder of this run alone. No other program finds them there, and a file that
+# takes one of the names later stays. Nothing is deleted before both are right, and
+# the CRAM and its index too: they are all that is left afterwards.
+OLD=""
+# set_aside FILE: move FILE to OLD in one rename. og moves no link, and mv finds no
+# folder of that name in OLD.
+set_aside() { if [ -L "$1" ]; then mv "$1" "${OLD}/"; else take_name --new "$1" "${OLD}/${1##*/}"; fi; }
+# put_back: what is in OLD gets its name back, over nothing. Also when this step is
+# stopped, but never in a child of it, which bash can let run the EXIT trap.
+put_back() {
+  local f at
+  [ "$BASHPID" = "$$" ] && [ -d "$OLD" ] || return 0
+  for f in "$BAM" "${BAM}.bai"; do
+    at="${OLD}/${f##*/}"
+    if [ -L "$at" ]; then
+      if [ ! -e "$f" ] && ln -s "$(readlink "$at")" "$f" && [ -L "$f" ]; then rm -f "$at"; fi
+    elif [ -f "$at" ]; then
+      take_name --new "$at" "$f" || true
+    fi
+    if [ -e "$at" ] || [ -L "$at" ]; then echo "NOTE: what was ${f} is now ${at}." >&2; fi
+  done
+  rmdir "$OLD" 2>/dev/null || true
+}
+# still_it FILE SHA256 LINK: what was at the name FILE is what this run read there: a
+# plain file that holds the bytes of SHA256, or the link to LINK, whose file holds them.
+still_it() {
+  local at="${OLD}/${1##*/}" from=$3
+  if [ -z "$from" ]; then same_bytes "$at" "$2"; return; fi
+  case "$from" in /*) ;; *) from="${ALN}/${from}" ;; esac
+  [ -L "$at" ] && [ "$(readlink "$at")" = "$3" ] && has_sha256 "$from" "$2"
+}
+# file_ids FILE...: each FILE by device and number, with its size and the times of
+# the last write and of the last change. A program that had one open can still write
+# to a part that was read already, and set back the first of the times, not the second.
+file_ids() { stat -c '%d:%i:%s:%y:%z' "$@" 2>/dev/null || stat -f '%d:%i:%z:%Fm:%Fc' "$@"; }
+# unchanged IDS FILE...: file_ids says the same as when it said IDS.
+unchanged() { local ids=$1 now; shift; now=$(file_ids "$@") && [ "$now" = "$ids" ]; }
+# cram_is_there: the CRAM and its index that were checked are at their names. CRAM_IDS
+# is what file_ids said of them before they were read.
+cram_is_there() {
+  CRAM_IDS=$(file_ids "$CRAM" "${CRAM}.crai") && same_bytes "$CRAM" "$CRAM_SHA" && same_bytes "${CRAM}.crai" "$CRAI_SHA"
+}
+# no_other: nothing came to the two names.
+no_other() { [ ! -e "$BAM" ] && [ ! -L "$BAM" ] && [ ! -e "${BAM}.bai" ] && [ ! -L "${BAM}.bai" ]; }
+# lost_cram: stop, because the CRAM or its index is not the one that was checked.
+lost_cram() { put_back; lost CRAM "${CRAM}, with its index"; }
+# keep_bam: stop, because the BAM is not the one that was read.
+keep_bam() {
+  put_back
+  echo "ERROR: ${BAM} or its index changed while the CRAM was made from it, or cannot be read again, so the CRAM may not hold its reads. The BAM is kept. Run this again." >&2
+  exit 1
+}
 if [ "$MODE" = --delete-bam ]; then
-  rm -f "$BAM" "${BAM}.bai"
+  echo "Checking that the BAM and its index are still the ones that the CRAM was made from, and that the CRAM is still there..."
+  trap 'put_back; lock_hand_back "$RUN_LOCK"' EXIT
+  OLD=$(mktemp -d "${BAM}.old.XXXXXX") || { echo "ERROR: no folder can be made in ${ALN}/ for the last check. The BAM is kept." >&2; exit 1; }
+  # By name: "$OLD"/* finds no file of a sample whose name starts with a dot.
+  STAGED=("${OLD}/${BAM##*/}" "${OLD}/${BAM##*/}.bai")
+  { set_aside "$BAM" && set_aside "${BAM}.bai" && IDS=$(file_ids "${STAGED[@]}") \
+    && still_it "$BAM" "$BAM_WAS" "$BAM_LINK" && still_it "${BAM}.bai" "$BAI_WAS" "$BAI_LINK"; } || keep_bam
+  # After the BAM, because that read takes minutes, and the CRAM can go in them.
+  cram_is_there || lost_cram
+  # Every file can change while another one is read. So one call looks at all four, the
+  # CRAM and its index last, and the next program that starts is the rm.
+  if ! unchanged "${IDS}"$'\n'"${CRAM_IDS}" "${STAGED[@]}" "$CRAM" "${CRAM}.crai"; then
+    if unchanged "$CRAM_IDS" "$CRAM" "${CRAM}.crai"; then keep_bam; else lost_cram; fi
+  fi
+  no_other || keep_bam
+  rm -f "${STAGED[@]}"
+  rmdir "$OLD" || echo "NOTE: ${OLD} is not empty, so it stays." >&2
   echo "Deleted ${BAM} and its index (the CRAM was checked against it in this run)."
   echo "The bash steps read the BAM: write it back with $0 ${SAMPLE} --restore before running one of them."
 else

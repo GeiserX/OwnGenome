@@ -1633,15 +1633,16 @@ impl Check {
     /// The work directory when the run is a resume of an earlier one, ""
     /// otherwise: it holds tasks, SAMPLE's launch folder holds a cache of an
     /// earlier session, and its newest log names this work directory. After a
-    /// run that was stopped, run-all.sh starts from the beginning: the marker
-    /// is in SAMPLE's folder, and run-all.sh sets FRESH_RUN for one in another
-    /// --outdir.
+    /// run that was stopped or cut off, run-all.sh starts from the beginning:
+    /// the marker or the open-run record is in SAMPLE's folder, and run-all.sh
+    /// sets FRESH_RUN for a marker in another --outdir.
     fn resume_work(&self, work: &str) -> String {
         let (g, sm) = (&self.genome, &self.sample);
         if sm.is_empty() || g.is_empty() || work.is_empty() || !is_dir(work) {
             return String::new();
         }
         if exists(&format!("{g}/{sm}/.owngenome-incomplete"))
+            || exists(&format!("{g}/{sm}/nextflow/open-run"))
             || self.vars.nonempty("FRESH_RUN").is_some()
         {
             return String::new();

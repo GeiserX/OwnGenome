@@ -190,6 +190,18 @@ stub_run intervals --model_type WES --capture_bed "$BED" --intervals chr1:1-5000
 check "WES with --intervals: the run stops (exit ${RC})" test "$RC" -ne 0
 check "WES with --intervals: the message says why" has '--intervals and --capture_bed both set' "$LOG"
 
+# Regions in another form than contig or contig:start-end, and --intervals with no value after it
+stub_run intervals-comma --tools mosdepth,hla_typing --intervals chr1,chr2
+check "--intervals with a comma: the run stops (exit ${RC})" test "$RC" -ne 0
+check "--intervals with a comma: the message names the text" has "--intervals: 'chr1,chr2' is not a region" "$LOG"
+stub_run intervals-bare --tools mosdepth,hla_typing --intervals
+check "--intervals without a value: the run stops (exit ${RC})" test "$RC" -ne 0
+check "--intervals without a value: the message says so" has "--intervals: 'true' is not a region" "$LOG"
+stub_run intervals-spaces --tools mosdepth,hla_typing --intervals ' chr20:1-100   chr22 '
+check_eq "--intervals with extra spaces: the run exits 0" "$RC" 0
+check "--intervals with extra spaces: DeepVariant gets both regions" \
+  grep -q -- '--regions "*chr20:1-100 chr22"*$' "$(task_sh 'run_deepvariant options:')"
+
 stub_run nochr --model_type WES --capture_bed "$NOCHR" --tools mosdepth,sample_qc,hla_typing
 check "WES, a BED named 1 not chr1: the run stops (exit ${RC})" test "$RC" -ne 0
 check "WES, a BED named 1 not chr1: the message names the contigs" has "none of its contigs \\(1, 2\\) is in the reference" "$LOG"

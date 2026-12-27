@@ -16,7 +16,7 @@ og-io.workspace = true
 og-nf.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["process"] }
 shlex.workspace = true
 
 [lints]

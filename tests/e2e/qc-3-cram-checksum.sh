@@ -153,6 +153,15 @@ EMPTY_CHECKSUM='samtools() { if [ "$1" = checksum ]; then return 0; else command
 # combined value is replaced. The module must fail on the diff alone.
 # shellcheck disable=SC2016
 CHANGED_CHECKSUM='samtools() { if [ "$1" = checksum ]; then case "${@: -1}" in *.cram) command samtools "$@" | sed "\$s/[0-9a-f]\{8\}\$/00000000/" ;; *) command samtools "$@" ;; esac; else command samtools "$@"; fi; }'
+# A header read that fails must stop CRAM_TO_BAM, not choose the decoding of a
+# CRAM without stored MD/NM.
+# shellcheck disable=SC2016
+FAILED_HEADER='samtools() { if [ "$1 $2" = "view -H" ]; then return 1; else command samtools "$@"; fi; }'
+rc=0
+in_genome "$SAMTOOLS_IMAGE" bash -euo pipefail -c "${FAILED_HEADER}
+$(module_script CRAM_TO_BAM | sed 's|module_sorted.cram|checksum/aligned/checksum_sorted.cram|g')" > "${CASE_TMP}/header.log" 2>&1 || rc=$?
+check "CRAM_TO_BAM: a header that cannot be read fails the task" test "$rc" -ne 0
+check "CRAM_TO_BAM: it says so" has "could not read the header" "$(cat "${CASE_TMP}/header.log")"
 for process in CRAM_ARCHIVE CRAM_TO_BAM; do
   body=$(module_script "$process")
   rc=0

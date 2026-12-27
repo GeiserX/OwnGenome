@@ -79,7 +79,7 @@ export GENOME_DIR=/path/to/your/data
 |---|---|---|
 | `GENOME_DIR` | (required) | Path to your data directory |
 | `THREADS` | 4 | CPU threads for Mutect2 |
-| `INTERVALS` | `chip` | `chip`: the CHIP driver genes in `assets/chip_genes_grch38.bed` (minutes). `genome`: the whole genome (hours; an estimate of 2-6, not measured here). Anything else is passed to Mutect2 as it is: a region such as `chr22` or `chr17:7500000-7700000`, or a BED under `/genome` |
+| `INTERVALS` | `chip` | `chip`: the CHIP driver genes in `assets/chip_genes_grch38.bed` (minutes). `genome`: the whole genome (hours; an estimate of 2-6, not measured here). Anything else is passed to Mutect2 as it is: a region such as `chr22` or `chr17:7500000-7700000`, or a BED under `/genome`. With `SOMATIC=true`, `run-all.sh` takes such a BED too and gives it to this step alone: DeepVariant then calls the whole genome |
 | `ALIGN_DIR` | `aligned` | Use `aligned_bwamem2` for BWA-MEM2 alignments |
 | `SCATTER_JOBS` | THREADS/2 | With `INTERVALS=genome`: units Mutect2 runs at once (2 CPUs, 8 GiB each). Fewer run when their 8 GiB caps do not fit the container engine's memory. If the engine reports less than 8 GiB, the script stops before launching any worker with `ERROR: <engine> reports <bytes> bytes. A scatter worker needs 8 GiB (8589934592 bytes).` |
 | `SCATTER` | `true` | `false` calls the whole genome in one Mutect2 process |

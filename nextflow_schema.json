@@ -65,7 +65,7 @@
                 },
                 "intervals": {
                     "type": "string",
-                    "description": "Space-separated regions DeepVariant calls (its --regions, INTERVALS in scripts/03-deepvariant.sh). Unset calls the whole genome.",
+                    "description": "Space-separated regions DeepVariant calls (its --regions, INTERVALS in scripts/03-deepvariant.sh), each a contig or contig:start-end, such as chr20:1-1000000. Unset calls the whole genome.",
                     "fa_icon": "fas fa-map"
                 },
                 "model_type": {

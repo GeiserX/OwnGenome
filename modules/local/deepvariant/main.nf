@@ -37,9 +37,34 @@ def deepvariant_model() {
     return "--model_type=${params.model_type}"
 }
 
+// The regions of --intervals on one line with single spaces, '' for none. Each
+// is a contig or contig:start-end, 1-based and inclusive, and anything else
+// stops the run before its first task. region_list of scripts/lib/common.sh is
+// the same rule for the scripts, and tests/test_region_list.sh holds the two
+// together. Nextflow gives an --intervals without a value as the text 'true',
+// which could be a contig's name. The line goes into a task's script between double quotes: no
+// character that a shell reads there gets through.
+def region_list(value) {
+    def regions = value == null || value == false ? [] : value.toString().tokenize()
+    regions.each { r ->
+        if ((r =~ /\.[Bb][Ee][Dd](\.[Bb]?[Gg][Zz])?(:|$)/).find()) {
+            error "--intervals: '${r}' is a BED, and DeepVariant's regions are contigs or contig:start-end. The BED " +
+                  "of a capture kit goes in --capture_bed."
+        }
+        def range = (r =~ /^.+:([0-9]+|[0-9]{1,3}(,[0-9]{3})+)-([0-9]+|[0-9]{1,3}(,[0-9]{3})+)$/)
+        def ends = range.matches() ? [range.group(1), range.group(3)].collect { n -> n.replace(',', '').toBigInteger() } : [1, 1]
+        if (r ==~ /^(true|false)$/ || !(r ==~ /^(HLA-[A-Z0-9]+\*[0-9A-Z:]+|[A-Za-z0-9_.][A-Za-z0-9_.-]*)(:([0-9]+|[0-9]{1,3}(,[0-9]{3})+)-([0-9]+|[0-9]{1,3}(,[0-9]{3})+))?$/) || ends[0] < 1 || ends[1] < ends[0]) {
+            error "--intervals: '${r}' is not a region. Give contigs or contig:start-end (1-based, the start not " +
+                  "after the end), with spaces between them: \"chr20:10000001-10500000 chr22\"."
+        }
+    }
+    return regions.join(' ')
+}
+
 // An exome's capture BED, else --intervals, else the whole genome ('')
 def deepvariant_regions(capture_bed) {
-    return capture_bed ? "--regions ${capture_bed}" : (params.intervals ? "--regions \"${params.intervals}\"" : '')
+    def regions = region_list(params.intervals)
+    return capture_bed ? "--regions ${capture_bed}" : (regions ? "--regions \"${regions}\"" : '')
 }
 
 // With --deepvariant_gpu, the lines that run before run_deepvariant: the

@@ -124,8 +124,13 @@ process CRAM_TO_BAM {
     # with generation off, so a tag the BAM lacked stays missing. Any other
     # CRAM (an older step 34, sarek) holds only the MD/NM that differ from the
     # reference and decodes with the samtools default, which regenerates them.
+    # A header that cannot be read says neither, so the task stops there.
+    if ! samtools view -H --no-PG ${cram} > cram.header || [ ! -s cram.header ]; then
+        echo "ERROR: samtools could not read the header of ${cram}, which says how to decode it" >&2
+        exit 1
+    fi
     decode=""
-    if samtools view -H --no-PG ${cram} | awk '/^@PG/ { last = \$0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }'; then
+    if awk '/^@PG/ { last = \$0 } END { exit !(last ~ /store_md=1/ && last ~ /store_nm=1/) }' cram.header; then
         decode="--input-fmt-option decode_md=0"
     fi
     samtools view -@ ${task.cpus} -b --reference ${reference} \$decode -o ${meta.id}_from_cram.bam ${cram}

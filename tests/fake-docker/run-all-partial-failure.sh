@@ -93,6 +93,7 @@ row() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@"; }
   row UPSTREAM:INDEXCOV 0 1 0 0 0
   row VCF_PRECHECK 0 1 0 0 0
   row PGX:CLINVAR_SCREEN 0 1 0 0 0
+  row PGX:CLINVAR_CDNA_CHECK 0 1 0 0 0
   row PGX:PHARMCAT_PREPROCESS 0 1 0 0 0
   row PGX:PHARMCAT 1 0 0 0 0
   row PGX:CPIC_LOOKUP 1 0 0 0 0
@@ -103,6 +104,7 @@ row() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@"; }
   row BAM_ANALYSIS:MOSDEPTH 1 0 0 0 0
   row BAM_ANALYSIS:TELOMERE_HUNTER 0 0 0 1 0
   row BAM_ANALYSIS:MITO_VARIANTS 0 1 0 0 0
+  row BAM_ANALYSIS:MITO_VARIANTS_ANNOTATE 0 1 0 0 0
   row SV:MANTA 0 1 0 0 0
   row SV:DELLY 1 0 0 0 0
   row SV:DELLY_BCF2VCF 0 0 0 0 0
@@ -353,7 +355,7 @@ SEL=("${SEL[@]/pypgx/}")
 # parts NAME EXIT NEXTFLOW_EXIT FAILED_ROW ROW...: a run of five tools with the given failed task and process rows
 parts() {
   local name=$1 code=$2 rc=$3; printf '%b\n' "$4" > "${CASE_WORK}/parts.failed"; shift 4
-  { row CLINICAL:MITO_HAPLOGROUP 1 0 0 0 0; row PGX:PHARMCAT_PREPROCESS 1 0 0 0 0; printf '%s\n' "$@" | tr ' ' '\t'; } > "${CASE_WORK}/parts.tsv"
+  { row CLINICAL:MITO_HAPLOGROUP 1 0 0 0 0; row PGX:PHARMCAT_PREPROCESS 1 0 0 0 0; row BAM_ANALYSIS:MITO_VARIANTS_ANNOTATE 1 0 0 0 0; printf '%s\n' "$@" | tr ' ' '\t'; } > "${CASE_WORK}/parts.tsv"
   rm -rf "${S}/logs"
   run_expect "$code" "$name" env PATH="$NFPATH" FAKE_NEXTFLOW_RC="$rc" PROCESS_STATUS="${CASE_WORK}/parts.tsv" \
     FAILED_TASKS="${CASE_WORK}/parts.failed" TOOLS=roh,pharmcat,hla_typing,mito_variants,multiqc "${SCRIPTS}/run-all.sh" sample1 male

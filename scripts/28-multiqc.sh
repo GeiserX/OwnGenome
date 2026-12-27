@@ -27,17 +27,28 @@ fi
 # on every run and never shows an older state of the sample.
 mkdir -p "$OUTPUT_DIR"
 
-# Generate samtools flagstat if BAM exists and flagstat doesn't
+# Generate samtools flagstat if BAM exists and no flagstat is known to be of it
 BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 FLAGSTAT="${SAMPLE_DIR}/aligned/${SAMPLE}_flagstat.txt"
+FLAGSTAT_RUN="${SAMPLE_DIR}/aligned/${SAMPLE}_flagstat.run"
+# Kept only when the record beside it says that it is of the BAM there is now
+# (record_made, lib/common.sh); one of an older version has none and is made again.
 # Written through a temporary name: a failed flagstat leaves no empty file
-# that every later run would take as done, and does not stop the report.
-if [ -f "$BAM" ] && [ ! -s "$FLAGSTAT" ]; then
-  echo "Generating samtools flagstat for MultiQC..."
-  if ! atomic_out "$FLAGSTAT" run_in --cpus 2 --memory 2g \
-      "${SAMTOOLS_IMAGE}" \
-      samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
-    echo "WARNING: samtools flagstat failed; the report has no flagstat section."
+# that every later run would take as done, and does not stop the report. The
+# counts of an earlier BAM go first, so the report never shows them for this one.
+if [ -f "$BAM" ]; then
+  FLAGSTAT_KEY="image=${SAMTOOLS_IMAGE}
+$(input_stamp "$BAM")"
+  if ! made_from "$FLAGSTAT_RUN" "$FLAGSTAT_KEY" "$FLAGSTAT"; then
+    echo "Generating samtools flagstat for MultiQC..."
+    withdraw_results "$FLAGSTAT" "$FLAGSTAT_RUN"
+    if atomic_out "$FLAGSTAT" run_in --cpus 2 --memory 2g \
+        "${SAMTOOLS_IMAGE}" \
+        samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
+      record_made "$FLAGSTAT_RUN" "$FLAGSTAT_KEY" "$FLAGSTAT"
+    else
+      echo "WARNING: samtools flagstat failed; the report has no flagstat section."
+    fi
   fi
 fi
 

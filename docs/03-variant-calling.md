@@ -62,6 +62,7 @@ docker run --rm \
 
 # To call only some regions, set INTERVALS (space-separated, passed to --regions):
 # INTERVALS="chr20:10000001-10500000" ./scripts/03-deepvariant.sh your_sample male
+# A region is a contig or contig:start-end. Anything else, such as a BED or a comma between two regions, stops the step.
 
 # A second BAM (BWA-MEM2, long reads) into its own directory, so vcf/ is kept:
 # ALIGN_DIR=aligned_bwamem2 VCF_OUT_DIR=vcf_bwamem2 ./scripts/03-deepvariant.sh your_sample male
@@ -79,8 +80,8 @@ Settings, all optional:
 | `ALIGN_DIR` | `aligned` | where the BAM is, inside the sample directory |
 | `VCF_OUT_DIR` | `vcf` | where the VCF and gVCF go, inside the sample directory. The step stops before DeepVariant starts when a VCF, a gVCF or an index that it cannot prove it wrote is already there. `VCF_OUT_DIR=vcf_deepvariant` keeps both |
 | `MODEL_TYPE` | `WGS` | `WGS`, `WES`, `PACBIO` or `ONT_R104` |
-| `INTERVALS` | whole genome | regions to call |
-| `CAPTURE_BED` | none | with `MODEL_TYPE=WES`, the capture kit's BED (`.bed` or `.bed.gz`): only its regions are called. Not with `INTERVALS`. Required with `MODEL_TYPE=WES`: without it the step stops before DeepVariant runs, as the Nextflow route does |
+| `INTERVALS` | whole genome | regions to call, separated by spaces: `chr20` or `chr20:1-1000000` |
+| `CAPTURE_BED` | none | with `MODEL_TYPE=WES`, the capture kit's BED (`.bed` or `.bed.gz`): only its regions are called. Not with `INTERVALS`. Required with `MODEL_TYPE=WES`: without it the step stops before DeepVariant runs, as the Nextflow route does. A BED on another build, or with a contig name that GRCh38 does not have, stops steps 03, 03c and 16b ([the build of the BED](wes-guide.md#where-to-get-your-bed-file)) |
 
 DeepVariant writes its outputs under `.part` names, and the script renames them only when the VCF, the gVCF and both indexes are complete, so a killed run leaves no VCF that looks finished. It records their sha256 in `.og-written.sha256` beside them, and a later run replaces only files that match this record. A VCF from your vendor or from `run-all.sh`, one you edited, a link, and one from a version before this record are not replaced. Its intermediate files go to `deepvariant_tmp/` in the output directory, not into the container's own disk, and are removed at the end of a run.
 

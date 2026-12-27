@@ -10,6 +10,7 @@
 //! earlier run and is being redone.
 
 use crate::files::{self, ProcessCounts, RunStatus};
+use crate::lock::{self, Owner};
 use crate::steps::{Step, stale_after};
 use crate::tasks::{self, Task, done_bad};
 use crate::util::{Obj, list, opt_f, opt_s, py_max, py_min, s};
@@ -48,8 +49,9 @@ impl StepState {
     }
 }
 
-/// The run's state. `Stopped`: no end record, and nothing heard from it for
-/// longer than `stale_after`; only when the caller asks for it.
+/// The run's state. `Stopped`: no end record, and its run lock shows that it
+/// was cut off, or nothing was heard from it for longer than `stale_after`
+/// (the second only when the caller asks for it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
     NotStarted,
@@ -221,7 +223,9 @@ fn next_due(procs: &[String], ts: &[&Task]) -> bool {
 /// The step from its tasks so far. When its tasks all ended well but one of
 /// its producers has no task yet, or with `trace_only` a process that always
 /// follows, it is running while the run goes and not finished once the run
-/// has ended: CYP2D6_DEPTH alone writes no step 32 result.
+/// has ended: CYP2D6_DEPTH alone writes no step 32 result. While the run goes
+/// and sends messages, a producer whose own table only adds to that of the
+/// producer before it ([`FOLLOWS`]) is not waited for: the first table can be read.
 fn state_from_tasks(
     step: &Step,
     ts: &[&Task],
@@ -232,10 +236,19 @@ fn state_from_tasks(
         return None;
     }
     let c = counts_of(ts.iter().copied());
+    let ended_well = |p: &str| {
+        ts.iter()
+            .any(|t| t.process == p && tasks::done_ok(&t.status))
+    };
+    let adds_to_a_table = |p: &str| {
+        FOLLOWS.iter().any(|(first, next)| {
+            *next == p && step.producers.iter().any(|x| x == first) && ended_well(first)
+        })
+    };
     let no_result = || {
-        step.producers
-            .iter()
-            .any(|p| !ts.iter().any(|t| t.process == *p))
+        step.producers.iter().any(|p| {
+            !ts.iter().any(|t| t.process == *p) && (trace_only || finished || !adds_to_a_table(p))
+        })
     };
     Some(if c.failed > 0 {
         StepState::Failed
@@ -254,36 +267,49 @@ fn state_from_tasks(
     })
 }
 
+/// The processes that a whole run can leave without a task.
+const IDLE: [&str; 5] = [
+    "MULTIQC_COHORT",
+    "SOMALIER_RELATE_COHORT",
+    "PGX_CONSENSUS",
+    "BLOODTYPE_DEPTH",
+    "TRAITS_PHASE",
+];
+
 /// HAPLOCHECK gets no task when step 20 did not run or failed, as run-all.sh
 /// reads it.
 fn no_haplocheck_task_expected(ps: &IndexMap<String, ProcessCounts>) -> bool {
     ps.get("MITO_VARIANTS")
-        .is_none_or(|mv| mv.failed + mv.ignored > 0)
+        .is_none_or(ProcessCounts::went_wrong)
 }
 
 /// The step from main.nf's end-of-run table, `rows` being its processes
 /// that have a row. A process with no task had not started, so the step is
-/// not finished, except HAPLOCHECK when step 20 gave it nothing to check. A
-/// producer with no row was never started, so the step is not finished either.
+/// not finished, except HAPLOCHECK when step 20 gave it nothing to check, the
+/// two that need two samples or more, and the three whose results steps 07, 41
+/// and 42 wait for and do without when there is no BAM. run-all.sh and
+/// pipeline_results_whole (IDLE_PROCESSES, scripts/lib/common.sh) read the
+/// table by the same rules: change all. A producer with no row was never
+/// started, so the step is not finished either.
 fn state_from_process_status(
     step: &Step,
     rows: &[(&str, &ProcessCounts)],
     all: &IndexMap<String, ProcessCounts>,
 ) -> StepState {
-    if rows.iter().any(|(_, r)| r.failed + r.ignored != 0) {
+    if rows.iter().any(|(_, r)| r.went_wrong()) {
         return StepState::Failed;
     }
     if rows.iter().any(|(_, r)| r.unfinished != 0) {
         return StepState::NotFinished;
     }
     for (p, r) in rows {
-        let excused = *p == "HAPLOCHECK" && no_haplocheck_task_expected(all);
+        let excused = IDLE.contains(p) || *p == "HAPLOCHECK" && no_haplocheck_task_expected(all);
         if !(r.any() || excused) {
             return StepState::NotFinished;
         }
     }
     let made = |p: &String| rows.iter().any(|(q, _)| q == p);
-    if step.producers.iter().all(made) && rows.iter().any(|(_, r)| r.succeeded + r.cached != 0) {
+    if step.producers.iter().all(made) && rows.iter().any(|(_, r)| r.ran()) {
         StepState::Done
     } else {
         StepState::NotFinished
@@ -642,11 +668,20 @@ pub struct RunFiles {
     pub traces: Vec<PathBuf>,
     pub sources: IndexMap<String, (String, f64)>,
     pub heard: Option<f64>,
+    /// What the run lock says of a run without an end record.
+    pub owner: Owner,
 }
 
 impl RunFiles {
     pub fn read(sample_dir: &Path, src: &Sources<'_>) -> io::Result<RunFiles> {
+        // A run can start or end while its status is read, so the lock is
+        // read on both sides. Two answers are a run that did just that.
+        let before = lock::run_owner(sample_dir);
         let status = files::read_run_status(&sample_dir.join("logs").join("run_status.tsv"))?;
+        let mut owner = lock::run_owner(sample_dir);
+        if owner != before {
+            owner = Owner::Running;
+        }
         let started = status.as_ref().and_then(RunStatus::started);
         let pt_path = sample_dir.join("nextflow").join("process_status.tsv");
         let mut process_status = files::read_process_status(&pt_path)?;
@@ -671,6 +706,7 @@ impl RunFiles {
             } else {
                 None
             },
+            owner,
         })
     }
 
@@ -685,7 +721,11 @@ impl RunFiles {
             sources: self.sources.clone(),
             heard: self.heard,
         };
-        build(sample, steps, &inp, now, tz)
+        let mut state = build(sample, steps, &inp, now, tz);
+        if state.run == RunState::Running && self.owner == Owner::CutOff {
+            state.run = RunState::Stopped;
+        }
+        state
     }
 }
 
@@ -830,6 +870,47 @@ mod tests {
         }
     }
 
+    /// Step 20 after MITO_VARIANTS alone: the live page can show its table while
+    /// the run goes, and a run that has ended left the step without its last part.
+    #[test]
+    fn a_run_that_ended_without_the_last_part_of_a_step_did_not_finish_it() {
+        let mut mito = step("20", &["MITO_VARIANTS", "MITO_VARIANTS_ANNOTATE"], None);
+        mito.producers = mito.processes.clone();
+        let steps = [mito];
+        let first = task("1", "MITO_VARIANTS", "COMPLETED", Some(150.0));
+        let last = task("2", "MITO_VARIANTS_ANNOTATE", "COMPLETED", Some(160.0));
+        for (finished, from_trace, tasks, want) in [
+            (false, false, vec![first.clone()], "done"),
+            (false, true, vec![first.clone()], "running"),
+            (true, false, vec![first.clone()], "not finished"),
+            (true, true, vec![first.clone()], "not finished"),
+            (true, false, vec![first.clone(), last.clone()], "done"),
+            (true, true, vec![first, last], "done"),
+        ] {
+            let mut status = RunStatus::default();
+            status.meta.insert("started_epoch".into(), "100".into());
+            if finished {
+                let at = "2026-01-03 05:12:00 UTC".to_owned();
+                status.meta.insert("finished_utc".into(), at);
+            }
+            let mut inp = Inputs {
+                status: Some(&status),
+                ..Inputs::default()
+            };
+            if from_trace {
+                inp.trace_tasks = tasks;
+            } else {
+                inp.event_tasks = tasks;
+            }
+            let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+            assert_eq!(
+                st.steps[0].state.as_str(),
+                want,
+                "finished {finished}, from a trace {from_trace}"
+            );
+        }
+    }
+
     /// A VCF run while step 13 goes: the trace has VEP_NORM's row, as
     /// that task has ended, and none for VEP, which runs. Nextflow writes a
     /// trace row only when a task ends.
@@ -886,7 +967,8 @@ mod tests {
     }
 
     /// Each pair of [`FOLLOWS`] names two processes of one step in
-    /// assets/steps.tsv.
+    /// assets/steps.tsv. The last process that always follows a producer is one
+    /// too: without it a step whose last part never ran would be done.
     #[test]
     fn each_follows_pair_is_inside_one_step() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/steps.tsv");
@@ -897,6 +979,19 @@ mod tests {
                     && s.processes.iter().any(|p| p == next)),
                 "{first} and {next} are not processes of one step"
             );
+        }
+        for s in &steps {
+            for p in &s.producers {
+                let mut last = p.as_str();
+                while let Some((_, next)) = FOLLOWS.iter().find(|(first, _)| *first == last) {
+                    last = next;
+                }
+                assert!(
+                    s.producers.iter().any(|x| x == last),
+                    "step {}: {p} is a producer, and {last}, which follows it, is not",
+                    s.step
+                );
+            }
         }
     }
 
@@ -934,6 +1029,184 @@ mod tests {
         // was due and an empty row is not "not finished".
         assert_eq!(states(&st), ["not finished", "not finished"]);
         assert_eq!(st.finished_utc.as_deref(), Some("2026-01-03T05:12:00Z"));
+    }
+
+    /// Counts that have no sum in an `i128` still give each state.
+    #[test]
+    fn the_largest_counts_give_a_state_and_no_overflow() {
+        let steps = [step("07", &["PHARMCAT"], None)];
+        let status = RunStatus::default();
+        let zero = ProcessCounts::default();
+        for (succeeded, cached, failed, ignored, want) in [
+            (i128::MAX, 1, 0, 0, "done"),
+            (1, i128::MAX, 0, 0, "done"),
+            (0, 0, i128::MAX, 1, "failed"),
+            (i128::MAX, i128::MAX, 1, i128::MAX, "failed"),
+        ] {
+            let counts = ProcessCounts {
+                succeeded,
+                cached,
+                failed,
+                ignored,
+                ..zero
+            };
+            let table = IndexMap::from([
+                ("PHARMCAT".to_owned(), counts),
+                ("MITO_VARIANTS".to_owned(), counts),
+                ("HAPLOCHECK".to_owned(), zero),
+            ]);
+            let inp = Inputs {
+                status: Some(&status),
+                process_status: Some(&table),
+                ..Inputs::default()
+            };
+            let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+            assert_eq!(st.steps[0].state.as_str(), want, "{counts:?}");
+            assert_eq!(no_haplocheck_task_expected(&table), want == "failed");
+        }
+    }
+
+    /// Each step that has a result, with each of its processes left without a
+    /// task in turn: `og run state` calls the step done exactly when the check
+    /// after a killed run-all.sh, `pipeline_results_whole`, calls the run whole.
+    #[test]
+    fn a_process_without_a_task_counts_the_same_in_bash() {
+        use std::fmt::Write as _;
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let steps = crate::steps::read_steps(&repo.join("assets/steps.tsv")).unwrap();
+        let ran = ProcessCounts {
+            succeeded: 1,
+            ..ProcessCounts::default()
+        };
+        let tmp = std::env::temp_dir().join(format!("og-state-idle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (mut dirs, mut want) = (Vec::new(), Vec::new());
+        for s in &steps {
+            for idle in s.processes.iter().map(Some).chain([None]) {
+                // Without a producer that ran, the step was skipped.
+                if !s.producers.iter().any(|p| Some(p) != idle) {
+                    continue;
+                }
+                // HAPLOCHECK of step 12 waits for the calls of step 20.
+                for calls in [false, true] {
+                    let mut all: IndexMap<String, ProcessCounts> = IndexMap::new();
+                    if calls {
+                        for p in ["MITO_VARIANTS", "MITO_VARIANTS_ANNOTATE"] {
+                            all.insert(p.to_owned(), ran);
+                        }
+                    }
+                    for p in &s.processes {
+                        let counts = if Some(p) == idle {
+                            ProcessCounts::default()
+                        } else {
+                            ran
+                        };
+                        all.insert(p.clone(), counts);
+                    }
+                    let mine: Vec<(&str, &ProcessCounts)> =
+                        s.processes.iter().map(|p| (p.as_str(), &all[p])).collect();
+                    let done = state_from_process_status(s, &mine, &all) == StepState::Done;
+                    let mut table =
+                        String::from("process\tsucceeded\tcached\tfailed\tignored\tunfinished\n");
+                    for (p, c) in &all {
+                        writeln!(table, "W:{p}\t{}\t0\t0\t0\t0", c.succeeded).unwrap();
+                    }
+                    let dir = tmp.join(dirs.len().to_string());
+                    std::fs::create_dir_all(&dir).unwrap();
+                    std::fs::write(dir.join("process_status.tsv"), table).unwrap();
+                    dirs.push(dir);
+                    want.push(format!("{} {idle:?} {calls} {done}", s.step));
+                }
+            }
+        }
+        let bash = std::process::Command::new("bash")
+            .args(["-c", ". \"$0\"; for d; do pipeline_results_whole \"$d\" && echo true || echo false; done"])
+            .arg(repo.join("scripts/lib/common.sh"))
+            .args(&dirs)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&tmp).unwrap();
+        let said = String::from_utf8(bash.stdout).unwrap();
+        assert_eq!(said.lines().count(), want.len());
+        for (whole, step) in said.lines().zip(&want) {
+            assert!(
+                step.ends_with(&format!(" {whole}")),
+                "{step}, in bash {whole}"
+            );
+        }
+        for sure in [
+            "20 Some(\"MITO_DELETIONS\") false false",
+            "12 Some(\"HAPLOCHECK\") false true",
+            "12 Some(\"HAPLOCHECK\") true false",
+            "33 Some(\"SOMALIER_RELATE_COHORT\") false true",
+        ] {
+            assert!(want.iter().any(|w| w == sure), "{sure}");
+        }
+    }
+
+    /// One table, one answer from this reader and run-all.sh: a run of one
+    /// sample has an empty MULTIQC_COHORT row, and step 26's table comes from
+    /// PRS_SUMMARY, so PRS alone gives neither step 25 nor step 26 a result.
+    #[test]
+    fn the_table_of_a_run_gives_the_states_run_all_writes() {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let ran = ProcessCounts {
+            succeeded: 1,
+            ..ProcessCounts::default()
+        };
+        let state_of = |rows: &[(&str, bool)], step: &str| {
+            let all: IndexMap<String, ProcessCounts> = rows
+                .iter()
+                .map(|(p, any)| {
+                    let counts = if *any { ran } else { ProcessCounts::default() };
+                    ((*p).to_owned(), counts)
+                })
+                .collect();
+            let s = steps.iter().find(|s| s.step == step).unwrap();
+            let mine: Vec<(&str, &ProcessCounts)> = s
+                .processes
+                .iter()
+                .filter_map(|p| all.get(p).map(|c| (p.as_str(), c)))
+                .collect();
+            state_from_process_status(s, &mine, &all)
+        };
+        let one_sample = [("MULTIQC", true), ("MULTIQC_COHORT", false)];
+        assert_eq!(state_of(&one_sample, "28"), StepState::Done);
+        let no_report = [("MULTIQC", false), ("MULTIQC_COHORT", false)];
+        assert_eq!(state_of(&no_report, "28"), StepState::NotFinished);
+        // Step 20's table is annotated last. Steps 41 and 42 do without a BAM.
+        for (first, last, step) in [
+            ("MITO_VARIANTS", "MITO_VARIANTS_ANNOTATE", "20"),
+            ("CLINVAR_SCREEN", "CLINVAR_CDNA_CHECK", "06"),
+            ("STRANGER", "STRANGER_RFC1", "09b"),
+            ("CPSR", "CPSR_CDNA_CHECK", "17"),
+        ] {
+            let part = [(first, true)];
+            assert_eq!(state_of(&part, step), StepState::NotFinished, "{step}");
+            let part = [(first, true), (last, false)];
+            assert_eq!(state_of(&part, step), StepState::NotFinished, "{step}");
+            let whole = [(first, true), (last, true)];
+            assert_eq!(state_of(&whole, step), StepState::Done, "{step}");
+        }
+        for (depth, table, step) in [
+            ("BLOODTYPE_DEPTH", "BLOODTYPE", "41"),
+            ("TRAITS_PHASE", "TRAITS", "42"),
+        ] {
+            let no_bam = [(depth, false), (table, true)];
+            assert_eq!(state_of(&no_bam, step), StepState::Done, "{step}");
+            let no_table = [(depth, true), (table, false)];
+            assert_eq!(state_of(&no_table, step), StepState::NotFinished, "{step}");
+        }
+        for step in ["25", "26"] {
+            let table = [("PRS", true)];
+            assert_eq!(state_of(&table, step), StepState::NotFinished, "{step}");
+            let table = [("PRS", true), ("PRS_SUMMARY", true)];
+            assert_eq!(state_of(&table, step), StepState::Done, "{step}");
+        }
     }
 
     #[test]

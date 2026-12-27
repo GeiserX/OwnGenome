@@ -267,9 +267,34 @@ finish_status() {
   lock_release "$RUN_LOCK"
 }
 trap finish_status EXIT
-if [ "$NF_OUTDIR" != "$G" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
-resume=(-resume)
+# This run holds the lock, so an open-run record is of a run that is gone. What that run could not do itself is done
+# now: its outputs are marked incomplete. Nextflow's cache in this launch directory is not used either, whatever
+# --outdir this run has. A record in the --outdir alone is of a run that another sample folder started, or this
+# folder's own record was removed.
+resume=(-resume) fresh=""
 recovery=""
+for record in "$S/nextflow/open-run" "$NF_OUTDIR/$SAMPLE/.owngenome-open-run"; do
+  [ -e "$record" ] || continue
+  cut_off=$(open_run_field "$record" outdir) run_id=$(open_run_field "$record" run) launched=$(open_run_sample "$record")
+  if [ ! "$launched" -ef "$S" ] && run_going_on "$launched"; then
+    echo "ERROR: The run of $launched writes to $NF_OUTDIR/$SAMPLE now. Let it finish, or give this run another --outdir." >&2
+    exit 1
+  fi
+  if open_run_cut_off "$record"; then
+    if ! mark_incomplete_pipeline_outputs "${cut_off:-$NF_OUTDIR}" "$SAMPLE" "${run_id:-unknown}"; then
+      echo "ERROR: The last run of $SAMPLE was cut off while its pipeline wrote to ${cut_off:-$NF_OUTDIR}/$SAMPLE, and that folder cannot be marked. Make it writable, or remove $record if you deleted those results. Then run the same command." >&2
+      exit 1
+    fi
+    resume=() fresh=true
+    echo "The last run of $SAMPLE was cut off while its pipeline wrote results (run ${run_id:-unknown})."
+  fi
+  # The mark says it now. With the mark in another --outdir, the record in this launch directory stays until this run's
+  # own replaces it: this run may stop before that.
+  if [ "$record" != "$S/nextflow/open-run" ]; then rm -f "$record"
+  elif [ -z "$fresh" ] || [ "${cut_off:-$NF_OUTDIR}" -ef "$NF_OUTDIR" ]; then open_run_end "$S"
+  else open_run_end_there "$S"; fi
+done
+if [ "$NF_OUTDIR" != "$G" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 sentinel="$NF_OUTDIR/$SAMPLE/.owngenome-incomplete"
 if [[ -e "$sentinel" || -L "$sentinel" ]]; then
   if [[ ! -f "$sentinel" || -L "$sentinel" ]]; then
@@ -281,9 +306,9 @@ if [[ -e "$sentinel" || -L "$sentinel" ]]; then
   for option in "$@"; do
     case "$option" in -resume|-resume=*) require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE"; exit 2 ;; esac
   done
-  resume=()
-  echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
+  resume=() fresh=true
 fi
+[ -z "$fresh" ] || echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
 input_mode=${INPUT:-auto}
 RUN_INPUT=""  # vcf or reads once the samplesheet row is known: run_manifest.tsv's run input row
@@ -317,6 +342,21 @@ for f in "${input_files[@]}"; do
   [ -f "$f" ] || { echo "ERROR: INPUT=${input_mode} requires ${f}." >&2; exit 2; }
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
+# The regions DeepVariant is limited to: the last --intervals, as for Nextflow, else INTERVALS. genome and chip are
+# words of step 29 alone (SOMATIC=true). Checked here, so that a wrong one does not replace the last run's status.
+REGIONS=${INTERVALS:-} previous="" ONLY_29=""   # ONLY_29: INTERVALS is step 29's, so no other step gets it
+case "$REGIONS" in genome|chip) REGIONS="" ONLY_29=true ;; esac
+# So is a BED under /genome: step 29 gives it to Mutect2, and DeepVariant calls the whole genome.
+if on SOMATIC && [[ "$REGIONS" =~ ^/genome/[^[:space:]]+\.[Bb][Ee][Dd](\.[Gg][Zz])?$ ]]; then
+  [ -f "$G/${REGIONS#/genome/}" ] || { echo "ERROR: INTERVALS=${REGIONS} is the BED for step 29, and there is no $G/${REGIONS#/genome/}." >&2; exit 2; }
+  REGIONS="" ONLY_29=true
+fi
+for option in "$@"; do
+  if [ "$previous" = --intervals ]; then REGIONS=$option; fi
+  case "$option" in --intervals=*) REGIONS=${option#*=} ;; esac
+  previous=$option
+done
+REGIONS=$(region_list "$REGIONS") || exit 2
 # A DV_GPU that is neither on nor off would leave DeepVariant on the CPU without a word.
 case "${DV_GPU:-}" in ''|0|false|1|true) ;; *) echo "ERROR: DV_GPU must be 1 or true (or unset), got '${DV_GPU}'." >&2; exit 2 ;; esac
 SF_DIR="$NF_OUTDIR/$SAMPLE"
@@ -371,7 +411,7 @@ esac
 a=""
 while IFS= read -r -d / p; do case "$p" in ''|.) ;; ..) a=${a%/*} ;; *) a+="/$p" ;; esac; done < <(printf '%s/' "$WD")
 WD=${a:-/}
-on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" FRESH_RUN="${recovery:+true}" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
+on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" FRESH_RUN="$fresh" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
   || { echo "ERROR: setup validation failed; fix the items above. To bypass: SKIP_VALIDATION=true $0 ${SAMPLE} ${SEX}" >&2; exit 1; }
 # og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the family plan, which runs og.
 [ ! -f "${PGP_ROOT}/rust/og.sh" ] || OG_MSG=$(bash "${PGP_ROOT}/rust/og.sh" check 2>&1) || { echo "$OG_MSG" >&2; exit 2; }
@@ -392,7 +432,7 @@ if [ -n "${FAMILIES:-}" ]; then
 fi
 mkdir -p "${S}/nextflow" "$LOG_DIR"
 write_run_manifest() {
-  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" RUN_INPUT="$RUN_INPUT" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
+  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" RUN_INPUT="$RUN_INPUT" INTERVALS="$REGIONS" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
 }
 LAST_RUN=$(cat "${LOG_DIR}/run_status.tsv" 2>/dev/null || true)
 # It says how the files in the sample's folder were made, unless that run, or this one, publishes elsewhere.
@@ -488,20 +528,8 @@ for s in whole_genome_SNVs.tsv.gz:cadd_snv gnomad.genomes.r4.0.indel.tsv.gz:cadd
 done
 # In auto mode, use the first match below, or the last run's row while every file it names exists, its BAM is this call's
 # (ALIGN_DIR) and either it starts no earlier in that list or the run that wrote it did not end (so -resume continues it).
-# A run ended when main.nf wrote process_status.tsv with no failed, ignored or unfinished task: after it, a FASTQ row
-# gives way to the BAM and VCF that run produced.
-pipeline_finished_without_failures() {
-  local launch_dir=$1
-  [[ ! -e "$launch_dir/failed_tasks.tsv" && ! -L "$launch_dir/failed_tasks.tsv" ]] &&
-    awk -F'\t' '
-      NR == 1 {
-        complete = $0 == "process\tsucceeded\tcached\tfailed\tignored\tunfinished"
-        next
-      }
-      NF != 6 || $4 !~ /^0$/ || $5 !~ /^0$/ || $6 !~ /^0$/ { complete = 0; exit }
-      END { exit !complete }
-    ' "$launch_dir/process_status.tsv" 2>/dev/null
-}
+# A run ended when main.nf wrote process_status.tsv with no failed, ignored or unfinished task
+# (pipeline_finished_without_failures, lib/common.sh): after it, a FASTQ row gives way to the BAM and VCF that run produced.
 rank() { local f1 b v; IFS=, read -r f1 _ b _ v _ <<< "$1"  # 1 BAM+VCF, 2 BAM, 3 FASTQ, 4 VCF: the order of the first match
   if [ -n "$b" ] && [ -n "$v" ]; then echo 1; elif [ -n "$b" ]; then echo 2; elif [ -n "$f1" ]; then echo 3; else echo 4; fi; }
 if [ "$input_mode" = auto ] && [ -z "$recovery" ]; then
@@ -623,13 +651,15 @@ fi
 # A run that aligns writes aligned/<s>_sorted.bam, and one that calls writes vcf/<s>.vcf.gz and <s>.g.vcf.gz, over any file
 # of that name. made_here FILE: true only with proof that an OwnGenome run made this very file. For a VCF or gVCF that is
 # its sha256 in the pair record of the calling step, beside it or in that task's folder in work/. For a BAM it is the
-# alignment task's own copy in work/, the same bytes, last written while the task ran: a published BAM can be a hard link, so
-# a cp over one changes the copy in work/ too. The folder, the name and a file beside it prove nothing.
+# alignment task's own copy in work/, last written while the task ran: a published BAM can be a hard link, so a cp over one
+# changes the copy in work/ too. In both cases the copy in work/ is the same file on disk, or every byte of the two is the
+# same. The size and the ends are not enough: a user's BAM can differ in one read in the middle. A tool that fails proves
+# nothing, and then the file counts as the user's. Nor do the folder, the name and a file beside it prove anything.
 in_pair_record() {
   local n=5; [ "${1##*/}" != "${SAMPLE}.g.vcf.gz" ] || n=7
   [ -f "$2" ] && [ "$(sed -n 2p "$2")" = DeepVariant ] \
     && [[ "$(sed -n 4p "$2")" =~ ^Both\ outputs\ from\ this\ (Nextflow\ DEEPVARIANT\ task|step\ 03\ invocation)\  ]] \
-    && [ "$(sed -n "${n}p" "$2")" = "$(_digest sha256 "$1")" ]
+    && has_sha256 "$1" "$(sed -n "${n}p" "$2")"
 }
 made_here() {
   local f=$1 w d pair="${SAMPLE}.g.vcf.gz.pair.tsv"
@@ -637,27 +667,28 @@ made_here() {
   if [[ "$f" != *.bam && ! -L "$f" ]] && in_pair_record "$f" "${f%/*}/${pair}"; then return 0; fi
   while IFS= read -r w; do
     d=${w%/*}
-    [ "$f" -ef "$w" ] || { [ ! -L "$f" ] && [ "$(input_stamp "$f" | cut -f2,4,5)" = "$(input_stamp "$w" | cut -f2,4,5)" ]; } || continue
-    if [[ "$f" != *.bam ]]; then
-      if in_pair_record "$f" "${d}/${pair}"; then return 0; fi
-    elif [[ -f "${d}/.exitcode" && -f "${d}/.command.begin" && ! "$w" -nt "${d}/.exitcode" && ! "$w" -ot "${d}/.command.begin" ]] \
-      && grep -qE "^### name: [\"']([^\"']*:)?ALIGN_MINIMAP2[ \"']" "${d}/.command.run"; then return 0; fi
+    if [[ "$f" != *.bam ]]; then in_pair_record "$f" "${d}/${pair}" || continue
+    elif [[ ! -f "${d}/.exitcode" || ! -f "${d}/.command.begin" || "$w" -nt "${d}/.exitcode" || "$w" -ot "${d}/.command.begin" ]] \
+      || ! grep -qE "^### name: [\"']([^\"']*:)?ALIGN_MINIMAP2[ \"']" "${d}/.command.run"; then continue; fi
+    [ ! "$f" -ef "$w" ] || return 0
+    [ ! -L "$f" ] && [ -f "$w" ] && [ ! -L "$w" ] && [ "$(file_bytes "$f")" = "$(file_bytes "$w")" ] || continue
+    [[ "$f" != *.bam ]] || echo "Comparing ${f} with the copy of it in work/. This can take minutes."
+    if cmp -s "$f" "$w"; then return 0; fi
   done < <(find "$WD" -type f -name "${f##*/}" 2>/dev/null)
   return 1
 }
 file_bytes() { if [ -f "$1" ] && [ ! -L "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
 size_gb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1e9 }'; }
 # half_copied FILE: true when FILE is the first part of a copy in work/ of the same name: a run of ours was stopped while it
-# copied. Compared: the first MiB, and the last MiB of FILE with the same place in the copy.
+# copied. Every byte of FILE is compared with that part of the copy.
 half_copied() {
-  local f=$1 w n m
+  local f=$1 w n
   [ -f "$f" ] && [ ! -L "$f" ] || return 1
-  n=$(file_bytes "$f"); m=$((n < 1048576 ? n : 1048576))
+  n=$(file_bytes "$f")
   while IFS= read -r w; do
     [ "$(file_bytes "$w")" -gt "$n" ] || continue
     [ "$n" -gt 0 ] || return 0
-    cmp -s <(head -c "$m" "$f") <(head -c "$m" "$w") \
-      && cmp -s <(tail -c "$m" "$f") <(tail -c "+$((n - m + 1))" "$w" | head -c "$m") && return 0
+    if head -c "$n" "$w" | cmp -s - "$f"; then return 0; fi
   done < <(find "$WD" -type f -name "${f##*/}" 2>/dev/null)
   return 1
 }
@@ -689,7 +720,7 @@ set_aside() {
 # Without INPUT, a lab file a run would write over stops it. With INPUT the user has chosen, so the file goes to previous/.
 # After a run of ours that did not finish, a file can be cut short or without its index: it is moved, and nothing stops.
 keep_other_files() {
-  local out="${NF_OUTDIR}/${SAMPLE}" f x i there unfinished="" need=0 free files=() aside=() stop=()
+  local out="${NF_OUTDIR}/${SAMPLE}" f x i there half unfinished="" need=0 free files=() aside=() stop=()
   if [ -n "$recovery" ] || { [ -f "$SHEET" ] && ! pipeline_finished_without_failures "${S}/nextflow"; }; then unfinished=1; fi
   [ -z "$f1" ] || files+=("${out}/aligned/${SAMPLE}_sorted.bam")
   [ -n "$fv" ] || files+=("${out}/vcf/${SAMPLE}.vcf.gz" "${out}/vcf/${SAMPLE}.g.vcf.gz")
@@ -698,9 +729,10 @@ keep_other_files() {
     for x in "$f" "${f}.bai" "${f}.tbi" "${f}.csi" "${f}.pair.tsv"; do if [ -e "$x" ] || [ -L "$x" ]; then there=1; fi; done
     if [ -z "$there" ] || made_here "$f"; then continue; fi
     i="${f}.tbi"; [[ "$f" != *.bam ]] || i="${f}.bai"
-    if [ "$input_mode" != auto ] || [ -n "$unfinished" ] || { [ ! -e "$f" ] && [ ! -L "$f" ]; } || half_copied "$f"; then
+    half=""; ! half_copied "$f" || half=1
+    if [ "$input_mode" != auto ] || [ -n "$unfinished" ] || { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [ -n "$half" ]; then
       aside+=("$f")
-      [[ "$f" != *.bam ]] || half_copied "$f" || need=$(file_bytes "$f")
+      [[ "$f" != *.bam || -n "$half" ]] || need=$(file_bytes "$f")
     elif [ ! -e "$i" ]; then stop+=("${f} (its index ${i##*/} is missing)")
     elif [[ "$f" = *.bam && -f "$SHEET" ]]; then aside+=("$f") need=$(file_bytes "$f")  # an earlier run was here, but its work/ is gone: not sure
     else stop+=("$f"); fi
@@ -977,7 +1009,7 @@ if [[ " ${SEL[*]} " == *" roh "* ]] && ! "$ROH_OVERRIDE" && [ -d "${RAF%/*}" ]; 
     exec 9<&-
   fi
 fi
-[ -z "${INTERVALS:-}" ] || NF+=(--intervals "$INTERVALS")
+[ -z "$REGIONS" ] || NF+=(--intervals "$REGIONS")
 # The CPUs and RAM the tasks get: the host's, or the container engine's when docker info reports less. Docker Desktop
 # and colima run the containers in a VM, often smaller than the host; Nextflow books the host's RAM by default, and
 # a task the VM cannot hold is killed (exit 137). Then the default caps are the engine's, and executor.config sets the
@@ -1214,40 +1246,28 @@ if [ -n "$fv" ]; then RUN_READS+=(vcf); else RUN_MAKES+=(vcf); fi
 rc=0 NFLOG="${S}/nextflow/.nextflow.log"; NFLOG_BEFORE=$(nflog_id "$NFLOG")
 # Without the BAM these steps would write over fuller files of an earlier run.
 set_aside_steps "$LAST_RUN" ${LESS_STEPS[@]+"${LESS_STEPS[@]}"} || exit 1
+# From here a run that is cut off can leave half-written files, and the record says so to the next one.
+open_run_begin "$S" "$OWNGENOME_RUN_ID" "$NF_OUTDIR" || { echo "ERROR: Cannot write the record of this run in $S/nextflow and $NF_OUTDIR/$SAMPLE" >&2; exit 1; }
 OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -ansi-log false -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 for n in ${ASIDE_STEPS[@]+"${ASIDE_STEPS[@]}"}; do if put_back "$n"; then echo "NOTE: step ${n} wrote nothing, so its files of the earlier run are back in place."; ASIDE_UNSURE="${ASIDE_UNSURE/ $n/}"; fi; done
 if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
+# Nextflow has ended, and run_nextflow marked the outputs if they are incomplete. Without that mark the record stays.
+if ! "$NEXTFLOW_OUTPUTS_UNSAFE" || [ -e "$sentinel" ]; then open_run_end "$S"; fi
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
-if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
-  if ! pipeline_finished_without_failures "${S}/nextflow"; then
-    echo "ERROR: Fresh recovery did not confirm completion of all tasks. See ${S}/nextflow/.nextflow.log." >&2
-  else
-    clear_incomplete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" "$recovery" || exit 1
-  fi
-fi
-require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
-# The record goes with the calls this run made or used; INPUT=vcf reads no BAM, so it says nothing about one, and a run
-# with another --outdir wrote no calls here.
-if [ "$rc" -eq 0 ] && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -ef "$NF_OUTDIR" ]; then
-  if [ -n "$CALLED_NOW" ] && MADE=$(called_from ${RUN_MAKES[@]+"${RUN_MAKES[@]}"}); then
-    save_called_from "${CALLED_NOW}${MADE:+$'\n'$MADE}"
-    [ "$(called_from "${RUN_READS[@]}" | sort)" = "$(sort <<< "$CALLED_NOW")" ] \
-      || echo "NOTE: a BAM, VCF or FASTQ file of ${SAMPLE} changed while the run went on. The calls count as made from the file that was there at the start."
-  else rm -f "$CALLED_FROM"; fi
-fi
-if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache
 # (-resume: the same inputs and code, so the result is this run's even when its file is older) and none left
-# unfinished. 'not finished': the pipeline stopped before that. Stranger reads ExpansionHunter's calls, so it does not
+# unfinished. 'not finished': the pipeline stopped before that, or says that it ended well while the table shows a part
+# of the step unfinished or without a task. Stranger reads ExpansionHunter's calls, so it does not
 # run when ExpansionHunter failed. 'ok' also takes a finished or cached task of each process that writes the step's
 # result (the producers in assets/steps.tsv). main.nf gives PharmCAT, CPIC and PyPGx no task for a genotyping array VCF
 # without --allow_unfiltered true, and the pipeline still ends well, with PyPGx's depth check done from the BAM: then
 # steps 07, 27 and 32 are 'skipped', because the reports take the file of an 'ok' step as this run's, and an earlier
-# run's medicines would look current. main.nf writes the table as the run ends; when it is missing after a run that ended
-# well, nothing shows which tasks ran, so the exit code alone decides and a warning says so.
+# run's medicines would look current. main.nf writes the table as the run ends. A table with one wrong
+# row is believed in no row (process_table_whole, lib/common.sh). When it is missing or not whole after a run that ended
+# well, nothing shows which tasks ran: every step is then 'not finished' and the run fails.
 # tool_of PROCESS: the selected tool the process belongs to, by name: the tool's own (PRS: prs) or the tool's plus _<part>
 # (PRS_SUMMARY, CPIC_LOOKUP: cpic). Y_STR is step 45's, Yleaf's three are the other Y_*, the SV merge's SURVIVOR_*, the mito haplogroup's chrM
 # extraction and haplocheck are step 12's, T1K's index build, the KIR pass (KIR=true) and OptiType (HLA_QC=true) are step 08's, somalier's and
@@ -1275,7 +1295,7 @@ log_shows_failed() {  # log_shows_failed PROCESS STATUS
   awk -v p="$1" -v st="$2" 'st == "failed" && (index($0, "Error executing process > \047" p "\047") || index($0, "Error executing process > \047" p " (")) ||
     st != "failed" && index($0, " -- Error is ignored") && (index($0, "`" p "`") || index($0, "`" p " (")) {f = 1; exit} END {exit !f}' "$NFLOG"
 }
-declare -A BAD=() FIN=() OPEN=() MADE=() PRODUCERS=(); failed=0 STOPPED=() TABLE=false
+declare -A BAD=() OPEN=() LEFT=() MADE=() PRODUCERS=(); failed=0 STOPPED=() TABLE=false
 while IFS=$'\t' read -r p st; do
   [ "$p" != process ] && [ -n "$p" ] || continue
   t=$(tool_of "$p") named=false; ! log_shows_failed "$p" "$st" || named=true
@@ -1290,38 +1310,71 @@ while IFS=$'\t' read -r p st; do
     echo "  ${t} (${p}) failed$([ "$st" != ignored ] || echo ', skipped'): see ${NFLOG}. To run without it: TOOLS=${rest%,}" >&2
   fi
 done < <(cat "$FT" 2>/dev/null)
-# A process with no task had not started, except haplocheck without step 20's Mutect2 calls and MULTIQC_COHORT, the
-# report of two samples or more: they never get one then.
+# A process with no task had not started, except haplocheck without step 20's Mutect2 calls and those in IDLE_PROCESSES
+# (lib/common.sh), where pipeline_results_whole reads the same table without this script: change both. LEFT: a task was
+# left unfinished. A failure that
+# only this table shows (failed_tasks.tsv is missing, or names no selected tool) is named here.
+AGAIN="Run the same command again."; [ -n "$recovery" ] || AGAIN="Run the same command again: -resume keeps what is done."
+MITO_ROW=$(awk -F'\t' '$1 ~ /(^|:)MITO_VARIANTS$/' "$PT" 2>/dev/null) || MITO_ROW=""
 while IFS=$'\t' read -r p st; do
-  t=$(tool_of "$p"); case "$st" in bad) BAD[$t]=1 ;; fin) FIN[$t]=1 ;; open) OPEN[$t]=1 ;;
-    *) [[ "${p##*:}" == MULTIQC_COHORT ]] || [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" ) ]] || OPEN[$t]=1 ;; esac
+  t=$(tool_of "$p"); case "$st" in
+    bad) [ -n "${BAD[$t]:-}" ] || [ "$rc" -ne 0 ] || echo "ERROR: the pipeline ended well, but ${PT} shows a failed task of ${p##*:}. See ${NFLOG}. ${AGAIN}" >&2
+      BAD[$t]=1 failed=1 ;;
+    fin) ;; open) OPEN[$t]=1 LEFT[$t]=1 ;;
+    *) [[ "$IDLE_PROCESSES" == *" ${p##*:} "* ]] || [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" || -z "$MITO_ROW" ) ]] || OPEN[$t]=1 ;; esac
   TABLE=true; [ "$st" != fin ] || MADE[${p##*:}]=1
-done < <(awk -F'\t' 'NR > 1 && NF == 6 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT" 2>/dev/null)
+done < <(! process_table_whole "$PT" || awk -F'\t' 'NR > 1 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT")
 while IFS=$'\t' read -r n p; do PRODUCERS[$n]=$p; done < <(awk -F'\t' '/^#/ {next} !c {for (i = 1; i <= NF; i++) if ($i == "producers") c = i; next} {print $1 "\t" $c}' "${PGP_ROOT}/assets/steps.tsv")
 # RUNS includes 02 only when this run aligns reads and 03 only when it calls variants.
 # Other inputs reuse those files, so the shared table leaves their producers empty.
 PRODUCERS[02]=ALIGN_MINIMAP2
 PRODUCERS[03]=DEEPVARIANT
-"$TABLE" || [ "$rc" -ne 0 ] || echo "WARNING: ${PT} is missing or has no process, so nothing shows which steps got a task. Their results in ${S}/logs/run_status.tsv rest on the pipeline's exit code alone." >&2
-# made STEP: each process that writes the step's result had a task that finished or came from the cache
+if [ "$rc" -eq 0 ] && ! "$TABLE"; then
+  failed=1
+  echo "ERROR: the pipeline ended well, but ${PT} is missing or not whole, so nothing shows which steps ran. They count as not finished, and the reports take their files as an earlier run's. See ${NFLOG}. ${AGAIN}" >&2
+fi
+# made STEP: each process that writes the step's result had a task that finished or came from the cache. 2: none had.
 made() {
-  local p; [ -n "${PRODUCERS[$1]:-}" ] || return 1
-  for p in ${PRODUCERS[$1]//,/ }; do [ -n "${MADE[$p]:-}" ] || return 1; done
+  local p n=0 want=0; for p in ${PRODUCERS[$1]//,/ }; do want=$((want + 1)); [ -z "${MADE[$p]:-}" ] || n=$((n + 1)); done
+  [ "$n" -gt 0 ] || return 2
+  [ "$n" -eq "$want" ]
 }
 for n in "${RUNS[@]}"; do
   t=${TOOL_OF[$n]:-indexcov}; [ "$t" != ancestry ] || t="prs"  # step 26 is computed inside the PRS run
-  r="not finished"
-  if [ "$rc" -eq 0 ]; then
-    r=ok
-    if "$TABLE" && ! made "$n"; then
-      r="skipped (no task ran)"
-      case "$n" in 07|27|32) if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi ;; esac
-    fi
-  elif [ -n "${FIN[$t]:-}" ] && [ -z "${OPEN[$t]:-}" ] && made "$n"; then r=ok; fi
+  r="not finished" part=0; made "$n" || part=$?
+  if [ "$part" -eq 0 ] && [ -z "${OPEN[$t]:-}" ]; then r=ok
+  elif [ "$part" -eq 2 ] && [ "$rc" -eq 0 ] && "$TABLE" && [ -z "${LEFT[$t]:-}" ]; then
+    r="skipped (no task ran)"
+    case "$n" in 07|27|32) if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi ;; esac
+  fi
   [ -z "${BAD[$t]:-}" ] || r=failed
+  if [ "$r" = "not finished" ] && [ "$rc" -eq 0 ] && "$TABLE"; then
+    failed=1
+    echo "ERROR: the pipeline ended well, but ${PT} shows a part of step ${n} that did not finish. The step counts as not finished. ${AGAIN}" >&2
+  fi
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"
 done
+# An incomplete mark goes only now, when each step's processes are known: a step that failed, or has only a part of its
+# result, can still have half of an earlier run's file in place.
+if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
+  if [ "$failed" -ne 0 ] || ! pipeline_results_whole "${S}/nextflow"; then
+    echo "ERROR: Fresh recovery did not confirm completion of all tasks, so the outputs stay marked as incomplete. See ${S}/nextflow/.nextflow.log." >&2
+  else
+    clear_incomplete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" "$recovery" || exit 1
+  fi
+fi
+require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
+# The record goes with the calls this run made or used; INPUT=vcf reads no BAM, so it says nothing about one, and a run
+# with another --outdir wrote no calls here.
+if [ "$rc" -eq 0 ] && [ -n "$NOBAM" ] && [ -f "$V" ] && [ "$G" -ef "$NF_OUTDIR" ]; then
+  if [ -n "$CALLED_NOW" ] && CALLED_MADE=$(called_from ${RUN_MAKES[@]+"${RUN_MAKES[@]}"}); then
+    save_called_from "${CALLED_NOW}${CALLED_MADE:+$'\n'$CALLED_MADE}"
+    [ "$(called_from "${RUN_READS[@]}" | sort)" = "$(sort <<< "$CALLED_NOW")" ] \
+      || echo "NOTE: a BAM, VCF or FASTQ file of ${SAMPLE} changed while the run went on. The calls count as made from the file that was there at the start."
+  else rm -f "$CALLED_FROM"; fi
+fi
+if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 # Start and task failures leave both saved choices intact. Publish the opt-in
 # only after Nextflow has completed without a failed or ignored selected task,
 # so the reports of this successful pipeline can use the new choice.
@@ -1416,6 +1469,7 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
     cap=$RUN_CAPTURE
     case "$cap" in ''|/*) ;; *) cap="${S}/nextflow/${cap}" ;; esac
     cm+=(MODEL_TYPE="$RUN_MODEL" CAPTURE_BED="$cap")
+    [ -z "$ONLY_29" ] || cm+=(INTERVALS=)
   fi
   r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; env ${cm[@]+"${cm[@]}"} bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   st=$r

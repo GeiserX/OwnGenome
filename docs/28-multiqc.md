@@ -48,7 +48,7 @@ MultiQC scans the entire sample directory and auto-detects outputs from these pi
 
 In the somalier table, **Sex** is the sex you declared to step 33 (somalier's `original_pedigree_sex`, `unknown` when you declared none) and **Inferred sex** is somalier's `sex` column: the declared sex's code, changed when the reads say otherwise. Step 33's own table (`qc/<sample>_sample_qc.tsv`) holds the verdict.
 
-The script generates `samtools flagstat` output automatically if a BAM exists but no flagstat file is present.
+The script writes the `samtools flagstat` output itself when there is a BAM. It keeps the one that is there only when `aligned/<sample>_flagstat.run` says that it came from this BAM and this samtools image. Otherwise it counts again, so a new alignment never shows the read counts of the old one.
 
 In the Nextflow pipeline, `multiqc` reads the mosdepth summaries only. A run with no BAM, or without `mosdepth` in `--tools`, has none, so MultiQC is skipped and the log says so in one line (`multiqc skipped: ...`).
 
