@@ -191,7 +191,7 @@ pub const SV_GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short re
     one copy or both. The class does not depend on it.";
 
 /// Whether the summary declares the person male.
-fn male(s: &Summary) -> bool {
+pub fn male(s: &Summary) -> bool {
     s.get("run")
         .and_then(|r| D::new(r, "run").get("declared_sex").ok().flatten())
         .is_some_and(|x| x.is("male"))

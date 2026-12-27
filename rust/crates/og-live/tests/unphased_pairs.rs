@@ -3,6 +3,8 @@
 //! not count the two as carrier findings: its own findings hold them for review.
 
 use og_live::results::build;
+use og_render::model::Summary;
+use og_render::sections::carrier;
 use og_summary::collect::carrier::Carrier;
 use og_summary::collect::clinvar::Floor;
 use og_summary::collect::two_hits::DeletionInputs;
@@ -155,6 +157,9 @@ const HOM: &str = r#"{"genes_on_list":3,"carriers":[],"set_aside":[],"hom_or_hem
     "significance":"Pathogenic","stars":2,"condition":"Cystic fibrosis","low_confidence":false,
     "clinical_assessment":{"version":5,"outcome":"hom","witness":["chr7:117559590 A>G"]}}]}"#;
 
+/// The genotype as an older row can have it.
+const IN_FULL: &str = "heterozygous";
+
 fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
     match v {
         Value::Object(map) => map.get(key).unwrap_or(&Value::Null),
@@ -179,11 +184,21 @@ fn text(v: &Value) -> &str {
 /// The page of a summary with the carrier list `card` and, for `sites`, the
 /// ClinVar hits: the card's count, and the level of each finding.
 fn page(card: &str, gene: &str, sites: &[Site]) -> (String, Vec<String>, String) {
+    page_with(card, gene, sites, "het")
+}
+
+/// [`page`], with the `genotype` of the ClinVar hits.
+fn page_with(
+    card: &str,
+    gene: &str,
+    sites: &[Site],
+    genotype: &str,
+) -> (String, Vec<String>, String) {
     let hits: Vec<String> = sites
         .iter()
         .map(|(chrom, pos, r, a)| {
             format!(
-                r#"{{"chrom":"{chrom}","pos":{pos},"ref":"{r}","alt":"{a}","genotype":"het",
+                r#"{{"chrom":"{chrom}","pos":{pos},"ref":"{r}","alt":"{a}","genotype":"{genotype}",
                 "gene":"{gene}","significance":"Pathogenic","stars":2,"low_confidence":false}}"#
             )
         })
@@ -332,4 +347,78 @@ fn a_saved_pair_does_not_settle_a_third_variant() {
     let (_, _, two) = page(&pair, "CFTR", &CFTR);
     assert_eq!(two.matches("More than one CFTR").count(), 0, "{two}");
     assert!((1..=2).contains(&held), "{held}: {said}");
+}
+
+/// What the page and the report say of `card`: the page's count, its levels and
+/// its words, then the report. The genotype reads "het" in all of them.
+fn both(card: &str) -> (String, Vec<String>, String, String) {
+    let (count, levels, said) = page(card, "", &[]);
+    let summary = Summary::parse(&format!(
+        r#"{{"sections":{{"carrier":{{"state":"ok","data":{card}}}}}}}"#
+    ))
+    .expect("valid summary");
+    let report = carrier::text(&summary).expect("the report").join("\n");
+    (
+        count,
+        levels,
+        said.replace(IN_FULL, "het"),
+        report.replace(IN_FULL, "het"),
+    )
+}
+
+fn in_full(card: &str) -> String {
+    let full = card.replace(r#""genotype":"het""#, &format!(r#""genotype":"{IN_FULL}""#));
+    assert_ne!(full, card);
+    full
+}
+
+#[test]
+fn an_unassessed_pair_in_full_words_stays_held() {
+    let card = unassessed("CFTR", &CFTR);
+    let full = both(&in_full(&card));
+    assert_eq!(full, both(&card));
+    let (count, _, said, report) = full;
+    assert_eq!(count, "0");
+    for text in [said, report] {
+        assert!(text.contains("More than one CFTR"), "{text}");
+    }
+}
+
+/// Without a carrier row the ClinVar hits speak for themselves.
+#[test]
+fn two_clinvar_hits_in_full_words_say_that_they_may_be_a_pair() {
+    let card = unassessed("CFTR", &[]);
+    for genotype in ["het", IN_FULL] {
+        let (_, levels, said) = page_with(&card, "CFTR", &CFTR, genotype);
+        assert_eq!(levels, ["review", "review"], "{genotype}: {said}");
+        assert!(said.contains("More than one CFTR"), "{genotype}: {said}");
+    }
+}
+
+/// The list gives RPE65 a dominant condition beside its recessive one.
+#[test]
+fn a_dominant_gene_in_full_words_is_no_carrier_finding() {
+    let card = unassessed("RPE65", &[("chr1", 68_438_201, "C", "T")]);
+    let full = both(&in_full(&card));
+    assert_eq!(full, both(&card));
+    let (count, levels, said, report) = full;
+    assert_eq!(count, "0");
+    assert_eq!(levels, ["review"], "{said}");
+    assert!(
+        report.contains("not a carrier finding: one changed copy of RPE65"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_unclear_dmd_call_in_full_words_keeps_its_follow_up() {
+    let card = unassessed("DMD", &[("chrX", 31_500_000, "C", "T")])
+        .replace(r#""inheritance":"AR""#, r#""inheritance":"XL""#)
+        .replace(
+            r#""low_confidence":false"#,
+            r#""low_confidence":false,"clinical_assessment":{"version":5,"outcome":"unclear","witness":[]}"#,
+        );
+    let full = both(&in_full(&card));
+    assert_eq!(full, both(&card));
+    assert!(full.2.contains("cardiac assessment"), "{}", full.2);
 }

@@ -3,8 +3,8 @@ use super::*;
 use crate::widgets;
 use og_render::model::need;
 use og_render::sections::{
-    acmg_sf, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser, parascopy,
-    smn1, two_hits,
+    acmg_sf, annotsv, carrier, cdna, clinvar::D, cn_intervals, comphet, couple, cpsr, exomiser,
+    parascopy, smn1, two_hits,
 };
 use og_summary::collect::genes::{self, OneCopy, one_copy, symbols};
 use og_summary::collect::phase::MultipleHits;
@@ -241,6 +241,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let d = sec.data;
             let hits = cpsr::clinvar_hits(summary);
             let pairs = unwitnessed_pairs(summary);
+            let male = annotsv::male(summary);
             if truthy(val(d, "unavailable")) {
                 out.lines = carrier::lines(&D::of(&sec), hits)?;
                 out.attention = true;
@@ -251,7 +252,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let mut x_dominant: Vec<&Value> = rows(val(d, "x_dominant_het")).iter().collect();
                 let mut uncertain: Vec<&Value> = rows(val(d, "uncertain")).iter().collect();
                 for c in array(d, "carriers")? {
-                    match carrier::group(c, hits, &pairs) {
+                    match carrier::group(c, hits, &pairs, male) {
                         carrier::Group::Carrier => carriers.push(c),
                         carrier::Group::XDominant => x_dominant.push(c),
                         carrier::Group::Review => uncertain.push(c),
@@ -293,7 +294,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
                         }
-                        let why = carrier::held_note(&D::new(c, "carrier"), hits, &pairs)?;
+                        let why = carrier::held_note(&D::new(c, "carrier"), hits, &pairs, male)?;
                         if !why.is_empty() {
                             result = if result == "." {
                                 why
@@ -963,7 +964,7 @@ pub(super) fn pair_gene<'a>(
     hit: &'a Value,
 ) -> Option<&'a str> {
     let gene = genes::symbol(str_val(val(hit, "gene")));
-    if str_val(val(hit, "genotype")) != "het" || !pairs.holds(gene, hit) {
+    if !carrier::is_het(hit) || !pairs.holds(gene, hit) {
         return None;
     }
     if gene == "MUTYH" {
@@ -984,6 +985,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let car = data(summary, "carrier");
     let paired: Vec<_> = two_hit_genes(car).collect();
     let pairs = unwitnessed_pairs(summary);
+    let male = annotsv::male(summary);
     let hits = cpsr::clinvar_hits(summary);
     // The alleles that have a ClinVar finding of their own: a summary can have
     // no ClinVar section, and the page lists only the first hits of one.
@@ -1022,7 +1024,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     Level::Review
                 };
                 let lede = if g == "DMD"
-                    && gt == "het"
+                    && carrier::is_het(c)
                     && *meaning == og_summary::collect::phase::UNCLEAR
                     && matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
                 {
@@ -1045,6 +1047,12 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         text_or(val(c, "inheritance"), "inheritance not given")
                     )
                 };
+                // A man usually has one X: said beside a dominant condition too.
+                let one_x = if male && carrier::x_linked_het(c) {
+                    format!(" {}.", carrier::X_LINKED_HET_MALE)
+                } else {
+                    String::new()
+                };
                 if matches!(gt.as_str(), "hom" | "hemizygous") {
                     let (title, copies) = if gt == "hom" {
                         ("two changed copies", "two changed copies")
@@ -1059,12 +1067,21 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             of()
                         ),
                     )
+                } else if carrier::x_linked_unread(c) {
+                    (
+                        Level::Review,
+                        format!("{g}: X-linked variant"),
+                        format!(
+                            "This sample has a variant in {g}. {}.",
+                            carrier::X_LINKED_UNREAD
+                        ),
+                    )
                 } else if names_dominant_condition(val(c, "clinvar_condition")) {
                     (
                         Level::Review,
                         format!("{name}: one changed copy"),
                         format!(
-                            "This genome has one changed copy of {g}, {}. ClinVar also names a dominant or semidominant condition for this change, where one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            "This genome has one changed copy of {g}, {}. ClinVar also names a dominant or semidominant condition for this change, where one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.{one_x}",
                             of()
                         ),
                     )
@@ -1073,13 +1090,17 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         Level::Review,
                         format!("{name}: one changed copy"),
                         format!(
-                            "This genome has one changed copy of {g}, {}. In an X-linked dominant condition one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            "This genome has one changed copy of {g}, {}. In an X-linked dominant condition one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.{one_x}",
                             of()
                         ),
                     )
-                } else if matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
-                    && dominant_gene(c, hits).is_none()
-                {
+                } else if !one_x.is_empty() {
+                    (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!("This genome has one changed copy of {g}.{one_x}"),
+                    )
+                } else if carrier::x_linked_het(c) && dominant_gene(c, hits).is_none() {
                     let follow_up = if g == "DMD" {
                         DMD_FOLLOW_UP
                     } else {
@@ -1087,9 +1108,10 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     };
                     (
                         Level::Review,
-                        format!("{g}: X-linked finding"),
+                        format!("{g}: X-linked carrier"),
                         format!(
-                            "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. A woman with one changed copy gives each son a 1 in 2 chance of inheriting it, and a son who inherits it can be affected. {follow_up}"
+                            "This sample has one changed copy of {g}. {}. {follow_up}",
+                            carrier::X_LINKED_CARRIER
                         ),
                     )
                 } else if carrier::unassessed_pair(c, hits, &pairs) {
