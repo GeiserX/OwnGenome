@@ -48,11 +48,21 @@ for f in "$REF_FASTA" "${REF_FASTA}.fai"; do
 done
 
 [ -d "$ALN" ] || { echo "ERROR: Directory not found: ${ALN}" >&2; exit 1; }
+CRAM_SET=("${CRAM}.checksum" "${CRAM}.crai" "${CRAM}.flagstat" "$CRAM")   # the CRAM leaves first and is back last
+# holds_older DIR: a run that did not end left a file of the older CRAM there, or its
+# list of the new files. A file of another program is neither.
+holds_older() {
+  local f
+  for f in put "${CRAM_SET[@]##*/}"; do
+    if [ -e "${1}/${f}" ] || [ -L "${1}/${f}" ]; then return 0; fi
+  done
+  return 1
+}
 # files_ready: the files this mode reads are there, and no folder has the name
 # of one it writes. Before the locks, so a call that cannot work changes
 # nothing, and again under them.
 files_ready() {
-  local f old at
+  local f old at first
   if [ "$MODE" = --restore ]; then set -- "$CRAM" "${CRAM}.crai"; else set -- "$BAM" "${BAM}.bai"; fi
   names_free || return 1
   for f in "$@"; do
@@ -64,6 +74,15 @@ files_ready() {
       at="${old}${BAM##*/}"
       [ -f "$at" ] || [ -L "$at" ] || [ -f "${at}.bai" ] || [ -L "${at}.bai" ] || continue
       echo "  A --delete-bam that was killed left files in ${old}. Keep them: its last check had not ended, so they can hold reads that the CRAM does not. Move them back to ${ALN}/, then run this again." >&2
+    done
+    for old in "${CRAM}.older."*/; do
+      at="${old}${CRAM##*/}"
+      # With "done" there, the new CRAM counts, and can be all that is left of the reads.
+      if [ "$MODE" != --restore ] || [ -e "${old}done" ] || { [ ! -f "$at" ] && [ ! -L "$at" ]; }; then continue; fi
+      # "put" comes once every older file is in the folder: from then on the ones at the names are new.
+      first=""
+      [ ! -e "${old}put" ] || first="First move ${CRAM##*/} and its .crai, .checksum and .flagstat, those of them that are in ${ALN}/, to another place and keep them. "
+      echo "  An archive that was killed left the older CRAM in ${old}. ${first}Move the ${SAMPLE}_sorted.* files of that folder to ${ALN}/, delete the folder, and run this again." >&2
     done
     return 1
   done
@@ -204,6 +223,84 @@ take_back() {
   done
 }
 
+# set_aside FILE DIR: move FILE to DIR, a folder of this run alone, in one rename. og
+# moves no link, and mv finds no folder of that name in DIR.
+set_aside() { if [ -L "$1" ]; then mv "$1" "${2}/"; else take_name --new "$1" "${2}/${1##*/}"; fi; }
+# name_back AT FILE: what is at AT gets the name FILE back, over nothing.
+name_back() {
+  if [ -L "$1" ]; then
+    if [ ! -e "$2" ] && ln -s "$(readlink "$1")" "$2" && [ -L "$2" ]; then rm -f "$1"; fi
+  elif [ -f "$1" ]; then
+    take_name --new "$1" "$2" || true
+  fi
+  if [ -e "$1" ] || [ -L "$1" ]; then echo "NOTE: what was ${2} is now ${1}." >&2; fi
+}
+
+# The older CRAM and its files wait in WAS, a folder of this run alone, until the new
+# ones are at their names and passed the last check. When the attempt fails, they go
+# back. WAS/put has the sha256 of each new file, written before the first one gets its
+# name. WAS/done comes after the last look at the new ones: from then on they count, and
+# the older ones are only left to delete. So the next run can tell what a killed one left.
+WAS=""
+older_aside() {
+  local i f
+  for ((i = ${#CRAM_SET[@]} - 1; i >= 0; i--)); do
+    f=${CRAM_SET[i]}
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+    [ -n "$WAS" ] || WAS=$(mktemp -d "${CRAM}.older.XXXXXX") || return 1
+    set_aside "$f" "$WAS" || return 1
+  done
+  [ -z "$WAS" ] || printf '%s\t%s\n' "$SUM_SHA" "${CRAM##*/}.checksum" "$CRAI_SHA" "${CRAM##*/}.crai" \
+    "$FLAGSTAT_SHA" "${CRAM##*/}.flagstat" "$CRAM_SHA" "${CRAM##*/}" > "${WAS}/put"
+}
+# older_back: the new files go, as take_back says, and the older ones get their names
+# back. Never in a child of this step, which bash can let run the EXIT trap.
+older_back() {
+  local f
+  [ "$BASHPID" = "$$" ] && [ -d "$WAS" ] || return 0
+  rm -f "${WAS}/done"
+  take_back || true
+  # Without WAS/put a file at one of the names is an older one, also when it holds the
+  # same bytes as the new one.
+  PUT=()
+  rm -f "${WAS}/put"
+  for f in "${CRAM_SET[@]}"; do name_back "${WAS}/${f##*/}" "$f"; done
+  holds_older "$WAS" || echo "The older CRAM is back at ${CRAM}." >&2
+  rmdir "$WAS" 2>/dev/null || true
+  WAS=""
+}
+# older_gone: delete the older files. WAS/done goes last.
+older_gone() {
+  local f
+  [ -d "$WAS" ] || return 0
+  for f in "${CRAM_SET[@]}"; do rm -f "${WAS}/${f##*/}"; done
+  rm -f "${WAS}/put"
+  rm -f "${WAS}/done"
+  rmdir "$WAS" || echo "NOTE: ${WAS} is not empty, so it stays." >&2
+  WAS=""
+}
+# What a killed run left. A restore has no BAM to make a CRAM from again, so it takes no
+# CRAM away. Nor does it read one that can be the new one without its last check.
+for left in "${CRAM}.older."*/; do
+  [ -d "$left" ] || continue
+  WAS=${left%/}
+  if [ -e "${WAS}/done" ]; then
+    older_gone
+  elif ! holds_older "$WAS"; then
+    rmdir "$WAS" 2>/dev/null || true
+  elif [ "$MODE" = --restore ]; then
+    echo "ERROR: an archive of ${SAMPLE} was killed before its last check had ended. The older CRAM is in ${left}, and the one at ${CRAM} can be the new one. Nothing was changed." >&2
+    echo "  With the BAM: run $0 ${SAMPLE}. It puts the older CRAM back and writes a new one. When the BAM is in a folder ${BAM}.old.*/, move it and its index back to ${ALN}/ first." >&2
+    echo "  Without the BAM: move the folder ${left} out of ${ALN}/ and run this again. The restore checks the CRAM that is at its name. When it fails, move that CRAM and its .crai, .checksum and .flagstat to another place and keep them, move the ${SAMPLE}_sorted.* files of the folder to ${ALN}/, and run this again." >&2
+    exit 1
+  else
+    if [ -f "${WAS}/put" ]; then while IFS=$'\t' read -r sha f; do PUT["${ALN}/${f}"]=$sha; done < "${WAS}/put"; fi
+    older_back
+    ! holds_older "$left" || { echo "ERROR: ${left} holds the older CRAM of a run that did not end, and it cannot get its name back. Move its files back to ${ALN}/ or away, then run this again." >&2; exit 1; }
+  fi
+done
+WAS=""
+
 if [ "$MODE" = --restore ]; then
   if [ -e "$BAM" ] || [ -L "$BAM" ]; then
     echo "ERROR: ${BAM} exists already; there is nothing to restore. Remove it first to write it again." >&2
@@ -282,7 +379,8 @@ fi
 
 # The CRAM is written under a .part name and takes its real name only after
 # the check, so a CRAM that exists was checked. An older CRAM is replaced, not
-# trusted: the BAM may have been aligned again since.
+# trusted: the BAM may have been aligned again since. It goes only when the new one
+# passed every check, and is back when this attempt fails.
 PART="${ALN}/${SAMPLE}_sorted.part.cram"
 discard() {
   rm -f "$PART" "${PART}.crai" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.checksum"
@@ -333,6 +431,8 @@ lost() {
 }
 SUM_SHA=$(_digest sha256 "${PART}.checksum") || discard "The checksum of the CRAM cannot be read."
 FLAGSTAT_SHA=$(_digest sha256 "${PART}.flagstat") || discard "The flagstat of the CRAM cannot be read."
+trap 'older_back; lock_hand_back "$RUN_LOCK"' EXIT
+older_aside || discard "The older CRAM could not make room for the new one."
 place "${PART}.checksum" "${CRAM}.checksum" "$SUM_SHA" || lost checksum "${CRAM}.checksum"
 place "${PART}.crai" "${CRAM}.crai" "$CRAI_SHA" || lost index "${CRAM}.crai"
 place "$PART" "$CRAM" "$CRAM_SHA" || lost CRAM "$CRAM"
@@ -354,23 +454,12 @@ echo "The CRAM can only be read with ${REF_FASTA}: keep that file as long as you
 # takes one of the names later stays. Nothing is deleted before both are right, and
 # the CRAM and its index too: they are all that is left afterwards.
 OLD=""
-# set_aside FILE: move FILE to OLD in one rename. og moves no link, and mv finds no
-# folder of that name in OLD.
-set_aside() { if [ -L "$1" ]; then mv "$1" "${OLD}/"; else take_name --new "$1" "${OLD}/${1##*/}"; fi; }
 # put_back: what is in OLD gets its name back, over nothing. Also when this step is
 # stopped, but never in a child of it, which bash can let run the EXIT trap.
 put_back() {
-  local f at
+  local f
   [ "$BASHPID" = "$$" ] && [ -d "$OLD" ] || return 0
-  for f in "$BAM" "${BAM}.bai"; do
-    at="${OLD}/${f##*/}"
-    if [ -L "$at" ]; then
-      if [ ! -e "$f" ] && ln -s "$(readlink "$at")" "$f" && [ -L "$f" ]; then rm -f "$at"; fi
-    elif [ -f "$at" ]; then
-      take_name --new "$at" "$f" || true
-    fi
-    if [ -e "$at" ] || [ -L "$at" ]; then echo "NOTE: what was ${f} is now ${at}." >&2; fi
-  done
+  for f in "$BAM" "${BAM}.bai"; do name_back "${OLD}/${f##*/}" "$f"; done
   rmdir "$OLD" 2>/dev/null || true
 }
 # still_it FILE SHA256 LINK: what was at the name FILE is what this run read there: a
@@ -404,25 +493,38 @@ keep_bam() {
 }
 if [ "$MODE" = --delete-bam ]; then
   echo "Checking that the BAM and its index are still the ones that the CRAM was made from, and that the CRAM is still there..."
-  trap 'put_back; lock_hand_back "$RUN_LOCK"' EXIT
+  trap 'put_back; older_back; lock_hand_back "$RUN_LOCK"' EXIT
   OLD=$(mktemp -d "${BAM}.old.XXXXXX") || { echo "ERROR: no folder can be made in ${ALN}/ for the last check. The BAM is kept." >&2; exit 1; }
+  # The CRAM is all that is left afterwards, so it goes to the disk first. Not later: this
+  # can take minutes. On macOS sync takes no names, and only starts the writing.
+  sync "$CRAM" "${CRAM}.crai" || lost CRAM "${CRAM}, with its index, whole on the disk"
+  sync "$ALN" 2>/dev/null || true   # their names: not every file system can
   # By name: "$OLD"/* finds no file of a sample whose name starts with a dot.
   STAGED=("${OLD}/${BAM##*/}" "${OLD}/${BAM##*/}.bai")
-  { set_aside "$BAM" && set_aside "${BAM}.bai" && IDS=$(file_ids "${STAGED[@]}") \
+  { set_aside "$BAM" "$OLD" && set_aside "${BAM}.bai" "$OLD" && IDS=$(file_ids "${STAGED[@]}") \
     && still_it "$BAM" "$BAM_WAS" "$BAM_LINK" && still_it "${BAM}.bai" "$BAI_WAS" "$BAI_LINK"; } || keep_bam
   # After the BAM, because that read takes minutes, and the CRAM can go in them.
   cram_is_there || lost_cram
   # Every file can change while another one is read. So one call looks at all four, the
-  # CRAM and its index last, and the next program that starts is the rm.
+  # CRAM and its index last, and the next program that starts is the rm. WAS/done
+  # needs none.
   if ! unchanged "${IDS}"$'\n'"${CRAM_IDS}" "${STAGED[@]}" "$CRAM" "${CRAM}.crai"; then
     if unchanged "$CRAM_IDS" "$CRAM" "${CRAM}.crai"; then keep_bam; else lost_cram; fi
   fi
   no_other || keep_bam
+  # The BAM goes now, so nothing may take the new CRAM away any more, also not the next
+  # run when this one is killed.
+  [ -z "$WAS" ] || : > "${WAS}/done"
+  trap 'put_back; lock_hand_back "$RUN_LOCK"' EXIT
   rm -f "${STAGED[@]}"
   rmdir "$OLD" || echo "NOTE: ${OLD} is not empty, so it stays." >&2
+  older_gone
   echo "Deleted ${BAM} and its index (the CRAM was checked against it in this run)."
   echo "The bash steps read the BAM: write it back with $0 ${SAMPLE} --restore before running one of them."
 else
+  [ -z "$WAS" ] || : > "${WAS}/done"
+  trap 'lock_hand_back "$RUN_LOCK"' EXIT
+  older_gone
   echo "The BAM is kept. Delete it with: $0 ${SAMPLE} --delete-bam"
 fi
 echo "=== Step 34 complete: ${CRAM} ==="
