@@ -218,7 +218,7 @@ fn the_clinvar_lock_block_waits_for_a_refresh_then_goes_on() {
         println!("[SKIP] flock is not installed: the ClinVar lock block is not run here");
         return;
     }
-    let flock_line = regex::Regex::new(r"(?m)^ +flock -s -n 7 .*$").unwrap();
+    let flock_line = regex::Regex::new(r"(?m)^( +)if flock -s -n 7; then$").unwrap();
     for (i, script) in ["scripts/run-all.sh", "scripts/06-clinvar-screen.sh"]
         .iter()
         .enumerate()
@@ -227,7 +227,7 @@ fn the_clinvar_lock_block_waits_for_a_refresh_then_goes_on() {
         assert!(!block.is_empty(), "no ClinVar lock block in {script}");
         let (ok, detail) = lock_waits(&block, &format!("cvlock-{i}"));
         assert!(ok, "{script}: {detail}");
-        let planted = flock_line.replace(&block, "      :").into_owned();
+        let planted = flock_line.replace(&block, "${1}if true; then").into_owned();
         assert_ne!(planted, block, "the control's line is not in {script}");
         let (still, _) = lock_waits(&planted, &format!("cvlock-planted-{i}"));
         assert!(

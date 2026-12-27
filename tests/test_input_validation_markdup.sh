@@ -28,6 +28,7 @@ file=${*: -1}
 case "$1" in
   view) cat "${file}.header" ;;
   head) cat "${file}.reads" ;;
+  quickcheck) ;;
   *) echo "fake samtools: unexpected $*" >&2; exit 2 ;;
 esac
 FAKE

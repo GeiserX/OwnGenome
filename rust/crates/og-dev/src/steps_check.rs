@@ -47,6 +47,7 @@ pub struct Row {
     pub hours: Option<f64>,
     pub hours_from: String,
     pub hours_low: String,
+    pub producers: Vec<String>,
 }
 
 /// What the checks compare the catalogue with: the code's side.
@@ -113,6 +114,7 @@ pub fn read_rows(path: &Path) -> Result<Vec<Row>, String> {
             hours: s.hours,
             hours_from: s.hours_from,
             hours_low: s.hours_low,
+            producers: s.producers,
         })
         .collect())
 }
@@ -391,6 +393,22 @@ pub fn checks(rows: &[Row], code: &Code) -> Vec<Outcome> {
                 mods.len()
             )
         },
+    ));
+
+    // run-all.sh records a step ok only when each of its producers had a
+    // task, so a step it records names at least one of its own processes.
+    let bad_producers: Vec<String> = rows
+        .iter()
+        .filter(|r| {
+            (r.recorded && !r.processes.is_empty() && r.producers.is_empty())
+                || r.producers.iter().any(|p| !r.processes.contains(p))
+        })
+        .map(|r| format!("{} names {:?} of {:?}", r.step, r.producers, r.processes))
+        .collect();
+    out.push(outcome(
+        "every recorded step with processes names which of them write its result",
+        rows.iter().any(|r| !r.producers.is_empty()) && bad_producers.is_empty(),
+        || format!("{bad_producers:?}"),
     ));
 
     // Step 17 runs step 06's read check on CPSR's rows: workflows/clinical.nf

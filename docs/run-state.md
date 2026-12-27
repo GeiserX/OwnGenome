@@ -24,7 +24,7 @@ When `run-all.sh` ends, however it ends, a `planned` row gives way to the step's
 
 ## The steps catalogue
 
-`assets/steps.tsv` has one row per step: its number, its label as `run-all.sh` prints it, its `--tools` name, whether `run-all.sh` records it in `run_status.tsv`, its Nextflow processes, the report sections it feeds, the steps whose output it reads, and its usual hours. The hours are the upper end of the step's time in the [runtime table](hardware-requirements.md#runtime-per-step); `hours_from` says whether that figure was measured or is the page's estimate, and is empty when the table has no time for the step. On a measured row, `hours_low` is the lower end of the same measured time, always below `hours`; a part that runs once per reference, such as building an index, is left out of it.
+`assets/steps.tsv` has one row per step: its number, its label as `run-all.sh` prints it, its `--tools` name, whether `run-all.sh` records it in `run_status.tsv`, its Nextflow processes, which of them write its result (`producers`), the report sections it feeds, the steps whose output it reads, and its usual hours. The hours are the upper end of the step's time in the [runtime table](hardware-requirements.md#runtime-per-step); `hours_from` says whether that figure was measured or is the page's estimate, and is empty when the table has no time for the step. On a measured row, `hours_low` is the lower end of the same measured time, always below `hours`; a part that runs once per reference, such as building an index, is left out of it.
 
 `og dev steps-check` keeps the catalogue true (`cargo test -p og-dev` runs it on the checkout; build og first with `cargo build -p og`, as the same package's install-manifest tests run the og binary): every step `run-all.sh` plans has its row with the same label and tool, the recorded steps are the ones `og summary collect` checks for stale results, every report section belongs to the row of its step, every process in `modules/local` belongs to a step, and the tools are the ones `main.nf` accepts.
 
@@ -42,7 +42,7 @@ When `run-all.sh` ends, however it ends, a `planned` row gives way to the step's
 
 A result row of `run-all.sh` always wins over what the tasks say. Before that row exists, `process_status.tsv` decides, and before that the trace and the events.
 
-In `process_status.tsv`, a process with no task had not started, so its step is `not finished`. The one exception is `HAPLOCHECK` when step 20 did not run or failed: it never gets a task then. `run-all.sh` reads the file the same way.
+In `process_status.tsv`, a process with no task had not started, so its step is `not finished`. The one exception is `HAPLOCHECK` when step 20 did not run or failed: it never gets a task then. A step whose producer (the `producers` column of the catalogue) is not in the file, or has no task yet, is not `done` either, whatever its other processes did. `run-all.sh` reads the file the same way. After a pipeline that ended well it records such a step as `skipped`, because nothing is left to finish.
 
 A `waiting` or `running` step whose report file is older than the run start has `earlier_result`: that file comes from an earlier run and is being redone. It is not stale yet; the reports call it stale only if the step does not end `ok`.
 

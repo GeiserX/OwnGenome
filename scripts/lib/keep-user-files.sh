@@ -8,7 +8,7 @@
 # ours PATH: whether a step wrote this very file. A link never is. A folder is
 # when every file in it is.
 ours() {
-  local f=$1 s x n=0
+  local f=$1 x n=0
   [ ! -L "$f" ] || return 1
   if [ -d "$f" ]; then
     while IFS= read -r -d '' x; do
@@ -17,8 +17,13 @@ ours() {
     done < <(find "$f" ! -type d -print0)
     return 0
   fi
-  [ -f "$f" ] && s=$(_digest sha256 "$f") \
-    && grep -qxF -- "${s}  $(basename "$f")" "$(dirname "$f")/.og-written.sha256" 2>/dev/null
+  _recorded "$f" "$(dirname "$f")"
+}
+# _recorded FILE DIR: the records of DIR hold the file FILE, by its name and its bytes.
+_recorded() {
+  local s
+  [ -f "$1" ] && [ ! -L "$1" ] && s=$(_digest sha256 "$1") && [ -n "$s" ] \
+    && grep -qxF -- "${s}  $(basename "$1")" "${2}/.og-written.sha256" 2>/dev/null
 }
 
 # wrote FILE...: record these files as they are now.
@@ -40,7 +45,7 @@ _forget_older() {
   l="$(dirname "$1")/.og-written.sha256" b=$(basename "$1")
   t=$(mktemp -d "${l}.XXXXXX") || return 1   # a folder: mktemp would give the file itself mode 600
   { awk -v b="$b" '{ n = substr($0, 67) } n != b { print; next } { last = $0 } END { if (last != "") print last }' "$l" > "${t}/new" \
-    && mv -f "${t}/new" "$l"; } || rc=1
+    && take_name "${t}/new" "$l"; } || rc=1
   rm -rf "$t"
   return "$rc"
 }
@@ -52,7 +57,7 @@ _forget_older() {
 put_new() {
   local i a=("$@")
   for ((i = 0; i < $#; i += 2)); do _record "${a[i]}" "${a[i + 1]}" || return 1; done
-  for ((i = 0; i < $#; i += 2)); do mv -f "${a[i]}" "${a[i + 1]}" || return 1; done
+  for ((i = 0; i < $#; i += 2)); do take_name "${a[i]}" "${a[i + 1]}" || return 1; done
   for ((i = 0; i < $#; i += 2)); do _forget_older "${a[i + 1]}" || return 1; done
 }
 

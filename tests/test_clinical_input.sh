@@ -12,6 +12,7 @@ cp "$repo/scripts/lib/clinical-input.sh" "$work/lib/"
 cat > "$work/lib/common.sh" <<'HOOK'
 validate_sample() { :; }
 BCFTOOLS_IMAGE=placeholder
+PGP_ROOT=placeholder
 cpath() { echo "$1"; }
 run_in() {
   printf '%s\n' "$INPUT" > "$GENOME_DIR/choice"

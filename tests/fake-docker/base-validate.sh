@@ -70,17 +70,16 @@ with_free 300 run_expect 0 bam-300 "${SCRIPTS}/validate-setup.sh" sample1
 output_lacks bam-300 'FASTQ start with'
 
 # --- the VCF's genome build when its header does not show it -------------------------
-# The hook answers `bcftools view -h` with header.txt and the REF spot-check
-# (an `sh -c` that runs bcftools norm) with spot.txt: "<records> <kept>".
+# The hook answers `bcftools view -h` with header.txt and the REF comparison
+# (ref-anchors of input-validation.sh) with spot.txt: "<compared> <different>".
 cat > "${CASE_WORK}/vcf-hook" <<'HOOK'
 #!/usr/bin/env bash
 shift   # the image
 if [ "${1:-}" = bcftools ] && [ "${2:-}" = view ] && [ "${3:-}" = -h ]; then
   cat "${CASE_WORK}/header.txt"
-elif [ "${1:-}" = sh ] && [[ "${3:-}" == *"bcftools norm -c x -f "* ]]; then
-  echo "$3" > "${CASE_WORK}/spot.cmd"
-  printf '%s\n' "$5" "$6" > "${CASE_WORK}/spot.args"
-  sh -n -c "$3" || exit
+elif [ "${1:-} ${2:-} ${3:-}" = "bash /pgp/input-validation.sh ref-anchors" ]; then
+  shift 3
+  printf '%s\n' "$@" > "${CASE_WORK}/spot.args"
   [ -f "${CASE_WORK}/spot.txt" ] || exit 1
   cat "${CASE_WORK}/spot.txt"
 fi
@@ -91,12 +90,24 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-hook"
 COLS=$'#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1'
 vcf_header() { { echo '##fileformat=VCFv4.2'; [ -z "${1:-}" ] || echo "$1"; echo "$COLS"; } > "${CASE_WORK}/header.txt"; }
 
-# GRCh38 chr1 length: OK, no spot-check.
+# GRCh38 chr1 length: OK, and the REF bases are compared all the same. The
+# header is what the file says about itself: a GRCh37 file with GRCh38's
+# contig lines fails, one or two odd records do not.
 vcf_header '##contig=<ID=chr1,length=248956422>'
-rm -f "${CASE_WORK}/spot.cmd" "${CASE_WORK}/spot.txt"
+rm -f "${CASE_WORK}/spot.args"
+echo "1600 0" > "${CASE_WORK}/spot.txt"
 run_expect 0 build-38 "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-38 '\[OK\].*VCF genome build: GRCh38'
-[ ! -f "${CASE_WORK}/spot.cmd" ] || fail "build-38: the REF spot-check ran although the header shows GRCh38"
+output_has build-38 '\[OK\].*VCF REF bases match the reference in all 1600 compared records'
+echo "1600 1180" > "${CASE_WORK}/spot.txt"
+run_expect 1 build-38-false "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-38-false '\[FAIL\].*VCF REF bases differ from the reference in 1180 of 1600 compared records: the VCF is not on GRCh38'
+echo "30 2" > "${CASE_WORK}/spot.txt"
+run_expect 0 build-38-odd "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-38-odd '\[WARN\].*VCF REF bases differ from the reference in 2 of 30 compared records$'
+echo "7 0" > "${CASE_WORK}/spot.txt"
+run_expect 0 build-38-few "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-38-few '\[WARN\].*VCF REF bases differ from the reference in 0 of 7 compared records: too few to show the build'
 
 # GRCh37 chr1 length: FAIL.
 vcf_header '##contig=<ID=chr1,length=249250621>'
@@ -115,29 +126,31 @@ output_has build-ensembl-37 '\[FAIL\].*VCF genome build: GRCh37/hg19'
 
 # An unknown chr1 length: WARN, then the spot-check decides. All REF bases match: OK.
 vcf_header '##contig=<ID=chr1,length=12345>'
-echo "1000 1000" > "${CASE_WORK}/spot.txt"
+echo "1000 0" > "${CASE_WORK}/spot.txt"
 run_expect 0 build-unknown "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-unknown "\[WARN\].*VCF chr1 length \(12345\) is neither GRCh38's"
-output_has build-unknown '\[OK\].*VCF REF bases match the reference in all of the first 1000 records'
+output_has build-unknown '\[OK\].*VCF REF bases match the reference in all 1000 compared records'
 [ "$(cat "${CASE_WORK}/spot.args")" = "/genome/sample1/vcf/sample1.vcf.gz
-/genome/reference/GRCh38_no_alt_analysis_set.fasta" ] \
-  || fail "build-unknown: wrong spot-check paths: $(cat "${CASE_WORK}/spot.args")"
-# shellcheck disable=SC2016 # literal "$2" inside the generated sh -c script
-grep -qF 'bcftools norm -c x -f "$2"' "${CASE_WORK}/spot.cmd" \
-  || fail "build-unknown: the spot-check does not pass the reference to bcftools"
-grep -q "head -n 1000" "${CASE_WORK}/spot.cmd" || fail "build-unknown: the spot-check does not read the first 1000 records"
+/genome/reference/GRCh38_no_alt_analysis_set.fasta
+/genome/reference/GRCh38_no_alt_analysis_set.fasta.fai" ] \
+  || fail "build-unknown: wrong REF comparison paths: $(cat "${CASE_WORK}/spot.args")"
 
 # No ##contig lines and most REF bases differ: FAIL, the VCF is not on GRCh38.
 vcf_header ''
-echo "1000 262" > "${CASE_WORK}/spot.txt"
+echo "1000 738" > "${CASE_WORK}/spot.txt"
 run_expect 1 build-none-wrong "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-none-wrong '\[WARN\].*VCF header has no ##contig lines'
-output_has build-none-wrong '\[FAIL\].*VCF REF bases differ from the reference in 738 of the first 1000 records: the VCF is not on GRCh38'
+output_has build-none-wrong '\[FAIL\].*VCF REF bases differ from the reference in 738 of 1000 compared records: the VCF is not on GRCh38'
 
 # A few differ (5% or less): WARN only.
-echo "1000 960" > "${CASE_WORK}/spot.txt"
+echo "1000 40" > "${CASE_WORK}/spot.txt"
 run_expect 0 build-none-few "${SCRIPTS}/validate-setup.sh" sample1
-output_has build-none-few '\[WARN\].*VCF REF bases differ from the reference in 40 of the first 1000 records$'
+output_has build-none-few '\[WARN\].*VCF REF bases differ from the reference in 40 of 1000 compared records$'
+
+# No record to compare and no length in the header: nothing shows the build.
+echo "0 0" > "${CASE_WORK}/spot.txt"
+run_expect 0 build-none-none "${SCRIPTS}/validate-setup.sh" sample1
+output_has build-none-none '\[WARN\].*nothing in the file shows its build'
 
 # Contig lines without chr1: WARN; the spot-check cannot run: WARN, never a silent pass.
 vcf_header '##contig=<ID=chr20,length=64444167>'

@@ -12,16 +12,32 @@ const CONFLICTING: &str = "clinvar_conflicting_plp_chr.vcf.gz";
 const REFRESH_INCOMPLETE: &str = ".refresh-incomplete";
 const SUBSET_PURPOSE: &str = "builds the conflicting ClinVar subset of step 06";
 
-pub(super) fn guard(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> Option<File> {
+/// Hold the ClinVar lock of `dir` until the returned file is dropped.
+fn hold(dir: &str, shared: bool, out: &mut dyn Write, err: &mut dyn Write) -> Option<File> {
     if !keep::mkdir_p(dir, err) {
         return None;
     }
-    let path = Path::new(dir);
-    lock::directory_guard(path, path, out)
+    lock::clinvar_lock(Path::new(dir), shared, out)
         .inspect_err(|e| {
-            let _ = writeln!(err, "ERROR: cannot lock ClinVar in {dir}: {e}");
+            let _ = writeln!(err, "ERROR: cannot lock ClinVar in {dir}: {e}.");
         })
         .ok()
+}
+
+/// Hold the ClinVar files of `dir` to replace them: no run reads them and no
+/// other installer writes them until the returned file is dropped.
+pub(super) fn guard(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> Option<File> {
+    hold(dir, false, out, err)
+}
+
+/// Whether [`install`] has nothing to write in `dir`. A refresh that did not
+/// finish counts: install only names it.
+fn settled(dir: &str) -> bool {
+    let index = |name| format!("{name}.tbi"); // index-gate: not-an-open
+    fs::symlink_metadata(Path::new(dir).join(REFRESH_INCOMPLETE)).is_ok()
+        || [RAW, &index(RAW), &index(CHR), &index(PATHOGENIC), "RELEASE"]
+            .iter()
+            .all(|name| keep::is_file(&format!("{dir}/{name}")))
 }
 
 fn download(r: &Run, dir: &str, err: &mut dyn Write) -> bool {
@@ -41,6 +57,20 @@ fn download(r: &Run, dir: &str, err: &mut dyn Write) -> bool {
 }
 
 pub(super) fn install(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    // A setup that has nothing to write here reads beside a run; only one
+    // that writes waits for the run to end.
+    let Some(reading) = hold(dir, true, out, err) else {
+        return false;
+    };
+    let held = if settled(dir) {
+        Some(reading)
+    } else {
+        drop(reading);
+        guard(dir, out, err)
+    };
+    if held.is_none() {
+        return false;
+    }
     let marker = Path::new(dir).join(REFRESH_INCOMPLETE);
     match fs::symlink_metadata(&marker) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -224,6 +254,9 @@ fn build_conflicting(
     true
 }
 
+/// Replace `files` of `dir` with those of `stage`. A marker that is there
+/// already says that `dir` holds files of two releases. Only a whole refresh
+/// brings all of them to one, so nothing else may go on from it or remove it.
 fn publish(
     stage: &str,
     dir: &str,
@@ -233,6 +266,9 @@ fn publish(
 ) -> bool {
     let dir_path = Path::new(dir);
     let marker = dir_path.join(REFRESH_INCOMPLETE);
+    let whole = [RAW, CHR, PATHOGENIC]
+        .iter()
+        .all(|name| files.contains(name));
     // Normal setup can also replace an existing VCF/index pair. Persist the
     // marker before any live changes, and let an explicit refresh recover it.
     let begin = (|| -> io::Result<()> {
@@ -266,6 +302,11 @@ fn publish(
         }
         match File::options().write(true).create_new(true).open(&marker) {
             Ok(file) => file.sync_all()?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && !whole => {
+                return Err(io::Error::other(
+                    "a ClinVar refresh is incomplete, and only setup.sh --refresh clinvar can finish it",
+                ));
+            }
             Err(e)
                 if e.kind() == io::ErrorKind::AlreadyExists
                     && fs::symlink_metadata(&marker)?.is_file() => {}
@@ -385,6 +426,9 @@ fn record_release(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     true
 }
 
+/// Build the conflicting subset when it is missing or older than the ClinVar
+/// file it comes from. [`install`] let go of the lock before the images were
+/// pulled, so a refresh can have started, and stopped halfway, since then.
 pub(super) fn conflicting(
     r: &Run,
     dir: &str,
@@ -395,12 +439,40 @@ pub(super) fn conflicting(
     let chr = format!("{dir}/{CHR}");
     let subset = format!("{dir}/{CONFLICTING}");
     let mtime = |path| fs::metadata(path).and_then(|m| m.modified()).ok();
-    let stale = !keep::is_file(&format!("{subset}.tbi")) || mtime(&chr) > mtime(&subset);
-    if !keep::is_file(&chr) || !stale {
+    let due = || {
+        keep::is_file(&chr)
+            && (!keep::is_file(&format!("{subset}.tbi")) || mtime(&chr) > mtime(&subset))
+    };
+    let marker = Path::new(dir).join(REFRESH_INCOMPLETE);
+    // An error other than "not found" counts as a marker, as in the steps.
+    let halfway =
+        || !matches!(fs::symlink_metadata(&marker), Err(e) if e.kind() == io::ErrorKind::NotFound);
+    if !due() && !halfway() {
+        return;
+    }
+    let held = guard(dir, out, err);
+    if held.is_some() && halfway() {
+        let _ = writeln!(
+            out,
+            "[WARN] A ClinVar refresh stopped before it had replaced every file: no step reads ClinVar until it is done again."
+        );
+        missing.note(
+            "ClinVar (a refresh did not finish)",
+            &format!(
+                "{} --refresh clinvar \"{}\"",
+                shell_quote(&r.script),
+                r.genome
+            ),
+        );
+        return;
+    }
+    // Another installer may have built it while this one waited.
+    if held.is_some() && !due() {
         return;
     }
     let stage = format!("{dir}/.build-conflicting");
-    if keep::rm_rf(&[&stage], err)
+    if held.is_some()
+        && keep::rm_rf(&[&stage], err)
         && keep::mkdir_p(&stage, err)
         && panels::need_og(r, SUBSET_PURPOSE, out)
         && build_conflicting(r, dir, &stage, out, err)
@@ -526,6 +598,51 @@ mod tests {
         let err = String::from_utf8(err).unwrap();
         assert!(err.contains(".build/clinvar_chr.vcf.gz.tbi"), "{err}");
         assert!(err.contains("bcftools index"), "{err}");
+    }
+
+    /// The files of two releases stay marked until a whole refresh replaces
+    /// them: publishing one subset neither goes on nor removes the marker.
+    #[test]
+    fn only_a_whole_refresh_goes_on_from_an_unfinished_one() {
+        let scratch = Scratch::new("marker");
+        let stage = scratch.stage();
+        let marker = scratch.0.join(REFRESH_INCOMPLETE);
+        let publish_files = |files: &[&str]| {
+            fs::create_dir_all(&stage).unwrap();
+            for name in files {
+                fs::write(stage.join(name), b"new VCF").unwrap();
+                let index = stage.join(format!("{name}.tbi")); // index-gate: not-an-open
+                fs::write(index, b"new index").unwrap();
+            }
+            let mut err = Vec::new();
+            let done = publish(
+                stage.to_str().unwrap(),
+                scratch.0.to_str().unwrap(),
+                files,
+                &mut Vec::new(),
+                &mut err,
+            );
+            (done, String::from_utf8(err).unwrap())
+        };
+        fs::write(&marker, b"").unwrap();
+        fs::write(scratch.0.join(CONFLICTING), b"older subset").unwrap();
+        for files in [&[CONFLICTING][..], &[CHR, PATHOGENIC]] {
+            let (done, err) = publish_files(files);
+            assert!(!done, "{files:?}");
+            assert!(err.contains("setup.sh --refresh clinvar"), "{err}");
+            assert!(marker.is_file(), "{files:?}");
+            assert_eq!(
+                fs::read(scratch.0.join(CONFLICTING)).unwrap(),
+                b"older subset"
+            );
+        }
+        let (done, err) = publish_files(&[RAW, CHR, PATHOGENIC, CONFLICTING]);
+        assert!(done, "{err}");
+        assert!(!marker.exists());
+        // Without a marker a subset is published on its own, as before.
+        let (done, err) = publish_files(&[CONFLICTING]);
+        assert!(done, "{err}");
+        assert!(!marker.exists());
     }
 
     #[test]

@@ -218,11 +218,12 @@ fn next_due(procs: &[String], ts: &[&Task]) -> bool {
         .any(|(first, next)| mine(first) && mine(next) && ended_well(first) && !has(next))
 }
 
-/// The step from its tasks so far. With `trace_only`, when its tasks all
-/// ended well but a process that always follows has no task yet, it is
-/// running while the run goes and not finished once the run has ended.
+/// The step from its tasks so far. When its tasks all ended well but one of
+/// its producers has no task yet, or with `trace_only` a process that always
+/// follows, it is running while the run goes and not finished once the run
+/// has ended: CYP2D6_DEPTH alone writes no step 32 result.
 fn state_from_tasks(
-    procs: &[String],
+    step: &Step,
     ts: &[&Task],
     trace_only: bool,
     finished: bool,
@@ -231,13 +232,18 @@ fn state_from_tasks(
         return None;
     }
     let c = counts_of(ts.iter().copied());
+    let no_result = || {
+        step.producers
+            .iter()
+            .any(|p| !ts.iter().any(|t| t.process == *p))
+    };
     Some(if c.failed > 0 {
         StepState::Failed
     } else if c.running > 0 || (c.waiting > 0 && (c.done > 0 || c.cached > 0)) {
         StepState::Running
     } else if c.waiting > 0 {
         StepState::Waiting
-    } else if trace_only && next_due(procs, ts) {
+    } else if no_result() || (trace_only && next_due(&step.processes, ts)) {
         if finished {
             StepState::NotFinished
         } else {
@@ -257,8 +263,10 @@ fn no_haplocheck_task_expected(ps: &IndexMap<String, ProcessCounts>) -> bool {
 
 /// The step from main.nf's end-of-run table, `rows` being its processes
 /// that have a row. A process with no task had not started, so the step is
-/// not finished, except HAPLOCHECK when step 20 gave it nothing to check.
+/// not finished, except HAPLOCHECK when step 20 gave it nothing to check. A
+/// producer with no row was never started, so the step is not finished either.
 fn state_from_process_status(
+    step: &Step,
     rows: &[(&str, &ProcessCounts)],
     all: &IndexMap<String, ProcessCounts>,
 ) -> StepState {
@@ -274,7 +282,8 @@ fn state_from_process_status(
             return StepState::NotFinished;
         }
     }
-    if rows.iter().any(|(_, r)| r.succeeded + r.cached != 0) {
+    let made = |p: &String| rows.iter().any(|(q, _)| q == p);
+    if step.producers.iter().all(made) && rows.iter().any(|(_, r)| r.succeeded + r.cached != 0) {
         StepState::Done
     } else {
         StepState::NotFinished
@@ -347,8 +356,8 @@ pub fn build<'a>(
                     .collect()
             });
             let live = match inp.process_status {
-                Some(all) if !ps.is_empty() => Some(state_from_process_status(&ps, all)),
-                _ => state_from_tasks(&s.processes, &mine, inp.event_tasks.is_empty(), finished),
+                Some(all) if !ps.is_empty() => Some(state_from_process_status(s, &ps, all)),
+                _ => state_from_tasks(s, &mine, inp.event_tasks.is_empty(), finished),
             };
             state = Some(match live {
                 Some(l) => l,
@@ -696,6 +705,7 @@ mod tests {
             hours_from: String::new(),
             hours_low: String::new(),
             reads: vec![],
+            producers: vec![],
         }
     }
 
@@ -763,6 +773,61 @@ mod tests {
             Some("1970-01-01T00:02:50Z")
         );
         assert_eq!(st.steps[1].ended_utc, None);
+    }
+
+    /// Step 32 of a genotyping array VCF with a BAM: CYP2D6_DEPTH reads the
+    /// BAM and ends well, and PYPGX, which reads the VCF, gets no task.
+    #[test]
+    fn a_step_is_not_done_by_its_helpers_alone() {
+        let mut pypgx = step("32", &["PYPGX", "CYP2D6_DEPTH"], None);
+        pypgx.producers = vec!["PYPGX".into()];
+        let steps = [pypgx];
+        let mut status = RunStatus::default();
+        status.meta.insert("started_epoch".into(), "100".into());
+        let helper = task("1", "CYP2D6_DEPTH", "COMPLETED", Some(150.0));
+        let state_of = |status: &RunStatus, inp: Inputs<'_>| {
+            let inp = Inputs {
+                status: Some(status),
+                ..inp
+            };
+            let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+            st.steps[0].state.as_str()
+        };
+        let events = |ts: Vec<Task>| Inputs {
+            event_tasks: ts,
+            ..Inputs::default()
+        };
+        assert_eq!(state_of(&status, events(vec![helper.clone()])), "running");
+        let made = task("2", "PYPGX", "CACHED", None);
+        assert_eq!(
+            state_of(&status, events(vec![helper.clone(), made])),
+            "done"
+        );
+        status
+            .meta
+            .insert("finished_utc".into(), "2026-01-03 05:12:00 UTC".into());
+        assert_eq!(state_of(&status, events(vec![helper])), "not finished");
+        // main.nf's table at the end of the run: a row of zeros for PYPGX,
+        // or no row when nothing called it, is no result.
+        let counts = |succeeded, cached| ProcessCounts {
+            succeeded,
+            cached,
+            ..ProcessCounts::default()
+        };
+        for (row, want) in [
+            (None, "not finished"),
+            (Some(counts(0, 0)), "not finished"),
+            (Some(counts(1, 0)), "done"),
+            (Some(counts(0, 1)), "done"),
+        ] {
+            let mut table = IndexMap::from([("CYP2D6_DEPTH".to_owned(), counts(1, 0))]);
+            table.extend(row.map(|r| ("PYPGX".to_owned(), r)));
+            let inp = Inputs {
+                process_status: Some(&table),
+                ..Inputs::default()
+            };
+            assert_eq!(state_of(&status, inp), want, "{table:?}");
+        }
     }
 
     /// A VCF run while step 13 goes: the trace has VEP_NORM's row, as

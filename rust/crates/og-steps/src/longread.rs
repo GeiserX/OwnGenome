@@ -37,6 +37,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::paraphase::bam_header;
+use crate::read_platform::{platform_of_ds_word, platform_of_pl, program_signs};
 
 const USAGE: &str = "usage: og longread clair3-model [--platform ont|hifi] [--bam BAM] [--basecaller NAME] [--model DIR] [--models-dir DIR] [--basecaller-only | --all-basecallers | --instrument-only]
   Prints the Clair3 model directory for an ONT sample. --model (CLAIR3_MODEL)
@@ -477,8 +478,9 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
 const PLATFORM_USAGE: &str = "usage: og longread platform-check --platform {hifi,ont} --bam BAM
   Checks PLATFORM against the BAM's @RG lines: PL:ONT or a DS basecall_model=
   marks Oxford Nanopore reads, PL:PACBIO or a DS READTYPE= marks PacBio reads.
-  Exit 1 when a read group names the other platform. A header that names no
-  platform passes with a warning.
+  When no read group says, the aligner or basecaller of the @PG lines does.
+  Exit 1 when they name the other platform. A header that names no platform
+  passes with a warning.
 ";
 
 /// What a read group says about the platform of its reads: the tags that
@@ -489,23 +491,17 @@ fn platform_signs(line: &str) -> (String, Vec<String>, Vec<String>) {
         if let Some(v) = tag.strip_prefix("ID:") {
             v.clone_into(&mut id);
         } else if let Some(v) = tag.strip_prefix("PL:") {
-            if v.eq_ignore_ascii_case("ONT") {
-                ont.push(format!("PL:{v}"));
-            } else if v.eq_ignore_ascii_case("PACBIO") {
-                pacbio.push(format!("PL:{v}"));
+            match platform_of_pl(v) {
+                Some("ONT") => ont.push(format!("PL:{v}")),
+                Some(_) => pacbio.push(format!("PL:{v}")),
+                None => {}
             }
         } else if let Some(ds) = tag.strip_prefix("DS:") {
             for word in ds.split([' ', ';']) {
-                if word
-                    .strip_prefix("basecall_model=")
-                    .is_some_and(|v| !v.is_empty())
-                {
-                    ont.push(word.to_owned());
-                } else if word
-                    .strip_prefix("READTYPE=")
-                    .is_some_and(|v| !v.is_empty())
-                {
-                    pacbio.push(word.to_owned());
+                match platform_of_ds_word(word) {
+                    Some("ONT") => ont.push(word.to_owned()),
+                    Some(_) => pacbio.push(word.to_owned()),
+                    None => {}
                 }
             }
         }
@@ -533,11 +529,30 @@ pub fn platform_check(header: &str, platform: &str) -> Result<Option<String>, St
             ));
         }
     }
-    Ok((!named).then(|| {
-        format!(
-            "no read group names its platform (no @RG PL:ONT or PL:PACBIO, basecall_model= or READTYPE=), so PLATFORM={platform} is taken as given"
-        )
-    }))
+    if named {
+        return Ok(None);
+    }
+    // No read group says: the program that basecalled or aligned the reads can.
+    let (reads, want, mine) = match platform {
+        "hifi" => ("Oxford Nanopore", "ont", "PACBIO"),
+        _ => ("PacBio", "hifi", "ONT"),
+    };
+    let signs: Vec<_> = header
+        .split('\n')
+        .filter(|l| l.starts_with("@PG\t"))
+        .flat_map(program_signs)
+        .collect();
+    if signs.iter().any(|(p, _)| *p == mine) {
+        return Ok(None);
+    }
+    if let Some((_, word)) = signs.first() {
+        return Err(format!(
+            "PLATFORM is {platform}, no read group names a platform, and an @PG line names {word}: these are {reads} reads, or reads aligned as such. A {platform} Clair3 model does not fit them, and the calls would be wrong without any sign in the VCF. Set PLATFORM={want}, or align the reads again with PLATFORM={platform} (step 02b)"
+        ));
+    }
+    Ok(Some(format!(
+        "no read group names its platform (no @RG PL:ONT or PL:PACBIO, basecall_model= or READTYPE=), so PLATFORM={platform} is taken as given"
+    )))
 }
 
 /// `og longread platform-check ARGS`: nothing on stdout; a warning, or the
@@ -1076,6 +1091,24 @@ mod tests {
         // Tags outside @RG say nothing.
         let other = "@PG\tID:p\tPL:ONT\tDS:basecall_model=x\n@CO\tPL:ONT\n@RG\tID:a\tPL:PACBIO\n";
         assert_eq!(platform_check(other, "hifi"), Ok(None));
+    }
+
+    #[test]
+    fn a_header_with_no_platform_in_its_read_groups_is_read_from_its_programs() {
+        let ont = "@RG\tID:a\tSM:s\n@PG\tID:mm\tPN:minimap2\tCL:minimap2 -ax map-ont r.fa r.fq\n";
+        let e = platform_check(ont, "hifi").unwrap_err();
+        assert!(e.contains("map-ont") && e.contains("PLATFORM=ont"), "{e}");
+        assert_eq!(platform_check(ont, "ont"), Ok(None));
+        let hifi = "@PG\tID:pbmm2\tPN:pbmm2\tCL:pbmm2 align r.fa in.bam\n";
+        let e = platform_check(hifi, "ont").unwrap_err();
+        assert!(e.contains("pbmm2") && e.contains("PLATFORM=hifi"), "{e}");
+        assert_eq!(platform_check(hifi, "hifi"), Ok(None));
+        // A read group that names its platform decides, as before.
+        let named = format!("@RG\tID:a\tPL:PACBIO\n{ont}");
+        assert_eq!(platform_check(&named, "hifi"), Ok(None));
+        // An archive's name for the platform.
+        assert!(platform_check("@RG\tID:a\tPL:OXFORD_NANOPORE\n", "hifi").is_err());
+        assert!(platform_check("@RG\tID:a\tPL:PACBIO_SMRT\n", "ont").is_err());
     }
 
     #[test]

@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# filter-ledger FILTER [OFF_CONTIGS [NORM_LOG]] < CALLS
+#   What a FILTER selection keeps of a VCF and what it leaves out, as a table
+#   with one row for SNVs, one for indels and one for other alleles.
+# filter-ledger --notes LEDGER [NAME]
+#   What a person must know about that table, as WARNING and NOTICE lines.
+# filter-ledger --need-pass LEDGER [NAME]
+#   The same lines on stderr. Exit 3 when every variant that passed no filter
+#   says FILTER '.' and none says PASS, 4 when none says '.' either.
+#
+# Steps 06, 23 and 31, their Nextflow modules and VCF_PRECHECK all use it, so
+# they count the same way. Once any record says PASS, a selection of PASS
+# leaves every FILTER '.' record out. A caller that filters its SNVs alone
+# (GATK's VQSR on SNPs only) marks them PASS and leaves every indel at '.', so
+# without this table an indel screen of nothing reads as one with no hit.
+#
+# CALLS: bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\n'
+# FILTER: PASS or .,PASS, as the step gives it to bcftools view -f
+# OFF_CONTIGS: contigs the step does not read, one a line
+# NORM_LOG: stderr of bcftools norm -c w, for its REF_MISMATCH lines
+#
+# Columns: a record is counted once, in its type's row. records = pass +
+# unfiltered ('.') + failed, and selected = off_contig + ref_mismatch +
+# screened. ref_mismatch: REF is not the reference's base, so the record can
+# match nothing. state: ok, none (no record of the type), or half_filtered
+# (this type has only '.' records to offer, while another type has PASS ones,
+# so none of it is screened). A record with an indel allele is an indel, one
+# with a symbolic allele or a longer substitution is other. A reference row
+# (ALT '.', <*> or <NON_REF> alone) is no variant and is not counted.
+set -euo pipefail
+usage() { echo "usage: filter-ledger PASS|.,PASS [OFF_CONTIGS [NORM_LOG]] | --notes LEDGER [NAME] | --need-pass LEDGER [NAME]" >&2; exit 2; }
+
+notes() {
+  awk -F'\t' -v name="${2:-the VCF}" '
+    NR == 1 { for (i = 1; i <= NF; i++) at[$i] = i; next }
+    {
+      label = ($1 == "SNV" ? "SNVs" : ($1 == "indel" ? "indels" : "other variants"))
+      dot = $at["unfiltered"]
+      if ($at["state"] == "half_filtered")
+        printf "WARNING: %s: none of its %d %s has FILTER PASS, and %d have FILTER \047.\047 (no filter ran on them), while other variants have PASS. They are left out, so this step says nothing about them. Run your caller\047s filter on them too, then run this step again.\n", name, $at["records"], label, dot
+      else if ($at["filter"] == "PASS" && dot > 0)
+        printf "NOTICE: %s: %d of its %d %s have FILTER \047.\047 (no filter ran on them) and are left out: only PASS records are read.\n", name, dot, $at["records"], label
+    }' "$1"
+}
+
+case "${1:-}" in
+  --notes) [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage; notes "$2" "${3:-}"; exit 0 ;;
+  --need-pass)
+    [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
+    notes "$2" "${3:-}" >&2
+    awk -F'\t' -v name="${3:-the VCF}" '
+      NR == 1 { for (i = 1; i <= NF; i++) at[$i] = i; rows = -1 }
+      { rows++; all += $at["records"]; pass += $at["pass"]; dot += $at["unfiltered"] }
+      END {
+        if (rows < 1) { printf "ERROR: %s: its FILTER values were not counted.\n", name > "/dev/stderr"; exit 1 }
+        if (pass > 0) exit 0
+        printf "ERROR: %s: none of its %d variants has FILTER PASS (%d have \047.\047, %d failed a filter). This step would report nothing found.\n", name, all, dot, all - dot > "/dev/stderr"
+        exit (dot > 0 ? 3 : 4)
+      }' "$2"
+    exit ;;
+  PASS | .,PASS) ;;
+  *) usage ;;
+esac
+[ "$#" -le 3 ] || usage
+
+awk -F'\t' -v OFS='\t' -v filter="$1" -v off_file="${2:-}" -v log_file="${3:-}" '
+  function kind(ref, alt,   a, n, i, one, seen) {
+    n = split(alt, a, ",")
+    seen = ""
+    for (i = 1; i <= n; i++) {
+      one = a[i]
+      if (one == "." || one == "*" || one == "<*>" || one == "<NON_REF>") continue
+      if (one !~ /^[A-Za-z]+$/) { if (seen != "indel") seen = "other" }
+      else if (length(one) != length(ref)) seen = "indel"
+      else if (length(ref) > 1) { if (seen != "indel") seen = "other" }
+      else if (seen == "") seen = "SNV"
+    }
+    return seen
+  }
+  function must_read(file, status) {
+    if (status < 0) { printf "filter-ledger: cannot read %s\n", file > "/dev/stderr"; broken = 1; exit 1 }
+  }
+  BEGIN {
+    if (off_file != "") {
+      while ((got = (getline line < off_file)) > 0) if (line != "") off[line] = 1
+      must_read(off_file, got)
+    }
+    if (log_file != "") {
+      while ((got = (getline line < log_file)) > 0) {
+        split(line, f, "\t")
+        if (f[1] == "REF_MISMATCH") differs[f[2] SUBSEP f[3] SUBSEP f[4]] = 1
+      }
+      must_read(log_file, got)
+    }
+  }
+  {
+    k = kind($3, $4)
+    if (k == "") next
+    records[k]++
+    if ($5 == "PASS") pass[k]++
+    else if ($5 == ".") dot[k]++
+    else { failed[k]++; next }
+    if ($5 == "." && filter == "PASS") next
+    selected[k]++
+    if ($1 in off) contig[k]++
+    else if (($1 SUBSEP $2 SUBSEP $3) in differs) mismatch[k]++
+    else screened[k]++
+  }
+  END {
+    if (broken) exit 1
+    print "type", "filter", "records", "pass", "unfiltered", "failed", "selected", "off_contig", "ref_mismatch", "screened", "state"
+    n = split("SNV indel other", order, " ")
+    for (i = 1; i <= n; i++) any += pass[order[i]]
+    for (i = 1; i <= n; i++) {
+      k = order[i]
+      state = (!records[k] ? "none" : (filter == "PASS" && any && !pass[k] && dot[k] ? "half_filtered" : "ok"))
+      print k, filter, records[k] + 0, pass[k] + 0, dot[k] + 0, failed[k] + 0, selected[k] + 0, contig[k] + 0, mismatch[k] + 0, screened[k] + 0, state
+    }
+  }'

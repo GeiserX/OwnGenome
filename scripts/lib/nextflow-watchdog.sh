@@ -71,11 +71,14 @@ nextflow_progress() {
     }' "$1"
 }
 
+# Nothing here reads ClinVar, so the watchdog and its Docker requests close fd 7, the ClinVar read lock of the caller
+# (clinvar_read_lock in common.sh). One that outlives the caller must not keep a refresh waiting. Nextflow keeps fd 7:
+# its tasks read ClinVar, also when the caller was killed.
 docker_watchdog_request() {
   local request=$1 timeout_bin rc=0
   shift
   if timeout_bin=$(type -P timeout || type -P gtimeout); then
-    "$timeout_bin" -k 1 3 docker "$@" || rc=$?
+    "$timeout_bin" -k 1 3 docker "$@" 7<&- || rc=$?
   else
     # macOS without GNU coreutils. Bound the Docker client and any remote
     # transport it starts by placing them in a group owned by this request.
@@ -89,7 +92,7 @@ docker_watchdog_request() {
       kill -TERM -- "-$timer" 2>/dev/null || true
       wait "$timer" 2>/dev/null || true
       exit "$status"
-    ) || rc=$?
+    ) 7<&- || rc=$?
   fi
   if (( rc == 124 || rc == 137 )); then
     printf 'ERROR: Docker request timed out (%s).\n' "$request" >&2
@@ -355,7 +358,7 @@ run_nextflow() {
     (
       set +m
       watch_nextflow "$nextflow_pid" "$owner" "$log" "$start_marker" "$limit" "$grace" "$runtime" "$run_id"
-    ) &
+    ) 7<&- &
     watchdog_pid=$!
   fi
   [[ "$job_flags" == *m* ]] || set +m

@@ -13,68 +13,72 @@
 # changes). bin/og recheck marks a step whose key moved, then every step downstream of it through
 # upstream, then the reports; the Nextflow workflow checks that a stub rerun with a new ClinVar file redoes
 # exactly the steps it names.
+# producers: the processes that write the step's result, so each has a task whenever the step has one: the
+# others only prepare for it or add to it. scripts/run-all.sh records a step ok only when each of its
+# producers had a task that finished or came from the cache. Empty when no one process is always there (02
+# and 03, by what the run starts from) or the step has no process.
 # og dev steps-check checks this table against run-all.sh, main.nf, modules/local and the summary's sections.
-step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	reads
-01b	fastp (read trimming)		no	FASTP			0.33	measured	0.25	
-02	Alignment (minimap2)		no	MINIMAP2_INDEX,ALIGN_MINIMAP2,CRAM_TO_BAM,ALIGNMENT_PRECHECK	read_count	01b	5.4	measured	3.85	
-03	Variant calling (DeepVariant)		no	DEEPVARIANT,VCF_PRECHECK,GVCF_PRECHECK	variants	02	13.5	measured	8.8333	
-03a	GATK HaplotypeCaller		yes			02				
-03b	freebayes		yes			02				
-03c	Strelka2		yes			02				
-03d	Octopus		yes			02	4	estimate		
-04	Manta	manta	yes	MANTA	manta	02	0.68	measured	0.3666	
-04a	TIDDIT		yes			02				
-04b	GRIDSS		yes			02	8	estimate		
-05	AnnotSV	annotsv	yes	ANNOTSV	annotsv	15,19,18	0.03	measured	0.0166	ANNOTSV_ANNOTATIONS_VERSION,ANNOTSV_IMAGE
-06	ClinVar screen	clinvar	yes	CLINVAR_SCREEN,CLINVAR_CDNA_CHECK	clinvar,carrier,acmg_sf	03	0.02	measured	0.0083	clinvar_file_date,clinvar_conflicting@self
-07	PharmCAT	pharmcat	yes	PHARMCAT_PREPROCESS,PHARMCAT	pharmcat	03	0.02	measured	0.0083	PHARMCAT_IMAGE
-08	HLA typing (T1K)	hla_typing	yes	T1K_BUILD,HLA_TYPING,KIR_BUILD,KIR_TYPING,HLA_QC_READS,HLA_QC	hla	02	1.09	measured	0.5833	hla_database
-09	ExpansionHunter	expansion_hunter	yes	EXPANSION_HUNTER	expansions	02	0.01	measured	0.0005	
-09b	Stranger	stranger	yes	STRANGER,STRANGER_RFC1		09	0.01	measured	0.0002	
-10	TelomereHunter	telomere_hunter	yes	TELOMERE_HUNTER	telomere	02	1.53	measured	1.1833	
-11	ROH	roh	yes	ROH	roh	03	0.01	measured	0.0027	
-12	Mito haplogroup	mito_haplogroup	yes	MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHECK	haplogroup	03,20	0.01	measured	0.0011	
-13	VEP	vep	yes	VEP_NORM,VEP_CLINVAR_NORM,VEP		03	4.62	measured	4.05	clinvar_file_date,VEP_CACHE_RELEASE
-14	Imputation prep		yes			03	0.17	estimate		
-15	duphold	duphold	yes	DUPHOLD,DUPHOLD_FILTER		04	0.07	measured	0.05	
-16	indexcov (sex check)		yes	INDEXCOV	sex_check	02	0.01	measured	0.0002	
-16b	mosdepth	mosdepth	yes	MOSDEPTH	coverage,callability	02	0.05	measured	0.0333	
-17	CPSR	cpsr	yes	CPSR,CPSR_CDNA_CHECK	cpsr	03	0.6	measured	0.2833	PCGR_DATA_BUNDLE,cpsr_clinvar_release
-18	CNVpytor	cnvpytor	yes	CNVPYTOR,CNVPYTOR_VCF	cnvpytor	02	0.33	measured	0.2333	
-19	Delly	delly	yes	DELLY,DELLY_BCF2VCF	delly	02	3.32	measured	0.35	
-20	Mito variants (Mutect2)	mito_variants	yes	MITO_VARIANTS,MITO_VARIANTS_ANNOTATE,MITO_DELETIONS	mito	02	0.03	measured	0.0166	clinvar_file_date@self
-21	Cyrius CYP2D6	cyrius	yes	CYRIUS	cyrius	02	0.25	estimate		
-22	SV consensus merge	survivor_merge	yes	SURVIVOR_PREP,SURVIVOR_MERGE,SURVIVOR_SORT	sv_consensus	04,19,18	0.01	measured	0.0005	
-23	Clinical filter	clinical_filter	yes	CLINICAL_FILTER	clinical	13	0.11	measured	0.0416	
-24	HTML report	html_report	no	HTML_REPORT			0.05	estimate		
-25	PRS	prs	yes	PRS_PREPARE,PRS_SCORE_SITES,PRS,PRS_SUMMARY	prs	03	1.47	measured	1	pgs:*
-26	Ancestry (pgsc_calc)	ancestry	yes	PRS		25				
-26b	Fine-grained ancestry	ancestry_fine	yes	ANCESTRY_FINE_GENOTYPE,ANCESTRY_FINE_FRACTIONS,ANCESTRY_FINE_PHASE,ANCESTRY_FINE_PAINT,ANCESTRY_FINE_REPORT	ancestry_fine	03				
-27	CPIC lookup	cpic	yes	CPIC_LOOKUP	cpic	06,07,32,36	0.01	measured	0.0008	PHARMCAT_IMAGE
-28	MultiQC	multiqc	yes	MULTIQC,MULTIQC_COHORT		16b	0.01	measured	0.0008	
-29	Somatic (Mutect2)		yes			02	6	estimate		
-30	vcfanno	vcfanno	yes	VCFANNO,VCFANNO_INDEX		13	0.3	estimate		
-31	slivar	slivar	yes	SLIVAR_PRIORITIZE,SLIVAR,COMPHET_PHASE	slivar	13	0.17	measured	0.0666	
-32	pypgx	pypgx	yes	PYPGX,CYP2D6_DEPTH	pypgx	02,03	0.17	measured	0.093	PYPGX_BUNDLE_VERSION
-33	Sample identity and QC	sample_qc	yes	SOMALIER,SOMALIER_RELATE,SOMALIER_RELATE_COHORT,VERIFYBAMID2,SAMPLE_QC	sample_qc,mosaic_sex_loss	02				
-34	CRAM archive	cram_archive	no	CRAM_ARCHIVE		02				
-35	Parascopy SMN1/SMN2	parascopy	yes	PARASCOPY	parascopy	02				
-35b	Paraphase (PacBio HiFi)	paraphase	yes	PARAPHASE_CHECK,PARAPHASE,PARAPHASE_REPORT	paralogs	02				
-36	PGx consensus		no	PGX_CONSENSUS		07,21,32	0.01	measured	0.0002	
-37	Y haplogroup (Yleaf)	y_haplogroup	yes	Y_POSITIONS,Y_PILEUP,Y_HAPLOGROUP,Y_PRIVATE	y_haplogroup,y_tree	02,03				
-38	Family		yes	FAMILY_PREPARE,GLNEXUS,GLNEXUS_VCF,FAMILY_SOMALIER_GVCF,FAMILY_RELATE,FAMILY_CHECK,FAMILY_CHECK_VERDICT,WHATSHAP_PED,FAMILY_REPORT,FAMILY_IBD_SITES,FAMILY_IBD_PHASE,FAMILY_IBD_SEGMENTS,FAMILY_IBD_REPORT		03,23				
-39	Couple carrier screen		yes	COUPLE_CARRIER	couple	06,19,09,35				
-40	Raw-data export	consumer_export	yes	CONSUMER_EXPORT	consumer_export	03				
-41	Blood groups	bloodtype	yes	BLOODTYPE_REGIONS,BLOODTYPE_DEPTH,BLOODTYPE	bloodtype	03				
-42	Traits panel	traits	yes	TRAITS_SITES,TRAITS_PHASE,TRAITS	traits	03				
-43	Archaic ancestry (IBDmix)	archaic	yes	ARCHAIC_GENOTYPES,ARCHAIC_IBDMIX,ARCHAIC_REPORT	archaic	03				
-44	Ancient populations	ancient	yes	ANCIENT_SITES,ANCIENT_GENO,ANCIENT_PCA,ANCIENT_REPORT	ancient	03				
-45	Y-STR markers (HipSTR)	y_str	yes	Y_STR	y_str	02				
-46	Lp(a) KIV-2 count	lpa	yes	LPA_REGIONS,LPA_DEPTH,LPA	lpa	02				
-47	Viral DNA	viral	yes	VIRAL_READS,VIRAL_REPORT	viral	02				
-48	Exomiser (HPO terms)	exomiser	yes	EXOMISER_PREPARE,EXOMISER,EXOMISER_REPORT	exomiser	03				
-49	CHIP (clonal blood cells)	chip	yes	CHIP_PREPARE,CHIP_MUTECT2,CHIP_ANNOTATE,CHIP_REPORT	chip	02				
-50	Mobile element insertions	mei	yes	MEI_DEPTH,MEI,MEI_REPORT	mei	02				MEGANE_IMAGE
-51	Mosaic alterations (MoChA)	mocha	yes	MOCHA_PREP,MOCHA_PHASE,MOCHA_CALL,MOCHA_REPORT	mosaic	03				MOCHA_PANEL_VERSION,MOCHA_IMAGE
-52	MUC1 VNTR (VNtyper)	vntyper	yes	VNTYPER	vntyper	02				VNTYPER_IMAGE
-53	Hard loci (Locityper)	locityper	yes	LOCITYPER	locityper	02				LOCITYPER_PANEL_VERSION,LOCITYPER_IMAGE
+step	label	tool	recorded	processes	sections	upstream	hours	hours_from	hours_low	reads	producers
+01b	fastp (read trimming)		no	FASTP			0.33	measured	0.25		FASTP
+02	Alignment (minimap2)		no	MINIMAP2_INDEX,ALIGN_MINIMAP2,CRAM_TO_BAM,ALIGNMENT_PRECHECK	read_count	01b	5.4	measured	3.85		
+03	Variant calling (DeepVariant)		no	DEEPVARIANT,VCF_PRECHECK,GVCF_PRECHECK	variants	02	13.5	measured	8.8333		
+03a	GATK HaplotypeCaller		yes			02					
+03b	freebayes		yes			02					
+03c	Strelka2		yes			02					
+03d	Octopus		yes			02	4	estimate			
+04	Manta	manta	yes	MANTA	manta	02	0.68	measured	0.3666		MANTA
+04a	TIDDIT		yes			02					
+04b	GRIDSS		yes			02	8	estimate			
+05	AnnotSV	annotsv	yes	ANNOTSV	annotsv	15,19,18	0.03	measured	0.0166	ANNOTSV_ANNOTATIONS_VERSION,ANNOTSV_IMAGE	ANNOTSV
+06	ClinVar screen	clinvar	yes	CLINVAR_SCREEN,CLINVAR_CDNA_CHECK	clinvar,carrier,acmg_sf	03	0.02	measured	0.0083	clinvar_file_date,clinvar_conflicting@self	CLINVAR_SCREEN
+07	PharmCAT	pharmcat	yes	PHARMCAT_PREPROCESS,PHARMCAT	pharmcat	03	0.02	measured	0.0083	PHARMCAT_IMAGE	PHARMCAT
+08	HLA typing (T1K)	hla_typing	yes	T1K_BUILD,HLA_TYPING,KIR_BUILD,KIR_TYPING,HLA_QC_READS,HLA_QC	hla	02	1.09	measured	0.5833	hla_database	HLA_TYPING
+09	ExpansionHunter	expansion_hunter	yes	EXPANSION_HUNTER	expansions	02	0.01	measured	0.0005	STRCHIVE_VERSION,STRCHIVE_EH_SHA256,STRCHIVE_LOCI_SHA256	EXPANSION_HUNTER
+09b	Stranger	stranger	yes	STRANGER,STRANGER_RFC1		09	0.01	measured	0.0002	STRCHIVE_VERSION,STRCHIVE_EH_SHA256,STRCHIVE_LOCI_SHA256	STRANGER
+10	TelomereHunter	telomere_hunter	yes	TELOMERE_HUNTER	telomere	02	1.53	measured	1.1833		TELOMERE_HUNTER
+11	ROH	roh	yes	ROH	roh	03	0.01	measured	0.0027		ROH
+12	Mito haplogroup	mito_haplogroup	yes	MITO_EXTRACT_CHRM,MITO_HAPLOGROUP,HAPLOCHECK	haplogroup	03,20	0.01	measured	0.0011		MITO_HAPLOGROUP
+13	VEP	vep	yes	VEP_NORM,VEP_CLINVAR_NORM,VEP		03	4.62	measured	4.05	clinvar_file_date,VEP_CACHE_RELEASE	VEP
+14	Imputation prep		yes			03	0.17	estimate			
+15	duphold	duphold	yes	DUPHOLD,DUPHOLD_FILTER		04	0.07	measured	0.05		DUPHOLD_FILTER
+16	indexcov (sex check)		yes	INDEXCOV	sex_check	02	0.01	measured	0.0002		INDEXCOV
+16b	mosdepth	mosdepth	yes	MOSDEPTH	coverage,callability	02	0.05	measured	0.0333		MOSDEPTH
+17	CPSR	cpsr	yes	CPSR,CPSR_CDNA_CHECK	cpsr	03	0.6	measured	0.2833	PCGR_DATA_BUNDLE,cpsr_clinvar_release	CPSR
+18	CNVpytor	cnvpytor	yes	CNVPYTOR,CNVPYTOR_VCF	cnvpytor	02	0.33	measured	0.2333		CNVPYTOR_VCF
+19	Delly	delly	yes	DELLY,DELLY_BCF2VCF	delly	02	3.32	measured	0.35		DELLY_BCF2VCF
+20	Mito variants (Mutect2)	mito_variants	yes	MITO_VARIANTS,MITO_VARIANTS_ANNOTATE,MITO_DELETIONS	mito	02	0.03	measured	0.0166	clinvar_file_date@self	MITO_VARIANTS
+21	Cyrius CYP2D6	cyrius	yes	CYRIUS	cyrius	02	0.25	estimate			CYRIUS
+22	SV consensus merge	survivor_merge	yes	SURVIVOR_PREP,SURVIVOR_MERGE,SURVIVOR_SORT	sv_consensus	04,19,18	0.01	measured	0.0005		SURVIVOR_SORT
+23	Clinical filter	clinical_filter	yes	CLINICAL_FILTER	clinical	13	0.11	measured	0.0416		CLINICAL_FILTER
+24	HTML report	html_report	no	HTML_REPORT			0.05	estimate		acmg_sf_table,carrier_genes_table	HTML_REPORT
+25	PRS	prs	yes	PRS_PREPARE,PRS_SCORE_SITES,PRS,PRS_SUMMARY	prs	03	1.47	measured	1	pgs:*	PRS_SUMMARY
+26	Ancestry (pgsc_calc)	ancestry	yes	PRS		25					PRS
+26b	Fine-grained ancestry	ancestry_fine	yes	ANCESTRY_FINE_GENOTYPE,ANCESTRY_FINE_FRACTIONS,ANCESTRY_FINE_PHASE,ANCESTRY_FINE_PAINT,ANCESTRY_FINE_REPORT	ancestry_fine	03					ANCESTRY_FINE_REPORT
+27	CPIC lookup	cpic	yes	CPIC_LOOKUP	cpic	06,07,32,36	0.01	measured	0.0008	PHARMCAT_IMAGE	CPIC_LOOKUP
+28	MultiQC	multiqc	yes	MULTIQC,MULTIQC_COHORT		16b	0.01	measured	0.0008		MULTIQC
+29	Somatic (Mutect2)		yes			02	6	estimate			
+30	vcfanno	vcfanno	yes	VCFANNO,VCFANNO_INDEX		13	0.3	estimate			VCFANNO_INDEX
+31	slivar	slivar	yes	SLIVAR_PRIORITIZE,SLIVAR,COMPHET_PHASE	slivar	13	0.17	measured	0.0666		SLIVAR_PRIORITIZE,COMPHET_PHASE
+32	pypgx	pypgx	yes	PYPGX,CYP2D6_DEPTH	pypgx	02,03	0.17	measured	0.093	PYPGX_BUNDLE_VERSION	PYPGX
+33	Sample identity and QC	sample_qc	yes	SOMALIER,SOMALIER_RELATE,SOMALIER_RELATE_COHORT,VERIFYBAMID2,SAMPLE_QC	sample_qc,mosaic_sex_loss	02					SAMPLE_QC
+34	CRAM archive	cram_archive	no	CRAM_ARCHIVE		02					CRAM_ARCHIVE
+35	Parascopy SMN1/SMN2	parascopy	yes	PARASCOPY	parascopy	02					PARASCOPY
+35b	Paraphase (PacBio HiFi)	paraphase	yes	PARAPHASE_CHECK,PARAPHASE,PARAPHASE_REPORT	paralogs	02					PARAPHASE_REPORT
+36	PGx consensus		no	PGX_CONSENSUS		07,21,32	0.01	measured	0.0002		PGX_CONSENSUS
+37	Y haplogroup (Yleaf)	y_haplogroup	yes	Y_POSITIONS,Y_PILEUP,Y_HAPLOGROUP,Y_PRIVATE	y_haplogroup,y_tree	02,03					Y_HAPLOGROUP
+38	Family		yes	FAMILY_PREPARE,GLNEXUS,GLNEXUS_VCF,FAMILY_SOMALIER_GVCF,FAMILY_RELATE,FAMILY_CHECK,FAMILY_CHECK_VERDICT,WHATSHAP_PED,FAMILY_REPORT,FAMILY_IBD_SITES,FAMILY_IBD_PHASE,FAMILY_IBD_SEGMENTS,FAMILY_IBD_REPORT		03,23					FAMILY_REPORT
+39	Couple carrier screen		yes	COUPLE_CARRIER	couple	06,19,09,35				carrier_genes_table	COUPLE_CARRIER
+40	Raw-data export	consumer_export	yes	CONSUMER_EXPORT	consumer_export	03					CONSUMER_EXPORT
+41	Blood groups	bloodtype	yes	BLOODTYPE_REGIONS,BLOODTYPE_DEPTH,BLOODTYPE	bloodtype	03					BLOODTYPE
+42	Traits panel	traits	yes	TRAITS_SITES,TRAITS_PHASE,TRAITS	traits	03					TRAITS
+43	Archaic ancestry (IBDmix)	archaic	yes	ARCHAIC_GENOTYPES,ARCHAIC_IBDMIX,ARCHAIC_REPORT	archaic	03					ARCHAIC_REPORT
+44	Ancient populations	ancient	yes	ANCIENT_SITES,ANCIENT_GENO,ANCIENT_PCA,ANCIENT_REPORT	ancient	03					ANCIENT_REPORT
+45	Y-STR markers (HipSTR)	y_str	yes	Y_STR	y_str	02					Y_STR
+46	Lp(a) KIV-2 count	lpa	yes	LPA_REGIONS,LPA_DEPTH,LPA	lpa	02					LPA
+47	Viral DNA	viral	yes	VIRAL_READS,VIRAL_REPORT	viral	02					VIRAL_REPORT
+48	Exomiser (HPO terms)	exomiser	yes	EXOMISER_PREPARE,EXOMISER,EXOMISER_REPORT	exomiser	03					EXOMISER_REPORT
+49	CHIP (clonal blood cells)	chip	yes	CHIP_PREPARE,CHIP_MUTECT2,CHIP_ANNOTATE,CHIP_REPORT	chip	02					CHIP_REPORT
+50	Mobile element insertions	mei	yes	MEI_DEPTH,MEI,MEI_REPORT	mei	02				MEGANE_IMAGE	MEI_REPORT
+51	Mosaic alterations (MoChA)	mocha	yes	MOCHA_PREP,MOCHA_PHASE,MOCHA_CALL,MOCHA_REPORT	mosaic	03				MOCHA_PANEL_VERSION,MOCHA_IMAGE	MOCHA_REPORT
+52	MUC1 VNTR (VNtyper)	vntyper	yes	VNTYPER	vntyper	02				VNTYPER_IMAGE	VNTYPER
+53	Hard loci (Locityper)	locityper	yes	LOCITYPER	locityper	02				LOCITYPER_PANEL_VERSION,LOCITYPER_IMAGE	LOCITYPER

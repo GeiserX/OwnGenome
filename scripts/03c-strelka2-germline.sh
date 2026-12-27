@@ -78,7 +78,8 @@ for f in "${INPUTS[@]}"; do
     exit 1
   fi
 done
-
+# A BED on another build would run to the end and call other regions than the kit read (as steps 03 and 16b check).
+if $EXOME; then og_setup capture-bed "$CAPTURE_BED" "${PGP_ROOT}/assets/callability_exons.tsv" || exit 1; fi
 
 # A run is reused only when it was configured on this BAM: RUN_FILE, written
 # right after the configure script, holds sex=male for a male sample, the

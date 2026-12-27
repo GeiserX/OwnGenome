@@ -159,6 +159,10 @@ fn genome(name: &str, o: Opt<'_>) -> Genome {
                 &format!("data\tclinvar_file_date\t{rc} (clinvar/clinvar_pathogenic_chr.vcf.gz)\n");
         }
     }
+    // The run read the gene tables this checkout ships.
+    for (key, hex) in shipped_tables(&repo()) {
+        man += &format!("data\t{key}\t{hex}\n");
+    }
     fs::write(s.join("run_manifest.tsv"), man).unwrap();
     gz(
         &root.join("clinvar/clinvar_pathogenic_chr.vcf.gz"),
@@ -206,7 +210,8 @@ fn run_check(
     pins: &IndexMap<String, String>,
     hla: Option<&str>,
 ) -> Check {
-    check("S1", &g.root, a, &steps(), &Here { pins, hla })
+    let tables = &shipped_tables(&repo());
+    check("S1", &g.root, a, &steps(), &Here { pins, hla, tables })
 }
 
 fn by_item(c: &Check) -> IndexMap<&str, &Item> {
@@ -980,6 +985,129 @@ fn a_pin_read_only_by_a_step_the_run_did_not_run_is_left_out() {
         Some("3.66.0"),
     );
     assert_eq!(by_item(&rn)["MEGANE_IMAGE"].class, Class::RerunReady);
+}
+
+/// A catalog step 09 leaves beside its calls, as og str catalog writes it.
+fn step_09_ran_on(g: &Genome, catalog: Option<&str>) {
+    let d = g.sample().join("expansion_hunter");
+    fs::create_dir_all(&d).unwrap();
+    if let Some(c) = catalog {
+        fs::write(d.join("S1_eh_catalog.json"), c).unwrap();
+    }
+}
+
+/// STRchive's release decides which repeats steps 09 and 09b size and how
+/// they grade them. A run on ExpansionHunter's own 31 loci read none of it,
+/// though its manifest holds every pin of versions.env.
+#[test]
+fn a_newer_strchive_catalog_redoes_the_repeat_steps_of_a_run_that_read_it() {
+    let pins = [
+        ("STRCHIVE_VERSION", "v1.0.0", "v2.0.0"),
+        ("STRCHIVE_EH_SHA256", "aaaa", "bbbb"),
+        ("STRCHIVE_LOCI_SHA256", "cccc", "dddd"),
+    ];
+    let ran: Vec<(&str, &str)> = pins.iter().map(|(k, old, _)| (*k, *old)).collect();
+    let mut newer = this_pins();
+    newer.extend(
+        pins.iter()
+            .map(|(k, _, new)| ((*k).to_owned(), (*new).to_owned())),
+    );
+    let strchive = "[\n {\n  \"LocusId\": \"HTT\",\n  \"Source\": \"STRchive\"\n }\n]\n";
+    let g = genome("strchive", Opt::default());
+    g.add_manifest(&ran);
+    step_09_ran_on(&g, Some(strchive));
+    let c = run_check(&g, &answers(&[]), &newer, Some("3.66.0"));
+    for (k, old, new) in pins {
+        let item = by_item(&c)[k].clone();
+        assert_eq!(item.class, Class::RerunReady, "{k}");
+        assert_eq!(item.ran_with.as_deref(), Some(old));
+        assert_eq!(item.installed.as_deref(), Some(new));
+        assert!(
+            item.action.contains("./scripts/setup.sh"),
+            "{}",
+            item.action
+        );
+    }
+    assert_eq!(c.rerun_ready_steps, ["09", "09b", "24", "39"]);
+    // The table of the loci alone, at the same release, counts too.
+    let mut loci = this_pins();
+    loci.extend(ran.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    loci.insert("STRCHIVE_LOCI_SHA256".into(), "dddd".into());
+    let c = run_check(&g, &answers(&[]), &loci, Some("3.66.0"));
+    assert_eq!(by_item(&c)["STRCHIVE_VERSION"].class, Class::NoNewerRelease);
+    assert_eq!(c.rerun_ready_steps, ["09", "09b", "24", "39"]);
+
+    // The image's own loci: step 09 leaves no catalog, run-all.sh the copy it
+    // took out of the image. EH_CATALOG can name a catalog of the user's.
+    for (name, catalog) in [
+        ("bundled", None),
+        (
+            "bundled-run-all",
+            Some("[\n {\n  \"LocusId\": \"HTT\"\n }\n]\n"),
+        ),
+        (
+            "own",
+            Some("[{\"LocusId\": \"X\", \"Source\": \"mine\"}]\n"),
+        ),
+    ] {
+        let g = genome(name, Opt::default());
+        g.add_manifest(&ran);
+        step_09_ran_on(&g, catalog);
+        let c = run_check(&g, &answers(&[]), &newer, Some("3.66.0"));
+        assert!(
+            !c.items.iter().any(|i| i.item.starts_with(STRCHIVE_PINS)),
+            "{name}: a STRchive pin counts as used"
+        );
+        assert_eq!(c.rerun_ready_steps, Vec::<String>::new(), "{name}");
+    }
+}
+
+/// The ACMG list and the carrier list ship with the checkout: a release that
+/// changes one changes the reports, and the carrier list the couple screen.
+#[test]
+fn a_gene_table_another_release_ships_makes_its_steps_rerun_ready() {
+    for (key, want) in [
+        ("acmg_sf_table", vec!["24"]),
+        ("carrier_genes_table", vec!["24", "39"]),
+    ] {
+        let g = genome(key, Opt::default());
+        let c = run_check(&g, &answers(&[]), &this_pins(), Some("3.66.0"));
+        assert_eq!(by_item(&c)[key].class, Class::NoNewerRelease);
+        let man = fs::read_to_string(g.manifest()).unwrap();
+        let now = by_item(&c)[key].installed.clone().unwrap();
+        fs::write(g.manifest(), man.replace(&now, &"0".repeat(64))).unwrap();
+        let c = run_check(&g, &answers(&[]), &this_pins(), Some("3.66.0"));
+        let item = by_item(&c)[key];
+        assert_eq!(item.class, Class::RerunReady);
+        assert!(item.action.starts_with("rerun: "), "{}", item.action);
+        assert_eq!(c.rerun_ready_steps, want, "{key}");
+        // A run of an older version recorded no digest: unknown, not "no newer".
+        let man: String = man
+            .lines()
+            .filter(|l| !l.contains(key))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        fs::write(g.manifest(), man).unwrap();
+        let c = run_check(&g, &answers(&[]), &this_pins(), Some("3.66.0"));
+        assert_eq!(by_item(&c)[key].class, Class::Unknown);
+        assert_eq!(c.rerun_ready_steps, Vec::<String>::new());
+        assert_eq!(c.errors(), 0);
+    }
+    // A checkout without its table cannot be compared, and says so.
+    let g = genome("no-table", Opt::default());
+    let c = check(
+        "S1",
+        &g.root,
+        &answers(&[]),
+        &steps(),
+        &Here {
+            pins: &this_pins(),
+            hla: Some("3.66.0"),
+            tables: &shipped_tables(Path::new("/nonexistent-checkout")),
+        },
+    );
+    assert_eq!(by_item(&c)["acmg_sf_table"].class, Class::Error);
+    assert_eq!(c.errors(), 2);
 }
 
 /// Steps 50 to 53 read pins of versions.env that change what they find: a

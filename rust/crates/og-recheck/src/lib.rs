@@ -35,9 +35,13 @@ pub const REPORT_STEP: &str = "24";
 /// ClinVar's `##fileDate` is the release; NCBI's Last-Modified comes a day
 /// or two later.
 pub const CLINVAR_SLACK_DAYS: i64 = 2;
-/// Held exclusive by `--refresh-clinvar`, shared by `scripts/run-all.sh`
-/// and `scripts/06-clinvar-screen.sh` (with `flock(1)`).
+/// Held exclusive by `--refresh-clinvar` and by every ClinVar installer of
+/// setup.sh, shared by `scripts/run-all.sh` and `scripts/06-clinvar-screen.sh`.
 pub const CLINVAR_LOCK: &str = "clinvar/.refresh.lock";
+/// Set to `stdin` for the setup.sh that `--refresh-clinvar` starts: its stdin
+/// is the descriptor that already holds [`CLINVAR_LOCK`]
+/// (`CLINVAR_LOCK_HANDED` in og-setup's `lock.rs`).
+pub const CLINVAR_LOCK_HANDED: &str = "OWNGENOME_CLINVAR_LOCK";
 pub const CLINVAR_FILES: &[&str] = &[
     "clinvar/clinvar_pathogenic_chr.vcf.gz",
     "clinvar/clinvar_chr.vcf.gz",
@@ -69,6 +73,25 @@ pub const OPT_IN_SETUP: &[(&str, Option<&str>)] = &[
     ("LOCITYPER_PANEL_VERSION", Some("--locityper-data")),
     ("LOCITYPER_IMAGE", Some("--locityper-data")),
     ("VNTYPER_IMAGE", None),
+];
+
+/// The start of the manifest keys of the STRchive repeat catalog's pins
+/// (steps 09 and 09b). Every manifest has them, also of a run that read
+/// ExpansionHunter's own 31 loci or a catalog of the user's.
+pub const STRCHIVE_PINS: &str = "STRCHIVE_";
+/// The gene tables that ship with the checkout and change with a release of
+/// it: (manifest key, label, file).
+pub const SHIPPED_TABLES: &[(&str, &str, &str)] = &[
+    (
+        "acmg_sf_table",
+        "ACMG secondary-findings gene rules (shipped)",
+        "assets/acmg_sf.tsv",
+    ),
+    (
+        "carrier_genes_table",
+        "Carrier gene list from ACMG and Orphanet (shipped)",
+        "assets/carrier_genes.tsv",
+    ),
 ];
 
 /// What one item's comparison says.
@@ -296,13 +319,9 @@ pub fn installed_conflicting(genome_dir: &Path) -> String {
     if !p.is_file() || !Path::new(&tbi).is_file() {
         return NOT_INSTALLED.into();
     }
-    let Ok(bytes) = std::fs::read(&p) else {
+    let Ok(hex) = sha256_hex(&p) else {
         return NOT_INSTALLED.into();
     };
-    let hex: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let date = header_value(&p, "fileDate").unwrap_or_else(|| "no fileDate".into());
     format!("{date} (sha256 {hex})")
 }
@@ -501,7 +520,7 @@ pub fn action(item: &Item, sample: &str) -> String {
         }
         Class::Error => "the lookup failed; check again later".into(),
         Class::Unknown => {
-            "the run's manifest does not name this pin (a run of an older version): nothing to \
+            "the run's manifest does not name it (a run of an older version): nothing to \
                            compare; the next run records it"
                 .into()
         }
@@ -554,6 +573,33 @@ pub struct Here<'a> {
     pub pins: &'a IndexMap<String, String>,
     /// This checkout's `HLA_DB_RELEASE`, when it could be read.
     pub hla: Option<&'a str>,
+    /// The digests of this checkout's [`SHIPPED_TABLES`].
+    pub tables: &'a IndexMap<String, String>,
+}
+
+/// The sha256 of a file, as `run_manifest.tsv` writes it.
+fn sha256_hex(path: &Path) -> std::io::Result<String> {
+    Ok(Sha256::digest(std::fs::read(path)?)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// The digest of each table of [`SHIPPED_TABLES`] in the checkout at
+/// `root`, by manifest key. A table that cannot be read has none.
+pub fn shipped_tables(root: &Path) -> IndexMap<String, String> {
+    SHIPPED_TABLES
+        .iter()
+        .filter_map(|(key, _, file)| Some(((*key).to_owned(), sha256_hex(&root.join(file)).ok()?)))
+        .collect()
+}
+
+/// Step 09 of this run read a STRchive catalog: the copy it leaves beside
+/// its calls says so. A run on ExpansionHunter's own loci leaves none, or
+/// one that does not name STRchive.
+pub fn read_strchive(sample: &str, sample_dir: &Path) -> bool {
+    let copy = sample_dir.join(format!("expansion_hunter/{sample}_eh_catalog.json"));
+    std::fs::read_to_string(copy).is_ok_and(|t| t.contains(r#""Source": "STRchive""#))
 }
 
 /// One check.
@@ -713,7 +759,9 @@ pub fn check(
     // from the run's (an image by its full reference, so a new digest at the
     // same tag counts) makes its step rerun-ready. A pin the run's manifest
     // lacks is unknown, never no-newer-release. A pin read only by steps this
-    // run did not run is left out: a rerun would not run that step either.
+    // run did not run is left out: a rerun would not run that step either. So
+    // are the STRchive pins of a run that read no STRchive catalog.
+    let strchive = read_strchive(sample, &sample_dir);
     let mut seen: Vec<&str> = vec![];
     for r in steps.iter().flat_map(|s| s.reads.iter()) {
         let key = r.strip_suffix("@self").unwrap_or(r);
@@ -721,7 +769,10 @@ pub fn check(
             continue;
         }
         seen.push(key);
-        if PINNED.iter().any(|(k, _)| *k == key) || !here.pins.contains_key(key) {
+        if PINNED.iter().any(|(k, _)| *k == key)
+            || !here.pins.contains_key(key)
+            || (key.starts_with(STRCHIVE_PINS) && !strchive)
+        {
             continue;
         }
         let readers: Vec<&str> = steps
@@ -751,6 +802,23 @@ pub fn check(
         if key.ends_with("_IMAGE") {
             item.refs = Some((ran_ref, inst_ref));
         }
+        items.push(finish(item, None, false));
+    }
+    // The gene tables of this checkout against the run's: they decide what the
+    // reports and the couple screen list, and only a release changes them.
+    for (key, label, file) in SHIPPED_TABLES {
+        let ran = get("data", key).map(str::to_owned);
+        let inst = here.tables.get(*key).cloned();
+        let mut item = Item::new(key, label, Kind::File, ran.clone(), inst.clone());
+        item.class = match (ran, inst) {
+            (_, None) => {
+                item.error = Some(format!("could not read this checkout's {file}"));
+                Class::Error
+            }
+            (None, _) => Class::Unknown,
+            (Some(r), Some(i)) if r != i => Class::RerunReady,
+            _ => Class::NoNewerRelease,
+        };
         items.push(finish(item, None, false));
     }
     let mut pgs: Vec<(&String, &String)> = man

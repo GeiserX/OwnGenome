@@ -40,7 +40,8 @@
     and the other steps read every column, so the results would mix people
     or cover one of them without saying so. A VCF with more than one
     sample stops here, with the sample count, the first five names and the
-    bcftools command that keeps one of them.
+    bcftools command that keeps one of them. A VCF with no named sample (a
+    sites-only file) holds nobody's genotypes, so it stops too.
 
     Genotype order. If GT is present, it must be the first FORMAT key.
     Several readers take the first sample value as the genotype, so a
@@ -58,16 +59,19 @@
     contigs: a GRCh37 (hg19) file named the chr way would otherwise run to
     the end with every coordinate wrong. The lengths are those of the
     reference setup.sh installs (NCBI's no-ALT analysis set), the same for
-    every GRCh38 build. A header that gives no length for chr1-22, X or Y
-    (no ##contig lines, or lines without lengths) cannot show the build, so
-    the REF bases of its first 1000 records (less any on a contig the
-    reference lacks) are compared with the reference, as validate-setup.sh
-    does: bcftools norm -c x drops a record whose REF differs, and the
-    records it keeps give the count. On GRCh38 none or almost none differ;
-    on another build most do. More than 5% different stops here, naming the
-    count and the rate (a line drawn, not measured). When no record is left
-    to compare, or bcftools norm fails, the task log says so and the run
-    goes on.
+    every GRCh38 build.
+    Those lengths are the file's own claim: a GRCh37 file whose header was
+    rewritten, or one a converter gave GRCh38's names, passes them. So the
+    REF bases are compared with the reference whatever the header says
+    (ref-anchors in scripts/lib/input-validation.sh, which og setup check
+    runs too): of the records that can tell the builds apart, the first 1000
+    and one of each 100 kb window every 5 Mb. A record cannot when it lies
+    where GRCh37 and GRCh38 have the same positions. On GRCh38 none or almost
+    none differ; on another build most do. More than 5% different stops here,
+    naming the count and the rate (a line drawn, not measured); under GRCh38
+    lengths it takes three such records, so one odd record in a small file is
+    not a build. Fewer than 20 compared records, or a failed bcftools norm,
+    prove no build: the run goes on, and main.nf warns with the count.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
@@ -123,8 +127,16 @@ process VCF_PRECHECK {
     bcftools view -h "checked/${vcf.name}" > header.txt
 
     # One sample per row: the #CHROM columns after FORMAT are the samples
-    awk -F'\\t' '/^#CHROM/ { for (i = 10; i <= NF; i++) print \$i }' header.txt > samples.txt
+    awk -F'\\t' '/^#CHROM/ { for (i = 10; i <= NF; i++) if (\$i != "") print \$i }' header.txt > samples.txt
     N_SAMPLES=\$(wc -l < samples.txt | tr -d ' ')
+    if [ "\${N_SAMPLES}" -eq 0 ]; then
+        {
+            echo "ERROR: Sample '${meta.id}': ${vcf.name} holds no sample: its #CHROM line names nobody after FORMAT."
+            echo "A sites-only file lists variants without genotypes, so no step can say what this person carries."
+            echo "Give the VCF that has the person's genotype column, or start from the BAM or the FASTQ."
+        } >&2
+        exit 1
+    fi
     if [ "\${N_SAMPLES}" -gt 1 ]; then
         NAMES=\$(awk 'NR <= 5' samples.txt | paste -sd, - | sed 's/,/, /g')
         if [ "\${N_SAMPLES}" -gt 5 ]; then NAMES="\${NAMES}, ..."; fi
@@ -177,42 +189,50 @@ process VCF_PRECHECK {
         exit 1
     fi
 
-    # Build, when the header gives no length for chr1-22, X or Y: compare the
-    # REF bases of the first 1000 records with the reference, leaving out
-    # those on a contig the reference lacks (bcftools norm stops on one).
-    # bcftools head stops reading by itself, so nothing dies of SIGPIPE. The
-    # spot VCF declares the reference's contigs, which bcftools norm needs to
-    # write a record.
-    if [ "\$(cat build_lengths.txt)" -eq 0 ]; then
-        bcftools head -h 0 -n 1000 "checked/${vcf.name}" \\
-            | awk -F'\\t' 'NR == FNR { ref[\$1] = 1; next } (\$1 in ref)' ${reference_fai} - \\
-            > spot_records.txt
-        awk -F'\\t' 'NR == FNR { c = c "##contig=<ID=" \$1 ",length=" \$2 ">\\n"; next }
-                     /^##contig=/ { next } /^#CHROM/ { printf "%s", c } { print }' ${reference_fai} header.txt > spot.vcf
-        cat spot_records.txt >> spot.vcf
-        N_SPOT=\$(wc -l < spot_records.txt | tr -d ' ')
+    # Build, by the REF bases: the header's lengths are what the file says
+    # about itself, the bases at its own positions are evidence.
+    if [ "\$(cat build_lengths.txt)" -gt 0 ]; then
+        CLAIM="Its header gives GRCh38's contig lengths, but"
+        MIN_DIFF=3
+    else
+        CLAIM="Its header gives no contig lengths, and"
+        MIN_DIFF=1
+    fi
+    BUILD_NOTE=
+    if bash "${validator}" ref-anchors "checked/${vcf.name}" ${reference} ${reference_fai} > ref_anchors.txt; then
+        read -r N_SPOT N_DIFF < ref_anchors.txt
+        # Too few of them prove nothing: main.nf says so with this text.
+        if [ "\${N_SPOT}" -lt 20 ]; then
+            BUILD_NOTE="; build not proven: \${N_SPOT} records that can tell GRCh38 from another build"
+        fi
         if [ "\${N_SPOT}" -eq 0 ]; then
-            echo "${meta.id}: the header gives no contig lengths and no record is on a reference contig: REF bases not compared"
-        elif bcftools norm -c x -f ${reference} -o spot_kept.vcf spot.vcf 2> spot_norm.log; then
-            N_KEPT=\$(grep -vc '^#' spot_kept.vcf || true)
-            N_DIFF=\$((N_SPOT - N_KEPT))
+            echo "${meta.id}: no record that could tell GRCh38 from GRCh37: REF bases not compared"
+            if [ "\${MIN_DIFF}" -eq 1 ]; then
+                echo "WARNING: ${meta.id}: nothing in ${vcf.name} shows its build: the header gives no contig lengths, and no record could be compared. Check that it is on GRCh38 (docs/vendor-guide.md, Genome Build)." >&2
+            else
+                echo "WARNING: ${meta.id}: only the header of ${vcf.name} says that it is on GRCh38: no record could be compared. Check it (docs/vendor-guide.md, Genome Build)." >&2
+            fi
+        else
             PCT=\$(awk -v d="\${N_DIFF}" -v n="\${N_SPOT}" 'BEGIN { printf "%.1f", 100 * d / n }')
-            echo "${meta.id}: the header gives no contig lengths; REF bases differ from the reference in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)"
-            if [ \$((N_DIFF * 20)) -gt "\${N_SPOT}" ]; then
+            NOTE=
+            if [ "\${N_SPOT}" -lt 20 ]; then NOTE=": too few to show the build"; fi
+            echo "${meta.id}: REF bases differ from the reference in \${N_DIFF} of \${N_SPOT} compared records (\${PCT}%)\${NOTE}"
+            if [ "\${N_DIFF}" -ge "\${MIN_DIFF}" ] && [ \$((N_DIFF * 20)) -gt "\${N_SPOT}" ]; then
                 {
-                    echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. Its header gives no contig lengths, so its"
-                    echo "REF bases were compared with the reference: they differ in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)."
+                    echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. \${CLAIM}"
+                    echo "its REF bases are not the reference's: they differ in \${N_DIFF} of \${N_SPOT} compared records (\${PCT}%)."
                     echo "On GRCh38 none or almost none differ; more than 5% stops the run. The file is on another build"
                     echo "(GRCh37, hg19, for example), and every position would be read on the wrong one. Renaming the"
-                    echo "contigs does not fix that. Get a GRCh38 VCF from your provider, or start from the FASTQ so the"
-                    echo "pipeline aligns and calls the reads on GRCh38 (docs/vendor-guide.md, Genome Build)."
+                    echo "contigs or changing the header does not fix that. Get a GRCh38 VCF from your provider, or"
+                    echo "start from the FASTQ so the pipeline aligns and calls the reads on GRCh38"
+                    echo "(docs/vendor-guide.md, Genome Build)."
                 } >&2
                 exit 1
             fi
-        else
-            echo "WARNING: ${meta.id}: could not compare the REF bases of ${vcf.name} with the reference (bcftools norm failed):" >&2
-            head -n 5 spot_norm.log >&2
         fi
+    else
+        BUILD_NOTE="; build not proven: its REF bases could not be compared"
+        echo "WARNING: ${meta.id}: could not compare the REF bases of ${vcf.name} with the reference (see above)" >&2
     fi
 
     if grep -q '^##GVCFBlock' header.txt; then
@@ -254,6 +274,15 @@ process VCF_PRECHECK {
             }' > filter_counts.txt
     read -r N_PASS N_DOT N_OTHER N_BLOCKS < filter_counts.txt
     FILTER_COUNTS="PASS=\${N_PASS} .=\${N_DOT} other=\${N_OTHER}"
+    # One PASS record makes every step read PASS records only. A type of
+    # variant whose records all say '.' (indels, when a caller filtered the
+    # SNVs alone) is then read by none of them: main.nf warns with this text.
+    if [ "\${N_PASS}" -gt 0 ] && [ "\${N_DOT}" -gt 0 ]; then
+        bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\n' "checked/${vcf.name}" | filter-ledger PASS > filter_ledger.tsv
+        filter-ledger --notes filter_ledger.tsv ${vcf.name} >&2
+        FILTER_COUNTS+=\$(awk -F'\\t' '\$NF == "half_filtered" { printf "; half-filtered: %d %s records with no PASS", \$3, \$1 }' filter_ledger.tsv)
+    fi
+    FILTER_COUNTS+="\${BUILD_NOTE}"
     echo "${meta.id}: FILTER counts \${FILTER_COUNTS}"
     if [ "\${N_BLOCKS}" -gt 0 ]; then
         GVCF=blocks

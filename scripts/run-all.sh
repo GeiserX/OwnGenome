@@ -1242,9 +1242,12 @@ if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPL
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache
 # (-resume: the same inputs and code, so the result is this run's even when its file is older) and none left
 # unfinished. 'not finished': the pipeline stopped before that. Stranger reads ExpansionHunter's calls, so it does not
-# run when ExpansionHunter failed. main.nf gives PharmCAT and CPIC no task for a genotyping array VCF without
-# --allow_unfiltered true, and the pipeline still ends well: then steps 07 and 27 are 'skipped', because the reports take
-# the file of an 'ok' step as this run's, and an earlier run's medicines would look current.
+# run when ExpansionHunter failed. 'ok' also takes a finished or cached task of each process that writes the step's
+# result (the producers in assets/steps.tsv). main.nf gives PharmCAT, CPIC and PyPGx no task for a genotyping array VCF
+# without --allow_unfiltered true, and the pipeline still ends well, with PyPGx's depth check done from the BAM: then
+# steps 07, 27 and 32 are 'skipped', because the reports take the file of an 'ok' step as this run's, and an earlier
+# run's medicines would look current. main.nf writes the table as the run ends; when it is missing after a run that ended
+# well, nothing shows which tasks ran, so the exit code alone decides and a warning says so.
 # tool_of PROCESS: the selected tool the process belongs to, by name: the tool's own (PRS: prs) or the tool's plus _<part>
 # (PRS_SUMMARY, CPIC_LOOKUP: cpic). Y_STR is step 45's, Yleaf's three are the other Y_*, the SV merge's SURVIVOR_*, the mito haplogroup's chrM
 # extraction and haplocheck are step 12's, T1K's index build, the KIR pass (KIR=true) and OptiType (HLA_QC=true) are step 08's, somalier's and
@@ -1272,7 +1275,7 @@ log_shows_failed() {  # log_shows_failed PROCESS STATUS
   awk -v p="$1" -v st="$2" 'st == "failed" && (index($0, "Error executing process > \047" p "\047") || index($0, "Error executing process > \047" p " (")) ||
     st != "failed" && index($0, " -- Error is ignored") && (index($0, "`" p "`") || index($0, "`" p " (")) {f = 1; exit} END {exit !f}' "$NFLOG"
 }
-declare -A BAD=() FIN=() OPEN=() NOTASK=(); failed=0 STOPPED=()
+declare -A BAD=() FIN=() OPEN=() MADE=() PRODUCERS=(); failed=0 STOPPED=() TABLE=false
 while IFS=$'\t' read -r p st; do
   [ "$p" != process ] && [ -n "$p" ] || continue
   t=$(tool_of "$p") named=false; ! log_shows_failed "$p" "$st" || named=true
@@ -1292,16 +1295,29 @@ done < <(cat "$FT" 2>/dev/null)
 while IFS=$'\t' read -r p st; do
   t=$(tool_of "$p"); case "$st" in bad) BAD[$t]=1 ;; fin) FIN[$t]=1 ;; open) OPEN[$t]=1 ;;
     *) [[ "${p##*:}" == MULTIQC_COHORT ]] || [[ "${p##*:}" == HAPLOCHECK && ( " ${SEL[*]} " != *" mito_variants "* || -n "${BAD[mito_variants]:-}" ) ]] || OPEN[$t]=1 ;; esac
-  # Each by its own process: PGX_CONSENSUS and the preprocessor write no medicines.
-  case "${st}:${p##*:}" in none:PHARMCAT|none:CPIC_LOOKUP) NOTASK[$t]="skipped (no task ran)" ;; esac
+  TABLE=true; [ "$st" != fin ] || MADE[${p##*:}]=1
 done < <(awk -F'\t' 'NR > 1 && NF == 6 {print $1 "\t" ($4 + $5 > 0 ? "bad" : $6 > 0 ? "open" : $2 + $3 > 0 ? "fin" : "none")}' "$PT" 2>/dev/null)
+while IFS=$'\t' read -r n p; do PRODUCERS[$n]=$p; done < <(awk -F'\t' '/^#/ {next} !c {for (i = 1; i <= NF; i++) if ($i == "producers") c = i; next} {print $1 "\t" $c}' "${PGP_ROOT}/assets/steps.tsv")
+# RUNS includes 02 only when this run aligns reads and 03 only when it calls variants.
+# Other inputs reuse those files, so the shared table leaves their producers empty.
+PRODUCERS[02]=ALIGN_MINIMAP2
+PRODUCERS[03]=DEEPVARIANT
+"$TABLE" || [ "$rc" -ne 0 ] || echo "WARNING: ${PT} is missing or has no process, so nothing shows which steps got a task. Their results in ${S}/logs/run_status.tsv rest on the pipeline's exit code alone." >&2
+# made STEP: each process that writes the step's result had a task that finished or came from the cache
+made() {
+  local p; [ -n "${PRODUCERS[$1]:-}" ] || return 1
+  for p in ${PRODUCERS[$1]//,/ }; do [ -n "${MADE[$p]:-}" ] || return 1; done
+}
 for n in "${RUNS[@]}"; do
   t=${TOOL_OF[$n]:-indexcov}; [ "$t" != ancestry ] || t="prs"  # step 26 is computed inside the PRS run
-  r="not finished"; if [ "$rc" -eq 0 ] || { [ -n "${FIN[$t]:-}" ] && [ -z "${OPEN[$t]:-}" ]; }; then r=ok; fi
-  if [ "$rc" -eq 0 ] && [ -n "${NOTASK[$t]:-}" ]; then
-    r=${NOTASK[$t]}
-    if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi
-  fi
+  r="not finished"
+  if [ "$rc" -eq 0 ]; then
+    r=ok
+    if "$TABLE" && ! made "$n"; then
+      r="skipped (no task ran)"
+      case "$n" in 07|27|32) if "$NFLOG_NEW" && grep -qF ' is a genotyping array VCF (' "$NFLOG"; then r="skipped (genotyping array VCF: runs only with --allow_unfiltered true)"; fi ;; esac
+    fi
+  elif [ -n "${FIN[$t]:-}" ] && [ -z "${OPEN[$t]:-}" ] && made "$n"; then r=ok; fi
   [ -z "${BAD[$t]:-}" ] || r=failed
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"

@@ -22,9 +22,11 @@ It is part of `og`, OwnGenome's one binary, which `./scripts/setup.sh --og` buil
 | pypgx and its bundle | `PYPGX_BUNDLE_VERSION` | PyPI, the pypgx biocontainer and the pypgx-bundle tags | 32, then 27, 36 |
 | PharmCAT | `PHARMCAT_IMAGE` | PharmCAT's newest GitHub release | 07, 27, then 36 |
 | IPD-IMGT/HLA | `hla_database` | The `release_version.txt` of the IPD-IMGT/HLA repository | 08 |
+| STRchive's repeat catalog | `STRCHIVE_VERSION`, `STRCHIVE_EH_SHA256`, `STRCHIVE_LOCI_SHA256`, only when step 09 ran on that catalog | Nothing upstream: they are compared with this checkout's `versions.env` | 09, 09b, then 39 |
+| The gene tables that ship with OwnGenome | `acmg_sf_table`, `carrier_genes_table`: the sha256 of `assets/acmg_sf.tsv` (the ACMG secondary-findings rules) and of `assets/carrier_genes.tsv` (the carrier list, from ACMG and Orphanet) | Nothing upstream: they are compared with this checkout's files | 24, and 39 for the carrier list |
 | Each PGS score | `pgs:<ID>`, its `HmPOS_date` | The PGS Catalog's REST API, then the `Last-Modified` date of the harmonised GRCh38 file | 25, then 26 |
 
-The pins of step 05 (`ANNOTSV_ANNOTATIONS_VERSION`, the AnnotSV annotation bundle, and `ANNOTSV_IMAGE`) and of steps 50 to 53 (`MEGANE_IMAGE`, `MOCHA_PANEL_VERSION`, `MOCHA_IMAGE`, `VNTYPER_IMAGE`, `LOCITYPER_PANEL_VERSION`, `LOCITYPER_IMAGE`) have no upstream lookup: each is compared only with this checkout's `versions.env`. An image is compared by its full reference, so a new `@sha256` digest at the same tag counts as a change, for these and for `PHARMCAT_IMAGE`. A pin read only by steps this run did not run (an opt-in step not in `TOOLS`, or one skipped for missing data) is not listed: a rerun would not run that step either.
+The pins of step 05 (`ANNOTSV_ANNOTATIONS_VERSION`, the AnnotSV annotation bundle, and `ANNOTSV_IMAGE`) and of steps 50 to 53 (`MEGANE_IMAGE`, `MOCHA_PANEL_VERSION`, `MOCHA_IMAGE`, `VNTYPER_IMAGE`, `LOCITYPER_PANEL_VERSION`, `LOCITYPER_IMAGE`) have no upstream lookup: each is compared only with this checkout's `versions.env`. An image is compared by its full reference, so a new `@sha256` digest at the same tag counts as a change, for these and for `PHARMCAT_IMAGE`. A pin read only by steps this run did not run (an opt-in step not in `TOOLS`, or one skipped for missing data) is not listed: a rerun would not run that step either. The STRchive pins are in every manifest, also after a run that used ExpansionHunter's own 31 loci, so they are listed only when the catalog step 09 left beside its calls (`<sample>_eh_catalog.json`) names STRchive.
 
 Step 06's conflicting subset is `rerun-ready` when the one installed here differs from the run's: it appeared (`setup.sh` built it after an upgrade, for the same ClinVar release), it was rebuilt with other records, or it went. A run whose manifest has no `clinvar_conflicting` row (from before the subset existed) had no subset. Only step 06's table and the reports change, because nothing downstream reads the conflicting table. On Nextflow, `-resume` also redoes the tasks that read step 06's hits (steps 27 and 39), with the same results. The item is not listed when the run did not run step 06.
 
@@ -42,12 +44,12 @@ Each item gets one class:
 
 | Class | Meaning | What to do |
 |---|---|---|
-| `rerun-ready` | What is installed here is newer than what the run used: a newer ClinVar file or PGS file on disk, or a pin in this checkout (an image re-pinned to a new digest at the same tag too) | Rerun (for a pin, run `./scripts/setup.sh` first so its data is there) |
+| `rerun-ready` | What is installed here is newer than what the run used: a newer ClinVar file or PGS file on disk, another gene table in this checkout, or a pin in it (an image re-pinned to a new digest at the same tag too) | Rerun (for a pin, run `./scripts/setup.sh` first so its data is there) |
 | `refresh-available` | ClinVar only: NCBI's file is more than 2 days newer than the one installed | `./scripts/setup.sh --refresh clinvar $GENOME_DIR`, then rerun; `--rerun --refresh-clinvar` does both, and refuses while any sample of `$GENOME_DIR` is running, since they share the ClinVar files ([the ClinVar lock](#the-clinvar-lock)) |
 | `in-pipeline-release` | A pipeline release pins a newer version | Update the pipeline to that release, run `setup.sh`, then rerun |
 | `upstream-only` | Upstream has a newer release that no pipeline release pins | Nothing yet for a pinned item; for a PGS score, download it again ([step 25](25-prs.md)) |
 | `no-newer-release` | The lookup answered and nothing is newer. For ClinVar, NCBI's date may be up to 2 days later than the file's own: the line then says so, since it is most likely the same release | Nothing |
-| `unknown` | A pin of steps 50 to 53 that the run's manifest does not name (a run of an older version): nothing was compared | Nothing; the next run records it. It does not make the command exit 1 |
+| `unknown` | A pin with no upstream lookup, or a shipped gene table, that the run's manifest does not name (a run of an older version): nothing was compared | Nothing; the next run records it. It does not make the command exit 1 |
 | `error` | The lookup failed | Check again later. A failed lookup is never read as "up to date", and the command exits 1 |
 
 A newer file or pin installed here stays `rerun-ready` when its lookup fails, because that comparison needs no network. The item then keeps its `error` too, and the command still exits 1.
@@ -81,7 +83,13 @@ A sample last run by an older `run-all.sh` has no `meta command` row: run the sa
 
 ### The ClinVar lock
 
-The ClinVar files are shared by every sample of `$GENOME_DIR`. `--refresh-clinvar` holds `$GENOME_DIR/clinvar/.refresh.lock` exclusive while `setup.sh --refresh clinvar` replaces them, and lets go before the rerun starts. `run-all.sh` holds the same lock shared from its start to its end, and `scripts/06-clinvar-screen.sh` while it runs: a run that starts during a refresh waits for it ("Waiting for the ClinVar refresh ..."), and a refresh refuses (exit 3) while a run holds the lock. It also refuses while any sample's `logs/run_status.tsv` says a run is going on, which covers a run of an older checkout. The shell side needs `flock` (part of util-linux on Linux; on macOS `brew install flock`); without it nothing waits. A bare `nextflow run`, and `setup.sh --refresh clinvar` run by hand, take no lock.
+The ClinVar files are shared by every sample of `$GENOME_DIR`, and one lock covers them: `$GENOME_DIR/clinvar/.refresh.lock`.
+
+- **Who reads.** `run-all.sh` holds the lock shared from its start to its end, and `scripts/06-clinvar-screen.sh` while it runs. A run that starts during a refresh waits for it ("Waiting for the ClinVar refresh ..."). The scripts take the lock with `flock`, or with `og` where `flock` is missing, as on macOS. If neither works, the run goes on with a warning.
+- **Who writes.** `setup.sh --refresh clinvar`, and a `setup.sh` that has ClinVar files to install or build, hold it exclusive. They wait while a run holds it ("Waiting for ... (held by a run or step 06 that reads ClinVar, or another installer)"). A `setup.sh` that finds ClinVar whole does not wait.
+- **`--refresh-clinvar`** does not wait: it refuses (exit 3) while a run holds the lock, and while any sample's `logs/run_status.tsv` says a run is going on, which covers a run of an older checkout. It holds the lock while `setup.sh` replaces the files, and lets go before the rerun starts.
+
+A bare `nextflow run` and `scripts/13-vep-annotation.sh` started by hand take no lock: do not refresh ClinVar while one of them runs.
 
 ### A bare Nextflow run
 

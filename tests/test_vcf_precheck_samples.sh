@@ -3,11 +3,12 @@
 # is refused at intake, with the count and the names, and a single-sample VCF
 # goes on. The same block refuses a VCF whose ##contig lengths are not
 # GRCh38's (a GRCh37 file named the chr way or the Ensembl way), and lets a
-# GRCh38 header through. A header without contig lengths gets its REF bases
-# compared with the reference instead: more than 5% of the first 1000
-# records different stops the run, 5% or less goes on. A GT key after
-# another FORMAT key stops the run with exit 2 before a reader can mistake
-# depth or quality for a genotype.
+# GRCh38 header through. The header is the file's claim, so the REF bases are
+# compared with the reference whatever it says: more than 5% of the compared
+# records different stops the run, 5% or less goes on, and records that lie
+# where GRCh37 and GRCh38 have the same positions are not evidence. A VCF with
+# no sample column is refused. A GT key after another FORMAT key stops the run
+# with exit 2 before a reader can mistake depth or quality for a genotype.
 #
 # VCF_PRECHECK (modules/local/vcf_precheck/main.nf) applies the rule, and it
 # is run here on the synthetic VCFs in tests/fixtures/vcf/: its script: block
@@ -128,8 +129,13 @@ case "$1 ${2:-}" in
     ext=tbi; case "$2" in -c|--csi) ext=csi ;; esac
     gzip -dc "$3" | awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) printf "%s\t.\t%d\n", c, n[c] }' > "$3.$ext" ;;
   "view --no-version")
-    # The validator's calls: view --no-version -h FILE, and -Oz -o OUT from stdin.
+    # The validator's calls: view --no-version -h FILE, -H -R BED FILE, and
+    # -Oz -o OUT from stdin.
     case "$3" in
+      -H) [ "$4" = "-R" ] || exit 2
+        [ -s "$6.tbi" ] || [ -s "$6.csi" ] || { echo "Failed to read from $6: could not load index" >&2; exit 255; }
+        gzip -dc "$6" | awk -F'\t' 'NR == FNR { n++; c[n] = $1; s[n] = $2; e[n] = $3; next } /^#/ { next }
+          { for (i = 1; i <= n; i++) if ($1 == c[i] && $2 > s[i] && $2 <= e[i]) { print; next } }' "$5" - ;;
       -h) with_contigs "$4" | grep '^#' ;;
       -Oz) [ "$4" = "-o" ] || exit 2; gzip -c > "$5" ;;
       *) echo "fake bcftools: unexpected call: $*" >&2; exit 2 ;;
@@ -157,11 +163,12 @@ case "$1 ${2:-}" in
     # head -h 0 -n N FILE: the first N records, no header
     [ "$3 $4" = "0 -n" ] || { echo "fake bcftools: unexpected head call: $*" >&2; exit 2; }
     gzip -dc "$6" | grep -v '^#' | head -n "$5" ;;
-  "norm -c")
-    # norm -c x -f REF -o OUT IN: keep the records whose REF is the reference's
+  "norm --no-version")
+    # norm --no-version -c x -f REF -o OUT IN: keep the records whose REF is the reference's
     # bases there. Like the real one it fails on a record whose contig the
     # header does not declare, or the reference does not have.
-    [ "$3 $4 $6" = "x -f -o" ] || { echo "fake bcftools: unexpected norm call: $*" >&2; exit 2; }
+    shift
+    [ "$2 $3 $4 $6" = "-c x -f -o" ] || { echo "fake bcftools: unexpected norm call: $*" >&2; exit 2; }
     awk -F'\t' -v OFS='\t' -v out="$7" '
       FNR == 1 { f++ }
       f == 1 { if (/^>/) { name = substr($1, 2); sub(/[ \t].*/, "", name) } else seq[name] = seq[name] $0; next }
@@ -175,6 +182,8 @@ case "$1 ${2:-}" in
   "query -f")
     # The former query pass, kept so the pre-fix control runs on the same fake.
     case "$3" in
+      '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\n')   # what bin/filter-ledger reads
+        gzip -dc "$4" | awk -F'\t' -v OFS='\t' '!/^#/ { print $1, $2, $4, $5, $7 }' ;;
       *ALT*) gzip -dc "$4" | awk -F'\t' -v OFS='\t' '!/^#/ {
         end = "."
         n = split($8, info, ";")
@@ -191,8 +200,12 @@ chmod +x "${WORK}/bin/bcftools"
 # so precheck keeps the linked VCF and the index it built from the data. The
 # validator reads the prepared copy, whose index the task built, never the
 # user's.
-cat > "${WORK}/validator.sh" <<'FAKE'
+# ref-anchors runs the real validator on the fake bcftools.
+cat > "${WORK}/validator.sh" <<FAKE
 #!/usr/bin/env bash
+if [ "\$1" = ref-anchors ]; then exec bash "${REPO}/scripts/lib/input-validation.sh" "\$@"; fi
+FAKE
+cat >> "${WORK}/validator.sh" <<'FAKE'
 test "$#" -eq 6 &&
   test "$*" = 'normalize checked/input.vcf.gz ref.fa.fai VCF norm/input.vcf.gz tbi' &&
   test -s checked/input.vcf.gz.tbi
@@ -232,7 +245,7 @@ run_precheck() {
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
-  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
+  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${REPO}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
     bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${WORK}/precheck.sh" 2>&1)
   RC=$?
   set -e
@@ -404,13 +417,20 @@ for format in GT GT:DP:GQ DP:GQ . XGT:DP; do
     fail "VCF_PRECHECK on FORMAT $format: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
   fi
 done
+# No sample column: nobody's genotypes. FORMAT with no name after it, and an
+# empty name, hold none either.
 cut -f1-8 "${FIX}/one_sample.vcf" > "${WORK}/sites-only.vcf"
-run_precheck "${WORK}/sites-only.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=3' <<<"$OUT"; then
-  pass "VCF_PRECHECK preserves a sites-only VCF"
-else
-  fail "VCF_PRECHECK on sites-only VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
-fi
+cut -f1-9 "${FIX}/one_sample.vcf" > "${WORK}/format-only.vcf"
+awk -F'\t' -v OFS='\t' '/^#CHROM/ { $10 = "" } { print }' "${FIX}/one_sample.vcf" > "${WORK}/empty-name.vcf"
+for case in sites-only format-only empty-name; do
+  run_precheck "${WORK}/${case}.vcf"
+  if [ "$RC" -eq 1 ] && grep -q "Sample 'S1': input.vcf.gz holds no sample" <<<"$OUT" \
+     && ! grep -q 'FILTER counts' <<<"$OUT"; then
+    pass "VCF_PRECHECK refuses a VCF with no named sample (${case})"
+  else
+    fail "VCF_PRECHECK on a VCF with no named sample (${case}): rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+  fi
+done
 
 # Changing the scan must preserve FILTER counts and reference-block detection.
 # END may be surrounded by other INFO keys; a variant with END is not a block.
@@ -429,6 +449,19 @@ if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=1 .=1 other=1' <<<"$OUT" \
 else
   fail "VCF_PRECHECK on reference blocks: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+
+# A caller that filtered its SNVs alone: PASS SNVs beside an indel at '.'. The
+# run goes on, and the counts main.nf reads name the type no step will read.
+awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 2 { $5 = $4 "TT"; $7 = "." } { print }' "${FIX}/one_sample.vcf" > "${WORK}/half.vcf"
+run_precheck "${WORK}/half.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=2 .=1 other=0; half-filtered: 1 indel records with no PASS' <<<"$OUT" \
+   && grep -q '^WARNING: input.vcf.gz: none of its 1 indels has FILTER PASS' <<<"$OUT" \
+   && grep -qx 'FILTER_STATUS=pass' <<<"$OUT"; then
+  pass "VCF_PRECHECK names a type of variant whose records all have FILTER '.' beside PASS ones"
+else
+  fail "VCF_PRECHECK on half-filtered records: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+grep -qF "counts.contains('half-filtered')" "${REPO}/main.nf" || fail "main.nf does not read the half-filtered count VCF_PRECHECK gives"
 
 # VCF 4.5 reference blocks: ALT <*> with FORMAT/LEN (the block length per
 # sample) and no INFO/END. A declared LEN on a variant record is not a block.
@@ -483,7 +516,7 @@ else
 fi
 
 # Every GRCh38 length of chr1-22, X and Y, in any attribute order, goes on;
-# so does a header without ##contig lines (validate-setup.sh spot-checks those).
+# so does a header without ##contig lines.
 {
   grep '^##fileformat' "${FIX}/one_sample.vcf"
   awk -F '\t' '$1 ~ /^chr([0-9]+|X|Y)$/ { print $1, $3 }' "${REPO}/assets/ownhealth/grch38_refget.tsv" \
@@ -492,8 +525,9 @@ fi
 } > "${WORK}/grch38-all.vcf"
 [ "$(grep -c '^##contig' "${WORK}/grch38-all.vcf")" -eq 24 ] || fail "the GRCh38 test header does not have 24 contigs"
 run_precheck "${WORK}/grch38-all.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=3' <<<"$OUT" && ! grep -q 'REF bases' <<<"$OUT"; then
-  pass "VCF_PRECHECK accepts GRCh38's 24 lengths (the demo sample's NCBI table), with no REF spot-check"
+if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=3' <<<"$OUT" \
+   && grep -q 'REF bases differ from the reference in 0 of 2 compared records (0.0%): too few to show the build' <<<"$OUT"; then
+  pass "VCF_PRECHECK accepts GRCh38's 24 lengths (the demo sample's NCBI table) and says two records prove little"
 else
   fail "VCF_PRECHECK on a full GRCh38 header: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
@@ -503,28 +537,33 @@ fi
 grep -v '^##contig' "${FIX}/one_sample.vcf" > "${WORK}/nocontig.vcf"
 run_precheck "${WORK}/nocontig.vcf"
 if [ "$RC" -eq 0 ] && ! grep -q 'not on GRCh38' <<<"$OUT" \
-   && grep -q 'REF bases differ from the reference in 0 of the first 3 records (0.0%)' <<<"$OUT"; then
+   && grep -q 'REF bases differ from the reference in 0 of 2 compared records (0.0%): too few to show the build' <<<"$OUT"; then
   pass "VCF_PRECHECK spot-checks a header without ##contig lines and lets matching REF bases through"
 else
   fail "VCF_PRECHECK on a header without ##contig lines: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
-# spot_vcf FILE N_SAME N_DIFF [CONTIG]: a header without contig lengths and
-# N_SAME records whose REF is the reference's G, then N_DIFF whose REF is T.
+# spot_vcf FILE N_SAME N_DIFF [CONTIG [FIRST_POS]]: a header without contig
+# lengths and N_SAME records whose REF is the reference's G, then N_DIFF whose
+# REF is T, on consecutive positions after FIRST_POS.
 spot_vcf() {
-  local c=${4:-chr1}
+  local c=${4:-chr1} p=${5:-10000300}
   {
     grep -v '^##contig' "${FIX}/one_sample.vcf" | grep '^#'
-    awk -v s="$2" -v d="$3" -v c="$c" 'BEGIN { OFS = "\t"
-      for (i = 1; i <= s + d; i++) print c, 10000300 + i, ".", (i <= s ? "G" : "T"), "A", 50, "PASS", ".", "GT", "0/1" }'
+    awk -v s="$2" -v d="$3" -v c="$c" -v p="$p" 'BEGIN { OFS = "\t"
+      for (i = 1; i <= s + d; i++) printf "%s\t%d\t.\t%s\tA\t50\tPASS\t.\tGT\t0/1\n", c, p + i, (i <= s ? "G" : "T") }'
   } > "$1"
+}
+# grch38_header FILE: FILE with GRCh38's chr1 length in its header.
+grch38_header() {
+  awk '/^#CHROM/ { print "##contig=<ID=chr1,length=248956422>" } { print }' "$1"
 }
 
 # Every REF different: the stop names the sample, the count, the rate and the fix.
 spot_vcf "${WORK}/spot_all.vcf" 0 20
 run_precheck "${WORK}/spot_all.vcf"
 if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38. Its header gives no contig lengths" <<<"$OUT" \
-   && grep -q 'they differ in 20 of the first 20 records (100.0%)' <<<"$OUT" \
+   && grep -q 'they differ in 20 of 20 compared records (100.0%)' <<<"$OUT" \
    && grep -q 'start from the FASTQ' <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
   pass "VCF_PRECHECK stops a header without contig lengths whose REF bases are not the reference's"
 else
@@ -535,39 +574,147 @@ fi
 # 2 of 20 (10%) stop, and the rate printed is above 5.
 spot_vcf "${WORK}/spot_5.vcf" 19 1
 run_precheck "${WORK}/spot_5.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'REF bases differ from the reference in 1 of the first 20 records (5.0%)' <<<"$OUT"; then
+if [ "$RC" -eq 0 ] && grep -q 'REF bases differ from the reference in 1 of 20 compared records (5.0%)$' <<<"$OUT"; then
   pass "VCF_PRECHECK lets 5% different REF bases through"
 else
   fail "VCF_PRECHECK on 1 of 20 REF bases different: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 spot_vcf "${WORK}/spot_19.vcf" 18 1
 run_precheck "${WORK}/spot_19.vcf"
-if [ "$RC" -ne 0 ] && grep -q 'they differ in 1 of the first 19 records (5.3%)' <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q 'they differ in 1 of 19 compared records (5.3%)' <<<"$OUT"; then
   pass "VCF_PRECHECK stops at 1 of 19 different REF bases, and prints 5.3%"
 else
   fail "VCF_PRECHECK on 1 of 19 REF bases different: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 spot_vcf "${WORK}/spot_10.vcf" 18 2
 run_precheck "${WORK}/spot_10.vcf"
-if [ "$RC" -ne 0 ] && grep -q 'they differ in 2 of the first 20 records (10.0%)' <<<"$OUT"; then
+if [ "$RC" -ne 0 ] && grep -q 'they differ in 2 of 20 compared records (10.0%)' <<<"$OUT"; then
   pass "VCF_PRECHECK stops at 10% different REF bases"
 else
   fail "VCF_PRECHECK on 2 of 20 REF bases different: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
-# Only the first 1000 records count.
+# The first 1000 records, and past them one record of each 100 kb window: the
+# windows start every 5 Mb, so records 1001 to 1200 here are in none.
 spot_vcf "${WORK}/spot_1000.vcf" 1000 200
 run_precheck "${WORK}/spot_1000.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'differ from the reference in 0 of the first 1000 records' <<<"$OUT"; then
-  pass "VCF_PRECHECK compares the first 1000 records only"
+if [ "$RC" -eq 0 ] && grep -q 'differ from the reference in 0 of 1000 compared records' <<<"$OUT"; then
+  pass "VCF_PRECHECK compares the first 1000 records, not the whole file"
 else
   fail "VCF_PRECHECK on 1200 records: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+spot_vcf "${WORK}/spread.vcf" 1000 0 chr1 200000
+printf 'chr1\t%d\t.\tT\tA\t50\tPASS\t.\tGT\t0/1\n' 2500500 2500600 7500500 7500600 >> "${WORK}/spread.vcf"
+run_precheck "${WORK}/spread.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'differ from the reference in 2 of 1002 compared records' <<<"$OUT"; then
+  pass "VCF_PRECHECK also compares one record of each window along the genome"
+else
+  fail "VCF_PRECHECK on records spread along chr1: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# Records that can tell nothing do not use up the 1000: a file that starts with
+# 1000 of them (the first bases of chr1) and goes on with another build's is
+# refused, and so is one where they are 30,000.
+for lead in 1000 30000; do
+  spot_vcf "${WORK}/late.vcf" "$lead" 0 chr1 100000
+  awk 'BEGIN { for (i = 1; i <= 100; i++) printf "chr1\t%d\t.\tT\tA\t50\tPASS\t.\tGT\t0/1\n", 10000300 + i }' >> "${WORK}/late.vcf"
+  run_precheck "${WORK}/late.vcf"
+  if [ "$RC" -eq 1 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38" <<<"$OUT" \
+     && grep -q 'they differ in 100 of 100 compared records (100.0%)' <<<"$OUT"; then
+    pass "VCF_PRECHECK reads past ${lead} records that cannot tell the builds apart and refuses the 100 that can"
+  else
+    fail "VCF_PRECHECK on ${lead} records that tell nothing, then another build's: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+  fi
+done
+
+# A record that is repeated is one piece of evidence, so it does not use up the
+# 1000 either: neither the same line, nor its REF in small letters, nor
+# another ALT of it.
+for repeat in same case alt; do
+  spot_vcf "${WORK}/repeated.vcf" 1 0
+  awk -v how="$repeat" 'BEGIN { for (i = 2; i <= 1000; i++) printf "chr1\t10000301\t.\t%s\t%s\t50\tPASS\t.\tGT\t0/1\n", \
+      (how == "case" && i % 2 ? "g" : "G"), (how == "alt" && i % 2 ? "C" : "A")
+    for (i = 1; i <= 100; i++) printf "chr1\t%d\t.\tT\tA\t50\tPASS\t.\tGT\t0/1\n", 10000400 + i }' >> "${WORK}/repeated.vcf"
+  run_precheck "${WORK}/repeated.vcf"
+  if [ "$RC" -eq 1 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38" <<<"$OUT" \
+     && grep -q 'they differ in 100 of 101 compared records (99.0%)' <<<"$OUT"; then
+    pass "VCF_PRECHECK counts 1000 repeats of one matching record (${repeat}) once and refuses the 100 records of another build after them"
+  else
+    fail "VCF_PRECHECK on 1000 repeats of one record (${repeat}), then another build's: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+  fi
+done
+
+# The header claims GRCh38 (a GRCh37 file whose contig lines were rewritten, or
+# a converter that prints GRCh38's names over old positions): the REF bases
+# still decide.
+grch38_header "${WORK}/spot_all.vcf" > "${WORK}/claim_all.vcf"
+run_precheck "${WORK}/claim_all.vcf"
+if [ "$RC" -eq 1 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38. Its header gives GRCh38's contig lengths, but" <<<"$OUT" \
+   && grep -q 'they differ in 20 of 20 compared records (100.0%)' <<<"$OUT" \
+   && grep -q 'start from the FASTQ' <<<"$OUT" && ! grep -q 'FILTER counts' <<<"$OUT"; then
+  pass "VCF_PRECHECK stops a VCF that claims GRCh38 lengths when its REF bases are not GRCh38's"
+else
+  fail "VCF_PRECHECK on a false GRCh38 header: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+# With GRCh38 lengths one or two odd records are not a build: 2 of 20 go on,
+# with the count in the log. Three of 20 stop.
+grch38_header "${WORK}/spot_10.vcf" > "${WORK}/claim_10.vcf"
+run_precheck "${WORK}/claim_10.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'REF bases differ from the reference in 2 of 20 compared records (10.0%)$' <<<"$OUT"; then
+  pass "VCF_PRECHECK lets two odd records through under GRCh38 lengths, and logs them"
+else
+  fail "VCF_PRECHECK on 2 of 20 under GRCh38 lengths: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+spot_vcf "${WORK}/spot_15.vcf" 17 3
+grch38_header "${WORK}/spot_15.vcf" > "${WORK}/claim_15.vcf"
+run_precheck "${WORK}/claim_15.vcf"
+if [ "$RC" -eq 1 ] && grep -q 'they differ in 3 of 20 compared records (15.0%)' <<<"$OUT"; then
+  pass "VCF_PRECHECK stops at 3 of 20 under GRCh38 lengths"
+else
+  fail "VCF_PRECHECK on 3 of 20 under GRCh38 lengths: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# chr1 up to 177417 has the same positions in GRCh37 and GRCh38 (as do the
+# start of chr9 and chrM), so a match there shows nothing and a mismatch is no
+# sign of another build. Neither is a REF with N in it.
+spot_vcf "${WORK}/spot_same.vcf" 20 20 chr1 100000
+run_precheck "${WORK}/spot_same.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'no record that could tell GRCh38 from GRCh37: REF bases not compared' <<<"$OUT" \
+   && grep -q "WARNING: S1: nothing in input.vcf.gz shows its build" <<<"$OUT" \
+   && grep -q '; build not proven: 0 records that can tell GRCh38 from another build$' <<<"$OUT"; then
+  pass "VCF_PRECHECK does not count records where the two builds have the same positions"
+else
+  fail "VCF_PRECHECK on records before chr1:177417: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+# GRCh38 lengths in the header are the file's own claim: with no record to
+# compare the run still says that nothing proves the build. main.nf warns.
+grch38_header "${WORK}/spot_same.vcf" > "${WORK}/claim_same.vcf"
+run_precheck "${WORK}/claim_same.vcf"
+if [ "$RC" -eq 0 ] && grep -q "WARNING: S1: only the header of input.vcf.gz says that it is on GRCh38" <<<"$OUT" \
+   && grep -q '; build not proven: 0 records' <<<"$OUT"; then
+  pass "VCF_PRECHECK says when only the header claims GRCh38"
+else
+  fail "VCF_PRECHECK on GRCh38 lengths and no record to compare: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+grep -qF "counts.contains('build not proven')" "${REPO}/main.nf" || fail "main.nf does not read the note VCF_PRECHECK gives on an unproven build"
+run_precheck "${WORK}/spot_5.vcf"
+if [ "$RC" -eq 0 ] && ! grep -q 'build not proven' <<<"$OUT"; then
+  pass "VCF_PRECHECK gives no such note on 20 compared records"
+else
+  fail "VCF_PRECHECK on 20 compared records: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+awk -F'\t' -v OFS='\t' '!/^#/ { $4 = "N" } { print }' "${WORK}/spot_all.vcf" > "${WORK}/spot_n.vcf"
+run_precheck "${WORK}/spot_n.vcf"
+if [ "$RC" -eq 0 ] && grep -q 'no record that could tell GRCh38 from GRCh37' <<<"$OUT"; then
+  pass "VCF_PRECHECK does not read REF N as a difference"
+else
+  fail "VCF_PRECHECK on REF N: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 # Records on a contig the reference lacks are left out, not compared.
 spot_vcf "${WORK}/spot_chr2.vcf" 0 20 chr2
 run_precheck "${WORK}/spot_chr2.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'no record is on a reference contig: REF bases not compared' <<<"$OUT"; then
+if [ "$RC" -eq 0 ] && grep -q 'no record that could tell GRCh38 from GRCh37: REF bases not compared' <<<"$OUT"; then
   pass "VCF_PRECHECK leaves out records on contigs the reference lacks"
 else
   fail "VCF_PRECHECK on records off the reference: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
