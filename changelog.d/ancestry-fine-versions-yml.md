@@ -1,0 +1,1 @@
+- Nextflow: the genotype task of the fine ancestry step wrote a `versions.yml` that is not YAML, because the end of its script went into the file. The file now has only the process name and the `bcftools` version. A new test checks the `versions.yml` of every module.

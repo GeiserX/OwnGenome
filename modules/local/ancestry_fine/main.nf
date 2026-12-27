@@ -96,20 +96,14 @@ OG_GVCF_PANEL_SITES
     bcftools index -t ${id}_genotypes.vcf.gz
     rm -f ${id}_genotypes.vcf
 
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
-    END_VERSIONS
+    printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
 
     stub:
     """
     touch ${meta.id}_genotypes.vcf.gz ${meta.id}_genotypes.vcf.gz.tbi ${meta.id}_counts.tsv
 
-    cat <<-END_VERSIONS > versions.yml
-    "${task.process}":
-        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
-    END_VERSIONS
+    printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """
 }
 
