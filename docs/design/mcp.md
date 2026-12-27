@@ -178,9 +178,11 @@ Output:
       "detail": "UGT1A1 *1/*28",
       "evidence": [ { "label": "Diplotype", "value": "*1/*28" } ],
       "caveat_first": "...",
+      "caveats": ["..."],
       "related": []
     }
   ],
+  "section_caveats": { "cpic": ["..."] },
   "total": 1,
   "truncated": false,
   "assessment": { "status": "partly_assessed", "not_run": [], "not_assessed": ["..."] }
@@ -190,6 +192,7 @@ Output:
 - `counts` has a key only for levels that are not closed. While `act` is closed there is no `act: 0` that could be read as "nothing to act on".
 - Asking for a closed level or a closed gene gives an empty list with the same `closed` field. The answer is the same whether or not such a finding exists.
 - `evidence` holds at most 8 rows. `related` holds at most 6 ids of shown findings of the same section or gene, taken from the shown rows only.
+- Each item carries its finding-specific caveats in `caveats` alongside the first-sentence summary in `caveat_first`. Top-level `section_caveats` carries each shown section's full section-level caveats (deduplicated per section, omitting `clinical-filter` when `sensitive` is closed).
 - The answer never holds a card row (`card-*`): those are built from a card's own totals, which count closed rows too.
 - A ClinVar hit in a gene that a shown clinical-card or carrier-list row reports is not listed twice. That check runs on the shown rows, so a closed row never removes a shown one.
 - `assessment.status` considers run-specific gaps, partial scope, failed, stale or unreadable sections and the requested gene. The five fixed pipeline limitations stay visible even when the run is `assessed`.

@@ -522,7 +522,7 @@ type ConstructKey = (String, i64, String, String);
 /// Said once under the `KNOWN CONSTRUCT SITE` lines, as both reports say it
 /// (`og-render` sections/cdna.rs): a real carrier of a founder allele such
 /// as LRRK2 G2019S is far more common than a sample with construct DNA in it.
-pub const CONSTRUCT_CAVEAT: &str = "Lab constructs carry these alleles, but so do real carriers, and in a person's own genome a real carrier is much more likely. The mark means check the reads, not doubt the call.";
+pub use og_caveat::CONSTRUCT_CAVEAT;
 
 /// The construct catalog: `GENE name` by (contig without chr, pos, REF, ALT).
 pub fn read_construct(path: &str) -> Result<HashMap<ConstructKey, String>, String> {

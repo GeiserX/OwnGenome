@@ -21,7 +21,7 @@ It has two tools in this version:
 | Tool | What it answers | Level |
 |---|---|---|
 | `og_status` | Where each sample's run and report stand: run state, failed steps, report state, ClinVar release, and which kinds of result are closed. No finding and no count of findings. | `status` |
-| `og_findings` | The findings of the report, one page at a time, by level (`act`, `medicine`, `review`, `carrier`, `trust`) or by gene. Each finding comes with its text, its evidence and the first sentence of its caveat. | `findings` |
+| `og_findings` | The findings of the report, one page at a time, by level (`act`, `medicine`, `review`, `carrier`, `trust`) or by gene. Each finding comes with its text, its evidence, its full finding caveats (`caveats`) and the first sentence (`caveat_first`), and the response includes full per-section caveats (`section_caveats`). | `findings` |
 
 ## What leaves your computer
 

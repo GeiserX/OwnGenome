@@ -13,7 +13,7 @@ use og_summary::collect::{
         matches_condition, names_only_own_condition, pair_stays_carrier, pairs_on_list,
         panel_condition, unphased_combined,
     },
-    genes::{self, OneCopy},
+    genes::{self, CarrierEligibility, OneCopy},
     phase,
 };
 use og_summary::secondary_findings;
@@ -243,6 +243,7 @@ fn read_check_rank(fact: &Value) -> u8 {
 struct PairedVariant {
     fact: Value,
     construct_note: Option<String>,
+    caveats: og_caveat::Caveats,
     origin: Option<String>,
 }
 
@@ -254,6 +255,7 @@ fn trans_fact(
     left: &Value,
     right: &Value,
     notes: [Option<&str>; 2],
+    caveats: [&og_caveat::Caveats; 2],
     origins: [Option<&str>; 2],
     paralog_gene: bool,
 ) -> Option<Value> {
@@ -352,6 +354,17 @@ fn trans_fact(
         "confidence",
         obj([("level", s("medium")), ("basis", s(&clean_text(&basis)))]),
     );
+    let merged_caveats = og_caveat::Caveats::merge(&caveats);
+    if !merged_caveats.is_empty() {
+        let mut limits = list(&combined, &["limitations"]).to_vec();
+        for c in merged_caveats.iter() {
+            let val = s(&clean_text(&c.text));
+            if !limits.contains(&val) {
+                limits.push(val);
+            }
+        }
+        put(&mut combined, "limitations", Value::Array(limits));
+    }
     Some(combined)
 }
 
@@ -636,9 +649,14 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         // The gene in which this one changed copy can matter by itself: the
         // hit's own, or one that shares the allele with it. ClinVar naming
         // only the condition of the own gene settles the second case.
-        let one_copy = |g: &str| match ctx.panels.carrier_gene(g) {
-            Some(c) => OneCopy::of_row(g, &c.inheritance, c.dominant.as_deref()),
-            None => genes::one_copy(g),
+        let one_copy = |g: &str| -> Option<OneCopy> {
+            match ctx.panels.carrier_gene(g) {
+                Some(c) => {
+                    CarrierEligibility::of_row(g, &c.inheritance, c.dominant.as_deref(), None)
+                        .one_copy()
+                }
+                None => CarrierEligibility::of_gene(g, None).one_copy(),
+            }
         };
         let only_own_condition = carrier.is_some_and(|c| {
             names_only_own_condition(&gene, &c.condition, named_condition.split(" / "))
@@ -1105,6 +1123,22 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         );
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
+        let fact_caveats = og_caveat::clinvar_hit_active_caveats(
+            &og_caveat::ClinvarHit::from_summary_row(h),
+            &og_caveat::Context::default(),
+        );
+        if !fact_caveats.is_empty() {
+            put(
+                &mut fact,
+                "limitations",
+                Value::Array(
+                    fact_caveats
+                        .iter()
+                        .map(|c| s(&clean_text(&c.text)))
+                        .collect(),
+                ),
+            );
+        }
         // Whether the call can stand as the second change beside a deletion of
         // the gene. A carrier assessment that is unclear only about which
         // copies hold the changes leaves the call itself supported.
@@ -1131,6 +1165,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 PairedVariant {
                     fact,
                     construct_note,
+                    caveats: fact_caveats,
                     origin: origin_note,
                 },
             );
@@ -1165,6 +1200,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     left,
                     right,
                     [first, second].map(|v| v.construct_note.as_deref()),
+                    [&first.caveats, &second.caveats],
                     [first, second].map(|v| v.origin.as_deref()),
                     paralog.contains(gene)
                         || text(left, &["gene"]).is_some_and(|g| paralog.contains(g)),
@@ -1233,11 +1269,13 @@ mod trans_id_tests {
         let right = variant("ga4gh:VA.222");
         let long_a = "c.100A>G ".repeat(120);
         let long_b = "c.200C>T ".repeat(120);
+        let empty = og_caveat::Caveats::new();
         let fact = trans_fact(
             "GBA1",
             &left,
             &right,
             [Some(long_a.as_str()), Some(long_b.as_str())],
+            [&empty, &empty],
             [None, None],
             true,
         )

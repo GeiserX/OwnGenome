@@ -1,0 +1,4 @@
+kind	caveats
+clinvar.hit	clinvar.construct_site
+clinvar.section	clinvar.freq,clinvar.small_variant_scope
+cpsr.section	cpsr.scope

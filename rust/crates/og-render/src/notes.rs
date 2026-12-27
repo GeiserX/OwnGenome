@@ -7,18 +7,7 @@
 
 use crate::model::{Malformed, Section, State, py};
 
-pub const CLINVAR_FREQ_NOTE: &str = "Check every P/LP hit's population frequency. A hit above 1% in gnomAD argues against a \
-    high-penetrance dominant condition, but some recessive and founder alleles are that \
-    common (CFTR p.Phe508del, HFE p.Cys282Tyr): read the condition's inheritance and the \
-    ClinVar review before setting a hit aside. A hit whose frequency is unknown has not \
-    been checked. Some variants once reported as pathogenic were later found to be benign and \
-    common in groups that had been studied less; check the condition-specific record and the \
-    variant's frequency in the matching population.";
-pub const CLINVAR_SCOPE_NOTE: &str = "The screen reads only the small variants (single bases and short insertions or \
-    deletions) that ClinVar lists as pathogenic or likely pathogenic. No hit is not an \
-    all-clear: structural variants, repeat expansions, variants ClinVar does not list and \
-    genes that could not be read reliably are not screened. A hit needs clinical \
-    confirmation before any decision.";
+pub use og_caveat::{CLINVAR_FREQ_NOTE, CLINVAR_SCOPE_NOTE, CPSR_NOTE};
 pub const CALLABILITY_NOTE: &str = "A gene listed as not read could not be read reliably: too few of its reads were placed \
     on it with confidence, so a 'no finding' in it says nothing. A gene with a caller of \
     its own is left to that caller's section. Read means read depth and mapping quality \
@@ -82,10 +71,6 @@ pub const PGX_CALLERS_NOTE: &str = "CYP2D6 sits beside its look-alike CYP2D7, an
     ask whether it detects the *5 deletion, duplications (and which allele is duplicated) and \
     CYP2D6-CYP2D7 hybrids, because a panel test reports an allele it does not test \
     as another one, often *1 or *2.";
-pub const CPSR_NOTE: &str = "CPSR grades variants in cancer predisposition genes with ACMG rules. A pathogenic or \
-    likely pathogenic row is something to take to a clinical geneticist, not a diagnosis. \
-    No row does not rule out an inherited cancer risk: large deletions, genes outside its \
-    panel and family history are not part of this screen.";
 pub const VNTYPER_NOTE: &str = "The MUC1 repeat is long and GC-rich, and short reads cover it unevenly. VNtyper looks \
     only for known frameshifts in it: a negative result lowers the chance of those and does \
     not rule out ADTKD-MUC1, and a positive one needs a clinical test (SNaPshot for dupC) \
@@ -657,8 +642,8 @@ pub fn stale_note(sec: &Section<'_>) -> Result<String, Malformed> {
         }
         State::Unreadable => "could not be read: ",
         State::Failed => "FAILED: ",
-        _ if sec.older => "",
-        _ => return Ok(String::new()),
+        State::Ok | State::Missing | State::Other if sec.older => "",
+        State::Ok | State::Missing | State::Other => return Ok(String::new()),
     };
     Ok(format!("{lead}{}", py(sec.note)?))
 }

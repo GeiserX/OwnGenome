@@ -907,6 +907,7 @@ name = "og-bam"
 version = "1.0.1"
 dependencies = [
  "indexmap",
+ "og-caveat",
  "og-io",
  "og-tsv",
  "pycompat",
@@ -945,6 +946,13 @@ dependencies = [
  "rustix",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "og-caveat"
+version = "1.0.1"
+dependencies = [
+ "pycompat",
 ]
 
 [[package]]
@@ -1021,6 +1029,7 @@ dependencies = [
 name = "og-facts"
 version = "1.0.1"
 dependencies = [
+ "og-caveat",
  "og-cn",
  "og-dev",
  "og-intervals",
@@ -1080,6 +1089,7 @@ dependencies = [
  "jiff 0.2.42",
  "og-bloodtype",
  "og-browser",
+ "og-caveat",
  "og-dev",
  "og-io",
  "og-nf",
@@ -1101,6 +1111,7 @@ name = "og-lookup"
 version = "1.0.1"
 dependencies = [
  "memchr",
+ "og-caveat",
  "og-facts",
  "og-io",
  "og-summary",
@@ -1122,6 +1133,9 @@ name = "og-mcp"
 version = "1.0.1"
 dependencies = [
  "flate2",
+ "og-bam",
+ "og-caveat",
+ "og-couple",
  "og-facts",
  "og-live",
  "og-lookup",
@@ -1202,6 +1216,7 @@ dependencies = [
  "indexmap",
  "og-ancestry",
  "og-browser",
+ "og-caveat",
  "og-dev",
  "og-io",
  "og-lookup",
@@ -1283,6 +1298,7 @@ dependencies = [
  "memchr",
  "og-ancestry",
  "og-bam",
+ "og-caveat",
  "og-chip",
  "og-clinvar",
  "og-cn",

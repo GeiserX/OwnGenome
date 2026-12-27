@@ -296,15 +296,36 @@ fn cdna_line(h: &Value) -> Option<String> {
     if is(c.get("check"), "not_checked") {
         return unchecked(c.get("note"));
     }
+    let active_caveats = og_caveat::clinvar_hit_active_caveats(
+        &og_caveat::ClinvarHit::from_summary_row(h),
+        &og_caveat::Context::default(),
+    );
+    let construct_label = match c.get("construct").filter(|v| truthy(v)) {
+        Some(Value::Str(construct)) => Some(construct.as_str()),
+        _ => None,
+    };
     if !is(c.get("check"), "flagged") {
-        return None;
+        if active_caveats.is_empty() {
+            return None;
+        }
+        let mut line = match construct_label {
+            Some(construct) => format!("known lab-construct site ({construct})"),
+            None => "known lab-construct site".to_owned(),
+        };
+        for cav in active_caveats.iter() {
+            line += &format!(" - {}", cav.text);
+        }
+        return Some(line);
     }
     let mut line = "cDNA/transgene read check: flagged".to_owned();
     if let Some(Value::Str(note)) = c.get("note").filter(|v| truthy(v)) {
         line += &format!(" - {note}");
     }
-    if let Some(Value::Str(construct)) = c.get("construct").filter(|v| truthy(v)) {
+    if let Some(construct) = construct_label {
         line += &format!(" (construct: {construct})");
+    }
+    for cav in active_caveats.iter() {
+        line += &format!(" - {}", cav.text);
     }
     Some(line)
 }
@@ -665,7 +686,21 @@ mod tests {
         );
         assert_eq!(
             genea(&s)[1],
-            "    - cDNA/transgene read check: flagged (construct: a vector)"
+            format!(
+                "    - cDNA/transgene read check: flagged (construct: a vector) - {}",
+                og_caveat::CONSTRUCT_CAVEAT
+            )
+        );
+        let clear_construct = clinvar_hit(
+            r#"{"check": "clear", "note": "", "construct": "CFTR test site"}"#,
+            "",
+        );
+        assert_eq!(
+            genea(&clear_construct)[1],
+            format!(
+                "    - known lab-construct site (CFTR test site) - {}",
+                og_caveat::CONSTRUCT_CAVEAT
+            )
         );
     }
 

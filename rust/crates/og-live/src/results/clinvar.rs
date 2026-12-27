@@ -149,6 +149,15 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
+    let mut hit_caveats = Vec::new();
+    for h in hits {
+        for note in clinvar_caveats(h) {
+            if !hit_caveats.contains(&note) {
+                hit_caveats.push(note);
+            }
+        }
+    }
+    out.lines.extend(hit_caveats);
     out.lines.extend(cdna::table_note(&D::of(&sec))?);
     out.lines.extend(cdna_scan::lines(&sec)?);
     conflicting(&D::of(&sec), &mut out)?;
@@ -266,7 +275,8 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     cdna::NOT_CHECKED
                 }),
             )
-            .viewer(locus(h));
+            .viewer(locus(h))
+            .caveats(clinvar_caveats(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
         });
@@ -283,6 +293,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             ),
         ));
     }
+}
+
+/// Shared finding-level caveats for a ClinVar hit via `og-caveat`.
+fn clinvar_caveats(h: &Value) -> Vec<String> {
+    let ev = og_caveat::ClinvarHit::from_summary_row(h);
+    og_caveat::clinvar_hit_finding_caveats(&ev, &og_caveat::Context::default()).into_texts()
 }
 
 /// Whether the read check says anything of the hit. Its `Call` then does too;

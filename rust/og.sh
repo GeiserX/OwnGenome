@@ -105,6 +105,8 @@ EMBEDDED_ASSETS=(
   assets/ownhealth/sensitive_genes.tsv
   assets/ownhealth/grch38_refget.tsv
   assets/clingen_region_dosage.tsv
+  assets/caveats.tsv
+  assets/caveat_surfaces.tsv
   bin/cn_loci.tsv
 )
 

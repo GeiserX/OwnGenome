@@ -33,8 +33,8 @@ pub mod why;
 /// The summary names rule the search index shares (`og report index`).
 pub mod names {
     pub use crate::summary::{
-        APOE_WARNING, ODDS_RATIO_LIMIT, flat, is_rsid, names_of, shown_note, text_field,
-        with_shown_note,
+        APOE_WARNING, ODDS_RATIO_LIMIT, flat, is_rsid, lines as summary_lines, names_of,
+        shown_note, text_field, with_shown_note,
     };
 }
 pub use query::{Query, parse as parse_query};

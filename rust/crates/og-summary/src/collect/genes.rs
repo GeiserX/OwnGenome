@@ -45,15 +45,167 @@ pub enum OneCopy {
     Risk,
 }
 
+/// Single-source carrier eligibility classification shared across summary
+/// collection, text/HTML rendering, the live site, genome facts, and the
+/// couple carrier screen.
+///
+/// Every surface deciding whether a heterozygous variant may be framed as an
+/// unaffected autosomal-recessive carrier ("carrier, not affected") asks here
+/// so autosomal-dominant, semidominant, X-linked dominant, and one-copy-risk
+/// genes can never leak into unaffected-carrier status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarrierEligibility {
+    /// Autosomal recessive only: eligible for unaffected carrier framing when
+    /// no allele-level condition or overlapping dominant gene overrides it.
+    AutosomalRecessiveCarrier,
+    /// X-linked recessive: female carrier framing with X-linked caveats, never
+    /// plain autosomal "not affected".
+    XLinkedRecessiveCarrier,
+    /// X-linked dominant (`inheritance == XLD` or `dominant == XLD`): one
+    /// changed copy can cause the condition, never an unaffected carrier.
+    XLinkedDominant,
+    /// Autosomal dominant or semidominant: one changed copy can cause disease,
+    /// never an unaffected carrier.
+    DominantNotCarrier,
+    /// Known one-copy health risk (`ONE_COPY_RISK`): held for clinical review,
+    /// never an unaffected carrier.
+    OneCopyRiskReview,
+    /// Not listed as a carrier gene (or ambiguous multi-gene field): ineligible
+    /// for unaffected carrier framing.
+    Ineligible,
+}
+
+impl CarrierEligibility {
+    /// True only when one changed copy has an unambiguous autosomal-recessive
+    /// carrier reading with no dominant, X-linked, or one-copy risk override.
+    pub fn is_unaffected_ar_carrier(self) -> bool {
+        matches!(self, Self::AutosomalRecessiveCarrier)
+    }
+
+    /// True when the gene has an X-linked dominant classification.
+    pub fn is_x_dominant(self) -> bool {
+        matches!(self, Self::XLinkedDominant)
+    }
+
+    /// The one-copy reason preventing plain unaffected-carrier framing, if any.
+    pub fn one_copy(self) -> Option<OneCopy> {
+        match self {
+            Self::DominantNotCarrier => Some(OneCopy::Dominant),
+            Self::XLinkedDominant => Some(OneCopy::XDominant),
+            Self::OneCopyRiskReview => Some(OneCopy::Risk),
+            Self::AutosomalRecessiveCarrier | Self::XLinkedRecessiveCarrier | Self::Ineligible => {
+                None
+            }
+        }
+    }
+
+    /// Classify one gene from an explicit carrier-table row (`inheritance`,
+    /// `dominant`) and an optional ClinVar condition string.
+    pub fn of_row(
+        gene: &str,
+        inheritance: &str,
+        dominant: Option<&str>,
+        clinvar_condition: Option<&str>,
+    ) -> Self {
+        let sym = symbol(gene);
+        match (inheritance, dominant) {
+            ("XLD", _) | (_, Some("XLD")) => Self::XLinkedDominant,
+            (_, Some("AD" | "SD")) => Self::DominantNotCarrier,
+            ("AR", _)
+                if clinvar_condition.is_some_and(super::clinvar::names_dominant_condition) =>
+            {
+                Self::DominantNotCarrier
+            }
+            ("XL" | "XLR", _)
+                if clinvar_condition.is_some_and(super::clinvar::names_dominant_condition) =>
+            {
+                Self::XLinkedDominant
+            }
+            _ if ONE_COPY_RISK.contains(&sym) => Self::OneCopyRiskReview,
+            ("AR", _) => Self::AutosomalRecessiveCarrier,
+            ("XL" | "XLR", _) => Self::XLinkedRecessiveCarrier,
+            ("AD" | "SD", _) => Self::DominantNotCarrier,
+            _ => Self::Ineligible,
+        }
+    }
+
+    /// Classify a single gene against the bundled carrier, ACMG SF, off-list
+    /// dominant, and one-copy-risk tables plus an optional ClinVar condition.
+    pub fn of_gene(gene: &str, clinvar_condition: Option<&str>) -> Self {
+        let Some(known) = known(gene) else {
+            return if clinvar_condition.is_some_and(super::clinvar::names_dominant_condition) {
+                Self::DominantNotCarrier
+            } else {
+                Self::Ineligible
+            };
+        };
+        match known.listed {
+            Some((inheritance, dominant)) => {
+                Self::of_row(known.symbol, inheritance, Some(dominant), clinvar_condition)
+            }
+            None if ONE_COPY_RISK.contains(&known.symbol) => Self::OneCopyRiskReview,
+            None => Self::DominantNotCarrier,
+        }
+    }
+
+    /// Classify a saved summary row against its recorded columns and the
+    /// bundled gene tables, preferring the stricter blocking class
+    /// (`XLinkedDominant` > `DominantNotCarrier` > `OneCopyRiskReview`) so a
+    /// summary written before the `dominant` column cannot leak a dominant or
+    /// one-copy-risk gene as an unaffected carrier.
+    pub fn of_saved_row(
+        gene: &str,
+        inheritance: &str,
+        dominant: Option<&str>,
+        clinvar_condition: Option<&str>,
+    ) -> Self {
+        let row = Self::of_row(gene, inheritance, dominant, clinvar_condition);
+        let bundled = Self::of_gene(gene, clinvar_condition);
+        match (row, bundled) {
+            (Self::XLinkedDominant, _) | (_, Self::XLinkedDominant) => Self::XLinkedDominant,
+            (Self::DominantNotCarrier, _) | (_, Self::DominantNotCarrier) => {
+                Self::DominantNotCarrier
+            }
+            (Self::OneCopyRiskReview, _) | (_, Self::OneCopyRiskReview) => Self::OneCopyRiskReview,
+            _ => row,
+        }
+    }
+
+    /// Classify a possibly multi-gene field (`"PAH&ASCL1"`, `"BRCA1,NBR2"`).
+    ///
+    /// If any named gene has a dominant, X-linked dominant, or one-copy risk
+    /// classification, that blocking status wins. Only a single unambiguous
+    /// AR-only gene returns [`Self::AutosomalRecessiveCarrier`].
+    pub fn of_gene_field(field: &str, clinvar_condition: Option<&str>) -> Self {
+        let mut syms = symbols(field);
+        let Some(first) = syms.next() else {
+            return Self::Ineligible;
+        };
+        let first_elig = Self::of_gene(first, clinvar_condition);
+        let mut multi = false;
+        let mut blocker = first_elig.one_copy().map(|_| first_elig);
+        for other in syms {
+            multi = true;
+            let elig = Self::of_gene(other, clinvar_condition);
+            if blocker.is_none() && elig.one_copy().is_some() {
+                blocker = Some(elig);
+            }
+        }
+        if let Some(b) = blocker {
+            b
+        } else if multi {
+            Self::Ineligible
+        } else {
+            first_elig
+        }
+    }
+}
+
 impl OneCopy {
     /// The reason for a gene with this row of the carrier list, or `None`
     /// when the list and `ONE_COPY_RISK` give none.
     pub fn of_row(gene: &str, inheritance: &str, dominant: Option<&str>) -> Option<OneCopy> {
-        match (inheritance, dominant) {
-            ("XLD", _) | (_, Some("XLD")) => Some(OneCopy::XDominant),
-            (_, Some("AD" | "SD")) => Some(OneCopy::Dominant),
-            _ => ONE_COPY_RISK.contains(&gene).then_some(OneCopy::Risk),
-        }
+        CarrierEligibility::of_row(gene, inheritance, dominant, None).one_copy()
     }
 
     /// What follows "One changed copy of GENE".
@@ -124,12 +276,7 @@ pub fn symbols(field: &str) -> impl Iterator<Item = &str> {
 /// the assets and the lists here say. A gene of the ACMG list that the
 /// carrier list does not hold has a dominant condition only.
 pub fn one_copy(gene: &str) -> Option<OneCopy> {
-    let known = known(gene)?;
-    match known.listed {
-        Some((inheritance, dominant)) => OneCopy::of_row(known.symbol, inheritance, Some(dominant)),
-        None if ONE_COPY_RISK.contains(&known.symbol) => Some(OneCopy::Risk),
-        None => Some(OneCopy::Dominant),
-    }
+    CarrierEligibility::of_gene(gene, None).one_copy()
 }
 
 /// The condition the carrier list gives `gene`, when it has the gene.
@@ -152,19 +299,23 @@ pub fn sets_aside(gene: &str, allele: &str) -> bool {
     })
 }
 
+/// Off-list autosomal-dominant genes whose genomic spans overlap or lie near
+/// recessive carrier genes.
+pub fn dominant_off_list_genes() -> &'static [&'static str] {
+    &DOMINANT_OFF_LIST
+}
+
+/// Genes with a known one-copy risk held for clinical review.
+pub fn one_copy_risk_genes() -> &'static [&'static str] {
+    &ONE_COPY_RISK
+}
+
 /// Whether `field` names one gene, that gene is on the carrier list, and the
 /// list and `ONE_COPY_RISK` know only an autosomal recessive condition of
 /// it. A field that names several genes, or none the list has, does not say
 /// in which gene the one changed copy is.
 pub fn recessive_only(field: &str) -> bool {
-    let mut genes = symbols(field);
-    let (Some(gene), None) = (genes.next(), genes.next()) else {
-        return false;
-    };
-    known(gene)
-        .and_then(|known| known.listed)
-        .is_some_and(|(inheritance, _)| inheritance == "AR")
-        && one_copy(gene).is_none()
+    CarrierEligibility::of_gene_field(field, None).is_unaffected_ar_carrier()
 }
 
 #[cfg(test)]

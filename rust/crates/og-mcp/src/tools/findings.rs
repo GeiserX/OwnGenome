@@ -122,6 +122,9 @@ pub struct Item {
     /// The first sentence of the section's caveat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caveat_first: Option<String>,
+    /// Finding-specific caveats that apply to this result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caveats: Vec<String>,
     /// Other shown findings of the same section or gene, at most 6.
     pub related: Vec<String>,
 }
@@ -179,6 +182,10 @@ pub struct FindingsOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<BTreeMap<String, u32>>,
     pub items: Vec<Item>,
+    /// Full section-level caveats for each section represented in `items`,
+    /// listed once per section to avoid repeating shared text across rows.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub section_caveats: BTreeMap<String, Vec<String>>,
     /// Shown findings that match the filters.
     pub total: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -277,6 +284,12 @@ fn item(row: &FindingView, shown: &[FindingView]) -> Item {
             .first()
             .map(|c| first_sentence(c))
             .filter(|c| !c.is_empty()),
+        caveats: row
+            .finding_caveats
+            .iter()
+            .map(|c| c.chars().filter(|ch| !ch.is_control()).collect::<String>())
+            .filter(|c| !c.is_empty())
+            .collect(),
         related,
     }
 }
@@ -561,6 +574,7 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         withheld: ctx.withheld(),
         counts: first.then_some(counts),
         items: Vec::new(),
+        section_caveats: BTreeMap::new(),
         total: matching.len() as u32,
         next_offset: None,
         truncated: false,
@@ -575,6 +589,22 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     let mut take = page.len();
     loop {
         out.items = page[..take].iter().map(|r| item(r, &shown)).collect();
+        let mut sec_cavs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for r in &page[..take] {
+            if ctx.sensitive_closed && r.section == "clinical-filter" {
+                continue;
+            }
+            sec_cavs.entry(r.section.to_owned()).or_insert_with(|| {
+                r.caveat
+                    .iter()
+                    .filter(|c| !r.finding_caveats.contains(c))
+                    .map(|c| c.chars().filter(|ch| !ch.is_control()).collect::<String>())
+                    .filter(|c| !c.is_empty())
+                    .collect()
+            });
+        }
+        sec_cavs.retain(|_, v| !v.is_empty());
+        out.section_caveats = sec_cavs;
         let end = offset + take;
         out.next_offset = (end < matching.len()).then_some(end as u32);
         out.truncated = take < page.len();
@@ -606,6 +636,7 @@ mod tests {
                 .map(|index| (format!("Field {index}"), "🧪".repeat(512)))
                 .collect(),
             caveat: Vec::new(),
+            finding_caveats: Vec::new(),
             plan: &[],
             viewer: None,
             close_with_act: false,
