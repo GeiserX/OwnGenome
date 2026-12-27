@@ -677,7 +677,7 @@ fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
             "polyc_tracts": ["m.303-315", "m.16184-16193"],
             "annotation": {{
                 "source": "mito/TEST_chrM_annotated.tsv", "clinvar": "2026-11-01", "gnomad": "v3.1",
-                "clinvar_plp": 0, "variants": [{}, {}, {}, {}, {}]
+                "clinvar_plp": 0, "variants": [{}, {}, {}, {}, {}, {}]
             }}
         }}}}"#,
         call("14864", "MELAS_syndrome"),
@@ -686,6 +686,10 @@ fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
         call("1644", "Leigh_syndrome|not_provided"),
         call("263", "not_provided|not_specified"),
         call("3243", "not_specified|MELAS_syndrome|not_provided|Diabetes").replace(
+            r#""clinvar_significance": "not_provided""#,
+            r#""clinvar_significance": "Pathogenic""#
+        ),
+        call("8993", "not_provided|not_specified").replace(
             r#""clinvar_significance": "not_provided""#,
             r#""clinvar_significance": "Pathogenic""#
         )
@@ -698,6 +702,7 @@ fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
         "chrM:1644 T>C  AF 0.5  ClinVar no classification provided (condition: Leigh_syndrome)",
         "chrM:263 T>C  AF 0.5  ClinVar no classification provided  not in gnomAD",
         "chrM:3243 T>C  AF 0.5  ClinVar Pathogenic (no_classification_provided; MELAS_syndrome|Diabetes)",
+        "chrM:8993 T>C  AF 0.5  ClinVar Pathogenic (no_classification_provided)  not in gnomAD",
     ] {
         assert!(txt.contains(want), "{want} not in {txt}");
     }
@@ -706,7 +711,11 @@ fn mito_lists_a_no_class_clinvar_record_by_its_condition_not_as_benign() {
         page.contains("<td>no classification provided</td>"),
         "{page}"
     );
-    for cell in ["Leigh_syndrome", "MELAS_syndrome|Diabetes", "not_provided"] {
+    for cell in ["Leigh_syndrome", "MELAS_syndrome|Diabetes"] {
         assert!(page.contains(&format!("<td>{cell}</td>")), "{cell}: {page}");
+    }
+    for placeholder in ["not_provided", "not_specified"] {
+        assert!(!page.contains(placeholder), "{placeholder}: {page}");
+        assert!(!txt.contains(placeholder), "{placeholder}: {txt}");
     }
 }
