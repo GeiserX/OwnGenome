@@ -33,11 +33,12 @@ SAMPLE=your_sample
 GENOME_DIR=/path/to/your/data
 REF_FASTA=reference/GRCh38_no_alt_analysis_set.fasta   # see "The reference path on every page" in 00-reference-setup.md
 
-# Step 6's normalised ClinVar copy and its index, kept as they are now for VEP
-# (leave out this, --custom and the rm line when ClinVar is not installed)
+# The ClinVar file and its index, kept as they are now for this run
+# (leave out this, the ClinVar normalisation, --custom and the rm line when
+# ClinVar is not installed)
 CLINVAR_TMP="${GENOME_DIR}/${SAMPLE}/vep/${SAMPLE}.clinvar.tmp"
 mkdir -p "$CLINVAR_TMP"
-cp "${GENOME_DIR}"/clinvar/clinvar_pathogenic_chr.norm.vcf.gz{,.tbi} "$CLINVAR_TMP/"
+cp "${GENOME_DIR}"/clinvar/clinvar_pathogenic_chr.vcf.gz{,.tbi} "$CLINVAR_TMP/"
 
 # The PASS records only ('.' too, for a caller that writes no FILTER)
 docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
@@ -59,6 +60,14 @@ docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
   bcftools view -i 'ALT!="." && GT~"[1-9]"' \
     -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}.pass.tmp.vcf.gz \
     /genome/${SAMPLE}/vep/${SAMPLE}.norm.tmp.vcf.gz
+
+# ClinVar split and left-aligned the same way, then sorted
+docker run --rm -v ${GENOME_DIR}:/genome "${BCFTOOLS_IMAGE}" \
+  bash -o pipefail -c "cd /genome/${SAMPLE}/vep
+    bcftools view -T ${SAMPLE}.ref_contigs.tmp.tsv -Ou ${SAMPLE}.clinvar.tmp/clinvar_pathogenic_chr.vcf.gz \
+      | bcftools norm -m -any -c w -f /genome/${REF_FASTA} -Ou - \
+      | bcftools sort -Oz -o ${SAMPLE}.clinvar.tmp/clinvar_pathogenic_chr.norm.vcf.gz - &&
+    bcftools index -f -t ${SAMPLE}.clinvar.tmp/clinvar_pathogenic_chr.norm.vcf.gz"
 
 docker run --rm \
   --cpus 8 --memory 16g \
@@ -86,7 +95,7 @@ rm -r "$CLINVAR_TMP"
 (exit "$VEP_STATUS")   # the example ends with VEP's own exit status
 ```
 
-The `--custom` line is added when `clinvar/clinvar_pathogenic_chr.vcf.gz` is installed (`setup.sh`): it is the ClinVar file step 6 screens against, and VEP copies its `CLNSIG`, `CLNREVSTAT` and `CLNDN` for each exact match into the CSQ fields `ClinVar_CLNSIG`, `ClinVar_CLNREVSTAT` and `ClinVar_CLNDN`. Step 23's ClinVar tier reads `ClinVar_CLNSIG` before VEP's own `CLIN_SIG`, which comes from the cache release, so a ClinVar refresh reaches the tier after this step runs again. Because these fields are ClinVar's own classification, a match between them and step 6 is not independent evidence. `type=exact` matches an allele only as both files write it, and the sample is split and left-aligned before VEP (below), so VEP reads ClinVar split and left-aligned too: step 6's copy `clinvar/clinvar_pathogenic_chr.norm.vcf.gz` when it is newer than the file and than the reference's `.fai` (step 6 builds it on the reference's contigs), else a temporary copy step 13 makes with step 6's commands (`bcftools norm -m -any -f` on the reference's contigs), sorts and removes after. Without the normalised copy, an indel ClinVar writes right-shifted in a repeat would get no `ClinVar_CLNSIG`. The sort matters because left-alignment can move a record behind one already written, and `bcftools index` refuses an unsorted file. The Nextflow pipeline adds the same `--custom` file when `--clinvar` is set, normalised once by the process `VEP_CLINVAR_NORM`.
+The `--custom` line is added when `clinvar/clinvar_pathogenic_chr.vcf.gz` is installed (`setup.sh`): it is the ClinVar file step 6 screens against, and VEP copies its `CLNSIG`, `CLNREVSTAT` and `CLNDN` for each exact match into the CSQ fields `ClinVar_CLNSIG`, `ClinVar_CLNREVSTAT` and `ClinVar_CLNDN`. Step 23's ClinVar tier reads `ClinVar_CLNSIG` before VEP's own `CLIN_SIG`, which comes from the cache release, so a ClinVar refresh reaches the tier after this step runs again. Because these fields are ClinVar's own classification, a match between them and step 6 is not independent evidence. `type=exact` matches an allele only as both files write it, and the sample is split and left-aligned before VEP (below), so VEP reads ClinVar split and left-aligned too. Step 13 makes this copy on every run with step 6's commands (`bcftools norm -m -any -f` on the reference's contigs), sorts it and removes it after. It does not read the copy step 6 keeps, whose date does not say which release it was made from. Without the normalised copy, an indel ClinVar writes right-shifted in a repeat would get no `ClinVar_CLNSIG`. The sort matters because left-alignment can move a record behind one already written, and `bcftools index` refuses an unsorted file. The Nextflow pipeline adds the same `--custom` file when `--clinvar` is set, normalised once by the process `VEP_CLINVAR_NORM`.
 
 The step reads the ClinVar VCF and its index through its own hard links (copies, when the folders are on different disks) in `vep/${SAMPLE}.clinvar.tmp/`. It takes them before the first tool starts, checks that both are of one release, and removes them at the end. A `setup.sh --refresh clinvar` during the run therefore never gives VEP a new VCF with an old index: the run ends on the release it started with, and the next run uses the new one. When a refresh is going on as the step starts, the step stops and says so.
 

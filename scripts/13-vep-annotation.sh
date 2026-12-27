@@ -34,8 +34,8 @@
 # refresh of that file, not the ClinVar of the cache release (CLIN_SIG).
 # --custom type=exact matches an allele only as both files write it, and the
 # sample is left-aligned above, so VEP reads ClinVar split and left-aligned
-# too: step 06's copy (clinvar_pathogenic_chr.norm.vcf.gz) when it is newer
-# than the file, else a copy normalised here the same way, removed after.
+# too: a copy this step normalises from the file on every run, and removes
+# after. It does not read step 06's copy: that one is step 06's to check.
 # While a ClinVar refresh is incomplete (clinvar/.refresh-incomplete), the
 # step stops when that file or its index is there, and runs on the cache
 # alone, with a warning, when neither is.
@@ -164,18 +164,13 @@ still_pinned() {
 # the marker. So the marker is looked at after the links are made, and the files
 # are compared after that: no marker and no change means one release. A refresh
 # that ended in between gives a changed file, and the pair is taken again.
-CLINVAR_NORM="${CLINVAR%.vcf.gz}.norm.vcf.gz"
-USE_NORM=false
 if $USE_CLINVAR; then
   mkdir -p "$PINNED"
   pinned=false
   for _ in 1 2 3; do
     taken=true
     pin_pair "$CLINVAR" || taken=false
-    USE_NORM=false
-    if [ -f "$CLINVAR_NORM" ] && pin_pair "$CLINVAR_NORM"; then USE_NORM=true; fi
     require_clinvar_ready "$GENOME_DIR" || exit 1
-    if $USE_NORM && ! still_pinned "$CLINVAR_NORM"; then USE_NORM=false; fi
     if $taken && still_pinned "$CLINVAR"; then pinned=true; break; fi
   done
   if ! $pinned; then
@@ -184,7 +179,6 @@ if $USE_CLINVAR; then
   fi
   CLINVAR_LIVE=$CLINVAR
   CLINVAR="${PINNED}/${CLINVAR_LIVE##*/}"
-  CLINVAR_NORM="${PINNED}/${CLINVAR_NORM##*/}"
 fi
 # Steps 23, 30 and 31 read this step's output and trust its PGP_ keys.
 own_names_copy "$VCF" "$OUTPUT_DIR"
@@ -229,27 +223,18 @@ run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$NORM_VCF")"
 rm -f "$NORM_VCF"
 # ClinVar for --custom, split and left-aligned as the sample is (see the
-# header): step 06's copy when it is current, else a copy of its own, made
-# with step 06's commands on the reference's contigs. Current means newer
-# than ClinVar and than the reference's .fai: step 06 builds its copy on the
-# reference's contigs, so a reference that gained contigs needs a new copy.
-# The own copy is sorted after norm: left-alignment can move a record behind
+# header), on the reference's contigs. It is made on every run: a copy kept from
+# an earlier run can be another release's, and this one takes seconds beside
+# VEP's hours. It is sorted after norm: left-alignment can move a record behind
 # one bcftools norm has already written, and bcftools index refuses that.
 if $USE_CLINVAR; then
-  if $USE_NORM && [ "$CLINVAR_NORM" -nt "$CLINVAR" ] \
-    && [ "$CLINVAR_NORM" -nt "${REF_FASTA}.fai" ]; then
-    VEP_CLINVAR=$CLINVAR_NORM
-    echo "ClinVar for VEP: ${CLINVAR_LIVE%.vcf.gz}.norm.vcf.gz (step 06's normalised copy)"
-  else
-    VEP_CLINVAR=$CLINVAR_TMP
-    echo "ClinVar for VEP: ${CLINVAR_LIVE}, split and left-aligned into a temporary copy"
-    run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-      bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$REF_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
-        | bcftools norm -m -any -c w -f '${REF_FASTA_C}' -Ou - \
-        | bcftools sort -Oz -o '$(cpath "$CLINVAR_TMP")' -
-      bcftools index -f -t '$(cpath "$CLINVAR_TMP")'"
-  fi
-  CUSTOM=(--custom "file=$(cpath "$VEP_CLINVAR"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN")
+  echo "ClinVar for VEP: ${CLINVAR_LIVE}, split and left-aligned into a temporary copy"
+  run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+    bash -o pipefail -c "set -e; bcftools view -T '$(cpath "$REF_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
+      | bcftools norm -m -any -c w -f '${REF_FASTA_C}' -Ou - \
+      | bcftools sort -Oz -o '$(cpath "$CLINVAR_TMP")' -
+    bcftools index -f -t '$(cpath "$CLINVAR_TMP")'"
+  CUSTOM=(--custom "file=$(cpath "$CLINVAR_TMP"),short_name=ClinVar,format=vcf,type=exact,coords=0,fields=CLNSIG%CLNREVSTAT%CLNDN")
 fi
 # Each VEP fork holds its own copy of the cache index: 2 GB per thread, 8 GB at least.
 VEP_MEM=$(( THREADS * 2 > 8 ? THREADS * 2 : 8 ))
