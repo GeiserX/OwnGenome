@@ -137,3 +137,34 @@ fn an_empty_sample_folder_is_still_collected() {
     assert!(body.contains("\"state\": \"missing\""), "{body}");
     assert!(!body.contains("\"state\": \"ok\""), "{body}");
 }
+
+/// `--declared-sex` takes the words `og qc sample` takes. Another word is a
+/// bad command line: exit 2, and `--out` keeps the good summary.
+#[test]
+fn a_declared_sex_that_is_no_sex_is_refused() {
+    let d = Dir::new("sex");
+    fs::create_dir_all(d.path("S")).unwrap();
+    let out = d.path("summary.json");
+    for word in ["mal", "Male", "unknown"] {
+        fs::write(&out, GOOD).unwrap();
+        let (code, err) = run(&d.path("S"), &["--out", &out, "--declared-sex", word]);
+        assert_eq!(code, 2, "{word}: {err}");
+        assert!(err.contains("--declared-sex"), "{word}: {err}");
+        assert_eq!(fs::read_to_string(&out).unwrap(), GOOD, "{word}");
+    }
+}
+
+/// The two sexes pass, and so does the empty word that the pipeline's report
+/// gives for a sample without one.
+#[test]
+fn a_declared_sex_or_an_empty_one_passes() {
+    let d = Dir::new("sex-ok");
+    fs::create_dir_all(d.path("S")).unwrap();
+    let out = d.path("summary.json");
+    for word in ["male", "female", ""] {
+        fs::write(&out, GOOD).unwrap();
+        let (code, err) = run(&d.path("S"), &["--out", &out, "--declared-sex", word]);
+        assert_eq!(code, 0, "{word}: {err}");
+        assert_ne!(fs::read_to_string(&out).unwrap(), GOOD, "{word}");
+    }
+}
