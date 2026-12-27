@@ -13,6 +13,9 @@
     if (host === "dantelabs.com" || host.endsWith(".dantelabs.com")) {
       return { partner: "dante-labs", kind: "affiliate" };
     }
+    if (host === "click.linksynergy.com" && url.searchParams.get("mid") === "53717") {
+      return { partner: "familytreedna", kind: "affiliate" };
+    }
     if (host === "partner.pcloud.com" || host === "pcloud.com") {
       return { partner: "pcloud", kind: "affiliate" };
     }

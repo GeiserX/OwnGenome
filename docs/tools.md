@@ -7,6 +7,7 @@ Tools and discounts that pair well with OwnGenome — from getting 30X whole-gen
 | Tool | How it helps | Discount / code |
 |---|---|---|
 | [Dante Labs](https://dantelabs.com?via=owngenome) | 30X whole-genome sequencing (WGS) kits delivered as FASTQ, BAM, and VCF (see the [vendor guide](vendor-guide.md)) | **10% off** with code `OWNGENOME` or `SERGIO` |
+| [FamilyTreeDNA](https://click.linksynergy.com/deeplink?id=a4Fs7tNNShk&mid=53717&murl=https%3A%2F%2Fwww.familytreedna.com%2F) | Big Y-700 Y-DNA, mtFull Sequence and Family Finder kits (see the [vendor guide](vendor-guide.md) and [chip data guide](chip-data-guide.md)) | — |
 | [pCloud](https://partner.pcloud.com/r/159820) | Off-site storage for an encrypted copy of your raw FASTQ/BAM files before vendor download windows expire (encrypt locally first) | — |
 
 ## Hosting and companion projects

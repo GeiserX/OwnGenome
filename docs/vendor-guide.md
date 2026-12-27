@@ -17,7 +17,7 @@ Compare whole-genome sequencing providers by shipping region, sequencing platfor
 | TellmeGen (30x WGS) | EU / Spain | Illumina | FASTQ + BAM + VCF | GRCh38 | Path A or Path C | $450-650 | 4-6 wk |
 | 24Genetics (30x WGS) | EU / Spain | Illumina | FASTQ + VCF (CRAM / BAM on request) | GRCh38 | Path A or Path C | $450-700 | 4-8 wk |
 | YSEQ (WGS400 / 30x) | EU / Spain, Global | Illumina / MGI-DNBSEQ | FASTQ + BAM + VCF | GRCh38 | Path A (Path B if no-ALT BAM; Path C for VCF) | $399-599 | 6-10 wk |
-| FamilyTreeDNA (Big Y-700 / Y-DNA) | Global | Illumina | BAM + VCF (Y-chromosome; not 30x autosomal WGS) | GRCh38 | Targeted Y-DNA BAM; [chip data guide](chip-data-guide.md) for Family Finder | $449 | 6-10 wk |
+| [FamilyTreeDNA (Big Y-700 / Y-DNA)](https://click.linksynergy.com/deeplink?id=a4Fs7tNNShk&mid=53717&murl=https%3A%2F%2Fwww.familytreedna.com%2F) | Global | Illumina | BAM + VCF (Y-chromosome; not 30x autosomal WGS) | GRCh38 | Targeted Y-DNA BAM; [chip data guide](chip-data-guide.md) for Family Finder | $449 | 6-10 wk |
 | MyHeritage (DNA 360° 30x WGS) | EU / Spain, Global | Illumina | CRAM + CSV/TXT (30x kit; standard kits are ~2x) | GRCh38 | Decode CRAM then Path A (realign) | $299-499 | 4-8 wk |
 | Novogene / BGI Direct | EU / Spain, Global | MGI-DNBSEQ / Illumina | FASTQ | GRCh38 | Path A | $200-400 | 3-6 wk |
 | Illumina DRAGEN (clinical) | Global | Illumina | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 | 2-6 wk |
