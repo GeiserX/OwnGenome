@@ -1762,9 +1762,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 }
                 // An allele not spanned by reads was sized against the
                 // fragment: on such a catalog its estimate is capped there.
+                // Low confidence in its in-repeat reads does not lift that.
                 if limited.contains(&rep)
                     && clinical_status != Some("action")
-                    && clinical_sizing
+                    && sized_against(None)
                         .iter()
                         .any(|z| matches!(z, Sizing::InRepeat | Sizing::FlankingOnly))
                 {
