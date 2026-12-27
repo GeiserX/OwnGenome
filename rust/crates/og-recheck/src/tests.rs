@@ -1209,6 +1209,42 @@ fn a_gene_table_another_release_ships_makes_its_steps_rerun_ready() {
     assert_eq!(c.errors(), 2);
 }
 
+/// Every run writes the digest of the carrier list, also one whose couple
+/// screen waited for the partner's files. A couple table from before that run
+/// can be of an older list, so the check must not call the list current.
+#[test]
+fn a_couple_table_older_than_a_run_without_the_screen_is_not_called_current() {
+    let waiting = "skipped (waiting: S2 has no ClinVar hits)";
+    for (name, step, after_run, want) in [
+        ("old", waiting, Some(false), Class::Unknown),
+        ("made-after", waiting, Some(true), Class::NoNewerRelease),
+        ("no-couple", waiting, None, Class::NoNewerRelease),
+        ("screened", "ok", Some(false), Class::NoNewerRelease),
+    ] {
+        let g = genome(&format!("couple-{name}"), Opt::default());
+        g.add_steps(&[("06", "ok"), ("24", "ok"), ("39", step)]);
+        if let Some(after) = after_run {
+            let run = fs::metadata(g.status()).unwrap().modified().unwrap();
+            let by = std::time::Duration::from_secs(60);
+            fs::create_dir_all(g.sample().join("couple")).unwrap();
+            fs::File::create(g.sample().join("couple/S1_couple_carrier.tsv"))
+                .unwrap()
+                .set_modified(if after { run + by } else { run - by })
+                .unwrap();
+        }
+        let c = run_check(&g, &answers(&[]), &this_pins(), Some("3.66.0"));
+        let item = by_item(&c)["carrier_genes_table"];
+        assert_eq!(item.class, want, "{name}");
+        assert_eq!(
+            item.action.contains("39-couple.sh"),
+            want == Class::Unknown,
+            "{name}: {}",
+            item.action
+        );
+        assert_eq!(c.rerun_ready_steps, Vec::<String>::new(), "{name}");
+    }
+}
+
 /// Steps 50 to 53 read pins of versions.env that change what they find: a
 /// bump of each must mark its step and the report, and nothing else.
 const OPT_IN_PINS: &[(&str, &str)] = &[

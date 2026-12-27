@@ -49,7 +49,7 @@ Each item gets one class:
 | `in-pipeline-release` | A pipeline release pins a newer version | Update the pipeline to that release, run `setup.sh`, then rerun |
 | `upstream-only` | Upstream has a newer release that no pipeline release pins | Nothing yet for a pinned item; for a PGS score, download it again ([step 25](25-prs.md)) |
 | `no-newer-release` | The lookup answered and nothing is newer. For ClinVar, NCBI's date may be up to 2 days later than the file's own: the line then says so, since it is most likely the same release | Nothing |
-| `unknown` | A pin with no upstream lookup, or a shipped gene table, that the run's manifest does not name (a run of an older version): nothing was compared | Nothing; the next run records it. It does not make the command exit 1 |
+| `unknown` | A pin with no upstream lookup, or a shipped gene table, that the run's manifest does not name (a run of an older version): nothing was compared. For the carrier list also: the last run did not run step 39, and the sample's couple table is from before that run, so it can be of an older list | Nothing; the next run records it. For the couple table, run `scripts/39-couple.sh` for the family. It does not make the command exit 1 |
 | `error` | The lookup failed | Check again later. A failed lookup is never read as "up to date", and the command exits 1 |
 
 A newer file or pin installed here stays `rerun-ready` when its lookup fails, because that comparison needs no network. The item then keeps its `error` too, and the command still exits 1.

@@ -79,6 +79,8 @@ pub const OPT_IN_SETUP: &[(&str, Option<&str>)] = &[
 /// (steps 09 and 09b). Every manifest has them, also of a run that read
 /// ExpansionHunter's own 31 loci or a catalog of the user's.
 pub const STRCHIVE_PINS: &str = "STRCHIVE_";
+/// The manifest key of the carrier list, which the couple screen reads.
+const CARRIER_TABLE: &str = "carrier_genes_table";
 /// The gene tables that ship with the checkout and change with a release of
 /// it: (manifest key, label, file).
 pub const SHIPPED_TABLES: &[(&str, &str, &str)] = &[
@@ -88,7 +90,7 @@ pub const SHIPPED_TABLES: &[(&str, &str, &str)] = &[
         "assets/acmg_sf.tsv",
     ),
     (
-        "carrier_genes_table",
+        CARRIER_TABLE,
         "Carrier gene list from ACMG and Orphanet (shipped)",
         "assets/carrier_genes.tsv",
     ),
@@ -519,6 +521,11 @@ pub fn action(item: &Item, sample: &str) -> String {
             "no pipeline release pins it yet; nothing to do until one does".into()
         }
         Class::Error => "the lookup failed; check again later".into(),
+        Class::Unknown if item.item == CARRIER_TABLE && item.ran_with.is_some() => {
+            "the couple screen (step 39) did not run in the last run, so its table here is from an \
+             earlier one and can be of an older list: run ./scripts/39-couple.sh for the family"
+                .into()
+        }
         Class::Unknown => {
             "the run's manifest does not name it (a run of an older version): nothing to \
                            compare; the next run records it"
@@ -592,6 +599,19 @@ pub fn shipped_tables(root: &Path) -> IndexMap<String, String> {
         .iter()
         .filter_map(|(key, _, file)| Some(((*key).to_owned(), sha256_hex(&root.join(file)).ok()?)))
         .collect()
+}
+
+/// The sample's couple table is from before its last run. The manifest names
+/// the carrier list of that run, not the one this table was made with.
+fn older_couple_table(sample: &str, sample_dir: &Path) -> bool {
+    let time = |p: String| {
+        std::fs::metadata(sample_dir.join(p))
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    time(format!("couple/{sample}_couple_carrier.tsv"))
+        .zip(time("logs/run_status.tsv".into()))
+        .is_some_and(|(table, run)| table < run)
 }
 
 /// Step 09 of this run read a STRchive catalog: the copy it leaves beside
@@ -817,6 +837,12 @@ pub fn check(
             }
             (None, _) => Class::Unknown,
             (Some(r), Some(i)) if r != i => Class::RerunReady,
+            _ if *key == CARRIER_TABLE
+                && skipped.contains("39")
+                && older_couple_table(sample, &sample_dir) =>
+            {
+                Class::Unknown
+            }
             _ => Class::NoNewerRelease,
         };
         items.push(finish(item, None, false));
