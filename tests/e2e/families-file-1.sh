@@ -135,7 +135,7 @@ check_eq "the same family with one person more: exit" "$?" 0
 check "it writes its folder again too" test -e "${MORE}/family/de_novo.tsv"
 # Two runs at the same time: the other family's files arrive while this run calls its samples
 members "${CASE_TMP}/before.tsv" child_a stub_bam
-printf "process { withName: 'DEEPVARIANT' { beforeScript = 'mkdir -p %s/family && cp %s/before.tsv %s/family/members.tsv' } }\n" \
+printf "process { withName: 'DEEPVARIANT' { beforeScript = \"mkdir -p '%s/family' && cp '%s/before.tsv' '%s/family/members.tsv'\" } }\n" \
   "$LATE" "$CASE_TMP" "$LATE" > "${CASE_TMP}/late.config"
 stub_in "$REPO" late "$COUPLE" "$LATE" -c "${CASE_TMP}/late.config"; RC=$?
 stops late "$LATE" 'child_a, not in --pedigree, which names stub_fastq'
