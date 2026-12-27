@@ -86,7 +86,7 @@ Annotations are hints for the client. The guarantees come from the code: no writ
 
 - **`sample`.** Optional when exactly one sample is configured. With several and none given, the tool returns `no_sample_selected` with the list of aliases. It never picks one.
 - **Paging.** `limit` defaults to 10 and is capped at 50. `offset` defaults to 0. The answer gives `next_offset` while more rows match.
-- **Size.** The whole encoded answer is at most 64 KiB, counting the structured object and its text copy. If a page would go over, the server returns fewer items, sets `truncated: true` and gives the `next_offset` of the first item left out.
+- **Size.** The whole encoded answer is at most 64 KiB, counting the structured object and its text copy. If a page would go over, the server leaves out whole findings from its end, sets `truncated: true`, gives their number in `left_out` and the `next_offset` of the first one. It never cuts a caveat, and never sends a finding without its caveats. A finding that is over the limit by itself is named in `too_large`, and `next_offset` goes on after it.
 - **Coverage.** Only `counts` is limited to the first page. Every page includes the `not_run` and `not_assessed` lists and the run's known scope.
 - **Provenance.** Every findings answer gives `basis.generated_utc`, `basis.clinvar_release`, `basis.og_version` (from the report or its pipeline manifest, otherwise `unknown`) and `basis.server_version` (from this server).
 - **`notice`.** On every answer at the `findings` or `lookup` level, always the same text: "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted."
@@ -193,6 +193,7 @@ Output:
 - Asking for a closed level or a closed gene gives an empty list with the same `closed` field. The answer is the same whether or not such a finding exists.
 - `evidence` holds at most 8 rows. `related` holds at most 6 ids of shown findings of the same section or gene, taken from the shown rows only.
 - Each item carries its finding-specific caveats in `caveats` alongside the first-sentence summary in `caveat_first`. Top-level `section_caveats` carries each shown section's full section-level caveats (deduplicated per section, omitting `clinical-filter` when `sensitive` is closed).
+- The rule that closes a finding reads the finding's own caveats too. A finding whose caveat names a closed gene is closed, also when nothing else in it names the gene.
 - The answer never holds a card row (`card-*`): those are built from a card's own totals, which count closed rows too.
 - A ClinVar hit in a gene that a shown clinical-card or carrier-list row reports is not listed twice. That check runs on the shown rows, so a closed row never removes a shown one.
 - `assessment.status` considers run-specific gaps, partial scope, failed, stale or unreadable sections and the requested gene. The five fixed pipeline limitations stay visible even when the run is `assessed`.

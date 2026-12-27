@@ -194,6 +194,14 @@ pub struct FindingsOutput {
     /// size limit.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// How many findings of this page are not in `items`, because the answer
+    /// would go over its size limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u32>,
+    /// The id of a finding that goes over the size limit by itself. The next
+    /// page starts after it. It is on the live site and in the report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub too_large: Option<String>,
     pub assessment: Assessment,
 }
 
@@ -456,6 +464,75 @@ fn assessment(value: &Value, ctx: &Ctx, gene: Option<&str>, rsid: Option<&str>) 
     }
 }
 
+/// The number of shown findings at each open level.
+fn level_counts(shown: &[FindingView], closed: &[String]) -> BTreeMap<String, u32> {
+    let mut counts: BTreeMap<String, u32> = Level::ALL
+        .into_iter()
+        .filter(|l| !closed.iter().any(|c| c == l.name()))
+        .map(|l| (l.name().to_owned(), 0))
+        .collect();
+    for r in shown {
+        if let Some(n) = counts.get_mut(r.level) {
+            *n += 1;
+        }
+    }
+    counts
+}
+
+/// Put the findings of one page into `out`. An answer over the size limit
+/// loses whole findings from the end of the page and says how many. A finding
+/// is never sent without one of its caveats, so one that is too large by
+/// itself is named and passed over.
+fn fill_page(
+    out: &mut FindingsOutput,
+    matching: &[&FindingView],
+    shown: &[FindingView],
+    offset: usize,
+    limit: usize,
+    sensitive_closed: bool,
+) {
+    let page: Vec<&FindingView> = matching.iter().skip(offset).take(limit).copied().collect();
+    for take in (0..=page.len()).rev() {
+        let sent = &page[..take];
+        out.items = sent.iter().map(|r| item(r, shown)).collect();
+        out.section_caveats = section_caveats(sent, sensitive_closed);
+        out.truncated = take < page.len();
+        out.left_out = out.truncated.then_some((page.len() - take) as u32);
+        let mut end = offset + take;
+        if take == 0
+            && let Some(first) = page.first()
+        {
+            out.too_large = Some(clean(&first.id));
+            end += 1;
+        }
+        out.next_offset = (end < matching.len()).then_some(end as u32);
+        if encoded_size(out) <= RESPONSE_CAP {
+            break;
+        }
+    }
+}
+
+/// The caveats of each section with a finding in `sent`, without the ones
+/// that are a finding's own.
+fn section_caveats(sent: &[&FindingView], sensitive_closed: bool) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for r in sent {
+        if sensitive_closed && r.section == "clinical-filter" {
+            continue;
+        }
+        out.entry(r.section.to_owned()).or_insert_with(|| {
+            r.caveat
+                .iter()
+                .filter(|c| !r.finding_caveats.contains(c))
+                .map(|c| c.chars().filter(|ch| !ch.is_control()).collect::<String>())
+                .filter(|c| !c.is_empty())
+                .collect()
+        });
+    }
+    out.retain(|_, v| !v.is_empty());
+    out
+}
+
 pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError> {
     if let Some(g) = &input.gene {
         let ok = !g.is_empty()
@@ -538,23 +615,18 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     .map_err(unreadable)?;
     shown.retain(|row| visible(row, &ctx));
     let closed = ctx.closed();
-    let mut counts: BTreeMap<String, u32> = Level::ALL
-        .into_iter()
-        .filter(|l| !closed.iter().any(|c| c == l.name()))
-        .map(|l| (l.name().to_owned(), 0))
-        .collect();
-    for r in &shown {
-        if let Some(n) = counts.get_mut(r.level) {
-            *n += 1;
-        }
-    }
+    let counts = level_counts(&shown, &closed);
     // The planted mistake of the red control: a closed result is counted.
     #[cfg(feature = "planted-count-closed")]
-    if !hidden.is_empty()
-        && let Some(n) = counts.values_mut().next()
-    {
-        *n += 1;
-    }
+    let counts = {
+        let mut counts = counts;
+        if !hidden.is_empty()
+            && let Some(n) = counts.values_mut().next()
+        {
+            *n += 1;
+        }
+        counts
+    };
     let matching: Vec<&FindingView> = shown
         .iter()
         .filter(|r| input.level.is_none_or(|l| l.name() == r.level))
@@ -578,41 +650,18 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         total: matching.len() as u32,
         next_offset: None,
         truncated: false,
+        left_out: None,
+        too_large: None,
         assessment: assessment(&value, &ctx, input.gene.as_deref(), input.rsid.as_deref()),
     };
-    let page: Vec<&FindingView> = matching
-        .iter()
-        .skip(offset)
-        .take(limit as usize)
-        .copied()
-        .collect();
-    let mut take = page.len();
-    loop {
-        out.items = page[..take].iter().map(|r| item(r, &shown)).collect();
-        let mut sec_cavs: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for r in &page[..take] {
-            if ctx.sensitive_closed && r.section == "clinical-filter" {
-                continue;
-            }
-            sec_cavs.entry(r.section.to_owned()).or_insert_with(|| {
-                r.caveat
-                    .iter()
-                    .filter(|c| !r.finding_caveats.contains(c))
-                    .map(|c| c.chars().filter(|ch| !ch.is_control()).collect::<String>())
-                    .filter(|c| !c.is_empty())
-                    .collect()
-            });
-        }
-        sec_cavs.retain(|_, v| !v.is_empty());
-        out.section_caveats = sec_cavs;
-        let end = offset + take;
-        out.next_offset = (end < matching.len()).then_some(end as u32);
-        out.truncated = take < page.len();
-        if take <= 1 || encoded_size(&out) <= RESPONSE_CAP {
-            break;
-        }
-        take -= 1;
-    }
+    fill_page(
+        &mut out,
+        &matching,
+        &shown,
+        offset,
+        limit as usize,
+        ctx.sensitive_closed,
+    );
     Ok(out)
 }
 
@@ -648,6 +697,158 @@ mod tests {
         assert!(!kept.is_empty());
         assert_eq!(kept.len() + omitted, row.evidence.len());
         assert!(encoded_size(&result) <= RESPONSE_CAP);
+    }
+
+    use crate::policy::tests::{lists, row};
+    use crate::policy::{Ctx, Sf, visible};
+
+    fn answer(rows: &[FindingView], ctx: &Ctx, offset: usize, limit: usize) -> FindingsOutput {
+        let shown: Vec<FindingView> = rows.iter().filter(|r| visible(r, ctx)).cloned().collect();
+        let matching: Vec<&FindingView> = shown.iter().collect();
+        let closed = ctx.closed();
+        let mut out = FindingsOutput {
+            sample: "me".to_owned(),
+            basis: Basis {
+                generated_utc: None,
+                clinvar_release: None,
+                og_version: "unknown".to_owned(),
+                server_version: "unknown".to_owned(),
+            },
+            notice: NOTICE.to_owned(),
+            counts: Some(level_counts(&shown, &closed)),
+            closed,
+            withheld: ctx.withheld(),
+            items: Vec::new(),
+            section_caveats: BTreeMap::new(),
+            total: matching.len() as u32,
+            next_offset: None,
+            truncated: false,
+            left_out: None,
+            too_large: None,
+            assessment: assessment(
+                &pycompat::json::loads(r#"{"sections": {}}"#).unwrap(),
+                ctx,
+                None,
+                None,
+            ),
+        };
+        fill_page(
+            &mut out,
+            &matching,
+            &shown,
+            offset,
+            limit,
+            ctx.sensitive_closed,
+        );
+        out
+    }
+
+    /// Two genomes that differ only in a closed result whose gene stands in
+    /// one of its caveats and nowhere else. The answers are the same as with
+    /// no such result.
+    #[test]
+    fn a_closed_gene_named_only_in_a_caveat_leaves_no_trace() {
+        let genome = |named: Option<&str>| {
+            let mut rows = vec![
+                row("cv-1", "review", Some("CFTR"), "Pathogenic change in CFTR"),
+                row("cv-3", "review", Some("GJB2"), "Pathogenic change in GJB2"),
+            ];
+            if let Some(gene) = named {
+                let mut r = row("cv-2", "review", None, "A change to look at");
+                r.finding_caveats = vec![format!("The reads may come from {gene} cDNA.")];
+                rows.insert(1, r);
+            }
+            for r in &mut rows {
+                r.caveat = [
+                    vec!["The section reads CFTR, BRCA1 and APOE.".to_owned()],
+                    r.finding_caveats.clone(),
+                ]
+                .concat();
+            }
+            rows
+        };
+        let said = |named, offset| {
+            let rows = genome(named);
+            let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
+            serde_json::to_string(&answer(&rows, &ctx, offset, 1)).unwrap()
+        };
+        for offset in 0..3 {
+            let none = said(None, offset);
+            for gene in ["BRCA1", "APOE"] {
+                assert_eq!(said(Some(gene), offset), none, "{gene} at {offset}");
+            }
+        }
+        // An open gene in a caveat hides nothing, and neither does a closed
+        // one in the text that the whole section has.
+        let rows = genome(Some("GJB2"));
+        let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
+        assert_eq!(answer(&rows, &ctx, 0, 50).items.len(), 3);
+        for text in [
+            og_caveat::CONSTRUCT_CAVEAT,
+            og_caveat::CONSTRUCT_FLAGGED_CAVEAT,
+        ] {
+            let mut r = row("cv-4", "review", Some("CFTR"), "Pathogenic change in CFTR");
+            r.finding_caveats = vec![text.to_owned()];
+            assert!(visible(&r, &ctx), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_answer_over_its_size_leaves_out_whole_findings_and_no_caveat() {
+        let caveats = |i: usize, size: usize| {
+            vec![
+                format!("First caveat of finding {i}."),
+                format!("{} end of finding {i}.", "word ".repeat(size / 5)),
+            ]
+        };
+        let mut rows: Vec<FindingView> = (0..20)
+            .map(|i| {
+                let mut r = row(&format!("cv-{i}"), "review", Some("CFTR"), "A change");
+                // The 8th is over the limit by itself.
+                r.finding_caveats = caveats(i, if i == 7 { RESPONSE_CAP } else { 6_000 });
+                r
+            })
+            .collect();
+        for r in &mut rows {
+            r.caveat = r.finding_caveats.clone();
+        }
+        let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
+        let (mut offset, mut sent, mut too_large, mut pages) = (0, Vec::new(), Vec::new(), 0);
+        loop {
+            let out = answer(&rows, &ctx, offset, 10);
+            assert!(encoded_size(&out) <= RESPONSE_CAP);
+            for item in &out.items {
+                let row = rows.iter().find(|r| r.id == item.id).unwrap();
+                assert_eq!(item.caveats, row.finding_caveats, "{}", item.id);
+            }
+            let asked = 10.min(rows.len() - offset);
+            let left = out.left_out.unwrap_or(0) as usize;
+            assert_eq!(out.items.len() + left, asked, "at {offset}");
+            assert_eq!(out.truncated, left > 0);
+            sent.extend(out.items.iter().map(|i| i.id.clone()));
+            too_large.extend(out.too_large.clone());
+            pages += 1;
+            assert!(pages <= rows.len(), "the pages do not end");
+            match out.next_offset {
+                Some(next) => {
+                    assert!(next as usize > offset);
+                    offset = next as usize;
+                }
+                None => break,
+            }
+        }
+        assert_eq!(too_large, ["cv-7"]);
+        let expected: Vec<String> = rows
+            .iter()
+            .map(|r| r.id.clone())
+            .filter(|id| id != "cv-7")
+            .collect();
+        assert_eq!(sent, expected);
+        // A page that fits says nothing of this.
+        let fits = serde_json::to_value(answer(&rows, &ctx, 0, 2)).unwrap();
+        for key in ["truncated", "left_out", "too_large"] {
+            assert!(fits.get(key).is_none(), "{key}");
+        }
     }
 
     #[test]
