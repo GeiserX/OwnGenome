@@ -355,6 +355,16 @@ pub fn put_construct(d: &Sample) {
     d.put(ALWAYS_REPORT, "chrom\tpos\tref\talt\tgene\thgvs\tclinvar_id\tcall\tdetail\nchr1\t215891198\tT\tC\tUSH2A\tNM_206933.4:c.7595-2144A>G\t30722\tref\tGQ 50 (gVCF block)\nchr7\t117639961\tC\tT\tCFTR\tNM_000492.4:c.3718-2477C>T\t7166\thet\tGQ 40, DP 30\nchrX\t101399747\tC\tT\tGLA\tNM_000169.3:c.640-801G>A\t10768\tno call\tno record in the VCF or the gVCF covers the site\n");
 }
 
+/// A hit that the read check flagged at a construct site in LDLR, a gene that
+/// is closed with secondary findings off, and a plain hit in GENEA.
+pub fn put_closed_construct(d: &Sample) {
+    d.put(CLINVAR, format!(
+        "{VCF}chr19\t11100000\t1\tG\tA\t50\tPASS\tGENEINFO=LDLR:3949;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP\t0/1:50:30\n\
+        chr1\t10\t2\tC\tT\t50\tPASS\tGENEINFO=GENEA:11;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter\tGT:GQ:DP\t0/1:60:35\n"
+    ));
+    d.put("clinvar/S_clinvar_cdna_check.tsv", "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\nchr19\t11100000\tG\tA\t9\t9\t6\t0\tflagged\tcheck the reads\tLDLR test site\nchr1\t10\tC\tT\t9\t0\t6\t0\tclear\t\t\n");
+}
+
 pub const SMN: &str = "paralogs/S_smn_copy_number.tsv";
 pub const HBA: &str = "paralogs/S_hba_copy_number.tsv";
 pub const MARKER: &str = "paralogs/S_smn1_marker.tsv";

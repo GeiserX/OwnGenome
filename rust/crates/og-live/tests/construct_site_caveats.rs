@@ -1,9 +1,13 @@
 //! The caveat of a known lab-construct site on the live page: which hits it
 //! names, what it says of a flagged hit, and where a finding's own caveats go.
 
+#[path = "../../og-summary/tests/port_tests_summary_support/port_tests_summary_fixtures.rs"]
+#[allow(dead_code, reason = "one of the fixtures")]
+mod fixtures;
+
 use og_caveat::{CONSTRUCT_CAVEAT, CONSTRUCT_FLAGGED_CAVEAT, text as caveat_text};
 use og_live::results::build;
-use pycompat::json::{Value, loads};
+use pycompat::json::{Dump, Value, dumps, loads};
 
 const UNPHASED: &str = "combined allele of chr1:100 A>G + chr1:101 C>T; unphased, so the parts may sit on different haplotypes";
 
@@ -213,4 +217,30 @@ fn a_finding_of_another_source_keeps_the_caveat_of_its_clinvar_hit() {
     let without = page(false);
     let f = finding(&without, "GENEA");
     assert!(texts(field(f, "finding_caveats")).is_empty(), "{f:?}");
+}
+
+/// With secondary findings off, a hit in a closed gene is not in the summary,
+/// so no line of the page can name it.
+#[test]
+fn an_opted_out_page_says_nothing_of_a_construct_hit_in_a_closed_gene() {
+    let sample = fixtures::Sample::new("live-construct-closed", "S");
+    fixtures::put_closed_construct(&sample);
+    let page = || {
+        dumps(
+            &build("S", &sample.collect(), None).unwrap(),
+            &Dump::default(),
+        )
+        .unwrap()
+    };
+    let told = ["LDLR", "11100000", CONSTRUCT_FLAGGED_CAVEAT];
+    let shown = page();
+    for open in told {
+        assert!(shown.contains(open), "no {open} on the page");
+    }
+    sample.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+    let shown = page();
+    assert!(shown.contains("GENEA"));
+    for closed in told {
+        assert!(!shown.contains(closed), "{closed} on the page");
+    }
 }

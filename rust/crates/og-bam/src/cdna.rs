@@ -519,11 +519,6 @@ fn bare(c: &str) -> &str {
 
 type ConstructKey = (String, i64, String, String);
 
-/// Said once under the `KNOWN CONSTRUCT SITE` lines, as both reports say it
-/// (`og-render` sections/cdna.rs): a real carrier of a founder allele such
-/// as LRRK2 G2019S is far more common than a sample with construct DNA in it.
-pub use og_caveat::CONSTRUCT_CAVEAT;
-
 /// The construct catalog: `GENE name` by (contig without chr, pos, REF, ALT).
 pub fn read_construct(path: &str) -> Result<HashMap<ConstructKey, String>, String> {
     let mut t: Table = Options::default()
@@ -823,14 +818,21 @@ pub fn check_cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u
             c[0], c[1], c[2], c[3], c[5], c[4], c[7], c[6]
         );
     }
-    let mut sites = rows.iter().filter(|r| !r.construct.is_empty()).peekable();
-    let any_site = sites.peek().is_some();
-    for r in sites {
-        said += &r.construct_line();
-        said.push('\n');
-    }
-    if any_site {
-        said += &format!("  {CONSTRUCT_CAVEAT}\n");
+    // Each caveat once, under the lines it is about. A real carrier of a
+    // founder allele such as LRRK2 G2019S is far more common than a sample with
+    // construct DNA in it, but not when the read check flagged the hit.
+    for (flagged, caveat) in [
+        (false, og_caveat::CONSTRUCT_CAVEAT),
+        (true, og_caveat::CONSTRUCT_FLAGGED_CAVEAT),
+    ] {
+        let sites: Vec<String> = rows
+            .iter()
+            .filter(|r| !r.construct.is_empty() && (r.check == "flagged") == flagged)
+            .map(CheckRow::construct_line)
+            .collect();
+        if !sites.is_empty() {
+            said += &format!("{}\n  {caveat}\n", sites.join("\n"));
+        }
     }
     match out.write_all(said.as_bytes()) {
         Ok(()) => 0,

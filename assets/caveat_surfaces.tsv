@@ -10,13 +10,13 @@ clinvar.hit	og-lookup	clinvar-summary	construct_site	yes	.	rust/crates/og-lookup
 clinvar.hit	og-facts	clinvar-fact	construct_site	yes	.	rust/crates/og-facts/src/build/clinvar.rs
 clinvar.hit	og-facts	trans-pair-fact	construct_site	yes	clinvar.hit	rust/crates/og-facts/src/build/clinvar.rs
 clinvar.hit	og-mcp	finding-item	construct_site	yes	.	rust/crates/og-mcp/src/tools/findings.rs
-clinvar.hit	og-render	clinvar-text	construct_site_flagged	no	.	rust/crates/og-render/src/sections/clinvar.rs
-clinvar.hit	og-render	clinvar-html	construct_site_flagged	no	.	rust/crates/og-render/src/sections/clinvar.rs
+clinvar.hit	og-render	clinvar-text	construct_site_flagged	yes	.	rust/crates/og-render/src/sections/clinvar.rs
+clinvar.hit	og-render	clinvar-html	construct_site_flagged	yes	.	rust/crates/og-render/src/sections/clinvar.rs
 clinvar.hit	og-render	genome-chart-mark	construct_site_flagged	yes	.	rust/crates/og-render/src/charts/build.rs
 clinvar.hit	og-live	finding-view	construct_site_flagged	yes	.	rust/crates/og-live/src/results/clinvar.rs
 clinvar.hit	og-live	finding-line-js	construct_site_flagged	yes	.	assets/live/person.js
 clinvar.hit	og-live	clinvar-table	construct_site_flagged	yes	.	rust/crates/og-live/src/results/clinvar.rs
-clinvar.hit	og-bam	cdna-stdout	construct_site_flagged	no	.	rust/crates/og-bam/src/cdna.rs
+clinvar.hit	og-bam	cdna-stdout	construct_site_flagged	yes	.	rust/crates/og-bam/src/cdna.rs
 clinvar.hit	og-lookup	clinvar-summary	construct_site_flagged	yes	.	rust/crates/og-lookup/src/summary.rs
 clinvar.hit	og-facts	clinvar-fact	construct_site_flagged	yes	.	rust/crates/og-facts/src/build/clinvar.rs
 clinvar.hit	og-facts	trans-pair-fact	construct_site_flagged	no	clinvar.hit	rust/crates/og-facts/src/build/clinvar.rs
