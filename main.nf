@@ -313,20 +313,24 @@ workflow {
         // or targets that miss the coding exons, stop the run. The text goes
         // through stdin, so a BED in a bucket is checked too. og stops at a
         // malformed row and leaves the rest unread: that write error is not
-        // the one to report.
+        // the one to report. One with no refusal is: og checked a part only.
         def bed_check = [(System.getenv('OG') ?: "${projectDir}/bin/og").toString(), 'setup', 'capture-bed', '-',
             "${projectDir}/assets/callability_exons.tsv".toString(), params.capture_bed.toString()].execute()
         def bed_said = new StringBuffer()
         def bed_refused = new StringBuffer()
+        def bed_unsent = []
         def bed_writer = Thread.start {
             try {
                 bed_check.outputStream.withStream { s -> s.write(bed_text.getBytes('UTF-8')) }
-            } catch (IOException ignored) { }
+            } catch (IOException e) { bed_unsent << e }
         }
         bed_check.waitForProcessOutput(bed_said, bed_refused)
         bed_writer.join()
         if (bed_check.exitValue() != 0) {
             error(bed_refused.toString().trim().replaceFirst(/^ERROR: /, '') ?: "og setup capture-bed failed with exit ${bed_check.exitValue()} and no message")
+        }
+        if (bed_unsent) {
+            error "--capture_bed ${params.capture_bed}: og setup capture-bed did not get the whole file (${bed_unsent[0].message}), so it is not checked. Run again."
         }
         log.info bed_said.toString().trim()
         def dropped = exome_dropped(tools_list)
