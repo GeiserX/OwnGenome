@@ -119,9 +119,14 @@ pub mod take_name {
     /// link(2) refuses a name that is taken, in one go. Then the name NEW goes.
     /// Only a disk without links either is left with a look and then a rename,
     /// which can write over a file that comes between the two.
+    /// FILE has its name once the link is made: a NEW that then cannot be
+    /// removed (its folder is read-only) is a leftover, not a failure.
     fn link_then_remove(new: &Path, file: &Path) -> io::Result<()> {
         match fs::hard_link(new, file) {
-            Ok(()) => fs::remove_file(new),
+            Ok(()) => {
+                let _ = fs::remove_file(new);
+                Ok(())
+            }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
             Err(_) if fs::symlink_metadata(file).is_ok() => Err(ErrorKind::AlreadyExists.into()),
             Err(_) => fs::rename(new, file),
@@ -129,7 +134,8 @@ pub mod take_name {
     }
 
     /// No rename goes from one disk to another. So NEW is copied beside FILE,
-    /// the whole copy is renamed, and then NEW goes.
+    /// the whole copy is renamed, and then NEW goes, if it can: see
+    /// [`link_then_remove`].
     fn from_another_disk(
         new: &Path,
         was: &Metadata,
@@ -157,7 +163,8 @@ pub mod take_name {
             let _ = fs::remove_file(&copy);
             return done;
         }
-        fs::remove_file(new)
+        let _ = fs::remove_file(new);
+        Ok(())
     }
 
     /// `og setup take-name [--new] NEW FILE`.
@@ -294,6 +301,28 @@ pub mod take_name {
             // Only `to` and `mine/` are left, so no copy.
             assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
             assert_eq!(fs::read_dir(d.join("mine")).unwrap().count(), 1);
+            fs::remove_dir_all(&d).unwrap();
+        }
+
+        /// The new file's folder is read-only, so the file keeps its old name
+        /// as well. It has the new one, so that is no failure.
+        #[test]
+        fn a_file_that_keeps_its_old_name_too_is_no_failure() {
+            let d = tmp("both");
+            let shut = d.join("shut");
+            fs::create_dir(&shut).unwrap();
+            let out = shut.join("out");
+            fs::write(&out, "new").unwrap();
+            let was = fs::symlink_metadata(&out).unwrap();
+            fs::set_permissions(&shut, PermissionsExt::from_mode(0o555)).unwrap();
+            // Root removes a file from any folder.
+            if File::create(shut.join("probe")).is_err() {
+                let (linked, copied) = (d.join("linked"), d.join("copied"));
+                link_then_remove(&out, &linked).unwrap();
+                from_another_disk(&out, &was, &copied, false).unwrap();
+                assert!([out, linked, copied].map(text).iter().all(|t| t == "new"));
+            }
+            fs::set_permissions(&shut, PermissionsExt::from_mode(0o755)).unwrap();
             fs::remove_dir_all(&d).unwrap();
         }
 
