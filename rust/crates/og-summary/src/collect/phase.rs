@@ -1311,16 +1311,61 @@ fn string(v: &Value) -> Option<&str> {
     if let Value::Str(s) = v { Some(s) } else { None }
 }
 
-/// Genes with at least two independent ClinVar P/LP alleles. A weak or held
-/// second call still needs confirmation. It is never evidence of phase.
-/// The same allele may appear in several cards or with different padding.
+/// The alleles [`multiple_hit_genes`] found, by gene.
+#[derive(Debug, Default)]
+pub struct MultipleHits<'a>(BTreeMap<&'a str, BTreeSet<VKey>>);
+
+impl MultipleHits<'_> {
+    pub fn contains(&self, gene: &str) -> bool {
+        self.0.contains_key(gene)
+    }
+
+    /// Whether the variant of `row` is one of the gene's alleles. A row whose
+    /// variant cannot be read may be one of them, so it counts.
+    pub fn holds(&self, gene: &str, row: &Value) -> bool {
+        self.0
+            .get(gene)
+            .is_some_and(|alleles| saved_allele(row).is_none_or(|key| alleles.contains(&key)))
+    }
+
+    /// Take out the two variants (`chr1:100 C>T`) a saved assessment is about.
+    /// It says nothing of a third variant of the gene.
+    pub fn settle(&mut self, gene: &str, witness: &[&str]) {
+        if let Some(alleles) = self.0.get_mut(gene) {
+            for key in witness
+                .iter()
+                .filter_map(|v| CombinedAlleles::saved_label(v))
+            {
+                alleles.remove(&key);
+            }
+            if alleles.is_empty() {
+                self.0.remove(gene);
+            }
+        }
+    }
+}
+
+/// The allele of a saved row, from its position or from its label.
+fn saved_allele(row: &Value) -> Option<VKey> {
+    let text = |key| field(row, key).and_then(string).unwrap_or_default();
+    if let Some(Value::Int(pos)) = field(row, "pos") {
+        CombinedAlleles::saved_key(text("chrom"), *pos, text("ref"), text("alt"))
+    } else {
+        CombinedAlleles::saved_label(text("variant"))
+    }
+}
+
+/// Genes with at least two independent ClinVar P/LP alleles, each with its
+/// alleles that `eligible_for_panel` takes. A weak or held second call still
+/// needs confirmation. It is never evidence of phase. The same allele may
+/// appear in several cards or with different padding.
 pub fn multiple_hit_genes<'a>(
     hits: &'a [Value],
     carrier: Option<&'a Value>,
     cards: impl IntoIterator<Item = &'a Value>,
     hide_secondary: bool,
     eligible_for_panel: impl Fn(&str, &str, &VKey) -> bool,
-) -> BTreeSet<&'a str> {
+) -> MultipleHits<'a> {
     fn hit_text<'a>(hit: &'a Value, key: &str) -> &'a str {
         field(hit, key).and_then(string).unwrap_or_default()
     }
@@ -1329,19 +1374,6 @@ pub fn multiple_hit_genes<'a>(
         match field(card, key) {
             Some(Value::Array(rows)) => rows,
             _ => &[],
-        }
-    }
-
-    fn allele(row: &Value) -> Option<VKey> {
-        if let Some(Value::Int(pos)) = field(row, "pos") {
-            CombinedAlleles::saved_key(
-                hit_text(row, "chrom"),
-                *pos,
-                hit_text(row, "ref"),
-                hit_text(row, "alt"),
-            )
-        } else {
-            CombinedAlleles::saved_label(hit_text(row, "variant"))
         }
     }
 
@@ -1354,7 +1386,9 @@ pub fn multiple_hit_genes<'a>(
         if hide_secondary && crate::secondary_findings::hides(names) {
             return;
         }
-        let Some(key) = allele(row) else { return };
+        let Some(key) = saved_allele(row) else {
+            return;
+        };
         // A duplicate on another card can be the only row with the link.
         // Save it independently of whether this row supplies a P/LP call.
         combined.add_saved_note(&key, hit_text(row, "combined_allele"));
@@ -1418,18 +1452,18 @@ pub fn multiple_hit_genes<'a>(
             }
         }
     }
-    let mut multiple = BTreeSet::new();
-    for (gene, calls) in alleles {
+    let mut multiple = MultipleHits::default();
+    for (gene, mut calls) in alleles {
+        calls.retain(|_, eligible| *eligible);
         // The whole shares sequence with each part, but two separate
         // parts can still supply an independent pair.
-        let mut keys = calls
-            .iter()
-            .filter_map(|(key, eligible)| eligible.then_some(key));
+        let mut keys = calls.keys();
+        let mut pair = false;
         while let Some(a) = keys.next() {
-            if keys.clone().any(|b| !combined.shares_sequence(a, b)) {
-                multiple.insert(gene);
-                break;
-            }
+            pair |= keys.clone().any(|b| !combined.shares_sequence(a, b));
+        }
+        if pair {
+            multiple.0.insert(gene, calls.into_keys().collect());
         }
     }
     multiple
@@ -1628,7 +1662,11 @@ mod tests {
             "7:103 AG>TC",
             "combined allele of chr7:102 CA>CT + 7:104 G>C; unphased, so the parts may sit on different haplotypes",
         );
-        assert!(multiple_hit_genes(&[left, right], None, [], false, |_, _, _| true).is_empty());
+        assert!(
+            multiple_hit_genes(&[left, right], None, [], false, |_, _, _| true)
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
