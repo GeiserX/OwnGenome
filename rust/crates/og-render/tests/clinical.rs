@@ -1200,13 +1200,14 @@ fn hom_or_hemizygous_rows_lead_the_carrier_list() {
     assert!(lines[6].starts_with("ABCA4 "), "{lines:?}");
 }
 
-const REASONS: [&str; 6] = [
+const REASONS: [&str; 7] = [
     "CMRG",
     "segdup",
     "segdup_exon",
     "false_duplication",
     "collapsed",
     "ALT-only",
+    "clinical_panel",
 ];
 
 /// test_callability.py check 1.
@@ -1340,6 +1341,7 @@ fn readings(d: &Value) -> Vec<(String, String)> {
     list(at(d, &["not_read"]))
         .iter()
         .chain(list(at(d, &["not_read_owned"])))
+        .chain(list(at(d, &["clinical_panel", "not_read"])))
         .map(|g| {
             (
                 s(at(g, &["gene"])).to_owned(),
@@ -1515,6 +1517,149 @@ fn step_16b_reads_the_genes_not_read_and_both_reports_list_them() {
             "{g}"
         );
     }
+}
+
+/// TP53 is no hard-to-read gene: an unread TP53 has a line for the ACMG SF
+/// and CPIC genes, never one of the hard-to-read genes, and the caveat of the
+/// mean depth says that those genes were checked. Tables from before step 16b
+/// measured them say nothing about them and keep the caveat they had. A gene
+/// table from before them beside an exon table that has them is not read, so
+/// the unread exon of TP53 is not dropped in silence.
+#[test]
+fn an_unread_clinical_gene_is_never_shown_as_a_hard_one() {
+    use og_render::notes::{COVERAGE_NOTE, COVERAGE_PANEL_NOTE};
+    let t = Dir::new("callability-panel");
+    let panel: Vec<String> = asset("callability_genes.tsv")
+        .iter()
+        .filter(|r| r["reasons"] == "clinical_panel")
+        .map(|r| r["gene"].clone())
+        .collect();
+    assert_eq!(panel.len(), 94);
+    let exons = |zero: &str, before: bool| {
+        let mut out = "#chrom\tstart\tend\tregion\t10X\n".to_owned();
+        for r in asset("callability_exons.tsv") {
+            if before && panel.contains(&r["gene"]) {
+                continue;
+            }
+            let n = r["end"].parse::<i64>().unwrap() - r["start"].parse::<i64>().unwrap();
+            out += &format!(
+                "{}\t{}\t{}\t{}\t{}\n",
+                r["chrom"],
+                r["start"],
+                r["end"],
+                r["exon"],
+                if r["exon"] == zero { 0 } else { n }
+            );
+        }
+        out
+    };
+    let summary = "chrom\tlength\tbases\tmean\tmin\tmax\ntotal\t100\t3000\t30.00\t0\t90\n";
+    for (name, before, exons_before) in [
+        ("new", false, false),
+        ("before", true, true),
+        ("mixed", true, false),
+    ] {
+        t.put(
+            &format!("{name}/S/mosdepth/S.mosdepth.summary.txt"),
+            summary,
+        );
+        t.put_gz(
+            &format!("{name}/S/mosdepth/S_callability.bed.gz"),
+            &thresholds(&[MAPQ0], &|g, _| before && panel.iter().any(|p| p == g)),
+        );
+        t.put_gz(
+            &format!("{name}/S/mosdepth/S_callability_exons.bed.gz"),
+            &exons("TP53:exon5", exons_before),
+        );
+        let (txt, html) = reports(&collect(&t.path(&format!("{name}/S"))));
+        for report in [&txt, &html] {
+            if before != exons_before {
+                assert!(
+                    report.contains("S_callability.bed.gz has no row for "),
+                    "{name}"
+                );
+                assert!(!report.contains("hard-to-read genes of"), "{name}");
+                continue;
+            }
+            let hard = report
+                .lines()
+                .find(|l| l.contains("Not read, and no other step calls them"))
+                .unwrap();
+            assert!(hard.contains(&format!("{MAPQ0} (0.0%")), "{hard}");
+            assert!(!hard.contains("TP53"), "{hard}");
+            assert!(
+                report.contains(" of the 2553 hard-to-read genes of"),
+                "{name}"
+            );
+            assert_eq!(report.contains(COVERAGE_PANEL_NOTE), !before, "{name}");
+            assert_eq!(report.contains(COVERAGE_NOTE), before, "{name}");
+            assert_eq!(report.contains("93 of 94"), !before, "{name}");
+            assert_eq!(
+                report.contains("TP53 (100.0%; exon TP53:exon5 not read, 0.0%)"),
+                !before,
+                "{name}"
+            );
+        }
+    }
+}
+
+/// tests/schema/summary.schema.json takes each status step 16b's lists can
+/// have, on an exome too, where a gene with no measured coding exon reads "not
+/// assessed on an exome", and no other.
+#[test]
+fn the_summary_schema_takes_each_status_of_an_unread_gene() {
+    let schema = fs::read_to_string(format!("{REPO}/tests/schema/summary.schema.json")).unwrap();
+    let schema = pycompat::json::loads(&schema).unwrap();
+    let errors = |text: &str| {
+        og_dev::schema::validate(&schema, &pycompat::json::loads(text).unwrap()).unwrap()
+    };
+    let t = Dir::new("callability-schema");
+    t.put("S/run_manifest.tsv", "run\tmodel_type\tWES\n");
+    t.put(
+        "S/mosdepth/S.mosdepth.summary.txt",
+        "chrom\tlength\tbases\tmean\tmin\tmax\ntotal\t100\t3000\t30.00\t0\t90\n",
+    );
+    t.put_gz(
+        "S/mosdepth/S_callability.bed.gz",
+        &thresholds(&[], &|_, _| false),
+    );
+    let mut exons = "#chrom\tstart\tend\tregion\t10X\n".to_owned();
+    for r in asset("callability_exons.tsv") {
+        let n = r["end"].parse::<i64>().unwrap() - r["start"].parse::<i64>().unwrap();
+        let ok = if r["exon"] == "TP53:exon5" { 0 } else { n };
+        exons += &format!(
+            "{}\t{}\t{}\t{}\t{ok}\n",
+            r["chrom"], r["start"], r["end"], r["exon"]
+        );
+    }
+    t.put_gz("S/mosdepth/S_callability_exons.bed.gz", &exons);
+    let text = dumps(&collect(&t.path("S")), &Dump::default()).unwrap();
+    // The hard-to-read genes with no coding exon have the status in a real exome.
+    assert!(text.contains(r#""status": "not assessed on an exome""#));
+    assert_eq!(errors(&text), Vec::<String>::new());
+    let row = r#""reasons": ["clinical_panel"], "share": "#;
+    let at = text.find(row).expect("TP53's row of the clinical panel");
+    let (head, tail) = text.split_at(at);
+    let with = |status: &str| {
+        assert!(tail.contains(r#""status": "not read""#));
+        format!(
+            "{head}{}",
+            tail.replacen(
+                r#""status": "not read""#,
+                &format!(r#""status": "{status}""#),
+                1
+            )
+        )
+    };
+    for status in [
+        "exon not read",
+        "coding exons not measured",
+        "not on this reference",
+        "not assessed on an exome",
+    ] {
+        assert_eq!(errors(&with(status)), Vec::<String>::new(), "{status}");
+    }
+    assert_eq!(errors(&with("hard to read")).len(), 1);
 }
 
 /// A sample whose chrY depth shows no Y: both reports say its 30 chrY genes

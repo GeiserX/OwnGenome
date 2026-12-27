@@ -57,6 +57,15 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     loads(&std::fs::read_to_string(path).unwrap()).unwrap()
 });
 
+/// The hard-to-read genes of step 16b's catalogue, as a summary counts them.
+fn hard_genes() -> usize {
+    og_summary::collect::sections::read_catalog(repo().join("assets").to_str().unwrap())
+        .unwrap()
+        .iter()
+        .filter(|r| r.reasons != "clinical_panel")
+        .count()
+}
+
 /// The facts file of a whole genome read at 31.5x with these `sections`, in a
 /// folder whose PharmCAT report is `report`. It meets OwnHealth's schema.
 fn export(name: &str, sex: &str, sections: &str, report: &str, panels: &Panels) -> Value {
@@ -78,7 +87,7 @@ fn export(name: &str, sex: &str, sections: &str, report: &str, panels: &Panels) 
         "coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
         "callability":{{"state":"ok","data":{{"catalog_genes":{},"not_read":[],"not_read_owned":[]}}}},
         {sections}}}}}"#,
-        panels.callability.len()
+        hard_genes()
     );
     std::fs::write(dir.join("summary.json"), summary).unwrap();
     let doc = build(SAMPLE, &dir, panels, &mut Bases).expect("builds").doc;

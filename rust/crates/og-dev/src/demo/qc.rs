@@ -504,10 +504,11 @@ const DEMO_NOT_READ: [&str; 8] = [
     "SMN1", "SMN2", "NCF1", "PMS2", "NBPF1", "ANKRD36C", "DUX4", "MUC12",
 ];
 
-/// Step 16b's gene table (mosdepth `--thresholds 10` over the genes of
-/// `assets/callability_genes.tsv`: chrom, start, end, gene, bases at 10x),
-/// written from the repository's catalog, so it always matches it. The
-/// ALT-only genes (start ".") get no row, as in the real step.
+/// Step 16b's gene and exon tables (mosdepth `--thresholds 10` over the genes of
+/// `assets/callability_genes.tsv` and their coding exons: chrom, start, end,
+/// name, bases at 10x), written from the repository's catalog, so they
+/// always match it. The ALT-only genes (start ".") get no row, as in the real
+/// step. The genes listed for ACMG SF or CPIC alone are read in full.
 pub fn callability(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
     let text = read(&ctx.asset("assets/callability_genes.tsv"))?;
     let mut rows = vec!["#chrom\tstart\tend\tregion\t10X".to_owned()];
@@ -522,7 +523,9 @@ pub fn callability(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         };
         let (start, end) = (num("start")?, num("end")?);
         let gene = cell(&r, "gene");
-        let share = if DEMO_NOT_READ.contains(&gene) {
+        let share = if cell(&r, "reasons") == og_summary::callability::CLINICAL_PANEL {
+            1.0
+        } else if DEMO_NOT_READ.contains(&gene) {
             rng.uniform(0.35, 0.8)
         } else {
             rng.uniform(0.93, 1.0)
@@ -535,6 +538,30 @@ pub fn callability(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
     }
     put_gz(
         &ctx.path(&format!("mosdepth/{}_callability.bed.gz", ctx.sample)),
+        &(rows.join("\n") + "\n"),
+    )?;
+    let text = read(&ctx.asset("assets/callability_exons.tsv"))?;
+    rows.truncate(1);
+    for r in table(&text) {
+        let num = |k: &str| {
+            cell(&r, k)
+                .parse::<i64>()
+                .map_err(|_| format!("assets/callability_exons.tsv: {k} '{}'", cell(&r, k)))
+        };
+        let (start, end) = (num("start")?, num("end")?);
+        let bases = if DEMO_NOT_READ.contains(&cell(&r, "gene")) {
+            (end - start) / 2
+        } else {
+            end - start
+        };
+        rows.push(format!(
+            "{}\t{start}\t{end}\t{}\t{bases}",
+            cell(&r, "chrom"),
+            cell(&r, "exon")
+        ));
+    }
+    put_gz(
+        &ctx.path(&format!("mosdepth/{}_callability_exons.bed.gz", ctx.sample)),
         &(rows.join("\n") + "\n"),
     )
 }

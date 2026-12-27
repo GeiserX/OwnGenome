@@ -105,6 +105,18 @@ fn the_warning_gives_the_callable_coverage_the_run_measured() {
         ),
         "{w}"
     );
+    let panel = callability.replace(
+        r#""catalog_genes": 150"#,
+        r#""catalog_genes": 150, "clinical_panel": {"read": [{"gene": "LDLR", "exons": 18}], "not_read": [{"gene": "TP53", "share": 0.2}]}"#,
+    );
+    let w =
+        og_render::sections::coverage::low_depth_warning(&with(r#"{"mean_depth": 8.0}"#, &panel))
+            .expect("a summary")
+            .expect("a warning");
+    assert!(
+        w.ends_with("were read (step 16b), and 1 of the 2 other ACMG SF and CPIC genes"),
+        "{w}"
+    );
     let s = with(r#"{"mean_depth": 30.0}"#, callability);
     assert_eq!(
         og_render::sections::coverage::low_depth_warning(&s).expect("a summary"),

@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use og_summary::callability::{CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases};
+use og_summary::callability::{
+    CALLABLE_SHARE, CLINICAL_PANEL, OwnerStatus, format_percent, has_callable_bases,
+};
 use pycompat::json::Value;
 
 use super::missing;
@@ -12,6 +14,7 @@ use super::{
 use crate::rules::{MAX_TEXT, clean_text, gene_ok};
 use og_summary::collect::group_c::t1k_quality;
 use og_summary::collect::post::{ARRAY_MARK, EXOME_MARK, NO_CHRX_MARK};
+use og_summary::collect::sections::{coding_exons, exon_name};
 use og_summary::secondary_findings;
 use std::sync::LazyLock;
 
@@ -21,11 +24,39 @@ struct Span {
     chrom: &'static str,
     start: u64,
     end: u64,
-    measured: bool,
 }
 
 /// The catalogue of step 16b, as this version ships it.
 const CALLABILITY_GENES: &str = include_str!("../../../../../assets/callability_genes.tsv");
+
+/// The genes of that catalogue: the ones hard to read, with the ID a summary
+/// gives their list, and the ones listed for ACMG SF or CPIC alone.
+struct Catalogue {
+    hard: HashSet<&'static str>,
+    hard_id: String,
+    panel: HashSet<&'static str>,
+}
+
+static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
+    let genes = |panel: bool| -> HashSet<&'static str> {
+        CALLABILITY_GENES
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .skip(1)
+            .filter_map(|row| {
+                let mut cells = row.split('\t');
+                let gene = cells.next()?;
+                ((cells.nth(4)? == CLINICAL_PANEL) == panel).then_some(gene)
+            })
+            .collect()
+    };
+    let hard = genes(false);
+    Catalogue {
+        hard_id: og_summary::collect::sections::catalog_id(hard.iter().copied()),
+        hard,
+        panel: genes(true),
+    }
+});
 
 static SPANS: LazyLock<HashMap<String, Span>> = LazyLock::new(|| {
     let mut spans = HashMap::new();
@@ -63,7 +94,6 @@ static SPANS: LazyLock<HashMap<String, Span>> = LazyLock::new(|| {
                     chrom,
                     start: start + u64::from(bed),
                     end,
-                    measured: bed,
                 },
             );
         }
@@ -287,6 +317,12 @@ impl CalledScope {
     }
 }
 
+/// The note of a gene step 16b's lists leave out.
+const NO_RESULT: &str =
+    "gene callability (step 16b) has no result for this gene, so whether it was read is not known";
+/// Why step 16b's result shows nothing of this run.
+const OLD_EXONS: &str = "the exon table of gene callability (step 16b) is from an earlier run";
+
 struct Screen<'a> {
     summary: &'a Value,
     scope: CalledScope,
@@ -294,19 +330,78 @@ struct Screen<'a> {
     unread: BTreeMap<String, &'a Value>,
     unproven: Option<(&'static str, String)>,
     unreadable: Option<&'static str>,
+    /// The reason and the words for a step 16b that left no result of this run:
+    /// it is from an earlier run, the step failed, or it holds no data.
+    unusable: Option<(&'static str, &'static str)>,
+    /// The lists of step 16b's result are not lists.
+    malformed: bool,
+    /// Step 16b measured this version's hard-to-read genes.
+    hard_measured: bool,
+    /// The clinical panel's genes step 16b read, each with its coding exons.
+    /// `None` for a summary from before it measured them.
+    panel_read: Option<HashSet<&'a str>>,
 }
 
 impl<'a> Screen<'a> {
+    /// What shows that this gene's reads were there, once nothing shows that
+    /// they were not.
+    fn basis(&self, gene: &str) -> Basis {
+        let panel = self.panel_read.as_ref().is_some_and(|p| p.contains(gene));
+        if panel || (self.hard_measured && CATALOGUE.hard.contains(gene)) {
+            Basis::Measured
+        } else {
+            Basis::MeanDepth
+        }
+    }
+
+    /// The run measured the clinical panel, and has no result for this gene
+    /// of it.
+    fn panel_gap(&self, gene: &str) -> bool {
+        CATALOGUE.panel.contains(gene)
+            && self.panel_read.as_ref().is_some_and(|p| !p.contains(gene))
+    }
+
+    /// Why nothing shows that the rest of a gene with a PGx call was read,
+    /// though step 16b left a result: that result cannot be used, or does not
+    /// hold this gene. A run without step 16b gives no reason here.
+    fn unproven_rest(&self, gene: &str) -> Option<(&'static str, String)> {
+        if !CATALOGUE.hard.contains(gene) && !CATALOGUE.panel.contains(gene) {
+            None
+        } else if super::state(self.summary, "callability") == super::State::Unreadable {
+            Some(missing(self.summary, "callability", ""))
+        } else if self.unusable.is_some() || self.malformed {
+            self.unproven.clone()
+        } else {
+            self.panel_gap(gene)
+                .then(|| ("other", NO_RESULT.to_owned()))
+        }
+    }
+
     fn new(summary: &'a Value) -> Self {
-        // An exome's genes are judged on the exon table of the same step.
+        // A gene is read only when its coding exons are, on a genome as on an
+        // exome, so an exon table from an earlier run shows nothing of this one.
         let old_exons = has_older(summary, "callability", "_callability_exons.bed.gz");
-        let call = section(summary, "callability")
-            .filter(|c| !old_exons || get(c, &["on_exons"]) != Some(&Value::Bool(true)));
+        let call = section(summary, "callability").filter(|_| !old_exons);
+        let unusable = match super::state(summary, "callability") {
+            _ if old_exons => Some(("other", OLD_EXONS)),
+            super::State::Stale => Some((
+                "not_run",
+                "the result of gene callability (step 16b) is from an earlier run",
+            )),
+            super::State::Failed => Some(("not_run", "gene callability (step 16b) failed")),
+            super::State::Ok if call.is_none() => Some((
+                "other",
+                "the result of gene callability (step 16b) is empty",
+            )),
+            super::State::Ok | super::State::Missing | super::State::Unreadable => None,
+        };
+        let panel = call.and_then(|c| get(c, &[CLINICAL_PANEL]));
         let mut unread: BTreeMap<String, &Value> = BTreeMap::new();
         if let Some(c) = call {
             for e in list(c, &["not_read"])
                 .iter()
                 .chain(list(c, &["not_read_owned"]))
+                .chain(list(c, &[CLINICAL_PANEL, "not_read"]))
             {
                 if let Some(g) = text(e, &["gene"]) {
                     unread.insert(g.to_owned(), e);
@@ -320,18 +415,28 @@ impl<'a> Screen<'a> {
             .and_then(|c| number(get(c, &["min_depth"])))
             .unwrap_or(og_summary::qc::GENE_DEPTH);
         let depth = mean_depth(summary);
+        let malformed = call.is_some_and(|c| {
+            !matches!(get(c, &["not_read"]), Some(Value::Array(_)))
+                || !matches!(get(c, &["not_read_owned"]), None | Some(Value::Array(_)))
+                || panel.is_some_and(|p| {
+                    ["read", "not_read"]
+                        .iter()
+                        .any(|key| !matches!(get(p, &[key]), Some(Value::Array(_))))
+                })
+        });
         let unproven = match (call, depth) {
-            (None, _) if old_exons => Some((
-                "other",
-                "the exon table of gene callability (step 16b) is from an earlier run, so whether this gene was read is not known".to_owned(),
-            )),
-            (None, _) => Some(missing(
-                summary, "callability",
-                "gene callability (step 16b) did not run, so whether this gene was read is not known",
-            )),
-            (Some(c), _) if !matches!(get(c, &["not_read"]), Some(Value::Array(_)))
-                || !matches!(get(c, &["not_read_owned"]), None | Some(Value::Array(_))) =>
-            {
+            (None, _) => Some(match unusable {
+                Some((reason, why)) => (
+                    reason,
+                    format!("{why}, so whether this gene was read is not known"),
+                ),
+                None => missing(
+                    summary,
+                    "callability",
+                    "gene callability (step 16b) did not run, so whether this gene was read is not known",
+                ),
+            }),
+            (Some(_), _) if malformed => {
                 Some(("other", "the gene callability lists could not be verified".to_owned()))
             }
             (_, None) if has_older(summary, "coverage", ".regions.bed.gz") => Some((
@@ -357,8 +462,35 @@ impl<'a> Screen<'a> {
             unreadable: ["clinvar", "callability", "coverage"]
                 .into_iter()
                 .find(|key| super::state(summary, key) == super::State::Unreadable),
+            unusable,
+            malformed,
+            hard_measured: call.is_some_and(measured_this_catalogue),
+            panel_read: panel.map(|p| {
+                list(p, &["read"])
+                    .iter()
+                    .filter_map(|e| {
+                        // Each coding exon measured: a table that left one out
+                        // does not show that it was read.
+                        let gene = text(e, &["gene"])?;
+                        let exons = usize::try_from(int(get(e, &["exons"]))?).ok()?;
+                        (exons > 0 && exons == coding_exons(gene)).then_some(gene)
+                    })
+                    .collect()
+            }),
         }
     }
+}
+
+/// What a gene marked assessed rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Basis {
+    /// Step 16b measured the gene itself, and read it.
+    Measured,
+    /// The genome's mean depth alone: step 16b did not measure this gene, or
+    /// the summary is from before it did.
+    MeanDepth,
+    /// A dedicated caller's result for the gene.
+    Call,
 }
 
 /// The witness has no public constructor. A negative screen needs current
@@ -366,7 +498,13 @@ impl<'a> Screen<'a> {
 mod verdict {
     use super::*;
 
-    pub struct NegativeWitness(());
+    pub struct NegativeWitness(Basis);
+
+    impl NegativeWitness {
+        pub fn basis(&self) -> Basis {
+            self.0
+        }
+    }
 
     /// Only the checked screen and a verified dedicated call can supply
     /// this witness. A caller cannot mint one with a bare unit value.
@@ -414,7 +552,10 @@ mod verdict {
             if let Some(reason) = scope {
                 return Self::Partial(reason);
             }
-            Self::Assessed(NegativeWitness(()))
+            if evidence.panel_gap(gene) {
+                return Self::Partial(NotMeasured);
+            }
+            Self::Assessed(NegativeWitness(evidence.basis(gene)))
         }
 
         pub(super) fn dedicated(gene: &str, row: &Value) -> Self {
@@ -423,7 +564,7 @@ mod verdict {
                     || matches!(text(row, &["category"]), Some("pgx" | "hla"))
                     || text(row, &["status"]).is_some_and(|s| !s.is_empty() && s != "not called"));
             if called {
-                Self::Assessed(NegativeWitness(()))
+                Self::Assessed(NegativeWitness(Basis::Call))
             } else {
                 Self::NotAssessed(GapReason::NotMeasured)
             }
@@ -438,14 +579,15 @@ pub use verdict::GeneAssessment;
 /// gene measured individually by step 16b.
 pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
     let screen = Screen::new(summary);
-    let symbol = gene.to_ascii_uppercase();
     // MCP accepts uppercase query symbols. Preserve the catalogue spelling
     // in coverage rows and use it to retrieve the saved step 16b evidence.
     let gene = screen
         .unread
         .keys()
+        .map(String::as_str)
+        .chain(CATALOGUE.hard.iter().chain(&CATALOGUE.panel).copied())
         .find(|name| name.eq_ignore_ascii_case(gene))
-        .map_or(gene, String::as_str);
+        .unwrap_or(gene);
     if let Some(c) = screen.call
         && ["not_on_reference", "no_y_chromosome"]
             .iter()
@@ -462,38 +604,53 @@ pub fn gene_assessment(summary: &Value, gene: &str) -> GeneAssessment {
         {
             Partial(GapReason::UnknownScope)
         }
-        GeneAssessment::Assessed(_)
-            if !SPANS.get(&symbol).is_some_and(|s| s.measured)
-                || !screen.call.is_some_and(measured_this_catalogue) =>
-        {
+        GeneAssessment::Assessed(witness) if witness.basis() == Basis::MeanDepth => {
             Partial(GapReason::NotMeasured)
         }
         result => result,
     }
 }
 
-/// The summary lists unread genes only. A gene absent from those lists
-/// counts as measured only if the saved catalogue matches. Older summaries
-/// carry just the count, excluding genes on an absent Y chromosome.
+/// A coding exon step 16b could not read, and its share at the depth a gene
+/// needs.
+pub struct UnreadExon {
+    pub exon: String,
+    pub share: f64,
+}
+
+/// The least callable coding exon of a gene that [`gene_assessment`] says was
+/// not read. Ask only after that: this names what the run holds, whatever the
+/// reader's settings are.
+pub fn unread_exon(summary: &Value, gene: &str) -> Option<UnreadExon> {
+    let screen = Screen::new(summary);
+    let (name, row) = screen
+        .unread
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(gene))?;
+    let exon = text(row, &["worst_exon", "exon"])?;
+    // Only a name step 16b gives: the summary's own text goes no further.
+    if exon_name(exon)?.0 != name {
+        return None;
+    }
+    let share = number(get(row, &["worst_exon", "share"])).filter(|s| (0.0..=1.0).contains(s))?;
+    Some(UnreadExon {
+        exon: exon.to_owned(),
+        share,
+    })
+}
+
+/// The summary lists only the unread ones of the hard-to-read genes. Such a
+/// gene absent from those lists counts as measured only if the saved
+/// catalogue matches. Older summaries carry just the count, excluding genes
+/// on an absent Y chromosome.
 fn measured_this_catalogue(call: &Value) -> bool {
-    static CATALOG: LazyLock<(usize, String)> = LazyLock::new(|| {
-        let genes = CALLABILITY_GENES
-            .lines()
-            .filter(|line| !line.starts_with('#'))
-            .skip(1)
-            .filter_map(|row| row.split_once('\t').map(|(gene, _)| gene));
-        (
-            genes.clone().count(),
-            og_summary::collect::sections::catalog_id(genes),
-        )
-    });
-    let (count, id) = &*CATALOG;
     let no_y = list(call, &["no_y_chromosome"]).len();
     int(get(call, &["catalog_genes"]))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(|n| n.checked_add(no_y))
-        == Some(*count)
-        && get(call, &["catalog_id"]).is_none_or(|v| matches!(v, Value::Str(saved) if saved == id))
+        == Some(CATALOGUE.hard.len())
+        && get(call, &["catalog_id"])
+            .is_none_or(|v| matches!(v, Value::Str(saved) if *saved == CATALOGUE.hard_id))
 }
 
 /// One coverage row.
@@ -831,7 +988,8 @@ fn callability_row(
     let reasons: Vec<&str> = list(e, &["reasons"])
         .iter()
         .filter_map(|r| match r {
-            Value::Str(t) => Some(t.as_str()),
+            // Why the gene is measured, not why it was hard to read.
+            Value::Str(t) if t != CLINICAL_PANEL => Some(t.as_str()),
             _ => None,
         })
         .collect();
@@ -851,10 +1009,11 @@ fn callability_row(
         };
         return cov(id, panel, state, Some("other"), None, Some(note.to_owned()));
     };
+    let exons_unknown = text(e, &["status"]) == Some("coding exons not measured");
     // A summary of an older version has no reasons for these two genes.
     let reason = if paralog_reasons(e) || (left_out && reasons.is_empty()) {
         "paralog"
-    } else if reasons.contains(&"ALT-only") {
+    } else if reasons.contains(&"ALT-only") || exons_unknown {
         "other"
     } else {
         "low_depth"
@@ -869,6 +1028,9 @@ fn callability_row(
         format!("{percent}% of {part} had 10 or more reads of mapping quality 20 or more");
     if !reasons.is_empty() {
         note.push_str(&format!(" ({})", reasons.join(", ")));
+    }
+    if exons_unknown {
+        note.push_str("; its coding exons were not measured");
     }
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
@@ -889,6 +1051,11 @@ pub(super) fn clinvar_scope_note(summary: &Value) -> Option<String> {
 const MEAN_DEPTH_ONLY: &str = "assessed on mean depth only: gene callability (step 16b) \
     checks only a catalog of hard-to-read genes (assets/callability_genes.tsv); other genes are \
     not checked one by one, so this gene was not necessarily read well";
+
+/// The same note for a run whose step 16b measured the clinical panel too.
+const MEAN_DEPTH_ONLY_PANEL: &str = "assessed on mean depth only: gene callability (step 16b) \
+    checks only the hard-to-read, ACMG SF and CPIC genes of assets/callability_genes.tsv; other \
+    genes are not checked one by one, so this gene was not necessarily read well";
 
 /// Adds to a row's note.
 fn add_note(row: &mut Value, note: &str) {
@@ -966,7 +1133,11 @@ fn structural_coverage(ctx: &Ctx<'_>, hide: bool, rows: &mut [Value]) {
 pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
     let evidence = Screen::new(summary);
     let call = evidence.call;
-    let measured = call.is_some_and(measured_this_catalogue);
+    let mean_depth_only = if evidence.panel_read.is_some() {
+        MEAN_DEPTH_ONLY_PANEL
+    } else {
+        MEAN_DEPTH_ONLY
+    };
     let unread = &evidence.unread;
     let min_share = call
         .and_then(|c| number(get(c, &["min_share"])))
@@ -1049,13 +1220,21 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
                 let note = "the run's scope could not be verified for this gene";
                 cov(gene, panel, verdict, Some("other"), None, Some(note.into()))
             }
+            Partial(NotMeasured) => cov(
+                gene,
+                panel,
+                verdict,
+                Some("other"),
+                None,
+                Some(NO_RESULT.into()),
+            ),
             Partial(Exome) | GeneAssessment::Assessed(_) => {
-                let limit = if measured && ctx.panels.callability.contains(gene) {
+                let limit = if evidence.basis(gene) == Basis::Measured {
                     shallow.clone()
                 } else {
                     Some(match &shallow {
-                        Some(shallow) => format!("{MEAN_DEPTH_ONLY}; {shallow}"),
-                        None => MEAN_DEPTH_ONLY.to_owned(),
+                        Some(shallow) => format!("{mean_depth_only}; {shallow}"),
+                        None => mean_depth_only.to_owned(),
                     })
                 };
                 let reason = matches!(verdict, Partial(Exome)).then_some("assay_cannot_detect");
@@ -1229,7 +1408,18 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
         } else if ctx.panels.carrier_gene(gene).is_some() {
             Some(screen(gene, "carrier"))
         } else {
-            unread.get(gene).map(|e| read_row(gene, "cpic", e))
+            match (unread.get(gene), evidence.unproven_rest(gene)) {
+                (Some(e), _) => Some(read_row(gene, "cpic", e)),
+                (None, Some((reason, note))) => Some(cov(
+                    gene,
+                    "cpic",
+                    Partial(GapReason::NotMeasured),
+                    Some(reason),
+                    None,
+                    Some(note),
+                )),
+                (None, None) => None,
+            }
         };
         let mut row = row;
         // A rest assessed on the mean depth alone says so in the note only.
@@ -1286,11 +1476,18 @@ pub(super) fn coverage(ctx: &Ctx<'_>, summary: &Value) -> (Vec<Value>, usize) {
         }
     }
     if call.is_none() {
-        let (reason, note) = missing(
-            summary,
-            "callability",
-            "gene callability (step 16b) did not run, so hard genes the run could not read are not listed",
-        );
+        let (reason, note) = if let Some((reason, why)) = evidence.unusable {
+            (
+                reason,
+                format!("{why}, so hard genes the run could not read are not listed"),
+            )
+        } else {
+            missing(
+                summary,
+                "callability",
+                "gene callability (step 16b) did not run, so hard genes the run could not read are not listed",
+            )
+        };
         rows.push(obj([
             ("scope", s("panel")),
             ("id", s("callability")),

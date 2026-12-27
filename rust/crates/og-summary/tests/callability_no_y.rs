@@ -49,10 +49,13 @@ fn catalog() -> Vec<[String; 4]> {
         .collect()
 }
 
-/// Every gene of the catalog, with a position or not.
+/// Every hard-to-read gene of the catalog, with a position or not.
 fn catalog_rows() -> i128 {
     let text = fs::read_to_string(format!("{REPO}/assets/callability_genes.tsv")).unwrap();
-    text.lines().filter(|l| !l.starts_with('#')).skip(1).count() as i128
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.contains("\tclinical_panel\t"))
+        .skip(1)
+        .count() as i128
 }
 
 fn chr_y_genes() -> Vec<String> {

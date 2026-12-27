@@ -69,6 +69,20 @@ pub fn collect(d: &Dir, fault: Fault) -> Value {
         }
     }
     gzip(&d.path("mosdepth/S_callability.bed.gz"), &bed);
+    // A gene of ACMG SF or CPIC counts as read only when each of its coding
+    // exons was.
+    let mut exons = String::from("#chrom\tstart\tend\tregion\t10X\n");
+    for line in fs::read_to_string(repo("assets/callability_exons.tsv"))
+        .unwrap()
+        .lines()
+        .filter(|s| !s.starts_with('#'))
+        .skip(1)
+    {
+        let f: Vec<_> = line.split('\t').collect();
+        let len = f[5].parse::<u64>().unwrap() - f[4].parse::<u64>().unwrap();
+        exons.push_str(&format!("{}\t{}\t{}\t{}\t{len}\n", f[3], f[4], f[5], f[0]));
+    }
+    gzip(&d.path("mosdepth/S_callability_exons.bed.gz"), &exons);
     if fault == Fault::Intervals {
         d.put(
             "run_manifest.tsv",

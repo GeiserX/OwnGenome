@@ -21,7 +21,12 @@
 //! - `ALT-only`: the gene is on an ALT scaffold and nowhere on chr1-22, X,
 //!   Y or M;
 //!
-//! and the step that calls it with a method of its own: `parascopy` for the
+//! A gene of `assets/acmg_sf.tsv` or `assets/ownhealth/cpic_genes.tsv` with
+//! none of those reasons is listed too, as `clinical_panel` alone: it is not
+//! hard to read, and it is measured because a "no finding" there is read as
+//! an answer. chrM is not measured, so MT-RNR1 has no row.
+//!
+//! Each row also names the step that calls it with a method of its own: `parascopy` for the
 //! genes of `assets/paralog_loci.tsv`, `pypgx` for the bam genes of
 //! `assets/pgx_genes.tsv` callable without ALT contigs, `cn_loci:<locus>`
 //! for a gene a gene row of `bin/cn_loci.tsv` names; `.` for none.
@@ -44,19 +49,21 @@ use super::gtf::Record;
 use super::{Args, BuildError, CHROMS, Failure, chrom_index, each_line, each_raw_line, int};
 use og_intervals::sets::Set;
 use og_io::Utf8;
+use og_summary::callability::CLINICAL_PANEL;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::Path;
 
 /// The reasons, in the order a row lists them.
-const REASONS: [&str; 6] = [
+const REASONS: [&str; 7] = [
     "CMRG",
     "segdup",
     "segdup_exon",
     "false_duplication",
     "collapsed",
     "ALT-only",
+    CLINICAL_PANEL,
 ];
 const CMRG: u8 = 1;
 const SEGDUP: u8 = 1 << 1;
@@ -64,6 +71,11 @@ const SEGDUP_EXON: u8 = 1 << 2;
 const FALSE_DUP: u8 = 1 << 3;
 const COLLAPSED: u8 = 1 << 4;
 const ALT_ONLY: u8 = 1 << 5;
+const CLINICAL: u8 = 1 << 6;
+
+/// The clinical lists whose genes are measured though they are not hard to
+/// read.
+const CLINICAL_LISTS: [&str; 2] = ["assets/acmg_sf.tsv", "assets/ownhealth/cpic_genes.tsv"];
 
 /// A gene of GENCODE on chr1-22, X or Y: the first record of its HGNC id.
 struct Gene {
@@ -398,7 +410,7 @@ fn first(s: &str, sep: char) -> &str {
 }
 
 /// The reasons of each gene, by HGNC id.
-fn reasons(work: &Path, genes: &Genes) -> Result<HashMap<String, u8>, BuildError> {
+fn reasons(work: &Path, repo: &Path, genes: &Genes) -> Result<HashMap<String, u8>, BuildError> {
     let mut why: HashMap<String, u8> = HashMap::new();
     let mut by_symbol: HashMap<&str, usize> = HashMap::new();
     for (i, g) in genes.primary.iter().enumerate() {
@@ -478,6 +490,23 @@ fn reasons(work: &Path, genes: &Genes) -> Result<HashMap<String, u8>, BuildError
             *why.entry(h.clone()).or_default() |= ALT_ONLY;
         }
     }
+    for list in CLINICAL_LISTS {
+        each_row(&repo.join(list), |get| {
+            let sym = get("gene")?;
+            // Step 16b does not measure chrM.
+            if sym.starts_with("MT-") && genes.on_primary.contains(&sym) {
+                return Ok(());
+            }
+            let gene = by_symbol.get(sym.as_str()).map(|&i| &genes.primary[i]);
+            let Some(g) = gene.filter(|g| genes.mane.contains_key(&g.hgnc)) else {
+                return Err(BuildError::Data(format!(
+                    "{list}: {sym} has no MANE Select coding exon in GENCODE 50 on chr1-22, X or Y"
+                )));
+            };
+            why.entry(g.hgnc.clone()).or_insert(CLINICAL);
+            Ok(())
+        })?;
+    }
     Ok(why)
 }
 
@@ -499,7 +528,7 @@ pub struct Built {
 pub fn build(work: &Path, repo: &Path) -> Result<Built, BuildError> {
     let alt = read_alt(&work.join("report.txt"))?;
     let genes = read_gtf(&work.join("gencode.gtf.gz"), &alt)?;
-    let why = reasons(work, &genes)?;
+    let why = reasons(work, repo, &genes)?;
     let owners = Owners::read(repo)?;
     let mut rows: Vec<CatalogRow> = Vec::with_capacity(why.len());
     for (h, &bits) in &why {
@@ -579,7 +608,9 @@ pub fn build(work: &Path, repo: &Path) -> Result<Built, BuildError> {
     let mut text = String::from(
         "# assets/callability_genes.tsv: the genes where short reads are often not placed with confidence, so a\n\
          # 'no finding' there needs a reading of its own. Step 16b measures each gene on chr1-22, X and Y; the\n\
-         # report lists the ones it could not read. Written by scripts/ci/build-callability.sh, which says how the\n\
+         # report lists the ones it could not read. The genes of the ACMG SF and CPIC lists with none of those\n\
+         # reasons are here too, as clinical_panel: they are not hard to read, and are measured because a\n\
+         # 'no finding' there is read as an answer. Written by scripts/ci/build-callability.sh, which says how the\n\
          # rows and the owners are chosen; rebuild it there, do not edit it by hand. start is 0-based and end\n\
          # 1-based, as in a BED file; an ALT-only gene has its ALT scaffold as chrom and '.' as start and end.\n\
          # Sources and terms: GIAB CMRG v1.00 and genome stratifications v3.6, from NIST, not subject to\n\
@@ -792,6 +823,9 @@ mod tests {
             "locus\tkind\ttargets\nA_x\tgene\tq_t1:1-2\nY\tinterval\tA:1-2\n",
         )
         .unwrap();
+        fs::create_dir_all(repo.join("assets/ownhealth")).unwrap();
+        fs::write(repo.join("assets/acmg_sf.tsv"), "# x\ngene\n").unwrap();
+        fs::write(repo.join("assets/ownhealth/cpic_genes.tsv"), "gene\n").unwrap();
         (work, repo)
     }
 
@@ -838,7 +872,7 @@ mod tests {
         );
         assert_eq!(
             summary,
-            "Genes: 6 (CMRG 3, segdup 1, segdup_exon 0, false_duplication 1, collapsed 1, ALT-only 1); with an owner: 3"
+            "Genes: 6 (CMRG 3, segdup 1, segdup_exon 0, false_duplication 1, collapsed 1, ALT-only 1, clinical_panel 0); with an owner: 3"
         );
         assert!(text.contains(&format!("\n# {summary}.\n")));
     }
@@ -966,6 +1000,58 @@ mod tests {
         );
         // The listed genes' exons go to the exon table, so step 16b reads them.
         assert!(b.exons.contains("\nK:exon2\tK\tTGK\tchr2\t28998\t29102\n"));
+    }
+
+    /// A clinical gene with no reason of its own is measured under a tag that
+    /// does not call it hard to read; one with a reason keeps that alone, and
+    /// a listed gene that cannot be measured stops the build.
+    #[test]
+    fn a_clinical_gene_is_listed_apart_from_the_hard_ones() {
+        let dir = std::env::temp_dir().join(format!("og-callability-panel-{}", std::process::id()));
+        let (work, repo) = fixture(&dir);
+        let gene = |seq: &str, s: u32, id: &str, name: &str, h: &str| {
+            format!(
+                "{seq}\tX\tgene\t{s}\t{}\t.\t+\t.\tgene_id \"{id}\"; gene_type \"protein_coding\"; gene_name \"{name}\"; hgnc_id \"{h}\";\n",
+                s + 999
+            )
+        };
+        let gtf = [
+            gene("chr1", 101, "GA", "A", "HGNC:1"),
+            "chr1\tX\tCDS\t121\t140\t.\t+\t0\tgene_id \"GA\"; transcript_id \"TA\"; hgnc_id \"HGNC:1\"; exon_number 2; tag \"MANE_Select\";\n".to_owned(),
+            gene("chr3", 5001, "GL", "L", "HGNC:30"),
+            "chr3\tX\tCDS\t5101\t5200\t.\t+\t0\tgene_id \"GL\"; transcript_id \"TL\"; hgnc_id \"HGNC:30\"; exon_number 4; tag \"MANE_Select\";\n".to_owned(),
+            gene("chr3", 9001, "GU", "UNLISTED", "HGNC:31"),
+            gene("chrM", 1, "GM", "MT-R", "HGNC:32"),
+        ]
+        .concat();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(gtf.as_bytes()).unwrap();
+        fs::write(work.join("gencode.gtf.gz"), gz.finish().unwrap()).unwrap();
+        fs::write(work.join("cmrg.bed"), "chr1\t100\t200\tA\n").unwrap();
+        fs::write(repo.join("assets/acmg_sf.tsv"), "# x\ngene\nA\nL\n").unwrap();
+        let cpic = repo.join("assets/ownhealth/cpic_genes.tsv");
+        fs::write(&cpic, "gene\nL\nMT-R\n").unwrap();
+        let b = build(&work, &repo).unwrap();
+        fs::write(&cpic, "gene\nUNLISTED\n").unwrap();
+        let e = build(&work, &repo).err().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let rows: Vec<&str> = b
+            .genes
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.starts_with("gene\t"))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "A\tHGNC:1\tchr1\t100\t1100\tCMRG\tcn_loci:A_x",
+                "L\tHGNC:30\tchr3\t5000\t6000\tclinical_panel\t.",
+            ]
+        );
+        assert!(b.exons.contains("\nL:exon4\tL\tTL\tchr3\t5098\t5202\n"));
+        assert_eq!(
+            e.to_string(),
+            "assets/ownhealth/cpic_genes.tsv: UNLISTED has no MANE Select coding exon in GENCODE 50 on chr1-22, X or Y"
+        );
     }
 
     #[test]

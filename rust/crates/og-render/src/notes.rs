@@ -114,6 +114,26 @@ pub const COVERAGE_ON_TARGET_NOTE: &str = "Mean on-target depth is an average ov
     duplicate or unexpected match within the run. They cannot confirm the sample is the \
     named person: a swap with someone of the same sex passes them. That needs an independent \
     sample from the same person, or an expected relationship checked in the family step.";
+/// COVERAGE_NOTE for a run whose step 16b measured the ACMG SF and CPIC genes
+/// too.
+pub const COVERAGE_PANEL_NOTE: &str = "Mean depth is an average over the genome: some genes get far fewer reads. The \
+    gene callability card checks only the hard-to-read, ACMG SF and CPIC genes of \
+    assets/callability_genes.tsv; other genes are not checked one by one, so a gene missing \
+    from the card was not necessarily read well. The sex, identity and contamination checks \
+    flag a sex mismatch, contamination, and a duplicate or unexpected match within the run. \
+    They cannot confirm the sample is the named person: a swap with someone of the same sex \
+    passes them. That needs an independent sample from the same person, or an expected \
+    relationship checked in the family step.";
+/// COVERAGE_ON_TARGET_NOTE for such a run.
+pub const COVERAGE_ON_TARGET_PANEL_NOTE: &str = "Mean on-target depth is an average over the exome capture \
+    targets, a small part of the genome: outside them the genome was barely read and is not \
+    assessed. Some genes get far fewer reads. The gene callability card checks only the \
+    hard-to-read, ACMG SF and CPIC genes of assets/callability_genes.tsv; other genes are not \
+    checked one by one, so a gene missing from the card was not necessarily read well. The \
+    sex, identity and contamination checks flag a sex mismatch, contamination, and a \
+    duplicate or unexpected match within the run. They cannot confirm the sample is the \
+    named person: a swap with someone of the same sex passes them. That needs an independent \
+    sample from the same person, or an expected relationship checked in the family step.";
 pub const VARIANTS_NOTE: &str = "The record counts hold every record of the caller's VCF, also RefCall records (a site \
     that looks like the reference, 0/0) and other filtered ones, and SNP and indel records \
     are counted by shape. The variants the sample has are the PASS records whose genotype \
@@ -355,11 +375,15 @@ const ROH_UNKNOWN_AF_NOTE: &str =
 /// (scripts/11-roh-analysis.sh, modules/local/roh); one without a reason,
 /// from an older run, gets the plain global note.
 /// The caveat of the mean depth: `on_target` is the coverage section's flag,
-/// true for an exome, whose mean is over the capture targets.
-pub fn coverage_note_key(on_target: Option<&pycompat::json::Value>) -> &'static str {
-    match on_target {
-        Some(pycompat::json::Value::Bool(true)) => "COVERAGE_ON_TARGET_NOTE",
-        _ => "COVERAGE_NOTE",
+/// true for an exome, whose mean is over the capture targets. `panel` is
+/// whether the callability section holds the ACMG SF and CPIC genes; a
+/// summary from before step 16b measured them does not.
+pub fn coverage_note_key(on_target: Option<&pycompat::json::Value>, panel: bool) -> &'static str {
+    match (on_target, panel) {
+        (Some(pycompat::json::Value::Bool(true)), false) => "COVERAGE_ON_TARGET_NOTE",
+        (Some(pycompat::json::Value::Bool(true)), true) => "COVERAGE_ON_TARGET_PANEL_NOTE",
+        (_, false) => "COVERAGE_NOTE",
+        (_, true) => "COVERAGE_PANEL_NOTE",
     }
 }
 
@@ -445,7 +469,7 @@ pub const CONSUMER_NOTE: &str = "These files stay on this machine. Uploading one
     weigh first.";
 
 /// Report caveats by name, including the ROH allele-frequency modes.
-pub const NOTES: [(&str, &str); 72] = [
+pub const NOTES: [(&str, &str); 74] = [
     ("CLINVAR_FREQ_NOTE", CLINVAR_FREQ_NOTE),
     ("CLINVAR_SCOPE_NOTE", CLINVAR_SCOPE_NOTE),
     ("CALLABILITY_NOTE", CALLABILITY_NOTE),
@@ -466,6 +490,11 @@ pub const NOTES: [(&str, &str); 72] = [
     ("SV_CALLERS_NOTE", SV_CALLERS_NOTE),
     ("COVERAGE_NOTE", COVERAGE_NOTE),
     ("COVERAGE_ON_TARGET_NOTE", COVERAGE_ON_TARGET_NOTE),
+    ("COVERAGE_PANEL_NOTE", COVERAGE_PANEL_NOTE),
+    (
+        "COVERAGE_ON_TARGET_PANEL_NOTE",
+        COVERAGE_ON_TARGET_PANEL_NOTE,
+    ),
     ("VARIANTS_NOTE", VARIANTS_NOTE),
     ("ARRAY_VARIANTS_NOTE", ARRAY_VARIANTS_NOTE),
     ("LPA_NOTE", LPA_NOTE),
