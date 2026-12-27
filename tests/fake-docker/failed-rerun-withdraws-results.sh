@@ -18,6 +18,8 @@ export GENOME_DIR="${CASE_WORK}/genome"
 G=$GENOME_DIR
 S="${G}/sample1"
 seed_reference "$G"
+# Step 06 reads the whole reference for its key; 3 GB each time would take minutes.
+truncate -s 4096 "$G/reference/GRCh38_no_alt_analysis_set.fasta"
 seed_clinvar "$G"
 seed_sample "$G" sample1
 use_output_hook

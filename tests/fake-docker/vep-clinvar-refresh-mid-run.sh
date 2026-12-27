@@ -81,7 +81,7 @@ for copy in norm none; do
   REFRESH_AT=none run_expect 0 "count-${copy}" "${SCRIPTS}/13-vep-annotation.sh" sample1
   calls=$(cat "$COUNT")
   [ "$calls" -ge 5 ] || fail "step 13 made ${calls} engine calls"
-  if [ "$copy" = norm ]; then want='vep old old'; else want=$'norm old old\nvep own copy'; fi
+  want=$'norm old old\nvep own copy'
   [ "$(cat "$SEEN")" = "$want" ] || fail "${copy}: without a refresh the calls read '$(cat "$SEEN")', expected '${want}'"
   for at in $(seq 1 "$calls"); do
     install "$copy"
@@ -109,7 +109,7 @@ linked() {  # linked NAME LN_AT [open]
   PATH="${CASE_WORK}/ln-bin:${PATH}" LN_AT=$2 LN_OPEN=${3:-} run_rc "$1" "${SCRIPTS}/13-vep-annotation.sh" sample1
   [ "$(cat "${CASE_WORK}/ln-count")" -gt 0 ] || fail "$1: the step made no link"
 }
-for at in 1 2 3 4; do
+for at in 1 2; do
   install norm
   linked "ends-after-link-${at}" "$at"
   expect_rc "ends-after-link-${at}" 0
@@ -135,7 +135,7 @@ mkdir -p "${V}/sample1.clinvar.tmp"
 echo killed > "${V}/sample1.clinvar.tmp/clinvar_pathogenic_chr.vcf.gz"
 VEP_FAILS=1 run_rc vep-fails "${SCRIPTS}/13-vep-annotation.sh" sample1
 [ "$RC" -ne 0 ] || fail "step 13 exited 0 although vep failed"
-[ "$(cat "$SEEN")" = 'vep old old' ] || fail "after a killed run the calls read '$(cat "$SEEN")'"
+[ "$(cat "$SEEN")" = $'norm old old\nvep own copy' ] || fail "after a killed run the calls read '$(cat "$SEEN")'"
 links_gone vep-fails
 [ "$(cat "$P") $(cat "$NORM")" = 'old old' ] || fail "step 13 changed the shared ClinVar files"
 echo "PASS: step 13 reads one ClinVar release from start to end"

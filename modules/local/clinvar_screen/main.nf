@@ -82,6 +82,8 @@ process CLINVAR_SCREEN {
     tuple val(meta), path(vcf), path(vcf_index), path(gvcf, stageAs: 'sample.g.vcf.gz'), path(gvcf_index, stageAs: 'sample.g.vcf.gz.tbi')
     path(clinvar)
     path(clinvar_index)
+    // ClinVar split and left-aligned by CLINVAR_NORM, once per run.
+    tuple path(clinvar_norm, stageAs: 'clinvar_norm.vcf.gz'), path(clinvar_norm_index, stageAs: 'clinvar_norm.vcf.gz.tbi')
     // [] and [] without --clinvar_conflicting: the table then says "not checked".
     tuple path(conflicting, stageAs: 'clinvar_conflicting_plp.vcf.gz'), path(conflicting_index, stageAs: 'clinvar_conflicting_plp.vcf.gz.tbi')
     path(reference)
@@ -121,12 +123,12 @@ process CLINVAR_SCREEN {
     # Step 0: the contigs the sample and a ClinVar file both hold records on, that
     # the reference has too. No contig in common with the P/LP file would give
     # zero hits that look clean, so stop and say which file is named the other way.
-    # The sample's contigs come from its records, not its index: an index older
-    # than the file can leave a contig out, and the screen would skip it without a word.
+    # All three files' contigs come from their records, not their indexes: an index
+    # older than its file can leave a contig out, and the screen would skip it without a word.
 
     cut -f1 ${reference_fai} | sort -u > ref_contigs.txt
     bcftools query -f '%CHROM\\n' ${vcf} | uniq | sort -u > sample_contigs.txt
-    bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
+    bcftools query -f '%CHROM\\n' ${clinvar} | uniq | sort -u > clinvar_contigs.txt
     comm -12 clinvar_contigs.txt ref_contigs.txt > plp_keep.txt
     comm -12 sample_contigs.txt plp_keep.txt > sample_plp.txt
     # The conflicting subset (step 3c) is screened on its own contigs too: a contig
@@ -135,7 +137,7 @@ process CLINVAR_SCREEN {
     # the same.
     cp plp_keep.txt clinvar_keep.txt
     if [ "${has_conflicting}" = yes ]; then
-        bcftools index -s clinvar_conflicting_plp.vcf.gz | awk '\$3 > 0 { print \$1 }' | sort -u \
+        bcftools query -f '%CHROM\\n' clinvar_conflicting_plp.vcf.gz | uniq | sort -u \
             | comm -12 - ref_contigs.txt | sort -u - plp_keep.txt > clinvar_keep.txt
     fi
     comm -12 sample_contigs.txt clinvar_keep.txt > sample_keep.txt
@@ -155,20 +157,10 @@ process CLINVAR_SCREEN {
     awk -v OFS='\\t' '{ print \$1, 1, 2147483647 }' sample_keep.txt > sample_targets.tsv
     comm -23 sample_contigs.txt sample_keep.txt > sample_dropped.txt
 
-    # Step 1: ClinVar split and left-aligned. Reuse the copy step 06 (bash) keeps beside
-    # the source file when it is newer than the source and than the reference's .fai
-    # (a copy made against another reference may lack contigs); otherwise normalise here.
-    SRC=\$(readlink -f ${clinvar})
-    NORM_BESIDE="\${SRC%.vcf.gz}.norm.vcf.gz"
-    if [ -f "\${NORM_BESIDE}" ] && [ -f "\${NORM_BESIDE}.tbi" ] && [ "\${NORM_BESIDE}" -nt "\${SRC}" ] \\
-        && [ "\${NORM_BESIDE}" -nt "\$(readlink -f ${reference_fai})" ]; then
-        CLINVAR_NORM="\${NORM_BESIDE}"
-    else
-        bcftools view -T clinvar_targets.tsv -Ou ${clinvar} \\
-            | bcftools norm -m -any -c w -f ${reference} -Oz -o clinvar_norm.vcf.gz -
-        bcftools index -t clinvar_norm.vcf.gz
-        CLINVAR_NORM=clinvar_norm.vcf.gz
-    fi
+    # Step 1: ClinVar split and left-aligned, by CLINVAR_NORM from this run's ClinVar
+    # file and reference. Nothing beside the source file is read: a copy kept there
+    # can be older than the release it sits next to (docs/design/cache-keys.md).
+    CLINVAR_NORM=${clinvar_norm}
     # Step 1b: only the Pathogenic and Likely_pathogenic records, by setup's own
     # rule for clinvar_pathogenic_chr.vcf.gz (og-setup install/base/clinvar.rs).
     # Every record left is read as a P/LP hit downstream, so a full ClinVar file

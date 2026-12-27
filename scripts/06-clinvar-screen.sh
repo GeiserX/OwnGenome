@@ -58,14 +58,22 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/companion-input.sh
 . "$(dirname "$0")/lib/companion-input.sh"
 trap cleanup_input_validation EXIT
+# cache_step assigns these names after taking the token.
+declare CLINVAR CLINVAR_NORM CONFLICTING REF
 validate_sample "$SAMPLE"
 VCF_DIR=${VCF_DIR:-vcf}
 VCF="${GENOME_DIR}/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
-REF="$REF_FASTA"
-# Source file built by setup.sh; the normalised copy beside it is built from it.
-CLINVAR="${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.vcf.gz"
-CLINVAR_NORM="${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.norm.vcf.gz"
-CONFLICTING="${GENOME_DIR}/clinvar/clinvar_conflicting_plp_chr.vcf.gz"
+# The files assets/cache_inputs.tsv names; each variable is set by
+# cache_step from what its token saw (scripts/lib/cache.sh). Source file
+# built by setup.sh; the normalised copy beside it is built from it.
+cache_at REF "$REF_FASTA"
+cache_at CLINVAR "${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.vcf.gz"
+cache_at CLINVAR_NORM "${GENOME_DIR}/clinvar/clinvar_pathogenic_chr.norm.vcf.gz"
+cache_at CONFLICTING "${GENOME_DIR}/clinvar/clinvar_conflicting_plp_chr.vcf.gz"
+# Raise it when this step's command or the meaning of what it writes changes
+# (docs/design/cache-keys.md); og dev reuse check fails a change without it.
+# shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
+CACHE_RECIPE=1
 OUTPUT_DIR="${GENOME_DIR}/${SAMPLE}/clinvar"
 HITS="${OUTPUT_DIR}/${SAMPLE}_clinvar_hits.vcf"
 HITS_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_hits.tsv"
@@ -96,7 +104,7 @@ withdraw_results "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$SCAN_TSV" 
 
 require_clinvar_ready "$GENOME_DIR" || exit 1
 
-for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$SITES"; do
+for f in "$VCF" "${VCF}.tbi" "$SITES"; do
   if [ ! -f "$f" ]; then
     echo "ERROR: File not found: ${f}" >&2
     exit 1
@@ -104,12 +112,6 @@ for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$S
 done
 
 mkdir -p "$OUTPUT_DIR"
-INPUT_VCF=$VCF
-MADE_FROM=$(calls_row vcf "$VCF" "${VCF_DIR}/${VCF##*/}")
-prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
-if [ -n "$CHECKED_GVCF" ]; then MADE_FROM+=$'\n'$(calls_row gvcf "$GVCF" "${VCF_DIR}/${GVCF##*/}"); fi
-VCF=$CHECKED_VCF
-GVCF=$CHECKED_GVCF
 
 # bcftools_run [--rw DIR] ARGS...: bcftools in its container.
 bcftools_run() {
@@ -117,6 +119,65 @@ bcftools_run() {
   if [ "$1" = "--rw" ]; then opt=(--rw "$2"); shift 2; fi
   run_in ${opt[@]+"${opt[@]}"} --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" "$@"
 }
+
+# The normalised ClinVar's run (Step 1): assets/cache_inputs.tsv declares
+# what it reads and writes, and cache_step takes its token before this step
+# reads anything from ClinVar or the reference, the sample's intake below
+# included (it reads the reference's .fai): every later check compares the
+# files with it, so the intake, the contigs below, the normalised copy and
+# the screen all come from one release and one reference
+# (docs/design/cache-keys.md, "Operating assumptions", rule 2). og cache also
+# keys every index beside them (a .csi bcftools may read before the .tbi, a
+# .gzi).
+# norm_settings: what the normalised copy's run is keyed on besides its files.
+norm_settings() { cache_image "$BCFTOOLS_IMAGE"; }
+# has_conflicting: the conflicting subset was there, with its index, when the
+# run took its token. Its contigs count in the normalised copy too, so both runs
+# declare it.
+has_conflicting() { cache_has res/conflicting && cache_has res/conflicting_index; }
+cache_step 06 norm
+norm_settings
+# The files the token saw: ClinVar, the reference and their indexes.
+for role in clinvar clinvar_index reference reference_index; do
+  if ! cache_has "res/${role}"; then
+    echo "ERROR: File not found: ${role} (run scripts/setup.sh, or check GENOME_DIR)" >&2
+    exit 1
+  fi
+done
+NORM_CURRENT=yes
+cache_hit || NORM_CURRENT=no
+# A clinvar/ folder this user cannot write (a shared, read-only install) takes no
+# new copy: this person's own clinvar folder holds it, with its receipt, and the
+# next run of this step finds it there and checks it the same way.
+OWN_NORM="${OUTPUT_DIR}/clinvar_pathogenic_chr.norm.vcf.gz"
+if [ "$NORM_CURRENT" = no ] && [ ! -w "${GENOME_DIR}/clinvar" ]; then
+  echo "NOTICE: ${GENOME_DIR}/clinvar is read-only for you, so this sample keeps its own normalised ClinVar copy: ${OWN_NORM}"
+  cache_at CLINVAR_NORM "$OWN_NORM"
+  cache_step 06 norm
+  norm_settings
+  NORM_CURRENT=yes
+  cache_hit || NORM_CURRENT=no
+else
+  # The shared copy serves this sample again.
+  rm -f "$OWN_NORM" "${OWN_NORM}.tbi" "${OWN_NORM}.ogkey" "${OWN_NORM}.tbi.ogkey"
+fi
+NORM_AT=$(cache_path CLINVAR_NORM)
+# screen_unchanged: before a result is published, stop with exit 2 when ClinVar,
+# the reference or an index beside them changed since the key above, and
+# remove every result of this screen, so no screen mixes two releases.
+screen_unchanged() {
+  (cache_unchanged) && return 0
+  # Every file this step names after the sample, half-written ones too.
+  withdraw_results "${OUTPUT_DIR}/${SAMPLE}"_clinvar_* "$PASS_VCF" || true
+  exit 2
+}
+
+INPUT_VCF=$VCF
+MADE_FROM=$(calls_row vcf "$VCF" "${VCF_DIR}/${VCF##*/}")
+prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
+if [ -n "$CHECKED_GVCF" ]; then MADE_FROM+=$'\n'$(calls_row gvcf "$GVCF" "${VCF_DIR}/${GVCF##*/}"); fi
+VCF=$CHECKED_VCF
+GVCF=$CHECKED_GVCF
 
 # One person per screen, with or without a companion gVCF. The hit filter
 # keeps a site where any sample column carries an ALT, and the summary reads
@@ -141,12 +202,15 @@ fi
 # on a contig neither ClinVar file has cannot match anyway. No contig in common
 # with the P/LP file would give zero hits that look clean, so the step stops and
 # says which file is named the other way.
-# The sample's contigs come from its records, not its index: an index older
-# than the file can leave a contig out, and the screen would skip it unseen.
-
+# All three files' contigs come from their records, not their indexes: an index
+# older than its file can leave a contig out, and the screen would skip it unseen.
+# record_contigs FILE: the contigs FILE holds records on, one a line.
+record_contigs() {
+  bcftools_run bash -o pipefail -c "bcftools query -f '%CHROM\n' '$(cpath "$1")' | uniq" | sort -u
+}
 REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
-SAMPLE_CONTIGS=$(bcftools_run bash -o pipefail -c "bcftools query -f '%CHROM\n' '$(cpath "$VCF")' | uniq" | sort -u)
-CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
+SAMPLE_CONTIGS=$(record_contigs "$VCF")
+CLINVAR_CONTIGS=$(record_contigs "$CLINVAR")
 # ClinVar's side depends on the reference and the ClinVar files only, so the
 # normalised copy below stays valid for every sample.
 PLP_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
@@ -156,8 +220,8 @@ SAMPLE_PLP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$PLP_K
 # lab calls pathogenic. The extra contigs hold no P/LP record, so the hits stay
 # the same.
 CONF_KEEP=''
-if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
-  CONF_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CONFLICTING")" | awk '$3 > 0 {print $1}' | sort -u)
+if has_conflicting; then
+  CONF_CONTIGS=$(record_contigs "$CONFLICTING")
   CONF_KEEP=$(comm -12 <(printf '%s\n' "$CONF_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
 fi
 CLINVAR_KEEP=$(printf '%s\n' "$PLP_KEEP" "$CONF_KEEP" | grep . | sort -u || true)
@@ -180,61 +244,72 @@ printf '%s\n' "$CLINVAR_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$
 printf '%s\n' "$SAMPLE_KEEP" | awk -v OFS='\t' '{print $1, 1, 2147483647}' > "$SAMPLE_TARGETS"
 SAMPLE_DROPPED=$(comm -23 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$SAMPLE_KEEP") | grep . || true)
 
-# Step 1: normalise ClinVar once (split multiallelics, left-align), rebuilt when the
-# source is newer. isec matches on identical REF/ALT, so both sides must be split
-# and left-aligned the same way.
+# Step 1: normalise ClinVar once (split multiallelics, left-align). isec matches on
+# identical REF/ALT, so both sides must be split and left-aligned the same way.
+# The copy is current only when its receipt says it was made from this ClinVar
+# file and its index, this reference and its .fai, and this bcftools image, by
+# content (og cache, docs/design/cache-keys.md): a copy newer than its source can
+# still be an older release's, so its time decides nothing.
 # Every sample shares the normalised copy, so one run builds it while the others
 # wait, then test it again and find it built. Every run that builds takes the same
 # lock, lock_acquire's folder clinvar/.norm.lock.d, whether flock is on its PATH or
 # not. Where flock is installed, a run first takes flock on clinvar/.norm.lock: in
 # earlier versions the folder alone did not keep two runs apart on Ubuntu 26.04,
 # where mkdir can succeed for both. lock_acquire's folder now does (make_new_dir).
-# The build goes to a .part file only the lock holder writes. The old VCF is
-# removed first and the new index goes in place before the new VCF, so a VCF that
-# is newer than the source always has the index of the same write beside it, even
-# when a run stops halfway.
+# The build goes to this run's own staging folder, and cache_seal puts the index
+# and then the copy in place by a rename and writes the receipts, so no run reads
+# half a file, and a run that stops halfway leaves the old copy as it was.
 # Each pipeline below runs in bash with pipefail: under sh a failed first
 # bcftools would go unnoticed when the second one exits 0.
-# A copy older than the reference's .fai was made against another reference: it
-# may lack the records on contigs that reference did not have.
-norm_stale() { [ ! -f "$CLINVAR_NORM" ] || [ ! -f "${CLINVAR_NORM}.tbi" ] || [ "$CLINVAR" -nt "$CLINVAR_NORM" ] \
-  || [ "${REF}.fai" -nt "$CLINVAR_NORM" ]; }
-if norm_stale; then
-  if [ ! -w "${GENOME_DIR}/clinvar" ]; then
-    echo "ERROR: ${CLINVAR_NORM} must be rebuilt, but ${GENOME_DIR}/clinvar is not writable by you." >&2
-    exit 1
-  fi
-  NORM_LOCK="${GENOME_DIR}/clinvar/.norm.lock"
+norm_stale() { ! cache_hit; }
+if [ "$NORM_CURRENT" = no ]; then
+  NORM_LOCK="${NORM_AT%/*}/.norm.lock"
   if command -v flock >/dev/null 2>&1; then
     # Made readable by everyone (the library's umask is 077) and opened read-only, as
     # the refresh lock above: flock locks a read-only fd, so a .norm.lock another
     # user made does not stop a rebuild, even one made between the test and the append.
     [ -e "$NORM_LOCK" ] || (umask 022; : >> "$NORM_LOCK") 2>/dev/null || true
     if [ ! -r "$NORM_LOCK" ]; then
-      echo "ERROR: ${CLINVAR_NORM} must be rebuilt, but you cannot read its lock ${NORM_LOCK}." >&2
+      echo "ERROR: ${NORM_AT} must be rebuilt, but you cannot read its lock ${NORM_LOCK}." >&2
       echo "  Its owner can let every user take it: chmod a+r ${NORM_LOCK}" >&2
       exit 1
     fi
     exec 8<"$NORM_LOCK"
-    flock -n 8 || { echo "Waiting for the run that builds ${CLINVAR_NORM} ..."; flock 8; }
+    flock -n 8 || { echo "Waiting for the run that builds ${NORM_AT} ..."; flock 8; }
   fi
   lock_acquire "${NORM_LOCK}.d"
   trap 'lock_release "${NORM_LOCK}.d"; cleanup_input_validation' EXIT
   if norm_stale; then
-    echo "Normalising ClinVar into ${CLINVAR_NORM} ..."
-    rm -f "${CLINVAR_NORM}.part.vcf.gz" "${CLINVAR_NORM}.part.vcf.gz.tbi"
-    # The normalised copy is shared by every sample, so clinvar/ is writable here.
+    echo "Normalising ClinVar into ${NORM_AT} ..."
+    # The check above stopped the step if ClinVar or the reference changed since
+    # Step 0 read their contigs, so its targets are this release's; one replaced
+    # from now on is refused at the seal.
+    # CLINVAR_NORM names the copy in this run's staging folder until cache_seal.
     run_in --rw "$(dirname "$CLINVAR_NORM")" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       bash -o pipefail -c "set -e; bcftools view --no-version -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CLINVAR")' \
-        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "${CLINVAR_NORM}.part.vcf.gz")' -"
-    bcftools_run --rw "$(dirname "$CLINVAR_NORM")" bcftools index -t "$(cpath "${CLINVAR_NORM}.part.vcf.gz")"
-    rm -f "$CLINVAR_NORM"
-    mv "${CLINVAR_NORM}.part.vcf.gz.tbi" "${CLINVAR_NORM}.tbi"
-    mv "${CLINVAR_NORM}.part.vcf.gz" "$CLINVAR_NORM"
+        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$CLINVAR_NORM")' -"
+    bcftools_run --rw "$(dirname "$CLINVAR_NORM")" bcftools index -t "$(cpath "$CLINVAR_NORM")"
+    cache_seal
   fi
   lock_release "${NORM_LOCK}.d"
   trap cleanup_input_validation EXIT
   exec 8<&-
+fi
+
+# The screen's run binds the normalised copy and its index to what the screen
+# reads: its token takes them with ClinVar and the reference, and og cache
+# refuses a copy whose receipt names another ClinVar or reference. Then the
+# copy must still be the one its own run sealed for these inputs. A copy
+# replaced after the check above therefore never reaches a screen: either it
+# is not the sealed one, or screen_unchanged finds it changed since this
+# token before any result is published. First the normalised copy's run
+# checks its own token, which Step 0's contigs came from.
+cache_unchanged
+cache_step 06 screen
+if ! cache_verified 06 norm norm_settings 2> >(grep -v '^og cache: run:' >&2); then
+  echo "ERROR: ${CLINVAR_NORM} is not the copy made from this ClinVar file and reference." >&2
+  echo "  Run this step again: it makes the copy again." >&2
+  exit 2
 fi
 
 # Step 1b: the ClinVar file must be on this run's build. A GRCh37 file renamed
@@ -409,7 +484,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
 # hits are (the same candidates, a copy of the subset split and left-aligned on
 # the same contigs), written to their own table by og clinvar conflicting-hits.
 # Nothing above reads them, so the hits stay exactly what they were.
-if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
+if has_conflicting; then
   CONF_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNSIGCONF,INFO/CLNREVSTAT$(bcftools_run bcftools view --no-version -h "$(cpath "$CONFLICTING")" \
     | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
   CONF_NORM="${OUTPUT_DIR}/${SAMPLE}_conflicting_norm.vcf.gz"
@@ -433,6 +508,7 @@ else
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
     /pgp-bin/og clinvar conflicting-hits --skip "run setup.sh --refresh clinvar" > "${CONFLICTING_TSV}.part"
 fi
+screen_unchanged
 mv "${CONFLICTING_TSV}.part" "$CONFLICTING_TSV"
 rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_TARGETS" \
   "$JOINED" "${JOINED}.tbi" "$CANDIDATES" "${CANDIDATES}.tbi"
@@ -483,6 +559,7 @@ SITES_CONTIGS="${OUTPUT_DIR}/${SAMPLE}_sites_contigs.txt"
 # The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.
 run_in -i -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar deep-intronic ${NO_GVCF[@]+"${NO_GVCF[@]}"} \
   --min-gq "$MIN_GQ" --min-dp "$MIN_DP" --contigs "$(cpath "$SITES_CONTIGS")" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
+screen_unchanged
 mv "${DEEP_TSV}.part" "$DEEP_TSV"
 rm -f "$SITES_POS" "$SITES_SPAN" "$SITES_CONTIGS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
 
@@ -511,6 +588,7 @@ run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/ass
   --construct /pgp-assets/construct_variants.tsv "${CDNA_ARGS[@]}"
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
   /pgp-bin/og cdna scan --out "${SCAN_TSV##*/}.part" "${SCAN_ARGS[@]}"
+screen_unchanged
 # The earlier run's results went at the start. The check comes after the hits, so
 # a stop at any point leaves hits with their own check, or hits with no check.
 mv "${HITS}.part" "$HITS"

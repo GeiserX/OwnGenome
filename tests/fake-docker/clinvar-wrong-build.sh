@@ -4,7 +4,7 @@
 #   - a ClinVar file whose ##reference= line says GRCh37;
 #   - one with no build line whose REF differs from the reference in more
 #     than 1 in 100 records (bcftools norm -c w's REF_MISMATCH warnings);
-#   - a normalised copy built before the check, reused without a rebuild;
+#   - a normalised copy an earlier run made, reused without a rebuild;
 #   - the conflicting subset, checked the same way.
 # A GRCh38 file with a few mismatches passes and writes its hits.
 # The docker run hook runs each container command on the host, with /genome
@@ -21,6 +21,8 @@ C="${GENOME_DIR}/clinvar"
 NORM="${C}/clinvar_pathogenic_chr.norm.vcf.gz"
 HITS="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf"
 seed_reference "$GENOME_DIR"
+# Step 06 reads the whole reference for its key; 3 GB each time would take minutes.
+truncate -s 4096 "$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 seed_clinvar "$GENOME_DIR"
 seed_sample "$GENOME_DIR" sample1
 
@@ -167,12 +169,13 @@ refused mismatches '150 of 200 REF mismatches'
 output_has mismatches '150 of its 200 records have a REF the reference does not have'
 echo "a ClinVar file whose REFs mostly differ from the reference is refused: PASS"
 
-# --- A normalised copy built before the check, newer than its source ------------------
+# --- A normalised copy on another build, made by an earlier run ------------------------
+# The first run makes the GRCh37 copy and is refused. The second finds that copy
+# current and must refuse it too.
 fresh
-mkdir -p "$C"
-printf '##fileformat=VCFv4.2\n##reference=GRCh37\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1001\t.\tA\tG\t.\t.\t.\n' > "$NORM"
-: > "${NORM}.tbi"
-touch -t 203001010000 "$NORM" "${NORM}.tbi"
+FAKE_REFERENCE=GRCh37 run_rc old-copy-made "${SCRIPTS}/06-clinvar-screen.sh" sample1
+refused old-copy-made 'a new GRCh37 copy'
+: > "$FAKE_TOOL_LOG"
 run_rc old-copy "${SCRIPTS}/06-clinvar-screen.sh" sample1
 refused old-copy 'a reused GRCh37 copy'
 ! grep -q '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" \

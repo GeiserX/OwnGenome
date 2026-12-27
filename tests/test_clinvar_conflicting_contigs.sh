@@ -10,7 +10,7 @@
 # found. The contigs now come from both files (on the reference).
 #
 # The real step 0 of each entry point runs here, with a bcftools stand-in for
-# `index -s` on plain-text VCFs. The P/LP file has chr1 only, the conflicting
+# the contig query on plain-text VCFs. The P/LP file has chr1 only, the conflicting
 # file chr1, chr2 and an NT_ contig the reference lacks, and the sample chr1,
 # chr2 and chr3:
 #   1. with the conflicting file, chr2 is in the targets both files are
@@ -29,15 +29,13 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# The bcftools stand-in: `index -s FILE` prints contig, length and record
-# count for each contig with records, as bcftools does, and
-# `query -f FORMAT FILE` prints each record's contig.
+# The bcftools stand-in: `query -f FORMAT FILE` prints each record's contig. It
+# refuses `index -s`: an index can leave out a contig its file has.
 mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/bcftools" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-} ${2:-}" in
-  "index -s") awk -F'\t' '!/^#/ { n[$1]++ } END { for (c in n) print c "\t.\t" n[c] }' "$3" ;;
   "query -f") awk -F'\t' '!/^#/ { print $1 }' "$4" ;;
   *) echo "stand-in: no answer for: $*" >&2; exit 1 ;;
 esac
@@ -73,8 +71,8 @@ bash_step0() {
       bash -c 'set -euo pipefail
         bcftools_run() { "$@"; }
         cpath() { printf "%s" "$1"; }
-        [ -z "$CONFLICTING" ] || : > "${CONFLICTING}.tbi"
-        CONFLICTING=${CONFLICTING:-/nonexistent/conflicting.vcf.gz}
+        # Step 06 asks its key, which has the subset or not (scripts/lib/cache.sh).
+        has_conflicting() { [ -n "$CONFLICTING" ]; }
         . "$1"' _ "$STEP0"
   ) || return 1
   OUT=$out
