@@ -15,6 +15,10 @@ mkdir -p "$T/bin" "$dir"
 cat > "$T/bin/sleep" <<'SLEEP'
 #!/usr/bin/env bash
 echo "$1" >> "$E2E_WORK/sleeps"
+if [ -n "${CLOCK_RUNS:-}" ]; then
+  now=$(cat "$PANEL_DOWNLOAD_CLOCK_FILE")
+  echo $((now + $1)) > "$PANEL_DOWNLOAD_CLOCK_FILE"
+fi
 exit 0
 SLEEP
 cat > "$T/bin/curl" <<'CURL'
@@ -57,12 +61,20 @@ case $kind in
     if [[ $scenario == head-final-28 ]]; then
       if (( $(grep -cx head "$E2E_WORK/calls") <= 15 )); then exit 7; else exit 28; fi
     fi
+    calls=$(grep -cx head "$E2E_WORK/calls")
+    case $scenario in
+      head-refused-long) if (( calls <= 20 )); then exit 7; fi ;;
+      head-tls) exit 35 ;;
+      head-late) if (( calls == 1 )); then exit 7; fi; echo 300 > "$PANEL_DOWNLOAD_CLOCK_FILE" ;;
+    esac
     if [[ $scenario == offline ]] || { [[ $scenario == recover ]] && (( $(grep -cx head "$E2E_WORK/calls") <= 11 )); }; then exit 7; fi
     printf 'HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\nHTTP/2 200\r\ncontent-length: %s\r\n\r\n' "${#payload}" > "$out"
     ;;
   md5)
     [[ $url == */md5s.txt ]]
     if [[ $scenario == recover && ! -e $out ]]; then : > "$out"; exit 28; fi
+    if [[ $scenario == md5-refused-long ]] && (( $(grep -cx md5 "$E2E_WORK/calls") <= 20 )); then exit 7; fi
+    if [[ $scenario == md5-tls ]]; then exit 35; fi
     if [[ $scenario == missing ]]; then archive=other; fi
     printf '%s  %s\n' "$digest" "$archive" > "$out"
     ;;
@@ -83,7 +95,28 @@ case $kind in
         8) exit 7 ;;
       esac
     fi
+    calls=$(grep -cx "$kind" "$E2E_WORK/calls")
     case $scenario in
+      refused-long) if (( start == 8 && calls <= 10 )); then exit 7; fi ;;
+      tls-long) if (( start == 8 && calls <= 10 )); then exit 35; fi ;;
+      refused-then-404)
+        if (( start == 8 )); then
+          if (( calls <= 5 )); then exit 7; else exit 22; fi
+        fi
+        ;;
+      refused-then-wrong-body)
+        if (( start == 8 )); then
+          if (( calls <= 5 )); then exit 7; else range=0-0; fi
+        fi
+        ;;
+      refused-then-mixed)
+        if (( start == 7 )); then exit 7; fi
+        if (( start == 0 )); then
+          if (( calls <= 3 )); then exit 7; else exit 22; fi
+        fi
+        ;;
+      mixed-only) if (( start == 0 )); then exit 22; else exit 7; fi ;;
+      budget-28) exit 28 ;;
       backoff)
         if (( start == 2 && $(grep -cx "$kind" "$E2E_WORK/calls") <= 4 )); then exit 7; fi
         ;;
@@ -95,10 +128,8 @@ case $kind in
         if (( start == 7 )); then printf '6\n' > "$PANEL_DOWNLOAD_CLOCK_FILE"; fi
         ;;
       blip-healthy-capped)
-        if (( start == 0 )); then
-          if (( $(grep -cx "$kind" "$E2E_WORK/calls") == 1 )); then exit 7; fi
-          printf '6\n' > "$PANEL_DOWNLOAD_CLOCK_FILE"
-        fi
+        if (( start == 0 && calls == 1 )); then exit 7; fi
+        if (( start == 31 )); then printf '26\n' > "$PANEL_DOWNLOAD_CLOCK_FILE"; fi
         ;;
       run-49410236348)
         if (( start == 8 )); then exit 7; fi
@@ -133,8 +164,10 @@ download() {
   export scenario=$1 payload=a digest
   local want_stage=${2:-} want_outcome=${3:-fail}
   case $scenario in
-    recover|backoff|slow-ebi|healthy-capped|blip-healthy-capped|run-49410236348|range-final-28|range-final-mixed|range-low-rate)
+    refused-*|tls-long|*-refused-long|recover|backoff|slow-ebi|healthy-capped|run-49410236348|range-final-28|range-final-mixed|range-low-rate)
       payload=abcdefghi ;;
+    mixed-only) payload=ab ;;
+    blip-healthy-capped) payload=$(printf '%040d' 0) ;;
   esac
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
   local rc=0 pid
@@ -150,7 +183,7 @@ download() {
   fi
   wait "$pid" || rc=$?
   bg_pid=
-  if [[ $scenario == recover || $scenario == backoff ]]; then
+  if [[ $scenario == recover || $scenario == backoff || $want_outcome == ok ]]; then
     [[ $rc == 0 && $(cat "$panel") == "$payload" ]]
     grep -Eq "^ok [0-9]+ ${#payload}$" "$status"
   elif [[ $want_outcome == external-slow ]]; then
@@ -184,11 +217,55 @@ grep -q 'assembled .*8/9 bytes' "$T/log"
 download backoff
 [[ $(grep -cx 2-2 "$T/calls") == 5 ]]
 for i in 0 1 3 4 5 6 7 8; do [[ $(grep -cx "$i-$i" "$T/calls") == 1 ]]; done
-[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 135 " ]]
+[[ $(tr '\n' ' ' < "$T/sleeps") == "20 20 20 20 " ]]
+# EBI can refuse connections for longer than 6 attempts last. A round whose
+# only failures are refusals is not an attempt, for a range or for a list.
+sleeps() { tr '\n' ' ' < "$T/sleeps"; }
+export PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" CLOCK_RUNS=1
+for i in refused-long tls-long; do
+  download "$i" - ok
+  [[ $(grep -cx 8-8 "$T/calls") == 11 && $(wc -l < "$T/calls") -eq 21 ]]
+  [[ $(sleeps) == "20 20 20 20 20 20 20 20 20 20 " ]]
+done
+download head-refused-long - ok
+[[ $(grep -cx head "$T/calls") == 21 ]]
+download md5-refused-long - ok
+[[ $(grep -cx md5 "$T/calls") == 21 && $(grep -cx head "$T/calls") == 1 ]]
+unset PANEL_DOWNLOAD_CLOCK_FILE CLOCK_RUNS
 printf original > "$panel"
-download offline size external-slow
-[[ $(wc -l < "$T/calls") -eq 16 ]]
-grep -q 'refused 16$' "$status"
+# Refused until the budget ends: external-slow, at any stage, also with no byte
+# done, and whatever the rate was before.
+export PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" CLOCK_RUNS=1
+PANEL_DOWNLOAD_MAX_SECONDS=1000 download offline size external-slow
+[[ $(wc -l < "$T/calls") -eq 29 ]]
+grep -q 'refused 29$' "$status"
+PANEL_DOWNLOAD_MAX_SECONDS=1000 download md5-tls md5-list external-slow
+[[ $(grep -cx md5 "$T/calls") == 29 ]]
+PANEL_DOWNLOAD_MAX_SECONDS=400 download head-late budget-range-0-0 external-slow
+[[ $(tr '\n' ' ' < "$T/calls") == "head head md5 " ]]
+PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=100 download budget budget-range-0-0 external-slow
+[[ $(grep -cx 0-0 "$T/calls") == 4 && $(sleeps) == "20 20 20 " ]]
+PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=220 download budget budget-range-0-0 external-slow
+[[ $(grep '^0-0' "$T/max-times" | tr '\n' ' ') == "0-0 100 0-0 80 0-0 60 0-0 40 " ]]
+PANEL_DOWNLOAD_MAX_SECONDS=400 PANEL_MIN_RATE_BPS=1 download run-49410236348 budget-range-8-8 external-slow
+[[ $(grep -cx 8-8 "$T/calls") == 13 ]]
+grep -q 'refused 13$' "$status"
+# Any other error still ends after 6 attempts, not counting the refused rounds
+# before it, and a round with both kinds is an attempt.
+download refused-then-404 range-8-8
+[[ $(grep -cx 8-8 "$T/calls") == 11 && $(sleeps) == "20 20 20 20 20 5 15 45 135 180 " ]]
+download refused-then-wrong-body range-8-8
+[[ $(grep -cx 8-8 "$T/calls") == 11 && $(sleeps) == "20 20 20 20 20 5 15 45 135 180 " ]]
+download refused-then-mixed range-7-7 external-slow
+[[ $(grep -cx 0-0 "$T/calls") == 9 && $(grep -cx 7-7 "$T/calls") == 9 ]]
+[[ $(sleeps) == "20 20 20 5 15 45 135 180 " ]]
+# The budget ends after a round with both kinds: the 404 is not hidden.
+PANEL_DOWNLOAD_MAX_SECONDS=300 download mixed-only budget-range-0-0
+[[ $(sleeps) == "5 15 45 " ]]
+unset PANEL_DOWNLOAD_CLOCK_FILE CLOCK_RUNS
+# Before any answer from EBI, a broken TLS handshake can be our own fault.
+download head-tls size
+[[ $(grep -cx head "$T/calls") == 16 ]]
 download missing md5-list
 [[ $(wc -l < "$T/calls") -eq 2 ]]
 download ignored range-0-0
@@ -199,11 +276,11 @@ download exit-28 range-0-0
 download corrupt md5
 download corrupt-after-retry md5
 [[ $(grep -cx 0-0 "$T/calls") == 4 ]]
-[[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 45 " ]]
-PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget budget-range-0-0
+[[ $(tr '\n' ' ' < "$T/sleeps") == "20 20 20 " ]]
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=0 PANEL_DOWNLOAD_MAX_SECONDS=40 download budget-28 budget-range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
-PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budget budget-range-0-0
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_DOWNLOAD_MAX_SECONDS=160 download budget-28 budget-range-0-0
 [[ $(grep -cx 0-0 "$T/calls") == 3 ]]
 [[ $(tr '\n' ' ' < "$T/sleeps") == "5 15 " ]]
 grep -q '^0-0 40$' "$T/max-times"
@@ -220,20 +297,17 @@ PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=146 PANEL_DOWNLO
 grep -q 'cap 146 rate 0\.0MB/s refused 0$' "$status"
 PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=146 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=1 \
   download healthy-capped budget-range-8-8
-PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=146 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=1 \
-  download blip-healthy-capped budget-range-8-8
-download run-49410236348 range-8-8 external-slow
-[[ $(grep -cx 8-8 "$T/calls") == 6 ]]
-grep -q 'refused 6$' "$status"
+PANEL_DOWNLOAD_CLOCK_FILE="$T/clock" PANEL_DOWNLOAD_MAX_SECONDS=166 PANEL_DOWNLOAD_RESERVE_SECONDS=120 PANEL_MIN_RATE_BPS=1 \
+  download blip-healthy-capped budget-range-32-32
 download range-final-28 range-8-8
-[[ $(grep -cx 8-8 "$T/calls") == 6 ]]
+[[ $(grep -cx 8-8 "$T/calls") == 11 ]]
 # A final attempt that mixes a timeout (range 0, exit 28) with a refused
 # connection (range 7, exit 7) names the refused range, not the first failure.
 download range-final-mixed range-7-7 external-slow
 [[ $(grep -cx 0-0 "$T/calls") == 6 && $(grep -cx 7-7 "$T/calls") == 6 ]]
 grep -q 'refused 6$' "$status"
 download head-final-28 size
-[[ $(grep -cx head "$T/calls") == 16 ]]
+[[ $(grep -cx head "$T/calls") == 31 ]]
 PANEL_MIN_RATE_BPS=4000000 download range-low-rate range-8-8
 [[ $(grep -cx 8-8 "$T/calls") == 6 ]]
 download interrupt interrupted-ranges
