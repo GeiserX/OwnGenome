@@ -37,6 +37,8 @@ case "${1:-}" in
       while [ $# -gt 0 ]; do
         case "$1" in
           -o) out=$2; shift ;;
+          # The step's awk writes here: read it all, or awk gets a broken pipe
+          -) cat > /dev/null ;;
         esac
         shift
       done
