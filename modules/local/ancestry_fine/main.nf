@@ -50,6 +50,9 @@ process ANCESTRY_FINE_GENOTYPE {
         : "bcftools view -f PASS,. -T ${panel}/panel/positions.tsv --trim-alt-alleles -Ov ${vcf}"
     """
     set -euo pipefail
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
     # As scripts/26b-ancestry-fine.sh: the awk reads the first sample column
     # only, so a file with more than one sample stops here.
     n=\$(bcftools query -l ${vcf} | wc -l | tr -d ' ')

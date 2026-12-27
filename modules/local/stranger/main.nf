@@ -37,6 +37,9 @@ process STRANGER {
     def prefix = task.ext.prefix ?: "${meta.id}"
     def cat = catalog ? "${catalog}" : ''
     """
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
     # The catalog ExpansionHunter ran on when it carries Stranger's thresholds
     # (step 9b does the same). Else: Stranger's default catalog is its bundled
     # GRCh37 one; the loci come from ExpansionHunter's GRCh38 catalog, so pass
