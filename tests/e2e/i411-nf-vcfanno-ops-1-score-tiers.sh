@@ -17,9 +17,8 @@ ANNOT="${GENOME_DIR}/annotations"
 
 (
   set -e
-  mkdir -p "${GENOME_DIR}/${S}/vep" "$ANNOT" "$P/bin/.og"
-  cp "${REPO}/bin/og" "${REPO}/bin/check_revel_header.sh" "$P/bin/"
-  cp "${REPO}"/bin/.og/og-linux-* "$P/bin/.og/"
+  mkdir -p "${GENOME_DIR}/${S}/vep" "$ANNOT" "$P"
+  cp -R "${REPO}/bin" "$P/bin"
 
   # Use synthetic CSQ entries with LOW impact so that an impact tier cannot
   # pick any record by itself.

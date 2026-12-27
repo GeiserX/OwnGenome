@@ -364,8 +364,10 @@ verify_pair_record() {
 #   @RG PL   ONT or PACBIO, or a name archives write for them (NANOPORE,
 #            OXFORD_NANOPORE, PACBIO_SMRT)
 #   @RG DS   basecall_model= (nanopore basecallers), READTYPE= (PacBio)
-#   @PG      dorado, guppy or pbmm2 by its PN, its ID or its command, or a
-#            long-read preset of minimap2 as a word of the command line
+#   @PG      dorado, guppy or pbmm2 by its PN, its ID or its command, or
+#            minimap2 or Winnowmap, by the same three, with a long-read
+#            preset as the value of its -x option (-x V, -ax V, -axV). A file
+#            with a preset's name is no sign, nor is the -x of another program.
 # A BAM with no PL, or one relabelled PL:ILLUMINA, still names its aligner.
 # og longread platform (rust/crates/og-steps/src/read_platform.rs) reads the
 # same signs, and tests/fixtures/read_platform_cases.tsv holds both to it.
@@ -375,6 +377,11 @@ long_read_signs() {
     function program(name) {
       name = tolower(name); sub(/^.*\//, "", name); sub(/[.].*$/, "", name)
       return name == "dorado" || name ~ /^guppy/ ? "ONT" : (name == "pbmm2" ? "PACBIO" : "")
+    }
+    # Also with a version or the suffix of a repeated ID: minimap2-2.28, minimap2.1.
+    function minimap2(name) {
+      name = tolower(name); sub(/^.*\//, "", name)
+      return name ~ /^(minimap2|winnowmap)([-_.].*)?$/
     }
     { sub(/\r$/, "") }
     $1 == "@RG" {
@@ -393,14 +400,26 @@ long_read_signs() {
       }
     }
     $1 == "@PG" {
+      # minimap2 writes its own name as PN and ID, whatever its file is called.
+      named = 0
+      for (i = 2; i <= NF; i++) if ($i ~ /^(PN|ID):/ && minimap2(substr($i, 4))) named = 1
       for (i = 2; i <= NF; i++) {
         value = substr($i, 4)
         if ($i ~ /^(PN|ID):/ && program(value) != "") sign(program(value), "an @PG line", value)
         if ($i !~ /^CL:/) continue
         n = split(value, word, " ")
         if (n && program(word[1]) != "") sign(program(word[1]), "an @PG line", word[1])
+        if (!named && !minimap2(word[1])) continue
         for (k = 2; k <= n; k++) {
-          preset = word[k]; sub(/^-[A-Za-z]*x/, "", preset)
+          if (word[k] !~ /^-[^-]/) continue
+          # The letters that take a value in the getopt string of minimap2, and
+          # the W of Winnowmap: the value of another option than -x is passed over.
+          for (j = 2; j <= length(word[k]); j++)
+            if (index("wkKtrfvgGIdTsxpMnzABbOEmNuRFCoeUJjW", substr(word[k], j, 1))) break
+          if (j > length(word[k])) continue
+          option = substr(word[k], j, 1)
+          preset = j < length(word[k]) ? substr(word[k], j + 1) : word[++k]
+          if (option != "x") continue
           if (preset ~ /^(map-ont|lr:hq|lr:hqae)$/) sign("ONT", "an @PG line", preset)
           if (preset ~ /^(map-pb|map-hifi)$/) sign("PACBIO", "an @PG line", preset)
         }

@@ -316,11 +316,13 @@ workflow {
             "${projectDir}/assets/callability_exons.tsv".toString(), params.capture_bed.toString()].execute()
         def bed_said = new StringBuffer()
         def bed_refused = new StringBuffer()
-        bed_check.consumeProcessOutput(bed_said, bed_refused)
-        try {
-            bed_check.outputStream.withStream { s -> s.write(bed_text.getBytes('UTF-8')) }
-        } catch (IOException ignored) { }
-        bed_check.waitForProcessOutput()
+        def bed_writer = Thread.start {
+            try {
+                bed_check.outputStream.withStream { s -> s.write(bed_text.getBytes('UTF-8')) }
+            } catch (IOException ignored) { }
+        }
+        bed_check.waitForProcessOutput(bed_said, bed_refused)
+        bed_writer.join()
         if (bed_check.exitValue() != 0) {
             error(bed_refused.toString().trim().replaceFirst(/^ERROR: /, '') ?: "og setup capture-bed failed with exit ${bed_check.exitValue()} and no message")
         }

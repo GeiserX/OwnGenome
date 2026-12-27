@@ -9,6 +9,7 @@
 # where GRCh37 and GRCh38 have the same positions are not evidence. A VCF with
 # no sample column is refused. A GT key after another FORMAT key stops the run
 # with exit 2 before a reader can mistake depth or quality for a genotype.
+# Both this task and CLINVAR_SCREEN write their lines as one stream.
 #
 # VCF_PRECHECK (modules/local/vcf_precheck/main.nf) applies the rule, and it
 # is run here on the synthetic VCFs in tests/fixtures/vcf/: its script: block
@@ -245,10 +246,21 @@ run_precheck() {
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
-  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${REPO}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
-    bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${WORK}/precheck.sh" 2>&1)
+  (cd "$TASK_DIR" && PATH="${WORK}/bin:${REPO}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
+    bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${WORK}/precheck.sh") \
+    > "${TASK_DIR}/.command.out" 2> "${TASK_DIR}/.command.err"
   RC=$?
   set -e
+  OUT=$(cat "${TASK_DIR}/.command.out" "${TASK_DIR}/.command.err")
+}
+# one_stream WHAT LINE...: the task of TASK_DIR wrote nothing on stdout and each LINE, whole, on stderr. With two
+# streams the log can lose the start of the reason (the two tee processes of Nextflow's wrapper on Ubuntu 26.04).
+one_stream() {
+  local what=$1 line lost=""
+  shift
+  for line; do grep -qxF -- "$line" "${TASK_DIR}/.command.err" || lost="$line"; done
+  if [ ! -s "${TASK_DIR}/.command.out" ] && [ -z "$lost" ]; then pass "${what}: all its lines are on stderr"
+  else fail "${what}: stdout has '$(tr '\n' '|' < "${TASK_DIR}/.command.out")', stderr lacks '${lost}'"; fi
 }
 
 if [ "${1:-}" != --real-mt ]; then
@@ -461,6 +473,16 @@ if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=2 .=1 other=0; half-filtered: 
 else
   fail "VCF_PRECHECK on half-filtered records: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+# The task passes the name of the VCF on as one word, also with a space in it.
+# shellcheck disable=SC2016  # the pattern is Groovy and bash text
+sed -n '/^ *filter-ledger --notes /{s/${vcf.name}/my calls.vcf.gz/;p;}' "${REPO}/modules/local/vcf_precheck/main.nf" > "${WORK}/notes.sh"
+RC=0
+OUT=$(cd "$TASK_DIR" && PATH="${REPO}/bin:${PATH}" bash -euo pipefail "${WORK}/notes.sh" 2>&1) || RC=$?
+if [ "$RC" -eq 0 ] && grep -q '^WARNING: my calls.vcf.gz: none of its 1 indels has FILTER PASS' <<<"$OUT"; then
+  pass "VCF_PRECHECK warns about a half-filtered VCF with a space in its name"
+else
+  fail "VCF_PRECHECK on a half-filtered VCF named 'my calls.vcf.gz': rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
 grep -qF "counts.contains('half-filtered')" "${REPO}/main.nf" || fail "main.nf does not read the half-filtered count VCF_PRECHECK gives"
 
 # VCF 4.5 reference blocks: ALT <*> with FORMAT/LEN (the block length per
@@ -569,6 +591,8 @@ if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38. Its h
 else
   fail "VCF_PRECHECK on REF bases all different: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+one_stream "VCF_PRECHECK on a refusal" "S1: REF bases differ from the reference in 20 of 20 compared records (100.0%)" \
+  "ERROR: Sample 'S1': input.vcf.gz is not on GRCh38. Its header gives no contig lengths, and"
 
 # The line is validate-setup.sh's: 1 of 20 (5%) goes on; 1 of 19 (5.3%) and
 # 2 of 20 (10%) stop, and the rate printed is above 5.
@@ -579,6 +603,9 @@ if [ "$RC" -eq 0 ] && grep -q 'REF bases differ from the reference in 1 of 20 co
 else
   fail "VCF_PRECHECK on 1 of 20 REF bases different: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+one_stream "VCF_PRECHECK on a good file" "S1: REF bases differ from the reference in 1 of 20 compared records (5.0%)" \
+  "S1: FILTER counts PASS=20 .=0 other=0" "S1: gVCF none, reference-block records 0" \
+  "S1: no sex declared: not checked against the VCF"
 spot_vcf "${WORK}/spot_19.vcf" 18 1
 run_precheck "${WORK}/spot_19.vcf"
 if [ "$RC" -ne 0 ] && grep -q 'they differ in 1 of 19 compared records (5.3%)' <<<"$OUT"; then
@@ -738,6 +765,35 @@ if [ "$RC" -eq 0 ]; then
 else
   fail "VCF_PRECHECK on a VCF with a stale index: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
+
+# CLINVAR_SCREEN prints notices just before it can stop, so it writes one stream too. A stand-in for the tools takes it
+# to the stop after the ledger: ClinVar has one record, and none of the sample's is left after the filter.
+# shellcheck disable=SC2016  # the pattern is Groovy text
+sed "s/\${has_gvcf == 'yes' [^}]*}/--no-gvcf /" "${REPO}/modules/local/clinvar_screen/main.nf" > "${WORK}/screen.nf"
+render "${WORK}/screen.nf" clinvar=clinvar.vcf.gz floor_line= has_conflicting=no has_gvcf=no meta.id=S1 min_dp=10 min_gq=30 params.outdir=out \
+  reference_fai=ref.fa.fai reference=ref.fa sites=sites.tsv task.process=CLINVAR_SCREEN vcf=input.vcf.gz > "${WORK}/screen.sh"
+mkdir "${WORK}/screenbin"
+cat > "${WORK}/screenbin/bcftools" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  "query -f %CHROM\\n "*) echo chr1 ;;
+  "index -s "*) printf 'chr1\t.\t1\n' ;;
+  "index -n clinvar_norm.vcf.gz") echo 1 ;;
+  "index -n "*) echo 0 ;;
+  "query -f "*) printf 'chr1\t100\tA\tG\t.\n' ;;
+esac
+FAKE
+printf '#!/bin/sh\necho "ClinVar build check of clinvar.vcf.gz"\n' > "${WORK}/screenbin/og"
+chmod +x "${WORK}/screenbin/bcftools" "${WORK}/screenbin/og"
+TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
+printf 'chr1\t248956422\n' > "${TASK_DIR}/ref.fa.fai"
+: > "${TASK_DIR}/clinvar.vcf.gz"
+RC=0
+(cd "$TASK_DIR" && PATH="${WORK}/screenbin:${REPO}/bin:${PATH}" bash -euo pipefail "${WORK}/screen.sh" > .command.out 2> .command.err) || RC=$?
+[ "$RC" -eq 1 ] || fail "CLINVAR_SCREEN with no record left: rc=${RC}, not 1"
+one_stream "CLINVAR_SCREEN on a refusal" "ClinVar build check of clinvar.vcf.gz" \
+  "NOTICE: input.vcf.gz has no PASS record; using records with FILTER '.' or PASS" \
+  "ERROR: no records left after the '.,PASS' filter on the shared contigs"
 
 fi
 

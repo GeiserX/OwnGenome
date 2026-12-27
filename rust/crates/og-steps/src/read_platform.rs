@@ -13,7 +13,10 @@
 //! each, on one line separated by spaces. A platform shows in
 //!   - an `@RG` `PL`: `ONT` or `PACBIO`, or a name archives write for them;
 //!   - an `@RG` `DS` word: `basecall_model=` (nanopore), `READTYPE=` (PacBio);
-//!   - an `@PG` line: dorado, guppy or pbmm2, or a long-read minimap2 preset.
+//!   - an `@PG` line: dorado, guppy or pbmm2, or minimap2 or Winnowmap (by its
+//!     `PN`, its `ID` or its command, as the program file may have another
+//!     name) with a long-read preset as the value of its `-x` option. A file
+//!     with a preset's name is no sign, nor is the `-x` of another program.
 //!
 //! The `@PG` lines count because a BAM with no `PL`, or one relabelled
 //! `PL:ILLUMINA`, still names the aligner that wrote it. A short-read BAM
@@ -72,14 +75,51 @@ fn platform_of_program(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The platform of a minimap2 long-read preset, alone or behind its option
-/// (`-axmap-ont`).
-fn platform_of_preset(word: &str) -> Option<&'static str> {
-    let preset = word
-        .strip_prefix('-')
-        .and_then(|w| w.split_once('x'))
-        .filter(|(flags, _)| flags.chars().all(|c| c.is_ascii_alphabetic()))
-        .map_or(word, |(_, preset)| preset);
+/// Whether a name or path is that of minimap2 or of Winnowmap, which takes the
+/// same `-x` presets, with or without a version (`minimap2-2.28`) or the suffix
+/// that samtools gives a repeated `ID` (`minimap2.1`, `minimap2-5E3A`) behind it.
+fn is_minimap2(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    ["minimap2", "winnowmap"].iter().any(|program| {
+        base.strip_prefix(program)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_', '.']))
+    })
+}
+
+/// The short options that take a value, as in the getopt string of minimap2,
+/// and the `-W` of Winnowmap.
+const MINIMAP2_TAKES: &str = "wkKtrfvgGIdTsxpMnzABbOEmNuRFCoeUJjW";
+
+/// The values of the `-x` options among the words behind the program: `-x V`,
+/// `-ax V`, `-xV` or `-axV`. The value of another option is passed over, so
+/// neither an output (`-o map-ont`) nor an input file counts.
+fn minimap2_presets<'a>(mut words: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut presets = Vec::new();
+    while let Some(word) = words.next() {
+        let Some(flags) = word.strip_prefix('-').filter(|f| !f.starts_with('-')) else {
+            continue;
+        };
+        let Some((at, option)) = flags
+            .char_indices()
+            .find(|(_, c)| MINIMAP2_TAKES.contains(*c))
+        else {
+            continue;
+        };
+        let joined = &flags[at + 1..];
+        let value = if joined.is_empty() {
+            words.next().unwrap_or("")
+        } else {
+            joined
+        };
+        if option == 'x' {
+            presets.push(value);
+        }
+    }
+    presets
+}
+
+/// The platform of a minimap2 long-read preset.
+fn platform_of_preset(preset: &str) -> Option<&'static str> {
     match preset {
         "map-ont" | "lr:hq" | "lr:hqae" => Some("ONT"),
         "map-pb" | "map-hifi" => Some("PACBIO"),
@@ -90,7 +130,11 @@ fn platform_of_preset(word: &str) -> Option<&'static str> {
 /// The long-read platforms an `@PG` line shows, with the word that shows each.
 pub fn program_signs(line: &str) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
-    for tag in line.trim_end_matches('\r').split('\t').skip(1) {
+    let tags = || line.trim_end_matches('\r').split('\t').skip(1);
+    // minimap2 writes its own name as PN and ID, whatever its file is called.
+    let named_minimap2 = tags()
+        .any(|tag| matches!(tag.split_once(':'), Some(("PN" | "ID", name)) if is_minimap2(name)));
+    for tag in tags() {
         match tag.split_once(':') {
             Some(("PN" | "ID", name)) => {
                 found.extend(platform_of_program(name).map(|p| (p, name.to_owned())));
@@ -99,8 +143,13 @@ pub fn program_signs(line: &str) -> Vec<(&'static str, String)> {
                 let mut words = command.split(' ').filter(|w| !w.is_empty());
                 let program = words.next().unwrap_or("");
                 found.extend(platform_of_program(program).map(|p| (p, program.to_owned())));
-                found
-                    .extend(words.filter_map(|w| platform_of_preset(w).map(|p| (p, w.to_owned()))));
+                if named_minimap2 || is_minimap2(program) {
+                    found.extend(
+                        minimap2_presets(words)
+                            .into_iter()
+                            .filter_map(|v| platform_of_preset(v).map(|p| (p, v.to_owned()))),
+                    );
+                }
             }
             _ => {}
         }

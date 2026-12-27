@@ -114,6 +114,9 @@ process CLINVAR_SCREEN {
     def has_conflicting = conflicting ? 'yes' : 'no'
     """
     set -euo pipefail
+    # One stream: Nextflow's wrapper copies stdout and stderr into one log with two
+    # tee processes, and the tee of Ubuntu 26.04 can write over the other's lines.
+    exec >&2
 
     # Step 0: the contigs the sample and a ClinVar file both hold records on, that
     # the reference has too. No contig in common with the P/LP file would give

@@ -207,7 +207,23 @@ stub_run grch37 --model_type WES --capture_bed "$GRCH37" --tools mosdepth,sample
 check "WES, a GRCh37 BED with chr names: the run stops (exit ${RC})" test "$RC" -ne 0
 check "WES, a GRCh37 BED with chr names: the message says so" has "capture BED ${GRCH37}: is not on GRCh38" "$LOG"
 
-for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz grch37; do
+# All that og says reaches the user: 2000 lines before og reads the BED, more
+# than a pipe holds, and 2000 after it, when the run waits for og to end.
+cat > "${CASE_TMP}/og-long" <<'LONG'
+#!/usr/bin/env bash
+say() { awk -v from="$1" 'BEGIN { for (i = from; i < from + 2000; i++) printf "refused row %04d %060d\n", i, 0 }' >&2; }
+echo "ERROR: a long refusal" >&2
+say 1
+cat > /dev/null
+say 2001
+exit 1
+LONG
+chmod +x "${CASE_TMP}/og-long"
+OG="${CASE_TMP}/og-long" stub_run long-refusal --model_type WES --capture_bed "$GRCH37" --tools mosdepth,sample_qc,hla_typing > /dev/null
+check "WES, a long refusal: the run stops (exit ${RC})" test "$RC" -ne 0
+check_eq "WES, a long refusal: every line of it is in the log" "$(grep -oE 'refused row [0-9]{4}' "${DIR}/run.log" | sort -u | wc -l | tr -d ' ')" 4000
+
+for n in no-bed bed-only bad-model no-qc intervals nochr nochr-gz grch37 long-refusal; do
   check_eq "${n}: no task ran" "$(find "${CASE_TMP}/${n}/work" -name .command.run 2>/dev/null | wc -l | tr -d ' ')" 0
 done
 
