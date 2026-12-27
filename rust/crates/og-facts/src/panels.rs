@@ -77,6 +77,10 @@ pub struct Panels {
     pub sensitive: Vec<(Span, String)>,
     /// chromosome -> (refget identifier, length)
     pub refget: HashMap<String, (String, u64)>,
+    /// chromosome -> the refget identifiers of the copies of it a GRCh38
+    /// reference may hold: RefSeq's, the no-ALT analysis set's and that of
+    /// the masked analysis set
+    pub known_copies: HashMap<String, [String; 3]>,
     /// The two APOE sites: rs429358 (e4) and rs7412 (e2).
     pub apoe: Vec<Site>,
     /// The note of the APOE genotype rule: the studies its odds ratios
@@ -204,10 +208,27 @@ impl Panels {
             let len = col(&r, "length", &f)?
                 .parse()
                 .map_err(|_| format!("{}: length is not a number", f.display()))?;
-            p.refget.insert(
-                col(&r, "chrom", &f)?.to_owned(),
-                (col(&r, "refget", &f)?.to_owned(), len),
+            let chrom = col(&r, "chrom", &f)?;
+            let id = |key: &str| -> Result<String, String> {
+                let v = col(&r, key, &f)?;
+                if v.len() != 35 || !v.starts_with("SQ.") {
+                    return Err(format!(
+                        "{}: {chrom}'s {key} is not a refget identifier",
+                        f.display()
+                    ));
+                }
+                Ok(v.to_owned())
+            };
+            let refget = id("refget")?;
+            p.known_copies.insert(
+                chrom.to_owned(),
+                [
+                    refget.clone(),
+                    id("refget_no_alt")?,
+                    id("refget_no_alt_masked")?,
+                ],
             );
+            p.refget.insert(chrom.to_owned(), (refget, len));
         }
         let f = assets.join("genotype_rules.tsv");
         let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;

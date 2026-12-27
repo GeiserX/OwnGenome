@@ -43,6 +43,7 @@ assets/imprinted_regions.tsv	OwnGenome, curated from the papers it cites	-	GPL-3
 assets/licences/	the licensors each licence text names	as each text says	each text's own terms	-
 assets/live/	OwnGenome	-	GPL-3.0-or-later	-
 assets/locityper_loci.bed	Timofey Prodanov, Locityper loci database, https://doi.org/10.5281/zenodo.15879519	Zenodo 15879519	CC-BY-4.0	Source: Timofey Prodanov, Locityper loci database | licensed CC BY 4.0
+assets/locityper_panel_sha256.tsv	OwnGenome, SHA-256 digests we computed of the HPRC release 2 Minigraph-Cactus panel's records at the loci of assets/locityper_loci.bed; holds none of the panel	-	GPL-3.0-or-later	-
 assets/mei_sites.tsv	OwnGenome, curated from ClinVar, PubMed and Ensembl	checked 2026-10-27	GPL-3.0-or-later	Checked 2026-10-27 against ClinVar, PubMed and Ensembl
 assets/mito_confirmed.tsv	OwnGenome, written by scripts/ci/build-mito-confirmed.sh from ClinVar and the primary papers	-	GPL-3.0-or-later	from ClinVar (variation id, gene, HGVS) and the primary papers
 assets/monitoring/	OwnGenome	-	GPL-3.0-or-later	-

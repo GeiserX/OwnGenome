@@ -344,7 +344,7 @@ Only needed for step 53, the second opinion at HLA-DRB1, HLA-DQB1, KIR, CYP2D6 a
 # Creates: ${GENOME_DIR}/reference/locityper-hprc-v2.1-mc-grch38/ (counts.jf, db/, loci.bed, DONE)
 ```
 
-It pulls `LOCITYPER_IMAGE`, counts the 25-mers of `REF_FASTA` with jellyfish, reads the HPRC release 2 pangenome VCF (`LOCITYPER_PANEL_URL`) over https only around the loci of `assets/locityper_loci.bed`, through its `.tbi` checked against `LOCITYPER_PANEL_TBI_SHA256`, and builds the database with `locityper target` and `locityper augment`. A new reference, image, panel or locus list builds again.
+It pulls `LOCITYPER_IMAGE`, counts the 25-mers of `REF_FASTA` with jellyfish, reads the HPRC release 2 pangenome VCF (`LOCITYPER_PANEL_URL`) over https only around the loci of `assets/locityper_loci.bed`, through its `.tbi` checked against `LOCITYPER_PANEL_TBI_SHA256`, checks the haplotypes of each locus against `assets/locityper_panel_sha256.tsv`, and builds the database with `locityper target` and `locityper augment`. A new reference, image, panel or locus list builds again.
 
 ## Annotation Databases (Optional, for Steps 30-31)
 

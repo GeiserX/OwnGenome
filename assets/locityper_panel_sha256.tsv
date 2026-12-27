@@ -1,0 +1,13 @@
+# assets/locityper_panel_sha256.tsv: the SHA-256 of the panel haplotypes at each locus of
+# assets/locityper_loci.bed. setup.sh --locityper-data reads the HPRC panel (LOCITYPER_PANEL_URL) over
+# https, only around these loci, and builds step 53's database when what it read has these digests.
+# panel_index is LOCITYPER_PANEL_TBI_SHA256, so a new panel needs new rows; chrom, start, end and locus
+# are the row of the BED; records counts the VCF records. A digest covers the #CHROM line (the sample
+# names) and every record that overlaps the locus or the 250 kb either side, as tabix prints them:
+#   tabix -h "$LOCITYPER_PANEL_URL" chr22:41872285-42402960 | grep -v '^##' | sha256sum
+panel_index	chrom	start	end	locus	records	sha256
+8973cc79e7fea574a1fc849db1b276c6e752fd593fec140779832197ae932f49	chr1	161506761	161681047	FCGR	8460	51c3a68b09d314ac25a5b2ae3cff138fc8a92b942336ef4c1d573fb12d3e72dd
+8973cc79e7fea574a1fc849db1b276c6e752fd593fec140779832197ae932f49	chr6	32484347	32593538	HLA-DRB1	19624	63f1ffc2f5e0105640cbf40fc95e35f2e90326f1b82c421aa90e9920f1019b1d
+8973cc79e7fea574a1fc849db1b276c6e752fd593fec140779832197ae932f49	chr6	32652603	32669077	HLA-DQB1	17465	28c836da15409803cee93f56ad6a972df047616c334c4283bad7c734239d8518
+8973cc79e7fea574a1fc849db1b276c6e752fd593fec140779832197ae932f49	chr19	54723153	54868521	KIR	15685	39f0d3815f46cb1856421825f4a2bcde577c9505ec779da32100d58b2743c9b3
+8973cc79e7fea574a1fc849db1b276c6e752fd593fec140779832197ae932f49	chr22	42122284	42152960	CYP2D6	6636	a35cbe2b8b8bd25b45f6cb9580350f29b37c73ce58b5255d65d382e1ef1dbbba

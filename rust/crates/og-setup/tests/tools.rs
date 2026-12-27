@@ -546,7 +546,9 @@ case $1 in
     case $5 in
       *'tabix -h'*)
         out=$(host "$9"); shift 9
-        printf 'panel over %s\n' "$*" > "$out"; printf 'panel index\n' > "$out.tbi" ;;
+        # NAME.panel is what the server sends, when a test wrote one.
+        if [ -f "${0}.panel" ]; then cat "${0}.panel" > "$out"; else printf 'panel over %s\n' "$*" > "$out"; fi
+        printf 'panel index\n' > "$out.tbi" ;;
       *'locityper target'*)
         d=$(host "$7"); loci=$(host "$9"); log=$(host "${11}")
         while IFS=$'\t' read -r _ _ _ name; do
@@ -879,6 +881,282 @@ fn a_locityper_database_is_built_stamped_and_reused() {
     );
     assert!(c.iter().any(|x| x.contains("locityper target")), "{c:?}");
     assert_eq!(tree_of(&og), built, "the rebuild differs from the build");
+}
+
+/// Two loci whose 250 kb surroundings overlap and one on another contig, and
+/// a panel of four records around them.
+const PANEL_LOCI: [&str; 3] = [
+    "chr1\t1000000\t1000100\tA",
+    "chr1\t1400000\t1400100\tB",
+    "chr2\t0\t50\tC",
+];
+const PANEL: &str = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG1\tHG2\n\
+    chr1\t749999\t.\tACG\tA\t.\t.\t.\tGT\t0|1\t0|0\n\
+    chr1\t1200000\t.\tG\tT\t.\t.\t.\tGT\t1|1\t0|1\n\
+    chr1\t1650000\t.\tC\tG\t.\t.\t.\tGT\t0|0\t0|1\n\
+    chr2\t7\t.\tT\tC\t.\t.\t.\tGT\t0|1\t1|1\n";
+
+/// The rows assets/locityper_panel_sha256.tsv would hold for PANEL_LOCI: the
+/// records of each locus are listed by hand, not by the code under test.
+fn panel_pins(tbi_sha: &str) -> String {
+    let l: Vec<&str> = PANEL.split_inclusive('\n').collect();
+    let mut rows = "panel_index\tchrom\tstart\tend\tlocus\trecords\tsha256\n".to_owned();
+    for (locus, records) in PANEL_LOCI.iter().zip([&[2, 3][..], &[3, 4], &[5]]) {
+        let body: String = std::iter::once(&1).chain(records).map(|i| l[*i]).collect();
+        rows += &format!(
+            "{tbi_sha}\t{locus}\t{}\t{}\n",
+            records.len(),
+            install::keep::sha256_of(body.as_bytes())
+        );
+    }
+    rows
+}
+
+/// Every record and the sample names count, locus by locus.
+#[test]
+fn a_locus_whose_haplotypes_are_not_the_published_ones_is_refused() {
+    let d = scratch("locityper-pins");
+    let loci = PANEL_LOCI.map(str::to_owned);
+    let pins = panel_pins("IDX");
+    let check = |text: &str, loci: &[String], idx: &str| {
+        let f = d.join("panel.vcf");
+        fs::write(&f, text).unwrap();
+        tools::check_panel(&f, loci, &pins, idx)
+    };
+    assert_eq!(check(PANEL, &loci, "IDX"), Ok(vec![]));
+    for (what, from, to, says) in [
+        (
+            "a changed genotype",
+            "0|0\t0|1\nchr2",
+            "0|0\t1|1\nchr2",
+            "B has sha256",
+        ),
+        (
+            "a changed base",
+            "chr2\t7\t.\tT\tC",
+            "chr2\t7\t.\tT\tG",
+            "C has sha256",
+        ),
+        (
+            "a record shared by two loci",
+            "\tG\tT\t",
+            "\tG\tA\t",
+            "A has sha256",
+        ),
+        ("renamed samples", "HG1\tHG2", "HG2\tHG1", "A has sha256"),
+        (
+            "a missing record",
+            "chr2\t7\t.\tT\tC\t.\t.\t.\tGT\t0|1\t1|1\n",
+            "",
+            "C has sha256",
+        ),
+        (
+            "an added record",
+            "chr2\t7\t",
+            "chr2\t6\t.\tA\tC\t.\t.\t.\tGT\t0|1\t1|1\nchr2\t7\t",
+            "C has sha256",
+        ),
+        (
+            "a record away from the loci",
+            "chr2\t7\t",
+            "chr2\t900000\t",
+            "away from the loci, chr2:900000",
+        ),
+        (
+            "no sample names",
+            "#CHROM",
+            "##CHROM",
+            "no line of sample names",
+        ),
+        (
+            "a cut record",
+            "chr2\t7\t.\tT\tC\t.\t.\t.\tGT\t0|1\t1|1",
+            "chr2\t7",
+            "no VCF record",
+        ),
+    ] {
+        let text = PANEL.replacen(from, to, 1);
+        assert_ne!(text, PANEL, "{what}");
+        let e = check(&text, &loci, "IDX").unwrap_err();
+        assert!(e.contains(says), "{what}: {e}");
+    }
+    // Another panel's rows, or another locus, pin nothing here; one pinned
+    // locus among others is still checked.
+    assert_eq!(check(PANEL, &loci, "OTHER").unwrap(), ["A", "B", "C"]);
+    let mut own = loci.to_vec();
+    own[0] = "chr1\t1000000\t1000101\tA".to_owned();
+    assert_eq!(check(PANEL, &own, "IDX").unwrap(), ["A"]);
+    assert!(check(&PANEL.replacen("\tT\tC\t", "\tT\tG\t", 1), &own, "IDX").is_err());
+}
+
+/// Each shipped locus has a digest for the panel versions.env pins.
+#[test]
+fn every_shipped_locus_has_a_digest_of_the_pinned_panel() {
+    let read = |f: &str| fs::read_to_string(root().join(f)).unwrap();
+    let tbi = pin("LOCITYPER_PANEL_TBI_SHA256");
+    let row = |l: &str| l.split('\t').take(4).collect::<Vec<_>>().join("\t");
+    let want: Vec<String> = tools::kept_loci(&read("assets/locityper_loci.bed"));
+    let got: Vec<String> = read(tools::LOCITYPER_PANEL_PINS)
+        .lines()
+        .filter_map(|l| l.strip_prefix(&format!("{tbi}\t")))
+        .map(|l| {
+            let sha = l.rsplit('\t').next().unwrap();
+            assert!(
+                sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{l}"
+            );
+            row(l)
+        })
+        .collect();
+    assert_eq!(want.len(), 5);
+    assert_eq!(got, want);
+}
+
+/// The install itself: a tampered locus builds nothing and leaves nothing
+/// behind, the published one builds, and a saved copy or a finished database
+/// that no longer holds the published haplotypes is not reused.
+#[test]
+fn a_tampered_locityper_panel_builds_no_database() {
+    let d = scratch("locityper-tampered");
+    let sr = standin_root(&d, &d.join("fixture"));
+    // This checkout's assets, with the made-up loci and their digests.
+    fs::remove_file(sr.join("assets")).unwrap();
+    fs::create_dir(sr.join("assets")).unwrap();
+    for e in fs::read_dir(root().join("assets")).unwrap() {
+        let e = e.unwrap();
+        if !e.file_name().to_string_lossy().starts_with("locityper_") {
+            std::os::unix::fs::symlink(e.path(), sr.join("assets").join(e.file_name())).unwrap();
+        }
+    }
+    let tbi = install::keep::sha256_of(b"fixture panel index\n");
+    let pins = sr.join(tools::LOCITYPER_PANEL_PINS);
+    fs::write(
+        sr.join("assets/locityper_loci.bed"),
+        PANEL_LOCI.join("\n") + "\n",
+    )
+    .unwrap();
+    fs::write(&pins, panel_pins(&tbi)).unwrap();
+
+    let og = Side::new(&d, "og", false);
+    // Contigs long enough for the loci.
+    let fai = og.g.join("reference/GRCh38_no_alt_analysis_set.fasta.fai");
+    fs::write(&fai, "chr1\t2000000\t6\t60\t61\nchr2\t2000000\t6\t60\t61\n").unwrap();
+    let sent = PathBuf::from(format!("{}.panel", og.engine.display()));
+    let dir = og.g.join(format!(
+        "reference/locityper-{}",
+        pin("LOCITYPER_PANEL_VERSION")
+    ));
+    let tampered = PANEL.replacen("\tT\tC\t", "\tT\tG\t", 1);
+    let read_again = |c: &[String]| c.iter().any(|x| x.contains("tabix -h"));
+
+    // Red: the server sends another base at locus C.
+    fs::write(&sent, &tampered).unwrap();
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert_eq!(got.0, 1, "{got:?}");
+    assert!(
+        got.1.contains("not the published ones (C has sha256 "),
+        "{}",
+        got.1
+    );
+    assert!(!c.iter().any(|x| x.contains("locityper target")), "{c:?}");
+    for f in ["DONE", "db", "panel.vcf.gz", "panel.vcf.gz.tbi"] {
+        assert!(!dir.join(f).exists(), "{f} was left");
+    }
+    assert!(
+        !tree_of(&og).iter().any(|l| l.contains("panel-")),
+        "a copy was saved: {:?}",
+        tree_of(&og)
+    );
+
+    // Green: the published haplotypes.
+    fs::write(&sent, PANEL).unwrap();
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(
+        read_again(&c) && !got.1.contains("[NOTE] No published sha256"),
+        "{got:?}"
+    );
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert!(got.0 == 0 && no_container_ran(&c), "{got:?} {c:?}");
+
+    // A saved copy with other bases, whose own checksums fit it.
+    let saved = walk_for(&og.g, "panel-", ".vcf.gz");
+    let sums = |vcf: &str| {
+        format!(
+            "{}\n{}\n",
+            install::keep::sha256_of(vcf.as_bytes()),
+            install::keep::sha256_of(b"panel index\n")
+        )
+    };
+    let beside = PathBuf::from(format!("{}.sha256", saved.display()));
+    assert_eq!(fs::read_to_string(&beside).unwrap(), sums(PANEL));
+    fs::write(&saved, &tampered).unwrap();
+    fs::write(&beside, sums(&tampered)).unwrap();
+    fs::remove_file(dir.join("DONE")).unwrap();
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(
+        got.1.contains("does not hold the published haplotypes"),
+        "{}",
+        got.1
+    );
+    assert!(read_again(&c), "{c:?}");
+    assert_eq!(
+        fs::read_to_string(&saved).unwrap(),
+        PANEL,
+        "the copy was not replaced"
+    );
+
+    // A saved index that is not the one saved: the copy is not used either.
+    fs::write(format!("{}.tbi", saved.display()), "another index\n").unwrap();
+    fs::remove_file(dir.join("DONE")).unwrap();
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert!(got.0 == 0 && read_again(&c), "{got:?} {c:?}");
+
+    // A finished database made of other haplotypes is built again.
+    fs::write(dir.join("panel.vcf.gz"), &tampered).unwrap();
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(got.1.contains("building it again"), "{}", got.1);
+    assert!(c.iter().any(|x| x.contains("locityper target")), "{c:?}");
+    assert_eq!(fs::read_to_string(dir.join("panel.vcf.gz")).unwrap(), PANEL);
+
+    // The shipped list never builds without its digests; a list of the
+    // user's own does, and says which locus has none.
+    fs::write(&pins, "").unwrap();
+    fs::remove_file(dir.join("DONE")).unwrap();
+    let (got, _) = run_on(&sr, "--locityper-data", &og, &[]);
+    assert_eq!(got.0, 1, "{got:?}");
+    assert!(got.1.contains("has no digest for A B C"), "{}", got.1);
+    assert!(!dir.join("DONE").exists());
+    let own = d.join("own.bed");
+    fs::write(&own, "chr1\t1000000\t1000100\tMINE\n").unwrap();
+    let extra = [("LOCITYPER_LOCI", own.to_string_lossy().into_owned())];
+    let (got, _) = run_on(&sr, "--locityper-data", &og, &extra);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(
+        got.1.contains("[NOTE] No published sha256 for MINE:"),
+        "{}",
+        got.1
+    );
+}
+
+/// The one file under DIR whose name starts with HEAD and ends with TAIL.
+fn walk_for(dir: &Path, head: &str, tail: &str) -> PathBuf {
+    let (mut todo, mut hits) = (vec![dir.to_path_buf()], Vec::new());
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(d).unwrap() {
+            let path = e.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                todo.push(path);
+            } else if name.starts_with(head) && name.ends_with(tail) {
+                hits.push(path);
+            }
+        }
+    }
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    hits.remove(0)
 }
 
 /// The database folder is writable and its parent is not: the build still

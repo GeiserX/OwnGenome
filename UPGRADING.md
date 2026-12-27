@@ -20,7 +20,7 @@ This page says how to move an install to a newer release. It has the steps for e
 4. Name your data folder for this shell: `export GENOME_DIR=/path/to/your/data`. `validate-setup.sh` and `run-all.sh` read it from the environment, so it must be exported.
 5. Run setup again with the same folder: `./scripts/setup.sh "$GENOME_DIR"`. It keeps what is already installed and current. It installs what the new release pins: the `og` binaries, images, references and databases. Do this before you use `og recheck --refresh-clinvar`: an old `og` that starts the new setup waits for itself.
 6. Check each sample before you run it: `./scripts/validate-setup.sh <sample>`.
-7. Run the sample as before: `./scripts/run-all.sh <sample> <male|female>`. A rerun reuses each finished step.
+7. Run the sample as before: `./scripts/run-all.sh <sample> <male|female>`. A rerun can reuse finished steps whose inputs still match.
 
 To go back:
 
@@ -35,6 +35,14 @@ A major release can need more than that: its section says what.
 GATK, FreeBayes, Strelka2 and Octopus (steps 03a to 03d) take hours, and 1.0 did not record the content of the reference they called on. A later release keeps such a result when its VCF header, the BAM and the reference's date show no difference. To see which results were kept, look for `NOTE: kept, inputs unknown` in the output of `run-all.sh`, or for "Inputs unknown" under Quality control in the report. The note has the command that makes that step again, with the caller comparison and the reports. Two kinds of result are always called again: an Octopus result of a female sample, because 1.0 also called chrY, and a Strelka2 result of an exome run. Step 16b (mosdepth) measures once more, which takes a few minutes.
 
 If you deleted the BAM to save disk space, the results that need it stay as they are. The run says which ones, and how to make them again once the BAM is back. The two kinds of result above that are always called again stay as well, and the note says what is wrong with them. Steps 06, 12, 17, 31 and 41 start from the VCF and use the reads as an extra, so without the BAM they can run again and their results hold less. `run-all.sh` moves the fuller files of the earlier run to `previous/` in the folder of that step first, and names the steps and the folders. Nextflow started directly writes over them.
+
+### When a step needs a fresh run
+
+Steps that use `og cache` can keep older results as **legacy** when the old skip check passes and the upgrade record supports reuse. This does not verify how those results were made.
+
+- **Custom resources.** A file or folder outside `GENOME_DIR` and `OG_DOWNLOADS` has no upgrade record unless it ships with OwnGenome. Even if you left it unchanged, the step must run once to replace an old result. If a later step needs an unverified prerequisite, rerun its producer first. The new receipt lets subsequent runs reuse matching work.
+- **Shipped assets.** The first cache action that observes inputs records content digests for the checkout's `assets/` folder, each subfolder and each file. Changing one before a step first uses it prevents that step from keeping an old result. An identical copy still matches. If the checkout cannot be found or the tree contains an unreadable entry or a symbolic link, the upgrade cannot prove the full listing. Steps using those assets must run again.
+- **Files in the genome and downloads folders.** The upgrade records file metadata first. Replacing a file, even with an identical copy, can force a rerun before its first digest is recorded. For a folder this applies to each member until the folder has its own digest. Once that digest exists, identical content matches.
 
 ## Upgrading to 1.0
 

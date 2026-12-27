@@ -38,6 +38,9 @@ const NAMED: &[(&str, usize)] = &[
     // Test support: writes a synthetic VCF's .tbi beside it, for the viewer
     // checks. It never opens one.
     ("crates/og-browser/src/synthetic.rs", 1),
+    // The names a tool may look for beside an input, so that og cache digests
+    // them into its key. It never opens one.
+    ("crates/og-cache/src/action.rs", 1),
     ("crates/og-dev/src/install_manifest/compare.rs", 2),
     ("crates/og-dev/src/install_manifest/digest.rs", 1),
     ("crates/og-facts/src/build/mod.rs", 2),
@@ -56,7 +59,7 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/og-setup/src/install/base/data.rs", 13),
     ("crates/og-setup/src/install/panels.rs", 14),
     ("crates/og-setup/src/install/small.rs", 3),
-    ("crates/og-setup/src/install/tools.rs", 7),
+    ("crates/og-setup/src/install/tools.rs", 8),
     ("crates/og-summary/src/collect/clinvar.rs", 1),
     ("crates/og-summary/src/collect/group_b.rs", 2),
     ("crates/og-summary/src/collect/group_c/roh.rs", 3),

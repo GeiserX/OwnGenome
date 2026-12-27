@@ -28,7 +28,7 @@ use crate::child;
 use crate::engine::{self, Place, RunIn};
 use crate::images::{self, Engine};
 use crate::lock;
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -1276,6 +1276,122 @@ pub fn jellyfish_size(fai: &str) -> String {
     format!("{n:.0}")
 }
 
+/// The bases read either side of a locus, the room Locityper's locus
+/// extension needs.
+const PANEL_ROOM: u64 = 250_000;
+
+/// The SHA-256 of the panel's haplotypes at each shipped locus.
+pub const LOCITYPER_PANEL_PINS: &str = "assets/locityper_panel_sha256.tsv";
+
+/// Checks PANEL, the records read around LOCI (kept rows), against the rows
+/// of PINS (the text of [`LOCITYPER_PANEL_PINS`]) for the panel whose index
+/// has the sha256 TBI_SHA. A locus is its chrom, start and end, whatever its
+/// name. Returns the names of the loci with no pin; `Err` says what does not
+/// match. With no pinned locus the panel is not read.
+pub fn check_panel(
+    panel: &Path,
+    loci: &[String],
+    pins: &str,
+    tbi_sha: &str,
+) -> Result<Vec<String>, String> {
+    use sha2::{Digest, Sha256};
+    struct Locus<'a> {
+        name: &'a str,
+        chrom: &'a str,
+        from: u64,
+        to: u64,
+        pin: Option<&'a str>,
+        hash: Sha256,
+    }
+    let pinned = |chrom: &str, start: &str, end: &str| {
+        pins.lines().find_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() == 7 && f[..4] == [tbi_sha, chrom, start, end]).then(|| f[6])
+        })
+    };
+    let mut want = Vec::new();
+    for l in loci {
+        let f: Vec<&str> = l.split('\t').collect();
+        let bad = || format!("{l}: not a locus");
+        let &[chrom, start, end, name] = f.as_slice() else {
+            return Err(bad());
+        };
+        let num = |v: &str| v.parse::<u64>().map_err(|_| bad());
+        want.push(Locus {
+            name,
+            chrom,
+            from: num(start)?.saturating_sub(PANEL_ROOM),
+            to: num(end)? + PANEL_ROOM,
+            pin: pinned(chrom, start, end),
+            hash: Sha256::new(),
+        });
+    }
+    let unpinned: Vec<String> = want
+        .iter()
+        .filter(|w| w.pin.is_none())
+        .map(|w| w.name.to_owned())
+        .collect();
+    if unpinned.len() == want.len() {
+        return Ok(unpinned);
+    }
+    let unreadable = |e: std::io::Error| format!("{}: {}", panel.display(), os(&e));
+    let mut input = og_io::open(panel).map_err(unreadable)?;
+    let (mut line, mut names) = (Vec::new(), false);
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line).map_err(unreadable)? == 0 {
+            break;
+        }
+        if line.starts_with(b"##") {
+            continue;
+        }
+        if line.starts_with(b"#") {
+            names = true;
+            want.iter_mut().for_each(|w| w.hash.update(&line));
+            continue;
+        }
+        let mut f = line.splitn(5, |b| *b == b'\t');
+        let mut next = || f.next().map(String::from_utf8_lossy);
+        let (Some(chrom), Some(pos), Some(_), Some(bases)) = (next(), next(), next(), next())
+        else {
+            return Err("it holds a line that is no VCF record".to_owned());
+        };
+        // VCF counts from 1; a record covers its reference bases.
+        let Some(start) = pos.parse::<u64>().ok().and_then(|n| n.checked_sub(1)) else {
+            return Err(format!("it holds a record at {chrom}:{pos}"));
+        };
+        let end = start + bases.len() as u64;
+        let mut near = false;
+        for w in &mut want {
+            if w.chrom == chrom && start < w.to && end > w.from {
+                w.hash.update(&line);
+                near = true;
+            }
+        }
+        if !near {
+            return Err(format!(
+                "it holds a record away from the loci, {chrom}:{pos}"
+            ));
+        }
+    }
+    if !names {
+        return Err("it has no line of sample names".to_owned());
+    }
+    for w in want {
+        let Some(pin) = w.pin else { continue };
+        let got: String = w
+            .hash
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if got != pin {
+            return Err(format!("{} has sha256 {got}, not {pin}", w.name));
+        }
+    }
+    Ok(unpinned)
+}
+
 /// The loci of LOCI (kept rows) 250 kb either side, merged where they meet
 /// (sorted by contig name, then start), as `chrom:start-end` words, each
 /// followed by a space: the regions setup.sh's awk | sort | awk | tr gave.
@@ -1284,8 +1400,8 @@ pub fn panel_regions(loci: &[String]) -> String {
         .iter()
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let s = (awk_num(f.get(1).unwrap_or(&"")) - 250_000.0).max(0.0);
-            let e = awk_num(f.get(2).unwrap_or(&"")) + 250_000.0;
+            let s = (awk_num(f.get(1).unwrap_or(&"")) - PANEL_ROOM as f64).max(0.0);
+            let e = awk_num(f.get(2).unwrap_or(&"")) + PANEL_ROOM as f64;
             ((*f.first().unwrap_or(&"")).to_owned(), s, e)
         })
         .collect();
@@ -1317,7 +1433,8 @@ pub fn panel_regions(loci: &[String]) -> String {
 /// `reference/locityper-<panel>` (LOCITYPER_DATA): jellyfish's k-mer counts
 /// of the reference (counts.jf, counts.stamp), the HPRC panel over the loci
 /// read by tabix over https through its pinned .tbi (kept in the downloads
-/// folder by the regions), `locityper target` and `augment` into db/, the
+/// folder by the regions) and checked locus by locus against
+/// [`LOCITYPER_PANEL_PINS`], `locityper target` and `augment` into db/, the
 /// loci in loci.bed; DONE names the inputs, so a changed one builds again.
 pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let pv = r.version("LOCITYPER_PANEL_VERSION");
@@ -1398,11 +1515,33 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     );
     let stamp = format!("{jstamp} panel={tbi_sha} loci={}", sha256(&p(&new)));
     let at = |name: &str| p(&format!("{dir}/{name}"));
-    if cat(&at("DONE")) == stamp
+    // The haplotypes of the shipped loci are pinned; a list of the user's own
+    // can hold loci nobody published a digest for.
+    let own_loci = r.vars.nonempty("LOCITYPER_LOCI").is_some();
+    let pins = read(&show(&r.root.join(LOCITYPER_PANEL_PINS)));
+    let verify = |panel: &Path| match check_panel(panel, &kept, &pins, &tbi_sha) {
+        Ok(unpinned) if !own_loci && !unpinned.is_empty() => Err(format!(
+            "{LOCITYPER_PANEL_PINS} has no digest for {}",
+            unpinned.join(" ")
+        )),
+        checked => checked,
+    };
+    let mut built = cat(&at("DONE")) == stamp
         && at("db").is_dir()
         && nonempty(&at("counts.jf"))
-        && nonempty(&at("loci.bed"))
+        && nonempty(&at("loci.bed"));
+    // The database is made of the panel records kept beside it.
+    if built
+        && nonempty(&at("panel.vcf.gz"))
+        && let Err(why) = verify(&at("panel.vcf.gz"))
     {
+        let _ = writeln!(
+            out,
+            "[WARN] {dir} was built from panel haplotypes that are not the published ones ({why}); building it again."
+        );
+        built = false;
+    }
+    if built {
         rm_rf(&p(&new), err);
         let _ = writeln!(
             out,
@@ -1491,8 +1630,19 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let dl = r.vars.nonempty("OG_DOWNLOADS").unwrap_or("").to_owned();
     let saved = format!("{dl}/locityper-{pv}/panel-{}.vcf.gz", &key[..16]);
     let (saved_tbi, saved_sha) = (format!("{saved}.tbi"), format!("{saved}.sha256"));
-    if nonempty(&p(&saved)) && nonempty(&p(&saved_tbi)) && sha256(&p(&saved)) == cat(&p(&saved_sha))
-    {
+    // The digests of a panel file and of its index, as kept beside a saved copy.
+    let sums = |vcf: &str, tbi: &str| format!("{}\n{}", sha256(&p(vcf)), sha256(&p(tbi)));
+    let mut keep = nonempty(&p(&saved))
+        && nonempty(&p(&saved_tbi))
+        && sums(&saved, &saved_tbi) == cat(&p(&saved_sha));
+    if keep && let Err(why) = verify(&p(&saved)) {
+        let _ = writeln!(
+            out,
+            "[WARN] {saved} does not hold the published haplotypes ({why}); reading them again."
+        );
+        keep = false;
+    }
+    if keep {
         let _ = writeln!(
             out,
             "  The panel's haplotypes over these loci are already in {saved} (sha256 matches); not read again."
@@ -1529,13 +1679,37 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             );
             return 1;
         }
+        match verify(&at("panel.vcf.gz")) {
+            Err(why) => {
+                rm_rf(&at("panel.vcf.gz"), err);
+                rm_rf(&at("panel.vcf.gz.tbi"), err);
+                let _ = writeln!(
+                    out,
+                    "[WARN] The panel's haplotypes are not the published ones ({why}); they were removed and no database was built. Try again later: {} --locityper-data {}",
+                    r.script, r.genome
+                );
+                return 1;
+            }
+            Ok(unpinned) if !unpinned.is_empty() => {
+                let _ = writeln!(
+                    out,
+                    "[NOTE] No published sha256 for {}: the haplotypes there are taken as the server sent them.",
+                    unpinned.join(" ")
+                );
+            }
+            Ok(_) => {}
+        }
         if r.vars.nonempty("SETUP_KEEP_DOWNLOADS").unwrap_or("true") != "false" {
             // The errors go to the terminal, as the shell's do; only the
             // warning below says what they mean.
             let kept = mkdir(&p(&dirname(&saved)), err)
                 && cp(&at("panel.vcf.gz"), &p(&format!("{saved}.part")), err)
                 && cp(&at("panel.vcf.gz.tbi"), &p(&saved_tbi), err)
-                && write_line(&p(&saved_sha), &sha256(&p(&format!("{saved}.part"))), err)
+                && write_line(
+                    &p(&saved_sha),
+                    &sums(&format!("{saved}.part"), &saved_tbi),
+                    err,
+                )
                 && mv(&p(&format!("{saved}.part")), &p(&saved), err);
             if !kept {
                 let _ = writeln!(
@@ -1552,7 +1726,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     );
     rm_rf(&at("db"), err);
     rm_rf(&at("db.part"), err);
-    let built = run_in(
+    let made = run_in(
         r,
         false,
         &[&dir],
@@ -1573,7 +1747,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         out,
         err,
     ) == 0;
-    if !built {
+    if !made {
         let _ = writeln!(
             out,
             "[WARN] Locityper could not build the database; the last lines of {dir}/build.log:"
