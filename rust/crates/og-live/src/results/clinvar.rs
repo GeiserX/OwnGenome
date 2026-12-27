@@ -149,15 +149,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     if let Some(line) = clinvar::freq_line(&D::of(&sec))? {
         out.lines.push(line);
     }
-    let mut hit_caveats = Vec::new();
-    for h in hits {
-        for note in clinvar_caveats(h) {
-            if !hit_caveats.contains(&note) {
-                hit_caveats.push(note);
-            }
-        }
-    }
-    out.lines.extend(hit_caveats);
+    out.lines.extend(construct_lines(hits));
     out.lines.extend(cdna::table_note(&D::of(&sec))?);
     out.lines.extend(cdna_scan::lines(&sec)?);
     conflicting(&D::of(&sec), &mut out)?;
@@ -295,10 +287,29 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
     }
 }
 
-/// Shared finding-level caveats for a ClinVar hit via `og-caveat`.
+/// The shared caveats of a ClinVar hit that its texts do not say already: a
+/// low-confidence, unphased or held call is in the finding's `Call`.
 fn clinvar_caveats(h: &Value) -> Vec<String> {
     let ev = og_caveat::ClinvarHit::from_summary_row(h);
-    og_caveat::clinvar_hit_finding_caveats(&ev, &og_caveat::Context::default()).into_texts()
+    og_caveat::clinvar_hit_active_caveats(&ev, &og_caveat::Context::default()).into_texts()
+}
+
+/// Each caveat once, after the hits it is about. Every hit counts, also one
+/// that the table leaves out.
+fn construct_lines(hits: &[Value]) -> Vec<String> {
+    let mut said: Vec<(String, Vec<String>)> = Vec::new();
+    for h in hits {
+        for caveat in clinvar_caveats(h) {
+            let hit = format!("{} {}", text(val(h, "gene")), variant(h));
+            match said.iter_mut().find(|(text, _)| *text == caveat) {
+                Some((_, named)) => named.push(hit),
+                None => said.push((caveat, vec![hit])),
+            }
+        }
+    }
+    said.into_iter()
+        .map(|(caveat, named)| format!("Known lab-construct site: {}. {caveat}", named.join("; ")))
+        .collect()
 }
 
 /// Whether the read check says anything of the hit. Its `Call` then does too;

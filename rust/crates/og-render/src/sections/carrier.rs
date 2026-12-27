@@ -574,6 +574,41 @@ mod tests {
         assert!(!text.contains("one changed copy of MUTYH"), "{text}");
     }
 
+    /// The rows of the carrier list, as a summary has them now and as one
+    /// from before the dominant column had them.
+    #[test]
+    fn the_classification_reads_every_listed_row_as_the_columns_did() {
+        const LIST: &str = include_str!("../../../../../assets/carrier_genes.tsv");
+        let mut lines = LIST.lines().filter(|line| !line.starts_with('#'));
+        let header: Vec<_> = lines.next().unwrap().split('\t').collect();
+        let column = |name: &str| header.iter().position(|c| *c == name).unwrap();
+        let (gene, mode, dominant) = (column("gene"), column("inheritance"), column("dominant"));
+        let (mut one, mut x) = (0, 0);
+        for line in lines {
+            let cells: Vec<_> = line.split('\t').collect();
+            let (gene, mode) = (cells[gene], cells[mode]);
+            for dominant in [cells[dominant], ""] {
+                let dominant = if dominant == "." { "" } else { dominant };
+                for genotype in ["het", "heterozygous", "hom", "unknown"] {
+                    let row = loads(&format!(
+                        r#"{{"gene":"{gene}","inheritance":"{mode}","dominant":"{dominant}","genotype":"{genotype}"}}"#
+                    ))
+                    .unwrap();
+                    let own = one_copy(gene).filter(|why| *why != OneCopy::XDominant);
+                    let before = (own.is_some() || matches!(dominant, "AD" | "SD"))
+                        .then(|| (gene, own.unwrap_or(OneCopy::Dominant)));
+                    assert_eq!(one_copy_gene(&row, &[]), before, "{gene} {mode} {dominant}");
+                    let het = matches!(genotype, "het" | "heterozygous");
+                    let x_dominant = het && (mode == "XLD" || dominant == "XLD");
+                    assert_eq!(x_dominant_het(&row), x_dominant, "{gene} {genotype}");
+                    one += usize::from(before.is_some());
+                    x += usize::from(x_dominant);
+                }
+            }
+        }
+        assert!(one > 100 && x > 50, "{one} {x}");
+    }
+
     #[test]
     fn a_row_with_no_unchanged_copy_asks_for_clinical_confirmation() {
         let row = |variant: &str, genotype: &str| {

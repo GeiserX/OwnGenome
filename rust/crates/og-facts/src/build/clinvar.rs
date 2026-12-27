@@ -1292,6 +1292,50 @@ mod trans_id_tests {
         assert!(crate::rules::text_ok(basis), "basis must obey MAX_TEXT");
     }
 
+    /// Two hits with two different texts: the pair has both, each once. The
+    /// export joins no flagged hit today, so only this test gives it both.
+    #[test]
+    fn a_pair_keeps_each_construct_site_text_once() {
+        let variant = |vrs: &str| {
+            obj([
+                ("category", s("carrier")),
+                ("variants", Value::Array(vec![obj([("vrs_id", s(vrs))])])),
+            ])
+        };
+        let caveats = |check: &str| {
+            let row = pycompat::json::loads(&format!(
+                r#"{{"cdna":{{"check":"{check}","note":"","construct":"HBB test site"}}}}"#
+            ))
+            .unwrap();
+            og_caveat::clinvar_hit_active_caveats(
+                &og_caveat::ClinvarHit::from_summary_row(&row),
+                &og_caveat::Context::default(),
+            )
+        };
+        let (clear, flagged) = (caveats("clear"), caveats("flagged"));
+        let limits = |pair: [&og_caveat::Caveats; 2]| {
+            let fact = trans_fact(
+                "HBB",
+                &variant("ga4gh:VA.111"),
+                &variant("ga4gh:VA.222"),
+                [None, None],
+                pair,
+                [None, None],
+                false,
+            )
+            .unwrap();
+            list(&fact, &["limitations"]).to_vec()
+        };
+        let (plain, doubt) = (
+            s(og_caveat::CONSTRUCT_CAVEAT),
+            s(og_caveat::CONSTRUCT_FLAGGED_CAVEAT),
+        );
+        assert_eq!(limits([&clear, &flagged]), [plain.clone(), doubt.clone()]);
+        assert_eq!(limits([&flagged, &clear]), [doubt.clone(), plain.clone()]);
+        assert_eq!(limits([&clear, &clear]), [plain]);
+        assert_eq!(limits([&flagged, &flagged]), [doubt]);
+    }
+
     #[test]
     fn reassigns_a_cited_id_when_only_an_earlier_pair_has_a_free_endpoint() {
         let endpoints = [["A", "B"], ["C", "D"], ["A", "C"], ["B", "D"], ["B", "C"]];

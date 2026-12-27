@@ -1372,6 +1372,25 @@ fn region_finding(r: &Value) -> Read<Finding> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_x_dominant_row_is_one_by_either_column() {
+        for mode in ["AR", "XL", "XLR", "XLD", "AD", "SD", ""] {
+            for dominant in ["", "AD", "SD", "XLD"] {
+                for gene in ["CFTR", "DMD", "MECP2", "CASQ2", "NOTAGENE"] {
+                    let row = pycompat::json::loads(&format!(
+                        r#"{{"gene":"{gene}","inheritance":"{mode}","dominant":"{dominant}"}}"#
+                    ))
+                    .unwrap();
+                    assert_eq!(
+                        is_x_dominant(&row),
+                        mode == "XLD" || dominant == "XLD",
+                        "{gene} {mode} {dominant}"
+                    );
+                }
+            }
+        }
+    }
+
     fn parse(sections: &str) -> Summary {
         Summary::parse(&format!(r#"{{"sections": {{{sections}}}}}"#)).unwrap()
     }

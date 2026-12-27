@@ -992,6 +992,11 @@ impl Finding {
             if !self.aliases.is_empty() {
                 o.insert("aliases".into(), strings(&self.aliases));
             }
+            // The caveats of this finding alone, for a view that leaves the
+            // section's to its card.
+            if !self.extra_caveats.is_empty() {
+                o.insert("finding_caveats".into(), strings(&self.extra_caveats));
+            }
             if self.close_with_act && self.level != Level::Act {
                 o.insert("close_with_act".into(), Value::Bool(true));
             }

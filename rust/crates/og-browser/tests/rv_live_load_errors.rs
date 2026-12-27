@@ -23,6 +23,9 @@
 //!   ask a clinician to confirm or follow up (runs.json `follow_up`), by number only; with none it stops at
 //!   "is marked to act on.".
 //!
+//! - a short line of a finding shows the finding's own caveats and only those; the section's caveats are
+//!   on the card of the section, once.
+//!
 //! Each case was red on main before the fix (the PR says where); the DEMO-002 check is red when the re-check
 //! panel keeps its waiting line after a state with no re-check. Without Chrome the test says SKIP, and
 //! fails in CI.
@@ -624,4 +627,86 @@ fn the_home_headline_counts_a_review_finding_that_asks_a_clinician() {
         assert_eq!(said, want);
         assert!(!said.contains("DMD"), "{said}");
     }
+}
+
+/// Four findings make the page list them in short lines.
+#[test]
+fn a_short_finding_line_shows_its_own_caveats_only() {
+    let Some(chrome) = chrome_or_skip("load the live demo pages") else {
+        return;
+    };
+    const SECTION: &str = "The caveat of the whole section.";
+    const OWN: &str = "The caveat of this finding.";
+    let findings: Vec<String> = (1..=4)
+        .map(|i| {
+            let (all, own) = if i == 2 {
+                (
+                    format!("{},{}", js_str(SECTION), js_str(OWN)),
+                    format!(r#","finding_caveats":[{}]"#, js_str(OWN)),
+                )
+            } else {
+                (js_str(SECTION), String::new())
+            };
+            format!(
+                r#"{{"id":"f{i}","level":"review","level_words":"Worth a look","card":"clinvar","title":"Finding {i}",
+                    "text":"A text.","gene":null,"detail":null,"evidence":[],"viewer":null,"af":null,"section":4,
+                    "steps":["03"],"caveat":[{all}],"anchor":"clinvar","plan":[],"related":[]{own}}}"#
+            )
+        })
+        .collect();
+    let results = format!(
+        r#"{{"schema_version":1,"sample":"DEMO-001","person":{{"sample":"DEMO-001"}},"levels":{{}},"note":null,"lead":[],
+            "chapters":[{{"id":"clinical","title":"Clinical","sections":[{{"id":"clinvar","title":"ClinVar","chapter":"clinical",
+              "state":"ok","steps":["03"],"facts":[],"lines":[],"table":null,"caveat":[{}],
+              "findings":["f1","f2","f3","f4"]}}]}}],
+            "findings":[{}],
+            "journal":[{{"n":4,"key":"review","title":"Worth a look","question":"What else?","cards":["clinvar"],
+              "findings":["f1","f2","f3","f4"]}}]}}"#,
+        js_str(SECTION),
+        findings.join(",")
+    );
+    let scratch = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "finding-line");
+    let site = scratch.path().join("site");
+    demo_site(&site);
+    fs::write(site.join("runs/DEMO-001/results.json"), results).unwrap();
+    let stub = Stub::start(&site);
+    let mut b = Browser::launch(&chrome, &scratch.path().join("chrome")).unwrap();
+    visit(&mut b, &stub.url("/runs/DEMO-001/"));
+    let lines = b.wait(
+        "(function () { var l = document.querySelectorAll('#results ul.list-findings > li'); return l.length === 4 && \
+          Array.prototype.map.call(l, function (li) { return Array.prototype.map.call(li.querySelectorAll('.caveat-note details p'), \
+            function (p) { return p.textContent; }).join('+'); }).join('|'); }())",
+        Duration::from_secs(20),
+    );
+    assert_eq!(text(lines), format!("|{OWN}||"));
+    let said = |b: &mut Browser, what: &str| {
+        text(
+            b.eval(&format!(
+                "String(document.getElementById('results').textContent.split({}).length - 1)",
+                js_str(what)
+            ))
+            .ok(),
+        )
+    };
+    // The card shows the lead of its caveat, and the whole of it when opened.
+    let card = text(
+        b.eval(
+            "Array.prototype.map.call(document.querySelectorAll('#results .caveat'), function (c) { \
+              return c.querySelector('.caveat-lead').textContent; }).join('|')",
+        )
+        .ok(),
+    );
+    assert_eq!(card, SECTION);
+    let in_card = text(
+        b.eval(&format!(
+            "String(document.querySelector('#results .caveat').textContent.split({}).length - 1)",
+            js_str(SECTION)
+        ))
+        .ok(),
+    );
+    assert_eq!(
+        said(&mut b, SECTION),
+        in_card,
+        "the section's caveat is outside its card"
+    );
 }
