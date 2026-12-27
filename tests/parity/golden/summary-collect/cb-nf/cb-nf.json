@@ -717,7 +717,8 @@
     "cyp2d6_evidence": {
      "phenotype": "Normal Metabolizer",
      "defining_filter": "PASS",
-     "quality": "ok"
+     "quality": "ok",
+     "status": "called"
     }
    }
   },

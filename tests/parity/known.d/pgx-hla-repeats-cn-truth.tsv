@@ -1,0 +1,77 @@
+cn	smn-smn-present-smn-two-rows	m.tsv	Rows of the SMN table that disagree over exon 7 leave the SMN1 count and the copies not resolved, in either order, instead of the first row deciding.
+cn	smn-smn-present-smn-two-rows	stdout	Rows of the SMN table that disagree over exon 7 leave the SMN1 count and the copies not resolved, in either order, instead of the first row deciding.
+summary-collect	c-full	full.json	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+summary-collect	all	all.json	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+summary-collect	all-history	all-history.json	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	c-full	c-full.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	all	all.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	all-history	all-history.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-full	a-full.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-full	a-full.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-stale	a-stale.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-stale	a-stale.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-failed	a-failed.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-failed	a-failed.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-unreadable	a-unreadable.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-unreadable	a-unreadable.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-missing	a-missing.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-missing	a-missing.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-partial	a-partial.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-partial	a-partial.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-escape	a-escape.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-escape	a-escape.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-painting	a-painting.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-painting	a-painting.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-no-painting	a-no-painting.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-no-painting	a-no-painting.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-prs-raw	a-prs-raw.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-prs-raw	a-prs-raw.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-prs-sex	a-prs-sex.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-prs-sex	a-prs-sex.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-y-calls	a-y-calls.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-y-calls	a-y-calls.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-since	a-since.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-since	a-since.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	a-numbers	a-numbers.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-detected	s-sexloss-detected.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-odd	s-sexloss-odd.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-failed	s-sexloss-failed.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-consumer-reasons	s-consumer-reasons.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-consumer-stale	s-consumer-stale.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-consumer-stale	s-consumer-stale.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sv-stale	s-sv-stale.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sv-stale	s-sv-stale.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sv-mixed	s-sv-mixed.html	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+report-render	s-sv-mixed	s-sv-mixed.txt	Two copies of one half of DQ2.5 beside the other half put both on one chromosome, so the phase reads cis whatever DRB1 says.
+pgx-parse	docs-example	out/EXAMPLE_cpic_recommendations.txt	Without a consensus table no outside call of step 36 is confirmed, so CYP2D6 and HLA-B read as not confirmed and get no drug guidance.
+pgx-parse	docs-example	out/EXAMPLE_phenotypes.tsv	Without a consensus table no outside call of step 36 is confirmed, so CYP2D6 and HLA-B read as not confirmed and get no drug guidance.
+pgx-parse	docs-example	stdout	Without a consensus table no outside call of step 36 is confirmed, so CYP2D6 and HLA-B read as not confirmed and get no drug guidance.
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_cpic_recommendations.txt	Without a consensus table no outside call of step 36 is confirmed, so CYP2D6 and HLA-B read as not confirmed and get no drug guidance.
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_phenotypes.tsv	Without a consensus table no outside call of step 36 is confirmed, so CYP2D6 and HLA-B read as not confirmed and get no drug guidance.
+pgx-parse	example-vkorc1-ga	stdout	Without a consensus table no outside call of step 36 is confirmed, so CYP2D6 and HLA-B read as not confirmed and get no drug guidance.
+pgx-parse	docs-example	out/EXAMPLE_cpic_recommendations.txt	The warning for an outside call that is not confirmed says that step 36's table was not read. It no longer says the report is older than step 36's last run, which the two files do not show.
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_cpic_recommendations.txt	The warning for an outside call that is not confirmed says that step 36's table was not read. It no longer says the report is older than step 36's last run, which the two files do not show.
+pgx-parse	outside-calls	out/OUTSIDE_CALLS_cpic_recommendations.txt	The warning for an outside call that is not confirmed says what the table passes on instead. It no longer says the report is older than step 36's last run, which the two files do not show.
+pgx-parse	outside-no-table	out/OUTSIDE_NO_TABLE_cpic_recommendations.txt	The warning for an outside call that is not confirmed says that step 36's table was not read. It no longer says the report is older than step 36's last run, which the two files do not show.
+summary-collect	cb-full	cb-full.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-quoted-smn	cb-quoted-smn.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-quoted-interval	cb-quoted-interval.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-quoted-dosage	cb-quoted-dosage.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-unicode-contig	cb-unicode-contig.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-nf	cb-nf.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-probable	cb-probable.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	cb-no-assets	cb-no-assets.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	all	all.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	all-nf	all-nf.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+summary-collect	all-history	all-history.json	The saved proof of pypgx's CYP2D6 call also holds the row's status. The call counts only with the status called, which step 32 writes beside every diplotype it called.
+locityper-report	nanquality	out.tsv	A weighted distance that is not a finite number of zero or more fails with that as its reason, so infinity is no longer said to be above 30.

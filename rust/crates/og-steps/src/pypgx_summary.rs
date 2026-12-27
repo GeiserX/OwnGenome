@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use og_io::Utf8;
 use pycompat::csv::{Quoting, Reader};
 
-use crate::pgx_rules::{self, CYP2D6_GT_OK, Error, NO_CALL, TextLines, is_call, strip};
+use crate::pgx_rules::{self, CYP2D6_GT_DOSAGE_OK, Error, TextLines, is_call, strip};
 
 /// The summary's columns. `Core_dosage` comes last, so readers that count
 /// columns keep the first eleven where they were: on the CYP2C19 row it is
@@ -93,7 +93,7 @@ fn pandas_na(s: &str) -> bool {
 /// `*4`; a no-call gives none.
 pub(crate) fn star_alleles(diplotype: &str) -> Vec<String> {
     let d = strip(diplotype);
-    if NO_CALL.contains(&pycompat::text::lower(d).as_str()) || !d.contains('/') {
+    if pgx_rules::no_call_text(d) || !d.contains('/') {
         return Vec::new();
     }
     let mut out: Vec<String> = Vec::new();
@@ -161,7 +161,14 @@ pub fn cyp2d6_phenotype(diplotype: &str) -> Option<&'static str> {
 /// The called variants do not establish that a chromosome carries *1, because
 /// that allele has no defining ALT on GRCh38. Keep the raw diplotype for Cyrius
 /// comparison, but require positive evidence before giving it a phenotype here.
-fn cyp2d6_evidence(diplotype: &str, evidence: &mut [String]) -> &'static str {
+/// `dosage_gap` ([`cyp2d6_dosage_gap`]) is why the genotypes do not verify
+/// the copies of the defining variants: it goes into the filter cell, and
+/// the call is then not verified.
+fn cyp2d6_evidence(
+    diplotype: &str,
+    evidence: &mut [String],
+    dosage_gap: Option<String>,
+) -> &'static str {
     if star_alleles(diplotype).iter().any(|a| a == "*1") {
         const REFERENCE_UNVERIFIED: &str = "CYP2D6 reference allele not verified";
         if matches!(evidence[3].as_str(), "PASS" | "none") {
@@ -170,10 +177,166 @@ fn cyp2d6_evidence(diplotype: &str, evidence: &mut [String]) -> &'static str {
             let _ = write!(evidence[3], "; {REFERENCE_UNVERIFIED}");
         }
     } else if evidence[3] == "PASS" && evidence[4] == "ok" {
-        evidence[4] = CYP2D6_GT_OK.to_owned();
-        return cyp2d6_phenotype(diplotype).unwrap_or("Indeterminate (no CPIC activity value)");
+        let Some(gap) = dosage_gap else {
+            evidence[4] = CYP2D6_GT_DOSAGE_OK.to_owned();
+            return cyp2d6_phenotype(diplotype).unwrap_or("Indeterminate (no CPIC activity value)");
+        };
+        evidence[3] = gap;
     }
     "Indeterminate (CYP2D6 variant evidence)"
+}
+
+/// Why the VCF's genotypes do not verify how many copies carry each
+/// defining variant of a CYP2D6 call; `None` when they do.
+///
+/// A plain two-copy call (`*2/*4`: one star allele on each side, each
+/// defined by variants) needs every defining variant on as many copies as
+/// sides list it: `*4/*4` needs its variant on both, `*2/*4` on one. A
+/// genotype that names the ALT on another number of copies contradicts the
+/// call, even though the ALT is there.
+///
+/// A call with a duplication (`*2x2`), a hybrid or tandem (`*36+*10`), an
+/// allele pypgx's table marks structural, or an allele defined by no variant
+/// (the `*5` deletion) has copies a diploid genotype cannot count, so its
+/// genotypes verify nothing. `*1` is held before this rule
+/// ([`cyp2d6_evidence`]).
+///
+/// `structural(allele)` is the table's `SV` mark ([`Tables::structural`]);
+/// a table that does not say verifies nothing either. `observed(variant)` is
+/// what the VCF's records say of the variant's ALT ([`AltSeen`]), or `None`
+/// without a record, which the filter cell already reports.
+fn cyp2d6_dosage_gap(
+    diplotype: &str,
+    mut variants_of: impl FnMut(&str) -> Option<Vec<String>>,
+    mut structural: impl FnMut(&str) -> Option<bool>,
+    mut observed: impl FnMut(&str) -> Result<Option<AltSeen>, Error>,
+) -> Result<Option<String>, Error> {
+    const NOT_VERIFIED: &str = "CYP2D6 copies of the defining variants not verified";
+    let not_plain = || Ok(Some(format!("{NOT_VERIFIED}: not a plain two-copy call")));
+    let diplotype = strip(diplotype);
+    if !cyp2d6_two_copy_call(diplotype) {
+        return not_plain();
+    }
+    let Some((a, b)) = diplotype.split_once('/') else {
+        return not_plain();
+    };
+    let (a, b) = (strip(a), strip(b));
+    // An allele pypgx's table lacks is reported by the filter cell.
+    let (Some(va), Some(vb)) = (variants_of(a), variants_of(b)) else {
+        return Ok(None);
+    };
+    if va.is_empty() || vb.is_empty() {
+        return not_plain();
+    }
+    for allele in [a, b] {
+        match structural(allele) {
+            Some(false) => {}
+            Some(true) => return not_plain(),
+            None => {
+                return Ok(Some(format!(
+                    "{NOT_VERIFIED}: pypgx's allele table does not say whether {allele} is a structural allele"
+                )));
+            }
+        }
+    }
+    let mut conflicts = Vec::new();
+    for v in va.iter().chain(vb.iter().filter(|v| !va.contains(v))) {
+        let want = usize::from(va.contains(v)) + usize::from(vb.contains(v));
+        match observed(v)? {
+            None => {}
+            Some(AltSeen::One(_, Some(copies))) if copies == want => {}
+            Some(AltSeen::One(gt, Some(copies))) => conflicts.push(format!(
+                "{} GT {gt} has {copies} ALT cop{}, the call needs {want}",
+                variant_name(v),
+                if copies == 1 { "y" } else { "ies" }
+            )),
+            Some(AltSeen::One(gt, None)) => conflicts.push(format!(
+                "{} GT {gt} gives no ALT copy number, the call needs {want}",
+                variant_name(v)
+            )),
+            Some(AltSeen::Several(records)) => conflicts.push(format!(
+                "{} is in {records} records, which give no one ALT copy number, the call needs {want}",
+                variant_name(v)
+            )),
+        }
+    }
+    Ok((!conflicts.is_empty()).then(|| {
+        format!(
+            "CYP2D6 ALT copies do not fit {diplotype}: {}",
+            conflicts.join("; ")
+        )
+    }))
+}
+
+/// What the VCF's records say of one defining variant's ALT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AltSeen {
+    /// One record lists the ALT: its GT, and the ALT copies that GT gives
+    /// (`None` for a GT that is not two called alleles).
+    One(String, Option<usize>),
+    /// This many records list the ALT. Each is its own count, so none of
+    /// them is the count, whichever comes first.
+    Several(usize),
+}
+
+/// The CYP2D6 alleles the allele table of pypgx 0.26.0 marks structural
+/// (`SV`): the whole-gene deletion and the CYP2D6-CYP2D7 hybrids. Where the
+/// table is at hand its own mark decides too (`cyp2d6_dosage_gap`). A
+/// saved summary has no table, so there the names decide.
+pub const CYP2D6_STRUCTURAL: [&str; 6] = ["*5", "*13", "*36", "*61", "*63", "*68"];
+
+/// A CYP2D6 call a diploid genotype can count: one plain star allele on
+/// each side ([`plain_star_allele`]), which is no structural allele
+/// ([`CYP2D6_STRUCTURAL`]) and not `*1`, which no variant defines. The name
+/// alone decides here; an allele that pypgx's table marks structural is
+/// also refused by `cyp2d6_dosage_gap`, which has the table.
+pub fn cyp2d6_two_copy_call(diplotype: &str) -> bool {
+    let Some((a, b)) = strip(diplotype).split_once('/') else {
+        return false;
+    };
+    [strip(a), strip(b)].iter().all(|x| {
+        let core = x.split('.').next().unwrap_or(x);
+        plain_star_allele(x) && core != "*1" && !CYP2D6_STRUCTURAL.contains(&core)
+    })
+}
+
+/// A star allele written as one copy of one allele: `*`, a number, and at
+/// most one suballele number after a dot (`*4`, `*4.013`). Every other
+/// spelling is refused, whatever it means: a copy count (`*2x2`, `*1x≥3`,
+/// `*4xN`), a tandem or hybrid (`*36+*10`), a second diplotype (`/`, `;`),
+/// a letter or any other sign. The rule names what is allowed, so a
+/// notation it does not know never passes.
+pub fn plain_star_allele(allele: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Some(name) = allele.strip_prefix('*') else {
+        return false;
+    };
+    match name.split_once('.') {
+        Some((number, suballele)) => digits(number) && digits(suballele),
+        None => digits(name),
+    }
+}
+
+/// pypgx's copy-number call of CYP2D6 says two plain copies: only an
+/// explicit `Normal` does.
+pub fn cyp2d6_cnv_normal(cnv: &str) -> bool {
+    strip(cnv).eq_ignore_ascii_case("normal")
+}
+
+/// Why pypgx's copy-number call of CYP2D6 does not show two plain copies;
+/// `None` only for an explicit `Normal`. Another call is
+/// a deletion, a duplication, a hybrid, or a copy number pypgx could not
+/// settle. No call (`N/A`, `.`, an empty cell) shows nothing: the genotypes
+/// cannot count copies that nothing measured.
+fn cyp2d6_cnv_gap(cnv: &str) -> Option<String> {
+    let c = strip(cnv);
+    if cyp2d6_cnv_normal(c) {
+        None
+    } else if c.is_empty() || c == "." || c.eq_ignore_ascii_case("n/a") {
+        Some("pypgx gave no copy-number call".to_owned())
+    } else {
+        Some(format!("pypgx's copy-number call is {c}"))
+    }
 }
 
 /// Whether a complete GT names the defining ALT. A listed ALT is not a
@@ -532,8 +695,10 @@ pub(crate) fn defining_evidence(
 pub struct Tables {
     /// Per gene: a target gene, and one with a phenotype rule.
     genes: Vec<(String, bool, bool)>,
-    /// `(gene, star allele, GRCh38 core variants)`, in the table's order.
-    alleles: Vec<(String, String, Option<String>)>,
+    /// `(gene, star allele, GRCh38 core variants, the SV mark)`, in the
+    /// table's order. The mark is `None` when the table has no `SV` column
+    /// or the cell is neither `TRUE` nor `FALSE`.
+    alleles: Vec<(String, String, Option<String>, Option<bool>)>,
 }
 
 /// The rows of a comma-separated table with a header, as `pd.read_csv`
@@ -587,17 +752,46 @@ impl Tables {
             )
         })
         .collect();
-        let alleles = csv_columns(
-            &dir.join("allele-table.csv"),
-            &["Gene", "StarAllele", "GRCh38Core"],
-        )?
-        .into_iter()
-        .map(|r| {
-            let [gene, allele, core] = <[String; 3]>::try_from(r).expect("three columns");
-            (gene, allele, (!pandas_na(&core)).then_some(core))
-        })
-        .collect();
+        let path = dir.join("allele-table.csv");
+        // `SV` marks pypgx's structural alleles. A table without the column
+        // still gives the core variants; it then verifies no copy count.
+        let with_sv = csv_columns(&path, &["Gene", "StarAllele", "GRCh38Core", "SV"]);
+        let rows = match with_sv {
+            Ok(rows) => rows,
+            Err(e) if e.0.ends_with("has no SV column") => {
+                csv_columns(&path, &["Gene", "StarAllele", "GRCh38Core"])?
+            }
+            Err(e) => return Err(e),
+        };
+        let alleles = rows
+            .into_iter()
+            .map(|r| {
+                let mut cells = r.into_iter();
+                let mut next = || cells.next().unwrap_or_default();
+                let (gene, allele, core) = (next(), next(), next());
+                let sv = cells.next().and_then(|sv| {
+                    if sv.eq_ignore_ascii_case("true") {
+                        Some(true)
+                    } else if sv.eq_ignore_ascii_case("false") {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                });
+                (gene, allele, (!pandas_na(&core)).then_some(core), sv)
+            })
+            .collect();
         Ok(Tables { genes, alleles })
+    }
+
+    /// pypgx's `SV` mark of an allele: `true` for a structural allele (a
+    /// deletion, a duplication, a hybrid). `None` when the table does not
+    /// say: it has no `SV` column, or lacks the allele.
+    pub fn structural(&self, gene: &str, allele: &str) -> Option<bool> {
+        self.alleles
+            .iter()
+            .find(|(g, a, _, _)| g == gene && a == allele)
+            .and_then(|(_, _, _, sv)| *sv)
     }
 
     fn target(&self, gene: &str) -> bool {
@@ -620,10 +814,10 @@ impl Tables {
         if !self.target(gene) {
             return None;
         }
-        let (_, _, core) = self
+        let (_, _, core, _) = self
             .alleles
             .iter()
-            .find(|(g, a, _)| g == gene && a == allele)?;
+            .find(|(g, a, _, _)| g == gene && a == allele)?;
         let mut vs: Vec<String> = core
             .as_deref()
             .map(|c| c.split(',').map(str::to_owned).collect())
@@ -1171,9 +1365,39 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         }
         let status = if failed {
             "failed"
-        } else if is_call(&diplotype) {
+        } else if pgx_rules::is_gene_call(gene, &diplotype) {
             if gene == "CYP2D6" {
-                phenotype = cyp2d6_evidence(&diplotype, &mut evidence).to_owned();
+                let cnv_gap = cyp2d6_cnv_gap(&cnv);
+                let gap = match (&tables, &mut vcf) {
+                    // Only pypgx's own copy-number call shows two plain
+                    // copies, whatever the diplotype's name shows: another
+                    // call says otherwise, and no call says nothing.
+                    _ if cnv_gap.is_some() => cnv_gap.map(|why| {
+                        format!("CYP2D6 copies of the defining variants not verified: {why}")
+                    }),
+                    (Some(t), Some(v)) => cyp2d6_dosage_gap(
+                        &diplotype,
+                        |allele| t.core_variants(gene, allele),
+                        |allele| t.structural(gene, allele),
+                        // Every record that lists the ALT, called there or
+                        // not: two of them are two counts, and the first one
+                        // must not decide.
+                        |variant| {
+                            v.observations(variant, false, ObservationSearch::AllMatching)
+                                .map(|rows| match rows.as_slice() {
+                                    [] => None,
+                                    [row] => Some(AltSeen::One(
+                                        row.gt.clone(),
+                                        row.alt_copies(a.gq_floor),
+                                    )),
+                                    rows => Some(AltSeen::Several(rows.len())),
+                                })
+                                .map_err(|e| Error::io(&e, &a.vcf))
+                        },
+                    )?,
+                    _ => None,
+                };
+                phenotype = cyp2d6_evidence(&diplotype, &mut evidence, gap).to_owned();
             }
             "called"
         } else {
@@ -1189,7 +1413,11 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             && gene != "CYP2D6"
             && !failed
         {
-            let verdict = d.get(gene);
+            // The check's verdict of the gene under its one name
+            // (`pgx_rules::gene_name`). Rows of the check that differ for
+            // the gene are a verdict that is not `ok`, so the copy number
+            // is no call in either order of the rows.
+            let verdict = d.get(&pgx_rules::gene_name(gene));
             if verdict.is_none_or(|(status, _)| status != "ok") {
                 let why = verdict.map_or_else(
                     || format!("{gene} is not in the depth check"),
@@ -1228,27 +1456,24 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
     Ok(log)
 }
 
-/// gene -> (status, message) of `og pgx pypgx-depth`'s file; an unreadable
-/// file lists no gene, so every gene it should have checked is no call.
+/// gene -> (status, message) of `og pgx pypgx-depth`'s file, read by
+/// `pgx_rules::gene_depth_verdicts`: one verdict for a gene, under its one
+/// name, and never `ok` when the gene's rows differ. An unreadable file
+/// lists no gene, so every gene it should have checked is no call.
 fn read_depth_check(path: &str, err: &mut dyn Write) -> HashMap<String, (String, String)> {
-    let mut out = HashMap::new();
     match std::fs::read_to_string(path) {
-        Ok(text) => {
-            for line in text.lines().skip(1) {
-                let f: Vec<&str> = line.split('\t').collect();
-                if let [gene, status, message, ..] = f[..] {
-                    out.insert(gene.to_owned(), (status.to_owned(), message.to_owned()));
-                }
-            }
-        }
+        Ok(text) => pgx_rules::gene_depth_verdicts(text.lines())
+            .into_iter()
+            .map(|(gene, status, message)| (gene, (status, message)))
+            .collect(),
         Err(e) => {
             let _ = writeln!(
                 err,
                 "WARNING: cannot read the depth check {path} ({e}); no copy number from depth is used but CYP2D6's"
             );
+            HashMap::new()
         }
     }
-    out
 }
 
 const USAGE: &str =
@@ -1370,8 +1595,231 @@ mod tests {
             ),
         ] {
             let mut evidence = ["", "", "", filter, quality].map(str::to_owned);
-            assert_eq!(cyp2d6_evidence(dip, &mut evidence), expected, "{dip}");
-            assert_eq!(evidence[4] == CYP2D6_GT_OK, dip == "*2x2/*41", "{dip}");
+            assert_eq!(cyp2d6_evidence(dip, &mut evidence, None), expected, "{dip}");
+            assert_eq!(
+                evidence[4] == CYP2D6_GT_DOSAGE_OK,
+                dip == "*2x2/*41",
+                "{dip}"
+            );
+        }
+        // Genotypes that do not verify the copies hold the call, with why.
+        let mut evidence = ["", "", "", "PASS", "ok"].map(str::to_owned);
+        assert_eq!(
+            cyp2d6_evidence("*4/*4", &mut evidence, Some("why".to_owned())),
+            "Indeterminate (CYP2D6 variant evidence)"
+        );
+        assert_eq!((evidence[3].as_str(), evidence[4].as_str()), ("why", "ok"));
+    }
+
+    #[test]
+    fn cyp2d6_dosage_gap_counts_the_copies_a_plain_call_needs() {
+        let defs = |a: &str| -> Option<Vec<String>> {
+            let v = |xs: &[&str]| Some(xs.iter().map(|x| (*x).to_owned()).collect());
+            match a {
+                "*1" | "*5" => v(&[]),
+                "*2" => v(&["22-1-C-G", "22-2-G-A"]),
+                "*4" => v(&["22-3-C-T"]),
+                "*41" => v(&["22-1-C-G", "22-2-G-A", "22-4-C-T"]),
+                _ => None,
+            }
+        };
+        // pypgx's table marks the deletion and one hybrid structural, and
+        // says nothing of `*9`.
+        let sv = |a: &str| match a {
+            "*5" | "*13" => Some(true),
+            "*9" => None,
+            _ => Some(false),
+        };
+        // Every variant has one record, with this many ALT copies.
+        let gap = |dip: &str, copies: Option<usize>| {
+            cyp2d6_dosage_gap(dip, defs, sv, |_| {
+                Ok(Some(AltSeen::One("GT".to_owned(), copies)))
+            })
+            .unwrap()
+        };
+        assert_eq!(gap("*4/*4", Some(2)), None);
+        assert_eq!(gap("*2/*4", Some(1)), None);
+        assert_eq!(
+            gap("*4/*4", Some(1)).as_deref(),
+            Some(
+                "CYP2D6 ALT copies do not fit *4/*4: chr22:3 C>T GT GT has 1 ALT copy, the call needs 2"
+            )
+        );
+        assert!(
+            gap("*4/*4", None)
+                .unwrap()
+                .contains("gives no ALT copy number")
+        );
+        // `*2/*41` shares two variants: both copies there, one at the third.
+        let shared = cyp2d6_dosage_gap("*2/*41", defs, sv, |v| {
+            Ok(Some(AltSeen::One(
+                "GT".to_owned(),
+                Some(if v == "22-4-C-T" { 1 } else { 2 }),
+            )))
+        });
+        assert_eq!(shared.unwrap(), None);
+        assert!(gap("*2/*41", Some(1)).unwrap().contains("the call needs 2"));
+        // Copies a diploid genotype cannot count.
+        for dip in ["*2x2/*4", "*4/*2xN", "*36+*10/*4", "*4/*5", "*4"] {
+            assert!(
+                gap(dip, Some(2))
+                    .unwrap()
+                    .contains("not a plain two-copy call"),
+                "{dip}"
+            );
+        }
+        // No record, or an allele the table lacks: the filter cell says so.
+        assert_eq!(
+            cyp2d6_dosage_gap("*4/*4", defs, sv, |_| Ok(None)).unwrap(),
+            None
+        );
+        assert_eq!(gap("*4/*99", Some(1)), None);
+        // Two records for one ALT are two counts: neither verifies the call,
+        // even when the first one alone would.
+        let twice = cyp2d6_dosage_gap("*4/*4", defs, sv, |_| Ok(Some(AltSeen::Several(2))));
+        assert_eq!(
+            twice.unwrap().as_deref(),
+            Some(
+                "CYP2D6 ALT copies do not fit *4/*4: chr22:3 C>T is in 2 records, which give no one ALT copy number, the call needs 2"
+            )
+        );
+    }
+
+    /// The name of a call is not all that makes it plain: an allele pypgx's
+    /// table marks structural has copies a genotype cannot count, and a
+    /// table that does not say verifies nothing.
+    #[test]
+    fn cyp2d6_dosage_gap_reads_the_structural_mark_of_the_allele_table() {
+        let defs = |a: &str| -> Option<Vec<String>> {
+            matches!(a, "*4" | "*9" | "*13").then(|| vec![format!("22-{}-C-T", &a[1..])])
+        };
+        let gap = |dip: &str, sv: &dyn Fn(&str) -> Option<bool>| {
+            cyp2d6_dosage_gap(dip, defs, sv, |_| {
+                Ok(Some(AltSeen::One("GT".to_owned(), Some(1))))
+            })
+            .unwrap()
+        };
+        let table = |a: &str| match a {
+            "*13" => Some(true),
+            "*9" => None,
+            _ => Some(false),
+        };
+        assert_eq!(gap("*4/*9", &|_| Some(false)), None);
+        assert!(
+            gap("*4/*13", &table)
+                .unwrap()
+                .contains("not a plain two-copy call")
+        );
+        assert_eq!(
+            gap("*4/*9", &table).as_deref(),
+            Some(
+                "CYP2D6 copies of the defining variants not verified: pypgx's allele table does not say whether *9 is a structural allele"
+            )
+        );
+        assert!(cyp2d6_two_copy_call("*4/*41"));
+        for dip in [
+            "*4/*5",
+            "*5/*5",
+            "*2x2/*4",
+            "*36+*10/*4",
+            "*4",
+            "*4/",
+            "4/41",
+        ] {
+            assert!(!cyp2d6_two_copy_call(dip), "{dip}");
+        }
+        // The reference allele and the alleles pypgx marks structural.
+        for dip in [
+            "*4/*1", "*1/*1", "*4/*13", "*4/*36", "*61/*4", "*63/*4", "*4/*68",
+        ] {
+            assert!(!cyp2d6_two_copy_call(dip), "{dip}");
+        }
+        assert!(cyp2d6_two_copy_call("*4/*10"), "*10 is not *1");
+        // Only one plain star allele on each side passes. A copy count in
+        // any spelling, a tandem, a letter or any other sign does not,
+        // also when the name is in CPIC's allele table.
+        for dip in [
+            "*1x≥3/*4",
+            "*2x≥3/*4",
+            "*4x≥3/*4",
+            "*4/*2x≥3",
+            "*4xN/*10",
+            "*4x2/*10",
+            "*4x/*10",
+            "*4≥3/*10",
+            "*4/*10+*36",
+            "*4+*10/*41",
+            "*4A/*10",
+            "*4/*10;*4/*41",
+            "*4/*10/*41",
+            "*4/*10 or *41",
+            "*4./*10",
+            "*.4/*10",
+            "*4.1.2/*10",
+            "*4.x/*10",
+            "**4/*10",
+            "*/*10",
+            "*4/*-10",
+            "*٤/*10",
+            "(*4)/*10",
+            "[*4]/*10",
+        ] {
+            assert!(!cyp2d6_two_copy_call(dip), "{dip}");
+        }
+        for dip in ["*4.013/*10", " *4 / *10 ", "*10.002/*41.001"] {
+            assert!(cyp2d6_two_copy_call(dip), "{dip}");
+        }
+        for (allele, plain) in [
+            ("*4", true),
+            ("*139", true),
+            ("*4.013", true),
+            ("*1x≥3", false),
+            ("*2x2", false),
+            ("*4xN", false),
+            ("*36+*10", false),
+            ("*4 ", false),
+            ("4", false),
+            ("*", false),
+            ("", false),
+        ] {
+            assert_eq!(plain_star_allele(allele), plain, "{allele:?}");
+        }
+        // Every allele of CPIC's table that is written with more than a
+        // number is refused beside a plain allele, on either side.
+        let mut refused = 0;
+        for name in include_str!("../data/cyp2d6-cpic.tsv")
+            .lines()
+            .filter(|l| l.starts_with('*'))
+            .filter_map(|l| l.split('\t').next())
+        {
+            let number_only = name[1..].bytes().all(|b| b.is_ascii_digit() || b == b'.');
+            if !number_only {
+                refused += 1;
+                assert!(!cyp2d6_two_copy_call(&format!("{name}/*4")), "{name}");
+                assert!(!cyp2d6_two_copy_call(&format!("*4/{name}")), "{name}");
+            }
+        }
+        assert!(
+            refused >= 20,
+            "{refused} names of the table with a copy count or a tandem"
+        );
+        // Only an explicit Normal shows two plain copies.
+        for (cnv, gap) in [
+            ("Normal", None),
+            (" normal ", None),
+            ("N/A", Some("pypgx gave no copy-number call")),
+            ("", Some("pypgx gave no copy-number call")),
+            (".", Some("pypgx gave no copy-number call")),
+            ("WholeDel1", Some("pypgx's copy-number call is WholeDel1")),
+            ("WholeDup1", Some("pypgx's copy-number call is WholeDup1")),
+            ("Tandem1", Some("pypgx's copy-number call is Tandem1")),
+            (
+                "Indeterminate",
+                Some("pypgx's copy-number call is Indeterminate"),
+            ),
+        ] {
+            assert_eq!(cyp2d6_cnv_gap(cnv).as_deref(), gap, "{cnv:?}");
+            assert_eq!(cyp2d6_cnv_normal(cnv), gap.is_none(), "{cnv:?}");
         }
     }
 
@@ -1684,8 +2132,9 @@ mod tests {
                     "CYP2C19".into(),
                     "*2".into(),
                     Some("10-94781859-G-A,10-94775367-A-G".into()),
+                    Some(false),
                 ),
-                ("CYP2C19".into(), "*1".into(), None),
+                ("CYP2C19".into(), "*1".into(), None, None),
             ],
         };
         assert_eq!(
@@ -1733,11 +2182,11 @@ mod tests {
         };
         let mut evidence_failed = evidence(&mut vcf, failed);
         assert!(evidence_failed[3].contains("sample FT LowGQ"));
-        cyp2d6_evidence("*2x2/*41", &mut evidence_failed);
-        assert_ne!(evidence_failed[4], CYP2D6_GT_OK);
+        cyp2d6_evidence("*2x2/*41", &mut evidence_failed, None);
+        assert_ne!(evidence_failed[4], CYP2D6_GT_DOSAGE_OK);
         let mut evidence_passing = evidence(&mut vcf, passing);
-        cyp2d6_evidence("*2x2/*41", &mut evidence_passing);
-        assert_eq!(evidence_passing[4], CYP2D6_GT_OK);
+        cyp2d6_evidence("*2x2/*41", &mut evidence_passing, None);
+        assert_eq!(evidence_passing[4], CYP2D6_GT_DOSAGE_OK);
     }
 
     #[test]

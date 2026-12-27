@@ -103,8 +103,9 @@ process PARASCOPY {
 
     script:
     def background = depth_bed ? "-b ${depth_bed} --no-gc" : '-g GRCh38'
-    // A partial BAM's windows are also the interval rows' footprint: a row they
-    // do not cover is not assessed (outside_footprint), never a deletion.
+    // A partial BAM's windows are also the footprint of every depth count: a
+    // locus or an interval row they do not cover is not assessed
+    // (outside_footprint), never a deletion.
     def footprint = depth_bed ? "--footprint ${depth_bed}" : ''
     def loci = paralogSpecs()
     def sex = meta.sex in ['male', 'female'] ? meta.sex : 'unknown'
@@ -188,7 +189,7 @@ process PARASCOPY {
     if og cn bed --locus HBA > hba_regions.bed \\
         && samtools bedcov hba_regions.bed ${bam} > hba_bedcov.tsv \\
         && samtools bedcov -Q 1 hba_regions.bed ${bam} > hba_bedcov_q1.tsv \\
-        && og cn call --locus HBA --bedcov hba_bedcov.tsv --bedcov-mapq1 hba_bedcov_q1.tsv \\
+        && og cn call --locus HBA --bedcov hba_bedcov.tsv --bedcov-mapq1 hba_bedcov_q1.tsv ${footprint} \\
             --table ${meta.id}_hba_copy_number.tsv.tmp; then
         mv ${meta.id}_hba_copy_number.tsv.tmp ${meta.id}_hba_copy_number.tsv
     else
@@ -207,7 +208,7 @@ process PARASCOPY {
         if og cn bed --locus "\$loc" > dosage_regions.bed \\
             && samtools bedcov dosage_regions.bed ${bam} > dosage_bedcov.tsv \\
             && samtools bedcov -Q 1 dosage_regions.bed ${bam} > dosage_bedcov_q1.tsv \\
-            && og cn call --locus "\$loc" --bedcov dosage_bedcov.tsv --bedcov-mapq1 dosage_bedcov_q1.tsv \\
+            && og cn call --locus "\$loc" --bedcov dosage_bedcov.tsv --bedcov-mapq1 dosage_bedcov_q1.tsv ${footprint} \\
                 --table dosage_table.tsv; then
             awk -F'\\t' -v OFS='\\t' -v l="\$loc" 'NR > 1 {v[\$1] = \$2}
                 END {print l, v["status"], v["copies"], v["estimate"], v["reason"], v["reading"]}' dosage_table.tsv >> cn_dosage.part
@@ -229,7 +230,7 @@ process PARASCOPY {
             -r "\$(awk 'NR == 1 {c = \$1; s = \$2 + 1} {e = \$3} END {print c ":" s "-" e}' cyp21a2_psv.bed)" \\
             -l cyp21a2_psv.bed ${bam} > cyp21a2_pileup.tsv \\
         && og cn call --locus CYP21A2 --bedcov cyp21a2_bedcov.tsv --bedcov-mapq1 cyp21a2_bedcov_q1.tsv \\
-            --pileup cyp21a2_pileup.tsv \\
+            --pileup cyp21a2_pileup.tsv ${footprint} \\
             --table ${meta.id}_cyp21a2_psv.tsv.tmp; then
         mv ${meta.id}_cyp21a2_psv.tsv.tmp ${meta.id}_cyp21a2_psv.tsv
     else

@@ -248,3 +248,75 @@ fn two_heterozygous_hprt1_variants_do_not_rule_out_deficiency_in_cis() {
         "must explain that genotype alone cannot settle it due to unknown phase and skewed X inactivation:\n{body}"
     );
 }
+
+/// A combined record and the part step 06 marks with PGP_PART_OF are one
+/// event in a recessive gene too: adding the linked part never turns a
+/// carrier NOTE into the two-variant WARNING.
+#[test]
+fn a_combined_record_and_its_part_are_one_variant_in_a_recessive_gene() {
+    for gene in ["ASL", "ASS1", "CPS1", "NAGS"] {
+        let combined = || ClinvarHit {
+            ref_: "GCC".to_owned(),
+            ..hit(gene, "40000000", "ATG", "0/1")
+        };
+        let part = |pos: &str, alt: &str| ClinvarHit {
+            part_of: Some("chr13:40000000:GCC:ATG".to_owned()),
+            ..hit(gene, pos, alt, "0/1")
+        };
+        // The combined record alone, and a part alone: a carrier.
+        for alone in [combined(), part("40000000", "A")] {
+            let out = lines(&[alone]);
+            assert!(warnings(&out).is_empty(), "{gene}: {out:#?}");
+        }
+        // The combined record with one part, and with both: still one event.
+        for parts in [
+            vec![combined(), part("40000000", "A")],
+            vec![combined(), part("40000000", "A"), part("40000002", "G")],
+        ] {
+            let out = lines(&parts);
+            assert!(warnings(&out).is_empty(), "{gene}: {out:#?}");
+            assert_eq!(
+                out.iter().filter(|l| l.contains("NOTE:")).count(),
+                parts.len(),
+                "{gene}: {out:#?}"
+            );
+            assert!(
+                out.iter().any(|l| l.contains("a carrier, not a patient")),
+                "{gene}: {out:#?}"
+            );
+        }
+        // The controls: two unrelated variants warn with the count of two,
+        // a part whose combined record is no hit still counts, and a
+        // homozygote warns by its own genotype.
+        let out = lines(&[combined(), hit(gene, "40000500", "T", "0/1")]);
+        assert_eq!(warnings(&out).len(), 2, "{gene}: {out:#?}");
+        assert!(
+            warnings(&out)
+                .iter()
+                .all(|l| l.contains(&format!("2 variants in {gene}, a recessive gene"))),
+            "{gene}: {out:#?}"
+        );
+        let out = lines(&[
+            combined(),
+            part("40000000", "A"),
+            hit(gene, "40000500", "T", "0/1"),
+        ]);
+        assert_eq!(warnings(&out).len(), 3, "{gene}: {out:#?}");
+        assert!(
+            warnings(&out)
+                .iter()
+                .all(|l| l.contains(&format!("2 variants in {gene}, a recessive gene"))),
+            "three records, two events: {gene}: {out:#?}"
+        );
+        let out = lines(&[part("40000000", "A"), hit(gene, "40000500", "T", "0/1")]);
+        assert_eq!(warnings(&out).len(), 2, "{gene}: {out:#?}");
+        let out = lines(&[ClinvarHit {
+            ref_: "GCC".to_owned(),
+            ..hit(gene, "40000000", "ATG", "1/1")
+        }]);
+        assert!(
+            warnings(&out)[0].contains("both copies changed"),
+            "{gene}: {out:#?}"
+        );
+    }
+}

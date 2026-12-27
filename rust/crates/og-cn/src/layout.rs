@@ -172,6 +172,11 @@ fn hba(row: &Locus, b: &Block) -> Table {
                 ),
             )
         }
+        (_, Some(Reason::OutsideFootprint)) => (
+            "not assessed",
+            ".".into(),
+            "not assessed: outside_footprint (the windows this BAM covers do not hold HBA1, HBA2 and both flanks, so no read over the genes says nothing about them)".to_owned(),
+        ),
         _ => ("not assessed", ".".into(), bare(b)),
     };
     let values = [
@@ -323,6 +328,20 @@ fn psv_message(row: &Locus, b: &Block) -> String {
             fixed_below(100.0 * share, 1, 100.0 * min),
             targets.join(" and "),
             pycompat::fmt::general(100.0 * min, 6)
+        );
+    }
+    // The module total was called, so "between counts" is the gene's own
+    // copies at the sites read.
+    if b.reason == Some(Reason::BetweenCounts)
+        && b.module_total.is_some()
+        && let Some(median) = crate::engine::psv_median(&b.sites)
+    {
+        let under = median.floor() as i64;
+        return format!(
+            "not assessed: the sites read give {} {} copies, between {under} and {}, and no site is low enough to read as a lost or converted copy, so no copy number is given",
+            fixed(median, 2),
+            row.id,
+            under + 1
         );
     }
     format!("not assessed: {}", reason(b))

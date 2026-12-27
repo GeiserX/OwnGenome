@@ -158,16 +158,20 @@ fn at<'a>(v: &'a mut Value, key: &str) -> &'a mut Value {
     }
 }
 
+/// A gene PharmCAT called itself from the VCF (`callSource` `MATCHER`).
 fn dip(a1: &str, a2: &str, phen: &str) -> Value {
-    o(vec![(
-        "sourceDiplotypes",
-        a(vec![o(vec![
-            ("allele1", o(vec![("name", s(a1))])),
-            ("allele2", o(vec![("name", s(a2))])),
-            ("label", s(&format!("{a1}/{a2}"))),
-            ("phenotypes", a(vec![s(phen)])),
-        ])]),
-    )])
+    o(vec![
+        ("callSource", s("MATCHER")),
+        (
+            "sourceDiplotypes",
+            a(vec![o(vec![
+                ("allele1", o(vec![("name", s(a1))])),
+                ("allele2", o(vec![("name", s(a2))])),
+                ("label", s(&format!("{a1}/{a2}"))),
+                ("phenotypes", a(vec![s(phen)])),
+            ])]),
+        ),
+    ])
 }
 
 fn genes(pairs: Vec<(&str, Value)>) -> Value {
@@ -534,7 +538,49 @@ const UNCLASSIFIED: [&str; 7] = [
 fn the_example_report_has_three_non_normal_and_seven_unclassified_genes() {
     let work = Scratch::new("example");
     let example = fixture("pharmcat-docs-example.json");
-    let r = plain(&work, "EXAMPLE", &example);
+    // The example's CYP2D6 and HLA-B are outside calls: they stand with the
+    // step 36 table that passed them on.
+    let confirmed = Opts {
+        consensus: Some(vec![
+            ("CYP2D6", "*1/*3", "yes"),
+            ("HLA-B", "*15:02/*57:01", "yes"),
+        ]),
+        ..Opts::default()
+    };
+    // Without the table nothing confirms them, and only PharmCAT's own
+    // non-normal call is left.
+    let unconfirmed = plain(&work, "EXAMPLE_NO_TABLE", &example);
+    assert_eq!(unconfirmed.rc, 0);
+    assert_eq!(
+        genes_named(&unconfirmed.rows, "non-normal"),
+        ["NAT2"],
+        "example report without a consensus table: no outside call of step 36 stands"
+    );
+    let listed = between(
+        &unconfirmed.rec,
+        "Affected Medications:",
+        "Uncallable Genes:",
+    );
+    assert!(listed.contains("  NAT2 -- "), "{listed}");
+    for gene in ["CYP2D6", "HLA-B"] {
+        assert!(
+            !listed.contains(&format!("  {gene} -- ")),
+            "{gene}: no drug list: {listed}"
+        );
+        assert!(
+            unconfirmed.rec.contains(&format!(
+                "  {gene} -- outside call not confirmed by step 36 (not callable from available data)"
+            )),
+            "{gene}: listed as not callable"
+        );
+    }
+    assert!(
+        unconfirmed
+            .rec
+            .contains("No consensus table was given, so no outside call is confirmed."),
+        "example report without a consensus table says why"
+    );
+    let r = run_report(&work, "EXAMPLE", &example, &confirmed);
     assert_eq!(r.rc, 0, "cpic-report on the example report exits 0");
     assert_eq!(
         genes_named(&r.rows, "non-normal"),
@@ -3593,12 +3639,26 @@ fn a_combined_recommendation_is_held_while_the_other_gene_is_incomplete() {
         ),
         "{b}"
     );
-    let r = plain(&work, "READ2", &thiopurine_report_of(Some("C/C"), "*2", im));
-    let b = block(&r.rec, "TPMT");
+    // NUDT15's own block holds the same recommendation: it is the row for
+    // the pair, and the pair is not settled while NUDT15 may be *2/*3.
+    let b = block(&r.rec, "NUDT15");
     assert!(
-        b.contains("azathioprine [CPIC, Strong]: Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate."),
+        !b.contains("Synthetic joint recommendation"),
+        "the joint recommendation is held under NUDT15 too: {b}"
+    );
+    assert!(
+        b.contains(
+            "azathioprine [CPIC]: Not given here. This recommendation is for a combined genotype and also depends on NUDT15's own call, which is incomplete here (positions not read: rs116855232). See the PharmCAT HTML report."
+        ),
         "{b}"
     );
+    let r = plain(&work, "READ2", &thiopurine_report_of(Some("C/C"), "*2", im));
+    let joint = "azathioprine [CPIC, Strong]: Synthetic joint recommendation for TPMT intermediate and NUDT15 intermediate.";
+    for gene in ["TPMT", "NUDT15"] {
+        let b = block(&r.rec, gene);
+        assert!(b.contains(joint), "{gene}: {b}");
+        assert!(!b.contains("Not given here"), "{gene}: {b}");
+    }
 }
 
 #[test]
@@ -3682,6 +3742,12 @@ fn applicable_unresolved_cogene_holds_guidance_while_non_applicable_does_not() {
         loads(&text).unwrap()
     };
     let work = Scratch::new("cogene-implication-filter");
+    // HLA-B is an outside call: step 36's table confirms it.
+    let confirmed = Opts {
+        consensus: Some(vec![("HLA-B", "*15:02/*15:02", "yes")]),
+        ..Opts::default()
+    };
+    let plain = |work: &Scratch, name: &str, data: &Value| run_report(work, name, data, &confirmed);
 
     // Non-applicable unresolved HLA-A does NOT hold HLA-B's carbamazepine guidance.
     let r = plain(&work, "NONAPP", &report("HLA-A: n/a"));

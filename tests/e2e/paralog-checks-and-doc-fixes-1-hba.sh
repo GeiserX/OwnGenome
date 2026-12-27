@@ -13,8 +13,12 @@
 # Each is merged with the chr5 and chr20 reads of the GIAB slice BAM, so the
 # Parascopy part of step 35 runs as in pgx-4-parascopy.sh (its stand-in
 # reference with an N-filled chr11, background windows on chr20).
+# The background windows are on chr20, so they do not hold the cluster on
+# chr16: step 35 takes them as what the BAM covers and must leave HBA not
+# assessed (outside_footprint), never count genes there.
 # Then the HBA block of modules/local/parascopy/main.nf, cut from the file,
-# runs in the same image on the same BAM: its table must equal step 35's.
+# runs in the same image on the same BAM. With the same windows its table
+# must equal step 35's; without windows it counts the genes.
 # Synthetic reads sit at their true place and carry no GC bias, so this
 # shows the counting and the wiring, not the accuracy on a real genome.
 # Last, the same block runs on HG002's real Illumina reads at the cluster.
@@ -76,20 +80,32 @@ for P in HG002hba4 HG002hba3; do
   check_step_exit 35-paralogs.sh
   T="${GENOME_DIR}/${P}/paralogs/${P}_hba_copy_number.tsv"
   cat "$T" 2>/dev/null
-  check_eq "${P}: step 35's HBA table says called" "$(hba_value "$T" status)" called
-  check_eq "${P}: alpha-globin genes from depth" "$(hba_value "$T" alpha_globin_genes)" "$want"
-  check_ge "${P}: reads of MAPQ 0 over the genes, per thousand of the depth" \
-    "$(awk -v x="$(hba_value "$T" mapq0_share)" 'BEGIN { printf "%d", x * 1000 }')" 100
+  check_eq "${P}: step 35 leaves HBA not assessed outside the windows" "$(hba_value "$T" status)" "not assessed"
+  check_eq "${P}: and gives no gene count there" "$(hba_value "$T" alpha_globin_genes)" "."
+  check "${P}: the message names the windows" grep -q "outside_footprint" "$T"
   check "${P}: the SMN table is still written" test -s "${GENOME_DIR}/${P}/paralogs/${P}_smn_copy_number.tsv"
 
-  # The module's block in the same image, on the same BAM
-  M="${GENOME_DIR}/${W}/${P}_module"
-  rm -rf "$M"; mkdir -p "$M"
-  sed -e "s|\${bam}|/genome/${P}/aligned/${P}_sorted.bam|g" -e "s|\${meta.id}|${P}|g" "$BLOCK" > "${M}/block.sh"
-  docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" -v "${REPO}/bin:/pgp-bin:ro" -w "/genome/${W}/${P}_module" \
-    "$PARASCOPY_IMAGE" sh -c 'PATH="/pgp-bin:$PATH"; sh -e block.sh' 2>&1 | tail -n 3
-  check "${P}: the module's HBA block writes the same table as step 35" cmp -s "$T" "${M}/${P}_hba_copy_number.tsv"
-  echo "hba: ${P} $(hba_value "$T" estimate) ($(hba_value "$T" alpha_globin_genes) genes)" >> "$E2E_NOTES"
+  # The module's block in the same image, on the same BAM: with the same
+  # windows, then with none.
+  for fp in windows none; do
+    M="${GENOME_DIR}/${W}/${P}_module_${fp}"
+    rm -rf "$M"; mkdir -p "$M"
+    opt=""
+    [ "$fp" = windows ] && opt="--footprint /genome/${W}/parascopy_windows.bed"
+    sed -e "s|\${bam}|/genome/${P}/aligned/${P}_sorted.bam|g" -e "s|\${meta.id}|${P}|g" \
+      -e "s|\${footprint}|${opt}|g" "$BLOCK" > "${M}/block.sh"
+    docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" -v "${REPO}/bin:/pgp-bin:ro" -w "/genome/${W}/${P}_module_${fp}" \
+      "$PARASCOPY_IMAGE" sh -c 'PATH="/pgp-bin:$PATH"; sh -e block.sh' 2>&1 | tail -n 3
+  done
+  check "${P}: the module's HBA block, given the windows, writes the same table as step 35" \
+    cmp -s "$T" "${GENOME_DIR}/${W}/${P}_module_windows/${P}_hba_copy_number.tsv"
+  N="${GENOME_DIR}/${W}/${P}_module_none/${P}_hba_copy_number.tsv"
+  cat "$N" 2>/dev/null
+  check_eq "${P}: without windows the HBA table says called" "$(hba_value "$N" status)" called
+  check_eq "${P}: alpha-globin genes from depth" "$(hba_value "$N" alpha_globin_genes)" "$want"
+  check_ge "${P}: reads of MAPQ 0 over the genes, per thousand of the depth" \
+    "$(awk -v x="$(hba_value "$N" mapq0_share)" 'BEGIN { printf "%d", x * 1000 }')" 100
+  echo "hba: ${P} $(hba_value "$N" estimate) ($(hba_value "$N" alpha_globin_genes) genes)" >> "$E2E_NOTES"
 done
 
 # --- HG002's real Illumina reads at the alpha-globin cluster ------------------
@@ -107,7 +123,7 @@ real_block() {
   sam index "${W}/$1.bam"
   check_ge "$1: HG002 Illumina reads at the cluster" "$(sam view -c "${W}/$1.bam" 2>/dev/null)" 10000
   mkdir -p "$m"
-  sed -e "s|\${bam}|/genome/${W}/$1.bam|g" -e "s|\${meta.id}|$1|g" "$BLOCK" > "${m}/block.sh"
+  sed -e "s|\${bam}|/genome/${W}/$1.bam|g" -e "s|\${meta.id}|$1|g" -e "s|\${footprint}||g" "$BLOCK" > "${m}/block.sh"
   docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" -v "${REPO}/bin:/pgp-bin:ro" -w "/genome/${W}/$1_module" \
     "$PARASCOPY_IMAGE" sh -c 'PATH="/pgp-bin:$PATH"; sh -e block.sh' 2>&1 | tail -n 3
   cat "${m}/$1_hba_copy_number.tsv" 2>/dev/null

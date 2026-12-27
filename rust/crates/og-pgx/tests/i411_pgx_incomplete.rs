@@ -405,6 +405,157 @@ fn the_pypgx_marker_requires_a_corroborated_pharmcat_dosage_before_drug_guidance
     }
 }
 
+/// A report that names a gene twice, once with a call and once with no
+/// result (`null` in place of an entry, or an empty entry under the name
+/// with spaces around it), gives the gene no call, whichever comes first:
+/// the table holds it as not called and no drug is listed for it. The
+/// control is the called entry alone.
+#[test]
+fn a_gene_named_again_with_no_result_is_not_called_in_either_order() {
+    let called = r#""CYP2C9": {"callSource": "MATCHER", "sourceDiplotypes": [{"allele1": {"name": "*1"}, "allele2": {"name": "*3"}, "label": "*1/*3", "phenotypes": ["Intermediate Metabolizer"]}]}"#;
+    let report = |first: &str, second: &str| {
+        format!(
+            r#"{{"pharmcatVersion": "3.4.0", "genes": {{"CPIC": {{{first}}}, "DPWG": {{{second}}}}}}}"#
+        )
+    };
+    let status = |name: &str, report: &str| {
+        let (rc, text, table) = run(name, report);
+        assert_eq!(rc, 0, "{name}: {text}");
+        row(&table, "CYP2C9")[3].to_owned()
+    };
+    for (name, second) in [
+        ("null", r#""CYP2C9": null"#),
+        ("text", r#""CYP2C9": "no result""#),
+        (
+            "spaced",
+            r#"" CYP2C9 ": {"callSource": "NONE", "sourceDiplotypes": []}"#,
+        ),
+        ("spaced-null", r#""CYP2C9 ": null"#),
+    ] {
+        assert_eq!(
+            status(&format!("named-{name}"), &report(called, second)),
+            "not called",
+            "{name}"
+        );
+        assert_eq!(
+            status(&format!("named-{name}-first"), &report(second, called)),
+            "not called",
+            "{name}, the entry with no result first"
+        );
+    }
+    assert_eq!(
+        status("named-control", &report(called, r#""CYP2C19": null"#)),
+        "non-normal"
+    );
+}
+
+/// A second entry of a gene with no diplotype list can hold another object
+/// (`metadata`), as a guidance source of the 2.x layout does. It is still
+/// an entry of the gene that gives no result, so the gene has no call,
+/// whichever entry comes first, in the flat layout and under a guidance
+/// source. So does an entry filed under another key that names the gene
+/// itself (`geneSymbol`). The control is the called entry alone, and the
+/// called entry beside a second entry of another gene.
+#[test]
+fn a_gene_named_again_by_an_entry_that_holds_an_object_is_not_called_in_either_order() {
+    for (gene, pair, phenotype) in [
+        ("CYP2D6", "*1/*4", "Intermediate Metabolizer"),
+        ("CYP2C19", "*1/*2", "Intermediate Metabolizer"),
+        ("CYP2C9", "*1/*3", "Intermediate Metabolizer"),
+    ] {
+        let (a1, a2) = pair.split_once('/').unwrap();
+        let called = format!(
+            r#""{gene}": {{"geneSymbol": "{gene}", "callSource": "MATCHER", "sourceDiplotypes": [{{"allele1": {{"name": "{a1}"}}, "allele2": {{"name": "{a2}"}}, "label": "{pair}", "phenotypes": ["{phenotype}"]}}]}}"#
+        );
+        let nested = |key: &str, named: &str| {
+            format!(
+                r#""{key}": {{"geneSymbol": "{named}", "callSource": "NONE", "metadata": {{}}}}"#
+            )
+        };
+        let flat = |first: &str, second: &str| {
+            format!(r#"{{"pharmcatVersion": "3.4.0", "genes": {{{first}, {second}}}}}"#)
+        };
+        let sourced = |first: &str, second: &str| {
+            format!(
+                r#"{{"pharmcatVersion": "3.4.0", "genes": {{"CPIC": {{{first}}}, "DPWG": {{{second}}}}}}}"#
+            )
+        };
+        let status = |name: &str, report: &str| {
+            let (rc, text, table) = run(&format!("{gene}-{name}"), report);
+            assert_eq!(rc, 0, "{gene} {name}: {text}");
+            row(&table, gene)[3].to_owned()
+        };
+        let spaced = format!(" {gene} ");
+        for (name, second) in [
+            ("spaced", nested(&spaced, gene)),
+            ("other-key", nested("GENE2", gene)),
+            ("lower", nested(&spaced, &gene.to_lowercase())),
+        ] {
+            for (layout, first_called, report) in [
+                ("flat", true, flat(&called, &second)),
+                ("flat", false, flat(&second, &called)),
+                ("sourced", true, sourced(&called, &second)),
+                ("sourced", false, sourced(&second, &called)),
+            ] {
+                assert_eq!(
+                    status(&format!("nested-{name}-{layout}-{first_called}"), &report),
+                    "not called",
+                    "{gene} {name} {layout}, the called entry first: {first_called}"
+                );
+            }
+        }
+        let other = nested(" TPMT ", "TPMT");
+        for (name, report) in [
+            ("alone", flat(&called, r#""pad": null"#)),
+            ("other-gene", flat(&called, &other)),
+            ("other-gene-first", flat(&other, &called)),
+            ("other-gene-sourced", sourced(&called, &other)),
+        ] {
+            assert_eq!(
+                status(&format!("nested-control-{name}"), &report),
+                "non-normal",
+                "{gene} {name}"
+            );
+        }
+    }
+}
+
+/// Step 32 writes one CYP2C19 row. A row that asks for the review of the
+/// core marker beside a row that calls the gene is no result, whatever
+/// their order: the review is kept, PharmCAT's call is held, and no drug
+/// is listed for the gene. The control is the called row alone.
+#[test]
+fn cyp2c19_rows_of_pypgx_that_differ_keep_the_review_in_either_order() {
+    const REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
+    let head = "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\n";
+    let review = format!("CYP2C19\tIndeterminate\t{REVIEW}\trs4244285-A needs verification\t1\n");
+    let called = "CYP2C19\t*2/*2\tPoor Metabolizer\t\t\n";
+    let core = r#"{"position":94781859,"dbSnpId":"rs4244285","call":"A/A","alleles":["*2"]}"#;
+    let report = one_gene("MATCHER", &[("*2/*2", "Poor Metabolizer")], &[READ, core]);
+    let listed = |text: &str| {
+        section(text, "Affected Medications:")
+            .unwrap()
+            .contains("CYP2C19")
+    };
+    for (name, rows) in [
+        ("review-then-called", format!("{review}{called}")),
+        ("called-then-review", format!("{called}{review}")),
+    ] {
+        let (rc, text, table) = run_with(name, &report, Some(&format!("{head}{rows}")));
+        assert_eq!(rc, 0, "{text}");
+        assert_eq!(row(&table, "CYP2C19")[3], "not called", "{name}: {text}");
+        assert!(
+            text.contains("Confirm CYP2C19 with a clinical test"),
+            "{name}: {text}"
+        );
+        assert!(!listed(&text), "{name}: {text}");
+    }
+    let (rc, text, table) = run_with("called-alone", &report, Some(&format!("{head}{called}")));
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(row(&table, "CYP2C19")[3], "non-normal", "{text}");
+    assert!(listed(&text), "{text}");
+}
+
 #[test]
 fn only_an_unread_position_that_defines_an_allele_counts() {
     let unread = |call: &str| {
@@ -608,4 +759,64 @@ fn a_normal_pypgx_call_of_an_incomplete_gene_is_unconfirmed() {
         line.contains("unconfirmed: pypgx reads a position missing from the VCF as reference"),
         "a normal pypgx call is not shown as settling DPYD: {line}"
     );
+}
+
+/// The rows of `cyp2c19` and of `CYP2C19` are rows of one gene, and its
+/// result is filed under the name every reader asks for. So a row that
+/// asks for the review beside a row that calls the gene keeps the review
+/// whichever of the two is in lower case and whichever comes first: with
+/// the result filed under the first spelling, the order chose between
+/// the review and the call. The control is the called row alone, in
+/// lower case.
+#[test]
+fn cyp2c19_rows_of_pypgx_in_another_case_keep_the_review_in_either_order() {
+    const REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
+    let head = "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\n";
+    let review = |gene: &str| {
+        format!("{gene}\tIndeterminate\t{REVIEW}\trs4244285-A needs verification\t1\n")
+    };
+    let called = |gene: &str| format!("{gene}\t*2/*2\tPoor Metabolizer\t\t\n");
+    let core = r#"{"position":94781859,"dbSnpId":"rs4244285","call":"A/A","alleles":["*2"]}"#;
+    let report = one_gene("MATCHER", &[("*2/*2", "Poor Metabolizer")], &[READ, core]);
+    let listed = |text: &str| {
+        section(text, "Affected Medications:")
+            .unwrap()
+            .contains("CYP2C19")
+    };
+    for (name, rows) in [
+        (
+            "lower-review-then-called",
+            format!("{}{}", review("cyp2c19"), called("CYP2C19")),
+        ),
+        (
+            "called-then-lower-review",
+            format!("{}{}", called("CYP2C19"), review("cyp2c19")),
+        ),
+        (
+            "review-then-lower-called",
+            format!("{}{}", review("CYP2C19"), called("cyp2c19")),
+        ),
+        (
+            "lower-called-then-review",
+            format!("{}{}", called("cyp2c19"), review("CYP2C19")),
+        ),
+        (
+            "mixed-review-then-called",
+            format!("{}{}", review("Cyp2C19"), called(" CYP2C19 ")),
+        ),
+    ] {
+        let (rc, text, table) = run_with(name, &report, Some(&format!("{head}{rows}")));
+        assert_eq!(rc, 0, "{text}");
+        assert_eq!(row(&table, "CYP2C19")[3], "not called", "{name}: {text}");
+        assert!(
+            text.contains("Confirm CYP2C19 with a clinical test"),
+            "{name}: {text}"
+        );
+        assert!(!listed(&text), "{name}: {text}");
+    }
+    let alone = format!("{head}{}", called("cyp2c19"));
+    let (rc, text, table) = run_with("lower-called-alone", &report, Some(&alone));
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(row(&table, "CYP2C19")[3], "non-normal", "{text}");
+    assert!(listed(&text), "{text}");
 }

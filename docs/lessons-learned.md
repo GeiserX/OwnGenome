@@ -516,6 +516,10 @@ pipeline despite the match. For piped input, use `grep ... > /dev/null` so
 - **Also missing:** the package installs Yleaf's Python code only, without its data folder (marker positions, haplogroup tree): `setup.py` lists no package data. `setup.sh --yleaf-data` installs that folder from the release archive, checked by sha256, and the launcher points Yleaf at it.
 - **Fix:** Yleaf 4, whose image ships its own data folder, and no launcher (`bin/yleaf_run.py` is gone). Step 37 and the pipeline write Yleaf's marker positions with `og y yleaf-positions` from the `setup.sh --yleaf-data` copy of that folder, then make the idxstats and the pileup at those positions in `SAMTOOLS_IMAGE` (with Yleaf's own flags). When the pileup has reads, `Yleaf -rp --ref-fasta` reads it instead of running samtools, with the data folder of its image. When the pileup is empty, Yleaf does not run: `og y yleaf-no-reads` writes the row Yleaf gives for too few markers, from the idxstats.
 
+### A shared test report hid an export that trusted a call nothing verified
+- **Failed:** the health-facts export wrote CYP2D6 at `high` from the saved summary's agreement while PharmCAT's report held the call as an outside call that step 36's current table no longer passed on, or with no table at all. The tests used one shared PharmCAT report (an outside `*1/*3`) under summaries that said something else, so no test had a folder a real run leaves.
+- **Fix:** a fact that rests on an outside call is checked against step 36's table before it gets a confidence or guidance (`outside_calls_held` in `rust/crates/og-facts/src/build/pgx.rs`). The tests now put the report and the table on disk as the scenario has them (`cyp2d6_own_call`, `cyp2d6_handed_over` in `rust/crates/og-facts/tests/facts.rs`). A degraded copy of each joint-guidance fixture must release no more guidance and no higher confidence than the whole one.
+
 ## Dependency bumps (2026-10)
 
 ### The first `-resume` on Nextflow 26.04 caches nothing from a 25.10 work directory
@@ -738,6 +742,221 @@ pipeline despite the match. For piped input, use `grep ... > /dev/null` so
 ### Two rows of the SMN table over exon 7 gave two different SMN1 counts
 - **Failed:** the SMN1 marker took the last row of step 35's SMN table that held exon 7, and the Paraphase comparison took the first. A table with two such rows made the marker message and the comparison read different psCN values.
 - **Fix:** one rule in `og cn` (`rust/crates/og-cn/src/smn.rs`): the first row whose region or homologous regions hold exon 7 gives the psCN. The parity case `smn-smn-present-smn-two-rows` holds the fixed output.
+
+### The first row over exon 7 still decided the SMN1 count when the rows disagreed
+- **Failed:** with "first row wins", two `PASS` rows over exon 7 that gave 1 and 2 SMN1 copies read as a carrier or as not a carrier by their order in the table alone.
+- **Fix:** every row over exon 7 is read (`og_cn::smn::agreed`). One count from all of them is the count, with the lowest quality. Different counts, or a row that is not resolved beside one that is, make SMN1 not resolved, in either order. The report's SMN1 line and the couple screen read the same function.
+
+### One CYP21A2 copy stood beside the finding `none`
+- **Failed:** a site is low at 0.6 copies under 2, but the copy number is the sites' median rounded, which turns to 1 at 0.5 under 2. A median of 1.47 with no low site gave `cyp21a2_copies` 1 with `finding` `none`. The `none` reading also said "at the six sites read" when one site had enough reads.
+- **Why:** two rules with two margins judged the same estimate, and the reading was fixed text.
+- **Fix:** with no low site and a median that rounds under the usual count, the screen is not assessed (`between_counts`) and writes no copy number. The reading fills `{n_sites}` and `{unread}` from the sites read, and a reading with no `{unread}` gets the sites not read at its end. When two rules read one number, test the values between their margins.
+
+### A saved copy of step 36's result stood in for the table
+- **Failed:** the health-facts export took the summary's saved "two callers agree" for CYP2D6 as proof. With PharmCAT's report unreadable, or written in a layout without a diplotype list (where `callSource` was not read), the saved agreement gave the call `high` while step 36's table was gone or said something else.
+- **Why:** the summary holds a copy of the table, and a copy says nothing about the table as it is now. The first check ran only for a call known to be an outside call, and the layouts without a diplotype list lost that fact.
+- **Fix:** the saved agreement counts only with the table on disk, and one diplotype must be in the table, in the saved agreement and first in PharmCAT's report. Every layout keeps `callSource` and the positions not read. A call whose origin cannot be checked is left out.
+
+### A check ran only when its input was given
+- **Failed:** `og pgx cpic-report` without `--consensus` skipped the check of outside calls, so a report with an outside CYP2D6 call got its drug guidance, also under the other gene of a pair.
+- **Fix:** with no table the check runs against an empty one, which confirms nothing. When a missing input means "nothing is confirmed", run the check on the empty input. Do not skip it.
+
+### The order of the rows decided a result
+- **Failed:** step 36's table with two CYP2D6 rows confirmed the call when the passing row came first. VNtyper's `Negative` row beside a call was held only when `Negative` came first.
+- **Fix:** both read every row before they decide: rows of one gene that differ confirm nothing, and a `Negative` row beside any other result row is not assessed. Test each such rule with the rows in both orders.
+
+### A proof kept its name when it got stricter
+- **Failed:** `ok (defining ALT genotypes verified)` first meant "each defining ALT is in the genotype" and later "the ALT copies fit the call". A summary from the earlier caller still passed the later check.
+- **Fix:** the stricter proof has its own text, `ok (defining ALT copies verified)`, and every reader asks for that one. When a proof starts to mean more, give it a new name, so old files fail the new check.
+
+### A genotype that left a gene out stood for the pair
+- **Failed:** an annotation that listed (A, X) and, in another genotype, B alone was read as listing (B, X): the genotype without the second gene matched any result of it.
+- **Fix:** one genotype must name every gene that the annotation's genotypes name, with the sample's diplotype. A gene no genotype names is checked by the annotation's phenotype only.
+
+### The absence of a mark stood for its opposite
+- **Failed:** a CYP2D6 call counted as PharmCAT's own when its `callSource` was not exactly `OUTSIDE`, so `"OUTSIDE "`, `outside`, `NONE` and a missing value all got the trust of PharmCAT's own call. A PyPGx row with no copy-number call (`.`, empty, `N/A`) counted as `Normal`. A CYP21A2 result with no deletion counted as clear with one copy, or with no copy count, beside it.
+- **Why:** each check asked "is the bad value there?", so every value it did not know passed.
+- **Fix:** each check now asks for the good value by name: `MATCHER` for PharmCAT's own call (`CallSource` in `rust/crates/og-pgx/src/report.rs`), `Normal` for the copy number (`cyp2d6_cnv_normal`), two copies for a clear CYP21A2. Every other value, and no value, fails. Test a rule like this with a missing value, an unknown value and a value in another spelling.
+
+### The first entry of a gene decided, in two more readers
+- **Failed:** PharmCAT's report and the saved summary were read "first entry of a gene wins". Two entries of one gene with different results gave the guidance of whichever came first.
+- **Fix:** both readers compare every entry of a gene. Entries that differ leave the gene with no result, in either order. When one reader gets this rule, look for every other reader of a list keyed by gene.
+
+### A saved copy was exported without a look at what it copies
+- **Failed:** the health-facts export wrote a PGx fact at `high` from the saved summary while PharmCAT's report, the file that row is a copy of, gave the gene no call, another pair or another phenotype. A saved "two callers agree" stood in for a row with no call while the report held another call or none.
+- **Why:** each earlier fix compared one field for one path (the outside call, the phenotype of a joint row). A fact from a saved row was never compared with its source as a whole.
+- **Fix:** every fact made from a saved row is checked against the report's entry of the gene: state, diplotype, phenotype and positions not read. A run's own rows always pass: a test builds the rows from each checked-in report and expects no fact left out.
+
+### A deny-list passed the notation it did not know
+- **Failed:** the two-copy rule refused `*2x2`, `*4xN` and `*36+*10`, and passed `*1x≥3`, a copy count that CPIC's own allele table writes with `≥`.
+- **Why:** the rule listed the spellings to refuse. A spelling it did not list passed.
+- **Fix:** the rule names what a plain allele is (`*`, a number, at most one suballele number) and refuses everything else. A test runs every name of the allele table through it.
+
+### An empty entry was dropped before the entries were compared
+- **Failed:** a report that listed CYP2D6 once with a call and once with an empty diplotype list kept the call, in both orders.
+- **Why:** the parser made no call from the empty entry and forgot the entry, so the check for entries that differ never saw it.
+- **Fix:** an entry of a gene with no diplotype is kept until the entries are compared, and it differs from an entry that calls the gene.
+
+### One reader trimmed a name and the other did not
+- **Failed:** a table row for `CYP2D6 ` (a space after the name) was a second gene to step 27 and the export, so a withheld row did not conflict with a passing one. The summary reader trimmed the name and called the same table unreadable.
+- **Fix:** the table parser trims the gene name, so every reader groups the rows the same way.
+
+### Three readers of one table compared different columns
+- **Failed:** two CYP2D6 rows of step 32's summary that differed only in `Min_GQ` or `Defining_variants` were rows that differ for step 27, and one row for step 36 and the summary. Step 36 passed the call on and the summary gave a probable call.
+- **Why:** each reader compared the columns it used itself.
+- **Fix:** one function (`pypgx_gene_rows` in `rust/crates/og-steps/src/pgx_rules.rs`) compares every cell, and steps 27 and 36 and the summary all call it. When several readers must agree on a table, give them one reader, not one rule written three times.
+
+### A header spelled another way made the table an older one
+- **Failed:** a summary with the header `Status ` (a space after the name), or with two `Status` columns, was read as a summary from before the column, so a `failed` row passed as a call. With two columns the last one won.
+- **Why:** the reader asked the header for the exact name. No such column meant an older file, and an older file gets the looser rule.
+- **Fix:** `Columns` (same file) reads a header name without the spaces around it and in any case, and refuses a header that names a column twice. Only a header with no such name is the older format. When a missing column selects a looser rule, test the header with a space, another case and a second copy of the column.
+
+### A damaged header was read as an older format
+- **Failed:** a current summary whose `Status` header was blank or misspelled (`Statu`) had no column of that name, so it was read as a summary from before the column. Its `failed` row passed step 36 and gave a probable call.
+- **Why:** "no such column" was the whole test for the older format.
+- **Fix:** `pypgx_columns` (`rust/crates/og-steps/src/pgx_rules.rs`) takes a header with no `Status` column only when it shows that it is an earlier one: every name is one step 32 has written, no evidence column that came with `Status` is there, and no row has more cells than the header. When an older format gets a looser rule, say what the older format is. Do not define it as "not the new one".
+
+### The same gene under two spellings was two genes
+- **Failed:** step 27 grouped the rows of `cyp2c19` and `CYP2C19` as one gene and filed the result under the first spelling. The code that holds a CYP2C19 call for review asked for `CYP2C19`, so the order of the two rows chose between the review and the call.
+- **Fix:** a gene's name has one form (`pypgx_gene` in `rust/crates/og-pgx/src/tables.rs`), used when rows are grouped, when the result is stored and when it is looked up. A key that is compared loosely must also be stored and asked for in one form.
+
+### One entry gave two genes a call
+- **Failed:** an entry of PharmCAT's report filed under `CYP2C19` that named `CYP2D6` in `geneSymbol` was read as an entry of both genes. The one call met a recommendation made for the two genes together.
+- **Fix:** an entry whose key and `geneSymbol` name different genes is a call of neither. A rule that reads one record under two names must not let that record count twice.
+
+### A prefix was dropped from every name
+- **Failed:** step 36's rows were matched to a gene after `HLA-` was cut from every name, so a row for `HLA-CYP2D6` confirmed an outside call of CYP2D6.
+- **Fix:** the prefix is read only for the genes that have it (HLA-A and HLA-B). Normalise a name only against the list of names the rule is for.
+
+### The last status of a depth check won
+- **Failed:** a CYP2D6 depth check with `unreliable` and then `ok` passed step 36 and the probable call. In the other order it stopped both.
+- **Fix:** `depth_check_status` (`rust/crates/og-steps/src/pgx_rules.rs`) gives one status only when every status row agrees. Step 36, the summary and the gene depth check all call it.
+
+### A count of called genes counted rows it did not know
+- **Failed:** the summary's count left out the statuses it knew as "no call" and counted every other row: `depth check failed`, `invalid`, a row with no gene name, and a gene listed twice counted twice.
+- **Fix:** the count names the statuses that count (`called`, and `ok` and `normal` of earlier tables) and counts each named gene once. A list of what is refused lets every new value through. A list of what is accepted does not.
+
+### A check of the first 64 cells let the 65th pass
+- **Failed:** the test for a row with more cells than its header read 64 cells past the header and stopped. A `failed` status 65 tabs past a header with no `Status` column was not seen, and the row passed as a call of an earlier format.
+- **Fix:** `pypgx_columns` (`rust/crates/og-steps/src/pgx_rules.rs`) reads every cell past the header. A bound on how far a guard looks is a way around the guard. The same header check now takes two names that differ only in case as one column named twice.
+
+### Two readers of one file read a damaged row two ways
+- **Failed:** a `status` line of the CYP2D6 depth check with no value was an empty status for step 36 and no row at all for the summary. Step 36 withheld the call, and the summary and the export gave a probable call with guidance. A `status ` key with a space hid `unreliable` from both. Step 32 kept the last verdict of a gene in its depth check, so `unreliable` and then `ok` kept a deletion call.
+- **Fix:** one reader for each file, `depth_check_table` and `gene_depth_verdicts` (`rust/crates/og-steps/src/pgx_rules.rs`), used by step 32, step 36 and the summary. A status row with no value is not `ok`, and rows that differ are not `ok` in either order. A rule that two readers each write for themselves drifts at the damaged input. Share the reader, not only the rule.
+
+### A name that named nothing stood in front of the name that disagreed
+- **Failed:** an entry of PharmCAT's report was checked by `geneSymbol`, with `gene` read only when `geneSymbol` was absent. `"geneSymbol": null` beside `"gene": "CYP2C19"` under the key `CYP2D6` passed as an entry of CYP2D6.
+- **Fix:** both fields are read, a value that names nothing is skipped, and any name that differs from the key or from the other field makes the entry a call of neither gene. When a record can state one fact in two fields, check every field that is filled.
+
+### Under a header named twice, only the first column named the gene
+- **Failed:** step 36's table with two `Gene` columns gave a damaged row to the gene in the first one only. A withheld row of HLA-A and HLA-B read `B*57:01` absent in one column order and uncertain in the other. A row that passed a call on in a table with no `Result` column read as passed.
+- **Fix:** `parse_consensus` (`rust/crates/og-pgx/src/tables.rs`) gives a damaged row to every gene under every `Gene` column, and a row that passes a call on needs a result.
+
+### The total counted rows where the count beside it counted genes
+- **Failed:** `Genes called: 1/2` for two rows of one gene. The count took each gene once and the total took every row. Rows of `cyp2d6` and `CYP2D6` with the same cells were rows that differ, and a row in lower case filed its copy number under another key than the reports look up.
+- **Fix:** `gene_name` (`rust/crates/og-steps/src/pgx_rules.rs`) is the one form of a gene's name for grouping, comparing, counting and the copy-number key. Two numbers shown as a pair must count the same thing.
+
+### A rule applied to one layout left the other layouts open
+- **Failed:** an entry of PharmCAT's report that names two genes was refused in the map layouts and still read in the two list layouts. The `genes` list took `geneSymbol` and the `geneResults` list took `gene`, so each gave the first name a call the second name denied, with its guidance.
+- **Fix:** `two_gene_names` (`rust/crates/og-pgx/src/report.rs`) is asked of every list entry. When a rule is about a record, list every path that reads such a record before the fix is called done.
+
+### A no-call with a slash in it passed a check of the parts
+- **Failed:** `is_call` split a diplotype at `/` and checked each part, so `*4/N/A` was `*4`, `N` and `A`, and `*4/*4/*4` was three alleles. Both callers gave the text, they agreed, and the call went to PharmCAT. A consensus row that said `yes` beside `indeterminate` read as passed.
+- **Fix:** a call has exactly two haplotypes, and no part of one is a no-call text. `is_passed_call` (`rust/crates/og-steps/src/pgx_rules.rs`) makes a `yes` row need a call of its gene. Count the parts before checking them.
+
+### A header line skipped unread hid the first row
+- **Failed:** the reader of the gene depth check skipped line 1 and read cells by place. A table with no header lost its first row, so `unreliable` then `ok` kept a deletion call. A cell in quotes (`"GSTM1"`, `"status"`) was another gene or another key, and hid `unreliable` beside `ok`. The summary kept a call beside a check that spoke against it.
+- **Fix:** `gene_depth_verdicts` needs a header that names `gene`, `status` and `message` once each and reads cells by column name, a row has one cell for each column, and both depth readers take quotes off before they compare. The summary keeps no call that the check beside it does not confirm.
+
+### A call with one allele missing matched an annotation that named the same text
+- **Failed:** `*1/Unknown` was a call with one allele missing, and the reader matched it against the drug annotations by its text. An annotation whose genotype said `*1/Unknown` then matched, and the recommendation went out under the gene and, for a pair of genes, under the other gene at high confidence. `*1/*1/*1` was a call too.
+- **Fix:** `partial_call` (`rust/crates/og-pgx/src/report.rs`) names a call with an allele that has no name. Such a call matches no annotation (`matching`), holds every recommendation that rests on it (`unresolved_co_genes_held`), and is exported at low confidence with `no_call`. Three haplotypes are no call. Keep what was observed, and give no advice that needs the part that was not.
+
+### A gene in small letters was no gene in an implication
+- **Failed:** `implication_genes` took a name before the colon as a gene only in capitals. `cyp2d6: ...` named no gene, so a recommendation that rested on a withdrawn CYP2D6 was given under CYP2C19.
+- **Fix:** the name is put in its one form first when it is a known gene or a one-word name with a digit, and the symbol is looked for in that form. Words of ordinary text stay no gene. A rule that reads a name must use the form every other reader uses.
+
+### A reader with its own list of reasons read a new reason as none
+- **Failed:** the summary's HLA reader knew three of step 36's withholding reasons. The new one, for an allele that is no allele name, was not on its list, so it judged the marker on T1K's pair and wrote `B*57:01 absent` beside `HLA-B*?`. Step 32 wrote `called` beside `*4/*?`, and step 27 and the summary's count took the row as a call, because each asked the general rule and only step 36 asked CYP2D6's. `*4x0` passed the grammar.
+- **Fix:** the summary names the reasons it can read from T1K's own table (`hla_reason_keeps_t1k_pair`) and treats every other reason, and a text in T1K's table that is no allele name, as doubt. `is_gene_call` (`rust/crates/og-steps/src/pgx_rules.rs`) is the one rule step 32, step 27, step 36 and the summary ask of a CYP2D6 row, and a copy count is 1 or more. When a producer gains a new answer, check every reader of it, and make the unknown answer the careful one.
+
+### Two ways to write "no score" made one result two
+- **Failed:** an entry with a list of diplotypes gave one missing score for each, and an entry with no list gave none. The same result in `genes` and in `geneResults` then differed, and the gene lost its call.
+- **Fix:** `same_entry` compares the scores that were given, and the scalar layouts read their own `activityScore`. Compare what was said, not how the absence of it is stored.
+
+### Each reader had its own words for "no allele", and its own way to split a label
+- **Failed:** the report reader split a diplotype on `/` and looked for `N/A` in the text before it split. `*1/ N/A`, `*1|?` and `*1/No Result` were complete calls, and the guidance reader and the export each had another list of words. The call state of a gene came from the first diplotype of its list, and the export read the first label again, so `*1/*1` before `*1/Unknown` was `high` and the other order was `low`. A label of `*1/*1` stood over the allele names `*1` and `Unknown`. A `geneResults` entry skipped the CYP2C19 marker check that a `genes` entry got, and a partial CYP4F2 diplotype still gave a warfarin dose rule.
+- **Fix:** `label_alleles` and `unnamed_allele` (`rust/crates/og-pgx/src/report.rs`) split a label and name an allele that is none, on the one vocabulary of `no_call_text` (`rust/crates/og-steps/src/pgx_rules.rs`), for the report reader, the guidance reader and the export. `withhold_unresolved` reads every possible diplotype and its allele names, and the export asks the report's own call. `cyp2c19_needs_review` is asked of both collections. Normalize first, then ask one rule, and ask it of every candidate before one stands for the gene.
+
+### An HLA allele was cut to two fields before it was read
+- **Failed:** step 36 cut `HLA-B*57:01:xx` to `*57:01` and chose `*07:01` from the tie `HLA-B*07:01:01,HLA-B*?`, then checked the name it had made. The summary compared texts, so `B*57:01N` was not of the group `B*57:01` and read absent, while `B*57:01:01N` read uncertain. The export trusted a saved `absent` beside `HLA-B*?`.
+- **Fix:** `HlaName`, `hla_slot` and `hla_slot_match` (`rust/crates/og-steps/src/pgx_rules.rs`) parse every candidate whole, with its locus, and compare fields after the suffix is taken off. Step 36, the summary and the export all ask them, and the export asks them again of the saved alleles before it writes a negative. Validate the input as it was written, before any cut or choice, and in one place.
+
+### A list was read by dropping what did not parse
+- **Failed:** an entry of a gene's diplotype list that was `null` was skipped, so `*1/*1` beside it was a full call. An empty candidate in T1K's list (`HLA-B*57:01,`) was filtered out before the list was checked, and an OptiType cell of two alleles was cut to its first. A genotype of `./.` or `N/A` counted as a position read, because the check was "the text is not empty". `*1/*N/A` was split into three parts and the rule that joins `N` and `A` did not know the star.
+- **Fix:** the readers count what they cannot read. `diplotype_call` (`rust/crates/og-pgx/src/report.rs`) turns an entry that is no object into a diplotype that is no call, `allele_names` reads a second allele given without a name as none, `unread_positions` asks `unnamed_allele` of each base, and `read_t1k` and `read_optitype` (`rust/crates/og-steps/src/pgx_rules.rs`) keep an empty or surplus candidate so the slot fails its check. A filter before a check hides the damaged input from the check.
+
+### Rows of one position were read one at a time
+- **Failed:** with two rs4244285 rows in a CYP2C19 entry the marker check found no single genotype and treated that as no evidence, so `*38/*38` over `A/A` twice passed. The warfarin rule took the first rs2108622 row with a variant base, so `C/T` then `C/C` printed a rule and `C/C` then `C/T` printed another, and a row in a `genes` list was not found at all. The check of allele names against the label compared texts, and refused `*36x2+*10` beside `*36+*36+*10`.
+- **Fix:** `cyp2c19_entry_evidence` folds every row (the same dosage stays, anything else is a conflict), `position_genotype` gives a genotype only when every row in every layout agrees, and `names_contradict_label` asks `same_diplotype`. Several rows of one fact are one answer or none, never the first one, and two spellings are compared with the comparator that already knows them.
+
+### A list of texts to refuse let every other text pass
+- **Failed:** a CYP2D6 allele was any text that began with `*`, and a no-call was a text on a list. `*4/*?`, `*4/*Unknown` and `*4/*4|*5` were on no list, so two callers agreed on them, and step 36 wrote `4/4` and `*?/*08:01` into PharmCAT's input. PharmCAT's own calls (`MATCHER`) were not asked the rule at all.
+- **Fix:** `star_allele` and `hla_allele` (`rust/crates/og-steps/src/pgx_rules.rs`) say what an allele is made of, and `is_passed_call` is asked before step 36 passes a result on, by every reader of its table and by the reader of PharmCAT's report for every source. Name what is allowed. A list of what is refused is never complete.
+
+### A name compared as written was another gene
+- **Failed:** the reader of PharmCAT's report asked "is this a gene of step 36" with the name as written. `cyp2d6` was not, so its outside call needed no consensus, and the drug annotations keyed `cyp2d6` still matched it. A `geneResults` list was read only when the report had no `genes` section, so an entry there that spoke against `genes` was never seen.
+- **Fix:** `canonical_gene` (`rust/crates/og-pgx/src/report.rs`) gives the one form of a name before any question is asked of it, for the entries and for the annotations, and every collection of the report is read and reconciled together. Put a key in its one form where it is read, not where it is compared.
+
+### A quote at one end was read as part of the text
+- **Failed:** both depth readers took a pair of quotes off a cell and left a cell with one quote as written. `status"` was a key of its own beside `status`, and ` "GSTM1` a gene of its own beside `GSTM1`, so their `unreliable` hid beside an `ok`. In the summary, a row with the status `failed` or `no call (depth check)` kept the deletion in its `CNV_call` cell, because the cell was read before the status.
+- **Fix:** a cell with a quote that is not one whole quoted text damages the whole table, for both readers, and a row that names no gene does too. The status of a row is read before its cells. A record that cannot be read is a reason to refuse the file, never a record to skip.
+
+### The source was checked only after the saved copy failed
+- **Failed:** the health-facts export read pypgx's table only when the saved proof of a probable CYP2D6 call was not enough. A saved proof that passed was exported while the table on disk said `failed`, another pair or a duplication.
+- **Fix:** the table and the depth check are read every time, and the fact needs the saved proof and the current one. A check of what a copy copies must not depend on the copy.
+
+### Nothing to compare with passed the comparison
+- **Failed:** the guidance of an agreed CYP2D6 pair was compared with the phenotype CPIC's table gives the pair. For a pair the table has no phenotype for (`*1/*10x3`) there was nothing to compare, and the guidance went out with any phenotype the report named.
+- **Fix:** no expected value is no proof. The fact stays, and its guidance is left out with the reason in its limitations.
+
+### An entry of a gene was read as a container
+- **Failed:** an entry with no diplotype list and a nested object (`"metadata": {}`) was read as a guidance source of PharmCAT's 2.x layout, so it never counted as a second entry of the gene.
+- **Fix:** an object that can be either is read both ways: as an entry of its key, and as a section whose members are entries. An entry that names its gene in `geneSymbol` is also an entry of that gene.
+
+### Rows that withhold a gene for other reasons are rows that differ
+- **Failed:** two withheld HLA-B rows of step 36's table with different reasons were one result, and the first reason decided whether an allele read absent or uncertain. A quoted gene name and a row cut short were not seen as rows of the gene.
+- **Fix:** the summary reads the table with step 27's parser. Rows of a gene conflict when they differ in the result, the outside-call value, the reason or the evidence, and a row that is not one step 36 writes says nothing of its gene.
+
+### JSON `true` was read as the number 1
+- **Failed:** a Locityper result with `"quality": true` was called with quality `1.0` and passed the filter at HLA and KIR.
+- **Why:** the number reader followed Python's `float(True)`.
+- **Fix:** a Boolean is no number, for the quality and for the weighted distance.
+
+### A check that ran only when the other copy had an entry
+- **Failed:** the export compared each saved PGx row with PharmCAT's report, but only when the report held the gene. With the report missing, the gene left out, or its entry empty, a saved CYP2C19 `*2/*2` still went out at `high`.
+- **Why:** "no entry to compare with" was read as "nothing differs".
+- **Fix:** a saved row is a fact only beside a result of its gene in the report as it is now. A check that needs a second copy fails when the copy is gone.
+
+### The first row, or the last, stood for a gene listed twice
+- **Failed:** step 36 took the first CYP2D6 row of pypgx's summary and step 27 the last row of each gene, so two rows that differ gave a passing call in one order and none in the other. In step 27 a called CYP2C19 row after a row that asked for the marker review dropped the review.
+- **Fix:** every reader of the summary takes all rows of a gene. Rows that differ are no result, and for CYP2C19 the review is kept.
+
+### A diplotype was a call whatever the row's status said
+- **Failed:** a pypgx row with `*4/*4`, the copy-number proof and the status `failed` was a probable call, and step 36 passed it when Cyrius agreed.
+- **Fix:** a row of the current format is a call only with the status `called`, in step 36 and in the summary, and the saved proof keeps the status.
+
+### Guidance followed the diplotype, not the call it came from
+- **Failed:** a probable CYP2D6 fact took PharmCAT's guidance from a report call of the same diplotype with no source, or with another phenotype.
+- **Fix:** a fact that PharmCAT's report does not make takes its guidance only from a report call with a source to trust and the same phenotype.
+
+### A mark was checked for being there, not for what it names
+- **Failed:** a saved row that marked `rs456` as not read passed beside a report whose unread position was `rs123`.
+- **Fix:** the positions of the saved mark must be the ones the report gives.
+
+### A distance below zero passed "at most 30"
+- **Failed:** a Locityper `weight_dist` of `-1` or `"-inf"` passed the filter at HLA and KIR.
+- **Fix:** a distance is a finite number, zero or more. Anything else fails.
 
 ## Downloads (2026-11)
 

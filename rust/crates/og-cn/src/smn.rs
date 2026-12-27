@@ -3,14 +3,14 @@
 //! agCN_filter agCN agCN_qual psCN_filter psCN psCN_qual
 //! homologous_regions`).
 //!
-//! Rows in file order; each row covers its own region and its homologous
-//! regions. The first row with a region that holds exon 7 gives the psCN of
-//! that region, and the first row with a region that holds a copy of the
-//! SMN1 g.27134T>G site gives the agCN. A copy number counts only with
-//! filter PASS, quality 20 or more and a whole number. This is the rule of
-//! `paraphase_report.parascopy_smn1`; the SMN1 marker table took the last
-//! matching row before, so a table with two rows over exon 7 made the
-//! marker and the Paraphase comparison read different rows.
+//! Each row covers its own region and its homologous regions. Every row
+//! with a region that holds exon 7 gives a psCN for that region, and every
+//! row with a region that holds a copy of the SMN1 g.27134T>G site gives an
+//! agCN. A copy number counts only with filter PASS, quality 20 or more and
+//! a whole number. Rows that give one position different readings resolve
+//! nothing ([`agreed`]): the answer never depends on the order of the rows.
+//! The summary's SMN section and its Paraphase comparison read the table by
+//! the same rule, so the marker table and they give one answer.
 
 use crate::Error;
 
@@ -28,8 +28,41 @@ pub struct SmnRead {
     pub agcn: Option<i64>,
 }
 
-/// One value of a `psCN`/`agCN` column (comma separated, one per region).
-fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, String) {
+/// How a position reads when the rows over it do not agree.
+pub const DISAGREE: &str = "not resolved: the rows of the SMN table over this position disagree";
+
+/// The one reading of a position from every row that covers it: (copy
+/// number, quality, text) per row, in any order. `None` without a row. One
+/// row, or rows with one text, read as that row. Rows that all resolve to
+/// the same number give it, with the text of the lowest quality. Any other
+/// set (two numbers, or a resolved row beside one that is not) resolves
+/// nothing, and the text lists what the rows say.
+pub fn agreed<N: Copy + PartialEq>(
+    rows: &[(Option<N>, f64, String)],
+) -> Option<(Option<N>, String)> {
+    let (first, rest) = rows.split_first()?;
+    if rest.iter().all(|r| r.2 == first.2) {
+        return Some((first.0, first.2.clone()));
+    }
+    if first.0.is_some() && rest.iter().all(|r| r.0 == first.0) {
+        let low = rows
+            .iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.cmp(&b.2)))
+            .expect("at least one row");
+        return Some((low.0, low.2.clone()));
+    }
+    let mut said: Vec<&str> = rows
+        .iter()
+        .map(|r| r.2.strip_suffix(", not resolved").unwrap_or(&r.2))
+        .collect();
+    said.sort_unstable();
+    said.dedup();
+    Some((None, format!("{DISAGREE} ({})", said.join("; "))))
+}
+
+/// One value of a `psCN`/`agCN` column (comma separated, one per region),
+/// with its quality (not a number when the cell is none).
+fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, f64, String) {
     let get = |k: &str| {
         row.iter()
             .rev()
@@ -45,16 +78,15 @@ fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, String) 
     };
     let v = vals.get(idx).copied().unwrap_or("?");
     let q = quals.get(idx).copied().unwrap_or("*");
-    let ok = filt == "PASS"
-        && pycompat::num::parse_float(q).is_ok_and(|q| q >= 20.0)
-        && !v.is_empty()
-        && v.bytes().all(|c| c.is_ascii_digit());
+    let quality = pycompat::num::parse_float(q).unwrap_or(f64::NAN);
+    let ok =
+        filt == "PASS" && quality >= 20.0 && !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit());
     let n = if ok { v.parse().ok() } else { None };
     let text = format!(
         "{v} (quality {q}, filter {filt}){}",
         if n.is_some() { "" } else { ", not resolved" }
     );
-    (n, text)
+    (n, quality, text)
 }
 
 /// The row's region and its homologous regions, 1-based closed.
@@ -104,7 +136,7 @@ pub fn read(path: Option<&str>, chrom: &str, marker_copies: &[i64]) -> Result<Sm
         return Ok(out);
     };
     out.text = "not read (no row of the SMN table covers SMN1 exon 7)".to_owned();
-    let (mut ps_done, mut ag_done) = (false, false);
+    let (mut ps, mut ag) = (Vec::new(), Vec::new());
     let mut header: Option<Vec<String>> = None;
     crate::each_line(path, |line| {
         let Some(h) = &header else {
@@ -115,24 +147,24 @@ pub fn read(path: Option<&str>, chrom: &str, marker_copies: &[i64]) -> Result<Sm
         let Some(regs) = regions(&row) else {
             return Ok(());
         };
-        if !ps_done
-            && let Some(i) = regs
-                .iter()
-                .position(|(c, s, e)| c == SMN1_EXON7.0 && *s <= SMN1_EXON7.1 && SMN1_EXON7.1 <= *e)
+        if let Some(i) = regs
+            .iter()
+            .position(|(c, s, e)| c == SMN1_EXON7.0 && *s <= SMN1_EXON7.1 && SMN1_EXON7.1 <= *e)
         {
-            (out.pscn, out.text) = value(&row, "psCN", i);
-            ps_done = true;
+            ps.push(value(&row, "psCN", i));
         }
-        if !ag_done
-            && regs
-                .iter()
-                .any(|(c, s, e)| c == chrom && marker_copies.iter().any(|p| s <= p && p <= e))
+        if regs
+            .iter()
+            .any(|(c, s, e)| c == chrom && marker_copies.iter().any(|p| s <= p && p <= e))
         {
-            out.agcn = value(&row, "agCN", 0).0;
-            ag_done = true;
+            ag.push(value(&row, "agCN", 0));
         }
         Ok(())
     })?;
+    if let Some((n, text)) = agreed(&ps) {
+        (out.pscn, out.text) = (n, text);
+    }
+    out.agcn = agreed(&ag).and_then(|(n, _)| n);
     Ok(out)
 }
 
@@ -186,17 +218,53 @@ mod tests {
     }
 
     #[test]
-    fn the_first_row_over_exon_7_wins() {
-        // Two rows over exon 7: the first is unresolved, the second says 2.
-        // The first row's reading stands, as the Paraphase comparison reads it.
-        let p = table(&[
-            "chr5\t70951000\t70953000\tSMN1\tPASS\t4\t30\tLowQual\t1,3\t12,40\tchr5:70075000-70078000\n",
-            "chr5\t70951900\t70952000\tSMN1\tPASS\t4\t30\tPASS\t2,2\t40,40\tchr5:70076000-70076100\n",
-        ]);
-        let r = read(Some(&p.0), "chr5", &SITES).unwrap();
-        assert_eq!(r.pscn, None);
-        assert_eq!(r.text, "1 (quality 12, filter LowQual), not resolved");
-        assert_eq!(r.agcn, Some(4));
+    fn a_row_that_is_not_resolved_beside_one_that_is_gives_no_count() {
+        // Two rows over exon 7: one is unresolved, the other says 2. Neither
+        // row stands for the other, whichever comes first.
+        let low = "chr5\t70951000\t70953000\tSMN1\tPASS\t4\t30\tLowQual\t1,3\t12,40\tchr5:70075000-70078000\n";
+        let pass = "chr5\t70951900\t70952000\tSMN1\tPASS\t4\t30\tPASS\t2,2\t40,40\tchr5:70076000-70076100\n";
+        for rows in [[low, pass], [pass, low]] {
+            let p = table(&rows);
+            let r = read(Some(&p.0), "chr5", &SITES).unwrap();
+            assert_eq!(r.pscn, None);
+            assert_eq!(
+                r.text,
+                "not resolved: the rows of the SMN table over this position disagree (1 (quality 12, filter LowQual); 2 (quality 40, filter PASS))"
+            );
+            // Only the first of the two rows holds the marker site.
+            assert_eq!(r.agcn, Some(4));
+        }
+    }
+
+    #[test]
+    fn rows_that_disagree_over_exon_7_are_not_resolved_in_either_order() {
+        let one = "chr5\t70951000\t70953000\tSMN1\tPASS\t4\t30\tPASS\t1,3\t40,40\tchr5:70075000-70078000\n";
+        let two = "chr5\t70951900\t70953000\tSMN1\tPASS\t3\t30\tPASS\t2,2\t40,40\tchr5:70076000-70078000\n";
+        for rows in [[one, two], [two, one]] {
+            let p = table(&rows);
+            let r = read(Some(&p.0), "chr5", &SITES).unwrap();
+            assert_eq!(r.pscn, None, "{r:?}");
+            assert_eq!(
+                r.text,
+                "not resolved: the rows of the SMN table over this position disagree (1 (quality 40, filter PASS); 2 (quality 40, filter PASS))"
+            );
+            // The two rows give 4 and 3 copies in all at the marker site.
+            assert_eq!(r.agcn, None, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn rows_that_agree_over_exon_7_give_their_count_in_either_order() {
+        let a = "chr5\t70951000\t70953000\tSMN1\tPASS\t4\t30\tPASS\t2,2\t40,40\tchr5:70075000-70078000\n";
+        let b = "chr5\t70951900\t70953000\tSMN1\tPASS\t4\t25\tPASS\t2,2\t25,40\tchr5:70076000-70078000\n";
+        for rows in [[a, b], [b, a], [a, a]] {
+            let p = table(&rows);
+            let r = read(Some(&p.0), "chr5", &SITES).unwrap();
+            assert_eq!((r.pscn, r.agcn), (Some(2), Some(4)), "{r:?}");
+            // The lower quality is the one shown.
+            let q = if rows == [a, a] { 40 } else { 25 };
+            assert_eq!(r.text, format!("2 (quality {q}, filter PASS)"));
+        }
     }
 
     #[test]

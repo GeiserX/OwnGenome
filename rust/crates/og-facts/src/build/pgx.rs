@@ -106,11 +106,49 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             c.phenotype = p;
         }
     }
+    // Step 36's consensus table as it is on disk now. The saved summary's
+    // CYP2D6 agreement and every outside call are checked against it: a
+    // saved copy of a result proves nothing once its table is gone or says
+    // something else.
+    let table = step36_table(sample, dir);
     // An outside call of another gene in a combined recommendation gets the
     // same current step 36 checks as that gene's own fact (the CYP2D6 block
     // above, hla_facts): step 36 still passes it on with this genotype, and
     // the saved summary still stands behind it.
-    let co_held = outside_calls_held(sample, dir, summary, &calls);
+    let co_held = outside_calls_held(summary, &calls, table.as_ref());
+    // The genes the saved summary lists in more than one row, with rows
+    // that differ. Step 27 writes one row for a gene, so neither row can be
+    // chosen over the other, whatever their order: the gene has no fact,
+    // and no recommendation for several genes rests on it.
+    let saved_rows = list(cpic, &["genes"]);
+    let mut differ: HashSet<&str> = HashSet::new();
+    for (i, row) in saved_rows.iter().enumerate() {
+        let gene = text(row, &["gene"]);
+        if gene.is_some()
+            && saved_rows[..i]
+                .iter()
+                .any(|r| text(r, &["gene"]) == gene && r != row)
+        {
+            differ.extend(gene);
+        }
+    }
+    // What holds a recommendation for several genes together, for each gene
+    // of PharmCAT's report: its unverified outside call, or what the saved
+    // summary's own row says of the gene when PharmCAT's report does not say
+    // it (the row is gone, not called, has no single result, or marks
+    // positions not read). The report and the summary are two copies of one
+    // run, and a recommendation for a pair must hold in both.
+    let mut joint_held: HashMap<String, String> = co_held
+        .iter()
+        .map(|(gene, why)| (gene.clone(), format!("whose {why}")))
+        .collect();
+    for c in &step27_calls {
+        if !joint_held.contains_key(&c.gene)
+            && let Some(why) = saved_row_state(cpic, c, &differ)
+        {
+            joint_held.insert(c.gene.clone(), why);
+        }
+    }
     // The genes PharmCAT and pypgx (step 32) both called with different
     // diplotypes: PharmCAT's call and guidance for them are not confirmed,
     // unless both phenotypes are normal without a copy-number change.
@@ -123,19 +161,49 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             (d.gene.clone(), Disagree::new(&d, cnv))
         })
         .collect();
-    for row in list(cpic, &["genes"]) {
+    let mut read: HashSet<&str> = HashSet::new();
+    for row in saved_rows {
         let Some(gene) = text(row, &["gene"]) else {
             continue;
         };
         if gene.starts_with("HLA-") || !gene_ok(gene) {
             continue; // HLA comes from T1K (hla_facts)
         }
+        // One fact for a gene: a repeated row adds none.
+        if !read.insert(gene) {
+            continue;
+        }
+        if differ.contains(gene) {
+            ctx.leave_out(
+                gene,
+                gene,
+                "the saved summary lists the gene in more than one row, and the rows differ. Regenerate the summary",
+            );
+            continue;
+        }
         let status = text(row, &["status"]).unwrap_or_default();
         let mut diplotype = text(row, &["diplotype"]).unwrap_or_default().to_owned();
-        let mut phenotype = text(row, &["phenotype"]).unwrap_or_default().to_owned();
+        let saved_phenotype = text(row, &["phenotype"]).unwrap_or_default();
+        let mut phenotype = saved_phenotype.to_owned();
+        // The gene's own outside call in PharmCAT's report, when the current
+        // step 36 table or the saved summary does not stand behind it (the
+        // table is missing, step 36 now withholds the gene or passes another
+        // pair, or the saved summary no longer agrees). The same check holds
+        // a combined recommendation under the other gene, so a fact that
+        // rests on that call goes out with it: no confidence and no guidance
+        // is set from a call nothing verifies. A fact from another source
+        // (pypgx's probable CYP2D6 call, when step 27 gave PharmCAT none)
+        // does not rest on it and keeps its own checks below.
+        let held = co_held.get(gene);
         let mut tools = vec![s("PharmCAT")];
         // Step 36's agreed or probable call stands in for PharmCAT's.
         let mut step36 = false;
+        // The fact holds the saved row's own result (PharmCAT's call), not
+        // a call of step 36 that stands in for it.
+        let mut from_row = true;
+        // The positions PharmCAT never read under its own call of a pair
+        // that stands in for the saved row.
+        let mut replaced_unread: Option<String> = None;
         let (mut conf, mut basis) = if gene == "CYP2D6" {
             // High only when two callers agree (below).
             (
@@ -166,18 +234,85 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             let probable = cyp
                 .and_then(|c| get(c, &["probable"]))
                 .filter(|p| matches!(p, Value::Object(_)));
+            // The gene's call in PharmCAT's report as it is now. The saved
+            // row is a copy of it, and a copy proves nothing by itself:
+            // without the same call in the report (the report is missing
+            // or unreadable, does not hold the gene, does not call it, or
+            // gives another diplotype) the saved row may be an outside call
+            // of an earlier step 36 run. A call whose source the report
+            // does not give, or an outside call nothing verifies, is in
+            // `held`.
+            let own_call = calls.iter().find(|c| c.gene == gene);
+            let not_in_report = report_gap(own_call, &diplotype);
             if let Some(c) = agreed_consensus(cyp, status, &diplotype) {
-                let reason = cyp
-                    .and_then(|c| text(c, &["consensus", "reason"]))
-                    .unwrap_or("two callers agree");
-                if !ctx.vcf_only {
-                    (conf, basis) = ("high", reason.to_owned());
+                // Before the saved agreement gives the call `high`, or stands
+                // in for PharmCAT's: it is a saved copy, of the outside call
+                // and of step 36's table. Both are checked as they are now.
+                let handed_over = matches!(status, "not called" | "ambiguous");
+                let unverified = agreement_unverified(table.as_ref(), c);
+                // The report must give the call now: the saved row's own
+                // call, or the agreed call that stands in for a row with
+                // none. Step 36's table says what was handed to PharmCAT,
+                // not that PharmCAT's report holds it: until step 07 has
+                // run with it, the report is of another call or of none.
+                let gap = if handed_over {
+                    report_gap(own_call, c).map(|why| match own_call {
+                        None => why.to_owned(),
+                        Some(_) => format!(
+                            "PharmCAT's report does not give the call the two callers agree on ({c}) now. Rerun step 07, then regenerate the summary"
+                        ),
+                    })
+                } else {
+                    not_in_report.map(str::to_owned)
+                };
+                let why = held
+                    .map(|why| format!("its {why}"))
+                    .or(gap)
+                    // The agreed call stands in for PharmCAT's: it rests on
+                    // the agreement alone. PharmCAT's own call from the VCF
+                    // (the report gives it now, with `MATCHER` as its
+                    // source) does not: it stays, without `high` (below).
+                    .or_else(|| {
+                        unverified.as_ref().filter(|_| handed_over).map(|why| {
+                            format!("the agreement of the two callers in the saved summary {why}")
+                        })
+                    });
+                if let Some(why) = why {
+                    let shown = if handed_over { c } else { diplotype.as_str() };
+                    ctx.leave_out(gene, &format!("{gene} {shown}"), &why);
+                    continue;
                 }
-                tools.extend([s("pypgx"), s("Cyrius")]);
-                step36 = true;
-                if status == "not called" || status == "ambiguous" {
-                    diplotype = c.to_owned();
-                    phenotype.clear();
+                if let Some(why) = unverified {
+                    ctx.warn(format!(
+                        "{gene}: the agreement of the two callers in the saved summary {why}"
+                    ));
+                } else {
+                    let reason = cyp
+                        .and_then(|c| text(c, &["consensus", "reason"]))
+                        .unwrap_or("two callers agree");
+                    if !ctx.vcf_only {
+                        (conf, basis) = ("high", reason.to_owned());
+                    }
+                    tools.extend([s("pypgx"), s("Cyrius")]);
+                    step36 = true;
+                    if handed_over {
+                        // The report's call of the agreed pair can be
+                        // PharmCAT's own (`MATCHER`), on positions it never
+                        // read. The fact then gets what a saved row with
+                        // that mark gets: no fact when the phenotype names
+                        // no changed function, and medium confidence with
+                        // the positions named otherwise.
+                        if let Some(call) = own_call.filter(|call| call.incomplete()) {
+                            if call.status() == og_pgx::Status::Incomplete {
+                                ctx.leave_out(gene, &format!("{gene} {c}"), UNREAD_NOT_PROVEN);
+                                continue;
+                            }
+                            replaced_unread = unread_mark(&call.shown()).map(str::to_owned);
+                        }
+                        diplotype = c.to_owned();
+                        phenotype.clear();
+                        from_row = false;
+                    }
                 }
             } else if status != "not called"
                 && let Some(why) = cyp2d6_conflict(cyp, consensus, &diplotype)
@@ -192,27 +327,46 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                 && let Some(p) = probable
             {
                 let pypgx = section(summary, "pypgx");
-                let supported = og_summary::collect::pgx::verified_cyp2d6_evidence(
-                    pypgx.and_then(|d| text(d, &["depth_check", "status"])),
-                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "defining_filter"])),
-                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "quality"])),
-                );
                 let called = text(p, &["diplotype"]).unwrap_or_default();
+                // The proof is of the CYP2D6 row of pypgx's saved section:
+                // that row must hold this diplotype, with its own
+                // copy-number call.
+                let supported = pypgx
+                    .and_then(|d| text(d, &["cyp2d6"]))
+                    .is_some_and(|d| same_diplotype(d, called))
+                    && og_summary::collect::pgx::verified_cyp2d6_call(
+                        called,
+                        pypgx.and_then(|d| text(d, &["cnv_call", "CYP2D6"])),
+                        pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "status"])),
+                        pypgx.and_then(|d| text(d, &["depth_check", "status"])),
+                        pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "defining_filter"])),
+                        pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "quality"])),
+                    );
                 let named = text(p, &["phenotype"]);
-                if !supported
-                    || !cyp
+                let saved = supported
+                    && cyp
                         .and_then(|c| text(c, &["calls", "pypgx"]))
                         .is_some_and(|d| same_diplotype(d, called))
-                    || named.is_none()
-                    || named != og_steps::pypgx_summary::cyp2d6_phenotype(called)
-                {
-                    let source = dir.join(format!("pypgx/{sample}_pypgx_summary.tsv"));
-                    let current = source.to_str().is_some_and(|path| {
-                        use og_summary::collect::pgx::{Pypgx, verified_cyp2d6_evidence};
-                        Pypgx::read(path, sample).is_ok_and(|row| {
-                            same_diplotype(&row.cyp2d6, called)
-                                && row.cyp2d6_evidence.is_some_and(|[_, filter, quality]| {
-                                    verified_cyp2d6_evidence(
+                    && named.is_some()
+                    && named == og_steps::pypgx_summary::cyp2d6_phenotype(called);
+                // The saved proof is a copy. pypgx's table and the depth
+                // check, as they are on disk now, must give the same call
+                // with the same proof: a table that is gone, cannot be
+                // read, lists the gene in rows that differ, or holds
+                // another diplotype, status, copy-number call, filter or
+                // quality is not the run the saved proof is of.
+                let source = dir.join(format!("pypgx/{sample}_pypgx_summary.tsv"));
+                let current = source.to_str().is_some_and(|path| {
+                    use og_summary::collect::pgx::{Pypgx, verified_cyp2d6_call};
+                    Pypgx::read(path, sample).is_ok_and(|row| {
+                        same_diplotype(&row.cyp2d6, called)
+                            && row
+                                .cyp2d6_evidence
+                                .is_some_and(|[_, filter, quality, status]| {
+                                    verified_cyp2d6_call(
+                                        called,
+                                        row.cnv_call.get("CYP2D6").map(String::as_str),
+                                        Some(&status),
                                         row.depth_check
                                             .as_ref()
                                             .and_then(|depth| depth.get("status"))
@@ -221,12 +375,19 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                                         Some(&quality),
                                     )
                                 })
-                        })
-                    });
-                    let recovery = if current {
-                        "the saved probable PyPGx call lacks verified CYP2D6 evidence. Regenerate the summary"
-                    } else {
-                        "the saved probable PyPGx call lacks verified CYP2D6 evidence. Rerun step 32 with the updated caller, then regenerate the summary"
+                    })
+                });
+                if !saved || !current {
+                    let recovery = match (saved, current) {
+                        (false, true) => {
+                            "the saved probable PyPGx call lacks verified CYP2D6 evidence. Regenerate the summary"
+                        }
+                        (false, false) => {
+                            "the saved probable PyPGx call lacks verified CYP2D6 evidence. Rerun step 32 with the updated caller, then regenerate the summary"
+                        }
+                        _ => {
+                            "PyPGx's summary, as it is now, does not give the saved probable call with verified CYP2D6 evidence. Rerun step 32, then regenerate the summary"
+                        }
                     };
                     ctx.leave_out(gene, gene, recovery);
                     continue;
@@ -240,11 +401,39 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                 );
                 tools = vec![s("pypgx")];
                 step36 = true;
+                from_row = false;
             } else if status == "not called" {
+                continue;
+            } else if let Some(why) = held {
+                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &format!("its {why}"));
+                continue;
+            } else if let Some(why) = not_in_report {
+                ctx.leave_out(gene, &format!("{gene} {diplotype}"), why);
                 continue;
             }
         } else if status == "not called" {
             continue;
+        } else if let Some(why) = held {
+            ctx.leave_out(gene, &format!("{gene} {diplotype}"), &format!("its {why}"));
+            continue;
+        }
+        // The saved row is a copy of the gene's call in PharmCAT's report. A
+        // fact made from the row goes out only while the report, as it is
+        // now, gives that result: the same state, diplotype and phenotype.
+        // A report whose entries of the gene differ gives no call, and a
+        // row with another result than the report is of another run.
+        // Without a result of the gene in the report (the report is missing
+        // or unreadable, does not name the gene, or names it with no
+        // diplotype) nothing shows that the row is the current result.
+        if from_row {
+            let why = match step27_calls.iter().find(|c| c.gene == gene) {
+                Some(call) => row_gap(cpic, &differ, status, call),
+                None => Some(NO_REPORT_ENTRY.to_owned()),
+            };
+            if let Some(why) = why {
+                ctx.leave_out(gene, &format!("{gene} {diplotype}"), &why);
+                continue;
+            }
         }
         // Step 27 marks a gene ambiguous when its possible diplotypes have
         // different phenotypes: no single result, so no call goes in, and
@@ -274,21 +463,32 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         // function: a normal call there is not proven, so no call goes in,
         // as for an ambiguous gene, and the gene is partial.
         if status == "incomplete" {
-            ctx.leave_out(
-                gene,
-                &format!("{gene} {diplotype}"),
-                "PharmCAT never read a position that defines one of its alleles, so its call is not proven",
-            );
+            ctx.leave_out(gene, &format!("{gene} {diplotype}"), UNREAD_NOT_PROVEN);
             continue;
         }
         // A non-normal call keeps step 27's mark of the positions PharmCAT
         // never read on its phenotype. The fact keeps the phenotype without
         // it, at medium confidence, and the gene is partial.
-        if let Some((base, rest)) = phenotype.split_once(" [incomplete: positions not read: ") {
-            let unread = rest.trim_end_matches(']').to_owned();
-            phenotype = base.to_owned();
-            (conf, basis) = (
+        let row_unread = phenotype.split_once(UNREAD_MARK).map(|(base, rest)| {
+            (
+                base.to_owned(),
+                rest.trim_end_matches(']').to_owned(),
                 "medium",
+            )
+        });
+        // An agreed pair that stands in for the row keeps the confidence
+        // the agreement gave it, and no more than medium.
+        let replaced = replaced_unread.map(|unread| {
+            (
+                phenotype.clone(),
+                unread,
+                if conf == "high" { "medium" } else { conf },
+            )
+        });
+        if let Some((base, unread, capped)) = row_unread.or(replaced) {
+            phenotype = base;
+            (conf, basis) = (
+                capped,
                 format!("PharmCAT never read a defining position: {unread}"),
             );
             // The call stays in the file, so its coverage note names the
@@ -342,9 +542,41 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             }
             basis = format!("{basis}; {}", d.basis);
         }
+        // PharmCAT could not name one allele of the call (`*38/Unknown`,
+        // `*1/?`): what was observed stays, at low confidence, with the
+        // call state `no_call` and none of PharmCAT's guidance. The
+        // genotype is not known, so a recommendation for it, or for the
+        // phenotype beside it, is not this sample's.
+        // The report's own call says so, read over every possible
+        // diplotype it lists: the row shows only the first one, so a
+        // partial second one must not depend on its place in the list.
+        let exported = diplotype.split(" (1 of ").next().unwrap_or_default();
+        let partial = !unclear
+            && (og_pgx::report::partial_call(gene, exported)
+                || (from_row
+                    && step27_calls
+                        .iter()
+                        .any(|call| call.gene == gene && call.partial())));
+        // Read the allele names before single_site shortens a reference to its base.
+        let observation = partial.then(|| {
+            let multiple = diplotype.contains(" (1 of ")
+                || (from_row
+                    && step27_calls
+                        .iter()
+                        .any(|c| c.gene == gene && c.labels.len() > 1));
+            partial_observation(gene, exported, multiple)
+        });
+        if partial {
+            (conf, basis) = ("low", og_pgx::report::ONE_ALLELE_UNNAMED.to_owned());
+            phenotype.clear();
+        }
         // genomics.md 2.2 rule 1: a call without variants[] carries its own
         // call_state; a one-site gene also cites its site.
-        let call_state = pgx_call_state(gene, &diplotype);
+        let call_state = if partial {
+            "no_call"
+        } else {
+            pgx_call_state(gene, &diplotype)
+        };
         let site = ctx.panels.pgx_site(gene).cloned();
         let shown = single_site(&diplotype);
         let mut variants = Vec::new();
@@ -365,12 +597,18 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
             }
         }
         let mut value = obj([]);
-        if term_ok(&shown, Some(gene)) {
-            put(&mut value, "diplotype", s(&shown));
-        } else if !shown.is_empty() {
-            ctx.warn(format!(
-                "{gene}: diplotype {shown:?} left out, not a term OwnHealth reads"
-            ));
+        let term = match &observation {
+            Some((pair, _)) => pair.as_deref(),
+            None => Some(shown.as_str()),
+        };
+        if let Some(term) = term {
+            if term_ok(term, Some(gene)) {
+                put(&mut value, "diplotype", s(term));
+            } else if !term.is_empty() {
+                ctx.warn(format!(
+                    "{gene}: diplotype {term:?} left out, not a term OwnHealth reads"
+                ));
+            }
         }
         // PharmCAT's placeholders say it named no phenotype, so the word is
         // left out, never counted as a finding; value.call_state stays.
@@ -409,17 +647,65 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                 }
             }
         };
-        let held = diplotype.split(" (1 of ").next().unwrap_or_default();
-        if let Some(call) = calls.iter().find(|c| {
+        // The guidance is for the report's call of the gene. A fact made
+        // from the saved row holds that call's diplotype and phenotype
+        // (checked above).
+        let guided = calls.iter().find(|c| {
             c.gene == gene
                 && c.called
                 && !c.ambiguous()
                 && !(c.outside && status == "not called")
-                && same_diplotype(&c.labels[0], held)
-        }) && let Some(entries) = guidance.get(gene)
+                && same_call(gene, &c.labels[0], exported)
+        });
+        // A fact that is not the saved row's own result (pypgx's probable
+        // call, or the agreed pair that stands in for the row) is supported
+        // without PharmCAT. The guidance is PharmCAT's: it goes with the
+        // fact only from a call of the report that has a source to trust
+        // (its own, or an outside call step 36 passes on now) and the
+        // phenotype of the fact. The phenotype of a fact without one is the
+        // one CPIC's table gives its diplotype, and a diplotype the table
+        // gives none takes no guidance.
+        let no_guidance = guided.filter(|_| !from_row).and_then(|c| {
+            let expected = if phenotype.is_empty() {
+                og_steps::pypgx_summary::cyp2d6_phenotype(exported)
+            } else {
+                Some(phenotype.as_str())
+            };
+            held.map(|why| format!("its {why}")).or_else(|| match expected {
+                // CPIC's table knows no phenotype of the pair (a copy
+                // count it does not list, an allele without a function):
+                // nothing shows that the report's phenotype, which chose
+                // the guidance, is the pair's.
+                None => Some(format!(
+                    "PharmCAT's report gives this call the phenotype {}, and CPIC's table gives {exported} none to check it against",
+                    c.phenotype.trim()
+                )),
+                Some(p) if !same_saved_phenotype(p, c) => Some(format!(
+                    "PharmCAT's report gives this call the phenotype {}, and the call exported here has the phenotype {p}",
+                    c.phenotype.trim()
+                )),
+                Some(_) => None,
+            })
+        });
+        let no_guidance = if partial {
+            Some("PharmCAT could not call one allele, so the genotype the guidance would be for is not known".to_owned())
+        } else {
+            no_guidance
+        };
+        if let Some(why) = &no_guidance {
+            let note = format!(
+                "PharmCAT's drug guidance for {gene} is left out: {}. See the PharmCAT report.",
+                why.trim_end_matches('.')
+            );
+            ctx.warn(format!("{gene}: {note}"));
+            guidance_limits.push(s(&clean_text(&note)));
+        }
+        if no_guidance.is_none()
+            && let Some(call) = guided
+            && let Some(entries) = guidance.get(gene)
         {
             let matching = og_pgx::guidance::matching(call, entries);
-            for (g, unresolved) in matching.common_rows(&step27_calls, &co_held) {
+            for (g, unresolved) in matching.common_rows(&step27_calls, &joint_held) {
                 let src = match g.source {
                     og_pgx::guidance::Source::Cpic => "CPIC",
                     og_pgx::guidance::Source::Dpwg => "DPWG",
@@ -535,7 +821,9 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
         put(
             &mut fact,
             "summary",
-            s(&clean_text(&if unclear {
+            s(&clean_text(&if let Some((_, summary)) = observation {
+                summary
+            } else if unclear {
                 format!("{gene}: {phenotype}")
             } else {
                 format!("{gene} {what}.")
@@ -659,6 +947,51 @@ const PHENOTYPE_PLACEHOLDERS: &[&str] = &[
     "no phenotype assigned",
 ];
 
+fn reference_allele(gene: &str, allele: &str) -> bool {
+    if gene == "CYP2C19" {
+        return allele == "*38";
+    }
+    allele.to_lowercase().contains("reference")
+        || matches!(allele, "*1" | "*1A" | "*1.001")
+        || (gene == "CFTR" && allele.eq_ignore_ascii_case("ivacaftor non-responsive CFTR sequence"))
+        || allele.eq_ignore_ascii_case("No CPIC variants found")
+}
+
+/// Only a single partial diplotype establishes which allele was observed.
+/// Keep the pair only when that allele differs from the reference.
+fn partial_observation(gene: &str, label: &str, multiple: bool) -> (Option<String>, String) {
+    use og_pgx::report::{ONE_ALLELE_UNNAMED, label_alleles, partial_call, unnamed_allele};
+    if multiple || !partial_call(gene, label) {
+        return (None, format!("{gene}: {ONE_ALLELE_UNNAMED}."));
+    }
+    let alleles = label_alleles(label);
+    let observed: Vec<_> = alleles
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !unnamed_allele(a))
+        .collect();
+    let pair = observed
+        .iter()
+        .any(|a| !reference_allele(gene, a))
+        .then(|| {
+            // OwnHealth's allele terms accept Unknown but not a question mark.
+            if term_ok(label, Some(gene)) {
+                label.to_owned()
+            } else {
+                alleles
+                    .iter()
+                    .map(|a| if unnamed_allele(a) { "Unknown" } else { a })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            }
+        });
+    let summary = format!(
+        "{gene}: {} observed; {ONE_ALLELE_UNNAMED}.",
+        observed.join("/")
+    );
+    (pair, summary)
+}
+
 /// The call_state of a star-allele call: `ref` when every allele is the
 /// gene's reference allele as PharmCAT 3.4.0 names it (`*1`, `Reference`, `B
 /// (reference)`, `rsN reference (X)`, CYP2C19 `*38` (its `*1` carries
@@ -666,22 +999,10 @@ const PHENOTYPE_PLACEHOLDERS: &[&str] = &[
 /// CPIC variants found` from older PharmCAT), `no_call` when an allele is
 /// unknown, else `alt`. NAT2's reference is `*1`; its `*4` carries rs1208 A.
 pub fn pgx_call_state(gene: &str, diplotype: &str) -> &'static str {
-    let alleles: Vec<&str> = diplotype.split('/').map(str::trim).collect();
-    let unknown = |a: &str| {
-        a.is_empty() || a == "?" || matches!(a.to_lowercase().as_str(), "unknown" | "indeterminate")
-    };
-    let reference = |a: &str| {
-        if gene == "CYP2C19" {
-            return a == "*38";
-        }
-        a.to_lowercase().contains("reference")
-            || matches!(a, "*1" | "*1A" | "*1.001")
-            || (gene == "CFTR" && a.eq_ignore_ascii_case("ivacaftor non-responsive CFTR sequence"))
-            || a.eq_ignore_ascii_case("No CPIC variants found")
-    };
-    if alleles.iter().any(|a| unknown(a)) {
+    let alleles = og_pgx::report::label_alleles(diplotype);
+    if alleles.iter().any(|a| og_pgx::report::unnamed_allele(a)) {
         "no_call"
-    } else if alleles.iter().all(|a| reference(a)) {
+    } else if alleles.iter().all(|a| reference_allele(gene, a)) {
         "ref"
     } else {
         "alt"
@@ -747,6 +1068,256 @@ fn same_cyp2d6(a: &str, b: &str) -> bool {
     og_steps::pgx_rules::same_diplotype(a, b)
 }
 
+/// Two diplotypes of `gene` are the same call ([`same_cyp2d6`] for CYP2D6).
+fn same_call(gene: &str, a: &str, b: &str) -> bool {
+    if gene == "CYP2D6" {
+        same_cyp2d6(a, b)
+    } else {
+        same_diplotype(a, b)
+    }
+}
+
+/// Step 36's consensus table as it is on disk now, with the digest of its
+/// contents; `None` when it is missing or unreadable.
+type Step36Table = (Vec<og_pgx::tables::ConsensusRow>, String);
+
+fn step36_table(sample: &str, dir: &Path) -> Option<Step36Table> {
+    let path = dir.join(format!("pgx_consensus/{sample}_pgx_consensus.tsv"));
+    let contents = std::fs::read_to_string(path).ok()?;
+    let rows = og_pgx::tables::parse_consensus(&contents).ok()?;
+    Some((rows, sha256_hex(contents.as_bytes())))
+}
+
+/// Why step 36's table, as it is now, does not stand behind the CYP2D6
+/// result `agreed` that the saved summary holds as the two callers'
+/// agreement; `None` when it does. The table must give CYP2D6 that one
+/// result in every row and pass it on. The saved summary is a copy of the
+/// table: without the table, with another result in it, or with the result
+/// held back, the copy grants no `high` confidence and is no call.
+fn agreement_unverified(table: Option<&Step36Table>, agreed: &str) -> Option<String> {
+    use og_pgx::sections::{Step36, step36_row};
+    let Some((rows, _)) = table else {
+        return Some(
+            "cannot be checked: step 36's consensus table is missing or unreadable. Run step 36 again, then regenerate the summary"
+                .to_owned(),
+        );
+    };
+    match step36_row(rows, "CYP2D6") {
+        Step36::Conflict => Some(
+            "cannot be checked: step 36's consensus table holds CYP2D6 rows that disagree. Run step 36 again, then regenerate the summary"
+                .to_owned(),
+        ),
+        Step36::NoRow => Some(
+            "is not in step 36's consensus table now. Regenerate the summary".to_owned(),
+        ),
+        Step36::Passed(now) if same_cyp2d6(now, agreed) => None,
+        Step36::Withheld(now) if same_cyp2d6(now, agreed) => {
+            Some("is no longer passed on by step 36. Regenerate the summary".to_owned())
+        }
+        Step36::Passed(now) | Step36::Withheld(now) => Some(format!(
+            "is not what step 36's consensus table holds now ({now}). Regenerate the summary"
+        )),
+    }
+}
+
+/// Why the saved row of CYP2D6 with `diplotype` is not the call PharmCAT's
+/// report gives now (`call`): there is no report or no entry for the gene,
+/// the report does not call it, or it gives another diplotype. `None` when
+/// the report gives that call.
+fn report_gap(call: Option<&og_pgx::report::GeneCall>, diplotype: &str) -> Option<&'static str> {
+    let saved = diplotype.split(" (1 of ").next().unwrap_or_default();
+    match call {
+        None => Some(
+            "where PharmCAT's call came from cannot be checked: its report is missing or unreadable, or does not hold the gene. Rerun step 07, then regenerate the summary",
+        ),
+        Some(c) if !c.called => Some(
+            "PharmCAT's report does not call the gene now, so the saved call is not its current result. Regenerate the summary",
+        ),
+        Some(c) if c.ambiguous() => Some(
+            "PharmCAT's report gives more than one possible call of the gene now. Regenerate the summary",
+        ),
+        Some(c) if !c.labels.first().is_some_and(|l| same_cyp2d6(l, saved)) => {
+            Some("PharmCAT's report gives another call of the gene now. Regenerate the summary")
+        }
+        Some(_) => None,
+    }
+}
+
+/// The saved row's phenotype is the one PharmCAT's report gives for the
+/// gene (`call`, as step 27 reads it). The two are copies of one run, so
+/// they give one phenotype. Step 27's marks (` [...]`) are not part of it.
+fn same_saved_phenotype(saved: &str, call: &og_pgx::report::GeneCall) -> bool {
+    // A heterozygous VKORC1 -1639 genotype is one phenotype in either
+    // spelling (`AG`, `GA`).
+    let known = |p: &str| vkorc1_term(p).unwrap_or_else(|| p.to_ascii_lowercase());
+    let saved = saved.split(" [").next().unwrap_or_default().trim();
+    known(saved) == known(call.phenotype.trim())
+}
+
+/// What the saved summary's own row says of a gene of PharmCAT's report
+/// that the report's call does not say: the row is gone, the gene is not
+/// called there or has no single result, a position is marked not read, or
+/// the row holds another diplotype or another phenotype. A gene in `differ`
+/// has rows that differ, and none of them stands. Worded to follow the
+/// gene's name. `None` when the report's call already shows the state (its
+/// own wording then holds the recommendation) or the two agree.
+fn saved_row_state(
+    cpic: &Value,
+    call: &og_pgx::report::GeneCall,
+    differ: &HashSet<&str>,
+) -> Option<String> {
+    use og_pgx::Status;
+    if matches!(
+        call.status(),
+        Status::NotCalled | Status::Unclear | Status::Ambiguous
+    ) || call.incomplete()
+    {
+        return None;
+    }
+    let gene = call.gene.as_str();
+    if differ.contains(gene) {
+        return Some(
+            "which the saved summary lists in more than one row, and the rows differ. Regenerate the summary"
+                .to_owned(),
+        );
+    }
+    let Some(row) = list(cpic, &["genes"])
+        .iter()
+        .find(|r| text(r, &["gene"]) == Some(gene))
+    else {
+        return Some("which the saved summary does not list. Regenerate the summary".to_owned());
+    };
+    let phenotype = text(row, &["phenotype"]).unwrap_or_default();
+    let state = match text(row, &["status"]).unwrap_or_default() {
+        "not called" => "which the saved summary holds as not called",
+        "ambiguous" => "which the saved summary holds with more than one possible result",
+        "incomplete" => "which the saved summary holds as incomplete",
+        "unclear" => "which the saved summary holds as unclear",
+        _ => {
+            if let Some((_, rest)) = phenotype.split_once(UNREAD_MARK) {
+                return Some(format!(
+                    "which is incomplete in the saved summary (positions not read: {})",
+                    rest.trim_end_matches(']')
+                ));
+            }
+            return saved_call_differs(row, call);
+        }
+    };
+    Some(state.to_owned())
+}
+
+/// A saved row that holds another diplotype or another phenotype of the
+/// gene than `call`, PharmCAT's report's call of it. Worded to follow the
+/// gene's name.
+fn saved_call_differs(row: &Value, call: &og_pgx::report::GeneCall) -> Option<String> {
+    let gene = call.gene.as_str();
+    let phenotype = text(row, &["phenotype"]).unwrap_or_default();
+    let saved = text(row, &["diplotype"])
+        .unwrap_or_default()
+        .split(" (1 of ")
+        .next()
+        .unwrap_or_default();
+    if !call.labels.iter().any(|l| same_call(gene, l, saved)) {
+        return Some(format!(
+            "which the saved summary holds as {saved}, another call than PharmCAT's report gives. Regenerate the summary"
+        ));
+    }
+    // The two are copies of one run, so they give one phenotype. A
+    // recommendation can depend on a gene's phenotype alone, and then no
+    // diplotype check catches a saved row that says another one.
+    let saved = phenotype.split(" [").next().unwrap_or_default().trim();
+    (!same_saved_phenotype(phenotype, call)).then(|| {
+        format!(
+            "which the saved summary holds as {}, another phenotype than PharmCAT's report gives ({}). Regenerate the summary",
+            if saved.is_empty() { "no phenotype" } else { saved },
+            call.phenotype.trim()
+        )
+    })
+}
+
+/// How step 27 starts its mark of the positions PharmCAT never read
+/// (`GeneCall::shown`).
+const UNREAD_MARK: &str = " [incomplete: positions not read: ";
+
+/// The positions step 27's mark names in a phenotype, as it wrote them.
+fn unread_mark(phenotype: &str) -> Option<&str> {
+    phenotype
+        .split_once(UNREAD_MARK)
+        .map(|(_, rest)| rest.trim_end_matches(']'))
+}
+
+/// Why a call on positions PharmCAT never read is no fact when its
+/// phenotype names no changed function.
+const UNREAD_NOT_PROVEN: &str =
+    "PharmCAT never read a position that defines one of its alleles, so its call is not proven";
+
+/// Why a saved row is no fact without a result of its gene in the report.
+const NO_REPORT_ENTRY: &str = "PharmCAT's report gives no result of the gene now (the report is missing or unreadable, does not name the gene, or names it with no diplotype), so the saved row is not shown to be its current result. Rerun step 07 if the report is gone, then regenerate the summary";
+
+/// Why the saved row of a gene, with `status`, is not the result that
+/// PharmCAT's report gives the gene now (`call`, as step 27 reads it). The
+/// row is a copy of that result, so the two hold one state (called, not
+/// called, ambiguous, unclear, positions not read), one diplotype and one
+/// phenotype. `None` when they do.
+fn row_gap(
+    cpic: &Value,
+    differ: &HashSet<&str>,
+    status: &str,
+    call: &og_pgx::report::GeneCall,
+) -> Option<String> {
+    use og_pgx::Status;
+    let gene = call.gene.as_str();
+    let regenerate = |why: String| {
+        if why.ends_with("Regenerate the summary") {
+            why
+        } else {
+            format!("{why}. Regenerate the summary")
+        }
+    };
+    let reported = call.status();
+    match reported {
+        Status::NotCalled | Status::Unclear | Status::Ambiguous => {
+            (status != reported.as_str()).then(|| {
+                format!(
+                    "PharmCAT's report holds the gene as {} now, and the saved summary holds it as {}. Regenerate the summary",
+                    reported.as_str(),
+                    if status.is_empty() { "a call" } else { status }
+                )
+            })
+        }
+        _ if call.incomplete() => {
+            let row = list(cpic, &["genes"])
+                .iter()
+                .find(|r| text(r, &["gene"]) == Some(gene))?;
+            // The mark names the positions. A row that marks other
+            // positions than the report is of another report.
+            let shown = call.shown();
+            let reported = unread_mark(&shown).unwrap_or_default();
+            match text(row, &["phenotype"]).and_then(unread_mark) {
+                Some(saved) if saved == reported => {}
+                Some(saved) => {
+                    return Some(format!(
+                        "PharmCAT's report has positions of the gene that it did not read ({reported}), and the saved summary names others ({saved}). Regenerate the summary"
+                    ));
+                }
+                None => {
+                    return Some(format!(
+                        "PharmCAT's report has positions of the gene that it did not read ({}), and the saved summary does not say so. Regenerate the summary",
+                        call.unread.join(", ")
+                    ));
+                }
+            }
+            saved_call_differs(row, call).map(|why| {
+                regenerate(format!(
+                    "PharmCAT's report gives a result of {gene}, {why}"
+                ))
+            })
+        }
+        _ => saved_row_state(cpic, call, differ)
+            .map(|why| regenerate(format!("PharmCAT's report gives a result of {gene}, {why}"))),
+    }
+}
+
 /// PharmCAT's note on `drug` as limitation texts. The importer takes at most
 /// [`MAX_TEXT`] characters in each, so a longer note is split between words
 /// into numbered parts, and none of it is lost.
@@ -772,42 +1343,49 @@ fn note_entries(drug: &str, note: &str) -> Vec<String> {
         .collect()
 }
 
-/// Each outside call (step 36) in `calls` that the current step 36 table or
-/// the saved summary does not support, with why.
+/// Each call of a step 36 gene in `calls` that is not PharmCAT's own and
+/// that nothing stands behind, with why, worded to follow `its` or `whose`:
+/// an outside call the current step 36 table or the saved summary does not
+/// support, or a call whose source PharmCAT's report does not give. Only
+/// `MATCHER` says a call is PharmCAT's own from the VCF, so a call with no
+/// source, `NONE` or another value is never read as one.
 fn outside_calls_held(
-    sample: &str,
-    dir: &Path,
     summary: &Value,
     calls: &[og_pgx::report::GeneCall],
+    table: Option<&Step36Table>,
 ) -> HashMap<String, String> {
+    const NO_SOURCE: &str = "call cannot be checked: PharmCAT's report does not say where it came from (its callSource is not MATCHER or OUTSIDE). Rerun step 07, then regenerate the summary";
     let mut held = HashMap::new();
-    let outside: Vec<&og_pgx::report::GeneCall> =
-        calls.iter().filter(|c| c.step36_outside()).collect();
+    let mut outside = Vec::new();
+    for c in calls.iter().filter(|c| c.needs_step36()) {
+        if c.outside {
+            outside.push(c);
+        } else {
+            held.insert(c.gene.clone(), NO_SOURCE.to_owned());
+        }
+    }
     if outside.is_empty() {
         return held;
     }
-    let path = dir.join(format!("pgx_consensus/{sample}_pgx_consensus.tsv"));
-    let table = std::fs::read_to_string(&path).ok().and_then(|contents| {
-        og_pgx::tables::parse_consensus(&contents)
-            .ok()
-            .map(|rows| (rows, sha256_hex(contents.as_bytes())))
-    });
     let Some((rows, digest)) = table else {
         for c in outside {
             held.insert(
                 c.gene.clone(),
-                "cannot be checked: step 36's consensus table is missing or unreadable".to_owned(),
+                "outside call cannot be checked: step 36's consensus table is missing or unreadable"
+                    .to_owned(),
             );
         }
         return held;
     };
     let mut current = calls.to_vec();
-    for i in og_pgx::sections::unconfirm_outside(&mut current, &rows) {
-        held.insert(
-            calls[i].gene.clone(),
-            "is not the one step 36 now passes on. Rerun step 07, then regenerate the summary"
-                .to_owned(),
-        );
+    for i in og_pgx::sections::unconfirm_outside(&mut current, rows) {
+        if calls[i].outside {
+            held.insert(
+                calls[i].gene.clone(),
+                "outside call is not the one step 36 now passes on. Rerun step 07, then regenerate the summary"
+                    .to_owned(),
+            );
+        }
     }
     let hla = section(summary, "hla");
     for c in outside {
@@ -815,13 +1393,25 @@ fn outside_calls_held(
             continue;
         }
         let why = if c.gene == "CYP2D6" {
+            // One diplotype in all three: the one the table passes on now,
+            // the saved summary's agreed and passed-on result, and the call
+            // PharmCAT's report gives first, which is the one exported. A
+            // report with two possible outside diplotypes must not match the
+            // table with one and the saved summary with the other.
+            let now = match og_pgx::sections::step36_row(rows, "CYP2D6") {
+                og_pgx::sections::Step36::Passed(now) => Some(now),
+                _ => None,
+            };
             let cyp = get(summary, &["cyp2d6"]);
             let agreed = cyp.and_then(|c| get(c, &["agree"])) == Some(&Value::Bool(true))
                 && cyp.and_then(|c| get(c, &["consensus", "passed_to_pharmcat"]))
                     == Some(&Value::Bool(true))
                 && cyp
                     .and_then(|c| text(c, &["consensus", "result"]))
-                    .is_some_and(|r| c.labels.iter().any(|l| same_diplotype(l, r)));
+                    .is_some_and(|saved| {
+                        now.is_some_and(|now| same_cyp2d6(now, saved))
+                            && c.labels.first().is_some_and(|l| same_cyp2d6(l, saved))
+                    });
             (!agreed).then(|| {
                 "is not the agreed, passed-on call the saved summary holds. Regenerate the summary"
                     .to_owned()
@@ -838,7 +1428,7 @@ fn outside_calls_held(
             ) {
                 Some("rests on saved T1K rows that conflict".to_owned())
             } else {
-                let step36 = rows.iter().find(|row| row.gene == c.gene);
+                let step36 = og_pgx::sections::step36_rows_of(rows, &c.gene).next();
                 super::hla::hla_support(
                     hla,
                     &c.gene,
@@ -855,8 +1445,25 @@ fn outside_calls_held(
             Some("has no saved HLA summary to check it against. Regenerate the summary".to_owned())
         };
         if let Some(why) = why {
-            held.insert(c.gene.clone(), why);
+            held.insert(c.gene.clone(), format!("outside call {why}"));
         }
     }
     held
+}
+
+#[cfg(test)]
+mod tests {
+    use super::partial_observation;
+
+    #[test]
+    fn only_a_single_partial_diplotype_can_name_an_observed_allele() {
+        // The report reader normally stops entirely unnamed labels and N/A.
+        for label in ["Unknown/Unknown", "*1/N/A", "N/A/*1", "*2/*38", "*38/*2"] {
+            assert_eq!(
+                partial_observation("CYP2C19", label, false),
+                (None, "CYP2C19: PharmCAT could not call one allele.".into()),
+                "{label}"
+            );
+        }
+    }
 }
