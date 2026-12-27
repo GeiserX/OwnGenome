@@ -1342,21 +1342,25 @@ pipeline_finished_without_failures() {
 }
 # IDLE_PROCESSES: a process that is in the table with no task had not started when
 # the pipeline ended, and its step did not finish. Except these, which a whole run
-# can leave without one: the two that need two samples or more, and the three whose
-# results steps 07, 41 and 42 wait for and do without when there is no BAM. And
-# HAPLOCHECK, when step 20 made no Mutect2 calls that it could read. og run state
-# goes by the same rules (state_from_process_status, rust/crates/og-runlog/src/
-# state.rs): change both.
-IDLE_PROCESSES=" MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_DEPTH TRAITS_PHASE "
+# can leave without one: the two that need two samples or more, the three whose
+# results steps 07, 41 and 42 wait for and do without when there is no BAM, and the
+# three that main.nf starts in every run for another kind of input (a BAM or CRAM, a
+# CRAM, a gVCF). And HAPLOCHECK, when step 20 made no Mutect2 calls that it could
+# read. og run state goes by the same rules (state_from_process_status, rust/crates/
+# og-runlog/src/state.rs): change both.
+IDLE_PROCESSES=" MULTIQC_COHORT SOMALIER_RELATE_COHORT PGX_CONSENSUS BLOODTYPE_DEPTH TRAITS_PHASE ALIGNMENT_PRECHECK CRAM_TO_BAM GVCF_PRECHECK "
 
 # pipeline_results_whole LAUNCH_DIR: the same, and no step has only a part of its
 # result (assets/steps.tsv). When one of the processes that write it (producers)
 # finished or came from the cache, each of them did, and none of the step's other
-# processes is there without a task (IDLE_PROCESSES). run-all.sh calls each other
-# step not finished, by the same rules. Only this ends the mark of incomplete
-# outputs, and only this shows that a pipeline ended well after its run-all.sh was
-# killed. The choice of the input reads pipeline_finished_without_failures: the
-# table of an older release has no row for a process that is new.
+# processes is there without a task (IDLE_PROCESSES). Steps 02 and 03 name no
+# producer, because a run can start past them. But every run checks a VCF, the one
+# it was given or the one it called: with no task of VCF_PRECHECK, the run stopped
+# before it had one. run-all.sh calls each other step not finished, by the same
+# rules. Only this ends the mark of incomplete outputs, and only this shows that a
+# pipeline ended well after its run-all.sh was killed. The choice of the input reads
+# pipeline_finished_without_failures: the table of an older release has no row for a
+# process that is new.
 pipeline_results_whole() {
   pipeline_finished_without_failures "$1" &&
     awk -F'\t' -v idle="$IDLE_PROCESSES" '
@@ -1367,9 +1371,10 @@ pipeline_results_whole() {
       }
       FNR > 1 { sub(/.*:/, "", $1); if ($2 + $3 > 0) made[$1] = 1; else none[$1] = 1 }
       END {
-        if (!("MITO_VARIANTS" in made || "MITO_VARIANTS" in none)) delete none["HAPLOCHECK"]
+        if (!("MITO_VARIANTS" in made)) delete none["HAPLOCHECK"]
         # Without PyPGx it runs for Cyrius (tool_of, run-all.sh).
         if (!("PYPGX" in made || "PYPGX" in none)) parts["21"] = parts["21"] ",CYP2D6_DEPTH"
+        if ("VCF_PRECHECK" in none) part = 1
         for (s in want) {
           n = split(want[s], p, ","); got = 0
           for (i = 1; i <= n; i++) got += (p[i] in made)
@@ -1393,15 +1398,41 @@ pipeline_results_whole() {
 # sample line names SAMPLE_DIR, where the run's lock and its table are.
 # open_run_begin SAMPLE_DIR RUN_ID OUTDIR
 open_run_begin() {
-  local record="$1/nextflow/open-run" there="$3/${1##*/}"
+  local record="$1/nextflow/open-run"
   [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
   printf 'run\t%s\nhost\t%s\noutdir\t%s\nend\n' "$2" "$LOCK_HOST" "$3" > "$record.part" &&
-    mv -f "$record.part" "$record" || return 1
-  [ ! "$there" -ef "$1" ] || return 0
-  if ! { mkdir -p "$there" &&
-    printf 'run\t%s\nhost\t%s\noutdir\t%s\nsample\t%s\nend\n' "$2" "$LOCK_HOST" "$3" "$(cd "$1" && pwd -P)" > "$there/.owngenome-open-run.part" &&
-    mv -f "$there/.owngenome-open-run.part" "$there/.owngenome-open-run"; }; then rm -f "$record"; return 1; fi
+    mv -f "$record.part" "$record"
 }
+# open_run_claim SAMPLE_DIR RUN_ID OUTDIR: write the record in another --outdir,
+# before this run changes anything there. The record says whose the folder is:
+# another sample folder can have a sample of this name and the same --outdir, and
+# its run can have come since this one looked. So the look and the write are one
+# under a lock, and with a record of another sample folder this run stops.
+open_run_claim() (
+  there="$3/${1##*/}" record="$3/${1##*/}/.owngenome-open-run"
+  cannot() { echo "ERROR: Cannot write the record of this run in $there" >&2; exit 1; }
+  [ ! "$there" -ef "$1" ] || exit 0
+  [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
+  mkdir -p "$there" || cannot
+  lock_acquire "$record.lock" || cannot
+  trap 'lock_release "$record.lock"' EXIT
+  owner=$(open_run_sample "$record")
+  if [ -e "$record" ] && [ ! "$owner" -ef "$1" ]; then
+    if run_going_on "$owner"; then open_run_busy "$owner" "$there"
+    else echo "ERROR: A run of $owner began to write to $there after this run had looked there, and it was cut off. Run the same command again." >&2; fi
+    exit 1
+  fi
+  printf 'run\t%s\nhost\t%s\noutdir\t%s\nsample\t%s\nend\n' "$2" "$LOCK_HOST" "$3" "$(cd "$1" && pwd -P)" > "$record.part" || cannot
+  mv -f "$record.part" "$record" || cannot
+)
+open_run_busy() { echo "ERROR: The run of $1 writes to $2 now. Let it finish, or give this run another --outdir." >&2; }
+# open_run_forget RECORD RUN_ID: remove a record in another --outdir, unless a
+# new run has claimed the folder since RUN_ID was read from it.
+open_run_forget() (
+  lock_acquire "$1.lock" || exit 1
+  trap 'lock_release "$1.lock"' EXIT
+  [ "$(open_run_field "$1" run)" != "$2" ] || rm -f "$1"
+)
 # open_run_end SAMPLE_DIR: remove the record of its run, in another --outdir first.
 open_run_end() {
   open_run_end_there "$1"

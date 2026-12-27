@@ -90,38 +90,70 @@ put_set() {
   done
   for ((i = $# - 1; i >= 0; i--)); do take_name --new "${stage}/${names[i]}" "${dir}/${names[i]}" || return 1; done
   mv "${stage}/old" "${stage}/replaced" || return 1   # from here on the new set counts
-  for n in "$@"; do _forget_older "${dir}/${n}" || return 1; done
+  for n in "$@"; do
+    _forget_older "${dir}/${n}" || echo "WARNING: ${dir}/${n} is in place, but ${dir}/.og-written.sha256 still lists older files of that name too." >&2
+  done
 }
 # undo_set STAGE DIR: DIR as it was before a put_set that did not finish. It
 # looks at the whole set first. When one file in DIR is neither the one this
 # STAGE put there nor an older one it had not moved yet, somebody else put it
 # there since: then nothing at all is moved, DIR keeps the set it has, and the
 # older files stay in STAGE/old. A file that changes after that look is seen
-# once it is back in STAGE, and returned. The caller deletes STAGE only when
-# this ends well.
+# once it is out of DIR, and returned: at once, or by the next call when this
+# one is killed in between. What comes out of DIR goes to STAGE/back, never to
+# STAGE/NAME: a file there is always this step's own, also when a power cut
+# damaged it, so it never goes to DIR here and needs no look at its bytes.
+# The caller deletes STAGE only when this ends well.
 undo_set() {
-  local stage=$1 dir=$2 n s i names=()
+  local stage=$1 dir=$2 n s i bad="" names=() sums=()
   [ -d "${stage}/old" ] || return 0
   while read -r s n; do
     [ -n "$n" ] || return 1
-    names+=("$n")
-    if [ -e "${stage}/${n}" ] || [ ! -e "${dir}/${n}" ]; then
-      # Not in DIR yet, or gone from it: DIR has its older file still, or none.
-      [ ! -e "${stage}/old/${n}" ] || { [ ! -e "${dir}/${n}" ] && [ ! -L "${dir}/${n}" ]; } || return 1
+    names+=("$n") sums+=("$s")
+    # Where the disk has no rename that keeps a file, take_name gives a second name and then removes the first one. A
+    # kill in between leaves both: the one in STAGE goes, and the file is where it is in DIR.
+    if [ ! -L "${dir}/${n}" ]; then
+      for i in "${stage}/${n}" "${stage}/old/${n}" "${stage}/back/${n}"; do
+        if [ "$i" -ef "${dir}/${n}" ]; then rm -f "$i" || return 1; fi
+      done
+    fi
+    if [ -e "${stage}/back/${n}" ]; then
+      # An undo_set took it out of DIR and was killed, maybe before it had looked at it.
+      i=0; _is_new "${stage}/back/${n}" "$s" || i=$?
+      if [ "$i" -eq 1 ]; then bad=1; _give_back "$stage" "$dir" "$n" || true; continue; fi
+      [ "$i" -eq 0 ] || return 1
+    fi
+    if [ -e "${stage}/${n}" ] || [ -e "${stage}/back/${n}" ] || [ ! -e "${dir}/${n}" ]; then
+      # Not in DIR yet, or out of it again: DIR has its older file still, or none.
+      [ ! -e "${stage}/old/${n}" ] || { [ ! -e "${dir}/${n}" ] && [ ! -L "${dir}/${n}" ]; } || bad=1
     else
-      same_bytes "${dir}/${n}" "$s" || return 1
+      same_bytes "${dir}/${n}" "$s" || bad=1
     fi
   done < "${stage}/set"
-  for n in "${names[@]}"; do
-    if [ -e "${stage}/${n}" ] || [ ! -e "${dir}/${n}" ]; then continue; fi
-    take_name --new "${dir}/${n}" "${stage}/${n}" || return 1
-    { s=$(_digest sha256 "${stage}/${n}") && grep -qxF -- "${s}  ${n}" "${stage}/set"; } || { take_name --new "${stage}/${n}" "${dir}/${n}"; return 1; }
+  [ -z "$bad" ] && mkdir -p "${stage}/back" || return 1
+  for i in "${!names[@]}"; do
+    n=${names[i]}
+    if [ -e "${stage}/${n}" ] || [ -e "${stage}/back/${n}" ] || [ ! -e "${dir}/${n}" ]; then continue; fi
+    take_name --new "${dir}/${n}" "${stage}/back/${n}" || return 1
+    _is_new "${stage}/back/${n}" "${sums[i]}" || { _give_back "$stage" "$dir" "$n"; return 1; }
   done
   for ((i = ${#names[@]} - 1; i >= 0; i--)); do
     n=${names[i]}
     [ ! -e "${stage}/old/${n}" ] || take_name --new "${stage}/old/${n}" "${dir}/${n}" || return 1
   done
   rmdir "${stage}/old"
+}
+# _is_new FILE SHA256: 0 when FILE is the new file of the set, 1 when it is not, 2 when the checksum tool failed.
+_is_new() {
+  local got
+  got=$(_digest sha256 "$1") && [ -n "$got" ] || return 2
+  [ "$got" = "$2" ]
+}
+# _give_back STAGE DIR NAME: the file is not of this step, so it gets its name in DIR back.
+_give_back() {
+  take_name --new "${1}/back/${3}" "${2}/${3}" && return 0
+  echo "ERROR: ${1}/back/${3} is not a file of this step. Keep it before you remove ${1}." >&2
+  return 1
 }
 
 # refuse_unknown HINT FILE...: stop before any work when one of the files is

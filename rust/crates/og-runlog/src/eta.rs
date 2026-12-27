@@ -13,7 +13,7 @@
 //! steps' CPU work over the cores; a running step past its high end makes
 //! the high end unknown.
 
-use crate::state::{RunFiles, Sources, State, trace_files};
+use crate::state::{RunFiles, RunState, Sources, State, trace_files};
 use crate::steps::{Step, process_steps};
 use crate::util::{Obj, basename, opt_f, opt_s, py_max, py_min, s};
 use indexmap::{IndexMap, IndexSet};
@@ -625,7 +625,7 @@ pub fn remaining(
     now: f64,
     cores: usize,
 ) -> Remaining {
-    use crate::state::{RunState, StepState};
+    use crate::state::StepState;
     let mut steps: IndexMap<&str, &crate::state::StepOut<'_>> = IndexMap::new();
     for s in &state.steps {
         steps.insert(s.step.step.as_str(), s);
@@ -830,7 +830,8 @@ pub fn estimate<'s>(outdir: &Path, steps: &'s [Step], a: &EtaArgs<'_>) -> io::Re
                 },
             )?;
             let st = files.state(sample, steps, a.now, a.tz);
-            if st.run != crate::state::RunState::Finished {
+            // One that has not started has no trace: the newest is another sample's.
+            if matches!(st.run, RunState::Running | RunState::Stopped) {
                 let started = st
                     .started
                     .and_then(iso)

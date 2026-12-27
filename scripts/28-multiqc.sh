@@ -37,15 +37,17 @@ FLAGSTAT_RUN="${SAMPLE_DIR}/aligned/${SAMPLE}_flagstat.run"
 # that every later run would take as done, and does not stop the report. The
 # counts of an earlier BAM go first, so the report never shows them for this one.
 if [ -f "$BAM" ]; then
-  FLAGSTAT_KEY="image=${SAMTOOLS_IMAGE}
-$(input_stamp "$BAM")"
-  if ! made_from "$FLAGSTAT_RUN" "$FLAGSTAT_KEY" "$FLAGSTAT"; then
+  FLAGSTAT_KEY=$(input_stamp "$BAM") || FLAGSTAT_KEY=""
+  if [ -z "$FLAGSTAT_KEY" ]; then
+    withdraw_results "$FLAGSTAT" "$FLAGSTAT_RUN"
+    echo "WARNING: ${BAM} cannot be read; the report has no flagstat section."
+  elif FLAGSTAT_KEY="image=${SAMTOOLS_IMAGE}"$'\n'"$FLAGSTAT_KEY" && ! made_from "$FLAGSTAT_RUN" "$FLAGSTAT_KEY" "$FLAGSTAT"; then
     echo "Generating samtools flagstat for MultiQC..."
     withdraw_results "$FLAGSTAT" "$FLAGSTAT_RUN"
     if atomic_out "$FLAGSTAT" run_in --cpus 2 --memory 2g \
         "${SAMTOOLS_IMAGE}" \
         samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
-      record_made "$FLAGSTAT_RUN" "$FLAGSTAT_KEY" "$FLAGSTAT"
+      record_made "$FLAGSTAT_RUN" "$FLAGSTAT_KEY" "$FLAGSTAT" || echo "WARNING: could not write ${FLAGSTAT_RUN}; the next run counts the reads again."
     else
       echo "WARNING: samtools flagstat failed; the report has no flagstat section."
     fi
