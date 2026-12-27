@@ -1,0 +1,1 @@
+- OwnHealth page: it now says that an X-linked finding is never `carrier`, and that its inheritance, when given, is the one code `XL`, dominant or recessive. It also names the OwnHealth version, 1.0.6, that can show a CACNA1S or RYR1 `Reference/Reference` call as a variant although the facts file says `ref` ([OwnHealth](docs/ownhealth.md)).
