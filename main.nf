@@ -1912,11 +1912,19 @@ workflow {
     // aborted run (an error outside every task, or a signal) ends without
     // waiting for these copies: its succeeded and cached tasks count as
     // unfinished too.
+    //
+    // process_input.tsv, written after it, says what each sample's reads came
+    // from: fastq, bam or cram, or vcf for a row without reads. og run state
+    // cannot see from the table that a step had no BAM to read.
     def run_info    = workflow
     def run_log     = log
     def outdir      = params.outdir
     def tasks_file  = file("${workflow.launchDir}/failed_tasks.tsv")
     def status_file = file("${workflow.launchDir}/process_status.tsv")
+    def input_file  = file("${workflow.launchDir}/process_input.tsv")
+    def input_kinds = samplesheet_rows.collect { row ->
+        "${row.sample}\t${row.fastq_1 ? 'fastq' : row.bam ? 'bam' : row.cram ? 'cram' : 'vcf'}\n"
+    }
     //
     // A published index (.bai, .crai, .csi, .tbi) older than its data file
     // makes samtools and htslib warn "The index file is older than the data
@@ -2027,5 +2035,6 @@ workflow {
                 "${r.name}\t${copied ? r.succeeded : 0}\t${copied ? r.cached + r.stored : 0}\t${r.failed - r.ignored - r.retries}\t${r.ignored}\t" +
                     "${r.pending + r.submitted + r.running + r.aborted + (copied ? 0 : ended)}\n"
             }.join('')
+        input_file.text = 'sample\tinput\n' + input_kinds.join('')
     }
 }

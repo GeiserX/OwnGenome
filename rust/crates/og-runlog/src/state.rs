@@ -18,6 +18,7 @@ use indexmap::IndexMap;
 use jiff::tz::TimeZone;
 use og_nf::time::{RUN_ALL_UTC, iso, parse_iso8601, parse_utc};
 use pycompat::json::Value;
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -125,6 +126,8 @@ pub struct State<'a> {
 pub struct Inputs<'a> {
     pub status: Option<&'a RunStatus>,
     pub process_status: Option<&'a IndexMap<String, ProcessCounts>>,
+    /// Every sample of that table started from a VCF ([`files::read_from_vcf_alone`]).
+    pub from_vcf_alone: bool,
     pub trace_tasks: Vec<Task>,
     pub event_tasks: Vec<Task>,
     /// The weblog messages, for the run's own start and end.
@@ -301,13 +304,58 @@ fn starts_past(p: &str, ps: &IndexMap<String, ProcessCounts>) -> bool {
 }
 
 /// None of the step's processes (`rows`) had a task in a run whose tasks all
-/// ended well, such as the read trimming in a run from a BAM. Every run checks a
-/// VCF, so one with no task of `VCF_PRECHECK` stopped before it had one.
+/// ended well, such as the read trimming in a run from a BAM.
 fn left_out(rows: &[(&str, &ProcessCounts)], all: &IndexMap<String, ProcessCounts>) -> bool {
-    !rows.iter().any(|(_, r)| r.any())
-        && all.values().any(ProcessCounts::ran)
+    !rows.iter().any(|(_, r)| r.any()) && ended_well(all)
+}
+
+/// All tasks of the run ended well. Every run checks a VCF, so one with no task
+/// of `VCF_PRECHECK` stopped before it had one.
+fn ended_well(all: &IndexMap<String, ProcessCounts>) -> bool {
+    all.values().any(ProcessCounts::ran)
         && all.get("VCF_PRECHECK").is_none_or(ProcessCounts::ran)
         && !all.values().any(|r| r.went_wrong() || r.unfinished != 0)
+}
+
+/// The steps that main.nf cannot run for a sample without reads: the trimming, the
+/// alignment, and each step that reads what these wrote. The catalogue names every
+/// step whose result is read, also one that is used only when it is there, such as
+/// the BAM's for CPIC. So one upstream that needs reads is not enough: a step needs
+/// them when the alignment is an upstream, or when all of its upstreams need them.
+/// Not the calling (03), which checks the VCF then. The consensus (36) is the one
+/// exception: it reads `PharmCAT`'s step too, but starts from the BAM (workflows/pgx.nf).
+/// A test holds the answer for each step, as main.nf feeds it.
+fn need_reads(steps: &[Step]) -> HashSet<&str> {
+    let mut need = HashSet::from(["01b", "02", "36"]);
+    loop {
+        let before = need.len();
+        for s in steps.iter().filter(|s| s.step != "03") {
+            let up = &s.upstream;
+            if up.iter().any(|u| u == "02")
+                || !up.is_empty() && up.iter().all(|u| need.contains(u.as_str()))
+            {
+                need.insert(&s.step);
+            }
+        }
+        if need.len() == before {
+            return need;
+        }
+    }
+}
+
+/// A step that needs reads, in a run without any that ended well, has no result:
+/// none of its producers had a task. Another process of it can have had one, such
+/// as `T1K_BUILD`, which makes a reference and needs no sample.
+fn no_reads_for(step: &Step, all: &IndexMap<String, ProcessCounts>) -> bool {
+    let result = if step.producers.is_empty() {
+        &step.processes
+    } else {
+        &step.producers
+    };
+    ended_well(all)
+        && !result
+            .iter()
+            .any(|p| all.get(p).is_some_and(ProcessCounts::ran))
 }
 
 /// The step from main.nf's end-of-run table, `rows` being its processes
@@ -436,6 +484,11 @@ fn build_run<'a>(
     if cut_off && run == RunState::Running {
         run = RunState::Stopped;
     }
+    let without_reads = if inp.from_vcf_alone {
+        need_reads(steps)
+    } else {
+        HashSet::new()
+    };
     let mut out = Vec::with_capacity(steps.len());
     for s in steps {
         let mine: Vec<&Task> = tasks
@@ -462,7 +515,9 @@ fn build_run<'a>(
                     // run-all.sh gave the step no row, and the pipeline ended
                     // well without a task of it: this run does not have it.
                     let no_row = inp.status.is_some() && !status.steps.contains_key(&s.step);
-                    (!no_row || !left_out(&ps, all)).then(|| state_from_process_status(s, &ps, all))
+                    let left = no_row && left_out(&ps, all)
+                        || without_reads.contains(s.step.as_str()) && no_reads_for(s, all);
+                    (!left).then(|| state_from_process_status(s, &ps, all))
                 }
                 _ => state_from_tasks(s, &mine, inp.event_tasks.is_empty(), run),
             };
@@ -715,6 +770,7 @@ pub struct Sources<'a> {
 pub struct RunFiles {
     pub status: Option<RunStatus>,
     pub process_status: Option<IndexMap<String, ProcessCounts>>,
+    pub from_vcf_alone: bool,
     pub events: Vec<Value>,
     pub traces: Vec<PathBuf>,
     pub sources: IndexMap<String, (String, f64)>,
@@ -745,6 +801,7 @@ impl RunFiles {
         Ok(RunFiles {
             status,
             process_status,
+            from_vcf_alone: files::read_from_vcf_alone(&pt_path),
             events: files::read_events(src.events)?,
             traces: if src.traces.is_empty() {
                 trace_files(sample_dir, started)
@@ -766,6 +823,7 @@ impl RunFiles {
         let inp = Inputs {
             status: self.status.as_ref(),
             process_status: self.process_status.as_ref(),
+            from_vcf_alone: self.from_vcf_alone,
             trace_tasks: tasks::trace_tasks(&self.traces, sample, tz),
             event_tasks: tasks::event_tasks(&self.events, sample),
             events: &self.events,
@@ -1384,6 +1442,174 @@ mod tests {
             .collect();
         assert_eq!(first(&gvcf, ""), ["not planned", "not planned", "done"]);
         assert_eq!(stop(&gvcf, &[], ""), [none; 3]);
+    }
+
+    /// `nextflow run main.nf` from a VCF, without run-all.sh: a step that needs
+    /// reads is not planned, also when it made its reference (`T1K_BUILD`). Without
+    /// the record of the input, for a run that stopped and for a step that reads
+    /// the calls, it is not finished, as before.
+    #[test]
+    fn a_direct_run_from_a_vcf_did_not_plan_the_steps_that_need_reads() {
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let state = |from_vcf_alone: bool, ran: &[&str], unfinished: &[&str], id: &str| {
+            let count = |on: &[&str], p: &str| i128::from(on.contains(&p));
+            let all: IndexMap<String, ProcessCounts> = steps
+                .iter()
+                .flat_map(|s| &s.processes)
+                .map(|p| {
+                    let row = ProcessCounts {
+                        succeeded: count(ran, p),
+                        unfinished: count(unfinished, p),
+                        ..ProcessCounts::default()
+                    };
+                    (p.clone(), row)
+                })
+                .collect();
+            let inp = Inputs {
+                process_status: Some(&all),
+                from_vcf_alone,
+                ..Inputs::default()
+            };
+            let st = build("S1", &steps, &inp, 0.0, &TimeZone::UTC);
+            st.steps.iter().find(|o| o.step.step == id).unwrap().state
+        };
+        let ran = ["VCF_PRECHECK", "ROH", "T1K_BUILD", "KIR_BUILD"];
+        for id in ["01b", "02", "04", "08", "09b", "16", "18", "22", "36"] {
+            assert_eq!(state(true, &ran, &[], id), StepState::NotPlanned, "{id}");
+            assert_eq!(state(false, &ran, &[], id), StepState::NotFinished, "{id}");
+            // A run that stopped: a task was cut off, or no VCF was checked.
+            let cut = state(true, &ran, &["VEP"], id);
+            assert_eq!(cut, StepState::NotFinished, "{id}");
+            let early = state(true, &ran[1..], &[], id);
+            assert_eq!(early, StepState::NotFinished, "{id}");
+        }
+        assert_eq!(state(true, &ran, &[], "03"), StepState::Done);
+        assert_eq!(state(true, &ran, &[], "11"), StepState::Done);
+        // They run from a VCF alone, also those that read a BAM's step when it is there.
+        for id in ["06", "12", "13", "25", "27", "39"] {
+            assert_eq!(state(true, &ran, &[], id), StepState::NotFinished, "{id}");
+        }
+        // A step that has its result is done, and one with a part of it is not.
+        let hla = ["VCF_PRECHECK", "MITO_VARIANTS"];
+        assert_eq!(state(true, &hla, &[], "20"), StepState::NotFinished);
+    }
+
+    /// Whether each step needs reads, read from main.nf and workflows/*.nf, not from
+    /// the catalogue. A new step, or an upstream that changes the answer, stops here:
+    /// look what feeds the first process of the step, and then set its line.
+    #[test]
+    fn each_step_needs_reads_as_the_pipeline_feeds_it() {
+        const NEEDS_READS: [(&str, bool); 63] = [
+            ("01b", true),  // FASTP(ch_fastq), workflows/upstream.nf
+            ("02", true), // ALIGNMENT_PRECHECK(ch_alignment_rows), main.nf; ALIGN_MINIMAP2(ch_reads), upstream.nf
+            ("03", false), // VCF_PRECHECK(ch_vcf_input), main.nf
+            ("03a", true), // no process: a script that calls from the BAM
+            ("03b", true), // the same
+            ("03c", true), // the same
+            ("03d", true), // the same
+            ("04", true), // MANTA(ch_bam), sv.nf
+            ("04a", true), // no process: a script that calls from the BAM
+            ("04b", true), // the same
+            ("05", true), // ANNOTSV: Manta's calls, sv.nf
+            ("06", false), // CLINVAR_SCREEN(ch_clinvar_vcf), pgx.nf
+            ("07", false), // PHARMCAT_PREPROCESS: ch_pgx_vcf, pgx.nf
+            ("08", true), // HLA_TYPING(ch_bam), bam_analysis.nf
+            ("09", true), // EXPANSION_HUNTER(ch_bam), bam_analysis.nf
+            ("09b", true), // STRANGER(ch_expansion_vcf), bam_analysis.nf
+            ("10", true), // TELOMERE_HUNTER(ch_bam), bam_analysis.nf
+            ("11", false), // ROH: ch_vcf, clinical.nf
+            ("12", false), // MITO_EXTRACT_CHRM: ch_vcf, with step 20's calls when they are there, clinical.nf
+            ("13", false), // VEP_NORM: ch_review_vcf, annotation.nf
+            ("14", false), // no process: a script that reads the VCF
+            ("15", true),  // DUPHOLD: Manta's calls joined with ch_bam, sv.nf
+            ("16", true),  // INDEXCOV(ch_all_bam), upstream.nf
+            ("16b", true), // MOSDEPTH(ch_bam), bam_analysis.nf
+            ("17", false), // CPSR: ch_vcf, clinical.nf
+            ("18", true),  // CNVPYTOR(ch_bam), sv.nf
+            ("19", true),  // DELLY(ch_bam), sv.nf
+            ("20", true),  // MITO_VARIANTS: ch_bam, bam_analysis.nf
+            ("21", true),  // CYRIUS: ch_bam, pgx.nf
+            ("22", true),  // SURVIVOR_PREP: the calls of Manta, Delly and CNVpytor, sv.nf
+            ("23", false), // CLINICAL_FILTER: VEP's VCF, annotation.nf
+            ("24", false), // HTML_REPORT(ch_report_inputs), reporting.nf
+            ("25", false), // PRS_SCORE_SITES: ch_vcf, clinical.nf
+            ("26", false), // the processes of 25
+            ("26b", false), // ANCESTRY_FINE_GENOTYPE: ch_vcf, clinical.nf
+            ("27", false), // CPIC_LOOKUP: PharmCAT's result, with the others when they are there, pgx.nf
+            ("28", true),  // MULTIQC: mosdepth's coverage, reporting.nf
+            ("29", true),  // no process: a script that calls from the BAM
+            ("30", false), // VCFANNO: VEP's VCF, annotation.nf
+            ("31", false), // SLIVAR_PRIORITIZE: VEP's VCF, annotation.nf
+            ("32", true),  // PYPGX: ch_bam joined with the VCF, pgx.nf
+            ("33", true),  // SOMALIER(ch_bam), bam_analysis.nf
+            ("34", true),  // CRAM_ARCHIVE(ch_bam), main.nf
+            ("35", true),  // PARASCOPY(ch_bam), bam_analysis.nf
+            ("35b", true), // PARAPHASE_CHECK(ch_bam), bam_analysis.nf
+            ("36", true),  // PGX_CONSENSUS: ch_bam, pgx.nf
+            ("37", true),  // Y_PILEUP(ch_y_bam), bam_analysis.nf
+            ("38", false), // GLNEXUS: ch_gvcf, family.nf
+            ("39", false), // COUPLE_CARRIER: the ClinVar hits, with the others when they are there, family.nf
+            ("40", false), // CONSUMER_EXPORT: ch_gvcf, clinical.nf
+            ("41", false), // BLOODTYPE: ch_vcf, main.nf
+            ("42", false), // TRAITS_SITES(ch_gvcf), main.nf
+            ("43", false), // ARCHAIC_GENOTYPES: ch_vcf joined with ch_gvcf, main.nf
+            ("44", false), // ANCIENT_SITES(ch_gvcf), main.nf
+            ("45", true),  // Y_STR(ch_ystr_bam), bam_analysis.nf
+            ("46", true),  // LPA_DEPTH(ch_bam), main.nf
+            ("47", true),  // VIRAL_READS(ch_bam), main.nf
+            ("48", false), // EXOMISER_PREPARE: ch_vcf, main.nf
+            ("49", true),  // CHIP_MUTECT2(ch_bam), main.nf
+            ("50", true),  // MEI_DEPTH(ch_bam), main.nf
+            ("51", false), // MOCHA_PREP(ch_vcf), main.nf
+            ("52", true),  // VNTYPER(ch_bam), main.nf
+            ("53", true),  // LOCITYPER(ch_bam), main.nf
+        ];
+        let steps = crate::steps::read_steps(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )))
+        .unwrap();
+        let need = need_reads(&steps);
+        let now: Vec<(&str, bool)> = steps
+            .iter()
+            .map(|s| (s.step.as_str(), need.contains(s.step.as_str())))
+            .collect();
+        assert_eq!(now, NEEDS_READS);
+    }
+
+    /// The record counts beside the table of its own run alone.
+    #[test]
+    fn the_input_record_is_read_when_it_is_whole_and_of_this_run() {
+        let d = std::env::temp_dir().join(format!("og-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (table, record) = (d.join("process_status.tsv"), d.join("process_input.tsv"));
+        std::fs::write(&table, "").unwrap();
+        assert!(!files::read_from_vcf_alone(&table), "no record");
+        for (text, want) in [
+            ("sample\tinput\nS1\tvcf\n", true),
+            ("sample\tinput\nS1\tvcf\nS2\tvcf\n", true),
+            ("sample\tinput\nS1\tvcf\nS2\tbam\n", false),
+            ("sample\tinput\nS1\tfastq\n", false),
+            ("sample\tinput\nS1\tvcf", false),
+            ("sample\tinput\n", false),
+            ("S1\tvcf\n", false),
+            ("", false),
+        ] {
+            std::fs::write(&record, text).unwrap();
+            assert_eq!(files::read_from_vcf_alone(&table), want, "{text:?}");
+        }
+        std::fs::write(&record, "sample\tinput\nS1\tvcf\n").unwrap();
+        let hour = std::time::Duration::from_secs(3600);
+        let later = std::time::SystemTime::now() + hour;
+        let file = std::fs::File::options().write(true).open(&table).unwrap();
+        file.set_modified(later).unwrap();
+        assert!(!files::read_from_vcf_alone(&table), "an earlier run's");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A step with no row and no task is left out only when all tasks ended
