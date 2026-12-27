@@ -950,9 +950,17 @@ fn at(root: &Path, rev: &str, rel: &str) -> Option<String> {
 /// redirection into a file, and no pipe, `;`, `&&`, `||` or `&` outside
 /// quotes and no command substitution, so it runs nothing else.
 fn is_message(t: &str) -> bool {
-    // `printf -v VAR` sets a variable; it prints nothing.
-    if !(t == "echo" || t.starts_with("echo ") || t.starts_with("printf "))
-        || t.starts_with("printf -v")
+    if !(t == "echo" || t.starts_with("echo ") || t.starts_with("printf ")) {
+        return false;
+    }
+    // `printf -v VAR` and a `%n` in the format set a variable, however the
+    // option is spaced or quoted.
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| re(r"%[-+ #0-9.*]*[hlLjzt]*n"));
+    if let Some(rest) = t.strip_prefix("printf ")
+        && (rest
+            .trim_start_matches([' ', '\t', '"', '\'', '\\'])
+            .starts_with("-v")
+            || COUNT.is_match(rest))
     {
         return false;
     }
@@ -1001,6 +1009,8 @@ pub fn significant(text: &str) -> Vec<String> {
 /// was set last, by whatever command, so only one form is read as a number:
 /// one line in the whole step that sets it and does nothing else. `Err` is
 /// the line that sets, reads in or unsets it any other way, or a second time.
+/// A message counts too: `printf` can set a variable, so a step names the
+/// number only as `$CACHE_RECIPE`.
 fn recipe_of(text: &str) -> Result<Option<u64>, String> {
     // The name anywhere but in `$CACHE_RECIPE` or `${CACHE_RECIPE…}`, or a
     // default assigned inside the braces.
@@ -1008,7 +1018,7 @@ fn recipe_of(text: &str) -> Result<Option<u64>, String> {
         LazyLock::new(|| re(r"(^|[^${A-Za-z0-9_])CACHE_RECIPE\b|\{CACHE_RECIPE:?="));
     let mut found = None;
     for t in text.lines().map(str::trim) {
-        if t.starts_with('#') || is_message(t) || !WRITES.is_match(t) {
+        if t.starts_with('#') || !WRITES.is_match(t) {
             continue;
         }
         let number = NUMBER.captures(t).and_then(|m| {
@@ -1206,7 +1216,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
             Ok(n) => n,
             Err(line) => {
                 problems.push(format!(
-                    "{rel}: `{line}`: the number the step runs with is not clear. Set CACHE_RECIPE once, as CACHE_RECIPE=<number> on a line of its own."
+                    "{rel}: `{line}`: the number the step runs with is not clear. Set CACHE_RECIPE once, as CACHE_RECIPE=<number> on a line of its own, and name it elsewhere only as $CACHE_RECIPE."
                 ));
                 continue;
             }
