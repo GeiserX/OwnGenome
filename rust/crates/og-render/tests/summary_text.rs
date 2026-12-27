@@ -852,6 +852,23 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
             assert!(!report.contains("no sign of construct DNA"));
         }
     });
+    // A hit that the read check flagged is not in the line that says not to
+    // doubt the call. It has a line of its own.
+    d.put("clinvar/S_clinvar_cdna_check.tsv", "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\nchr21\t25897626\tTC\tGA\t9\t9\t6\t0\tflagged\tcheck the reads\tAPP Swedish K670N/M671L\nchr7\t117548628\tGTTT\tG\t9\t0\t6\t0\tclear\t\tCFTR test site\n");
+    with_reports(&d, |txt, html| {
+        for (hit, caveat) in [
+            ("CFTR chr7:117548628 GTTT>G", og_caveat::CONSTRUCT_CAVEAT),
+            (
+                "APP chr21:25897626 TC>GA",
+                og_caveat::CONSTRUCT_FLAGGED_CAVEAT,
+            ),
+        ] {
+            let line = format!("Known lab-construct site: {hit}. {caveat}");
+            has(txt, &[&format!("  {line}\n")]);
+            let line = line.replace('>', "&gt;").replace('\'', "&#x27;");
+            has(html, &[&format!("<p class=\"note\">{line}</p>")]);
+        }
+    });
     // A damaged table (a gzip head that breaks off): the hits stay, and both
     // reports say that the table cannot be read. No table is another case.
     let damaged = "cDNA read check: the read-check table cannot be read. A hit without a flag was not checked. Run step 06 again.";
@@ -880,6 +897,29 @@ fn both_reports_explain_construct_reads_and_always_report_calls() {
                 ],
             );
             assert!(!report.contains("the read-check table cannot be read"));
+        }
+    });
+}
+
+/// With secondary findings off, a hit in a closed gene is not in the hits, so
+/// the lines of the construct sites cannot name it.
+#[test]
+fn an_opted_out_report_says_nothing_of_a_construct_hit_in_a_closed_gene() {
+    let d = Sample::new("report-construct-closed", "S");
+    put_closed_construct(&d);
+    let told = ["LDLR", "11100000", og_caveat::CONSTRUCT_FLAGGED_CAVEAT];
+    with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            has(report, &told);
+        }
+    });
+    d.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+    with_reports(&d, |txt, html| {
+        for (name, report) in [("text", txt), ("HTML", html)] {
+            has(report, &["GENEA"]);
+            for closed in told {
+                assert!(!report.contains(closed), "{closed} in the {name} report");
+            }
         }
     });
 }

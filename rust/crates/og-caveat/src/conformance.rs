@@ -1155,7 +1155,7 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
             )
             .is_err()
         );
-        // The cells that show the first text say no to the second.
+        // The cell that shows the first text says no to the second.
         let err = check_surface_obligations(
             &surfaces,
             "clinvar.hit",
@@ -1166,7 +1166,7 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
         .unwrap_err();
         assert_eq!(
             err.iter().filter(|e| e.contains("its row says no")).count(),
-            4,
+            1,
             "{err:?}"
         );
 

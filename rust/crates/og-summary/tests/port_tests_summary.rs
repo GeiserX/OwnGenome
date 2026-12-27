@@ -4386,3 +4386,26 @@ fn an_hla_allele_is_read_whole_and_past_its_suffix_before_a_marker_is_ruled_out(
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The construct sites are counted over the hits of the same list, also when
+/// secondary findings are off: the reports name each hit they count.
+#[test]
+fn the_construct_site_count_is_of_the_listed_hits() {
+    let sample = Sample::new("construct-closed", "S");
+    put_closed_construct(&sample);
+    let counts = || {
+        let summary = sample.collect();
+        let data = at(&summary, "sections.clinvar.data");
+        let Value::Array(hits) = at(data, "hits") else {
+            panic!("hits is a list")
+        };
+        let named = hits
+            .iter()
+            .filter(|hit| matches!(at(hit, "cdna.construct"), Value::Str(_)))
+            .count() as i128;
+        (at(data, "construct_sites").clone(), named, hits.len())
+    };
+    assert_eq!(counts(), (Value::Int(1), 1, 2));
+    sample.put(og_summary::secondary_findings::PREFERENCE, "false\n");
+    assert_eq!(counts(), (Value::Int(0), 0, 1));
+}

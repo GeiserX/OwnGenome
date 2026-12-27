@@ -3,13 +3,40 @@
 //! known lab-construct site. The scan of every exon for reads that jump from
 //! one exon to the next is `sections::cdna_scan`.
 
+use pycompat::json::Value;
+
 use crate::model::Malformed;
 use crate::sections::clinvar::D;
 
-/// Said once beside the construct mark in both reports, as step 06's log
-/// says it (`og-bam` cdna.rs): a real carrier of a founder allele such as
-/// LRRK2 G2019S is far more common than a sample with construct DNA in it.
-pub use og_caveat::CONSTRUCT_CAVEAT;
+/// The caveats of the hits at a known lab-construct site, each once after the
+/// hits it is about: a hit that the read check flagged has another one. Both
+/// reports and the live page say these lines. Every hit counts, also one that
+/// the table leaves out.
+pub fn construct_lines<'a>(hits: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    let mut said: Vec<(String, Vec<String>)> = Vec::new();
+    for h in hits {
+        let ev = og_caveat::ClinvarHit::from_summary_row(h);
+        let caveats = og_caveat::clinvar_hit_active_caveats(&ev, &og_caveat::Context::default());
+        for caveat in caveats.into_texts() {
+            let cell = |key| D::new(h, "hit").s(key).unwrap_or_default();
+            let hit = format!(
+                "{} {}:{} {}>{}",
+                cell("gene"),
+                cell("chrom"),
+                cell("pos"),
+                cell("ref"),
+                cell("alt")
+            );
+            match said.iter_mut().find(|(text, _)| *text == caveat) {
+                Some((_, named)) => named.push(hit),
+                None => said.push((caveat, vec![hit])),
+            }
+        }
+    }
+    said.into_iter()
+        .map(|(caveat, named)| format!("Known lab-construct site: {}. {caveat}", named.join("; ")))
+        .collect()
+}
 
 /// Step 06's read check of one ClinVar (or CPSR) hit. A hit at a known
 /// construct site always shows its read counts when they were measured.
