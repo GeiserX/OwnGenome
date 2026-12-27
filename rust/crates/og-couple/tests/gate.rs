@@ -1562,3 +1562,107 @@ fn review_couple_reader_keeps_strict_utf8_for_vcf_headers() {
     assert_eq!(rc, 2, "{log}");
     assert!(log.to_ascii_lowercase().contains("utf"), "{log}");
 }
+
+/// A pedigree that leaves both sexes open, so the declared words decide what
+/// the X-linked lines say.
+const PED_NO_SEX: &str = "sample\tsex\tfather\tmother\tpartner\nA\t.\t.\t.\tB\nB\t.\t.\t.\tA\n";
+
+fn declared(t: &Dir, words: &[&str]) -> (u8, String) {
+    let ped = t.put("ped.tsv", PED_NO_SEX);
+    let otc = hit(
+        "chrX\t38367332\t.\tG\tA",
+        "OTC",
+        "Ornithine_transcarbamylase_deficiency",
+        "0/1:60:30",
+    );
+    let a = format!("A={}", t.put("a.vcf", &vcf("A", &otc)));
+    let b = format!("B={}", t.put("b.vcf", &vcf("B", "")));
+    let (genes, out) = (repo("assets/carrier_genes.tsv"), t.path("out"));
+    let mut args = vec!["--pedigree", &ped, "--genes", &genes, "--out-dir", &out];
+    args.extend(["--clinvar", &a, "--clinvar", &b]);
+    for w in words {
+        args.extend(["--declared-sex", w]);
+    }
+    og("screen", &args)
+}
+
+#[test]
+fn a_declared_sex_that_is_no_sex_stops_the_screen() {
+    let t = Dir::new("gate-declared-bad");
+    let old = t.put("out/couple_A_B.tsv", "earlier\n");
+    for word in ["femal", "Female", "f", "unknown", " female"] {
+        let (rc, log) = declared(&t, &[&format!("A={word}"), "B=male"]);
+        assert_eq!(rc, 2, "{word:?}: {log}");
+        let said = format!(
+            "--declared-sex A={word}: invalid choice: '{word}' (choose from 'male', 'female', '')"
+        );
+        assert!(log.contains(&said), "{word:?}: {log}");
+        assert_eq!(
+            read(&old),
+            "earlier\n",
+            "{word:?}: the earlier report is kept"
+        );
+    }
+}
+
+#[test]
+fn a_declared_sex_decides_the_x_linked_line_and_an_empty_one_is_none() {
+    let t = Dir::new("gate-declared-good");
+    let table = t.path("out/couple_A_B.tsv");
+    let (rc, log) = declared(&t, &["A=female", "B=male"]);
+    assert_eq!(rc, 0, "{log}");
+    let known = read(&table);
+    assert_eq!(
+        cell(&by_gene(&table), "OTC", "offspring_risk"),
+        "A: each child 1 in 2 to inherit"
+    );
+    let (rc, log) = declared(&t, &["A=", "B="]);
+    assert_eq!(rc, 0, "{log}");
+    let empty = read(&table);
+    let (rc, log) = declared(&t, &[]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(empty, read(&table), "an empty sex is the same as none");
+    assert_ne!(known, empty, "the sex changes the X-linked line");
+}
+
+#[test]
+fn a_sample_with_two_declared_sexes_stops_the_screen() {
+    let t = Dir::new("gate-declared-twice");
+    let old = t.put("out/couple_A_B.tsv", "earlier\n");
+    for second in ["A=male", "A=female", "A="] {
+        let (rc, log) = declared(&t, &["A=female", second, "B=male"]);
+        assert_eq!(rc, 2, "{second}: {log}");
+        assert!(log.contains("--declared-sex names 'A' twice"), "{log}");
+        assert_eq!(read(&old), "earlier\n", "the earlier report is kept");
+    }
+}
+
+#[test]
+fn a_declared_sex_without_its_sample_or_equals_sign_stops_the_screen() {
+    let t = Dir::new("gate-declared-no-equals");
+    let old = t.put("out/couple_A_B.tsv", "earlier\n");
+    for value in ["A", "female", "=female"] {
+        let (rc, log) = declared(&t, &[value, "B=male"]);
+        assert_eq!(rc, 2, "{value}: {log}");
+        let said = format!("--declared-sex takes ID=SEX, got '{value}'");
+        assert!(log.contains(&said), "{log}");
+        assert_eq!(read(&old), "earlier\n", "the earlier report is kept");
+    }
+}
+
+#[test]
+fn a_declared_sex_of_nobody_in_the_family_is_a_warning() {
+    let t = Dir::new("gate-declared-stranger");
+    let table = t.path("out/couple_A_B.tsv");
+    let (rc, plain) = declared(&t, &["A=female", "B=male"]);
+    assert_eq!(rc, 0, "{plain}");
+    assert!(!plain.contains("WARNING"), "{plain}");
+    let family_only = read(&table);
+    let (rc, log) = declared(&t, &["A=female", "Z=male", "B=male"]);
+    assert_eq!(rc, 0, "{log}");
+    // The helper gives stdout and then stderr, so the warning comes last.
+    let warning = "WARNING: --declared-sex Z: 'Z' is not in the pedigree, so its sex is not used; the family is A, B\n";
+    assert!(log.ends_with(warning), "{log}");
+    assert_eq!(log.matches("WARNING").count(), 1, "{log}");
+    assert_eq!(read(&table), family_only, "the run goes on unchanged");
+}

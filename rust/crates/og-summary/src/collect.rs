@@ -64,13 +64,17 @@ pub const REFUSED_FAMILY: &str = "not shown: the relationship check (step 38) re
     report again";
 
 const USAGE: &str = "usage: og summary collect --sample SAMPLE --sample-dir SAMPLE_DIR [--out OUT]
-                          [--declared-sex DECLARED_SEX] [--assets ASSETS] [--only {a,b,c}] [--run-id ID]
+                          [--declared-sex {male,female,}] [--assets ASSETS] [--only {a,b,c}] [--run-id ID]
 ";
 
 const OPTS: &[Opt] = &[
     Opt("--sample", Kind::Value, true),
     Opt("--sample-dir", Kind::Value, true),
-    Opt("--declared-sex", Kind::Value, false),
+    Opt(
+        "--declared-sex",
+        Kind::Choice(&["male", "female", ""]),
+        false,
+    ),
     Opt("--out", Kind::Value, false),
     Opt("--run-id", Kind::Value, false),
     Opt("--assets", Kind::Value, false),
