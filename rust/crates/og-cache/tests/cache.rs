@@ -2548,3 +2548,113 @@ fn a_truncated_asset_listing_cannot_prove_absence() {
     write(&file, format!("{partial}\n").as_bytes());
     assert!(action.token().unwrap_err().0.contains("damaged"));
 }
+
+/// Edits the receipt beside `output` as JSON.
+fn edit_receipt(output: &Path, f: impl Fn(&mut serde_json::Map<String, serde_json::Value>)) {
+    let p = receipt_path(output);
+    let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+    f(v.as_object_mut().unwrap());
+    write(&p, v.to_string().as_bytes());
+}
+
+/// Step 30 in small: reads the calls of [`step29`] and the same panel.
+fn step30(d: &Path) -> Action {
+    Action::new("30", "1")
+        .input(
+            Kind::Require,
+            "somatic",
+            None,
+            Some(&d.join("S1_somatic.vcf.gz")),
+            false,
+        )
+        .producer("somatic", "29", "vcf", 1, &step29_recipe())
+        .input(
+            Kind::Resource,
+            "pon",
+            None,
+            Some(&d.join("pon.vcf.gz")),
+            true,
+        )
+        .output("report", &d.join("S1_report.tsv"))
+}
+
+/// A damaged receipt vouches for nothing: with the panel gone from its
+/// lineage, calls made with panel A would pass beside panel B.
+#[test]
+fn a_receipt_whose_lineage_lost_a_source_is_refused() {
+    let d = scratch("damaged-lineage");
+    made(&d);
+    write(&d.join("pon.vcf.gz"), b"panel A");
+    step29(&d, None).seal_now(false).unwrap();
+    // Controls: the panel the calls were made with passes, another does not.
+    assert!(matches!(step30(&d).hit(), Ok(Hit::Miss(_))));
+    write(&d.join("pon.vcf.gz"), b"panel B");
+    let Err(Refused(why)) = step30(&d).hit() else {
+        panic!("two panels must be refused");
+    };
+    assert!(why.contains("different pon"), "{why}");
+    edit_receipt(&d.join("S1_somatic.vcf.gz"), |o| {
+        let gone = o["lineage"].as_object_mut().unwrap().remove("res/pon");
+        assert!(gone.is_some());
+    });
+    assert!(step30(&d).hit().is_err(), "the conflict was hidden");
+}
+
+/// With an unreadable legacy mark an adopted result would pass as proven.
+#[test]
+fn a_receipt_whose_legacy_mark_is_no_boolean_is_refused() {
+    for (k, v) in [("legacy", "true"), ("adopted", "yes")] {
+        let d = scratch(&format!("damaged-{k}"));
+        made(&d);
+        step29(&d, None).seal_now(false).unwrap();
+        assert!(matches!(step30(&d).hit(), Ok(Hit::Miss(_))), "{k}: control");
+        edit_receipt(&d.join("S1_somatic.vcf.gz"), |o| {
+            drop(o.insert(k.into(), v.into()))
+        });
+        assert!(step30(&d).hit().is_err(), "{k}: {v:?} was read as false");
+    }
+}
+
+/// The record of a task's inputs must be whole: an empty one, or one that
+/// lost a file, would pass whatever happened to the files it no longer lists.
+#[test]
+fn verify_refuses_a_record_that_lost_any_of_its_files() {
+    use og_cache::verify::{Failed, cli};
+    let d = scratch("verify-damaged");
+    let (a, b) = (d.join("a.vcf.gz"), d.join("b.vcf.gz"));
+    write(&a, b"a");
+    write(&b, b"b");
+    let state = d.join(".og-verify");
+    let end = || cli(&["--unchanged".to_owned()], &state);
+    let args: Vec<String> = [&a, &b]
+        .iter()
+        .flat_map(|f| [digest(f, None).unwrap().sha256, f.display().to_string()])
+        .collect();
+    assert_eq!(cli(&args, &state), Ok(()));
+    let whole = fs::read_to_string(&state).unwrap();
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    assert_eq!(end(), Ok(()), "control: the whole record");
+    let refused = |what: &str, text: &str| {
+        write(&state, text.as_bytes());
+        let Err(Failed::Changed(msg)) = end() else {
+            panic!("{what} passed");
+        };
+        assert!(msg.contains("damaged"), "{what}: {msg}");
+    };
+    refused("an empty record", "");
+    refused(
+        "a record cut after a line",
+        &lines[..lines.len() - 1].concat(),
+    );
+    refused("a record without its first line", &lines[1..].concat());
+    refused("a record of no file", lines[0]);
+    refused("a line twice", &(whole.clone() + lines[lines.len() - 1]));
+    refused("a record cut in a line", &whole[..whole.len() - 3]);
+    // The whole record still sees a change.
+    write(&state, whole.as_bytes());
+    write(&b, b"other");
+    let Err(Failed::Changed(msg)) = end() else {
+        panic!("a changed file passed");
+    };
+    assert!(msg.contains("changed while"), "{msg}");
+}

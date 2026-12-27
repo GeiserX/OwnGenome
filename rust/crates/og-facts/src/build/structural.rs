@@ -802,7 +802,7 @@ fn variant(ctx: &Ctx<'_>, e: &Event) -> Result<Value, String> {
         .panels
         .refget
         .get(&e.chrom)
-        .ok_or_else(|| format!("{} is not a GRCh38 chromosome", e.chrom))?;
+        .ok_or_else(|| format!("{} is not in the reference", e.chrom))?;
     if e.end > *len {
         return Err(format!("it ends past the end of {}", e.chrom));
     }

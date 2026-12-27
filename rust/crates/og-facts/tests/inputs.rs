@@ -361,6 +361,99 @@ fn a_secondary_findings_opt_out_names_no_raw_file() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// Assets like the shipped ones, but with a refget table that lists a chrM of
+/// 16569 A's as a known copy.
+fn list_all_a_chrm(assets: &Path) {
+    let shipped = repo().join("assets");
+    std::fs::create_dir_all(assets.join("ownhealth")).unwrap();
+    for (from, to) in [
+        (shipped.clone(), assets.to_owned()),
+        (shipped.join("ownhealth"), assets.join("ownhealth")),
+    ] {
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let link = to.join(e.file_name());
+            if e.file_name() != "ownhealth" && e.file_name() != "grch38_refget.tsv" {
+                std::os::unix::fs::symlink(e.path().canonicalize().unwrap(), link).unwrap();
+            }
+        }
+    }
+    let id = og_facts::vrs::sequence_id(16569, |b, e| Ok(vec![b'A'; (e - b) as usize])).unwrap();
+    let table = std::fs::read_to_string(shipped.join("ownhealth/grch38_refget.tsv")).unwrap();
+    let rcrs = "SQ.k3grVkjY-hoWcCUojHw6VU6GE3MZ8Sct";
+    let listed_too = table.replacen(&format!("{rcrs}\t{rcrs}\n"), &format!("{id}\t{rcrs}\n"), 1);
+    assert_ne!(listed_too, table);
+    put(&assets.join("ownhealth/grch38_refget.tsv"), &listed_too);
+}
+
+/// A copy number is stated from its position alone, so a reference with only
+/// chrM would let a deletion on chr5 carry an identifier of a sequence nobody
+/// checked. It is left out, and its gene is partial.
+#[test]
+fn a_deletion_on_a_chromosome_the_reference_lacks_is_left_out() {
+    let dir = folder("chrm-only");
+    let summary = std::fs::read_to_string(dir.join("summary.json")).unwrap();
+    let with = summary.replace(
+        r#""sections":{}"#,
+        r#""sections":{"parascopy":{"state":"ok","source":"paralogs/SYN-01_smn_copy_number.tsv","data":{"smn1":{"cn":1}}}}"#,
+    );
+    assert_ne!(with, summary);
+    put(&dir.join("summary.json"), &with);
+    let assets = dir.parent().unwrap().join("assets");
+    list_all_a_chrm(&assets);
+    let fa = dir.join("ref.fa");
+    put(&fa, &format!(">chrM\n{}\n", "A".repeat(16569)));
+    put(&dir.join("ref.fa.fai"), "chrM\t16569\t6\t16569\t16570\n");
+    let args = [
+        "--sample",
+        SAMPLE,
+        "--sample-dir",
+        dir.to_str().unwrap(),
+        "--reference",
+        fa.to_str().unwrap(),
+        "--assets",
+        assets.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let rc = og_facts::cli(&args, &mut out, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(rc, 0, "{err}");
+    let text = std::fs::read_to_string(dir.join("facts/SYN-01_genome_facts.json")).unwrap();
+    let doc = json::loads(&text).unwrap();
+    assert!(schema_errors(&doc).is_empty());
+    let list = |v: &Value, k: &str| match v {
+        Value::Object(m) => match m.get(k) {
+            Some(Value::Array(a)) => a.clone(),
+            // The document leaves an empty list out.
+            None => Vec::new(),
+            other => panic!("{k}: {other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        list(&doc, "structural_facts"),
+        [],
+        "an unchecked identifier"
+    );
+    assert!(err.contains("chr5 is not in the reference"), "{err}");
+    let gene = |v: &Value| matches!(v, Value::Object(m) if m.values().any(|x| *x == Value::Str("SMN1".into())));
+    let rows: Vec<String> = list(&doc, "coverage")
+        .into_iter()
+        .filter(gene)
+        .map(|v| json::dumps(&v, &json::Dump::default()).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].contains("\"partial\"") && rows[0].contains("sv_not_callable"),
+        "{rows:?}"
+    );
+    // Control: a reference that holds chr5 lets the same call through.
+    let b = facts(&dir);
+    assert_eq!(list(&b.doc, "structural_facts").len(), 1);
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 #[test]
 fn the_command_writes_the_hosts_paths() {
     let dir = folder("cli");
@@ -404,25 +497,7 @@ fn the_command_writes_the_hosts_paths() {
     assert!(!written.exists(), "a refused reference left a facts file");
     // Assets whose table lists them.
     std::fs::remove_file(&assets).unwrap();
-    std::fs::create_dir_all(assets.join("ownhealth")).unwrap();
-    for (from, to) in [
-        (shipped.clone(), assets.clone()),
-        (shipped.join("ownhealth"), assets.join("ownhealth")),
-    ] {
-        for e in std::fs::read_dir(from).unwrap() {
-            let e = e.unwrap();
-            let link = to.join(e.file_name());
-            if e.file_name() != "ownhealth" && e.file_name() != "grch38_refget.tsv" {
-                std::os::unix::fs::symlink(e.path().canonicalize().unwrap(), link).unwrap();
-            }
-        }
-    }
-    let id = og_facts::vrs::sequence_id(16569, |b, e| Ok(vec![b'A'; (e - b) as usize])).unwrap();
-    let table = std::fs::read_to_string(shipped.join("ownhealth/grch38_refget.tsv")).unwrap();
-    let rcrs = "SQ.k3grVkjY-hoWcCUojHw6VU6GE3MZ8Sct";
-    let listed_too = table.replacen(&format!("{rcrs}\t{rcrs}\n"), &format!("{id}\t{rcrs}\n"), 1);
-    assert_ne!(listed_too, table);
-    put(&assets.join("ownhealth/grch38_refget.tsv"), &listed_too);
+    list_all_a_chrm(&assets);
     let rc = og_facts::cli(&args, &mut out, &mut err);
     assert_eq!(rc, 0, "{}", String::from_utf8_lossy(&err));
     let text = std::fs::read_to_string(&written).unwrap();

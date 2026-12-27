@@ -310,7 +310,7 @@ impl Ctx<'_> {
     /// The VRS identifier of `chrom:pos ref>alt` on GRCh38.
     fn vrs_id(&mut self, chrom: &str, pos: u64, ref_: &str, alt: &str) -> Result<String, String> {
         let Some((refget, len)) = self.panels.refget.get(chrom).cloned() else {
-            return Err(format!("{chrom} is not a GRCh38 chromosome"));
+            return Err(format!("{chrom} is not in the reference"));
         };
         let mut on = On {
             genome: &mut *self.genome,

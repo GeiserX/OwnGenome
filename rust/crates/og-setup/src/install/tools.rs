@@ -1280,8 +1280,45 @@ pub fn jellyfish_size(fai: &str) -> String {
 /// extension needs.
 const PANEL_ROOM: u64 = 250_000;
 
+/// The loci step 53 ships with.
+const LOCITYPER_LOCI: &str = "assets/locityper_loci.bed";
+
 /// The SHA-256 of the panel's haplotypes at each shipped locus.
 pub const LOCITYPER_PANEL_PINS: &str = "assets/locityper_panel_sha256.tsv";
+
+/// Where a row (of a locus list, or of [`LOCITYPER_PANEL_PINS`] after its
+/// index column) lies: chrom, start and end as numbers, so `0100` is `100`.
+fn place<'a>(f: &[&'a str]) -> Option<(&'a str, u64, u64)> {
+    Some((
+        *f.first()?,
+        f.get(1)?.parse().ok()?,
+        f.get(2)?.parse().ok()?,
+    ))
+}
+
+/// The digest PINS holds for the locus at AT of the panel whose index has
+/// the sha256 TBI_SHA.
+fn pin_at<'a>(pins: &'a str, tbi_sha: &str, at: (&str, u64, u64)) -> Option<&'a str> {
+    pins.lines().find_map(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        (f.len() == 7 && f[0] == tbi_sha && place(&f[1..]) == Some(at)).then(|| f[6])
+    })
+}
+
+/// The loci of LOCI (kept rows) that lie where a shipped one does, whatever
+/// their name and whichever list they came from, and have no digest in PINS.
+fn shipped_without_pin(loci: &[String], shipped: &[String], pins: &str, tbi: &str) -> Vec<String> {
+    let at =
+        |l: &str| place(&l.split('\t').collect::<Vec<_>>()).map(|(c, a, b)| (c.to_owned(), a, b));
+    let ours: Vec<_> = shipped.iter().filter_map(|l| at(l)).collect();
+    loci.iter()
+        .filter(|l| {
+            at(l)
+                .is_some_and(|w| ours.contains(&w) && pin_at(pins, tbi, (&w.0, w.1, w.2)).is_none())
+        })
+        .map(|l| l.split('\t').nth(3).unwrap_or_default().to_owned())
+        .collect()
+}
 
 /// Checks PANEL, the records read around LOCI (kept rows), against the rows
 /// of PINS (the text of [`LOCITYPER_PANEL_PINS`]) for the panel whose index
@@ -1303,26 +1340,18 @@ pub fn check_panel(
         pin: Option<&'a str>,
         hash: Sha256,
     }
-    let pinned = |chrom: &str, start: &str, end: &str| {
-        pins.lines().find_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            (f.len() == 7 && f[..4] == [tbi_sha, chrom, start, end]).then(|| f[6])
-        })
-    };
     let mut want = Vec::new();
     for l in loci {
         let f: Vec<&str> = l.split('\t').collect();
-        let bad = || format!("{l}: not a locus");
-        let &[chrom, start, end, name] = f.as_slice() else {
-            return Err(bad());
+        let (&[_, _, _, name], Some((chrom, start, end))) = (f.as_slice(), place(&f)) else {
+            return Err(format!("{l}: not a locus"));
         };
-        let num = |v: &str| v.parse::<u64>().map_err(|_| bad());
         want.push(Locus {
             name,
             chrom,
-            from: num(start)?.saturating_sub(PANEL_ROOM),
-            to: num(end)? + PANEL_ROOM,
-            pin: pinned(chrom, start, end),
+            from: start.saturating_sub(PANEL_ROOM),
+            to: end.saturating_add(PANEL_ROOM),
+            pin: pin_at(pins, tbi_sha, (chrom, start, end)),
             hash: Sha256::new(),
         });
     }
@@ -1450,7 +1479,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         .vars
         .nonempty("LOCITYPER_LOCI")
         .map(str::to_owned)
-        .unwrap_or_else(|| show(&r.root.join("assets/locityper_loci.bed")));
+        .unwrap_or_else(|| show(&r.root.join(LOCITYPER_LOCI)));
     if cpath(r, &dir, err).is_none() {
         return 1;
     }
@@ -1515,29 +1544,36 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     );
     let stamp = format!("{jstamp} panel={tbi_sha} loci={}", sha256(&p(&new)));
     let at = |name: &str| p(&format!("{dir}/{name}"));
-    // The haplotypes of the shipped loci are pinned; a list of the user's own
-    // can hold loci nobody published a digest for.
-    let own_loci = r.vars.nonempty("LOCITYPER_LOCI").is_some();
+    // The haplotypes of a shipped locus are pinned, whichever list names it;
+    // a list of the user's own can hold loci nobody published a digest for.
+    let shipped = kept_loci(&read(&show(&r.root.join(LOCITYPER_LOCI))));
     let pins = read(&show(&r.root.join(LOCITYPER_PANEL_PINS)));
-    let verify = |panel: &Path| match check_panel(panel, &kept, &pins, &tbi_sha) {
-        Ok(unpinned) if !own_loci && !unpinned.is_empty() => Err(format!(
-            "{LOCITYPER_PANEL_PINS} has no digest for {}",
-            unpinned.join(" ")
-        )),
-        checked => checked,
+    let bare = shipped_without_pin(&kept, &shipped, &pins, &tbi_sha);
+    let verify = |panel: &Path| {
+        if shipped.is_empty() {
+            return Err(format!("{LOCITYPER_LOCI} lists no locus"));
+        }
+        if !bare.is_empty() {
+            return Err(format!(
+                "{LOCITYPER_PANEL_PINS} has no digest for {}",
+                bare.join(" ")
+            ));
+        }
+        if !nonempty(panel) {
+            return Err(format!("{} is missing or empty", show(panel)));
+        }
+        check_panel(panel, &kept, &pins, &tbi_sha)
     };
     let mut built = cat(&at("DONE")) == stamp
         && at("db").is_dir()
         && nonempty(&at("counts.jf"))
         && nonempty(&at("loci.bed"));
-    // The database is made of the panel records kept beside it.
-    if built
-        && nonempty(&at("panel.vcf.gz"))
-        && let Err(why) = verify(&at("panel.vcf.gz"))
-    {
+    // The database is made of the panel records kept beside it, so without
+    // them nothing shows which haplotypes it holds.
+    if built && let Err(why) = verify(&at("panel.vcf.gz")) {
         let _ = writeln!(
             out,
-            "[WARN] {dir} was built from panel haplotypes that are not the published ones ({why}); building it again."
+            "[WARN] Nothing shows that {dir} was built from the published panel haplotypes ({why}); building it again."
         );
         built = false;
     }
