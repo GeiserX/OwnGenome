@@ -1,0 +1,1 @@
+- The OwnHealth page now says two things the export already does. The text of another CYP21A2 finding names Q318X when Q318X is left out. The note on more than one MUTYH variant stays when secondary findings are off.
