@@ -977,3 +977,50 @@ fn body_text_cannot_excuse_a_top_level_library_change() {
     assert_eq!(p.len(), 2, "{p:?}");
     assert!(p.iter().all(|msg| msg.contains("scripts/lib/common.sh")));
 }
+
+#[test]
+fn a_lowered_recipe_fails_whatever_else_changed() {
+    let plain = "CACHE_RECIPE=2\n";
+    for (name, then, now) in [
+        ("plain", plain, "CACHE_RECIPE=1\n"),
+        ("quoted", plain, "CACHE_RECIPE=\"1\"\n"),
+        (
+            "commented",
+            "CACHE_RECIPE=2  # reads the index\n",
+            "CACHE_RECIPE=1  # as before\n",
+        ),
+        ("twice", plain, "CACHE_RECIPE=3\nCACHE_RECIPE=1\n"),
+    ] {
+        let g = Git::new(&format!("lowered-{name}"));
+        g.edit("scripts/29-step.sh", "CACHE_RECIPE=1\n", then);
+        g.commit("raise");
+        let base = g.run(&["rev-parse", "HEAD"]);
+        assert!(g.problems(&base).is_empty(), "{name}: the base itself");
+        g.edit("scripts/29-step.sh", then, now);
+        // No other line changed, and no trailer excuses it.
+        g.commit("lower the number\n\nCache-Recipe: same all (same output)");
+        let p = g.problems(&base);
+        assert_eq!(p.len(), 1, "{name}: {p:?}");
+        assert!(
+            p[0].contains("was 2") && p[0].contains("is 1 now"),
+            "{name}: {p:?}"
+        );
+        // Control: a raise passes.
+        g.edit("scripts/29-step.sh", now, "CACHE_RECIPE=3\n");
+        g.commit("raise");
+        assert!(g.problems(&base).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_command_on_the_line_of_the_number_counts() {
+    let g = Git::new("number-line");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit(
+        "scripts/29-step.sh",
+        "CACHE_RECIPE=1\n",
+        "CACHE_RECIPE=1; LC_ALL=C\n",
+    );
+    g.commit("set the locale");
+    assert_eq!(g.problems(&base).len(), 1);
+}

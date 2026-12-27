@@ -2644,8 +2644,8 @@ fn only_a_known_copy_of_a_chromosome_is_grch38() {
     for k in 0..3 {
         let mut p = panels();
         p.known_copies.get_mut("chrM").unwrap()[k] = id.clone();
-        assert_eq!(check(&bases, &p), Ok(()));
-        assert_eq!(check(&bases.to_lowercase(), &p), Ok(()));
+        assert!(check(&bases, &p).is_ok());
+        assert!(check(&bases.to_lowercase(), &p).is_ok());
         // One changed base is another sequence.
         let e = check(&bases.replacen('A', "G", 1), &p).unwrap_err();
         assert!(e.contains("not its bases"), "{e}");

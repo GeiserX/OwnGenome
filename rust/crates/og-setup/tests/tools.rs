@@ -1012,13 +1012,21 @@ fn every_shipped_locus_has_a_digest_of_the_pinned_panel() {
     assert_eq!(got, want);
 }
 
-/// The install itself: a tampered locus builds nothing and leaves nothing
-/// behind, the published one builds, and a saved copy or a finished database
-/// that no longer holds the published haplotypes is not reused.
-#[test]
-fn a_tampered_locityper_panel_builds_no_database() {
-    let d = scratch("locityper-tampered");
-    let sr = standin_root(&d, &d.join("fixture"));
+/// A checkout whose shipped loci are PANEL_LOCI with their digests, and an
+/// install folder with contigs long enough for them.
+struct Pinned {
+    root: PathBuf,
+    side: Side,
+    /// The checkout's table of digests.
+    pins: PathBuf,
+    /// What the server sends.
+    sent: PathBuf,
+    /// Step 53's folder.
+    dir: PathBuf,
+}
+
+fn pinned(d: &Path) -> Pinned {
+    let sr = standin_root(d, &d.join("fixture"));
     // This checkout's assets, with the made-up loci and their digests.
     fs::remove_file(sr.join("assets")).unwrap();
     fs::create_dir(sr.join("assets")).unwrap();
@@ -1036,16 +1044,123 @@ fn a_tampered_locityper_panel_builds_no_database() {
     )
     .unwrap();
     fs::write(&pins, panel_pins(&tbi)).unwrap();
-
-    let og = Side::new(&d, "og", false);
-    // Contigs long enough for the loci.
-    let fai = og.g.join("reference/GRCh38_no_alt_analysis_set.fasta.fai");
+    let side = Side::new(d, "og", false);
+    let fai = side
+        .g
+        .join("reference/GRCh38_no_alt_analysis_set.fasta.fai");
     fs::write(&fai, "chr1\t2000000\t6\t60\t61\nchr2\t2000000\t6\t60\t61\n").unwrap();
-    let sent = PathBuf::from(format!("{}.panel", og.engine.display()));
-    let dir = og.g.join(format!(
+    let sent = PathBuf::from(format!("{}.panel", side.engine.display()));
+    fs::write(&sent, PANEL).unwrap();
+    let dir = side.g.join(format!(
         "reference/locityper-{}",
         pin("LOCITYPER_PANEL_VERSION")
     ));
+    Pinned {
+        root: sr,
+        side,
+        pins,
+        sent,
+        dir,
+    }
+}
+
+/// A finished database whose panel is gone or empty shows nothing of the
+/// haplotypes it was built from: it is built again, not taken on DONE.
+#[test]
+fn a_locityper_database_without_its_panel_is_built_again() {
+    let d = scratch("locityper-no-panel");
+    let t = pinned(&d);
+    let run = |env: &[(&str, String)]| run_on(&t.root, "--locityper-data", &t.side, env);
+    let own = d.join("own.bed");
+    fs::write(&own, "chr1\t100\t200\tMINE\n").unwrap();
+    for env in [
+        vec![],
+        vec![("LOCITYPER_LOCI", own.to_string_lossy().into_owned())],
+    ] {
+        let (got, _) = run(&env);
+        assert_eq!(got.0, 0, "{got:?}");
+        let (got, c) = run(&env);
+        assert!(got.0 == 0 && no_container_ran(&c), "control: {got:?} {c:?}");
+        let panel = t.dir.join("panel.vcf.gz");
+        for what in ["missing", "empty"] {
+            fs::remove_file(&panel).unwrap();
+            if what == "empty" {
+                fs::write(&panel, "").unwrap();
+            }
+            let (got, c) = run(&env);
+            assert_eq!(got.0, 0, "{what}: {got:?}");
+            assert!(got.1.contains("is missing or empty"), "{what}: {}", got.1);
+            assert!(
+                c.iter().any(|x| x.contains("locityper target")),
+                "{what}: the old database was kept: {c:?}"
+            );
+            assert_eq!(fs::read_to_string(&panel).unwrap(), PANEL, "{what}");
+        }
+    }
+}
+
+/// A shipped locus needs its digest whichever list names it: LOCITYPER_LOCI
+/// set to the shipped rows, under another name or spelling, does not turn
+/// the check off.
+#[test]
+fn a_shipped_locus_in_a_list_of_ones_own_still_needs_its_digest() {
+    let d = scratch("locityper-shipped-by-env");
+    let t = pinned(&d);
+    let run = |loci: &str| {
+        let own = d.join("own.bed");
+        fs::write(&own, loci).unwrap();
+        let env = [("LOCITYPER_LOCI", own.to_string_lossy().into_owned())];
+        run_on(&t.root, "--locityper-data", &t.side, &env)
+    };
+    let digests = fs::read_to_string(&t.pins).unwrap();
+    // What the server sends around chr2's locus alone.
+    let chr2: String = PANEL
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with("chr1"))
+        .collect();
+    for (what, loci) in [
+        ("the shipped rows", PANEL_LOCI.join("\n") + "\n"),
+        ("another name", "chr2\t0\t50\tMINE\n".to_owned()),
+        ("leading zeros", "chr2\t00\t050\tMINE\n".to_owned()),
+        (
+            "beside one of the user's own",
+            "chr1\t100\t200\tOWN\nchr2\t0\t50\tC\n".to_owned(),
+        ),
+    ] {
+        let all = loci.contains("chr1\t1000000");
+        fs::write(&t.sent, if all { PANEL } else { &chr2 }).unwrap();
+        fs::write(&t.pins, "").unwrap();
+        let (got, c) = run(&loci);
+        assert_eq!(got.0, 1, "{what}: {got:?}");
+        assert!(got.1.contains("has no digest for "), "{what}: {}", got.1);
+        assert!(!c.iter().any(|x| x.contains("locityper target")), "{what}");
+        assert!(!t.dir.join("DONE").exists(), "{what}");
+        // Control: with the digests the same list builds, and other bases do not.
+        fs::write(&t.pins, &digests).unwrap();
+        let (got, _) = run(&loci);
+        assert_eq!(got.0, 0, "{what}: {got:?}");
+        fs::remove_file(t.dir.join("DONE")).unwrap();
+    }
+    fs::remove_dir_all(t.side.g.join("downloads")).unwrap();
+    fs::write(&t.sent, chr2.replacen("\tT\tC\t", "\tT\tG\t", 1)).unwrap();
+    let (got, _) = run("chr2\t00\t050\tMINE\n");
+    assert_eq!(got.0, 1, "{got:?}");
+    assert!(got.1.contains("MINE has sha256 "), "{}", got.1);
+}
+
+/// The install itself: a tampered locus builds nothing and leaves nothing
+/// behind, the published one builds, and a saved copy or a finished database
+/// that no longer holds the published haplotypes is not reused.
+#[test]
+fn a_tampered_locityper_panel_builds_no_database() {
+    let d = scratch("locityper-tampered");
+    let Pinned {
+        root: sr,
+        side: og,
+        pins,
+        sent,
+        dir,
+    } = pinned(&d);
     let tampered = PANEL.replacen("\tT\tC\t", "\tT\tG\t", 1);
     let read_again = |c: &[String]| c.iter().any(|x| x.contains("tabix -h"));
 
@@ -1130,7 +1245,7 @@ fn a_tampered_locityper_panel_builds_no_database() {
     assert!(got.1.contains("has no digest for A B C"), "{}", got.1);
     assert!(!dir.join("DONE").exists());
     let own = d.join("own.bed");
-    fs::write(&own, "chr1\t1000000\t1000100\tMINE\n").unwrap();
+    fs::write(&own, "chr1\t1000000\t1000101\tMINE\n").unwrap();
     let extra = [("LOCITYPER_LOCI", own.to_string_lossy().into_owned())];
     let (got, _) = run_on(&sr, "--locityper-data", &og, &extra);
     assert_eq!(got.0, 0, "{got:?}");

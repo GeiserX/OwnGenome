@@ -10,11 +10,13 @@
 //! and fails when any changed while the task ran. A failed task is never
 //! cached, so the next `-resume` runs it on the file as it is then.
 
-use crate::digest::{Memo, ctime_reliable, digest, is_sha256, stamp};
+use crate::digest::{Memo, ctime_reliable, digest, is_sha256, sha256_hex, stamp};
 use std::fs;
 use std::path::Path;
 
-/// The state file, in the task's work folder.
+/// The state file, in the task's work folder. Its first line holds the
+/// number of files and the SHA-256 of the lines after it, one per file, so a
+/// record that lost any of them is damaged, never shorter.
 pub const STATE: &str = ".og-verify";
 
 /// Why a check did not pass.
@@ -24,6 +26,12 @@ pub enum Failed {
     Usage(String),
     /// A staged file is not the one of the launch, or changed during the task.
     Changed(String),
+}
+
+/// The first line of the state file over `rows`.
+fn head(rows: &str) -> String {
+    let n = rows.lines().count();
+    format!("og-verify-1\t{n}\t{}", sha256_hex(rows.as_bytes()))
 }
 
 fn changed(path: &str, why: &str) -> Failed {
@@ -67,7 +75,7 @@ pub fn cli(args: &[String], state: &Path) -> Result<(), Failed> {
         }
         lines.push_str(&format!("{want}\t{before}\t{file}\n"));
     }
-    fs::write(state, lines)
+    fs::write(state, format!("{}\n{lines}", head(&lines)))
         .map_err(|e| Failed::Changed(format!("ERROR: cannot write {}: {e}", state.display())))
 }
 
@@ -78,13 +86,20 @@ fn unchanged(state: &Path) -> Result<(), Failed> {
             state.display()
         ))
     })?;
-    for line in text.lines() {
+    let damaged = || {
+        Failed::Changed(format!(
+            "ERROR: {} is damaged, so nothing shows that this task's inputs stayed the same.\n  Run the pipeline again with -resume: this task runs again.",
+            state.display()
+        ))
+    };
+    let rows = match text.split_once('\n') {
+        Some((first, rows)) if !rows.is_empty() && first == head(rows) => rows,
+        _ => return Err(damaged()),
+    };
+    for line in rows.lines() {
         let mut it = line.splitn(3, '\t');
         let (Some(want), Some(was), Some(file)) = (it.next(), it.next(), it.next()) else {
-            return Err(Failed::Changed(format!(
-                "ERROR: {} is damaged.",
-                state.display()
-            )));
+            return Err(damaged());
         };
         let p = Path::new(file);
         let now = stamp(p).map_err(|e| changed(file, &format!("cannot be read ({e})")))?;

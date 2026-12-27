@@ -7,8 +7,11 @@
 //! steps, with its id), the digest of every output and the key. It holds no
 //! path, sample name or genotype. The key is the SHA-256 of a canonical text
 //! of the format, step, recipe, settings and inputs, so it never depends on
-//! how JSON orders or spaces its fields.
+//! how JSON orders or spaces its fields. The `sum` covers the rest the same
+//! way (the lineage, the outputs, `self` and the legacy marks), so a receipt
+//! damaged or edited in any field is no receipt.
 
+use crate::action::ABSENT;
 use crate::digest::{FileDigest, is_sha256, sha256_hex};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -86,6 +89,17 @@ pub fn compute_key(
     sha256_hex(s.as_bytes())
 }
 
+/// Whether `lineage` holds each of `inputs` under its own role with the same
+/// id ([`ABSENT`] for an optional one that is absent), as every seal writes it.
+fn names_its_inputs(
+    lineage: &BTreeMap<String, String>,
+    inputs: &BTreeMap<String, Option<String>>,
+) -> bool {
+    inputs
+        .iter()
+        .all(|(k, id)| lineage.get(k).map(String::as_str) == Some(id.as_deref().unwrap_or(ABSENT)))
+}
+
 /// The recipe of a step: its `CACHE_RECIPE` number, its pinned images and,
 /// for a step whose output og computes, og's identity.
 pub fn recipe_hash(number: u64, images: &[String], og: Option<&str>) -> String {
@@ -112,6 +126,25 @@ impl Receipt {
     /// Whether the output is legacy: adopted, or made from a legacy input.
     pub fn is_legacy(&self) -> bool {
         self.adopted || self.legacy
+    }
+
+    /// The SHA-256 of the canonical text of the whole receipt: its key (which
+    /// covers the step, recipe, settings and inputs) and every other field.
+    fn sum(&self) -> String {
+        let mut s = format!("format\t{FORMAT}\nkey\t{}\n", self.key);
+        for (k, v) in &self.lineage {
+            s.push_str(&format!("lineage\t{}\t{}\n", esc(k), esc(v)));
+        }
+        for (k, d) in &self.outputs {
+            s.push_str(&format!("output\t{}\t{}\t{}\n", esc(k), d.sha256, d.size));
+        }
+        s.push_str(&format!(
+            "self\t{}\nadopted\t{}\nlegacy\t{}\n",
+            esc(&self.this),
+            self.adopted,
+            self.legacy
+        ));
+        sha256_hex(s.as_bytes())
     }
 
     pub fn to_json(&self) -> String {
@@ -167,6 +200,7 @@ impl Receipt {
             o.insert("legacy".into(), Value::Bool(true));
         }
         o.insert("key".into(), Value::String(self.key.clone()));
+        o.insert("sum".into(), Value::String(self.sum()));
         let mut text = serde_json::to_string_pretty(&Value::Object(o)).unwrap_or_default();
         text.push('\n');
         text
@@ -217,6 +251,11 @@ impl Receipt {
             None => None,
             Some(v) => Some(v.as_str()?.to_owned()),
         };
+        // A mark is absent or a boolean; anything else is damage, not "no".
+        let mark = |k: &str| match o.get(k) {
+            None => Some(false),
+            Some(v) => v.as_bool(),
+        };
         let r = Receipt {
             step: s("step")?,
             cache_recipe: o.get("cache_recipe")?.as_u64()?,
@@ -229,15 +268,21 @@ impl Receipt {
             outputs,
             key: s("key")?,
             this: s("self")?,
-            adopted: o.get("adopted").and_then(Value::as_bool).unwrap_or(false),
-            legacy: o.get("legacy").and_then(Value::as_bool).unwrap_or(false),
+            adopted: mark("adopted")?,
+            legacy: mark("legacy")?,
         };
-        // The key must be the key of what the receipt says, and the recipe
-        // the hash of its number, images and og; a receipt edited by hand is
-        // no receipt.
+        // The key must be the key of what the receipt says, the recipe the
+        // hash of its number, images and og, the sum that of the whole, and
+        // the lineage must name every input; a receipt edited by hand is no
+        // receipt.
         let key = compute_key(&r.step, &r.recipe, &r.params, &r.inputs);
         let recipe = recipe_hash(r.cache_recipe, &r.images, r.og.as_deref());
-        (r.key == key && r.recipe == recipe && r.outputs.contains_key(&r.this)).then_some(r)
+        (r.key == key
+            && r.recipe == recipe
+            && s("sum")? == r.sum()
+            && names_its_inputs(&r.lineage, &r.inputs)
+            && r.outputs.contains_key(&r.this))
+        .then_some(r)
     }
 
     /// The receipt beside `output`: None when there is none or it does not
@@ -285,7 +330,11 @@ mod tests {
             recipe,
             params,
             inputs,
-            lineage: BTreeMap::new(),
+            lineage: BTreeMap::from([
+                ("alignment".to_owned(), "sha256:ab".to_owned()),
+                ("pon".to_owned(), ABSENT.to_owned()),
+                ("reads".to_owned(), "sha256:cd".to_owned()),
+            ]),
             outputs,
             key,
             this: "vcf".into(),
@@ -308,6 +357,50 @@ mod tests {
             .replace("\"cache_recipe\": 1", "\"cache_recipe\": 2");
         assert_ne!(raised, r.to_json());
         assert_eq!(Receipt::parse(&raised), None);
+    }
+
+    #[test]
+    fn damage_in_any_field_is_no_receipt() {
+        let mut r = sample();
+        r.legacy = true;
+        let text = r.to_json();
+        assert_eq!(Receipt::parse(&text), Some(r.clone()));
+        let edit = |f: &dyn Fn(&mut Map<String, Value>)| {
+            let mut v: Value = serde_json::from_str(&text).unwrap();
+            f(v.as_object_mut().unwrap());
+            let t = v.to_string();
+            assert_ne!(v, serde_json::from_str::<Value>(&text).unwrap());
+            Receipt::parse(&t)
+        };
+        let set = |k: &'static str, v: Value| edit(&move |o| drop(o.insert(k.into(), v.clone())));
+        // A source gone from the lineage, or another id there.
+        for role in ["alignment", "pon", "reads"] {
+            assert_eq!(
+                edit(&|o| drop(o["lineage"].as_object_mut().unwrap().remove(role))),
+                None
+            );
+            assert_eq!(
+                edit(&|o| o["lineage"][role] = "sha256:ee".into()),
+                None,
+                "{role}"
+            );
+        }
+        // The marks: gone, turned off, or no boolean.
+        assert_eq!(edit(&|o| drop(o.remove("legacy"))), None);
+        for v in [false.into(), "true".into(), 1.into(), Value::Null] {
+            assert_eq!(set("legacy", v), None);
+        }
+        for v in [Value::from("yes"), Value::Null, true.into()] {
+            assert_eq!(set("adopted", v), None);
+        }
+        assert_eq!(edit(&|o| o["outputs"]["vcf"]["size"] = 2.into()), None);
+        assert_eq!(edit(&|o| drop(o.remove("sum"))), None);
+        // The lineage must name the inputs even when the sum fits it.
+        r.lineage.remove("alignment");
+        assert_eq!(Receipt::parse(&r.to_json()), None);
+        // Spacing and the order of the fields say nothing.
+        let compact = serde_json::from_str::<Value>(&text).unwrap().to_string();
+        assert!(Receipt::parse(&compact).is_some());
     }
 
     #[test]
