@@ -74,22 +74,28 @@ put_new() {
 # take its name after that look. So each one is looked at again once it is in
 # STAGE/old, where no other program puts files. Only a file is ever moved: a folder
 # in STAGE would be deleted with it. A file that no step wrote goes back with the rest.
+# A power cut loses what is not on the disk yet, so each thing is flushed before the
+# step that relies on it: the new files and STAGE/set before an older file moves, as
+# undo_set tells the new files by their bytes; and the names in DIR before the older
+# files can be deleted. Only these files are flushed, and each one once.
 put_set() {
   local stage=$1 dir=$2 n i s
   shift 2
-  local names=("$@")
+  local names=("$@") new=("${@/#/${stage}/}")
   : > "${stage}/set" || return 1
   for n in "$@"; do
     s=$(_digest sha256 "${stage}/${n}") && [ -n "$s" ] && printf '%s  %s\n' "$s" "$n" >> "${stage}/set" || return 1
   done
-  cat "${stage}/set" >> "${dir}/.og-written.sha256" && mkdir "${stage}/old" || return 1
+  cat "${stage}/set" >> "${dir}/.og-written.sha256" \
+    && flush "${new[@]}" "${stage}/set" "${dir}/.og-written.sha256" "$stage" "$dir" && mkdir "${stage}/old" || return 1
   for n in "$@"; do
     if [ ! -e "${dir}/${n}" ] && [ ! -L "${dir}/${n}" ]; then continue; fi
     take_name --new "${dir}/${n}" "${stage}/old/${n}" || return 1
     _recorded "${stage}/old/${n}" "$dir" || { echo "ERROR: ${dir}/${n} is not the file that was there a moment ago, and no step wrote it." >&2; return 1; }
   done
   for ((i = $# - 1; i >= 0; i--)); do take_name --new "${stage}/${names[i]}" "${dir}/${names[i]}" || return 1; done
-  mv "${stage}/old" "${stage}/replaced" || return 1   # from here on the new set counts
+  flush "$dir" "$stage" && mv "${stage}/old" "${stage}/replaced" || return 1
+  flush "$stage" || { mv "${stage}/replaced" "${stage}/old"; return 1; }   # from here on the new set counts
   for n in "$@"; do
     _forget_older "${dir}/${n}" || echo "WARNING: ${dir}/${n} is in place, but ${dir}/.og-written.sha256 still lists older files of that name too." >&2
   done
@@ -103,7 +109,8 @@ put_set() {
 # one is killed in between. What comes out of DIR goes to STAGE/back, never to
 # STAGE/NAME: a file there is always this step's own, also when a power cut
 # damaged it, so it never goes to DIR here and needs no look at its bytes.
-# The caller deletes STAGE only when this ends well.
+# The caller deletes STAGE only when this ends well, so the older files have their
+# names on the disk by then.
 undo_set() {
   local stage=$1 dir=$2 n s i bad="" names=() sums=()
   [ -d "${stage}/old" ] || return 0
@@ -141,7 +148,7 @@ undo_set() {
     n=${names[i]}
     [ ! -e "${stage}/old/${n}" ] || take_name --new "${stage}/old/${n}" "${dir}/${n}" || return 1
   done
-  rmdir "${stage}/old"
+  flush "$dir" && rmdir "${stage}/old"
 }
 # _is_new FILE SHA256: 0 when FILE is the new file of the set, 1 when it is not, 2 when the checksum tool failed.
 _is_new() {
