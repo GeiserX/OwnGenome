@@ -146,7 +146,7 @@ AnnotSV gives class 4 or 5 to some calls that are not a rare deletion: a "deleti
 | `Clinical_common_exact` | `yes` means a benign BED record of the same copy loss or gain type has exactly the same boundaries and an AF of at least 1%. `no` means the check found no such record. `unknown` means the check lacked evidence. |
 | `AnnotSV_class` | AnnotSV's own class (4 or 5). `ACMG_class` keeps it: the checks below never write over the class |
 | `Depth_support` | for a deletion or duplication, whether its read depth shows the change (below); `.` for other types |
-| `Rule`, `Rule_detail` | each check that fired (`no_depth_support`, `tandem_repeat`, `ig_tr_locus`, `mhc`, `gene_alias`) and why, in words |
+| `Rule`, `Rule_detail` | each check that fired (`duphold_small`, `no_depth_support`, `tandem_repeat`, `ig_tr_locus`, `mhc`, `gene_alias`) and why, in words |
 | `Review_status` | `set aside: <rules>` for a call the checks below set aside (for example `set aside: mhc`), empty otherwise |
 | `FORMAT`, `<sample>` | the last two columns, as AnnotSV's input has them: the caller's FORMAT keys and the sample's values, with `GT` and, when the caller phased the call, `PS`. The reports pair a deletion with a small variant of the same gene by that phase (in trans when both sit in one phase set on different copies), and a deletion with no called ALT in the sample (`0/0`, `./.`, `0/.` or no `GT`) pairs with nothing. An input without FORMAT, or a table with no class 4 or 5 SV, writes neither. A sample named like a column of this table stops the step with an error, since its `GT` and `PS` would be lost |
 

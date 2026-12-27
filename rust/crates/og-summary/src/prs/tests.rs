@@ -379,7 +379,7 @@ fn a_panel_run_names_the_chrx_rows_its_matches_did_not_keep() {
         chrx(&format!("{x}matched,sample\n"), "3"),
         "1 scored, 2 left out (not matched in the panel run)"
     );
-    // Without --panel the log is not read.
+    // Without --panel the log does not change the chrX count.
     let (_, _, _, rows) = go(&d, &["--results", &res, "--scores", &pgs]);
     assert_eq!(rows[1][8], "3 scored");
 }
@@ -1419,4 +1419,102 @@ fn continuous_ranks_require_valid_scores_and_reference_calls() {
     let row = &table(&inputs).unwrap().0[0];
     assert_eq!(row[6], "NA");
     assert_eq!(row[15..17], ["", ""]);
+}
+
+#[test]
+fn short_log_row_only_invalidates_its_own_weight_and_keeps_counting_chrx() {
+    let d = Dir::new("prs-short-match");
+    let pgs = two_scores(&d);
+    results(&d, "adj", true);
+    d.put(
+        "pgs/chrx_rows.tsv",
+        "pgs_id\tchrx_rows\tchrx\nPGS000001\t3\tscored\n",
+    );
+    d.put_gz(
+        "adj/sample/match/sample_log.csv.gz",
+        "row_nr,accession,chr_name,match_status,effect_weight\n\
+         0,PGS000001,X,matched\n1,PGS000001,X,matched,2\n\
+         2,PGS000001,1,matched,3\n3,PGS000001,X,unmatched,4\n\
+         0,PGS000002,1,unmatched,1\n1,PGS000002,1,unmatched,1\n\
+         2,PGS000002,1,unmatched,1\n3,PGS000002,1,unmatched,1\n4,PGS000002,1,unmatched,1\n",
+    );
+    let (code, _, err, rows) = go(
+        &d,
+        &[
+            "--results",
+            &d.path("adj"),
+            "--scores",
+            &pgs,
+            "--panel",
+            "p",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        rows[1][8],
+        "2 scored, 1 left out (not matched in the panel run)"
+    );
+    let w = rows[0]
+        .iter()
+        .position(|h| h == "Weight_Matched_Pct")
+        .unwrap();
+    assert_eq!(rows[1][w], "");
+    assert_eq!(rows[2][w], "0");
+}
+
+#[test]
+fn truncated_log_keeps_the_score_and_group_rank_without_weight() {
+    let d = Dir::new("prs-truncated-match");
+    let pgs = two_scores(&d);
+    results(&d, "adj", true);
+    let log = "adj/sample/match/sample_log.csv.gz";
+    d.put_gz(
+        log,
+        "row_nr,accession,chr_name,match_status,effect_weight\n\
+        0,PGS000001,1,matched,1\n1,PGS000001,1,matched,1\n\
+        2,PGS000001,1,matched,1\n3,PGS000001,1,unmatched,3\n",
+    );
+    let path = d.path(log);
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, &bytes[..bytes.len() - 5]).unwrap();
+    let (code, _, err, rows) = go(
+        &d,
+        &[
+            "--results",
+            &d.path("adj"),
+            "--scores",
+            &pgs,
+            "--panel",
+            "p",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(rows[1][2..8], ["1.25", "3", "4", "75.0", "94.4", "EUR"]);
+    assert!(!rows[0].iter().any(|h| h == "Weight_Matched_Pct"));
+
+    // Another score's complete log still contributes, even if read first.
+    d.put_gz(
+        "adj/sample/match/other_log.csv.gz",
+        "row_nr,accession,chr_name,match_status,effect_weight\n\
+         0,PGS000002,1,unmatched,1\n1,PGS000002,1,unmatched,1\n\
+         2,PGS000002,1,unmatched,1\n3,PGS000002,1,unmatched,1\n4,PGS000002,1,unmatched,1\n",
+    );
+    let (code, _, err, rows) = go(
+        &d,
+        &[
+            "--results",
+            &d.path("adj"),
+            "--scores",
+            &pgs,
+            "--panel",
+            "p",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let w = rows[0]
+        .iter()
+        .position(|h| h == "Weight_Matched_Pct")
+        .unwrap();
+    assert_eq!(rows[1][w], "");
+    assert_eq!(rows[2][w], "0");
 }
