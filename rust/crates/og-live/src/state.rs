@@ -439,10 +439,7 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             )
         }
         "carrier" => (
-            Some(first(sec::carrier::lines(
-                &d,
-                sec::cpsr::clinvar_hits(sm),
-            )?)?),
+            Some(first(sec::carrier::summary_lines(sm, &d)?)?),
             flag("carriers")
                 || flag("x_dominant_het")
                 || flag("hom_or_hemizygous")

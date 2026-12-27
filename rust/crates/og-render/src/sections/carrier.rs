@@ -43,9 +43,45 @@ fn field<'a>(row: &'a Value, key: &str) -> &'a str {
 /// Whether `row` is a heterozygous call in a gene the list marks X-linked
 /// dominant, by its inheritance or its dominant column.
 fn x_dominant_het(row: &Value) -> bool {
-    (field(row, "inheritance") == "XLD" || field(row, "dominant") == "XLD")
-        && field(row, "genotype") == "het"
+    (field(row, "inheritance") == "XLD" || field(row, "dominant") == "XLD") && is_het(row)
 }
+
+/// Whether the genotype of `row` is one changed copy beside an unchanged one,
+/// in the collector's word or in full, as an older row can have it.
+pub fn is_het(row: &Value) -> bool {
+    matches!(field(row, "genotype"), "het" | "heterozygous")
+}
+
+/// Whether `row` is a heterozygous call in an X-linked gene that is not on the
+/// list as dominant. The list has the genes both X and Y carry as `AR`, so a man
+/// has one copy of each of these.
+pub fn x_linked_het(row: &Value) -> bool {
+    matches!(field(row, "inheritance"), "XL" | "XLR") && is_het(row)
+}
+
+/// Whether `row` is a call in an X-linked gene whose genotype does not say how
+/// many copies are changed, such as `unknown` or none.
+pub fn x_linked_unread(row: &Value) -> bool {
+    matches!(field(row, "inheritance"), "XL" | "XLR" | "XLD")
+        && !is_het(row)
+        && !matches!(field(row, "genotype"), "hom" | "hemi" | "hemizygous")
+}
+
+/// The status of one changed copy of an X-linked gene in a woman, or when the
+/// sex is not known. The reports and the live page both say it in these words.
+pub const X_LINKED_CARRIER: &str = "X-linked carrier: a woman with one changed copy gives each son a 1 in \
+    2 chance of inheriting it, and a son who inherits it can be affected whatever the partner \
+    carries; some women with one changed copy have signs, ask a clinician";
+
+/// The same for a person declared male, in both too.
+pub const X_LINKED_HET_MALE: &str = "X-linked, with a changed and an unchanged copy read in a person \
+    declared male: this is not read as a carrier result. A man usually has one X chromosome, so it \
+    can be an extra X chromosome (such as 47,XXY), a change in only some cells (mosaicism) or a \
+    wrong call, ask a clinician";
+
+/// The status of a call of [`x_linked_unread`], whatever the sex, in both too.
+pub const X_LINKED_UNREAD: &str = "X-linked, and the call does not say how many copies are changed: \
+    this is not read as a carrier result, ask a clinician";
 
 /// The gene in which the one changed copy of `row` can matter by itself, and
 /// how: the row's own, by its mark or by the lists of
@@ -78,12 +114,15 @@ pub enum Group {
     Review,
 }
 
-pub fn group(row: &Value, hits: &[Value], pairs: &MultipleHits) -> Group {
+/// `male`: the person is declared male ([`super::annotsv::male`]).
+pub fn group(row: &Value, hits: &[Value], pairs: &MultipleHits, male: bool) -> Group {
     if x_dominant_het(row) {
         Group::XDominant
-    } else if unassessed_pair(row, hits, pairs)
+    } else if male && x_linked_het(row)
+        || x_linked_unread(row)
+        || unassessed_pair(row, hits, pairs)
         || open_assessment(row)
-        || field(row, "genotype") == "het"
+        || is_het(row)
             && (one_copy_gene(row, hits).is_some() || not_a_carrier_row(row, hits).is_some())
     {
         Group::Review
@@ -124,7 +163,7 @@ pub fn pair_genes<'a>(
 /// or a reason to confirm the call with each such row.
 pub fn unassessed_pair(row: &Value, hits: &[Value], pairs: &MultipleHits) -> bool {
     let gene = field(row, "gene");
-    field(row, "genotype") == "het"
+    is_het(row)
         && interpretation(row).is_none()
         && pairs.holds(gene, row)
         && (gene == "MUTYH"
@@ -140,7 +179,12 @@ struct Split<'a> {
     uncertain: Vec<D<'a>>,
 }
 
-fn split<'a>(c: &D<'a>, hits: &[Value], pairs: &MultipleHits) -> Result<Split<'a>, Malformed> {
+fn split<'a>(
+    c: &D<'a>,
+    hits: &[Value],
+    pairs: &MultipleHits,
+    male: bool,
+) -> Result<Split<'a>, Malformed> {
     let saved = |key: &str| c.opt(key)?.map_or(Ok(Vec::new()), |rows| rows.items());
     let mut out = Split {
         carriers: Vec::new(),
@@ -148,7 +192,7 @@ fn split<'a>(c: &D<'a>, hits: &[Value], pairs: &MultipleHits) -> Result<Split<'a
         uncertain: saved("uncertain")?,
     };
     for x in c.at("carriers")?.items()? {
-        match group(x.v, hits, pairs) {
+        match group(x.v, hits, pairs, male) {
             Group::Carrier => out.carriers.push(x),
             Group::XDominant => out.x_dominant.push(x),
             Group::Review => out.uncertain.push(x),
@@ -170,7 +214,7 @@ fn inheritance(x: &D<'_>) -> Result<String, Malformed> {
     Ok(out)
 }
 
-fn row(x: &D<'_>, hits: &[Value], pairs: &MultipleHits) -> Result<String, Malformed> {
+fn row(x: &D<'_>, hits: &[Value], pairs: &MultipleHits, male: bool) -> Result<String, Malformed> {
     Ok(format!(
         "{} ({}; {}): {} {}, ClinVar {}{}{}{}{}",
         x.s("gene")?,
@@ -182,7 +226,7 @@ fn row(x: &D<'_>, hits: &[Value], pairs: &MultipleHits) -> Result<String, Malfor
         marks(x)?,
         unchecked_mark(x)?,
         one_copy_note(x.v, hits, pairs),
-        x_linked(x)?
+        x_linked(x, male)?
     ))
 }
 
@@ -208,7 +252,7 @@ const UNPHASED_ALLELE: &str = "; put together from separate calls that are not p
 /// the change, or a hit of the allele speaks against it. Empty for every other
 /// row, and for a hit's reason the row gives itself ([`marks`]).
 fn one_copy_note(row: &Value, hits: &[Value], pairs: &MultipleHits) -> String {
-    if field(row, "genotype") != "het" || interpretation(row).is_some() {
+    if !is_het(row) || interpretation(row).is_some() {
         return String::new();
     }
     if unassessed_pair(row, hits, pairs) {
@@ -258,8 +302,16 @@ fn call_note(x: &D<'_>) -> Result<String, Malformed> {
 
 /// Why a row is held or is not a carrier finding, for the live page's table:
 /// the marks of its call and of its gene, `""` for none.
-pub fn held_note(x: &D<'_>, hits: &[Value], pairs: &MultipleHits) -> Result<String, Malformed> {
-    let note = call_note(x)? + &one_copy_note(x.v, hits, pairs);
+pub fn held_note(
+    x: &D<'_>,
+    hits: &[Value],
+    pairs: &MultipleHits,
+    male: bool,
+) -> Result<String, Malformed> {
+    let mut note = call_note(x)? + &one_copy_note(x.v, hits, pairs);
+    if x_linked_het(x.v) || x_linked_unread(x.v) {
+        note += &x_linked(x, male)?;
+    }
     Ok(note.trim_start_matches("; ").to_owned())
 }
 
@@ -296,7 +348,7 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
 /// says nothing of the mode for this allele (the couple screen's guard
 /// reads it the same way), so its row says the mode is not known. Empty for
 /// an autosomal row.
-fn x_linked(x: &D<'_>) -> Result<&'static str, Malformed> {
+fn x_linked(x: &D<'_>, male: bool) -> Result<String, Malformed> {
     let word = |key: &str| -> Result<String, Malformed> {
         Ok(match x.opt(key)? {
             Some(v) if !v.is_none() => v.text()?,
@@ -306,7 +358,7 @@ fn x_linked(x: &D<'_>) -> Result<&'static str, Malformed> {
     let inheritance = word("inheritance")?;
     let x_dominant = inheritance == "XLD";
     if !(x_dominant || matches!(inheritance.as_str(), "XL" | "XLR")) {
-        return Ok("");
+        return Ok(String::new());
     }
     let other_dominant = !x_dominant && word("dominant")? == "XLD";
     Ok(match word("genotype")?.as_str() {
@@ -317,30 +369,32 @@ fn x_linked(x: &D<'_>) -> Result<&'static str, Malformed> {
             "; X-linked dominant: one changed copy can cause the condition, so this is not \
              carrier status, ask a clinician"
         }
+        "het" | "heterozygous" if male => return Ok(format!("; {X_LINKED_HET_MALE}")),
         "het" | "heterozygous" if other_dominant => {
             "; X-linked: a woman with one changed copy gives each son a 1 in 2 chance of \
              inheriting it, and a son who inherits it can be affected whatever the partner \
              carries; another disorder of this gene is X-linked dominant, so whether one \
              changed copy can cause signs is not known for this change, ask a clinician"
         }
-        "het" | "heterozygous" => {
-            "; X-linked: a woman with one changed copy gives each son a 1 in 2 chance of \
-             inheriting it, and a son who inherits it can be affected whatever the partner \
-             carries; some women with one changed copy have signs, ask a clinician"
-        }
-        _ => "",
-    })
+        "het" | "heterozygous" => return Ok(format!("; {X_LINKED_CARRIER}")),
+        "hom" => "",
+        // A held row gives its own reason, on the live page too.
+        _ if !field(x.v, "call_evidence").is_empty() => "",
+        _ => return Ok(format!("; {X_LINKED_UNREAD}")),
+    }
+    .to_owned())
 }
 
-/// The list's lines, the same in both reports. `hits`: [`clinvar_hits`].
+/// The list's lines with no summary around them. `hits`: [`clinvar_hits`].
 pub fn lines(c: &D<'_>, hits: &[Value]) -> Result<Vec<String>, Malformed> {
-    carrier_lines(c, hits, [])
+    carrier_lines(c, hits, [], false)
 }
 
 fn carrier_lines<'a>(
     c: &D<'a>,
     hits: &'a [Value],
     cards: impl IntoIterator<Item = &'a Value>,
+    male: bool,
 ) -> Result<Vec<String>, Malformed> {
     if c.flag("unavailable")? {
         return Ok(vec![format!(
@@ -353,7 +407,7 @@ fn carrier_lines<'a>(
         carriers,
         x_dominant,
         uncertain,
-    } = split(c, hits, pairs)?;
+    } = split(c, hits, pairs, male)?;
     // Homozygous or hemizygous: no unchanged copy, so listed apart and never
     // counted as a carrier. A summary written before the list has none.
     let both = match c.opt("hom_or_hemizygous")? {
@@ -395,23 +449,25 @@ fn carrier_lines<'a>(
         for x in &both {
             // A row with no unchanged copy is a possible diagnosis, not carrier
             // status.
-            out.push(row(x, hits, pairs)? + "; possibly affected: confirm with clinical testing");
+            out.push(
+                row(x, hits, pairs, male)? + "; possibly affected: confirm with clinical testing",
+            );
         }
         if !carriers.is_empty() {
             out.push("Carrier findings:".to_owned());
             for x in &carriers {
-                out.push(row(x, hits, pairs)?);
+                out.push(row(x, hits, pairs, male)?);
             }
         }
         if !uncertain.is_empty() {
             out.push("Requiring confirmation:".to_owned());
             for x in &uncertain {
-                out.push(row(x, hits, pairs)?);
+                out.push(row(x, hits, pairs, male)?);
             }
         }
     } else {
         for x in carriers.iter().chain(&uncertain) {
-            out.push(row(x, hits, pairs)?);
+            out.push(row(x, hits, pairs, male)?);
         }
     }
     if !x_dominant.is_empty() {
@@ -421,7 +477,7 @@ fn carrier_lines<'a>(
             out.push("In an X-linked dominant gene:".to_owned());
         }
         for x in &x_dominant {
-            out.push(row(x, hits, pairs)?);
+            out.push(row(x, hits, pairs, male)?);
         }
         out.push(X_DOMINANT_NOTE.to_owned());
     }
@@ -441,9 +497,10 @@ fn carrier_lines<'a>(
     Ok(out)
 }
 
-fn summary_lines<'a>(s: &'a Summary, c: &D<'a>) -> Result<Vec<String>, Malformed> {
+/// The lines of a summary's list, the same in both reports.
+pub fn summary_lines<'a>(s: &'a Summary, c: &D<'a>) -> Result<Vec<String>, Malformed> {
     let acmg = super::acmg_sf::selected(s)?.map(|card| card.v);
-    carrier_lines(c, clinvar_hits(s), acmg)
+    carrier_lines(c, clinvar_hits(s), acmg, super::annotsv::male(s))
 }
 
 /// The text report's block.
