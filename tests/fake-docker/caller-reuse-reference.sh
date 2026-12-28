@@ -16,6 +16,8 @@
 export GENOME_DIR="${CASE_WORK}/genome" THREADS=4
 G=$GENOME_DIR
 seed_reference "$G"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${G}/reference/GRCh38_no_alt_analysis_set.fasta"
 REF="${G}/reference/GRCh38_no_alt_analysis_set"
 printf 'chr1\t248956422\t6\t60\t61\nchrX\t156040895\t253105752\t60\t61\nchrY\t57227415\t411747563\t60\t61\nchrM\t16569\t469928629\t60\t61\n' > "${REF}.fasta.fai"
 printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "${REF}.dict"

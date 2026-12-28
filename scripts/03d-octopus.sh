@@ -31,23 +31,25 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM OUT REF
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/vcf_octopus"
 
 echo "=== Octopus: ${SAMPLE} ==="
-echo "BAM: ${BAM}"
+echo "BAM: $(cache_path BAM)"
 case "$SEX" in
   male) ploidy_line male ;;
   female) echo "Ploidy: female, chrY not called (left out of the calling regions), chrM haploid, every other contig diploid" ;;
   *) echo "Ploidy: no sex given, chrX is called diploid and chrY haploid (Octopus' default, chrM haploid too). Pass male or female as the second argument." ;;
 esac
 
-OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+cache_at OUT "${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 
 # People delete the BAM to save disk space: a finished result then stays.
@@ -56,59 +58,53 @@ KEPT_WHY=""
 if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
   KEPT_WHY="This result was made with a method that this release has replaced: chrY was called as well. A female sample has no chrY, so calls there come from misplaced reads. Do not use them."
 fi
-if keep_without_bam 03d-octopus.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
-# Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
-
-# A finished VCF is reused only when it is complete (a whole BGZF file with a
-# VCF header), its index is there, and it was called the way this run would
-# call it: RUN_FILE, written last, holds INTERVALS, sex=male or sex=female
-# when a sex is given, the BAM's path, the reference and the image on its
-# first line, then the BAM's input_stamp (size, modification time and the
-# sha256 of its first and last MiB), then the same stamp of the reference
-# FASTA and its .fai. A file cut short by a killed run, a VCF without its
-# .tbi, a VCF of other INTERVALS and one called from another BAM or reference,
-# even under the same name, are called again. A female sample (no chrY) and
-# one of no sex (chrY haploid) are called differently, so neither reuses the
-# other's VCF.
+if BAM=$(cache_path BAM) keep_without_bam 03d-octopus.sh "$SEX" "$RUN_FILE" "$(cache_path OUT)" "$(cache_path OUT).tbi"; then exit 0; fi
+# A finished VCF is reused only when it was called the way this run would call
+# it, by content (scripts/lib/cache.sh): the same BAM, reference (with .fai),
+# images, INTERVALS and sex. A female sample (no chrY) and one of no sex (chrY
+# haploid) are called differently, so neither reuses the other's VCF.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+# The regions a male sample's chrX and chrY are cut at.
+if [ "$SEX" = male ]; then cache_at MALE_PAR "$PAR_BED"; else cache_at MALE_PAR ""; fi
 # The sex tag is set before RUN_DESC: macOS's bash 3.2 cannot parse a case
 # pattern without its opening parenthesis inside $(...).
 SEX_TAG=""
 case "$SEX" in
   male | female) SEX_TAG=" sex=${SEX}" ;;
 esac
-RUN_DESC="INTERVALS=${INTERVALS:-}${SEX_TAG} bam=${BAM} reference=${REF_FASTA} image=${OCTOPUS_IMAGE}"
+RUN_DESC="INTERVALS=${INTERVALS:-}${SEX_TAG} bam=$(cache_path BAM) reference=${REF_FASTA} image=${OCTOPUS_IMAGE}"
 # Recall bounded non-male runs made before both paths used the same coordinates.
 if [[ "$SEX" != male && "${INTERVALS:-}" == *:* ]]; then
   RUN_DESC+=" interval_coordinates=1-based-inclusive"
 fi
-BAM_STAMP=$(input_stamp "$BAM")
-REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}
-${REF_STAMP}"
-if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Octopus output already exists: ${OUT} (${RUN_DESC}, the same BAM and reference), skipping."
-  echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
+if cache_old BAM OUT old_caller "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then
+  record_kept 03d-octopus.sh OUT "$SEX"
   exit 0
 fi
-# A result OwnGenome 1.0 made has no stamp of the reference in its record.
-if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03d-octopus.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then exit 0; fi
+cache_step 03d call
+cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+  res/reference "$(cache_path REF)" 'res/reference#.fai' "$(cache_path REF).fai"
+[ "$SEX" != male ] || cache_need res/par "$PAR_BED"
+cache_image "$OCTOPUS_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "${INTERVALS:-}"
+cache_param sex "$SEX"
+if cache_current old_caller "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then
+  echo "Octopus output already exists: ${OUT} (${RUN_DESC}), skipping."
+  echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
+  record_kept 03d-octopus.sh OUT "$SEX"
+  exit 0
+fi
 if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
   echo "A result without a recorded sex has chrY calls. For a female sample this release leaves chrY out."
 fi
-if [ -e "$OUT" ]; then
-  echo "Calling again: ${OUT} is unfinished, has no index or was not called with ${RUN_DESC} on this BAM."
+if [ -e "$(cache_path OUT)" ]; then
+  echo "Calling again: $(cache_path OUT) is unfinished, has no index or was not called with ${RUN_DESC} on these files."
 fi
-
-mkdir -p "$OUTPUT_DIR"
-# The index of an older VCF must never sit beside the new one.
-rm -f "$RUN_FILE" "${OUT}.tbi"
+record_start
 
 # run_octopus OUT_C BED ARG...: call the BAM in germline mode and write OUT_C.
 # An empty BED uses Octopus' default regions. Otherwise write the BED's
@@ -126,8 +122,8 @@ run_octopus() {
   run_in -w "/genome/${SAMPLE}/vcf_octopus" --cpus "${THREADS}" --memory 16g \
     "${OCTOPUS_IMAGE}" \
     octopus \
-      -R "${REF_FASTA_C}" \
-      -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+      -R "$(cpath "$REF")" \
+      -I "$(cpath "$BAM")" \
       -o "$out" \
       --threads "${THREADS}" \
       "$@"
@@ -154,9 +150,10 @@ if [ "$SEX" = female ]; then
   fi
 fi
 
+# OUT is in this run's staging folder until cache_seal publishes it.
 echo "Running Octopus (this takes 2-4 hours for 30X WGS)..."
 if [ "$SEX" != male ]; then
-  run_octopus "/genome/${SAMPLE}/vcf_octopus/${SAMPLE}.vcf.gz" "$CALL_BED"
+  run_octopus "$(cpath "$OUT")" "$CALL_BED"
 else
   # Run haploid non-PAR regions with chrX=1 chrY=1. For the other regions,
   # set MT=1 chrM=1 so both X and Y PARs are diploid, as in step 03.
@@ -186,8 +183,7 @@ else
   else
     echo "  Joining the two runs (bcftools concat)..."
     run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-      bcftools concat -a -D -Oz -o "$(cpath "${OUT}.tmp")" "${PARTS[@]}"
-    mv -f "${OUT}.tmp" "$OUT"
+      bcftools concat -a -D -Oz -o "$(cpath "$OUT")" "${PARTS[@]}"
   fi
 fi
 if [ -n "$CALL_BED" ]; then
@@ -197,13 +193,14 @@ fi
 # Octopus indexes a .vcf.gz it writes; index it here when it did not.
 if have_output "$OUT" && [ ! -s "${OUT}.tbi" ]; then
   run_in --cpus 1 --memory 1g "$BCFTOOLS_IMAGE" \
-    bcftools index -f -t "/genome/${SAMPLE}/vcf_octopus/${SAMPLE}.vcf.gz"
+    bcftools index -f -t "$(cpath "$OUT")"
 fi
 if ! have_output "$OUT" "${OUT}.tbi"; then
-  echo "ERROR: Octopus finished without a complete ${OUT} and its .tbi." >&2
+  echo "ERROR: Octopus finished without a complete $(cache_path OUT) and its .tbi." >&2
   exit 1
 fi
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+cache_seal
+record_done
 
 echo "=== Octopus complete ==="
 echo "VCF: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"

@@ -11,6 +11,21 @@
 # input to its file, or empty when absent; an output into a staging folder
 # that cache_seal publishes from).
 step	run	kind	role	path
+03a	call	in	alignment	$BAM
+03a	call	res	reference	$REF
+03a	call	res-opt	par	$MALE_PAR
+03a	call	out	vcf	$OUT
+03a	call	out	vcf_index	${OUT}.tbi
+03b	call	in	alignment	$BAM
+03b	call	res	reference	$REF
+03b	call	res-opt	par	$MALE_PAR
+03b	call	out	vcf	$OUT
+03b	call	out	vcf_index	${OUT}.tbi
+03d	call	in	alignment	$BAM
+03d	call	res	reference	$REF
+03d	call	res-opt	par	$MALE_PAR
+03d	call	out	vcf	$OUT
+03d	call	out	vcf_index	${OUT}.tbi
 06	norm	res	clinvar	$CLINVAR
 06	norm	res	clinvar_index	${CLINVAR}.tbi
 06	norm	res	reference	$REF
@@ -27,3 +42,12 @@ step	run	kind	role	path
 06	screen	res-opt	conflicting_index	${CONFLICTING}.tbi
 06	screen	in	norm	$CLINVAR_NORM
 06	screen	in	norm_index	${CLINVAR_NORM}.tbi
+29	call	in	alignment	$BAM
+29	call	res	reference	$REF
+29	call	res-opt	intervals_bed	$INTERVALS_BED
+29	call	res-opt	germline_resource	$GNOMAD_VCF
+29	call	res-opt	panel_of_normals	$PON_VCF
+29	call	res-opt	common_sites	$COMMON_VCF
+29	call	out	vcf	$FINAL_OUTPUT
+29	call	out-opt	vcf_index	${FINAL_OUTPUT}.tbi
+29	call	out-opt	filter_stats	${FINAL_OUTPUT}.filteringStats.tsv

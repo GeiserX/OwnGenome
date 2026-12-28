@@ -38,65 +38,68 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM OUT REF
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/vcf_freebayes"
 INTERVALS=${INTERVALS:-""}
 
 echo "=== FreeBayes: ${SAMPLE} ==="
-echo "Input BAM: ${BAM}"
-echo "Reference: ${REF}"
+echo "Input BAM: $(cache_path BAM)"
+echo "Reference: ${REF_FASTA}"
 echo "Output: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 if [ -n "$INTERVALS" ]; then
   echo "Region: ${INTERVALS}"
 fi
 ploidy_line "$SEX"
 
-OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+cache_at OUT "${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 
 # People delete the BAM to save disk space: a finished result then stays.
-if keep_without_bam 03b-freebayes.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
-# Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
-
+if BAM=$(cache_path BAM) keep_without_bam 03b-freebayes.sh "$SEX" "$RUN_FILE" "$(cache_path OUT)" "$(cache_path OUT).tbi"; then exit 0; fi
 mkdir -p "$OUTPUT_DIR"
 
-# A finished VCF is reused only when it was called the way this run would
-# call it: RUN_FILE, written last, holds INTERVALS, SCATTER, sex=male for a
-# male sample, the BAM's path, the reference and the image on its first line, then the BAM's input_stamp
-# (size, modification time and the sha256 of its first and last MiB), so a
-# realigned or replaced BAM is called again even under the same name, size
-# and time, then the same stamp of the reference FASTA and its .fai, so a
-# reference replaced at the same path is called again too. A subset VCF never stands in for a whole-genome request, and
-# SCATTER=false after a scattered run calls again in one process. A female
-# sample and one of no sex are called the same way, so they share a record.
-RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${FREEBAYES_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}
-${REF_STAMP}"
-if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${OUT} (${RUN_DESC}, the same BAM and reference)"
-  echo "Skipping. Delete the file to re-run."
+# A finished VCF is reused only when it was called the way this run would call
+# it, by content (scripts/lib/cache.sh): the same BAM, reference (with .fai),
+# images, INTERVALS, SCATTER and sex (male, or not). A subset VCF never stands in for a whole-genome request, and
+# SCATTER=false after a scattered run calls again in one process. A female sample
+# and one of no sex are called the same way, so they share a result.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+# The regions a male sample's chrX and chrY are cut at.
+if [ "$SEX" = male ]; then cache_at MALE_PAR "$PAR_BED"; else cache_at MALE_PAR ""; fi
+RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=$(cache_path BAM) reference=${REF_FASTA} image=${FREEBAYES_IMAGE}"
+if cache_old BAM OUT old_caller all; then
+  record_kept 03b-freebayes.sh OUT "$SEX"
   exit 0
 fi
-# A result OwnGenome 1.0 made has no stamp of the reference in its record.
-if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03b-freebayes.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-if [ -e "$OUT" ]; then
-  echo "Calling again: ${OUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
+cache_step 03b call
+cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+  res/reference "$(cache_path REF)" 'res/reference#.fai' "$(cache_path REF).fai"
+[ "$SEX" != male ] || cache_need res/par "$PAR_BED"
+cache_image "$FREEBAYES_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "${INTERVALS:-}"
+cache_param scatter "${SCATTER:-true}"
+[ "$SEX" != male ] || cache_param ploidy male
+if cache_current old_caller all; then
+  echo "Output already exists: ${OUT} (${RUN_DESC})"
+  echo "Skipping. Delete the file to re-run."
+  record_kept 03b-freebayes.sh OUT "$SEX"
+  exit 0
 fi
-rm -f "$RUN_FILE"
+if [ -e "$(cache_path OUT)" ]; then
+  echo "Calling again: $(cache_path OUT) is unfinished or was not called with ${RUN_DESC} on these files."
+fi
+record_start
 
 # Step 1: Run FreeBayes over each unit (one thread each, unsorted VCF)
 UNITS_DIR="${OUTPUT_DIR}/scatter"
@@ -132,8 +135,8 @@ call_unit() {
   atomic_out "${bed%.bed}.vcf" run_in \
     --cpus 1 --memory "$mem" \
     "${FREEBAYES_IMAGE}" \
-    freebayes -f "${REF_FASTA_C}" --targets "$(cpath "$bed")" ${ploidy[@]+"${ploidy[@]}"} \
-      "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+    freebayes -f "$(cpath "$REF")" --targets "$(cpath "$bed")" ${ploidy[@]+"${ploidy[@]}"} \
+      "$(cpath "$BAM")"
 }
 run_parallel "$SCATTER_JOBS" call_unit "${UNITS[@]}"
 # The raw VCF: the first unit's header, then every unit's records.
@@ -146,34 +149,30 @@ rm -rf "$UNITS_DIR"
 
 # Step 2: Sort and compress in one bcftools call (no pipe whose first half can
 # fail unseen), with its temporary files in the output directory, then index.
-# The sorted VCF is written under a .tmp name and renamed when the sort
-# succeeded, so a sort that dies half way leaves no truncated ${SAMPLE}.vcf.gz.
+# OUT is in this run's staging folder until cache_seal publishes it, so a sort
+# that dies half way leaves no truncated ${SAMPLE}.vcf.gz.
 # The raw VCF is removed only after both succeeded.
 echo "Sorting and compressing VCF..."
-SORTED="$OUT"
 if ! run_in \
   --cpus 4 --memory 4g \
   "${BCFTOOLS_IMAGE}" \
-  bcftools sort -Oz -o "/genome/${SAMPLE}/vcf_freebayes/${SAMPLE}.vcf.gz.tmp" \
+  bcftools sort -Oz -o "$(cpath "$OUT")" \
     -T "/genome/${SAMPLE}/vcf_freebayes/sort-tmp" \
     "/genome/${SAMPLE}/vcf_freebayes/${SAMPLE}_raw.vcf"; then
-  rm -f "${SORTED}.tmp"
   echo "ERROR: bcftools sort failed; the raw VCF is kept: ${OUTPUT_DIR}/${SAMPLE}_raw.vcf" >&2
   exit 1
 fi
-# The index of an older VCF goes first: it must never sit beside the new one.
-rm -f "${SORTED}.tbi"
-mv -f "${SORTED}.tmp" "$SORTED"
 
 echo "Indexing VCF..."
 run_in \
   --cpus 1 --memory 1g \
   "${BCFTOOLS_IMAGE}" \
-  bcftools index -f -t "/genome/${SAMPLE}/vcf_freebayes/${SAMPLE}.vcf.gz"
+  bcftools index -f -t "$(cpath "$OUT")"
 
+cache_seal
+record_done
 # Clean up raw unsorted VCF
 rm -f "${OUTPUT_DIR}/${SAMPLE}_raw.vcf"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 
 echo "=== FreeBayes complete ==="
 echo "VCF: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"

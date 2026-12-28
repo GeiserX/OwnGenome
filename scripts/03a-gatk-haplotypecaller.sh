@@ -35,20 +35,22 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM OUT REF
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 INTERVALS=${INTERVALS:-""}
 
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/vcf_gatk"
 
 
 echo "=== GATK HaplotypeCaller: ${SAMPLE} ==="
-echo "Input BAM: ${BAM}"
-echo "Reference: ${REF}"
+echo "Input BAM: $(cache_path BAM)"
+echo "Reference: ${REF_FASTA}"
 echo "Threads: ${THREADS}"
 if [ -n "$INTERVALS" ]; then
   echo "Intervals: ${INTERVALS}"
@@ -56,47 +58,50 @@ fi
 ploidy_line "$SEX"
 echo "Output: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 
-OUT="${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
+cache_at OUT "${OUTPUT_DIR}/${SAMPLE}.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 
 # People delete the BAM to save disk space: a finished result then stays.
-if keep_without_bam 03a-gatk-haplotypecaller.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
-# Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$REF_DICT" "$PAR_BED"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
-
+if BAM=$(cache_path BAM) keep_without_bam 03a-gatk-haplotypecaller.sh "$SEX" "$RUN_FILE" "$(cache_path OUT)" "$(cache_path OUT).tbi"; then exit 0; fi
 mkdir -p "$OUTPUT_DIR"
 
-# A finished VCF is reused only when it was called the way this run would
-# call it: RUN_FILE, written last, holds INTERVALS, SCATTER, sex=male for a
-# male sample, the BAM's path, the reference and the image on its first line, then the BAM's input_stamp
-# (size, modification time and the sha256 of its first and last MiB), so a
-# realigned or replaced BAM is called again even under the same name, size
-# and time, then the same stamp of the reference FASTA and its .fai, so a
-# reference replaced at the same path is called again too. A subset VCF never stands in for a whole-genome request, and
-# SCATTER=false after a scattered run calls again in one process. A female
-# sample and one of no sex are called the same way, so they share a record.
-RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}
-${REF_STAMP}"
-if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${OUT} (${RUN_DESC}, the same BAM and reference)"
-  echo "Skipping. Delete the file to re-run."
+# A finished VCF is reused only when it was called the way this run would call
+# it, by content (scripts/lib/cache.sh): the same BAM, reference (with .fai and
+# .dict), images, INTERVALS, SCATTER and sex (male, or not). A subset VCF never
+# stands in for a whole-genome request, and SCATTER=false after a scattered run
+# calls again in one process. A female sample and one of no sex are called the
+# same way, so they share a result.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+# The regions a male sample's chrX and chrY are cut at.
+if [ "$SEX" = male ]; then cache_at MALE_PAR "$PAR_BED"; else cache_at MALE_PAR ""; fi
+RUN_DESC="INTERVALS=${INTERVALS} scatter=${SCATTER:-true}$([ "$SEX" != male ] || echo ' sex=male') bam=$(cache_path BAM) reference=${REF_FASTA} image=${GATK_IMAGE}"
+if cache_old BAM OUT old_caller all; then
+  record_kept 03a-gatk-haplotypecaller.sh OUT "$SEX"
   exit 0
 fi
-# A result OwnGenome 1.0 made has no stamp of the reference in its record.
-if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03a-gatk-haplotypecaller.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-if [ -e "$OUT" ]; then
-  echo "Calling again: ${OUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
+cache_step 03a call
+cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+  res/reference "$(cache_path REF)" 'res/reference#.fai' "$(cache_path REF).fai" \
+  'res/reference#~.dict' "$REF_DICT"
+[ "$SEX" != male ] || cache_need res/par "$PAR_BED"
+cache_image "$GATK_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "${INTERVALS:-}"
+cache_param scatter "${SCATTER:-true}"
+[ "$SEX" != male ] || cache_param ploidy male
+if cache_current old_caller all; then
+  echo "Output already exists: ${OUT} (${RUN_DESC})"
+  echo "Skipping. Delete the file to re-run."
+  record_kept 03a-gatk-haplotypecaller.sh OUT "$SEX"
+  exit 0
 fi
-rm -f "$RUN_FILE"
+if [ -e "$(cache_path OUT)" ]; then
+  echo "Calling again: $(cache_path OUT) is unfinished or was not called with ${RUN_DESC} on these files."
+fi
+record_start
 
 UNITS_DIR="${OUTPUT_DIR}/scatter"
 mapfile -t UNITS < <(scatter_beds "$UNITS_DIR" "$INTERVALS")
@@ -128,8 +133,8 @@ call_unit() {
   run_in --cpus "$cpus" --memory "$mem" -e JAVA_TOOL_OPTIONS="$xmx" \
     "$GATK_IMAGE" \
     gatk HaplotypeCaller \
-      -R "${REF_FASTA_C}" \
-      -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+      -R "$(cpath "$REF")" \
+      -I "$(cpath "$BAM")" \
       -L "$(cpath "$bed")" \
       -O "$(cpath "${bed%.bed}.vcf.gz")" \
       --native-pair-hmm-threads "$cpus" \
@@ -142,22 +147,22 @@ echo "=== [1/3] Running GATK HaplotypeCaller: ${#UNITS[@]} unit(s), ${SCATTER_JO
 run_parallel "$SCATTER_JOBS" call_unit "${UNITS[@]}"
 PARTS=()
 for u in "${UNITS[@]}"; do PARTS+=("$(cpath "${u%.bed}.vcf.gz")"); done
-rm -f "${OUT}.tbi"
+# OUT is in this run's staging folder until cache_seal publishes it.
 if [ "${#PARTS[@]}" -eq 1 ]; then
   mv -f "${UNITS[0]%.bed}.vcf.gz" "$OUT"
 else
   echo "  Joining ${#PARTS[@]} units (bcftools concat)..."
   run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    bcftools concat -a -D -Oz -o "$(cpath "${OUT}.tmp")" "${PARTS[@]}"
-  mv -f "${OUT}.tmp" "$OUT"
+    bcftools concat -a -D -Oz -o "$(cpath "$OUT")" "${PARTS[@]}"
 fi
 rm -rf "$UNITS_DIR"
 
 echo "=== [2/3] Indexing VCF with bcftools ==="
 run_in --cpus 2 --memory 2g \
   "$BCFTOOLS_IMAGE" \
-  bcftools index -ft "/genome/${SAMPLE}/vcf_gatk/${SAMPLE}.vcf.gz"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+  bcftools index -ft "$(cpath "$OUT")"
+cache_seal
+record_done
 
 echo "=== [3/3] Variant statistics ==="
 echo "VCF: ${OUTPUT_DIR}/${SAMPLE}.vcf.gz"

@@ -60,7 +60,7 @@ case "$args" in
   *" bcftools concat "* | *" bcftools sort "*)
     # The first input's header, as bcftools does.
     read -r -a a <<< "$args"
-    case "$args" in *" sort "*) in="${a[${#a[@]}-1]}" ;; *) for in in "${a[@]}"; do case "$in" in *.vcf.gz) break ;; esac; done ;; esac
+    case "$args" in *" sort "*) in="${a[${#a[@]}-1]}" ;; *) for in in "${a[@]}"; do case "$in" in "$(opt -o)") ;; *.vcf.gz) break ;; esac; done ;; esac
     gzip -cdf "$(host_path "$in")" | bgzf "$(host_path "$(opt -o)")"; exit 0 ;;
   *" bcftools index "*) printf 'TBI\001' > "$(host_path "${*: -1}").tbi"; exit 0 ;;
   *" bcftools stats "*) printf 'SN\t0\tnumber of records:\t1\n'; exit 0 ;;

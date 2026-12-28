@@ -98,7 +98,7 @@ released_asset par_grch38.bed "${OLD}/assets/par_grch38.bed" || fail "assets/rel
 OTHER="${CASE_WORK}/checkout"
 mkdir -p "$OTHER"
 cp -R "${REPO_ROOT}/scripts" "${REPO_ROOT}/versions.env" "$OTHER/"
-cp -R "${REPO_ROOT}/assets" "$OTHER/"
+cp -R "${REPO_ROOT}/assets" "${REPO_ROOT}/bin" "$OTHER/"
 printf 'chrX\t10000\t2781478\n' > "${OTHER}/assets/par_grch38.bed"
 restore
 : > "$FAKE_DOCKER_LOG"

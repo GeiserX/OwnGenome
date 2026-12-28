@@ -40,7 +40,9 @@ path_of() {
     set +u
     # shellcheck disable=SC2034  # read by the lines of the step
     SAMPLE=sample1 GENOME_DIR=$G ALIGN_DIR=aligned
-    eval "$(grep -E '^[A-Z_0-9]+="\$\{(GENOME_DIR|SAMPLE_DIR|OUTPUT_DIR|OUTDIR|QC_DIR|KIR_DIR|S|SAMPLE)\}' "${SCRIPTS}/$1")"
+    # shellcheck disable=SC2329  # the lines of the step call it
+    cache_at() { printf -v "$1" '%s' "$2"; }  # a step with receipts names its files with it
+    eval "$(grep -E '^([A-Z_0-9]+=|cache_at [A-Z_0-9]+ )"\$\{(GENOME_DIR|SAMPLE_DIR|OUTPUT_DIR|OUTDIR|QC_DIR|KIR_DIR|S|SAMPLE)\}' "${SCRIPTS}/$1")"
     eval "printf '%s' \"$2\""
   )
 }

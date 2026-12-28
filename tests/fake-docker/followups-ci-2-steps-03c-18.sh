@@ -172,10 +172,10 @@ replace_bam placeholdeR
 INTERVALS=chr22 run_expect 0 octopus-new-bam "${SCRIPTS}/03d-octopus.sh" sample1
 [ "$(octopus_runs)" -eq 1 ] || fail "step 03d reused a VCF called from a BAM replaced under the same size and time"
 # An index Octopus did not write is made with bcftools.
-rm -f "${OD}/sample1.run"
+rm -f "${OD}/sample1.run" "${OD}/sample1.vcf.gz.ogkey"
 : > "$FAKE_DOCKER_LOG"
 FAKE_OCTOPUS_NO_TBI=1 run_expect 0 octopus-indexes "${SCRIPTS}/03d-octopus.sh" sample1
-docker_log_has '^run image=[^ ]*bcftools.* bcftools index -f -t /genome/sample1/vcf_octopus/sample1\.vcf\.gz' "step 03d did not index a VCF Octopus left unindexed"
+docker_log_has '^run image=[^ ]*bcftools.* bcftools index -f -t /genome/sample1/vcf_octopus/[^/]*/sample1\.vcf\.gz' "step 03d did not index a VCF Octopus left unindexed"
 test -s "${OD}/sample1.vcf.gz.tbi" || fail "step 03d ended without the index"
 # A run that writes no VCF fails, and leaves no record.
 rm -rf "$OD"
