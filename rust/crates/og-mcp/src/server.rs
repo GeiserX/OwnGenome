@@ -104,7 +104,8 @@ fn error(e: &ToolError) -> (CallToolResult, &'static str) {
     )
 }
 
-fn size(r: &CallToolResult) -> usize {
+/// The size of a tool result as it is sent.
+pub(crate) fn size(r: &CallToolResult) -> usize {
     serde_json::to_string(r).map_or(0, |s| s.len())
 }
 
