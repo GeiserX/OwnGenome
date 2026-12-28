@@ -117,6 +117,11 @@ _kept_remake() {
   elif [ -n "$1" ]; then printf 'rm -f %q && ' "$1"; fi
   # Only the comparison of the callers reads a caller's result.
   case "$2" in 03[a-d]-*) ! _kept_pairwise || compare=true ;; esac
+  # Steps 23 and 31 read the scores of 30.
+  if [[ "$2" == 30-* ]]; then
+    [ ! -d "${dir}/clinical" ] || after+=(23-clinical-filter.sh)
+    [ ! -d "${dir}/slivar" ] || after+=(31-slivar.sh)
+  fi
   # Steps 36, 07 and 27 read the types of 08 and 21. Step 08 removes the
   # result of a switch that is off, so what is there is switched on.
   case "$2" in
@@ -248,11 +253,12 @@ old_caller() {
 }
 
 # kept_note STEP VCF RUN_FILE SEX: the note for a result that stays although
-# nobody can say what it was made from.
+# nobody can say what it was made from. KEPT_FITS says what fits when the step kept
+# no record.
 kept_note() {
   local step=$1 vcf=$2 run=$3 sex=$4 truth=""
   if ! grep -qxF "$KEPT_MARK" "$run" 2> /dev/null; then
-    echo "NOTE: kept, inputs unknown: step ${step%%-*} did not run. ${vcf} was made before OwnGenome recorded the content of every file it read. The record of its run fits this run. To make this step and what reads it again (${KEPT_TIME:-it can take hours}): $(_kept_remake "$run" "$step" "$sex")"
+    echo "NOTE: kept, inputs unknown: step ${step%%-*} did not run. ${KEPT_FITS:-${vcf} was made before OwnGenome recorded the content of every file it read. The record of its run fits this run.} To make this step and what reads it again (${KEPT_TIME:-it can take hours}): $(_kept_remake "$run" "$step" "$sex")"
     return 0
   fi
   if [ -f "${GENOME_DIR}/${SAMPLE}/benchmark/comparison.tsv" ] && ! _kept_pairwise; then

@@ -118,6 +118,7 @@ for c in "${cases[@]}"; do
     PATH="${FAKE_BIN}:/usr/local/bin:/usr/bin:/bin" \
     LANG=C.UTF-8 TERM=dumb TMPDIR="${work}" \
     REPO_ROOT="$ROOT" CASE_WORK="$work" FAKE_DOCKER_LOG="${work}/docker.log" \
+    ON_GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
     "${timeout_cmd[@]}" bash "$c" > "${work}/case.out" 2>&1 || rc=$?
 
   # docker.log.jvm keeps the JVM_HEAP lines of a log the case emptied.

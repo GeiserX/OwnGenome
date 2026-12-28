@@ -175,8 +175,8 @@ if cache_current old_run; then
 fi
 [ "$CALLS" = new ] || echo "Manta's calls fit these inputs: ${RAW}; converting the inversions only."
 # What is there under the name of the converted file can be the pipeline's, so it
-# is kept, unless its receipt shows that this step wrote these bytes (of other calls
-# or with another og).
+# is kept, unless its receipt shows that a step of OwnGenome wrote these bytes (from
+# other calls or with another og).
 WROTE=$(cache_path DIPLOID)
 OLD=("$WROTE")
 [ ! -e "${WROTE}.tbi" ] || OLD+=("${WROTE}.tbi")

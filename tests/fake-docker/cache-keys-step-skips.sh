@@ -90,9 +90,7 @@ printf '#!/usr/bin/env bash\n[ "$1" != cache ] || echo "$2" >> "%s"\nexec "%s" "
 chmod +x "${CASE_WORK}/og-listed"
 export OG="${CASE_WORK}/og-listed"
 # Where og keeps digests from run to run (not in a container), both kinds of disk are tested here.
-DISKS=(off)
-if "$OG" cache memo "${REF}.fasta"; then DISKS+=(on); fi
-echo "Digests kept from run to run: ${DISKS[*]}"
+memo_disks "${REF}.fasta"
 
 ran() { grep -qE -- "$1" "$FAKE_DOCKER_LOG"; }
 # step NAME: run the step of this round, as the disk of this round.

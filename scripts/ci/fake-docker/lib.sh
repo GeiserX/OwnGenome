@@ -7,6 +7,7 @@
 #   CASE_WORK        an empty temp directory owned by this case
 #   FAKE_DOCKER_LOG  the log the fake docker, wget and curl append to
 #   PATH             scripts/ci/fake-docker first, then the system paths
+#   ON_GITHUB_ACTIONS  true in a GitHub Actions job, else empty (memo_disks)
 # A case passes when it exits 0. The runner also fails it when the docker log
 # shows an empty image name, a missing image or an unknown docker option.
 set -euo pipefail
@@ -106,6 +107,20 @@ seed_clinvar() {
     printf 'placeholder\n' > "$1/clinvar/${f}.vcf.gz"
     printf 'placeholder\n' > "$1/clinvar/${f}.vcf.gz.tbi"
   done
+}
+
+# memo_disks FILE: set DISKS to the kinds of disk a case tests: off, where og keeps
+# no digest from run to run, and on, when it keeps the one of FILE. In a container og
+# never does, so there only the first half runs. On GitHub Actions that fails the
+# case: nothing else in CI would say that the receipts were not tested.
+memo_disks() {
+  # shellcheck disable=SC2034  # read by the case files
+  DISKS=(off)
+  if "${OG:-${REPO_ROOT}/bin/og}" cache memo "$1"; then DISKS+=(on); fi
+  echo "Digests kept from run to run: ${DISKS[*]}"
+  if [ "${ON_GITHUB_ACTIONS?run cases through scripts/ci/run-fake-docker-suite.sh}" = true ] && [ "${#DISKS[@]}" -eq 1 ]; then
+    fail "og keeps no digests from run to run here (a container, or the disk of ${1}), so the receipt path was not tested"
+  fi
 }
 
 # seed_sample GENOME_DIR SAMPLE: placeholder sorted BAM and VCF with indexes,
