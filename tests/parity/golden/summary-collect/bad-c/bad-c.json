@@ -31,7 +31,7 @@
    "state": "unreadable",
    "source": null,
    "file_date": null,
-   "note": "S_callability.bed.gz has no row for OR4F5: it was written from another assets/callability_genes.tsv; run step 16b again",
+   "note": "S_callability.bed.gz has no row for OR4F5: it was written from another assets/callability_genes.tsv; delete it and run step 16b again, without CALLABILITY_GENES if you set it",
    "data": {}
   },
   "sex_check": {
