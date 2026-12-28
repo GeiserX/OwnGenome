@@ -1,0 +1,1 @@
+- Step 04a now runs TIDDIT 3.10.0, up from 3.9.7. On our small test data, both versions called the same structural variants, with and without local assembly. The new version stops with an error when the sample name in the BAM, or the name of a contig it calls, contains a `/`.
