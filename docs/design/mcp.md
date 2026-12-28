@@ -145,6 +145,7 @@ Input:
     "sample": { "type": "string" },
     "level":  { "enum": ["act", "medicine", "review", "carrier", "trust"] },
     "gene":   { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9-]{0,19}$" },
+    "rsid":   { "type": "string", "pattern": "^rs[0-9]{1,12}$" },
     "limit":  { "type": "integer", "minimum": 1, "maximum": 50 },
     "offset": { "type": "integer", "minimum": 0 },
     "expected_generated_utc": { "type": "string" }
@@ -194,6 +195,7 @@ Output:
 - `assessment.status` considers run-specific gaps, partial scope, failed, stale or unreadable sections and the requested gene. The five fixed pipeline limitations stay visible even when the run is `assessed`.
 - `assessment.scope` and `report.scope` describe `autosomes`, `chrx`, `partial`, `unknown` and an `intervals` flag. Interval coordinates and filenames stay local.
 - `assessment.gene_status` checks only the settings before examining gene evidence. It returns `closed` for every gene unless both `act` and `sensitive` are open and secondary findings are `shown`. A hidden multi-gene finding must never change the callability response for a neighbouring gene. For a permitted gene the server checks the saved scope and step 16b evidence. A gene outside the measurement catalogue cannot be certified from the genome mean alone. `assessment.unread_exon` (`exon`, `callable_share`) is looked up only after that check, for a permitted gene that was `not_read`. It holds an exon name the server has checked, never other text of the summary.
+- `rsid` asks for `assessment.why` only. It does not filter the findings.
 - `assessment.why` answers why the report has no finding for the requested gene or rsID. It follows the same rule: while any result is closed it is one constant text, chosen before the report is read.
 
 ### 4.3 Later tools

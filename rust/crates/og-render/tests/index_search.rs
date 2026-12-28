@@ -966,3 +966,46 @@ fn filtered_index_checks_all_vcf_and_tsv_gene_annotations() {
         assert!(filtered.contains(kept), "{kept}");
     }
 }
+
+/// The index can hold an answer for a gene whose name starts another's (F2
+/// and F2R). It must not vanish when the other gene has a result, in the
+/// Rust rule or in search.js.
+#[test]
+fn a_gene_keeps_its_own_answer_beside_longer_names() {
+    let text = r#"{"terms":{"F2R":[{"section":"clinvar","count":1,"mentions":[]}]},
+        "why":{"answers":[["any other gene"],["F2 was not read"]],"gene":0,"rsid":0,"genes":{"F2":1},"rsids":{}}}"#;
+    let idx = loads(text).unwrap();
+    let a = query(&idx, "f2");
+    assert_eq!(a.suggestions, ["F2R"]);
+    assert_eq!(a.why, ["F2 was not read"]);
+    assert!(
+        query_lines(&a).contains(&"  F2 was not read".to_owned()),
+        "{:?}",
+        query_lines(&a)
+    );
+    // Controls: the start of a name has none, and a gene alone has the common one.
+    assert!(query(&idx, "F").why.is_empty());
+    assert_eq!(query(&idx, "TP53").why, ["any other gene"]);
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "node is not on the PATH, and CI needs it for this check"
+        );
+        return;
+    }
+    let js = repo().join("assets/live/plugins/search.js");
+    let out = Command::new("node")
+        .args([
+            "-e",
+            "const m=require(process.argv[1]).match,i=JSON.parse(process.argv[2]);\
+             console.log(JSON.stringify(['f2','F','TP53'].map(q=>m(i,q).why)))",
+            &js.display().to_string(),
+            text,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"[["F2 was not read"],[],["any other gene"]]"#
+    );
+}

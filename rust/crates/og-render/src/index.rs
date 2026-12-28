@@ -709,7 +709,7 @@ fn why_block(summary: &Value) -> Value {
 
 /// The answer the index holds for a gene or an rsID; none for a name the
 /// reports have a finding for, and for an index of an older version.
-fn why_of(index: &Value, kind: Kind, term: &str) -> Vec<String> {
+fn why_of(index: &Value, kind: Kind, term: &str, named_only: bool) -> Vec<String> {
     let at = |v: &Value, key: &str| match v {
         Value::Object(o) => o.get(key).cloned(),
         _ => None,
@@ -724,7 +724,7 @@ fn why_of(index: &Value, kind: Kind, term: &str) -> Vec<String> {
     };
     let place = at(&why, names)
         .and_then(|names| at(&names, term))
-        .or_else(|| at(&why, other));
+        .or_else(|| at(&why, other).filter(|_| !named_only));
     let (Some(Value::Int(n)), Some(Value::Array(answers))) = (place, at(&why, "answers")) else {
         return Vec::new();
     };
@@ -773,7 +773,8 @@ pub struct Answer {
     /// order.
     pub suggestions: Vec<String>,
     /// Why the reports have no finding for the term. Empty when they have
-    /// one, and for the start of other terms' names (BRC).
+    /// one, and for the start of other terms' names (BRC) that the index has
+    /// no answer of its own for.
     pub why: Vec<String>,
     /// For a position or a query that is none of these: what to do instead.
     pub hint: Option<String>,
@@ -827,11 +828,10 @@ pub fn query(index: &Value, q: &str) -> Answer {
             .cloned()
             .collect();
     }
-    let why = if items.is_empty() && !suggestions.is_empty() {
-        Vec::new()
-    } else {
-        why_of(index, kind, &term)
-    };
+    // The start of other terms' names is not a gene, unless the index has an
+    // answer for that very name (F2 beside F2R).
+    let start_only = items.is_empty() && !suggestions.is_empty();
+    let why = why_of(index, kind, &term, start_only);
     Answer {
         kind,
         term: Some(term),
