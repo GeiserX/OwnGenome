@@ -49,6 +49,9 @@ if [ -n "$mapq" ]; then
 else
   printf 'chrom\tlength\tbases\tmean\tmin\tmax\ntotal\t10\t300\t30\t0\t60\n# from %s by %s\n' "$bam" "$by" \
     > "${prefix}.mosdepth.summary.txt"
+  for f in mosdepth.global.dist.txt mosdepth.region.dist.txt regions.bed.gz regions.bed.gz.csi thresholds.bed.gz thresholds.bed.gz.csi; do
+    echo "of ${bam}" > "${prefix}.${f}"
+  done
 fi
 HOOK
 chmod +x "${CASE_WORK}/hook-16b"
@@ -108,6 +111,8 @@ output_lacks capture 'skipping'
 grep -Eq 'by /genome/sample1/mosdepth/sample1\.capture_merged\.[^[:space:]]+$' "$SUMMARY" || fail "the summary is not the merged capture BED's"
 
 # --- capture coverage recorded before the regions were merged: measured again --------
+# That release wrote no receipts.
+no_receipts() { find "$OUT" -name '*.ogkey' -delete; }
 capture() {
   ALIGN_DIR=aligned_bwamem2 CALLABILITY_GENES=$TABLE CAPTURE_BED="${GENOME_DIR}/captures/panel.bed" step16b "$1"
 }
@@ -115,12 +120,14 @@ capture capture-again
 [ "$(passes)" = "0 0" ] || fail "an unchanged capture rerun made passes '$(passes)', want '0 0'"
 grep -q ' by=merged:' "${OUT}/sample1.mosdepth.run" || fail "the run record does not mark the merged capture regions"
 sed -i.bak '1s/ by=merged:/ by=/' "${OUT}/sample1.mosdepth.run" && rm -f "${OUT}/sample1.mosdepth.run.bak"
+no_receipts
 capture premerge
 output_lacks premerge 'skipping'
 [ "$(passes)" = "1 1" ] || fail "coverage recorded before the capture regions were merged was reused: passes '$(passes)', want '1 1'"
 
 # --- a folder from before the records: measured again once ----------------------------
 rm -f "${OUT}/sample1.mosdepth.run" "${OUT}/sample1_callability.run"
+no_receipts
 step16b old-folder
 output_lacks old-folder 'skipping'
 [ "$(passes)" = "1 1" ] || fail "a folder without its record made passes '$(passes)', want '1 1'"

@@ -10,6 +10,7 @@
 //!   alignment is unchanged; after it changed, exit 2 names the file and the
 //!   step to run again, and no digest.
 //! - `--og` keys on og's identity; `digest` and `id` print what they say;
+//!   `sealed` accepts only a file with a whole receipt of its bytes;
 //!   a bad call exits 2 with the usage.
 
 use std::fs;
@@ -1209,6 +1210,44 @@ fn a_skip_by_the_mark_exits_4_and_names_the_input() {
 
 /// `og cache memo` says whether og keeps the digest of a file from run to run.
 /// It records nothing.
+#[test]
+fn sealed_wants_a_whole_receipt_of_these_bytes() {
+    let d = scratch("sealed");
+    let g = genome(&d.0);
+    let cache = d.0.join("cache");
+    let out = g.join("S1/out.txt");
+    let at = out.to_str().unwrap();
+    let other = g.join("S1/other.txt");
+    let sealed = |files: &[&str]| {
+        let mut a = vec!["sealed"];
+        a.extend(files);
+        og_raw(&g, Some(&cache), &a).0
+    };
+    assert_eq!(sealed(&[at]), 2, "there is no file");
+    fs::write(&out, "result 1\n").unwrap();
+    assert_eq!(sealed(&[at]), 1, "a file without a receipt");
+    assert_eq!(run(&g, &cache, "seal", "a", "1"), 0);
+    assert_eq!(sealed(&[at]), 0);
+    // Another input makes the result old, not another step's.
+    fs::write(g.join("S1/reads.txt"), "TTTT\n").unwrap();
+    assert_eq!(sealed(&[at]), 0);
+    // Every file has to be one.
+    fs::write(&other, "other\n").unwrap();
+    assert_eq!(sealed(&[at, other.to_str().unwrap()]), 1);
+    // A receipt with another field changed still names the digest of the file.
+    let key = g.join("S1/out.txt.ogkey");
+    let text = fs::read_to_string(&key).unwrap();
+    let edited = text.replacen("\"cache_recipe\": 1", "\"cache_recipe\": 2", 1);
+    assert_ne!(text, edited);
+    fs::write(&key, &edited).unwrap();
+    assert_eq!(sealed(&[at]), 1, "a damaged receipt");
+    fs::write(&key, &text).unwrap();
+    assert_eq!(sealed(&[at]), 0);
+    fs::write(&out, "result 2\n").unwrap();
+    assert_eq!(sealed(&[at]), 1, "other bytes");
+    assert_eq!(sealed(&[]), 2, "no FILE");
+}
+
 #[test]
 fn memo_says_whether_a_digest_is_kept_from_run_to_run() {
     let d = scratch("memo-verb");

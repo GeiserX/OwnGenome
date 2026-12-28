@@ -45,7 +45,9 @@ Step 09 must run first:
 
 `STRANGER_REPEATS` picks the catalog (above). `ALIGN_DIR` (default `aligned`) names the BAM folder for the RFC1 motif count. The output is written to a temporary name and renamed when Stranger succeeds, so a failed run leaves no empty or partial VCF that a rerun would take as done.
 
-A rerun keeps a motif table when Stranger did not run again and the table's run record matches the image and the BAM (by its size, modification time and the sha256 of its first and last MiB). A new alignment counts the motifs again, also when the VCF did not change. When the new BAM has no index (`.bai`) yet, its motifs cannot be counted, and the old table goes. When you deleted the BAM, the table stays as it is.
+A rerun keeps the annotated VCF only when it was made from the same ExpansionHunter VCF, catalog and image, by content. The receipt beside it, an `.ogkey` file, holds their checksums. A VCF without a receipt stays when `<sample>_eh_stranger.run` fits. Each run then says that its inputs are unknown and gives the command that makes it again.
+
+A rerun keeps a motif table when Stranger did not run again and the table fits the image and the BAM. The table's receipt says that by the checksum of the whole BAM. On a disk where og keeps no checksums from run to run (a network disk, for example), reading the whole BAM would take far longer than the count. The table then has no receipt, and its run record names the BAM by its size, its time and the sha256 of its first and last MiB. The step says so in each run. A new alignment counts the motifs again, also when the VCF did not change. When the new BAM has no index (`.bai`) yet, its motifs cannot be counted, and the old table goes. When you deleted the BAM, the table stays as it is.
 
 ## Output
 
@@ -99,7 +101,7 @@ About a second, measured in three 30-40x WGS runs ([runtime](hardware-requiremen
 
   Without the STRchive catalog these are the built-in motifs of `og str motif`. AAGAG expansions are benign, and AGGGC, AAGGC and AGAGG are rare motifs found in people with CANVAS, with AAGGG on the other copy, often in large or mixed expansions ([Dominik et al. 2023](https://doi.org/10.1093/brain/awad240)).
 
-  A rerun of the script keeps an existing table unless it is `not_checked`, so a BAM added later gets counted. It keeps the annotated VCF only when `<sample>_eh_stranger.run` says that it was made from the ExpansionHunter VCF and the catalog there are now. Otherwise it makes the VCF and both tables again.
+  A rerun of the script keeps an existing table unless it is `not_checked`, so a BAM added later gets counted. When the ExpansionHunter VCF or the catalog changed, it makes the VCF and both tables again.
 
   A benign majority cannot rule out a pathogenic expansion while pathogenic or unknown motif reads remain. For example, 17 AAAAG reads and 3 AAGGG reads give `uncertain_motif`. The note names AAGGG and its 15% share. One or two pathogenic reads among at least three total reads also keep the result uncertain. The 3-read and 20% floors still apply to `pathogenic_motif`. Neither verdict resolves the two alleles or establishes CANVAS. Even at 25% pathogenic reads, confirm the possible expansion with repeat-primed PCR. Benign and pathogenic motifs can come from one interrupted allele, so their shares do not establish a carrier state. An existing completed table is kept on rerun: remove it to recount with this rule.
 

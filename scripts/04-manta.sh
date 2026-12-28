@@ -175,9 +175,14 @@ if cache_current old_run; then
 fi
 [ "$CALLS" = new ] || echo "Manta's calls fit these inputs: ${RAW}; converting the inversions only."
 # What is there under the name of the converted file can be the pipeline's, so it
-# is kept.
+# is kept, unless its receipt shows that this step wrote these bytes (of other calls
+# or with another og).
 WROTE=$(cache_path DIPLOID)
-if [ -e "$WROTE" ]; then
+OLD=("$WROTE")
+[ ! -e "${WROTE}.tbi" ] || OLD+=("${WROTE}.tbi")
+if [ -f "$WROTE" ] && "$(og_bin)" cache sealed "${OLD[@]}"; then
+  rm -f "${OLD[@]}" "${OLD[@]/%/.ogkey}"
+elif [ -e "$WROTE" ]; then
   ASIDE=$(previous_dir "$SAMPLE_DIR") || exit 1
   move_into "$ASIDE" "$WROTE" || { echo "ERROR: could not move ${WROTE} to ${ASIDE}/." >&2; exit 1; }
   [ ! -e "${WROTE}.tbi" ] || move_into "$ASIDE" "${WROTE}.tbi"
