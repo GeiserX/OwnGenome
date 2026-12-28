@@ -830,7 +830,7 @@ depth_filtered() (
   _calls "$1" sv | LC_ALL=C sort > "$work/list" && _calls "$2" sv | LC_ALL=C sort > "$work/judged" \
     && _calls "$3" sv | LC_ALL=C sort > "$work/manta" && cmp -s "$work/judged" "$work/manta" || return 1
   [ -s "$work/list" ] || have_output "$1" || return 1
-  LC_ALL=C comm -23 "$work/list" "$work/manta" > "$work/other" && [ ! -s "$work/other" ]
+  env LC_ALL=C comm -23 "$work/list" "$work/manta" > "$work/other" && [ ! -s "$work/other" ]
 )
 
 # wrote_vcf FILE: true when FILE is non-empty and starts with a VCF header,
@@ -1361,9 +1361,13 @@ lock_release() {
 # of the last line. One wrong row shows that the file was cut short or edited,
 # and then no other row is believed. og run state reads the table by the same rules
 # (read_process_status, rust/crates/og-runlog/src/files.rs): change both.
+# env sets the locale, not bash. After "LC_ALL=C command", bash puts its own locale
+# back, and with no LANG set the bash of Homebrew can crash there (exit 139) when it
+# is a subshell. A command that is itself a part of a pipe is safe: that bash is gone.
 process_table_whole() {
+  # shellcheck disable=SC2016  # the dollar signs are awk's
   [ -f "$1" ] && [ -s "$1" ] && [ -z "$(tail -c 1 "$1")" ] &&
-    LC_ALL=C awk -F'\t' '
+    env LC_ALL=C awk -F'\t' '
       NR == 1 { if ($0 != "process\tsucceeded\tcached\tfailed\tignored\tunfinished") { bad = 1; exit }; next }
       NF != 6 || $1 !~ /^[A-Za-z0-9_:]+$/ || $1 in seen { bad = 1; exit }
       { seen[$1] = 1; for (i = 2; i <= 6; i++) if ($i !~ /^[0-9]+$/ || length($i) > 18) { bad = 1; exit } }
