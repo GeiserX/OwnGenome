@@ -97,10 +97,11 @@ blocks() {
 }
 
 # is_versions FILE: the process name, then one or more "tool: version" lines.
+# A version that starts with a quote ends with it.
 is_versions() {
   awk '
   NR == 1 { if ($0 != "\"PROC\":") bad = 1; next }
-  !/^    [A-Za-z0-9_.-]+: [^ ]+( [^ :#]+)*$/ { bad = 1 }
+  !/^    [A-Za-z0-9_.-]+: ("[^"\\]*"|\047[^\047]*\047|[^ "\047][^ ]*( [^ :#]+)*)$/ { bad = 1 }
   END { exit (bad || NR < 2) }' "$1"
 }
 
@@ -144,12 +145,15 @@ HELPER='${helper}'
 control bad "$HELPER" "${HEREDOC[@]}"
 control heredoc '    true' "${HEREDOC[@]}"
 control printf "$HELPER" "$PRINTF"
-GOT=$(cd "$WORK" && check "${WORK}/c" bad.nf heredoc.nf printf.nf)
-if [ "$GOT" != "bad.nf:2" ]; then
-  echo "FAIL: control: expected only bad.nf:2, got: ${GOT:-nothing}"
+control quoted "$HELPER" "${PRINTF/awk: %s/awk: \"%s\"}"
+control unclosed "$HELPER" "${PRINTF/awk: %s/awk: \"%s}"
+GOT=$(cd "$WORK" && check "${WORK}/c" bad.nf heredoc.nf printf.nf quoted.nf unclosed.nf | paste -sd' ' -)
+if [ "$GOT" != "bad.nf:2 unclosed.nf:2" ]; then
+  echo "FAIL: control: expected only bad.nf:2 and unclosed.nf:2, got: ${GOT:-nothing}"
   exit 1
 fi
 echo "PASS: control: a value at column 0 breaks the heredoc form and not the printf form"
+echo "PASS: control: a quote with no end is refused, and a closed one is not"
 
 cd "$REPO"
 FILES=()

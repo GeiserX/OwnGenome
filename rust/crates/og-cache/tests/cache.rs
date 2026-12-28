@@ -2824,7 +2824,14 @@ fn notes_beside_a_host_memo_leave_it_as_it_was() {
     digest(&f, Some(&Memo::at(d.join("alone")))).unwrap();
     let both = Memo::with_notes(Some(Memo::at(d.join("memo"))), &notes);
     digest(&f, Some(&both)).unwrap();
-    assert_eq!(one(&d.join("memo")), one(&d.join("alone")));
+    // A disk without a real ctime (overlayfs, NFS) keeps no host memo.
+    let host = og_cache::digest::ctime_reliable(&f);
+    for dir in ["memo", "alone"] {
+        assert_eq!(d.join(dir).exists(), host, "{dir}");
+    }
+    if host {
+        assert_eq!(one(&d.join("memo")), one(&d.join("alone")));
+    }
     assert_eq!(fs::read_dir(&notes).unwrap().count(), 1);
 }
 
