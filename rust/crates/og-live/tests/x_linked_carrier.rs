@@ -64,8 +64,13 @@ fn said_of(
         "inheritance":"{inheritance}","dominant":"{dominant}","significance":"Pathogenic","stars":2,
         "condition":"Ornithine transcarbamylase deficiency","low_confidence":false{assessment}}}"#
     );
+    said_row(sex, filed, &row)
+}
+
+/// What both say of one carrier row.
+fn said_row(sex: Option<&str>, filed: &str, row: &str) -> Said {
     let lists = ["carriers", "x_dominant_het", "hom_or_hemizygous"]
-        .map(|name| format!(r#""{name}":[{}]"#, if name == filed { &row } else { "" }));
+        .map(|name| format!(r#""{name}":[{}]"#, if name == filed { row } else { "" }));
     let sex = sex.map_or("null".to_owned(), |sex| format!(r#""{sex}""#));
     let json = format!(
         r#"{{"run":{{"declared_sex":{sex}}},"sections":{{"carrier":{{"state":"ok",
@@ -236,6 +241,72 @@ fn a_man_reads_the_one_x_note_beside_a_dominant_disorder_too() {
             for text in [&got.report, &got.page, &got.table] {
                 assert_eq!(text.contains(X_LINKED_HET_MALE), note, "{name}: {text}");
                 assert!(!text.contains(X_LINKED_CARRIER), "{name}: {text}");
+            }
+        }
+    }
+}
+
+/// A saved phase assessment or an open question about the call has a text of
+/// its own. A man reads the one X note after it, and nothing else changes.
+#[test]
+fn a_man_reads_the_one_x_note_after_an_assessment_or_a_call_question_too() {
+    let assessed = r#""clinical_assessment":{"version":8,"outcome":"unphased","witness":["chrX:1000 G>A","chrX:2000 G>A"]}"#;
+    let doubted = r#""call_evidence":"The reads do not settle this call""#;
+    for gene in ["OTC", "DMD"] {
+        for (inheritance, genotype) in HETS {
+            for more in [assessed, doubted] {
+                let row = format!(
+                    r#"{{"gene":"{gene}","variant":"chrX:1000 G>A","genotype":"{genotype}",
+                    "inheritance":"{inheritance}","dominant":"","significance":"Pathogenic","stars":2,
+                    "condition":"A made-up condition","low_confidence":false,{more}}}"#
+                );
+                let name = format!("{gene} {inheritance} {genotype} {more}");
+                let [other, woman, man] =
+                    [None, Some("female"), Some("male")].map(|sex| said_row(sex, "carriers", &row));
+                assert_eq!(woman.page, other.page, "{name}");
+                assert_eq!(
+                    man.page,
+                    format!("{} {X_LINKED_HET_MALE}.", woman.page),
+                    "{name}"
+                );
+                assert!(man.report.contains(X_LINKED_HET_MALE), "{name}");
+                assert_eq!(
+                    (&man.level, &man.title),
+                    (&woman.level, &woman.title),
+                    "{name}"
+                );
+                for text in [&woman.report, &woman.page] {
+                    assert!(!text.contains(X_LINKED_HET_MALE), "{name}: {text}");
+                }
+            }
+        }
+    }
+}
+
+/// The follow-up of a DMD variant is for a man as much as for a woman.
+#[test]
+fn a_man_with_a_het_dmd_call_reads_the_follow_up_too() {
+    for gene in ["DMD", "OTC"] {
+        for (inheritance, genotype) in HETS {
+            let row = format!(
+                r#"{{"gene":"{gene}","variant":"chrX:1000 G>A","genotype":"{genotype}",
+                "inheritance":"{inheritance}","dominant":"","significance":"Pathogenic","stars":2,
+                "condition":"A made-up condition","low_confidence":false}}"#
+            );
+            for sex in [None, Some("female"), Some("male")] {
+                let got = said_row(sex, "carriers", &row);
+                assert_eq!(
+                    got.page.contains("cardiac assessment"),
+                    gene == "DMD",
+                    "{gene} {sex:?} {inheritance} {genotype}: {}",
+                    got.page
+                );
+                assert_eq!(
+                    got.page.contains(X_LINKED_HET_MALE),
+                    sex == Some("male"),
+                    "{gene} {sex:?} {inheritance} {genotype}: {}",
+                    got.page
+                );
             }
         }
     }

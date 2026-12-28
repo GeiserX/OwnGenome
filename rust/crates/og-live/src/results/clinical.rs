@@ -1028,6 +1028,12 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             const DMD_FOLLOW_UP: &str = "Ask a clinician about confirmation, cardiac assessment and how the variant can be passed on.";
             let result = carrier_interpretation(c);
             let name = text_or(condition, &g);
+            // A man usually has one X: said beside every other text too.
+            let one_x = if male && carrier::x_linked_het(c) {
+                format!(" {}.", carrier::X_LINKED_HET_MALE)
+            } else {
+                String::new()
+            };
             let (level, title, lede) = if let Some((meaning, _)) = &result {
                 let level = if definitive_carrier_assessment(meaning) {
                     Level::Act
@@ -1039,16 +1045,16 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     && *meaning == og_summary::collect::phase::UNCLEAR
                     && matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
                 {
-                    format!("{name}: {meaning}. {DMD_FOLLOW_UP}")
+                    format!("{name}: {meaning}. {DMD_FOLLOW_UP}{one_x}")
                 } else {
-                    format!("{name}: {meaning}.")
+                    format!("{name}: {meaning}.{one_x}")
                 };
                 (level, format!("{g}: {meaning}"), lede)
             } else if let Some(Value::Str(reason)) = get(c, "call_evidence") {
                 (
                     Level::Review,
                     format!("Unconfirmed variant in {g}"),
-                    format!("{g}. {reason}."),
+                    format!("{g}. {reason}.{one_x}"),
                 )
             } else {
                 let of = || {
@@ -1057,12 +1063,6 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         text_or(condition, "a condition on the carrier list"),
                         text_or(val(c, "inheritance"), "inheritance not given")
                     )
-                };
-                // A man usually has one X: said beside a dominant condition too.
-                let one_x = if male && carrier::x_linked_het(c) {
-                    format!(" {}.", carrier::X_LINKED_HET_MALE)
-                } else {
-                    String::new()
                 };
                 if matches!(gt.as_str(), "hom" | "hemizygous") {
                     let (title, copies) = if gt == "hom" {
@@ -1106,10 +1106,15 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         ),
                     )
                 } else if !one_x.is_empty() {
+                    let follow_up = if g == "DMD" {
+                        format!(" {DMD_FOLLOW_UP}")
+                    } else {
+                        String::new()
+                    };
                     (
                         Level::Review,
                         format!("{name}: one changed copy"),
-                        format!("This genome has one changed copy of {g}.{one_x}"),
+                        format!("This genome has one changed copy of {g}.{one_x}{follow_up}"),
                     )
                 } else if carrier::x_linked_het(c) && dominant_gene(c, hits).is_none() {
                     let follow_up = if g == "DMD" {

@@ -91,6 +91,8 @@ put_set() {
   for n in "$@"; do
     if [ ! -e "${dir}/${n}" ] && [ ! -L "${dir}/${n}" ]; then continue; fi
     take_name --new "${dir}/${n}" "${stage}/old/${n}" || return 1
+    # Where the disk has no such rename, take_name ends well also when the name in DIR could not be removed.
+    if [ -e "${dir}/${n}" ] || [ -L "${dir}/${n}" ]; then echo "ERROR: ${dir}/${n} could not be moved out of the way." >&2; return 1; fi
     _recorded "${stage}/old/${n}" "$dir" || { echo "ERROR: ${dir}/${n} is not the file that was there a moment ago, and no step wrote it." >&2; return 1; }
   done
   for ((i = $# - 1; i >= 0; i--)); do take_name --new "${stage}/${names[i]}" "${dir}/${names[i]}" || return 1; done

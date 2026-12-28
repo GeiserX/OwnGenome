@@ -94,6 +94,12 @@ struct Genome {
     root: PathBuf,
 }
 
+impl Drop for Genome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.root.parent().unwrap());
+    }
+}
+
 impl Genome {
     fn sample(&self) -> PathBuf {
         self.root.join("S1")
@@ -199,9 +205,12 @@ fn answers(over: &[(&str, &str)]) -> Offline {
         v.insert((*k).to_owned(), pycompat::json::loads(j).unwrap());
     }
     text = pycompat::json::dumps(&Value::Object(v), &Default::default()).unwrap();
-    let p = tmp("answers").join("answers.json");
+    let d = tmp("answers");
+    let p = d.join("answers.json");
     fs::write(&p, text).unwrap();
-    Offline::read(&p).unwrap()
+    let read = Offline::read(&p).unwrap();
+    fs::remove_dir_all(d).unwrap();
+    read
 }
 
 fn run_check(

@@ -184,6 +184,7 @@ case "${0##*/} $*" in
       kill) kill -KILL "$PPID"; exit 1 ;;
       fail) exit 1 ;;
       both-names) ln "$from" "$to"; kill -KILL "$PPID"; exit 1 ;;   # a disk without rename --new, and a kill before the first name goes
+      keep-name) ln "$from" "$to"; exit 0 ;;   # the same disk, where the first name cannot be removed: og says all is well
       folder) mkdir "$to"; echo mine > "${to}/${from##*/}" ;;
       swap-folder) rm "$from"; mkdir "$from"; echo mine > "${from}/notes" ;;
       swap-link) rm "$from"; ln -s "$MV_LINKED" "$from" ;;
@@ -267,6 +268,16 @@ for case in pair:1 pair:2 pair:3 pair:4 pair:fail-3 pair:fail-4 R2:1 R2:2 R2:3 R
   if [ "$both" -eq 2 ] && step 1 none R1 && [ "$(reads)" = "$was" ] && [ -z "$(leftovers)" ] && step 0 otherpair R1 && [ "$(reads)" = "n1 n1" ]; then
     pass "a step killed with a file under both its names (${case}): the next one puts back what was there (${was})"
   else fail "a step killed with a file under both its names (${case}): ${both} names, then $(reads), not ${was}"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
+done
+# On such a disk an older file can keep its first name. No new file may then come beside it: a kill just after that would
+# leave the files of two sets. So no rename follows but the one that puts the other older file back.
+for at in 1 2; do
+  fresh 0
+  echo 0 > "$MV_COUNT"
+  [ "$at" = 1 ] && f=$MINE want=1 || f=$R2 want=3
+  if MV_AT=$at MV_HOW=keep-name PATH="${WORK}/bin:${PATH}" step 1 otherpair R1 && [ "$(reads)" = "r1 r1" ] && [ -z "$(leftovers)" ] && [ "$(cat "$MV_COUNT")" -eq "$want" ]; then
+    pass "${f##*/} keeps its first name as it is moved away: the step fails before a new file comes in, and the older pair is there"
+  else fail "${f##*/} keeps its first name as it is moved away: $(cat "$MV_COUNT") renames, not ${want}, and $(reads)"; sed 's/^/    /' "${WORK}/out"; ls -laR "$FQ"; fi
 done
 # The user puts something of their own in the place of an older file after the step has looked at it, just before the step
 # moves the file out of the way. It stays, or the step would delete it with its own folder.
