@@ -2,12 +2,15 @@
 //! error, and one with a planted exception and `console.error` must report
 //! both. With the `planted-page-error` feature the clean page throws too,
 //! and its test must fail (the red control in guard.yml). Without Chrome
-//! both say SKIP, and fail in CI.
+//! both say SKIP, and fail in CI. A stand-in for Chrome, a script that
+//! speaks its pipe protocol, shows which unanswered navigation is sent again
+//! and that one that hangs still fails.
 
 use og_browser::{Browser, Scratch, StaticServer, Value, chrome_or_skip, js_str};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CSP: &str = "default-src 'none'; script-src 'self'";
 
@@ -122,4 +125,72 @@ fn a_planted_exception_and_console_error_are_reported() {
             .any(|e| e.contains("Error: planted page error")),
         "{errors:?}"
     );
+}
+
+/// A stand-in for Chrome: it answers every command but `Page.navigate`. The
+/// first of those gets `$first`, the later ones `$later`: an event, `answer`
+/// or nothing. It counts them in the file `navigations` beside it.
+const FAKE_CHROME: &str = r#"#!/bin/bash
+n=0
+while IFS= read -r -d '' m <&3; do
+  id=${m#*'"id": '}; id=${id%%[!0-9]*}
+  say=answer
+  case $m in
+    *Browser.close*) exit 0 ;;
+    *Page.navigate*)
+      n=$((n + 1)); echo "$n" > "$0.navigations"
+      if [ "$n" = 1 ]; then say=$first; else say=$later; fi ;;
+  esac
+  if [ "$say" = answer ]; then
+    say="{\"id\": $id, \"result\": {\"targetId\": \"T\", \"sessionId\": \"S\"}}"
+  fi
+  [ -z "$say" ] || printf '%s\0' "$say" >&4
+done
+"#;
+const PAGE_COMMITTED: &str =
+    r#"{"method": "Page.frameNavigated", "params": {"frame": {"id": "F"}}}"#;
+const FRAME_COMMITTED: &str =
+    r#"{"method": "Page.frameNavigated", "params": {"frame": {"id": "G", "parentId": "F"}}}"#;
+
+/// What `go` says when the stand-in meets its navigations with `first` and
+/// `later`, how many it was sent, and how long that took.
+fn go_on_fake(name: &str, first: &str, later: &str) -> (Result<(), String>, String, Duration) {
+    let d = Scratch::new(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
+    let fake = d.path().join("chrome");
+    let vars = format!("#!/bin/bash\nfirst='{first}'\nlater='{later}'\n");
+    fs::write(&fake, FAKE_CHROME.replacen("#!/bin/bash\n", &vars, 1)).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut b = Browser::launch(&fake, &d.path().join("profile")).unwrap();
+    let t = Instant::now();
+    let went = b.go("about:blank");
+    let took = t.elapsed();
+    let sent = fs::read_to_string(d.path().join("chrome.navigations")).unwrap();
+    (went, sent.trim().to_owned(), took)
+}
+
+#[test]
+fn a_navigation_another_page_overtook_is_sent_again() {
+    let (went, sent, took) = go_on_fake("overtaken", PAGE_COMMITTED, "answer");
+    assert_eq!((went, sent.as_str()), (Ok(()), "2"));
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+#[test]
+fn a_navigation_that_hangs_is_sent_once_and_fails() {
+    // The commit of a frame inside the page is no reason to ask again.
+    let (went, sent, took) = go_on_fake("hang", FRAME_COMMITTED, "answer");
+    assert_eq!(went.unwrap_err(), "Page.navigate: no answer in 30 s");
+    assert_eq!(sent, "1");
+    assert!(took >= Duration::from_secs(30), "{took:?}");
+}
+
+#[test]
+fn a_page_that_hangs_after_a_commit_fails_within_the_same_30_s() {
+    let (went, sent, took) = go_on_fake("commit-then-hang", PAGE_COMMITTED, "");
+    assert!(
+        went.unwrap_err()
+            .starts_with("Page.navigate: no answer in 2")
+    );
+    assert_eq!(sent, "2");
+    assert!(took < Duration::from_secs(35), "{took:?}");
 }

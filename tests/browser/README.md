@@ -21,7 +21,7 @@ Without a Chrome a check prints `[SKIP] no Chrome or Chromium to ...` and passes
 
 | Test | What it checks |
 |---|---|
-| `tests/cdp.rs` | the driver: a clean page loads with no page error and answers `eval`; a planted exception and a `console.error` are both reported |
+| `tests/cdp.rs` | the driver: a clean page loads with no page error and answers `eval`; a planted exception and a `console.error` are both reported; a navigation that another page overtook is sent again, and one that hangs still fails |
 | `tests/live_replay.rs` | the live page in replay mode on `tests/fixtures/live/frames.json`: it opens at the last frame, Play replays from the first, the map's roles and labels, a headline opens its step with Enter, the policy blocked nothing, a running replay opens at its first frame. Red control: without `frames.json` the page gets a 404 for it and the first check fails. The policy it is served with must equal the live site's `CSP` |
 | `tests/live_assets.rs` | `assets/live`, plugins included, has no outside URL, inline script, `on*` attribute or `eval`, with two planted mistakes the scan must catch |
 | `tests/rv_live_reads_sketch_label.rs` | the reads offers of the live demo, built by `og live demo` with the og of the test run: a finding's reads drawing says it is an illustration before the picture, and no reads offer in the demo (the finding page, a card's links, a chart mark's panel, a search hit with a place, the map's card) links to the viewer page; each says "Reads: not in the demo". Outside the demo the finding page keeps its link. After a search for CYP2D6 and the card's reads button, the top of the reads panel is in view, on a wide screen and on a phone. Red control: with a map.js that does not scroll to the panel, the panel stays out of view |
@@ -50,7 +50,7 @@ Everything a check needs is in `og_browser`:
 | `chrome_or_skip(what) -> Option<PathBuf>` | the Chrome to run, or `None` after a `[SKIP]` line; panics in CI without one |
 | `find_chrome()` | the Chrome to run, or `None` |
 | `Browser::launch(chrome, profile)` | start a headless Chrome with its profile folder and attach to a blank page; tries three times, since a Chrome on a busy runner sometimes never answers its first call |
-| `b.go(url)` | open a URL; it returns once the navigation starts. A navigation that cannot start (no server) is an error |
+| `b.go(url)` | open a URL; it returns once the navigation starts. A navigation that cannot start (no server) is an error, and so is one that Chrome does not answer in 30 s. Chrome 159 loses a navigation asked for while the page is replacing itself; `go` sees the other page arrive and asks again |
 | `b.eval(expr) -> Result<Value, String>` | the value of a JavaScript expression (`Value::Null` for `undefined`, `Value::Float` for `Infinity`, `NaN` and `-0`), or the exception it threw; a `BigInt` is an error |
 | `b.wait(expr, timeout) -> Option<Value>` | evaluate every 0.2 s until the value is truthy by Python's rule (`null`, `false`, `0`, `""`, `[]` and `{}` mean not yet), as in the Python checks; `None` at the timeout, never later |
 | `b.page_errors() -> Vec<String>` | the page's uncaught exceptions and `console.error` calls so far |
