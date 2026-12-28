@@ -29,14 +29,18 @@ token: print hit's token alone, exit 0; a step takes it before it reads anything
      --out-opt: an output the run may leave unwritten; a hit needs it there exactly when the seal recorded it.
 seal: record the outputs; --token is the token hit printed before the tool ran, and seal refuses when an
      input's bytes or receipt changed since. --stage NAME (required unless --adopted): the tool wrote each
-     output into the folder NAME beside its path; seal publishes each one there by a rename, withdraws an
-     output the run did not write with its receipt, and removes the folders (exit 2 when a --out is
-     missing, after withdrawing every output). --adopted only when no output has a receipt yet (exit 1
-     when one has). It reads the outputs in place. Custom resources outside GENOME_DIR and OG_DOWNLOADS
-     lack upgrade evidence, so old outputs need a fresh run. Exit 3: no input is known to have changed, but
+     output into the folder NAME beside its path; seal publishes each one there by a rename, with
+     whatever else the tool wrote in that folder, withdraws an output the run did not write with its receipt,
+     and removes the folders (exit 2 when a --out is missing, after withdrawing every output). Before that it
+     removes the old indexes of each output, but not one that may be of another file. It refuses a symbolic
+     link there (exit 2), except one inside a staged folder that is relative and never leaves that folder.
+     --adopted only when no output has a receipt yet (exit 1 when one has). It reads the outputs
+     in place. Custom resources outside GENOME_DIR and OG_DOWNLOADS lack upgrade evidence, so old outputs
+     need a fresh run. Exit 3: no input is known to have changed, but
      nothing says what one was when the old outputs were made (a file that ships with OwnGenome and is the
-     one of an earlier release, or a folder that keeps no upgrade record). Nothing is recorded, and a hit
-     still says run; only the step's own check from before receipts can keep such outputs, as unknown.
+     one of an earlier release, a folder that keeps no upgrade record, or a file that is gone from a folder
+     og could not read at the upgrade). Nothing is recorded, and a hit still says run;
+     only the step's own check from before receipts can keep such outputs, as unknown.
      --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
      it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
      legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
@@ -57,6 +61,8 @@ sealed: exit 0 when each FILE has a whole receipt that records the bytes it has 
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
 Exit 2: the step must not run (inputs that disagree, a prerequisite with no receipt or legacy evidence), with what to do.
+     Also for an output with .. in its path (only GENOME_DIR may have it) or no name of its own, one that holds
+     a staging folder, another output or an input, and two outputs that are one file.
 ";
 
 static OG_ID: OnceLock<String> = OnceLock::new();
