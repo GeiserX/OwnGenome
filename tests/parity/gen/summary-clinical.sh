@@ -85,6 +85,8 @@ CPSR_CDNA="${CDNA}17\t43057100\tC\tT\t5\t5\t9\t0\tflagged\tsplice\t\n"
 CSQF='Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT|gnomADe_AF|gnomADg_AF'
 CLIN="##fileformat=VCFv4.2\n##PGP_CALL_FLOOR=GQ=20,DP=8,HET_AB=0.25-0.75,HOM_AB=0.85\n"
 CLIN+="##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: ${CSQF}\">\n"
+# Step 31 writes VEP's annotation too.
+SLIVAR_HEAD="${VCF_HEAD/'#CHROM'/##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: ${CSQF}\">\\n#CHROM}"
 CLIN+='#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n'
 CLIN+='chr1\t45332000\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|MUTYH|T1|YES|NM_1|0.0001|\tGT:GQ:DP:AD:PS\t1|0:40:30:15,15:45331000\n'
 CLIN+='chr2\t47414000\t.\tA\tAT\t50\tPASS\tCSQ=AT|frameshift_variant|HIGH|MSH2|T2|YES||0.00002|0.00001\tGT:GQ:DP:AD\t0/1:50:30:28,2\n'
@@ -180,7 +182,7 @@ putgz cb-unicode-contig/sv_merged/S_sv_consensus.vcf.gz "${CONSV//chr1\\t/éé\\
 # PharmCAT's step failed, CPIC from an earlier run, pypgx failed.
 put cb-nf/clinvar/S_clinvar_hits.vcf "$HITS"
 putgz cb-nf/clinical/S_clinical.vcf.gz "$CLIN"
-putgz cb-nf/slivar/S_prioritized.vcf.gz "${VCF_HEAD}chr1\t1\t.\tA\tG\t1\tPASS\t.\tGT\t0/1\nchr1\t2\t.\tA\tG\t1\tPASS\t.\tGT\t0/1\n"
+putgz cb-nf/slivar/S_prioritized.vcf.gz "${SLIVAR_HEAD}chr1\t1\t.\tA\tG\t1\tPASS\t.\tGT\t0/1\nchr1\t2\t.\tA\tG\t1\tPASS\t.\tGT\t0/1\n"
 put cb-nf/slivar/S_compound_het_pairs.tsv "$PAIRS"
 put cb-nf/vcf/A.report.json '{"pharmcatVersion": 3.2}'
 put cb-nf/vcf/B.report.json '[1, 2]'
@@ -241,7 +243,7 @@ put cb-notbi/paralogs/S_hba_copy_number.tsv 'metric\tvalue\nstatus\tcalled\nalph
 # Python tells gzip by the name and finds both unreadable; og tells it by
 # the first bytes and reads them (a golden).
 put cb-notgz/clinical/S_clinical.vcf.gz "$CLIN"
-put cb-notgz/slivar/S_prioritized.vcf.gz "${VCF_HEAD}chr1\t1\t.\tA\tG\t1\tPASS\t.\tGT\t0/1\n"
+put cb-notgz/slivar/S_prioritized.vcf.gz "${SLIVAR_HEAD}chr1\t1\t.\tA\tG\t1\tPASS\t.\tGT\t0/1\n"
 
 mkdir -p cb-empty
 

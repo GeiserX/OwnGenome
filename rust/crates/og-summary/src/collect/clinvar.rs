@@ -1078,7 +1078,10 @@ pub fn vep_frequencies(vep: &str, keys: &[VarKey]) -> Result<HashMap<VarKey, Fre
         }
     }
     let Some(fmt) = fmt.filter(|f| f.iter().any(|c| c == "Allele")) else {
-        return Ok(HashMap::new());
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        return Err("no CSQ header line, so its frequencies are not known".to_owned());
     };
     let index = |c: &str| fmt.iter().position(|x| x == c);
     let cols = [index("gnomADe_AF"), index("gnomADg_AF")];
@@ -1476,6 +1479,37 @@ mod tests {
         assert_eq!(m["group_af_pop"], Value::Str("AFR".into()));
         assert_eq!(m["common"], Value::Bool(false));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A VEP output that lost its CSQ line gives no frequency, and the
+    /// section says why instead of naming the file as the source.
+    #[test]
+    fn a_vep_output_without_its_csq_line_is_no_frequency_source() {
+        let dir = Dir::new("vep-no-csq");
+        dir.put(
+            "vep.vcf",
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+             chr1\t100\t.\tC\tT\t50\tPASS\tCSQ=T|GENEA|rs1|0.2\n",
+        );
+        dir.put("vep.vcf.tbi", ""); // index-gate: not-an-open
+        let vep = dir.path("vep.vcf");
+        let side = |_: &str| Some((vep.clone(), "vep/S_vep.vcf.gz".to_owned()));
+        let row = "chr1 100 rs1 C T 50 PASS GENEINFO=GENEA:1;CLNSIG=Pathogenic GT 0/1"
+            .split(' ')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut hits = [Hit::parse(&row, Floor::default()).unwrap()];
+        let index = super::super::scan::FolderIndex::default();
+        let got = frequencies(&side, "S", &mut hits, &index);
+        assert_eq!(got.source, None);
+        assert!(
+            got.note
+                .as_deref()
+                .is_some_and(|n| n.contains("no CSQ header line")),
+            "{got:?}"
+        );
+        // With no hit there is no frequency to miss.
+        assert_eq!(frequencies(&side, "S", &mut [], &index).note, None);
     }
 
     #[test]

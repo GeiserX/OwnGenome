@@ -1062,9 +1062,10 @@ mod tests {
         )
     }
 
-    /// A clinical or slivar VCF without its `#CHROM` line is damaged, not a
-    /// filter that found nothing: the sections and the ACMG card say so. A
-    /// whole header with no variant stays a result of 0.
+    /// A clinical or slivar VCF without its `#CHROM` line, or with variants
+    /// and no usable CSQ line, is damaged, not a filter that found nothing:
+    /// the sections and the ACMG card say so. A header with no variant stays
+    /// a result of 0.
     #[test]
     fn a_vcf_without_its_header_is_unreadable() {
         const FILEFORMAT: &str = "##fileformat=VCFv4.2\n";
@@ -1078,16 +1079,34 @@ mod tests {
             "clinvar/S_clinvar_hits.vcf",
             format!("{FILEFORMAT}{COLUMNS}"),
         );
+        const CUT: &str = "no #CHROM line, so the file is cut or damaged";
+        const NO_CSQ: &str = "no CSQ header line, so the effects of its variants are not known";
+        let old_csq = CSQ.replace("|IMPACT", "");
         for (name, text, variants) in [
-            ("no header", RECORD.to_owned(), None),
-            ("cut before #CHROM", format!("{FILEFORMAT}{CSQ}"), None),
-            ("no #CHROM", format!("{FILEFORMAT}{CSQ}{RECORD}"), None),
-            ("no byte", String::new(), None),
-            ("no variant", format!("{FILEFORMAT}{CSQ}{COLUMNS}"), Some(0)),
+            ("no header", RECORD.to_owned(), Err(CUT)),
+            ("cut before #CHROM", format!("{FILEFORMAT}{CSQ}"), Err(CUT)),
+            ("no #CHROM", format!("{FILEFORMAT}{CSQ}{RECORD}"), Err(CUT)),
+            ("no byte", String::new(), Err(CUT)),
+            (
+                "no CSQ",
+                format!("{FILEFORMAT}{COLUMNS}{RECORD}"),
+                Err(NO_CSQ),
+            ),
+            (
+                "a CSQ line with no IMPACT",
+                format!("{FILEFORMAT}{old_csq}{COLUMNS}{RECORD}"),
+                Err(NO_CSQ),
+            ),
+            ("no variant", format!("{FILEFORMAT}{CSQ}{COLUMNS}"), Ok(0)),
+            (
+                "no CSQ, no variant",
+                format!("{FILEFORMAT}{COLUMNS}"),
+                Ok(0),
+            ),
             (
                 "one variant",
                 format!("{FILEFORMAT}{CSQ}{COLUMNS}{RECORD}"),
-                Some(1),
+                Ok(1),
             ),
         ] {
             dir.put("clinical/S_clinical.vcf.gz", &text);
@@ -1108,32 +1127,35 @@ mod tests {
                 ("slivar", "S_prioritized.vcf.gz", "prioritized"),
             ] {
                 let state = text(&["sections", key, "state"]);
-                if let Some(n) = variants {
-                    assert_eq!(state, "ok", "{key}: {name}");
-                    assert_eq!(
-                        at(&["sections", key, "data", count]),
-                        &Value::Int(n.into()),
-                        "{key}: {name}"
-                    );
-                } else {
-                    assert_eq!(state, "unreadable", "{key}: {name}");
-                    assert_eq!(
-                        text(&["sections", key, "note"]),
-                        format!("{file}: no #CHROM line, so the file is cut or damaged"),
-                        "{key}: {name}"
-                    );
+                match variants {
+                    Ok(n) => {
+                        assert_eq!(state, "ok", "{key}: {name}");
+                        assert_eq!(
+                            at(&["sections", key, "data", count]),
+                            &Value::Int(n),
+                            "{key}: {name}"
+                        );
+                    }
+                    Err(damage) => {
+                        assert_eq!(state, "unreadable", "{key}: {name}");
+                        assert_eq!(
+                            text(&["sections", key, "note"]),
+                            format!("{file}: {damage}"),
+                            "{key}: {name}"
+                        );
+                    }
                 }
             }
             let card = ["sections", "acmg_sf", "data"];
             assert_eq!(
                 at(&[&card[..], &["high_impact_checked"]].concat()),
-                &Value::Bool(variants.is_some()),
+                &Value::Bool(variants.is_ok()),
                 "{name}"
             );
             assert_eq!(
                 text(&[&card[..], &["high_impact_note"]].concat())
-                    .contains("clinical VCF cannot be read: S_clinical.vcf.gz: no #CHROM line"),
-                variants.is_none(),
+                    .contains("clinical VCF cannot be read: S_clinical.vcf.gz: no "),
+                variants.is_err(),
                 "{name}"
             );
         }

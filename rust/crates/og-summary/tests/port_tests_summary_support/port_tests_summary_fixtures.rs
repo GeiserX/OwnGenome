@@ -225,7 +225,7 @@ pub fn put_comphet(d: &Sample, nextflow: bool) {
     if nextflow {
         d.gzip(
             "slivar/S_prioritized.vcf.gz",
-            &format!("{VCF}chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"),
+            &format!("##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: IMPACT|SYMBOL\">\n{VCF}chr1\t10\t.\tA\tG\t50\tPASS\tCSQ=HIGH|G2\tGT\t0/1\n"),
         );
         d.put(PAIRS, format!("{pair_header}{trans}"));
     } else {

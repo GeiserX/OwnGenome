@@ -114,7 +114,8 @@ fn minimal_key(chrom: &[u8], pos: i64, r: &[u8], a: &[u8]) -> CandKey {
 }
 
 /// `{(chrom, pos, ref, alt): genes}` of a candidate VCF: VEP's CSQ SYMBOL,
-/// else snpEff's ANN gene, else INFO/GENE.
+/// else snpEff's ANN gene, else INFO/GENE. A CSQ that no header line explains
+/// is an error: its variants would be left out as if no gene had them.
 fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, Die> {
     let r = og_io::open(path).map_err(|e| Die::io(path, &e))?;
     let mut lines = og_vcf::Lines::new(r);
@@ -182,6 +183,11 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
             for x in g.split(|&b| b == b',').filter(|x| !x.is_empty()) {
                 add(x);
             }
+        }
+        if genes.is_empty() && symbol.is_none() && info.contains_key(&b"CSQ"[..]) {
+            return Err(Die::one(format!(
+                "{path} has no CSQ header line that names SYMBOL, so the genes of its variants are not known"
+            )));
         }
         if !genes.is_empty() {
             let pos = vcf::pos(c[1], path, number)?;

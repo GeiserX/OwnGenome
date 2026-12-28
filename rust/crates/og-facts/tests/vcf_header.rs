@@ -1,5 +1,5 @@
 //! The export of a sample whose clinical VCF (step 23) or slivar VCF
-//! (step 31) lost its `#CHROM` line. The export reads `summary.json`, not the
+//! (step 31) lost its `#CHROM` line or its CSQ line. The export reads `summary.json`, not the
 //! VCFs: it must name the section that could not be read, as for a file cut
 //! inside its gzip data, and it must keep what step 06 found. A hit that
 //! counts only by what the clinical VCF says of it is left out by name. The
@@ -49,6 +49,8 @@ enum Fault {
     NoColumns,
     /// Every header line is gone.
     NoHeader,
+    /// Only the line that names the fields of VEP's annotation is gone.
+    NoCsq,
     /// The gzip data stops at once.
     CutGzip,
     /// No fault: a whole header, and no variant.
@@ -109,6 +111,7 @@ fn export_with(name: &str, damaged: Option<(&str, Fault)>, table: bool) -> Built
             None => format!("{FILEFORMAT}{CSQ}{COLUMNS}{records}"),
             Some(Fault::NoColumns) => format!("{FILEFORMAT}{CSQ}{records}"),
             Some(Fault::NoHeader) => records.clone(),
+            Some(Fault::NoCsq) => format!("{FILEFORMAT}{COLUMNS}{records}"),
             Some(Fault::NoVariant) => format!("{FILEFORMAT}{CSQ}{COLUMNS}"),
             Some(Fault::CutGzip) => {
                 put(rel, &[0x1f, 0x8b]);
@@ -165,7 +168,12 @@ fn a_vcf_without_its_header_is_named_and_step_06_findings_stay() {
     assert_eq!(part(&sound, "facts").len(), 3, "control");
     assert_eq!(sound.warnings, Vec::<String>::new(), "control");
     assert!(!part(&sound, "coverage").is_empty(), "control");
-    for fault in [Fault::NoColumns, Fault::NoHeader, Fault::CutGzip] {
+    for fault in [
+        Fault::NoColumns,
+        Fault::NoHeader,
+        Fault::NoCsq,
+        Fault::CutGzip,
+    ] {
         let slivar = export("slivar", Some((SLIVAR, fault)));
         assert_eq!(slivar.warnings.len(), 1, "{:?}", slivar.warnings);
         assert!(slivar.warnings[0].starts_with("slivar: unreadable result"));

@@ -408,8 +408,8 @@ fn a_prose_gene_field_and_a_locus_key_give_their_symbols() {
     assert!(!lookup_says(&work, &loc, "HTT").contains("none of the reports mentions"));
 }
 
-/// A summary written before its VCFs lost their headers: the index refuses
-/// each file, as the summary does now, and says so.
+/// A summary written before its VCFs lost their `#CHROM` or CSQ line: the
+/// index refuses each file, as the summary does now, and says so.
 #[test]
 fn a_vcf_without_its_header_adds_no_entry() {
     let work = Dir::new("no-header");
@@ -427,22 +427,30 @@ fn a_vcf_without_its_header_adds_no_entry() {
             "control: {key}"
         );
         let path = Path::new(&dir).join(file);
-        let whole = og_io::open(&path).unwrap();
-        let records: String = std::io::BufRead::lines(whole)
+        let whole: Vec<String> = std::io::BufRead::lines(og_io::open(&path).unwrap())
             .map(|l| l.unwrap() + "\n")
-            .filter(|l| !l.starts_with("#CHROM"))
             .collect();
-        std::fs::write(&path, records).unwrap();
-        let mut warn = Vec::new();
-        let idx = build(&summary, Some(&dir), &[], &mut warn).expect("the index");
-        assert_eq!(table_entries(&idx, key), without, "{key}");
-        let warn = String::from_utf8(warn).unwrap();
-        assert!(
-            warn.contains(&format!(
-                "[WARN] {key}: cannot read {file} for the search index: no #CHROM line"
-            )),
-            "{warn}"
-        );
+        for (lost, damage) in [
+            ("#CHROM", "no #CHROM line"),
+            ("##INFO=<ID=CSQ", "no CSQ header line"),
+        ] {
+            let rest: String = whole
+                .iter()
+                .filter(|l| !l.starts_with(lost))
+                .map(String::as_str)
+                .collect();
+            std::fs::write(&path, rest).unwrap();
+            let mut warn = Vec::new();
+            let idx = build(&summary, Some(&dir), &[], &mut warn).expect("the index");
+            assert_eq!(table_entries(&idx, key), without, "{key}: {lost}");
+            let warn = String::from_utf8(warn).unwrap();
+            assert!(
+                warn.contains(&format!(
+                    "[WARN] {key}: cannot read {file} for the search index: {damage}"
+                )),
+                "{warn}"
+            );
+        }
     }
 }
 
