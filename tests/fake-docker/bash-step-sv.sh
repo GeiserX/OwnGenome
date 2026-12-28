@@ -5,6 +5,7 @@
 #     with the classic index it runs with assembly. When TIDDIT exits 0
 #     without a VCF, as it does when one of its own checks fails, the step
 #     fails and prints the end of TIDDIT's log.
+#     Every auxiliary file that its last lines name is there.
 #   GRIDSS (04b): runs with --workingdir sv_gridss/work, removed once the VCF
 #     is written; it is skipped, with the reason, when Docker has less memory
 #     than GRIDSS_MIN_MEM_GB (default 32; the fake Docker reports 16 GiB).
@@ -65,7 +66,8 @@ case "$args" in
       echo "fake TIDDIT: output folder exists"
       exit 0
     fi
-    printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf" ;;
+    printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf"
+    printf 'Chromosome\tPloidy\tPloidy_rounded\tMean_coverage\n' > "${h}.ploidies.tab" ;;
   *" gridss "*|*"gridss.sh "*|*"/gridss "*)
     w=$(sed -n 's/.* --workingdir \([^ ]*\) .*/\1/p' <<<"$args")
     if [ -n "$w" ]; then mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"; fi
@@ -103,6 +105,13 @@ output_has tiddit-preflight 'TIDDIT.*32 GiB.*reports 17\.18 GB.*TIDDIT_MEM'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 tiddit-mem2 "${SCRIPTS}/04a-tiddit.sh" sample1
 output_has tiddit-mem2 'assembly skipped'
+# TIDDIT leaves its plain VCF and the ploidy table beside the log the step keeps.
+aux=$(sed -n 's/^Auxiliary files: //p' "${CASE_WORK}/tiddit-mem2.out")
+aux=$(tr ',' '\n' <<<"$aux" | sed 's/^ //')
+while IFS= read -r file; do
+  [ -f "$file" ] || fail "step 04a names an auxiliary file that is not there: ${file}"
+done <<<"$aux"
+[ "$(grep -c . <<<"$aux")" -eq 3 ] || fail "step 04a did not name three auxiliary files: ${aux}"
 docker_log_has '^run image=[^ ]*tiddit.* --skip_assembly ' "TIDDIT ran without --skip_assembly although only a BWA-MEM2 index exists"
 tiddit_bad=0
 if ! grep -qE '^run image=[^ ]*tiddit.* --memory 16g .* tiddit --sv ' "$FAKE_DOCKER_LOG"; then

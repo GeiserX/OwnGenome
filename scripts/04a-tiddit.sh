@@ -181,7 +181,7 @@ publish_tiddit() (
     if make_new_dir "$publish_lock"; then
       trap 'rm -f -- "${publish_lock}/pid"; rmdir -- "$publish_lock"' EXIT
       printf '%s\n' "$BASHPID" > "${publish_lock}/pid"
-      files=("${run_sample}.vcf" "${run_sample}.ploidies.tab" "${run_sample}.signals.tab" "${run_sample}_tiddit.log" "$VCF" "${VCF}.tbi")
+      files=("${run_sample}.vcf" "${run_sample}.ploidies.tab" "${run_sample}_tiddit.log" "$VCF" "${VCF}.tbi")
       if [ ! -s "${WORK}/${VCF}" ] || [ ! -f "${WORK}/${VCF}.tbi" ]; then
         echo "ERROR: TIDDIT has no VCF and index to publish." >&2
         return 1
@@ -207,7 +207,7 @@ publish_tiddit
 echo "=== TIDDIT complete ==="
 echo "Total SVs called: ${SV_COUNT}"
 echo "Results: ${OUTPUT_DIR}/${run_sample}_sv.vcf.gz"
-echo "Auxiliary files: ${OUTPUT_DIR}/${run_sample}.ploidies.tab, ${OUTPUT_DIR}/${run_sample}.signals.tab"
+echo "Auxiliary files: ${OUTPUT_DIR}/${run_sample}.vcf, ${OUTPUT_DIR}/${run_sample}.ploidies.tab, ${OUTPUT_DIR}/${run_sample}_tiddit.log"
 echo ""
 echo "Count by SV type:"
 printf '  bcftools query -f "%%INFO/SVTYPE\\n" %s/%s_sv.vcf.gz | sort | uniq -c\n' "${OUTPUT_DIR}" "${run_sample}"
