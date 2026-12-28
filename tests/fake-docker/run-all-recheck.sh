@@ -15,7 +15,8 @@
 #   5. --rerun refuses (exit 3) while a run is going on (no 'meta finished_utc', and the run lock's owner is alive), and
 #      replays one that was killed (the same status, and the owner is gone)
 #      and starts no nextflow.
-#   6. --rerun does not run the older command when another run started after it looked.
+#   6. --rerun does not run the older command when another run started after it looked. It takes no result of that run.
+#      When that run was killed, its lock is still there afterwards, so the next --rerun replays it.
 # The upstream answers come from an offline file: nothing here asks the network.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
@@ -110,7 +111,7 @@ cat > "${OTHER}/bash" <<SH
 #!${REAL_BASH}
 if [[ "\${1:-}" == */scripts/run-all.sh ]] && [ ! -e "${OTHER}/ran" ]; then
   : > "${OTHER}/ran"
-  TOOLS=cpic "${REAL_BASH}" "\$1" sample1 male > "${OTHER}/out" 2>&1 || exit 99
+  env -u OWNGENOME_RERUN_OF TOOLS=cpic "${REAL_BASH}" "\$1" sample1 male > "${OTHER}/out" 2>&1 || exit 99
 fi
 exec "${REAL_BASH}" "\$@"
 SH
@@ -122,4 +123,30 @@ PATH="${OTHER}:${PATH}" "${RECHECK[@]}" --rerun > "${OTHER}/rerun" 2>&1 || rc=$?
 [ "$(nf_lines | wc -l)" -eq "$((n + 1))" ] || fail "--rerun ran the older command after a newer run: $(meta command)"
 [[ "$(meta command)" == *"TOOLS=cpic "* ]] || fail "the last command is not that of the newer run: $(meta command)"
 [ "$rc" -ne 0 ] || fail "--rerun reported success though it did not run"
+grep -q 'did not start the replay' "${OTHER}/rerun" || fail "--rerun does not say that it replayed nothing: $(cat "${OTHER}/rerun")"
+[ "$(tail -1 "${S}/recheck/log.tsv" | cut -f 2)" = rerun-not-run ] || fail "log.tsv does not say so: $(tail -2 "${S}/recheck/log.tsv")"
+[ ! -e "${S}/.run-all.lock" ] || fail "the refused replay left its lock"
+# The same, and the other run was killed: no end in its status, and its lock is there with a process that is gone.
+newer_clinvar 20270105
+cat > "${OTHER}/bash" <<SH
+#!${REAL_BASH}
+if [[ "\${1:-}" == */scripts/run-all.sh ]] && [ ! -e "${OTHER}/killed" ]; then
+  : > "${OTHER}/killed"
+  awk -F'\t' -v OFS='\t' '\$1 == "meta" && \$2 == "finished_utc" { next } \$1 == "meta" && \$2 == "started_epoch" { \$3++ } { print }' "$ST" > "${ST}.new" && mv "${ST}.new" "$ST"
+  mkdir "${S}/.run-all.lock" && echo "$gone" > "${S}/.run-all.lock/pid"
+fi
+exec "${REAL_BASH}" "\$@"
+SH
+n=$(nf_lines | wc -l) rc=0
+PATH="${OTHER}:${PATH}" "${RECHECK[@]}" --rerun > "${OTHER}/rerun" 2>&1 || rc=$?
+if [ "$rc" -ne 1 ] || ! grep -q 'started after --rerun had read' "${OTHER}/rerun"; then fail "the replay was not refused (${rc}): $(cat "${OTHER}/rerun")"; fi
+[ "$(nf_lines | wc -l)" -eq "$n" ] || fail "the refused replay started nextflow"
+if [ "$(cat "${S}/.run-all.lock/pid" 2>/dev/null)" != "$gone" ] || [ -e "${S}/.run-all.lock/step" ] || [ -e "${S}/.run-all.lock.before" ]; then
+  fail "the refused replay took the lock of the run that was killed: $(ls -d "${S}/.run-all.lock"* 2>&1)"
+fi
+run_expect 0 killed-run "${RECHECK[@]}" --rerun
+output_has killed-run 'The last run of sample1 was cut off before it ended'
+[ "$(nf_lines | wc -l)" -eq "$((n + 1))" ] || fail "--rerun did not replay the run that was killed"
+[ -n "$(meta rerun_of)" ] || fail "the replay does not name the run it replays: $(cat "$ST")"
+if [ -e "${S}/.run-all.lock" ] || [ -e "${S}/.run-all.lock.before" ]; then fail "the replay left a lock: $(ls -d "${S}/.run-all.lock"*)"; fi
 echo "OK: --rerun replays the recorded command, starts nothing when nothing is newer, refuses during a run and replays one that was cut off"

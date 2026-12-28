@@ -1,0 +1,2 @@
+- Step 01 (ORA to FASTQ) works again when the path of `GENOME_DIR` has an `&` in it. With bash 5.2 or later it stopped before it moved the new FASTQ files into place.
+- When the disk gives errors just after step 01 put a new R1 and R2 in place, the step now keeps the older pair and says where it is. It used to say that nothing had changed, and to delete the older files.

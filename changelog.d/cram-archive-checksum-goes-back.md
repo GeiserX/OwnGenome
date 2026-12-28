@@ -1,0 +1,2 @@
+- CRAM archive (step 34): when a new archive of a sample fails or is stopped, the checksum of the original BAM now comes back with the older CRAM. The step used to write the new BAM's checksum first and leave it there, so a later `--restore` of the older CRAM compared it with the wrong BAM and stopped.
+- With `--delete-bam`, step 34 now writes the CRAM, its index and their names to the disk itself before it deletes the BAM, on macOS too, where `sync` only started that. A disk error at that point now always keeps the BAM.

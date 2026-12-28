@@ -78,10 +78,14 @@ put_new() {
 # step that relies on it: the new files and STAGE/set before an older file moves, as
 # undo_set tells the new files by their bytes; and the names in DIR before the older
 # files can be deleted. Only these files are flushed, and each one once.
+# It returns 2 when DIR has all the new files, but the disk gave errors as it was
+# about to say so. The older files are in STAGE/replaced then, and undo_set does not
+# look there: the caller must not delete STAGE. put_set says where they are.
 put_set() {
   local stage=$1 dir=$2 n i s
   shift 2
-  local names=("$@") new=("${@/#/${stage}/}")
+  local names=("$@") new=()
+  for n in "$@"; do new+=("${stage}/${n}"); done
   : > "${stage}/set" || return 1
   for n in "$@"; do
     s=$(_digest sha256 "${stage}/${n}") && [ -n "$s" ] && printf '%s  %s\n' "$s" "$n" >> "${stage}/set" || return 1
@@ -97,7 +101,12 @@ put_set() {
   done
   for ((i = $# - 1; i >= 0; i--)); do take_name --new "${stage}/${names[i]}" "${dir}/${names[i]}" || return 1; done
   flush "$dir" "$stage" && mv "${stage}/old" "${stage}/replaced" || return 1
-  flush "$stage" || { mv "${stage}/replaced" "${stage}/old"; return 1; }   # from here on the new set counts
+  flush "$stage" || {
+    ! mv "${stage}/replaced" "${stage}/old" || return 1
+    rm -f "${stage}/pid"   # or the next run takes STAGE for one that a killed run left, and deletes it
+    echo "ERROR: ${dir}/ has all the new files, but the disk gave errors, so this step does not count them as safe. The older files are in ${stage}/replaced/. They stay there: delete ${stage} when you do not need them." >&2
+    return 2
+  }   # from here on the new set counts
   for n in "$@"; do
     _forget_older "${dir}/${n}" || echo "WARNING: ${dir}/${n} is in place, but ${dir}/.og-written.sha256 still lists older files of that name too." >&2
   done

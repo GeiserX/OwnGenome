@@ -174,6 +174,7 @@ mkdir "${WORK}/bin"
 cat > "${WORK}/bin/mv" <<'MV'
 #!/bin/bash
 to=${*: -1} from=${*: -2:1}
+if [ -n "${MV_NO_BACK:-}" ] && [ "${from##*/}" = replaced ]; then exit 1; fi
 if [ -n "${MV_NO_LIST:-}" ] && [ "${to##*/}" = .og-written.sha256 ]; then exit 1; fi
 case "${0##*/} $*" in
   "mv "*.fastq.gz* | "og setup take-name "*.fastq.gz* | */old\ *)
@@ -445,6 +446,21 @@ for at in 1 2 3; do
     pass "flush ${at} fails: the step fails, and the older pair is back"
   else power "flush ${at} fails"; fi
 done
+# The disk fails once more, and the older files cannot be named old/ again. The new pair is whole in fastq/ by then, so the
+# step stops, says where the older pair is, and neither it nor a later run deletes that.
+fresh 0
+: > "$ON_DISK"
+kept() { [ "$(gzip -cd "$FQ"/.orad.*/replaced/s1_S1_L001_R1_001.fastq.gz | head -n 1)" = @r1 ] && [ -s "$(leftovers)/replaced/${R2##*/}" ]; }
+if FLUSH_AT=3 MV_NO_BACK=1 PATH="${WORK}/bin:${PATH}" step 1 otherpair R1 && [ "$(reads)" = "n1 n1" ] && kept \
+   && grep -qF "The older files are in $(leftovers)/replaced/." "${WORK}/out" && ! grep -q 'as it was before' "${WORK}/out" \
+   && step 1 none R1 && [ "$(reads)" = "n1 n1" ] && kept && step 0 pair R1 && [ "$(reads)" = "r1 r1" ] && kept; then
+  pass "the disk fails after the new pair came in, twice: the older pair is kept, and the message says where"
+else power "the disk fails after the new pair came in, twice"; fi
+# A folder with an & in its name: bash 5.2 and later put the matched text there in a replacement.
+AMP="${WORK}/a&b"
+if GENOME_DIR=$AMP step 0 pair R1 && [ -s "${AMP}/s1/fastq/${MINE##*/}" ] && [ -s "${AMP}/s1/fastq/${R2##*/}" ]; then
+  pass "a GENOME_DIR with an & in its name"
+else fail "a GENOME_DIR with an & in its name:"; sed 's/^/    /' "${WORK}/out"; fi
 # The older files are back but maybe not on the disk: they keep their folder, and the next run ends the work.
 fresh 0
 : > "$ON_DISK"

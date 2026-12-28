@@ -1,0 +1,1 @@
+- `og recheck --rerun` no longer records the results of another run as those of the replay. When `run-all.sh` does not start the replay, because another run of the sample started in the meantime, `--rerun` says so, exits 1 and writes a `rerun-not-run` row to `recheck/log.tsv`.
