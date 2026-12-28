@@ -88,6 +88,11 @@ pub enum Sealed {
     /// an input changed since the upgrade, so nothing was adopted and the
     /// step must run.
     NotAdopted(String),
+    /// Adoption only: nothing the run reads is known to have changed, and
+    /// for something nothing says what it was. No receipt was written, so
+    /// no hit and no reader ever takes the output for verified; whether it
+    /// stays is for the step's own check from before receipts.
+    Unknown(String),
 }
 
 /// The step that writes a required input, as the reader expects it now: its
@@ -356,8 +361,17 @@ const STEM_INDEXES: &[(&str, &[&str])] = &[
 ];
 
 const EXTERNAL: &str = "outside the genome and downloads folders has no upgrade record";
-const NO_ASSETS: &str = "has no complete record of the shipped assets at upgrade";
 const NO_RECORD: &str = "has no record of what it was when OwnGenome was upgraded";
+/// A shipped file that is still the one of the releases without receipts.
+const SHIPPED: &str =
+    "shipped with OwnGenome has no record of what it was when the old output was made";
+const OTHER_SHIPPED: &str = "shipped with OwnGenome is not known from a release without receipts";
+
+/// Whether `why` ([`Action::migration`]) says that nothing is known, as
+/// against a change that is.
+fn unknown(why: &str) -> bool {
+    why == SHIPPED || why == NO_RECORD
+}
 
 /// What happened since the upgrade to an index beside a tracked input, or
 /// None when it is the one of the upgrade (or there was none): `held` its
@@ -433,7 +447,7 @@ struct Resolved {
     /// The migration decision for an output made before receipts
     /// ([`Action::migration`]): why one of the facts it rests on is not the
     /// file of the upgrade, or None.
-    changed_since_upgrade: Option<String>,
+    not_of_upgrade: Option<(String, bool)>,
     /// A required file the token found absent: no hit and no seal without it.
     missing: Option<Refused>,
     /// An input is legacy (adopted, made from a legacy file, or a
@@ -704,11 +718,10 @@ impl Action {
             }
         }
         // Take the upgrade baseline before reading even the first declared
-        // input. The first action need not use any of the shipped assets.
+        // input.
         let stamps: Option<Stamps> = match &self.genome {
             Some(g) => {
-                crate::upgrade::with_assets(g, self.downloads.as_deref(), self.assets.as_deref())
-                    .map_err(Refused)?
+                crate::upgrade::load_or_record(g, self.downloads.as_deref()).map_err(Refused)?
             }
             None => None,
         };
@@ -810,8 +823,7 @@ impl Action {
                 });
             }
         }
-        // The snapshot keeps the first proven digest for each stamped
-        // input. Assets already have digests in the upgrade record itself.
+        // The snapshot keeps the first proven digest for each stamped input.
         let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();
         for f in &mut facts {
             let Some(path) = f.path.as_deref() else {
@@ -821,24 +833,18 @@ impl Action {
             if input.workspace {
                 continue;
             }
-            // Shipped content is already in the immutable upgrade record.
-            // A later first-use snapshot (including one left by an older
-            // version) cannot supply a missing asset or custom baseline.
-            if let Some(relative) = self
-                .assets
-                .as_deref()
-                .and_then(|a| path.strip_prefix(a).ok())
+            // A shipped file came with the checkout, which was replaced
+            // before the first look: what it holds now is no record of what
+            // it held. Bytes that a release without receipts shipped leave
+            // it open; any other bytes, and a file that is gone, do not.
+            if let Some(assets) = self.assets.as_deref()
+                && let Ok(relative) = path.strip_prefix(assets)
             {
-                match stamps.as_ref().and_then(|s| s.asset(relative)) {
-                    Some(held) => {
-                        f.held = held.map(str::to_owned);
-                        f.since = side_since_upgrade(held, f.id.as_deref(), held.is_some());
-                        if f.id.is_some() && held.is_none() {
-                            f.since = Some("was added after the upgrade");
-                        }
-                    }
-                    None => f.since = Some(NO_ASSETS),
-                }
+                f.since = match &f.id {
+                    Some(id) if crate::upgrade::released(assets, relative, id) => Some(SHIPPED),
+                    None if f.beside.is_some() => None,
+                    _ => Some(OTHER_SHIPPED),
+                };
                 continue;
             }
             // An unset optional role names no file. A custom path, even
@@ -881,7 +887,7 @@ impl Action {
             };
             f.held = held;
         }
-        let changed_since_upgrade = self.migration(&facts, false).map(|(g, why)| {
+        let not_of_upgrade = self.migration(&facts, false).map(|(g, why)| {
             let what = if why == EXTERNAL {
                 "a custom resource"
             } else if g.beside.is_some() {
@@ -891,7 +897,7 @@ impl Action {
             } else {
                 "an input"
             };
-            format!("{what} {why}. Run the step again.")
+            (format!("{what} {why}."), unknown(why))
         });
         // One decision over the list.
         let mut inputs = BTreeMap::new();
@@ -1071,7 +1077,7 @@ impl Action {
             recipe,
             inputs,
             lineage,
-            changed_since_upgrade,
+            not_of_upgrade,
             missing,
             legacy,
             adopted,
@@ -1092,7 +1098,7 @@ impl Action {
     /// A source counts even with a receipt: the prerequisite was made from
     /// the file of the upgrade, not from whatever was sealed there since.
     fn migration<'a>(&self, facts: &'a [Fact], answered: bool) -> Option<(&'a Fact, &'static str)> {
-        facts.iter().find_map(|g| {
+        let whys = facts.iter().filter_map(|g| {
             let why = if g.receipt_invalid {
                 "was changed after the step that wrote it recorded it"
             } else if answered
@@ -1108,7 +1114,10 @@ impl Action {
                 return None;
             };
             Some((g, why))
-        })
+        });
+        // A known change decides over whatever is only unknown.
+        let (open, known): (Vec<_>, Vec<_>) = whys.partition(|(_, why)| unknown(why));
+        known.into_iter().chain(open).next()
     }
 
     /// The lineage of the required input `f`, made before receipts existed:
@@ -1327,7 +1336,8 @@ impl Action {
     /// already in place, and only when none has a receipt yet: the legacy
     /// receipt of an output made before receipts existed, which the step's
     /// old check would have skipped, and only while every fact the run
-    /// reads is the file of the upgrade.
+    /// reads is the file of the upgrade. When none is known to be another
+    /// file but one cannot be shown to be it, [`Sealed::Unknown`].
     pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
         let staged = self.stage.as_deref().filter(|_| !adopted);
         let Some(name) = staged else {
@@ -1521,8 +1531,8 @@ impl Action {
                     r.number
                 )));
             }
-            if let Some(why) = &r.changed_since_upgrade {
-                return Ok(Sealed::NotAdopted(why.clone()));
+            if let Some((why, false)) = &r.not_of_upgrade {
+                return Ok(Sealed::NotAdopted(format!("{why} Run the step again.")));
             }
             for (_, path, optional) in &self.outputs {
                 if !path.exists() && !*optional {
@@ -1534,6 +1544,9 @@ impl Action {
             }
             if !self.outputs.iter().any(|(_, p, _)| p.exists()) {
                 return Ok(Sealed::NotAdopted("the step has no output".into()));
+            }
+            if let Some((why, true)) = r.not_of_upgrade {
+                return Ok(Sealed::Unknown(why));
             }
         }
         // Where each output's bytes are now: the staging folder, or for

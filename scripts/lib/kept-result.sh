@@ -30,9 +30,15 @@
 # name with the same contigs and lengths is not seen. The note says so.
 
 KEPT_MARK="inputs unknown: made by OwnGenome 1.0, which did not record the content of the reference"
-# The sha256 of assets/par_grch38.bed in 1.0.0 and 1.0.1. A male sample's
-# chrX and chrY were cut at it, and the record of 1.0 does not name it.
-KEPT_PAR_SHA256=598f63936eb3836cc9e32fa7dd6150b2b02b3bf94fc29f6beedadc19c8343f12
+# released_asset ASSET FILE: true when FILE holds what a release without cache
+# receipts shipped as assets/ASSET (assets/released_assets.tsv). The record of
+# 1.0 does not name such a file, for example the regions where a male sample's
+# chrX and chrY were cut.
+released_asset() {
+  local sum
+  sum=$(_digest sha256 "$2") && [ -n "$sum" ] || return 1
+  awk -F'\t' -v a="$1" -v s="$sum" '$1 == a && $2 == s { f = 1 } END { exit !f }' "${PGP_ROOT}/assets/released_assets.tsv"
+}
 
 # _kept_mtime FILE: its modification time in seconds.
 _kept_mtime() { stat -L -c '%Y' "$1" 2>/dev/null || stat -L -f '%m' "$1"; }
@@ -178,7 +184,7 @@ keep_old_result() {
     fi
   fi
   [ -n "$why" ] || why=$(_kept_header "$vcf" "$BAM" "$contigs") || return 1
-  if [ -z "$why" ] && [ "$sex" = male ] && [ "$(_digest sha256 "$PAR_BED")" != "$KEPT_PAR_SHA256" ]; then
+  if [ -z "$why" ] && [ "$sex" = male ] && ! released_asset par_grch38.bed "$PAR_BED"; then
     why="the pseudoautosomal regions (${PAR_BED#"${PGP_ROOT}"/}) are not those of 1.0"
   fi
   if [ -n "$why" ]; then

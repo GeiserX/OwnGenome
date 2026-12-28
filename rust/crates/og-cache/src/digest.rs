@@ -310,23 +310,22 @@ fn escape(p: &Path) -> String {
     out
 }
 
-/// One canonical listing format for a keyed folder and for each subtree
-/// of the shipped assets recorded at upgrade.
+/// The canonical listing of a keyed folder.
 #[derive(Default)]
-pub(crate) struct FolderDigest {
+struct FolderDigest {
     lines: Vec<String>,
     total: u64,
 }
 
 impl FolderDigest {
-    pub(crate) fn add(&mut self, relative: &Path, d: &FileDigest) {
+    fn add(&mut self, relative: &Path, d: &FileDigest) {
         let shown = escape(relative);
         self.total += d.size;
         self.lines
             .push(format!("file\t{shown}\t{}\t{}\n", d.sha256, d.size));
     }
 
-    pub(crate) fn finish(mut self) -> FileDigest {
+    fn finish(mut self) -> FileDigest {
         self.lines.sort();
         FileDigest {
             sha256: sha256_hex(self.lines.concat().as_bytes()),

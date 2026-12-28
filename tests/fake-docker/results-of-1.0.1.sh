@@ -94,7 +94,7 @@ kept copied
 . "${SCRIPTS}/lib/common.sh"
 # shellcheck source=../../scripts/lib/kept-result.sh
 . "${SCRIPTS}/lib/kept-result.sh"
-[ "$(_digest sha256 "${OLD}/assets/par_grch38.bed")" = "$KEPT_PAR_SHA256" ] || fail "KEPT_PAR_SHA256 is not the file of 1.0.1"
+released_asset par_grch38.bed "${OLD}/assets/par_grch38.bed" || fail "assets/released_assets.tsv does not have the pseudoautosomal regions of 1.0.1"
 OTHER="${CASE_WORK}/checkout"
 mkdir -p "$OTHER"
 cp -R "${REPO_ROOT}/scripts" "${REPO_ROOT}/versions.env" "$OTHER/"

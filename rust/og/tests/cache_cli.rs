@@ -1034,32 +1034,72 @@ fn external_resources_require_a_cold_run() {
     }
 }
 
+/// Puts `abc` in the checkout's assets/SENTINEL.tsv, named in the table of
+/// released files with the SHA-256 of `released`.
+fn shipped(root: &Path, released: &str) -> PathBuf {
+    fs::create_dir_all(root.join("assets")).unwrap();
+    let file = root.join("assets/SENTINEL.tsv");
+    fs::write(&file, released).unwrap();
+    let (rc, line, err) = cache_in(root, &["digest", file.to_str().unwrap()]);
+    assert_eq!(rc, 0, "{err}");
+    let sha = line.split('\t').next().unwrap();
+    fs::write(
+        root.join("assets/released_assets.tsv"),
+        format!("asset\tsha256\treleases\nSENTINEL.tsv\t{sha}\tv1.0.0\n"),
+    )
+    .unwrap();
+    fs::write(&file, "abc").unwrap();
+    file
+}
+
 #[test]
-fn assets_are_checked_before_first_use() {
-    for folder in [false, true] {
-        let d = scratch("asset-upgrade");
-        let root = &d.0;
-        let dir = root.join("assets/tables");
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("data.tsv");
-        fs::write(&file, b"abc").unwrap();
-        upgrade(root);
-        let time = fs::metadata(&file).unwrap().modified().unwrap();
-        fs::write(&file, b"xyz").unwrap();
-        fs::File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(time)
-            .unwrap();
-        let resource = if folder { &dir } else { &file };
+fn a_shipped_file_of_an_earlier_release_exits_3_and_records_nothing() {
+    let d = scratch("shipped-same");
+    let root = &d.0;
+    let file = shipped(root, "abc");
+    upgrade(root);
+    for _ in 0..2 {
+        let (rc, out, err) = try_old_output(root, &file);
+        assert_eq!((rc, out.as_str()), (3, ""));
         assert_eq!(
-            try_old_output(root, resource).0,
-            1,
-            "first use trusted changed bytes"
+            err,
+            "og cache: inputs unknown, nothing recorded: a resource shipped with OwnGenome has no record of what it was when the old output was made.\n"
         );
         assert!(!root.join("genome/SENTINEL.out.ogkey").exists());
     }
+    // hit knows no such answer: it says run.
+    let res = format!("table={}", file.display());
+    let out = format!("result={}", root.join("genome/SENTINEL.out").display());
+    let (rc, _, _) = cache_in(
+        root,
+        &[
+            "hit",
+            "--step",
+            "01",
+            "--recipe",
+            "1",
+            "--res-opt",
+            &res,
+            "--out",
+            &out,
+        ],
+    );
+    assert_eq!(rc, 1);
+}
+
+#[test]
+fn a_shipped_file_of_this_release_exits_1() {
+    let d = scratch("shipped-new");
+    let root = &d.0;
+    let file = shipped(root, "xyz");
+    upgrade(root);
+    let (rc, _, err) = try_old_output(root, &file);
+    assert_eq!(rc, 1, "{err}");
+    assert!(
+        err.starts_with("og cache: not adopted: ") && !err.contains("SENTINEL"),
+        "{err}"
+    );
+    assert!(!root.join("genome/SENTINEL.out.ogkey").exists());
 }
 
 #[test]
@@ -1094,26 +1134,4 @@ fn rejected_adoption_omits_the_resource_and_output_names() {
         err,
         "og cache: not adopted: a resource was not there, or was another file, when OwnGenome was upgraded. Run the step again.\n"
     );
-}
-
-#[test]
-fn identical_shipped_replacements_can_be_adopted_on_first_use() {
-    for folder in [false, true] {
-        let d = scratch("shipped-copy");
-        let root = &d.0;
-        let dir = root.join("assets/tables");
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("data.tsv");
-        fs::write(&file, b"abc").unwrap();
-        upgrade(root);
-        let copy = root.join("copy");
-        fs::copy(&file, &copy).unwrap();
-        fs::rename(copy, &file).unwrap();
-        let resource = if folder { &dir } else { &file };
-        assert_eq!(
-            try_old_output(root, resource),
-            (0, String::new(), String::new())
-        );
-        assert!(root.join("genome/SENTINEL.out.ogkey").exists());
-    }
 }
