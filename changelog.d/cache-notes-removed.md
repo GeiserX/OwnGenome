@@ -1,0 +1,1 @@
+- A step that checks its results by content no longer leaves a small folder of notes (`owngenome-notes.*`) in the temporary folder when it ends.
