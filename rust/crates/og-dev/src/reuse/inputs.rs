@@ -514,13 +514,17 @@ fn words(cmd: &str) -> Vec<String> {
 
 /// The text bash passes for the word W: its quotes taken off. None when W
 /// holds a variable or a command, whose value the text does not say.
-fn plain_word(w: &str) -> Option<String> {
+pub(super) fn plain_word(w: &str) -> Option<String> {
     let (mut sq, mut dq, mut esc) = (false, false, false);
     let mut out = String::new();
     for c in w.chars() {
         match c {
             _ if esc => {
                 esc = false;
+                // In double quotes any other backslash stays.
+                if dq && !matches!(c, '$' | '`' | '"' | '\\' | '\n') {
+                    out.push('\\');
+                }
                 out.push(c);
             }
             '\'' if !dq => sq = !sq,
