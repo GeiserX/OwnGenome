@@ -22,6 +22,8 @@
 export GENOME_DIR="${CASE_WORK}/genome"
 G=$GENOME_DIR
 seed_reference "$G"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
 seed_sample "$G" sample1
 use_output_hook
 cat > "${CASE_WORK}/hook" <<'HOOK'

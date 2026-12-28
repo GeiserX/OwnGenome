@@ -1286,10 +1286,22 @@ fn a_dictionary_beside_any_fasta_extension_misses() {
             "{fasta}: ref.dict"
         );
         with_ref().seal_now(false).unwrap();
-        write(&d.join(format!("{fasta}.dict")), b"@SQ\tSN:chr1\tLN:4\n");
+        // The same bytes under the second name change nothing a tool reads
+        // (step 04b makes that copy for GRIDSS). Other bytes do.
+        let second = d.join(format!("{fasta}.dict"));
+        write(&second, b"@SQ\tSN:chr1\tLN:4\n");
+        assert_eq!(with_ref().hit(), Ok(Hit::Hit), "{fasta}: a copy");
+        write(&second, b"@SQ\tSN:chr1\tLN:5\n");
         assert!(
             matches!(with_ref().hit(), Ok(Hit::Miss(_))),
             "{fasta}: {fasta}.dict"
+        );
+        // Without the first name, htsjdk reads the second.
+        std::fs::remove_file(d.join("ref.dict")).unwrap();
+        write(&second, b"@SQ\tSN:chr1\tLN:4\n");
+        assert!(
+            matches!(with_ref().hit(), Ok(Hit::Miss(_))),
+            "{fasta}: only {fasta}.dict"
         );
     }
 }

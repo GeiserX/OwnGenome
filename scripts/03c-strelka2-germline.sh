@@ -39,12 +39,14 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM KIT_BED OUT REF WORKFLOW
 validate_sample "$SAMPLE"
 SEX=$(sample_sex "${2:-}")
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/vcf_strelka2"
 EXOME=false
 if [ "${MODEL_TYPE:-}" = WES ]; then
@@ -53,14 +55,16 @@ if [ "${MODEL_TYPE:-}" = WES ]; then
 fi
 
 echo "=== Strelka2 Germline Calling: ${SAMPLE} ==="
-echo "Input BAM: ${BAM}"
-echo "Reference: ${REF}"
+echo "Input BAM: $(cache_path BAM)"
+echo "Reference: ${REF_FASTA}"
 echo "Output: ${OUTPUT_DIR}"
 echo "Threads: ${THREADS}"
 ploidy_line "$SEX"
 if $EXOME; then echo "Exome mode: --exome, calling the regions of ${CAPTURE_BED}"; fi
 
-VARIANTS="${OUTPUT_DIR}/results/variants/variants.vcf.gz"
+cache_at OUT "${OUTPUT_DIR}/results/variants/variants.vcf.gz"
+# The launcher the configure script writes, in the run folder.
+cache_at WORKFLOW "${OUTPUT_DIR}/runWorkflow.py"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 
 # People delete the BAM to save disk space: a finished result then stays.
@@ -68,62 +72,81 @@ KEPT_WHY=""
 if $EXOME && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *"exome capture="* ]]; then
   KEPT_WHY="This result was made with a method that this release has replaced: the exome was called like a whole genome. Strelka2 then filters out good calls where the depth is high, and it also calls outside the capture regions."
 fi
-if keep_without_bam 03c-strelka2-germline.sh "$SEX" "$RUN_FILE" "$VARIANTS" "${VARIANTS}.tbi"; then exit 0; fi
-# Validate inputs
-INPUTS=("$BAM" "${BAM}.bai" "$REF" "${REF}.fai" "$PAR_BED")
-if $EXOME; then INPUTS+=("$CAPTURE_BED"); fi
-for f in "${INPUTS[@]}"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
-# A BED on another build would run to the end and call other regions than the kit read (as steps 03 and 16b check).
-if $EXOME; then og_setup capture-bed "$CAPTURE_BED" "${PGP_ROOT}/assets/callability_exons.tsv" || exit 1; fi
+if BAM=$(cache_path BAM) keep_without_bam 03c-strelka2-germline.sh "$SEX" "$RUN_FILE" "$(cache_path OUT)" "$(cache_path OUT).tbi"; then exit 0; fi
 
-# A run is reused only when it was configured on this BAM: RUN_FILE, written
-# right after the configure script, holds sex=male for a male sample, the
-# BAM's path, the reference and the image on its first line, then the BAM's
-# input_stamp (size, modification time and the sha256 of its first and last
-# MiB), then the same stamp of the reference FASTA and its .fai. With it a finished run is not repeated (the configure script refuses
-# a runDir that already holds a workflow, so a second run used to fail) and
-# an interrupted one is resumed.
-# Without it, or with another BAM or reference (realigned or replaced, even
-# under the same name), the old run is removed and the BAM is called again; so is a run of
-# the other ploidy. A female sample and one of no sex are called the same
-# way, so they share a record.
-# An exome run also holds exome and the capture BED's path on the first line,
-# and the capture BED's input_stamp last: a whole-genome run is not reused for
-# an exome, nor an exome run for other capture regions.
-RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')$(! $EXOME || echo "exome capture=${CAPTURE_BED} ")bam=${BAM} reference=${REF_FASTA} image=${STRELKA_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}
-${REF_STAMP}"
-if $EXOME; then RUN_KEY+=$'\n'$(input_stamp "$CAPTURE_BED"); fi
-SAME_RUN=false
-if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-if [ "$SAME_RUN" = true ] && [ -f "$VARIANTS" ] && [ -f "${VARIANTS}.tbi" ]; then
-  echo "Strelka2 already done for ${SAMPLE}: ${VARIANTS}"
-  echo "To run it again, delete ${OUTPUT_DIR}/ first."
+# A finished VCF is reused only when it was called the way this run would call
+# it, by content (scripts/lib/cache.sh): the same BAM, reference (with .fai),
+# images, sex (male, or not) and, for an exome, capture regions. An interrupted
+# run is resumed only when its workspace was configured from the same. Else the
+# old run is removed and the BAM is called again. A female sample and one of no
+# sex are called the same way, so they share a result.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+# The regions a male sample's chrX and chrY are cut at.
+if [ "$SEX" = male ]; then cache_at MALE_PAR "$PAR_BED"; else cache_at MALE_PAR ""; fi
+if $EXOME; then cache_at KIT_BED "$CAPTURE_BED"; else cache_at KIT_BED ""; fi
+RUN_DESC="$([ "$SEX" != male ] || echo 'sex=male ')$(! $EXOME || echo "exome capture=${CAPTURE_BED} ")bam=$(cache_path BAM) reference=${REF_FASTA} image=${STRELKA_IMAGE}"
+# run_key: the record (scripts/lib/kept-result.sh), with the capture BED's
+# input_stamp last for an exome.
+run_key() {
+  printf '%s\n' "$RUN_DESC"
+  input_stamp "$BAM" && input_stamp "$REF_FASTA" "${REF_FASTA}.fai" || return 1
+  ! $EXOME || input_stamp "$CAPTURE_BED"
+}
+# strelka_run RUN: start RUN (call or configure) and check its inputs.
+strelka_run() {
+  cache_step 03c "$1"
+  cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+    res/reference "$REF_FASTA" 'res/reference#.fai' "${REF_FASTA}.fai"
+  [ "$SEX" != male ] || cache_need res/par "$PAR_BED"
+  ! $EXOME || cache_need res/capture "$CAPTURE_BED"
+  cache_image "$STRELKA_IMAGE"
+  cache_image "$BCFTOOLS_IMAGE"
+  if [ "$SEX" = male ]; then
+    cache_image "$SAMTOOLS_IMAGE"
+    cache_param ploidy male
+  fi
+}
+if cache_old BAM OUT old_caller all; then
+  record_kept 03c-strelka2-germline.sh OUT "$SEX"
   exit 0
 fi
-# A result OwnGenome 1.0 made has no stamp of the reference in its record.
-if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
+# cache_step makes its staging folder in the run folder, so look before it.
+OLD_RUN=false
+[ ! -d "$OUTPUT_DIR" ] || OLD_RUN=true
+strelka_run call
+if cache_current old_caller all; then
+  echo "Strelka2 already done for ${SAMPLE}: ${OUT}"
+  echo "To run it again, delete ${OUTPUT_DIR}/ first."
+  record_kept 03c-strelka2-germline.sh OUT "$SEX"
+  exit 0
+fi
+# A BED on another build would run to the end and call other regions than the kit read (as steps 03 and 16b check).
+if $EXOME; then og_setup capture-bed "$KIT_BED" "${PGP_ROOT}/assets/callability_exons.tsv" || exit 1; fi
 
 # Step 1: Configure Strelka2 germline workflow (skipped when an interrupted
-# run of this BAM can be resumed)
-if [ "$SAME_RUN" = true ] && [ -f "${OUTPUT_DIR}/runWorkflow.py" ]; then
+# run of these inputs can be resumed). The workflow keeps a list of its finished
+# tasks, so a finished one writes nothing again: FINISHED says that it ended.
+FINISHED="${OUTPUT_DIR}/workflow.finished"
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=   # Strelka2 runs from here, so the BAM is read whole
+strelka_run configure
+if [ ! -e "$FINISHED" ] && cache_hit; then
+  record_start
   echo "[1/2] Found an unfinished Strelka2 run in ${OUTPUT_DIR}/; resuming it."
 else
-  if [ -d "$OUTPUT_DIR" ]; then
+  cache_drop
+  if $OLD_RUN; then
     # --root: a directory left by an earlier version of this script belongs to root.
-    echo "Removing ${OUTPUT_DIR}/: it holds no run configured on ${RUN_DESC} with this BAM..."
+    echo "Removing ${OUTPUT_DIR}/: it holds no unfinished run of ${RUN_DESC} on these files..."
     run_in --root "$STRELKA_IMAGE" \
       rm -rf "/genome/${SAMPLE}/vcf_strelka2"
   fi
   mkdir -p "$OUTPUT_DIR"
+  strelka_run configure
+  record_start
   PLOIDY_ARGS=()
   if [ "$SEX" = male ]; then
     # The haploid stretches: chrX and chrY of the reference, cut at the PARs.
@@ -138,7 +161,7 @@ else
       # Strelka2 matches the ploidy VCF's sample column to the BAM's read
       # group sample, so the column takes that name.
       SM=$(run_in --cpus 1 --memory 1g "$SAMTOOLS_IMAGE" \
-        samtools view -H "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+        samtools view -H "$(cpath "$BAM")" \
         | awk -F'\t' '$1 == "@RG" { for (i = 2; i <= NF; i++) if ($i ~ /^SM:/) print substr($i, 4) }' | sort -u)
       if [ -z "$SM" ] || [ "$(printf '%s\n' "$SM" | wc -l | tr -d ' ')" -ne 1 ]; then
         echo "ERROR: the BAM's read groups name $(printf '%s\n' "$SM" | grep -c . || true) samples (@RG SM), not one: Strelka2's ploidy VCF needs that one name." >&2
@@ -176,7 +199,7 @@ else
     # out, kept to the reference's contigs and sorted, compressed and indexed
     # with the bgzip and tabix Strelka2 ships.
     CAPTURE="${OUTPUT_DIR}/capture.bed"
-    { case "$CAPTURE_BED" in *.gz) gzip -dc "$CAPTURE_BED" ;; *) cat "$CAPTURE_BED" ;; esac; } \
+    { case "$KIT_BED" in *.gz) gzip -dc "$KIT_BED" ;; *) cat "$KIT_BED" ;; esac; } \
       | awk -v OFS='\t' 'FNR == NR { split($0, f, "\t"); ref[f[1]] = 1; next }
           { sub(/\r$/, "") } NF >= 3 && ($1 in ref) { print $1, $2, $3 }' "${REF}.fai" - \
       | LC_ALL=C sort -k1,1 -k2,2n > "$CAPTURE"
@@ -202,15 +225,19 @@ else
   run_in --cpus "$THREADS" --memory 16g \
     "$STRELKA_IMAGE" \
     configureStrelkaGermlineWorkflow.py \
-      --bam "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+      --bam "$(cpath "$BAM")" \
       --referenceFasta "${REF_FASTA_C}" \
       ${PLOIDY_ARGS[@]+"${PLOIDY_ARGS[@]}"} \
       ${EXOME_ARGS[@]+"${EXOME_ARGS[@]}"} \
       --runDir "/genome/${SAMPLE}/vcf_strelka2"
-  printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+  cache_take WORKFLOW
+  cache_seal
 fi
 
-# Step 2: Run the workflow
+# Step 2: Run the workflow. It writes its results in the run folder, and
+# cache_take moves them into staging for cache_seal.
+strelka_run call
+cache_continue "$WORKFLOW"
 echo "[2/2] Running Strelka2 (this takes 1-2 hours for 30X WGS)..."
 run_in --cpus "$THREADS" --memory 16g \
   "$STRELKA_IMAGE" \
@@ -218,11 +245,15 @@ run_in --cpus "$THREADS" --memory 16g \
     -m local \
     -j "$THREADS"
 
-if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
+: > "$FINISHED"
+cache_take OUT .tbi
+if [ ! -f "$OUT" ] || [ ! -f "${OUT}.tbi" ]; then
   echo "ERROR: Strelka2 finished without ${OUTPUT_DIR}/results/variants/variants.vcf.gz(.tbi)." >&2
-  echo "  Delete ${OUTPUT_DIR}/ and run this step again." >&2
+  echo "  Run this step again: it starts from the beginning." >&2
   exit 1
 fi
+cache_seal
+record_done
 
 VARIANT_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \
