@@ -1,0 +1,2 @@
+- The last line of `run-all.sh` now names a report only when this run wrote it. When a report step fails, it can say "the HTML report was not written". Before, it always gave both paths, also when the files there were an earlier run's.
+- `run-all.sh` now also skips the OwnHealth file when the text report fails, because that step writes `summary.json` too.

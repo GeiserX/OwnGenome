@@ -274,7 +274,7 @@ Both ends of each measured figure are also in `assets/steps.tsv` (`hours_low` an
 
 ### The report step
 
-`run-all.sh` writes both reports ([step 24](24-html-report.md)) after the pipeline, outside Nextflow's trace, so the end test above has no time for them. We measured them apart on the same three genomes in November 2026, on `main` at e7d5919 and on the same server, while it ran other work (load average 10-14). Both scripts then ran the Python renderer `bin/render_report.py`. Step 24, the Nextflow `HTML_REPORT` module and `scripts/generate-report.sh` now run `og report render` instead, and we have not measured it on these genomes yet, so the numbers below are the Python renderer's. Each command ran three times per genome in the pinned Python image, in its own container capped at one CPU and under `nice -n 19`. The genome folder was mounted read-only and every output went to a scratch folder. Wall time and peak memory come from `getrusage` of the child process.
+`run-all.sh` writes both reports ([step 24](24-html-report.md)) after the pipeline, outside Nextflow's trace, so the end test above has no time for them. We measured them apart on the same three genomes in November 2026, on `main` at e7d5919 and on the same server, while it ran other work (load average 10-14). Both scripts then ran the Python renderer `bin/render_report.py`. Step 24, the Nextflow `HTML_REPORT` module and `scripts/generate-report.sh` now run `og report render` instead. We have not measured it on these genomes yet, so the numbers in this table are the Python renderer's; the numbers of `og` on HG002 follow it. Each command ran three times per genome in the pinned Python image, in its own container capped at one CPU and under `nice -n 19`. The genome folder was mounted read-only and every output went to a scratch folder. Wall time and peak memory come from `getrusage` of the child process.
 
 | Command | Wall time | Peak memory | What it does |
 |---|---|---|---|
@@ -285,7 +285,17 @@ Both ends of each measured figure are also in `assets/steps.tsv` (`hours_low` an
 
 So the reports cost about 25 s per sample, not 1-3 minutes, and almost all of it is collecting the summary, which each of the two scripts does once. Under `cProfile` (one HTML run), 82% of the collection was `sec_variants` reading every record of the sample's small-variant VCF in Python, and 9% the ROH section. Rendering is under half a second. The HTML report was 2.0-2.7 MiB and the search index 8.3-12.2 MiB.
 
-Since then the Rust `og summary collect` writes `summary.json`, `og report render` renders it, and `generate-report.sh` renders from the `summary.json` step 24 wrote unless a step output is newer than it, so a run collects each sample once. `run_delta.py` is gone: `og run delta` makes the comparison.
+Since then the Rust `og summary collect` writes `summary.json` and `og report render` renders it. `run_delta.py` is gone: `og run delta` makes the comparison.
+
+**A run collects twice.** Step 24 and `generate-report.sh` each read every step's output again and write [both reports](24-html-report.md#the-two-reports-stay-together) from it. The second collection costs about 12 s of one CPU per run. We measured it in December 2026 on the same server (load average about 35), with the release build of `og`, three runs each, on the GIAB v4.2.1 benchmark VCF of HG002 (4.0 million records) and a genome-wide ROH file made from it:
+
+| Command | One CPU | Three CPUs |
+|---|---|---|
+| collect only | 11.5-12.9 s of CPU time | 3.9-4.7 s |
+| collect, HTML and text report, search index, charts (what each script runs) | 11.2-11.6 s | not measured |
+| collect only, a VCF with twice the records | 19.9-20.7 s of CPU time | 6.6-7.1 s |
+
+The sample had no other step output, so a full sample takes somewhat longer. The start of the containers is not in these times.
 
 To time today's step the same way, per genome (`<genome_dir>` holds the sample folder, `<scratch>` is empty and writable, run from the repo root; `bin/og` runs the build `scripts/setup.sh --og` puts in `bin/.og/`):
 
@@ -305,7 +315,7 @@ docker run --rm --cpus 1 --network none -v <genome_dir>:/genome:ro -v "$PWD/bin"
    --charts-json /out/charts.json >/dev/null"
 ```
 
-The text report is the same line with `-o /out/report.txt` and no `--search-index` or `--charts-json`; render only replaces `--assets` and `--json` with `--summary /out/summary.json`, as `generate-report.sh` does.
+Both scripts add `-o /out/report.txt` to this line when they write both reports. Render only replaces `--assets` and `--json` with `--summary /out/summary.json`.
 
 ### The clinical filter, stage by stage
 
