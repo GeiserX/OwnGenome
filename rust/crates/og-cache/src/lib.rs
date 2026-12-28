@@ -1,7 +1,7 @@
 //! `og cache`: one receipt and one check for every place OwnGenome reuses
 //! earlier work (docs/design/cache-keys.md).
 //!
-//! - [`digest`]: a file's SHA-256 over all its bytes, with a memo keyed on
+//! - [`mod@digest`]: a file's SHA-256 over all its bytes, with a memo keyed on
 //!   (device, inode, size, mtime, ctime) and no path.
 //! - [`receipt`]: `<output>.ogkey`, the record of what an output was made
 //!   from, and the key.
