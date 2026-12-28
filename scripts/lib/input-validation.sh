@@ -218,9 +218,10 @@ own_filter() {
 # Whether own_filter could change the file. A key the header does not define
 # shows in the records alone, so this reads them all: about 3 s for the 5
 # million records of a genome. A match elsewhere on a line costs a copy, no more.
+# env sets the locale, not bash: see process_table_whole in common.sh.
 has_own_names() {
   local found
-  found=$(gzip -cdf "$1" | { LC_ALL=C grep -cF PGP_ || true; }) || fail "could not read $1 to the end; it may be truncated or corrupt"
+  found=$(gzip -cdf "$1" | { env LC_ALL=C grep -cF PGP_ || true; }) || fail "could not read $1 to the end; it may be truncated or corrupt"
   [ "$found" != 0 ]
 }
 

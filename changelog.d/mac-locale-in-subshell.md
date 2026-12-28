@@ -1,0 +1,1 @@
+- On a Mac where the terminal sets no language (`LANG`), `run-all.sh` could report the steps of a good run as not finished, and step 05 could annotate Manta's calls without the depth filter of step 15. The `bash` of Homebrew sometimes crashed in these two checks, and they no longer use the part that crashes.
