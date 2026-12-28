@@ -200,8 +200,9 @@ _cache_sweep() {
 }
 # _cache_notes: make this process's notes folder, once, signed as a staging
 # folder is, and remove those of this user's steps that were killed. mktemp gives
-# it a new name and mode 700, so no run reads another's notes. The step's EXIT trap (cleanup_input_validation)
-# removes it. Without one, og reads every file each time.
+# it a new name and mode 700, so no run reads another's notes. The step's EXIT trap
+# removes it: cleanup_input_validation, or cache_end in a trap of the step's own. A
+# step with no EXIT trap gets one here. Without the folder, og reads every file each time.
 _cache_notes() {
   [ -z "$_CACHE_NOTES" ] || return 0
   local d base="${TMPDIR:-/tmp}/owngenome-notes"
@@ -218,7 +219,10 @@ _cache_notes() {
     rm -rf "$_CACHE_NOTES"
     _CACHE_NOTES=
   fi
+  [ -n "$(trap -p EXIT)" ] || trap cache_end EXIT
 }
+# cache_end: remove this run's notes, for an EXIT trap.
+cache_end() { [ -z "$_CACHE_NOTES" ] || rm -rf "$_CACHE_NOTES"; }
 # cache_step STEP RUN: start RUN of STEP with its CACHE_RECIPE, declare its
 # rows of assets/cache_inputs.tsv, take the token, then set the variables.
 # A required input or output with no file named stops the step; an
