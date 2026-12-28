@@ -134,7 +134,8 @@ pub fn compare(predicted: &[String], redone: Vec<String>, steps: &[Step]) -> Com
 pub enum Rerun {
     /// It ran; its exit code.
     Ran(i32),
-    /// Refused before anything ran: the exit code and why.
+    /// Refused, here or by `run-all.sh`, so nothing was replayed: the exit
+    /// code and why.
     Refused(u8, String),
     /// Not started: the check names no step to redo, so a replay would
     /// only repeat the run. Why, for the output.
@@ -195,6 +196,11 @@ pub const SWITCHES: &[&str] = &[
 
 /// Tells `scripts/run-all.sh` which run it replays, by its `started_epoch`.
 const RERUN_OF: &str = "OWNGENOME_RERUN_OF";
+
+/// The `meta` row `scripts/run-all.sh` writes when it does replay that run,
+/// with the same `started_epoch`. Without the row nothing was replayed: the
+/// script stopped before it, or the files are those of another run.
+const REPLAY_ROW: &str = "rerun_of";
 
 /// The names of `meta switches` that are also in [`SWITCHES`].
 fn known(switches: &str) -> Vec<&str> {
@@ -531,6 +537,11 @@ pub fn rerun(
         };
         return Ok(Rerun::NothingToRedo(why.into()));
     }
+    // The run-all.sh of an older checkout writes no such row, so its files say
+    // nothing about it.
+    let tells = std::fs::read(Path::new(&call.dir).join(&call.script))
+        .is_ok_and(|s| String::from_utf8_lossy(&s).contains(REPLAY_ROW));
+    let replayed = meta.get("started_epoch").filter(|_| tells);
     let started = now_utc();
     if cut_off {
         println!("The last run of {sample} was cut off before it ended.");
@@ -555,6 +566,18 @@ pub fn rerun(
     }
     let rc = c.status().map(|s| s.code().unwrap_or(1)).unwrap_or(127);
     let after = files(sample_dir)?;
+    if replayed.is_some() && after.status.as_ref().and_then(|s| s.meta.get(REPLAY_ROW)) != replayed
+    {
+        let why = "run-all.sh did not start the replay, or another run has started since";
+        append_log(
+            log,
+            &[[&now_utc(), "rerun-not-run", "", &format!("rc {rc}"), why]],
+        )?;
+        return Ok(Rerun::Refused(
+            u8::try_from(rc).unwrap_or(1).max(1),
+            format!("{why}, so no result is taken from the last run of {sample}. Check again."),
+        ));
+    }
     let cmp = compare(
         &predicted,
         redone_steps(&state(&after, sample, steps)),

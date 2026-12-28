@@ -817,6 +817,61 @@ fn after_rerun_the_check_is_taken_again_on_the_manifest_the_rerun_wrote() {
     assert!(log.contains("\trerun-start\t") && log.contains("\trerun-end\t"));
 }
 
+/// `run-all.sh` stops before the replay when another run has started since. The
+/// files are that run's then, and none of its results is one of the replay. A
+/// replay that did start and failed is recorded with its exit code.
+#[test]
+fn a_replay_that_run_all_refused_gets_no_result_of_the_newer_run() {
+    let newer = "meta\\tstarted_epoch\\t2000\\nmeta\\tfinished_utc\\t2026-09-03 12:00:00 UTC\\n";
+    let replay = |name: &str, status: &str, rc: u8| {
+        let g = genome(&format!("refused-{name}"), Opt::default());
+        // The status file, and a manifest that names the ClinVar file installed here.
+        stub_run_all(
+            &g,
+            &format!(
+                "# writes rerun_of\nprintf '{status}' > '{}'\nsed 's/^data\tclinvar_file_date\t.*/data\tclinvar_file_date\t20261005 (x)/' '{1}' > '{1}.new'\nmv '{1}.new' '{1}'\nexit {rc}",
+                s(&g.status()),
+                s(&g.manifest())
+            ),
+        );
+        gz(
+            &g.root.join("clinvar/clinvar_pathogenic_chr.vcf.gz"),
+            "##fileformat=VCFv4.1\n##fileDate=20261005\n#CHROM\n",
+        );
+        let (got, out, err) = cli(&[
+            "--sample",
+            "S1",
+            "--genome-dir",
+            s(&g.root),
+            "--offline",
+            s(&fix("offline.json")),
+            "--rerun",
+        ]);
+        let state = fs::read_to_string(g.sample().join("recheck/state.json")).unwrap();
+        let state = pycompat::json::loads(&state).unwrap();
+        let ran = pycompat::value::get(&state, "rerun")
+            .unwrap()
+            .and_then(|r| pycompat::value::get(r, "rc").ok().flatten().cloned());
+        let log = fs::read_to_string(g.sample().join("recheck/log.tsv")).unwrap();
+        (got, format!("{out}{err}"), ran, log)
+    };
+    // The newer run, and one that is itself the replay of another run.
+    for (name, row) in [("newer", ""), ("other", "meta\\trerun_of\\t900\\n")] {
+        let (rc, said, ran, log) = replay(name, &format!("{newer}{row}"), 1);
+        assert_eq!(rc, 1, "{name}: {said}");
+        assert!(said.contains("did not start the replay"), "{name}: {said}");
+        assert!(!said.contains("Predicted steps"), "{name}: {said}");
+        assert_eq!(ran, None, "{name}: a rerun is recorded");
+        assert!(!log.contains("\trerun-end\t"), "{name}: {log}");
+        assert!(log.contains("\trerun-not-run\t\trc 1\t"), "{name}: {log}");
+    }
+    let own = format!("{newer}meta\\trerun_of\\t1000\\n");
+    let (rc, said, ran, log) = replay("own", &own, 4);
+    assert_eq!(rc, 4, "{said}");
+    assert_eq!(ran, Some(Value::Int(4)), "{said}");
+    assert!(log.contains("\trerun-end\t\trc 4\t"), "{log}");
+}
+
 #[test]
 fn refresh_clinvar_refuses_while_another_sample_runs_or_a_run_holds_the_lock() {
     let base = tmp("refresh");
