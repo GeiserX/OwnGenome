@@ -22,6 +22,11 @@ pub const STAMPS: &str = ".stamps";
 /// the body as a whole, including when truncated at a row boundary.
 const FORMAT: &str = "og-stamps-2";
 
+/// The stamp of what was there but could not be read, or of a folder that a
+/// second path leads to: nothing shows what is under it, so no file there is
+/// known, and none is known to have been absent.
+const UNLISTED: &str = "unlisted";
+
 /// The stamps: hashed path → stamp. No path is kept.
 #[derive(Clone, Debug, Default)]
 pub struct Stamps {
@@ -49,7 +54,17 @@ impl Stamps {
 
     /// Whether `p` was there when the stamps were taken.
     pub fn had(&self, p: &Path) -> bool {
-        self.key_of(p).is_some_and(|k| self.map.contains_key(&k))
+        self.stamp_of(p).is_some_and(|s| s != UNLISTED)
+    }
+
+    /// Whether the walk could not see if `p` was there: `p`, or a folder
+    /// above it, could not be read when the stamps were taken.
+    pub fn unlisted(&self, p: &Path) -> bool {
+        p.ancestors().any(|a| self.stamp_of(a) == Some(UNLISTED))
+    }
+
+    fn stamp_of(&self, p: &Path) -> Option<&str> {
+        self.map.get(&self.key_of(p)?).map(String::as_str)
     }
 
     /// An asset tree is recorded in full or not at all. Even its empty
@@ -80,32 +95,39 @@ impl Stamps {
     }
 
     fn kept_in(&self, p: &Path, seen: &mut BTreeSet<(u64, u64)>) -> bool {
-        let Some(want) = self.key_of(p).and_then(|k| self.map.get(&k)) else {
+        let Some(want) = self.stamp_of(p).filter(|s| *s != UNLISTED) else {
             return false;
         };
         let Ok(m) = fs::metadata(p) else {
             return false;
         };
         if !m.is_dir() {
-            return stamp(p).is_ok_and(|s| s == *want);
+            return stamp(p).is_ok_and(|s| s == want);
         }
         if !seen.insert((m.dev(), m.ino())) {
             return true;
         }
         let Ok(names) = listing(p) else { return false };
-        *want == listing_stamp(&names) && names.iter().all(|n| self.kept_in(&p.join(n), seen))
+        want == listing_stamp(&names) && names.iter().all(|n| self.kept_in(&p.join(n), seen))
     }
 }
 
 /// The names in a folder that the stamps follow, sorted: every entry but
-/// OwnGenome's own `.owngenome-*` folders and dangling links.
+/// OwnGenome's own `.owngenome-*` folders and dangling links. One that
+/// cannot be read counts: it is there.
 fn listing(dir: &Path) -> io::Result<Vec<std::ffi::OsString>> {
-    let mut names: Vec<_> = fs::read_dir(dir)?
-        .flatten()
-        .map(|e| e.file_name())
-        .filter(|n| !n.as_bytes().starts_with(b".owngenome-"))
-        .filter(|n| fs::metadata(dir.join(n)).is_ok_and(|m| m.is_dir() || m.is_file()))
-        .collect();
+    let mut names = Vec::new();
+    for e in fs::read_dir(dir)? {
+        let name = e?.file_name();
+        if name.as_bytes().starts_with(b".owngenome-") {
+            continue;
+        }
+        match fs::metadata(dir.join(&name)) {
+            Ok(m) if !m.is_dir() && !m.is_file() => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => names.push(name),
+        }
+    }
     names.sort();
     Ok(names)
 }
@@ -123,7 +145,9 @@ fn listing_stamp(names: &[std::ffi::OsString]) -> String {
 
 /// Every file under `root`, symlinks followed, with its stamp, and every
 /// folder below it with the names it lists. A folder reached twice (a link
-/// loop, two links to one folder) is listed once. Folders named
+/// loop, two links to one folder) is listed once. What cannot be read, and
+/// the second path to a folder, is recorded as [`UNLISTED`], never left out:
+/// a file under it would pass for one that was never there. Folders named
 /// `.owngenome-*` are OwnGenome's own and skipped.
 fn walk(root: &Path, letter: &str, out: &mut BTreeMap<String, String>) -> io::Result<()> {
     let mut seen = BTreeSet::new();
@@ -131,30 +155,30 @@ fn walk(root: &Path, letter: &str, out: &mut BTreeMap<String, String>) -> io::Re
     seen.insert((top.dev(), top.ino()));
     let mut todo = vec![PathBuf::new()];
     while let Some(rel) = todo.pop() {
-        let Ok(rd) = fs::read_dir(root.join(&rel)) else {
+        let Ok(names) = listing(&root.join(&rel)) else {
+            out.insert(key(letter, &rel), UNLISTED.to_owned());
             continue;
         };
-        for e in rd.flatten() {
-            let name = e.file_name();
-            if name.as_bytes().starts_with(b".owngenome-") {
-                continue;
-            }
+        if !rel.as_os_str().is_empty() {
+            out.insert(key(letter, &rel), listing_stamp(&names));
+        }
+        for name in names {
             let r = rel.join(&name);
             let p = root.join(&r);
-            // A dangling link, or a file gone since the listing: not there.
-            let Ok(m) = fs::metadata(&p) else { continue };
-            if m.is_dir() {
-                if seen.insert((m.dev(), m.ino())) {
-                    if let Ok(names) = listing(&p) {
-                        out.insert(key(letter, &r), listing_stamp(&names));
+            let s = match fs::metadata(&p).and_then(|m| Ok((stamp(&p)?, m))) {
+                Ok((_, m)) if m.is_dir() => {
+                    if seen.insert((m.dev(), m.ino())) {
+                        todo.push(r);
+                        continue;
                     }
-                    todo.push(r);
+                    UNLISTED.to_owned()
                 }
-            } else if m.is_file()
-                && let Ok(s) = stamp(&p)
-            {
-                out.insert(key(letter, &r), s);
-            }
+                Ok((s, _)) => s,
+                // Gone since the listing: not there.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => UNLISTED.to_owned(),
+            };
+            out.insert(key(letter, &r), s);
         }
     }
     Ok(())
@@ -273,8 +297,15 @@ pub(crate) fn with_assets(
     if let Err(e) = walk(genome, "g/", &mut map) {
         return Err(format!("ERROR: cannot list {}: {e}", shown(genome)));
     }
-    if let Some(d) = downloads.filter(|d| d.is_dir()) {
-        walk(d, "d/", &mut map).map_err(|e| format!("ERROR: cannot list {}: {e}", d.display()))?;
+    if let Some(d) = downloads {
+        match fs::metadata(d) {
+            Ok(m) if m.is_dir() => walk(d, "d/", &mut map)
+                .map_err(|e| format!("ERROR: cannot list {}: {e}", d.display()))?,
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                map.insert(key("d/", Path::new("")), UNLISTED.to_owned());
+            }
+            _ => {}
+        }
     }
     // Publish these in the very same hard link as the stamps. A losing
     // concurrent writer reads the winner's digests, never its own.

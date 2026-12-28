@@ -168,6 +168,7 @@ fn build(args: &[String]) -> Result<Built, String> {
         .continues(continues.as_deref().map(Path::new))
         .stage(stage.as_deref());
     let mut outs = 0;
+    let mut params = std::collections::BTreeMap::new();
     for (flag, v) in &ops {
         act = match flag.as_str() {
             "--og" => {
@@ -179,6 +180,9 @@ fn build(args: &[String]) -> Result<Built, String> {
             "--image" => act.image(v),
             "--param" => {
                 let (k, val) = role_value(flag, v)?;
+                if params.insert(k, val).is_some_and(|had| had != val) {
+                    return Err(format!("--param {k} is given twice with two values"));
+                }
                 act.param(k, val)
             }
             "--group" => {

@@ -52,9 +52,10 @@ pub struct Receipt {
     pub legacy: bool,
 }
 
-/// Where the receipt of `output` lives: the same path with [`SUFFIX`].
+/// Where the receipt of `output` lives: the same path with [`SUFFIX`]. The
+/// receipt of a folder is beside it, also when its path ends with a slash.
 pub fn receipt_path(output: &Path) -> PathBuf {
-    let mut s = OsString::from(output.as_os_str());
+    let mut s = OsString::from(output.components().as_path().as_os_str());
     s.push(SUFFIX);
     PathBuf::from(s)
 }

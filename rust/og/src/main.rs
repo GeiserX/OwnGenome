@@ -364,6 +364,24 @@ fn io(f: fn(&[String], &mut dyn Write, &mut dyn Write) -> u8, args: &[String]) -
     ))
 }
 
+/// Runs a tool whose stdout a script takes as its answer. `Stdout` drops the
+/// error of a descriptor that cannot be written; a copy of it as a file gives
+/// that error to the tool, which then fails.
+fn answer(f: fn(&[String], &mut dyn Write, &mut dyn Write) -> u8, args: &[String]) -> ExitCode {
+    use std::os::fd::AsFd;
+    match std::io::stdout().as_fd().try_clone_to_owned() {
+        Ok(fd) => ExitCode::from(f(
+            args,
+            &mut std::fs::File::from(fd),
+            &mut std::io::stderr().lock(),
+        )),
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "og: stdout: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Runs a server verb. Its request threads print to stderr themselves (the
 /// access log, a summary.json it cannot read), so no lock on stdout or
 /// stderr is held for the whole command: a held lock would block each of
@@ -465,7 +483,7 @@ fn main() -> ExitCode {
         "map" => map::run(rest, tree_hash()),
         "cache" => {
             og_cache::cli::set_og_id(tree_hash());
-            io(og_cache::cli::cli, rest)
+            answer(og_cache::cli::cli, rest)
         }
         "setup" => match rest.first().map(String::as_str) {
             Some("check") => io(og_setup::check::cli, &rest[1..]),
