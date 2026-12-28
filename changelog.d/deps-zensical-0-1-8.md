@@ -1,0 +1,1 @@
+- Docs: build the site with Zensical 0.1.8 and zensical-ui 0.0.47.
