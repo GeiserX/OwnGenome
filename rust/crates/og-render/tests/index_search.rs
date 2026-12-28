@@ -16,7 +16,7 @@
 use std::io::Write;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use og_render::index::{Closable, Kind, build, cli, query, query_lines};
 use og_summary::collect::{Group, Input};
@@ -1032,26 +1032,63 @@ fn a_gene_keeps_its_own_answer_beside_longer_names() {
     // Controls: the start of a name has none, and a gene alone has the common one.
     assert!(query(&idx, "F").why.is_empty());
     assert_eq!(query(&idx, "TP53").why, ["any other gene"]);
+    if let Some(js) = js_why(text) {
+        assert_eq!(js, r#"[["F2 was not read"],[],["any other gene"]]"#);
+    }
+}
+
+/// Without a step 16b result, F2 has the answer of any gene. The index still
+/// lists it, or the answer would vanish beside F2R.
+#[test]
+fn a_listed_gene_with_the_common_answer_keeps_it_beside_longer_names() {
+    let work = Dir::new("common-answer");
+    let dir = sample(&work, "tsv");
+    let summary = dumps(&collect(&dir), &Dump::default()).unwrap();
+    assert!(summary.contains("\"CFTR\""));
+    let idx = index(&json(&summary.replace("\"CFTR\"", "\"F2R\"")), None);
+    let common = query(&idx, "NOSUCHGENE").why;
+    assert!(!common.is_empty());
+    let a = query(&idx, "F2");
+    assert_eq!(a.suggestions, ["F2R"]);
+    assert_eq!(a.why, common);
+    // Control: a start of names that is no listed gene has none.
+    assert!(query(&idx, "F").why.is_empty());
+    if let Some(js) = js_why(&dumps(&idx, &Dump::default()).unwrap()) {
+        let Value::Array(js) = json(&js) else {
+            panic!("{js}")
+        };
+        assert_eq!(
+            js[0],
+            Value::Array(common.into_iter().map(Value::Str).collect())
+        );
+        assert_eq!(js[1], Value::Array(Vec::new()));
+    }
+}
+
+/// What search.js answers to f2, F and TP53 on an index; `None` without node.
+fn js_why(index: &str) -> Option<String> {
     if Command::new("node").arg("--version").output().is_err() {
         assert!(
             std::env::var_os("CI").is_none(),
             "node is not on the PATH, and CI needs it for this check"
         );
-        return;
+        return None;
     }
     let js = repo().join("assets/live/plugins/search.js");
-    let out = Command::new("node")
+    let mut node = Command::new("node")
         .args([
             "-e",
-            "const m=require(process.argv[1]).match,i=JSON.parse(process.argv[2]);\
+            "const m=require(process.argv[1]).match,i=JSON.parse(require('fs').readFileSync(0));\
              console.log(JSON.stringify(['f2','F','TP53'].map(q=>m(i,q).why)))",
             &js.display().to_string(),
-            text,
         ])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
         .unwrap();
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap().trim(),
-        r#"[["F2 was not read"],[],["any other gene"]]"#
-    );
+    let mut stdin = node.stdin.take().unwrap();
+    stdin.write_all(index.as_bytes()).unwrap();
+    drop(stdin);
+    let out = node.wait_with_output().unwrap();
+    Some(String::from_utf8(out.stdout).unwrap().trim().to_owned())
 }
