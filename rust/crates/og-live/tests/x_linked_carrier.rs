@@ -94,7 +94,8 @@ fn said_row(sex: Option<&str>, filed: &str, row: &str) -> Said {
     let [finding] = list(field(&doc, "findings")) else {
         panic!("one finding: {doc:?}")
     };
-    for words in [X_LINKED_CARRIER, X_LINKED_HET_MALE, X_LINKED_UNREAD] {
+    let sons = "gives each son a 1 in 2 chance";
+    for words in [X_LINKED_CARRIER, X_LINKED_HET_MALE, X_LINKED_UNREAD, sons] {
         assert_eq!(report.contains(words), html.contains(words), "{html}");
     }
     Said {
@@ -323,6 +324,59 @@ fn a_woman_reads_no_carrier_note_where_the_result_is_not_a_carrier() {
         assert_eq!(woman.page, other.page, "{more}");
         assert!(!woman.page.contains(X_LINKED_CARRIER), "{more}");
         assert!(woman.page.contains(says), "{more}: {}", woman.page);
+    }
+}
+
+/// The report and the page's table leave the carrier sentence out as well when
+/// both copies are changed or the condition is not the list's. The rest of the
+/// row stays, a man's note too, and one changed copy keeps the sentence.
+#[test]
+fn no_report_calls_two_changed_copies_or_another_condition_a_carrier() {
+    const SONS: &str = "gives each son a 1 in 2 chance";
+    let trans = r#","clinical_assessment":{"version":8,"outcome":"trans","witness":["chrX:1000 G>A","chrX:2000 G>A"]}"#;
+    let mismatch = r#","carrier_condition_mismatch":true"#;
+    let held = r#","call_evidence":"The reads do not settle this call""#;
+    let row = |inheritance: &str, dominant: &str, more: &str| {
+        format!(
+            r#"{{"gene":"OTC","variant":"chrX:1000 G>A","genotype":"het",
+            "inheritance":"{inheritance}","dominant":"{dominant}","significance":"Pathogenic","stars":2,
+            "condition":"A made-up condition","low_confidence":false{more}}}"#
+        )
+    };
+    for sex in [None, Some("female")] {
+        for inheritance in ["XL", "XLR"] {
+            for dominant in ["", "XLD"] {
+                for more in ["", held] {
+                    let got = said_row(sex, "carriers", &row(inheritance, dominant, more));
+                    for text in [&got.report, &got.table] {
+                        assert!(text.contains(SONS), "{sex:?} {dominant} {more}: {text}");
+                    }
+                }
+                for (result, says) in [
+                    (trans, "two pathogenic alleles"),
+                    (mismatch, "could not be matched"),
+                ] {
+                    for more in [result.to_owned(), format!("{result}{held}")] {
+                        // The collector files both copies changed apart.
+                        for filed in ["carriers", "hom_or_hemizygous"] {
+                            let got = said_row(sex, filed, &row(inheritance, dominant, &more));
+                            assert!(got.report.contains(says), "{more}: {}", got.report);
+                            let mode = format!("; {inheritance}");
+                            assert!(got.report.contains(&mode), "{more}: {}", got.report);
+                            for text in [&got.report, &got.page, &got.table] {
+                                assert!(!text.contains(SONS), "{sex:?} {filed} {more}: {text}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for more in [trans, mismatch] {
+        let got = said_row(Some("male"), "carriers", &row("XL", "", more));
+        for text in [&got.report, &got.page, &got.table] {
+            assert!(text.contains(X_LINKED_HET_MALE), "{more}: {text}");
+        }
     }
 }
 

@@ -1039,6 +1039,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             // an assessment or a call question would say it too.
             let carries = if female
                 && carrier::x_linked_het(c)
+                && carrier::one_copy_of_listed(c)
                 && !is_x_dominant(c)
                 && !names_dominant_condition(val(c, "clinvar_condition"))
                 && dominant_gene(c, hits).is_none()
@@ -1048,14 +1049,6 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 String::new()
             };
             let (level, title, lede) = if let Some((meaning, _)) = &result {
-                use og_summary::collect::phase::{UNCLEAR, UNPHASED};
-                // Not beside two changed copies, nor a condition that is not
-                // the list's: neither is one changed copy of this condition.
-                let carries = if matches!(*meaning, UNCLEAR | UNPHASED) {
-                    carries.as_str()
-                } else {
-                    ""
-                };
                 let level = if definitive_carrier_assessment(meaning) {
                     Level::Act
                 } else {
@@ -1063,7 +1056,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 };
                 let lede = if g == "DMD"
                     && carrier::is_het(c)
-                    && *meaning == UNCLEAR
+                    && *meaning == og_summary::collect::phase::UNCLEAR
                     && matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
                 {
                     format!("{name}: {meaning}. {DMD_FOLLOW_UP}{one_x}{carries}")
