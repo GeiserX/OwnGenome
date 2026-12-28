@@ -1,12 +1,13 @@
 //! The upgrade stamps: one `stat` of every file under GENOME_DIR (and
-//! `OG_DOWNLOADS`), and digests of shipped assets taken together before any
-//! upgraded step runs a tool. A source or resource first digested later
-//! counts as the file of the upgrade only while it keeps its stamp; a file
-//! that was not there, or has another stamp, is unknown
-//! (docs/design/cache-keys.md, "Prerequisite read").
+//! `OG_DOWNLOADS`), taken before any upgraded step runs a tool. A source or
+//! resource first digested later counts as the file of the upgrade only
+//! while it keeps its stamp; a file that was not there, or has another stamp,
+//! is unknown (docs/design/cache-keys.md, "Prerequisite read"). A file that
+//! ships with OwnGenome came with the checkout, so a look at it says nothing
+//! about the release before: only [`RELEASED`] does.
 
 use crate::action::{SNAPSHOT, shown};
-use crate::digest::{FolderDigest, digest, sha256_hex, stamp, writable_dir};
+use crate::digest::{sha256_hex, stamp, writable_dir};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -18,8 +19,12 @@ use std::path::{Path, PathBuf};
 /// with a dot, so the snapshot never reads it as an entry.
 pub const STAMPS: &str = ".stamps";
 
-/// A missing asset entry proves absence only in a complete listing. Check
-/// the body as a whole, including when truncated at a row boundary.
+/// The table, in the checkout's `assets/`, of the shipped files the steps
+/// read in the releases that wrote no receipts: path, SHA-256, releases.
+pub const RELEASED: &str = "released_assets.tsv";
+
+/// The body is checked as a whole: one truncated at a row boundary reads as
+/// a list of fewer files.
 const FORMAT: &str = "og-stamps-2";
 
 /// The stamp of what was there but could not be read, or of a folder that a
@@ -65,20 +70,6 @@ impl Stamps {
 
     fn stamp_of(&self, p: &Path) -> Option<&str> {
         self.map.get(&self.key_of(p)?).map(String::as_str)
-    }
-
-    /// An asset tree is recorded in full or not at all. Even its empty
-    /// folders have entries. Without the root digest (including stamps
-    /// from older versions) we cannot infer the absence of any member.
-    pub(crate) fn asset(&self, relative: &Path) -> Option<Option<&str>> {
-        if relative
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-        {
-            return None;
-        }
-        self.map.get(&key("a/", Path::new("")))?;
-        Some(self.map.get(&key("a/", relative)).map(String::as_str))
     }
 
     /// Whether the metadata walk covers `p` under GENOME_DIR or OG_DOWNLOADS.
@@ -196,43 +187,20 @@ pub(crate) fn shipped_assets() -> Option<PathBuf> {
     (dir == root.join("bin/.og")).then(|| root.join("assets"))
 }
 
-/// Hash each shipped file once, adding its digest to each enclosing
-/// folder's listing. Never follow a link into a custom tree. An incomplete
-/// walk supplies no evidence, even for files visited before the failure.
-fn assets(root: &Path) -> io::Result<BTreeMap<String, String>> {
-    if !fs::symlink_metadata(root)?.is_dir() {
-        return Err(io::Error::other("no shipped asset directory"));
-    }
-    let mut entries = BTreeMap::new();
-    let mut folders = BTreeMap::<PathBuf, FolderDigest>::new();
-    let mut todo = vec![PathBuf::new()];
-    while let Some(rel) = todo.pop() {
-        let p = root.join(&rel);
-        let meta = fs::symlink_metadata(&p)?;
-        if meta.is_dir() {
-            folders.entry(rel.clone()).or_default();
-            for e in fs::read_dir(&p)? {
-                todo.push(rel.join(e?.file_name()));
-            }
-        } else if meta.is_file() && !rel.as_os_str().is_empty() {
-            let d = digest(&p, None)?;
-            for parent in rel.ancestors().skip(1) {
-                // The walk visits every enclosing folder before its files.
-                let folder = folders.get_mut(parent).expect("visited asset parent");
-                folder.add(rel.strip_prefix(parent).expect("asset ancestor"), &d);
-            }
-            entries.insert(key("a/", &rel), format!("sha256:{}", d.sha256));
-        } else {
-            return Err(io::Error::other("incomplete asset tree"));
-        }
-    }
-    for (rel, folder) in folders {
-        entries.insert(
-            key("a/", &rel),
-            format!("sha256:{}", folder.finish().sha256),
-        );
-    }
-    Ok(entries)
+/// Whether the shipped file `relative` (below `assets`) holds `id` in one of
+/// the releases that wrote no receipts, by [`RELEASED`]. An old result made
+/// with that file read these bytes, whichever of those releases made it. A
+/// file the table does not name, or no table, is no evidence.
+pub(crate) fn released(assets: &Path, relative: &Path, id: &str) -> bool {
+    let Ok(table) = fs::read_to_string(assets.join(RELEASED)) else {
+        return false;
+    };
+    table.lines().any(|l| {
+        let mut c = l.split('\t');
+        c.next().is_some_and(|p| Path::new(p) == relative)
+            && c.next()
+                .is_some_and(|sha| id.strip_prefix("sha256:") == Some(sha))
+    })
 }
 
 fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> {
@@ -261,14 +229,6 @@ fn parse(text: &str, genome: &Path, downloads: Option<&Path>) -> Option<Stamps> 
 /// GENOME_DIR, or that are damaged, are an error: stamps taken later would
 /// vouch for the files as they are then.
 pub fn load_or_record(genome: &Path, downloads: Option<&Path>) -> Result<Option<Stamps>, String> {
-    with_assets(genome, downloads, shipped_assets().as_deref())
-}
-
-pub(crate) fn with_assets(
-    genome: &Path,
-    downloads: Option<&Path>,
-    shipped: Option<&Path>,
-) -> Result<Option<Stamps>, String> {
     let dir = genome.join(SNAPSHOT);
     let file = dir.join(STAMPS);
     let damaged = || {
@@ -306,13 +266,6 @@ pub(crate) fn with_assets(
             }
             _ => {}
         }
-    }
-    // Publish these in the very same hard link as the stamps. A losing
-    // concurrent writer reads the winner's digests, never its own.
-    if let Some(root) = shipped
-        && let Ok(digests) = assets(root)
-    {
-        map.extend(digests);
     }
     if let Err(e) = fs::create_dir_all(&dir) {
         return fail(e);

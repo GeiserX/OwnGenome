@@ -285,6 +285,11 @@ jobs:
             "$OG" dev reuse check
           fi
 
+      # This checkout has the tags, so the test compares and does not skip.
+      - name: assets/released_assets.tsv has the shipped files of 1.0.0 and 1.0.1
+        if: ${{ !cancelled() }}
+        run: TAGS_REQUIRED=1 bash tests/test_released_assets.sh
+
   fake-docker:
     needs: [guard-scope, og]
     if: ${{ (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'lander/') || startsWith(github.head_ref, 'review/')))) && (!cancelled() && needs.guard-scope.outputs.code != 'false' && needs.guard-scope.outputs.heavy != 'false' && needs.og.result == 'success') }}

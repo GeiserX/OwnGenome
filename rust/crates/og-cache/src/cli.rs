@@ -31,7 +31,10 @@ seal: record the outputs; --token is the token hit printed before the tool ran, 
      output the run did not write with its receipt, and removes the folders (exit 2 when a --out is
      missing, after withdrawing every output). --adopted only when no output has a receipt yet (exit 1
      when one has). It reads the outputs in place. Custom resources outside GENOME_DIR and OG_DOWNLOADS
-     lack upgrade evidence, so old outputs need a fresh run. Shipped assets are hashed at upgrade.
+     lack upgrade evidence, so old outputs need a fresh run. Exit 3: no input is known to have changed, but
+     nothing says what one was when the old outputs were made (a file that ships with OwnGenome and is the
+     one of an earlier release, or a folder that keeps no upgrade record). Nothing is recorded, and a hit
+     still says run; only the step's own check from before receipts can keep such outputs, as unknown.
      --continues: the run resumes the workspace PATH, sealed with the same key; hit, token and seal read
      it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
      legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
@@ -408,6 +411,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                     Ok(Sealed::NotAdopted(why)) => {
                         let _ = writeln!(err, "og cache: not adopted: {why}");
                         1
+                    }
+                    Ok(Sealed::Unknown(why)) => {
+                        let _ = writeln!(err, "og cache: inputs unknown, nothing recorded: {why}");
+                        3
                     }
                     Err(e) => {
                         let _ = writeln!(err, "{e}");
