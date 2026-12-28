@@ -631,12 +631,9 @@ mod tests {
         };
         assert!(m.contains("is not a file"), "{m}");
         let fifo = d.join("fifo");
-        rustix::fs::mkfifoat(
-            rustix::fs::CWD,
-            &fifo,
-            rustix::fs::Mode::from_raw_mode(0o600),
-        )
-        .unwrap();
+        // The command: rustix has no call for it on macOS.
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
         let Err(Refusal(m)) = read_file_as(&fifo, me) else {
             panic!("a FIFO was read as the config")
         };
