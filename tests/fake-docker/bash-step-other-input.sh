@@ -27,6 +27,8 @@ set -euo pipefail
 shift   # the image
 S="${GENOME_DIR:?}/sample1"
 who() { grep -ao 'input_[AB]' "$1" | head -n 1; }
+# prefix ARGS: where mosdepth writes, its last argument but one, on this side.
+prefix() { local n=$(($# - 1)); echo "${GENOME_DIR}${!n#/genome}"; }
 case " $* " in
   # The container is root: no mode of the folder stops it.
   *" rm -rf /genome/sample1/manta "*) chmod -R u+rwX "${S}/manta"; rm -rf "${S}/manta" ;;
@@ -55,15 +57,15 @@ case " $* " in
     echo x >> "${CASE_WORK:?}/flagstat.runs"
     [ "${FAKE_MODE:-ok}" = ok ] || exit 1
     printf '100 + 0 in total, %s\n' "$(who "${S}/aligned/sample1_sorted.bam")" ;;
-  *"/callability.part/c "*) printf '#chrom\tstart\tend\tregion\t10X\n' | gzip -c > "${S}/mosdepth/callability.part/c.thresholds.bed.gz" ;;
+  *"/callability.part/c "*) printf '#chrom\tstart\tend\tregion\t10X\n' | gzip -c > "$(prefix "$@").thresholds.bed.gz" ;;
   *" mosdepth "*)
     echo x >> "${CASE_WORK:?}/mosdepth.runs"
     [ "${FAKE_MODE:-ok}" = ok ] || exit 1
     # the other files of the pinned mosdepth with --by and --thresholds
     for f in mosdepth.global.dist.txt mosdepth.region.dist.txt regions.bed.gz regions.bed.gz.csi thresholds.bed.gz thresholds.bed.gz.csi; do
-      who "${S}/aligned/sample1_sorted.bam" > "${S}/mosdepth/sample1.${f}"
+      who "${S}/aligned/sample1_sorted.bam" > "$(prefix "$@").${f}"
     done
-    printf 'chrom\tmean\ntotal\t%s\n' "$(who "${S}/aligned/sample1_sorted.bam")" > "${S}/mosdepth/sample1.mosdepth.summary.txt" ;;
+    printf 'chrom\tmean\ntotal\t%s\n' "$(who "${S}/aligned/sample1_sorted.bam")" > "$(prefix "$@").mosdepth.summary.txt" ;;
 esac
 HOOK
 chmod +x "${CASE_WORK}/hook"
@@ -201,10 +203,10 @@ case_of mosdepth 16b-mosdepth.sh "$M" "${S}/mosdepth/sample1.mosdepth.run"
 input A
 FAKE_MODE=fail run_rc manta-fail "${SCRIPTS}/04-manta.sh" sample1
 [ ! -e "$V" ] || bad "manta: input B's calls stay after a failed run on input A"
-[ "$(grep -l input_B "${S}/mosdepth/sample1."* | wc -l)" -eq 7 ] || bad "mosdepth: input B's seven files are not there before the failed run"
+[ "$(grep -l input_B "${S}/mosdepth/sample1."* | grep -vc '\.ogkey$')" -eq 7 ] || bad "mosdepth: input B's seven files are not there before the failed run"
 FAKE_MODE=fail run_rc mosdepth-fail "${SCRIPTS}/16b-mosdepth.sh" sample1
 [ "$RC" -ne 0 ] || bad "mosdepth: the failed run did not fail"
-left=$(find "${S}/mosdepth" -type f | sed 's|.*/||' | sort | paste -sd' ' -)
+left=$(find "${S}/mosdepth" -name '.owngenome-stage-*' -prune -o -type f -print | sed 's|.*/||' | sort | paste -sd' ' -)
 [ -z "$left" ] || bad "mosdepth: files of input B stay after a failed run on input A: ${left}"
 # The unfinished Manta run is input A's: input B does not go on from it, input A does.
 input B; run_expect 0 manta-B-unfinished "${SCRIPTS}/04-manta.sh" sample1
