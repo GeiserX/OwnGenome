@@ -1222,12 +1222,36 @@ fn a_change_to_literal_text_needs_a_raise() {
         ("echo OLD \\\n  > out.txt", true),
         ("tool \\\n  echo OLD", true),
         ("echo \"it's $(printf OLD > out.txt)\"", true),
+        ("X=$(cat <<EOF\necho OLD\nEOF\n)", true),
+        ("X=\"$(cat <<EOF\necho OLD\nEOF\n)\"", true),
+        (
+            "X=\"$(echo \"a\")\" cat <<EOF > out.txt\necho OLD\nEOF",
+            true,
+        ),
+        ("X=$((1<<2)) cat <<EOF > out.txt\necho OLD\nEOF", true),
         // Controls: a message and a comment after each of them.
         ("cat <<EOF > out.txt\nx\nEOF\necho OLD", false),
         ("cat <<-EOF > out.txt\n\tx\n\tEOF\n# OLD", false),
         ("echo \"a\nb\" > out.txt\necho \"OLD\"", false),
         ("tool \\\n  x\necho OLD >&2", false),
         ("# cat <<EOF, it's an example\necho OLD", false),
+        // No here-document: `<<` in a comment, a quote, a here-string,
+        // arithmetic or a default value.
+        ("tool # cat <<EOF\necho OLD", false),
+        ("(# cat <<EOF\ntool)\necho OLD", false),
+        ("echo \"example: cat <<EOF\"\necho OLD", false),
+        ("echo 'example: cat <<EOF'\necho OLD", false),
+        ("echo $'a\\n <<EOF'\necho OLD", false),
+        ("echo \"$(echo \"a <<EOF\")\"\necho OLD", false),
+        ("X='a\ncat <<EOF\n'\necho OLD", false),
+        ("X=\"a\ncat <<EOF\n\"\necho OLD", false),
+        ("tool \\<<EOF\necho OLD", false),
+        ("tool <<<EOF\necho OLD", false),
+        ("X=$((1<<2))\necho OLD", false),
+        ("X=$((1<<N))\necho OLD", false),
+        ("((X = (1<<N)))\necho OLD", false),
+        ("X=\"$(tool $((1<<N)))\"\necho OLD", false),
+        ("X=\"${Y:-it's <<EOF}\"\necho OLD", false),
     ]
     .into_iter()
     .enumerate()
@@ -1339,6 +1363,10 @@ fn a_cache_step_names_its_own_step_and_a_run_of_the_table() {
         ("cache_step 29 'other'", Some("names no run")),
         // Single quotes keep the dollar sign: this run is called $RUN.
         ("cache_step 29 '$RUN'", Some("names no run")),
+        // In double quotes a backslash stays before all but $ ` " \\.
+        ("cache_step 29 ma\\in", None),
+        ("cache_step 29 \"ma\\in\"", Some("names no run")),
+        ("cache_step 29 \"\\main\"", Some("names no run")),
         ("cache_step 29", Some("names no run")),
     ] {
         g.edit("scripts/29-step.sh", &line, call);

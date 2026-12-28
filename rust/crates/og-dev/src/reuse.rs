@@ -169,10 +169,10 @@ static PRESENCE_EXIT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static VAR_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)"));
 static REQUIRE: LazyLock<Regex> = LazyLock::new(|| re(r"^(if\s+!\s*)?cache_require\s"));
-/// A here-document's start (not a `<<<` here-string): the dash that lets its
-/// end be indented with tabs, and its end word.
+/// A here-document's start: the dash that lets its end be indented with tabs,
+/// and its end word.
 static HEREDOC: LazyLock<Regex> =
-    LazyLock::new(|| re(r#"(?:^|[^<])<<(-?)\s*['"\\]?([A-Za-z_][A-Za-z0-9_]*)"#));
+    LazyLock::new(|| re(r#"^<<(-?)\s*['"\\]?([A-Za-z_][A-Za-z0-9_]*)"#));
 static STOP: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:exit|return)\s+[1-9][0-9]*\b|^die\b|^fail\b"));
 static ASSIGN: LazyLock<Regex> =
@@ -307,6 +307,109 @@ fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> (Vec<(usize, Strin
     (out, esc)
 }
 
+/// What a bash text is inside of, one for each opening mark not yet closed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inside {
+    /// `'…'`
+    Single,
+    /// `$'…'`, where a backslash escapes.
+    Ansi,
+    /// `"…"`
+    Double,
+    /// `${…}`
+    Brace,
+    /// `((…))` or `$((…))`, with its open parentheses.
+    Sum(usize),
+    /// `(…)` or `$(…)`: commands again, also inside double quotes.
+    Commands,
+    /// Backquotes: commands too.
+    Backquotes,
+}
+
+/// The here-documents a bash line opens, in order: the end word, and whether
+/// tabs may come before it. `<<` opens one only where bash reads a command:
+/// not in quotes, a comment, `${…}` or arithmetic, and `<<<` is a here-string.
+/// OPEN holds what the line starts inside of, and then what it ends inside of.
+fn here_documents(line: &str, open: &mut Vec<Inside>) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut prev = ' ';
+    let mut at = 0;
+    while let Some(c) = line[at..].chars().next() {
+        let rest = &line[at..];
+        let top = open.last().copied();
+        let runs = matches!(top, None | Some(Inside::Commands | Inside::Backquotes));
+        // How much of the line this step takes.
+        let mut n = c.len_utf8();
+        match (top, c) {
+            (Some(Inside::Single), _) => {
+                if c == '\'' {
+                    open.pop();
+                }
+            }
+            (_, '\\') => n += rest[1..].chars().next().map_or(0, char::len_utf8),
+            (Some(Inside::Ansi), _) => {
+                if c == '\'' {
+                    open.pop();
+                }
+            }
+            (Some(Inside::Double), '"')
+            | (Some(Inside::Brace), '}')
+            | (Some(Inside::Commands), ')')
+            | (Some(Inside::Backquotes), '`') => {
+                open.pop();
+            }
+            (_, '"') => open.push(Inside::Double),
+            (_, '`') => open.push(Inside::Backquotes),
+            (_, '$') if rest.starts_with("$((") => {
+                open.push(Inside::Sum(0));
+                n = 3;
+            }
+            (_, '$') if rest.starts_with("$(") => {
+                open.push(Inside::Commands);
+                n = 2;
+            }
+            (_, '$') if rest.starts_with("${") => {
+                open.push(Inside::Brace);
+                n = 2;
+            }
+            (Some(Inside::Double), _) => {}
+            // In `"${x:-it's}"` the apostrophe is text.
+            (Some(Inside::Brace), '\'')
+                if open.len() > 1 && open[open.len() - 2] == Inside::Double => {}
+            (_, '$') if rest.starts_with("$'") => {
+                open.push(Inside::Ansi);
+                n = 2;
+            }
+            (_, '\'') => open.push(Inside::Single),
+            (Some(Inside::Sum(0)), ')') => {
+                open.pop();
+                n = if rest.starts_with("))") { 2 } else { 1 };
+            }
+            (Some(Inside::Sum(k)), '(' | ')') => {
+                open.pop();
+                open.push(Inside::Sum(if c == '(' { k + 1 } else { k - 1 }));
+            }
+            (_, '#') if runs && (prev.is_whitespace() || ";&|()".contains(prev)) => break,
+            (_, '(') if runs && rest.starts_with("((") => {
+                open.push(Inside::Sum(0));
+                n = 2;
+            }
+            (_, '(') if runs => open.push(Inside::Commands),
+            (_, '<') if runs && rest.starts_with("<<<") => n = 3,
+            (_, '<') if runs && rest.starts_with("<<") => {
+                n = 2;
+                if let Some(m) = HEREDOC.captures(rest) {
+                    out.push((m[2].to_owned(), &m[1] == "-"));
+                }
+            }
+            _ => {}
+        }
+        prev = c;
+        at += n;
+    }
+    out
+}
+
 /// What each line of a bash script is.
 struct Lexed {
     /// The branches the line's commands sit in, outermost first, each from
@@ -349,6 +452,7 @@ fn lexical(lines: &[&str]) -> Lexed {
     // The here-documents the line above opened, in order: the end word, and
     // whether tabs may come before it.
     let mut heredocs: VecDeque<(String, bool)> = VecDeque::new();
+    let mut inside = Vec::new();
     let held = |stack: &[(Block, Option<usize>)]| -> Vec<usize> {
         stack.iter().filter_map(|f| f.1).collect()
     };
@@ -376,6 +480,7 @@ fn lexical(lines: &[&str]) -> Lexed {
             }
             continue;
         }
+        heredocs.extend(here_documents(line, &mut inside));
         out.literal.push(sq || dq);
         let in_case_arm = |stack: &Vec<(Block, Option<usize>)>| {
             stack
@@ -429,13 +534,6 @@ fn lexical(lines: &[&str]) -> Lexed {
             }
         }
         out.branches.push(branches);
-        if !line.trim_start().starts_with('#') {
-            heredocs.extend(
-                HEREDOC
-                    .captures_iter(line)
-                    .map(|m| (m[2].to_owned(), &m[1] == "-")),
-            );
-        }
     }
     out
 }
@@ -1775,6 +1873,20 @@ mod tests {
         assert!(read_table("a\tb\tc\tx\t \n", true).is_err());
         assert!(read_table("a\tb\tc\tx\twhy\n", true).is_ok());
         assert!(read_table("a\tb\tc\tx\twhy\n", false).is_err());
+    }
+
+    /// In double quotes a backslash goes only before `$`, a backquote, `"`
+    /// and another backslash; outside quotes it always goes.
+    #[test]
+    fn a_word_keeps_the_backslashes_bash_keeps() {
+        for (word, text) in [
+            (r#""a\$b\`c\"d\\e""#, r#"a$b`c"d\e"#),
+            (r#""ma\in""#, r"ma\in"),
+            (r"ma\in", "main"),
+            (r"'ma\in'", r"ma\in"),
+        ] {
+            assert_eq!(inputs::plain_word(word).as_deref(), Some(text), "{word}");
+        }
     }
 
     #[test]
