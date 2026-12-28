@@ -14,7 +14,6 @@ modules/local/somalier/main.nf	main	readlink-f	"ln -s \"\$(readlink -f ${p[2]})\
 scripts/25-prs.sh	main	mtime-read	STAMP=$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M)	the date of the last results file names its kept copy; it decides nothing about reuse
 scripts/25-prs.sh	main	mtime-read	echo " Summary: ${RESULTS_FILE} (also kept as ${SAMPLE}_prs_summary.$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M).tsv)"	the date of the last results file names its kept copy; it decides nothing about reuse
 scripts/25-prs.sh	main	mtime-read	if [ -f "$RESULTS_FILE" ]; then PREV=$(date -r "$RESULTS_FILE" +%Y%m%d-%H%M); else PREV=$(date -r "$WORK" +%Y%m%d-%H%M); fi	the date of the last results file names its kept copy; it decides nothing about reuse
-scripts/04a-tiddit.sh	check_publish_lock	presence-skip	if [ -f "$pid_file" ] && [ ! -L "$pid_file" ] && IFS= read -r owner 2>/dev/null < "$pid_file" \	a lock: returns when no other publisher holds it
 scripts/lib/common.sh	clear_incomplete_pipeline_outputs	presence-skip	[ -f "$marker" ] && [ ! -L "$marker" ] || return 0	a marker of an interrupted Nextflow run: nothing to clear when it is absent
 scripts/lib/common.sh	older_than_a_minute	mtime-read	older_than_a_minute() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }	a lock: a lock directory with no owner for a minute is stale; no output is reused
 scripts/lib/secondary-findings.sh	write_legacy_secondary_findings_opt_out	presence-skip	if [[ -e "$file" || -L "$file" ]]; then	keeps the person's existing secondary-findings preference file; not a step output

@@ -66,8 +66,25 @@ fi
 publish_lock=.tiddit-publish.lock
 # make_new_dir's claim on the lock directory. It is there only while a call makes the directory, or after a killed one.
 publish_claim="${publish_lock}.claim"
+# publish_owner: the PID in the lock, or before there is a lock in the claim on it. Fails when none can be read.
+publish_owner() {
+  local owner pid_file="${publish_lock}/pid"
+  [ -d "$publish_lock" ] || pid_file=$publish_claim
+  [ -f "$pid_file" ] && [ ! -L "$pid_file" ] && IFS= read -r owner 2>/dev/null < "$pid_file" \
+    && [[ "$owner" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$owner"
+}
 publish_lock_error() {
-  local remove="this lock directory"
+  local remove="this lock directory" owner
+  if owner=$(publish_owner) && ! kill -0 "$owner" 2>/dev/null && process_runs "$owner"; then
+    echo "ERROR: a run of another user (process ${owner}) holds the TIDDIT publication lock ${OUTPUT_DIR}/${publish_lock}. Wait until it ends, then run this again." >&2
+    return 1
+  fi
+  if lock_unreadable "$publish_lock" || { [ -f "$publish_claim" ] && [ ! -r "$publish_claim" ]; }; then
+    echo "ERROR: a run of another user holds the TIDDIT publication lock ${OUTPUT_DIR}/${publish_lock}. This user may not read whether it still goes on." >&2
+  elif [ ! -e "$publish_lock" ] && [ ! -L "$publish_lock" ] && [ ! -e "$publish_claim" ] && [ ! -L "$publish_claim" ]; then
+    echo "ERROR: cannot make the TIDDIT publication lock ${OUTPUT_DIR}/${publish_lock}. Is the disk full, or the folder read-only?" >&2
+    return 1
+  fi
   if [ -e "$publish_claim" ] || [ -L "$publish_claim" ]; then
     if [ -e "$publish_lock" ] || [ -L "$publish_lock" ]; then remove+=" and"; else remove="the file"; fi
     remove+=" ${OUTPUT_DIR}/${publish_claim}"
@@ -76,20 +93,15 @@ publish_lock_error() {
   return 1
 }
 check_publish_lock() {
-  local attempt owner pid_file
+  local attempt owner
   # Give a publisher time to record its PID after mkdir. A live publisher
   # can finish while this call is still working in its private directory.
   for ((attempt=0; attempt<=10; attempt++)); do
     if [ -L "$publish_lock" ] || [ -L "$publish_claim" ]; then break; fi
-    pid_file="${publish_lock}/pid"
     if [ ! -e "$publish_lock" ]; then
       if [ ! -e "$publish_claim" ]; then return 0; fi
-      pid_file=$publish_claim
     elif [ ! -d "$publish_lock" ]; then break; fi
-    if [ -f "$pid_file" ] && [ ! -L "$pid_file" ] && IFS= read -r owner 2>/dev/null < "$pid_file" \
-      && [[ "$owner" =~ ^[1-9][0-9]*$ ]] && kill -0 "$owner" 2>/dev/null; then
-      return 0
-    fi
+    if owner=$(publish_owner) && kill -0 "$owner" 2>/dev/null; then return 0; fi
     [ "$attempt" -eq 10 ] || sleep 0.1
   done
   publish_lock_error

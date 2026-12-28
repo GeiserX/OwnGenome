@@ -294,7 +294,7 @@ jobs:
         run: |
           min=$(sed -n "s/^ *nextflowVersion *= *'!>=\([0-9.]*\)'\$/\1/p" nextflow.config)
           [ -n "$min" ] || { echo "FAIL: found no '!>=' version in the manifest"; exit 1; }
-          grep -F "matches('>=${min}')" nextflow.config | grep -F "needs Nextflow ${min} or newer" | grep -qF "NXF_VER=${min} " \
+          grep -qF "NXF_VER=${min} " < <(grep -F "matches('>=${min}')" nextflow.config | grep -F "needs Nextflow ${min} or newer") \
             || { echo "FAIL: the mainScript line of nextflow.config names another version than ${min}"; exit 1; }
           # 26.04.9 starts the pipeline but can hang in it, so it must be refused, and by our message.
           old=26.04.9 rc=0

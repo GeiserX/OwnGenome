@@ -162,7 +162,8 @@ fn pid_of(text: &str) -> Option<Pid> {
     text.parse().ok().filter(|p| *p > 1).and_then(Pid::from_raw)
 }
 
-/// Whether a signal could reach it: also a process of another user counts.
+/// Whether a signal could reach it: also a process of another user counts, as
+/// in `process_runs` of `common.sh`.
 fn exists(answer: rustix::io::Result<()>) -> bool {
     !matches!(answer, Err(rustix::io::Errno::SRCH))
 }

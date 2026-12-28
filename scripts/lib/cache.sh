@@ -167,7 +167,7 @@ _cache_sweep() {
   [ -w "$1" ] || return 0
   local run
   for run in "$1/.owngenome-stage-$2-$3-"*.run; do
-    # lock_stale cannot tell another user's live process from an ended one.
+    # What another user's run left is for that user to remove.
     [ -d "$run" ] && [ -O "$run" ] || continue
     lock_stale "$run" "$(lock_owner "$run")" || continue
     rm -rf "${run%.run}"
@@ -190,7 +190,7 @@ _cache_notes() {
   input_validation_dirs+=("$_CACHE_NOTES")
   # The notes only save time: a folder that cannot be signed (a full disk) goes,
   # and the step runs without one.
-  if ! lock_sign "$_CACHE_NOTES" 2> /dev/null || [ ! -f "${_CACHE_NOTES}/host" ] || [ ! -s "${_CACHE_NOTES}/host" ]; then
+  if ! lock_sign "$_CACHE_NOTES" 2> /dev/null; then
     rm -rf "$_CACHE_NOTES"
     _CACHE_NOTES=
   fi

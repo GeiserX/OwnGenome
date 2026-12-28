@@ -53,7 +53,7 @@ jobs:
           tarball="shellcheck-v${v}.linux.x86_64.tar.xz"
           curl -sSfLO --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "https://github.com/koalaman/shellcheck/releases/download/v${v}/${tarball}"
           tar xJf "$tarball" --strip-components=1 -C /usr/local/bin "shellcheck-v${v}/shellcheck"
-          shellcheck --version | grep -qx "version: ${v}" || { echo "ERROR: shellcheck on PATH is not ${v}"; exit 1; }
+          grep -qx "version: ${v}" < <(shellcheck --version) || { echo "ERROR: shellcheck on PATH is not ${v}"; exit 1; }
 
       # Every tracked shell script, at every level. A finding listed in
       # tests/shellcheck-baseline.txt (the ones on main when this check
@@ -248,7 +248,7 @@ jobs:
           tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
           curl -sSfLO --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "${base}/${tarball}"
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "${base}/sha256sums.txt" -o sha256sums.txt
-          awk -v f="$tarball" '$2 == f' sha256sums.txt | grep -q . || { echo "ERROR: no checksum line for ${tarball}"; exit 1; }
+          grep -q . < <(awk -v f="$tarball" '$2 == f' sha256sums.txt) || { echo "ERROR: no checksum line for ${tarball}"; exit 1; }
           awk -v f="$tarball" '$2 == f' sha256sums.txt | sha256sum -c -
           tar xzf "$tarball" --strip-components=1 -C /usr/local/bin "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
           promtool --version
