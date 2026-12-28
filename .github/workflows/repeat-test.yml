@@ -77,6 +77,9 @@ jobs:
       HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tests run programs copied out of a pinned image on this account.
+          persist-credentials: false
       - uses: ./.github/actions/verify-pr-merge
         if: github.event_name == 'pull_request'
 
