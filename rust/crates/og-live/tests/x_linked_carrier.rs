@@ -247,14 +247,25 @@ fn a_man_reads_the_one_x_note_beside_a_dominant_disorder_too() {
 }
 
 /// A saved phase assessment or an open question about the call has a text of
-/// its own. A man reads the one X note after it, and nothing else changes.
+/// its own. After it a man reads the one X note, and a woman what a carrier
+/// passes on, as in the report. Nothing else changes.
 #[test]
-fn a_man_reads_the_one_x_note_after_an_assessment_or_a_call_question_too() {
-    let assessed = r#""clinical_assessment":{"version":8,"outcome":"unphased","witness":["chrX:1000 G>A","chrX:2000 G>A"]}"#;
+fn a_man_and_a_woman_read_their_x_linked_note_after_an_assessment_or_a_call_question_too() {
+    let unphased = r#""clinical_assessment":{"version":6,"outcome":"unphased","witness":["chrX:1000 G>A","chrX:2000 G>A"]}"#;
+    let unclear = r#""clinical_assessment":{"version":4,"outcome":"unclear","witness":[]}"#;
     let doubted = r#""call_evidence":"The reads do not settle this call""#;
     for gene in ["OTC", "DMD"] {
         for (inheritance, genotype) in HETS {
-            for more in [assessed, doubted] {
+            for (more, says) in [
+                // A saved pair counts only on a row that says `het`.
+                if genotype == "het" {
+                    (unphased, "phase not determined")
+                } else {
+                    (unphased, "result unclear")
+                },
+                (unclear, "result unclear"),
+                (doubted, "do not settle"),
+            ] {
                 let row = format!(
                     r#"{{"gene":"{gene}","variant":"chrX:1000 G>A","genotype":"{genotype}",
                     "inheritance":"{inheritance}","dominant":"","significance":"Pathogenic","stars":2,
@@ -263,13 +274,12 @@ fn a_man_reads_the_one_x_note_after_an_assessment_or_a_call_question_too() {
                 let name = format!("{gene} {inheritance} {genotype} {more}");
                 let [other, woman, man] =
                     [None, Some("female"), Some("male")].map(|sex| said_row(sex, "carriers", &row));
-                assert_eq!(woman.page, other.page, "{name}");
-                assert_eq!(
-                    man.page,
-                    format!("{} {X_LINKED_HET_MALE}.", woman.page),
-                    "{name}"
-                );
-                assert!(man.report.contains(X_LINKED_HET_MALE), "{name}");
+                assert!(other.page.contains(says), "{name}: {}", other.page);
+                for (got, note) in [(&woman, X_LINKED_CARRIER), (&man, X_LINKED_HET_MALE)] {
+                    assert_eq!(got.page, format!("{} {note}.", other.page), "{name}");
+                    assert!(got.report.contains(note), "{name}");
+                }
+                assert!(!other.page.contains(X_LINKED_CARRIER), "{name}");
                 assert_eq!(
                     (&man.level, &man.title),
                     (&woman.level, &woman.title),
@@ -280,6 +290,39 @@ fn a_man_reads_the_one_x_note_after_an_assessment_or_a_call_question_too() {
                 }
             }
         }
+    }
+}
+
+/// One changed copy is not what a woman has with a change on each copy. Nor is
+/// she told of a carrier where the condition is not the list's, or where one
+/// changed copy can cause signs by itself.
+#[test]
+fn a_woman_reads_no_carrier_note_where_the_result_is_not_a_carrier() {
+    let doubted = r#""call_evidence":"The reads do not settle this call""#;
+    let trans = r#""clinical_assessment":{"version":8,"outcome":"trans","witness":["chrX:1000 G>A","chrX:2000 G>A"]}"#;
+    for (dominant, more, says) in [
+        ("", trans.to_owned(), "two pathogenic alleles"),
+        (
+            "",
+            r#""carrier_condition_mismatch":true"#.to_owned(),
+            "could not be matched",
+        ),
+        ("XLD", doubted.to_owned(), "do not settle"),
+        (
+            "",
+            format!(r#"{doubted},"clinvar_condition":"Made-up syndrome, autosomal dominant""#),
+            "do not settle",
+        ),
+    ] {
+        let row = format!(
+            r#"{{"gene":"OTC","variant":"chrX:1000 G>A","genotype":"het",
+            "inheritance":"XL","dominant":"{dominant}","significance":"Pathogenic","stars":2,
+            "condition":"A made-up condition","low_confidence":false,{more}}}"#
+        );
+        let [other, woman] = [None, Some("female")].map(|sex| said_row(sex, "carriers", &row));
+        assert_eq!(woman.page, other.page, "{more}");
+        assert!(!woman.page.contains(X_LINKED_CARRIER), "{more}");
+        assert!(woman.page.contains(says), "{more}: {}", woman.page);
     }
 }
 

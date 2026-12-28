@@ -192,9 +192,18 @@ pub const SV_GENOTYPE_NOTE: &str = "Genotype: the SV caller's call from short re
 
 /// Whether the summary declares the person male.
 pub fn male(s: &Summary) -> bool {
+    declared(s, "male")
+}
+
+/// The same for female. A person whose sex is not declared is neither.
+pub fn female(s: &Summary) -> bool {
+    declared(s, "female")
+}
+
+fn declared(s: &Summary, sex: &str) -> bool {
     s.get("run")
         .and_then(|r| D::new(r, "run").get("declared_sex").ok().flatten())
-        .is_some_and(|x| x.is("male"))
+        .is_some_and(|x| x.is(sex))
 }
 
 /// Whether any row of `rows` carries a genotype key (summary.json since

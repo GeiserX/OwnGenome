@@ -997,6 +997,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let paired: Vec<_> = two_hit_genes(car).collect();
     let pairs = unwitnessed_pairs(summary);
     let male = annotsv::male(summary);
+    let female = annotsv::female(summary);
     let hits = cpsr::clinvar_hits(summary);
     // The alleles that have a ClinVar finding of their own: a summary can have
     // no ClinVar section, and the page lists only the first hits of one.
@@ -1034,7 +1035,27 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             } else {
                 String::new()
             };
+            // A woman reads what a carrier passes on, where the text without
+            // an assessment or a call question would say it too.
+            let carries = if female
+                && carrier::x_linked_het(c)
+                && !is_x_dominant(c)
+                && !names_dominant_condition(val(c, "clinvar_condition"))
+                && dominant_gene(c, hits).is_none()
+            {
+                format!(" {}.", carrier::X_LINKED_CARRIER)
+            } else {
+                String::new()
+            };
             let (level, title, lede) = if let Some((meaning, _)) = &result {
+                use og_summary::collect::phase::{UNCLEAR, UNPHASED};
+                // Not beside two changed copies, nor a condition that is not
+                // the list's: neither is one changed copy of this condition.
+                let carries = if matches!(*meaning, UNCLEAR | UNPHASED) {
+                    carries.as_str()
+                } else {
+                    ""
+                };
                 let level = if definitive_carrier_assessment(meaning) {
                     Level::Act
                 } else {
@@ -1042,19 +1063,19 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 };
                 let lede = if g == "DMD"
                     && carrier::is_het(c)
-                    && *meaning == og_summary::collect::phase::UNCLEAR
+                    && *meaning == UNCLEAR
                     && matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
                 {
-                    format!("{name}: {meaning}. {DMD_FOLLOW_UP}{one_x}")
+                    format!("{name}: {meaning}. {DMD_FOLLOW_UP}{one_x}{carries}")
                 } else {
-                    format!("{name}: {meaning}.{one_x}")
+                    format!("{name}: {meaning}.{one_x}{carries}")
                 };
                 (level, format!("{g}: {meaning}"), lede)
             } else if let Some(Value::Str(reason)) = get(c, "call_evidence") {
                 (
                     Level::Review,
                     format!("Unconfirmed variant in {g}"),
-                    format!("{g}. {reason}.{one_x}"),
+                    format!("{g}. {reason}.{one_x}{carries}"),
                 )
             } else {
                 let of = || {
