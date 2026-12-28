@@ -33,7 +33,8 @@ include { selected_tools } from './exome'
 // Nextflow's own key does not see (docs/design/cache-keys.md). og's memo makes
 // a second launch one stat per file. A remote file (https, s3 and so on) gives
 // 'remote' for its digest: og reads local files only, and Nextflow keys it on its
-// address, size and time.
+// address, size and time. A stub run reads no file, so it goes on with 'stub' for
+// the digest where og is not built (bin/og then exits 127).
 def content_id(f) {
     if (f.toUriString() ==~ /^(?!file:)[A-Za-z][A-Za-z0-9+.-]*:\/\/.*/) { return tuple('remote', f) }
     def og = System.getenv('OG') ?: "${projectDir}/bin/og"
@@ -41,6 +42,7 @@ def content_id(f) {
     def out = new StringBuilder()
     def err = new StringBuilder()
     proc.waitForProcessOutput(out, err)
+    if (workflow.stubRun && proc.exitValue() == 127) { return tuple('stub', f) }
     def digest = out.toString().tokenize('\t')[0]
     if (proc.exitValue() != 0 || !digest) {
         error("og cache digest ${f} failed (exit ${proc.exitValue()}): ${err.toString().trim()}")

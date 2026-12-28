@@ -130,6 +130,37 @@ else
   fail "a byte-identical copy put back with its time ran CLINVAR_NORM again (status '${s}')"
 fi
 
+# --- og that does not answer ----------------------------------------------------
+# A stub run reads no file, so a checkout without a built og (bin/og exits 127)
+# still runs the stubs. Any other failure of og stops it, and so does a missing
+# og in a real run.
+no_og() {  # no_og NAME EXIT [nextflow options]: the exit code of a run whose og exits EXIT
+  local name=$1 code=$2 rc=0
+  shift 2
+  printf '#!/bin/sh\necho "og gives no digest" >&2\nexit %s\n' "$code" > "og-${code}"
+  chmod +x "og-${code}"
+  OG="${PWD}/og-${code}" nextflow -q run wrapper.nf -c stub.config "$@" --clinvar data/clinvar.vcf.gz \
+    --reference data/ref.fa > "run-${name}.log" 2>&1 || rc=$?
+  echo "$rc"
+}
+rc=$(no_og stub-no-og 127 -stub)
+if [ "$rc" = 0 ]; then
+  pass "a stub run goes on where og is not built"
+else
+  cat run-stub-no-og.log
+  fail "a stub run stopped where og is not built (exit ${rc})"
+fi
+for c in "stub-og-fails 1 -stub" "real-no-og 127"; do
+  read -r name code opt <<<"$c"
+  rc=$(no_og "$name" "$code" ${opt:+"$opt"})
+  if [ "$rc" != 0 ] && grep -qF "failed (exit ${code})" "run-${name}.log"; then
+    pass "${name}: the run stops and gives og's exit ${code}"
+  else
+    cat "run-${name}.log"
+    fail "${name}: the run did not stop with og's exit ${code} (exit ${rc})"
+  fi
+done
+
 # --- 5-7: the real scripts ------------------------------------------------------
 REAL="${WORK}/real"
 mkdir -p "${REAL}/bin" "${REAL}/data"
