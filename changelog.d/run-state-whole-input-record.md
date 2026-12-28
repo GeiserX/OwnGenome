@@ -1,0 +1,1 @@
+- `og run state` and the live site can no longer read `process_status.tsv` or `process_input.tsv` while the pipeline is still writing them. With many samples, a step could be missing from the planned work for a moment, because only the first samples were in the file. Each file now gets its name when it is complete.

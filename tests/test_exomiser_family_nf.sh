@@ -476,12 +476,13 @@ workflow {
     // main.nf's own writer of process_status.tsv
     def run_info = workflow
     def status_file = file("\${workflow.launchDir}/process_status.tsv")
+$(sed -n '/^    def write_whole = /,/^    }/p' "${REPO}/main.nf")
     run_info.onComplete {
-$(sed -n "/^ *status_file\.text = /,/}\.join('')/p" "${REPO}/main.nf")
+$(sed -n "/^ *write_whole\.call(status_file, /,/}\.join(''))/p" "${REPO}/main.nf")
     }
 }
 EOF
-grep -q 'status_file.text = ' "${WORK}/fam/main.nf" || fail "family: main.nf no longer writes process_status.tsv as this test reads it"
+grep -q 'write_whole.call(status_file, ' "${WORK}/fam/main.nf" || fail "family: main.nf no longer writes process_status.tsv as this test reads it"
 cat > "${WORK}/fam.config" << EOF
 params.max_cpus = 1
 params.max_memory = '1.GB'

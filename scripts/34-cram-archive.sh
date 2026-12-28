@@ -48,7 +48,8 @@ for f in "$REF_FASTA" "${REF_FASTA}.fai"; do
 done
 
 [ -d "$ALN" ] || { echo "ERROR: Directory not found: ${ALN}" >&2; exit 1; }
-CRAM_SET=("${CRAM}.checksum" "${CRAM}.crai" "${CRAM}.flagstat" "$CRAM")   # the CRAM leaves first and is back last
+# The checksum of the BAM goes with the CRAM: a restore compares what it writes with it.
+CRAM_SET=("${BAM}.checksum" "${CRAM}.checksum" "${CRAM}.crai" "${CRAM}.flagstat" "$CRAM")   # the CRAM leaves first and is back last
 # holds_older DIR: a run that did not end left a file of the older CRAM there, or its
 # list of the new files. A file of another program is neither.
 holds_older() {
@@ -81,7 +82,7 @@ files_ready() {
       if [ "$MODE" != --restore ] || [ -e "${old}done" ] || { [ ! -f "$at" ] && [ ! -L "$at" ]; }; then continue; fi
       # "put" comes once every older file is in the folder: from then on the ones at the names are new.
       first=""
-      [ ! -e "${old}put" ] || first="First move ${CRAM##*/} and its .crai, .checksum and .flagstat, those of them that are in ${ALN}/, to another place and keep them. "
+      [ ! -e "${old}put" ] || first="First move ${CRAM##*/} and its .crai, .checksum and .flagstat, and ${BAM##*/}.checksum, those of them that are in ${ALN}/, to another place and keep them. "
       echo "  An archive that was killed left the older CRAM in ${old}. ${first}Move the ${SAMPLE}_sorted.* files of that folder to ${ALN}/, delete the folder, and run this again." >&2
     done
     return 1
@@ -250,7 +251,7 @@ older_aside() {
     [ -n "$WAS" ] || WAS=$(mktemp -d "${CRAM}.older.XXXXXX") || return 1
     set_aside "$f" "$WAS" || return 1
   done
-  [ -z "$WAS" ] || printf '%s\t%s\n' "$SUM_SHA" "${CRAM##*/}.checksum" "$CRAI_SHA" "${CRAM##*/}.crai" \
+  [ -z "$WAS" ] || printf '%s\t%s\n' "$BAM_SUM_SHA" "${BAM##*/}.checksum" "$SUM_SHA" "${CRAM##*/}.checksum" "$CRAI_SHA" "${CRAM##*/}.crai" \
     "$FLAGSTAT_SHA" "${CRAM##*/}.flagstat" "$CRAM_SHA" "${CRAM##*/}" > "${WAS}/put"
 }
 # older_back: the new files go, as take_back says, and the older ones get their names
@@ -265,7 +266,7 @@ older_back() {
   PUT=()
   rm -f "${WAS}/put"
   for f in "${CRAM_SET[@]}"; do name_back "${WAS}/${f##*/}" "$f"; done
-  holds_older "$WAS" || echo "The older CRAM is back at ${CRAM}." >&2
+  holds_older "$WAS" || [ ! -e "$CRAM" ] || echo "The older CRAM is back at ${CRAM}." >&2
   rmdir "$WAS" 2>/dev/null || true
   WAS=""
 }
@@ -291,7 +292,7 @@ for left in "${CRAM}.older."*/; do
   elif [ "$MODE" = --restore ]; then
     echo "ERROR: an archive of ${SAMPLE} was killed before its last check had ended. The older CRAM is in ${left}, and the one at ${CRAM} can be the new one. Nothing was changed." >&2
     echo "  With the BAM: run $0 ${SAMPLE}. It puts the older CRAM back and writes a new one. When the BAM is in a folder ${BAM}.old.*/, move it and its index back to ${ALN}/ first." >&2
-    echo "  Without the BAM: move the folder ${left} out of ${ALN}/ and run this again. The restore checks the CRAM that is at its name. When it fails, move that CRAM and its .crai, .checksum and .flagstat to another place and keep them, move the ${SAMPLE}_sorted.* files of the folder to ${ALN}/, and run this again." >&2
+    echo "  Without the BAM: move the folder ${left} out of ${ALN}/ and run this again. The restore checks the CRAM that is at its name. When it fails, move that CRAM and its .crai, .checksum and .flagstat, and ${BAM##*/}.checksum, to another place and keep them, move the ${SAMPLE}_sorted.* files of the folder to ${ALN}/, and run this again." >&2
     exit 1
   else
     if [ -f "${WAS}/put" ]; then while IFS=$'\t' read -r sha f; do PUT["${ALN}/${f}"]=$sha; done < "${WAS}/put"; fi
@@ -382,12 +383,13 @@ fi
 # trusted: the BAM may have been aligned again since. It goes only when the new one
 # passed every check, and is back when this attempt fails.
 PART="${ALN}/${SAMPLE}_sorted.part.cram"
+BAM_SUM="${ALN}/${SAMPLE}_sorted.part.bam.checksum"
 discard() {
-  rm -f "$PART" "${PART}.crai" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.checksum"
+  rm -f "$BAM_SUM" "$PART" "${PART}.crai" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.checksum"
   echo "ERROR: $1 The CRAM was removed; the BAM is kept." >&2
   exit 1
 }
-rm -f "$PART" "${PART}.crai" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.checksum"
+rm -f "$BAM_SUM" "$PART" "${PART}.crai" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.checksum"
 # With --delete-bam, the SHA-256 of the whole BAM and of its index before anything
 # reads them. Their size, time and ends are not enough: a BAM that differs only in
 # the middle can have the same ones.
@@ -415,30 +417,33 @@ flagstat "${C}.bam" "${ALN}/${SAMPLE}_sorted.bam.flagstat" || discard "samtools 
 flagstat "${C}.part.cram" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" || discard "samtools flagstat failed on the CRAM."
 same_reads "${ALN}/${SAMPLE}_sorted.bam.flagstat" "${ALN}/${SAMPLE}_sorted.part.cram.flagstat" \
   || discard "The CRAM does not hold the same reads as the BAM."
-content_checksum "${C}.bam" "${BAM}.checksum" || discard "samtools checksum failed on the BAM."
+content_checksum "${C}.bam" "$BAM_SUM" || discard "samtools checksum failed on the BAM."
 content_checksum "${C}.part.cram" "${PART}.checksum" || discard "samtools checksum failed on the CRAM."
-same_content "${BAM}.checksum" "${PART}.checksum" \
+same_content "$BAM_SUM" "${PART}.checksum" \
   || discard "The CRAM content differs from the BAM."
 # Again: the work above takes hours.
 names_free || discard "The CRAM could not get its name."
 # lost WHAT FILE: stop, because FILE is not the one that was checked. The files
 # this run gave a name go too: a CRAM at that name counts as a checked one.
 lost() {
-  rm -f "$PART" "${PART}.crai" "${PART}.flagstat" "${PART}.checksum" || true
+  rm -f "$BAM_SUM" "$PART" "${PART}.crai" "${PART}.flagstat" "${PART}.checksum" || true
   take_back
   echo "ERROR: the $1 that was checked is not at ${2}. The BAM is kept. Look at ${ALN}/, then run this again." >&2
   exit 1
 }
+BAM_SUM_SHA=$(_digest sha256 "$BAM_SUM") || discard "The checksum of the BAM cannot be read."
 SUM_SHA=$(_digest sha256 "${PART}.checksum") || discard "The checksum of the CRAM cannot be read."
 FLAGSTAT_SHA=$(_digest sha256 "${PART}.flagstat") || discard "The flagstat of the CRAM cannot be read."
 trap 'older_back; lock_hand_back "$RUN_LOCK"' EXIT
 older_aside || discard "The older CRAM could not make room for the new one."
+place "$BAM_SUM" "${BAM}.checksum" "$BAM_SUM_SHA" || lost "checksum of the BAM" "${BAM}.checksum"
 place "${PART}.checksum" "${CRAM}.checksum" "$SUM_SHA" || lost checksum "${CRAM}.checksum"
 place "${PART}.crai" "${CRAM}.crai" "$CRAI_SHA" || lost index "${CRAM}.crai"
 place "$PART" "$CRAM" "$CRAM_SHA" || lost CRAM "$CRAM"
 place "${PART}.flagstat" "${CRAM}.flagstat" "$FLAGSTAT_SHA" || lost flagstat "${CRAM}.flagstat"
 touch -c "${CRAM}.crai" || true
 echo "Checking that the CRAM at its name is the one that was checked..."
+same_bytes "${BAM}.checksum" "$BAM_SUM_SHA" || lost "checksum of the BAM" "${BAM}.checksum"
 same_bytes "${CRAM}.checksum" "$SUM_SHA" || lost checksum "${CRAM}.checksum"
 same_bytes "${CRAM}.crai" "$CRAI_SHA" || lost index "${CRAM}.crai"
 same_bytes "$CRAM" "$CRAM_SHA" || lost CRAM "$CRAM"
@@ -495,10 +500,9 @@ if [ "$MODE" = --delete-bam ]; then
   echo "Checking that the BAM and its index are still the ones that the CRAM was made from, and that the CRAM is still there..."
   trap 'put_back; older_back; lock_hand_back "$RUN_LOCK"' EXIT
   OLD=$(mktemp -d "${BAM}.old.XXXXXX") || { echo "ERROR: no folder can be made in ${ALN}/ for the last check. The BAM is kept." >&2; exit 1; }
-  # The CRAM is all that is left afterwards, so it goes to the disk first. Not later: this
-  # can take minutes. On macOS sync takes no names, and only starts the writing.
-  sync "$CRAM" "${CRAM}.crai" || lost CRAM "${CRAM}, with its index, whole on the disk"
-  sync "$ALN" 2>/dev/null || true   # their names: not every file system can
+  # The CRAM is all that is left afterwards, so it goes to the disk first, and its name too.
+  # Not later: this can take minutes.
+  flush "$CRAM" "${CRAM}.crai" "$ALN" || lost CRAM "${CRAM}, with its index, whole on the disk"
   # By name: "$OLD"/* finds no file of a sample whose name starts with a dot.
   STAGED=("${OLD}/${BAM##*/}" "${OLD}/${BAM##*/}.bai")
   { set_aside "$BAM" "$OLD" && set_aside "${BAM}.bai" "$OLD" && IDS=$(file_ids "${STAGED[@]}") \

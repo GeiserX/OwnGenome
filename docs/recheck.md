@@ -83,7 +83,7 @@ It refuses while another `--rerun` of the sample holds `recheck/rerun.lock`, and
 
 The age of a file never decides this.
 
-Another run can start after `--rerun` read the last one. Then `run-all.sh` does not run the older command: it says so and exits 1. Run the check again.
+Another run can start after `--rerun` read the last one. Then `run-all.sh` does not run the older command: it says so and exits 1. `--rerun` then exits 1 too, and records no result of that other run as one of the replay: `recheck/log.tsv` gets a `rerun-not-run` row. It knows this from `run_status.tsv`, where a replay that did start has the row `meta rerun_of` with the start time of the run it replays. Run the check again.
 
 When the run ends, it compares the steps that ran a task again with the steps the check named, and records the difference. Then it checks again against the run manifest the rerun wrote, with the answers it already has, so `state.json` no longer calls ready what the rerun has just used. The script steps (04b, 14, 29, 03a to 03d) skip when their output exists, so a named one is listed as not redone: delete its output and run its script. A sample that started from FASTQ redoes more once: the first `run-all.sh` call after a run that ended with every task done starts from the BAM and VCF that run published ([the delta report](delta-report.md)), so every step after the variant calls runs again and is listed as redone but not named. Later reruns redo only what the check names.
 

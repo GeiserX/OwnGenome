@@ -1922,6 +1922,13 @@ workflow {
     def run_info    = workflow
     def run_log     = log
     def outdir      = params.outdir
+    // og run state and the live site can read the last two files at any moment, and one cut at the end of a line looks
+    // whole. So each is written beside its name, and gets the name in one rename.
+    def write_whole = { path, text ->
+        def part = path.resolveSibling(".${path.name}.part")
+        part.text = text
+        if (!part.toFile().renameTo(path.toFile())) { path.text = text }
+    }
     def tasks_file  = file("${workflow.launchDir}/failed_tasks.tsv")
     def status_file = file("${workflow.launchDir}/process_status.tsv")
     def input_file  = file("${workflow.launchDir}/process_input.tsv")
@@ -2029,7 +2036,7 @@ workflow {
         } else {
             run_log.error "Pipeline failed${failed ? ' in ' + failed.join(', ') : ''}. Check .nextflow.log for details."
         }
-        status_file.text = 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' +
+        write_whole.call(status_file, 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' +
             run_info.stats.processes.collect { r ->
                 def ended = r.succeeded + r.cached + r.stored
                 def copied = false   // also when the session does not say it
@@ -2037,7 +2044,7 @@ workflow {
                 catch( _e ) { copied = false }
                 "${r.name}\t${copied ? r.succeeded : 0}\t${copied ? r.cached + r.stored : 0}\t${r.failed - r.ignored - r.retries}\t${r.ignored}\t" +
                     "${r.pending + r.submitted + r.running + r.aborted + (copied ? 0 : ended)}\n"
-            }.join('')
-        input_file.text = 'sample\tinput\tgvcf\n' + input_kinds.join('')
+            }.join(''))
+        write_whole.call(input_file, 'sample\tinput\tgvcf\n' + input_kinds.join(''))
     }
 }

@@ -62,13 +62,13 @@ workflow {
     def run_info = workflow
     def status_file = file("\${workflow.launchDir}/process_status.tsv")
     def samplesheet_rows = [[sample: 'A', fastq_1: 'x'], [sample: 'B', bam: 'x', vcf: 'x'], [sample: 'C', cram: 'x'], [sample: 'D', vcf: 'x'], [sample: 'E', vcf: 'x', gvcf: 'x']]
-$(sed -n '/^    def input_file  = /,/^    }/p' "${REPO}/main.nf")
+$(sed -n -e '/^    def write_whole = /,/^    }/p' -e '/^    def input_file  = /,/^    }/p' "${REPO}/main.nf")
     run_info.onComplete {
-$(sed -n "/^ *status_file\.text = /,/^ *input_file\.text = /p" "${REPO}/main.nf")
+$(sed -n "/^ *write_whole\.call(status_file, /,/^ *write_whole\.call(input_file, /p" "${REPO}/main.nf")
     }
 }
 EOF
-grep -q 'status_file.text = ' "${WORK}/main.nf" || { echo "FAIL: main.nf no longer writes process_status.tsv as this test reads it"; exit 1; }
+grep -q 'write_whole.call(status_file, ' "${WORK}/main.nf" || { echo "FAIL: main.nf no longer writes process_status.tsv as this test reads it"; exit 1; }
 sed 's/nextflow\.Global\.session\./(null)./' "${WORK}/main.nf" > "${WORK}/unknown.nf"
 grep -q '(null)\.' "${WORK}/unknown.nf" || { echo "FAIL: main.nf no longer asks nextflow.Global.session"; exit 1; }
 cat > "${WORK}/test.config" << EOF
@@ -99,17 +99,22 @@ inputs() {  # after the table, or og takes it for an earlier run's
   [ "$(tr '\t\n' ' ,' < "${WORK}/$1/process_input.tsv")" = "sample input gvcf,A fastq yes,B bam no,C cram yes,D vcf no,E vcf yes," ] &&
     [ ! "${WORK}/$1/process_status.tsv" -nt "${WORK}/$1/process_input.tsv" ]
 }
+# A reader that has an older file open, here a second name of it, never sees a part of the new one in it.
+in_one_rename() { [ "$(cat "${WORK}/$1/older.status" "${WORK}/$1/older.input")" = $'older\nolder' ] && [ ! -e "${WORK}/$1/.process_status.tsv.part" ] && [ ! -e "${WORK}/$1/.process_input.tsv.part" ]; }
 whole() { [ "$(wc -c < "${WORK}/$1/out/result")" -eq 300000000 ]; }
 
 none=$(grep -rn 'publishDir *[{"]' "${REPO}/modules" --include '*.nf' | grep -v 'overwrite: ') || none=""
 if [ -z "$none" ]; then echo "PASS modules: each publishDir line sets overwrite"
 else FAILS=$((FAILS + 1)); echo "FAIL modules: publishDir without overwrite: ${none}"; fi
 
+mkdir "${WORK}/good"
+for f in status input; do echo older > "${WORK}/good/older.${f}"; ln "${WORK}/good/older.${f}" "${WORK}/good/process_${f}.tsv"; done
 run good good
 run killed killed & run outside outside & wait
 check good "exit 0" rc good 0
 check good "the task succeeded" row good "1 0 0 0 0"
 check good "each sample has the input it started from" inputs good
+check good "each file gets its name when it is whole" in_one_rename good
 check killed "exit 1" rc killed 1
 check killed "the task was tried twice" grep -q 'Re-submitted process > OTHER' "${WORK}/killed/log"
 check killed "Nextflow does not abort" not_aborted killed
