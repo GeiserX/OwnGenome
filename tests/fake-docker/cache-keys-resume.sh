@@ -7,8 +7,10 @@
 #   was changed or lost would stay lost;
 # - a reference replaced between the configuration and the run stops the step with
 #   exit 2 before the workflow runs, and the next run configures again;
-# - a run of 04 that was stopped before the conversion only converts, and a file
-#   that another program wrote under the converted name is kept in previous/.
+# - a run of 04 that was stopped before the conversion only converts. A file under
+#   the converted name goes to previous/ when another program wrote it, when it or
+#   its index was changed, or when its receipt is damaged. The file that the step
+#   wrote itself, with an older og, is only replaced.
 # For 04b:
 # - GRIDSS gets the reference's dictionary under the name it reads. No other step
 #   calls again because of that copy, and a wrong dictionary stops the step;
@@ -90,6 +92,42 @@ echo 'of the pipeline' | gzip -c > "$DIPLOID"
 kept manta-other-file 'It was moved to .*/previous/'
 [ "$(gzip -cd "${G}"/sample1/previous/*/diploidSV.vcf.gz)" = 'of the pipeline' ] || fail "step 04 wrote over a file that it did not make"
 cmp "$DIPLOID" "${D}/results/variants/diploidSV.raw.vcf.gz" || fail "step 04 did not convert its calls again"
+
+# older_og: the converted file as a run with another og left it.
+cat > "${CASE_WORK}/og-older" <<OG
+#!/usr/bin/env bash
+args=()
+for a; do if [ "\$a" = --og ]; then args+=(--param og=older); else args+=("\$a"); fi; done
+exec "${OG_REAL}" "\${args[@]}"
+OG
+chmod +x "${CASE_WORK}/og-older"
+aside() { find "${G}/sample1/previous" -name 'diploidSV.vcf.gz' | wc -l | tr -d ' '; }
+older_og() {
+  rm -f "$DIPLOID" "${DIPLOID}.tbi" "${DIPLOID}.ogkey" "${DIPLOID}.tbi.ogkey"
+  OG="${CASE_WORK}/og-older" kept "manta-older-og-$1" 'converting the inversions only'
+  [ -s "${DIPLOID}.ogkey" ] && [ -s "${DIPLOID}.tbi.ogkey" ] || fail "$1: the older og left no receipts"
+}
+older_og ours
+n=$(aside)
+kept manta-ours 'converting the inversions only'
+output_lacks manta-ours 'previous/'
+[ "$(aside)" -eq "$n" ] || fail "step 04 kept its own older file in previous/"
+for what in file index receipt; do
+  older_og "$what"
+  case "$what" in
+    file) printf 'x' >> "$DIPLOID" ;;
+    index) printf 'x' >> "${DIPLOID}.tbi" ;;
+    # One field: the digests in it are still those of the file.
+    receipt) sed 's/"step": "04"/"step": "40"/' "${DIPLOID}.ogkey" > "${CASE_WORK}/ogkey"; ! cmp -s "${CASE_WORK}/ogkey" "${DIPLOID}.ogkey" || fail "the receipt was not changed"
+      cp "${CASE_WORK}/ogkey" "${DIPLOID}.ogkey" ;;
+  esac
+  sum=$(cat "$DIPLOID" "${DIPLOID}.tbi" | cksum) n=$(aside)
+  kept "manta-changed-${what}" 'It was moved to .*/previous/'
+  [ "$(aside)" -eq "$((n + 1))" ] || fail "step 04 replaced a file whose ${what} was changed"
+  to=$(sed -n 's/^NOTE: .* It was moved to \(.*\)\/; delete it .*/\1/p' "${CASE_WORK}/manta-changed-${what}.out")
+  [ "$(cat "${to}/diploidSV.vcf.gz" "${to}/diploidSV.vcf.gz.tbi" | cksum)" = "$sum" ] || fail "the file with a changed ${what} is not whole in previous/"
+  kept "manta-changed-${what}-again" "$SKIPPED"
+done
 
 # --- GRIDSS ---
 CALL=' gridss -r ' D="${G}/sample1/sv_gridss"
