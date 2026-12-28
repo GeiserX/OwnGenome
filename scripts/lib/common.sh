@@ -1042,7 +1042,8 @@ old_strchive_note() {
 # computer restarted since: the owner is gone, whatever has its PID now. Another
 # computer that shares the folder, or another container: nothing here shows
 # whether the owner still runs, so the lock is never taken over, however old it
-# is. The next run waits, and says how to remove the lock by hand.
+# is. The next run waits, and says how to remove the lock by hand. The same goes
+# for the lock of another user that this one may not read (lock_unreadable).
 # With LOCK_NOWAIT=true a lock that is held is an error, not a wait.
 # Only the run that made DIR.takeover removes a stale lock, and it reads the
 # owner again first: another waiter may have taken the lock over since. A run
@@ -1080,7 +1081,8 @@ lock_acquire() {
     if ! lock_stale "$lock" "$owner"; then
       tries=0
       holder="process ${pid:-starting}"
-      [ "$place" != elsewhere ] || holder+=" on ${owner##* }"
+      if lock_unreadable "$lock"; then holder="a run of another user" place=elsewhere
+      elif [ "$place" = elsewhere ]; then holder+=" on ${owner##* }"; fi
       if [ "$place" = elsewhere ] && [ -z "$told" ]; then
         told=1
         printf '  %s is held by %s. Nothing here shows whether that run still goes on.\n  If you know that it has ended, remove the lock with: rm -r "%s"\n' "$lock" "$holder" "$lock" >&2
@@ -1150,8 +1152,12 @@ lock_acquire() {
   done
   # Before the owner's name: without one, the lock says of no run that it goes on. A run ends what the kept lock
   # of an earlier one says (a step killed in lock_hand_back leaves it), or it would count again after this run.
-  if [ "${LOCK_KEEP:-}" = true ]; then echo "${0##*/}" > "${lock}/step"; else lock_clear "${lock}.before" || true; fi
-  lock_sign "$lock"
+  [ "${LOCK_KEEP:-}" = true ] || lock_clear "${lock}.before" || true
+  if { [ "${LOCK_KEEP:-}" != true ] || echo "${0##*/}" > "${lock}/step"; } && lock_sign "$lock"; then return 0; fi
+  # Nothing works under this lock yet, so no container is looked for.
+  CONTAINER_LOCK="" lock_hand_back "$lock"
+  printf 'ERROR: Cannot write the name of this run into the lock %s. Is the disk full?\n' "$lock" >&2
+  return 2
 }
 # lock_free_name NAME: NAME, or NAME with a number when something has it: a mv onto a folder would go inside it.
 lock_free_name() {
@@ -1175,11 +1181,14 @@ lock_clear() {
   return 1
 }
 # lock_sign DIR: write this run's name into DIR, the PID last: a DIR with one says all there is to say about its owner.
+# When one of the writes fails, so does this, and DIR names nobody. No start time is no failure (process_reused).
 lock_sign() {
+  local start
   [ -n "$LOCK_HOST" ] || LOCK_HOST=$(lock_host)
-  echo "$LOCK_HOST" > "$1/host"
-  process_start "$$" > "$1/start"
-  echo "$$" > "$1/pid"
+  start=$(process_start "$$") || start=""
+  if echo "$LOCK_HOST" > "$1/host" && echo "$start" > "$1/start" && echo "$$" > "$1/pid"; then return 0; fi
+  rm -f "$1/pid" "$1/start" "$1/host" || true
+  return 1
 }
 # lock_owner LOCK: "PID|START|HOST" as the lock records them, each empty when it is not there. A lock of an older
 # version names no host.
@@ -1220,6 +1229,7 @@ lock_place() {
 # lock_stale LOCK OWNER: true when OWNER (lock_owner's line) is gone.
 lock_stale() {
   local pid start
+  ! lock_unreadable "$1" || return 1
   case "$(lock_place "$2")" in gone) return 0 ;; elsewhere) return 1 ;; esac
   IFS='|' read -r pid start _ <<< "$2"
   if [ -z "$pid" ]; then
@@ -1227,8 +1237,23 @@ lock_stale() {
     if [ -e "${1}.claim" ]; then older_than_a_minute "${1}.claim"; else older_than_a_minute "$1"; fi
     return
   fi
-  kill -0 "$pid" 2>/dev/null || return 0
+  process_runs "$pid" || return 0
   process_reused "$pid" "$start"
+}
+# lock_unreadable LOCK: true when LOCK is of another user and this one may not see who holds it. Nothing shows then
+# whether its run has ended.
+lock_unreadable() {
+  [ -d "$1" ] && { [ ! -x "$1" ] || { [ -e "$1/pid" ] && [ ! -r "$1/pid" ]; }; }
+}
+# process_runs PID: true while PID runs, also as another user: then the system does not permit the signal. For a process
+# group PID is "-GROUP". Only the message tells "not permitted" from "no such process", so it is asked for in English.
+# og goes by the same rule (exists in rust/crates/og-runlog/src/lock.rs): change both.
+process_runs() {
+  local said
+  ! kill -0 -- "$1" 2>/dev/null || return 0
+  # shellcheck disable=SC2016  # the inner bash expands it
+  said=$(env LC_ALL=C "$BASH" -c 'kill -0 -- "$1"' _ "$1" 2>&1) || true
+  [[ "$said" == *"not permitted"* ]]
 }
 older_than_a_minute() { [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
 # lock_label LOCK: the label of the containers that write under LOCK, one name for the folder however it was reached.
@@ -1276,15 +1301,16 @@ lock_nextflow_group() {
   local group start
   read -r group start 2>/dev/null < "$1/nextflow" || return 1
   [[ "$group" =~ ^[1-9][0-9]+$ ]] || return 1
-  if kill -0 "$group" 2>/dev/null && process_reused "$group" "$start"; then return 1; fi
+  if process_runs "$group" && process_reused "$group" "$start"; then return 1; fi
   # The group last: its first process can end during the look at it, and its tasks still run.
-  kill -0 -- "-$group" 2>/dev/null || return 1
+  process_runs "-$group" || return 1
   echo "$group"
 }
 # lock_mine LOCK: true when it is this run's own, or has no PID yet. A lock that was removed by hand can be another
 # run's by now, also one with the same PID on another computer.
 lock_mine() {
   local pid start owner
+  ! lock_unreadable "$1" || return 1
   owner=$(lock_owner "$1")
   IFS='|' read -r pid start _ <<< "$owner"
   [ "$(lock_place "$owner")" = here ] || return 1
@@ -1473,6 +1499,7 @@ open_run_cut_off() {
 run_going_on() {
   local lock="$1/.run-all.lock" owner
   [ -d "$lock" ] && [ ! -e "$lock/step" ] || return 1
+  ! lock_unreadable "$lock" || return 0
   owner=$(lock_owner "$lock")
   [ -n "${owner%%|*}" ] || return 1
   ! lock_stale "$lock" "$owner" || { [ "$(lock_place "$owner")" = here ] && lock_nextflow_group "$lock" >/dev/null; }
