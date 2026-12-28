@@ -647,9 +647,18 @@ fn run_why(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         Some(Ok(v)) => Some(why::Why::new(v)),
         None => None,
     };
+    // With secondary findings off, the fixed tables alone place a query: no
+    // file of the sample is read before the settings have decided.
+    let tables = Inputs {
+        annotated: inp.annotated.clone().filter(|_| !summary.hide_secondary),
+        sites: inp.sites.clone(),
+        tables: inp.tables.clone(),
+        genes: inp.genes.clone(),
+        ..Inputs::default()
+    };
     let mut rc = 0;
-    for q in &a.pos {
-        let text = match why_not(q, &inp, &summary, reports.as_ref(), err) {
+    for (q, found) in a.pos.iter().zip(resolve::resolve_all(&a.pos, &tables)) {
+        let text = match why_not(q, found, &inp, &summary, reports.as_ref(), err) {
             Ok(lines) => format!("== {}\n{lines}\n", text::strip(q, None)),
             Err(e) => {
                 rc = fail(err, &e);
@@ -667,12 +676,54 @@ fn run_why(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// VEP names a gene for a variant up to this far from it.
 const BESIDE_GENE_BP: u64 = 5_000;
 
-/// The lines for one query. With secondary findings off, the fixed tables
-/// alone decide whether it is closed, before a file of the sample is read: an
-/// rsID that only the sample's own variants could place is closed too, or the
-/// answer would tell that the sample has it.
+/// The rsIDs of a position, from the tables (`row`) and the sample's annotated
+/// variants there, and whether these are all: not when an annotated variant
+/// has no rsID, or when no file could say. With secondary findings off the
+/// annotated VCF is not read, so the answer never depends on it.
+fn position_rsids(
+    row: Option<&resolve::Row>,
+    inp: &Inputs,
+    hide: bool,
+) -> Result<(Vec<String>, bool), Error> {
+    let mut ids: Vec<String> = row.and_then(|row| row.rsid.clone()).into_iter().collect();
+    let mut all = !ids.is_empty();
+    if let (Some(row), Some(path), false) = (row, &inp.annotated, hide) {
+        let shown = inp.annotated_name.as_deref().unwrap_or(path);
+        let chrom = query::norm_chrom(&row.chrom);
+        let span = Span {
+            chrom: &chrom,
+            start: row.start,
+            end: row.end,
+        };
+        // `answer` reads the same region again and gives its notes.
+        let ann = vcf::read(path, shown, span, &mut io::sink())?;
+        all = true;
+        for r in &ann.records {
+            let own: Vec<String> = r
+                .ids(&ann.csq)
+                .iter()
+                .map(|id| text::lower(id))
+                .filter(|id| query::is_rsid(id))
+                .collect();
+            all &= !own.is_empty();
+            for id in own {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    Ok((ids, all))
+}
+
+/// The lines for one query, which the tables resolved to `found`. With
+/// secondary findings off, the fixed tables alone decide whether it is closed,
+/// before a file of the sample is read: an rsID that only the sample's own
+/// variants could place is closed too, or the answer would tell that the
+/// sample has it.
 fn why_not(
     q: &str,
+    found: Result<Vec<resolve::Row>, Error>,
     inp: &Inputs,
     summary: &LookupSummary,
     reports: Option<&why::Why>,
@@ -688,18 +739,11 @@ fn why_not(
     {
         return closed();
     }
-    let tables = Inputs {
-        annotated: inp.annotated.clone().filter(|_| !hide),
-        sites: inp.sites.clone(),
-        tables: inp.tables.clone(),
-        genes: inp.genes.clone(),
-        ..Inputs::default()
-    };
-    let found = match resolve::resolve_all(&[q.to_owned()], &tables).remove(0) {
+    let found = match found {
         Ok(rows) => Ok(rows),
         // No gene table, or an rsID that no table places: the reports still
         // answer. A symbol that is in no gene table is a mistake.
-        Err(e) if e.code == 3 && !(tables.genes.is_some() && matches!(parsed, Query::Gene(_))) => {
+        Err(e) if e.code == 3 && !(inp.genes.is_some() && matches!(parsed, Query::Gene(_))) => {
             Err(e)
         }
         Err(e) => return Err(e),
@@ -723,10 +767,10 @@ fn why_not(
         ],
         (Some(why), Query::Gene(gene)) => why.gene(gene),
         (Some(why), Query::Rsid(rsid)) => why.rsid(rsid, true),
-        (Some(why), Query::Site(..)) => match rows.first().and_then(|row| row.rsid.as_ref()) {
-            Some(rsid) => why.rsid(rsid, true),
-            None => why.position(),
-        },
+        (Some(why), Query::Site(..)) => {
+            let (rsids, all) = position_rsids(rows.first(), inp, hide)?;
+            why.position(&rsids, all)
+        }
     };
     if let (Err(e), Query::Rsid(_)) = (&found, &parsed) {
         lines.push(format!("Not placed: {}", e.msg));

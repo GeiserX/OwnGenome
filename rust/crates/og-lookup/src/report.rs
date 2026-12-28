@@ -206,6 +206,21 @@ pub fn why(a: &Ask, out: &mut String) -> Result<(), Error> {
     Ok(())
 }
 
+/// Why the genotype file can have the reference base where the annotated VCF
+/// calls a variant.
+const MOVED_INDEL: &str = "an indel in a repeat can be written at another position in each file";
+
+/// Whether a record of `region` over `pos` calls a variant allele.
+fn calls_alt(region: &Region, chrom: &str, pos: u64) -> bool {
+    region.records.iter().any(|r| {
+        r.chrom == chrom
+            && r.pos <= pos
+            && pos <= r.end
+            && !r.is_block()
+            && r.has_alt_call().unwrap_or(false)
+    })
+}
+
 fn site_why(a: &Ask, chrom: &str, pos: u64, out: &mut String) -> Result<(), Error> {
     let cover: Vec<&Rec> = a
         .gvcf
@@ -253,41 +268,115 @@ fn site_why(a: &Ask, chrom: &str, pos: u64, out: &mut String) -> Result<(), Erro
         push(out, format!("  {}", summary::APOE_WARNING));
         return Ok(());
     }
-    if !full && !r.has_alt_call()? {
-        push(out, format!("  Read in part: {open} ({evidence})."));
-        return Ok(());
-    }
-    if !r.has_alt_call()? {
+    // With secondary findings off, an annotated variant can belong to a
+    // closed gene beside this site: the answer tells neither its class nor
+    // that it is there.
+    let ann = a.ann.filter(|_| !a.hide_secondary);
+    if r.has_alt_call()? {
+        push(
+            out,
+            format!("  Read: a variant is called here ({evidence})."),
+        );
+        if !full {
+            push(out, format!("  Read in part: {open}."));
+        }
+    } else if ann.is_some_and(|ann| calls_alt(ann, chrom, pos)) {
         push(
             out,
             format!(
-                "  Read: the sample has the reference base here, so there is no variant to report \
-                 ({evidence})."
+                "  Not resolved: the annotated VCF calls a variant at this position, but the \
+                 genotype file has none here ({evidence}); {MOVED_INDEL}, so check the reads."
             ),
+        );
+        if !full {
+            push(out, format!("  Read in part: {open}."));
+        }
+    } else {
+        push(
+            out,
+            if !full {
+                format!("  Read in part: {open} ({evidence}).")
+            } else if a.hide_secondary {
+                format!("  Read: the genotype file has the reference base here ({evidence}).")
+            } else {
+                format!(
+                    "  Read: the sample has the reference base here, so there is no variant to \
+                     report ({evidence})."
+                )
+            },
         );
         return Ok(());
     }
-    push(
-        out,
-        format!("  Read: a variant is called here ({evidence})."),
-    );
-    if !full {
-        push(out, format!("  Read in part: {open}."));
+    match ann {
+        Some(ann) => annotated_classes(a, ann, &cover, chrom, pos, out),
+        None => Ok(()),
     }
-    // With secondary findings off, the class of a variant can come from a
-    // closed gene beside this one: say none.
-    let Some(ann) = a.ann.filter(|_| !a.hide_secondary) else {
-        return Ok(());
-    };
-    let here: Vec<&Rec> = ann
-        .records
-        .iter()
-        .filter(|r| r.chrom == chrom && r.pos <= pos && pos <= r.end)
-        .collect();
+}
+
+/// The class of each annotated variant over a site. "Its class" is only said
+/// of the one allele that the genotype file calls there: any other annotated
+/// record is named with its own alleles, because it can be another variant
+/// (one of an older callset, say) or the same indel written elsewhere.
+fn annotated_classes(
+    a: &Ask,
+    ann: &Region,
+    cover: &[&Rec],
+    chrom: &str,
+    pos: u64,
+    out: &mut String,
+) -> Result<(), Error> {
+    let mut called = BTreeSet::new();
+    for r in cover {
+        if r.is_block() || call_problem(r).is_some() {
+            continue;
+        }
+        let (real, (genotype, _)) = (r.real_alts(), r.gt()?);
+        for (n, alt) in (1..).zip(&r.alts) {
+            if genotype.contains(&Some(n)) && real.contains(&alt.as_str()) {
+                called.insert(trimmed(r.pos, &r.ref_, alt));
+            }
+        }
+    }
+    let mut annotated = BTreeSet::new();
+    let mut here = Vec::new();
+    for r in &ann.records {
+        if r.chrom != chrom || r.pos > pos || pos > r.end {
+            continue;
+        }
+        let alleles: BTreeSet<_> = r
+            .real_alts()
+            .into_iter()
+            .map(|alt| trimmed(r.pos, &r.ref_, alt))
+            .collect();
+        // A record that was not split has the class of all its ALTs, so each
+        // of them must be called.
+        let ours = !alleles.is_empty() && alleles.is_subset(&called);
+        // An allele at an APOE site is never named.
+        if !apoe_site(chrom, r.pos) && (ours || r.has_alt_call().unwrap_or(false)) {
+            here.push((r, ours));
+        }
+        annotated.extend(alleles);
+    }
     if let Some(note) = older_note(a).filter(|_| !here.is_empty()) {
         push(out, format!("  {note}"));
     }
-    for r in here {
+    for (r, ours) in &here {
+        let name = format!(
+            "{}:{} {}>{}",
+            contig_name(&r.chrom),
+            r.pos,
+            r.ref_,
+            r.real_alts().join(",")
+        );
+        if !ours {
+            push(
+                out,
+                format!(
+                    "  The annotated VCF has {name} here. Its relation to the call in the \
+                     genotype file is not resolved."
+                ),
+            );
+        }
         if let Some(line) = other_allele(a.query, r, &ann.csq) {
             push(out, format!("  {}", line.trim()));
         }
@@ -300,7 +389,26 @@ fn site_why(a: &Ask, chrom: &str, pos: u64, out: &mut String) -> Result<(), Erro
             })
             .collect();
         if !class.is_empty() {
-            push(out, format!("  Its class: {}.", class.join("; ")));
+            let whose = if *ours && called.len() == 1 {
+                "Its class".to_owned()
+            } else {
+                format!("Class of {name}")
+            };
+            push(out, format!("  {whose}: {}.", class.join("; ")));
+        }
+    }
+    if !here.is_empty() {
+        for (at, r, alt) in called.difference(&annotated) {
+            if !apoe_site(chrom, *at) {
+                push(
+                    out,
+                    format!(
+                        "  The annotated VCF has no record of the called {}:{at} {r}>{alt}, so \
+                         its class is not known.",
+                        contig_name(chrom)
+                    ),
+                );
+            }
         }
     }
     Ok(())
@@ -1327,22 +1435,19 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
     // at different positions. A reference block here then says nothing
     // about the allele the annotated VCF calls at this position.
     let covers = |r: &&Rec| r.chrom == chrom && r.pos <= pos && pos <= r.end;
-    let alt_call = |r: &Rec| !r.is_block() && r.has_alt_call().unwrap_or(false);
-    let annotated_alt = a
-        .ann
-        .is_some_and(|ann| ann.records.iter().filter(covers).any(alt_call));
+    let annotated_alt = a.ann.is_some_and(|ann| calls_alt(ann, &chrom, pos));
     let gvcf_block_only = a.gvcf.records.iter().filter(covers).any(|r| r.is_block())
-        && !a.gvcf.records.iter().filter(covers).any(alt_call);
+        && !calls_alt(a.gvcf, &chrom, pos);
     if annotated_alt && gvcf_block_only && !genotype.is_empty() {
         let reading = genotype[0]
             .strip_prefix("genotype: ")
             .unwrap_or(&genotype[0])
             .to_owned();
-        genotype[0] = "genotype: not resolved (the annotated VCF calls a variant at this \
-                       position but the gVCF has a reference block here; an indel in a repeat \
-                       can be written at another position in each file, so read the variant \
-                       line below and check the reads)"
-            .to_owned();
+        genotype[0] = format!(
+            "genotype: not resolved (the annotated VCF calls a variant at this position but the \
+             gVCF has a reference block here; {MOVED_INDEL}, so read the variant line below and \
+             check the reads)"
+        );
         genotype.insert(1, format!("gVCF reading: {reading}"));
     }
     for line in genotype {

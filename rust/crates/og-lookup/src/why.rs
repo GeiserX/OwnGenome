@@ -37,6 +37,11 @@ const NO_FINDING: &str = "No step of this run reports a finding for it.";
 /// can show it, and never as a settled one.
 const NOT_CONFIRMED: &str = "No step of this run reports a confirmed finding for it.";
 
+/// For a position that no rsID could be found for.
+const NOT_MATCHED: &str = "Not matched to the reports: neither a table nor an annotation that this \
+    answer reads gives an rsID here, so it does not say whether a step reports a finding at this \
+    position. Ask for the gene.";
+
 const LIMITS: &str = "This is not a negative clinical test. The reports do not list variants of \
     uncertain significance, likely benign variants or benign variants.";
 
@@ -868,9 +873,26 @@ impl<'a> Why<'a> {
         self.finish(out)
     }
 
-    /// The answer for a position that no closed gene holds.
-    pub fn position(&self) -> Vec<String> {
-        self.finish(vec![NO_FINDING.to_owned()])
+    /// The answer for a position that no closed gene holds, from the rsIDs
+    /// found there. `all` says that every variant known there has its rsID in
+    /// the list: only then does no match mean that no step reports one.
+    pub fn position(&self, rsids: &[String], all: bool) -> Vec<String> {
+        let known: Vec<&String> = rsids
+            .iter()
+            .filter(|rsid| self.seen.contains_key(*rsid))
+            .collect();
+        self.finish(match known.as_slice() {
+            [] if all => vec![NO_FINDING.to_owned()],
+            [] => vec![NOT_MATCHED.to_owned()],
+            [rsid] => self.named(rsid),
+            _ => known
+                .iter()
+                .flat_map(|rsid| {
+                    let lines = self.named(rsid);
+                    lines.into_iter().map(move |line| format!("{rsid}: {line}"))
+                })
+                .collect(),
+        })
     }
 
     /// Why the called regions of the run give no evidence at a position.

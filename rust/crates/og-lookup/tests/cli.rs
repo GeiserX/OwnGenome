@@ -1658,10 +1658,13 @@ fn why_says_what_was_held_back_what_was_not_read_and_what_was() {
     ] {
         let out = ask(whole, query);
         assert!(out.contains(&format!("\n  {line}")), "{query}: {out}");
-        assert!(
-            out.contains("\n  No step of this run reports a finding for it.\n"),
-            "{query}: {out}"
-        );
+        // No annotated VCF is given, so a position has no rsID to look up.
+        let first = if query == "LDLR" {
+            "No step of this run reports a finding for it.\n"
+        } else {
+            "Not matched to the reports: "
+        };
+        assert!(out.contains(&format!("\n  {first}")), "{query}: {out}");
         assert!(
             out.contains("Steps with no result of this run: ClinVar screen (step 06): did not run"),
             "{query}: {out}"
@@ -2016,5 +2019,263 @@ fn a_closed_part_of_an_open_row_is_in_no_answer() {
     ] {
         assert_eq!(ask(true, inner), open, "{inner}");
         assert_ne!(ask(false, inner), ask(false, ""), "control: {inner}");
+    }
+}
+
+/// Files of one open gene of chr7 for `og lookup why`: `calls` are lines of
+/// the genotype file, `annotated` those of the annotated VCF.
+fn open_site(tag: &str, calls: &str, annotated: &str) -> Site {
+    let site = Site::new(tag);
+    let columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    site.put(
+        "genes.gtf",
+        "chr7\tX\tgene\t117480025\t117668665\t.\t+\t.\tgene_name \"CFTR\";\n",
+    );
+    site.put(
+        "S.g.vcf",
+        &format!("##fileformat=VCFv4.2\n{columns}{calls}"),
+    );
+    site.put(
+        "S_vep.vcf",
+        &format!(
+            "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: \
+             Allele|Consequence|IMPACT|SYMBOL|CLIN_SIG|Existing_variation\">\n{columns}{annotated}"
+        ),
+    );
+    site
+}
+
+fn why_at(site: &Site, query: &str) -> String {
+    let ann = site.path("S_vep.vcf");
+    site.ask("why", query, &["--annotated", &ann])
+}
+
+const OPEN: &str = r#"{"sections":{}}"#;
+const FILTERED: &str = r#"{"secondary_findings":false,"sections":{}}"#;
+
+/// Step 13 writes an indel of a repeat further left than the caller does. The
+/// genotype file then has a reference block where the annotated VCF calls the
+/// variant, and "no variant to report" would be wrong.
+#[test]
+fn why_does_not_say_reference_where_the_annotated_vcf_calls_a_variant() {
+    let block = "chr7\t117559580\t.\tC\t<*>\t0\t.\tEND=117559600\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    let deletion = "chr7\t117559590\trs900001\tGA\tG\t40\tPASS\t\
+                    CSQ=-|frameshift_variant|HIGH|CFTR|pathogenic|rs900001\tGT:GQ:DP\t0/1:40:30\n";
+    let site = open_site("og-lookup-moved", block, deletion);
+    let reference = "so there is no variant to report";
+    for query in ["chr7:117559590", "chr7:117559591", "rs900001"] {
+        let out = why_at(&site, query);
+        assert!(!out.contains(reference), "{query}: {out}");
+        assert!(
+            out.contains("\n  Not resolved: the annotated VCF calls a variant at this position"),
+            "{query}: {out}"
+        );
+        assert!(
+            out.contains("\n  The annotated VCF has chr7:117559590 GA>G here. Its relation to")
+                && out.contains("\n  Class of chr7:117559590 GA>G: consequence: frameshift")
+                && !out.contains("Its class"),
+            "{query}: {out}"
+        );
+    }
+    // Control: beside the variant the block is reference, with and without an
+    // annotated VCF, and an annotated record that calls no ALT changes nothing.
+    assert!(why_at(&site, "chr7:117559585").contains(reference));
+    assert!(site.ask("why", "chr7:117559590", &[]).contains(reference));
+    let site = open_site(
+        "og-lookup-moved-ref",
+        block,
+        &deletion.replace("0/1:40", "0/0:40"),
+    );
+    assert!(why_at(&site, "chr7:117559590").contains(reference));
+}
+
+/// "Its class" is said only of the allele that the genotype file calls.
+#[test]
+fn why_gives_the_class_of_the_called_allele_alone() {
+    let call = |alleles: &str, gt: &str| {
+        format!("chr7\t117559590\t.\t{alleles}\t50\tPASS\t.\tGT:GQ:DP\t{gt}:60:35\n")
+    };
+    let record = |alleles: &str, gt: &str, class: &str| {
+        format!(
+            "chr7\t117559590\t.\t{alleles}\t50\tPASS\tCSQ=x|missense_variant|MODERATE|CFTR|{class}|\
+             \tGT:GQ:DP\t{gt}:60:35\n"
+        )
+    };
+    let ask = |tag: &str, calls: &str, annotated: &str| {
+        why_at(&open_site(tag, calls, annotated), "chr7:117559590")
+    };
+    let unresolved = "Its relation to the call in the genotype file is not resolved.";
+
+    // An older annotated VCF holds another allele at the same position.
+    let out = ask(
+        "og-lookup-other-allele",
+        &call("A\tC", "0/1"),
+        &record("A\tT", "0/1", "pathogenic"),
+    );
+    assert!(!out.contains("Its class"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "The annotated VCF has chr7:117559590 A>T here. {unresolved}"
+        )) && out.contains("  Class of chr7:117559590 A>T: consequence: missense")
+            && out.contains("  The annotated VCF has no record of the called chr7:117559590 A>C"),
+        "{out}"
+    );
+
+    // Controls: the same allele, also when the caller wrote it with more bases.
+    for (tag, called, annotated) in [
+        ("og-lookup-same-allele", "A\tC", "A\tC"),
+        ("og-lookup-padded", "GAA\tGA,<*>", "GA\tG"),
+    ] {
+        let out = ask(
+            tag,
+            &call(called, "0/1"),
+            &record(annotated, "0/1", "benign"),
+        );
+        assert!(
+            out.contains("\n  Its class: consequence: missense"),
+            "{out}"
+        );
+        assert!(
+            !out.contains(unresolved) && !out.contains("no record"),
+            "{out}"
+        );
+    }
+
+    // Two different ALTs, split into two records: each class has its allele.
+    let two = call("GAA\tGA,G", "1/2");
+    let first = record("GA\tG", "0/1", "benign");
+    let out = ask(
+        "og-lookup-two-alts",
+        &two,
+        &format!("{first}{}", record("GAA\tG", "1/0", "pathogenic")),
+    );
+    for (allele, class) in [("GA>G", "benign"), ("GAA>G", "pathogenic")] {
+        let line = out
+            .lines()
+            .find(|line| line.starts_with(&format!("  Class of chr7:117559590 {allele}: ")))
+            .unwrap_or_else(|| panic!("{allele}: {out}"));
+        assert!(line.contains(&format!("(VEP cache): {class}")), "{line}");
+    }
+    assert!(
+        !out.contains("Its class") && !out.contains(unresolved),
+        "{out}"
+    );
+    // Only one of them is annotated: the other is said to have no class.
+    let out = ask("og-lookup-one-of-two", &two, &first);
+    assert!(
+        out.contains("  The annotated VCF has no record of the called chr7:117559590 GAA>G"),
+        "{out}"
+    );
+
+    // One record with both ALTs gives one class for the two: with one of them
+    // called, the class can be the other's.
+    let out = ask(
+        "og-lookup-not-split",
+        &call("A\tC,T", "0/1"),
+        &record("A\tC,T", "0/1", "pathogenic"),
+    );
+    assert!(
+        !out.contains("Its class") && out.contains(unresolved),
+        "{out}"
+    );
+}
+
+/// With secondary findings off, no answer on an open position depends on the
+/// annotated VCF: the variant there can belong to a closed gene beside it.
+#[test]
+fn a_filtered_why_does_not_tell_that_an_annotated_variant_is_there() {
+    let called = "chr7\t117559590\t.\tGA\tG\t50\tPASS\t.\tGT:GQ:DP\t0/1:60:35\n";
+    let block = "chr7\t117559580\t.\tC\t<*>\t0\t.\tEND=117559600\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    let annotated = "chr7\t117559590\trs900001\tGA\tG\t40\tPASS\t\
+                     CSQ=-|frameshift_variant|HIGH|LDLR|pathogenic|rs900001\tGT:GQ:DP\t0/1:40:30\n";
+    let summary = |filtered: &str| {
+        let row = r#"{"gene":"LDLR","rsid":"rs900001","significance":"Pathogenic"}"#;
+        filtered.replace(
+            r#""sections":{}"#,
+            &format!(r#""sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{row}]}}}}}}"#),
+        )
+    };
+    for (tag, calls) in [("block", block), ("called", called)] {
+        let with = open_site(&format!("og-lookup-veil-{tag}"), calls, annotated);
+        let without = open_site(&format!("og-lookup-veil-none-{tag}"), calls, "");
+        let ask = |site: &Site, summary: &str| {
+            site.put("summary.json", summary);
+            why_at(site, "chr7:117559590")
+        };
+        let answer = ask(&without, FILTERED);
+        assert_eq!(ask(&with, FILTERED), answer, "{tag}");
+        assert_eq!(
+            ask(&with, &summary(FILTERED)),
+            ask(&without, &summary(FILTERED)),
+            "{tag}"
+        );
+        assert!(
+            !answer.contains("no variant to report") && !answer.contains("rs900001"),
+            "{answer}"
+        );
+        assert!(
+            answer.contains("  Not matched to the reports: "),
+            "{answer}"
+        );
+        // Control: with them on, the answers differ.
+        assert_ne!(ask(&with, OPEN), ask(&without, OPEN), "{tag}");
+        assert!(
+            ask(&with, &summary(OPEN)).contains("The reports have a result for it"),
+            "{tag}"
+        );
+    }
+}
+
+/// A report can know a position by the rsID of the sample's own variant there,
+/// which no fixed table has.
+#[test]
+fn why_looks_a_position_up_under_the_annotations_rsid() {
+    let line = |id: &str| {
+        format!(
+            "chr7\t117559590\t{id}\tA\tC\t50\tPASS\tCSQ=C|missense_variant|MODERATE|CFTR||\t\
+             GT:GQ:DP\t0/1:60:35\n"
+        )
+    };
+    let site = open_site("og-lookup-position-id", &line("."), &line("rs900001"));
+    let none = "\n  No step of this run reports a finding for it.\n";
+    assert!(why_at(&site, "chr7:117559590").contains(none));
+    site.put(
+        "summary.json",
+        r#"{"sections":{"clinvar":{"state":"ok","data":{"hits":[{"gene":"CFTR","rsid":"rs900001"}]}}}}"#,
+    );
+    let out = why_at(&site, "chr7:117559590");
+    assert!(
+        out.contains("\n  The reports have a result for it: ClinVar screen (step 06).\n")
+            && !out.contains(none),
+        "{out}"
+    );
+    // With no rsID to look up, the answer claims nothing about the reports.
+    let site = open_site("og-lookup-position-no-id", &line("."), &line("."));
+    for out in [
+        why_at(&site, "chr7:117559590"),
+        site.ask("why", "chr7:117559590", &[]),
+    ] {
+        assert!(
+            out.contains("\n  Not matched to the reports: ") && !out.contains(none),
+            "{out}"
+        );
+    }
+}
+
+/// The queries of one command line are placed together, and each has the
+/// answer that it has alone.
+#[test]
+fn why_answers_a_batch_as_it_answers_each_query() {
+    let line = "chr7\t117559590\trs900001\tA\tC\t50\tPASS\t.\tGT:GQ:DP\t0/1:60:35\n";
+    let site = open_site("og-lookup-batch", line, line);
+    let ann = site.path("S_vep.vcf");
+    let queries = ["rs900001", "CFTR", "rs900002", "chr7:117559590"];
+    for summary in [OPEN, FILTERED] {
+        site.put("summary.json", summary);
+        let (last, rest) = queries.split_last().unwrap();
+        let mut extra = vec!["--annotated", &ann];
+        extra.extend_from_slice(rest);
+        let alone: String = queries.iter().map(|query| why_at(&site, query)).collect();
+        assert_eq!(site.ask("why", last, &extra), alone);
     }
 }
