@@ -10,7 +10,7 @@ The pipeline produces output across many directories in different formats (VCF, 
 
 ## Tool
 
-`og report render` (`rust/crates/og-render`) runs `og summary collect` (`rust/crates/og-summary`), which reads every step's output once into `${SAMPLE}/summary.json`, and renders the report from it. `scripts/generate-report.sh` renders the text report from the same summary, so the two reports cannot disagree about a count. To render a saved summary again, `og report render --summary IN.json` needs one of two flags: `--sample-dir DIR` when the summary belongs to the sample in DIR (og checks that it still matches that sample's secondary-findings setting, and exits 3 when it does not, so the caller collects again), or `--detached` for a saved export or fixture, rendered as it is with no sample check. With neither it exits 2. No Python runs for either report. A section that cannot be written (its data cannot be read, or its writer stops on an internal error) says so in its own place, `[could not be read: ...]` in the text report and an Unreadable card in the HTML report, and the rest of the report is still written; `og report render` then prints one `WARNING` line on stderr that counts and names those parts, and still exits 0.
+`og report render` (`rust/crates/og-render`) runs `og summary collect` (`rust/crates/og-summary`), which reads every step's output once into `${SAMPLE}/summary.json`, and renders the report from it. `scripts/generate-report.sh` does the same for the text report. Both scripts read every step's output again each time, and [the other report](#the-two-reports-stay-together) is written from the same summary, so the two cannot disagree about a count. To render a saved summary again, `og report render --summary IN.json` needs one of two flags: `--sample-dir DIR` when the summary belongs to the sample in DIR (og checks that it still matches that sample's secondary-findings setting, and exits 3 when it does not, so the caller collects again), or `--detached` for a saved export or fixture, rendered as it is with no sample check. With neither it exits 2. No Python runs for either report. A section that cannot be written (its data cannot be read, or its writer stops on an internal error) says so in its own place, `[could not be read: ...]` in the text report and an Unreadable card in the HTML report, and the rest of the report is still written; `og report render` then prints one `WARNING` line on stderr that counts and names those parts, and still exits 0.
 
 ## Docker Image
 
@@ -42,6 +42,17 @@ Two more files, when present:
 ```bash
 ./scripts/24-html-report.sh your_name
 ```
+
+### The two reports stay together
+
+`summary.json`, the HTML report, the text report, the search index and the charts always come from one reading of the results. This command and `./scripts/generate-report.sh your_name` therefore both work like this:
+
+- **Which files are written.** Each script writes its own report, `summary.json`, the search index and the charts. It writes the other report again as well when that report is there already. In a sample that `run-all.sh` or Nextflow made, it always writes both reports.
+- **When the step fails while it makes the reports,** nothing changes. All files of before stay, they still belong together, and the script ends with an error.
+- **When the step is cut short while it puts the new files in place,** for example by a power loss, a report can be missing. An old report never stays beside a new summary. Run either script again: it writes both reports.
+- **When a run of the same sample starts meanwhile,** the script saves nothing, says so and ends with an error. Run it again after that run.
+
+A `run-all.sh` run calls both scripts, so it reads the results twice. [The report step](hardware-requirements.md#the-report-step) has the measured time.
 
 ## How the report is laid out
 
@@ -163,7 +174,7 @@ The Nextflow report also knows which steps the run selected: `HTML_REPORT` write
 
 ## Runtime
 
-Not measured; `run-all.sh` runs it after the pipeline, outside Nextflow's trace. An estimate is about a minute, most of it reading the whole-genome VCF.
+About 12 s of one CPU for the 4 million records of HG002's benchmark VCF, most of it reading that VCF ([how we measured it](hardware-requirements.md#the-report-step)). `run-all.sh` runs this step after the pipeline, outside Nextflow's trace.
 
 ## How to Open
 

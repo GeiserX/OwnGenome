@@ -1120,7 +1120,7 @@ fn sections_that_are_not_an_object_fail_no_charts_run() {
 #[test]
 fn both_report_paths_write_the_charts_beside_the_report() {
     let nf = std::fs::read_to_string(repo().join("modules/local/html_report/main.nf")).unwrap();
-    let sh = std::fs::read_to_string(repo().join("scripts/24-html-report.sh")).unwrap();
+    let sh = std::fs::read_to_string(repo().join("scripts/lib/common.sh")).unwrap();
     assert!(nf.contains("--charts-json ${id}_charts.json"));
     assert!(nf.contains("path(\"${meta.id}_charts.json\")"));
     assert!(
@@ -1129,8 +1129,8 @@ fn both_report_paths_write_the_charts_beside_the_report() {
             .unwrap()
             .contains("${meta.id}_charts.json")
     );
-    assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
-    assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
+    assert!(sh.contains("--charts-json \"${to}${sample}_charts.json\""));
+    assert!(sh.contains("publish-run.sh\" \"$how\" \"$dir\" \"$id\" \"$REPORT_STAGE\""));
 }
 
 #[test]
