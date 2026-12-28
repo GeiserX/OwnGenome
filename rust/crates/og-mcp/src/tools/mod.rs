@@ -22,7 +22,8 @@ pub const STATUS_CAP: u64 = 4 * 1024 * 1024;
 pub const SAVED_CAP: u64 = 64;
 /// The longest string sent, in characters.
 pub const STRING_CAP: usize = 512;
-/// The whole encoded answer, the structured object and its text copy.
+/// The largest `og_findings` answer: the whole encoded tool result, with the
+/// structured object and its text copy, without the JSON-RPC message around it.
 pub const RESPONSE_CAP: usize = 64 * 1024;
 
 /// Everything a session reads with, fixed at start.

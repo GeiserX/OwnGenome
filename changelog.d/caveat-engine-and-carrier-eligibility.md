@@ -2,4 +2,4 @@
 - The ClinVar card of the live page and both reports name the hits that this text is about, also those past the end of the table. Step 06's log prints it under the hits it is about.
 - `og_findings` gives the caveats of each finding in `caveats` and those of its section once in `section_caveats`.
 - A section of the report that failed or could not be read can no longer have the badge of a complete one.
-- An `og_findings` page over the size limit leaves out whole findings, says how many in `left_out`, and never cuts a caveat. A finding whose own caveat names a closed gene stays closed.
+- An `og_findings` page over the size limit (64 KiB, measured on the tool result as it is sent) leaves out whole findings, says how many in `left_out`, and never cuts a caveat. A finding whose own caveat names a closed gene stays closed.
