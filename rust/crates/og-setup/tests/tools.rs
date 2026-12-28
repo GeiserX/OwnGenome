@@ -546,9 +546,12 @@ case $1 in
     case $5 in
       *'tabix -h'*)
         out=$(host "$9"); shift 9
+        # NAME.offline: no network.
+        [ ! -e "${0}.offline" ] || { echo "fake engine: no network" >&2; exit 1; }
         # NAME.panel is what the server sends, when a test wrote one.
         if [ -f "${0}.panel" ]; then cat "${0}.panel" > "$out"; else printf 'panel over %s\n' "$*" > "$out"; fi
         printf 'panel index\n' > "$out.tbi" ;;
+      'tabix -f -p vcf "$1"') printf 'panel index\n' > "$(host "$7").tbi" ;;
       *'locityper target'*)
         d=$(host "$7"); loci=$(host "$9"); log=$(host "${11}")
         while IFS=$'\t' read -r _ _ _ name; do
@@ -1352,6 +1355,115 @@ fn a_tampered_locityper_panel_builds_no_database() {
         "{}",
         got.1
     );
+}
+
+/// A panel copy OwnGenome 1.0.1 saved, whose record is the sha256 of the
+/// panel alone, is used with the network off when the panel matches the
+/// record and the published haplotypes. Its index, of which nothing is
+/// recorded, is made again. Any other copy is refused, and the message says
+/// that step 53 cannot use the earlier database.
+#[test]
+fn a_panel_saved_by_an_earlier_release_needs_no_network() {
+    let d = scratch("locityper-old-record");
+    let t = pinned(&d);
+    let run = || run_on(&t.root, "--locityper-data", &t.side, &[]);
+    let sha = |s: &str| install::keep::sha256_of(s.as_bytes());
+    let calls = |c: &[String], what: &str| c.iter().filter(|x| x.contains(what)).count();
+    let remote_tbi = d.join("fixture/panel.vcf.gz.tbi");
+    let offline = PathBuf::from(format!("{}.offline", t.side.engine.display()));
+    let earlier = "Step 53 cannot use the earlier database in G/reference/locityper-";
+
+    // No network and no earlier database: nothing to say about one.
+    fs::write(&offline, "").unwrap();
+    let (got, _) = run();
+    assert_eq!(got.0, 1, "{got:?}");
+    assert!(got.1.contains("Could not read the panel over https"));
+    assert!(!got.1.contains(earlier), "{}", got.1);
+    fs::remove_file(&offline).unwrap();
+    let (got, _) = run();
+    assert_eq!(got.0, 0, "{got:?}");
+
+    let saved = walk_for(&t.side.g, "panel-", ".vcf.gz");
+    let saved_tbi = PathBuf::from(format!("{}.tbi", saved.display()));
+    let record = PathBuf::from(format!("{}.sha256", saved.display()));
+    let new_record = format!("{}\n{}\n", sha(PANEL), sha("panel index\n"));
+    let tampered = PANEL.replacen("\tT\tC\t", "\tT\tG\t", 1);
+    // What needs a rebuild with neither the panel nor its index to be had.
+    let cut_off = || {
+        fs::write(&offline, "").unwrap();
+        fs::remove_file(&remote_tbi).unwrap();
+        for f in ["DONE", "panel.remote.tbi"] {
+            let _ = fs::remove_file(t.dir.join(f));
+        }
+    };
+    let online = || {
+        fs::remove_file(&offline).unwrap();
+        fs::write(&remote_tbi, "fixture panel index\n").unwrap();
+    };
+
+    // The earlier record, beside an index that is not the panel's or is gone.
+    for index in [Some("another index\n"), None] {
+        fs::write(&record, sha(PANEL) + "\n").unwrap();
+        match index {
+            Some(text) => fs::write(&saved_tbi, text).unwrap(),
+            None => fs::remove_file(&saved_tbi).unwrap(),
+        }
+        cut_off();
+        let (got, c) = run();
+        assert_eq!(got.0, 0, "{index:?}: {got:?}");
+        assert!(got.1.contains("not read again"), "{index:?}: {}", got.1);
+        assert_eq!(calls(&c, "tabix -h"), 0, "{index:?}: {c:?}");
+        assert_eq!(calls(&c, "tabix -f -p vcf"), 1, "{index:?}: {c:?}");
+        assert!(
+            c.iter()
+                .filter(|x| x.contains("tabix"))
+                .all(|x| x.contains("--network none")),
+            "{index:?}: {c:?}"
+        );
+        for f in [t.dir.join("panel.vcf.gz.tbi"), saved_tbi.clone()] {
+            assert_eq!(fs::read_to_string(&f).unwrap(), "panel index\n");
+        }
+        assert_eq!(fs::read_to_string(&record).unwrap(), new_record);
+        // With the new record the index is not made a second time.
+        fs::remove_file(t.dir.join("DONE")).unwrap();
+        let (got, c) = run();
+        assert!(got.0 == 0 && calls(&c, "tabix") == 0, "{got:?} {c:?}");
+        online();
+    }
+
+    // Refused: a panel that is not the one of its record, and one that is
+    // but holds other haplotypes than the published ones.
+    for (what, of, says) in [
+        ("another panel", PANEL, "does not match its record"),
+        (
+            "other haplotypes",
+            tampered.as_str(),
+            "does not hold the published haplotypes",
+        ),
+    ] {
+        fs::write(&saved, &tampered).unwrap();
+        fs::write(&record, sha(of) + "\n").unwrap();
+        cut_off();
+        // First without the server's index, then with it but no records.
+        for warning in [
+            "Could not download the panel's index",
+            "Could not read the panel over https",
+        ] {
+            let (got, c) = run();
+            assert_eq!(got.0, 1, "{what}: {got:?}");
+            for text in [says, warning, earlier] {
+                assert!(got.1.contains(text), "{what}, no {text:?}: {}", got.1);
+            }
+            assert_eq!(calls(&c, "tabix -f -p vcf \"$1\""), 0, "{what}: {c:?}");
+            assert_eq!(calls(&c, "locityper target"), 0, "{what}: {c:?}");
+            assert!(!t.dir.join("DONE").exists(), "{what}");
+            fs::write(&remote_tbi, "fixture panel index\n").unwrap();
+        }
+        online();
+        let (got, _) = run();
+        assert_eq!(got.0, 0, "{what}: {got:?}");
+        assert_eq!(fs::read_to_string(&record).unwrap(), new_record, "{what}");
+    }
 }
 
 /// The one file under DIR whose name starts with HEAD and ends with TAIL.
