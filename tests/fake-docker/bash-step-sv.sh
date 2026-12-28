@@ -33,6 +33,9 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
+printf '@SQ\tSN:chr1\tLN:248956422\n' > "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"
 seed_sample "$GENOME_DIR" sample1
 REF="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
 use_output_hook
@@ -65,7 +68,12 @@ case "$args" in
     printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf" ;;
   *" gridss "*|*"gridss.sh "*|*"/gridss "*)
     w=$(sed -n 's/.* --workingdir \([^ ]*\) .*/\1/p' <<<"$args")
-    if [ -n "$w" ]; then mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"; fi ;;
+    if [ -n "$w" ]; then mkdir -p "$(host_path "$w")"; : > "$(host_path "$w")/intermediate.bam"; fi
+    # A complete VCF (it ends with the BGZF end-of-file block) that says FAKE_CALLS.
+    o=$(sed -n 's/.* -o \([^ ]*\) .*/\1/p' <<<"$args")
+    { printf '##fileformat=VCFv4.2\n##calls=%s\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' "${FAKE_CALLS:-first}" | gzip -c
+      printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "$(host_path "$o")"
+    exit 0 ;;
   *" bcftools query -l "*"_sv.bcf "*)
     printf '%s\n' sample1 ;;
   *" bcftools stats "*)
@@ -157,10 +165,7 @@ H="${GENOME_DIR}/sample1/sv_gridss/sample1_gridss"
   || fail "step 04b did not leave the raw VCF, the high-confidence VCF and its index"
 output_has gridss 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
 # A second run finds the raw VCF: it skips GRIDSS and writes the high-confidence
-# file again from that VCF. The raw VCF is a finished one, ending with the BGZF
-# end-of-file block as htslib writes it, so the step takes it as done.
-{ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
-  printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
+# file again from that VCF.
 : > "$FAKE_DOCKER_LOG"
 rm -f "${H}.high.vcf.gz" "${H}.high.vcf.gz.tbi"
 GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-skip "${SCRIPTS}/04b-gridss.sh" sample1
@@ -180,7 +185,7 @@ finished() { # finished NAME: a complete VCF (it ends with the BGZF end-of-file 
     printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${H}.vcf.gz"
 }
 gridss_ran() { awk '/^run image=[^ ]*gridss/ { found = 1 } END { exit !found }' "$FAKE_DOCKER_LOG"; }
-finished first; : > "${H%_gridss}_assembly.bam"
+: > "${H%_gridss}_assembly.bam"
 printf 'another input' >> "$SV_BAM"; touch -t 202001010000 "$SV_BAM"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 gridss-other-low-mem "${SCRIPTS}/04b-gridss.sh" sample1
@@ -190,13 +195,13 @@ kept() { for f in "${H%/*}"/previous/sample1_gridss.vcf.gz "${H%/*}"/previous/*/
 [ "$(kept)" = first ] || fail "step 04b did not keep the first BAM's calls in previous/: $(kept)"
 output_has gridss-other-low-mem 'NOTE: .*not known to come from this BAM'
 finished again  # as v1.0.1 left it: finished calls and no record
-GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-other "${SCRIPTS}/04b-gridss.sh" sample1
+FAKE_CALLS=second GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-other "${SCRIPTS}/04b-gridss.sh" sample1
 [ "$(kept)" = again,first ] || fail "step 04b wrote over a file in previous/: $(kept)"
 gridss_ran || fail "step 04b kept another BAM's calls"
-finished second
 : > "$FAKE_DOCKER_LOG"
 GRIDSS_MIN_MEM_GB=8 run_expect 0 gridss-other-again "${SCRIPTS}/04b-gridss.sh" sample1
 if gridss_ran; then fail "step 04b called the same BAM twice"; fi
+grep -qx '##calls=second' <(gzip -cd "${H}.vcf.gz") || fail "step 04b does not hold the calls of the second BAM"
 mv -f "${CASE_WORK}/first.bam" "$SV_BAM"
 
 # --- Delly ----------------------------------------------------------------------------

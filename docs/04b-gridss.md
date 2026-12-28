@@ -61,6 +61,8 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 
 `setup.sh --everything` builds this index too. Expect about an hour, 5 GB of disk space, and 5.4 GB of RAM for the build.
 
+GRIDSS also opens the reference's sequence dictionary under the name `<reference>.fasta.dict`. Setup writes it as `<reference>.dict`, so the step makes a copy with the second name. Before it starts GRIDSS, the step checks that both files list the contigs and lengths of the reference's `.fai`, and it stops when one does not.
+
 ## Output
 
 
@@ -69,9 +71,10 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 | `sv_gridss/<sample>_gridss.vcf.gz` | Every GRIDSS call, in BND notation, as GRIDSS wrote it |
 | `sv_gridss/<sample>_gridss.high.vcf.gz` | The high-confidence calls (see Quality filtering), paired breakpoints only, and its `.tbi` index |
 | `sv_gridss/<sample>_assembly.bam` | Assembly contigs (intermediate, can be deleted) |
-| `sv_gridss/<sample>.run` | The BAM the calls come from: its size, time and a partial checksum. With another BAM the step calls again |
+| `sv_gridss/<sample>_gridss.vcf.gz.ogkey` | The receipt of the calls: the checksums of the BAM, the reference, their indexes and the blacklist, and the image. When one of them changes, the step calls again |
+| `sv_gridss/<sample>.run` | Only from an earlier version: the BAM the calls come from. Such calls stay when the record fits, and each run says that their inputs are unknown |
 | `sv_gridss/previous/<time>/` | Earlier calls that are not known to come from the present BAM. A folder from version 1.0.1 has no record, so GRIDSS runs once more there |
-| `sv_gridss/work/` | GRIDSS's working directory (`--workingdir`), about 50 GB during the run; removed once the VCF is written, kept when GRIDSS fails so you can look at it |
+| `sv_gridss/work/` | GRIDSS's working directory (`--workingdir`), about 50 GB during the run; removed once the VCF is written, kept when GRIDSS fails. The next run goes on with it when the inputs are still the same, and removes it when they are not |
 
 ### BND notation
 

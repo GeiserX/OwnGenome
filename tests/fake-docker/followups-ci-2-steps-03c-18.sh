@@ -21,6 +21,8 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
 seed_sample "$GENOME_DIR" sample1
 use_output_hook
 cat > "${CASE_WORK}/hook" <<'HOOK'
@@ -91,8 +93,9 @@ run_expect 0 strelka-again "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_has strelka-again 'Strelka2 already done for sample1'
 if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 03c ran a container again over a finished result"; fi
 
-# An interrupted run (the workflow, no results) is resumed, not configured again.
-rm -rf "${SD}/results"
+# An interrupted run (the workflow, not finished, no results) is resumed, not configured again.
+interrupted() { rm -rf "${SD}/results"; rm -f "${SD}/workflow.finished"; }
+interrupted
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-resume "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_has strelka-resume 'Found an unfinished Strelka2 run'
@@ -113,20 +116,21 @@ run_expect 0 strelka-new-bam "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_lacks strelka-new-bam 'already done'
 docker_log_has '^run image=[^ ]*strelka.* rm -rf /genome/sample1/vcf_strelka2' "step 03c kept the run of the BAM before"
 docker_log_has 'configureStrelkaGermlineWorkflow\.py --bam ' "step 03c did not configure again on the replaced BAM"
-rm -rf "${SD}/results"
+interrupted
 replace_bam placeholdER
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-new-bam-unfinished "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_lacks strelka-new-bam-unfinished 'Found an unfinished Strelka2 run'
 docker_log_has 'configureStrelkaGermlineWorkflow\.py --bam ' "step 03c resumed a run of the BAM before"
-# A finished run with no record of its BAM (an older version of this step).
+# A finished run with no receipt and no record of its BAM (an older version of this step).
 rm -f "${SD}/sample1.run"
+find "$SD" -name '*.ogkey' -delete
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 strelka-no-record "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 docker_log_has 'configureStrelkaGermlineWorkflow\.py --bam ' "step 03c kept a run without knowing its BAM"
 
 # A workflow that ends without a VCF fails the step.
-rm -rf "${SD}/results"
+interrupted
 : > "$FAKE_DOCKER_LOG"
 FAKE_STRELKA_NO_VCF=1 run_expect 1 strelka-no-vcf "${SCRIPTS}/03c-strelka2-germline.sh" sample1
 output_has strelka-no-vcf 'ERROR: Strelka2 finished without .*/vcf_strelka2/results/variants/variants\.vcf\.gz'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Step 04 (Manta) turns inversion breakend pairs into SVTYPE=INV records:
 #   - on a planted Manta-style VCF with two inversion BND pairs (one open 3',
-#     one open 5') and a deletion, the step converts Manta's results it finds
+#     one open 5') and a deletion, the step converts Manta's finished calls
 #     without calling again: two INV records, the deletion unchanged;
 #   - on the fixture BAM, with THREADS=4 and MANTA_CALL_REGIONS set to the
 #     fixture's regions, it calls only inside them, keeps Manta's own file as
@@ -30,10 +30,6 @@ V="${GENOME_DIR}/${INV}/manta/results/variants"
 mkdir -p "${GENOME_DIR}/${INV}/aligned" "$V"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam.bai"
-# What step 04 writes when it configures Manta on this BAM; without it the step calls again.
-{ echo "bam=${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam reference=${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta regions=all image=${MANTA_IMAGE}"
-  bash -c '. "$1/scripts/lib/common.sh"; input_stamp "$2"' _ "$REPO" "${GENOME_DIR}/${INV}/aligned/${INV}_sorted.bam"
-} > "${GENOME_DIR}/${INV}/manta/${INV}.run"
 CHR20_LEN=$(awk '$1 == "chr20" {print $2}' "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai")
 {
   printf '##fileformat=VCFv4.1\n##source=GenerateSVCandidates 1.6.0\n##contig=<ID=chr20,length=%s>\n' "$CHR20_LEN"
@@ -57,8 +53,10 @@ HEADER
   printf 'chr20\t10200000\t%s:1\tN\tN]chr20:10100000]\t500\tPASS\tSVTYPE=BND;MATEID=%s:0;IMPRECISE;CIPOS=-40,40;EVENT=%s:0\tGT\t0/1\n' "$b" "$b" "$b"
   printf 'chr20\t10250000\t%s:0\tN\t[chr20:10300100[N\t500\tPASS\tSVTYPE=BND;MATEID=%s:1;IMPRECISE;CIPOS=-50,50;EVENT=%s:0\tGT\t0/1\n' "$c" "$c" "$c"
   printf 'chr20\t10300100\t%s:1\tN\t[chr20:10250000[N\t500\tPASS\tSVTYPE=BND;MATEID=%s:0;IMPRECISE;CIPOS=-50,50;EVENT=%s:0\tGT\t0/1\n' "$c" "$c" "$c"
-} | manta_lib bgzip -c > "${V}/diploidSV.vcf.gz"
-manta_lib tabix -f -p vcf "/genome/${INV}/manta/results/variants/diploidSV.vcf.gz"
+} | manta_lib bgzip -c > "${V}/diploidSV.raw.vcf.gz"
+manta_lib tabix -f -p vcf "/genome/${INV}/manta/results/variants/diploidSV.raw.vcf.gz"
+# The receipt that step 04 writes when Manta finished on this BAM; without it the step calls again.
+manta_receipt "$INV"
 
 run_step 04-manta.sh "$INV"
 check_step_exit 04-manta.sh

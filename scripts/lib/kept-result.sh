@@ -4,10 +4,8 @@
 # what they were made from. Sourced after common.sh by the steps that do it.
 # - keep_without_bam: the BAM is gone, which people delete to save disk space
 #   (03a-03d, 04a, 04b, 08, 16b, 21, 29).
-# - old_caller, record_*: the run record of 03a, 03b, 03d and 29 beside their
-#   cache receipts.
-# - keep_old_result: a finished VCF of an alternative caller (03a-03d) that
-#   OwnGenome 1.0 made.
+# - old_caller, record_*: the run record of 03a-03d and 29 beside their cache
+#   receipts, and the result of an alternative caller that OwnGenome 1.0 made.
 # - set_aside_steps: run-all.sh moves the fuller files of the steps that take the
 #   reads as an extra before a run without the BAM writes poorer ones.
 #
@@ -96,7 +94,7 @@ _kept_pairwise() { [[ "$(head -n 1 "${GENOME_DIR}/${SAMPLE}/benchmark/comparison
 # _kept_remake FILE STEP SEX: the command that makes this step and what reads
 # its result again, and nothing else. Removing FILE, the step's record or its
 # result, is what makes it run; it is empty for a step that always runs. The
-# cache receipt of 03a, 03b, 03d and 29 goes too, or it alone would keep the
+# cache receipt of 03a-03d, 04, 04b and 29 goes too, or it alone would keep the
 # result. Under run-all.sh it is that run's own command: the pipeline resumes
 # from its cache, the other callers keep their results, and the comparison of
 # the callers and the reports are written again.
@@ -107,9 +105,14 @@ _kept_remake() {
     [ -z "${!v:-}" ] || set+="${v}=$(printf '%q' "${!v}") "
   done
   case "$2" in
-    03[abd]-* | 29-*) printf 'rm -f %q %q && ' "$1" "${1%.run}.vcf.gz.ogkey" ;;
-    *) [ -z "$1" ] || printf 'rm -f %q && ' "$1" ;;
+    03[abd]-* | 29-*) v=${1%.run}.vcf.gz ;;
+    03c-*) v=${1%/*}/results/variants/variants.vcf.gz ;;
+    04-*) v=${1%/*}/results/variants/diploidSV.raw.vcf.gz ;;
+    04b-*) v=${1%.run}_gridss.vcf.gz ;;
+    *) v="" ;;
   esac
+  if [ -n "$v" ]; then printf 'rm -f %q %q && ' "$1" "${v}.ogkey"
+  elif [ -n "$1" ]; then printf 'rm -f %q && ' "$1"; fi
   # Only the comparison of the callers reads a caller's result.
   case "$2" in 03[a-d]-*) ! _kept_pairwise || compare=true ;; esac
   # Steps 36, 07 and 27 read the types of 08 and 21. Step 08 removes the
@@ -159,11 +162,6 @@ keep_without_bam() {
   echo "NOTE: kept, inputs unknown: there is no BAM, so step ${step%%-*} did not run. $1 is from an earlier run and stays as it is.${KEPT_WHY:+ ${KEPT_WHY}} To refresh it, put the BAM and its index back at ${BAM}, then run (${KEPT_TIME:-it can take hours}): $(_kept_remake "$file" "$step" "$sex")"
 }
 
-# keep_old_result STEP VCF RUN_FILE RUN_KEY SEX all|called: true when VCF, a
-# finished result with its index, is one 1.0 made and is kept (old_result_fits).
-# It then prints the note.
-keep_old_result() { old_result_fits "$2" "$3" "$4" "$5" "$6" && kept_note "$1" "$2" "$3" "$5"; }
-
 # old_result_fits VCF RUN_FILE RUN_KEY SEX all|called: true when VCF is one 1.0
 # made and nothing speaks against it. It then marks the record. False when the
 # step has to run: a line says what does not fit, when the record is one of 1.0.
@@ -205,14 +203,14 @@ old_result_fits() {
   printf '%s\n%s\n' "$key" "$KEPT_MARK" > "${run}.tmp" && mv -f "${run}.tmp" "$run" || return 1
 }
 
-# The record of a run, RUN_FILE, for a step that also has cache receipts (03a,
-# 03b, 03d, 29). The receipts decide about reuse. The record stays, because
+# The record of a run, RUN_FILE, for a step that also has cache receipts (03a-03d,
+# 29). The receipts decide about reuse. The record stays, because
 # keep_without_bam knows a finished result by it, and because a result from
 # before there were receipts has nothing else.
 #
 # run_key: what the record holds: RUN_DESC, which has the settings, paths and
 # image, then the input_stamp (size, time and the sha256 of the first and last
-# MiB) of the BAM and of the reference with its .fai. Step 29 has its own.
+# MiB) of the BAM and of the reference with its .fai. Steps 03c and 29 have their own.
 run_key() {
   printf '%s\n' "$RUN_DESC"
   input_stamp "$BAM" && input_stamp "$REF_FASTA" "${REF_FASTA}.fai"
@@ -234,7 +232,7 @@ record_kept() {
   [ -f "$RUN_FILE" ] || run_key > "$RUN_FILE"
 }
 
-# old_caller all|called: the check of 03a, 03b and 03d from before receipts
+# old_caller all|called: the check of 03a-03d from before receipts
 # (cache_old, cache_current). True when OUT may stay: its record is this run's,
 # or it is one of 1.0 that fits (old_result_fits). The record does not name the
 # pseudoautosomal regions, so for a male sample they must be those of 1.0.

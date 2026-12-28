@@ -9,6 +9,9 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
+printf '@SQ\tSN:chr1\tLN:248956422\n' > "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"
 seed_sample "$GENOME_DIR" sample1
 # GRIDSS needs the classic BWA index; the gate comes after that check.
 REF="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"

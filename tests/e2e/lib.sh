@@ -112,6 +112,24 @@ run_setup_check() {
 }
 check_step_exit() { check_eq "scripts/$1 exits 0" "$STEP_RC" 0; }
 
+# manta_receipt SAMPLE: seal the calls a case planted as SAMPLE's diploidSV.raw.vcf.gz
+# and .tbi, as step 04 does when Manta finished on SAMPLE's BAM, so that the step
+# only converts them.
+manta_receipt() {
+  bash -euo pipefail -s "$REPO" "$1" <<'RECEIPT'
+. "$1/scripts/lib/common.sh"
+cache_at BAM "${GENOME_DIR}/$2/aligned/$2_sorted.bam"
+cache_at REF "$REF_FASTA"
+cache_at CALL_REGIONS ""
+cache_at RAW "${GENOME_DIR}/$2/manta/results/variants/diploidSV.raw.vcf.gz"
+CACHE_RECIPE=1
+cache_step 04 call
+cache_image "$MANTA_IMAGE"
+cache_take RAW .tbi
+cache_seal
+RECEIPT
+}
+
 # Tools from the pinned images; paths are relative to GENOME_DIR.
 in_genome() {
   local image=$1; shift

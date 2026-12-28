@@ -330,7 +330,9 @@ fn record_snapshot(d: &Path, role: &str, value: &str) -> Result<Option<String>, 
 /// the format comes from the bytes, so every one is a candidate. faidx
 /// opens `<name>.fai` and `<name>.gzi`. htsjdk finds a FASTA's dictionary
 /// as `<stem>.dict` (for each of its FASTA extensions, `.fa.gz` counting
-/// as one), then `<name>.dict`.
+/// as one), then `<name>.dict`. GRIDSS reads `<name>.dict` and writes it when it
+/// is not there, so a second name with the bytes of the first counts as absent
+/// (`same_dictionary`).
 /// A label starting with `~` names the stem form.
 fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
@@ -361,6 +363,29 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
         }
     }
     out
+}
+
+/// `<name>.dict` with the bytes of `<stem>.dict` tells no tool anything that the
+/// first does not. Step 04b makes that copy for GRIDSS, and it must not make the
+/// other callers run again. The facts of one input start at `from`. Without its path the
+/// fact asks nothing of the upgrade record either.
+fn same_dictionary(facts: &mut [Fact], from: usize) {
+    let id = |facts: &[Fact], label: &str| {
+        facts[from..]
+            .iter()
+            .position(|f| f.beside.is_some() && f.role.ends_with(label))
+            .map(|n| (from + n, facts[from + n].id.clone()))
+    };
+    if let (Some((_, Some(first))), Some((n, Some(second)))) =
+        (id(facts, "#~.dict"), id(facts, "#.dict"))
+        && first == second
+    {
+        let f = &mut facts[n];
+        f.id = None;
+        f.path = None;
+        f.receipt = None;
+        f.receipt_invalid = false;
+    }
 }
 
 /// htsjdk's FileExtensions.FASTA, compressed names first.
@@ -881,6 +906,7 @@ impl Action {
                 _ => (None, None, false),
             };
             let at = i.path.as_deref().and_then(|p| self.snapshot_at(i, p));
+            let first = facts.len();
             facts.push(Fact {
                 of: n,
                 role: i.qualified.clone(),
@@ -923,6 +949,7 @@ impl Action {
                     quick: false,
                 });
             }
+            same_dictionary(&mut facts, first);
         }
         // The snapshot keeps the first proven digest for each stamped input.
         let mut snaps: BTreeMap<PathBuf, BTreeMap<String, String>> = BTreeMap::new();

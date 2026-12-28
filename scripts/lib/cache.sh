@@ -328,6 +328,11 @@ cache_has() {
   esac
   _cache_stop "calls cache_has $1, which step ${CACHE_ARGS[1]} does not declare"
 }
+# cache_nonempty ROLE: cache_has, and the file was not empty.
+cache_nonempty() {
+  cache_has "$1" || return 1
+  case "$_CACHE_SEEN" in *$'\n'"empty $1"$'\n'*) return 1 ;; esac
+}
 # cache_need ROLE FILE [ROLE FILE]...: stop the step with exit 1, naming FILE,
 # unless the token saw ROLE there (cache_has).
 cache_need() {
@@ -351,6 +356,12 @@ cache_image() {
 cache_param() {
   _cache_open cache_param
   CACHE_ARGS+=(--param "$1=$2")
+}
+
+# cache_og: og itself makes the output, so og's version counts.
+cache_og() {
+  _cache_open cache_og
+  CACHE_ARGS+=(--og)
 }
 
 # _cache_noted VERB [ARGS]: _cache_og with this run's notes.
@@ -486,6 +497,46 @@ cache_unchanged() {
     *) _cache_stop "cache_unchanged takes only noted: $1" ;;
   esac
   _cache_same
+}
+# Strelka2 and Manta configure a run folder and then run the workflow in it, at
+# fixed paths. The step has a run for each part. The first one's output is the
+# launcher in that folder, the second one resumes it:
+#
+#   cache_step 04 configure; if ! cache_hit; then
+#     cache_drop; ... remove the old folder ...; cache_step 04 configure
+#     ... configure ...; cache_take WORKFLOW; cache_seal
+#   fi
+#   cache_step 04 call; cache_continue "$WORKFLOW"; ... run it ...; cache_take RAW .tbi; cache_seal
+#
+# cache_drop: remove this run's staging folders, before the step moves or removes
+# the folder they are in. The step calls cache_step again before its tool.
+cache_drop() {
+  _cache_started cache_drop
+  _cache_unstage
+  CACHE_TOKEN=
+}
+# cache_take VAR [SUFFIX]...: move what the tool wrote where readers find it into
+# the staging folder, from where cache_seal publishes it. A file the tool did not
+# write is not there to move.
+cache_take() {
+  local from sfx
+  _cache_started cache_take
+  from=$(cache_path "$1") || exit 2
+  mkdir -p "$(dirname -- "${!1}")"
+  for sfx in '' "${@:2}"; do
+    [ ! -e "${from}${sfx}" ] || mv -f "${from}${sfx}" "${!1}${sfx}"
+  done
+}
+# cache_continue WORKSPACE: the run resumes WORKSPACE, which the step's first part
+# configured and sealed. og stops the step with exit 2 unless WORKSPACE's receipt
+# has this run's inputs, images and settings, and the seal refuses when WORKSPACE
+# or an input changed since. og reads the whole BAM for it, never its mark.
+cache_continue() {
+  [ "$#" -eq 1 ] && [ -n "$1" ] || _cache_stop "calls cache_continue with no workspace"
+  _cache_started cache_continue
+  _cache_open cache_continue
+  CACHE_ARGS+=(--continues "$1")
+  _cache_look
 }
 # cache_seal: publish what the tool wrote into the staging folders to the
 # paths readers use and record that they are the ones the inputs of
