@@ -97,24 +97,9 @@ scripts/02a-alignment-bwamem2.sh	main	index-guard	if [ ! -f "${REF}.fai" ]; then
 scripts/03-deepvariant.sh	main	index-guard	if ! have_output "$f" || [ ! -s "${f}.tbi" ]; then
 scripts/03a-gatk-haplotypecaller.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 scripts/03b-freebayes.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03c-strelka2-germline.sh	main	have-output-skip	if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
 scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -s "${CAPTURE}.gz" ] || [ ! -s "${CAPTURE}.gz.tbi" ]; then
-scripts/03c-strelka2-germline.sh	main	index-guard	if [ "$SAME_RUN" = true ] && [ -f "$VARIANTS" ] && [ -f "${VARIANTS}.tbi" ]; then
-scripts/03c-strelka2-germline.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03c-strelka2-germline.sh	main	input-stamp	REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
-scripts/03c-strelka2-germline.sh	main	input-stamp	if $EXOME; then RUN_KEY+=$'\n'$(input_stamp "$CAPTURE_BED"); fi
 scripts/03c-strelka2-germline.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 scripts/03c-strelka2-germline.sh	main	run-file	if $EXOME && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *"exome capture="* ]]; then
-scripts/03c-strelka2-germline.sh	main	run-file	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-scripts/03c-strelka2-germline.sh	main	run-file	if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03c-strelka2-germline.sh	main	run-file	if keep_without_bam 03c-strelka2-germline.sh "$SEX" "$RUN_FILE" "$VARIANTS" "${VARIANTS}.tbi"; then exit 0; fi
-scripts/03c-strelka2-germline.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03c-strelka2-germline.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03c-strelka2-germline.sh	main	run-key	if $EXOME; then RUN_KEY+=$'\n'$(input_stamp "$CAPTURE_BED"); fi
-scripts/03c-strelka2-germline.sh	main	run-key	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-scripts/03c-strelka2-germline.sh	main	run-key	if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03c-strelka2-germline.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 scripts/03d-octopus.sh	main	index-guard	[ -s "${u%.bed}.vcf.gz.tbi" ] || run_in --cpus 1 --memory 1g "$BCFTOOLS_IMAGE" \
 scripts/03d-octopus.sh	main	index-guard	if have_output "$OUT" && [ ! -s "${OUT}.tbi" ]; then
 scripts/03d-octopus.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
@@ -122,33 +107,8 @@ scripts/03d-octopus.sh	main	run-file	if [ "$SEX" = female ] && [ -f "$RUN_FILE" 
 scripts/03d-octopus.sh	main	run-file	if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
 scripts/03e-clair3.sh	main	index-guard	if [ -f "${CLAIR3_VCF}.tbi" ]; then
 scripts/04-manta.sh	main	index-guard	if ! have_output "$DIPLOID" || [ ! -s "${DIPLOID}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ ! -f "$DIPLOID" ] || [ ! -f "${DIPLOID}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ ! -f "${RAW}.tbi" ] && [ ! -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ ! -f "${RAW}.tbi" ]; then
-scripts/04-manta.sh	main	index-guard	if [ "$SAME_RUN" = true ] && { [ -f "$RAW" ] || { [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ]; }; }; then
-scripts/04-manta.sh	main	index-guard	if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ] \
-scripts/04-manta.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/04-manta.sh	main	presence-skip	if [ -f "$DIPLOID" ] && [ -f "${DIPLOID}.tbi" ] && [ -f "$RAW" ] && [ -f "${RAW}.tbi" ] \
-scripts/04-manta.sh	main	run-file	RUN_FILE="${MANTA_DIR}/${SAMPLE}.run"
-scripts/04-manta.sh	main	run-file	if [ ! -f "$DONE_FILE" ] && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-scripts/04-manta.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/04-manta.sh	main	run-key	&& made_from "$DONE_FILE" "$RUN_KEY" "$DIPLOID"; then
-scripts/04-manta.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/04-manta.sh	main	run-key	if [ ! -f "$DONE_FILE" ] && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
-scripts/04-manta.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/04-manta.sh	main	run-key	record_made "$DONE_FILE" "$RUN_KEY" "$DIPLOID"
 scripts/04a-tiddit.sh	publish_tiddit	index-guard	if [ ! -s "${WORK}/${VCF}" ] || [ ! -f "${WORK}/${VCF}.tbi" ]; then
-scripts/04b-gridss.sh	main	have-output-skip	if have_output "$RAW" && same_run "$RUN_FILE"; then
-scripts/04b-gridss.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
 scripts/04b-gridss.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/04b-gridss.sh	main	run-file	if ! same_run "${RUN_FILE}.part"; then
-scripts/04b-gridss.sh	main	run-file	if have_output "$RAW" && same_run "$RUN_FILE"; then
-scripts/04b-gridss.sh	main	run-file	mv -f "${RUN_FILE}.part" "$RUN_FILE"
-scripts/04b-gridss.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "${RUN_FILE}.part"
-scripts/04b-gridss.sh	main	run-file	rm -rf "${OUTPUT_DIR}/work" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam"* "$RUN_FILE" "${RUN_FILE}.part"
-scripts/04b-gridss.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/04b-gridss.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "${RUN_FILE}.part"
-scripts/04b-gridss.sh	same_run	run-key	same_run() { [ -f "$1" ] && [ "$(cat "$1")" = "$RUN_KEY" ]; }
 scripts/04c-sniffles2.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/${SAMPLE}_sv.vcf.gz.tbi" ]; then
 scripts/05-annotsv.sh	main	contract-read:04	MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
 scripts/05-annotsv.sh	main	contract-read:18	CNVPYTOR_VCF="${SAMPLE_DIR}/cnvpytor/${SAMPLE}_cnvs.vcf.gz"

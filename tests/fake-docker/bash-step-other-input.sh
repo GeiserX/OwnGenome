@@ -13,6 +13,8 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
 seed_sample "$GENOME_DIR" sample1
 S="${GENOME_DIR}/sample1"
 BAM="${S}/aligned/sample1_sorted.bam"
@@ -89,7 +91,8 @@ case_of() {
   [ "$(runs "$tool")" -eq "$n" ] || bad "${tool}: an unchanged input was worked on twice"
   input B; run_expect 0 "${tool}-B" "${SCRIPTS}/${script}" sample1; is B "the input is now of input B"
   input A; run_expect 0 "${tool}-A-back" "${SCRIPTS}/${script}" sample1; is A "the input is of input A again"
-  rm -f "$@"   # what v1.0.1 left: a finished result and no record
+  # what v1.0.1 left: a finished result, no record and no receipt
+  rm -f "$@"; find "${out%/*}" -name '*.ogkey' -delete
   input B; run_expect 0 "${tool}-B-norecord" "${SCRIPTS}/${script}" sample1; is B "no record"
   # The pipeline wrote input A's result over it; the input is B's.
   if [ "${out%.gz}" = "$out" ]; then sed 's/input_B/input_A/' "$out" > "${out}.x"
@@ -98,9 +101,9 @@ case_of() {
   run_expect 0 "${tool}-B-overwritten" "${SCRIPTS}/${script}" sample1; is B "the pipeline wrote the result of another input"
 }
 V="${S}/manta/results/variants/diploidSV.vcf.gz"
-case_of manta 04-manta.sh "$V" "${S}/manta/sample1.run" "${S}/manta/sample1.done"
+case_of manta 04-manta.sh "$V" "${S}/manta/runWorkflow.py.ogkey"
 # A finished folder of v1.0.1 (results, no record) with a file of the user's: all of it is in previous/ afterwards, unchanged.
-rm -f "${S}/manta/sample1.run" "${S}/manta/sample1.done"; echo 'my notes' > "${S}/manta/notes.txt"
+find "${S}/manta" -name '*.ogkey' -delete; echo 'my notes' > "${S}/manta/notes.txt"
 sums() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3); }
 before=$(sums "${S}/manta"); older=$(sums "${S}/previous")
 run_expect 0 manta-v101 "${SCRIPTS}/04-manta.sh" sample1
@@ -208,12 +211,8 @@ input B; run_expect 0 manta-B-unfinished "${SCRIPTS}/04-manta.sh" sample1
 gzip -cd "$V" | grep input_B >/dev/null || bad "manta: input B's step went on from input A's unfinished run"
 input A; FAKE_MODE=fail run_rc manta-fail-2 "${SCRIPTS}/04-manta.sh" sample1
 run_expect 0 manta-A-resume "${SCRIPTS}/04-manta.sh" sample1
-# Stopped during the inversion conversion: only that is left. The record is written as
-# tests/e2e/nextflow-hardening-1-manta.sh writes it, so the two stay the same.
-rm -f "${S}/manta/sample1.done" "${V%.vcf.gz}.raw.vcf.gz" "${V%.vcf.gz}.raw.vcf.gz.tbi"
-REPO="$REPO_ROOT" SAMPLE=sample1 bash -c '
-  . "${REPO}/versions.env"
-  eval "$(sed -n "/^{ echo \"bam=/,/^} > /p" "${REPO}/tests/e2e/nextflow-hardening-1-manta.sh" | sed "s/{INV}/{SAMPLE}/g")"' || bad "manta: could not write the record as the e2e case does"
+# Stopped during the inversion conversion: Manta's own calls have their receipt, and only the conversion is left.
+rm -f "$V" "${V}.tbi" "${V}.ogkey"
 n=$(runs manta)
 run_expect 0 manta-convert "${SCRIPTS}/04-manta.sh" sample1
 [ "$(runs manta)" -eq "$n" ] || bad "manta: a run stopped during the conversion was called again"

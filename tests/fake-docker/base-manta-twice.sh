@@ -8,6 +8,8 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+# No step here checks the size, and each new content is read whole.
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
 seed_sample "$GENOME_DIR" sample1
 
 cat > "${CASE_WORK}/manta-hook" <<'HOOK'

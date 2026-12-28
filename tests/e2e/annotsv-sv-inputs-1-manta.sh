@@ -27,10 +27,6 @@ V="${GENOME_DIR}/${S}/manta/results/variants"
 mkdir -p "${GENOME_DIR}/${S}/aligned" "$V"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${S}/aligned/${S}_sorted.bam"
 ln -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${S}/aligned/${S}_sorted.bam.bai"
-# What step 04 writes when it configures Manta on this BAM; without it the step calls again.
-{ echo "bam=${GENOME_DIR}/${S}/aligned/${S}_sorted.bam reference=${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta regions=all image=${MANTA_IMAGE}"
-  bash -c '. "$1/scripts/lib/common.sh"; input_stamp "$2"' _ "$REPO" "${GENOME_DIR}/${S}/aligned/${S}_sorted.bam"
-} > "${GENOME_DIR}/${S}/manta/${S}.run"
 CHR20_LEN=$(awk '$1 == "chr20" {print $2}' "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai")
 REF137=$(printf 'A%.0s' $(seq 1 137))
 b() {  # b POS ID ALT MATE: one breakend record
@@ -59,14 +55,16 @@ HEADER
   b 30000400 MantaBND:803:0:1:0:0:0:1 '[chr20:30000000[N' MantaBND:803:0:1:0:0:0:0
   b 62000000 MantaBND:802:0:1:0:0:0:1 'N]chr20:12000000]' MantaBND:802:0:1:0:0:0:0
 } | manta_run bash -c 'L="$(dirname "$(readlink -f "$(command -v configManta.py)")")/../libexec"; "$L/bgzip" -c' \
-  > "${V}/diploidSV.vcf.gz"
+  > "${V}/diploidSV.raw.vcf.gz"
 manta_run bash -c 'L="$(dirname "$(readlink -f "$(command -v configManta.py)")")/../libexec"; "$L/tabix" -f -p vcf "$1"' \
-  _ "/genome/${S}/manta/results/variants/diploidSV.vcf.gz"
+  _ "/genome/${S}/manta/results/variants/diploidSV.raw.vcf.gz"
+# The receipt that step 04 writes when Manta finished on this BAM; without it the step calls again.
+manta_receipt "$S"
 
 # The control: Manta's script alone writes the 50 Mb inversion.
 CONTROL=$(manta_run bash -c 'L="$(dirname "$(readlink -f "$(command -v configManta.py)")")/../libexec"
   "$L/convertInversion.py" "$L/samtools" "$1" "$2"' _ "/genome/reference/GRCh38_no_alt_analysis_set.fasta" \
-  "/genome/${S}/manta/results/variants/diploidSV.vcf.gz" | grep -v '^#')
+  "/genome/${S}/manta/results/variants/diploidSV.raw.vcf.gz" | grep -v '^#')
 check "control: convertInversion.py alone writes a 50 Mb INV" \
   has $'^chr20\t12000000\tMantaINV[^\t]*\t[^\t]*\t<INV>\t.*END=62000000;SVTYPE=INV;SVLEN=50000000' "$CONTROL"
 

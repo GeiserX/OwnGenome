@@ -20,6 +20,7 @@
 # And: a repaired .dict calls 03a again; Octopus calls again for another sex, and
 # step 29 for other INTERVALS; step 29 keeps the index and the filter statistics that GATK
 # writes beside its VCF, and calls again when one of them is gone.
+# cache-keys-run-folders.sh sources this file and runs the loop for 03c, 04 and 04b.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -33,6 +34,7 @@ REF="${G}/reference/GRCh38_no_alt_analysis_set"
 truncate -s 3000000 "${REF}.fasta"
 printf 'chr1\t248956422\t6\t60\t61\nchrX\t156040895\t253105752\t60\t61\nchrY\t57227415\t411747563\t60\t61\nchrM\t16569\t469928629\t60\t61\n' > "${REF}.fasta.fai"
 printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "${REF}.dict"
+! type seed_run_folders > /dev/null 2>&1 || seed_run_folders
 use_output_hook
 cat > "${CASE_WORK}/caller-hook" <<'HOOK'
 #!/usr/bin/env bash
@@ -47,6 +49,22 @@ case " ${*:2} " in
   *" freebayes "*) printf '##fileformat=VCFv4.2\n'; exit 0 ;;
   *" samtools view -H "*) printf '@HD\tVN:1.6\n@RG\tID:lane1\tSM:sample1\n'; exit 0 ;;
   *" bcftools index "*) printf 'TBI\001' > "$(host_path "${*: -1}").tbi"; exit 0 ;;
+  *" bcftools stats "*) printf 'SN\t0\tnumber of records:\t1\n'; exit 0 ;;
+  *" rm -rf /genome/sample1/"*) rm -rf "$(host_path "${*: -1}")"; exit 0 ;;
+  *" --runDir "*)
+    # Strelka2 and Manta refuse a folder that holds a workflow.
+    d=$(host_path "${*: -1}")
+    [ ! -e "${d}/runWorkflow.py" ] || { echo "already contains a workflow script file" >&2; exit 1; }
+    mkdir -p "$d"; echo "$*" > "${d}/runWorkflow.py"; exit 0 ;;
+  *"/runWorkflow.py "*)
+    # As pyflow does: the finished tasks are on a list, and one that is there
+    # writes nothing again.
+    d=$(host_path "$2"); d=${d%/*}
+    [ -z "${FAKE_STOP:-}" ] || exit 137
+    [ ! -e "${d}/workspace/finished" ] || exit 0
+    mkdir -p "${d}/workspace"; : > "${d}/workspace/finished"
+    for f in variants diploidSV; do bgzf "${d}/results/variants/${f}.vcf.gz"; printf 'TBI\001' > "${d}/results/variants/${f}.vcf.gz.tbi"; done
+    exit 0 ;;
 esac
 "${CASE_WORK}/hook-outputs" "$@"
 # A VCF that a tool writes with -O or -o is a finished BGZF file. GATK and
@@ -83,8 +101,13 @@ step() {
 VERIFIED='^Verified: made from these inputs and settings, by content\.$'
 NOT_READ='^BAM not read again: same size, time, first and last MiB as when this result was made\.$'
 UNKNOWN='^NOTE: kept, inputs unknown: step [0-9a-d]+ did not run\. .* To make this step and what reads it again \(it can take hours\): '
-called() { step "$1"; ran "$CALL" || fail "$1: did not call again${2:+: $2}"; output_lacks "$1" "$VERIFIED|$NOT_READ|$UNKNOWN"; [ -s "$RUN" ] || fail "$1: left no run record"; }
-kept() { step "$1"; ! ran '^run ' || fail "$1: a container ran"; output_has "$1" "$2"; }
+called() { step "$1"; ran "$CALL" || fail "$1: did not call again${2:+: $2}"; output_lacks "$1" "$VERIFIED|$NOT_READ|$UNKNOWN"; [ -n "$OLD_RECORD" ] || [ -s "$RUN" ] || fail "$1: left no run record"; }
+# Step 04b writes its high-confidence file again with bcftools on a skip too.
+kept() {
+  local tool='^run '
+  [ "$STEP" != 04b-gridss ] || tool=$CALL
+  step "$1"; ! ran "$tool" || fail "$1: a container ran"; output_has "$1" "$2"
+}
 # in_place FILE OFFSET TEXT: write TEXT there and put the time back.
 in_place() {
   touch -r "$1" "${CASE_WORK}/time"
@@ -109,23 +132,26 @@ by_command() {
 
 BAM="${G}/sample1/aligned/sample1_sorted.bam"
 N=0
-for spec in \
-  '03a-gatk-haplotypecaller| HaplotypeCaller |vcf_gatk/sample1' \
-  '03b-freebayes| freebayes |vcf_freebayes/sample1' \
-  '03d-octopus| octopus -R |vcf_octopus/sample1' \
-  '29-mutect2-somatic| Mutect2 |somatic/sample1_somatic_filtered'; do
-  IFS='|' read -r STEP CALL OUT <<< "$spec"
+# STEP|the call of its tool|its VCF|its run record|the function that writes the
+# record a step wrote before receipts, when it writes none now.
+[ -n "${SPECS+x}" ] || SPECS=(
+  '03a-gatk-haplotypecaller| HaplotypeCaller |vcf_gatk/sample1|vcf_gatk/sample1.run|'
+  '03b-freebayes| freebayes |vcf_freebayes/sample1|vcf_freebayes/sample1.run|'
+  '03d-octopus| octopus -R |vcf_octopus/sample1|vcf_octopus/sample1.run|'
+  '29-mutect2-somatic| Mutect2 |somatic/sample1_somatic_filtered|somatic/sample1_somatic_filtered.run|')
+for spec in "${SPECS[@]}"; do
+  IFS='|' read -r STEP CALL OUT RECORD OLD_RECORD <<< "$spec"
   s=${STEP%%-*}
   SEX=male
-  [ "$s" != 29 ] || SEX=
+  case "$s" in 04* | 29) SEX= ;; esac
   for disk in "${DISKS[@]}"; do
     NO_MEMO=
     [ "$disk" = on ] || NO_MEMO=yes
     t="${s}-${disk}"
     # og records a mark or a kept digest only of a file that nothing touched for
     # 2 s. The sleep on this PATH is a stand-in that waits 0.05 s.
-    rm -rf "${G:?}/sample1/${OUT%/*}"
-    VCF="${G}/sample1/${OUT}.vcf.gz" RUN="${G}/sample1/${OUT}.run"
+    rm -rf "${G:?}/sample1/${OUT%%/*}"
+    VCF="${G}/sample1/${OUT}.vcf.gz" RUN="${G}/sample1/${RECORD}"
     touch -t 202001010000 "$BAM" "${BAM}.bai"
     /bin/sleep 2.2
     called "${t}-first"
@@ -136,10 +162,12 @@ for spec in \
     kept "${t}-again" "$SKIP"
     output_lacks "${t}-again" "$OTHER"
 
-    cp "$RUN" "${CASE_WORK}/run"
-    rm -f "$RUN"
-    kept "${t}-no-record" "$SKIP"
-    cmp "$RUN" "${CASE_WORK}/run" || fail "${t}: the run record was not written again"
+    if [ -z "$OLD_RECORD" ]; then
+      cp "$RUN" "${CASE_WORK}/run"
+      rm -f "$RUN"
+      kept "${t}-no-record" "$SKIP"
+      cmp "$RUN" "${CASE_WORK}/run" || fail "${t}: the run record was not written again"
+    fi
 
     mv "$G" "${CASE_WORK}/moved"
     GENOME_DIR="${CASE_WORK}/moved" kept "${t}-moved" "$SKIP"
@@ -149,10 +177,11 @@ for spec in \
     in_place "${REF}.fasta" 1500000 "edit${N}"
     called "${t}-middle-of-the-reference" "bytes in the middle of the reference changed"
     kept "${t}-new-reference" "$SKIP"
-    in_place "${REF}.fasta.fai" 5 "$((N % 10))"
+    in_place "${REF}.fasta.fai" 15 "$((N % 10))"  # where chr1 starts, not its length
     called "${t}-fai" "the .fai changed"
 
-    # The BAM is deleted to save disk space.
+    # The BAM is deleted to save disk space. Step 04 needs it, as before.
+    if [ "$s" != 04 ]; then
     mkdir -p "${CASE_WORK}/away"
     mv "$BAM" "${BAM}.bai" "${CASE_WORK}/away/"
     kept "${t}-no-bam" '^NOTE: kept, inputs unknown: there is no BAM, so step '
@@ -160,11 +189,13 @@ for spec in \
     mv "${CASE_WORK}/away/"* "$(dirname "$BAM")/"
     /bin/sleep 2.2
     by_command "${t}-bam-is-back" "${t}-no-bam"
+    fi
 
     # A result from before receipts whose record fits, as the upgrade finds
     # it: og has recorded nothing of this folder yet.
     rm -rf "${G}/.owngenome-upgrade" "${G}/sample1/.owngenome-upgrade"
-    rm -f "${VCF}.ogkey" "${VCF}.tbi.ogkey" "${VCF}.filteringStats.tsv.ogkey"
+    find "${G}/sample1/${OUT%%/*}" -name '*.ogkey' -delete
+    [ -z "$OLD_RECORD" ] || "$OLD_RECORD"
     for n in 1 2; do
       kept "${t}-old-${n}" "$UNKNOWN"
       output_lacks "${t}-old-${n}" "$VERIFIED|$NOT_READ"
@@ -173,18 +204,19 @@ for spec in \
     done
     by_command "${t}-old-command" "${t}-old-2"
     kept "${t}-after-command" "$SKIP"
-    if [ "$s" != 29 ]; then
+    if [ "$s" != 29 ] && [ -z "$OLD_RECORD" ]; then
       rm -f "${VCF}.ogkey" "${VCF}.tbi.ogkey"
       in_place "${REF}.fasta" 0 ">${N}"
       called "${t}-old-other-reference" "the reference changed after a result without a receipt"
     fi
   done
 done
+[ "${0##*/}" = cache-keys-step-skips.sh ] || return 0
 
 # Without a file that ships with OwnGenome among the inputs, og can adopt such a
 # result: it gets a receipt, and still no run calls it verified.
 if [ "${#DISKS[@]}" -eq 2 ]; then
-  STEP=03a-gatk-haplotypecaller CALL=' HaplotypeCaller ' SEX='' NO_MEMO='' RUN="${G}/sample1/vcf_gatk/sample1.run"
+  STEP=03a-gatk-haplotypecaller CALL=' HaplotypeCaller ' SEX='' NO_MEMO='' OLD_RECORD='' RUN="${G}/sample1/vcf_gatk/sample1.run"
   VCF="${G}/sample1/vcf_gatk/sample1.vcf.gz"
   called adopt-first
   rm -rf "${G}/.owngenome-upgrade" "${G}/sample1/.owngenome-upgrade"

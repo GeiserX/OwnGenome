@@ -43,7 +43,10 @@
 #   runs it, one named after the answer is refused, a missing required file is
 #   named; an old output that fits stays without a receipt where og keeps no
 #   memo and is adopted where it does, and is never called verified; a changed
-#   input or output and a damaged receipt run it whatever that check says; and
+#   input or output and a damaged receipt run it whatever that check says;
+# - a step in two parts configures a workspace, goes on in it, and stops when it
+#   changed since its receipt; an empty file is told from one with content; and
+#   og's version counts where og makes the output; and
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -74,7 +77,14 @@ printf 'step\trun\tkind\trole\tpath\n99\ttool\tres\treads\t$READS\n99\ttool\tout
   '99	opt	in	reads	$READS' '99	opt	res-opt	panel	${PANEL}.bed' '99	opt	out	result	$OUT
 99	bam	in	alignment	$READS
 99	bam	res	table	$PANEL
-99	bam	out	result	$OUT' \
+99	bam	out	result	$OUT
+99	configure	res	table	$PANEL
+99	configure	res-opt	list	$LIST
+99	call	res	table	$PANEL
+99	call	res-opt	list	$LIST
+99	configure	out	workflow	$FLOW
+99	call	out	calls	$OUT
+99	call	out	calls_index	${OUT}.idx' \
   > "${WORK}/root/assets/cache_inputs.tsv"
 export CACHE_LIB="${WORK}/root/scripts/lib/cache.sh"
 # The lock's functions, which say whose a staging folder is. A step has them from
@@ -661,6 +671,101 @@ if "$OG" cache memo "$A/S1/a.bam"; then
   echo changed > "$A/table"
   gate "an old output is not adopted after an input changed since the upgrade" RUN OG_CACHE_MEMO=on
 fi
+
+# A step in two parts, as 03c and 04 are: one configures a workspace, the other
+# resumes it.
+cat > "${WORK}/99-parts.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=1
+S="${GENOME_DIR}/S1"
+cache_at FLOW "${S}/run/flow"
+cache_at OUT "${S}/run/calls"
+cache_at PANEL "${GENOME_DIR}/table"
+cache_at LIST "${GENOME_DIR}/list"
+[ -z "${EARLY:-}" ] || cache_continue "${S}/run/flow"
+cache_step 99 configure
+if cache_nonempty res/list; then echo LIST; else echo "no list"; fi
+if ! cache_hit; then
+  cache_drop
+  [ -z "$(find "$S" -name '.owngenome-stage-99-configure-*')" ] || echo "a staging folder is left"
+  rm -rf "${S}/run"
+  cache_step 99 configure
+  mkdir -p "${S}/run"
+  cp "$(cache_path PANEL)" "${S}/run/flow"
+  cache_take FLOW .absent
+  cache_seal
+  echo CONFIGURED
+fi
+WORKFLOW=$(cache_path FLOW)
+[ -z "${SWAP:-}" ] || echo swapped > "$WORKFLOW"
+cache_step 99 call
+cache_continue "$WORKFLOW"
+if cache_hit; then echo SKIP; exit 0; fi
+[ -z "${STOP:-}" ] || { echo STOPPED; exit 0; }
+cp "$WORKFLOW" "${S}/run/calls"
+echo index > "${S}/run/calls.idx"
+cache_take OUT .idx
+[ ! -e "${S}/run/calls" ] || echo "the calls are at the readers' path before the seal"
+cache_seal
+[ -s "${S}/run/calls" ] || echo "the calls are not published"
+echo RUN
+EOF
+P="${WORK}/P"
+mkdir -p "$P/S1"
+echo table > "$P/table"
+: > "$P/list"
+parts() {  # parts DESC WANT [VAR=VALUE]...: what the step prints, og's reasons left out
+  local got rc=0
+  got=$(env GENOME_DIR="$P" "${@:3}" bash "${WORK}/99-parts.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || got="exit ${rc} ${got}"
+  got=$(grep -v '^og cache: ' <<< "$got" | paste -sd' ' -)
+  # shellcheck disable=SC2053  # WANT is a pattern
+  if [[ "$got" == $2 ]]; then pass "$1"; else fail "$1: ${got}"; fi
+}
+parts "a new workspace is configured, and an empty optional file is no list" 'no list CONFIGURED STOPPED' STOP=1
+parts "an unfinished run goes on in it" 'no list RUN'
+parts "a finished run skips" 'no list SKIP'
+echo entry > "$P/list"
+parts "a file with content is a list, and configures again" 'LIST CONFIGURED RUN'
+rm "$P/list"
+parts "an absent file is no list" 'no list CONFIGURED RUN'
+parts "a workspace that changed since its receipt is not resumed" 'exit 2 no list*' SWAP=1
+printf 'M' | dd of="$P/table" bs=1 conv=notrunc 2> /dev/null
+parts "a changed input configures again" 'no list CONFIGURED RUN'
+if [ -z "$(find "$P/S1" -name '.owngenome-stage-*')" ]; then pass "the next run removes what the stopped one left"; else fail "a staging folder is left"; fi
+parts "cache_continue before cache_step stops the step" 'exit 2 *cache_continue*' EARLY=1
+
+# og itself makes the output: og's version is in the key.
+cat > "${WORK}/99-og.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=1
+cache_at FLOW "${GENOME_DIR}/S1/og-made"
+cache_at PANEL "${GENOME_DIR}/table"
+cache_at LIST "${GENOME_DIR}/list"
+cache_step 99 configure
+[ -z "${BY_OG:-}" ] || cache_og
+if cache_hit; then echo SKIP; exit 0; fi
+echo made > "$FLOW"
+cache_seal
+echo RUN
+EOF
+made=
+for by in '' '' 1 1; do
+  made+="$(GENOME_DIR="$P" BY_OG=$by bash "${WORK}/99-og.sh" 2> /dev/null || echo stopped) "
+done
+if [ "$made" = 'RUN SKIP RUN SKIP ' ]; then pass "cache_og puts og's version in the key"; else fail "cache_og: ${made}"; fi
 
 # common.sh sources cache.sh; cache.sh parses under the oldest bash scripts must.
 if (GENOME_DIR="${WORK}/moved" . "${REPO}/scripts/lib/common.sh" && type cache_hit > /dev/null); then

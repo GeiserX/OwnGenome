@@ -21,13 +21,16 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM CACHE_TOKEN GRIDSS_BLACKLIST RAW
 validate_sample "$SAMPLE"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/sv_gridss"
-RAW="${OUTPUT_DIR}/${SAMPLE}_gridss.vcf.gz"
+cache_at RAW "${OUTPUT_DIR}/${SAMPLE}_gridss.vcf.gz"
+cache_at GRIDSS_BLACKLIST "${GENOME_DIR}/reference/ENCFF356LFX.bed"
 HIGH="${OUTPUT_DIR}/${SAMPLE}_gridss.high.vcf.gz"
 # GRIDSS's own high-confidence rule: QUAL >= 1000 with assembly support on both
 # sides of the breakpoint. Both breakends of a pair carry one QUAL, and each
@@ -62,13 +65,14 @@ say_consensus() {
 }
 
 echo "=== GRIDSS: ${SAMPLE} ==="
-echo "BAM: ${BAM}"
+echo "BAM: $(cache_path BAM)"
 echo "WARNING: GRIDSS requires ~31 GB memory and 4-8 hours for 30X WGS."
 
 # People delete the BAM to save disk space: a finished result then stays.
-if keep_without_bam 04b-gridss.sh "" "$RAW" "$RAW"; then exit 0; fi
+RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
+if BAM=$(cache_path BAM) keep_without_bam 04b-gridss.sh "" "$RUN_FILE" "$(cache_path RAW)"; then exit 0; fi
 # Validate inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
+for f in "$(cache_path BAM)" "$(cache_path BAM).bai" "$REF_FASTA" "${REF_FASTA}.fai"; do
   if [ ! -f "$f" ]; then
     echo "ERROR: File not found: ${f}" >&2
     exit 1
@@ -80,7 +84,7 @@ done
 # classic bwa internally for its realignment step and needs the classic format.
 BWA_MISSING=""
 for ext in amb ann bwt pac sa; do
-  if [ ! -f "${REF}.${ext}" ]; then
+  if [ ! -f "${REF_FASTA}.${ext}" ]; then
     BWA_MISSING="${BWA_MISSING} .${ext}"
   fi
 done
@@ -93,36 +97,56 @@ if [ -n "$BWA_MISSING" ]; then
   exit 1
 fi
 
-# Skip only a finished VCF (complete BGZF file with a VCF header) that was called
-# from this BAM: <sample>.run holds the BAM's input_stamp (size, modification time
-# and the sha256 of its first and last MiB), so another BAM under the same name
-# is called again, and so are a file cut short by a killed run and one with no record.
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-RUN_DESC="bam=${BAM} reference=${REF_FASTA} image=${GRIDSS_IMAGE}"
-BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}
-${BAM_STAMP}"
-same_run() { [ -f "$1" ] && [ "$(cat "$1")" = "$RUN_KEY" ]; }
-if have_output "$RAW" && same_run "$RUN_FILE"; then
-  echo "GRIDSS output already exists (the same BAM), skipping GRIDSS."
+# Skip only a finished VCF that was called from the same BAM, reference, image and
+# blacklist, by content (scripts/lib/cache.sh).
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+# gridss_run: start the run and check its inputs.
+gridss_run() {
+  cache_step 04b call
+  cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+    res/reference "$REF_FASTA" 'res/reference#.fai' "${REF_FASTA}.fai"
+  cache_image "$GRIDSS_IMAGE"
+}
+# old_run: the check from before receipts. RUN_FILE held the settings and the
+# BAM's input_stamp. Nothing writes it now.
+old_run() {
+  local key
+  key="bam=${BAM} reference=${REF_FASTA} image=${GRIDSS_IMAGE}
+$(input_stamp "$BAM")" || return 1
+  have_output "$RAW" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$key" ]
+}
+# gridss_done: the message of a skip.
+gridss_done() {
+  RAW=$(cache_path RAW)
+  echo "GRIDSS output already exists (the same inputs), skipping GRIDSS."
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
+  cache_kept kept_note 04b-gridss.sh "$RAW" "$RUN_FILE" ""
   write_high
   say_consensus
-  exit 0
-fi
-# GRIDSS goes on from the assembly and the work files it finds, so only those of
-# a cut-short run on this BAM stay (<sample>.run.part). Calls not known to be this
-# BAM's go to previous/, also when the step is skipped below.
-if ! same_run "${RUN_FILE}.part"; then
-  rm -rf "${OUTPUT_DIR}/work" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam"* "$RUN_FILE" "${RUN_FILE}.part"
-  ASIDE=""
-  for f in "$RAW" "${RAW}.tbi" "$HIGH" "${HIGH}.tbi"; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    [ -n "$ASIDE" ] || ASIDE=$(previous_dir "$OUTPUT_DIR") || exit 1
-    move_into "$ASIDE" "$f" || { echo "ERROR: could not move ${f} to ${ASIDE}/." >&2; exit 1; }
-    [ "$f" != "$RAW" ] || echo "NOTE: ${RAW} is unfinished or not known to come from this BAM; moved to ${ASIDE}/."
-  done
-fi
+}
+if cache_old BAM RAW old_run; then gridss_done; exit 0; fi
+gridss_run
+if cache_current old_run; then gridss_done; exit 0; fi
+# Calls not known to be of these inputs go to previous/, also when the step is
+# skipped below. GRIDSS writes the new ones in the staging folder.
+ASIDE=""
+for f in "$(cache_path RAW)" "$(cache_path RAW)".{tbi,ogkey,tbi.ogkey} "$HIGH" "${HIGH}.tbi"; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  [ -n "$ASIDE" ] || ASIDE=$(previous_dir "$OUTPUT_DIR") || exit 1
+  move_into "$ASIDE" "$f" || { echo "ERROR: could not move ${f} to ${ASIDE}/." >&2; exit 1; }
+  [ "$f" != "$(cache_path RAW)" ] || echo "NOTE: ${f} is unfinished or not known to come from this BAM and these settings; moved to ${ASIDE}/."
+done
+# GRIDSS goes on from the assembly and the work files it finds, whatever made
+# them. Only those of a cut-short run on the same files stay: PART holds its token.
+PART="${RUN_FILE}.part"
+drop_other_work() {
+  [ ! -f "$PART" ] || [ "$(cat "$PART")" != "${CACHE_TOKEN} ${GRIDSS_IMAGE}" ] || return 0
+  rm -rf "${OUTPUT_DIR}/work" "${OUTPUT_DIR}/${SAMPLE}_assembly.bam"* "$RUN_FILE" "$PART"
+}
+drop_other_work
 
 # GRIDSS fails without a clear message when its JVM cannot get the memory
 # (docs/lessons-learned.md). The engine's own limit is what counts, so the step
@@ -145,21 +169,52 @@ else
   echo "WARNING: could not read ${ENGINE_NAME}'s memory limit; GRIDSS needs ${GRIDSS_MIN_MEM_GB} GB."
 fi
 
-mkdir -p "$OUTPUT_DIR"
-printf '%s\n' "$RUN_KEY" > "${RUN_FILE}.part"
+# GRIDSS reads the reference's dictionary as <reference>.fasta.dict and writes it
+# when it is not there. setup.sh writes <reference>.dict, so GRIDSS gets a copy of
+# that one before it starts. og takes a copy for the same dictionary, so no other
+# step's result misses because of it (docs/design/cache-keys.md).
+if [ ! -s "$REF_DICT" ]; then
+  echo "ERROR: Reference dictionary not found: ${REF_DICT}" >&2
+  echo "Generate it with: docker run --rm -v \"${GENOME_DIR}:/genome\" ${GATK_IMAGE} gatk CreateSequenceDictionary -R ${REF_FASTA_C}" >&2
+  exit 1
+fi
+if [ ! -s "${REF_FASTA}.dict" ]; then
+  if ! cp "$REF_DICT" "${REF_FASTA}.dict.$$" || ! mv -f "${REF_FASTA}.dict.$$" "${REF_FASTA}.dict"; then
+    rm -f "${REF_FASTA}.dict.$$"
+    echo "ERROR: could not write ${REF_FASTA}.dict, a copy of ${REF_DICT} that GRIDSS needs. Make that folder writable, or copy the file by hand." >&2
+    exit 1
+  fi
+fi
+# contigs DICT: its sequences in order, as the first two columns of the .fai.
+contigs() {
+  awk -F'\t' '$1 == "@SQ" { sn = ln = ""
+    for (i = 2; i <= NF; i++) { if ($i ~ /^SN:/) sn = substr($i, 4); if ($i ~ /^LN:/) ln = substr($i, 4) }
+    print sn "\t" ln }' "$1"
+}
+for f in "$REF_DICT" "${REF_FASTA}.dict"; do
+  contigs "$f" | cmp -s - <(cut -f 1,2 "${REF_FASTA}.fai") || {
+    echo "ERROR: ${f} does not list the sequences of ${REF_FASTA}.fai in the same order. Delete it if it is of another reference, and make it again." >&2
+    exit 1
+  }
+done
 
 # Download the ENCODE blacklist for hg38 if not present, from the commit of
 # the GRIDSS repository pinned in versions.env. An empty file left by an
 # earlier version of this script is fetched again.
-BLACKLIST="${GENOME_DIR}/reference/ENCFF356LFX.bed"
-if [ ! -s "$BLACKLIST" ]; then
+if ! cache_nonempty res/blacklist; then
+  BLACKLIST_AT=$(cache_path GRIDSS_BLACKLIST)
   echo "Downloading ENCODE blacklist for GRCh38..."
-  rm -f "$BLACKLIST"  # not kept: an empty file an earlier version left, never the download
-  fetch "https://raw.githubusercontent.com/PapenfussLab/gridss/${GRIDSS_BLACKLIST_COMMIT}/example/ENCFF356LFX.bed" "$BLACKLIST" || {
+  rm -f "$BLACKLIST_AT"  # not kept: an empty file an earlier version left, never the download
+  fetch "https://raw.githubusercontent.com/PapenfussLab/gridss/${GRIDSS_BLACKLIST_COMMIT}/example/ENCFF356LFX.bed" "$BLACKLIST_AT" || {
     echo "WARNING: Failed to download blacklist. GRIDSS will run without it."
-    BLACKLIST=""
   }
 fi
+# The run as GRIDSS starts it: -b follows the blacklist its token sees now.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=   # GRIDSS runs from here, so the BAM is read whole
+gridss_run
+drop_other_work
+printf '%s\n' "${CACHE_TOKEN} ${GRIDSS_IMAGE}" > "$PART"
 
 # GRIDSS runs in a 32 GiB container. Its main JVM gets the heap scripts/lib/jvm-heap.sh
 # allows there (23.75 GiB), through --jvmheap and JAVA_TOOL_OPTIONS.
@@ -168,24 +223,23 @@ GRIDSS_XMX=$(jvm_xmx 32g)
 GRIDSS_ARGS=(
   gridss
   -r "${REF_FASTA_C}"
-  -o "/genome/${SAMPLE}/sv_gridss/${SAMPLE}_gridss.vcf.gz"
+  -o "$(cpath "$RAW")"
   -a "/genome/${SAMPLE}/sv_gridss/${SAMPLE}_assembly.bam"
   -t "${THREADS}"
   --jvmheap "${GRIDSS_XMX#-Xmx}"
   --workingdir "/genome/${SAMPLE}/sv_gridss/work"
 )
 
-if [ -n "${BLACKLIST}" ] && [ -f "${BLACKLIST}" ]; then
-  GRIDSS_ARGS+=(-b /genome/reference/ENCFF356LFX.bed)
+if cache_nonempty res/blacklist; then
+  GRIDSS_ARGS+=(-b "$(cpath "$GRIDSS_BLACKLIST")")
 fi
 
-GRIDSS_ARGS+=("/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam")
+GRIDSS_ARGS+=("$(cpath "$BAM")")
 
 # GRIDSS via Docker Hub image (1.4 GB, includes all dependencies: Java 11, R, bwa, samtools)
 echo "Running GRIDSS (this takes 4-8 hours for 30X WGS)..."
-# --rw reference/: on its first run GRIDSS writes <reference>.gridsscache,
-# <reference>.img and <reference>.dict next to the FASTA (and a lock directory
-# while it does). --workingdir: its ~50 GB of intermediate files go to
+# --rw reference/: on its first run GRIDSS writes <reference>.gridsscache and
+# <reference>.img next to the FASTA (and a lock directory while it does). --workingdir: its ~50 GB of intermediate files go to
 # sv_gridss/work/, removed once the VCF is written; -w puts its log in sv_gridss/.
 run_in --rw "$(dirname "$REF_FASTA")" -w "/genome/${SAMPLE}/sv_gridss" \
   --cpus "${THREADS}" --memory 32g \
@@ -194,12 +248,13 @@ run_in --rw "$(dirname "$REF_FASTA")" -w "/genome/${SAMPLE}/sv_gridss" \
   "${GRIDSS_ARGS[@]}"
 
 if ! wrote_vcf "$RAW"; then
-  echo "ERROR: GRIDSS exited without a ${RAW}." >&2
+  echo "ERROR: GRIDSS exited without a $(cache_path RAW)." >&2
   echo "  Its intermediate files are kept in ${OUTPUT_DIR}/work/ for a look." >&2
   exit 1
 fi
+cache_seal
 rm -rf "${OUTPUT_DIR}/work"
-mv -f "${RUN_FILE}.part" "$RUN_FILE"
+rm -f "$PART"
 write_high
 
 echo "=== GRIDSS complete ==="
