@@ -12,7 +12,7 @@
 //! damaged or edited in any field is no receipt.
 
 use crate::action::ABSENT;
-use crate::digest::{FileDigest, is_sha256, sha256_hex};
+use crate::digest::{FileDigest, is_mark, is_sha256, sha256_hex};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -40,6 +40,9 @@ pub struct Receipt {
     pub params: BTreeMap<String, String>,
     /// Every input by role: its id, or None for an optional input that is absent.
     pub inputs: BTreeMap<String, Option<String>>,
+    /// The [`mark`](crate::digest::mark) of an alignment in `inputs`, taken
+    /// with the full read the seal made. Only on a disk with no memo.
+    pub marks: BTreeMap<String, String>,
     pub lineage: BTreeMap<String, String>,
     pub outputs: BTreeMap<String, FileDigest>,
     pub key: String,
@@ -145,6 +148,10 @@ impl Receipt {
             self.adopted,
             self.legacy
         ));
+        // A receipt with no marks has the sum it had before there were any.
+        for (k, v) in &self.marks {
+            s.push_str(&format!("mark\t{}\t{}\n", esc(k), esc(v)));
+        }
         sha256_hex(s.as_bytes())
     }
 
@@ -178,6 +185,9 @@ impl Receipt {
                     .collect(),
             ),
         );
+        if !self.marks.is_empty() {
+            o.insert("marks".into(), strings(&self.marks));
+        }
         o.insert("lineage".into(), strings(&self.lineage));
         o.insert(
             "outputs".into(),
@@ -265,6 +275,10 @@ impl Receipt {
             recipe: s("recipe")?,
             params: strings("params")?,
             inputs,
+            marks: match o.get("marks") {
+                None => BTreeMap::new(),
+                Some(_) => strings("marks")?,
+            },
             lineage: strings("lineage")?,
             outputs,
             key: s("key")?,
@@ -282,6 +296,9 @@ impl Receipt {
             && r.recipe == recipe
             && s("sum")? == r.sum()
             && names_its_inputs(&r.lineage, &r.inputs)
+            && r.marks
+                .iter()
+                .all(|(k, m)| is_mark(m) && matches!(r.inputs.get(k), Some(Some(_))))
             && r.outputs.contains_key(&r.this))
         .then_some(r)
     }
@@ -331,6 +348,7 @@ mod tests {
             recipe,
             params,
             inputs,
+            marks: BTreeMap::new(),
             lineage: BTreeMap::from([
                 ("alignment".to_owned(), "sha256:ab".to_owned()),
                 ("pon".to_owned(), ABSENT.to_owned()),
@@ -431,5 +449,41 @@ mod tests {
         assert_eq!(recipe_hash(1, &i, None), recipe_hash(1, &j, None));
         assert_ne!(recipe_hash(1, &i, None), recipe_hash(2, &i, None));
         assert_ne!(recipe_hash(1, &i, None), recipe_hash(1, &i, Some("t")));
+    }
+
+    #[test]
+    fn a_mark_is_under_the_sum_and_a_receipt_without_one_keeps_its_old_sum() {
+        let plain = sample().to_json();
+        assert!(!plain.contains("marks"));
+        assert!(
+            plain.contains("65ffbb33bb1d67f02f918c4ae7aedd11337cbd800a07532111cec8ef022da87a"),
+            "the receipts already on disk stay valid"
+        );
+        let ends = format!("{} {}", sha256_hex(b"a"), sha256_hex(b"b"));
+        let mut r = sample();
+        r.marks
+            .insert("alignment".into(), format!("70 12.000000005 {ends}"));
+        let text = r.to_json();
+        assert_eq!(Receipt::parse(&text), Some(r.clone()));
+        // Another size, the marks gone, and marks put into a plain receipt.
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["marks"]["alignment"] = Value::String(format!("71 12.000000005 {ends}"));
+        assert_eq!(Receipt::parse(&v.to_string()), None);
+        v.as_object_mut().unwrap().remove("marks");
+        assert_eq!(Receipt::parse(&v.to_string()), None);
+        let mut v: Value = serde_json::from_str(&plain).unwrap();
+        v["marks"] = serde_json::json!({"alignment": format!("70 12.000000005 {ends}")});
+        assert_eq!(Receipt::parse(&v.to_string()), None);
+        // Damage with a sum that fits it is still no receipt.
+        for (role, mark) in [
+            ("alignment", "70 12.000000005 ab cd".to_owned()),
+            ("alignment", format!("70 12.5 {ends}")),
+            ("pon", format!("70 12.000000005 {ends}")),
+            ("other", format!("70 12.000000005 {ends}")),
+        ] {
+            let mut r = sample();
+            r.marks.insert(role.into(), mark.clone());
+            assert_eq!(Receipt::parse(&r.to_json()), None, "{role}: {mark}");
+        }
     }
 }
