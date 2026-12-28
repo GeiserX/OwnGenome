@@ -357,8 +357,6 @@ scripts/run-all.sh	made_here	nt	elif [[ ! -f "${d}/.exitcode" || ! -f "${d}/.com
 scripts/run-all.sh	made_here	ot	elif [[ ! -f "${d}/.exitcode" || ! -f "${d}/.command.begin" || "$w" -nt "${d}/.exitcode" || "$w" -ot "${d}/.command.begin" ]] \
 scripts/run-all.sh	main	contract-read:03	B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
 scripts/run-all.sh	main	contract-read:03	NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
-scripts/run-all.sh	main	contract-read:24	echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
-scripts/run-all.sh	main	contract-read:24	echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
 scripts/run-all.sh	main	index-guard	&& for r in chip_germline_resource:af-only-gnomad chip_pon:1000g_pon chip_common_sites:small_exac_common_3; do f="${G}/somatic/${r#*:}.hg38.vcf.gz"; [ ! -e "${f}.tbi" ] || arg "--${r%%:*}" "$f"; done
 scripts/run-all.sh	main	index-guard	&& { CC="${G}/clinvar/clinvar_conflicting_plp_chr.vcf.gz"; [ ! -s "${CC}.tbi" ] || arg --clinvar_conflicting "$CC"; }
 scripts/run-all.sh	main	index-guard	MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"

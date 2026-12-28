@@ -1476,10 +1476,10 @@ family_steps() {
   esac
 }
 publish_progress
-# The OwnHealth file reads summary.json, so it is written only after step 24 wrote a fresh one.
-report=failed facts=skipped
+# The OwnHealth file reads summary.json, which both report scripts write, so it is written only after both ended well.
+report=ok facts=skipped
 for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh; do
-  [ "$sc" != ownhealth-facts.sh ] || [ "$report" = ok ] || { echo "[ownhealth-facts] skipped: 24-html-report.sh failed, so summary.json may be an earlier run's; an earlier run's OwnHealth file was removed"; continue; }
+  [ "$sc" != ownhealth-facts.sh ] || [ "$report" = ok ] || { echo "[ownhealth-facts] skipped: ${bad} failed, so summary.json may be an earlier run's; an earlier run's OwnHealth file was removed"; continue; }
   [ "$sc" != 24-html-report.sh ] || family_steps
   [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
@@ -1502,7 +1502,7 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
     ! grep -q '^NOTE: kept, inputs unknown: there is no BAM' "${LOG_DIR}/${sc%.sh}.log" || { st="skipped (no BAM, old result kept)"; GONE_BAM=1; }
     if grep '^SKIPPED: there is no BAM' "${LOG_DIR}/${sc%.sh}.log" | sed 's/^/  /' | grep .; then st="skipped (no BAM)"; fi
   fi
-  case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
+  case $sc in 24-html-report.sh|generate-report.sh) [ "$r" = ok ] || { [ "$report" = failed ] || bad=$sc; report=failed; } ;; ownhealth-facts.sh) facts=$r ;; esac
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$st" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$st"; fi
 done
 if [ ${#KEPT_STEPS[@]} -gt 0 ]; then
@@ -1519,5 +1519,10 @@ if [ -n "$GONE_BAM" ] && [ ${#LESS_STEPS[@]} -gt 0 ]; then
 fi
 [ "$rc" -eq 0 ] || exit "$rc"
 [ "$facts" = ok ] && oh=", the OwnHealth file ${S}/facts/${SAMPLE}_genome_facts.json" || oh="; the OwnHealth file was not written (${facts})"
-echo "Done: results in ${S}/, the HTML report ${S}/${SAMPLE}_report.html, the text report ${S}/${SAMPLE}_report.txt${oh}"
+# report_file NAME FILE: where the report is, or that this run did not write it. Both reports are always published with their
+# summary.json (write_reports in lib/common.sh), so they are of the run whose id it holds.
+report_file() {
+  if [ -e "$2" ] && [ ! -e "${S}/logs/.report-unfinished" ] && grep -q "\"run_id\": *\"${OWNGENOME_RUN_ID}\"" "${S}/summary.json" 2>/dev/null; then echo "the $1 $2"; else echo "the $1 was not written"; fi
+}
+echo "Done: results in ${S}/, $(report_file "HTML report" "${S}/${SAMPLE}_report.html"), $(report_file "text report" "${S}/${SAMPLE}_report.txt")${oh}"
 exit "$failed"
