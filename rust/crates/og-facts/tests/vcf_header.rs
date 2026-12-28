@@ -17,6 +17,8 @@ const CSQ: &str = "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: All
 const COLUMNS: &str = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
 const CLINICAL: &str = "clinical/S_clinical.vcf.gz";
 const SLIVAR: &str = "slivar/S_prioritized.vcf.gz";
+/// Step 23's table of the two records of the clinical VCF.
+const TABLE: &str = "GENE\tIMPACT\nBRCA2\tHIGH\nBRCA1\tHIGH\n";
 
 const UNREAD: &str = "the clinical VCF (step 23) could not be read, so the variant's effect on the protein is not known";
 
@@ -55,6 +57,11 @@ enum Fault {
 
 /// The export of a sample folder with that fault in one of its files.
 fn export(name: &str, damaged: Option<(&str, Fault)>) -> Built {
+    export_with(name, damaged, false)
+}
+
+/// [`export`], with step 23's table beside the clinical VCF or without it.
+fn export_with(name: &str, damaged: Option<(&str, Fault)>, table: bool) -> Built {
     let dir = std::env::temp_dir().join(format!("og-facts-vcf-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let put = |rel: &str, text: &[u8]| {
@@ -109,6 +116,9 @@ fn export(name: &str, damaged: Option<(&str, Fault)>) -> Built {
             }
         };
         put(rel, text.as_bytes());
+    }
+    if table {
+        put("clinical/S_clinical_summary.tsv", TABLE.as_bytes());
     }
     let summary = post::collect(&Input {
         sample: "S".into(),
@@ -190,4 +200,34 @@ fn a_vcf_without_its_header_is_named_and_step_06_findings_stay() {
     };
     assert!(left_out.starts_with("Pathogenic BRCA1 chr17:43094464"));
     assert!(!left_out.contains(UNREAD), "{left_out}");
+}
+
+/// The clinical section reads step 23's table, so it stays `ok`, and only its
+/// ACMG card says that the VCF could not be read. The hits of step 06 keep
+/// their place on that list.
+#[test]
+fn a_clinical_vcf_without_its_header_beside_a_sound_table_keeps_the_acmg_findings() {
+    let sound = export_with("table-sound", None, true);
+    assert_eq!(part(&sound, "facts").len(), 3, "control");
+    assert_eq!(sound.warnings, Vec::<String>::new(), "control");
+    let brca2 = |built: &Built| {
+        let row = part(built, "facts").iter().find(|row| match row {
+            Value::Object(m) => m.get("gene") == Some(&Value::Str("BRCA2".into())),
+            _ => false,
+        });
+        format!("{:?}", row.expect("BRCA2"))
+    };
+    assert!(brca2(&sound).contains("Str(\"acmg_sf\")"), "control");
+    for fault in [Fault::NoColumns, Fault::NoHeader, Fault::CutGzip] {
+        let clinical = export_with("table-clinical", Some((CLINICAL, fault)), true);
+        assert!(brca2(&clinical).contains("Str(\"acmg_sf\")"));
+        let (facts, brca1) = split(&clinical, "facts", "gene");
+        assert_eq!(facts, split(&sound, "facts", "gene").0);
+        assert!(brca1.is_empty(), "{brca1:?}");
+        let [left_out] = clinical.warnings.as_slice() else {
+            panic!("{:?}", clinical.warnings)
+        };
+        assert!(left_out.starts_with("Pathogenic BRCA1 chr17:43094464"));
+        assert!(left_out.contains(UNREAD), "{left_out}");
+    }
 }

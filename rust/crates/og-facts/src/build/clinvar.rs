@@ -144,9 +144,10 @@ fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a
     )
 }
 
-/// The ACMG secondary findings card the reports show (og-render's
-/// `acmg_sf::selected`): the one of step 23, or without it the one the
-/// summary builds from step 06 alone.
+/// The ACMG secondary findings card with the hits: the one of step 23, or
+/// without it the one the summary builds from step 06 alone. A clinical VCF
+/// that cannot be read leaves an `unavailable` card with no hits beside a
+/// table that can; the card of step 06 still has them.
 fn acmg_card(summary: &Value) -> Option<&Value> {
     let ran = |name: &str| {
         matches!(
@@ -158,6 +159,7 @@ fn acmg_card(summary: &Value) -> Option<&Value> {
     ran("clinical")
         .then(|| card(&["sections", "clinical", "data", "acmg_sf"]))
         .flatten()
+        .filter(|card| get(card, &["unavailable"]).is_none())
         .or_else(|| {
             ran("acmg_sf")
                 .then(|| card(&["sections", "acmg_sf", "data"]))
@@ -432,8 +434,16 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         })
         .collect();
     // A hit that ClinVar names for another condition can count by its effect
-    // on the protein, which only step 23's clinical VCF gives.
-    let condition_review = if state(summary, "clinical") == State::Unreadable
+    // on the protein, which only step 23's clinical VCF gives. Beside a table
+    // that can be read, a VCF that cannot leaves the section `ok` and its
+    // card `unavailable`.
+    let clinical_unread = state(summary, "clinical") == State::Unreadable
+        || get(
+            summary,
+            &["sections", "clinical", "data", "acmg_sf", "unavailable"],
+        )
+        .is_some();
+    let condition_review = if clinical_unread
         && get(
             summary,
             &["sections", "acmg_sf", "data", "high_impact_checked"],
