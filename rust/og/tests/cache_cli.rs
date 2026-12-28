@@ -434,6 +434,19 @@ fn a_bad_call_exits_2_with_the_usage() {
         ),
         (
             &[
+                "seal", "--token", "t", "--stage", "s", "--notes", "/n", "--step", "1", "--recipe",
+                "1", "--out", "r=/x",
+            ][..],
+            "--notes is for hit and token",
+        ),
+        (
+            &[
+                "token", "--notes", "", "--step", "1", "--recipe", "1", "--out", "r=/x",
+            ][..],
+            "--notes names no folder",
+        ),
+        (
+            &[
                 "hit",
                 "--step",
                 "1",

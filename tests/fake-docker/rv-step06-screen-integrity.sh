@@ -43,7 +43,12 @@
 #   - ClinVar replaced after the step read its contigs stops the step with
 #     exit 2, before it builds the copy (a stale copy) or writes a hit (a
 #     current one), and leaves no hits; the next run builds the copy and
-#     screens the sample on the new release's contigs.
+#     screens the sample on the new release's contigs;
+#   - where og keeps no memo (a container, a network disk), a screen reads the
+#     reference twice when it reuses the copy, first and right before it
+#     publishes, and once more before the receipt when it builds the copy; and
+#   - a screen killed right before it publishes leaves no result, one killed
+#     right after leaves a whole one, and no later run trusts its notes.
 # The docker run hook runs each container command for real, with /genome
 # mapped to GENOME_DIR and a fake bcftools and og first on PATH. The fake
 # tools write plain text and stamp every write with an id, which an index
@@ -813,3 +818,108 @@ else
   [ -z "$(find "${GENOME_DIR}/sample1/clinvar" -name 'clinvar_pathogenic_chr.norm*')" ] || fail "the sample's own copy stayed after the shared one was built"
   echo "a read-only clinvar/ gives the sample its own copy, checked on the next run: PASS"
 fi
+
+# --- How often a screen reads the reference -------------------------------------------
+# og keeps no memo in a container or on a network disk, so there each look of
+# the step would read the 3 GB again. The run's notes (og cache --notes) spare
+# the looks between the first and the last. Linux counts the bytes a process and
+# its children read, so the wrapper below tells how often each og call read the
+# reference in full, with nothing in og to help it.
+export TMPDIR="${CASE_WORK}/tmp"
+mkdir -p "$TMPDIR"
+REF="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
+REF_BYTES=33554432
+if [ ! -r /proc/self/io ]; then
+  echo "how often a screen reads the reference: not checked without /proc/self/io"
+else
+  cat > "${CASE_WORK}/og-count" <<'COUNT'
+#!/usr/bin/env bash
+bytes_read() { while read -r k v; do [ "$k" != rchar: ] || n=$v; done < "/proc/$$/io"; }
+bytes_read; before=$n
+rc=0
+"$REAL_OG" "$@" || rc=$?
+bytes_read
+echo "${1:-} ${2:-} $(((n - before) / REF_BYTES))" >> "$READS_LOG"
+exit "$rc"
+COUNT
+  chmod +x "${CASE_WORK}/og-count"
+  export REAL_OG=${OG:-${REPO_ROOT}/bin/og} REF_BYTES READS_LOG="${CASE_WORK}/reads.log"
+  truncate -s "$REF_BYTES" "$REF"
+  # A file changed less than 2 s ago is never noted.
+  /bin/sleep 2.2
+  # The control: one digest is one read, so the counter can count.
+  : > "$READS_LOG"
+  "${CASE_WORK}/og-count" cache digest "$REF" "$REF" > /dev/null
+  [ "$(cat "$READS_LOG")" = 'cache digest 2' ] || fail "the counter saw '$(cat "$READS_LOG")', not two reads of the reference"
+  # reads NAME WANT: a screen of sample1 reads the reference WANT times.
+  reads() {
+    : > "$READS_LOG"
+    rm -rf "${GENOME_DIR}/sample1/clinvar"
+    OG="${CASE_WORK}/og-count" OG_CACHE_MEMO=off run_rc "$1" "${SCRIPTS}/06-clinvar-screen.sh" sample1
+    expect_rc "$1" 0
+    local n
+    n=$(awk '$1 == "cache" { n += $3 } END { print n + 0 }' "$READS_LOG")
+    [ "$n" -eq "$2" ] || fail "$1: the screen read the reference ${n} times, want $2: $(paste -sd';' - < "$READS_LOG")"
+    [ "$(awk '$1 == "cache" { last = $0 } END { print last }' "$READS_LOG")" = 'cache token 1' ] ||
+      fail "$1: the last look before the results did not read the reference: $(paste -sd';' - < "$READS_LOG")"
+    echo "$1: the screen read the reference ${n} times: PASS"
+  }
+  rm -f "$NORM" "${NORM}.tbi"
+  reads reads-build 3
+  reads reads-reuse 2
+fi
+[ -z "$(ls -A "$TMPDIR")" ] || fail "a screen that ended left $(ls -A "$TMPDIR") in TMPDIR"
+
+# --- A screen killed right before and right after it publishes --------------------------
+# kill -9 gives the step no chance to clean up. The earlier run's results went at
+# the start, so before the first mv there are none, and after the last one all are
+# of this run.
+KILLS="${CASE_WORK}/kills"
+mkdir -p "$KILLS"
+real=$(command -v mv)
+# The wrapper stops with the step it kills, or its mv would still publish.
+# shellcheck disable=SC2016 # the wrapper expands its own $@ and FAKE_KILL_*
+printf '#!/usr/bin/env bash\nto="${*: -1}"; to=${to##*/}\n[ "$to" != "${FAKE_KILL_BEFORE:-}" ] || { kill -9 "$PPID"; exit 1; }\n"%s" "$@" || exit\n[ "$to" != "${FAKE_KILL_AFTER:-}" ] || kill -9 "$PPID"\n' "$real" > "${KILLS}/mv"
+chmod +x "${KILLS}/mv"
+RESULTS="hits.vcf hits.tsv conflicting.tsv deep_intronic.tsv cdna_check.tsv cdna_scan.tsv"
+run_file=sample1_clinvar_run.tsv
+/bin/sleep 2.2   # og notes no file changed less than 2 s ago
+rm -rf "$D"
+FAKE_RESULT=first run_rc kill-first "${SCRIPTS}/06-clinvar-screen.sh" sample1
+expect_rc kill-first 0
+[ -f "${D}/${run_file}" ] || fail "a screen left no ${run_file}"
+for at in before after; do
+  if [ "$at" = before ]; then plant="FAKE_KILL_BEFORE=sample1_clinvar_conflicting.tsv" want=none; else plant="FAKE_KILL_AFTER=${run_file}" want=second; fi
+  FAKE_RESULT=second OG_CACHE_MEMO=off PATH="${KILLS}:${PATH}" run_rc "kill-${at}" env "$plant" "${SCRIPTS}/06-clinvar-screen.sh" sample1
+  expect_rc "kill-${at}" 137
+  for f in $RESULTS; do
+    if [ "$want" = none ]; then
+      [ ! -e "${D}/sample1_clinvar_${f}" ] || fail "kill-${at}: sample1_clinvar_${f} is there, from the earlier or the killed run"
+    else
+      [ -e "${D}/sample1_clinvar_${f}" ] || fail "kill-${at}: sample1_clinvar_${f} is missing after the last result was published"
+    fi
+  done
+  [ "$(files_of "${D}/sample1_clinvar_hits.tsv") $(files_of "${D}/sample1_clinvar_cdna_check.tsv")" = "$want $want" ] ||
+    fail "kill-${at}: the hits and their check are not both ${want}"
+  # Its notes stay behind. Give each another digest with a right checksum: a run
+  # that trusts one sees another input, and makes the copy again or stops.
+  left=$(ls -A "$TMPDIR")
+  [ -n "$left" ] || fail "kill-${at}: the killed run left no notes, so the case below proves nothing"
+  forged=0
+  for f in "${TMPDIR}"/owngenome-notes.*/*; do
+    # The folder's owner stays as it is.
+    grep -q '^og-note-1 ' "$f" 2> /dev/null || continue
+    body=$(sed -E 's/ [0-9a-f]{64} [0-9a-f]{64}$//' "$f")
+    body="${body} $(printf 0%.0s $(seq 64))"
+    printf '%s %s\n' "$body" "$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)" > "$f"
+    forged=$((forged + 1))
+  done
+  [ "$forged" -ge 2 ] || fail "kill-${at}: only ${forged} notes to forge"
+  : > "$FAKE_TOOL_LOG"
+  FAKE_RESULT=third OG_CACHE_MEMO=off run_rc "after-kill-${at}" "${SCRIPTS}/06-clinvar-screen.sh" sample1
+  expect_rc "after-kill-${at}" 0
+  ! grep -q '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "after-kill-${at}: the next run trusted the killed run's notes"
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "after-kill-${at}: left in TMPDIR: $(ls -A "$TMPDIR")"
+  [ -z "$(find "$D" -name '*.part')" ] || fail "after-kill-${at}: .part files stayed: $(find "$D" -name '*.part')"
+  echo "a screen killed right ${at} it publishes: results of ${want}, and the next run is whole: PASS"
+done

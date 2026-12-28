@@ -44,9 +44,16 @@
 # no longer have that token: a step never records or writes a result from
 # inputs that changed while it ran (docs/design/cache-keys.md, "Operating
 # assumptions", rule 2). og dev reuse check warns about a read of a known
-# input that the run's rows do not declare. The other declarations of the
-# design (settings, another step's output, adoption) come with the first
-# step that uses them.
+# input that the run's rows do not declare.
+#
+# cache_step also makes a private folder for this run's notes (og cache
+# --notes): the digests it took, so that cache_hit, a second cache_step and
+# cache_unchanged noted do not read a 3 GB reference again on a disk or in a
+# container where og keeps no memo. cache_seal and a plain cache_unchanged read
+# every file again, so nothing is recorded or published on the notes alone.
+#
+# The other declarations of the design (settings, another step's output,
+# adoption) come with the first step that uses them.
 
 CACHE_ARGS=()
 CACHE_TOKEN=
@@ -56,6 +63,7 @@ _CACHE_ASKED=
 _CACHE_OUTS=
 _CACHE_STAGE=
 _CACHE_STAGED=()
+_CACHE_NOTES=
 _CACHE_V=
 _CACHE_S=
 _CACHE_TABLE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/assets/cache_inputs.tsv"
@@ -157,6 +165,27 @@ _cache_sweep() {
     lock_empty "$run" || true
   done
 }
+# _cache_notes: make this process's notes folder, once, signed as a staging
+# folder is, and remove those of this user's steps that were killed. mktemp gives
+# it a new name and mode 700, so no run reads another's notes. The step's EXIT trap (cleanup_input_validation)
+# removes it. Without one, og reads every file each time.
+_cache_notes() {
+  [ -z "$_CACHE_NOTES" ] || return 0
+  local d base="${TMPDIR:-/tmp}/owngenome-notes"
+  for d in "$base".*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+    ! lock_stale "$d" "$(lock_owner "$d")" || rm -rf "$d"
+  done
+  _CACHE_NOTES=$(mktemp -d "${base}.$$.XXXXXX" 2> /dev/null) || _CACHE_NOTES=
+  [ -n "$_CACHE_NOTES" ] || return 0
+  input_validation_dirs+=("$_CACHE_NOTES")
+  # The notes only save time: a folder that cannot be signed (a full disk) goes,
+  # and the step runs without one.
+  if ! lock_sign "$_CACHE_NOTES" 2> /dev/null || [ ! -f "${_CACHE_NOTES}/host" ] || [ ! -s "${_CACHE_NOTES}/host" ]; then
+    rm -rf "$_CACHE_NOTES"
+    _CACHE_NOTES=
+  fi
+}
 # cache_step STEP RUN: start RUN of STEP with its CACHE_RECIPE, declare its
 # rows of assets/cache_inputs.tsv, take the token, then set the variables.
 # A required input or output with no file named stops the step; an
@@ -174,6 +203,7 @@ cache_step() {
   # The PID alone names no run: two containers that share a folder can have one.
   _CACHE_STAGE=".owngenome-stage-$1-$2-$$.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
   _cache_unstage
+  _cache_notes
   local step run kind role path var suffix value n qual rows=0 ins=' ' outs=' ' v cand dir there
   while IFS=$'\t' read -r step run kind role path || [ -n "$step" ]; do
     [ "$step" = "$1" ] && [ "$run" = "$2" ] || continue
@@ -234,7 +264,7 @@ cache_step() {
 # declared path (cache_has), in one look.
 _cache_look() {
   local seen
-  seen=$(_cache_og token --presence) || exit 2
+  seen=$(_cache_noted token --presence) || exit 2
   CACHE_TOKEN=${seen%%$'\n'*}
   _CACHE_SEEN=$'\n'"${seen#"$CACHE_TOKEN"}"$'\n'
 }
@@ -260,6 +290,10 @@ cache_image() {
   CACHE_ARGS+=(--image "$1")
 }
 
+# _cache_noted VERB [ARGS]: _cache_og with this run's notes.
+_cache_noted() {
+  _cache_og "$@" ${_CACHE_NOTES:+--notes "$_CACHE_NOTES"}
+}
 # _cache_og VERB [ARGS]: og cache VERB with the declared run.
 _cache_og() {
   GENOME_DIR=${GENOME_DIR:-} "$(og_bin)" cache "$@" ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"}
@@ -269,7 +303,7 @@ _cache_og() {
 # exit 2.
 _cache_key() {
   local rc=0 out
-  out=$(_cache_og hit) || rc=$?
+  out=$(_cache_noted hit) || rc=$?
   case "$rc" in
     0|1) ;;
     *) exit 2 ;;
@@ -303,11 +337,17 @@ cache_hit() {
   fi
   return "$rc"
 }
-# cache_unchanged: stop the step with exit 2 when the inputs changed since
-# cache_step. A step calls it before it writes a result it does not seal.
+# cache_unchanged [noted]: stop the step with exit 2 when the inputs changed
+# since cache_step. A step calls it before it writes a result it does not seal:
+# it reads every input again. With noted it trusts this run's notes, for a check
+# in between.
 cache_unchanged() {
   _cache_started cache_unchanged
-  _CACHE_KEY=$(_cache_og token) || exit 2
+  case "${1:-}" in
+    '') _CACHE_KEY=$(_cache_og token) || exit 2 ;;
+    noted) _CACHE_KEY=$(_cache_noted token) || exit 2 ;;
+    *) _cache_stop "cache_unchanged takes only noted: $1" ;;
+  esac
   _cache_same
 }
 # cache_seal: publish what the tool wrote into the staging folders to the

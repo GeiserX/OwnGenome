@@ -162,9 +162,10 @@ else
   rm -f "$OWN_NORM" "${OWN_NORM}.tbi" "${OWN_NORM}.ogkey" "${OWN_NORM}.tbi.ogkey"
 fi
 NORM_AT=$(cache_path CLINVAR_NORM)
-# screen_unchanged: before a result is published, stop with exit 2 when ClinVar,
-# the reference or an index beside them changed since the key above, and
-# remove every result of this screen, so no screen mixes two releases.
+# screen_unchanged: before the first result is published, read ClinVar, the
+# reference and the indexes beside them again. When one changed since the key
+# above, stop with exit 2 and remove every file of this screen, so no screen
+# mixes two releases.
 screen_unchanged() {
   (cache_unchanged) && return 0
   # Every file this step names after the sample, half-written ones too.
@@ -304,7 +305,7 @@ fi
 # is not the sealed one, or screen_unchanged finds it changed since this
 # token before any result is published. First the normalised copy's run
 # checks its own token, which Step 0's contigs came from.
-cache_unchanged
+cache_unchanged noted
 cache_step 06 screen
 if ! cache_verified 06 norm norm_settings 2> >(grep -v '^og cache: run:' >&2); then
   echo "ERROR: ${CLINVAR_NORM} is not the copy made from this ClinVar file and reference." >&2
@@ -508,8 +509,6 @@ else
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
     /pgp-bin/og clinvar conflicting-hits --skip "run setup.sh --refresh clinvar" > "${CONFLICTING_TSV}.part"
 fi
-screen_unchanged
-mv "${CONFLICTING_TSV}.part" "$CONFLICTING_TSV"
 rm -f "$SHARED" "${SHARED}.tbi" "${HITS_TSV}.body" "$CLINVAR_TARGETS" "$SAMPLE_TARGETS" \
   "$JOINED" "${JOINED}.tbi" "$CANDIDATES" "${CANDIDATES}.tbi"
 
@@ -559,8 +558,6 @@ SITES_CONTIGS="${OUTPUT_DIR}/${SAMPLE}_sites_contigs.txt"
 # The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.
 run_in -i -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar deep-intronic ${NO_GVCF[@]+"${NO_GVCF[@]}"} \
   --min-gq "$MIN_GQ" --min-dp "$MIN_DP" --contigs "$(cpath "$SITES_CONTIGS")" - "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "${DEEP_TSV}.gvcf")" < "$SITES" > "${DEEP_TSV}.part"
-screen_unchanged
-mv "${DEEP_TSV}.part" "$DEEP_TSV"
 rm -f "$SITES_POS" "$SITES_SPAN" "$SITES_CONTIGS" "${DEEP_TSV}.vcf" "${DEEP_TSV}.gvcf"
 
 # Step 4: the cDNA read check. Spliced cDNA or expression-vector DNA (a lab
@@ -588,9 +585,13 @@ run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/ass
   --construct /pgp-assets/construct_variants.tsv "${CDNA_ARGS[@]}"
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -w "$(cpath "$OUTPUT_DIR")" "$PYPGX_IMAGE" \
   /pgp-bin/og cdna scan --out "${SCAN_TSV##*/}.part" "${SCAN_ARGS[@]}"
+# Every result is published here, after one last full read of the inputs. The
+# earlier run's results went at the start, so a stop at any point leaves files of
+# this run only. The check comes after the hits: hits then stand with their own
+# check, or with no check.
 screen_unchanged
-# The earlier run's results went at the start. The check comes after the hits, so
-# a stop at any point leaves hits with their own check, or hits with no check.
+mv "${CONFLICTING_TSV}.part" "$CONFLICTING_TSV"
+mv "${DEEP_TSV}.part" "$DEEP_TSV"
 mv "${HITS}.part" "$HITS"
 mv "${HITS_TSV}.part" "$HITS_TSV"
 mv "${CDNA_TSV}.part" "$CDNA_TSV"
