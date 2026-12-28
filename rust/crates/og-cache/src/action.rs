@@ -625,7 +625,7 @@ impl Action {
     }
 
     /// The tool writes the outputs into the staging folder `name` beside
-    /// each one ([`staged`]); [`Action::seal`] reads them there and
+    /// each one ([`Action::staged`]); [`Action::seal`] reads them there and
     /// publishes each to its own path.
     pub fn stage(mut self, name: Option<&str>) -> Self {
         self.stage = name.map(str::to_owned);
