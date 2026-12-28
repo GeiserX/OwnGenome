@@ -16,6 +16,11 @@ use std::time::{Duration, Instant};
 
 /// How long one call may take before it is an error.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a navigation may still be answered after another page took its
+/// place, before [`Browser::go`] sends it again.
+const OVERTAKEN_GRACE: Duration = Duration::from_secs(1);
+/// The error of a `Page.navigate` that another page's commit wiped out.
+const OVERTAKEN: &str = "Page.navigate: another page took its place";
 /// The least time [`Browser::wait`] gives its last evaluation.
 const MIN_EVAL: Duration = Duration::from_millis(100);
 /// The method name a message from Chrome that could not be read gets.
@@ -192,7 +197,8 @@ impl Browser {
         if let Some(sid) = session {
             msg.insert("sessionId".to_string(), s(sid));
         }
-        let end = Instant::now() + timeout;
+        let mut end = Instant::now() + timeout;
+        let mut overtaken = false;
         let mut line = json::dumps(&Value::Object(msg), &Dump::default())
             .map_err(|e| format!("{method}: {e:?}"))?;
         line.push('\0');
@@ -203,6 +209,7 @@ impl Browser {
             let left = end.saturating_duration_since(Instant::now());
             let m = match self.from_chrome.recv_timeout(left) {
                 Ok(m) => m,
+                Err(RecvTimeoutError::Timeout) if overtaken => return Err(OVERTAKEN.into()),
                 Err(RecvTimeoutError::Timeout) => {
                     return Err(format!("{method}: no answer in {} s", timeout.as_secs()));
                 }
@@ -211,6 +218,10 @@ impl Browser {
                 }
             };
             if field(&m, "id") != &Value::Int(id) {
+                if method == "Page.navigate" && !overtaken && page_committed(&m) {
+                    overtaken = true;
+                    end = end.min(Instant::now() + OVERTAKEN_GRACE);
+                }
                 self.note(&m);
                 continue;
             }
@@ -266,8 +277,24 @@ impl Browser {
     /// navigation; [`Browser::wait`] for what the page must show. A
     /// navigation that fails at once (no server: `net::ERR_CONNECTION_REFUSED`)
     /// is an error; an HTTP error page is not.
+    ///
+    /// Chrome 159 loses a navigation asked for while the page's own
+    /// (`location.replace`, a reload) is being committed and the page has a
+    /// `beforeunload` handler: the page's commit wipes it out and it is
+    /// never answered. Chrome reports that commit, so the navigation is then
+    /// sent again. Without a new commit nothing is sent again, and a
+    /// navigation that hangs is an error after 30 s in all.
     pub fn go(&mut self, url: &str) -> Result<(), String> {
-        let r = self.call("Page.navigate", obj([("url", s(url))]))?;
+        let session = self.session.clone();
+        let end = Instant::now() + CALL_TIMEOUT;
+        let mut left = CALL_TIMEOUT;
+        let r = loop {
+            let params = obj([("url", s(url))]);
+            match self.send("Page.navigate", params, Some(&session), left) {
+                Err(e) if e == OVERTAKEN => left = end.saturating_duration_since(Instant::now()),
+                r => break r?,
+            }
+        };
         match field(&r, "errorText") {
             Value::Str(e) if !e.is_empty() => Err(format!("Page.navigate {url}: {e}")),
             _ => Ok(()),
@@ -391,6 +418,13 @@ fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
         Value::Object(m) => m.get(key).unwrap_or(&Value::Null),
         _ => &Value::Null,
     }
+}
+
+/// Whether `m` says that a new document took the place of the whole page (a
+/// frame inside it has a `parentId`).
+fn page_committed(m: &Value) -> bool {
+    field(m, "method") == &s("Page.frameNavigated")
+        && field(field(field(m, "params"), "frame"), "parentId") == &Value::Null
 }
 
 /// Move a result out of its discarded DevTools envelope. Page captures
