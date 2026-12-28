@@ -505,6 +505,65 @@ fn the_recipe_verb_counts_number_images_and_og() {
     assert_ne!(one, get(&["recipe", "--recipe", "1", "--og"]));
 }
 
+/// The folder above, as a step in its run folder would name it.
+#[test]
+fn a_seal_of_the_folder_above_removes_nothing() {
+    let d = scratch("above");
+    let run = d.0.join("g/S1/run");
+    fs::create_dir_all(run.join(".stage")).unwrap();
+    let (above, beside) = (d.0.join("witness"), d.0.join("g/S1/witness"));
+    for p in [&above, &beside, &run.join(".stage/x")] {
+        fs::write(p, "witness").unwrap();
+    }
+    let step = ["--step", "99", "--recipe", "1", "--out", "workspace=.."];
+    let call = |verb: &str, more: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_og"));
+        c.args(["cache", verb]).args(step).args(more);
+        c.current_dir(&run).env_remove("GENOME_DIR");
+        c.env("OG_CACHE_DIR", d.0.join("c")).output().unwrap()
+    };
+    let token = call("token", &[]);
+    let t = String::from_utf8_lossy(&token.stdout).trim().to_owned();
+    let seal = call("seal", &["--token", &t, "--stage", ".stage"]);
+    assert!(beside.exists(), "the seal removed the folder above");
+    assert!(above.exists() && run.join(".stage/x").exists());
+    assert_eq!(
+        (token.status.code(), seal.status.code()),
+        (Some(2), Some(2))
+    );
+}
+
+/// A person may set GENOME_DIR with `..` in it; an output below it goes on.
+#[test]
+fn a_genome_dir_with_dots_in_it_still_works() {
+    let d = scratch("genome-dots");
+    let s = d.0.join("genome/S1");
+    fs::create_dir_all(s.join(".stage")).unwrap();
+    fs::create_dir_all(d.0.join("hop")).unwrap();
+    fs::write(s.join(".stage/calls"), "calls").unwrap();
+    let g = d.0.join("hop/../genome");
+    let call = |verb: &str, out: &str, more: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_og"));
+        c.args(["cache", verb, "--step", "99", "--recipe", "1", "--out"]);
+        c.arg(format!("calls={}/{out}", g.display())).args(more);
+        c.env("GENOME_DIR", &g).env("OG_CACHE_DIR", d.0.join("c"));
+        c.output().unwrap()
+    };
+    let token = call("token", "S1/calls", &[]);
+    let t = String::from_utf8_lossy(&token.stdout).trim().to_owned();
+    let seal = call("seal", "S1/calls", &["--token", &t, "--stage", ".stage"]);
+    assert_eq!(seal.status.code(), Some(0), "{seal:?}");
+    assert_eq!(fs::read_to_string(s.join("calls")).unwrap(), "calls");
+    assert_eq!(call("hit", "S1/calls", &[]).status.code(), Some(0));
+    let up = call("token", "../foo", &[]);
+    assert_eq!(up.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&up.stderr);
+    assert!(
+        said.contains("which only GENOME_DIR itself may have"),
+        "{said}"
+    );
+}
+
 /// The answer of a verb is its stdout: with no place to write it, the verb
 /// fails. A closed stdout is not among these: Rust opens /dev/null there
 /// before og starts.

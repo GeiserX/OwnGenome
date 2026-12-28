@@ -2854,17 +2854,25 @@ fn a_link_inside_a_staged_folder_is_published_only_when_it_still_leads_there() {
         symlink(to, st.join("set/sub/link")).unwrap();
         step91(&g, "set").seal_now(false)
     };
-    // Out of the folder, and by the staging folder's own name.
-    for to in [Path::new("../../../source"), &st.join("set/data")] {
+    // An alias outside staging that leads into it.
+    symlink(st.join("set/data"), s.join("alias")).unwrap();
+    // Out of the folder, by the staging folder's own name, through the alias,
+    // to a file elsewhere, and to nothing.
+    for to in [
+        Path::new("../../../source"),
+        Path::new("../../../.og-stage-91/set/data"),
+        &st.join("set/data"),
+        &s.join("alias"),
+        Path::new("../../../alias"),
+        &s.join("source"),
+        Path::new("../gone"),
+    ] {
         assert!(matches!(seal(to), Err(Refused(_))), "{}", to.display());
         assert!(!s.join("set").exists());
     }
-    for (to, body) in [
-        (Path::new("../data"), &b"data"[..]),
-        (&s.join("source"), b"source"),
-    ] {
-        assert_eq!(seal(to), Ok(Sealed::Sealed), "{}", to.display());
-        assert_eq!(fs::read(s.join("set/sub/link")).unwrap(), body);
+    for to in ["../data", "../../set/data", "../sub/../data"] {
+        assert_eq!(seal(Path::new(to)), Ok(Sealed::Sealed), "{to}");
+        assert_eq!(fs::read(s.join("set/sub/link")).unwrap(), b"data");
         assert_eq!(step91(&g, "set").hit(), Ok(Hit::Hit));
     }
 }
@@ -2922,11 +2930,14 @@ fn two_outputs_with_one_role_or_one_file_are_refused_before_anything_is_publishe
     write(&s.join("a"), b"earlier");
     write(&st.join("a"), b"a");
     write(&st.join("b"), b"b");
+    std::os::unix::fs::symlink(&s, g.join("linked")).unwrap();
     for act in [
         step91(&g, "a").output("calls", &s.join("b")),
         step91(&g, "a").output_opt("calls", &s.join("b")),
         step91(&g, "a").output("other", &s.join("a")),
         step91(&g, "a").output("other", &s.join("a/")),
+        step91(&g, "a").output("other", &s.join("./a")),
+        step91(&g, "a").output("other", &g.join("linked/a")),
     ] {
         for r in [act.token().map(|_| ()), act.hit().map(|_| ())] {
             let Err(Refused(msg)) = r else {
@@ -3018,4 +3029,213 @@ fn a_file_seen_only_through_a_second_link_is_never_one_that_was_not_there() {
     symlink("..", g.join("S1/up")).unwrap();
     first_call(&g);
     assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
+}
+
+/// Every call refuses `act`, by a message with `want`, and `kept` stay.
+fn refused_and_kept(what: &str, act: &Action, want: &str, kept: &[&Path]) {
+    let calls = [
+        ("token", act.token().err()),
+        ("hit", act.hit().err()),
+        ("seal", act.seal("any", false).err()),
+        ("adopt", act.seal("any", true).err()),
+    ];
+    for (call, r) in calls {
+        let Some(Refused(msg)) = r else {
+            panic!("{what}: {call} went on");
+        };
+        assert!(msg.contains(want), "{what}: {call}: {msg}");
+        for p in kept {
+            assert!(p.exists(), "{what}: {call} removed {}", p.display());
+        }
+    }
+}
+
+#[test]
+fn an_output_with_no_name_of_its_own_is_refused() {
+    // The token alone: no code may ever get as far as publishing these.
+    let up = "has \"..\" in its path";
+    for (p, want) in [
+        ("/", "no name of its own"),
+        (".", "no name of its own"),
+        ("", "no name of its own"),
+        ("..", up),
+        ("a/..", up),
+        ("../foo", up),
+        ("a/../b", up),
+        ("a/../../b", up),
+    ] {
+        let Err(Refused(msg)) = Action::new("91", "1").output("o", Path::new(p)).token() else {
+            panic!("{p:?} passed for an output");
+        };
+        assert!(msg.contains(want), "{p:?}: {msg}");
+    }
+}
+
+#[test]
+fn a_genome_dir_with_dots_in_it_still_works() {
+    let root = scratch("genome-dots");
+    fs::create_dir_all(root.join("hop")).unwrap();
+    fs::create_dir_all(root.join("genome/S1")).unwrap();
+    write(&root.join("genome/S1/in.txt"), b"in 1");
+    // `..` after a link is the folder above what the link leads to.
+    std::os::unix::fs::symlink("genome/S1", root.join("into")).unwrap();
+    for (n, g) in ["hop/../genome", "into/.."].into_iter().enumerate() {
+        let g = root.join(g);
+        let out = format!("calls{n}");
+        assert_eq!(run91(&g, &out, &[(&out, b"calls")]), Ok(Sealed::Sealed));
+        assert_eq!(step91(&g, &out).hit(), Ok(Hit::Hit));
+        assert_eq!(
+            fs::read(root.join("genome/S1").join(&out)).unwrap(),
+            b"calls"
+        );
+        // Only GENOME_DIR itself may have them, and it is no output.
+        let more = |p: &Path| step91(&g, &out).output("more", p).token();
+        for (p, want) in [("../x", "\"..\""), ("S1/../x", "\"..\""), ("", "no name")] {
+            let Err(Refused(msg)) = more(&g.join(p)) else {
+                panic!("{p:?} passed for an output");
+            };
+            assert!(msg.contains(want), "{p:?}: {msg}");
+        }
+    }
+}
+
+#[test]
+fn a_seal_never_removes_the_folder_above_its_staging_folder() {
+    let root = scratch("above");
+    let s = root.join("g/S1");
+    let st = s.join("run/.st");
+    fs::create_dir_all(&st).unwrap();
+    let (above, beside, staged) = (root.join("witness"), s.join("witness"), st.join("x"));
+    for p in [&above, &beside, &staged] {
+        write(p, b"witness");
+    }
+    let act = Action::new("91", "1")
+        .output("workspace", &s.join("run/.."))
+        .stage(Some(".st"));
+    // First as a step calls it: a token, then the seal.
+    let _ = act.token().map(|t| act.seal(&t, false));
+    assert!(beside.exists(), "the seal removed the folder above");
+    refused_and_kept("..", &act, "\"..\"", &[&above, &beside, &staged]);
+}
+
+#[test]
+fn an_output_that_holds_staging_another_output_or_an_input_is_refused() {
+    use std::os::unix::fs::symlink;
+    let root = scratch("holds");
+    let g = root.join("g");
+    let s = g.join("S1");
+    fs::create_dir_all(s.join("sub/.st")).unwrap();
+    fs::create_dir_all(g.join(".st/S1")).unwrap();
+    symlink("S1", g.join("link")).unwrap();
+    symlink(s.join("sub"), root.join("far")).unwrap();
+    let (witness, input, staged) = (s.join("witness"), s.join("in.txt"), s.join("sub/.st/x"));
+    for p in [&witness, &input, &staged, &g.join(".st/S1/new")] {
+        write(p, b"witness");
+    }
+    let act = |a: &Path, b: &Path| {
+        Action::new("91", "1")
+            .output("a", a)
+            .output("b", b)
+            .genome_dir(Some(&root.join("far/..")))
+            .stage(Some(".st"))
+    };
+    let kept: &[&Path] = &[&witness, &input, &staged];
+    let first = act(&g.join("S1"), &s.join("sub/x"));
+    let _ = first.token().map(|t| first.seal(&t, false));
+    assert!(
+        witness.exists(),
+        "the seal removed the other output's folder"
+    );
+    let far = root.join("far/x");
+    let up = root.join("far/../sub/x");
+    for (what, act) in [
+        ("inside", act(&g.join("S1"), &s.join("sub/x"))),
+        ("the other order", act(&s.join("sub/x"), &g.join("S1"))),
+        (
+            "a link to the folder",
+            act(&g.join("S1"), &g.join("link/sub/x")),
+        ),
+        ("a link into it", act(&g.join("S1"), &far)),
+        ("a GENOME_DIR with a link and dots", act(&g.join("S1"), &up)),
+        (
+            "the link itself",
+            act(&g.join("link"), &g.join("link/sub/x")),
+        ),
+        ("staging itself", act(&s.join("sub/.st"), &s.join("sub/x"))),
+    ] {
+        refused_and_kept(what, &act, "would remove", kept);
+    }
+    let one = || {
+        Action::new("91", "1")
+            .output("a", &g.join("S1"))
+            .stage(Some(".st"))
+    };
+    let reads = |p: &Path| one().input(Kind::Input, "in", None, Some(p), true);
+    symlink(&input, root.join("in-link")).unwrap();
+    for (what, act) in [
+        ("an input", reads(&input)),
+        ("a linked input", reads(&root.join("in-link"))),
+        ("an absent input", reads(&s.join("none.txt"))),
+        ("a workspace", one().continues(Some(&input))),
+    ] {
+        refused_and_kept(what, &act, "would remove", kept);
+    }
+    // Neighbours whose names start alike, an output below a link, and an
+    // input the run rewrites, go on.
+    let fine = act(&s.join("sub"), &s.join("sub.txt"));
+    assert!(fine.token().is_ok());
+    assert!(act(&far, &s.join("y")).token().is_ok());
+    let rewrites = Action::new("91", "1")
+        .input(Kind::Input, "in", None, Some(&input), false)
+        .output("a", &input);
+    assert!(rewrites.token().is_ok());
+}
+
+#[test]
+fn an_index_output_written_another_way_is_still_the_runs_own() {
+    let (g, st) = sample91("index-spelling");
+    let s = g.join("S1");
+    write(&st.join("c.vcf.gz"), b"calls");
+    write(&st.join("c.vcf.gz.csi"), b"index");
+    std::os::unix::fs::symlink("S1", g.join("linked")).unwrap();
+    // The index comes first, so the calls are published after it.
+    let act = Action::new("91", "1")
+        .input(Kind::Input, "in", None, Some(&s.join("in.txt")), false)
+        .output("index", &g.join("linked/c.vcf.gz.csi"))
+        .output("calls", &s.join("c.vcf.gz"))
+        .stage(Some(".og-stage-91"));
+    assert_eq!(act.seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(fs::read(s.join("c.vcf.gz.csi")).unwrap(), b"index");
+    assert_eq!(act.hit(), Ok(Hit::Hit));
+}
+
+#[test]
+fn a_staged_link_to_what_the_seal_replaces_is_refused() {
+    // The receipt would hold the digest of the bytes before.
+    let (g, st) = sample91("link-to-replaced");
+    let s = g.join("S1");
+    run91(&g, "calls", &[("calls", b"calls 1")]).unwrap();
+    fs::create_dir_all(st.join("set")).unwrap();
+    write(&st.join("calls"), b"calls 2");
+    std::os::unix::fs::symlink(s.join("calls"), st.join("set/link")).unwrap();
+    let act = step91(&g, "calls").output("set", &s.join("set"));
+    let got = act.seal_now(false);
+    assert!(
+        matches!(got, Err(Refused(_))),
+        "{got:?}, then {:?}",
+        act.hit()
+    );
+    assert_eq!(fs::read(s.join("calls")).unwrap(), b"calls 1");
+    assert_eq!(step91(&g, "calls").hit(), Ok(Hit::Hit));
+}
+
+#[test]
+fn out_and_dot_slash_out_are_one_output() {
+    let act = Action::new("91", "1")
+        .output("a", Path::new("no-such-out"))
+        .output("b", Path::new("./no-such-out"));
+    let Err(Refused(msg)) = act.token() else {
+        panic!("one file passed for two outputs");
+    };
+    assert!(msg.contains("two outputs share"), "{msg}");
 }

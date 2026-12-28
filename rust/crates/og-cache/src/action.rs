@@ -8,7 +8,7 @@ use crate::upgrade::Stamps;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The lineage value of an optional input that was declared and absent: a
 /// step that read no panel differs from one that read a panel, and from one
@@ -694,21 +694,7 @@ impl Action {
                 self.step, self.recipe
             ))
         })?;
-        // A receipt names each output by its role and sits beside its file,
-        // so neither may stand for two outputs.
-        for (n, (role, path, _)) in self.outputs.iter().enumerate() {
-            let twice = self.outputs[..n]
-                .iter()
-                .find(|(r, p, _)| r == role || p == path);
-            if let Some((r, p, _)) = twice {
-                return Err(Refused(format!(
-                    "ERROR: step {}: two outputs share a role or a file: {} ({r}) and {} ({role}).",
-                    self.step,
-                    shown(p),
-                    shown(path)
-                )));
-            }
-        }
+        self.outputs_apart()?;
         for i in self.inputs.iter().filter(|i| i.required) {
             if !self.producers.contains_key(&i.role) {
                 return Err(Refused(format!(
@@ -800,7 +786,7 @@ impl Action {
             };
             for (label, side) in sidecar_names(p)
                 .into_iter()
-                .filter(|(_, s)| !self.outputs.iter().any(|(_, o, _)| o == s))
+                .filter(|(_, s)| !self.is_output(s))
             {
                 let (id, receipt, receipt_invalid) = if side.is_file() {
                     let (id, r, invalid) = read(&side, &format!("beside {}", i.role))?;
@@ -1347,6 +1333,8 @@ impl Action {
         let Some(name) = staged else {
             return self.seal_inner(before, adopted, None);
         };
+        // Before anything is cleaned: a staging folder may be in an output.
+        self.outputs_apart()?;
         // A link in place of a staging folder, or of a file in it, names
         // files this run did not write there, and a relative one names
         // another file once it is moved: nothing is published or removed
@@ -1400,13 +1388,91 @@ impl Action {
         remove_any(path)
     }
 
+    /// Whether `p` is an output of the run, however either is written.
+    fn is_output(&self, p: &Path) -> bool {
+        let at = way_here(p, false).end;
+        let mut outputs = self.outputs.iter().map(|(_, o, _)| o);
+        outputs.any(|o| o == p || way_here(o, false).end == at)
+    }
+
+    /// Refuses outputs that publishing would mix up or lose. A receipt names
+    /// an output by its role and sits beside its file, so neither may stand
+    /// for two outputs. Publishing an output removes what was there, so an
+    /// output needs a name of its own and no `..` (that is the folder above),
+    /// except in GENOME_DIR as the person set it. Nothing the run reads,
+    /// writes or stages may be in an output, or be reached through it.
+    fn outputs_apart(&self) -> Result<(), Refused> {
+        let refuse = |why: String| Err(Refused(format!("ERROR: step {}: {why}.", self.step)));
+        let mut at: Vec<(&str, &Path, Way)> = Vec::new();
+        for (role, path, _) in &self.outputs {
+            let genome = self.genome.as_deref();
+            let own = genome.and_then(|g| path.strip_prefix(g).ok());
+            let own = own.unwrap_or(path);
+            let as_given = path.display().to_string();
+            if own.components().any(|c| c == Component::ParentDir) {
+                return refuse(format!(
+                    "the output {role} has \"..\" in its path, which only GENOME_DIR itself may have: {as_given:?}"
+                ));
+            }
+            if own.file_name().is_none() {
+                return refuse(format!(
+                    "the output {role} has no name of its own: {as_given:?}"
+                ));
+            }
+            let w = way_here(path, false);
+            if let Some((r, p, _)) = at.iter().find(|(r, _, o)| r == role || o.end == w.end) {
+                return refuse(format!(
+                    "two outputs share a role or a file: {} ({r}) and {} ({role})",
+                    shown(p),
+                    shown(path)
+                ));
+            }
+            at.push((role, path, w));
+        }
+        let stages = self.stage.iter().flat_map(|name| self.stage_dirs(name));
+        let stages: Vec<(PathBuf, Way)> = stages
+            .map(|d| {
+                let w = way_here(&d, false);
+                (d, w)
+            })
+            .collect();
+        // An input may be an output too (the run rewrites it).
+        let read = self.inputs.iter().filter_map(|i| i.path.as_deref());
+        let read: Vec<(&Path, Way)> = read
+            .chain(self.continues.as_deref())
+            .filter(|p| !self.is_output(p))
+            .map(|p| (p, way_here(p, true)))
+            .collect();
+        for (role, path, own) in &at {
+            let others = at
+                .iter()
+                .filter(|(r, _, _)| r != role)
+                .map(|(_, p, w)| (*p, w));
+            let mut all = others
+                .chain(stages.iter().map(|(p, w)| (p.as_path(), w)))
+                .chain(
+                    read.iter()
+                        .filter(|(_, w)| w.end != own.end)
+                        .map(|(p, w)| (*p, w)),
+                );
+            if let Some((p, _)) = all.find(|(_, w)| w.through.contains(&own.end)) {
+                return refuse(format!(
+                    "the output {} ({role}) holds {}, which publishing it would remove",
+                    shown(path),
+                    shown(p)
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Removes the indexes a tool may open with the output `path`. An
     /// earlier run, or a person, made them of the file that was there, so
     /// they go before it is replaced or withdrawn. An index that is an output
     /// itself has its own rule. A stem form (`S1.dict` of the output `S1.fa`)
     /// stays while another file it may be of (`S1.fasta`) is there.
     fn withdraw_indexes(&self, path: &Path) -> std::io::Result<()> {
-        let declared = |p: &Path| self.outputs.iter().any(|(_, o, _)| o == p);
+        let declared = |p: &Path| self.is_output(p);
         for (label, side) in sidecar_names(path) {
             if declared(&side) {
                 continue;
@@ -1598,7 +1664,7 @@ fn entries(d: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
 
 /// A link in the staging folder `stage` that cannot be published: one in
 /// place of a file or a folder the tool wrote, or one inside such a folder
-/// that names another file, or none, once the folder is moved.
+/// that does not stay in it.
 fn staged_link(stage: &Path) -> std::io::Result<Option<PathBuf>> {
     let mut todo: Vec<(PathBuf, Option<PathBuf>)> = vec![(stage.to_path_buf(), None)];
     while let Some((d, top)) = todo.pop() {
@@ -1606,10 +1672,7 @@ fn staged_link(stage: &Path) -> std::io::Result<Option<PathBuf>> {
             let p = e.path();
             let kind = e.file_type()?;
             if kind.is_symlink() {
-                if top
-                    .as_deref()
-                    .is_none_or(|top| !moves_whole(&p, top, stage))
-                {
+                if top.as_deref().is_none_or(|top| !stays_in(&p, top)) {
                     return Ok(Some(p));
                 }
             } else if kind.is_dir() {
@@ -1621,24 +1684,73 @@ fn staged_link(stage: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// Whether the link `p` in the staged folder `top` names the same file after
-/// the folder is published: a relative link that stays inside the folder, or
-/// an absolute one that does not lead into `stage`.
-fn moves_whole(p: &Path, top: &Path, stage: &Path) -> bool {
-    let whole = || -> std::io::Result<bool> {
+/// Whether the link `p` in the staged folder `top` names something in that
+/// folder by a relative path that never leaves it, so that it names the same
+/// thing once the folder is published. An absolute link never counts: what it
+/// leads to can be in staging, or be replaced by this very publication.
+fn stays_in(p: &Path, top: &Path) -> bool {
+    let stays = || -> std::io::Result<bool> {
         let to = std::fs::read_link(p)?;
-        let at = p.parent().unwrap_or(top).join(&to);
-        let real = match (at.parent(), at.file_name()) {
-            (Some(d), Some(n)) => d.canonicalize()?.join(n),
-            _ => at.canonicalize()?,
-        };
-        Ok(if to.is_absolute() {
-            !real.starts_with(stage.canonicalize()?)
-        } else {
-            real.starts_with(top.canonicalize()?)
-        })
+        std::fs::metadata(p)?;
+        let top = top.canonicalize()?;
+        let w = way(&p.parent().unwrap_or(&top).canonicalize()?, &to, true);
+        Ok(!to.is_absolute()
+            && w.end.starts_with(&top)
+            && w.through.iter().all(|e| e.starts_with(&top)))
     };
-    whole().unwrap_or(false)
+    stays().unwrap_or(false)
+}
+
+/// A path as the file system goes along it.
+struct Way {
+    /// Every entry it passes, links too, each by its real place.
+    through: Vec<PathBuf>,
+    /// Where it ends.
+    end: PathBuf,
+}
+
+/// The way of `path`, from the folder `from` when it is relative. Links are
+/// followed, the last entry only when `whole`. What is not there is taken as
+/// it is written.
+fn way(from: &Path, path: &Path, whole: bool) -> Way {
+    fn add(todo: &mut Vec<std::ffi::OsString>, p: &Path) {
+        todo.extend(p.components().rev().map(|c| c.as_os_str().to_owned()));
+    }
+    let (mut end, mut through, mut todo) = (from.to_path_buf(), Vec::new(), Vec::new());
+    // As many links as Linux follows; a loop ends there.
+    let mut links = 40;
+    add(&mut todo, path);
+    while let Some(name) = todo.pop() {
+        if name == "/" {
+            end = PathBuf::from("/");
+        } else if name == ".." {
+            end.pop();
+        } else if name != "." {
+            let mut e = end.join(&name);
+            let to = std::fs::read_link(&e);
+            if let Ok(to) = &to
+                && links > 0
+                && (whole || !todo.is_empty())
+            {
+                links -= 1;
+                through.push(e);
+                add(&mut todo, to);
+                continue;
+            }
+            // A disk that ignores case has one name for `Out` and `out`.
+            if to.is_err() {
+                e = e.canonicalize().unwrap_or(e);
+            }
+            through.push(e.clone());
+            end = e;
+        }
+    }
+    Way { through, end }
+}
+
+/// The way of `path` from the folder og runs in.
+fn way_here(path: &Path, whole: bool) -> Way {
+    way(&std::env::current_dir().unwrap_or_default(), path, whole)
 }
 
 /// Moves `from` to `to` by a rename on one file system: a file replaces an
