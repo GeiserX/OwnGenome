@@ -1078,7 +1078,7 @@ impl Callability {
             } else {
                 let Some(&counts) = bases.get(r.gene.as_str()) else {
                     return Err(format!(
-                        "{name} has no row for {}: it was written from another assets/callability_genes.tsv; run step 16b again",
+                        "{name} has no row for {}: it was written from another assets/callability_genes.tsv; delete it and run step 16b again, without CALLABILITY_GENES if you set it",
                         r.gene
                     ));
                 };

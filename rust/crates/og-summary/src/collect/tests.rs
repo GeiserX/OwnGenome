@@ -402,7 +402,7 @@ fn callability_errors_name_the_file() {
         ),
         (
             "#chrom\tstart\tend\tregion\t10X\nchr1\t0\t100\tA1\t95\n",
-            "S_callability.bed.gz has no row for B2: it was written from another assets/callability_genes.tsv; run step 16b again",
+            "S_callability.bed.gz has no row for B2: it was written from another assets/callability_genes.tsv; delete it and run step 16b again, without CALLABILITY_GENES if you set it",
         ),
         (
             "#chrom\tstart\tend\tregion\t10X\nchr1\tx\t100\tA1\t95\n",

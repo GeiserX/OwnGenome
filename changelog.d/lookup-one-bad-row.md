@@ -1,2 +1,2 @@
 - `owngenome-lookup.sh` with several queries: a malformed row for one rsID or gene in a table no longer stops the answers for the others.
-- A step 16b exon result that another exon table made: the message in the report now also says to leave out `CALLABILITY_EXONS` when you run the step again. With the same table, the result would not match again ([docs/16b-mosdepth.md](docs/16b-mosdepth.md)).
+- When step 16b used another gene or exon table than the report, the message now also says to run the step again without `CALLABILITY_GENES` or `CALLABILITY_EXONS`. With the same table, the result would not match again ([docs/16b-mosdepth.md](docs/16b-mosdepth.md)).
