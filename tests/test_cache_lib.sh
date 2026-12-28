@@ -66,7 +66,10 @@ mkdir -p "${WORK}/root/scripts/lib" "${WORK}/root/assets"
 cp "${REPO}/scripts/lib/cache.sh" "${WORK}/root/scripts/lib/cache.sh"
 # shellcheck disable=SC2016  # the paths in the table are literal
 printf 'step\trun\tkind\trole\tpath\n99\ttool\tres\treads\t$READS\n99\ttool\tout\tresult\t$OUT\n%s\n%s\n%s\n' \
-  '99	opt	in	reads	$READS' '99	opt	res-opt	panel	${PANEL}.bed' '99	opt	out	result	$OUT' \
+  '99	opt	in	reads	$READS' '99	opt	res-opt	panel	${PANEL}.bed' '99	opt	out	result	$OUT
+99	bam	in	alignment	$READS
+99	bam	res	table	$PANEL
+99	bam	out	result	$OUT' \
   > "${WORK}/root/assets/cache_inputs.tsv"
 export CACHE_LIB="${WORK}/root/scripts/lib/cache.sh"
 # The lock's functions, which say whose a staging folder is. A step has them from
@@ -478,6 +481,96 @@ printf 'asset\tsha256\treleases\npanel.bed\t%s\tv1.0.0\n' "$("$OG" cache digest 
 shipped "an old output with a shipped file of 1.0 is unknown, never verified" 'no 3 no' 'of 1.0'
 shipped "an old output with a shipped file of this release must run" 'no 1 no' 'of today'
 shipped "the same output, sealed by a run, is verified" 'no 3 no verified' 'of 1.0' RUN_IT=1
+
+# A step whose skip may rest on the BAM's mark, where og keeps no memo.
+cat > "${WORK}/99-bam.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=${RECIPE:-1}
+cache_at OUT "${GENOME_DIR}/S1/bam.txt"
+cache_at READS "${GENOME_DIR}/S1/a.bam"
+cache_at PANEL "${GENOME_DIR}/table"
+[ -n "${NO_MARK:-}" ] || CACHE_MARK=alignment
+if [ -n "${VERIFY:-}" ]; then
+  if cache_verified 99 bam 2> /dev/null; then echo verified; else echo no; fi
+  exit 0
+fi
+cache_step 99 bam
+[ -z "${REPLACE_TABLE:-}" ] || echo "$REPLACE_TABLE" > "${GENOME_DIR}/table"
+if cache_hit 2> "${GENOME_DIR}/why"; then
+  echo "SKIP $(basename "$(dirname "$OUT")")"
+  [ -z "${THEN_UNCHANGED:-}" ] || cache_unchanged
+  exit 0
+fi
+echo made > "$OUT"
+cache_seal
+echo RUN
+EOF
+B="${WORK}/bam"
+mkdir -p "$B/S1"
+{ head -c 1500000 /dev/zero; echo middle; head -c 1500000 /dev/zero; } > "$B/S1/a.bam"
+echo table > "$B/table"
+# Counts, on Linux, how often each og call reads the BAM whole. PLANT_AT is the
+# og call, by its number, during which the table is replaced.
+cat > "${WORK}/og-count" <<'EOF'
+#!/usr/bin/env bash
+bytes_read() { n=0; [ ! -r "/proc/$$/io" ] || while read -r k v; do [ "$k" != rchar: ] || n=$v; done < "/proc/$$/io"; }
+bytes_read; before=$n
+rc=0
+"$REAL_OG" "$@" || rc=$?
+bytes_read
+echo "$2 $(((n - before) / 3000000))" >> "$READS_LOG"
+[ -z "${PLANT_AT:-}" ] || [ "$(grep -c . "$READS_LOG")" != "$PLANT_AT" ] || echo planted > "${GENOME_DIR}/table"
+exit "$rc"
+EOF
+chmod +x "${WORK}/og-count"
+NOT_READ='BAM not read again: same size, time, first and last MiB as when this result was made.'
+bam() {  # bam DESC WANT READS [VAR=VALUE]: what the step prints, and how often it reads the BAM whole
+  local got n counted rc=0
+  : > "${WORK}/reads.log"
+  got=$(env GENOME_DIR="$B" OG_CACHE_MEMO=off OG="${WORK}/og-count" REAL_OG="$OG" READS_LOG="${WORK}/reads.log" "${@:4}" bash "${WORK}/99-bam.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || got="${got} $(cat "$B/why")"
+  got=$(paste -sd' ' - <<< "$got")
+  n=$(awk '{ n += $2 } END { print n + 0 }' "${WORK}/reads.log")
+  counted="${n} whole reads"
+  [ -r /proc/self/io ] || { n=$3; counted="reads not counted here"; }
+  # shellcheck disable=SC2053  # WANT is a pattern
+  if [[ "$got" == $2 ]] && [ "$n" -eq "$3" ]; then pass "$1: ${counted}"; else fail "$1: exit ${rc}, ${counted} (want $3): ${got}"; fi
+}
+sleep 2.2
+bam "the first run reads the BAM for its token and its seal" RUN 2
+bam "a skip does not read it, and says so" "${NOT_READ} SKIP S1" 0
+bam "a step that does not ask for the mark reads it" 'SKIP S1' 1 NO_MARK=1
+bam "the caller's environment does not ask for it" 'SKIP S1' 1 NO_MARK=1 CACHE_MARK=alignment
+bam "cache_verified reads it" verified 1 VERIFY=1
+bam "a run with other code reads it for its token and its seal" RUN 2 RECIPE=2
+bam "a table replaced after cache_step stops the step" '*changed while it ran*' 0 RECIPE=2 REPLACE_TABLE=x
+echo table > "$B/table"
+touch -t 202001010000 "$B/S1/a.bam"
+sleep 2.2
+bam "the same bytes with a new time are read, and still skip" 'SKIP S1' 1 RECIPE=2
+bam "a run after a new time records the new mark" RUN 2 RECIPE=3
+bam "a skip rests on it" "${NOT_READ} SKIP S1" 0 RECIPE=3
+bam "cache_unchanged after such a skip stops the step" '*calls cache_unchanged after a skip that did not read alignment*' 0 RECIPE=3 THEN_UNCHANGED=1
+# og's third call is the whole look a run takes after its two quick ones. A table
+# replaced before it is not the one the step may have read since cache_step.
+for at in 2 3; do
+  bam "a table replaced after og's call ${at} stops the step" '*changed while it ran*' 1 RECIPE=4 PLANT_AT="$at"
+  echo table > "$B/table"
+done
+# The limit of the mark: an edit between the ends, with size and time put back.
+printf 'MIDDLE' | dd of="$B/S1/a.bam" bs=1 seek=1500000 conv=notrunc 2> /dev/null
+touch -t 202001010000 "$B/S1/a.bam"
+sleep 2.2
+bam "an edit between the ends is not seen by a skip" "${NOT_READ} SKIP S1" 0 RECIPE=3
+bam "cache_verified sees it" no 1 RECIPE=3 VERIFY=1
+bam "a run reads the file as it is" RUN 2 RECIPE=5
+bam "and what it recorded is verified" verified 1 RECIPE=5 VERIFY=1
 
 # common.sh sources cache.sh; cache.sh parses under the oldest bash scripts must.
 if (GENOME_DIR="${WORK}/moved" . "${REPO}/scripts/lib/common.sh" && type cache_hit > /dev/null); then

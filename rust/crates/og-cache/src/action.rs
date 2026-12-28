@@ -133,6 +133,25 @@ pub struct Action {
     /// sealed with the same key, decides with the inputs whether the
     /// outputs are legacy.
     continues: Option<PathBuf>,
+    /// The input whose recorded mark may answer a skip ([`Action::mark`]).
+    mark: Option<String>,
+}
+
+/// How a run looks at its inputs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Every file whole (or by the memo).
+    Whole,
+    /// For a skip: the alignment `--mark` names may be known by its mark.
+    Quick,
+    /// For a receipt: every file whole, and the mark of each alignment.
+    Seal,
+}
+
+/// A BAM or CRAM by its name: the only files that have a mark.
+fn is_alignment(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bam") || e.eq_ignore_ascii_case("cram"))
 }
 
 /// Where the upgrade snapshot lives: in a sample folder, one file per source
@@ -417,6 +436,9 @@ struct Fact {
     /// What happened to it since the upgrade; None when it is the file of
     /// the upgrade, or was not there then and is not now.
     since: Option<&'static str>,
+    /// It was not read: its mark is the one a receipt of the outputs holds,
+    /// so `id` is the digest of that receipt.
+    quick: bool,
 }
 
 impl Fact {
@@ -460,6 +482,10 @@ struct Resolved {
     /// of each index beside one (`ROLE#LABEL`): there or not.
     presence: Vec<(String, bool)>,
     empty: Vec<String>,
+    /// The inputs known by their mark only, not read.
+    quick: Vec<String>,
+    /// The marks for the receipt ([`Look::Seal`]).
+    marks: BTreeMap<String, String>,
 }
 
 /// Where a lineage entry came from, for the message of a conflict: the
@@ -487,15 +513,67 @@ pub fn shown(p: &Path) -> String {
 /// when it records these bytes: what the output was made from, its lineage,
 /// is kept apart from its id.
 pub fn identify(path: &Path, memo: Option<&Memo>) -> std::io::Result<(String, Option<Receipt>)> {
-    let d = digest(path, memo)?;
+    with_receipt(path, &digest(path, memo)?)
+}
+
+/// The id of the file at `path`, whose digest is `d`, and its receipt.
+fn with_receipt(path: &Path, d: &FileDigest) -> std::io::Result<(String, Option<Receipt>)> {
     let id = format!("sha256:{}", d.sha256);
     match Receipt::read(path)? {
-        Some(r) if r.outputs.get(&r.this) == Some(&d) => Ok((id, Some(r))),
+        Some(r) if r.outputs.get(&r.this) == Some(d) => Ok((id, Some(r))),
         _ => Ok((id, None)),
     }
 }
 
 impl Action {
+    /// Lets a skip know the BAM or CRAM declared as `role` by its mark
+    /// ([`crate::digest::mark`]) where og keeps no memo and so would read it
+    /// whole each time. `og cache token` and [`Action::skip`] say
+    /// when they did; no other call uses it, and no seal takes such a token.
+    pub fn mark(mut self, role: Option<&str>) -> Self {
+        self.mark = role.map(str::to_owned);
+        self
+    }
+
+    /// Whether `role` is a plain input of the run, the only kind with a mark.
+    pub(crate) fn declares_input(&self, role: &str) -> bool {
+        self.inputs
+            .iter()
+            .any(|i| i.role == role && Self::may_have_mark(i))
+    }
+
+    fn may_have_mark(i: &In) -> bool {
+        i.sample_entry.is_some() && !i.required && !i.workspace
+    }
+
+    /// Whether og reads the alignment `p` whole at each check.
+    fn has_mark(&self, i: &In, p: &Path) -> bool {
+        Self::may_have_mark(i) && is_alignment(p) && !self.memo.as_ref().is_some_and(|m| m.keeps(p))
+    }
+
+    /// The digest an alignment had when the outputs were made, when it still
+    /// has the mark it had then. None means that it has to be read. A run
+    /// that reads another step's output, or resumes a workspace, always reads
+    /// it: what vouches for those rests on the bytes.
+    fn known_by_mark(&self, i: &In, p: &Path) -> Option<FileDigest> {
+        if self.mark.as_ref() != Some(&i.role)
+            || !self.has_mark(i, p)
+            || self.continues.is_some()
+            || self.inputs.iter().any(|i| i.required)
+        {
+            return None;
+        }
+        let rec = self
+            .outputs
+            .iter()
+            .find_map(|(_, o, _)| Receipt::read(o).ok().flatten())?;
+        let had = rec.marks.get(&i.qualified)?;
+        let sha256 = rec.inputs.get(&i.qualified)?.as_deref()?;
+        let sha256 = sha256.strip_prefix("sha256:")?.to_owned();
+        let size = had.split(' ').next()?.parse().ok()?;
+        (crate::digest::mark(p).ok()?.as_ref() == Some(had)).then_some(FileDigest { sha256, size })
+    }
+
     /// A run of `step` whose `CACHE_RECIPE` is `recipe`.
     pub fn new(step: &str, recipe: &str) -> Self {
         Action {
@@ -701,7 +779,7 @@ impl Action {
     /// The token is the hash of every fact and of the merged lineage, so a
     /// seal refuses whatever changed in between, and a hit compares the
     /// lineage each output was sealed with.
-    fn resolve(&self) -> Result<Resolved, Refused> {
+    fn resolve(&self, look: Look) -> Result<Resolved, Refused> {
         let number: u64 = self.recipe.parse().map_err(|_| {
             Refused(format!(
                 "ERROR: step {}: CACHE_RECIPE must be a number, not {:?}.",
@@ -728,12 +806,15 @@ impl Action {
         let memo = self.memo.as_ref();
         // A file's bytes and its receipt evidence, read once here: a
         // receipt that records these bytes, none, or one that does not.
-        let read = |p: &Path, what: &str| {
-            let (id, r) = identify(p, memo)
+        let evidence = |p: &Path, what: &str, d: std::io::Result<FileDigest>| {
+            let (id, r) = d
+                .and_then(|d| with_receipt(p, &d))
                 .map_err(|e| Refused(format!("ERROR: cannot read {} ({what}): {e}", shown(p))))?;
             let invalid = r.is_none() && receipt_path(p).exists();
             Ok::<_, Refused>((id, r, invalid))
         };
+        let read = |p: &Path, what: &str| evidence(p, what, digest(p, memo));
+        let mut marks: BTreeMap<String, String> = BTreeMap::new();
         // The declarations: the inputs, and the workspace a run resumes.
         let workspace = self.continues.as_ref().map(|ws| In {
             role: "workspace".to_owned(),
@@ -756,19 +837,37 @@ impl Action {
         // without it.
         let mut missing: Option<Refused> = None;
         for (n, i) in decls.iter().enumerate() {
-            let (id, receipt, receipt_invalid) = match &i.path {
-                Some(p) if p.exists() => {
+            let by_mark = i
+                .path
+                .as_deref()
+                .filter(|_| look == Look::Quick)
+                .and_then(|p| self.known_by_mark(i, p));
+            let quick = by_mark.is_some();
+            let (id, receipt, receipt_invalid) = match (&i.path, by_mark) {
+                (Some(p), Some(d)) => {
+                    let (id, r, invalid) = evidence(p, &i.role, Ok(d))?;
+                    (Some(id), r, invalid)
+                }
+                (Some(p), None) if p.exists() && look == Look::Seal && self.has_mark(i, p) => {
+                    let whole = crate::digest::digest_and_mark(p, memo).map(|(d, mark)| {
+                        marks.extend(mark.map(|m| (i.qualified.clone(), m)));
+                        d
+                    });
+                    let (id, r, invalid) = evidence(p, &i.role, whole)?;
+                    (Some(id), r, invalid)
+                }
+                (Some(p), None) if p.exists() => {
                     let (id, r, invalid) = read(p, &i.role)?;
                     (Some(id), r, invalid)
                 }
-                Some(p) if i.workspace => {
+                (Some(p), None) if i.workspace => {
                     return Err(Refused(format!(
                         "ERROR: step {}: the workspace {} the run resumes does not exist.\n  Run the step again.",
                         self.step,
                         shown(p)
                     )));
                 }
-                Some(p) if !i.optional => {
+                (Some(p), None) if !i.optional => {
                     missing.get_or_insert_with(|| {
                         Refused(format!(
                             "ERROR: {} ({}) does not exist.{}",
@@ -793,6 +892,7 @@ impl Action {
                 at: at.clone(),
                 held: None,
                 since: None,
+                quick,
             });
             let Some(p) = i.path.as_ref().filter(|_| !i.workspace) else {
                 continue;
@@ -820,6 +920,7 @@ impl Action {
                         .map(|(d, e)| (d.clone(), format!("{e}#{label}"))),
                     held: None,
                     since: None,
+                    quick: false,
                 });
             }
         }
@@ -830,7 +931,9 @@ impl Action {
                 continue;
             };
             let input = decls[f.of];
-            if input.workspace {
+            // The snapshot keeps digests of files that were read. A file known
+            // by its mark adds none, and a skip does not ask what it was.
+            if input.workspace || f.quick {
                 continue;
             }
             // A shipped file came with the checkout, which was replaced
@@ -1054,6 +1157,14 @@ impl Action {
                 )
             })
             .chain(lineage.iter().map(|(k, v)| format!("lineage\t{k}\t{v}\n")))
+            // A look that did not read a file has a token of its own, which
+            // no whole look gives: a seal refuses it.
+            .chain(
+                facts
+                    .iter()
+                    .filter(|f| f.quick)
+                    .map(|f| format!("marked\t{}\n", f.role)),
+            )
             .collect();
         lines.sort();
         let token = sha256_hex(lines.concat().as_bytes());
@@ -1083,6 +1194,12 @@ impl Action {
             adopted,
             presence,
             empty,
+            quick: facts
+                .iter()
+                .filter(|f| f.quick)
+                .map(|f| f.role.clone())
+                .collect(),
+            marks,
         })
     }
 
@@ -1180,7 +1297,7 @@ impl Action {
     /// and give it to [`Action::seal`] after, so an input replaced while the
     /// tool ran is never recorded as what the output was made from.
     pub fn token(&self) -> Result<String, Refused> {
-        Ok(self.resolve()?.token)
+        Ok(self.resolve(Look::Whole)?.token)
     }
 
     /// [`Action::token`], and what it saw of each declared file and each
@@ -1188,14 +1305,18 @@ impl Action {
     /// was there. A step builds its arguments from this, so they and the key
     /// come from one look at the disk.
     pub fn token_presence(&self) -> Result<(String, Vec<(String, bool)>), Refused> {
-        let r = self.resolve()?;
+        let r = self.resolve(Look::Whole)?;
         Ok((r.token, r.presence))
     }
 
-    /// The CLI also distinguishes an empty file from a missing one.
+    /// The CLI also distinguishes an empty file from a missing one, and
+    /// names each input the look knew by its mark.
     pub(crate) fn token_listing(&self, presence: bool) -> Result<String, Refused> {
-        let r = self.resolve()?;
+        let r = self.resolve(Look::Quick)?;
         let mut text = format!("{}\n", r.token);
+        for role in &r.quick {
+            text.push_str(&format!("marked {role}\n"));
+        }
         if presence {
             for (role, there) in r.presence {
                 let word = if there { "present" } else { "absent" };
@@ -1225,7 +1346,21 @@ impl Action {
     /// are all verified now misses, so the step runs and its receipt is
     /// verified too.
     pub fn hit_detail(&self) -> Result<(Hit, String, bool), Refused> {
-        let r = self.resolve()?;
+        self.hit_by(self.resolve(Look::Whole)?)
+    }
+
+    /// [`Action::hit_detail`] for a step that only wants to skip, and the
+    /// inputs it knew by their mark ([`Action::mark`]). A hit that names one
+    /// says that the outputs were made from a file with that mark, not that
+    /// its bytes were checked.
+    pub fn skip(&self) -> Result<(Hit, String, bool, Vec<String>), Refused> {
+        let mut r = self.resolve(Look::Quick)?;
+        let quick = std::mem::take(&mut r.quick);
+        let (hit, token, legacy) = self.hit_by(r)?;
+        Ok((hit, token, legacy, quick))
+    }
+
+    fn hit_by(&self, r: Resolved) -> Result<(Hit, String, bool), Refused> {
         if let Some(m) = r.missing {
             return Err(m);
         }
@@ -1509,7 +1644,7 @@ impl Action {
         adopted: bool,
         staged: Option<&str>,
     ) -> Result<Sealed, Refused> {
-        let r = self.resolve()?;
+        let r = self.resolve(Look::Seal)?;
         if let Some(m) = r.missing {
             return Err(m);
         }
@@ -1632,6 +1767,7 @@ impl Action {
                 recipe: r.recipe.clone(),
                 params: self.params.clone(),
                 inputs: r.inputs.clone(),
+                marks: r.marks.clone(),
                 lineage: r.lineage.clone(),
                 outputs: outputs.clone(),
                 key: r.key.clone(),

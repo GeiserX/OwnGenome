@@ -52,11 +52,20 @@
 # container where og keeps no memo. cache_seal and a plain cache_unchanged read
 # every file again, so nothing is recorded or published on the notes alone.
 #
+# On such a disk a finished step would still read its 60 GB BAM to skip. A step
+# whose skip may rest on the BAM's mark (og cache --mark: size, time, first and
+# last MiB, as the seal recorded them) sets CACHE_MARK to the BAM's role
+# before cache_step, and a skip that did not read it says so. A step that has to
+# run reads the BAM whole before its tool starts. cache_verified never uses the
+# mark.
+#
 # The other declarations of the design (settings, another step's output,
 # adoption) come with the first step that uses them.
 
 CACHE_ARGS=()
+CACHE_MARK=
 CACHE_TOKEN=
+_CACHE_MARKED=
 _CACHE_SEEN=
 _CACHE_KEY=
 _CACHE_ASKED=
@@ -197,6 +206,7 @@ cache_step() {
   case $- in *u*) ;; *) _cache_stop "runs without set -u, so a variable read before cache_step would not stop it" ;; esac
   CACHE_ARGS=(--step "$1" --recipe "$CACHE_RECIPE")
   CACHE_TOKEN=
+  _CACHE_MARKED=
   _CACHE_ASKED=
   _CACHE_SEEN=
   _CACHE_OUTS=
@@ -260,13 +270,28 @@ cache_step() {
     fi
   done
 }
-# _cache_look: take the token of the declared run, and what it saw of each
-# declared path (cache_has), in one look.
+# _cache_look [whole]: take the token of the declared run, and what it saw of
+# each declared path (cache_has), in one look. _CACHE_MARKED is the input the
+# look knew by its mark only, or empty; with whole every file is read.
 _cache_look() {
-  local seen
-  seen=$(_cache_noted token --presence) || exit 2
+  local seen mark=${CACHE_MARK:-}
+  [ "${1:-}" != whole ] || mark=
+  seen=$(_cache_noted token --presence ${mark:+--mark "$mark"}) || exit 2
   CACHE_TOKEN=${seen%%$'\n'*}
   _CACHE_SEEN=$'\n'"${seen#"$CACHE_TOKEN"}"$'\n'
+  _CACHE_MARKED=
+  case "$_CACHE_SEEN" in *$'\n'"marked ${mark:-.}"$'\n'*) _CACHE_MARKED=$mark ;; esac
+}
+# _cache_whole: the step has to run, and its token rests on a mark: take the one
+# of the whole files, for the tool and the seal. The step may have read its
+# other inputs since cache_step, so the first token must still hold after it.
+_cache_whole() {
+  local first=$CACHE_TOKEN mark=$_CACHE_MARKED now
+  _cache_look whole
+  now=$(_cache_noted token --mark "$mark") || exit 2
+  _CACHE_KEY=$CACHE_TOKEN
+  [ "${now%%$'\n'*}" = "$first" ] || _CACHE_KEY=
+  _cache_same
 }
 # cache_has ROLE: true when the token saw the declared path of ROLE there
 # (res/ROLE for a resource; ROLE#.bai and the like for an index beside it),
@@ -300,12 +325,13 @@ _cache_og() {
 }
 # _cache_key: og cache hit with the declared run. It sets _CACHE_KEY, the
 # first line og prints, and returns 0 or 1; a refusal stops the step with
-# exit 2.
+# exit 2. It returns 4 for a hit that knew an input by its mark only, which og
+# gives only when the token was taken that way.
 _cache_key() {
   local rc=0 out
-  out=$(_cache_noted hit) || rc=$?
+  out=$(_cache_noted hit ${_CACHE_MARKED:+--mark "$_CACHE_MARKED"}) || rc=$?
   case "$rc" in
-    0|1) ;;
+    0|1|4) ;;
     *) exit 2 ;;
   esac
   _CACHE_KEY=${out%%$'\n'*}
@@ -331,6 +357,16 @@ cache_hit() {
   _CACHE_ASKED=yes
   _cache_key || rc=$?
   _cache_same
+  if [ "$rc" -eq 1 ] && [ -n "$_CACHE_MARKED" ]; then
+    _cache_whole
+    rc=0
+    _cache_key || rc=$?
+    _cache_same
+  fi
+  if [ "$rc" -eq 4 ]; then
+    rc=0
+    echo "BAM not read again: same size, time, first and last MiB as when this result was made."
+  fi
   if [ "$rc" -eq 0 ]; then
     _cache_unstage
     _cache_publish
@@ -343,6 +379,7 @@ cache_hit() {
 # in between.
 cache_unchanged() {
   _cache_started cache_unchanged
+  [ -z "$_CACHE_MARKED" ] || _cache_stop "calls cache_unchanged after a skip that did not read ${_CACHE_MARKED}"
   case "${1:-}" in
     '') _CACHE_KEY=$(_cache_og token) || exit 2 ;;
     noted) _CACHE_KEY=$(_cache_noted token) || exit 2 ;;
@@ -371,6 +408,7 @@ cache_verified() {
   local rc=0
   (
     _CACHE_NOSTAGE=yes
+    CACHE_MARK=
     cache_step "$1" "$2"
     [ -z "${3:-}" ] || "$3"
     cache_hit

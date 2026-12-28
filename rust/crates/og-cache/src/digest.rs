@@ -13,10 +13,14 @@
 //! and in a container, where a stamp proves less. They spare the checks
 //! between a step's first look and its last one; that last look reads every
 //! file again without them.
+//!
+//! The [`mark`] of an alignment is the one thing here that does not read the
+//! whole file. It is no digest: only a skip may rest on it, and only where no
+//! memo is kept (docs/design/cache-keys.md, "Digest").
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -125,6 +129,11 @@ impl Memo {
     /// The memo's folder, where the file system of `path` keeps a real ctime.
     fn dir_for(&self, path: &Path) -> Option<&Path> {
         self.dir.as_deref().filter(|_| ctime_reliable(path))
+    }
+
+    /// Whether the digest of the file at `path` is kept from run to run.
+    pub fn keeps(&self, path: &Path) -> bool {
+        self.dir_for(path).is_some()
     }
 
     fn get(&self, path: &Path, s: &Stamp) -> Option<String> {
@@ -264,6 +273,67 @@ pub fn apple_keeps_ctime(name: &[u8]) -> bool {
 /// file system that keeps a real ctime ([`ctime_reliable`]).
 pub fn stamp(path: &Path) -> io::Result<String> {
     Ok(Stamp::of(&fs::metadata(path)?).full())
+}
+
+/// How much of each end of a file its [`mark`] holds.
+const END: u64 = 1 << 20;
+
+/// The mark of the file at `path`: its size, its modification time and the
+/// SHA-256 of its first and of its last MiB. None when it changed meanwhile.
+/// An edit between the two ends that puts size and time back keeps the mark.
+pub fn mark(path: &Path) -> io::Result<Option<String>> {
+    let s = Stamp::of(&fs::metadata(path)?);
+    let text = ends(path, &s)?;
+    Ok((Stamp::of(&fs::metadata(path)?) == s).then_some(text))
+}
+
+fn ends(path: &Path, s: &Stamp) -> io::Result<String> {
+    let mut f = File::open(path)?;
+    let mut end = |from: u64| -> io::Result<String> {
+        f.seek(SeekFrom::Start(from))?;
+        let mut buf = Vec::new();
+        f.by_ref().take(END).read_to_end(&mut buf)?;
+        Ok(sha256_hex(&buf))
+    };
+    let (head, tail) = (end(0)?, end(s.size.saturating_sub(END))?);
+    Ok(format!(
+        "{} {}.{:09} {head} {tail}",
+        s.size, s.mtime.0, s.mtime.1
+    ))
+}
+
+/// The digest of the whole file, and its mark when that is the mark of the
+/// bytes that were read: the file's times lay [`SETTLE`] before the read,
+/// and nothing changed from the mark to the end of it.
+pub(crate) fn digest_and_mark(
+    path: &Path,
+    memo: Option<&Memo>,
+) -> io::Result<(FileDigest, Option<String>)> {
+    let start = SystemTime::now();
+    let s = Stamp::of(&fs::metadata(path)?);
+    let text = if s.settled_before(start) {
+        Some(ends(path, &s)?)
+    } else {
+        None
+    };
+    let d = digest(path, memo)?;
+    let same = Stamp::of(&fs::metadata(path)?) == s;
+    Ok((d, text.filter(|_| same)))
+}
+
+/// Whether `s` is written as [`mark`] writes one.
+pub(crate) fn is_mark(s: &str) -> bool {
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let c: Vec<&str> = s.split(' ').collect();
+    let [size, time, head, tail] = c[..] else {
+        return false;
+    };
+    number(size)
+        && time
+            .split_once('.')
+            .is_some_and(|(s, n)| number(s.trim_start_matches('-')) && number(n) && n.len() == 9)
+        && is_sha256(head)
+        && is_sha256(tail)
 }
 
 /// Whether the file system holding `path` keeps a real ctime.
