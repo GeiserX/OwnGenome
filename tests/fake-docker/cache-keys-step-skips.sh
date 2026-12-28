@@ -25,6 +25,8 @@
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
 export GENOME_DIR="${CASE_WORK}/genome" THREADS=4
+# Every step below removes its notes: nothing may be left here at the end.
+export TMPDIR="${CASE_WORK}/tmp"; mkdir "$TMPDIR"
 unset OG_CACHE_MEMO
 G=$GENOME_DIR
 seed_reference "$G"
@@ -264,5 +266,8 @@ for f in "${VCF}.tbi" "${VCF}.filteringStats.tsv"; do
   called "side-file-gone" "${f##*/} is gone"
   [ -s "$f" ] || fail "step 29 did not write ${f##*/} again"
 done
+
+left=$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -name "owngenome-notes.*")
+[ -z "$left" ] || fail "a step left its notes behind: ${left}"
 
 echo "03a, 03b, 03d and 29 skip on a receipt, keep an old result with a note, and call again after a change."

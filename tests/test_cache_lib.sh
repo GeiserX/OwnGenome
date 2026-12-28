@@ -106,7 +106,8 @@ set -euo pipefail
 og_bin() { printf '%s' "$OG"; }
 # As common.sh: the step's temporary folders go when it ends.
 input_validation_dirs=()
-trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+[ -n "${NO_TRAP:-}" ] || trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+[ -z "${OWN_TRAP:-}" ] || trap 'echo "own trap"; cache_end' EXIT
 # shellcheck source=/dev/null
 . "$CACHE_LIB"
 # A run on another computer that shares GENOME_DIR.
@@ -387,6 +388,19 @@ expect "the run after it" RUN GENOME_DIR="$G" RECIPE=7
 
 # The run's notes: every run above removed its own, failed ones too.
 if [ -z "$(ls -A "$TMPDIR")" ]; then pass "no run left its notes"; else fail "left in TMPDIR: $(ls -A "$TMPDIR")"; fi
+# A step without an EXIT trap, as most steps are: cache.sh sets one. A step's own
+# trap stays, and calls cache_end.
+for how in NO_TRAP OWN_TRAP; do
+  run=RUN skip=SKIP
+  [ "$how" = NO_TRAP ] || { run+=$'\nown trap'; skip+=$'\nown trap'; }
+  RECIPE=8${#how}
+  expect "a step with ${how}, which runs" "$run" GENOME_DIR="$G" RECIPE="$RECIPE" "$how=yes"
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "a step with ${how} left its notes after a run"
+  expect "a step with ${how}, which skips" "$skip" GENOME_DIR="$G" RECIPE="$RECIPE" "$how=yes"
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "a step with ${how} left its notes after a skip"
+  if GENOME_DIR="$G" RECIPE="$RECIPE" WRITE_NOTHING=yes IMAGE=example/other:1 env "$how=yes" bash "$STEP" > /dev/null 2>&1; then fail "a step with ${how} that writes nothing did not fail"; fi
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "a step with ${how} left its notes after a failure"
+done
 touch -t 202001010000 "${G}/S1/reads.txt"
 sleep 2.2
 got=$(GENOME_DIR="$G" OG_CACHE_MEMO=off RECIPE=9 SHOW_NOTES=yes bash "$STEP")
