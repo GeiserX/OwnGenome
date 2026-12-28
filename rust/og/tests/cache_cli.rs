@@ -393,6 +393,12 @@ fn a_bad_call_exits_2_with_the_usage() {
             "a role of a-z",
         ),
         (
+            &[
+                "token", "--step", "1", "--recipe", "1", "--param", "k=a", "--param", "k=b",
+            ][..],
+            "given twice with two values",
+        ),
+        (
             &["hit", "--step", "1", "--recipe", "1", "--bogus", "x"][..],
             "unknown option",
         ),
@@ -497,6 +503,45 @@ fn the_recipe_verb_counts_number_images_and_og() {
         get(&["recipe", "--recipe", "1", "--image", "a@sha256:1"])
     );
     assert_ne!(one, get(&["recipe", "--recipe", "1", "--og"]));
+}
+
+/// The answer of a verb is its stdout: with no place to write it, the verb
+/// fails. A closed stdout is not among these: Rust opens /dev/null there
+/// before og starts.
+#[test]
+fn a_verb_whose_answer_cannot_be_written_fails() {
+    let d = scratch("stdout");
+    let g = genome(&d.0);
+    let reads = g.join("S1/reads.txt").display().to_string();
+    fs::write(g.join("S1/out.txt"), "result\n").unwrap();
+    assert_eq!(run(&g, &d.0.join("c"), "seal", "a", "1"), 0);
+    let hit = step(&g, "hit", "a", "1");
+    let hit: Vec<&str> = hit.iter().map(String::as_str).collect();
+    let mut token = hit.clone();
+    token[0] = "token";
+    for args in [
+        &["recipe", "--recipe", "1"][..],
+        &["digest", &reads],
+        &["id", &reads],
+        &hit,
+        &token,
+    ] {
+        let call = |out: fs::File| {
+            Command::new(env!("CARGO_BIN_EXE_og"))
+                .arg("cache")
+                .args(args)
+                .env("GENOME_DIR", &g)
+                .env("OG_CACHE_DIR", d.0.join("c"))
+                .stdout(out)
+                .status()
+                .unwrap()
+                .code()
+        };
+        let written = fs::File::create(d.0.join("answer")).unwrap();
+        assert_eq!(call(written), Some(0), "{args:?}");
+        let read_only = fs::File::open(d.0.join("answer")).unwrap();
+        assert_ne!(call(read_only), Some(0), "{args:?}");
+    }
 }
 
 #[test]

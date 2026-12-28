@@ -323,20 +323,11 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     for ext in [".fai", ".gzi"] {
         out.push((ext.to_owned(), p.with_file_name(format!("{name}{ext}"))));
     }
-    // htsjdk's FileExtensions.FASTA, compressed names first.
-    for data in [
-        ".fasta.gz",
-        ".fas.gz",
-        ".fa.gz",
-        ".fna.gz",
-        ".txt.gz",
-        ".fasta",
-        ".fas",
-        ".fa",
-        ".fna",
-        ".txt",
-    ] {
-        if let Some(stem) = name.strip_suffix(data) {
+    for data in FASTA {
+        if let Some(stem) = name
+            .strip_suffix(data)
+            .and_then(|stem| stem.strip_suffix('.'))
+        {
             out.push((
                 "~.dict".to_owned(),
                 p.with_file_name(format!("{stem}.dict")),
@@ -348,8 +339,25 @@ fn sidecar_names(p: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// htsjdk's FileExtensions.FASTA, compressed names first.
+const FASTA: &[&str] = &[
+    "fasta.gz", "fas.gz", "fa.gz", "fna.gz", "txt.gz", "fasta", "fas", "fa", "fna", "txt",
+];
+
+/// The data files an index named by the stem form is of, by the index's
+/// extension. The name alone does not say it: `S1.bai` is of `S1.bam`, never
+/// of `S1.cram`.
+const STEM_INDEXES: &[(&str, &[&str])] = &[
+    ("csi", &["bam", "bcf", "gz", "bgz"]),
+    ("bai", &["bam"]),
+    ("tbi", &["gz", "bgz"]),
+    ("crai", &["cram"]),
+    ("dict", FASTA),
+];
+
 const EXTERNAL: &str = "outside the genome and downloads folders has no upgrade record";
 const NO_ASSETS: &str = "has no complete record of the shipped assets at upgrade";
+const NO_RECORD: &str = "has no record of what it was when OwnGenome was upgraded";
 
 /// What happened since the upgrade to an index beside a tracked input, or
 /// None when it is the one of the upgrade (or there was none): `held` its
@@ -610,8 +618,7 @@ impl Action {
     }
 
     pub fn output(mut self, role: &str, path: &Path) -> Self {
-        self.outputs
-            .push((role.to_owned(), path.to_path_buf(), false));
+        self.outputs.push((role.to_owned(), named(path), false));
         self
     }
 
@@ -619,8 +626,7 @@ impl Action {
     /// withdraws the earlier one, and a hit needs it there exactly when the
     /// seal recorded it.
     pub fn output_opt(mut self, role: &str, path: &Path) -> Self {
-        self.outputs
-            .push((role.to_owned(), path.to_path_buf(), true));
+        self.outputs.push((role.to_owned(), named(path), true));
         self
     }
 
@@ -688,6 +694,21 @@ impl Action {
                 self.step, self.recipe
             ))
         })?;
+        // A receipt names each output by its role and sits beside its file,
+        // so neither may stand for two outputs.
+        for (n, (role, path, _)) in self.outputs.iter().enumerate() {
+            let twice = self.outputs[..n]
+                .iter()
+                .find(|(r, p, _)| r == role || p == path);
+            if let Some((r, p, _)) = twice {
+                return Err(Refused(format!(
+                    "ERROR: step {}: two outputs share a role or a file: {} ({r}) and {} ({role}).",
+                    self.step,
+                    shown(p),
+                    shown(path)
+                )));
+            }
+        }
         for i in self.inputs.iter().filter(|i| i.required) {
             if !self.producers.contains_key(&i.role) {
                 return Err(Refused(format!(
@@ -866,7 +887,12 @@ impl Action {
                 m.insert(entry.clone(), h.clone());
             }
             let had = stamps.as_ref().is_some_and(|st| st.had(path));
-            f.since = side_since_upgrade(held.as_deref(), f.id.as_deref(), had);
+            let unlisted = stamps.as_ref().is_some_and(|st| st.unlisted(path));
+            f.since = if f.id.is_none() && held.is_none() && unlisted {
+                Some(NO_RECORD)
+            } else {
+                side_since_upgrade(held.as_deref(), f.id.as_deref(), had)
+            };
             f.held = held;
         }
         let changed_since_upgrade = self.migration(&facts, false).map(|(g, why)| {
@@ -1091,7 +1117,7 @@ impl Action {
             } else if let Some(why) = g.since {
                 why
             } else if g.at.is_some() && g.id.is_some() && g.held.is_none() {
-                "has no record of what it was when OwnGenome was upgraded"
+                NO_RECORD
             } else {
                 return None;
             };
@@ -1318,13 +1344,37 @@ impl Action {
     /// reads is the file of the upgrade.
     pub fn seal(&self, before: &str, adopted: bool) -> Result<Sealed, Refused> {
         let staged = self.stage.as_deref().filter(|_| !adopted);
-        let result = self.seal_inner(before, adopted, staged);
-        if let Some(name) = staged {
-            // The staging folders never outlive the seal: what the run
-            // wrote there is published, or dropped with the run.
-            for d in self.stage_dirs(name) {
-                let _ = std::fs::remove_dir_all(d);
-            }
+        let Some(name) = staged else {
+            return self.seal_inner(before, adopted, None);
+        };
+        // A link in place of a staging folder, or of a file in it, names
+        // files this run did not write there, and a relative one names
+        // another file once it is moved: nothing is published or removed
+        // through it, and the earlier outputs stay as they are.
+        let dirs = self.stage_dirs(name);
+        let linked = |p: &Path| {
+            Refused(format!(
+                "ERROR: step {}: {} is a symbolic link, so nothing shows that this run wrote what it names. Nothing was recorded.\n  Run the step again.",
+                self.step,
+                shown(p)
+            ))
+        };
+        if let Some(d) = dirs.iter().find(|d| d.is_symlink()) {
+            return Err(linked(d));
+        }
+        let link = dirs.iter().find_map(|d| match staged_link(d) {
+            Ok(None) => None,
+            Ok(Some(p)) => Some(linked(&p)),
+            Err(e) => Some(Refused(format!("ERROR: cannot read {}: {e}", shown(d)))),
+        });
+        let result = match link {
+            Some(refused) => Err(refused),
+            None => self.seal_inner(before, adopted, staged),
+        };
+        // The staging folders never outlive the seal: what the run wrote
+        // there is published, or dropped with the run.
+        for d in dirs {
+            let _ = std::fs::remove_dir_all(d);
         }
         result
     }
@@ -1348,6 +1398,33 @@ impl Action {
     fn withdraw(path: &Path) -> std::io::Result<()> {
         remove_any(&receipt_path(path))?;
         remove_any(path)
+    }
+
+    /// Removes the indexes a tool may open with the output `path`. An
+    /// earlier run, or a person, made them of the file that was there, so
+    /// they go before it is replaced or withdrawn. An index that is an output
+    /// itself has its own rule. A stem form (`S1.dict` of the output `S1.fa`)
+    /// stays while another file it may be of (`S1.fasta`) is there.
+    fn withdraw_indexes(&self, path: &Path) -> std::io::Result<()> {
+        let declared = |p: &Path| self.outputs.iter().any(|(_, o, _)| o == p);
+        for (label, side) in sidecar_names(path) {
+            if declared(&side) {
+                continue;
+            }
+            if let Some(ext) = label.strip_prefix("~.") {
+                let of: Vec<PathBuf> = STEM_INDEXES
+                    .iter()
+                    .filter(|(e, _)| *e == ext)
+                    .flat_map(|(_, exts)| exts.iter().map(|e| side.with_extension(e)))
+                    .collect();
+                let another = |p: &PathBuf| p != path && !declared(p) && p.exists();
+                if !of.iter().any(|p| p == path) || of.iter().any(another) {
+                    continue;
+                }
+            }
+            Self::withdraw(&side)?;
+        }
+        Ok(())
     }
 
     fn seal_inner(
@@ -1406,7 +1483,9 @@ impl Action {
         {
             if staged.is_some() {
                 for (_, p, _) in &self.outputs {
-                    Self::withdraw(p).map_err(|e| io("remove", p, e))?;
+                    self.withdraw_indexes(p)
+                        .and_then(|()| Self::withdraw(p))
+                        .map_err(|e| io("remove", p, e))?;
                 }
             }
             return Err(Refused(format!(
@@ -1438,11 +1517,14 @@ impl Action {
             outputs.insert(role.clone(), d);
         }
         // Publish: each output the run wrote replaces the earlier one, and
-        // one it did not write is withdrawn, each with its receipt.
+        // one it did not write is withdrawn, each with its receipt and the
+        // indexes of the earlier one.
         if let Some(name) = staged {
             for (role, path, _) in &self.outputs {
                 remove_any(&receipt_path(path))
                     .map_err(|e| io("remove", &receipt_path(path), e))?;
+                self.withdraw_indexes(path)
+                    .map_err(|e| io("remove the indexes of", path, e))?;
                 if outputs.contains_key(role) {
                     publish(&source(path), path).map_err(|e| io("publish", path, e))?;
                 } else {
@@ -1452,11 +1534,8 @@ impl Action {
             // What else the tool wrote beside its outputs (an index it
             // makes itself) goes to the same folder.
             for d in self.stage_dirs(name) {
-                let Ok(rd) = std::fs::read_dir(&d) else {
-                    continue;
-                };
                 let to = d.parent().unwrap_or(Path::new("."));
-                for e in rd.flatten() {
+                for e in entries(&d).map_err(|e| io("read", &d, e))? {
                     let dest = to.join(e.file_name());
                     publish(&e.path(), &dest).map_err(|e| io("publish", &dest, e))?;
                 }
@@ -1502,11 +1581,73 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Moves `from` to `to` by a rename on one file system: a file replaces the
-/// earlier one at once; a folder replaces it after the earlier one is gone.
+/// A path without a slash or `/.` at its end, which would make a link stand
+/// for the folder it names.
+fn named(p: &Path) -> PathBuf {
+    p.components().as_path().to_path_buf()
+}
+
+/// What is in the folder `d`; nothing when there is no such folder.
+fn entries(d: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(d) {
+        Ok(rd) => rd.collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// A link in the staging folder `stage` that cannot be published: one in
+/// place of a file or a folder the tool wrote, or one inside such a folder
+/// that names another file, or none, once the folder is moved.
+fn staged_link(stage: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut todo: Vec<(PathBuf, Option<PathBuf>)> = vec![(stage.to_path_buf(), None)];
+    while let Some((d, top)) = todo.pop() {
+        for e in entries(&d)? {
+            let p = e.path();
+            let kind = e.file_type()?;
+            if kind.is_symlink() {
+                if top
+                    .as_deref()
+                    .is_none_or(|top| !moves_whole(&p, top, stage))
+                {
+                    return Ok(Some(p));
+                }
+            } else if kind.is_dir() {
+                let top = top.clone().unwrap_or_else(|| p.clone());
+                todo.push((p, Some(top)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the link `p` in the staged folder `top` names the same file after
+/// the folder is published: a relative link that stays inside the folder, or
+/// an absolute one that does not lead into `stage`.
+fn moves_whole(p: &Path, top: &Path, stage: &Path) -> bool {
+    let whole = || -> std::io::Result<bool> {
+        let to = std::fs::read_link(p)?;
+        let at = p.parent().unwrap_or(top).join(&to);
+        let real = match (at.parent(), at.file_name()) {
+            (Some(d), Some(n)) => d.canonicalize()?.join(n),
+            _ => at.canonicalize()?,
+        };
+        Ok(if to.is_absolute() {
+            !real.starts_with(stage.canonicalize()?)
+        } else {
+            real.starts_with(top.canonicalize()?)
+        })
+    };
+    whole().unwrap_or(false)
+}
+
+/// Moves `from` to `to` by a rename on one file system: a file replaces an
+/// earlier file at once; a folder, or what replaces one, after the earlier
+/// one is gone.
 fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(to).is_ok_and(|m| m.is_dir()) {
-        std::fs::remove_dir_all(to)?;
+    let folder = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if folder(from) || folder(to) {
+        remove_any(to)?;
     }
     std::fs::rename(from, to)
 }

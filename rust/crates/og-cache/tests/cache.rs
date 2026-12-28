@@ -24,14 +24,54 @@ fn r36(n: u64) -> String {
     og_cache::receipt::recipe_hash(n, &[], None)
 }
 
-fn scratch(name: &str) -> PathBuf {
+/// A test's own folder, removed when the test ends.
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Dir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Dir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+fn scratch(name: &str) -> Dir {
     let d = std::env::temp_dir().join(format!("og-cache-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d
+    Dir(d)
 }
 
+/// root reads and writes through a mode that refuses others.
+fn is_root() -> bool {
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .is_ok_and(|o| o.stdout.trim_ascii() == b"0")
+}
+
+fn chmod(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A file's times move with the kernel's clock tick (up to 10 ms on Linux), so
+/// a file is written again only after one has passed.
 fn write(p: &Path, body: &[u8]) {
+    if p.exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     fs::write(p, body).unwrap();
 }
 
@@ -136,11 +176,10 @@ fn a_same_size_same_mtime_edit_misses_even_with_a_settled_memo() {
     // ctime is now: wait until it has settled, so the memo keeps an entry.
     std::thread::sleep(Duration::from_millis(2200));
     let before = digest(&bam, Some(&memo)).unwrap();
-    assert_eq!(
-        fs::read_dir(d.join("memo")).unwrap().count(),
-        1,
-        "settled: memoised"
-    );
+    // A disk with no real ctime (overlayfs, NFS) keeps no memo at all.
+    let kept = fs::read_dir(d.join("memo")).map_or(0, Iterator::count);
+    let want = usize::from(og_cache::digest::ctime_reliable(&bam));
+    assert_eq!(kept, want, "settled: memoised where the disk allows it");
     let a = step29(&d, Some(memo.clone()));
     a.seal_now(false).unwrap();
     assert_eq!(a.hit(), Ok(Hit::Hit));
@@ -259,7 +298,8 @@ fn a_hit_writes_nothing_into_the_genome_folder() {
         v
     };
     let before = list(&d);
-    let memo = Memo::at(scratch("readonly-memo"));
+    let elsewhere = scratch("readonly-memo");
+    let memo = Memo::at(&*elsewhere);
     assert_eq!(step29(&d, Some(memo)).hit(), Ok(Hit::Hit));
     assert_eq!(list(&d), before);
 }
@@ -794,7 +834,7 @@ fn step04(g: &Path) -> Action {
         .output("calls", &g.join("S1/S1.vcf.gz"))
 }
 
-fn upgraded_sample(name: &str) -> PathBuf {
+fn upgraded_sample(name: &str) -> Dir {
     let g = scratch(name);
     fs::create_dir_all(g.join("S1")).unwrap();
     write(&g.join("S1/a.bam"), b"bam A");
@@ -846,7 +886,7 @@ fn two_runs_that_start_together_both_keep_their_snapshot_entries() {
         let runs: Vec<_> = roles
             .iter()
             .map(|r| {
-                let (g, r, start) = (g.clone(), r.clone(), Arc::clone(&start));
+                let (g, r, start) = (g.to_path_buf(), r.clone(), Arc::clone(&start));
                 std::thread::spawn(move || {
                     start.wait();
                     Action::new("x", "1")
@@ -1278,13 +1318,16 @@ fn an_index_a_run_writes_beside_its_input_is_its_output() {
 
 #[test]
 fn a_writable_sample_whose_snapshot_folder_cannot_be_written_adopts_nothing() {
-    use std::os::unix::fs::PermissionsExt;
+    if is_root() {
+        eprintln!("skip: root ignores a read-only mode");
+        return;
+    }
     let g = upgraded_sample("snapshot-unwritable");
     let snap = g.join("S1").join(og_cache::action::SNAPSHOT);
     fs::create_dir_all(&snap).unwrap();
-    fs::set_permissions(&snap, fs::Permissions::from_mode(0o555)).unwrap();
+    chmod(&snap, 0o555);
     let adopted = step04(&g).seal_now(true);
-    fs::set_permissions(&snap, fs::Permissions::from_mode(0o755)).unwrap();
+    chmod(&snap, 0o755);
     let Err(Refused(msg)) = adopted else {
         panic!(
             "a sample that can be written but whose snapshot cannot must not adopt: {adopted:?}"
@@ -2412,7 +2455,7 @@ fn custom_resources_block_legacy_but_allow_fresh_seals() {
                 &og_cache::receipt::recipe_hash(1, &[], None),
             )
     };
-    for resource in [&dir, &table] {
+    for resource in [&*dir, &*table] {
         let action = make(resource);
         assert!(matches!(action.seal_now(true), Ok(Sealed::NotAdopted(_))));
         assert!(
@@ -2657,4 +2700,322 @@ fn verify_refuses_a_record_that_lost_any_of_its_files() {
         panic!("a changed file passed");
     };
     assert!(msg.contains("changed while"), "{msg}");
+}
+
+/// Step 91 in small: one input, calls, and a staging folder.
+fn step91(g: &Path, out: &str) -> Action {
+    Action::new("91", "1")
+        .genome_dir(Some(g))
+        .input(Kind::Input, "in", None, Some(&g.join("S1/in.txt")), false)
+        .output("calls", &g.join("S1").join(out))
+        .stage(Some(".og-stage-91"))
+}
+
+/// A genome folder for [`step91`], with its staging folder.
+fn sample91(name: &str) -> (Dir, PathBuf) {
+    let g = scratch(name);
+    let st = g.join("S1/.og-stage-91");
+    fs::create_dir_all(&st).unwrap();
+    write(&g.join("S1/in.txt"), b"in 1");
+    (g, st)
+}
+
+/// The seal of a run on a new input that wrote `files` into staging.
+fn run91(g: &Path, out: &str, files: &[(&str, &[u8])]) -> Result<Sealed, Refused> {
+    write(&g.join("S1/in.txt"), format!("for {files:?}").as_bytes());
+    let st = g.join("S1/.og-stage-91");
+    fs::create_dir_all(&st).unwrap();
+    for (name, body) in files {
+        write(&st.join(name), body);
+    }
+    step91(g, out).seal_now(false)
+}
+
+#[test]
+fn an_index_of_the_earlier_output_never_stays_beside_the_new_one() {
+    let (g, _) = sample91("old-index");
+    let s = g.join("S1");
+    let calls = "c.vcf.gz";
+    run91(
+        &g,
+        calls,
+        &[(calls, b"calls 1"), ("c.vcf.gz.csi", b"index 1")],
+    )
+    .unwrap();
+    assert_eq!(fs::read(s.join("c.vcf.gz.csi")).unwrap(), b"index 1");
+    // An index another tool made since, with a receipt, under each name.
+    write(&s.join("c.vcf.gz.tbi"), b"index 1");
+    write(&s.join("c.vcf.gz.tbi.ogkey"), b"receipt");
+    write(&s.join("c.vcf.csi"), b"index 1");
+    // The next run writes only the calls.
+    run91(&g, calls, &[(calls, b"calls 2")]).unwrap();
+    assert_eq!(fs::read(s.join(calls)).unwrap(), b"calls 2");
+    let old = [
+        "c.vcf.gz.csi",
+        "c.vcf.gz.tbi",
+        "c.vcf.gz.tbi.ogkey",
+        "c.vcf.csi",
+    ];
+    for f in old {
+        assert!(!s.join(f).exists(), "{f} is of the calls before");
+    }
+    assert_eq!(step91(&g, calls).hit(), Ok(Hit::Hit));
+    // A run that writes one keeps its own.
+    run91(
+        &g,
+        calls,
+        &[(calls, b"calls 3"), ("c.vcf.gz.csi", b"index 3")],
+    )
+    .unwrap();
+    assert_eq!(fs::read(s.join("c.vcf.gz.csi")).unwrap(), b"index 3");
+    // A run that wrote no calls withdraws them with their index.
+    assert!(run91(&g, calls, &[]).is_err());
+    assert!(!s.join(calls).exists() && !s.join("c.vcf.gz.csi").exists());
+}
+
+#[test]
+fn a_seal_leaves_an_index_that_is_of_another_file() {
+    let (g, _) = sample91("shared-index");
+    let s = g.join("S1");
+    // `.bai` is of the BAM, never of the CRAM; one dictionary serves both
+    // FASTA files while the other one is there.
+    for (out, index, other) in [
+        ("a.cram", "a.bai", "a.bam"),
+        ("r.fa", "r.dict", "r.fasta"),
+        ("c.bam", "c.csi", "c.bcf"),
+    ] {
+        write(&s.join(index), b"index");
+        write(&s.join(other), b"data");
+        run91(&g, out, &[(out, b"new")]).unwrap();
+        assert!(s.join(index).exists(), "{index} is of {other}");
+    }
+    // With no other file, the dictionary is of the output.
+    fs::remove_file(s.join("r.fasta")).unwrap();
+    run91(&g, "r.fa", &[("r.fa", b"newer")]).unwrap();
+    assert!(!s.join("r.dict").exists());
+    // An index that is an output of its own follows its own rule.
+    write(&s.join("d.bam"), b"old");
+    let act = || step91(&g, "d.bam").output_opt("index", &s.join("d.bam.bai"));
+    let t = act().token().unwrap();
+    let st = s.join(".og-stage-91");
+    fs::create_dir_all(&st).unwrap();
+    write(&st.join("d.bam"), b"new");
+    write(&st.join("d.bam.bai"), b"index of new");
+    assert_eq!(act().seal(&t, false), Ok(Sealed::Sealed));
+    assert_eq!(act().hit(), Ok(Hit::Hit));
+}
+
+#[test]
+fn a_link_in_the_staging_folder_is_refused_and_the_earlier_output_stays() {
+    use std::os::unix::fs::symlink;
+    let (g, st) = sample91("staged-symlink");
+    let s = g.join("S1");
+    run91(&g, "result", &[("result", b"earlier")]).unwrap();
+    // Readable in staging as ../source, and broken once it is moved.
+    write(&s.join("source"), b"source");
+    let refused = |name: &str, to: &Path| {
+        fs::create_dir_all(&st).unwrap();
+        if name != "result" {
+            write(&st.join("result"), b"new");
+        }
+        symlink(to, st.join(name)).unwrap();
+        let got = step91(&g, "result").seal_now(false);
+        let Err(Refused(msg)) = got else {
+            panic!("{name} -> {}: {got:?}", to.display());
+        };
+        assert!(msg.contains("symbolic link"), "{msg}");
+        assert_eq!(fs::read(s.join("result")).unwrap(), b"earlier");
+        assert!(receipt_path(&s.join("result")).exists());
+        assert!(!st.exists(), "the staging folder is gone");
+    };
+    refused("result", Path::new("../source"));
+    refused("result", &s.join("source"));
+    // One beside the output would be published just as broken.
+    refused("result.csi", Path::new("../source"));
+    // A link in place of the staging folder: nothing behind it is touched.
+    let behind = g.join("behind");
+    fs::create_dir_all(&behind).unwrap();
+    write(&behind.join("result"), b"not this run's");
+    symlink(&behind, &st).unwrap();
+    assert!(step91(&g, "result").seal_now(false).is_err());
+    assert_eq!(fs::read(behind.join("result")).unwrap(), b"not this run's");
+    assert_eq!(fs::read(s.join("result")).unwrap(), b"earlier");
+}
+
+#[test]
+fn a_link_inside_a_staged_folder_is_published_only_when_it_still_leads_there() {
+    use std::os::unix::fs::symlink;
+    let (g, st) = sample91("staged-folder-link");
+    let s = g.join("S1");
+    write(&s.join("source"), b"source");
+    let seal = |to: &Path| {
+        fs::create_dir_all(st.join("set/sub")).unwrap();
+        write(&st.join("set/data"), b"data");
+        symlink(to, st.join("set/sub/link")).unwrap();
+        step91(&g, "set").seal_now(false)
+    };
+    // Out of the folder, and by the staging folder's own name.
+    for to in [Path::new("../../../source"), &st.join("set/data")] {
+        assert!(matches!(seal(to), Err(Refused(_))), "{}", to.display());
+        assert!(!s.join("set").exists());
+    }
+    for (to, body) in [
+        (Path::new("../data"), &b"data"[..]),
+        (&s.join("source"), b"source"),
+    ] {
+        assert_eq!(seal(to), Ok(Sealed::Sealed), "{}", to.display());
+        assert_eq!(fs::read(s.join("set/sub/link")).unwrap(), body);
+        assert_eq!(step91(&g, "set").hit(), Ok(Hit::Hit));
+    }
+}
+
+#[test]
+fn a_staging_folder_that_cannot_be_listed_is_not_taken_for_an_empty_one() {
+    if is_root() {
+        eprintln!("skip: root ignores a mode without read");
+        return;
+    }
+    let (g, st) = sample91("staged-unlisted");
+    write(&st.join("c.vcf.gz"), b"calls");
+    write(&st.join("c.vcf.gz.csi"), b"index");
+    chmod(&st, 0o311);
+    let got = step91(&g, "c.vcf.gz").seal_now(false);
+    chmod(&st, 0o755);
+    let Err(Refused(msg)) = got else {
+        panic!("the index would be lost without a word: {got:?}");
+    };
+    assert!(msg.contains("cannot read"), "{msg}");
+}
+
+#[test]
+fn a_folder_with_a_slash_at_its_end_is_the_same_output() {
+    use std::os::unix::fs::symlink;
+    assert_eq!(receipt_path(Path::new("a/set/")), Path::new("a/set.ogkey"));
+    assert_eq!(receipt_path(Path::new("a/set/.")), Path::new("a/set.ogkey"));
+    assert_eq!(receipt_path(Path::new("a/set")), Path::new("a/set.ogkey"));
+    let g = scratch("slash");
+    let old = g.join("S1/set");
+    fs::create_dir_all(&old).unwrap();
+    write(&g.join("S1/in.txt"), b"in");
+    write(&old.join("data"), b"data");
+    assert_eq!(step91(&g, "set/").seal_now(true), Ok(Sealed::Sealed));
+    for out in ["set/", "set"] {
+        assert_eq!(step91(&g, out).hit(), Ok(Hit::Hit), "{out}");
+    }
+    // The output became a link to a folder elsewhere: the next run replaces
+    // the link, and what it leads to stays.
+    let elsewhere = g.join("elsewhere");
+    fs::rename(&old, &elsewhere).unwrap();
+    symlink(&elsewhere, &old).unwrap();
+    let st = g.join("S1/.og-stage-91");
+    fs::create_dir_all(st.join("set")).unwrap();
+    write(&st.join("set/data"), b"new");
+    assert_eq!(step91(&g, "set/").seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(fs::read(old.join("data")).unwrap(), b"new");
+    assert_eq!(fs::read(elsewhere.join("data")).unwrap(), b"data");
+}
+
+#[test]
+fn two_outputs_with_one_role_or_one_file_are_refused_before_anything_is_published() {
+    let (g, st) = sample91("twice");
+    let s = g.join("S1");
+    write(&s.join("a"), b"earlier");
+    write(&st.join("a"), b"a");
+    write(&st.join("b"), b"b");
+    for act in [
+        step91(&g, "a").output("calls", &s.join("b")),
+        step91(&g, "a").output_opt("calls", &s.join("b")),
+        step91(&g, "a").output("other", &s.join("a")),
+        step91(&g, "a").output("other", &s.join("a/")),
+    ] {
+        for r in [act.token().map(|_| ()), act.hit().map(|_| ())] {
+            let Err(Refused(msg)) = r else {
+                panic!("two outputs passed for one")
+            };
+            assert!(msg.contains("two outputs share"), "{msg}");
+        }
+        assert!(act.seal("any", false).is_err());
+        assert_eq!(fs::read(s.join("a")).unwrap(), b"earlier");
+    }
+}
+
+/// Step 04 with an optional panel at `pon`.
+fn step04_pon(g: &Path, pon: &Path) -> Action {
+    step04(g).input(Kind::Resource, "pon", None, Some(pon), true)
+}
+
+#[test]
+fn a_file_in_a_folder_the_stamps_could_not_read_is_never_one_that_was_not_there() {
+    if is_root() {
+        eprintln!("skip: root reads every folder");
+        return;
+    }
+    // Not searchable, not listable, neither: the folder of the file, one
+    // above it, and the downloads folder itself.
+    for (n, mode, at, folder) in [
+        (0, 0o600, "panels/pon.vcf.gz", "panels"),
+        (1, 0o300, "panels/pon.vcf.gz", "panels"),
+        (2, 0o000, "panels/pon.vcf.gz", "panels"),
+        (3, 0o000, "panels/deep/pon.vcf.gz", "panels"),
+        (4, 0o000, "../unread-dl-4/pon.vcf.gz", "../unread-dl-4"),
+        (5, 0o000, "../unread-dl-5/x/pon.vcf.gz", "../unread-dl-5"),
+    ] {
+        let root = scratch(&format!("unread-{n}"));
+        let g = root.join("g");
+        fs::create_dir_all(g.join("S1")).unwrap();
+        write(&g.join("S1/a.bam"), b"bam A");
+        write(&g.join("S1/S1.vcf.gz"), b"calls with the panel");
+        let (pon, folder) = match at.strip_prefix("../") {
+            Some(rest) => (root.join(rest), root.join(&folder[3..])),
+            None => (g.join(at), g.join(folder)),
+        };
+        fs::create_dir_all(pon.parent().unwrap()).unwrap();
+        write(&pon, b"panel");
+        let downloads = root.join(format!("unread-dl-{n}"));
+        let act = || step04_pon(&g, &pon).downloads_dir(Some(&downloads));
+        chmod(&folder, mode);
+        // Any first call takes the stamps; another step's keeps running.
+        let first = Action::new("00", "1")
+            .genome_dir(Some(&g))
+            .downloads_dir(Some(&downloads))
+            .input(Kind::Input, "bam", None, Some(&g.join("S1/a.bam")), false)
+            .output("o", &g.join("o.txt"))
+            .hit();
+        chmod(&folder, 0o755);
+        assert!(matches!(first, Ok(Hit::Miss(_))), "{n}: {first:?}");
+        // The panel is gone now: the calls were made with it.
+        fs::remove_file(&pon).unwrap();
+        let got = act().seal_now(true);
+        let Ok(Sealed::NotAdopted(why)) = got else {
+            panic!("{n}: calls made with a panel adopted as made without: {got:?}");
+        };
+        assert!(why.contains("has no record"), "{n}: {why}");
+        // A run without that panel does not rest on the folder.
+        let got = step04(&g).downloads_dir(Some(&downloads)).seal_now(true);
+        assert_eq!(got, Ok(Sealed::Sealed), "{n}");
+    }
+}
+
+#[test]
+fn a_file_seen_only_through_a_second_link_is_never_one_that_was_not_there() {
+    use std::os::unix::fs::symlink;
+    let g = upgraded_sample("alias");
+    fs::create_dir_all(g.join("one")).unwrap();
+    write(&g.join("one/pon.vcf.gz"), b"panel");
+    symlink("one", g.join("two")).unwrap();
+    first_call(&g);
+    fs::remove_file(g.join("one/pon.vcf.gz")).unwrap();
+    // The walk lists the folder by one of the two paths, whichever it meets
+    // first: the panel is gone by both.
+    for dir in ["one", "two"] {
+        let got = step04_pon(&g, &g.join(dir).join("pon.vcf.gz")).seal_now(true);
+        assert!(matches!(got, Ok(Sealed::NotAdopted(_))), "{dir}: {got:?}");
+    }
+    // A link that leads nowhere, or to itself, stops no step.
+    let g = upgraded_sample("loop-link");
+    symlink("gone", g.join("dangling")).unwrap();
+    symlink("itself", g.join("itself")).unwrap();
+    symlink("..", g.join("S1/up")).unwrap();
+    first_call(&g);
+    assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
 }
