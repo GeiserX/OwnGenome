@@ -1491,7 +1491,7 @@ mod tests {
             "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
              chr1\t100\t.\tC\tT\t50\tPASS\tCSQ=T|GENEA|rs1|0.2\n",
         );
-        dir.put("vep.vcf.tbi", "");
+        dir.put("vep.vcf.tbi", ""); // index-gate: not-an-open
         let vep = dir.path("vep.vcf");
         let side = |_: &str| Some((vep.clone(), "vep/S_vep.vcf.gz".to_owned()));
         let row = "chr1 100 rs1 C T 50 PASS GENEINFO=GENEA:1;CLNSIG=Pathogenic GT 0/1"
