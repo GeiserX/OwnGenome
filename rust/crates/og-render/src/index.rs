@@ -654,8 +654,9 @@ pub fn build(
     Ok(Value::Object(idx))
 }
 
-/// The answers of [`Why`], each written once. A name whose answer is that
-/// of an unlisted name is left out.
+/// The answers of [`Why`], each written once. An rsID whose answer is that of
+/// an unlisted one is left out. A listed gene never is: a name that also starts
+/// other terms (F2 beside F2R) has an answer only when the index lists it.
 fn why_block(summary: &Value) -> Value {
     let why = Why::new(summary);
     let mut answers: Vec<Vec<String>> = Vec::new();
@@ -669,7 +670,7 @@ fn why_block(summary: &Value) -> Value {
     // No gene symbol is a dash, and no dbSNP entry is rs0.
     let gene = place(why.gene("-"));
     let rsid = place(why.rsid("rs0", false));
-    let mut listed = |names: Vec<String>, other: &Value, lines: &dyn Fn(&str) -> Vec<String>| {
+    let mut listed = |names: Vec<String>, lines: &dyn Fn(&str) -> Vec<String>| {
         let mut map = IndexMap::new();
         for name in names {
             let lines = lines(&name);
@@ -678,16 +679,15 @@ fn why_block(summary: &Value) -> Value {
             } else {
                 place(lines)
             };
-            if at != *other {
-                map.insert(name, at);
-            }
+            map.insert(name, at);
         }
-        Value::Object(map)
+        map
     };
-    let genes = listed(why.listed().into_iter().collect(), &gene, &|g| why.gene(g));
-    let rsids = listed(why.rsids().map(str::to_owned).collect(), &rsid, &|r| {
+    let genes = listed(why.listed().into_iter().collect(), &|g| why.gene(g));
+    let mut rsids = listed(why.rsids().map(str::to_owned).collect(), &|r| {
         why.rsid(r, false)
     });
+    rsids.retain(|_, at| *at != rsid);
     let answers = answers
         .into_iter()
         .map(|lines| Value::Array(lines.into_iter().map(Value::Str).collect()))
@@ -696,8 +696,8 @@ fn why_block(summary: &Value) -> Value {
         [
             ("closed", Value::Str(CLOSED.to_owned())),
             ("answers", Value::Array(answers)),
-            ("genes", genes),
-            ("rsids", rsids),
+            ("genes", Value::Object(genes)),
+            ("rsids", Value::Object(rsids)),
             ("gene", gene),
             ("rsid", rsid),
         ]
