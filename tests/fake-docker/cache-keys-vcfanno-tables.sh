@@ -92,9 +92,7 @@ no_notes() {
 }
 
 install "$CADD" one
-DISKS=(off)
-if "${OG:-${REPO_ROOT}/bin/og}" cache memo "$CADD"; then DISKS+=(on); fi
-echo "Digests kept from run to run: ${DISKS[*]}"
+memo_disks "$CADD"
 for disk in "${DISKS[@]}"; do
   NO_MEMO='' SKIP=$VERIFIED OTHER=$NOT_READ
   if [ "$disk" = off ]; then NO_MEMO=yes SKIP=$NOT_READ OTHER=$VERIFIED; fi
