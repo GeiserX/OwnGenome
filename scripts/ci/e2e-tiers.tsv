@@ -108,6 +108,7 @@ mei-1	scheduled	Reserve MEGAnE insertion detection for full runs due to chr20 re
 mito-extended-1-deletions	scheduled	Extend base chrM calls to eKLIPse deletions and copy number on both paths.
 mocha-1	scheduled	Test the optional MoChA image and its chromosome panel in full runs.
 mosaic-loy-lox-1	scheduled	Check mosaic X and Y loss estimates in the extended sex chromosome analysis.
+mutect2-receipt-1	scheduled	Check what GATK writes for step 29 and that a finished result is not made again.
 nextflow-from-fastq-1-bash	scheduled	Repeat alignment and calling under a second sample for full FASTQ parity.
 nextflow-from-fastq-2-nextflow	scheduled	Rebuild the FASTQ pipeline in Nextflow for the paired full-run comparison.
 nextflow-from-fastq-3-sexcheck	core	Require indexcov disagreement to stop Nextflow before BAM analysis starts.
