@@ -42,6 +42,9 @@ fn cyp21a2_q318x(chrom: &str, pos: u64, r: &str, a: &str) -> bool {
         && a.as_bytes().eq_ignore_ascii_case(&site.pseudo)
 }
 
+/// Said in a CYP21A2 finding when such a call was found too.
+const Q318X_LEFT_OUT: &str = " Another CYP21A2 variant, Q318X (c.955C>T), was also found. It is not listed as a finding, because short reads cannot place it on one copy of the gene.";
+
 /// Whether a hit is a pathogenic Q318X call, which the export leaves out. What
 /// counts as a call is the pair rule's own test. The pair rule also looks at
 /// the condition; a Q318X listed for another condition was still found.
@@ -1027,7 +1030,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         // The pair is counted before Q318X is left out, so the reader is told
         // which variant the export does not list.
         if gene == "CYP21A2" && q318x_left_out {
-            summary_text.push_str(" Another CYP21A2 variant, Q318X (c.955C>T), was also found. It is not listed as a finding, because short reads cannot place it on one copy of the gene.");
+            summary_text.push_str(Q318X_LEFT_OUT);
         }
         // The biallelic rule for polyposis can leave a single MUTYH hit
         // outside the counted list even when the call itself is sound.
@@ -1213,7 +1216,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             let mut key = [left_vrs, right_vrs];
             key.sort_unstable();
             if seen.insert(key)
-                && let Some(combined) = trans_fact(
+                && let Some(mut combined) = trans_fact(
                     gene,
                     left,
                     right,
@@ -1224,6 +1227,12 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                         || text(left, &["gene"]).is_some_and(|g| paralog.contains(g)),
                 )
             {
+                // The pair has a text of its own, so the note goes in again.
+                if q318x_left_out && text(&combined, &["gene"]) == Some("CYP21A2") {
+                    let said = text(&combined, &["summary"]).unwrap_or_default();
+                    let said = clean_text(&format!("{said}{Q318X_LEFT_OUT}"));
+                    put(&mut combined, "summary", s(&said));
+                }
                 candidates.push(combined);
                 endpoints.push([left_id, right_id]);
             }

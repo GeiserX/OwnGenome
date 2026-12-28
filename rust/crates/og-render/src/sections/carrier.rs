@@ -149,6 +149,13 @@ fn open_assessment(row: &Value) -> bool {
     interpretation(row).is_some_and(|(meaning, _)| matches!(meaning, UNPHASED | UNCLEAR))
 }
 
+/// Whether what is saved with `row` lets its one call be read as one changed
+/// copy of the listed condition: not beside two changed copies, nor where
+/// ClinVar's condition is not the list's. The live page asks this too.
+pub fn one_copy_of_listed(row: &Value) -> bool {
+    interpretation(row).is_none() || open_assessment(row)
+}
+
 /// The genes of the carrier list with two hits that can pair, and those hits.
 /// They are then no carrier findings, whatever the summary says of them. `cards`: the ACMG cards, which can hold a hit of
 /// their own.
@@ -357,7 +364,8 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
 /// `dominant` cell is XLD has another, X-linked dominant, disorder, which
 /// says nothing of the mode for this allele (the couple screen's guard
 /// reads it the same way), so its row says the mode is not known. Empty for
-/// an autosomal row.
+/// an autosomal row, and for a woman's call that is not
+/// [`one_copy_of_listed`]: the row gives that result itself.
 fn x_linked(x: &D<'_>, male: bool) -> Result<String, Malformed> {
     let word = |key: &str| -> Result<String, Malformed> {
         Ok(match x.opt(key)? {
@@ -380,6 +388,7 @@ fn x_linked(x: &D<'_>, male: bool) -> Result<String, Malformed> {
              carrier status, ask a clinician"
         }
         "het" | "heterozygous" if male => return Ok(format!("; {X_LINKED_HET_MALE}")),
+        "het" | "heterozygous" if !one_copy_of_listed(x.v) => "",
         "het" | "heterozygous" if other_dominant => {
             "; X-linked: a woman with one changed copy gives each son a 1 in 2 chance of \
              inheriting it, and a son who inherits it can be affected whatever the partner \
