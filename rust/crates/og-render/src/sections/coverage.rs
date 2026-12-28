@@ -26,7 +26,11 @@ pub fn depth_label_of(on_target: Option<&Value>) -> &'static str {
 
 /// The caveat of the mean depth, by its `on_target` flag.
 pub fn depth_note(s: &Summary) -> Result<&'static str, Malformed> {
-    let panel = s.section("callability").get(CLINICAL_PANEL)?.is_some();
+    // Data of another shape is the callability section's error to show: it must
+    // not take the quality card with it.
+    let callability = s.section("callability");
+    let panel =
+        matches!(callability.data, Value::Object(_)) && callability.get(CLINICAL_PANEL)?.is_some();
     let key = crate::notes::coverage_note_key(s.section("coverage").get("on_target")?, panel);
     Ok(crate::notes::text(key).unwrap_or(crate::notes::COVERAGE_NOTE))
 }
