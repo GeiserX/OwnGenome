@@ -6,10 +6,12 @@ use super::status::{Scope, scope};
 use super::{Env, RESPONSE_CAP, ToolError, clean, is_child, opened, sample_of, sf_of, summary};
 use crate::policy::{Ctx, Sf, visible};
 use crate::root::ReadError;
+use crate::server::size;
 use og_facts::build::{self, GapReason, GeneAssessment, State};
 use og_live::results::FindingView;
 use og_lookup::why::{CLOSED, Why};
 use pycompat::json::Value;
+use rmcp::model::CallToolResult;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -268,7 +270,7 @@ fn item(row: &FindingView, shown: &[FindingView]) -> Item {
             label: clean(label),
             value: clean(value),
         };
-        let size = encoded_size(&entry) + 2;
+        let size = part_size(&entry) + 2;
         if size > budget {
             break;
         }
@@ -327,9 +329,20 @@ fn read_error(e: ReadError) -> ToolError {
     }
 }
 
-/// The encoded size of an answer: the object and its text copy.
-pub fn encoded_size<T: Serialize>(out: &T) -> usize {
-    serde_json::to_string(out).map_or(usize::MAX, |s| 2 * s.len())
+/// The bytes a part of an answer takes in it: once in the object and once in
+/// the text copy, where each quote and backslash is escaped again.
+fn part_size<T: Serialize>(part: &T) -> usize {
+    let encoded =
+        serde_json::to_string(part).and_then(|s| Ok((s.len(), serde_json::to_string(&s)?)));
+    // The text copy's own two quotes are not the part's.
+    encoded.map_or(usize::MAX, |(object, text)| object + text.len() - 2)
+}
+
+/// The size of an answer as the server sends it: the whole tool result, with
+/// the object, its text copy and the fields around them. The JSON-RPC message
+/// that carries the result is not counted.
+fn answer_size<T: Serialize>(out: &T) -> usize {
+    serde_json::to_value(out).map_or(usize::MAX, |v| size(&CallToolResult::structured(v)))
 }
 
 fn report_version(value: &Value) -> String {
@@ -506,7 +519,7 @@ fn fill_page(
             end += 1;
         }
         out.next_offset = (end < matching.len()).then_some(end as u32);
-        if encoded_size(out) <= RESPONSE_CAP {
+        if answer_size(out) <= RESPONSE_CAP {
             break;
         }
     }
@@ -696,7 +709,7 @@ mod tests {
         let omitted = result["evidence_omitted"].as_u64().unwrap() as usize;
         assert!(!kept.is_empty());
         assert_eq!(kept.len() + omitted, row.evidence.len());
-        assert!(encoded_size(&result) <= RESPONSE_CAP);
+        assert!(answer_size(&result) <= RESPONSE_CAP);
     }
 
     use crate::policy::tests::{lists, row};
@@ -741,6 +754,56 @@ mod tests {
             ctx.sensitive_closed,
         );
         out
+    }
+
+    /// The bytes of the tool result that carries this answer.
+    fn sent_size(out: &FindingsOutput) -> usize {
+        let result = CallToolResult::structured(serde_json::to_value(out).unwrap());
+        serde_json::to_string(&result).unwrap().len()
+    }
+
+    /// The text copy escapes each quote and backslash a second time, so a
+    /// text full of them takes more room than two copies of the object.
+    #[test]
+    fn a_page_full_of_quotes_stays_under_the_limit() {
+        let mut fullest = 0;
+        for size in (500..4_000).step_by(50) {
+            let rows: Vec<FindingView> = (0..10)
+                .map(|i| {
+                    let mut r = row(&format!("cv-{i}"), "review", Some("CFTR"), "A change");
+                    r.finding_caveats = vec!["\"\\".repeat(size / 2)];
+                    r
+                })
+                .collect();
+            let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
+            let out = answer(&rows, &ctx, 0, 10);
+            assert!(!out.items.is_empty());
+            assert!(
+                sent_size(&out) <= RESPONSE_CAP,
+                "{size}: {}",
+                sent_size(&out)
+            );
+            fullest = fullest.max(sent_size(&out));
+        }
+        assert!(fullest > RESPONSE_CAP * 9 / 10, "{fullest}");
+    }
+
+    /// Evidence full of quotes is cut to its share of the answer, so it does
+    /// not push out a finding that fits with less of it.
+    #[test]
+    fn evidence_full_of_quotes_does_not_push_out_its_finding() {
+        let mut r = row("cv-1", "review", Some("CFTR"), "A change");
+        r.evidence = (0..24)
+            .map(|i| (format!("Field {i}"), "\"".repeat(400)))
+            .collect();
+        r.finding_caveats = vec!["word ".repeat(4_400)];
+        let rows = [r];
+        let ctx = Ctx::new(&lists(), &BTreeSet::new(), false, Sf::Shown, &rows);
+        let out = answer(&rows, &ctx, 0, 10);
+        assert_eq!(out.too_large, None);
+        assert!(!out.items[0].evidence.is_empty());
+        assert!(out.items[0].evidence_omitted.is_some());
+        assert!(sent_size(&out) <= RESPONSE_CAP);
     }
 
     /// Two genomes that differ only in a closed result whose gene stands in
@@ -816,7 +879,7 @@ mod tests {
         let (mut offset, mut sent, mut too_large, mut pages) = (0, Vec::new(), Vec::new(), 0);
         loop {
             let out = answer(&rows, &ctx, offset, 10);
-            assert!(encoded_size(&out) <= RESPONSE_CAP);
+            assert!(sent_size(&out) <= RESPONSE_CAP);
             for item in &out.items {
                 let row = rows.iter().find(|r| r.id == item.id).unwrap();
                 assert_eq!(item.caveats, row.finding_caveats, "{}", item.id);

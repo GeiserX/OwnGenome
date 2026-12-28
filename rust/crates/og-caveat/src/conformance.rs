@@ -374,7 +374,7 @@ pub fn check_registry_and_surfaces(
 
 /// Verify that every `(kind, surface, presentation)` cell of `state` contains the
 /// expected caveat text in its target output and omits it in its control output.
-/// A `shows=no` cell must omit it in its target output too.
+/// A `shows=no` cell must omit it in both.
 pub fn check_surface_obligations(
     surfaces: &[SurfaceRow],
     kind: &str,
@@ -400,17 +400,15 @@ pub fn check_surface_obligations(
             ));
             continue;
         };
-        if !row.shows {
-            if obs.target_text.contains(expected_text) {
-                errors.push(format!(
-                    "{}:{} shows the caveat of {kind} in state {state}, and its row says no",
-                    row.surface.as_str(),
-                    row.presentation.as_str()
-                ));
-            }
-            continue;
+        let shown = obs.target_text.contains(expected_text);
+        if shown && !row.shows {
+            errors.push(format!(
+                "{}:{} shows the caveat of {kind} in state {state}, and its row says no",
+                row.surface.as_str(),
+                row.presentation.as_str()
+            ));
         }
-        if !obs.target_text.contains(expected_text) {
+        if row.shows && !shown {
             errors.push(format!(
                 "dropped caveat on {}:{} for {kind}: expected text missing",
                 row.surface.as_str(),
@@ -494,6 +492,12 @@ enum TokKind {
     Bang,
     Star,
     Semi,
+    Eq,
+    /// A single `.`: the dots of a range are `Other`.
+    Dot,
+    Question,
+    /// The quote of a label or lifetime: char literals are gone by then.
+    Quote,
     Other,
 }
 
@@ -570,6 +574,12 @@ fn tokenize(src: &str) -> Vec<Tok> {
             b'!' => TokKind::Bang,
             b'*' => TokKind::Star,
             b';' => TokKind::Semi,
+            b'=' => TokKind::Eq,
+            b'.' if bytes.get(i + 1) != Some(&b'.') && (i == 0 || bytes[i - 1] != b'.') => {
+                TokKind::Dot
+            }
+            b'?' => TokKind::Question,
+            b'\'' => TokKind::Quote,
             _ => TokKind::Other,
         };
         toks.push(Tok { kind, line });
@@ -621,6 +631,91 @@ fn find_matching(toks: &[Tok], open_idx: usize) -> Option<usize> {
     None
 }
 
+/// The first token from `start` on that `wanted` accepts, outside any brackets.
+fn find_outside_brackets(
+    toks: &[Tok],
+    start: usize,
+    wanted: impl Fn(&TokKind) -> bool,
+) -> Option<usize> {
+    let mut i = start;
+    while !wanted(&toks.get(i)?.kind) {
+        i = find_matching(toks, i).unwrap_or(i) + 1;
+    }
+    Some(i)
+}
+
+/// The `{` that opens the body of an `if`, `match`, `while` or `for`, where
+/// `start` is the first token of its condition, value or iterator. A block
+/// inside that expression (`match unsafe { f() } { ... }`) and the braces of
+/// a `let` pattern are not the body.
+fn find_body(toks: &[Tok], start: usize) -> Option<usize> {
+    let mut i = start;
+    // Whether a `{` here is a block of the expression itself.
+    let mut block_next = true;
+    loop {
+        let mut next_block = false;
+        i = match &toks.get(i)?.kind {
+            TokKind::LBrace if !block_next => return Some(i),
+            TokKind::Semi => return None,
+            TokKind::Ident(word) => match word.as_str() {
+                "let" => {
+                    next_block = true;
+                    find_outside_brackets(toks, i, |k| *k == TokKind::Eq)? + 1
+                }
+                "unsafe" | "const" | "async" | "move" => {
+                    next_block = true;
+                    i + 1
+                }
+                "if" | "match" | "loop" | "while" | "for" => skip_block_like(toks, i)?,
+                _ => i + 1,
+            },
+            _ => find_matching(toks, i).unwrap_or(i) + 1,
+        };
+        block_next = next_block;
+    }
+}
+
+/// The index after the expression at `start`, when it is one that ends a
+/// match arm without a comma: a block (also `unsafe`, `const` or with a
+/// label), an `if` with its `else` branches, a `match` or a loop.
+fn skip_block_like(toks: &[Tok], start: usize) -> Option<usize> {
+    let mut i = start;
+    loop {
+        let body = match &toks.get(i)?.kind {
+            TokKind::LBrace => i,
+            // `'label:`
+            TokKind::Quote => {
+                i += 3;
+                continue;
+            }
+            TokKind::Ident(word) => match word.as_str() {
+                "unsafe" | "const" | "loop" => {
+                    i += 1;
+                    continue;
+                }
+                "match" | "while" => find_body(toks, i + 1)?,
+                "for" => {
+                    let is_in = |k: &TokKind| matches!(k, TokKind::Ident(s) if s == "in");
+                    find_body(toks, find_outside_brackets(toks, i, is_in)? + 1)?
+                }
+                "if" => {
+                    let body = find_body(toks, i + 1)?;
+                    let after = find_matching(toks, body)? + 1;
+                    if matches!(toks.get(after), Some(Tok { kind: TokKind::Ident(s), .. }) if s == "else")
+                    {
+                        i = after + 1;
+                        continue;
+                    }
+                    body
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        return Some(find_matching(toks, body)? + 1);
+    }
+}
+
 /// Split a `match` body (tokens strictly inside `{ ... }`) into `(pattern_tokens, arm_line)` pairs.
 fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
     let mut arms = Vec::new();
@@ -670,17 +765,14 @@ fn extract_match_arm_patterns(body: &[Tok]) -> Vec<(&[Tok], usize)> {
 
         // Advance past the arm expression/block to the next arm.
         let mut k = arrow_idx + 1;
-        if k >= body.len() {
-            break;
-        }
-        if body[k].kind == TokKind::LBrace {
-            if let Some(close) = find_matching(body, k) {
-                k = close + 1;
-                if body.get(k).is_some_and(|t| t.kind == TokKind::Comma) {
-                    k += 1;
-                }
-            } else {
-                break;
+        let block_end = skip_block_like(body, k);
+        k = block_end.unwrap_or(k);
+        let next = body.get(k).map(|t| &t.kind);
+        // After a block, only `.` and `?` go on with the same expression.
+        // Anything else is the next arm, as in `{ 1 } -1 => ...`.
+        if block_end.is_some() && !matches!(next, Some(TokKind::Dot | TokKind::Question)) {
+            if next == Some(&TokKind::Comma) {
+                k += 1;
             }
         } else {
             let mut edepth = 0usize;
@@ -808,34 +900,21 @@ pub fn find_wildcard_state_matches(path: &str, source: &str) -> Vec<String> {
 
     for i in 0..toks.len() {
         // 1. `match <expr> { <arms> }`
-        if matches!(&toks[i].kind, TokKind::Ident(s) if s == "match") {
-            let mut j = i + 1;
-            let mut pdepth = 0usize;
-            while j < toks.len() {
-                match toks[j].kind {
-                    TokKind::LParen | TokKind::LBracket => pdepth += 1,
-                    TokKind::RParen | TokKind::RBracket => pdepth = pdepth.saturating_sub(1),
-                    TokKind::LBrace if pdepth == 0 => break,
-                    TokKind::Semi if pdepth == 0 => break,
-                    _ => {}
-                }
-                j += 1;
-            }
-            if toks.get(j).is_some_and(|t| t.kind == TokKind::LBrace)
-                && let Some(close) = find_matching(&toks, j)
-            {
-                let arms = extract_match_arm_patterns(&toks[j + 1..close]);
-                let is_state_match = arms
-                    .iter()
-                    .any(|(pat, _)| pattern_matches_section_state(pat, glob));
-                if is_state_match {
-                    for (pat, ln) in arms {
-                        if pattern_is_catchall(pat) {
-                            violations.push(format!(
-                                "{path}:{ln}: catch-all arm in match over State: {}",
-                                source.lines().nth(ln - 1).unwrap_or("").trim()
-                            ));
-                        }
+        if matches!(&toks[i].kind, TokKind::Ident(s) if s == "match")
+            && let Some(j) = find_body(&toks, i + 1)
+            && let Some(close) = find_matching(&toks, j)
+        {
+            let arms = extract_match_arm_patterns(&toks[j + 1..close]);
+            let is_state_match = arms
+                .iter()
+                .any(|(pat, _)| pattern_matches_section_state(pat, glob));
+            if is_state_match {
+                for (pat, ln) in arms {
+                    if pattern_is_catchall(pat) {
+                        violations.push(format!(
+                            "{path}:{ln}: catch-all arm in match over State: {}",
+                            source.lines().nth(ln - 1).unwrap_or("").trim()
+                        ));
                     }
                 }
             }
@@ -1118,6 +1197,61 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
         assert!(find_wildcard_state_matches("good.rs", good).is_empty());
     }
 
+    /// An arm whose value is a block or ends in one needs no comma. The arm
+    /// after it must still be read on its own.
+    #[test]
+    fn a_wildcard_after_an_arm_without_a_comma_is_found() {
+        let found = |value: &str, next: &str| {
+            let source = format!("match st {{\n    State::Ok => {value}\n    {next} => 0,\n}}\n");
+            find_wildcard_state_matches("arm.rs", &source)
+                .iter()
+                .filter(|v| v.starts_with("arm.rs:3:"))
+                .count()
+        };
+        for value in [
+            "{ 1 }",
+            "{ 1 },",
+            "unsafe { f() }",
+            "const { 1 }",
+            "if old { 1 } else { 2 }",
+            "if old { 1 } else if older { 2 } else { 3 }",
+            "if let Row { n, .. } = row && let Some(Age { n }) = age { n } else { 2 }",
+            "if unsafe { f() } { 1 } else { 2 }",
+            "match n { 1 => 2, x => x }",
+            "match n { 1 => if old { 1 } else { 2 } x => x }",
+            "match unsafe { f() } { 1 => 2, x => x }",
+            "match if old { a } else { b } { 1 => 2, x => x }",
+            "loop { break 1 }",
+            "while n < 0..9 { n += 1; }",
+            "while let Some(Row { n }) = rows.next() { f(n); }",
+            "for Row { n, .. } in rows { f(n); }",
+            "for n in 0.. { f(n); }",
+            "'a: loop { break 'a 1 }",
+            "'a: { break 'a 1 }",
+            // These go on after the block, up to the comma.
+            "{ row }.count(),",
+            "{ row }.count() + 1,",
+            "{ row }? + 1,",
+            "if old { a } else { b }.count(),",
+            "match n { 1 => a, x => b }.count(),",
+            // These do not start with a block.
+            "1 + if old { 1 } else { 2 },",
+            "-n + { 1 } + 1,",
+            "async { 1 },",
+        ] {
+            for next in ["_", "other", "State::Stale | _"] {
+                assert_eq!(found(value, next), 1, "{value} then {next}");
+            }
+            assert_eq!(found(value, "State::Stale"), 0, "{value}");
+        }
+        // A range or a negative number after a block starts the next arm.
+        let ranges = "match (st, n) { (State::Ok, 1) => { 1 } (State::Ok, ..=5) => { 2 } _ => 3 }";
+        assert_eq!(find_wildcard_state_matches("range.rs", ranges).len(), 1);
+        // The value of the outer match can hold a block.
+        let value = "match unsafe { state() } { State::Ok => 1, _ => 0 }";
+        assert_eq!(find_wildcard_state_matches("value.rs", value).len(), 1);
+    }
+
     #[test]
     fn surface_obligation_check_fails_when_caveat_dropped_or_leaked() {
         let surfaces = parse_surfaces(crate::SURFACES_TSV).unwrap();
@@ -1179,6 +1313,37 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
         let err = check(&dropped).unwrap_err();
         assert!(
             err.iter().any(|e| e.contains("og-facts:clinvar-fact")),
+            "{err:?}"
+        );
+
+        // A cell that must not show the text checks its control too.
+        let state = "construct_site_flagged";
+        let mut quiet: BTreeMap<_, _> = surfaces
+            .iter()
+            .filter(|r| r.kind == "clinvar.hit" && r.state == state)
+            .map(|r| {
+                let text = if r.shows {
+                    "the text"
+                } else {
+                    "no caveat here"
+                };
+                let obs = SurfaceObservation {
+                    target_text: text.to_owned(),
+                    control_text: Some("clean hit".to_owned()),
+                };
+                ((r.surface, r.presentation), obs)
+            })
+            .collect();
+        check_surface_obligations(&surfaces, "clinvar.hit", state, "the text", &quiet).unwrap();
+        quiet
+            .get_mut(&(Surface::OgFacts, Presentation::TransPairFact))
+            .unwrap()
+            .control_text = Some("the text".to_owned());
+        let err = check_surface_obligations(&surfaces, "clinvar.hit", state, "the text", &quiet)
+            .unwrap_err();
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert!(
+            err[0].contains("og-facts:trans-pair-fact control"),
             "{err:?}"
         );
 
