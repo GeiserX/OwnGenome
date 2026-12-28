@@ -949,3 +949,44 @@ fn a_clinical_gene_without_measured_exons_is_not_read() {
     assert_eq!(st(at(tp53, "status")), "coding exons not measured");
     assert!(panel_entry(&v, "read", "TP53").is_none());
 }
+
+/// A table that step 16b wrote from another exon catalog can hold more rows of
+/// a gene than it has coding exons. They are not counted, so the summary has
+/// the number og-facts compares with, and TP53 stays read.
+#[test]
+fn a_row_that_is_no_coding_exon_of_its_gene_is_not_counted() {
+    let plan = Plan {
+        body: &|_| 1.0,
+        exon: &|_| 1.0,
+    };
+    let of = |gene: &str| exons().iter().filter(|x| x.1 == gene).count() as f64;
+    let read = |v: &Value| num(at(panel_entry(v, "read", "TP53").unwrap(), "exons"));
+    let hard = hard_exons() as f64;
+    for bases in [0, 50] {
+        let d = folder("extra-exon", "mosdepth", &plan, false);
+        let mut rows = exons();
+        for gene in ["TP53", "PMS2"] {
+            let x = rows.iter().find(|x| x.1 == gene).unwrap().clone();
+            rows.push((
+                format!("{gene}:exon99"),
+                gene.into(),
+                x.2,
+                x.3 - 100,
+                x.3 - 50,
+            ));
+        }
+        put_exons(&d, "mosdepth", &rows, &|x, n| {
+            if x.ends_with(":exon99") { bases } else { n }
+        });
+        let v = collect(&d);
+        assert_eq!(read(&v), of("TP53"));
+        assert_eq!(num(at(data(&v), "exons_checked")), hard);
+        assert!(entry(&v, "not_read", "PMS2").is_none(), "{v:?}");
+    }
+    // Control: an unread coding exon of the same table still counts.
+    let d = folder("extra-exon-control", "mosdepth", &plan, false);
+    put_exons(&d, "mosdepth", &exons(), &|x, n| {
+        if x == "TP53:exon5" { 0 } else { n }
+    });
+    assert!(panel_entry(&collect(&d), "not_read", "TP53").is_some());
+}

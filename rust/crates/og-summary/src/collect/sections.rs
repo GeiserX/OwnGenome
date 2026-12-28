@@ -793,7 +793,15 @@ fn worst_unread_exons(
     rows: &[ThresholdRow],
     measured: &Measured,
 ) -> Result<(HashMap<String, MeasuredExon>, ExonSums), String> {
-    let genes: HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
+    // Whether each catalog gene is of the clinical panel.
+    let genes: HashMap<&str, bool> = catalog
+        .iter()
+        .map(|r| (r.gene.as_str(), r.clinical_panel()))
+        .collect();
+    let mut coding: HashMap<&str, Vec<&ExpectedExon>> = HashMap::new();
+    for x in expected {
+        coding.entry(x.gene.as_str()).or_default().push(x);
+    }
     let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
     let mut sums: ExonSums = HashMap::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -802,15 +810,30 @@ fn worst_unread_exons(
         let Some((gene, number)) = exon_name(region) else {
             return Err(format!("{name}: {region:?} is not named GENE:exonN"));
         };
-        if !genes.contains(gene) {
+        let Some(&panel) = genes.get(gene) else {
             continue;
-        }
+        };
         // mosdepth writes one row for each exon. A second one would count its
         // bases twice in the gene's share.
         if !seen.insert(region) {
             return Err(format!(
                 "{name} has more than one row for {region}; delete it and run step 16b again"
             ));
+        }
+        // A row that is no coding exon of the gene is not counted, or the gene
+        // would have more exons than it has. A clinical gene is judged on this
+        // version's exons, as og-facts does.
+        let known = if panel {
+            shipped_exons(gene)
+        } else {
+            coding.get(gene).map_or(&[][..], Vec::as_slice)
+        };
+        if !known.is_empty()
+            && !known
+                .iter()
+                .any(|x| x.exon == *region && measured_at(measured, x))
+        {
+            continue;
         }
         sums.entry(gene.to_owned())
             .and_modify(|(c, n)| (*c, *n) = (c.add(counts), *n + 1))

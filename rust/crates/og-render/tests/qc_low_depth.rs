@@ -150,3 +150,30 @@ fn a_mean_just_under_the_limit_does_not_read_as_the_limit() {
         assert_eq!(card.contains("10.0x"), shown == "10.0", "{card}");
     }
 }
+
+/// A callability section whose data has another shape is that section's
+/// error. The quality card keeps its depth and the caveat it had.
+#[test]
+fn a_callability_section_of_another_shape_leaves_the_quality_card() {
+    let page = |data: &str| {
+        let more = format!(
+            r#",
+  "callability": {{"title": "Gene callability", "state": "ok", "step": "16b", "source": null,
+                  "file_date": null, "note": null, "data": {data}}}"#
+        );
+        let s = with(r#"{"mean_depth": 30.0}"#, &more);
+        (
+            text::report(&s).expect("the text report"),
+            html::report(&s).expect("the HTML report"),
+        )
+    };
+    for data in ["[]", "\"x\"", "7", "null"] {
+        let (txt, html) = page(data);
+        assert!(txt.contains("  Mean depth: 30.0x\n"), "{data}: {txt}");
+        assert!(
+            qc_card(&html).contains(">30.0x<"),
+            "{data}: {}",
+            qc_card(&html)
+        );
+    }
+}
