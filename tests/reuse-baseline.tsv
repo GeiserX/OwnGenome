@@ -95,34 +95,8 @@ scripts/02-alignment.sh	main	index-guard	if [ -f "${GENOME_DIR}/reference/GRCh38
 scripts/02a-alignment-bwamem2.sh	main	index-guard	[ -s "${TMP_BAM}.bai" ] || { echo "ERROR: samtools markdup wrote no index" >&2; exit 1; }
 scripts/02a-alignment-bwamem2.sh	main	index-guard	if [ ! -f "${REF}.fai" ]; then
 scripts/03-deepvariant.sh	main	index-guard	if ! have_output "$f" || [ ! -s "${f}.tbi" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03a-gatk-haplotypecaller.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03a-gatk-haplotypecaller.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03a-gatk-haplotypecaller.sh	main	input-stamp	REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
 scripts/03a-gatk-haplotypecaller.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03a-gatk-haplotypecaller.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	if keep_without_bam 03a-gatk-haplotypecaller.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03a-gatk-haplotypecaller.sh	main	run-file	rm -f "$RUN_FILE"
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03a-gatk-haplotypecaller.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03a-gatk-haplotypecaller.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03b-freebayes.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03b-freebayes.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03b-freebayes.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03b-freebayes.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03b-freebayes.sh	main	input-stamp	REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
 scripts/03b-freebayes.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
-scripts/03b-freebayes.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03b-freebayes.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03b-freebayes.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03b-freebayes.sh	main	run-file	if keep_without_bam 03b-freebayes.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
-scripts/03b-freebayes.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03b-freebayes.sh	main	run-file	rm -f "$RUN_FILE"
-scripts/03b-freebayes.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03b-freebayes.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03b-freebayes.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03b-freebayes.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
-scripts/03b-freebayes.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 scripts/03c-strelka2-germline.sh	main	have-output-skip	if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
 scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz" ] || [ ! -f "${OUTPUT_DIR}/results/variants/variants.vcf.gz.tbi" ]; then
 scripts/03c-strelka2-germline.sh	main	index-guard	if [ ! -s "${CAPTURE}.gz" ] || [ ! -s "${CAPTURE}.gz.tbi" ]; then
@@ -141,24 +115,11 @@ scripts/03c-strelka2-germline.sh	main	run-key	if $EXOME; then RUN_KEY+=$'\n'$(in
 scripts/03c-strelka2-germline.sh	main	run-key	if [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then SAME_RUN=true; fi
 scripts/03c-strelka2-germline.sh	main	run-key	if have_output "$VARIANTS" "${VARIANTS}.tbi" && keep_old_result 03c-strelka2-germline.sh "$VARIANTS" "$RUN_FILE" "$RUN_KEY" "$SEX" all; then exit 0; fi
 scripts/03c-strelka2-germline.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03d-octopus.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03d-octopus.sh	main	have-output-skip	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03d-octopus.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then exit 0; fi
 scripts/03d-octopus.sh	main	index-guard	[ -s "${u%.bed}.vcf.gz.tbi" ] || run_in --cpus 1 --memory 1g "$BCFTOOLS_IMAGE" \
 scripts/03d-octopus.sh	main	index-guard	if have_output "$OUT" && [ ! -s "${OUT}.tbi" ]; then
-scripts/03d-octopus.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
-scripts/03d-octopus.sh	main	input-stamp	REF_STAMP=$(input_stamp "$REF_FASTA" "${REF_FASTA}.fai")
 scripts/03d-octopus.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.run"
 scripts/03d-octopus.sh	main	run-file	if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
 scripts/03d-octopus.sh	main	run-file	if [ "$SEX" = female ] && [ -f "$RUN_FILE" ] && [[ "$(head -n 1 "$RUN_FILE")" != *" sex="* ]]; then
-scripts/03d-octopus.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03d-octopus.sh	main	run-file	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03d-octopus.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then exit 0; fi
-scripts/03d-octopus.sh	main	run-file	if keep_without_bam 03d-octopus.sh "$SEX" "$RUN_FILE" "$OUT" "${OUT}.tbi"; then exit 0; fi
-scripts/03d-octopus.sh	main	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/03d-octopus.sh	main	run-file	rm -f "$RUN_FILE" "${OUT}.tbi"
-scripts/03d-octopus.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/03d-octopus.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/03d-octopus.sh	main	run-key	if have_output "$OUT" "${OUT}.tbi" && keep_old_result 03d-octopus.sh "$OUT" "$RUN_FILE" "$RUN_KEY" "$SEX" "$([ -n "${INTERVALS:-}" ] && echo called || echo all)"; then exit 0; fi
-scripts/03d-octopus.sh	main	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 scripts/03e-clair3.sh	main	index-guard	if [ -f "${CLAIR3_VCF}.tbi" ]; then
 scripts/04-manta.sh	main	index-guard	if ! have_output "$DIPLOID" || [ ! -s "${DIPLOID}.tbi" ]; then
 scripts/04-manta.sh	main	index-guard	if [ ! -f "$DIPLOID" ] || [ ! -f "${DIPLOID}.tbi" ]; then
@@ -315,17 +276,8 @@ scripts/27-cpic-lookup.sh	main	run-file	withdraw_results "$OUTPUT" "${OUTDIR}/${
 scripts/28-multiqc.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/28-multiqc.sh	main	contract-read:02	samtools flagstat "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"; then
 scripts/28-multiqc.sh	main	input-stamp	FLAGSTAT_KEY=$(input_stamp "$BAM") || FLAGSTAT_KEY=""
-scripts/29-mutect2-somatic.sh	call_unit	run-file	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
-scripts/29-mutect2-somatic.sh	call_unit	run-key	printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
 scripts/29-mutect2-somatic.sh	has_vcf	index-guard	has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
-scripts/29-mutect2-somatic.sh	main	have-output-skip	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/29-mutect2-somatic.sh	main	input-stamp	BAM_STAMP=$(input_stamp "$BAM")
 scripts/29-mutect2-somatic.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
-scripts/29-mutect2-somatic.sh	main	run-file	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-scripts/29-mutect2-somatic.sh	main	run-file	if keep_without_bam 29-mutect2-somatic.sh "" "$RUN_FILE" "$FINAL_OUTPUT"; then exit 0; fi
-scripts/29-mutect2-somatic.sh	main	run-file	rm -f "$RUN_FILE"
-scripts/29-mutect2-somatic.sh	main	run-key	RUN_KEY="${RUN_DESC}${PILEUP_SCOPE}
-scripts/29-mutect2-somatic.sh	main	run-key	if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
 scripts/30-vcfanno.sh	_spliceai_file	index-guard	[ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
 scripts/30-vcfanno.sh	main	contract-read:13	CURRENT_VCF="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 scripts/30-vcfanno.sh	main	contract-read:13	bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \

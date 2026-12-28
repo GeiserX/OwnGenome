@@ -362,7 +362,9 @@ mod tests {
             if p.extension().is_some_and(|x| x == "sh")
                 && std::fs::read_to_string(&p)
                     .unwrap()
-                    .contains("if keep_without_bam ")
+                    .lines()
+                    // Some name the BAM for the call: `if BAM=... keep_without_bam`.
+                    .any(|l| l.trim().starts_with("if ") && l.contains(" keep_without_bam "))
             {
                 let name = p.file_name().unwrap().to_str().unwrap();
                 steps.push(name.split_once('-').unwrap().0.to_owned());

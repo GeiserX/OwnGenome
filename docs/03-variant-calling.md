@@ -108,7 +108,15 @@ Each region of `INTERVALS` must lie on its contig: a start of 1 or more, an end 
 
 ## Alternative callers: reruns
 
-`run-all.sh` runs the callers of `EXTRA_CALLERS` (03a-03d) and step 29 on every invocation, so each keeps a finished result only when it was called the way this run would call it. Each step writes a run record beside its output: `<sample>.run` in `vcf_gatk/`, `vcf_freebayes/`, `vcf_strelka2/` and `vcf_octopus/`, and `<sample>_somatic_filtered.run` in `somatic/`. The record holds `INTERVALS` (not for 03c, which calls the whole genome, or with `MODEL_TYPE=WES` the regions of `CAPTURE_BED` in Strelka2's exome mode, and then records `exome`, the BED's path and its stamp; `SCATTER` too for 03a and 03b; `sex=male` for a male sample in 03a-03d, and `sex=female` for a female one in 03d; the optional resources for 29), the BAM's path, the reference and the image, then the BAM's size, modification time and the sha256 of its first and last MiB. A realigned or replaced BAM, even under the same name, size and time, is called again; so are other `INTERVALS`, and a result called with the other ploidy (male, or female and no sex). A result written before this change is called once more on the next run: 03a, 03b and 29 records changed form, and 03c and 03d had none. Octopus also needs the VCF's `.tbi`: it indexes the VCF itself when Octopus did not, and a VCF without its index is called again. For Strelka2, a run of another BAM, finished or not, is removed and configured again. Delete the output folder to call again by hand.
+`run-all.sh` runs the callers of `EXTRA_CALLERS` (03a-03d) and step 29 on every invocation, so each keeps a finished result only when it was called the way this run would call it.
+
+**03a, 03b, 03d and 29** compare by content. A receipt beside the VCF (`<sample>.vcf.gz.ogkey`) holds the checksum of each file the step read, its settings and its images: the BAM, the reference and their indexes, `INTERVALS` (with its BED for 29), `SCATTER` for 03a and 03b, whether the sample is male (for 03d male, female or no sex), and the optional resources of 29. Any difference calls again. A file with a new date and the same content does not. On a network disk or inside a container the step does not read the whole BAM again to skip. It then compares the size, the date and the first and last MiB, and says `BAM not read again`.
+
+**03c** compares by its run record, `<sample>.run`: `sex=male` for a male sample, the BAM's path, the reference and the image, then the size, date and first and last MiB of the BAM. It calls the whole genome, or with `MODEL_TYPE=WES` the regions of `CAPTURE_BED` in Strelka2's exome mode, and then records `exome`, the BED's path and its stamp. A run of another BAM, finished or not, is removed and configured again.
+
+03a, 03b, 03d and 29 write the same kind of record, which tells a finished result once you delete the BAM. A result with a record and no receipt, from an earlier version, stays when its record fits this run. Each run then prints `NOTE: kept, inputs unknown` with the command that makes it again. A result with neither is called again.
+
+Octopus also needs the VCF's `.tbi`: it indexes the VCF itself when Octopus did not, and a VCF without its index is called again. Delete the output folder to call again by hand.
 
 
 ## Resource Requirements

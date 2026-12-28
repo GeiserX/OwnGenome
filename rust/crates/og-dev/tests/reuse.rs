@@ -814,7 +814,7 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
     fs::create_dir_all(root.join("assets")).unwrap();
     fs::write(
         root.join(reuse::TABLE),
-        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n29\tlater\tres\tclinvar\t$CLINVAR\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n06\tmain\tres\tpanel\t$PON_USED\n",
+        "step\trun\tkind\trole\tpath\n29\tmain\tin\talignment\t$BAM\n29\tmain\tres\treference\t$REF_FASTA\n29\tmain\tout\tvcf\t$OUT\n29\tmain\tout-opt\tstats\t$STATS\n29\tlater\tres\tclinvar\t$CLINVAR\n28\tmain\tin\talignment\t$BAM\n06\tmain\tres\tclinvar\t$CLINVAR\n06\tmain\tres\tpanel\t$PON_USED\n",
     )
     .unwrap();
     let contract = reuse::contract_paths(&root);
@@ -900,6 +900,18 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
                 "{head}REF_DIR=$(dirname \"$REF_FASTA\")\nPON_USED=\"${{REF_DIR}}/pon.vcf.gz\"\nbcftools view \"$PON_USED\"\n"
             ),
             true,
+        ),
+        (
+            "an optional output of the run",
+            "29",
+            format!("{head}cat \"$STATS\"\n"),
+            false,
+        ),
+        (
+            "an output of another step, which is no known input",
+            "28",
+            "CACHE_RECIPE=1\ncache_step 28 main\ncat \"$STATS\"\n".to_owned(),
+            false,
         ),
         (
             "a presence test",

@@ -2,8 +2,8 @@
 # Step 29 (Mutect2 tumor-only) calls the CHIP driver genes by default, with
 # the read orientation model and, when the common-sites VCF is installed, the
 # contamination estimate. INTERVALS=genome calls the whole genome. A finished
-# result is skipped only for the INTERVALS value and the optional resources it
-# was called with.
+# result is skipped only for the BAM, the INTERVALS value and the optional
+# resources it was called with.
 # Step 20 (chrM) marks possible NuMTs with NuMTFilterTool at the median
 # autosomal depth it reads from step 16b's mosdepth output. The Nextflow
 # MITO_VARIANTS runs the same filter on the same mosdepth files: its script
@@ -20,6 +20,7 @@
 
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
+truncate -s 1000 "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"  # read whole for each receipt
 seed_sample "$GENOME_DIR" sample1
 printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.dict"
 use_output_hook
@@ -71,46 +72,62 @@ run_expect 0 somatic-chip-contamination "${SCRIPTS}/29-mutect2-somatic.sh" sampl
 docker_log_has '^run image=[^ ]*gatk.* GetPileupSummaries .*-L /genome/somatic/small_exac_common_3\.hg38\.vcf\.gz -O ' \
   "GetPileupSummaries intersected the common sites with the CHIP genes"
 
-# A finished result is reused only for the intervals it was called on.
-# bgzf_vcf PATH: a finished VCF, ending with the BGZF end-of-file block.
-bgzf_vcf() {
-  { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
-    printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "$1"
-}
+# A finished result is reused only while its receipt names this INTERVALS value,
+# the BAM and each optional resource, there or not (scripts/lib/cache.sh).
 SO="${GENOME_DIR}/sample1/somatic"
-grep -q '^INTERVALS=chip .* common_sites=yes pileup_scope=common-sites$' "${SO}/sample1_somatic_filtered.run" 2>/dev/null \
+F="${SO}/sample1_somatic_filtered.vcf.gz" RUN_KEY="${SO}/sample1_somatic_filtered.run"
+grep -q '^INTERVALS=chip .* common_sites=yes pileup_scope=common-sites$' "$RUN_KEY" 2>/dev/null \
   || fail "step 29 did not record INTERVALS=chip and the common sites beside its result"
-RUN_KEY="${SO}/sample1_somatic_filtered.run"
-cp "$RUN_KEY" "${CASE_WORK}/chip-current.run"
-sed 's/ pileup_scope=common-sites$//' "$RUN_KEY" > "${CASE_WORK}/chip-old.run"
-cp "${CASE_WORK}/chip-old.run" "$RUN_KEY"
-bgzf_vcf "${SO}/sample1_somatic_filtered.vcf.gz"
-: > "$FAKE_DOCKER_LOG"
-run_expect 0 somatic-chip-old "${SCRIPTS}/29-mutect2-somatic.sh" sample1
-output_lacks somatic-chip-old 'Output already exists'
-cmp -s "${CASE_WORK}/chip-current.run" "$RUN_KEY" || fail "step 29 did not refresh the old CHIP run key"
-bgzf_vcf "${SO}/sample1_somatic_filtered.vcf.gz"   # the CHIP run, finished
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 somatic-chip-again "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_has somatic-chip-again 'Output already exists'
+if grep -q ' Mutect2 ' "$FAKE_DOCKER_LOG"; then fail "step 29 called again with the same inputs"; fi
 : > "$FAKE_DOCKER_LOG"
 INTERVALS=genome run_expect 0 somatic-genome-after-chip "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_lacks somatic-genome-after-chip 'Output already exists'
 docker_log_has '^run image=[^ ]*gatk.* Mutect2 ' "INTERVALS=genome returned the CHIP result instead of calling the genome"
-grep -q '^INTERVALS=genome ' "${SO}/sample1_somatic_filtered.run" 2>/dev/null \
-  || fail "step 29 did not record INTERVALS=genome beside its result"
+grep -q '^INTERVALS=genome ' "$RUN_KEY" 2>/dev/null || fail "step 29 did not record INTERVALS=genome beside its result"
 # A result filtered without the contamination estimate is redone once the
-# common-sites VCF is there. Here the other way round: the VCF is removed.
-bgzf_vcf "${SO}/sample1_somatic_filtered.vcf.gz"
+# common-sites VCF is there, and the other way round.
 mv "${GENOME_DIR}/somatic/small_exac_common_3.hg38.vcf.gz.tbi" "${CASE_WORK}/common.tbi"
 : > "$FAKE_DOCKER_LOG"
 INTERVALS=genome run_expect 0 somatic-resources-changed "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_lacks somatic-resources-changed 'Output already exists'
 docker_log_has '^run image=[^ ]*gatk.* Mutect2 ' "step 29 reused a result filtered with the common sites after they were removed"
 mv "${CASE_WORK}/common.tbi" "${GENOME_DIR}/somatic/small_exac_common_3.hg38.vcf.gz.tbi"
-# A finished result with no record (an older version of this step) is called again.
-bgzf_vcf "${SO}/sample1_somatic_filtered.vcf.gz"
-rm -f "${SO}/sample1_somatic_filtered.run"
+: > "$FAKE_DOCKER_LOG"
+INTERVALS=genome run_expect 0 somatic-resources-back "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+docker_log_has '^run image=[^ ]*gatk.* Mutect2 ' "step 29 reused a result filtered without the common sites after they came back"
+
+# A result from before receipts stays only when its record fits this run.
+# bgzf_vcf PATH: a finished VCF, ending with the BGZF end-of-file block.
+bgzf_vcf() {
+  { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
+    printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "$1"
+}
+# before_receipts: the finished VCF as an older version left it.
+before_receipts() {
+  rm -rf "${GENOME_DIR}/.owngenome-upgrade" "${GENOME_DIR}/sample1/.owngenome-upgrade"
+  rm -f "$SO"/*.ogkey
+  bgzf_vcf "$F"
+}
+run_expect 0 somatic-chip-for-old "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+cp "$RUN_KEY" "${CASE_WORK}/chip-current.run"
+before_receipts
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 somatic-chip-kept "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+output_has somatic-chip-kept '^NOTE: kept, inputs unknown: step 29 '
+if grep -q ' Mutect2 ' "$FAKE_DOCKER_LOG"; then fail "step 29 called again a result whose record fits this run"; fi
+# Its record says that the contamination was estimated in the call intervals only.
+before_receipts
+sed 's/ pileup_scope=common-sites$//' "${CASE_WORK}/chip-current.run" > "$RUN_KEY"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 somatic-chip-old "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+output_lacks somatic-chip-old 'Output already exists'
+cmp -s "${CASE_WORK}/chip-current.run" "$RUN_KEY" || fail "step 29 did not refresh the old CHIP run key"
+# With no record (a still older version of this step) it is called again.
+before_receipts
+rm -f "$RUN_KEY"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 somatic-no-record "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_lacks somatic-no-record 'Output already exists'

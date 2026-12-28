@@ -59,12 +59,28 @@
 # run reads the BAM whole before its tool starts. cache_verified never uses the
 # mark.
 #
-# The other declarations of the design (settings, another step's output,
-# adoption) come with the first step that uses them.
+# A step that skips its own finished outputs also declares its settings, and it
+# has the check it made before receipts (GATE). It asks twice:
+#
+#   if cache_old BAM OUT old_run; then cache_kept NOTE...; exit 0; fi
+#   cache_step 03a call
+#   cache_need alignment "$(cache_path BAM)"
+#   cache_param intervals "$INTERVALS"
+#   if cache_current old_run; then cache_kept NOTE...; exit 0; fi
+#
+# cache_current also keeps outputs with no receipt that GATE would have kept,
+# while og cache knows of no changed input. og decides whether they get a
+# receipt (legacy) or stay without one (unknown); neither is verified, and
+# cache_kept says so on every run. cache_old is for a disk or container where og
+# keeps no memo: there such an output rests on GATE alone, or the step would
+# read the whole BAM in each run only to say "unknown".
+#
+# Another step's output comes with the first step that uses one.
 
 CACHE_ARGS=()
 CACHE_MARK=
 CACHE_TOKEN=
+CACHE_KEPT=
 _CACHE_MARKED=
 _CACHE_SEEN=
 _CACHE_KEY=
@@ -156,6 +172,14 @@ _cache_stage() {
   mkdir -p "$1" && mkdir "$run" && lock_sign "$run" && mkdir "${1}/${_CACHE_STAGE}" && return 0
   lock_empty "$run" || true
   return 1
+}
+# _cache_restage: set each output variable to its name in the staging folder.
+_cache_restage() {
+  local v n
+  for v in $_CACHE_OUTS; do
+    n="_CACHE_AT_$v"
+    printf -v "$v" '%s' "$(dirname -- "${!n}")/${_CACHE_STAGE}/$(basename -- "${!n}")"
+  done
 }
 # _cache_sweep DIR STEP RUN: remove staging folders of STEP's RUN in DIR left
 # by this user's runs that are gone. Whether one is gone is the lock's answer
@@ -304,6 +328,14 @@ cache_has() {
   esac
   _cache_stop "calls cache_has $1, which step ${CACHE_ARGS[1]} does not declare"
 }
+# cache_need ROLE FILE [ROLE FILE]...: stop the step with exit 1, naming FILE,
+# unless the token saw ROLE there (cache_has).
+cache_need() {
+  while [ "$#" -ge 2 ]; do
+    cache_has "$1" || { echo "ERROR: File not found: $2" >&2; exit 1; }
+    shift 2
+  done
+}
 # _cache_open VERB: stop with exit 2 when the run already asked cache_hit. A
 # setting added after the answer would be in the receipt but not in the check.
 _cache_open() {
@@ -313,6 +345,12 @@ _cache_open() {
 cache_image() {
   _cache_open cache_image
   CACHE_ARGS+=(--image "$1")
+}
+# cache_param KEY VALUE: a setting of the run, named before cache_hit. A setting
+# that names a file is an input, in the table.
+cache_param() {
+  _cache_open cache_param
+  CACHE_ARGS+=(--param "$1=$2")
 }
 
 # _cache_noted VERB [ARGS]: _cache_og with this run's notes.
@@ -326,7 +364,8 @@ _cache_og() {
 # _cache_key: og cache hit with the declared run. It sets _CACHE_KEY, the
 # first line og prints, and returns 0 or 1; a refusal stops the step with
 # exit 2. It returns 4 for a hit that knew an input by its mark only, which og
-# gives only when the token was taken that way.
+# gives only when the token was taken that way. CACHE_KEPT is legacy when og
+# says that of the outputs.
 _cache_key() {
   local rc=0 out
   out=$(_cache_noted hit ${_CACHE_MARKED:+--mark "$_CACHE_MARKED"}) || rc=$?
@@ -335,6 +374,8 @@ _cache_key() {
     *) exit 2 ;;
   esac
   _CACHE_KEY=${out%%$'\n'*}
+  CACHE_KEPT=
+  case "${out}"$'\n' in *$'\n'"legacy"$'\n'*) CACHE_KEPT=legacy ;; esac
   return "$rc"
 }
 # _cache_same: stop with exit 2 unless the inputs still have the token
@@ -363,6 +404,7 @@ cache_hit() {
     _cache_key || rc=$?
     _cache_same
   fi
+  if [ "$rc" -eq 0 ] && [ -z "$CACHE_KEPT" ]; then CACHE_KEPT=verified; fi
   if [ "$rc" -eq 4 ]; then
     rc=0
     echo "BAM not read again: same size, time, first and last MiB as when this result was made."
@@ -372,6 +414,64 @@ cache_hit() {
     _cache_publish
   fi
   return "$rc"
+}
+# cache_old IN OUT GATE [ARGS]: before cache_step, true when OUT has no receipt,
+# og keeps no memo for IN (two variables named with cache_at), and GATE, the
+# step's check from before receipts, would keep OUT. GATE sees every variable at
+# the path cache_at named. Nothing is recorded: the output stays unknown.
+cache_old() {
+  local in out rc=0 n
+  in=$(cache_path "$1") && out=$(cache_path "$2") || exit 2
+  shift 2
+  if [ ! -f "$in" ] || [ ! -e "$out" ] || [ -e "${out}.ogkey" ] || [ -L "${out}.ogkey" ]; then return 1; fi
+  "$(og_bin)" cache memo "$in" || rc=$?
+  case "$rc" in
+    0) return 1 ;;
+    1) ;;
+    *) exit 2 ;;
+  esac
+  (
+    for n in "${!_CACHE_AT_@}"; do printf -v "${n#_CACHE_AT_}" '%s' "${!n}"; done
+    "$@" > /dev/null 2>&1  # cache_current asks again, and shows what GATE says
+  ) || return 1
+  CACHE_KEPT=unknown
+}
+# cache_current GATE [ARGS]: true when the step may skip: its outputs are the
+# ones these inputs make (cache_hit), or none of them has a receipt, GATE would
+# have kept them, and og knows of no input that changed since the upgrade. Then
+# og records them once as adopted (legacy), or says that nothing tells what an
+# input was (exit 3): they stay without a receipt (unknown). GATE sees the
+# output variables at the paths readers use.
+cache_current() {
+  local rc=0
+  if cache_hit; then return 0; fi
+  _cache_publish
+  if "$@"; then
+    _cache_og seal --adopted --token "$CACHE_TOKEN" || rc=$?
+    case "$rc" in
+      0) CACHE_KEPT=legacy ;;
+      3) CACHE_KEPT=unknown ;;
+      1) ;;
+      *) exit 2 ;;
+    esac
+    if [ "$rc" -ne 1 ]; then
+      _cache_unstage
+      return 0
+    fi
+  fi
+  _cache_restage
+  return 1
+}
+# cache_kept NOTE [ARGS]: after a skip, say what the outputs rest on (CACHE_KEPT:
+# verified, legacy or unknown; empty when cache_hit said it did not read the BAM
+# again). NOTE
+# prints that nobody can say what they were made from, and the command that
+# makes them again.
+cache_kept() {
+  case "$CACHE_KEPT" in
+    verified) echo "Verified: made from these inputs and settings, by content." ;;
+    legacy | unknown) "$@" ;;
+  esac
 }
 # cache_unchanged [noted]: stop the step with exit 2 when the inputs changed
 # since cache_step. A step calls it before it writes a result it does not seal:

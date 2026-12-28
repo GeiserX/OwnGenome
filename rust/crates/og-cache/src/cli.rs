@@ -13,6 +13,7 @@ pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted
        og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
+       og cache memo FILE
        og cache verify DIGEST FILE [DIGEST FILE]...
        og cache verify --unchanged
 hit: exit 0 when every output is the one these inputs make, 1 when the step must run; either way it
@@ -49,6 +50,7 @@ seal: record the outputs; --token is the token hit printed before the tool ran, 
      \"marked ROLE\" and hit exits 4, not 0, with the same line. Another mark, or none, reads the file.
      A seal refuses a token with a marked line: a step that has to run takes one without --mark first.
 recipe: print the recipe hash of a step, for a reader's --producer.
+memo: exit 0 when og keeps the digest of FILE from run to run, 1 when each check reads it whole.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
 Exit 2: the step must not run (inputs that disagree, a prerequisite with no receipt or legacy evidence), with what to do.
@@ -454,6 +456,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 }
             }
         }
+        Some("memo") => match rest {
+            [file] => u8::from(!Memo::for_host().is_some_and(|m| m.keeps(Path::new(file)))),
+            _ => usage_error(err, "memo wants one FILE"),
+        },
         Some(v @ ("digest" | "id")) => {
             if rest.is_empty() {
                 return usage_error(err, &format!("{v} needs a FILE"));

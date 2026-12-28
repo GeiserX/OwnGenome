@@ -82,11 +82,13 @@ INTERVALS=chr1 run_expect 0 gatk-intervals "${SCRIPTS}/03a-gatk-haplotypecaller.
 output_lacks gatk-intervals 'Output already exists'
 [ "$(count ' HaplotypeCaller ')" -eq 1 ] || fail "03a reused a whole-genome VCF for INTERVALS=chr1"
 grep -q '^INTERVALS=chr1 ' "${G}/sample1.run" || fail "03a did not record INTERVALS=chr1"
-# A realigned BAM (another modification time) calls again.
+# A BAM with a new modification time and the same bytes keeps the result: the
+# receipt holds what the BAM contains, not when it was written.
 touch -t 209901010000 "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
 : > "$FAKE_DOCKER_LOG"
-INTERVALS=chr1 run_expect 0 gatk-new-bam "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
-[ "$(count ' HaplotypeCaller ')" -eq 1 ] || fail "03a reused a VCF called from an older BAM"
+INTERVALS=chr1 run_expect 0 gatk-touched-bam "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
+output_has gatk-touched-bam 'Output already exists'
+[ "$(count ' HaplotypeCaller ')" -eq 0 ] || fail "03a called again from a BAM whose bytes did not change"
 # SCATTER=false after a scattered run calls again, in one process.
 : > "$FAKE_DOCKER_LOG"
 SCATTER=false run_expect 0 gatk-one "${SCRIPTS}/03a-gatk-haplotypecaller.sh" sample1
@@ -144,8 +146,9 @@ grep -q '^INTERVALS= scatter=true bam=.* image=' "${GENOME_DIR}/sample1/vcf_free
 run_expect 0 freebayes-again "${SCRIPTS}/03b-freebayes.sh" sample1
 output_has freebayes-again 'Output already exists'
 [ "$(count ' freebayes ')" -eq 0 ] || fail "a rerun of 03b called again a VCF it had finished"
-# A VCF without its record (an older version of this step) is called again.
-rm -f "${GENOME_DIR}/sample1/vcf_freebayes/sample1.run"
+# A VCF without a receipt or a record (an older version of this step) is called
+# again.
+rm -f "${GENOME_DIR}/sample1/vcf_freebayes/sample1.run" "${GENOME_DIR}/sample1/vcf_freebayes/sample1.vcf.gz.ogkey"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 freebayes-no-record "${SCRIPTS}/03b-freebayes.sh" sample1
 [ "$(count ' freebayes ')" -eq 3 ] || fail "03b reused a VCF without knowing how it was called"
@@ -167,9 +170,6 @@ docker_log_has ' MergeVcfs -I .*scatter/001\.vcf\.gz -I .*scatter/002\.vcf\.gz -
 docker_log_has ' MergeMutectStats --stats .*001\.vcf\.gz\.stats --stats .*002\.vcf\.gz\.stats --stats .*003\.vcf\.gz\.stats -O ' "29 did not merge the unit statistics"
 docker_log_has ' LearnReadOrientationModel -I .*001_f1r2\.tar\.gz -I .*002_f1r2\.tar\.gz -I .*003_f1r2\.tar\.gz ' "the orientation model did not read every unit"
 # A rerun keeps the result; a BAM replaced under the same size and time calls again.
-SO="${GENOME_DIR}/sample1/somatic"
-{ printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
-  printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "${SO}/sample1_somatic_filtered.vcf.gz"
 : > "$FAKE_DOCKER_LOG"
 INTERVALS=genome run_expect 0 mutect2-again "${SCRIPTS}/29-mutect2-somatic.sh" sample1
 output_has mutect2-again 'Output already exists'
