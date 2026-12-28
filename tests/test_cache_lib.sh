@@ -35,6 +35,10 @@
 #   there), cache_seal publishes from it and removes it, a hit leaves none,
 #   and a run that writes no required output withdraws the old one and its
 #   receipt and stops with exit 2;
+# - a run keeps its notes in a private folder (mode 700) of its own and removes
+#   it at the end, also when it fails; a killed run's folder is removed by the
+#   next run and never read, and with no folder to write in the step runs as
+#   before; and
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -55,7 +59,8 @@ if ! "$OG" cache --help > /dev/null 2>&1; then
   echo "skip: og with og cache is not built for this machine (scripts/setup.sh --og)"
   exit 0
 fi
-export OG_CACHE_DIR="${WORK}/cache"
+export OG_CACHE_DIR="${WORK}/cache" TMPDIR="${WORK}/tmp"
+mkdir "$TMPDIR"
 # cache.sh reads the table two folders above it.
 mkdir -p "${WORK}/root/scripts/lib" "${WORK}/root/assets"
 cp "${REPO}/scripts/lib/cache.sh" "${WORK}/root/scripts/lib/cache.sh"
@@ -81,6 +86,9 @@ cat > "$STEP" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 og_bin() { printf '%s' "$OG"; }
+# As common.sh: the step's temporary folders go when it ends.
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
 # shellcheck source=/dev/null
 . "$CACHE_LIB"
 # A run on another computer that shares GENOME_DIR.
@@ -99,6 +107,8 @@ if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
 # The check again, as step 06 makes it under its lock; its stop message shows.
 if cache_hit 2> >(grep -v '^og cache: run:' >&2); then echo SKIP; exit 0; fi
 echo RUN
+if [ -n "${SHOW_NOTES:-}" ]; then ls -ld "${TMPDIR}"/owngenome-notes.* | cut -c1-10; ls "${TMPDIR}"/owngenome-notes.*/ | grep -vcx 'host\|start\|pid'; fi
+[ -z "${KILL:-}" ] || kill -9 "$$"
 if [ -n "${STOP_HALF:-}" ]; then
   echo half > "$OUT"
   # The next run gets this one's process ID, as a run in another container can.
@@ -130,6 +140,8 @@ og_bin() { printf '%s' "$OG"; }
 . "$CACHE_LIB"
 CACHE_RECIPE=1
 cache_at OUT "${GENOME_DIR}/S1/opt.txt"
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
 cache_at READS "${GENOME_DIR}/S1/reads.txt"
 cache_at PANEL "${EMPTY_PANEL-"${GENOME_DIR}/panel"}"
 cache_step 99 opt
@@ -328,7 +340,12 @@ for how in yes same-pid; do
   else
     fail "the staging folder of a run elsewhere (${how}) holds: ${left}"
   fi
-  rm -rf "${G}/S1"/.owngenome-stage-99-tool-*
+  if [ -f "$(echo "$TMPDIR"/owngenome-notes.*/pid)" ]; then
+    pass "its notes stay too, and only its own (${how})"
+  else
+    fail "beside a run elsewhere (${how}) TMPDIR holds: $(ls -A "$TMPDIR")"
+  fi
+  rm -rf "${G}/S1"/.owngenome-stage-99-tool-* "$TMPDIR"/owngenome-notes.*
 done
 # setup.sh takes the copy away and leaves its receipt: the receipt says nothing of
 # a file that is gone.
@@ -349,6 +366,58 @@ else
   fail "a run that writes no output: exit ${rc}, out $([ -e "${G}/S1/out.txt" ] && echo kept || echo gone): ${msg}"
 fi
 expect "the run after it" RUN GENOME_DIR="$G" RECIPE=7
+
+# The run's notes: every run above removed its own, failed ones too.
+if [ -z "$(ls -A "$TMPDIR")" ]; then pass "no run left its notes"; else fail "left in TMPDIR: $(ls -A "$TMPDIR")"; fi
+touch -t 202001010000 "${G}/S1/reads.txt"
+sleep 2.2
+got=$(GENOME_DIR="$G" OG_CACHE_MEMO=off RECIPE=9 SHOW_NOTES=yes bash "$STEP")
+if [ "$got" = $'RUN\ndrwx------\n1' ]; then pass "a run keeps one note, of its input, in a folder only its user can read"; else fail "the run's notes: ${got}"; fi
+rc=0
+GENOME_DIR="$G" OG_CACHE_MEMO=off RECIPE=10 KILL=yes bash "$STEP" > /dev/null 2>&1 || rc=$?
+left=$(ls -A "$TMPDIR")
+if [ "$rc" -eq 137 ] && [ -n "$left" ]; then pass "a killed run leaves its notes (the control)"; else fail "the killed run: exit ${rc}, left '${left}'"; fi
+got=$(GENOME_DIR="$G" OG_CACHE_MEMO=off RECIPE=10 SHOW_NOTES=yes bash "$STEP")
+if [ "$got" = $'RUN\ndrwx------\n1' ] && [ -z "$(ls -A "$TMPDIR")" ]; then
+  pass "the next run removes a killed run's notes and keeps its own"
+else
+  fail "the run after a killed one: ${got}, left $(ls -A "$TMPDIR")"
+fi
+expect "a TMPDIR that is not there" SKIP GENOME_DIR="$G" RECIPE=10 TMPDIR="${WORK}/no-such-folder"
+# A notes folder that cannot be signed, as on a full disk: a folder in the place of
+# one of the signature's files makes that write fail. The notes only save time, so
+# the step runs without them (og gets no --notes) and leaves no folder.
+mkdir "${WORK}/unsignable"
+cat > "${WORK}/unsignable/mktemp" <<EOF
+#!/usr/bin/env bash
+d=\$("$(command -v mktemp)" "\$@") || exit
+case "\$d" in */owngenome-notes.*) mkdir "\$d/\$BLOCK"; echo "\$BLOCK" >> "${WORK}/blocked" ;; esac
+printf '%s\n' "\$d"
+EOF
+cat > "${WORK}/unsignable/og" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --notes "*) echo notes ;; *) echo none ;; esac >> "${WORK}/asked"
+exec "${OG}" "\$@"
+EOF
+chmod +x "${WORK}/unsignable/mktemp" "${WORK}/unsignable/og"
+GENOME_DIR="$G" OG="${WORK}/unsignable/og" RECIPE=10 bash "$STEP" > /dev/null 2>&1 || true
+grep -qx notes "${WORK}/asked" || fail "a run that can sign its notes gave og none (the control)"
+recipe=10
+for block in pid host; do
+  rc=0 recipe=$((recipe + 1))
+  : > "${WORK}/blocked"
+  : > "${WORK}/asked"
+  got=$(GENOME_DIR="$G" OG_CACHE_MEMO=off RECIPE="$recipe" BLOCK="$block" OG="${WORK}/unsignable/og" PATH="${WORK}/unsignable:${PATH}" bash "$STEP" 2>&1) || rc=$?
+  [ "$(cat "${WORK}/blocked")" = "$block" ] || fail "the ${block} of the notes was not blocked, so this case proves nothing"
+  if [ "$rc" -eq 0 ] && [ "$got" = RUN ] && [ "$(head -n 1 "${G}/S1/out.txt")" = "$(cat "${G}/S1/reads.txt")" ] && [ -z "$(ls -A "$TMPDIR")" ] \
+    && [ "$(sort -u "${WORK}/asked")" = none ]; then
+    pass "a run whose notes cannot be signed (${block}) goes on without them"
+  else
+    fail "a run whose notes cannot be signed (${block}): exit ${rc}: ${got}, og got $(sort -u "${WORK}/asked" | paste -sd' ' -), left $(ls -A "$TMPDIR")"
+  fi
+  rm -rf "$TMPDIR"/owngenome-notes.*
+  expect "the hit after it" SKIP GENOME_DIR="$G" RECIPE="$recipe"
+done
 
 # An image named after cache_hit would be in the receipt but not in the answer.
 rc=0

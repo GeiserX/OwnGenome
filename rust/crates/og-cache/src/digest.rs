@@ -8,6 +8,11 @@
 //! [`SETTLE`] old when the hash started, so a file still being written is
 //! never memoised. Correctness never depends on the memo: without it every
 //! check hashes again.
+//!
+//! The notes of one step run ([`Memo::with_notes`]) do the same on any disk
+//! and in a container, where a stamp proves less. They spare the checks
+//! between a step's first look and its last one; that last look reads every
+//! file again without them.
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -22,6 +27,9 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 
 /// The first word of a memo entry; another word is not read.
 const MEMO_FORMAT: &str = "og-memo-1";
+
+/// The first word of a note of one step run.
+const NOTE_FORMAT: &str = "og-note-1";
 
 /// The SHA-256 of a file's bytes and its size.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,16 +87,21 @@ impl Stamp {
     }
 }
 
-/// The digest memo, a folder of one small file per (device, inode).
+/// The digest memo, a folder of one small file per (device, inode), and the
+/// notes of one step run.
 #[derive(Clone, Debug)]
 pub struct Memo {
-    dir: PathBuf,
+    dir: Option<PathBuf>,
+    notes: Option<PathBuf>,
 }
 
 impl Memo {
     /// A memo in `dir`, made when the first entry is written.
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Memo { dir: dir.into() }
+        Memo {
+            dir: Some(dir.into()),
+            notes: None,
+        }
     }
 
     /// The memo of this host: `memo/` in [`cache_dir`], or none.
@@ -99,24 +112,74 @@ impl Memo {
         cache_dir().map(|d| Memo::at(d.join("memo")))
     }
 
-    fn entry(&self, s: &Stamp) -> PathBuf {
-        self.dir.join(format!("{:x}-{:x}", s.dev, s.ino))
+    /// `host`'s memo and the notes of one step run in the folder `notes`,
+    /// which the step makes for itself and removes. The notes answer on any
+    /// file system. A folder that is not there takes none.
+    pub fn with_notes(host: Option<Self>, notes: &Path) -> Self {
+        Memo {
+            dir: host.and_then(|m| m.dir),
+            notes: Some(notes.to_path_buf()),
+        }
     }
 
-    fn get(&self, s: &Stamp) -> Option<String> {
-        let text = fs::read_to_string(self.entry(s)).ok()?;
-        let (head, sha) = text.trim_end().rsplit_once(' ')?;
-        let want = format!("{MEMO_FORMAT} {}", s.line());
-        (head == want && is_sha256(sha)).then(|| sha.to_owned())
+    /// The memo's folder, where the file system of `path` keeps a real ctime.
+    fn dir_for(&self, path: &Path) -> Option<&Path> {
+        self.dir.as_deref().filter(|_| ctime_reliable(path))
+    }
+
+    fn get(&self, path: &Path, s: &Stamp) -> Option<String> {
+        self.dir_for(path)
+            .and_then(|d| memo_entry(d, s))
+            .or_else(|| self.notes.as_deref().and_then(|d| read_note(d, path, s)))
     }
 
     /// Writes an entry; a memo that cannot be written is simply not used.
-    fn put(&self, s: &Stamp, sha: &str) {
-        if fs::create_dir_all(&self.dir).is_ok() {
+    fn put(&self, path: &Path, s: &Stamp, sha: &str) {
+        if let Some(d) = self.dir_for(path)
+            && fs::create_dir_all(d).is_ok()
+        {
             let body = format!("{MEMO_FORMAT} {} {sha}\n", s.line());
-            let _ = og_io::write_atomic(self.entry(s), body.as_bytes());
+            let _ = og_io::write_atomic(entry(d, s), body.as_bytes());
+        }
+        if let Some(d) = &self.notes {
+            let body = note_head(path, s) + " " + sha;
+            let sum = sha256_hex(body.as_bytes());
+            let _ = og_io::write_atomic(note(d, path, s), format!("{body} {sum}\n").as_bytes());
         }
     }
+}
+
+fn entry(dir: &Path, s: &Stamp) -> PathBuf {
+    dir.join(format!("{:x}-{:x}", s.dev, s.ino))
+}
+
+fn memo_entry(dir: &Path, s: &Stamp) -> Option<String> {
+    let text = fs::read_to_string(entry(dir, s)).ok()?;
+    let (head, sha) = text.trim_end().rsplit_once(' ')?;
+    let want = format!("{MEMO_FORMAT} {}", s.line());
+    (head == want && is_sha256(sha)).then(|| sha.to_owned())
+}
+
+/// What a note is about: the path and the whole stamp. The path counts here,
+/// because some mounted disks give two files one inode number.
+fn note_head(path: &Path, s: &Stamp) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let name = sha256_hex(path.as_os_str().as_bytes());
+    format!("{NOTE_FORMAT} {name} {}", s.full())
+}
+
+fn note(dir: &Path, path: &Path, s: &Stamp) -> PathBuf {
+    dir.join(sha256_hex(note_head(path, s).as_bytes()))
+}
+
+/// The digest a note holds, or none when the note is missing, unreadable,
+/// cut short or edited: it ends with the SHA-256 of the text before it.
+fn read_note(dir: &Path, path: &Path, s: &Stamp) -> Option<String> {
+    let text = fs::read_to_string(note(dir, path, s)).ok()?;
+    let (body, sum) = text.strip_suffix('\n')?.rsplit_once(' ')?;
+    let (head, sha) = body.rsplit_once(' ')?;
+    (sum == sha256_hex(body.as_bytes()) && head == note_head(path, s) && is_sha256(sha))
+        .then(|| sha.to_owned())
 }
 
 /// OwnGenome's own cache folder on this host: `OG_CACHE_DIR` when set, else
@@ -344,13 +407,12 @@ pub fn digest(path: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
         ));
     }
     let stamp = Stamp::of(&before);
-    let memo = memo.filter(|_| ctime_reliable(path));
     let start = SystemTime::now();
     // An entry is used only while the file's times still lie SETTLE before
     // now: after the clock was set back they may not, and the entry waits.
     if let Some(sha) = memo
         .filter(|_| stamp.settled_before(start))
-        .and_then(|m| m.get(&stamp))
+        .and_then(|m| m.get(path, &stamp))
     {
         return Ok(FileDigest {
             sha256: sha,
@@ -382,7 +444,7 @@ pub fn digest(path: &Path, memo: Option<&Memo>) -> io::Result<FileDigest> {
     if let Some(m) = memo
         && stamp.settled_before(start)
     {
-        m.put(&stamp, &sha256);
+        m.put(path, &stamp, &sha256);
     }
     Ok(FileDigest { sha256, size })
 }

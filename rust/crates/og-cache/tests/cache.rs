@@ -2702,6 +2702,132 @@ fn verify_refuses_a_record_that_lost_any_of_its_files() {
     assert!(msg.contains("changed while"), "{msg}");
 }
 
+/// A settled file in `tag`'s folder, and its notes folder with one note.
+fn noted(tag: &str) -> (Dir, PathBuf, PathBuf, String, PathBuf) {
+    let d = scratch(tag);
+    let (f, notes) = (d.join("ref.fa"), d.join("notes"));
+    write(&f, b">chr1\nACGT\n");
+    fs::create_dir(&notes).unwrap();
+    std::thread::sleep(Duration::from_millis(2200));
+    let sha = digest(&f, Some(&Memo::with_notes(None, &notes)))
+        .unwrap()
+        .sha256;
+    let mut all = fs::read_dir(&notes).unwrap();
+    let note = all.next().expect("a settled file is noted").unwrap().path();
+    assert!(all.next().is_none());
+    (d, f, notes, sha, note)
+}
+
+/// `note` with the digest `sha` and a right checksum: only a forger or og
+/// writes this, so a digest that comes back as `sha` came from the note.
+fn forge(note: &Path, sha: &str) {
+    let text = fs::read_to_string(note).unwrap();
+    let body: Vec<&str> = text.split_whitespace().collect();
+    let body = body[..body.len() - 2].join(" ") + " " + sha;
+    let sum = og_cache::digest::sha256_hex(body.as_bytes());
+    write(note, format!("{body} {sum}\n").as_bytes());
+}
+
+#[test]
+fn a_note_answers_with_no_host_memo_and_only_for_its_file() {
+    let (_d, f, notes, sha, note) = noted("notes-use");
+    let memo = Memo::with_notes(None, &notes);
+    let planted = "0".repeat(64);
+    forge(&note, &planted);
+    let ask = |p: &Path, m: Option<&Memo>| digest(p, m).unwrap().sha256;
+    assert_eq!(ask(&f, Some(&memo)), planted, "the note answers");
+    assert_eq!(
+        ask(&f, None),
+        sha,
+        "a call without the notes reads the file"
+    );
+    // Another path to the same inode is another note.
+    let link = f.with_file_name("link.fa");
+    std::os::unix::fs::symlink(&f, &link).unwrap();
+    assert_eq!(ask(&link, Some(&memo)), sha);
+    // The same size and time with other bytes, and the same bytes again.
+    let t = mtime(&f);
+    write(&f, b">chr1\nTGCA\n");
+    set_mtime(&f, t);
+    assert_ne!(ask(&f, Some(&memo)), planted);
+    assert_ne!(ask(&f, Some(&memo)), sha);
+}
+
+#[test]
+fn a_damaged_note_is_no_note() {
+    let (_d, f, notes, sha, note) = noted("notes-damaged");
+    let memo = Memo::with_notes(None, &notes);
+    let planted = "0".repeat(64);
+    forge(&note, &planted);
+    let whole = fs::read(&note).unwrap();
+    let again = |what: &str| {
+        assert_eq!(digest(&f, Some(&memo)).unwrap().sha256, sha, "{what}");
+        // The file was read again and noted again, or the note is a folder.
+        if note.is_file() {
+            write(&note, &whole);
+        }
+    };
+    for n in 0..whole.len() {
+        write(&note, &whole[..n]);
+        again(&format!("cut after {n} bytes"));
+    }
+    for n in 0..whole.len() {
+        let mut b = whole.clone();
+        b[n] ^= 1;
+        write(&note, &b);
+        again(&format!("byte {n} changed"));
+    }
+    write(&note, &[0xff, 0xfe]);
+    again("not text");
+    fs::remove_file(&note).unwrap();
+    std::os::unix::fs::symlink(f.with_file_name("gone"), &note).unwrap();
+    again("a dead link");
+    fs::remove_file(&note).unwrap();
+    fs::create_dir(&note).unwrap();
+    again("a folder");
+    // Control: the whole note still answers.
+    fs::remove_dir(&note).unwrap();
+    write(&note, &whole);
+    assert_eq!(digest(&f, Some(&memo)).unwrap().sha256, planted);
+}
+
+#[test]
+fn notes_are_not_taken_of_a_fresh_file_or_in_a_missing_folder() {
+    let d = scratch("notes-none");
+    let f = d.join("new.vcf");
+    write(&f, b"just written");
+    let notes = d.join("notes");
+    fs::create_dir(&notes).unwrap();
+    digest(&f, Some(&Memo::with_notes(None, &notes))).unwrap();
+    assert_eq!(fs::read_dir(&notes).unwrap().count(), 0, "changed just now");
+    std::thread::sleep(Duration::from_millis(2200));
+    let gone = d.join("gone");
+    let plain = digest(&f, None).unwrap();
+    assert_eq!(
+        digest(&f, Some(&Memo::with_notes(None, &gone))).unwrap(),
+        plain
+    );
+    assert!(!gone.exists(), "og makes no notes folder");
+}
+
+#[test]
+fn notes_beside_a_host_memo_leave_it_as_it_was() {
+    let d = scratch("notes-host");
+    let (f, notes) = (d.join("ref.fa"), d.join("notes"));
+    write(&f, b"reference");
+    fs::create_dir(&notes).unwrap();
+    std::thread::sleep(Duration::from_millis(2200));
+    let one = |dir: &Path| {
+        let e = fs::read_dir(dir).unwrap().next().unwrap().unwrap();
+        (e.file_name(), fs::read(e.path()).unwrap())
+    };
+    digest(&f, Some(&Memo::at(d.join("alone")))).unwrap();
+    let both = Memo::with_notes(Some(Memo::at(d.join("memo"))), &notes);
+    digest(&f, Some(&both)).unwrap();
+    assert_eq!(one(&d.join("memo")), one(&d.join("alone")));
+    assert_eq!(fs::read_dir(&notes).unwrap().count(), 1);
+}
+
 /// Step 91 in small: one input, calls, and a staging folder.
 fn step91(g: &Path, out: &str) -> Action {
     Action::new("91", "1")
