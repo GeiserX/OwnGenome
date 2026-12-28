@@ -58,6 +58,14 @@ broken "a glob that matches no file" "bin/no_such_helper.py matches no tracked f
   "traits-2${TAB}bin/og bin/no_such_helper.py"
 broken "a module glob that matches no file" "modules/local/nope/\\* matches no tracked file" "^lpa-1${TAB}" \
   "lpa-1${TAB}modules/local/nope/*"
+# An extended glob and an escape are wildcards too: the file they match is looked at, here one that no change starts a run for.
+for g in 'scripts/@(46-lpa|other).*' 'scripts/46\-lpa.*' 'scripts/46-lp+(a).sh' 'scripts/4!(7*)' 'scripts/46\-lpa.sh'; do
+  { paths | grep -v "^lpa-1${TAB}"; printf '%s\n' "lpa-1${TAB}${g}"; } > "${WORK}/ext.tsv"
+  if out=$(E2E_PATHS="${WORK}/ext.tsv" "$S" check 2>&1); then ok "check finds the file of ${g}"
+  else bad "check drops the file that ${g} matches: ${out}"; fi
+done
+broken "an extended glob of a file outside the scope" "matches README.md, which is outside the e2e scope" "^lpa-1${TAB}" \
+  "lpa-1${TAB}@(README|other).md"
 broken "a row of one column" "has 1 columns" "^traits-2${TAB}" "traits-2"
 broken "a glob that matches a file outside the e2e scope" "docs/testing.md matches docs/testing.md, which is outside the e2e scope" \
   "^traits-2${TAB}" "traits-2${TAB}bin/og docs/testing.md"

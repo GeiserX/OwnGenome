@@ -154,7 +154,10 @@ publish_lock
 recover_stages || exit 1
 refuse_unknown "$KEEP" "${TO[@]}" || exit 1
 # Both mates or none: a new R1 beside the R2 of an older set aligns without an error, as wrong pairs.
-put_set "$PART_DIR" "$OUTPUT_DIR" "${WROTE[@]}" ||
+rc=0
+put_set "$PART_DIR" "$OUTPUT_DIR" "${WROTE[@]}" || rc=$?
+if [ "$rc" -eq 2 ]; then PART_DIR=""; exit 1; fi   # the older files are in it, and put_set said so
+[ "$rc" -eq 0 ] ||
   { echo "ERROR: could not move the FASTQ files into ${OUTPUT_DIR}/. It is as it was before. Run this again." >&2; exit 1; }
 
 # One ORA file can hold one mate: the other one beside it may be of another set, until its ORA file is converted too.

@@ -750,11 +750,11 @@ done; done
 older_there() {
   local f
   rm -rf "${A}/sample1_sorted.cram"*
-  for f in cram cram.crai cram.checksum cram.flagstat; do echo "older ${f}" > "${A}/sample1_sorted.${f}"; done
+  for f in cram cram.crai cram.checksum cram.flagstat bam.checksum; do echo "older ${f}" > "${A}/sample1_sorted.${f}"; done
 }
-older_kept() {
+older_kept() {   # with the checksum of the BAM that the older CRAM was made from, or a restore of that CRAM stops
   local f
-  for f in cram cram.crai cram.checksum cram.flagstat; do
+  for f in cram cram.crai cram.checksum cram.flagstat bam.checksum; do
     [ "$(cat "${A}/sample1_sorted.${f}" 2>&1)" = "older ${f}" ] || fail "${1}: the older ${f} is not back: $(ls "$A")"
   done
   [ -z "$(find "$A" -name '*.part.*' -o -name '*.older.*')" ] || fail "${1}: a file of the attempt was left: $(ls "$A")"
@@ -827,7 +827,7 @@ stopped() {
   [ -e "${CASE_WORK}/came" ] || fail "$1: $2 never got its name"
   flock "${A}/sample1_sorted.lock" true   # what the step had started has ended
 }
-for file in cram.checksum cram.crai cram cram.flagstat; do
+for file in bam.checksum cram.checksum cram.crai cram cram.flagstat; do
   older_there
   stopped "older-term-${file}" "$file" TERM
   rm -f "${A}/"*.part.*   # the next run deletes these
@@ -860,11 +860,11 @@ killed_at older-hint cram.checksum
 restore_stops older-hint-restore "${HINT} First move sample1_sorted[.]cram and its .* keep them[.] Move the sample1_sorted[.][*] files of that folder"
 mkdir "${CASE_WORK}/new"; mv "${A}/sample1_sorted.cram.checksum" "${CASE_WORK}/new/"
 mv "${A}/sample1_sorted.cram.older."*/sample1_sorted.* "$A/"; rm -r "${A}/sample1_sorted.cram.older."* "${CASE_WORK}/new"
-rm "${A}/sample1_sorted.cram.checksum"   # these lines are no checksum of a CRAM
+rm "${A}/sample1_sorted."{cram,bam}.checksum   # these lines are no checksum of a CRAM or a BAM
 restored older-hint-done
 # Killed when only the CRAM was in the folder: the index at its name is the older one too, so nothing is to be moved away.
 older_there
-rm "${A}/sample1_sorted.cram.checksum"
+rm "${A}/sample1_sorted."{cram,bam}.checksum
 mkdir "${A}/sample1_sorted.cram.older.aaaaaa"; mv "${A}/sample1_sorted.cram" "${A}/sample1_sorted.cram.older.aaaaaa/"
 mv "$SORTED" "${SORTED}.bai" "${CASE_WORK}/bam/"
 restore_stops older-first-restore "${HINT} Move the sample1_sorted[.][*] files of that folder"
@@ -902,17 +902,20 @@ run_expect 0 older-side "${SCRIPTS}/34-cram-archive.sh" sample1
 [ -e "${A}/sample1_sorted.cram.older.aaaaaa/.DS_Store" ] || fail "older-side: the file of another program is gone"
 rm -r "${A}/sample1_sorted.cram.older.aaaaaa"
 # The CRAM and its index are flushed to the disk before the BAM gives up its name. One that cannot be flushed keeps the BAM.
-mkdir "${CASE_WORK}/syncbin"
-cat > "${CASE_WORK}/syncbin/sync" <<'SYNC'
+mkdir "${CASE_WORK}/flushbin"
+cat > "${CASE_WORK}/flushbin/og" <<'FLUSH'
 #!/usr/bin/env bash
-if [ -e "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam" ]; then echo "$*" >> "${CASE_WORK}/synced"; fi
-case "$*" in *.cram*) exit "$SYNC_RC" ;; esac
-SYNC
-chmod +x "${CASE_WORK}/syncbin/sync"
+if [ "$1 $2" = "setup flush" ]; then
+  if [ -e "${GENOME_DIR}/sample1/aligned/sample1_sorted.bam" ]; then echo "${*:3}" >> "${CASE_WORK}/flushed"; fi
+  exit 1
+fi
+exec "$REAL_OG" "$@"
+FLUSH
+chmod +x "${CASE_WORK}/flushbin/og"
 older_there
-SYNC_RC=1 PATH="${CASE_WORK}/syncbin:${PATH}" run_expect 1 older-sync "${SCRIPTS}/34-cram-archive.sh" sample1 --delete-bam
-grep -qxF "${A}/sample1_sorted.cram ${A}/sample1_sorted.cram.crai" "${CASE_WORK}/synced" || fail "older-sync: the CRAM was not flushed"
-older_kept older-sync
+OG="${CASE_WORK}/flushbin/og" run_expect 1 older-flush "${SCRIPTS}/34-cram-archive.sh" sample1 --delete-bam
+grep -qxF "${A}/sample1_sorted.cram ${A}/sample1_sorted.cram.crai ${A}" "${CASE_WORK}/flushed" || fail "older-flush: the CRAM, its index and their folder were not flushed"
+older_kept older-flush
 # The new files hold the same bytes as the older ones: a run that was killed takes none of them for its own.
 run_expect 0 older-same-first "${SCRIPTS}/34-cram-archive.sh" sample1
 for f in cram cram.crai cram.checksum cram.flagstat; do cp "${A}/sample1_sorted.${f}" "${CASE_WORK}/same.${f}"; done

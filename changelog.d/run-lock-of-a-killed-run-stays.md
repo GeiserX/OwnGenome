@@ -1,0 +1,1 @@
+- When `run-all.sh` refuses the replay of `og recheck --rerun` because another run started in the meantime, and that other run was killed, its lock now stays in place. The refused replay used to delete it, and the next `--rerun` then refused the sample until `run-all.sh` was started by hand.

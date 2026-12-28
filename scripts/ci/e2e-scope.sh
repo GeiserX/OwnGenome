@@ -127,7 +127,9 @@ check() {
   for f in "${files[@]}"; do have[$f]=1; done
   # The files that each glob with a wildcard matches, found in one pass. awk drops
   # the files that do not begin as the glob does up to its wildcard: matching
-  # every tracked file to every glob in bash takes seconds.
+  # every tracked file to every glob in bash takes seconds. A wildcard is * ? [,
+  # a \ before any character, or the @( +( !( of an extended glob. The test for
+  # a glob without one, below, goes by the same rule.
   while IFS=$'\t' read -r g f; do
     # shellcheck disable=SC2053  # g is a glob on purpose
     [ -z "${outside[$g]:-}" ] && [[ $f == $g ]] || continue
@@ -137,7 +139,7 @@ check() {
     FILENAME == ARGV[1] {
       if (NF != 2 || $0 ~ /^[[:space:]]*#/) next
       n = split($2, g, " ")
-      for (i = 1; i <= n; i++) if (match(g[i], /[*?[]/)) begins[g[i]] = substr(g[i], 1, RSTART - 1)
+      for (i = 1; i <= n; i++) if (match(g[i], /[*?[\\]|[@+!][(]/)) begins[g[i]] = substr(g[i], 1, RSTART - 1)
       next
     }
     { for (x in begins) if (begins[x] == "" || index($0, begins[x]) == 1) print x "\t" $0 }' "$PATHS" <(printf '%s\n' "${files[@]}"))
@@ -149,7 +151,7 @@ check() {
       if [ -z "${known[$g]:-}" ]; then
         known[$g]=1
         case_globs+=("$g")
-        if [[ $g != *[*?[]* ]]; then
+        if [[ $g != *[*?[\\]* && $g != *[@+!]\(* ]]; then
           hits[$g]=${have[$g]:-}
           in_list "$g" "${scope_globs[@]}" || outside[$g]=$g
         fi

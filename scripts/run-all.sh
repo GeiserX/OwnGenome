@@ -225,7 +225,8 @@ done
 mkdir -p "$S"
 [ -w "$S" ] || { echo "ERROR: Cannot write to sample directory $S" >&2; exit 1; }
 RUN_LOCK="$S/.run-all.lock"
-lock_acquire "$RUN_LOCK"
+# A replay can still be refused below. The lock of a run that was cut off then goes back: it says that the run stopped.
+LOCK_KEEP=${OWNGENOME_RERUN_OF:+true} lock_acquire "$RUN_LOCK"
 # run_nextflow records the process group of Nextflow here, so a later run sees one that outlived this script.
 # shellcheck disable=SC2034  # read by run_nextflow (lib/nextflow-watchdog.sh)
 NEXTFLOW_GROUP_FILE="$RUN_LOCK/nextflow"
@@ -253,7 +254,7 @@ finish_status() {
   if [ -n "$RUN_ALL_CLAIM" ] && [ "$(open_run_field "$RUN_ALL_CLAIM" run)" = "$OWNGENOME_RUN_ID" ]; then rm -f "$RUN_ALL_CLAIM" || true; fi
   if [ "$RUN_ALL_STARTED" != true ]; then
     [ -z "$RUN_ALL_STATUS_DIR" ] || remove_status_dir
-    lock_release "$RUN_LOCK"
+    lock_hand_back "$RUN_LOCK"
     return
   fi
   live_post "$SAMPLE" "{\"event\":\"pgp_run_finished\",\"exit\":${rc},\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"runId\":\"$OWNGENOME_RUN_ID\"}"
@@ -276,7 +277,9 @@ if [ -n "${OWNGENOME_RERUN_OF:-}" ] &&
   echo "ERROR: Another run of $SAMPLE started after --rerun had read the last one, so its older command was not run. Check again: og recheck --sample $SAMPLE" >&2
   exit 1
 fi
+RERUN_OF=${OWNGENOME_RERUN_OF:-}
 unset OWNGENOME_RERUN_OF
+if [ -n "$RERUN_OF" ]; then rm -f "$RUN_LOCK/step"; lock_clear "$RUN_LOCK.before" || true; LOCK_KEPT=""; fi   # a run, not a step
 # This run holds the lock, so an open-run record is of a run that is gone. What that run could not do itself is done
 # now: its outputs are marked incomplete. Nextflow's cache in this launch directory is not used either, whatever
 # --outdir this run has. A record in the --outdir alone is of a run that another sample folder started, of one of this
@@ -460,6 +463,7 @@ publish_progress() {
 }
 printf '# run-all.sh: when this run started and how each step ended\nmeta\tstarted_epoch\t%s\nmeta\tstarted_utc\t%s\nmeta\tdeclared_sex\t%s\nmeta\tswitches\t%s\n' \
   "$(date +%s)" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$SEX" "${SWITCHES[*]}" > "$STATUS"
+[ -z "$RERUN_OF" ] || printf 'meta\trerun_of\t%s\n' "$RERUN_OF" >> "$STATUS"   # og recheck: this run is its replay
 if [ "$SF_EXPLICIT" = true ]; then
   # The command itself can grant consent to readers of the fallback status.
   # Keep a legacy opt-out in that status until the opt-in can be committed.
