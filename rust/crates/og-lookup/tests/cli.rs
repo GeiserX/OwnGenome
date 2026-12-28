@@ -2279,3 +2279,53 @@ fn why_answers_a_batch_as_it_answers_each_query() {
         assert_eq!(site.ask("why", last, &extra), alone);
     }
 }
+
+/// A row that names one rsID or gene and has no valid position stops only that
+/// query, in each table that places one.
+#[test]
+fn a_bad_row_of_one_query_does_not_stop_the_others() {
+    let site = open_site("og-lookup-bad-row", "", "");
+    site.put(
+        "sites.tsv",
+        "#rsid\tchrom\tpos38\tref38\nrs1\t7\t117559590\tA\nrs2\t7\tbad\tA\n",
+    );
+    site.put(
+        "traits.tsv",
+        "chrom\tpos\trsid\tref\nchr7\t117559590\trs1\tA\nchr7\tbad\trs2\tA\n",
+    );
+    site.put(
+        "two-genes.gtf",
+        "chr7\tX\tgene\t117480025\t117668665\t.\t+\t.\tgene_name \"CFTR\";\n\
+         chr7\tX\tgene\tbad\t117668665\t.\t+\t.\tgene_name \"MET\";\n",
+    );
+    site.put("summary.json", OPEN);
+    let (g, s) = (site.path("S.g.vcf"), site.path("summary.json"));
+    for (flag, file, good, bad) in [
+        ("--sites", "sites.tsv", "rs1", "rs2"),
+        ("--table", "traits.tsv", "rs1", "rs2"),
+        ("--genes", "two-genes.gtf", "CFTR", "MET"),
+    ] {
+        let file = site.path(file);
+        for verb in ["why", "query"] {
+            let ask = |queries: &[&str]| {
+                let mut args = vec![verb, "--gvcf", &g, "--summary", &s, flag, &file];
+                args.extend_from_slice(queries);
+                og(&args)
+            };
+            let (alone, stopped) = (ask(&[good]), ask(&[bad]));
+            assert_eq!(alone.0, 0, "{verb} {flag}: {}", alone.2);
+            assert_eq!(stopped.0, 2, "{verb} {flag}: {}", stopped.2);
+            for (first, second) in [(&alone, &stopped), (&stopped, &alone)] {
+                let queries = if first.0 == 0 {
+                    [good, bad]
+                } else {
+                    [bad, good]
+                };
+                let (rc, out, err) = ask(&queries);
+                assert_eq!(rc, 2, "{verb} {flag} {queries:?}: {err}");
+                assert_eq!(out, format!("{}{}", first.1, second.1), "{verb} {flag}");
+                assert_eq!(err, format!("{}{}", first.2, second.2), "{verb} {flag}");
+            }
+        }
+    }
+}

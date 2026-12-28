@@ -1,0 +1,1 @@
+- `owngenome-lookup.sh` with several queries: a malformed row for one rsID or gene in a table no longer stops the answers for the others.
