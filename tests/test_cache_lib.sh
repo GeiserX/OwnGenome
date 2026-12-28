@@ -76,11 +76,11 @@ export CACHE_LIB="${WORK}/root/scripts/lib/cache.sh"
 # common.sh.
 awk '
   BEGIN { print "LOCK_HOST=" }
-  /^(lock_host|lock_place|lock_stale|lock_sign|lock_owner|lock_empty|older_than_a_minute|process_start|process_reused)\(\) \{/ { on = 1; n++ }
+  /^(lock_host|lock_place|lock_stale|lock_sign|lock_owner|lock_empty|lock_unreadable|older_than_a_minute|process_start|process_runs|process_reused)\(\) \{/ { on = 1; n++ }
   on { print }
   /^}/ || /^[a-z_]+\(\) \{.*}$/ { on = 0 }
-  END { exit n != 9 }
-' "${REPO}/scripts/lib/common.sh" >> "$CACHE_LIB" || { echo "FAIL: common.sh does not have the nine lock functions cache.sh needs"; exit 1; }
+  END { exit n != 11 }
+' "${REPO}/scripts/lib/common.sh" >> "$CACHE_LIB" || { echo "FAIL: common.sh does not have the eleven lock functions cache.sh needs"; exit 1; }
 
 # The step's name starts with its number, as every step's does: cache.sh
 # unsets the variables of step 99's rows when it is sourced.
@@ -406,7 +406,7 @@ chmod +x "${WORK}/unsignable/mktemp" "${WORK}/unsignable/og"
 GENOME_DIR="$G" OG="${WORK}/unsignable/og" RECIPE=10 bash "$STEP" > /dev/null 2>&1 || true
 grep -qx notes "${WORK}/asked" || fail "a run that can sign its notes gave og none (the control)"
 recipe=10
-for block in pid host; do
+for block in pid host start; do
   rc=0 recipe=$((recipe + 1))
   : > "${WORK}/blocked"
   : > "${WORK}/asked"

@@ -182,6 +182,41 @@ fn a_lock_from_another_boot_box_or_process_is_judged_as_the_scripts_do() {
     assert_eq!(owner(&s), Owner::Running);
 }
 
+/// The run of another user goes on, though no signal may reach it: it is not
+/// cut off, for the scripts and for og.
+#[test]
+fn a_run_of_another_user_goes_on() {
+    let ps = Command::new("ps")
+        .args(["-A", "-o", "pid="])
+        .output()
+        .unwrap();
+    // The lowest numbers are of system processes, which stay.
+    let mut pids: Vec<i32> = String::from_utf8(ps.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .filter(|p| *p > 1)
+        .collect();
+    pids.sort_unstable();
+    let of_another = pids.into_iter().find(|p| {
+        let pid = rustix::process::Pid::from_raw(*p).unwrap();
+        rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::PERM)
+    });
+    let Some(pid) = of_another else {
+        eprintln!("SKIP: no process of another user here that this one may not signal");
+        return;
+    };
+    let s = sample("other-user");
+    holder(&s).stop();
+    assert_eq!(owner(&s), Owner::CutOff);
+    fs::write(s.join(RUN_LOCK).join("pid"), format!("{pid}\n")).unwrap();
+    fs::write(s.join(RUN_LOCK).join("start"), "\n").unwrap();
+    assert_eq!(owner(&s), Owner::Running);
+    // The number went to this process of another user since.
+    fs::write(s.join(RUN_LOCK).join("start"), "another-start\n").unwrap();
+    assert_eq!(owner(&s), Owner::CutOff);
+}
+
 /// A killed run-all.sh can leave its Nextflow, which goes on to write.
 #[test]
 fn a_nextflow_that_outlived_its_run_keeps_the_run_going() {

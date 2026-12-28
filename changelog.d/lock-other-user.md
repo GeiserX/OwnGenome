@@ -1,0 +1,2 @@
+- When two users share a genome folder, a run no longer takes the lock of the other user's run while that run still goes on. If it cannot tell whether that run has ended, it waits and says how to remove the lock by hand.
+- A run stops with an error when it cannot write its whole name into its lock. Before, such a lock could name no computer, and a run on another computer that shares the folder could take it.

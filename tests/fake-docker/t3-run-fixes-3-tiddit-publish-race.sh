@@ -125,3 +125,25 @@ done
 echo $$ > "${lock}.claim"
 CALL_TAG=claimed run_expect 0 claimed "$step" sample1
 [ "$(gzip -dc "$vcf")" = claimed ] || fail 'the call after an active claim did not publish its pair'
+
+# The lock of another user's call that is active: process 1 is one, except for root. The call
+# stops before TIDDIT runs, says whose the lock is and does not tell anybody to remove it.
+if ! kill -0 1 2>/dev/null; then
+  mkdir "$lock"; echo 1 > "${lock}/pid"
+  : > "$FAKE_DOCKER_LOG"
+  CALL_TAG=other run_expect 1 other-user "$step" sample1
+  grep -Fq 'ERROR: a run of another user (process 1) holds the TIDDIT publication lock' "${CASE_WORK}/other-user.out" \
+    || { cat "${CASE_WORK}/other-user.out"; fail "the message does not say that another user holds the lock"; }
+  if grep -q 'Remove ' "${CASE_WORK}/other-user.out"; then fail "the message says to remove an active lock"; fi
+  if grep -qE '^run .* tiddit --sv ' "$FAKE_DOCKER_LOG"; then fail "TIDDIT ran with the lock of another user"; fi
+  [ "$(cat "${lock}/pid")" = 1 ] || fail 'a call took the lock of another user'
+
+  # A lock that this user may not read, as every lock of another user is.
+  chmod 000 "$lock"
+  CALL_TAG=unreadable run_expect 1 unreadable "$step" sample1
+  chmod 700 "$lock"
+  grep -Fq 'a run of another user holds the TIDDIT publication lock' "${CASE_WORK}/unreadable.out" \
+    || { cat "${CASE_WORK}/unreadable.out"; fail "the message does not say that the lock is another user's"; }
+  [ "$(cat "${lock}/pid")" = 1 ] || fail 'a call took a lock that it may not read'
+  rm -r "$lock"
+fi
