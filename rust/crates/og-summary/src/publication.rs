@@ -7,6 +7,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub const SNAPSHOT: &str = "logs/run_snapshot.json";
+/// There while a publication replaces the reports. One that was cut short
+/// leaves it, and the next report step then writes both reports again.
+const UNFINISHED: &str = "logs/.report-unfinished";
 
 type Fields = IndexMap<String, Value>;
 
@@ -87,15 +90,7 @@ pub fn start(dir: &Path, id: &str) -> io::Result<()> {
 
 enum Change {
     Progress(String),
-    Finish {
-        at: String,
-        export_status: bool,
-    },
-    Text(String),
-    Report {
-        fields: Fields,
-        exports: Vec<(String, String)>,
-    },
+    Finish { at: String, export_status: bool },
 }
 
 fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
@@ -122,20 +117,6 @@ fn change(dir: &Path, id: &str, change: Change) -> io::Result<bool> {
                 Vec::new()
             }
         }
-        Change::Text(text) => {
-            let name = dir.file_name().and_then(|x| x.to_str()).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "missing sample directory name")
-            })?;
-            og_io::write_atomic(dir.join(format!("{name}_report.txt")), text.as_bytes())?;
-            return Ok(true);
-        }
-        Change::Report { fields, exports } => {
-            for key in ["summary", "search", "charts", "html"] {
-                saved.0.shift_remove(key);
-            }
-            saved.0.extend(fields);
-            exports
-        }
     };
     let staged = saved.stage(dir)?;
     for (name, text) in exports {
@@ -153,6 +134,16 @@ pub fn progress(dir: &Path, id: &str, text: String) -> io::Result<bool> {
 /// outputs exist, commit their content together and refresh the report
 /// exports used by command-line consumers.
 pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
+    publish(dir, id, stage, false)
+}
+
+/// The same for a report step that no run started. `id` is the run it read,
+/// empty when the sample has none. Another run since then is an error here.
+pub fn standalone(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
+    publish(dir, id, stage, true)
+}
+
+fn publish(dir: &Path, id: &str, stage: &Path, standalone: bool) -> io::Result<bool> {
     let sample = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "missing sample directory name")
     })?;
@@ -180,7 +171,8 @@ pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?,
             };
             if key == "summary"
-                && !matches!(&v, Value::Object(o) if o.get("run_id") == Some(&Value::Str(id.into())) && o.contains_key("sections"))
+                && !matches!(&v, Value::Object(o) if o.contains_key("sections")
+                    && (id.is_empty() || o.get("run_id") == Some(&Value::Str(id.into()))))
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -191,10 +183,70 @@ pub fn report(dir: &Path, id: &str, stage: &Path) -> io::Result<bool> {
         }
         exports.push((name, text));
     }
-    change(dir, id, Change::Report { fields, exports })
+
+    let _lock = lock(dir)?;
+    let mut saved = Publication::read(dir)?;
+    if saved.as_ref().map_or(!standalone, |p| p.run_id() != id) {
+        if standalone {
+            return Err(io::Error::other(
+                "a run of this sample started while the reports were made, so they were not saved; run this step again after that run",
+            ));
+        }
+        return Ok(false);
+    }
+    // Everything made from the summary before.
+    let old = [
+        "search_index.json",
+        "charts.json",
+        "report.html",
+        "report.txt",
+    ]
+    .map(|end| format!("{sample}_{end}"));
+    if standalone
+        && let Some(new) = old[2..]
+            .iter()
+            .find(|n| dir.join(n).exists() && !exports.iter().any(|(name, _)| name == *n))
+    {
+        return Err(io::Error::other(format!(
+            "another step wrote {new} while the reports were made, so they were not saved; run this step again"
+        )));
+    }
+
+    // Every new file is whole on this disk before an old one goes.
+    let mut files = Vec::new();
+    for (name, text) in exports {
+        let mut file = og_io::AtomicFile::create(dir.join(name))?;
+        file.write_all(text.as_bytes())?;
+        file.flush()?;
+        files.push(file);
+    }
+    if let Some(mut run) = saved.take() {
+        for key in ["summary", "search", "charts", "html"] {
+            run.0.shift_remove(key);
+        }
+        run.0.extend(fields);
+        let mut file = run.stage(dir)?;
+        file.flush()?;
+        files.push(file);
+    }
+    // No old report may stand beside the new summary, also when this stops
+    // half way.
+    let unfinished = dir.join(UNFINISHED);
+    File::create(&unfinished)?;
+    for name in old {
+        match fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    for file in files {
+        file.commit()?;
+    }
+    fs::remove_file(unfinished)?;
+    Ok(true)
 }
 
-const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR | text RUN_DIR RUN_ID STAGING_DIR | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
+const USAGE: &str = "usage: og report publish start RUN_DIR RUN_ID | progress RUN_DIR RUN_ID TSV | report RUN_DIR RUN_ID STAGING_DIR | standalone RUN_DIR RUN_ID STAGING_DIR | finish RUN_DIR RUN_ID UTC [--snapshot-only] | id RUN_DIR\n";
 
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
@@ -229,15 +281,6 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 },
             )
         }
-        [op, dir, id, source] if op == "text" => {
-            let path = Path::new(dir);
-            let name = path
-                .file_name()
-                .and_then(|x| x.to_str())
-                .unwrap_or_default();
-            fs::read_to_string(Path::new(source).join(format!("{name}_report.txt")))
-                .and_then(|text| change(path, id, Change::Text(text)))
-        }
         [op, dir, id] if op == "start" && !id.trim().is_empty() => {
             start(Path::new(dir), id).map(|()| true)
         }
@@ -245,6 +288,9 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             fs::read_to_string(source).and_then(|data| progress(Path::new(dir), id, data))
         }
         [op, dir, id, source] if op == "report" => report(Path::new(dir), id, Path::new(source)),
+        [op, dir, id, source] if op == "standalone" => {
+            standalone(Path::new(dir), id, Path::new(source))
+        }
         _ => {
             let _ = write!(err, "{USAGE}");
             return 2;
@@ -263,5 +309,62 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             let _ = writeln!(err, "og report publish: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sample folder with both reports of an earlier summary, and a stage
+    /// with a new summary and an HTML report only.
+    fn sample(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("og-publication-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (dir, stage) = (root.join("S"), root.join("stage"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&stage).unwrap();
+        for name in ["summary.json", "S_report.html", "S_report.txt"] {
+            fs::write(dir.join(name), "old").unwrap();
+        }
+        fs::write(
+            stage.join("summary.json"),
+            r#"{"run_id": "r1", "sections": {}}"#,
+        )
+        .unwrap();
+        fs::write(stage.join("S_report.html"), "new").unwrap();
+        (dir, stage)
+    }
+
+    fn read(dir: &Path, name: &str) -> Option<String> {
+        fs::read_to_string(dir.join(name)).ok()
+    }
+
+    /// Nextflow publishes an HTML report and no text report.
+    #[test]
+    fn a_run_that_publishes_one_report_leaves_no_other_of_an_earlier_summary() {
+        let (dir, stage) = sample("run");
+        start(&dir, "r1").unwrap();
+        assert!(report(&dir, "r1", &stage).unwrap());
+        assert_eq!(read(&dir, "S_report.html").as_deref(), Some("new"));
+        assert_eq!(read(&dir, "S_report.txt"), None);
+        assert!(!dir.join(UNFINISHED).exists());
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    /// A report that another step wrote since this one looked is not lost.
+    #[test]
+    fn a_step_on_its_own_stops_at_a_report_it_did_not_make_again() {
+        let (dir, stage) = sample("standalone");
+        let why = standalone(&dir, "", &stage).unwrap_err().to_string();
+        assert!(why.contains("another step wrote S_report.txt"), "{why}");
+        for name in ["summary.json", "S_report.html", "S_report.txt"] {
+            assert_eq!(read(&dir, name).as_deref(), Some("old"), "{name}");
+        }
+        fs::remove_file(dir.join("S_report.txt")).unwrap();
+        assert!(standalone(&dir, "", &stage).unwrap());
+        assert_eq!(read(&dir, "S_report.html").as_deref(), Some("new"));
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 }

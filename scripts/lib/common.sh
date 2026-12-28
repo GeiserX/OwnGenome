@@ -1829,3 +1829,32 @@ summary_run_id() {
     bash "$PGP_ROOT/scripts/publish-run.sh" id "$1"
   fi
 }
+
+# write_reports SAMPLE FORMAT: collect summary.json again and write the report
+# of FORMAT (html or txt) from it, for step 24 and generate-report.sh. The
+# other report is written from the same summary when it is there already, when
+# a run publishes both, or when an earlier publication was cut short, so the
+# two never show different results. All of it is made in a private folder
+# first: a render that fails leaves the files of before as they are.
+write_reports() {
+  local sample=$1 want=$2 dir="${GENOME_DIR}/$1" how=standalone id f to
+  local -a args=()
+  id=$(summary_run_id "$dir")
+  if [ -n "${OWNGENOME_RUN_ID:-}" ] && [ -f "$dir/logs/run_snapshot.json" ]; then how=report; fi
+  mkdir -p "$dir/logs"
+  REPORT_STAGE=$(mktemp -d "$dir/logs/.report.XXXXXXXX")
+  trap 'rm -rf "$REPORT_STAGE"' EXIT
+  to="/genome/$sample/logs/${REPORT_STAGE##*/}/"
+  [ -z "$id" ] || args+=(--run-id "$id")
+  for f in html txt; do
+    if [ "$f" = "$want" ] || [ -e "$dir/${sample}_report.$f" ] || [ -e "$dir/logs/run_snapshot.json" ] \
+      || [ -e "$dir/logs/.report-unfinished" ]; then args+=(-o "${to}${sample}_report.$f"); fi
+  done
+  # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
+  # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
+  run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
+    /pgp-bin/og report render --assets /pgp-assets --sample "$sample" --sample-dir "/genome/$sample" \
+      --json "${to}summary.json" --search-index "${to}${sample}_search_index.json" \
+      --charts-json "${to}${sample}_charts.json" "${args[@]}"
+  bash "$PGP_ROOT/scripts/publish-run.sh" "$how" "$dir" "$id" "$REPORT_STAGE"
+}
