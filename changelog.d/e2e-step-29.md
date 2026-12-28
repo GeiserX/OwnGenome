@@ -1,0 +1,1 @@
+- The end-to-end tests now run step 29 (Mutect2) with GATK itself, on one region. The case checks the calls, their index, the filtering statistics and the receipt, and that a second run starts no container.
