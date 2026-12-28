@@ -64,6 +64,15 @@ export GENOME_DIR=/path/to/your/data
 |---|---|
 | `vep/${SAMPLE}_annotated.vcf.gz` | VCF with CADD_PHRED, SpliceAI, REVEL, AM_pathogenicity, AM_class in INFO |
 | `vep/${SAMPLE}_annotated.vcf.gz.tbi` | Tabix index |
+| `vep/${SAMPLE}_annotated.run` | The score tables this result was made with |
+
+## When the step runs again
+
+The step keeps a finished result only when it was made from the same VEP output and the same score tables. When you install, remove or replace a table or its index, the next run annotates again.
+
+- **On a disk where og keeps checksums from run to run**, the receipt beside the result (an `.ogkey` file) holds the checksum of every file. og reads each table whole the first time. The step says so and prints the total size, because this can take long. Later runs do not read an unchanged table again.
+- **On other disks, such as a network share**, reading up to 175 GB in every run only to skip would cost more than it saves. There the `.run` record names each table and its index with the size, the time and the first and last MiB. The step then prints "Score tables not read again". It does not see a table that changed only in the middle and kept its size and time. When only some tables are on such a disk, the record decides for all of them.
+- **A result of the pipeline or of an earlier version** has no such record. The step keeps it while its calls and VEP annotation are those of the VEP output. Each run says that its inputs are unknown and prints the command that makes it again.
 
 ## Runtime
 

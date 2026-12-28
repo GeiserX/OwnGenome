@@ -13,13 +13,18 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/kept-result.sh
+. "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare OUTPUT_FILE VEP_IN CADD_SNV CADD_INDEL SPLICEAI_SNV SPLICEAI_INDEL REVEL ALPHAMISSENSE
 validate_sample "$SAMPLE"
-
 
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 VEP_DIR="${SAMPLE_DIR}/vep"
 ANNOT_DIR="${GENOME_DIR}/annotations"
-OUTPUT_FILE="${VEP_DIR}/${SAMPLE}_annotated.vcf.gz"
+RESULT="${VEP_DIR}/${SAMPLE}_annotated.vcf.gz"
+RUN_FILE="${VEP_DIR}/${SAMPLE}_annotated.run"
+cache_at OUTPUT_FILE "$RESULT"
 
 echo "=== vcfanno Annotation: ${SAMPLE} ==="
 
@@ -43,25 +48,13 @@ else
   exit 1
 fi
 
-# Skip only if a previous run left a complete output of this input: non-empty,
-# indexed, with a header bcftools can read and the same calls and VEP
-# annotation. Its time does not count: a cached pipeline run puts back an
-# earlier VEP file with its old time.
-if [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] && \
-   run_in \
-     "${BCFTOOLS_IMAGE}" \
-     bcftools view -h "/genome/${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz" > /dev/null 2>&1 && \
-   same_calls "$VEP_SRC" "$OUTPUT_FILE"; then
-  echo "Output already exists and holds the calls of ${VEP_SRC}: ${OUTPUT_FILE}"
-  echo "Skipping. Delete the file to re-run."
-  exit 0
+# A _vep.vcf that is newer only by its time (a restored copy) needs no new
+# compressed copy while the result holds its calls and annotation.
+if [ "$VEP_SRC" = "$VEP_VCF_PLAIN" ] && [ -s "$VEP_VCF_GZ" ] && [ -s "$RESULT" ] && same_calls "$VEP_SRC" "$VEP_VCF_GZ"; then
+  VEP_SRC="$VEP_VCF_GZ"
 fi
-[ ! -s "$OUTPUT_FILE" ] || echo "The existing ${OUTPUT_FILE} does not hold the calls of ${VEP_SRC}: annotating again."
-rm -f "$OUTPUT_FILE" "${OUTPUT_FILE}.tbi"
-
 if [ "$VEP_SRC" = "$VEP_VCF_GZ" ]; then
-  VEP_VCF="$VEP_VCF_GZ"
-  echo "Input VCF: ${VEP_VCF}"
+  echo "Input VCF: ${VEP_VCF_GZ}"
 else
   echo "Input VCF: ${VEP_VCF_PLAIN}"
   echo "Compressing VEP output..."
@@ -71,9 +64,9 @@ else
     bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \
         /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf && \
       mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-  VEP_VCF="$VEP_VCF_GZ"
 fi
 
+VEP_VCF="$VEP_VCF_GZ"
 if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
   echo "Indexing VEP VCF..."
   run_in --cpus 2 --memory 2g \
@@ -82,11 +75,17 @@ if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
 fi
 
 echo "Input VCF (indexed): ${VEP_VCF}"
+cache_at VEP_IN "$VEP_VCF"
 
 # --- Discover available annotation tracks ---
+# table VAR FILE: FILE is the score table of VAR, when it is there with its index.
+TABLES=()
+table() {
+  if [ -f "$2" ] && [ -f "${2}.tbi" ]; then cache_at "$1" "$2"; TABLES+=("$2"); else cache_at "$1" ""; fi
+}
 # CADD (no chr prefix)
-CADD_SNV="${ANNOT_DIR}/whole_genome_SNVs.tsv.gz"
-CADD_INDEL="${ANNOT_DIR}/gnomad.genomes.r4.0.indel.tsv.gz"
+table CADD_SNV "${ANNOT_DIR}/whole_genome_SNVs.tsv.gz"
+table CADD_INDEL "${ANNOT_DIR}/gnomad.genomes.r4.0.indel.tsv.gz"
 # SpliceAI (chr prefix). Illumina publishes raw and masked score files; either
 # set works. Raw is used when present and indexed, masked otherwise.
 _spliceai_file() {
@@ -100,69 +99,127 @@ _spliceai_file() {
   done
   echo "${ANNOT_DIR}/spliceai_scores.raw.${kind}.hg38.vcf.gz"
 }
-SPLICEAI_SNV=$(_spliceai_file snv)
-SPLICEAI_INDEL=$(_spliceai_file indel)
+table SPLICEAI_SNV "$(_spliceai_file snv)"
+table SPLICEAI_INDEL "$(_spliceai_file indel)"
 # REVEL (chr prefix)
-REVEL="${ANNOT_DIR}/revel_grch38.tsv.gz"
+table REVEL "${ANNOT_DIR}/revel_grch38.tsv.gz"
 # AlphaMissense (chr prefix)
-ALPHAMISSENSE="${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz"
+table ALPHAMISSENSE "${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz"
+
+# --- Skip a finished result of this VEP output and these score tables ---
+# Where og keeps the digest of every table from run to run, the receipt decides
+# (scripts/lib/cache.sh). Elsewhere (a network disk) each run would read up to
+# 175 GB of tables only to skip, so <sample>_annotated.run does: it names the tables
+# there were, with the size, the time and the first and last MiB of each and of its
+# index. A table changed only between its ends is then not seen.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+BY_CONTENT=1
+for f in ${TABLES[@]+"${TABLES[@]}"}; do "$(og_bin)" cache memo "$f" || BY_CONTENT=""; done
+run_key() {
+  printf 'recipe=%s vcfanno=%s bcftools=%s\n' "$CACHE_RECIPE" "$VCFANNO_IMAGE" "$BCFTOOLS_IMAGE"
+  for f in ${TABLES[@]+"${TABLES[@]}"}; do input_stamp "$f" "${f}.tbi" || return 1; done
+}
+RUN_KEY=$(run_key) || exit 1
+# old_result: a finished file with the calls and the VEP annotation of the input,
+# whatever its time says (a cached pipeline run puts back an earlier VEP file with
+# its old time), and the record names these tables when there is one.
+old_result() {
+  [ -s "$OUTPUT_FILE" ] && [ -f "${OUTPUT_FILE}.tbi" ] \
+    && run_in "$BCFTOOLS_IMAGE" bcftools view -h "$(cpath "$OUTPUT_FILE")" > /dev/null 2>&1 \
+    && same_calls "$VEP_IN" "$OUTPUT_FILE" || return 1
+  [ ! -e "$RUN_FILE" ] || made_from "$RUN_FILE" "$RUN_KEY" "$OUTPUT_FILE"
+}
+SKIP=""
+if [ -n "$BY_CONTENT" ]; then
+  if [ ${#TABLES[@]} -gt 0 ] && [ ! -e "${RESULT}.ogkey" ]; then
+    echo "The score tables are checked by content. og reads each one whole the first time ($(du -chL "${TABLES[@]}" | tail -n 1 | cut -f 1) together), which can take long; later runs do not."
+  fi
+  cache_step 30 annotate
+  cache_need vep "$VEP_VCF" 'vep#.tbi' "${VEP_VCF}.tbi"
+  cache_image "$VCFANNO_IMAGE"
+  cache_image "$BCFTOOLS_IMAGE"
+  if cache_current old_result; then SKIP=1; fi
+else
+  for v in OUTPUT_FILE VEP_IN CADD_SNV CADD_INDEL SPLICEAI_SNV SPLICEAI_INDEL REVEL ALPHAMISSENSE; do printf -v "$v" '%s' "$(cache_path "$v")"; done
+  if old_result; then
+    SKIP=1
+    if [ -e "$RUN_FILE" ]; then echo "Score tables not read again: each has the same size, time, first and last MiB as when this result was made."
+    else CACHE_KEPT=unknown; fi
+  fi
+fi
+if [ -n "$SKIP" ]; then
+  echo "Output already exists and holds the calls of ${VEP_SRC}: ${RESULT}"
+  KEPT_TIME="it can take an hour"
+  [ -e "$RUN_FILE" ] || KEPT_FITS="${RESULT} holds the calls of this VEP file, but nothing says which score tables it was made with."
+  cache_kept kept_note 30-vcfanno.sh "$RESULT" "$RESULT" ""
+  echo "Skipping. Delete the file to re-run."
+  exit 0
+fi
+[ ! -s "$RESULT" ] || echo "The existing ${RESULT} is not known to come from ${VEP_SRC} and these score tables: annotating again."
+rm -f "$RESULT" "${RESULT}.tbi" "${RESULT}.ogkey" "${RESULT}.tbi.ogkey" "$RUN_FILE"
+# finished: publish the result with its receipt, and write its record.
+finished() {
+  [ -z "$BY_CONTENT" ] || cache_seal
+  record_made "$RUN_FILE" "$RUN_KEY" "$RESULT"
+}
 
 NOCHR_TRACKS=()   # Tracks that use bare chromosome names (1, 2, 3)
 CHR_TRACKS=()     # Tracks that use chr-prefixed names (chr1, chr2, chr3)
 APPLIED_NAMES=()  # Human-readable names for summary
 
 # Check CADD SNVs
-if [ -f "$CADD_SNV" ] && [ -f "${CADD_SNV}.tbi" ]; then
+if [ -n "$CADD_SNV" ]; then
   NOCHR_TRACKS+=("cadd_snv")
   APPLIED_NAMES+=("CADD SNVs")
   echo "  Found: CADD SNVs (whole_genome_SNVs.tsv.gz)"
 else
-  echo "  Skipping: CADD SNVs (not found at ${CADD_SNV})"
+  echo "  Skipping: CADD SNVs (not found at ${ANNOT_DIR}/whole_genome_SNVs.tsv.gz)"
 fi
 
 # Check CADD indels
-if [ -f "$CADD_INDEL" ] && [ -f "${CADD_INDEL}.tbi" ]; then
+if [ -n "$CADD_INDEL" ]; then
   NOCHR_TRACKS+=("cadd_indel")
   APPLIED_NAMES+=("CADD indels")
   echo "  Found: CADD indels (gnomad.genomes.r4.0.indel.tsv.gz)"
 else
-  echo "  Skipping: CADD indels (not found at ${CADD_INDEL})"
+  echo "  Skipping: CADD indels (not found at ${ANNOT_DIR}/gnomad.genomes.r4.0.indel.tsv.gz)"
 fi
 
 # Check SpliceAI SNVs
-if [ -f "$SPLICEAI_SNV" ] && [ -f "${SPLICEAI_SNV}.tbi" ]; then
+if [ -n "$SPLICEAI_SNV" ]; then
   CHR_TRACKS+=("spliceai_snv")
   APPLIED_NAMES+=("SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))")
   echo "  Found: SpliceAI SNVs ($(basename "$SPLICEAI_SNV"))"
 else
-  echo "  Skipping: SpliceAI SNVs (not found at ${SPLICEAI_SNV})"
+  echo "  Skipping: SpliceAI SNVs (not found at ${ANNOT_DIR}/spliceai_scores.raw.snv.hg38.vcf.gz)"
 fi
 
 # Check SpliceAI indels
-if [ -f "$SPLICEAI_INDEL" ] && [ -f "${SPLICEAI_INDEL}.tbi" ]; then
+if [ -n "$SPLICEAI_INDEL" ]; then
   CHR_TRACKS+=("spliceai_indel")
   APPLIED_NAMES+=("SpliceAI indels ($(basename "$SPLICEAI_INDEL"))")
   echo "  Found: SpliceAI indels ($(basename "$SPLICEAI_INDEL"))"
 else
-  echo "  Skipping: SpliceAI indels (not found at ${SPLICEAI_INDEL})"
+  echo "  Skipping: SpliceAI indels (not found at ${ANNOT_DIR}/spliceai_scores.raw.indel.hg38.vcf.gz)"
 fi
 
-if [ -f "$REVEL" ] && [ -f "${REVEL}.tbi" ]; then
+if [ -n "$REVEL" ]; then
   "${PGP_ROOT}/bin/check_revel_header.sh" "$REVEL"
   CHR_TRACKS+=("revel")
   APPLIED_NAMES+=("REVEL")
   echo "  Found: REVEL"
 else
-  echo "  Skipping: REVEL (not found at ${REVEL})"
+  echo "  Skipping: REVEL (not found at ${ANNOT_DIR}/revel_grch38.tsv.gz)"
 fi
 
 # Check AlphaMissense
-if [ -f "$ALPHAMISSENSE" ] && [ -f "${ALPHAMISSENSE}.tbi" ]; then
+if [ -n "$ALPHAMISSENSE" ]; then
   CHR_TRACKS+=("alphamissense")
   APPLIED_NAMES+=("AlphaMissense")
   echo "  Found: AlphaMissense"
 else
-  echo "  Skipping: AlphaMissense (not found at ${ALPHAMISSENSE})"
+  echo "  Skipping: AlphaMissense (not found at ${ANNOT_DIR}/AlphaMissense_hg38.tsv.gz)"
 fi
 
 # Exit gracefully if nothing to annotate
@@ -176,6 +233,7 @@ if [ ${#NOCHR_TRACKS[@]} -eq 0 ] && [ ${#CHR_TRACKS[@]} -eq 0 ]; then
   cp "${VEP_VCF}.tbi" "${OUTPUT_FILE}.tbi.tmp"
   mv "${OUTPUT_FILE}.tmp" "${OUTPUT_FILE}"
   mv "${OUTPUT_FILE}.tbi.tmp" "${OUTPUT_FILE}.tbi"
+  finished
   exit 0
 fi
 
@@ -267,7 +325,7 @@ ops=["max","self"]
 # --- Create working directory for TOML configs and temp files ---
 WORK_DIR="${VEP_DIR}/vcfanno_tmp"
 mkdir -p "$WORK_DIR"
-trap 'rm -rf "$WORK_DIR"' EXIT
+trap 'rm -rf "$WORK_DIR"; cache_end' EXIT
 
 # --- Pass 1: CADD annotation (no-chr tracks) ---
 # CADD files use bare chromosome names (1, 2, 3).
@@ -401,6 +459,7 @@ fi
 mv "${WORK_DIR}/final.vcf.gz.tbi" "${OUTPUT_FILE}.tbi.tmp"
 mv "${WORK_DIR}/final.vcf.gz" "${OUTPUT_FILE}"
 mv "${OUTPUT_FILE}.tbi.tmp" "${OUTPUT_FILE}.tbi"
+finished
 
 # --- Summary ---
 echo ""
