@@ -32,29 +32,26 @@ THREADS=${THREADS:-4}   # common.sh defaults to 8
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM COMMON_VCF FINAL_OUTPUT GNOMAD_VCF INTERVALS_BED PON_VCF REF
 validate_sample "$SAMPLE"
 INTERVALS=${INTERVALS:-chip}
 
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-REF="$REF_FASTA"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at REF "$REF_FASTA"
 OUTPUT_DIR="${SAMPLE_DIR}/somatic"
 
 
 # Optional resources (improve filtering if present)
-GNOMAD_VCF="${GENOME_DIR}/somatic/af-only-gnomad.hg38.vcf.gz"
-PON_VCF="${GENOME_DIR}/somatic/1000g_pon.hg38.vcf.gz"
-COMMON_VCF="${GENOME_DIR}/somatic/small_exac_common_3.hg38.vcf.gz"
-# has_vcf FILE: "yes" when FILE and its .tbi are present, else "no".
-has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
-HAVE_GNOMAD=$(has_vcf "$GNOMAD_VCF")
-HAVE_PON=$(has_vcf "$PON_VCF")
-HAVE_COMMON=$(has_vcf "$COMMON_VCF")
+cache_at GNOMAD_VCF "${GENOME_DIR}/somatic/af-only-gnomad.hg38.vcf.gz"
+cache_at PON_VCF "${GENOME_DIR}/somatic/1000g_pon.hg38.vcf.gz"
+cache_at COMMON_VCF "${GENOME_DIR}/somatic/small_exac_common_3.hg38.vcf.gz"
 
 echo "=== [EXPERIMENTAL] Somatic Variant Calling (Mutect2 Tumor-Only): ${SAMPLE} ==="
-echo "Input BAM: ${BAM}"
-echo "Reference: ${REF}"
+echo "Input BAM: $(cache_path BAM)"
+echo "Reference: ${REF_FASTA}"
 echo "Threads: ${THREADS}"
 case "$INTERVALS" in
   chip) echo "Intervals: CHIP driver genes (assets/chip_genes_grch38.bed; INTERVALS=genome for the whole genome)" ;;
@@ -64,52 +61,85 @@ esac
 echo "Output: ${OUTPUT_DIR}/"
 echo ""
 
-FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
+cache_at FINAL_OUTPUT "${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
 
 # People delete the BAM to save disk space: a finished result then stays.
-if keep_without_bam 29-mutect2-somatic.sh "" "$RUN_FILE" "$FINAL_OUTPUT"; then exit 0; fi
-# Validate required inputs
-for f in "$BAM" "${BAM}.bai" "$REF" "${REF}.fai"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
+if BAM=$(cache_path BAM) keep_without_bam 29-mutect2-somatic.sh "" "$RUN_FILE" "$(cache_path FINAL_OUTPUT)"; then exit 0; fi
 
-# Check for idempotent skip. A finished result is reused only when it was
-# called the way this run would call it: RUN_FILE holds the INTERVALS value and
-# which optional resources (gnomAD, Panel of Normals, common sites) were there,
-# then the BAM's path, the reference and the image, then the BAM's
-# input_stamp (size, modification time and the sha256 of its first and last
-# MiB), and is written last. A CHIP result never stands in for a whole-genome
-# request, a result filtered without the contamination estimate is redone once
-# the common-sites VCF is installed, a realigned or replaced BAM is called
-# again, and so is a result without the record (from an older version of this
-# step).
-RUN_DESC="INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}"
-# Invalidate older restricted calls with contamination estimates made at
-# the intersection of their call intervals and the common sites.
-PILEUP_SCOPE=""
-if [ "$HAVE_COMMON" = yes ] && [ "$INTERVALS" != genome ]; then
-  PILEUP_SCOPE=" pileup_scope=common-sites"
-fi
-BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}${PILEUP_SCOPE}
-bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}
-${BAM_STAMP}"
-if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
-  echo "Output already exists: ${FINAL_OUTPUT} (${RUN_DESC}, the same BAM)"
-  echo "Skipping. Delete the file to re-run."
+# A finished result is reused only when it was called the way this run would
+# call it, by content (scripts/lib/cache.sh): the same BAM, reference, images,
+# INTERVALS with its BED, and optional resources, each there or not. A CHIP
+# result never stands in for a whole-genome request, a result filtered without
+# the contamination estimate is made again once the common-sites VCF is
+# installed, and a new panel or gnomAD file is used even at the same path, size
+# and time.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+# The BED that INTERVALS names: our own, or one the container finds in GENOME_DIR.
+case "$INTERVALS" in
+  chip) cache_at INTERVALS_BED "${PGP_ROOT}/assets/chip_genes_grch38.bed" ;;
+  /genome/*) cache_at INTERVALS_BED "${GENOME_DIR}/${INTERVALS#/genome/}" ;;
+  *) cache_at INTERVALS_BED "" ;;
+esac
+# describe GNOMAD PON COMMON: RUN_DESC and RUN_SCOPE for these resources, each
+# yes or no. The scope makes older restricted calls again whose contamination
+# was estimated only where their intervals and the common sites overlap.
+describe() {
+  RUN_DESC="INTERVALS=${INTERVALS} germline_resource=$1 panel_of_normals=$2 common_sites=$3"
+  RUN_SCOPE=""
+  if [ "$3" = yes ] && [ "$INTERVALS" != genome ]; then RUN_SCOPE=" pileup_scope=common-sites"; fi
+}
+# run_key: what the record of the run holds (scripts/lib/kept-result.sh): the
+# settings, which optional resources were there, the paths and the image, then
+# the BAM's input_stamp.
+run_key() {
+  printf '%s\n' "${RUN_DESC}${RUN_SCOPE}" "bam=$(cache_path BAM) reference=${REF_FASTA} image=${GATK_IMAGE}"
+  input_stamp "$BAM"
+}
+# old_run: the check from before receipts (cache_old, cache_current). The record
+# does not say which CHIP genes it was called on, so they must be those of 1.0.
+old_run() {
+  local key
+  have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ -f "${BAM}.bai" ] && [ -f "${REF_FASTA}.fai" ] || return 1
+  key=$(run_key) && [ "$(cat "$RUN_FILE")" = "$key" ] || return 1
+  [ "$INTERVALS" = chip ] || return 0
+  released_asset chip_genes_grch38.bed "$INTERVALS_BED" || { echo "Not kept: nothing says which CHIP genes ${FINAL_OUTPUT} was called on."; return 1; }
+}
+# has_vcf FILE: "yes" when FILE and its .tbi are present, else "no".
+has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
+describe "$(has_vcf "$(cache_path GNOMAD_VCF)")" "$(has_vcf "$(cache_path PON_VCF)")" "$(has_vcf "$(cache_path COMMON_VCF)")"
+if cache_old BAM FINAL_OUTPUT old_run; then
+  record_kept 29-mutect2-somatic.sh FINAL_OUTPUT ""
   exit 0
 fi
-if [ -e "$FINAL_OUTPUT" ]; then
-  echo "Calling again: ${FINAL_OUTPUT} is unfinished or was not called with ${RUN_DESC} on this BAM."
+cache_step 29 call
+cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai" \
+  res/reference "$(cache_path REF)" 'res/reference#.fai' "$(cache_path REF).fai"
+case "$INTERVALS" in chip | /genome/*) cache_need res/intervals_bed "$(cache_path INTERVALS_BED)" ;; esac
+cache_image "$GATK_IMAGE"
+cache_image "$BCFTOOLS_IMAGE"
+cache_param intervals "$INTERVALS"
+# have ROLE: "yes" when the token saw the resource and its .tbi, else "no". The
+# run uses what the token saw, never the disk after it.
+have() { if cache_has "res/$1" && cache_has "res/$1#.tbi"; then echo yes; else echo no; fi; }
+HAVE_GNOMAD=$(have germline_resource) HAVE_PON=$(have panel_of_normals) HAVE_COMMON=$(have common_sites)
+describe "$HAVE_GNOMAD" "$HAVE_PON" "$HAVE_COMMON"
+if cache_current old_run; then
+  echo "Output already exists: ${FINAL_OUTPUT} (${RUN_DESC})"
+  echo "Skipping. Delete the file to re-run."
+  record_kept 29-mutect2-somatic.sh FINAL_OUTPUT ""
+  exit 0
 fi
-rm -f "$RUN_FILE"
+if [ -e "$(cache_path FINAL_OUTPUT)" ]; then
+  echo "Calling again: $(cache_path FINAL_OUTPUT) is unfinished or was not called with ${RUN_DESC} on these files."
+fi
+record_start
 
 # GATK needs .dict file
-if [ ! -f "$REF_DICT" ]; then
+if ! cache_has 'res/reference#~.dict'; then
   echo "ERROR: Sequence dictionary not found: ${REF_DICT}" >&2
   echo "Generate it with: docker run --rm -v \"${GENOME_DIR}:/genome\" ${GATK_IMAGE} gatk CreateSequenceDictionary -R ${REF_FASTA_C}" >&2
   exit 1
@@ -122,7 +152,7 @@ S="/genome/${SAMPLE}/somatic/${SAMPLE}"
 INTERVAL_ARGS=()
 case "$INTERVALS" in
   chip)
-    cp "${PGP_ROOT}/assets/chip_genes_grch38.bed" "${OUTPUT_DIR}/chip_genes_grch38.bed"
+    cp "$INTERVALS_BED" "${OUTPUT_DIR}/chip_genes_grch38.bed"
     INTERVAL_ARGS=(--intervals "/genome/${SAMPLE}/somatic/chip_genes_grch38.bed") ;;
   genome) ;;
   *) INTERVAL_ARGS=(--intervals "$INTERVALS") ;;
@@ -132,8 +162,8 @@ esac
 # that LearnReadOrientationModel turns into priors for FilterMutectCalls.
 MUTECT2_CMD=(
   gatk Mutect2
-  -R "${REF_FASTA_C}"
-  -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+  -R "$(cpath "$REF")"
+  -I "$(cpath "$BAM")"
   -O "${S}_somatic_unfiltered.vcf.gz"
   --f1r2-tar-gz "${S}_f1r2.tar.gz"
   --native-pair-hmm-threads "$THREADS"
@@ -143,9 +173,9 @@ MUTECT2_CMD=(
 # Add gnomAD germline resource if available (reduces germline false positives)
 if [ "$HAVE_GNOMAD" = yes ]; then
   echo "Using gnomAD germline resource: ${GNOMAD_VCF}"
-  MUTECT2_CMD+=(--germline-resource "/genome/somatic/af-only-gnomad.hg38.vcf.gz")
+  MUTECT2_CMD+=(--germline-resource "$(cpath "$GNOMAD_VCF")")
 else
-  echo "WARNING: gnomAD AF-only VCF not found at ${GNOMAD_VCF}"
+  echo "WARNING: gnomAD AF-only VCF not found at $(cache_path GNOMAD_VCF)"
   echo "  Without gnomAD, many common germline variants will appear as somatic calls."
   echo "  See docs/29-mutect2-somatic.md for download instructions."
   echo ""
@@ -154,9 +184,9 @@ fi
 # Add Panel of Normals if available (reduces recurrent technical artifacts)
 if [ "$HAVE_PON" = yes ]; then
   echo "Using Panel of Normals: ${PON_VCF}"
-  MUTECT2_CMD+=(-pon "/genome/somatic/1000g_pon.hg38.vcf.gz")
+  MUTECT2_CMD+=(-pon "$(cpath "$PON_VCF")")
 else
-  echo "INFO: Panel of Normals not found at ${PON_VCF} (optional, reduces artifacts)."
+  echo "INFO: Panel of Normals not found at $(cache_path PON_VCF) (optional, reduces artifacts)."
   echo ""
 fi
 
@@ -217,10 +247,10 @@ run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
 
 FILTER_CMD=(
   gatk FilterMutectCalls
-  -R "${REF_FASTA_C}"
+  -R "$(cpath "$REF")"
   -V "${S}_somatic_unfiltered.vcf.gz"
   --ob-priors "${S}_read-orientation-model.tar.gz"
-  -O "${S}_somatic_filtered.vcf.gz"
+  -O "$(cpath "$FINAL_OUTPUT")"
 )
 
 echo ""
@@ -232,7 +262,7 @@ if [ "$HAVE_COMMON" = yes ]; then
   run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
     "$GATK_IMAGE" \
     gatk GetPileupSummaries \
-      -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
+      -I "$(cpath "$BAM")" \
       -V "$COMMON_VCF_C" -L "$COMMON_VCF_C" \
       -O "${S}_pileups.table"
   run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
@@ -243,7 +273,7 @@ if [ "$HAVE_COMMON" = yes ]; then
       -O "${S}_contamination.table"
   FILTER_CMD+=(--contamination-table "${S}_contamination.table" --tumor-segmentation "${S}_segments.table")
 else
-  echo "  Skipped: no common-sites VCF at ${COMMON_VCF} (see docs/29-mutect2-somatic.md)."
+  echo "  Skipped: no common-sites VCF at $(cache_path COMMON_VCF) (see docs/29-mutect2-somatic.md)."
 fi
 
 echo ""
@@ -251,7 +281,8 @@ echo "=== [4/4] Filtering somatic calls (FilterMutectCalls) ==="
 run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
   "$GATK_IMAGE" \
   "${FILTER_CMD[@]}"
-printf '%s\n' "$RUN_KEY" > "$RUN_FILE"
+cache_seal
+record_done
 rm -rf "${OUTPUT_DIR}/scatter"
 
 echo ""
@@ -260,12 +291,12 @@ echo "=== Somatic variant statistics ==="
 # Count PASS variants
 PASS_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \
-  bcftools view -f PASS "/genome/${SAMPLE}/somatic/${SAMPLE}_somatic_filtered.vcf.gz" \
+  bcftools view -f PASS "$(cpath "$FINAL_OUTPUT")" \
   2>/dev/null | grep -c "^[^#]" || true)
 
 TOTAL_COUNT=$(run_in \
   "$BCFTOOLS_IMAGE" \
-  bcftools view "/genome/${SAMPLE}/somatic/${SAMPLE}_somatic_filtered.vcf.gz" \
+  bcftools view "$(cpath "$FINAL_OUTPUT")" \
   2>/dev/null | grep -c "^[^#]" || true)
 
 echo "  Total calls: ${TOTAL_COUNT}"

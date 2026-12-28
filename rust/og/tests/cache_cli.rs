@@ -1207,6 +1207,34 @@ fn a_skip_by_the_mark_exits_4_and_names_the_input() {
     }
 }
 
+/// `og cache memo` says whether og keeps the digest of a file from run to run.
+/// It records nothing.
+#[test]
+fn memo_says_whether_a_digest_is_kept_from_run_to_run() {
+    let d = scratch("memo-verb");
+    let f = d.0.join("a.bam");
+    fs::write(&f, b"reads").unwrap();
+    let memo = d.0.join("memo");
+    let run = |on: &str, files: &[&Path]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_og"))
+            .args(["cache", "memo"])
+            .args(files)
+            .env("OG_CACHE_DIR", &memo)
+            .env("OG_CACHE_MEMO", on)
+            .output()
+            .unwrap();
+        assert!(o.stdout.is_empty());
+        o.status.code().unwrap()
+    };
+    assert_eq!(run("off", &[&f]), 1);
+    assert_eq!(run("on", &[&f]), i32::from(!og_cache_memo_works(&f)));
+    // A file system that cannot be asked keeps nothing.
+    assert_eq!(run("on", &[&d.0.join("gone")]), 1);
+    assert_eq!(run("on", &[]), 2);
+    assert_eq!(run("on", &[&f, &f]), 2);
+    assert!(!memo.exists());
+}
+
 /// Whether this host's og keeps a memo for `p`: not in a container.
 fn og_cache_memo_works(p: &Path) -> bool {
     og_cache::digest::Memo::for_host().is_some_and(|m| m.keeps(p))

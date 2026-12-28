@@ -4,6 +4,8 @@
 # what they were made from. Sourced after common.sh by the steps that do it.
 # - keep_without_bam: the BAM is gone, which people delete to save disk space
 #   (03a-03d, 04a, 04b, 08, 16b, 21, 29).
+# - old_caller, record_*: the run record of 03a, 03b, 03d and 29 beside their
+#   cache receipts.
 # - keep_old_result: a finished VCF of an alternative caller (03a-03d) that
 #   OwnGenome 1.0 made.
 # - set_aside_steps: run-all.sh moves the fuller files of the steps that take the
@@ -93,16 +95,21 @@ _kept_pairwise() { [[ "$(head -n 1 "${GENOME_DIR}/${SAMPLE}/benchmark/comparison
 
 # _kept_remake FILE STEP SEX: the command that makes this step and what reads
 # its result again, and nothing else. Removing FILE, the step's record or its
-# result, is what makes it run; it is empty for a step that always runs. Under run-all.sh it is that run's own command: the pipeline
-# resumes from its cache, the other callers keep their results, and the
-# comparison of the callers and the reports are written again.
+# result, is what makes it run; it is empty for a step that always runs. The
+# cache receipt of 03a, 03b, 03d and 29 goes too, or it alone would keep the
+# result. Under run-all.sh it is that run's own command: the pipeline resumes
+# from its cache, the other callers keep their results, and the comparison of
+# the callers and the reports are written again.
 _kept_remake() {
   local dir="${GENOME_DIR}/${SAMPLE}" here v set="" s compare=false after=()
   here="${PGP_ROOT}/scripts"
   for v in GENOME_DIR REF_FASTA ALIGN_DIR INTERVALS SCATTER THREADS MODEL_TYPE CAPTURE_BED; do
     [ -z "${!v:-}" ] || set+="${v}=$(printf '%q' "${!v}") "
   done
-  [ -z "$1" ] || printf 'rm -f %q && ' "$1"
+  case "$2" in
+    03[abd]-* | 29-*) printf 'rm -f %q %q && ' "$1" "${1%.run}.vcf.gz.ogkey" ;;
+    *) [ -z "$1" ] || printf 'rm -f %q && ' "$1" ;;
+  esac
   # Only the comparison of the callers reads a caller's result.
   case "$2" in 03[a-d]-*) ! _kept_pairwise || compare=true ;; esac
   # Steps 36, 07 and 27 read the types of 08 and 21. Step 08 removes the
@@ -153,13 +160,17 @@ keep_without_bam() {
 }
 
 # keep_old_result STEP VCF RUN_FILE RUN_KEY SEX all|called: true when VCF, a
-# finished result with its index, is one 1.0 made and is kept. It then marks
-# the record and prints the note. False when the step has to run: a line says
-# what does not fit, when the record is one of 1.0. RUN_KEY is this run's
-# record: the settings, the BAM's stamp, the stamps of the reference and its
-# .fai.
-keep_old_result() {
-  local step=$1 vcf=$2 run=$3 key=$4 sex=$5 contigs=$6 rec why="" truth="" old now ref_time
+# finished result with its index, is one 1.0 made and is kept (old_result_fits).
+# It then prints the note.
+keep_old_result() { old_result_fits "$2" "$3" "$4" "$5" "$6" && kept_note "$1" "$2" "$3" "$5"; }
+
+# old_result_fits VCF RUN_FILE RUN_KEY SEX all|called: true when VCF is one 1.0
+# made and nothing speaks against it. It then marks the record. False when the
+# step has to run: a line says what does not fit, when the record is one of 1.0.
+# RUN_KEY is this run's record: the settings, the BAM's stamp, the stamps of the
+# reference and its .fai.
+old_result_fits() {
+  local vcf=$1 run=$2 key=$3 sex=$4 contigs=$5 rec why="" old now ref_time
   [ -f "$run" ] || return 1
   rec=$(cat "$run")
   if [ "$rec" != "${key}"$'\n'"${KEPT_MARK}" ]; then
@@ -192,6 +203,58 @@ keep_old_result() {
     return 1
   fi
   printf '%s\n%s\n' "$key" "$KEPT_MARK" > "${run}.tmp" && mv -f "${run}.tmp" "$run" || return 1
+}
+
+# The record of a run, RUN_FILE, for a step that also has cache receipts (03a,
+# 03b, 03d, 29). The receipts decide about reuse. The record stays, because
+# keep_without_bam knows a finished result by it, and because a result from
+# before there were receipts has nothing else.
+#
+# run_key: what the record holds: RUN_DESC, which has the settings, paths and
+# image, then the input_stamp (size, time and the sha256 of the first and last
+# MiB) of the BAM and of the reference with its .fai. Step 29 has its own.
+run_key() {
+  printf '%s\n' "$RUN_DESC"
+  input_stamp "$BAM" && input_stamp "$REF_FASTA" "${REF_FASTA}.fai"
+}
+# record_start: before the tool, take the key and remove the record.
+record_start() {
+  RUN_KEY=$(run_key) || exit 1
+  rm -f "$RUN_FILE"
+}
+# record_done: after cache_seal, write the record. It says that the run finished.
+record_done() { printf '%s\n' "$RUN_KEY" > "$RUN_FILE"; }
+# record_kept STEP VAR SEX: after a skip, say what the result VAR names rests on
+# (cache_kept). A run that was stopped between cache_seal and record_done left
+# no record: it is written now. A legacy or unknown result gets none, because
+# its record is all that says it finished.
+record_kept() {
+  cache_kept kept_note "$1" "$(cache_path "$2")" "$RUN_FILE" "$3"
+  case "$CACHE_KEPT" in legacy | unknown) return 0 ;; esac
+  [ -f "$RUN_FILE" ] || run_key > "$RUN_FILE"
+}
+
+# old_caller all|called: the check of 03a, 03b and 03d from before receipts
+# (cache_old, cache_current). True when OUT may stay: its record is this run's,
+# or it is one of 1.0 that fits (old_result_fits). The record does not name the
+# pseudoautosomal regions, so for a male sample they must be those of 1.0.
+old_caller() {
+  local key
+  have_output "$OUT" "${OUT}.tbi" && [ -f "$RUN_FILE" ] && [ -f "${BAM}.bai" ] || return 1
+  key=$(run_key) || return 1
+  if [ "$(cat "$RUN_FILE")" != "$key" ]; then old_result_fits "$OUT" "$RUN_FILE" "$key" "$SEX" "$1"; return; fi
+  [ "$SEX" = male ] || return 0
+  released_asset par_grch38.bed "$PAR_BED" || { echo "Not kept: nothing says which pseudoautosomal regions ${OUT} was called with."; return 1; }
+}
+
+# kept_note STEP VCF RUN_FILE SEX: the note for a result that stays although
+# nobody can say what it was made from.
+kept_note() {
+  local step=$1 vcf=$2 run=$3 sex=$4 truth=""
+  if ! grep -qxF "$KEPT_MARK" "$run" 2> /dev/null; then
+    echo "NOTE: kept, inputs unknown: step ${step%%-*} did not run. ${vcf} was made before OwnGenome recorded the content of every file it read. The record of its run fits this run. To make this step and what reads it again (it can take hours): $(_kept_remake "$run" "$step" "$sex")"
+    return 0
+  fi
   if [ -f "${GENOME_DIR}/${SAMPLE}/benchmark/comparison.tsv" ] && ! _kept_pairwise; then
     truth=" Run your comparison with the truth set again after that."
   fi

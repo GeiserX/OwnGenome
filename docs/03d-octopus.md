@@ -62,7 +62,7 @@ Not measured here, for the whole genome or for `INTERVALS=chr22`. The [runtime t
 ## Notes
 
 - Outputs to `vcf_octopus/` to maintain isolation from the default DeepVariant calls
-- A rerun keeps a finished VCF only when its index is there and its run record matches this run: the same `INTERVALS`, reference, image and BAM (by size, modification time and the sha256 of its first and last MiB). Otherwise it calls again ([reruns](03-variant-calling.md#alternative-callers-reruns))
+- A rerun keeps a finished VCF only when its index is there and its receipt matches this run: the same `INTERVALS`, sex, images, reference and BAM, by content. Otherwise it calls again ([reruns](03-variant-calling.md#alternative-callers-reruns))
 - Supports `ALIGN_DIR` variable for BWA-MEM2 alignments: `ALIGN_DIR=aligned_bwamem2 ./scripts/03d-octopus.sh sample`
 - The next run regenerates older bounded VCFs for female or unspecified sex to restore the first base of each interval.
 - The benchmark script (`benchmark-variants.sh`) auto-discovers `vcf_octopus/` for pairwise concordance analysis

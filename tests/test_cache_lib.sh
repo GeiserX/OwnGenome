@@ -38,7 +38,12 @@
 # - a run keeps its notes in a private folder (mode 700) of its own and removes
 #   it at the end, also when it fails; a killed run's folder is removed by the
 #   next run and never read, and with no folder to write in the step runs as
-#   before; and
+#   before;
+# - a step with settings and its check from before receipts: another setting
+#   runs it, one named after the answer is refused, a missing required file is
+#   named; an old output that fits stays without a receipt where og keeps no
+#   memo and is adopted where it does, and is never called verified; a changed
+#   input or output and a damaged receipt run it whatever that check says; and
 # - common.sh sources cache.sh, and cache.sh parses under bash 3.2.
 
 set -euo pipefail
@@ -571,6 +576,91 @@ bam "an edit between the ends is not seen by a skip" "${NOT_READ} SKIP S1" 0 REC
 bam "cache_verified sees it" no 1 RECIPE=3 VERIFY=1
 bam "a run reads the file as it is" RUN 2 RECIPE=5
 bam "and what it recorded is verified" verified 1 RECIPE=5 VERIFY=1
+
+# A step with settings and the check it made before receipts, asked twice, as
+# 03a, 03b, 03d and 29 do: cache_old for a disk without a memo, cache_current
+# for every disk.
+cat > "${WORK}/99-gate.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=1
+CACHE_MARK=alignment
+cache_at OUT "${GENOME_DIR}/S1/gate.txt"
+cache_at READS "${GENOME_DIR}/S1/a.bam"
+cache_at PANEL "${GENOME_DIR}/table"
+fits() {
+  echo gate >> "${GENOME_DIR}/asked"
+  [ "$OUT" = "${GENOME_DIR}/S1/gate.txt" ] && [ -f "$READS" ] && [ "$1" = arg ] || { echo "the gate sees other paths: ${OUT} ${READS} $*" >&2; exit 9; }
+  [ -s "$OUT" ] && [ "$(cat "${GENOME_DIR}/record")" = fits ]
+}
+note() { echo "note $1"; }
+if cache_old READS OUT fits arg; then echo OLD; cache_kept note "$CACHE_KEPT"; exit 0; fi
+cache_step 99 bam
+cache_need alignment "$(cache_path READS)" res/table "$(cache_path PANEL)"
+cache_param mode "${MODE:-a}"
+if cache_current fits arg; then echo "SKIP ${OUT##*/S1/}"; cache_kept note "$CACHE_KEPT"; exit 0; fi
+[ -z "${LATE:-}" ] || cache_param late x
+case "$OUT" in "${GENOME_DIR}/S1/.owngenome-stage-"*) ;; *) echo "no staging: ${OUT}" ;; esac
+echo made > "$OUT"
+cache_seal
+echo RUN
+EOF
+A="${WORK}/A"
+mkdir -p "$A/S1"
+head -c 3000000 /dev/zero > "$A/S1/a.bam"
+echo table > "$A/table"
+echo fits > "$A/record"
+sleep 2.2
+gate() {  # gate DESC WANT [VAR=VALUE]: what the step prints, og's reasons left out
+  local got rc=0
+  : > "$A/asked"
+  got=$(env GENOME_DIR="$A" OG_CACHE_MEMO=off "${@:3}" bash "${WORK}/99-gate.sh" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || got="exit ${rc} ${got}"
+  got=$(grep -v '^og cache: ' <<< "$got" | paste -sd' ' -)
+  # shellcheck disable=SC2053  # WANT is a pattern
+  if [[ "$got" == $2 ]]; then pass "$1"; else fail "$1: ${got}"; fi
+}
+old() { rm -rf "$A/.owngenome-upgrade" "$A/S1/.owngenome-upgrade" "$A/S1/gate.txt.ogkey"; echo old > "$A/S1/gate.txt"; }
+gate "with no output the step runs" RUN
+gate "it skips by the mark, and says nothing else" "${NOT_READ} SKIP gate.txt"
+if [ ! -s "$A/asked" ]; then pass "the old check is not asked when the receipt answers"; else fail "the old check was asked although the receipt answered"; fi
+gate "another setting runs it again" RUN MODE=b
+gate "a setting after the answer is refused" 'exit 2 *calls cache_param after cache_hit*' MODE=c LATE=1
+mv "$A/table" "$A/away"
+gate "cache_need names the missing file and stops with exit 1" "exit 1 ERROR: File not found: ${A}/table"
+mv "$A/away" "$A/table"
+for n in 1 2; do
+  [ "$n" = 2 ] || old
+  gate "without a memo an old output that fits stays, unknown (run ${n})" 'OLD note unknown'
+done
+if [ ! -e "$A/S1/gate.txt.ogkey" ]; then pass "and it gets no receipt"; else fail "an old output nobody can check got a receipt"; fi
+echo other > "$A/record"
+gate "an old output that does not fit is made again, in the staging folder" RUN
+echo fits > "$A/record"
+printf changed > "$A/S1/gate.txt"
+gate "an output that changed after its receipt runs again, whatever the old check says" RUN
+printf 'broken' > "$A/S1/gate.txt.ogkey"
+gate "a damaged receipt runs again, whatever the old check says" RUN
+printf 'M' | dd of="$A/table" bs=1 conv=notrunc 2> /dev/null
+gate "a changed input runs again, whatever the old check says" RUN
+sleep 2.2
+if "$OG" cache memo "$A/S1/a.bam"; then
+  old
+  for n in 1 2; do gate "with a memo an old output that fits is adopted, and stays legacy (run ${n})" 'SKIP gate.txt note legacy' OG_CACHE_MEMO=on; done
+  gate "an adopted output is still legacy by the mark or in full" '*SKIP gate.txt note legacy'
+  gate "and another setting runs it" RUN OG_CACHE_MEMO=on MODE=z
+  gate "a run makes it verified" 'SKIP gate.txt Verified: made from these inputs and settings, by content.' OG_CACHE_MEMO=on MODE=z
+  old
+  gate "the first look after an upgrade adopts it" 'SKIP gate.txt note legacy' OG_CACHE_MEMO=on
+  rm -f "$A/S1/gate.txt.ogkey"
+  echo changed > "$A/table"
+  gate "an old output is not adopted after an input changed since the upgrade" RUN OG_CACHE_MEMO=on
+fi
 
 # common.sh sources cache.sh; cache.sh parses under the oldest bash scripts must.
 if (GENOME_DIR="${WORK}/moved" . "${REPO}/scripts/lib/common.sh" && type cache_hit > /dev/null); then
