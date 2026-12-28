@@ -2925,6 +2925,217 @@ fn notes_beside_a_host_memo_leave_it_as_it_was() {
     assert_eq!(fs::read_dir(&notes).unwrap().count(), 1);
 }
 
+const MIB: usize = 1 << 20;
+
+/// Step 03a in small: a 3 MiB BAM (or `file`), a table and one output, as a
+/// step that lets a skip rest on the mark declares it. No memo.
+fn step03a(g: &Path, file: &str) -> Action {
+    Action::new("03a", "1")
+        .genome_dir(Some(g))
+        .input(
+            Kind::Input,
+            "alignment",
+            None,
+            Some(&g.join("S1").join(file)),
+            false,
+        )
+        .input(Kind::Resource, "table", None, Some(&g.join("table")), false)
+        .output("calls", &g.join("S1/S1.vcf.gz"))
+        .mark(Some("alignment"))
+}
+
+/// The files of [`step03a`], not yet settled.
+fn bam_sample(name: &str, file: &str) -> Dir {
+    let g = scratch(name);
+    fs::create_dir_all(g.join("S1")).unwrap();
+    write(&g.join("S1").join(file), &vec![7; 3 * MIB]);
+    write(&g.join("table"), b"table");
+    write(&g.join("S1/S1.vcf.gz"), b"calls");
+    g
+}
+
+/// Past the time in which a changed file is not trusted.
+fn settle() {
+    std::thread::sleep(Duration::from_millis(2300));
+}
+
+/// Writes one byte at `at` of `p` and puts its modification time back.
+fn edit(p: &Path, at: u64) {
+    use std::os::unix::fs::FileExt;
+    let t = mtime(p);
+    let f = File::options().write(true).open(p).unwrap();
+    f.write_all_at(b"X", at).unwrap();
+    drop(f);
+    set_mtime(p, t);
+}
+
+fn marked(a: &Action) -> (Hit, Vec<String>) {
+    let (hit, _, _, by) = a.skip().unwrap();
+    (hit, by)
+}
+
+fn is_miss(h: &Hit) -> bool {
+    matches!(h, Hit::Miss(_))
+}
+
+#[test]
+fn a_skip_without_a_memo_rests_on_the_mark_and_nothing_else_does() {
+    let g = bam_sample("mark-skip", "a.bam");
+    settle();
+    let act = || step03a(&g, "a.bam");
+    let whole = act().token().unwrap();
+    assert_eq!(act().seal(&whole, false), Ok(Sealed::Sealed));
+    assert_eq!(marked(&act()), (Hit::Hit, vec!["alignment".to_owned()]));
+    // The answer is told apart from a whole look, and no seal takes it.
+    let (_, quick, _, _) = act().skip().unwrap();
+    assert_ne!(quick, whole);
+    assert!(matches!(act().seal(&quick, false), Err(Refused(_))));
+    assert_eq!(act().token(), Ok(whole.clone()));
+    assert_eq!(act().seal(&whole, false), Ok(Sealed::Sealed));
+
+    // The limit: an edit between the ends, with size and time put back.
+    edit(&g.join("S1/a.bam"), 3 * MIB as u64 / 2);
+    assert_eq!(marked(&act()), (Hit::Hit, vec!["alignment".to_owned()]));
+    // Whatever is not such a skip reads the file and sees it.
+    assert!(is_miss(&act().hit().unwrap()));
+    assert!(is_miss(&step03a(&g, "a.bam").mark(None).skip().unwrap().0));
+    assert_ne!(act().token().unwrap(), whole);
+    assert!(matches!(act().seal(&whole, false), Err(Refused(_))));
+}
+
+#[test]
+fn another_size_time_first_or_last_mib_reads_the_whole_file() {
+    let cases = ["size", "first", "last", "time", "other table"];
+    let gs: Vec<Dir> = cases
+        .iter()
+        .map(|c| bam_sample(&format!("mark-{}", c.replace(' ', "-")), "a.bam"))
+        .collect();
+    settle();
+    for (case, g) in cases.iter().zip(&gs) {
+        let act = || step03a(g, "a.bam");
+        assert_eq!(act().seal_now(false), Ok(Sealed::Sealed));
+        assert_eq!(marked(&act()).1.len(), 1, "{case}: the control");
+        let bam = g.join("S1/a.bam");
+        match *case {
+            "size" => {
+                let t = mtime(&bam);
+                let mut body = fs::read(&bam).unwrap();
+                body.insert(MIB, 7);
+                write(&bam, &body);
+                set_mtime(&bam, t);
+            }
+            "first" => edit(&bam, MIB as u64 - 1),
+            "last" => edit(&bam, 2 * MIB as u64),
+            "time" => set_mtime(&bam, mtime(&bam) - Duration::from_nanos(1000)),
+            _ => write(&g.join("table"), b"tablf"),
+        }
+        let (hit, by) = marked(&act());
+        if *case == "time" {
+            // The same bytes, copied with a new time: read, and still a hit.
+            assert_eq!((hit, by), (Hit::Hit, vec![]), "{case}");
+        } else {
+            assert!(is_miss(&hit), "{case}");
+        }
+    }
+}
+
+#[test]
+fn where_the_memo_works_no_mark_is_recorded_or_used() {
+    let g = bam_sample("mark-memo", "a.bam");
+    settle();
+    let out = g.join("S1/S1.vcf.gz");
+    let kept = || step03a(&g, "a.bam").memo(Some(Memo::at(g.join("memo"))));
+    assert_eq!(kept().seal_now(false), Ok(Sealed::Sealed));
+    assert!(
+        og_cache::Receipt::read(&out)
+            .unwrap()
+            .unwrap()
+            .marks
+            .is_empty()
+    );
+    assert_eq!(marked(&kept()), (Hit::Hit, vec![]));
+    // A receipt with a mark, from a run without the memo.
+    assert_eq!(step03a(&g, "a.bam").seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(
+        og_cache::Receipt::read(&out).unwrap().unwrap().marks.len(),
+        1
+    );
+    assert_eq!(marked(&kept()), (Hit::Hit, vec![]));
+    edit(&g.join("S1/a.bam"), 3 * MIB as u64 / 2);
+    assert!(is_miss(&marked(&kept()).0));
+}
+
+#[test]
+fn only_a_settled_bam_or_cram_input_of_a_plain_run_has_a_mark() {
+    let fresh = bam_sample("mark-fresh", "a.bam");
+    assert_eq!(step03a(&fresh, "a.bam").seal_now(false), Ok(Sealed::Sealed));
+    let files = ["a.cram", "A.BAM", "a.vcf.gz", "a.bam.txt"];
+    let gs: Vec<Dir> = files
+        .iter()
+        .map(|f| bam_sample(&format!("mark-{f}"), f))
+        .collect();
+    let required = bam_sample("mark-required", "a.bam");
+    let resumed = bam_sample("mark-resumed", "a.bam");
+    settle();
+    // Sealed while it was new: no mark, so each skip reads it.
+    assert_eq!(marked(&step03a(&fresh, "a.bam")), (Hit::Hit, vec![]));
+    for (f, g) in files.iter().zip(&gs) {
+        assert_eq!(step03a(g, f).seal_now(false), Ok(Sealed::Sealed));
+        let want = usize::from(f.ends_with("cram") || f.ends_with("BAM"));
+        let (hit, by) = marked(&step03a(g, f));
+        assert_eq!((hit, by.len()), (Hit::Hit, want), "{f}");
+    }
+
+    // A run that reads another step's output.
+    let calls = required.join("S1/S1.vcf.gz");
+    let table = required.join("S1/table.tsv");
+    write(&table, b"rows");
+    assert_eq!(
+        step03a(&required, "a.bam").seal_now(false),
+        Ok(Sealed::Sealed)
+    );
+    let recipe = og_cache::receipt::recipe_hash(1, &[], None);
+    let reader = || {
+        Action::new("05", "1")
+            .genome_dir(Some(&required))
+            .input(
+                Kind::Input,
+                "alignment",
+                None,
+                Some(&required.join("S1/a.bam")),
+                false,
+            )
+            .input(Kind::Require, "calls", None, Some(&calls), false)
+            .producer("calls", "03a", "calls", 1, &recipe)
+            .output("table", &table)
+            .mark(Some("alignment"))
+    };
+    assert_eq!(reader().seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(marked(&reader()), (Hit::Hit, vec![]));
+
+    // A run that resumes a workspace.
+    let ws = resumed.join("S1/ws");
+    write(&ws, b"workspace");
+    let configure = step03a(&resumed, "a.bam").output("workspace", &ws);
+    assert_eq!(configure.seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(marked(&configure).1.len(), 1);
+    assert_eq!(marked(&configure.clone().continues(Some(&ws))).1.len(), 0);
+}
+
+#[test]
+fn a_file_known_by_its_mark_enters_no_upgrade_snapshot() {
+    let g = bam_sample("mark-snapshot", "a.bam");
+    settle();
+    let act = || step03a(&g, "a.bam");
+    assert_eq!(act().seal_now(false), Ok(Sealed::Sealed));
+    let d = g.join("S1").join(og_cache::action::SNAPSHOT);
+    let held = || og_cache::action::read_snapshot(&g.join("S1")).unwrap();
+    assert!(held().contains_key("alignment"), "the control");
+    fs::remove_dir_all(&d).unwrap();
+    assert_eq!(marked(&act()).1.len(), 1);
+    assert!(!held().contains_key("alignment"));
+}
+
 /// Step 91 in small: one input, calls, and a staging folder.
 fn step91(g: &Path, out: &str) -> Action {
     Action::new("91", "1")

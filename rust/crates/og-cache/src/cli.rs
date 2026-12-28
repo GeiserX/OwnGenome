@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] [--presence] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
          [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH... [--out-opt ROLE=PATH]...
-         [--stage NAME] [--notes DIR]
+         [--stage NAME] [--notes DIR] [--mark ROLE]
        og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
@@ -43,6 +43,11 @@ seal: record the outputs; --token is the token hit printed before the tool ran, 
      took is noted there with the file's path, size and times, and used again while those are the same, on
      any disk. A call without it reads every file (or asks the host's memo), so a step ends its run with one.
      seal takes no notes: a receipt always rests on that full look.
+     --mark ROLE: for hit and token, by a step that only wants to skip. ROLE is an --in or --in-opt that is a
+     BAM or CRAM. Where og keeps no memo, the receipt holds its mark: size, time, first and last MiB, taken with the
+     seal's full read. While the mark is the same the file is not read, and the answer says so: token prints a line
+     \"marked ROLE\" and hit exits 4, not 0, with the same line. Another mark, or none, reads the file.
+     A seal refuses a token with a marked line: a step that has to run takes one without --mark first.
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
@@ -101,6 +106,7 @@ struct Built {
     presence: bool,
     stage: bool,
     notes: bool,
+    mark: bool,
     /// How many outputs: a token needs none (a run that only binds what a
     /// later part reads), a hit and a seal at least one.
     outs: usize,
@@ -115,6 +121,7 @@ fn build(args: &[String]) -> Result<Built, String> {
     let mut group: Option<String> = None;
     let mut stage: Option<String> = None;
     let mut notes: Option<String> = None;
+    let mut mark: Option<String> = None;
     let mut ops: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -149,6 +156,12 @@ fn build(args: &[String]) -> Result<Built, String> {
                     return Err("--notes names no folder".into());
                 }
                 notes = Some(v);
+            }
+            "--mark" => {
+                if mark.is_some() {
+                    return Err("--mark is given twice: a run has one alignment".into());
+                }
+                mark = Some(v);
             }
             "--continues" => {
                 if continues.is_some() {
@@ -251,13 +264,19 @@ fn build(args: &[String]) -> Result<Built, String> {
             }
         };
     }
+    if let Some(m) = &mark
+        && !act.declares_input(m)
+    {
+        return Err(format!("--mark {m}: the run has no --in or --in-opt {m}"));
+    }
     Ok(Built {
-        act,
+        act: act.mark(mark.as_deref()),
         adopted,
         token,
         presence,
         stage: stage.is_some(),
         notes: notes.is_some(),
+        mark: mark.is_some(),
         outs,
     })
 }
@@ -332,6 +351,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 presence,
                 stage,
                 notes,
+                mark,
                 outs,
             } = match build(rest) {
                 Ok(x) => x,
@@ -352,6 +372,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                     "--notes is for hit and token: seal reads every input again",
                 );
             }
+            if mark && verb == Some("seal") {
+                return usage_error(
+                    err,
+                    "--mark is for hit and token: seal reads every input again",
+                );
+            }
             if presence && verb != Some("token") {
                 return usage_error(err, "--presence is for token");
             }
@@ -370,8 +396,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 };
             }
             if verb == Some("hit") {
-                match act.hit_detail() {
-                    Ok((hit, key, legacy)) => {
+                match act.skip() {
+                    Ok((hit, key, legacy, marked)) => {
                         if writeln!(out, "{key}").is_err() {
                             return 2;
                         }
@@ -380,7 +406,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                                 if legacy && writeln!(out, "legacy").is_err() {
                                     return 2;
                                 }
-                                0
+                                for role in &marked {
+                                    if writeln!(out, "marked {role}").is_err() {
+                                        return 2;
+                                    }
+                                }
+                                if marked.is_empty() { 0 } else { 4 }
                             }
                             Hit::Miss(why) => {
                                 let _ = writeln!(err, "og cache: run: {why}");

@@ -1135,3 +1135,79 @@ fn rejected_adoption_omits_the_resource_and_output_names() {
         "og cache: not adopted: a resource was not there, or was another file, when OwnGenome was upgraded. Run the step again.\n"
     );
 }
+
+#[test]
+fn a_skip_by_the_mark_exits_4_and_names_the_input() {
+    let d = scratch("mark-cli");
+    let g = d.0.join("genome");
+    fs::create_dir_all(g.join("S1/stage")).unwrap();
+    let bam = g.join("S1/a.bam");
+    fs::write(&bam, vec![7u8; 3 << 20]).unwrap();
+    fs::write(g.join("table"), "table").unwrap();
+    fs::write(g.join("S1/stage/o.vcf"), "calls").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2300));
+    let run = |memo: &str, verb: &str, more: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_og"))
+            .args(["cache", verb, "--step", "03a", "--recipe", "1"])
+            .arg("--in")
+            .arg(format!("alignment={}", bam.display()))
+            .arg("--res")
+            .arg(format!("table={}", g.join("table").display()))
+            .arg("--out")
+            .arg(format!("calls={}", g.join("S1/o.vcf").display()))
+            .args(more)
+            .env("GENOME_DIR", &g)
+            .env("OG_CACHE_DIR", d.0.join("memo"))
+            .env("OG_CACHE_MEMO", memo)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
+    };
+    let mark = ["--mark", "alignment"];
+    let (_, token, _) = run("off", "token", &mark);
+    assert_eq!(token.lines().count(), 1, "nothing is recorded yet: {token}");
+    let token = token.trim();
+    let sealed = run("off", "seal", &["--token", token, "--stage", "stage"]);
+    assert_eq!(sealed.0, 0, "{}", sealed.2);
+    let (rc, quick, _) = run("off", "token", &mark);
+    assert_eq!((rc, quick.lines().nth(1)), (0, Some("marked alignment")));
+    let quick = quick.lines().next().unwrap();
+    assert_ne!(quick, token);
+    assert_eq!(
+        run("off", "hit", &mark),
+        (4, format!("{quick}\nmarked alignment\n"), String::new())
+    );
+    // Without --mark, or where the memo works, it is a plain hit.
+    let plain = (0, format!("{token}\n"), String::new());
+    assert_eq!(run("off", "hit", &[]), plain);
+    if og_cache_memo_works(&bam) {
+        assert_eq!(run("on", "hit", &mark), plain);
+    }
+    // For a seal, for a resource, for a role the run lacks and twice: refused.
+    for (verb, more, why) in [
+        (
+            "seal",
+            vec!["--token", token, "--stage", "stage", "--mark", "alignment"],
+            "seal reads every input again",
+        ),
+        ("hit", vec!["--mark", "table"], "no --in or --in-opt table"),
+        ("hit", vec!["--mark", "bam"], "no --in or --in-opt bam"),
+        (
+            "hit",
+            vec!["--mark", "alignment", "--mark", "alignment"],
+            "given twice",
+        ),
+    ] {
+        let (rc, _, err) = run("off", verb, &more);
+        assert!(rc == 2 && err.contains(why), "{verb} {more:?}: {rc} {err}");
+    }
+}
+
+/// Whether this host's og keeps a memo for `p`: not in a container.
+fn og_cache_memo_works(p: &Path) -> bool {
+    og_cache::digest::Memo::for_host().is_some_and(|m| m.keeps(p))
+}
