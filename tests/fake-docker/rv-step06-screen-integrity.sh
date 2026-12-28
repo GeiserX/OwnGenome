@@ -847,9 +847,10 @@ COUNT
   truncate -s "$REF_BYTES" "$REF"
   # A file changed less than 2 s ago is never noted.
   /bin/sleep 2.2
-  # The control: one digest is one read, so the counter can count.
+  # The control: one digest is one read, so the counter can count. With the
+  # memo on, the second digest would not read the file.
   : > "$READS_LOG"
-  "${CASE_WORK}/og-count" cache digest "$REF" "$REF" > /dev/null
+  OG_CACHE_MEMO=off "${CASE_WORK}/og-count" cache digest "$REF" "$REF" > /dev/null
   [ "$(cat "$READS_LOG")" = 'cache digest 2' ] || fail "the counter saw '$(cat "$READS_LOG")', not two reads of the reference"
   # reads NAME WANT: a screen of sample1 reads the reference WANT times.
   reads() {

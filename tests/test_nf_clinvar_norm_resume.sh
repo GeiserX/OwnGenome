@@ -134,7 +134,9 @@ fi
 REAL="${WORK}/real"
 mkdir -p "${REAL}/bin" "${REAL}/data"
 ln -s "$REPO" "${REAL}/repo"
-ln -s "$OG" "${REAL}/bin/og-real"
+# bin/og finds its build beside its own path, so it runs from there.
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$OG" > "${REAL}/bin/og-real"
+chmod +x "${REAL}/bin/og-real"
 ln -s "${REPO}/bin/filter-ledger" "${REAL}/bin/filter-ledger"
 # bcftools over plain text: a command with -o writes, and one without prints,
 # the text of every file it names (option values aside) and of stdin when it
