@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # scripts/ci/build-refget-table.sh never cuts the checked-in table down and
-# never publishes a row without its MD5. A fake curl on PATH serves a
+# never publishes a row without its MD5 or one of its identifiers. A fake curl on PATH serves a
 # made-up chr21 (ACGTACGTNN) and an assembly report, so nothing is
 # downloaded:
 #   - CHROMS without an OUT, with OUT the checked-in table, or with OUT the
 #     table through a symlinked folder, exits 2 before any download, and the
 #     table is unchanged; so does an OUT that is a folder;
 #   - an md5 tool that fails stops the run, and OUT is not written;
-#   - with a working md5 tool, OUT holds chr21's row and no staging file is left;
+#   - so does an openssl or a base64 that fails, on the sequence, on the analysis
+#     set's copy or on its masked copy;
+#   - with working tools, OUT holds chr21's row and no staging file is left;
 #   - the row's identifiers are those of the sequence, of the analysis set's copy
 #     (N at its first base here) and of that copy with the listed region masked;
 #   - a list of masked regions that is not the pinned one stops the run.
@@ -65,6 +67,26 @@ rc=0; CHROMS=21 PATH="${WORK}/badmd5:${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/
 [ "$rc" -ne 0 ] || fail "a failing md5 tool still ended with exit 0"
 [ ! -e "${WORK}/bad.tsv" ] || fail "a failing md5 tool still wrote the table: $(tail -1 "${WORK}/bad.tsv")"
 
+# A tool that works until its call number FAIL_AT, once for each of the three identifiers.
+mkdir "${WORK}/failing"
+for t in openssl base64; do
+  cat > "${WORK}/failing/$t" <<FAKE
+#!/usr/bin/env bash
+echo x >> "\$CALLS"
+[ "\$(wc -l < "\$CALLS" | tr -d ' ')" -ne "\$FAIL_AT" ] || exit 1
+exec "$(command -v "$t")" "\$@"
+FAKE
+  chmod +x "${WORK}/failing/$t"
+  for n in 1 2 3; do
+    rm -f "${WORK}/calls"
+    rc=0; CHROMS=21 CALLS="${WORK}/calls" FAIL_AT=$n PATH="${WORK}/failing:${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/bad.tsv" >/dev/null 2>"${WORK}/err" || rc=$?
+    [ "$rc" -ne 0 ] && [ ! -e "${WORK}/bad.tsv" ] || fail "${t} failing at call ${n} still wrote the table: $(tail -1 "${WORK}/bad.tsv")"
+    [ "$(wc -l < "${WORK}/calls" | tr -d ' ')" -eq "$n" ] || fail "${t}: it was not call ${n} that failed last"
+    grep -q 'no refget identifier' "${WORK}/err" || fail "no message: $(cat "${WORK}/err")"
+  done
+  rm "${WORK}/failing/$t"
+done
+
 CHROMS=21 PATH="${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/ok.tsv" >/dev/null
 row=$(awk -F'\t' '$1 == "chr21"' "${WORK}/ok.tsv"); [ -n "$row" ] || fail "no chr21 row"
 md5=$(printf 'ACGTACGTNN' | { md5sum 2>/dev/null || md5 -q; } | cut -d' ' -f1)
@@ -80,4 +102,4 @@ rc=0; CHROMS=21 PATH="${WORK}/bin:$PATH" bash "$SCRIPT" "${WORK}/unpinned.tsv" >
 grep -q 'does not match GRC_EXCLUSIONS_SHA256' "${WORK}/err" || fail "no message: $(cat "${WORK}/err")"
 left=$(find "$WORK" -maxdepth 1 -name 'ok.tsv.*')
 [ -z "$left" ] || fail "staging files left: ${left}"
-echo "build-refget-table.sh keeps the checked-in table whole and writes no row without its MD5."
+echo "build-refget-table.sh keeps the checked-in table whole and writes no row without its MD5 and identifiers."

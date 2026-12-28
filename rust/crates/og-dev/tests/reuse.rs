@@ -22,6 +22,12 @@
 //! 7. A keyed step that reads a known input its rows in the inputs table do
 //!    not declare fails, and so does an inline declaration; a declared read,
 //!    a presence test and a message pass.
+//! 8. A command after `else`, `elif`, `fi` or `done` on the same line is in
+//!    the branch it runs in; the text of a here-document or of a string over
+//!    several lines counts as it stands; a removed library function counts;
+//!    and a folder with nothing to check fails.
+//! 9. Guard compares a pull request with the first parent of the merge it
+//!    tests.
 
 use og_dev::reuse;
 use std::fs;
@@ -70,7 +76,14 @@ fn a_plant_with_cache_require_is_not_a_site() {
     let fixed = "planted_fixed() {\n  OUTSIDE=\"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv\"\n  cache_require outside_calls \"$OUTSIDE\" \"scripts/36-pgx-consensus.sh ${SAMPLE}\"\n}\n";
     let got = reuse::check_file(&root, "scripts/07-pharmacogenomics.sh", fixed, "").unwrap();
     // No new site; the require also covers the file's own OUTSIDE= line.
-    assert!(!got.iter().any(|p| p.contains(" known.")), "{got:?}");
+    assert!(!got.iter().any(|p| p.contains(": a new site: ")), "{got:?}");
+    // Control: without the require the same plant is one.
+    let bare: String = fixed
+        .split_inclusive('\n')
+        .filter(|l| !l.contains("cache_require"))
+        .collect();
+    let got = reuse::check_file(&root, "scripts/07-pharmacogenomics.sh", &bare, "").unwrap();
+    assert!(got.iter().any(|p| p.contains(": a new site: ")), "{got:?}");
 }
 
 struct Git(PathBuf);
@@ -669,6 +682,55 @@ fn a_require_covers_a_read_only_before_it_in_its_function_and_as_a_command() {
             false,
         ),
         (
+            "after an else on its line",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if false; then\n    {req}\n  else cat \"$OUTSIDE\"\n  fi\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "in the condition of an elif",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if false; then\n    {req}\n  elif grep -q x \"$OUTSIDE\"; then\n    :\n  fi\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "after a fi on its line",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if false; then\n    {req}\n  fi; cat \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "into a loop that holds the require",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  while read -r x; do\n    {req}\n  done < \"$OUTSIDE\"\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "the path itself, after an else on its line",
+            format!(
+                "f() {{\n  if false; then\n    cache_require outside_calls {path}\n  else cat {path}\n  fi\n}}\n"
+            ),
+            true,
+        ),
+        (
+            "control: before the if, read after an else on its line",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  {req}\n  if false; then\n    :\n  else cat \"$OUTSIDE\"\n  fi\n}}\n"
+            ),
+            false,
+        ),
+        (
+            "control: in the branch, which ends on the line of the read",
+            format!(
+                "f() {{\n  OUTSIDE={path}\n  if false; then\n    {req}\n    cat \"$OUTSIDE\"; fi\n}}\n"
+            ),
+            false,
+        ),
+        (
             "a here-document and a quote that say fi",
             format!(
                 "f() {{\n  OUTSIDE={path}\n  if [ -n \"$X\" ]; then\n    cat <<EOF\nfi\nEOF\n    awk '\n      {{ if ($1) print }}\n      fi'\n    {req}\n  fi\n  cat \"$OUTSIDE\"\n}}\n"
@@ -1110,4 +1172,245 @@ fn a_command_on_the_line_of_the_number_counts() {
     );
     g.commit("set the locale");
     assert_eq!(g.problems(&base).len(), 1);
+}
+
+/// An `else` that stops belongs to no branch above it, with a command on its
+/// line or without, and an `if` inside the branch does not end it.
+#[test]
+fn a_stop_after_an_else_on_its_line_is_not_in_the_branch_above() {
+    let contract = reuse::contract_paths(&repo());
+    for (body, site) in [
+        ("  tool > \"$OUT\"\nelse\n  exit 1\nfi\n", true),
+        ("  tool > \"$OUT\"\nelse echo done; exit 1\nfi\n", true),
+        ("  exit 1\nfi\n", false),
+        ("  tool > \"$OUT\"\nfi\nexit 1\n", true),
+        (
+            "  if a; then echo b\n  else echo c; fi\n  exit 1\nfi\n",
+            false,
+        ),
+        (
+            "  if a; then\n    b\n  else\n    c\n  fi\n  exit 1\nfi\n",
+            false,
+        ),
+    ] {
+        let text = format!("if ! have_output \"$OUT\"; then\n{body}");
+        let mut found = reuse::Counts::new();
+        reuse::scan_text("scripts/x.sh", &text, &contract, &mut found);
+        let got = found.keys().any(|k| k.2 == "have-output-gate");
+        assert_eq!(got, site, "{text}{found:?}");
+    }
+}
+
+/// Text that looks like a message or a comment is content where bash writes
+/// it: in a here-document, in a string over several lines, and in a command
+/// whose redirection is on a later line.
+#[test]
+fn a_change_to_literal_text_needs_a_raise() {
+    let mut wrong = Vec::new();
+    for (i, (text, counts)) in [
+        ("cat <<EOF > out.txt\necho OLD\nEOF", true),
+        ("cat <<EOF > out.txt\n# OLD\nEOF", true),
+        ("cat <<-'EOF' > out.txt\n\techo OLD\n\tEOF", true),
+        ("cat <<\\EOF > out.txt\necho OLD\nEOF", true),
+        ("cat <<EOF > out.txt\n EOF\necho OLD\nEOF", true),
+        (
+            "paste /dev/fd/3 3<<A - <<B > out.txt\nx\nA\necho OLD\nB",
+            true,
+        ),
+        ("printf '%s\\n' 'a\n# OLD\n' > out.txt", true),
+        ("echo \"OLD\nb\" > out.txt", true),
+        ("echo OLD \\\n  > out.txt", true),
+        ("tool \\\n  echo OLD", true),
+        ("echo \"it's $(printf OLD > out.txt)\"", true),
+        // Controls: a message and a comment after each of them.
+        ("cat <<EOF > out.txt\nx\nEOF\necho OLD", false),
+        ("cat <<-EOF > out.txt\n\tx\n\tEOF\n# OLD", false),
+        ("echo \"a\nb\" > out.txt\necho \"OLD\"", false),
+        ("tool \\\n  x\necho OLD >&2", false),
+        ("# cat <<EOF, it's an example\necho OLD", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let g = Git::new(&format!("literal-{i}"));
+        g.edit(
+            "scripts/29-step.sh",
+            "helper in.txt",
+            &format!("{text}\nhelper in.txt"),
+        );
+        g.commit("add the text");
+        let base = g.run(&["rev-parse", "HEAD"]);
+        g.edit("scripts/29-step.sh", "OLD", "NEW");
+        g.commit("change the text");
+        let p = g.problems(&base);
+        if p.len() != usize::from(counts) {
+            wrong.push(format!("{text:?}: {p:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The number in a here-document sets nothing.
+#[test]
+fn a_recipe_in_literal_text_is_no_recipe() {
+    let g = Git::new("literal-number");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit(
+        "scripts/29-step.sh",
+        "CACHE_RECIPE=1",
+        "cat <<EOF > note.txt\nCACHE_RECIPE=3\nEOF",
+    );
+    g.commit("only name the number");
+    let p = g.problems(&base);
+    assert!(p.len() == 1 && p[0].contains("is not clear"), "{p:?}");
+}
+
+/// Without its library function a call runs a command of that name, or
+/// nothing: the step changed though its own line did not.
+#[test]
+fn a_removed_library_function_counts() {
+    let add = "sort() {\n  command sort -u \"$@\"\n}\nhelper() {";
+    let g = Git::new("removed");
+    g.edit("scripts/lib/common.sh", "helper() {", add);
+    g.edit("scripts/30-step.sh", "in.txt |", "in.txt | sort |");
+    g.commit("sort without repeats");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/lib/common.sh", add, "helper() {");
+    g.commit("remove sort()");
+    let p = g.problems(&base);
+    // Step 30 calls it, step 29 through helper().
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(p.iter().all(|p| p.contains("changed: sort")), "{p:?}");
+    // One no step calls passes.
+    let g = Git::new("removed-other");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit(
+        "scripts/lib/common.sh",
+        "other() {\n  wc -l \"$1\"\n}\n",
+        "",
+    );
+    g.commit("remove other()");
+    assert!(g.problems(&base).is_empty());
+}
+
+#[test]
+fn a_folder_with_nothing_to_check_fails() {
+    let none = std::env::temp_dir().join(format!("og-reuse-{}-nothing", std::process::id()));
+    let _ = fs::remove_dir_all(&none);
+    let root = none.to_str().unwrap();
+    for args in [
+        &["check", "--root", root][..],
+        &["check", "--write-baseline", "--root", root],
+    ] {
+        for what in ["missing", "empty"] {
+            if what == "empty" {
+                fs::create_dir_all(none.join("tests")).unwrap();
+            }
+            let (rc, out) = check(args);
+            assert!(
+                rc == 1 && out.contains("to check there"),
+                "{what}: {rc} {out}"
+            );
+            assert!(!none.join(reuse::BASELINE).exists(), "{what}");
+        }
+        let _ = fs::remove_dir_all(&none);
+    }
+}
+
+/// `cache_step` names its own script's step and a run of the table, however
+/// its words are quoted.
+#[test]
+fn a_cache_step_names_its_own_step_and_a_run_of_the_table() {
+    let g = Git::new("cache-step");
+    fs::create_dir_all(g.0.join("assets")).unwrap();
+    g.write(
+        reuse::TABLE,
+        "29\tmain\tin\treads\t$BAM\n30\tmain\tin\treads\t$BAM\n30\tmain\tres\tclinvar\t$CLINVAR\n",
+    );
+    let mut line = "helper in.txt".to_owned();
+    for (call, says) in [
+        ("cache_step 29 main", None),
+        ("cache_step 29 \"main\"", None),
+        ("cache_step 29 'main'", None),
+        ("cache_step '29' m'ai'n", None),
+        ("cache_step \"$STEP\" \"$RUN\"", None),
+        ("cache_step 30 main", Some("not of its own step 29")),
+        ("cache_step 29 other", Some("names no run")),
+        ("cache_step 29 'other'", Some("names no run")),
+        // Single quotes keep the dollar sign: this run is called $RUN.
+        ("cache_step 29 '$RUN'", Some("names no run")),
+        ("cache_step 29", Some("names no run")),
+    ] {
+        g.edit("scripts/29-step.sh", &line, call);
+        line = call.to_owned();
+        let (rc, out) = check(&["check", "--root", g.0.to_str().unwrap()]);
+        match says {
+            None => assert_eq!(rc, 0, "{call}: {out}"),
+            Some(s) => assert!(rc == 1 && out.contains(s), "{call}: {out}"),
+        }
+    }
+    // The quoted run is the one whose rows count for the reads after it.
+    let contract = reuse::contract_paths(&g.0);
+    let mut found = reuse::Counts::new();
+    let text = "cache_step 29 'main'\nbcftools view \"$CLINVAR\"\ncat \"$BAM\"\n";
+    reuse::scan_text("scripts/29-step.sh", text, &contract, &mut found);
+    let reads: Vec<_> = found
+        .keys()
+        .filter(|k| k.2 == "undeclared-read")
+        .map(|k| k.3.as_str())
+        .collect();
+    assert_eq!(reads, ["bcftools view \"$CLINVAR\""], "{found:?}");
+}
+
+/// Guard's own script: on a pull request the base is the first parent of the
+/// merge it checked out, not the event's, which may be an older main.
+#[test]
+fn guard_compares_a_pull_request_with_the_base_of_the_tested_merge() {
+    let yml = fs::read_to_string(repo().join(".github/workflows/guard.yml")).unwrap();
+    let step = yml
+        .split("- name: Every reuse goes through og cache;")
+        .nth(1)
+        .expect("the step of the check");
+    let script: String = step
+        .split_once("        run: |\n")
+        .expect("its script")
+        .1
+        .lines()
+        .map_while(|l| l.strip_prefix("          "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let g = Git::new("guard");
+    let event = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/x.sh", "a -nt b", "c -nt d");
+    g.commit("main moves on");
+    let tested = g.run(&["rev-parse", "HEAD"]);
+    g.run(&["checkout", "-q", "--detach", &event]);
+    g.write("notes.md", "the change\n");
+    g.commit("the pull request");
+    let head = g.run(&["rev-parse", "HEAD"]);
+    g.run(&["checkout", "-q", "--detach", &tested]);
+    g.run(&["merge", "-q", "--no-ff", "-m", "merge", &head]);
+    g.write("og", "#!/bin/sh\necho \"$@\"\n");
+    let run = |name: &str, base: &str| {
+        let out = Command::new("bash")
+            .args(["-e", "-c", &script])
+            .current_dir(&g.0)
+            .env("EVENT", name)
+            .env("BASE", base)
+            .env("OG", g.0.join("og"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let mode = Command::new("chmod")
+        .arg("755")
+        .arg(g.0.join("og"))
+        .status();
+    assert!(mode.unwrap().success());
+    assert_eq!(
+        run("pull_request", &event),
+        format!("dev reuse check --base {tested}")
+    );
+    assert_eq!(run("push", ""), "dev reuse check");
 }

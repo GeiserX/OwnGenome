@@ -39,10 +39,14 @@ PART=$(mktemp "${OUT}.XXXXXX")
 md5_of() { if command -v md5sum >/dev/null; then md5sum | cut -d' ' -f1; else md5 -q; fi; }
 sha256_of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 get() { curl -sfL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "$1" -o "$2"; }
-# refget_of FILE: the refget identifier of the upper-case bases in FILE.
+# refget_of FILE: the refget identifier of the upper-case bases in FILE, or a stop. set -e does
+# not hold inside $( ), so it checks each command itself.
 refget_of() {
-  openssl dgst -sha512 -binary < "$1" > "${WORK}/sha512"
-  printf 'SQ.%s' "$(head -c 24 "${WORK}/sha512" | base64 | tr '+/' '-_')"
+  local id
+  openssl dgst -sha512 -binary < "$1" > "${WORK}/sha512" &&
+    id=$(head -c 24 "${WORK}/sha512" | base64 | tr '+/' '-_') &&
+    [[ $id =~ ^[A-Za-z0-9_-]{32}$ ]] || { echo "ERROR: no refget identifier for ${1##*/}" >&2; return 1; }
+  printf 'SQ.%s' "$id"
 }
 
 get "${BASE}/GCF_000001405.26_GRCh38_assembly_report.txt" "${WORK}/report.txt"
@@ -82,7 +86,8 @@ rm "${WORK}/no_alt.fna.gz"
       head -c $((end - start)) /dev/zero | tr '\0' N | dd of="$copy" bs=1 seek="$start" conv=notrunc 2>/dev/null
     done < <(awk -v c="$name" '$1 == c {print $1, $2, $3}' "${WORK}/masked.bed")
     [ "$(wc -c < "$copy" | tr -d ' ')" = "$len" ] || { echo "ERROR: ${name}: a masked region ends past the chromosome" >&2; exit 1; }
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$acc" "$len" "$refget" "$md5" "$no_alt" "$(refget_of "$copy")"
+    masked=$(refget_of "$copy")
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$acc" "$len" "$refget" "$md5" "$no_alt" "$masked"
   done
 } > "$PART"
 chmod 644 "$PART"

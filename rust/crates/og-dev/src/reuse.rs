@@ -26,7 +26,8 @@
 //! REV` it also fails a baseline that grew since REV, a step that dropped
 //! its `CACHE_RECIPE`, and a step whose code changed since REV without a
 //! raised `CACHE_RECIPE` (a log line, a message or a comment needs none; a
-//! message that also runs a command is code; a commit trailer
+//! message that also runs a command is code, and so is every line of a
+//! here-document or of a string over several lines; a commit trailer
 //! `Cache-Recipe: same <step> (<reason>)` lets a change that cannot alter
 //! the output pass, and `Cache-Recipe: same all (<reason>)` a change to
 //! every step at once). A step's code is its own lines, the library
@@ -46,7 +47,7 @@ mod inputs;
 pub use inputs::{TABLE, Table};
 
 use regex::{Regex, RegexSet};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -168,9 +169,10 @@ static PRESENCE_EXIT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static VAR_REF: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)"));
 static REQUIRE: LazyLock<Regex> = LazyLock::new(|| re(r"^(if\s+!\s*)?cache_require\s"));
-/// A here-document's start (not a `<<<` here-string), and its end word.
+/// A here-document's start (not a `<<<` here-string): the dash that lets its
+/// end be indented with tabs, and its end word.
 static HEREDOC: LazyLock<Regex> =
-    LazyLock::new(|| re(r#"(?:^|[^<])<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)"#));
+    LazyLock::new(|| re(r#"(?:^|[^<])<<(-?)\s*['"\\]?([A-Za-z_][A-Za-z0-9_]*)"#));
 static STOP: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:exit|return)\s+[1-9][0-9]*\b|^die\b|^fail\b"));
 static ASSIGN: LazyLock<Regex> =
@@ -227,25 +229,26 @@ enum Block {
     Case,
 }
 
-/// The first word of each command of a bash line outside quotes, with the
-/// quote state carried from line to line: `;`, `&`, `|`, `(` and `)` end a
-/// command, and `;;` ends a `case` arm (returned as `;;`). A comment ends the
-/// line.
-fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> Vec<String> {
+/// The first word of each command of a bash line outside quotes and the byte
+/// it ends at, with the quote state carried from line to line: `;`, `&`, `|`,
+/// `(` and `)` end a command, and `;;` ends a `case` arm (returned as `;;`).
+/// A comment ends the line. Also whether the line ends in a backslash that
+/// joins the next one to it.
+fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> (Vec<(usize, String)>, bool) {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut first = true;
     let mut esc = false;
     let mut prev = ' ';
-    let mut chars = line.chars().peekable();
-    let flush = |word: &mut String, first: &mut bool, out: &mut Vec<String>| {
+    let mut chars = line.char_indices().peekable();
+    let flush = |at: usize, word: &mut String, first: &mut bool, out: &mut Vec<_>| {
         if *first && !word.is_empty() {
-            out.push(std::mem::take(word));
+            out.push((at, std::mem::take(word)));
             *first = false;
         }
         word.clear();
     };
-    while let Some(c) = chars.next() {
+    while let Some((at, c)) = chars.next() {
         if esc {
             esc = false;
             prev = c;
@@ -281,17 +284,17 @@ fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> Vec<String> {
                 first = false;
             }
             '#' if prev.is_whitespace() || prev == ';' => break,
-            ';' if chars.peek() == Some(&';') => {
+            ';' if chars.peek().is_some_and(|n| n.1 == ';') => {
                 chars.next();
-                flush(&mut word, &mut first, &mut out);
-                out.push(";;".into());
+                flush(at, &mut word, &mut first, &mut out);
+                out.push((at + 2, ";;".into()));
                 first = true;
             }
             ';' | '&' | '|' | '(' | ')' => {
-                flush(&mut word, &mut first, &mut out);
+                flush(at, &mut word, &mut first, &mut out);
                 first = true;
             }
-            c if c.is_whitespace() => flush(&mut word, &mut first, &mut out),
+            c if c.is_whitespace() => flush(at, &mut word, &mut first, &mut out),
             c => {
                 if first {
                     word.push(c);
@@ -300,23 +303,55 @@ fn command_words(line: &str, sq: &mut bool, dq: &mut bool) -> Vec<String> {
         }
         prev = c;
     }
-    flush(&mut word, &mut first, &mut out);
-    out
+    flush(line.len(), &mut word, &mut first, &mut out);
+    (out, esc)
 }
 
-/// The branches each line of a bash script sits in, outermost first, and
-/// whether the line is literal text: inside a here-document, or in a quote
-/// that spans lines. Each `then`, `elif`, `else`, loop body and `case` arm
-/// opens a branch of its own, so a line runs whenever an earlier one does
-/// only when that line's branches are a prefix of its own. A literal line
-/// opens nothing, and no command in it runs.
-fn lexical(lines: &[&str]) -> (Vec<Vec<usize>>, Vec<bool>) {
-    let mut out = Vec::with_capacity(lines.len());
-    let mut literal = Vec::with_capacity(lines.len());
+/// What each line of a bash script is.
+struct Lexed {
+    /// The branches the line's commands sit in, outermost first, each from
+    /// the byte where it starts to hold: `else cat x` starts in the branch
+    /// of the `then` above it, and its `cat` runs in the branch of the
+    /// `else`.
+    branches: Vec<Vec<(usize, Vec<usize>)>>,
+    /// The line starts as literal text: inside a here-document, or in a
+    /// quote that spans lines.
+    literal: Vec<bool>,
+    /// The next line goes on with this one: a quote is open at its end, or
+    /// it ends in a backslash.
+    goes_on: Vec<bool>,
+}
+
+impl Lexed {
+    /// The branches of what line `i` has at byte `at`.
+    fn branch(&self, i: usize, at: usize) -> &[usize] {
+        self.branches[i]
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= at)
+            .map_or(&[], |(_, b)| b)
+    }
+}
+
+/// Reads LINES as bash does. Each `then`, `elif`, `else`, loop body and
+/// `case` arm opens a branch of its own, so a command runs whenever an
+/// earlier one does only when that one's branches are a prefix of its own. A
+/// literal line opens nothing, and no command in it runs.
+fn lexical(lines: &[&str]) -> Lexed {
+    let mut out = Lexed {
+        branches: Vec::with_capacity(lines.len()),
+        literal: Vec::with_capacity(lines.len()),
+        goes_on: Vec::with_capacity(lines.len()),
+    };
     let mut stack: Vec<(Block, Option<usize>)> = Vec::new();
     let mut next = 0usize;
     let (mut sq, mut dq) = (false, false);
-    let mut heredoc: Option<String> = None;
+    // The here-documents the line above opened, in order: the end word, and
+    // whether tabs may come before it.
+    let mut heredocs: VecDeque<(String, bool)> = VecDeque::new();
+    let held = |stack: &[(Block, Option<usize>)]| -> Vec<usize> {
+        stack.iter().filter_map(|f| f.1).collect()
+    };
     let mut open = |stack: &mut Vec<(Block, Option<usize>)>, kind: Block| {
         if let Some(top) = stack.last_mut()
             && top.0 == kind
@@ -326,26 +361,35 @@ fn lexical(lines: &[&str]) -> (Vec<Vec<usize>>, Vec<bool>) {
         }
     };
     for line in lines {
-        out.push(stack.iter().filter_map(|f| f.1).collect());
-        if let Some(end) = &heredoc {
-            literal.push(true);
-            if line.trim() == end {
-                heredoc = None;
+        let mut branches = vec![(0, held(&stack))];
+        if let Some((end, tabs)) = heredocs.front() {
+            out.branches.push(branches);
+            out.literal.push(true);
+            out.goes_on.push(false);
+            let text = if *tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if text == end {
+                heredocs.pop_front();
             }
             continue;
         }
-        literal.push(sq || dq);
+        out.literal.push(sq || dq);
         let in_case_arm = |stack: &Vec<(Block, Option<usize>)>| {
             stack
                 .last()
                 .is_some_and(|f| f.0 == Block::Case && f.1.is_none())
         };
         let was_quoted = sq || dq;
-        let words = command_words(line, &mut sq, &mut dq);
+        let (words, joined) = command_words(line, &mut sq, &mut dq);
+        out.goes_on.push(joined || sq || dq);
         if was_quoted {
+            out.branches.push(branches);
             continue;
         }
-        for w in words {
+        for (at, w) in words {
             match w.as_str() {
                 "if" => stack.push((Block::If, None)),
                 "then" | "elif" | "else" => open(&mut stack, Block::If),
@@ -379,12 +423,31 @@ fn lexical(lines: &[&str]) -> (Vec<Vec<usize>>, Vec<bool>) {
                 _ if in_case_arm(&stack) => open(&mut stack, Block::Case),
                 _ => {}
             }
+            let now = held(&stack);
+            if branches.last().is_some_and(|(_, b)| *b != now) {
+                branches.push((at, now));
+            }
         }
-        if let Some(m) = HEREDOC.captures(line) {
-            heredoc = Some(m[1].to_owned());
+        out.branches.push(branches);
+        if !line.trim_start().starts_with('#') {
+            heredocs.extend(
+                HEREDOC
+                    .captures_iter(line)
+                    .map(|m| (m[2].to_owned(), &m[1] == "-")),
+            );
         }
     }
-    (out, literal)
+    out
+}
+
+/// Whether a line of an `if` ends the branch above it: its first word is
+/// `else`, `elif` or `fi`, whatever follows on the line.
+fn ends_branch(line: &str) -> bool {
+    let t = line.trim_start();
+    let word = t
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')' | '<' | '>'))
+        .next();
+    matches!(word, Some("else" | "elif" | "fi"))
 }
 
 /// The step of a step script, from its name (`scripts/07-pharmacogenomics.sh` → `07`).
@@ -569,11 +632,8 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
         lines.truncate(i);
     }
     let funcs = functions(lang, &lines);
-    let (blocks, literal) = if lang == Lang::Bash {
-        lexical(&lines)
-    } else {
-        (vec![Vec::new(); lines.len()], vec![false; lines.len()])
-    };
+    // The rest of a Nextflow or Rust file's checks never ask it.
+    let lexed = lexical(if lang == Lang::Bash { &lines[..] } else { &[] });
     let mut add = |f: &str, p: &str, site: &str| {
         *counts
             .entry((rel.to_owned(), f.to_owned(), p.to_owned(), site.to_owned()))
@@ -589,15 +649,15 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
     // text (a here-document, a quote that spans lines), which runs nothing.
     let requires: Vec<usize> = if lang == Lang::Bash {
         (0..lines.len())
-            .filter(|&i| !literal[i] && !is_comment(lang, lines[i]) && is_require(&lines, i))
+            .filter(|&i| !lexed.literal[i] && !is_comment(lang, lines[i]) && is_require(&lines, i))
             .collect()
     } else {
         Vec::new()
     };
     // Whether a require for contract path `k` (spelled in it, or through a
-    // variable `var`) comes before line `at` in its function, in the
-    // branch of `at` or one that holds it: one inside an `if` the read is
-    // outside of, or in another branch, may not run.
+    // variable `var`) comes before each match of `path` on line `at` in its
+    // function, in the branch of that match or one that holds it: one inside
+    // an `if` the read is outside of, or in another branch, may not run.
     // Whether require `j` names contract path `k`: spelled in it, through
     // `var`, or through a variable assigned that path earlier in its
     // function.
@@ -614,12 +674,14 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
                     })
             })
     };
-    let guards = |k: usize, var: Option<&str>, at: usize| {
-        requires.iter().any(|&j| {
-            j < at
-                && funcs[j] == funcs[at]
-                && blocks[at].starts_with(&blocks[j])
-                && names(j, k, var)
+    let guards = |k: usize, var: Option<&str>, at: usize, path: &Regex| {
+        path.find_iter(lines[at]).all(|m| {
+            requires.iter().any(|&j| {
+                j < at
+                    && funcs[j] == funcs[at]
+                    && lexed.branch(at, m.start()).starts_with(lexed.branch(j, 0))
+                    && names(j, k, var)
+            })
         })
     };
     for (i, line) in lines.iter().enumerate() {
@@ -648,13 +710,23 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
             if line.trim_end().ends_with("fi") && line.contains("then") {
                 return Vec::new();
             }
-            lines[i + 1..]
-                .iter()
-                .take(6)
-                .take_while(|l| {
-                    !matches!(l.trim(), "fi" | "else") && !l.trim().starts_with("elif ")
+            // It is opened on this line or on the one with its `then`; an
+            // `if` inside it has an `else` and a `fi` of its own.
+            let outer = lexed.branch(i, 0).len();
+            let (opened, within) = (i..lines.len().min(i + 7))
+                .find_map(|l| {
+                    let b = lexed.branches[l].iter().find(|(_, b)| b.len() > outer)?;
+                    Some((l, b.1.as_slice()))
                 })
-                .copied()
+                .unwrap_or((i, &[]));
+            (i + 1..lines.len())
+                .take(6)
+                .take_while(|&l| {
+                    let at = lexed.branch(l, 0);
+                    l <= opened
+                        || (at.starts_with(within) && !(at == within && ends_branch(lines[l])))
+                })
+                .map(|l| lines[l])
                 .collect::<Vec<&str>>()
         };
         let exits0 = |b: &[&str]| {
@@ -711,9 +783,9 @@ pub fn scan_text(rel: &str, text: &str, contract: &Contract, counts: &mut Counts
                     requires
                         .iter()
                         .any(|&j| j > i && funcs[j] == funcs[i] && names(j, k, Some(&v)))
-                        && uses.iter().all(|&u| guards(k, Some(&v), u))
+                        && uses.iter().all(|&u| guards(k, Some(&v), u, &used))
                 }
-                None => guards(k, None, i),
+                None => guards(k, None, i, &c.re),
             };
             // A keyed step's own row that holds this path covers it: the run
             // keys on the file by content.
@@ -971,7 +1043,7 @@ fn is_message(t: &str) -> bool {
         return false;
     }
     // `$(…)` and backticks run a command even inside double quotes.
-    let (mut sq, mut esc) = (false, false);
+    let (mut sq, mut dq, mut esc) = (false, false, false);
     let b = t.as_bytes();
     for (i, &c) in b.iter().enumerate() {
         if esc {
@@ -980,7 +1052,9 @@ fn is_message(t: &str) -> bool {
         }
         match c {
             b'\\' if !sq => esc = true,
-            b'\'' => sq = !sq,
+            // An apostrophe inside double quotes is text.
+            b'\'' if !dq => sq = !sq,
+            b'"' if !sq => dq = !dq,
             b'`' if !sq => return false,
             b'$' if !sq && b.get(i + 1) == Some(&b'(') => return false,
             _ => {}
@@ -997,12 +1071,35 @@ static NUMBER: LazyLock<Regex> =
 /// The lines of a step or library that can change its output: no blank
 /// line, comment, message or line that only sets `CACHE_RECIPE` to a number.
 pub fn significant(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|t| !t.is_empty() && !t.starts_with('#') && !is_message(t))
-        .filter(|t| !NUMBER.is_match(t))
-        .map(str::to_owned)
+    significant_lines(text)
+        .into_iter()
+        .map(|(_, l)| l)
         .collect()
+}
+
+/// [`significant`], each with its line's index. A line of a here-document or
+/// of a quote that spans lines is data, whatever it looks like, and is kept
+/// as it stands. A command over several lines is no message: its redirection
+/// may come on a later line.
+fn significant_lines(text: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let lexed = lexical(&lines);
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if lexed.literal[i] {
+            out.push((i, (*line).to_owned()));
+            continue;
+        }
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let alone = !lexed.goes_on[i] && (i == 0 || !lexed.goes_on[i - 1]);
+        if !(alone && (is_message(t) || NUMBER.is_match(t))) {
+            out.push((i, t.to_owned()));
+        }
+    }
+    out
 }
 
 /// The number the step runs with; None when it sets none. Bash runs on what
@@ -1010,18 +1107,20 @@ pub fn significant(text: &str) -> Vec<String> {
 /// one line in the whole step that sets it and does nothing else. `Err` is
 /// the line that sets, reads in or unsets it any other way, or a second time.
 /// A message counts too: `printf` can set a variable, so a step names the
-/// number only as `$CACHE_RECIPE`.
+/// number only as `$CACHE_RECIPE`. So does literal text, which sets nothing.
 fn recipe_of(text: &str) -> Result<Option<u64>, String> {
     // The name anywhere but in `$CACHE_RECIPE` or `${CACHE_RECIPE…}`, or a
     // default assigned inside the braces.
     static WRITES: LazyLock<Regex> =
         LazyLock::new(|| re(r"(^|[^${A-Za-z0-9_])CACHE_RECIPE\b|\{CACHE_RECIPE:?="));
+    let lines: Vec<&str> = text.lines().collect();
+    let literal = lexical(&lines).literal;
     let mut found = None;
-    for t in text.lines().map(str::trim) {
+    for (t, literal) in lines.iter().map(|l| l.trim()).zip(literal) {
         if t.starts_with('#') || !WRITES.is_match(t) {
             continue;
         }
-        let number = NUMBER.captures(t).and_then(|m| {
+        let number = NUMBER.captures(t).filter(|_| !literal).and_then(|m| {
             let v = m.iter().skip(1).flatten().next()?;
             v.as_str().parse().ok()
         });
@@ -1037,20 +1136,13 @@ fn recipe_of(text: &str) -> Result<Option<u64>, String> {
 fn lib_parts(text: &str) -> (BTreeMap<String, Vec<String>>, Vec<String>) {
     let lines: Vec<&str> = text.lines().collect();
     let funcs = functions(Lang::Bash, &lines);
-    let mut by: BTreeMap<String, String> = BTreeMap::new();
-    for (l, f) in lines.iter().zip(&funcs) {
-        let e = by.entry(f.clone()).or_default();
-        e.push_str(l);
-        e.push('\n');
+    let mut by: BTreeMap<String, Vec<String>> =
+        funcs.iter().map(|f| (f.clone(), Vec::new())).collect();
+    for (i, l) in significant_lines(text) {
+        by.entry(funcs[i].clone()).or_default().push(l);
     }
-    let top = by
-        .remove("main")
-        .map(|t| significant(&t))
-        .unwrap_or_default();
-    (
-        by.into_iter().map(|(k, v)| (k, significant(&v))).collect(),
-        top,
-    )
+    let top = by.remove("main").unwrap_or_default();
+    (by, top)
 }
 
 static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Za-z_][A-Za-z0-9_]*"));
@@ -1252,7 +1344,10 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
             paths.insert(rel.clone());
             why.push("its command lines changed".to_owned());
         }
-        // The library functions it calls, directly or through each other.
+        // The library functions it calls, directly or through each other. A
+        // removed one counts: the same word now runs something else, or
+        // nothing.
+        let function = |w: &String| all_fns.contains_key(w) || changed_fns.contains_key(w);
         let mut called = BTreeSet::new();
         let mut todo: Vec<String> = significant(&now)
             .iter()
@@ -1261,7 +1356,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
                     .map(|m| m.as_str().to_owned())
                     .collect::<Vec<_>>()
             })
-            .filter(|w| all_fns.contains_key(w))
+            .filter(function)
             .collect();
         while let Some(f) = todo.pop() {
             if called.insert(f.clone()) {
@@ -1269,7 +1364,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
                     todo.extend(
                         WORD.find_iter(l)
                             .map(|m| m.as_str().to_owned())
-                            .filter(|w| all_fns.contains_key(w)),
+                            .filter(function),
                     );
                 }
             }
@@ -1495,6 +1590,15 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
         }
     }
+    // A missing or wrong folder has nothing to find, which is no pass.
+    if files(&root).is_empty() {
+        let _ = writeln!(
+            out,
+            "FAIL: {}: no step, workflow or Rust source to check there",
+            root.display()
+        );
+        return 1;
+    }
     if self_test_only {
         let problems = self_test(&root);
         for p in &problems {
@@ -1601,6 +1705,11 @@ mod tests {
         assert!(!is_message("echo `cp a b`"));
         assert!(!is_message("echo ok & cp a b"));
         assert!(is_message("echo 'a && b; $(c)'"));
+        // An apostrophe inside double quotes quotes nothing.
+        assert!(!is_message("echo \"it's $(cp a b)\""));
+        assert!(!is_message("echo \"it's `cp a b`\""));
+        assert!(is_message("echo \"it's done\""));
+        assert!(is_message("echo \"a\" 'it is \"$(c)\"'"));
     }
 
     #[test]

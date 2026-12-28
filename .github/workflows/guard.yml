@@ -240,8 +240,9 @@ jobs:
   # time, trust an index beside its data, or read another step's output
   # without a receipt, apart from tests/reuse-baseline.tsv, which only
   # shrinks. The self-test plants each case the design note lists first. On
-  # a pull request it also compares with the base: a baseline that grew
-  # fails, and so does a step whose command changed with no raised
+  # a pull request it also compares with the base the merge was tested on
+  # (the merge's first parent; the event's base can be older): a baseline
+  # that grew fails, and so does a step whose command changed with no raised
   # CACHE_RECIPE (a "Cache-Recipe: same <step> (<reason>)" commit trailer
   # lets a change that cannot alter the output pass), so an upgrade reruns
   # only the steps whose output can change. It needs the history, so the
@@ -275,10 +276,11 @@ jobs:
       - name: Every reuse goes through og cache; on a pull request the baseline only shrinks and a changed step raises CACHE_RECIPE
         if: ${{ !cancelled() }}   # runs even when the self-test failed, so each result shows
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
-          if [ -n "$BASE" ]; then
-            "$OG" dev reuse check --base "$BASE"
+          if [ "$EVENT" = pull_request ]; then
+            base=$(git rev-parse --verify 'HEAD^1^{commit}')
+            "$OG" dev reuse check --base "$base"
           else
             "$OG" dev reuse check
           fi

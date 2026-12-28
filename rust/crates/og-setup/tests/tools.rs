@@ -1148,6 +1148,104 @@ fn a_shipped_locus_in_a_list_of_ones_own_still_needs_its_digest() {
     assert!(got.1.contains("MINE has sha256 "), "{}", got.1);
 }
 
+/// Another install replaces the saved panel, and the checksums beside it,
+/// while this one runs: the database is still built from what was checked.
+#[test]
+fn a_saved_panel_replaced_after_its_check_is_not_built_from() {
+    /// Writes TAMPERED over the saved copy once it was called good.
+    struct Swap {
+        said: Vec<u8>,
+        saved: PathBuf,
+        tampered: String,
+        done: bool,
+    }
+    impl std::io::Write for Swap {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.said.extend_from_slice(b);
+            if !self.done && String::from_utf8_lossy(&self.said).contains("not read again") {
+                self.done = true;
+                fs::write(&self.saved, &self.tampered)?;
+                fs::write(
+                    format!("{}.sha256", self.saved.display()),
+                    format!(
+                        "{}\n{}\n",
+                        install::keep::sha256_of(self.tampered.as_bytes()),
+                        install::keep::sha256_of(b"panel index\n")
+                    ),
+                )?;
+            }
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let d = scratch("locityper-replaced");
+    let t = pinned(&d);
+    let (got, _) = run_on(&t.root, "--locityper-data", &t.side, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    fs::remove_file(t.dir.join("DONE")).unwrap();
+    let mut out = Swap {
+        said: Vec::new(),
+        saved: walk_for(&t.side.g, "panel-", ".vcf.gz"),
+        tampered: PANEL.replacen("\tT\tC\t", "\tT\tG\t", 1),
+        done: false,
+    };
+    let mut err = Vec::new();
+    let script = t
+        .root
+        .join("scripts/setup.sh")
+        .to_string_lossy()
+        .into_owned();
+    let run = Run::new(
+        &t.root,
+        Vars::from_map(t.side.env(&[])),
+        &script,
+        &t.side.g.to_string_lossy(),
+        true,
+        &mut err,
+    )
+    .unwrap_or_else(|c| panic!("Run::new exited {c}"));
+    let code = install::tools::run("locityper-data", &run, &mut out, &mut err).unwrap();
+    assert!(out.done, "{}", String::from_utf8_lossy(&out.said));
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+    assert!(t.dir.join("DONE").exists());
+    assert_eq!(
+        fs::read_to_string(t.dir.join("panel.vcf.gz")).unwrap(),
+        PANEL,
+        "the database was built from records nobody checked"
+    );
+}
+
+/// A locus with no published digest is named on every run: when the panel is
+/// read, when the saved copy is used, and when the database is there.
+#[test]
+fn a_locus_without_a_digest_is_named_on_every_run() {
+    let d = scratch("locityper-unpinned");
+    let t = pinned(&d);
+    let own = d.join("own.bed");
+    // A end moved by one base: the regions read stay the same.
+    let loci = PANEL_LOCI.join("\n").replace("1000100\tA", "1000101\tA") + "\n";
+    fs::write(&own, loci).unwrap();
+    let note = "[NOTE] No published sha256 for A: ";
+    let env = [("LOCITYPER_LOCI", own.to_string_lossy().into_owned())];
+    let (got, _) = run_on(&t.root, "--locityper-data", &t.side, &[]);
+    assert!(got.0 == 0 && !got.1.contains("[NOTE]"), "control: {got:?}");
+    for (what, says) in [
+        ("the saved copy", "not read again"),
+        ("the database", "already built"),
+    ] {
+        let (got, _) = run_on(&t.root, "--locityper-data", &t.side, &env);
+        assert!(got.0 == 0 && got.1.contains(says), "{what}: {got:?}");
+        assert_eq!(got.1.matches(note).count(), 1, "{what}: {}", got.1);
+    }
+    fs::remove_file(t.dir.join("DONE")).unwrap();
+    fs::remove_dir_all(t.side.g.join("downloads")).unwrap();
+    let (got, c) = run_on(&t.root, "--locityper-data", &t.side, &env);
+    assert!(c.iter().any(|x| x.contains("tabix -h")), "{c:?}");
+    assert_eq!(got.1.matches(note).count(), 1, "{}", got.1);
+}
+
 /// The install itself: a tampered locus builds nothing and leaves nothing
 /// behind, the published one builds, and a saved copy or a finished database
 /// that no longer holds the published haplotypes is not reused.

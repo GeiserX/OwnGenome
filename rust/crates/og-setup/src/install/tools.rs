@@ -1564,18 +1564,34 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         check_panel(panel, &kept, &pins, &tbi_sha)
     };
+    // What a check passed for want of a digest is said each time, not only
+    // when the panel is read from the server.
+    let note = |unpinned: &[String], out: &mut dyn Write| {
+        if !unpinned.is_empty() {
+            let _ = writeln!(
+                out,
+                "[NOTE] No published sha256 for {}: the haplotypes there are taken as the server sent them.",
+                unpinned.join(" ")
+            );
+        }
+    };
     let mut built = cat(&at("DONE")) == stamp
         && at("db").is_dir()
         && nonempty(&at("counts.jf"))
         && nonempty(&at("loci.bed"));
     // The database is made of the panel records kept beside it, so without
     // them nothing shows which haplotypes it holds.
-    if built && let Err(why) = verify(&at("panel.vcf.gz")) {
-        let _ = writeln!(
-            out,
-            "[WARN] Nothing shows that {dir} was built from the published panel haplotypes ({why}); building it again."
-        );
-        built = false;
+    if built {
+        match verify(&at("panel.vcf.gz")) {
+            Ok(unpinned) => note(&unpinned, out),
+            Err(why) => {
+                let _ = writeln!(
+                    out,
+                    "[WARN] Nothing shows that {dir} was built from the published panel haplotypes ({why}); building it again."
+                );
+                built = false;
+            }
+        }
     }
     if built {
         rm_rf(&p(&new), err);
@@ -1668,28 +1684,42 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let (saved_tbi, saved_sha) = (format!("{saved}.tbi"), format!("{saved}.sha256"));
     // The digests of a panel file and of its index, as kept beside a saved copy.
     let sums = |vcf: &str, tbi: &str| format!("{}\n{}", sha256(&p(vcf)), sha256(&p(tbi)));
+    // The checks read this folder's own copy, which the database is built
+    // from: another install can replace the saved one at any time.
+    let part = format!("{dir}/panel.vcf.gz.part");
+    let part_tbi = format!("{part}.tbi");
     let mut keep = nonempty(&p(&saved))
         && nonempty(&p(&saved_tbi))
-        && sums(&saved, &saved_tbi) == cat(&p(&saved_sha));
-    if keep && let Err(why) = verify(&p(&saved)) {
-        let _ = writeln!(
-            out,
-            "[WARN] {saved} does not hold the published haplotypes ({why}); reading them again."
-        );
-        keep = false;
+        && cp(&p(&saved), &p(&part), err)
+        && cp(&p(&saved_tbi), &p(&part_tbi), err)
+        && sums(&part, &part_tbi) == cat(&p(&saved_sha));
+    if keep {
+        match verify(&p(&part)) {
+            Ok(unpinned) => {
+                let _ = writeln!(
+                    out,
+                    "  The panel's haplotypes over these loci are already in {saved} (sha256 matches); not read again."
+                );
+                note(&unpinned, out);
+            }
+            Err(why) => {
+                let _ = writeln!(
+                    out,
+                    "[WARN] {saved} does not hold the published haplotypes ({why}); reading them again."
+                );
+                keep = false;
+            }
+        }
     }
     if keep {
-        let _ = writeln!(
-            out,
-            "  The panel's haplotypes over these loci are already in {saved} (sha256 matches); not read again."
-        );
-        if !(cp(&p(&saved), &at("panel.vcf.gz.part"), err)
-            && cp(&p(&saved_tbi), &at("panel.vcf.gz.tbi"), err)
-            && mv(&at("panel.vcf.gz.part"), &at("panel.vcf.gz"), err))
+        if !(mv(&p(&part_tbi), &at("panel.vcf.gz.tbi"), err)
+            && mv(&p(&part), &at("panel.vcf.gz"), err))
         {
             return 1;
         }
     } else {
+        rm_rf(&p(&part), err);
+        rm_rf(&p(&part_tbi), err);
         let _ = writeln!(out, "  The panel's haplotypes over {trimmed}...");
         // net: the regions of the loci only, saved below.
         let mut rest = s(&[
@@ -1706,8 +1736,8 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         ]);
         rest.extend(regions.split_whitespace().map(str::to_owned));
         if run_in(r, true, &[&dir], &rest, out, err) != 0 {
-            rm_rf(&at("panel.vcf.gz.part"), err);
-            rm_rf(&at("panel.vcf.gz.part.tbi"), err);
+            rm_rf(&p(&part), err);
+            rm_rf(&p(&part_tbi), err);
             let _ = writeln!(
                 out,
                 "[WARN] Could not read the panel over https; run: {} --locityper-data {}",
@@ -1726,14 +1756,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 );
                 return 1;
             }
-            Ok(unpinned) if !unpinned.is_empty() => {
-                let _ = writeln!(
-                    out,
-                    "[NOTE] No published sha256 for {}: the haplotypes there are taken as the server sent them.",
-                    unpinned.join(" ")
-                );
-            }
-            Ok(_) => {}
+            Ok(unpinned) => note(&unpinned, out),
         }
         if r.vars.nonempty("SETUP_KEEP_DOWNLOADS").unwrap_or("true") != "false" {
             // The errors go to the terminal, as the shell's do; only the
