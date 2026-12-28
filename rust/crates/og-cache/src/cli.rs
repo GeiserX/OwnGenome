@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 pub const USAGE: &str = "usage: og cache hit|token|seal [--token KEY] [--adopted] [--continues PATH] [--presence] --step STEP --recipe N [--image REF]... [--og] [--param KEY=VALUE]...
          [--group NAME|-] [--in ROLE=PATH] [--in-opt ROLE=[PATH]] [--res ROLE=PATH] [--res-opt ROLE=[PATH]]
          [--require ROLE=PATH --producer ROLE=STEP:OUTPUT:NUMBER:RECIPE] [--hint ROLE=TEXT]... --out ROLE=PATH... [--out-opt ROLE=PATH]...
-         [--stage NAME]
+         [--stage NAME] [--notes DIR]
        og cache recipe --recipe N [--image REF]... [--og]
        og cache digest FILE...
        og cache id FILE...
@@ -36,6 +36,10 @@ seal: record the outputs; --token is the token hit printed before the tool ran, 
      it with the inputs, so a workspace replaced after the token stops the seal, and the outputs are
      legacy when it or an input is (exit 2 when it has no such receipt). A run resumes one workspace:
      a second --continues is an error.
+--notes DIR: for hit and token. DIR is a private folder one run of a step made for itself. A digest the run
+     took is noted there with the file's path, size and times, and used again while those are the same, on
+     any disk. A call without it reads every file (or asks the host's memo), so a step ends its run with one.
+     seal takes no notes: a receipt always rests on that full look.
 recipe: print the recipe hash of a step, for a reader's --producer.
 verify: at the start of a task, check each staged FILE has DIGEST (from og cache digest at launch) and
      note what each is now in .og-verify; with --unchanged, at its end, check none changed since.
@@ -93,6 +97,7 @@ struct Built {
     token: Option<String>,
     presence: bool,
     stage: bool,
+    notes: bool,
     /// How many outputs: a token needs none (a run that only binds what a
     /// later part reads), a hit and a seal at least one.
     outs: usize,
@@ -106,6 +111,7 @@ fn build(args: &[String]) -> Result<Built, String> {
     let mut continues: Option<String> = None;
     let mut group: Option<String> = None;
     let mut stage: Option<String> = None;
+    let mut notes: Option<String> = None;
     let mut ops: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -135,6 +141,12 @@ fn build(args: &[String]) -> Result<Built, String> {
                 }
                 stage = Some(v);
             }
+            "--notes" => {
+                if v.is_empty() {
+                    return Err("--notes names no folder".into());
+                }
+                notes = Some(v);
+            }
             "--continues" => {
                 if continues.is_some() {
                     return Err("--continues is given twice: a run resumes one workspace".into());
@@ -161,8 +173,13 @@ fn build(args: &[String]) -> Result<Built, String> {
     let downloads = std::env::var_os("OG_DOWNLOADS")
         .filter(|g| !g.is_empty())
         .map(std::path::PathBuf::from);
+    let host = Memo::for_host();
+    let memo = match &notes {
+        Some(d) => Some(Memo::with_notes(host, Path::new(d))),
+        None => host,
+    };
     let mut act = Action::new(&step, &recipe)
-        .memo(Memo::for_host())
+        .memo(memo)
         .genome_dir(genome.as_deref())
         .downloads_dir(downloads.as_deref())
         .continues(continues.as_deref().map(Path::new))
@@ -237,6 +254,7 @@ fn build(args: &[String]) -> Result<Built, String> {
         token,
         presence,
         stage: stage.is_some(),
+        notes: notes.is_some(),
         outs,
     })
 }
@@ -310,6 +328,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 token,
                 presence,
                 stage,
+                notes,
                 outs,
             } = match build(rest) {
                 Ok(x) => x,
@@ -323,6 +342,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
             if verb != Some("seal") && stage {
                 return usage_error(err, "--stage is for seal");
+            }
+            if notes && verb == Some("seal") {
+                return usage_error(
+                    err,
+                    "--notes is for hit and token: seal reads every input again",
+                );
             }
             if presence && verb != Some("token") {
                 return usage_error(err, "--presence is for token");

@@ -1,0 +1,1 @@
+- The ClinVar screen (step 06) reads the reference twice in a run, and three times when it makes its ClinVar copy, where `og` keeps no record of files between runs: in a container, or on a network or FUSE disk such as an Unraid user share. It would otherwise read it 9 to 11 times there, about 6 s each. All results are now published together, after the last check of the inputs.
