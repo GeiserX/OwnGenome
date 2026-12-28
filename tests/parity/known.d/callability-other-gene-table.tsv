@@ -1,0 +1,4 @@
+# The message now says how to repair a step 16b result of another gene table.
+summary-collect	bad-c	bad-c.json	the note of a step 16b result from another gene table says to delete it and to run the step without CALLABILITY_GENES
+report-render	bad-c	bad-c.html	the note of a step 16b result from another gene table says to delete it and to run the step without CALLABILITY_GENES
+report-render	bad-c	bad-c.txt	the note of a step 16b result from another gene table says to delete it and to run the step without CALLABILITY_GENES
