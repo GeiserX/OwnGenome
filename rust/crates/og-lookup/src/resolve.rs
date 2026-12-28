@@ -51,13 +51,25 @@ impl Row {
 /// A position an rsID source names: chromosome, position, base.
 type Hit = (String, u64, String);
 
-/// Hits per rsID, or why the source could not be read.
-type Hits = Result<HashMap<String, Vec<Hit>>, Error>;
+/// Hits per rsID, or why the source could not be read. Each rsID has its own
+/// error: a row or a record that names one rsID and cannot be parsed stops
+/// only that rsID's query, as the Python's one scan per query did.
+type Hits = Result<HashMap<String, Result<Vec<Hit>, Error>>, Error>;
 
-/// The annotated VCF's hits per rsID, each with its own error: a record
-/// that names one rsID and cannot be parsed stops only that rsID's query,
-/// as the Python's one scan per query did.
-type PerRsid = Result<HashMap<String, Result<Vec<Hit>, Error>>, Error>;
+/// Adds what one row gives for `rsid`. Its first error stays.
+fn add_hit(
+    out: &mut HashMap<String, Result<Vec<Hit>, Error>>,
+    rsid: &str,
+    hit: Result<Hit, Error>,
+) {
+    let slot = out.entry(rsid.to_owned()).or_insert_with(|| Ok(Vec::new()));
+    if let Ok(hits) = slot {
+        match hit {
+            Ok(hit) => hits.push(hit),
+            Err(e) => *slot = Err(e),
+        }
+    }
+}
 
 const SITES_SOURCE: &str = "the consumer site table (dbSNP positions)";
 const ANNOTATED_SOURCE: &str = "the annotated VCF (a variant called in this sample)";
@@ -102,7 +114,7 @@ pub fn resolve_all(queries: &[String], inp: &Inputs) -> Vec<Result<Vec<Row>, Err
     let found_in_tables = |r: &str| -> bool {
         let hit = |h: &Hits| {
             h.as_ref()
-                .is_ok_and(|m| m.get(r).is_some_and(|v| !v.is_empty()))
+                .is_ok_and(|m| matches!(m.get(r), Some(Ok(v)) if !v.is_empty()))
         };
         sites.as_ref().is_some_and(hit) || tables.iter().any(|(_, h)| hit(h))
     };
@@ -184,11 +196,11 @@ fn rsid_rows(
     inp: &Inputs,
     sites: &Option<Hits>,
     tables: &[(String, Hits)],
-    annotated: &Option<PerRsid>,
+    annotated: &Option<Hits>,
 ) -> Result<Vec<Row>, Error> {
     let take = |h: &Hits| -> Result<Vec<Hit>, Error> {
         match h {
-            Ok(m) => Ok(m.get(rsid).cloned().unwrap_or_default()),
+            Ok(m) => m.get(rsid).cloned().unwrap_or(Ok(Vec::new())),
             Err(e) => Err(e.clone()),
         }
     };
@@ -202,11 +214,11 @@ fn rsid_rows(
     if hits.is_empty()
         && let Some(a) = annotated
     {
-        let found = match a {
-            Ok(m) => m.get(rsid).cloned().unwrap_or(Ok(Vec::new()))?,
-            Err(e) => return Err(e.clone()),
-        };
-        hits.extend(found.into_iter().map(|h| (h, ANNOTATED_SOURCE.to_owned())));
+        hits.extend(
+            take(a)?
+                .into_iter()
+                .map(|h| (h, ANNOTATED_SOURCE.to_owned())),
+        );
     }
     let mut seen = Vec::new();
     let mut rows = Vec::new();
@@ -261,6 +273,9 @@ fn gene_rows(
         ));
     };
     let spans = spans.as_ref().map_err(Clone::clone)?;
+    if let Some(e) = spans.bad.get(&text::upper(gene)) {
+        return Err(e.clone());
+    }
     let rows = spans.for_gene(gene);
     if rows.is_empty() {
         return Err(Error::not_found(format!(
@@ -375,7 +390,7 @@ fn table_at(path: &str, want: &[(String, u64)]) -> Result<PosHits, Error> {
 /// The consumer site table's rows for `rsids`. It opens with `## key:
 /// value` lines and a `#rsid ...` column line.
 fn sites_rsid(path: &str, rsids: &[&str]) -> Hits {
-    let mut out: HashMap<String, Vec<Hit>> = HashMap::new();
+    let mut out = HashMap::new();
     let mut head: Option<HashMap<String, usize>> = None;
     for line in text_lines(path)? {
         let line = line?;
@@ -408,12 +423,11 @@ fn sites_rsid(path: &str, rsids: &[&str]) -> Hits {
         };
         let id = text::lower(col("rsid")?);
         if rsids.contains(&id.as_str()) {
-            let pos = to_pos(int(col("pos38")?)?)?;
-            out.entry(id).or_default().push((
-                norm_chrom(col("chrom")?),
-                pos,
-                col("ref38")?.to_owned(),
-            ));
+            let hit = || {
+                let pos = to_pos(int(col("pos38")?)?)?;
+                Ok((norm_chrom(col("chrom")?), pos, col("ref38")?.to_owned()))
+            };
+            add_hit(&mut out, &id, hit());
         }
     }
     Ok(out)
@@ -424,7 +438,7 @@ fn sites_rsid(path: &str, rsids: &[&str]) -> Hits {
 /// 1-based position). Lines starting with `#` are comments; the first
 /// other line is the header.
 fn table_rsid(path: &str, rsids: &[&str]) -> Hits {
-    let mut out: HashMap<String, Vec<Hit>> = HashMap::new();
+    let mut out = HashMap::new();
     let mut head: Option<Vec<String>> = None;
     for line in text_lines(path)? {
         let line = line?;
@@ -445,9 +459,8 @@ fn table_rsid(path: &str, rsids: &[&str]) -> Hits {
         if !rsids.contains(&id.as_str()) {
             continue;
         }
-        let pos = match get("pos").or_else(|| get("end")) {
-            Some(p) => to_pos(int(p)?)?,
-            None => continue,
+        let Some(pos) = get("pos").or_else(|| get("end")) else {
+            continue;
         };
         let r = get("ref").filter(|r| !r.is_empty()).unwrap_or(".");
         let base = if r == "." {
@@ -455,10 +468,13 @@ fn table_rsid(path: &str, rsids: &[&str]) -> Hits {
         } else {
             r.chars().take(1).collect()
         };
-        let chrom = get("chrom").ok_or_else(|| Error::other(format!("{path}: no chrom column")))?;
-        out.entry(id)
-            .or_default()
-            .push((norm_chrom(chrom), pos, base));
+        let hit = || {
+            let pos = to_pos(int(pos)?)?;
+            let chrom =
+                get("chrom").ok_or_else(|| Error::other(format!("{path}: no chrom column")))?;
+            Ok((norm_chrom(chrom), pos, base))
+        };
+        add_hit(&mut out, &id, hit());
     }
     Ok(out)
 }
@@ -471,8 +487,8 @@ fn to_pos(v: i128) -> Result<u64, Error> {
 /// `rsids`, in one pass over the whole file (BGZF inflated on several
 /// cores). A line is parsed only when it holds one of the rsIDs' digits
 /// right after `rs` in any case; the record's IDs then decide.
-fn annotated_rsid(path: &str, rsids: &[&str]) -> PerRsid {
-    let mut out: HashMap<String, Result<Vec<Hit>, Error>> = HashMap::new();
+fn annotated_rsid(path: &str, rsids: &[&str]) -> Hits {
+    let mut out = HashMap::new();
     let finders: Vec<memmem::Finder> = rsids
         .iter()
         .map(|r| memmem::Finder::new(&r.as_bytes()[2..]))
@@ -524,21 +540,16 @@ fn annotated_rsid(path: &str, rsids: &[&str]) -> PerRsid {
                 Ok(r) => r,
                 Err(e) => {
                     for rsid in named {
-                        let slot = out.entry(rsid.to_owned()).or_insert_with(|| Ok(Vec::new()));
-                        if slot.is_ok() {
-                            *slot = Err(e.clone());
-                        }
+                        add_hit(&mut out, rsid, Err(e.clone()));
                     }
                     continue;
                 }
             };
             let ids: Vec<String> = r.ids(&fields).iter().map(|i| text::lower(i)).collect();
             for rsid in named {
-                if ids.iter().any(|i| i == rsid)
-                    && let Ok(v) = out.entry(rsid.to_owned()).or_insert_with(|| Ok(Vec::new()))
-                {
-                    let base: String = r.ref_.chars().take(1).collect();
-                    v.push((r.chrom.clone(), r.pos, base));
+                if ids.iter().any(|i| i == rsid) {
+                    let base = r.ref_.chars().take(1).collect();
+                    add_hit(&mut out, rsid, Ok((r.chrom.clone(), r.pos, base)));
                 }
             }
         }
@@ -569,6 +580,9 @@ struct Spans {
     source: String,
     /// (name, chrom, start, end) in file order.
     genes: Vec<(String, String, u64, u64)>,
+    /// The first line of a gene (its name in upper case) that has no valid
+    /// position: it stops only that gene's query.
+    bad: HashMap<String, Error>,
 }
 
 /// Whether a gene line is the chrY copy of a pseudoautosomal gene: a chrY
@@ -638,6 +652,7 @@ fn gene_spans(path: &str, genes: &[&str]) -> Result<Spans, Error> {
     };
     let wanted: Vec<String> = genes.iter().map(|g| text::upper(g)).collect();
     let mut out = Vec::new();
+    let mut bad = HashMap::new();
     for line in text_lines(path)? {
         let line = line?;
         if line.starts_with('#') {
@@ -650,17 +665,23 @@ fn gene_spans(path: &str, genes: &[&str]) -> Result<Spans, Error> {
         let Some(name) = gene_name(c[8]) else {
             continue;
         };
-        if !wanted.contains(&text::upper(name)) {
+        let up = text::upper(name);
+        if !wanted.contains(&up) {
             continue;
         }
-        out.push((
-            name.to_owned(),
-            norm_chrom(c[0]),
-            to_pos(int(c[3])?)?,
-            to_pos(int(c[4])?)?,
-        ));
+        let at = |i: usize| int(c[i]).and_then(to_pos);
+        match (at(3), at(4)) {
+            (Ok(start), Ok(end)) => out.push((name.to_owned(), norm_chrom(c[0]), start, end)),
+            (Err(e), _) | (_, Err(e)) => {
+                bad.entry(up).or_insert(e);
+            }
+        }
     }
-    Ok(Spans { source, genes: out })
+    Ok(Spans {
+        source,
+        genes: out,
+        bad,
+    })
 }
 
 /// The value of `gene_name "..."` (`gene_name "([^"]+)"`).
@@ -728,6 +749,7 @@ mod tests {
                 .iter()
                 .map(|(n, c, s, e)| ((*n).to_owned(), norm_chrom(c), *s, *e))
                 .collect(),
+            bad: HashMap::new(),
         };
         // SHOX in PAR1 and SPRY3 in PAR2, with their chrY copies (GRCh38).
         let g = spans(&[
