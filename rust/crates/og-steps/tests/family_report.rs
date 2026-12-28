@@ -1860,6 +1860,28 @@ fn a_candidate_file_without_a_header_line_stops_the_report() {
     }
 }
 
+/// A candidate file whose records have a CSQ that no header line explains is
+/// an error too: its variants would be left out as if no gene had them.
+#[test]
+fn a_candidate_file_without_its_csq_line_stops_the_report() {
+    let whole = candidates_of("kid1");
+    let lost: String = whole
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with("##INFO=<ID=CSQ"))
+        .collect();
+    assert!(lost.contains("CSQ="), "control: {whole}");
+    let given = [("kid1", lost), ("kid2", candidates_of("kid2"))];
+    let (rc, log, md) = report_with_candidates(
+        TWO_KIDS,
+        &["dad", "kid1", "kid2", "mum"],
+        TWO_KIDS_PAIRS,
+        &given,
+    );
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("kid1.vcf has no CSQ header line"), "{log}");
+    assert_eq!(md, "", "no report");
+}
+
 /// First cousins (expected relatedness 0.125) measured as unrelated: not a
 /// stop (third-degree relatedness varies widely), but a warning, never "as
 /// declared".
