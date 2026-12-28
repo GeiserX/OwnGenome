@@ -64,6 +64,10 @@ pub const MEGANE_NEED_GB: u64 = 6;
 /// regions), as setup.sh spelled it.
 pub const LOCITYPER_PANEL_SCRIPT: &str = "\n        url=$1 idx=$2 out=$3; shift 3\n        tabix -h \"${url}##idx##${idx}\" \"$@\" | bgzip > \"${out}.part\"\n        tabix -f -p vcf \"${out}.part\"\n        mv \"${out}.part.tbi\" \"${out}.tbi\"; mv \"${out}.part\" \"$out\"";
 
+/// The script `bash -c` runs in LOCITYPER_IMAGE to make the index of a panel
+/// that is already here (its argument: the panel).
+const LOCITYPER_INDEX_SCRIPT: &str = "tabix -f -p vcf \"$1\"";
+
 /// The script `bash -c` runs in LOCITYPER_IMAGE to build the database (its
 /// arguments: the folder, the reference, the loci, the threads, the log).
 pub const LOCITYPER_BUILD_SCRIPT: &str = "\n        locityper target -d \"$1/db.part\" -r \"$2\" -j \"$1/counts.jf\" -v \"$1/panel.vcf.gz\" -g GRCh38 -L \"$3\" -@ \"$4\" > \"$5\" 2>&1\n        locityper augment -d \"$1/db.part\" -@ \"$4\" >> \"$5\" 2>&1";
@@ -1659,20 +1663,6 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
 
     let url = r.version("LOCITYPER_PANEL_URL");
-    if !r.fetch(
-        &format!("{url}.tbi"),
-        &at("panel.remote.tbi"),
-        "sha256",
-        &tbi_sha,
-        err,
-    ) {
-        let _ = writeln!(
-            out,
-            "[WARN] Could not download the panel's index; run: {} --locityper-data {}",
-            r.script, r.genome
-        );
-        return 1;
-    }
     let regions = panel_regions(&kept);
     let trimmed = regions.strip_suffix(' ').unwrap_or(&regions);
     // What the regions read: kept in the downloads folder by the panel URL,
@@ -1688,14 +1678,55 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     // from: another install can replace the saved one at any time.
     let part = format!("{dir}/panel.vcf.gz.part");
     let part_tbi = format!("{part}.tbi");
-    let mut keep = nonempty(&p(&saved))
-        && nonempty(&p(&saved_tbi))
-        && cp(&p(&saved), &p(&part), err)
-        && cp(&p(&saved_tbi), &p(&part_tbi), err)
-        && sums(&part, &part_tbi) == cat(&p(&saved_sha));
+    let index = |panel: &str, out: &mut dyn Write, err: &mut dyn Write| {
+        let script = [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            LOCITYPER_INDEX_SCRIPT,
+            "_",
+        ];
+        let mut rest = s(&[&img]);
+        rest.extend(s(&script));
+        rest.push(c(r, panel));
+        run_in(r, false, &[&dir], &rest, out, err) == 0
+    };
+    let mut keep = nonempty(&p(&saved)) && cp(&p(&saved), &p(&part), err);
+    let record = cat(&p(&saved_sha));
+    // OwnGenome 1.0.1 and older kept the digest of the panel file alone, so
+    // nothing says which index was saved with it: it is made again.
+    let no_index = keep && record == sha256(&p(&part));
+    if keep && !no_index {
+        keep = nonempty(&p(&saved_tbi))
+            && cp(&p(&saved_tbi), &p(&part_tbi), err)
+            && sums(&part, &part_tbi) == record;
+        if !keep {
+            let _ = writeln!(
+                out,
+                "[WARN] The copy in {saved} does not match its record; reading the panel again."
+            );
+        }
+    }
     if keep {
         match verify(&p(&part)) {
+            Ok(_) if no_index && !index(&part, out, err) => {
+                let _ = writeln!(
+                    out,
+                    "[WARN] Could not make the index of {saved} again; reading the panel again."
+                );
+                keep = false;
+            }
             Ok(unpinned) => {
+                if no_index
+                    && !(cp(&p(&part_tbi), &p(&saved_tbi), err)
+                        && write_line(&p(&saved_sha), &sums(&part, &part_tbi), err))
+                {
+                    let _ = writeln!(
+                        out,
+                        "[WARN] Could not keep the new index of {saved}; the next run makes it again."
+                    );
+                }
                 let _ = writeln!(
                     out,
                     "  The panel's haplotypes over these loci are already in {saved} (sha256 matches); not read again."
@@ -1720,6 +1751,31 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     } else {
         rm_rf(&p(&part), err);
         rm_rf(&p(&part_tbi), err);
+        // What a failed read leaves behind: the marker of an earlier database
+        // is gone by now, and step 53 stops without it.
+        let earlier = |out: &mut dyn Write| {
+            if at("db").is_dir() {
+                let _ = writeln!(
+                    out,
+                    "  Step 53 cannot use the earlier database in {dir} until that run has built a new one."
+                );
+            }
+        };
+        if !r.fetch(
+            &format!("{url}.tbi"),
+            &at("panel.remote.tbi"),
+            "sha256",
+            &tbi_sha,
+            err,
+        ) {
+            let _ = writeln!(
+                out,
+                "[WARN] Could not download the panel's index; run: {} --locityper-data {}",
+                r.script, r.genome
+            );
+            earlier(out);
+            return 1;
+        }
         let _ = writeln!(out, "  The panel's haplotypes over {trimmed}...");
         // net: the regions of the loci only, saved below.
         let mut rest = s(&[
@@ -1743,6 +1799,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 "[WARN] Could not read the panel over https; run: {} --locityper-data {}",
                 r.script, r.genome
             );
+            earlier(out);
             return 1;
         }
         match verify(&at("panel.vcf.gz")) {
