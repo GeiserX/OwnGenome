@@ -15,12 +15,13 @@
   var SUGGESTIONS = 20;
 
   // Why the reports have no finding for a term: the lines og_lookup::why wrote into the index, or none for a term
-  // with a finding, for the start of other terms' names and for an index of an older version.
-  function whyOf(index, kind, term) {
+  // with a finding, for the start of other terms' names (`namedOnly`: the index has no answer of its own for it, as
+  // it has for F2 beside F2R) and for an index of an older version.
+  function whyOf(index, kind, term, namedOnly) {
     var why = index && index.why;
     if (!why || !why.answers) { return []; }
     var names = why[kind + 's'] || {};
-    var at = Object.prototype.hasOwnProperty.call(names, term) ? names[term] : why[kind];
+    var at = Object.prototype.hasOwnProperty.call(names, term) ? names[term] : namedOnly ? null : why[kind];
     return at === null ? [] : why.answers[at] || [];
   }
 
@@ -58,7 +59,7 @@
       var sugg = Object.keys(terms).sort().filter(function (k) { return k !== g && k.indexOf(g) === 0 && visibleItems(index, k, hidden).length; });
       var items = visibleItems(index, g, hidden);
       return { kind: 'gene', term: g, items: items, suggestions: sugg.slice(0, SUGGESTIONS),
-        why: !items.length && sugg.length ? [] : whyOf(index, 'gene', g) };
+        why: whyOf(index, 'gene', g, !items.length && sugg.length > 0) };
     }
     return { kind: 'error', term: null, items: [], suggestions: [], why: [] };
   }
