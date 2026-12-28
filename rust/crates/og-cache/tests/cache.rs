@@ -2309,59 +2309,251 @@ fn an_invalid_receipt_beside_an_input_breaks_adoption_and_a_prerequisite_alike()
     );
 }
 
-#[test]
-fn an_asset_outside_the_stamped_folders_adopts_and_a_changed_one_does_not() {
-    let g = upgraded_sample("cold-asset");
-    let assets = scratch("cold-asset-repo");
-    write(&assets.join("par.bed"), b"par regions");
-    fs::create_dir_all(g.join("S2")).unwrap();
-    write(&g.join("S2/a.bam"), b"bam S2");
-    write(&g.join("S2/S2.vcf.gz"), b"calls S2");
-    Action::new("00", "1")
-        .genome_dir(Some(&g))
-        .assets_dir(&assets)
-        .token()
-        .unwrap();
-    let act = |g: &Path| {
-        step04(g).assets_dir(&assets).input(
-            Kind::Resource,
-            "par",
-            None,
-            Some(&assets.join("par.bed")),
-            false,
+/// A checkout's `assets/` with one shipped file, `par.bed`, and the table that
+/// names the bytes the releases without receipts shipped as `par.bed`.
+fn shipped(name: &str, now: &[u8], released: &[u8]) -> Dir {
+    let assets = scratch(name);
+    write(&assets.join("par.bed"), now);
+    let before = scratch(&format!("{name}-released"));
+    let old = before.join("par.bed");
+    write(&old, released);
+    write(
+        &assets.join(og_cache::upgrade::RELEASED),
+        format!(
+            "asset\tsha256\treleases\npar.bed\t{}\tv1.0.0,v1.0.1\n",
+            digest(&old, None).unwrap().sha256
         )
-    };
-    assert_eq!(
-        act(&g).seal_now(true),
-        Ok(Sealed::Sealed),
-        "an unchanged asset adopts"
+        .as_bytes(),
     );
-    assert_eq!(act(&g).hit(), Ok(Hit::Hit));
-    // The asset changed after og first saw it: the old output misses, and
-    // nothing else made before the upgrade is adopted against it.
-    write(&assets.join("par.bed"), b"par regions, new release");
-    assert!(matches!(act(&g).hit(), Ok(Hit::Miss(_))));
-    let s2 = Action::new("04", "1")
-        .genome_dir(Some(&g))
-        .assets_dir(&assets)
-        .input(
-            Kind::Input,
-            "alignment",
-            None,
-            Some(&g.join("S2/a.bam")),
-            false,
-        )
-        .input(
+    assets
+}
+
+/// Step 04 in small, reading the shipped `par.bed` too.
+fn step04_shipped(g: &Path, assets: &Path) -> Action {
+    step04(g).assets_dir(assets).input(
+        Kind::Resource,
+        "par",
+        None,
+        Some(&assets.join("par.bed")),
+        false,
+    )
+}
+
+#[test]
+fn a_shipped_file_of_an_earlier_release_leaves_an_old_output_unknown() {
+    let g = upgraded_sample("shipped-unknown");
+    let out = g.join("S1/S1.vcf.gz");
+    let before = fs::read(&out).unwrap();
+    let assets = shipped("shipped-unknown-assets", b"par", b"par");
+    let act = || step04_shipped(&g, &assets);
+    // Twice: the first look records nothing that would answer the second.
+    for _ in 0..2 {
+        match act().seal_now(true).unwrap() {
+            Sealed::Unknown(why) => assert!(why.contains("shipped with OwnGenome"), "{why}"),
+            other => panic!("nothing says what the file was: {other:?}"),
+        }
+        assert!(!receipt_path(&out).exists());
+        assert_eq!(fs::read(&out).unwrap(), before);
+        assert!(matches!(act().hit(), Ok(Hit::Miss(_))), "never a hit");
+    }
+    // A run of the step is recorded and verified as any other.
+    assert_eq!(act().seal_now(false), Ok(Sealed::Sealed));
+    let (hit, _, legacy) = act().hit_detail().unwrap();
+    assert_eq!((hit, legacy), (Hit::Hit, false));
+    write(&assets.join("par.bed"), b"par of the next release");
+    assert!(matches!(act().hit(), Ok(Hit::Miss(_))));
+}
+
+#[test]
+fn a_shipped_file_no_earlier_release_had_makes_the_step_run() {
+    for case in ["other bytes", "no table", "no row", "gone", "an index"] {
+        let g = upgraded_sample("shipped-other");
+        let assets = shipped("shipped-other-assets", b"par", b"par");
+        let table = assets.join(og_cache::upgrade::RELEASED);
+        let par = assets.join("par.bed");
+        let mut act = step04_shipped(&g, &assets);
+        match case {
+            // Also when a first run saw these bytes: it came after the
+            // checkout was replaced.
+            "other bytes" => {
+                write(&par, b"par of this release");
+                act.token().unwrap();
+            }
+            "no table" => fs::remove_file(&table).unwrap(),
+            "no row" => write(&table, b"asset\tsha256\treleases\n"),
+            "an index" => write(&assets.join("par.bed.tbi"), b"index"),
+            _ => {
+                fs::remove_file(&par).unwrap();
+                act = step04(&g).assets_dir(&assets).input(
+                    Kind::Resource,
+                    "par",
+                    None,
+                    Some(&par),
+                    true,
+                );
+            }
+        }
+        match act.seal_now(true).unwrap() {
+            Sealed::NotAdopted(why) => assert!(why.contains("Run the step again"), "{case}: {why}"),
+            other => panic!("{case}: {other:?}"),
+        }
+        assert!(!receipt_path(&g.join("S1/S1.vcf.gz")).exists(), "{case}");
+    }
+}
+
+#[test]
+fn a_known_change_decides_over_an_unknown_input() {
+    for case in ["bam", "resource", "input receipt", "own receipt"] {
+        let g = upgraded_sample("known-first");
+        let assets = shipped("known-first-assets", b"par", b"par");
+        write(&g.join("table"), b"table");
+        // The unknown input is declared before the other resource.
+        let act = step04_shipped(&g, &assets).input(
             Kind::Resource,
-            "par",
+            "table",
             None,
-            Some(&assets.join("par.bed")),
+            Some(&g.join("table")),
             false,
-        )
-        .output("calls", &g.join("S2/S2.vcf.gz"));
-    match s2.seal_now(true) {
-        Ok(Sealed::NotAdopted(why)) => assert!(why.contains("a resource changed since"), "{why}"),
-        other => panic!("a changed asset adopts nothing: {other:?}"),
+        );
+        assert!(
+            matches!(act.seal_now(true), Ok(Sealed::Unknown(_))),
+            "{case}: the control, with nothing changed"
+        );
+        let out = g.join("S1/S1.vcf.gz");
+        match case {
+            "bam" => write(&g.join("S1/a.bam"), b"another bam"),
+            "resource" => write(&g.join("table"), b"another table"),
+            // A receipt cut short is damage, not a missing record.
+            "input receipt" => write(&receipt_path(&g.join("S1/a.bam")), b"{\"step\":\"0"),
+            _ => write(&receipt_path(&out), b"{\"step\":\"0"),
+        }
+        assert!(
+            matches!(act.seal_now(true), Ok(Sealed::NotAdopted(_))),
+            "{case}: {:?}",
+            act.seal_now(true)
+        );
+    }
+}
+
+#[test]
+fn nothing_read_through_an_unknown_output_is_verified() {
+    let g = upgraded_sample("unknown-upstream");
+    let assets = shipped("unknown-upstream-assets", b"par", b"par");
+    let out = g.join("S1/S1.vcf.gz");
+    assert!(matches!(
+        step04_shipped(&g, &assets).seal_now(true),
+        Ok(Sealed::Unknown(_))
+    ));
+    let reader = |with_par: bool| {
+        let r = Action::new("05", "1")
+            .genome_dir(Some(&g))
+            .assets_dir(&assets)
+            .input(Kind::Require, "calls", None, Some(&out), false)
+            .producer(
+                "calls",
+                "04",
+                "calls",
+                1,
+                &og_cache::receipt::recipe_hash(1, &[], None),
+            )
+            .output("table", &g.join("S1/table.tsv"));
+        if with_par {
+            r.input(
+                Kind::Resource,
+                "par",
+                None,
+                Some(&assets.join("par.bed")),
+                false,
+            )
+        } else {
+            r
+        }
+    };
+    write(&g.join("S1/table.tsv"), b"rows");
+    // A reader that reads the shipped file as well is refused.
+    let Err(Refused(why)) = reader(true).token() else {
+        panic!("the shipped file cannot vouch for the old calls");
+    };
+    assert!(
+        why.contains("Run step") || why.contains("shipped with OwnGenome"),
+        "{why}"
+    );
+    // One that does not read it is legacy, never verified.
+    assert_eq!(reader(false).seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(
+        reader(false).hit_detail().map(|(h, _, legacy)| (h, legacy)),
+        Ok((Hit::Hit, true))
+    );
+}
+
+#[test]
+fn asset_digests_of_an_earlier_upgrade_record_are_no_evidence() {
+    // An earlier og hashed assets/ into the upgrade record at its first look.
+    // Such a record still reads, and says nothing about a shipped file.
+    let g = upgraded_sample("old-asset-rows");
+    let assets = shipped("old-asset-rows-assets", b"par of this release", b"par");
+    let key = |rest: &str| {
+        let d = scratch("old-asset-rows-key");
+        let f = d.join("k");
+        write(&f, format!("a/{rest}").as_bytes());
+        digest(&f, None).unwrap().sha256[..32].to_owned()
+    };
+    let now = digest(&assets.join("par.bed"), None).unwrap().sha256;
+    step04(&g).token().unwrap();
+    let file = g
+        .join(og_cache::action::SNAPSHOT)
+        .join(og_cache::upgrade::STAMPS);
+    let text = fs::read_to_string(&file).unwrap();
+    let (_, body) = text.split_once('\n').unwrap();
+    let body = format!(
+        "{}\tsha256:{now}\n{}\tsha256:{now}\n{body}",
+        key(""),
+        key("par.bed")
+    );
+    let d = scratch("old-asset-rows-sum");
+    let f = d.join("body");
+    write(&f, body.as_bytes());
+    let sum = digest(&f, None).unwrap().sha256;
+    write(&file, format!("og-stamps-2\t{sum}\n{body}").as_bytes());
+    assert!(matches!(
+        step04_shipped(&g, &assets).seal_now(true),
+        Ok(Sealed::NotAdopted(_))
+    ));
+    assert_eq!(step04(&g).seal_now(true), Ok(Sealed::Sealed));
+}
+
+#[test]
+fn a_link_in_place_of_the_staging_folder_or_an_output_publishes_nothing() {
+    use std::os::unix::fs::symlink;
+    for case in ["folder", "output"] {
+        let g = upgraded_sample("staged-link");
+        let out = g.join("S1/S1.vcf.gz");
+        let elsewhere = scratch("staged-link-elsewhere");
+        write(&elsewhere.join("S1.vcf.gz"), b"not this run's");
+        write(&elsewhere.join("other"), b"a file of the user");
+        let before = fs::read(&out).unwrap();
+        let act = step04(&g).stage(Some("stage"));
+        let token = act.token().unwrap();
+        let stage = g.join("S1/stage");
+        if case == "folder" {
+            symlink(&elsewhere, &stage).unwrap();
+        } else {
+            fs::create_dir(&stage).unwrap();
+            symlink(elsewhere.join("S1.vcf.gz"), stage.join("S1.vcf.gz")).unwrap();
+        }
+        let Err(Refused(why)) = act.seal(&token, false) else {
+            panic!("{case}: sealed through a link");
+        };
+        assert!(why.contains("symbolic link"), "{case}: {why}");
+        assert_eq!(fs::read(&out).unwrap(), before, "{case}");
+        assert!(!receipt_path(&out).exists() && !g.join("S1/other").exists());
+        assert!(elsewhere.join("S1.vcf.gz").is_file() && elsewhere.join("other").is_file());
+        // A real folder with a real file, as the control.
+        let _ = fs::remove_file(&stage);
+        fs::create_dir(&stage).unwrap();
+        write(&stage.join("S1.vcf.gz"), b"new calls");
+        assert_eq!(act.seal(&token, false), Ok(Sealed::Sealed), "{case}");
+        assert_eq!(fs::read(&out).unwrap(), b"new calls", "{case}");
     }
 }
 
@@ -2476,112 +2668,10 @@ fn custom_resources_block_legacy_but_allow_fresh_seals() {
 }
 
 #[test]
-fn a_shipped_folder_and_each_member_have_their_own_upgrade_digest() {
-    let g = scratch("shipped");
-    let root = scratch("shipped-root");
-    let folder = root.join("tables");
-    fs::create_dir_all(folder.join("nested")).unwrap();
-    let member = folder.join("nested/track");
-    let other = folder.join("other");
-    write(&member, b"A");
-    write(&other, b"B");
-    let run = g.join("run");
-    fs::create_dir(&run).unwrap();
-    let prior = run.join("prior");
-    write(&prior, b"old");
-    let base = Action::new("01", "1")
-        .genome_dir(Some(&g))
-        .assets_dir(&root);
-    base.token().unwrap();
-    let reader = |resource: &Path| {
-        base.clone()
-            .input(Kind::Resource, "table", None, Some(resource), true)
-            .input(Kind::Require, "prior", None, Some(&prior), false)
-            .producer(
-                "prior",
-                "00",
-                "prior",
-                1,
-                &og_cache::receipt::recipe_hash(1, &[], None),
-            )
-    };
-    let check = |p: &Path, current: bool| {
-        let out = run.join("result");
-        write(&out, b"old");
-        let producer = base
-            .clone()
-            .input(Kind::Resource, "table", None, Some(p), true)
-            .output("result", &out);
-        assert_eq!(producer.seal_now(true).unwrap() == Sealed::Sealed, current);
-        assert_eq!(reader(p).token().is_ok(), current);
-        if current {
-            assert!(producer.hit_detail().unwrap().2);
-            fs::remove_file(receipt_path(&out)).unwrap();
-        }
-    };
-    write(&member, b"C");
-    check(&root, false);
-    check(&folder, false);
-    check(&member, false);
-    check(&other, true);
-    fs::remove_file(&member).unwrap();
-    check(&member, false);
-    check(&folder, false);
-    write(&member, b"A");
-    check(&root, true);
-    check(&folder, true);
-    check(&member, true);
-    let index = folder.join("nested/track.csi");
-    write(&index, b"index");
-    check(&member, false);
-    check(&index, false);
-    check(&folder, false);
-}
-
-#[test]
-fn missing_or_incomplete_asset_evidence_is_never_backfilled() {
-    for case in ["missing", "link", "old"] {
-        let g = scratch("unproven-assets");
-        let checkout = scratch("unproven-root");
-        let assets = checkout.join("assets");
-        let table = assets.join("data");
-        let out = g.join("result");
-        write(&out, b"old");
-        let base = Action::new("01", "1")
-            .genome_dir(Some(&g))
-            .assets_dir(&assets);
-        if case == "link" {
-            fs::create_dir(&assets).unwrap();
-            write(&table, b"bytes");
-            std::os::unix::fs::symlink("gone", assets.join("link")).unwrap();
-        } else if case == "old" {
-            let dir = g.join(og_cache::action::SNAPSHOT);
-            fs::create_dir(&dir).unwrap();
-            write(&dir.join(og_cache::upgrade::STAMPS), b"og-stamps-1\n");
-        }
-        base.token().unwrap();
-        if case == "link" {
-            fs::remove_file(assets.join("link")).unwrap();
-        }
-        fs::create_dir_all(&assets).unwrap();
-        write(&table, b"bytes");
-        let action = base
-            .input(Kind::Resource, "table", None, Some(&table), false)
-            .output("result", &out);
-        assert!(matches!(action.seal_now(true), Ok(Sealed::NotAdopted(_))));
-        assert_eq!(action.seal_now(false), Ok(Sealed::Sealed));
-        assert_eq!(action.hit(), Ok(Hit::Hit));
-    }
-}
-
-#[test]
-fn a_truncated_asset_listing_cannot_prove_absence() {
+fn a_truncated_upgrade_record_is_damaged() {
     let g = scratch("truncated");
-    let assets = scratch("truncated-tree");
-    write(&assets.join("item"), b"contents");
-    let action = Action::new("01", "1")
-        .genome_dir(Some(&g))
-        .assets_dir(&assets);
+    write(&g.join("item"), b"contents");
+    let action = Action::new("01", "1").genome_dir(Some(&g));
     action.token().unwrap();
     let file = g
         .join(og_cache::action::SNAPSHOT)
@@ -3130,7 +3220,7 @@ fn a_file_in_a_folder_the_stamps_could_not_read_is_never_one_that_was_not_there(
         // The panel is gone now: the calls were made with it.
         fs::remove_file(&pon).unwrap();
         let got = act().seal_now(true);
-        let Ok(Sealed::NotAdopted(why)) = got else {
+        let Ok(Sealed::Unknown(why)) = got else {
             panic!("{n}: calls made with a panel adopted as made without: {got:?}");
         };
         assert!(why.contains("has no record"), "{n}: {why}");
@@ -3153,7 +3243,8 @@ fn a_file_seen_only_through_a_second_link_is_never_one_that_was_not_there() {
     // first: the panel is gone by both.
     for dir in ["one", "two"] {
         let got = step04_pon(&g, &g.join(dir).join("pon.vcf.gz")).seal_now(true);
-        assert!(matches!(got, Ok(Sealed::NotAdopted(_))), "{dir}: {got:?}");
+        let kept = matches!(got, Ok(Sealed::NotAdopted(_) | Sealed::Unknown(_)));
+        assert!(kept, "{dir}: {got:?}");
     }
     // A link that leads nowhere, or to itself, stops no step.
     let g = upgraded_sample("loop-link");

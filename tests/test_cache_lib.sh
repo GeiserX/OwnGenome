@@ -437,6 +437,48 @@ else
   fail "a step without CACHE_RECIPE: exit ${rc}: ${msg}"
 fi
 
+# An old output that read a file OwnGenome ships, the same as in 1.0: og answers
+# unknown (exit 3), and cache_verified says no before and after that answer.
+cat > "${WORK}/99-shipped.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+og_bin() { printf '%s' "$OG"; }
+input_validation_dirs=()
+trap 'for d in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do rm -rf "$d"; done' EXIT
+# shellcheck source=/dev/null
+. "$CACHE_LIB"
+CACHE_RECIPE=1
+_CACHE_NOSTAGE=yes
+cache_at OUT "${GENOME_DIR}/S1/opt.txt"
+cache_at READS "${GENOME_DIR}/S1/reads.txt"
+cache_at PANEL "${PGP_ROOT}/assets/panel"
+verified() { if cache_verified 99 opt 2> /dev/null; then echo verified; else echo no; fi; }
+verified
+cache_step 99 opt
+rc=0; _cache_og seal --token "$CACHE_TOKEN" --adopted 2> /dev/null || rc=$?
+echo "$rc"
+verified
+[ -n "${RUN_IT:-}" ] || exit 0
+_CACHE_NOSTAGE=
+cache_step 99 opt
+cache_hit 2> /dev/null || { echo new > "$OUT"; cache_seal; }
+verified
+EOF
+shipped() {  # shipped DESC WANT PANEL [VAR=VALUE]: the answers for an old output with PANEL as the shipped file
+  local g="${WORK}/shipped" got
+  rm -rf "${WORK}/shipped" && mkdir -p "$g/S1"
+  echo ACGT > "$g/S1/reads.txt"
+  echo old > "$g/S1/opt.txt"
+  printf '%s\n' "$3" > "${WORK}/root/assets/panel.bed"
+  got=$(env GENOME_DIR="$g" PGP_ROOT="${WORK}/root" "${@:4}" bash "${WORK}/99-shipped.sh" 2>&1 | paste -sd' ' -) || true
+  if [ "$got" = "$2" ]; then pass "$1: ${got}"; else fail "$1: ${got}, not ${2}"; fi
+}
+echo 'of 1.0' > "${WORK}/root/assets/panel.bed"
+printf 'asset\tsha256\treleases\npanel.bed\t%s\tv1.0.0\n' "$("$OG" cache digest "${WORK}/root/assets/panel.bed" | cut -f 1)" > "${WORK}/root/assets/released_assets.tsv"
+shipped "an old output with a shipped file of 1.0 is unknown, never verified" 'no 3 no' 'of 1.0'
+shipped "an old output with a shipped file of this release must run" 'no 1 no' 'of today'
+shipped "the same output, sealed by a run, is verified" 'no 3 no verified' 'of 1.0' RUN_IT=1
+
 # common.sh sources cache.sh; cache.sh parses under the oldest bash scripts must.
 if (GENOME_DIR="${WORK}/moved" . "${REPO}/scripts/lib/common.sh" && type cache_hit > /dev/null); then
   pass "common.sh sources cache.sh"

@@ -1,0 +1,9 @@
+# assets/released_assets.tsv: the shipped files that keyed steps read, as the
+# releases that wrote no cache receipts shipped them (docs/design/cache-keys.md,
+# item 9). og cache and scripts/lib/kept-result.sh read it to keep a finished
+# result of such a release: a shipped file with other bytes makes the step run
+# again. The rows stay when a file changes. tests/test_released_assets.sh compares
+# them with the files in the tags.
+asset	sha256	releases
+par_grch38.bed	598f63936eb3836cc9e32fa7dd6150b2b02b3bf94fc29f6beedadc19c8343f12	v1.0.0,v1.0.1
+chip_genes_grch38.bed	f5f7ef0aef1c65cea8a282dd9ccfba9a4406abb262d6191f587ac507b3994f77	v1.0.0,v1.0.1

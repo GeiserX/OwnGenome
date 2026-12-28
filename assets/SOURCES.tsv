@@ -68,6 +68,7 @@ assets/pgx_genes.tsv	OwnGenome	-	GPL-3.0-or-later	-
 assets/pgx_inhibitors.tsv	OwnGenome, curated from the FDA table of clinical CYP inhibitors	read 2026-11-03	GPL-3.0-or-later	as the FDA's table of clinical CYP inhibitors classes the drug
 assets/reference/README.md	OwnGenome	-	GPL-3.0-or-later	-
 assets/reference/cytoBand.hg38.txt	UCSC Genome Browser, hg38 cytoBand.txt.gz, chr1-22, X and Y (assets/reference/README.md)	retrieved 2026-11-10	freely usable for any purpose (UCSC hg38 database README)	-
+assets/released_assets.tsv	OwnGenome, SHA-256 digests we computed of files in our own releases	-	GPL-3.0-or-later	the shipped files that keyed steps read
 assets/schema_input.json	OwnGenome	-	GPL-3.0-or-later	-
 assets/steps.tsv	OwnGenome	-	GPL-3.0-or-later	-
 assets/str_extra_loci.json	OwnGenome, two loci written in ExpansionHunter's catalog form	-	GPL-3.0-or-later	-
