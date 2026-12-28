@@ -88,20 +88,35 @@ pub fn each_line(path: &str, mut f: impl FnMut(&str)) -> Result<(), ReadError> {
 /// [`each_line`] of a VCF that a step wrote. `#CHROM` is the last line of a
 /// VCF header, so a file without it lost its header or was cut inside it:
 /// that is an error, never a filter that found nothing. Step 38 has the same
-/// rule for these files.
+/// rule for these files. Steps 23 and 31 stop without VEP's annotation, so
+/// records under a header with no usable CSQ line are an error too: nothing
+/// says which of them have a high impact.
 pub fn each_vcf_line(path: &str, mut f: impl FnMut(&str)) -> Result<(), ReadError> {
-    let mut header = false;
+    let (mut header, mut csq, mut records) = (false, false, false);
     each_line(path, |l| {
         header |= l.starts_with("#CHROM");
+        csq |= names_impact(l);
+        records |= !l.starts_with('#');
         f(l);
     })?;
-    if header {
-        return Ok(());
-    }
-    Err(ReadError::Other(format!(
-        "{}: no #CHROM line, so the file is cut or damaged",
-        basename(path)
-    )))
+    let damage = match (header, csq || !records) {
+        (true, true) => return Ok(()),
+        (true, false) => "no CSQ header line, so the effects of its variants are not known",
+        (false, _) => "no #CHROM line, so the file is cut or damaged",
+    };
+    Err(ReadError::Other(format!("{}: {damage}", basename(path))))
+}
+
+/// Whether a line is the CSQ header line and names the fields that every
+/// reader of an effect needs.
+fn names_impact(line: &str) -> bool {
+    line.starts_with("##INFO=<ID=CSQ")
+        && line.split_once("Format: ").is_some_and(|(_, format)| {
+            let names = format.split('"').next().unwrap_or("");
+            ["IMPACT", "SYMBOL"]
+                .iter()
+                .all(|field| names.split('|').any(|name| name == *field))
+        })
 }
 
 /// Table lines keep their endings so quoted fields may span lines.
