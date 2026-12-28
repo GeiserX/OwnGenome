@@ -410,7 +410,7 @@ fn an_exon_table_missing_a_coding_exon_makes_the_section_unreadable() {
     let note = unreadable_note(&v);
     assert!(
         note.contains(&format!(
-            "S_callability_exons.bed.gz has no row for {gone} at {chrom}:{s}-{e}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again"
+            "S_callability_exons.bed.gz has no row for {gone} at {chrom}:{s}-{e}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again, without CALLABILITY_EXONS if you set it"
         )),
         "{note}"
     );

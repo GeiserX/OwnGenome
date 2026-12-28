@@ -870,7 +870,7 @@ fn worst_unread_exons(
     {
         if !measured_at(measured, x) {
             return Err(format!(
-                "{name} has no row for {} at {}:{}-{}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again",
+                "{name} has no row for {} at {}:{}-{}: it was written from another assets/callability_exons.tsv; delete it and run step 16b again, without CALLABILITY_EXONS if you set it",
                 x.exon, x.chrom, x.start, x.end
             ));
         }
