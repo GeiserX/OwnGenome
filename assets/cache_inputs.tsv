@@ -103,3 +103,12 @@ step	run	kind	role	path
 29	call	out	vcf	$FINAL_OUTPUT
 29	call	out-opt	vcf_index	${FINAL_OUTPUT}.tbi
 29	call	out-opt	filter_stats	${FINAL_OUTPUT}.filteringStats.tsv
+30	annotate	in	vep	$VEP_IN
+30	annotate	res-opt	cadd_snv	$CADD_SNV
+30	annotate	res-opt	cadd_indel	$CADD_INDEL
+30	annotate	res-opt	spliceai_snv	$SPLICEAI_SNV
+30	annotate	res-opt	spliceai_indel	$SPLICEAI_INDEL
+30	annotate	res-opt	revel	$REVEL
+30	annotate	res-opt	alphamissense	$ALPHAMISSENSE
+30	annotate	out	vcf	$OUTPUT_FILE
+30	annotate	out	vcf_index	${OUTPUT_FILE}.tbi

@@ -64,6 +64,8 @@ another sample name|50 LowQual GT:GQ 0/1:5|p2"
 # vcfanno writes QUAL with one decimal, so QUAL alone says nothing: 50.04 and 99.99 come back as 50 and 100
 for q in "50.04 50" "99.99 100"; do
   vcf "$VEP" 7000 "" "${q% *} PASS GT:GQ 0/1:5"; vcf "$ANN" 7000 "CSQ=G|HIGH;CADD_PHRED=30" "${q#* } PASS GT:GQ 0/1:5"
+  # Left by an earlier version: no record, no receipt, and og has not seen its input yet.
+  rm -rf "${ANN%.vcf.gz}.run" "${ANN}.ogkey" "${ANN}.tbi.ogkey" "${S%/*}/.owngenome-upgrade" "${S}/.owngenome-upgrade"
   is "step 30 keeps its own output, with QUAL ${q% *} written as ${q#* }" "$(step30)" kept
 done
 vcf "$VEP" 7000

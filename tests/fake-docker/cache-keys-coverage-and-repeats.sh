@@ -110,9 +110,7 @@ no_notes() {
   [ -z "$left" ] || fail "${STEP} left its notes behind: ${left}"
 }
 
-DISKS=(off)
-if "${OG:-${REPO_ROOT}/bin/og}" cache memo "$BAM"; then DISKS+=(on); fi
-echo "Digests kept from run to run: ${DISKS[*]}"
+memo_disks "$BAM"
 N=0
 for disk in "${DISKS[@]}"; do
   NO_MEMO='' SKIP=$VERIFIED
