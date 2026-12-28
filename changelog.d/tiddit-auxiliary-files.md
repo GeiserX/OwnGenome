@@ -1,0 +1,1 @@
+- The last lines of step 04a (TIDDIT) no longer name a `.signals.tab` file, which TIDDIT does not write. They now name the files the step leaves beside the compressed VCF: TIDDIT's plain VCF, the `.ploidies.tab` table and the log.
