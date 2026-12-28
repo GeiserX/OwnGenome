@@ -395,7 +395,7 @@ jobs:
           fi
           printf 'Digest-pinned: %s\n' "${imgs[@]}"
           id_of() { docker image inspect --format '{{.Id}}' "$1"; }
-          is_dangling() { docker images --no-trunc --quiet --filter dangling=true | grep -qx "$(id_of "$1")"; }
+          is_dangling() { grep -qx "$(id_of "$1")" < <(docker images --no-trunc --quiet --filter dangling=true); }
 
           # A copy whose pull list holds only the digest-pinned images.
           copy="${RUNNER_TEMP}/repo"

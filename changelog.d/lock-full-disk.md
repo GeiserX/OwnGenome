@@ -1,0 +1,2 @@
+- On a full disk, a run no longer leaves an empty lock file behind, waits a minute and then blames that file. It stops at once and says that the disk may be full. Moving an earlier result to `previous/` on a full disk now stops too. Before, it went on without end and left thousands of empty files there.
+- When a run of another user holds the lock of step 04a (TIDDIT), the message now says so. Before, it told you to remove the lock.

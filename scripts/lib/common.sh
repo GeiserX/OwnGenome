@@ -137,9 +137,13 @@ indexcov_sex() {
 # is there (noclobber), and only the run that has it looks for DIR and makes it. A killed run can leave DIR.claim: for a
 # lock, lock_acquire removes it, and a dated folder in previous/ gets the next number.
 make_new_dir() {
-  local rc=1
+  local rc=0
   if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
-  (set -C; echo "$$" > "${1}.claim") 2>/dev/null || return 1
+  # 2: the claim is this run's own and has no PID in it, as on a full disk. It goes. The claim of another run stays.
+  (set -C; exec 3> "${1}.claim" || exit 1; echo "$$" >&3 || exit 2) 2>/dev/null || rc=$?
+  [ "$rc" -ne 2 ] || rm -f "${1}.claim"
+  [ "$rc" -eq 0 ] || return 1
+  rc=1
   if [ ! -e "$1" ] && [ ! -L "$1" ] && mkdir "$1" 2>/dev/null; then rc=0; fi
   rm -f "${1}.claim"
   return "$rc"
@@ -159,7 +163,7 @@ set_previous_aside() {
   mkdir -p "${d}/previous" || return 1
   until make_new_dir "$to"; do   # two runs never share one
     # The claim first: the run that has it makes the folder before it drops it.
-    if [ ! -e "${to}.claim" ] && [ ! -e "$to" ] && [ ! -L "$to" ]; then echo "ERROR: cannot make ${to}" >&2; return 1; fi
+    if [ ! -e "${to}.claim" ] && [ ! -e "$to" ] && [ ! -L "$to" ]; then echo "ERROR: cannot make ${to}. Is the disk full, or the folder read-only?" >&2; return 1; fi
     n=$((n + 1)) to="${t}-${n}"
   done
   for f in "${have[@]}"; do
@@ -540,7 +544,7 @@ previous_dir() {
     if make_new_dir "${t}-${n}"; then printf '%s' "${t}-${n}"; return 0; fi
     n=$((n + 1))
   done
-  echo "ERROR: cannot make a folder in ${parent}/previous." >&2
+  echo "ERROR: cannot make a folder in ${parent}/previous. Is the disk full, or the folder read-only?" >&2
   return 1
 }
 
@@ -1072,7 +1076,7 @@ lock_acquire() {
     if [ ! -e "${lock}.claim" ] && [ ! -d "$lock" ]; then
       # A holder can release the directory between make_new_dir and this check.
       [ "$((none += 1))" -gt 5 ] || continue
-      printf 'ERROR: Cannot create lock directory %s.\n' "$lock" >&2
+      printf 'ERROR: Cannot create lock directory %s. Is the disk full, or the folder read-only?\n' "$lock" >&2
       return 1
     fi
     none=0
@@ -1143,7 +1147,11 @@ lock_acquire() {
         printf '  A run killed while it removed the lock leaves it. When no other run is active, remove it with: rm "%s"\n' "${lock}.takeover.claim" >&2
         return 1
       fi
-      printf 'ERROR: The stale lock %s cannot be removed: %s is there, or cannot be made.\n' "$lock" "${lock}.takeover" >&2
+      if [ ! -e "${lock}.takeover" ]; then
+        printf 'ERROR: The stale lock %s cannot be removed: %s cannot be made. Is the disk full, or the folder read-only?\n' "$lock" "${lock}.takeover" >&2
+        return 1
+      fi
+      printf 'ERROR: The stale lock %s cannot be removed: %s is there.\n' "$lock" "${lock}.takeover" >&2
       printf '  A run killed while it removed the lock leaves it. When no other run is active, remove it with: rmdir "%s"\n' "${lock}.takeover" >&2
       return 1
     else

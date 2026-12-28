@@ -5,7 +5,8 @@
 #     the lock, however old it is;
 #   - a lock that cannot be signed in full is no lock: whichever of its files
 #     cannot be written, the run stops, and nothing is left that names a
-#     process without its computer.
+#     process without its computer;
+#   - a claim that cannot be written goes, and the error names the disk.
 #
 #   bash tests/test_lock_owner.sh    No Docker, no og. The cases with a second
 # user need a process of another user: as root the test starts one and gives up
@@ -31,7 +32,7 @@ new() { CASE=$1 DIR="${WORK}/$1" LOCK="${WORK}/$1/.run-all.lock"; mkdir "$DIR"; 
 lib() {
   RC=0
   LOCK_NOWAIT=true LOCK=$LOCK ${AS[@]+"${AS[@]}"} "$BASH" -euo pipefail -c '. "$1/scripts/lib/common.sh"
-'"$1" step-of-this-test "$REPO" > "${WORK}/out" 2>&1 || RC=$?
+'"$1" step-of-this-test "$REPO" 2>&1 | cat > "${WORK}/out" || RC=$?
 }
 exits() { [ "$RC" -eq "$1" ]; }
 said() { grep -q -- "$1" "${WORK}/out"; }
@@ -142,6 +143,36 @@ new no-start-time
 lib 'process_start() { return 1; }; lock_acquire "$LOCK"; [ "$(cat "$LOCK/pid")" = $$ ]; [ -s "$LOCK/host" ]; lock_release "$LOCK"'
 check "a system that gives no start time signs all the same" exits 0
 check "the lock goes" empty
+
+# --- a full disk --------------------------------------------------------------
+# A file size limit of 0 lets a file be made and nothing be written to it, as a full disk does (lib writes through
+# cat, which has no limit).
+FULL='trap "" XFSZ; ulimit -f 0
+'
+new full-claim
+lib "$FULL"'if make_new_dir "$LOCK"; then exit 9; fi'
+check "no folder is made" exits 0
+check "nothing is left" empty
+echo 99999999 > "${LOCK}.claim"
+lib "$FULL"'if make_new_dir "$LOCK"; then exit 9; fi'
+check "the claim of another run stays" test "$(cat "${LOCK}.claim")" = 99999999
+new full-lock
+lib "$FULL"'sleep() { exit 9; }; lock_acquire "$LOCK"'
+check "the run stops at once" exits 1
+check "the error names the disk" said "^ERROR: Cannot create lock directory ${LOCK}. Is the disk full"
+check "nothing is left" empty
+new full-stale-lock
+mkdir "$LOCK"; echo 99999999 > "${LOCK}/pid"
+lib "$FULL"'sleep() { :; }; lock_acquire "$LOCK"'
+check "the run stops" exits 1
+check "the error names the disk" said "takeover cannot be made. Is the disk full"
+check "only the stale lock is left" test "$(ls -A "$DIR")" = .run-all.lock
+new full-aside
+echo old > "${DIR}/a.txt"
+lib "$FULL"'n=0; eval "real_$(declare -f make_new_dir)"; make_new_dir() { [ "$((n += 1))" -lt 5 ] || exit 9; real_make_new_dir "$1"; }; set_previous_aside "${LOCK%/*}/a.txt"'
+check "it stops at the first folder" exits 1
+check "the error names the disk" said "Is the disk full"
+check "the file stays, and nothing is left beside it" test "$(cat "${DIR}/a.txt") $(ls -A "${DIR}/previous")" = "old "
 
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} check(s) failed"; exit 1; }
 echo "A lock says whose it is, or nobody has it."
