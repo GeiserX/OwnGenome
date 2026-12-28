@@ -472,7 +472,6 @@ scripts/lib/kept-result.sh	_kept_remake	contract-read:08	[ ! -s "${dir}/kir_t1k/
 scripts/lib/kept-result.sh	_kept_remake	contract-read:24	[ ! -f "${dir}/${SAMPLE}_report.html" ] || after+=(24-html-report.sh generate-report.sh ownhealth-facts.sh)
 scripts/lib/kept-result.sh	_kept_remake	contract-read:36	08-* | 21-*) [ ! -f "${dir}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv" ] || after+=(36-pgx-consensus.sh 07-pharmacogenomics.sh 27-cpic-lookup.sh) ;;
 scripts/lib/kept-result.sh	keep_without_bam	have-output-skip	if [ -e "${OUTPUT_DIR:-}/${SAMPLE}.run.part" ] || ! have_output "$@"; then
-scripts/lib/kept-result.sh	keep_without_bam	presence-skip	if [ -e "$1" ]; then echo "SKIPPED: there is no BAM, so step ${step%%-*} did not run. $1 stays as it is, but it is not known to be a finished result."
 scripts/owngenome-live.sh	main	index-guard	elif [ ! -f "${REF_FASTA}.fai" ]; then
 scripts/owngenome-lookup.sh	main	contract-read:03	GVCF=$CHECKED_GVCF SHOWN="${S}/vcf/${SAMPLE}.g.vcf.gz"
 scripts/owngenome-lookup.sh	main	contract-read:03	VCF="${S}/vcf/${SAMPLE}.vcf.gz"

@@ -38,6 +38,14 @@ docker run --rm \
   -o /genome/${SAMPLE}/duphold/${SAMPLE}_sv_duphold.vcf
 ```
 
+This writes the annotated VCF only. For the filtered VCF, which step 5 reads, run the script. It does both parts and builds the index:
+
+```bash
+./scripts/15-duphold.sh ${SAMPLE}          # add male or female when you know it
+```
+
+Without the filtered VCF, step 5 annotates Manta's unfiltered calls.
+
 ## The Depth Filter
 Both entry points keep deletions and duplications up to and including 300 bp and add the INFO flag `DH_SMALL`. The filter uses the absolute value of `SVLEN`, or `END - POS` when the length is missing or zero. The ratios remain in FORMAT. At this size the pipeline uses neither ratio to confirm or reject a call. The published deletion benchmark does not establish a duplication threshold at this size either.
 

@@ -249,7 +249,7 @@ impl Lib {
 /// index of the line each starts on, and `main` for top-level code.
 fn logical(lines: &[&str]) -> Vec<(String, usize, String)> {
     let funcs = functions(Lang::Bash, lines);
-    let (_, literal) = lexical(lines);
+    let literal = lexical(lines).literal;
     let mut out: Vec<(String, usize, String)> = Vec::new();
     let mut open: Option<(String, usize, String)> = None;
     for (i, l) in lines.iter().enumerate() {
@@ -512,6 +512,27 @@ fn words(cmd: &str) -> Vec<String> {
     out
 }
 
+/// The text bash passes for the word W: its quotes taken off. None when W
+/// holds a variable or a command, whose value the text does not say.
+fn plain_word(w: &str) -> Option<String> {
+    let (mut sq, mut dq, mut esc) = (false, false, false);
+    let mut out = String::new();
+    for c in w.chars() {
+        match c {
+            _ if esc => {
+                esc = false;
+                out.push(c);
+            }
+            '\'' if !dq => sq = !sq,
+            '"' if !sq => dq = !dq,
+            '\\' if !sq => esc = true,
+            '$' | '`' if !sq => return None,
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// A command's name and its arguments, past the keywords before it; None
 /// for an assignment, which reads nothing itself.
 fn name_args(cmd: &str) -> Option<(String, Vec<String>)> {
@@ -701,11 +722,11 @@ pub fn undeclared_reads(
             if let Some((n, args)) = name_args(&c)
                 && n == "cache_step"
             {
-                match args.get(1).map(|a| a.trim_matches('"')) {
-                    Some(r) if !r.starts_with('$') => {
-                        run_of.insert(f.clone(), r.to_owned());
+                match args.get(1).and_then(|a| plain_word(a)) {
+                    Some(r) => {
+                        run_of.insert(f.clone(), r);
                     }
-                    _ => {
+                    None => {
                         run_of.remove(f);
                     }
                 }
@@ -745,7 +766,8 @@ pub fn undeclared_reads(
 }
 
 /// What is wrong between the table and the step scripts: a `cache_step`
-/// whose run the table lacks, and rows of a step that has no script.
+/// that names another step than its script's or a run the table lacks, and
+/// rows of a step that has no script.
 pub fn table_problems(root: &Path, table: &Table, files: &[String]) -> Vec<String> {
     let mut out = table.problems.clone();
     let mut steps = BTreeSet::new();
@@ -763,14 +785,24 @@ pub fn table_problems(root: &Path, table: &Table, files: &[String]) -> Vec<Strin
                 if let Some((n, args)) = name_args(&c)
                     && n == "cache_step"
                 {
-                    let run = args.get(1).map(|a| a.trim_matches('"').to_owned());
-                    match run {
-                        Some(run) if table.has_run(&step, &run) => {}
-                        Some(run) if run.starts_with('$') => {}
-                        _ => out.push(format!(
+                    if let Some(named) = args.first().and_then(|a| plain_word(a))
+                        && named != step
+                    {
+                        out.push(format!(
+                            "{rel}: cache_step {} takes the rows of step {named}, not of its own step {step}",
+                            args.join(" ")
+                        ));
+                        continue;
+                    }
+                    // A run in a variable is not known here.
+                    let known = args
+                        .get(1)
+                        .is_some_and(|a| plain_word(a).is_none_or(|r| table.has_run(&step, &r)));
+                    if !known {
+                        out.push(format!(
                             "{rel}: cache_step {} names no run of {TABLE}",
                             args.join(" ")
-                        )),
+                        ));
                     }
                 }
             }
