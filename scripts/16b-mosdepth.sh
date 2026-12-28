@@ -23,31 +23,38 @@ THREADS=${THREADS:-4}   # common.sh defaults to 8
 . "$(dirname "$0")/lib/common.sh"
 # shellcheck source=lib/kept-result.sh
 . "$(dirname "$0")/lib/kept-result.sh"
+# cache_step sets these from what its token saw (scripts/lib/cache.sh).
+declare BAM CALLABLE CALLABLE_EXONS EXONS_TSV GENES_TSV KIT_BED MOSDEPTH_PREFIX SUMMARY
 validate_sample "$SAMPLE"
 ALIGN_DIR=${ALIGN_DIR:-aligned}
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
-BAM="${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+cache_at BAM "${SAMPLE_DIR}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
 OUTPUT_DIR="${SAMPLE_DIR}/mosdepth"
-SUMMARY="${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
+cache_at MOSDEPTH_PREFIX "${OUTPUT_DIR}/${SAMPLE}"
+cache_at SUMMARY "${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
 CALLABILITY_GENES=${CALLABILITY_GENES:-${PGP_ROOT}/assets/callability_genes.tsv}
 CALLABILITY_EXONS=${CALLABILITY_EXONS:-${PGP_ROOT}/assets/callability_exons.tsv}
-CALLABLE="${OUTPUT_DIR}/${SAMPLE}_callability.bed.gz"
-CALLABLE_EXONS="${OUTPUT_DIR}/${SAMPLE}_callability_exons.bed.gz"
+cache_at KIT_BED "${CAPTURE_BED:-}"
+cache_at GENES_TSV "$CALLABILITY_GENES"
+cache_at EXONS_TSV "$CALLABILITY_EXONS"
+cache_at CALLABLE "${OUTPUT_DIR}/${SAMPLE}_callability.bed.gz"
+cache_at CALLABLE_EXONS "${OUTPUT_DIR}/${SAMPLE}_callability_exons.bed.gz"
 
 echo "=== mosdepth Coverage: ${SAMPLE} ==="
-echo "BAM: ${BAM}"
+echo "BAM: $(cache_path BAM)"
 
 # People delete the BAM to save disk space: a finished result then stays.
-if KEPT_TIME="it takes a few minutes" keep_without_bam 16b-mosdepth.sh "" "$RUN_FILE" "$SUMMARY"; then exit 0; fi
+KEPT_TIME="it takes a few minutes"
+if BAM=$(cache_path BAM) keep_without_bam 16b-mosdepth.sh "" "$RUN_FILE" "$(cache_path SUMMARY)"; then exit 0; fi
 # Validate inputs
-if [ ! -f "$BAM" ]; then
-  echo "ERROR: BAM not found: ${BAM}" >&2
+if [ ! -f "$(cache_path BAM)" ]; then
+  echo "ERROR: BAM not found: $(cache_path BAM)" >&2
   exit 1
 fi
-if [ ! -f "${BAM}.bai" ]; then
-  echo "ERROR: BAM index not found: ${BAM}.bai" >&2
-  echo "Create it with: samtools index ${BAM}" >&2
+if [ ! -f "$(cache_path BAM).bai" ]; then
+  echo "ERROR: BAM index not found: $(cache_path BAM).bai" >&2
+  echo "Create it with: samtools index $(cache_path BAM)" >&2
   exit 1
 fi
 
@@ -61,14 +68,15 @@ mkdir -p "$OUTPUT_DIR"
 # gene_bed and exon_bed print the BED rows (chrom, start, end, name) of the genes
 # of the gene table with a position on chr1-22, X or Y (not the ALT-only ones;
 # the report reads them from the table), and of the coding exons of those genes
-# in the exon table (none when it is missing or names none of them).
+# in the exon table (none when it is missing or names none of them). Both read the
+# tables as the token of the gene pass saw them.
 gene_bed() {
-  awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "gene" && $4 ~ /^[0-9]+$/ {print $3, $4, $5, $1}' "$CALLABILITY_GENES"
+  awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "gene" && $4 ~ /^[0-9]+$/ {print $3, $4, $5, $1}' "$GENES_TSV"
 }
 exon_bed() {
-  [ -s "$CALLABILITY_EXONS" ] || return 0
+  [ -n "$EXONS_TSV" ] && [ -s "$EXONS_TSV" ] || return 0
   gene_bed | awk -F'\t' -v OFS='\t' 'NR == FNR {g[$4] = 1; next}
-    !/^#/ && $1 != "exon" && ($2 in g) {print $4, $5, $6, $1}' - "$CALLABILITY_EXONS"
+    !/^#/ && $1 != "exon" && ($2 in g) {print $4, $5, $6, $1}' - "$EXONS_TSV"
 }
 
 # callability_pass: mosdepth over the genes of the table, reads of MAPQ 20 or
@@ -85,10 +93,11 @@ exon_bed() {
 # keeps them and its overlap rule leaves them out: where a split read's
 # supplementary piece overlaps its own primary piece or its mate, that
 # fragment counts twice. This is rare and adds one read over a few bases.
+# The tables go into the staging folder of this run. cache_seal publishes them,
+# and withdraws an exon table of an earlier pass when this one wrote none.
 callability_pass() {
-  local work="${OUTPUT_DIR}/callability.part"
-  rm -f "$CALL_RUN_FILE"
-  rm -rf "$work"
+  local work
+  work="$(dirname -- "$CALLABLE")/callability.part"
   mkdir -p "$work"
   gene_bed > "${work}/genes.bed"
   exon_bed > "${work}/exons.bed"
@@ -98,41 +107,41 @@ callability_pass() {
   run_in --cpus "${THREADS}" --memory 4g \
     "${MOSDEPTH_IMAGE}" \
     mosdepth \
-      --by "/genome/${SAMPLE}/mosdepth/callability.part/regions.bed" \
+      --by "$(cpath "$work")/regions.bed" \
       --mapq 20 \
       --no-per-base \
       --threads "${THREADS}" \
       --thresholds 10 \
-      "/genome/${SAMPLE}/mosdepth/callability.part/c" \
-      "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
+      "$(cpath "$work")/c" \
+      "$(cpath "$BAM")"
   local t="${work}/c.thresholds.bed.gz"
   if [ ! -f "$t" ]; then
     echo "WARNING: mosdepth wrote no gene table; the report says the gene callability was not measured." >&2
-    rm -f "$CALLABLE" "$CALLABLE_EXONS"
-    rm -rf "$work"
+    cache_drop
+    remove_result "$(cache_path CALLABLE)" "$(cache_path CALLABLE_EXONS)"
     return 0
   elif [ -s "${work}/exons.bed" ]; then
     # The header goes to both tables.
     gzip -dc "$t" | awk -F'\t' -v g="${work}/g" -v e="${work}/e" \
       'NR == 1 {print > g; print > e; next} $4 ~ /:exon[0-9]+$/ {print > e; next} {print > g}'
-    gzip -nc "${work}/g" > "${work}/g.gz"
-    gzip -nc "${work}/e" > "${work}/e.gz"
-    mv "${work}/e.gz" "$CALLABLE_EXONS"
-    mv "${work}/g.gz" "$CALLABLE"
+    gzip -nc "${work}/g" > "$CALLABLE"
+    gzip -nc "${work}/e" > "$CALLABLE_EXONS"
   else
-    # No exon regions this time: an exon table left by an earlier pass would
-    # read as this pass's.
-    rm -f "$CALLABLE_EXONS"
     mv "$t" "$CALLABLE"
   fi
   rm -rf "$work"
-  printf '%s\n' "$CALL_KEY" > "$CALL_RUN_FILE"
+  cache_seal
+}
+# remove_result FILE...: remove these results of an earlier run and their receipts.
+remove_result() {
+  local f
+  for f in "$@"; do rm -f "$f" "${f}.ogkey"; done
 }
 
 # The merged capture regions are a temporary file; the trap removes them on
 # any exit, so it goes in before mktemp.
 CAPTURE_MERGED=
-trap '[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"' EXIT
+trap '[ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"; cache_end' EXIT
 
 # Use capture BED for WES on-target coverage, or 500bp bins for WGS
 if [ -n "${CAPTURE_BED:-}" ]; then
@@ -159,58 +168,66 @@ else
   BY_FLAG="500"
 fi
 
-# The outputs are reused only when they were made the way this run would make
-# them. RUN_FILE, written after the genome-wide pass, holds the BAM's path,
-# the --by regions (500, or merged: and the capture BED, so coverage
+# Each pass is reused only when it was made the way this run would make it, by
+# content (scripts/lib/cache.sh): the coverage from this BAM, image and capture
+# BED, the gene tables from this BAM, image, gene table and exon table. So a BAM
+# rewritten under the same name, size and time measures again, and another or
+# edited gene or exon table redoes the gene pass alone.
+#
+# A coverage without a receipt (the pipeline's, or one of an earlier release)
+# rests on its record. RUN_FILE, written after the genome-wide pass, holds the
+# BAM's path, the --by regions (500, or merged: and the capture BED, so coverage
 # measured on the unmerged BED is measured again) and the image, then the
 # input_stamp of the BAM and of the capture BED (size, modification time and
 # the sha256 of the first and last MiB) and last the stamp of the summary
-# (record_made in lib/common.sh): the pipeline writes the same file. CALL_RUN_FILE, written last by the
-# gene pass, holds the same plus the two callability tables and their stamps.
-# So a run on another alignment (ALIGN_DIR), with another or edited
-# CAPTURE_BED, or on a BAM rewritten under the same name measures again, and
-# a run with another or edited gene or exon table redoes the gene pass. A
-# folder from before these records existed is measured again once.
-SUMMARY="${OUTPUT_DIR}/${SAMPLE}.mosdepth.summary.txt"
-RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
-CALL_RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_callability.run"
-RUN_DESC="bam=${BAM} by=${CAPTURE_BED:+merged:}${CAPTURE_BED:-500} image=${MOSDEPTH_IMAGE}"
-RUN_KEY="${RUN_DESC}
-$(input_stamp "$BAM")"
-if [ -n "${CAPTURE_BED:-}" ]; then
-  RUN_KEY="${RUN_KEY}
-$(input_stamp "$CAPTURE_BED")"
-fi
-CALL_KEY="${RUN_KEY}
-genes=${CALLABILITY_GENES}
-$(input_stamp "$CALLABILITY_GENES")
-exons=${CALLABILITY_EXONS}"
-if [ -s "$CALLABILITY_EXONS" ]; then
-  CALL_KEY="${CALL_KEY}
-$(input_stamp "$CALLABILITY_EXONS")"
-fi
-
-# Skip if output already exists. mosdepth writes the summary last, so a
-# non-empty summary means the run finished. The gene pass runs on its own
-# when its tables are missing or were made from other gene or exon tables:
-# the gene table, or the exon table when the exon table names a gene of it.
-if have_output "$SUMMARY" && made_from "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; then
+# (record_made in lib/common.sh): the pipeline writes the same file. Without a
+# record it is measured again once. No release and no pipeline run left a record
+# of the gene tables, so without receipts they are measured again once too.
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_RECIPE=1
+# shellcheck disable=SC2034  # cache_step reads it
+CACHE_MARK=alignment
+RUN_DESC="bam=$(cache_path BAM) by=${CAPTURE_BED:+merged:}${CAPTURE_BED:-500} image=${MOSDEPTH_IMAGE}"
+run_key() {
+  printf '%s\n' "$RUN_DESC"
+  input_stamp "$(cache_path BAM)" || return 1
+  [ -z "${CAPTURE_BED:-}" ] || input_stamp "$CAPTURE_BED"
+}
+# old_coverage: the check from before receipts (cache_old, cache_current). mosdepth
+# writes the summary last, so a non-empty summary means the run finished.
+old_coverage() { have_output "$SUMMARY" && made_from "$RUN_FILE" "$(run_key)" "$SUMMARY"; }
+# start_run mosdepth|callability: the run and its token.
+start_run() {
+  cache_step 16b "$1"
+  cache_need alignment "$(cache_path BAM)" 'alignment#.bai' "$(cache_path BAM).bai"
+  cache_image "$MOSDEPTH_IMAGE"
+}
+# coverage_kept: the coverage stays. The gene pass runs on its own when its
+# tables are missing or were made from other gene or exon tables.
+coverage_kept() {
   echo "mosdepth output already exists in ${OUTPUT_DIR}/ (${RUN_DESC}, the same BAM), skipping."
-  if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; } \
-    || [ ! -f "$CALL_RUN_FILE" ] || [ "$(cat "$CALL_RUN_FILE")" != "$CALL_KEY" ]; then
-    callability_pass
-  fi
+  cache_kept kept_note 16b-mosdepth.sh "$(cache_path SUMMARY)" "$RUN_FILE" ""
+  start_run callability
+  cache_hit || callability_pass
   echo "Delete to re-run: rm -rf ${OUTPUT_DIR}"
   exit 0
-fi
-if [ -e "$SUMMARY" ] && [ ! -e "$RUN_FILE" ]; then
+}
+if cache_old BAM SUMMARY old_coverage; then coverage_kept; fi
+start_run mosdepth
+# The regions were merged before the token: the BED must still be that one.
+[ -z "$CAPTURE_MERGED" ] || "${PGP_ROOT}/bin/merge-bed" "$KIT_BED" | cmp -s - "$CAPTURE_MERGED" \
+  || { echo "ERROR: ${CAPTURE_BED} changed while this step read it. Run the step again." >&2; exit 2; }
+if cache_current old_coverage; then coverage_kept; fi
+if [ -e "$(cache_path SUMMARY)" ] && [ ! -e "$RUN_FILE" ]; then
   echo "Measuring again (a few minutes): the coverage in ${OUTPUT_DIR}/ has no record of its BAM. OwnGenome 1.0 wrote none, and its gene tables were other ones."
-elif [ -e "$SUMMARY" ]; then
+elif [ -e "$(cache_path SUMMARY)" ]; then
   echo "Measuring again: the coverage in ${OUTPUT_DIR}/ is unfinished or was not made with ${RUN_DESC} from this BAM."
 fi
 # Every file of the earlier passes goes first, so no old number stays if mosdepth fails (step 28 reads the .dist.txt files).
-rm -f "$SUMMARY" "${OUTPUT_DIR}/${SAMPLE}.mosdepth."{global,region}.dist.txt "${OUTPUT_DIR}/${SAMPLE}."{regions,thresholds}.bed.gz{,.csi} \
-  "$RUN_FILE" "$CALL_RUN_FILE" "$CALLABLE" "$CALLABLE_EXONS"
+remove_result "$(cache_path SUMMARY)" "${OUTPUT_DIR}/${SAMPLE}.mosdepth."{global,region}.dist.txt "${OUTPUT_DIR}/${SAMPLE}."{regions,thresholds}.bed.gz{,.csi} \
+  "$(cache_path CALLABLE)" "$(cache_path CALLABLE_EXONS)"
+rm -f "$RUN_FILE" "${OUTPUT_DIR}/${SAMPLE}_callability.run"
+RUN_KEY=$(run_key)
 
 # mosdepth flags:
 #   --by 500        Window size for per-region coverage (500bp bins; WGS default)
@@ -230,11 +247,13 @@ run_in --cpus "${THREADS}" --memory 4g \
     --no-per-base \
     --threads "${THREADS}" \
     --thresholds 1,5,10,15,20,30,50 \
-    "/genome/${SAMPLE}/mosdepth/${SAMPLE}" \
-    "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam"
-if [ -s "$SUMMARY" ]; then record_made "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; fi
+    "$(cpath "$MOSDEPTH_PREFIX")" \
+    "$(cpath "$BAM")"
+cache_seal
+record_made "$RUN_FILE" "$RUN_KEY" "$SUMMARY"
 
 [ -z "${CAPTURE_MERGED:-}" ] || rm -f "$CAPTURE_MERGED"
+start_run callability
 callability_pass
 
 echo "=== mosdepth complete ==="
@@ -242,8 +261,8 @@ echo "Summary:        ${SUMMARY}"
 echo "Distribution:   ${OUTPUT_DIR}/${SAMPLE}.mosdepth.global.dist.txt"
 echo "Region coverage: ${OUTPUT_DIR}/${SAMPLE}.regions.bed.gz"
 echo "Thresholds:     ${OUTPUT_DIR}/${SAMPLE}.thresholds.bed.gz"
-echo "Gene callability: ${CALLABLE}"
-[ ! -f "$CALLABLE_EXONS" ] || echo "Exon callability: ${CALLABLE_EXONS}"
+echo "Gene callability: $(cache_path CALLABLE)"
+[ ! -f "$(cache_path CALLABLE_EXONS)" ] || echo "Exon callability: $(cache_path CALLABLE_EXONS)"
 
 # Print summary
 if [ -f "$SUMMARY" ]; then

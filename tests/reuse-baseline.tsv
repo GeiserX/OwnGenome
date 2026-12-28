@@ -136,20 +136,8 @@ scripts/07-pharmacogenomics.sh	main	run-file	printf '%s\n' "$MADE_FROM" "$REPORT
 scripts/07-pharmacogenomics.sh	main	run-file	withdraw_results "${OUTPUT_DIR}/${SAMPLE}.report.json" "${OUTPUT_DIR}/${SAMPLE}.report.html" "$RUN_FILE" \
 scripts/08-hla-typing.sh	main	contract-read:36	"${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_pgx_consensus.tsv"
 scripts/08-hla-typing.sh	main	contract-read:36	rm -f "${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv" \
-scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
-scripts/09b-stranger.sh	main	index-guard	if [ -f "$BAM" ] && [ -f "${BAM}.bai" ]; then
-scripts/09b-stranger.sh	main	input-stamp	$(input_stamp "$REPEATS")"
-scripts/09b-stranger.sh	main	input-stamp	EH_STAMP=$(input_stamp "$EH_VCF")
-scripts/09b-stranger.sh	main	input-stamp	if [ -f "$BAM" ]; then BAM_KEY="image=${PYPGX_IMAGE} $(input_stamp "$BAM")"; fi
-scripts/09b-stranger.sh	main	nt	elif [ -n "$STRANGER_RAN" ] || [ ! -e "$OTHER_TSV" ] || [ "$OUT_VCF" -nt "$OTHER_TSV" ] \
-scripts/09b-stranger.sh	main	nt	elif [ -z "$STRANGER_RAN" ] && [ -s "$MOTIF_TSV" ] && [ "$MOTIF_TSV" -nt "$OUT_VCF" ] \
 scripts/09b-stranger.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_eh_stranger.run"
-scripts/09b-stranger.sh	main	run-file	if have_output "$OUT_VCF" && made_from "$RUN_FILE" "$RUN_KEY" "$OUT_VCF"; then
 scripts/09b-stranger.sh	main	run-file	record_made "$RUN_FILE" "$RUN_KEY" "$OUT_VCF"
-scripts/09b-stranger.sh	main	run-file	rm -f "$OUT_VCF" "$MOTIF_TSV" "$OTHER_TSV" "$RUN_FILE"
-scripts/09b-stranger.sh	main	run-key	RUN_KEY+="
-scripts/09b-stranger.sh	main	run-key	RUN_KEY="image=${STRANGER_IMAGE} catalog=${REPEATS:-bundled}
-scripts/09b-stranger.sh	main	run-key	if have_output "$OUT_VCF" && made_from "$RUN_FILE" "$RUN_KEY" "$OUT_VCF"; then
 scripts/09b-stranger.sh	main	run-key	record_made "$RUN_FILE" "$RUN_KEY" "$OUT_VCF"
 scripts/11-roh-analysis.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 scripts/11-roh-analysis.sh	main	contract-read:25	ANCESTRY="${GENOME_DIR}/${SAMPLE}/ancestry/${SAMPLE}_ancestry.tsv"
@@ -163,24 +151,7 @@ scripts/14-imputation-prep.sh	main	contract-read:03	VCF="${GENOME_DIR}/${SAMPLE}
 scripts/15-duphold.sh	main	contract-read:02	-b "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" \
 scripts/15-duphold.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/15-duphold.sh	main	contract-read:04	MANTA_VCF="${SAMPLE_DIR}/manta/results/variants/diploidSV.vcf.gz"
-scripts/16b-mosdepth.sh	main	have-output-gate	if ! have_output "$CALLABLE" || { ! have_output "$CALLABLE_EXONS" && [ -n "$(exon_bed | head -1)" ]; } \
-scripts/16b-mosdepth.sh	main	index-guard	if [ ! -f "${BAM}.bai" ]; then
-scripts/16b-mosdepth.sh	main	input-stamp	$(input_stamp "$BAM")"
-scripts/16b-mosdepth.sh	main	input-stamp	$(input_stamp "$CALLABILITY_EXONS")"
-scripts/16b-mosdepth.sh	main	input-stamp	$(input_stamp "$CALLABILITY_GENES")
-scripts/16b-mosdepth.sh	main	input-stamp	$(input_stamp "$CAPTURE_BED")"
-scripts/16b-mosdepth.sh	main	run-file	"$RUN_FILE" "$CALL_RUN_FILE" "$CALLABLE" "$CALLABLE_EXONS"
 scripts/16b-mosdepth.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
-scripts/16b-mosdepth.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}.mosdepth.run"
-scripts/16b-mosdepth.sh	main	run-file	if KEPT_TIME="it takes a few minutes" keep_without_bam 16b-mosdepth.sh "" "$RUN_FILE" "$SUMMARY"; then exit 0; fi
-scripts/16b-mosdepth.sh	main	run-file	if [ -e "$SUMMARY" ] && [ ! -e "$RUN_FILE" ]; then
-scripts/16b-mosdepth.sh	main	run-file	if [ -s "$SUMMARY" ]; then record_made "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; fi
-scripts/16b-mosdepth.sh	main	run-file	if have_output "$SUMMARY" && made_from "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; then
-scripts/16b-mosdepth.sh	main	run-key	CALL_KEY="${RUN_KEY}
-scripts/16b-mosdepth.sh	main	run-key	RUN_KEY="${RUN_DESC}
-scripts/16b-mosdepth.sh	main	run-key	RUN_KEY="${RUN_KEY}
-scripts/16b-mosdepth.sh	main	run-key	if [ -s "$SUMMARY" ]; then record_made "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; fi
-scripts/16b-mosdepth.sh	main	run-key	if have_output "$SUMMARY" && made_from "$RUN_FILE" "$RUN_KEY" "$SUMMARY"; then
 scripts/17-cpsr.sh	main	index-guard	if [ ! -f "$BAM" ] || [ ! -f "${BAM}.bai" ]; then
 scripts/18-cnvpytor.sh	main	contract-read:02	BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
 scripts/18-cnvpytor.sh	main	contract-read:02	cnvpytor_run cnvpytor -root "$PYTOR" -rd "/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" -chrom "${CANONICAL_CHROMS[@]}" -j 4

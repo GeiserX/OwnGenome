@@ -1,0 +1,1 @@
+- Step 04 (Manta) no longer keeps a copy in `previous/` of a converted file that it wrote itself, when it only has to convert its calls again. The file still goes there when it has no receipt, when the receipt is damaged, or when the file or its index was changed. The new command `og cache sealed FILE...` answers whether a file still has the bytes that its receipt records.

@@ -94,14 +94,14 @@ _kept_pairwise() { [[ "$(head -n 1 "${GENOME_DIR}/${SAMPLE}/benchmark/comparison
 # _kept_remake FILE STEP SEX: the command that makes this step and what reads
 # its result again, and nothing else. Removing FILE, the step's record or its
 # result, is what makes it run; it is empty for a step that always runs. The
-# cache receipt of 03a-03d, 04, 04b and 29 goes too, or it alone would keep the
+# cache receipt of 03a-03d, 04, 04b, 09b, 16b and 29 goes too, or it alone would keep the
 # result. Under run-all.sh it is that run's own command: the pipeline resumes
 # from its cache, the other callers keep their results, and the comparison of
 # the callers and the reports are written again.
 _kept_remake() {
   local dir="${GENOME_DIR}/${SAMPLE}" here v set="" s compare=false after=()
   here="${PGP_ROOT}/scripts"
-  for v in GENOME_DIR REF_FASTA ALIGN_DIR INTERVALS SCATTER THREADS MODEL_TYPE CAPTURE_BED; do
+  for v in GENOME_DIR REF_FASTA ALIGN_DIR INTERVALS SCATTER THREADS MODEL_TYPE CAPTURE_BED CALLABILITY_GENES CALLABILITY_EXONS STRANGER_REPEATS; do
     [ -z "${!v:-}" ] || set+="${v}=$(printf '%q' "${!v}") "
   done
   case "$2" in
@@ -109,6 +109,8 @@ _kept_remake() {
     03c-*) v=${1%/*}/results/variants/variants.vcf.gz ;;
     04-*) v=${1%/*}/results/variants/diploidSV.raw.vcf.gz ;;
     04b-*) v=${1%.run}_gridss.vcf.gz ;;
+    09b-*) v=${1%.run}.vcf ;;
+    16b-*) v=${1%.run}.summary.txt ;;
     *) v="" ;;
   esac
   if [ -n "$v" ]; then printf 'rm -f %q %q && ' "$1" "${v}.ogkey"
@@ -250,7 +252,7 @@ old_caller() {
 kept_note() {
   local step=$1 vcf=$2 run=$3 sex=$4 truth=""
   if ! grep -qxF "$KEPT_MARK" "$run" 2> /dev/null; then
-    echo "NOTE: kept, inputs unknown: step ${step%%-*} did not run. ${vcf} was made before OwnGenome recorded the content of every file it read. The record of its run fits this run. To make this step and what reads it again (it can take hours): $(_kept_remake "$run" "$step" "$sex")"
+    echo "NOTE: kept, inputs unknown: step ${step%%-*} did not run. ${vcf} was made before OwnGenome recorded the content of every file it read. The record of its run fits this run. To make this step and what reads it again (${KEPT_TIME:-it can take hours}): $(_kept_remake "$run" "$step" "$sex")"
     return 0
   fi
   if [ -f "${GENOME_DIR}/${SAMPLE}/benchmark/comparison.tsv" ] && ! _kept_pairwise; then
