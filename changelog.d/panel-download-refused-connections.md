@@ -1,1 +1,1 @@
-- Docs: the PRS guide says how the measured download check handles refused connections. They do not use up a retry, and the outcome is `external-slow` if they last until the time budget ends.
+- Docs: the PRS guide says how the measured download check handles refused and reset connections. They do not use up a retry, and the outcome is `external-slow` if they last until the time budget ends.

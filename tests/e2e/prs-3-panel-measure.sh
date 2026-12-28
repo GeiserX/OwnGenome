@@ -70,12 +70,15 @@ if [ "${1:-}" = --download ]; then
   refused=0
   last_connect_fail=0
   size=
-  # No connection was made. A broken TLS handshake (35) counts only once the
-  # HEAD has worked: before that, our own TLS setup could be at fault.
-  is_connect_error() {
+  # EBI refused the connection or ended it early: a broken TLS handshake (35),
+  # a body cut short (18), no answer at all (52) or a reset (56). Those four
+  # count only once the HEAD has worked: before that, the fault could be ours.
+  # An HTTP error status is curl exit 22, and a complete answer with the wrong
+  # length is exit 0 or 63, so neither counts.
+  is_connection_error() {
     case "$1" in
       6|7) return 0 ;;
-      35) [ -n "$size" ] ;;
+      18|35|52|56) [ -n "$size" ] ;;
       *) return 1 ;;
     esac
   }
@@ -156,8 +159,8 @@ if [ "${1:-}" = --download ]; then
     fi
     sleep "$delay"
   }
-  # A refused connection does not use up one of the 16 attempts: it is tried
-  # again until too little time is left to download any range.
+  # A refused or broken connection does not use up one of the 16 attempts: it
+  # is tried again until too little time is left to download any range.
   metadata() {
     local attempt=1 max rc
     while (( attempt <= 16 )); do
@@ -167,7 +170,7 @@ if [ "${1:-}" = --download ]; then
       rc=0
       curl "${transport[@]}" --max-time "$max" "$@" || rc=$?
       if (( rc == 0 )); then return 0; fi
-      if is_connect_error "$rc"; then
+      if is_connection_error "$rc"; then
         refused=$((refused + 1))
         last_connect_fail=1
         sleep_within_budget 30 "$reserve_seconds" || return 1
@@ -204,9 +207,9 @@ if [ "${1:-}" = --download ]; then
   # About 55 MiB per request for the 7.4 GB panel. Requeue only failed or
   # short ranges in each group with exponential backoff (5/15/45/135/180 s),
   # keeping the other parts until assembly in order. A round whose only
-  # failures are refused connections is not one of the 6 attempts: EBI can
-  # refuse for longer than those last, so it is tried again every 20 s until
-  # the budget ends.
+  # failures are refused or broken connections is not one of the 6 attempts:
+  # EBI can do that for longer than those last, so it is tried again every
+  # 20 s until the budget ends.
   chunk=$(( (size + 127) / 128 ))
   declare -A lengths
   stage=ranges
@@ -247,7 +250,7 @@ if [ "${1:-}" = --download ]; then
         wait "${pids[i]}" || rc=$?
         unset 'pids[i]'
         if (( rc != 0 )) || ! valid_part "$range" "${lengths[$range]}"; then
-          if (( rc != 0 )) && is_connect_error "$rc"; then
+          if (( rc != 0 )) && is_connection_error "$rc"; then
             refused=$((refused + 1))
             attempt_connect_fail=1
             [ -n "$connect_fail_range" ] || connect_fail_range=$range
