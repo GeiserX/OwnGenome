@@ -6,8 +6,10 @@
 //! [`crate::plugins::RUN_GLOBS`]), and `state.json` carries a short form of
 //! it under `plugins.recheck` ([`state`]): a banner line and, per step, the
 //! badges the step map shows ("newer ClinVar available", "redone
-//! 2026-10-05"). `assets/live/plugins/recheck.js` draws them. Release names
-//! and step numbers only: the check holds no result.
+//! 2026-10-05"). `assets/live/plugins/recheck.js` draws them. An item that
+//! the check could not compare (`unknown`) is an open question in the banner,
+//! with what to do about it, and gives no badge: no rerun picks it up. Release
+//! names, step numbers and commands only: the check holds no result.
 
 use crate::state::get;
 use indexmap::IndexMap;
@@ -120,6 +122,8 @@ pub fn state(run_dir: &Path) -> Value {
     }
     let mut steps: IndexMap<String, Vec<Value>> = IndexMap::new();
     let mut newer = Vec::new();
+    // What the check could not compare, by what it says to do about it.
+    let mut open: IndexMap<String, Vec<String>> = IndexMap::new();
     let label = |i: &Value| {
         short(&or_blank(
             get(i, "label").filter(|v| truthy(v)).or(get(i, "item")),
@@ -139,7 +143,29 @@ pub fn state(run_dir: &Path) -> Value {
             && ["in-pipeline-release", "upstream-only", "error"].contains(&class.as_str())
         {
             newer.push(format!("{}: {class}", label(i)));
+        } else if is_str && class == "unknown" {
+            open.entry(or_blank(get(i, "action")))
+                .or_default()
+                .push(label(i));
         }
+    }
+    if newer.is_empty() {
+        newer.push(
+            if open.is_empty() {
+                "nothing newer than this run"
+            } else {
+                "nothing newer found"
+            }
+            .to_owned(),
+        );
+    }
+    for (action, names) in open {
+        let why = if action.is_empty() {
+            "it could not be compared"
+        } else {
+            &action
+        };
+        newer.push(format!("open question for {}: {why}", names.join(", ")));
     }
     let rr = match get(&st, "rerun") {
         Some(v @ Value::Object(_)) => Some(v),
@@ -165,14 +191,7 @@ pub fn state(run_dir: &Path) -> Value {
     let when = checked
         .filter(|v| truthy(v))
         .map_or_else(|| "unknown date".to_owned(), text);
-    let banner = format!(
-        "Database re-check of {when}: {}",
-        if newer.is_empty() {
-            "nothing newer than this run".to_owned()
-        } else {
-            newer.join("; ")
-        }
-    );
+    let banner = format!("Database re-check of {when}: {}", newer.join("; "));
     let mut o = IndexMap::new();
     o.insert("file".into(), Value::Str("recheck/state.json".into()));
     o.insert("mtime".into(), Value::Int(mtime));

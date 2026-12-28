@@ -100,7 +100,7 @@ mv "${GENOME_DIR}/${OLD}/fastq/${SAMPLE}_R1.fastq.gz" "${GENOME_DIR}/${OLD}/fast
 
 ### From an existing BAM
 
-If the BAM is all you have (a vendor BAM, or the FASTQ was deleted), turn it back into paired FASTQ. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records, so every read appears once. It needs free disk of about the BAM's size for its temporary files, and takes about an hour for a 30x BAM:
+If the BAM is all you have (a vendor BAM, or the FASTQ was deleted), turn it back into paired FASTQ. Do step 2 above first: it moves the sample folder aside and sets `SAMPLE` and `OLD`, which these commands use. `samtools collate` groups the two reads of each pair, and `samtools fastq` writes them, skipping secondary and supplementary records, so every read appears once. It needs free disk of about the BAM's size for its temporary files, and takes about an hour for a 30x BAM:
 
 ```bash
 source versions.env   # from the repository root

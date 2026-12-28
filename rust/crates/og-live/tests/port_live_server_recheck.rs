@@ -105,6 +105,57 @@ fn a_rerun_block_that_is_not_an_object_gives_no_badge() {
     assert_eq!(recheck::state(&run), empty());
 }
 
+/// An item the check could not compare is an open question: the banner says
+/// what to do about it, and no step gets a badge, as no rerun picks it up.
+#[test]
+fn an_item_that_could_not_be_compared_is_an_open_question_in_the_banner() {
+    const COUPLE: &str = "the couple screen (step 39) did not run since the manifest got this list, so its table here can be of an older one: run ./scripts/39-couple.sh for the family";
+    let list = format!(
+        r#"{{"item": "carrier_genes_table", "label": "carrier genes", "class": "unknown", "steps": ["24", "39"], "action": "{COUPLE}"}}"#
+    );
+    let newer = r#"{"item": "PGS", "class": "upstream-only", "steps": ["30"]}"#;
+    let pin = |label: &str, action: &str| {
+        format!(
+            r#"{{"item": "x", "label": "{label}", "class": "unknown", "steps": ["13"]{action}}}"#
+        )
+    };
+    let said = r#", "action": "the next run records it""#;
+    let w = Work::new("recheck-open");
+    let run = w.dir.join("S1");
+    for (items, want) in [
+        (
+            list.clone(),
+            format!("nothing newer found; open question for carrier genes: {COUPLE}"),
+        ),
+        (
+            format!("{list}, {newer}"),
+            format!("PGS: upstream-only; open question for carrier genes: {COUPLE}"),
+        ),
+        // One question for all the items it is about.
+        (
+            [pin("A", said), pin("B", said), pin("C", "")].join(", "),
+            "nothing newer found; open question for A, B: the next run records it; \
+             open question for C: it could not be compared"
+                .to_owned(),
+        ),
+        (
+            r#"{"item": "x", "class": "no-newer-release", "steps": ["13"]}"#.to_owned(),
+            "nothing newer than this run".to_owned(),
+        ),
+    ] {
+        write(
+            &run.join("recheck/state.json"),
+            &format!(r#"{{"checked_utc": "2026-10-06", "items": [{items}]}}"#),
+        );
+        let got = recheck::state(&run);
+        assert_eq!(
+            banner(&got),
+            format!("Database re-check of 2026-10-06: {want}")
+        );
+        assert_eq!(steps(&got), empty(), "{items}");
+    }
+}
+
 #[test]
 fn a_check_older_than_the_runs_manifest_is_left_out() {
     let w = Work::new("recheck-stale");

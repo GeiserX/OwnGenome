@@ -6309,6 +6309,73 @@ fn a_cyp21a2_fact_names_the_q318x_that_is_left_out() {
     }
 }
 
+/// Two other CYP21A2 variants on separate copies become one finding with a text
+/// of its own. It names the Q318X that is left out too.
+#[test]
+fn a_combined_cyp21a2_fact_names_the_q318x_that_is_left_out() {
+    const NOT_LISTED: &str = "Another CYP21A2 variant, Q318X (c.955C>T), was also found. It is not listed as a finding, because short reads cannot place it on one copy of the gene.";
+    let sites = [32_040_001, 32_040_005];
+    let keys = sites.map(|pos| {
+        let (r, a) = snv(pos);
+        format!("chr6:{pos} {r}>{a}")
+    });
+    let pair = sites
+        .map(|pos| hit("chr6", pos, "CYP21A2", "het", "Pathogenic", 2, None))
+        .join(",");
+    let rows = keys
+        .each_ref()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"CYP21A2","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":8,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .join(",");
+    let q318x = hit(
+        "chr6",
+        32_040_421,
+        "CYP21A2",
+        "het",
+        "Pathogenic",
+        2,
+        Some("C"),
+    )
+    .replace(&format!(r#""alt":"{}""#, snv(32_040_421).1), r#""alt":"T""#);
+    let summary_of = |name: &str, hits: &str| {
+        let mut g = genome();
+        g.0.insert(("chr6".to_owned(), 32_040_420), b'C');
+        let dir = folder(
+            name,
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let b = build(SAMPLE, &dir, &panels(), &mut g).expect("builds");
+        let found: Vec<&Value> = facts(&b)
+            .iter()
+            .filter(|f| st(f, &["gene"]) == "CYP21A2")
+            .collect();
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert_eq!(arr(found[0], "variants").len(), 2, "{name}: {found:?}");
+        st(found[0], &["summary"]).to_owned()
+    };
+    let alone = summary_of("cyp-trans", &pair);
+    assert!(alone.contains("separate copies"), "{alone}");
+    assert!(!alone.contains("Q318X"), "{alone}");
+    for (name, hits) in [
+        ("cyp-trans-q318x-first", format!("{q318x},{pair}")),
+        ("cyp-trans-q318x-last", format!("{pair},{q318x}")),
+    ] {
+        assert_eq!(
+            summary_of(name, &hits),
+            format!("{alone} {NOT_LISTED}"),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn a_sample_name_longer_than_ownhealth_holds_is_refused() {
     let long = "S".repeat(65);
