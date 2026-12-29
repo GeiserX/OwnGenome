@@ -57,6 +57,7 @@ clinvar-clip-check-1	core	Check spliced read evidence at ClinVar hits and supply
 clinvar-combined-allele-1	core	Verify split records resolve to the combined ClinVar allele on both paths.
 clinvar-conflicting-1	core	Keep disputed classifications out of pathogenic hit counts and secondary findings.
 clinvar-cpsr-quality-1	core	Check call quality floors, frequency annotations and CPSR read evidence.
+clinvar-join-fill-terminal-1	core	Verify the real fill takes a combined allele that ends at the last base of a sequence.
 clinvar-tier-allele-match	core	Prevent a different allele at a hit position from inheriting the ClinVar tier.
 cn-engine-1-parity	scheduled	Replay frozen RhD, LPA and HBA results at two depths with extra locus downloads.
 cn-guard-1-mapq0	core	Require the mapping quality guard to suppress unreliable CYP21A2 results.
