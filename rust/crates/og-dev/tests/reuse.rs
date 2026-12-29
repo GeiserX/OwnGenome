@@ -1298,6 +1298,125 @@ fn a_change_to_literal_text_needs_a_raise() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What a script prints is a message only when nothing reads it. An `echo` in
+/// a function whose output is taken, or in a block with a file or a pipe after
+/// it, writes the result.
+#[test]
+fn a_change_to_printed_text_that_something_reads_needs_a_raise() {
+    let mut wrong = Vec::new();
+    for (i, (text, counts)) in [
+        ("say() {\n  echo OLD\n}\nX=$(say)", true),
+        ("say() {\n  echo OLD\n}\nX=\"$(say a)\"", true),
+        ("say() {\n  echo OLD\n}\nX=`say`", true),
+        ("say() {\n  echo OLD\n}\ntool <(say)", true),
+        ("say() {\n  echo OLD\n}\nsay a | sort > out.txt", true),
+        ("say() {\n  echo OLD\n}\nsay > out.txt", true),
+        ("say() {\n  echo OLD\n}\nsay 2>/dev/null >> out.txt", true),
+        ("say() {\n  echo OLD\n} > out.txt\nsay", true),
+        (
+            "say() {\n  echo OLD\n}\nboth() {\n  say\n}\nX=$(both)",
+            true,
+        ),
+        (
+            "say() {\n  echo OLD\n}\n{\n  tool\n  say\n} > out.txt",
+            true,
+        ),
+        ("{\n  echo OLD\n  tool\n} > out.txt", true),
+        ("{\n  tool\n  echo OLD\n} | sort > out.txt", true),
+        ("(\n  echo OLD\n) > out.txt", true),
+        ("X=$(\n  echo OLD\n)", true),
+        ("for i in 1 2; do\n  echo OLD\ndone > out.txt", true),
+        (
+            "if tool; then\n  echo OLD\nelse\n  tool\nfi | gzip > out.gz",
+            true,
+        ),
+        ("say() {\n  echo OLD\n}\nif ! say | grep -q x; then\n  tool\nfi", true),
+        ("say() {\n  echo OLD\n}\nA=1 say > out.txt", true),
+        ("say() {\n  echo OLD\n}\ncase x in\n  a|b) say > out.txt ;;\nesac", true),
+        // Controls: the log alone.
+        ("say() {\n  echo OLD\n}\nsay", false),
+        ("say() {\n  echo OLD\n}\nsay a || exit 1", false),
+        ("say() {\n  echo OLD\n}\nsay 2>/dev/null", false),
+        ("say() {\n  echo OLD\n}\nsay >&2", false),
+        ("say() {\n  echo OLD\n}\nsay; tool > out.txt", false),
+        // The name of the function as a variable, an argument, a pattern or
+        // a word of a text is no call.
+        (
+            "say() {\n  echo OLD\n}\npath() {\n  tool \"$say\" $say say \"a; say\"\n}\nX=$(path)\nsay",
+            false,
+        ),
+        ("say() {\n  echo OLD\n}\ntool say > out.txt\nsay", false),
+        ("say() {\n  echo OLD\n}\ncase x in\n  say|b) tool ;;\nesac\nsay", false),
+        ("say() {\n  echo OLD\n}\ntool \"a; say | b > c\"  # say > x\nsay", false),
+        ("say() {\n  echo OLD >&2\n  tool\n}\nX=$(say)", false),
+        ("say() {\n  >&2 tool\n  echo >&2 OLD\n}\nX=$(say)", false),
+        ("{\n  echo OLD\n} >&2", false),
+        ("{\n  echo OLD\n} 2> err.txt", false),
+        ("echo OLD\n{\n  tool\n} > out.txt\necho OLD", false),
+        ("for i in 1 2; do\n  echo OLD\ndone < <(tool | sort)", false),
+        ("if tool; then\n  echo OLD\nfi  # a > b | c", false),
+        ("X=(\n  a\n)\necho OLD", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let g = Git::new(&format!("printed-{i}"));
+        g.edit(
+            "scripts/29-step.sh",
+            "helper in.txt",
+            &format!("{text}\nhelper in.txt"),
+        );
+        g.commit("add the text");
+        let base = g.run(&["rev-parse", "HEAD"]);
+        g.edit("scripts/29-step.sh", "OLD", "NEW");
+        g.commit("change the text");
+        let p = g.problems(&base);
+        if p.len() != usize::from(counts) {
+            wrong.push(format!("{text:?}: {p:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The step that takes the output need not be the script that prints it, and
+/// what a `bin/` helper prints goes to the step.
+#[test]
+fn printed_text_of_a_library_or_a_helper_counts_where_a_step_reads_it() {
+    let g = Git::new("printed-lib");
+    g.edit("scripts/lib/common.sh", "sort -u \"$1\"", "echo OLD");
+    g.commit("helper prints a word");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/lib/common.sh", "echo OLD", "echo NEW");
+    g.commit("another word");
+    // Step 29 sends the output of helper() to a file.
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("changed: helper"), "{p:?}");
+    g.edit(
+        "scripts/29-step.sh",
+        "helper in.txt > out.txt",
+        "helper in.txt",
+    );
+    g.commit("Step 29 prints it to the log\n\nCache-Recipe: same 29 (test)");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("scripts/lib/common.sh", "echo NEW", "echo LAST");
+    g.commit("a third word");
+    assert!(g.problems(&base).is_empty(), "{:?}", g.problems(&base));
+
+    let g = Git::new("printed-bin");
+    g.write("bin/tidy", "#!/bin/sh\necho OLD\necho old >&2\n");
+    g.commit("the helper prints two words");
+    let base = g.run(&["rev-parse", "HEAD"]);
+    g.edit("bin/tidy", "echo old >&2", "echo new >&2");
+    g.commit("a message of the helper");
+    assert!(g.problems(&base).is_empty(), "{:?}", g.problems(&base));
+    g.edit("bin/tidy", "echo OLD", "echo NEW");
+    g.commit("the output of the helper");
+    let p = g.problems(&base);
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].contains("bin/tidy"), "{p:?}");
+}
+
 /// The number in a here-document sets nothing.
 #[test]
 fn a_recipe_in_literal_text_is_no_recipe() {

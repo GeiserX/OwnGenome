@@ -146,11 +146,16 @@ make_new_dir() (
   exec 3> "${1}.claim" || exit 1
   # The PID cannot be written on a full disk: no folder then.
   if echo "$$" >&3 && [ ! -e "$1" ] && [ ! -L "$1" ] && mkdir "$1"; then rc=0; fi
+  drop_claim "$1"
+  exit "$rc"
+)
+# drop_claim DIR: remove DIR.claim when it is still the file that this shell holds open as 3.
+drop_claim() {
+  local mine there
   mine=$({ stat -c '%d:%i' - || stat -f '%d:%i'; } <&3) || mine=""
   there=$(stat -c '%d:%i' "${1}.claim" || stat -f '%d:%i' "${1}.claim") || there=""
   if [ -n "$mine" ] && [ "$mine" = "$there" ]; then rm -f "${1}.claim"; fi
-  exit "$rc"
-)
+}
 
 # set_previous_aside FILE...: move an earlier run's files, which the reports
 # would show as current, together to a new folder previous/<UTC time>/ beside
@@ -1333,14 +1338,19 @@ lock_mine() {
 lock_hand_back() {
   local tries=0 mine
   if [ -z "$LOCK_KEPT" ] || [ ! -d "$LOCK_KEPT" ] || [ ! -d "$1" ] || ! lock_mine "$1"; then lock_release "$1"; return; fi
-  # Another run that looks at the lock right now has the claim for a moment.
-  until (set -C; : > "${1}.claim") 2>/dev/null; do
+  mine=$(lock_free_name "${1}.mine.$$")
+  # Another run that looks at the lock right now has the claim for a moment. This one holds its own open, as in
+  # make_new_dir: a run that took the claim over can have the lock too, and a move would put the kept one inside it.
+  until (
+    set -C
+    exec 2>/dev/null
+    exec 3> "${1}.claim" || exit 1
+    if mv "$1" "$mine" && [ ! -e "$1" ]; then mv "$LOCK_KEPT" "$1"; fi
+    drop_claim "$1"
+  ); do
     [ "$((tries += 1))" -le 20 ] || { lock_release "$1"; return; }
     sleep 0.1
   done
-  mine=$(lock_free_name "${1}.mine.$$")
-  if mv "$1" "$mine" 2>/dev/null; then mv "$LOCK_KEPT" "$1" 2>/dev/null || true; fi
-  rm -f "${1}.claim"
   lock_clear "$mine" || true
 }
 # lock_release LOCK: remove it when it is this run's own (lock_mine). With a file in it that no lock has it goes to
