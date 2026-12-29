@@ -28,7 +28,9 @@
 #      run that starts from a BAM or a VCF has no row for what it reuses;
 #   9. main.nf writes a row of zeros for each process that a kind of input does
 #      not need. The table of a whole run is whole for each kind of input, and
-#      an index with no alignment leaves step 02 not finished.
+#      an index with no alignment leaves step 02 not finished;
+#  10. steps 21 and 32 (Cyrius, pypgx): run-all.sh, pipeline_results_whole and og run state read one table alike. A
+#      no-call (long reads, no install) is a finished task, so CYRIUS with no task always means that it never started.
 # A fake nextflow stands in; a wrapper in front of it writes the two files the
 # completion handler would. The reports are the real ones: the hook runs
 # og report render with the host's bin/og (the Guard fake-docker job builds
@@ -335,7 +337,7 @@ own() {
   awk -F'\t' '$4 > 0 {print $1 "\tfailed"}' "${CASE_WORK}/own.tsv" > "${CASE_WORK}/own.failed"
   rm -rf "${G:?}/${id}/logs"
   run_expect "$code" "$name" env PATH="$NFPATH" FAKE_NEXTFLOW_RC="${NF_RC:-$code}" PROCESS_STATUS="${CASE_WORK}/own.tsv" \
-    FAILED_TASKS="${CASE_WORK}/own.failed" TOOLS=roh "${SCRIPTS}/run-all.sh" "$id" male
+    FAILED_TASKS="${CASE_WORK}/own.failed" TOOLS="${OWN_TOOLS:-roh}" "${SCRIPTS}/run-all.sh" "$id" male
 }
 mkdir -p "${G}/sample2/fastq"
 for r in R1 R2; do printf 'placeholder\n' > "${G}/sample2/fastq/sample2_${r}.fastq.gz"; done
@@ -434,6 +436,39 @@ whole index-only 1
 NF_RC=0 own sample2 index-only-exit-0 1 "${cut[@]}"
 for s in 02 03; do want index-only-exit-0 "$s" 'not finished'; done
 output_has index-only-exit-0 '^ERROR: the pipeline ended well, but .*process_status\.tsv shows a part of step 02 that did not finish'
+
+# --- 10. steps 21 and 32: one table, three readers ----------------------------------------
+mkdir -p "${G}/reference/pypgx-bundle" "${CASE_WORK}/state/nextflow"
+# cyp NAME TOOLS EXIT NF_EXIT WHOLE STEP=RESULT... -- ROW...: a run of TOOLS with these rows
+CYP=0
+cyp() {
+  local name=$1 tools=$2 code=$3 nf=$4 ends=$5 wants=() w got; shift 5
+  while [ "$1" != -- ]; do wants+=("$1"); shift; done; shift
+  OWN_TOOLS=$tools NF_RC=$nf own sample4 "$name" "$code" 'ALIGNMENT_PRECHECK 1 0 0 0 0' 'VCF_PRECHECK 1 0 0 0 0' "$@"
+  whole "$name" "$ends"
+  cp "${CASE_WORK}/process_status.tsv" "${CASE_WORK}/state/nextflow/"
+  "${REPO_ROOT}/bin/og" run state --sample sample4 --sample-dir "${CASE_WORK}/state" --steps "${REPO_ROOT}/assets/steps.tsv" --out "${CASE_WORK}/state.json" > /dev/null
+  for w in "${wants[@]}"; do
+    want "$name" "${w%%=*}" "${w#*=}"
+    got=$(jq -r --arg s "${w%%=*}" '.steps[] | select(.step == $s) | .state' "${CASE_WORK}/state.json")
+    [ "${got/#done/ok}" = "${w#*=}" ] || miss "${name}: og run state says '${got}' for step ${w%%=*}, not '${w#*=}'"
+  done
+  CYP=$((CYP + 1))
+}
+DEPTH='PGX:CYP2D6_DEPTH 1 0 0 0 0' PYPGX_ROW='PGX:PYPGX 1 0 0 0 0' CYRIUS_ROW='PGX:CYRIUS 1 0 0 0 0'
+# These three also stand for long reads and for no install: each task then ends with a no-call.
+cyp both-ran pypgx,cyrius 0 0 0 21=ok 32=ok -- "$DEPTH" "$PYPGX_ROW" "$CYRIUS_ROW"
+cyp cyrius-ran cyrius 0 0 0 21=ok -- "$DEPTH" "$CYRIUS_ROW"
+cyp pypgx-ran pypgx 0 0 0 32=ok -- "$DEPTH" "$PYPGX_ROW"
+cyp resumed pypgx,cyrius 0 0 0 21=ok 32=ok -- 'PGX:CYP2D6_DEPTH 0 1 0 0 0' 'PGX:PYPGX 0 1 0 0 0' 'PGX:CYRIUS 0 1 0 0 0'
+cyp resumed-after-install pypgx,cyrius 0 0 0 21=ok 32=ok -- 'PGX:CYP2D6_DEPTH 0 1 0 0 0' 'PGX:PYPGX 0 1 0 0 0' "$CYRIUS_ROW"
+cyp never-started pypgx,cyrius 3 3 1 "21=not finished" "32=not finished" -- "$DEPTH" 'PGX:PYPGX 0 0 0 0 1' 'PGX:CYRIUS 0 0 0 0 0'
+cyp never-started-alone cyrius 3 3 1 "21=not finished" -- 'PGX:CYP2D6_DEPTH 0 0 0 0 1' 'PGX:CYRIUS 0 0 0 0 0'
+# Nothing was cut off: step 21 still did not finish. pipeline_results_whole asks only for a step with a part of its
+# result, and a step without any task has none, whichever step it is.
+cyp never-started-no-cut pypgx,cyrius 3 3 0 "21=not finished" 32=ok -- "$DEPTH" "$PYPGX_ROW" 'PGX:CYRIUS 0 0 0 0 0'
+cyp broken-install pypgx,cyrius 3 3 1 21=failed 32=ok -- "$DEPTH" "$PYPGX_ROW" 'PGX:CYRIUS 0 0 1 0 0'
+[ "$CYP" -eq 9 ] || fail "ran ${CYP} of 9 cases of steps 21 and 32"
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} result(s) above are wrong"
 echo "After a failed pipeline each step is recorded from its own processes: completed and cached steps are ok and current in the reports, and only a step that did not finish is stale."

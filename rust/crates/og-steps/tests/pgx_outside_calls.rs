@@ -778,6 +778,7 @@ fn cyp2c19_summary(tmp: &Scratch, vcf: &str, table: String, genotype: Option<&st
         out: out.clone(),
         not_callable: Vec::new(),
         depth_check: None,
+        long_read: false,
         gq_floor: 20,
         pypgx_data: Some(table),
     };
@@ -1101,6 +1102,7 @@ fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
         out: out.clone(),
         not_callable: Vec::new(),
         depth_check: None,
+        long_read: false,
         gq_floor: 20,
         pypgx_data: Some(fx("summary")),
     };
@@ -1198,6 +1200,7 @@ fn nudt15_summary(tmp: &Scratch, star5: [&str; 3], star3: [&str; 3]) -> Vec<Stri
         out: out.clone(),
         not_callable: Vec::new(),
         depth_check: None,
+        long_read: false,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
     };
@@ -1335,6 +1338,7 @@ fn tpmt_phenotype(
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     let row: Vec<String> = fs::read_to_string(out)
@@ -1579,6 +1583,7 @@ fn nudt15_star1(name: &str, samples: &str, records: &[&str]) -> String {
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     let table = fs::read_to_string(out).unwrap();
@@ -1797,6 +1802,7 @@ fn thiopurine_records_phenotype(
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     let row: Vec<String> = fs::read_to_string(out)
@@ -2297,6 +2303,36 @@ fn case14_the_summary_qualifies_cyp2d6_variant_evidence() {
     );
 }
 
+/// A long-read BAM (`--long-read`): every BAM gene is not callable on long
+/// reads, even with a results archive left in place; the VCF genes are
+/// read as usual, and GSTT1 stays not callable on this reference.
+#[test]
+fn case14_long_reads_call_no_bam_gene() {
+    let tmp = Scratch::new("14-long-read");
+    let data = fx("summary");
+    let (code, _, _, rows) = summary(&tmp, &["--pypgx-data", &data, "--long-read"], None);
+    assert_eq!(code, 0);
+    let row = |g: &str| rows.iter().find(|r| r[0] == g).unwrap().clone();
+    for g in ["GSTM1", "CYP2D6", "CYP2B6"] {
+        assert_eq!(
+            row(g)[1..6],
+            [
+                "N/A",
+                "N/A",
+                "N/A (long reads: pypgx's copy-number model is for short reads)",
+                "BAM",
+                "not callable on long reads by this path"
+            ],
+            "{g}"
+        );
+    }
+    assert_eq!(row("GSTT1")[5], "not callable on this reference");
+    assert_eq!(
+        row("CYP2C19")[1],
+        summary_want().iter().find(|r| r[0] == "CYP2C19").unwrap()[1]
+    );
+}
+
 #[test]
 fn case14_pypgx_tables_beside_the_pypgx_on_path() {
     // pypgx's tables found beside the pypgx on PATH, for the Python its #!
@@ -2520,6 +2556,7 @@ fn cyp2d6_summary_beside(
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     fs::read_to_string(out)
@@ -3186,6 +3223,7 @@ fn cyp2d6_rejects_disconnected_phase_sets_for_multi_site_pair() {
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     let row: Vec<String> = fs::read_to_string(out)
@@ -4571,6 +4609,7 @@ fn step32_rows(tmp: &Scratch, calls: &[(&str, &str, &str)]) -> Vec<Vec<String>> 
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(fixtures().join("summary").display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     fs::read_to_string(out)
@@ -4661,6 +4700,7 @@ fn step32_marks_legacy_labels_and_holds_the_retired_nudt15_star2() {
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     let rows: Vec<Vec<String>> = fs::read_to_string(out)
@@ -4821,6 +4861,7 @@ fn duplicate_format_keys_cannot_supply_positive_proof_or_hide_unexplained_alt() 
             depth_check: None,
             gq_floor: 20,
             pypgx_data: Some(data.display().to_string()),
+            long_read: false,
         };
         og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
         fs::read_to_string(out)
@@ -4958,6 +4999,7 @@ fn run_nine_gene_case(
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(data.display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     fs::read_to_string(out)
@@ -5448,6 +5490,7 @@ fn nine_genes_dosage_structural_invalid_gt_multisample_and_nat2_isolation() {
         depth_check: None,
         gq_floor: 20,
         pypgx_data: Some(fixtures().join("summary").display().to_string()),
+        long_read: false,
     };
     og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
     let table: Vec<Vec<String>> = fs::read_to_string(out)

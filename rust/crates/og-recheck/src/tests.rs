@@ -1404,6 +1404,28 @@ fn a_run_on_an_older_locityper_panel_names_step_53_rerun_ready() {
     );
 }
 
+#[test]
+fn a_run_on_an_older_cyrius_names_step_21_and_its_own_setup_option() {
+    let g = genome("21", Opt::default());
+    g.add_manifest(&[("CYRIUS_VERSION", "1.0")]);
+    let check = |v| {
+        run_check(
+            &g,
+            &answers(&[]),
+            &with("CYRIUS_VERSION", v),
+            Some("3.66.0"),
+        )
+    };
+    let c = check("2.0");
+    assert!(c.rerun_ready_steps.iter().any(|x| x == "21"));
+    assert!(!check("1.0").rerun_ready_steps.iter().any(|x| x == "21"));
+    let action = &by_item(&c)["CYRIUS_VERSION"].action;
+    assert!(
+        action.contains("./scripts/setup.sh --cyrius $GENOME_DIR"),
+        "{action}"
+    );
+}
+
 /// Step 05's AnnotSV bundle grades every SV class, and the class 4 and 5
 /// SVs reach the secondary findings: a new bundle pin (or AnnotSV image)
 /// marks step 05, what reads its output, and the report.

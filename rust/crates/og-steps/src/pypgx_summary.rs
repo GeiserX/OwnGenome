@@ -3,8 +3,8 @@
 //! ```text
 //! og pgx pypgx-summary --outbase DIR --bam-genes "G ..." --vcf-genes "G ..."
 //!                      --vcf VCF --out SUMMARY.tsv [--not-callable GENE ...]
-//!                      [--depth-check CHECK.tsv] [--gq-floor 20]
-//!                      [--pypgx-data DIR]
+//!                      [--depth-check CHECK.tsv] [--long-read]
+//!                      [--gq-floor 20] [--pypgx-data DIR]
 //! ```
 //!
 //! Per gene: the diplotype, phenotype and copy-number call pypgx wrote in
@@ -18,6 +18,9 @@
 //! gene other than CYP2D6 whose depth the file does not call `ok` (or that
 //! it does not list) is Indeterminate: its copy number and diplotype are
 //! not a call, as for CYP2D6 after its own depth check.
+//! With `--long-read` (the BAM's read groups say PacBio or ONT, so
+//! the step called no gene from depth) every BAM gene is not callable on
+//! long reads: pypgx's copy-number model reads short-read depth.
 //!
 //! It reads pypgx's own files instead of running pypgx's Python: the
 //! results archive is a zip whose `data.tsv` is the sample table `pypgx
@@ -71,6 +74,10 @@ pub const NOT_CALLABLE: &str = "not callable on this reference";
 pub const DEPTH_PHENOTYPE: &str = "Indeterminate (depth check)";
 pub const DEPTH_CNV: &str = "N/A (depth check)";
 pub const DEPTH_STATUS: &str = "no call (depth check)";
+/// The status of a BAM gene on a long-read BAM.
+pub const LONG_READ: &str = "not callable on long reads by this path";
+/// Its copy-number cell.
+pub const LONG_READ_CNV: &str = "N/A (long reads: pypgx's copy-number model is for short reads)";
 /// The quality flag of a call resting on a variant below the GQ floor.
 pub const LOW_GQ: &str = "low-confidence: check the reads";
 /// The quality flag of a call resting on a variant the VCF gives no GQ.
@@ -2150,6 +2157,8 @@ pub struct Args {
     /// The file of `og pgx pypgx-depth`: the BAM genes but CYP2D6 need its
     /// `ok`.
     pub depth_check: Option<String>,
+    /// The BAM is long reads: no BAM gene was called.
+    pub long_read: bool,
     pub gq_floor: i64,
     pub pypgx_data: Option<String>,
 }
@@ -2232,6 +2241,13 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             .any(|g| pgx_rules::gene_name(g) == gene)
         {
             let mut r = head("N/A", "N/A", "N/A", NOT_CALLABLE);
+            r.extend(std::iter::repeat_with(na).take(5));
+            r.push(String::new());
+            rows.push(r);
+            continue;
+        }
+        if a.long_read && source == "BAM" {
+            let mut r = head("N/A", "N/A", LONG_READ_CNV, LONG_READ);
             r.extend(std::iter::repeat_with(na).take(5));
             r.push(String::new());
             rows.push(r);
@@ -2587,7 +2603,7 @@ fn read_depth_check(path: &str, err: &mut dyn Write) -> HashMap<String, (String,
 const USAGE: &str =
     "usage: og pgx pypgx-summary --outbase OUTBASE --bam-genes BAM_GENES --vcf-genes VCF_GENES
                             --vcf VCF --out OUT [--not-callable NOT_CALLABLE] [--depth-check CHECK]
-                            [--gq-floor GQ_FLOOR] [--pypgx-data DIR]
+                            [--long-read] [--gq-floor GQ_FLOOR] [--pypgx-data DIR]
 ";
 
 /// `og pgx pypgx-summary ARGS`.
@@ -2608,7 +2624,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             "--gq-floor",
             "--pypgx-data",
         ],
-        &[],
+        &["--long-read"],
         &req,
         err,
     ) {
@@ -2647,6 +2663,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         out: o.get("--out").unwrap_or_default().to_owned(),
         not_callable: o.all("--not-callable"),
         depth_check: o.get("--depth-check").map(str::to_owned),
+        long_read: o.flag("--long-read"),
         gq_floor,
         pypgx_data: o.get("--pypgx-data").map(str::to_owned),
     };

@@ -114,6 +114,9 @@ pub const PYPGX_EVIDENCE_HOLD: &str = "Indeterminate (defining-site variant evid
 pub const PYPGX_PHENOTYPE_GENES: [&str; 9] = [
     "CYP2C19", "CYP2B6", "SLCO1B1", "G6PD", "CYP2C9", "CYP3A5", "DPYD", "UGT1A1", "IFNL3",
 ];
+/// Why step 21 could not provide a second short-read call.
+pub const CYRIUS_NOT_INSTALLED: &str =
+    "Cyrius is not installed for this version (setup.sh --cyrius)";
 /// The reason a lone CYP2D6 caller is not passed on.
 pub(crate) const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
@@ -1918,6 +1921,9 @@ pub(crate) fn cyp2d6_row(
         } else {
             message
         });
+    }
+    if cy.as_ref().is_some_and(|(_, f)| f == "not_installed") {
+        return withheld(CYRIUS_NOT_INSTALLED);
     }
     if !pg_ok && !cy_ok {
         return withheld("no caller made a call");
