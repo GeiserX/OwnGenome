@@ -130,7 +130,7 @@ mei-1	shard	764	-
 mito-extended-1-deletions	shard	260	-
 mocha-1	shard	62	-
 mosaic-loy-lox-1	shard	379	-
-mutect2-receipt-1	shard	90	-
+mutect2-receipt-1	shard	112	-
 nextflow-from-fastq-1-bash	shard	787	-
 nextflow-from-fastq-2-nextflow	shard	913	nextflow-from-fastq-1-bash
 nextflow-from-fastq-3-sexcheck	shard	87	-
