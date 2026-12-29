@@ -25,6 +25,7 @@ block() { awk '/^ *# CFTR 5T \(c\.1210-12T\[5\], ClinVar 242535\)/ { p = 1 } p {
 block "$SCRIPT" > "${WORK}/step.sh"
 # The module's block as the task's shell gets it: Nextflow takes one
 # backslash of each escape and fills in the sample's name.
+# shellcheck disable=SC2016  # $HITS_TSV belongs to the block that sed writes
 block "$MODULE" | sed -e 's/\\\([\\$]\)/\1/g' -e 's/\${meta\.id}_clinvar_hits\.tsv/"$HITS_TSV"/' > "${WORK}/module.sh"
 for f in step module; do
   [ -s "${WORK}/${f}.sh" ] || fail "no CFTR 5T block in the ${f}"
