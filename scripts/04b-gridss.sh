@@ -40,21 +40,27 @@ HIGH_EXPR='QUAL>=1000 && INFO/AS>0 && INFO/RAS>0'
 require_image GRIDSS_IMAGE BCFTOOLS_IMAGE
 
 # write_high: write HIGH from RAW with HIGH_EXPR, and its index. RAW stays as
-# GRIDSS wrote it. Cheap (seconds), so it runs again on every call.
-write_high() {
-  rm -f "$HIGH" "${HIGH}.tbi"
+# GRIDSS wrote it. Cheap (seconds), so it runs again on every call. Both are made
+# in a folder of their own and moved when whole, so a run that fails or is killed
+# leaves the pair from before, or no index, and never an index of other calls.
+write_high() (
+  dir=$(mktemp -d "${OUTPUT_DIR}/.high.XXXXXX")
+  trap 'rm -rf "$dir"' EXIT
+  new="${dir}/${HIGH##*/}"
   run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" \
-    bcftools view -i "$HIGH_EXPR" -Oz -o "$(cpath "$HIGH")" "$(cpath "$RAW")"
-  run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bcftools index -f -t "$(cpath "$HIGH")"
-  if ! wrote_vcf "$HIGH"; then
-    echo "ERROR: bcftools wrote no ${HIGH}." >&2
+    bcftools view -i "$HIGH_EXPR" -Oz -o "$(cpath "$new")" "$(cpath "$RAW")"
+  run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" bcftools index -f -t "$(cpath "$new")"
+  if ! wrote_vcf "$new" || [ ! -f "${new}.tbi" ]; then
+    echo "ERROR: bcftools wrote no ${HIGH} with its index." >&2
     exit 1
   fi
-  local n_in n_out
   n_in=$(run_in "$BCFTOOLS_IMAGE" bcftools view -H "$(cpath "$RAW")" | wc -l | tr -d ' ')
-  n_out=$(run_in "$BCFTOOLS_IMAGE" bcftools view -H "$(cpath "$HIGH")" | wc -l | tr -d ' ')
+  n_out=$(run_in "$BCFTOOLS_IMAGE" bcftools view -H "$(cpath "$new")" | wc -l | tr -d ' ')
+  rm -f "${HIGH}.tbi"
+  mv -f "$new" "$HIGH"
+  mv -f "${new}.tbi" "${HIGH}.tbi"
   echo "High confidence: ${HIGH} (kept ${n_out} of ${n_in} breakend records: ${HIGH_EXPR})"
-}
+)
 
 # say_consensus: what step 22 does with these calls.
 say_consensus() {
@@ -197,6 +203,17 @@ for f in "$REF_DICT" "${REF_FASTA}.dict"; do
     exit 1
   }
 done
+# Two references can have the same names and lengths. M5 is the digest of a
+# sequence, so where both dictionaries give one, it is the same.
+OTHER_M5=$(awk -F'\t' '$1 == "@SQ" { sn = m5 = ""
+  for (i = 2; i <= NF; i++) { if ($i ~ /^SN:/) sn = substr($i, 4); if ($i ~ /^M5:/) m5 = tolower(substr($i, 4)) }
+  if (m5 == "") next
+  if (FILENAME == ARGV[1]) first[sn] = m5
+  else if (sn in first && first[sn] != m5) { print sn; exit } }' "$REF_DICT" "${REF_FASTA}.dict")
+if [ -n "$OTHER_M5" ]; then
+  echo "ERROR: ${REF_DICT} and ${REF_FASTA}.dict are of two references: ${OTHER_M5} has another M5 (the digest of its sequence) in each. Delete the one that is not of ${REF_FASTA}. This step makes ${REF_FASTA}.dict again from ${REF_DICT}." >&2
+  exit 1
+fi
 
 # Download the ENCODE blacklist for hg38 if not present, from the commit of
 # the GRIDSS repository pinned in versions.env. An empty file left by an

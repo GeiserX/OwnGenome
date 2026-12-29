@@ -1,0 +1,2 @@
+- Step 04b (GRIDSS) now replaces the high-confidence VCF and its index only when both new files are whole. Before, a filter or an index that failed left a cut file, or a VCF without its index, and the pair of the run before was gone.
+- Step 04b now stops before GRIDSS starts when the two sequence dictionaries of the reference have the same names and lengths and another `M5` value for a sequence. Then they are of different references.

@@ -15,6 +15,8 @@
 # For 04b:
 # - GRIDSS gets the reference's dictionary under the name it reads. No other step
 #   calls again because of that copy, and a wrong dictionary stops the step;
+#   Two dictionaries with the same names and lengths and another M5 stop it too, and
+#   one that changes while GRIDSS runs gives exit 2 and no result;
 # - the index that GRIDSS writes beside its VCF is part of its result;
 # - a run that was stopped goes on from its work files, unless the BAM changed;
 # - a blacklist that appears calls again.
@@ -182,6 +184,18 @@ rm -f "${REF}.fasta.dict"
 mv "${REF}.dict" "${CASE_WORK}/dict"
 stops gridss-no-dict 'ERROR: Reference dictionary not found: '
 mv "${CASE_WORK}/dict" "${REF}.dict"
+# m5 DIGEST: the dictionary of the reference with this M5 on each sequence.
+m5() { awk -v d="$1" '/^@SQ/ { $0 = $0 "\tM5:" d } { print }' "${CASE_WORK}/dict"; }
+cp -p "${REF}.dict" "${CASE_WORK}/dict"
+m5 0123456789abcdef0123456789abcdef > "${REF}.dict"
+m5 0123456789abcdef0123456789abcde0 > "${REF}.fasta.dict"
+stops gridss-other-m5 'ERROR: .*\.dict and .*\.fasta\.dict are of two references: chr1 has another M5'
+m5 0123456789ABCDEF0123456789ABCDEF > "${REF}.fasta.dict"
+called gridss-same-m5
+cp "${CASE_WORK}/dict" "${REF}.fasta.dict"
+called gridss-one-m5
+mv "${CASE_WORK}/dict" "${REF}.dict"
+rm -f "${REF}.fasta.dict"
 
 # GRIDSS stops half way: it wrote work files and no VCF.
 cat > "${CASE_WORK}/gridss-hook" <<'HOOK'
@@ -191,6 +205,7 @@ case " ${*:2} " in
     w="${GENOME_DIR}/sample1/sv_gridss/work"
     [ ! -e "${w}/part" ] || : > "${CASE_WORK}/went-on"
     mkdir -p "$w"; : > "${w}/part"
+    [ -z "${FAKE_DICT:-}" ] || printf '@CO\tother\n' >> "$FAKE_DICT"
     [ -z "${FAKE_STOP:-}" ] || exit 137 ;;
 esac
 exec "${CASE_WORK}/caller-hook" "$@"
@@ -209,6 +224,12 @@ in_place "$BAM" 1500000 other
 rm -f "${CASE_WORK}/went-on"
 called gridss-other-bam
 [ ! -e "${CASE_WORK}/went-on" ] || fail "GRIDSS went on from the work files of another BAM"
+
+rm -rf "$D"
+FAKE_DICT="${REF}.fasta.dict" run_expect 2 gridss-dict-changes env OG_CACHE_MEMO=off "${SCRIPTS}/${STEP}.sh" sample1
+[ -z "$(find "$D" -name 'sample1_gridss*')" ] || fail "calls made while a dictionary changed were kept: $(find "$D" -name 'sample1_gridss*')"
+rm -f "${REF}.fasta.dict"
+called gridss-after-dict
 
 printf 'chr1\t0\t20\n' > "${G}/reference/ENCFF356LFX.bed"
 called gridss-blacklist "the blacklist changed"

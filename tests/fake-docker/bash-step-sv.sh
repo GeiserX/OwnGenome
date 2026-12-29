@@ -91,7 +91,14 @@ case "$args" in
     if [ "${*: -1}" = - ]; then cat > "${CASE_WORK}/bcftools-filter.vcf"; fi ;;
   *" bcftools view -i "*)
     # The expression and the input of an include call, one per line
-    printf '%s\n' "${5}" "${*: -1}" > "${CASE_WORK}/bcftools-include" ;;
+    printf '%s\n' "${5}" "${*: -1}" > "${CASE_WORK}/bcftools-include"
+    if [ "${FAKE_HIGH:-}" = filter ]; then   # stops half way
+      o=$(sed -n 's/.* -o \([^ ]*\) .*/\1/p' <<<"$args")
+      echo half > "$(host_path "$o")"
+      exit 1
+    fi ;;
+  *" bcftools index -f -t "*.high.vcf.gz" ")
+    case "${FAKE_HIGH:-}" in index) exit 1 ;; no-index) exit 0 ;; esac ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK
@@ -165,9 +172,9 @@ G=/genome/sample1/sv_gridss
   || fail "step 04b did not filter with GRIDSS's high-confidence rule: $(sed -n 1p "${CASE_WORK}/bcftools-include" 2>/dev/null)"
 [ "$(sed -n 2p "${CASE_WORK}/bcftools-include" 2>/dev/null)" = "${G}/sample1_gridss.vcf.gz" ] \
   || fail "step 04b did not filter GRIDSS's raw VCF"
-docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .* bcftools view -i .* -o ${G//./\\.}/sample1_gridss\\.high\\.vcf\\.gz " \
+docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .* bcftools view -i .* -o ${G//./\\.}/\\.high\\.[^/ ]*/sample1_gridss\\.high\\.vcf\\.gz " \
   "step 04b did not write sv_gridss/sample1_gridss.high.vcf.gz with BCFTOOLS_IMAGE"
-docker_log_has "^run image=[^ ]*bcftools.* bcftools index -f -t ${G//./\\.}/sample1_gridss\\.high\\.vcf\\.gz" \
+docker_log_has "^run image=[^ ]*bcftools.* bcftools index -f -t ${G//./\\.}/\\.high\\.[^/ ]*/sample1_gridss\\.high\\.vcf\\.gz" \
   "step 04b did not index the high-confidence VCF"
 H="${GENOME_DIR}/sample1/sv_gridss/sample1_gridss"
 [ -f "${H}.vcf.gz" ] && [ -f "${H}.high.vcf.gz" ] && [ -f "${H}.high.vcf.gz.tbi" ] \
@@ -185,6 +192,15 @@ fi
 [ -f "${H}.high.vcf.gz" ] && [ -f "${H}.high.vcf.gz.tbi" ] \
   || fail "step 04b did not write the high-confidence VCF and its index from the existing raw VCF"
 output_has gridss-skip 'High confidence: .*sample1_gridss\.high\.vcf\.gz'
+# A filter or an index that fails leaves the pair of the run before as it was.
+echo 'index of the run before' > "${H}.high.vcf.gz.tbi"
+pair=$(cksum "${H}.high.vcf.gz" "${H}.high.vcf.gz.tbi")
+for how in filter index no-index; do
+  FAKE_HIGH=$how GRIDSS_MIN_MEM_GB=8 run_rc "gridss-high-${how}" "${SCRIPTS}/04b-gridss.sh" sample1
+  [ "$RC" -ne 0 ] || fail "step 04b passed without a whole high-confidence VCF (${how})"
+  [ "$(cksum "${H}.high.vcf.gz" "${H}.high.vcf.gz.tbi")" = "$pair" ] || fail "step 04b changed the high-confidence VCF or its index in a run that made no new pair (${how})"
+  [ -z "$(find "${H%/*}" -name '.high.*')" ] || fail "step 04b left its working folder (${how})"
+done
 # Another BAM under the same name, with an old time: its calls are made, and
 # nothing of the first BAM's stays, also when Docker has too little memory.
 SV_BAM="${GENOME_DIR}/sample1/aligned/sample1_sorted.bam"
