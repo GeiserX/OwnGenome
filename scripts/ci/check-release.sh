@@ -4,7 +4,9 @@
 #   check-release.sh tag TAG
 #       TAG (vMAJOR.MINOR.PATCH) must equal "v" + the manifest version that
 #       nextflow.config declares at TAG, so `nextflow run -r TAG` reports the
-#       version the release is named after. The release notes are the tag's
+#       version the release is named after. The "# og release:" line of
+#       bin/og at TAG must name it too: that line is what makes -resume run
+#       the og steps again after an upgrade. The release notes are the tag's
 #       CHANGELOG.md entry; scripts/ci/release-notes.sh checks and writes them.
 #       The tagged tree must hold no changelog fragment (changelog.d/*.md
 #       other than README.md): scripts/ci/changelog-fragments.sh join puts them
@@ -49,7 +51,8 @@
 #
 #   check-release.sh declared
 #       The working tree: nextflow.config declares exactly one manifest
-#       version, of the form MAJOR.MINOR.PATCH. Guard runs this through
+#       version, of the form MAJOR.MINOR.PATCH, and the "# og release:" line
+#       of bin/og names the same one. Guard runs this through
 #       tests/test_release.sh.
 #
 #   check-release.sh dist DIR
@@ -87,6 +90,17 @@ manifest_version() {
   [ -n "$v" ] || die "nextflow.config declares no version in its manifest block"
   [ "$(printf '%s\n' "$v" | wc -l)" -eq 1 ] || die "nextflow.config declares more than one manifest version"
   printf '%s\n' "$v"
+}
+
+# og_release WANT WHERE: bin/og on stdin has exactly one "# og release:" line,
+# and it names WANT. A Nextflow task is keyed on bin/og, not on the binary it
+# starts, so with an old line -resume would keep the results of the old og.
+og_release() {
+  local v
+  v=$(sed -n 's/^# og release: //p')
+  [ -n "$v" ] || die "bin/og $2 has no '# og release:' line: write '# og release: $1'"
+  [ "$(printf '%s\n' "$v" | wc -l)" -eq 1 ] || die "bin/og $2 has more than one '# og release:' line"
+  [ "$v" = "$1" ] || die "bin/og $2 says '# og release: ${v}', and manifest.version is $1: change both in the release pull request, or -resume keeps the results of the old og"
 }
 
 tag_sha() {
@@ -369,6 +383,9 @@ case "$MODE" in
     [ "v${declared}" = "$TAG" ] \
       || die "tag ${TAG} does not match the version nextflow.config declares at that commit (${declared}): bump manifest.version in a pull request, then tag the merged commit"
     echo "OK: ${TAG} matches manifest.version"
+    launcher=$(git -C "$ROOT" show "${src}:bin/og") || die "${TAG} has no bin/og"
+    og_release "$declared" "at ${TAG}" <<< "$launcher"
+    echo "OK: the release line of bin/og matches ${TAG}"
     left=$(git -C "$ROOT" ls-tree --name-only "${TAG}" changelog.d/ | grep -vxF changelog.d/README.md || true)
     [ -z "$left" ] \
       || die "${TAG} still holds changelog fragments, so its notes would leave them out: run scripts/ci/changelog-fragments.sh join in the release pull request, then tag the merged commit (${left//$'\n'/ })"
@@ -473,6 +490,8 @@ case "$MODE" in
   declared)
     declared=$(manifest_version < "${ROOT}/nextflow.config")
     [[ "v${declared}" =~ $semver ]] || die "nextflow.config declares version '${declared}', which is not MAJOR.MINOR.PATCH"
+    [ -f "${ROOT}/bin/og" ] || die "there is no bin/og"
+    og_release "$declared" "in this checkout" < "${ROOT}/bin/og"
     echo "OK: declared version ${declared}"
     ;;
   dist)
