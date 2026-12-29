@@ -59,7 +59,7 @@ case " $* " in
   *" index -f -t "*)
     [ -z "${FAKE_FAIL_INDEX:-}" ] || exit 1
     index="index of $(cksum < "${v}/sample1_vep.vcf.gz")"
-    case " $* " in *" cat "*) echo "$index" ;; *) echo "$index" > "${v}/sample1_vep.vcf.gz.tbi" ;; esac ;;
+    case " $* " in *" cat "*) gzip -c <<< "$index" ;; *) gzip -c <<< "$index" > "${v}/sample1_vep.vcf.gz.tbi" ;; esac ;;
   *"/strip_chr.txt"*) cp "${v}/sample1_vep.vcf.gz" "${w}/nochr_input.vcf.gz" ;;
   *"/add_chr.txt"*) gzip -c "${w}/nochr_annotated.vcf" > "${w}/pass1_output.vcf.gz" ;;
   *"/final.vcf.gz"*) gzip -c "${w}/pass2_output.vcf" > "${w}/final.vcf.gz"; echo index > "${w}/final.vcf.gz.tbi" ;;
@@ -97,14 +97,14 @@ in_place() {
   touch -r "${CASE_WORK}/time" "$1"
 }
 # indexed NAME: the index beside the VEP file is of that file.
-indexed() { [ "$(cat "${VEP}.tbi")" = "index of $(cksum < "$VEP")" ] || fail "$1: the index is not of ${VEP##*/}"; }
-# differ NAME: the step stops on two VEP files with other calls and leaves every file as it is.
+indexed() { [ "$(gzip -cd "${VEP}.tbi")" = "index of $(cksum < "$VEP")" ] || fail "$1: the index is not of ${VEP##*/}"; }
+# differ NAME [REGEX]: the step stops on two VEP files that do not hold the same and leaves every file as it is.
 differ() {
   local was
   was=$(cksum "${S}"/vep/*)
   : > "$FAKE_DOCKER_LOG"
   run_expect 1 "$1" env ${NO_MEMO:+OG_CACHE_MEMO=off} "${SCRIPTS}/30-vcfanno.sh" sample1
-  output_has "$1" 'ERROR: .*_vep\.vcf and .*_vep\.vcf\.gz do not hold the same '
+  output_has "$1" "ERROR: ${2:-.*_vep\.vcf and .*_vep\.vcf\.gz do not hold the same }"
   [ "$(runs)" = 0 ] || fail "$1: annotated one of two different VEP files"
   [ "$(cksum "${S}"/vep/*)" = "$was" ] || fail "$1: a file in vep/ changed"
 }
@@ -187,6 +187,14 @@ for disk in "${DISKS[@]}"; do
   touch -t 200001010000 "${VEP}.tbi"
   step "${t}-index-time" 0 "the index has another time"
   [ -n "$(find "${VEP}.tbi" ! -newermt 2001-01-01)" ] || fail "${t}: the right index was written again"
+  # Its content with a cut end, or not compressed, is not an index that a tool can open.
+  for how in cut plain; do
+    cp "${VEP}.tbi" "${CASE_WORK}/tbi"
+    if [ "$how" = cut ]; then head -c -4 "${CASE_WORK}/tbi" > "${VEP}.tbi"; else gzip -cd "${CASE_WORK}/tbi" > "${VEP}.tbi"; fi
+    step "${t}-index-${how}" 0 "the index is made again"
+    gzip -t "${VEP}.tbi" || fail "${t}: a damaged index stays (${how})"
+    indexed "${t}-index-${how}"
+  done
   # Copies of one plain file have the same calls, also when bcftools writes a number in another way.
   rm "$VEP" "${VEP}.tbi"
   vep 260 | sed 's/GT\t0\/1/GT:AF\t0\/1:0.50/' > "${VEP%.gz}"
@@ -194,6 +202,23 @@ for disk in "${DISKS[@]}"; do
   step "${t}-number" 2 "the VEP output has other calls"
   step "${t}-number-again" 0 "the compressed file is the copy of the plain one"
   [ ! -e "${VEP}.tmp" ] || fail "${t}: the copy to compare with stays"
+  # The same records in a compressed file with a damaged end, with the fields of CSQ in
+  # another order, or with another ID, QUAL or INFO value: not the same file.
+  cp "$VEP" "${CASE_WORK}/vep.gz"
+  cp "${VEP%.gz}" "${CASE_WORK}/vep"
+  head -c -4 "${CASE_WORK}/vep.gz" > "$VEP"
+  differ "${t}-damaged" '.*_vep\.vcf\.gz is damaged'
+  csq() { awk -v f="$1" '/^#CHROM/ { print "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: " f "\">" } { print }' "${CASE_WORK}/vep"; }
+  csq 'Allele|IMPACT' > "${VEP%.gz}"
+  csq 'IMPACT|Allele' | gzip -c > "$VEP"
+  differ "${t}-csq-order"
+  cp "${CASE_WORK}/vep" "${VEP%.gz}"
+  for edit in 's/\t\.\tA\t/\trs1\tA\t/' 's/\t50\t/\t60\t/' 's/CSQ=/AF=1;CSQ=/'; do
+    sed "$edit" "${CASE_WORK}/vep" | gzip -c > "$VEP"
+    ! cmp -s <(gzip -cd "$VEP") "${CASE_WORK}/vep" || fail "the edit ${edit} changed nothing"
+    differ "${t}-other-field"
+  done
+  cp "${CASE_WORK}/vep.gz" "$VEP"
   rm "${VEP%.gz}"
   rm "${VEP}.tbi"
   FAKE_FAIL_INDEX=yes run_rc "${t}-index-fails" env ${NO_MEMO:+OG_CACHE_MEMO=off} "${SCRIPTS}/30-vcfanno.sh" sample1

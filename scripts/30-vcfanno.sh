@@ -31,39 +31,55 @@ echo "=== vcfanno Annotation: ${SAMPLE} ==="
 # The bcftools image ships bcftools only (no bgzip, no tabix), so every
 # compression below is `bcftools view -Oz` and every index `bcftools index -t`.
 
+# Files of this run only, removed however it ends.
+NEW_TBI="" WORK_DIR=""
+cleanup() {
+  rm -f ${NEW_TBI:+"$NEW_TBI"} "${VEP_VCF}.tmp"
+  [ -z "$WORK_DIR" ] || rm -rf "$WORK_DIR"
+  cache_end
+}
+
 # --- Find VEP input (compressed or uncompressed) ---
 # Step 13 writes _vep.vcf.gz. A _vep.vcf is from an earlier version of step 13 or
 # was put there. Alone it is the input, and this step makes _vep.vcf.gz from it.
 # With both, no time says which one counts: a restored file or a cached pipeline
-# run can have any. So they must hold the same calls and annotation.
+# run can have any. So they must hold the same.
 VEP_VCF_PLAIN="${VEP_DIR}/${SAMPLE}_vep.vcf"
 VEP_VCF="${VEP_DIR}/${SAMPLE}_vep.vcf.gz"
-VEP_C="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf"
+trap cleanup EXIT
 # pack: write the compressed copy of _vep.vcf to _vep.vcf.gz.tmp.
 pack() {
-  run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${VEP_C}.gz.tmp" "$VEP_C" && return 0
-  rm -f "${VEP_VCF}.tmp"
+  run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+    bcftools view -Oz -o "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp" "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf" \
+    && gzip -t "${VEP_VCF}.tmp" && return 0
   echo "ERROR: ${VEP_VCF_PLAIN} was not compressed." >&2
   exit 1
 }
-# body FILE: a compressed VCF without its ## lines, which name the runs that wrote it.
-body() { gzip -cd "$1" | grep -v '^##'; }
+# body FILE: every record whole, the column names, and the CSQ line, which gives
+# the order of the fields in CSQ. The other ## lines name the runs that wrote the
+# file. A file that cannot be read to its end is never the same as another one.
+body() { gzip -cdf "$1" | LC_ALL=C awk '!/^##/ || /^##INFO=<ID=CSQ,/' || echo "cannot read $1"; }
 # same_vep: both files hold the same. bcftools can write a number in another way
-# (0.50 as 0.5), so files that differ as text are compared again as its copies.
+# (0.50 as 0.5), so when the text differs, the copy this step would make of
+# _vep.vcf is compared.
 same_vep() {
-  local rc=0
-  ! same_calls "$VEP_VCF_PLAIN" "$VEP_VCF" || return 0
+  ! cmp -s <(body "$VEP_VCF_PLAIN") <(body "$VEP_VCF") || return 0
   pack
-  cmp -s <(body "${VEP_VCF}.tmp") <(body "$VEP_VCF") || rc=1
-  rm -f "${VEP_VCF}.tmp"
-  return "$rc"
+  cmp -s <(body "${VEP_VCF}.tmp") <(body "$VEP_VCF")
 }
 if [ -s "$VEP_VCF" ]; then
-  if [ -s "$VEP_VCF_PLAIN" ] && ! same_vep; then
-    echo "ERROR: ${VEP_VCF_PLAIN} and ${VEP_VCF} do not hold the same calls and annotation." >&2
-    echo "  Step 13 writes the .vcf.gz; the .vcf is from an earlier version of it, or was put there." >&2
-    echo "  Nothing says which one to annotate. Move the other one away and run this step again." >&2
-    exit 1
+  if [ -s "$VEP_VCF_PLAIN" ]; then
+    if ! gzip -t "$VEP_VCF"; then
+      echo "ERROR: ${VEP_VCF} is damaged: gzip cannot read it to its end." >&2
+      echo "  Run step 13 again. Or, if ${VEP_VCF_PLAIN} is the right annotation, delete the damaged file and run this step again." >&2
+      exit 1
+    fi
+    if ! same_vep; then
+      echo "ERROR: ${VEP_VCF_PLAIN} and ${VEP_VCF} do not hold the same records and annotation." >&2
+      echo "  Step 13 writes the .vcf.gz; the .vcf is from an earlier version of it, or was put there." >&2
+      echo "  Nothing says which one to annotate. Move the other one away and run this step again." >&2
+      exit 1
+    fi
   fi
   echo "Input VCF: ${VEP_VCF}"
 elif [ -s "$VEP_VCF_PLAIN" ]; then
@@ -79,20 +95,21 @@ else
 fi
 
 # An index does not say which file it is of, so each run makes it (seconds) and
-# keeps the one there when it is the same. The right one keeps its time, which og
-# compares for a result from before receipts.
+# keeps the one there when that is whole and the same. The right one keeps its
+# time, which og compares for a result from before receipts.
 NEW_TBI=$(mktemp)
 if ! run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-    bash -c "bcftools index -f -t -o /tmp/vep.tbi ${VEP_C}.gz && cat /tmp/vep.tbi" > "$NEW_TBI" || [ ! -s "$NEW_TBI" ]; then
-  rm -f "$NEW_TBI"
+    bash -c "bcftools index -f -t -o /tmp/vep.tbi /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz && cat /tmp/vep.tbi" > "$NEW_TBI" \
+  || [ ! -s "$NEW_TBI" ] || ! gzip -t "$NEW_TBI"; then
   echo "ERROR: ${VEP_VCF} was not indexed." >&2
   exit 1
 fi
-if ! cmp -s <(gzip -cdf "$NEW_TBI") <(gzip -cdf "${VEP_VCF}.tbi" 2> /dev/null); then
+if ! gzip -t "${VEP_VCF}.tbi" 2> /dev/null || ! cmp -s <(gzip -cd "$NEW_TBI") <(gzip -cd "${VEP_VCF}.tbi"); then
   echo "Indexing VEP VCF..."
-  run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" bcftools index -f -t "${VEP_C}.gz"
+  run_in --cpus 2 --memory 2g \
+    "${BCFTOOLS_IMAGE}" \
+    bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 fi
-rm -f "$NEW_TBI"
 
 echo "Input VCF (indexed): ${VEP_VCF}"
 cache_at VEP_IN "$VEP_VCF"
@@ -345,12 +362,11 @@ ops=["max","self"]
 # --- Create working directory for TOML configs and temp files ---
 WORK_DIR="${VEP_DIR}/vcfanno_tmp"
 mkdir -p "$WORK_DIR"
-trap 'rm -rf "$WORK_DIR"; cache_end' EXIT
 
 # --- Pass 1: CADD annotation (no-chr tracks) ---
 # CADD files use bare chromosome names (1, 2, 3).
 # Strategy: strip chr prefix from VCF -> annotate -> re-add chr prefix.
-CURRENT_VCF="${VEP_C}.gz"
+CURRENT_VCF="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
 
 if [ ${#NOCHR_TRACKS[@]} -gt 0 ]; then
   echo "=== Pass 1/2: Annotating with CADD (bare chromosome names) ==="
