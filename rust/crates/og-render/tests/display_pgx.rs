@@ -33,6 +33,29 @@ fn html_shows_a_cpic_warning_even_when_every_call_is_normal() {
 }
 
 #[test]
+fn both_reports_keep_what_a_phenoconversion_is_not_for() {
+    // Step 27's warning carries the qualification for the inhibitor
+    // itself; the reports show the whole warning, never the converted
+    // phenotype alone.
+    let warning = "CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score adjusted to 0. Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, so read its guidance with the genotype phenotype.";
+    let s = summary(
+        &format!(
+            r#""cpic": {{"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {{
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "genes": [{{"gene": "CYP2D6", "diplotype": "*1/*2", "phenotype": "Normal Metabolizer", "status": "normal"}}],
+        "warnings": ["{}"]}}}}"#,
+            warning
+        ),
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    assert!(txt.contains(&format!("WARNING: {warning}")), "{txt}");
+    let escaped = warning.replace('\'', "&#x27;");
+    assert!(page.contains(&format!("WARNING: {escaped}")), "{page}");
+}
+
+#[test]
 fn reports_count_and_name_a_cpic_call_with_unread_positions() {
     let s = summary(
         r#""cpic": {"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {
