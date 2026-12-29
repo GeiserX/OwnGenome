@@ -1234,7 +1234,14 @@ fn staged(root: &Path, rels: &[String]) -> Result<HashMap<String, Vec<u8>>, Stri
     for rel in &wanted {
         let mut header = Vec::new();
         if out.read_until(0, &mut header).map_err(|e| e.to_string())? == 0 {
-            return Err("git cat-file stopped early".into());
+            let _ = child.wait();
+            return Err(match git_version() {
+                Some(v) if v < (2, 42) => format!(
+                    "git {}.{} is too old for this scan: git cat-file has -Z from git 2.42",
+                    v.0, v.1
+                ),
+                _ => "git cat-file stopped early".into(),
+            });
         }
         if header.pop() != Some(0) {
             return Err("git cat-file: incomplete header".into());
@@ -1271,6 +1278,23 @@ fn staged(root: &Path, rels: &[String]) -> Result<HashMap<String, Vec<u8>>, Stri
         return Err(error);
     }
     Ok(blobs)
+}
+
+/// The git that runs, as (major, minor).
+fn git_version() -> Option<(u32, u32)> {
+    let out = Command::new("git").arg("--version").output().ok()?;
+    parse_git_version(std::str::from_utf8(&out.stdout).ok()?)
+}
+
+/// `git version 2.39.5 (Apple Git-154)` is (2, 39).
+fn parse_git_version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.trim().strip_prefix("git version ")?.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?;
+    let end = minor
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(minor.len());
+    Some((major, minor[..end].parse().ok()?))
 }
 
 /// Validate components as well as terminal links: the OS can follow a link
@@ -2375,6 +2399,68 @@ mod tests {
         assert!(
             failures.is_empty(),
             "version-dependent text must fail closed: {failures:?}"
+        );
+    }
+
+    /// The scan needs `git cat-file -Z`. The child process of this test has a
+    /// git before 2.42 in front of the real one.
+    #[test]
+    fn a_git_without_cat_file_z_is_named() {
+        const NAME: &str = "personal_data::tests::a_git_without_cat_file_z_is_named";
+        assert_eq!(parse_git_version("git version 2.39.5\n"), Some((2, 39)));
+        assert_eq!(
+            parse_git_version("git version 2.50.1 (Apple Git-155)"),
+            Some((2, 50))
+        );
+        assert_eq!(parse_git_version("git version 3.0-rc1"), Some((3, 0)));
+        assert_eq!(parse_git_version("no version"), None);
+        if let Some(root) = std::env::var_os("OG_TEST_OLD_GIT_ROOT") {
+            let root = root.into_string().unwrap();
+            let args =
+                ["--root", &root, "--allow", "", "--skip", "", "--cached"].map(str::to_owned);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(cli(&args, &mut out, &mut err), 2);
+            assert_eq!(
+                String::from_utf8(err).unwrap(),
+                "ERROR: git 2.39 is too old for this scan: git cat-file has -Z from git 2.42\n"
+            );
+            return;
+        }
+        let f = Fixture::new("old-git");
+        std::fs::write(f.0.join("clean.md"), "clean").unwrap();
+        for args in [
+            &["init", "-q", "--object-format=sha1"][..],
+            &["add", "clean.md"],
+        ] {
+            let git = Command::new("git").arg("-C").arg(&f.0).args(args).status();
+            assert!(git.unwrap().success());
+        }
+        let bin = f.0.join("old");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(
+            bin.join("git"),
+            "#!/bin/sh\n[ \"$1\" != --version ] || { echo 'git version 2.39.5'; exit; }\nfor a; do [ \"$a\" != -Z ] || { echo \"error: unknown switch \\`Z'\" >&2; exit 129; }; done\nPATH=${PATH#*:}\nexec git \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            bin.join("git"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let mut path = bin.into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap());
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("PATH", path)
+            .env("OG_TEST_OLD_GIT_ROOT", &f.0)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 

@@ -27,7 +27,9 @@
 //! its `CACHE_RECIPE`, and a step whose code changed since REV without a
 //! raised `CACHE_RECIPE` (a log line, a message or a comment needs none; a
 //! message that also runs a command is code, and so is every line of a
-//! here-document or of a string over several lines; a commit trailer
+//! here-document or of a string over several lines, and an `echo` or
+//! `printf` to stdout in a function whose output a script takes, in a block
+//! with a pipe or a file after it, or in a `bin/` helper; a commit trailer
 //! `Cache-Recipe: same <step> (<reason>)` lets a change that cannot alter
 //! the output pass, and `Cache-Recipe: same all (<reason>)` a change to
 //! every step at once). A step's code is its own lines, the library
@@ -1166,10 +1168,196 @@ fn is_message(t: &str) -> bool {
 static NUMBER: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^CACHE_RECIPE=(?:([0-9]+)|"([0-9]+)"|'([0-9]+)')(?:\s+#.*)?$"#));
 
+/// Whether a message goes to stderr, so no command takes it as input.
+fn to_stderr(t: &str) -> bool {
+    let mut rest = t;
+    while let Some(tail) = unquoted_tail(rest) {
+        if [">&2", "> /dev/stderr", ">/dev/stderr"]
+            .iter()
+            .any(|r| tail.starts_with(r))
+        {
+            return true;
+        }
+        rest = &tail[1..];
+    }
+    false
+}
+
+/// Whether what follows a command takes its output: a pipe, a file, or the
+/// `)` of a `$(` around it. Stderr alone and `/dev/null` take nothing, and
+/// what a `< <(…)` or a comment holds is not about the output.
+fn takes_output(tail: &str) -> bool {
+    static NOWHERE: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"2>>?\s*[^\s;|&)]+|2>&1|[1&]?>\s*(?:&2|/dev/(?:stderr|null)\b)|<\s*<\((?:.*\)|.*$)|\s#.*$",
+        )
+    });
+    let tail = NOWHERE.replace_all(tail, "");
+    if tail.trim_start().starts_with(')') {
+        return true;
+    }
+    let mut rest: &str = &tail;
+    while let Some(t) = unquoted_tail(rest) {
+        if let Some(or) = t.strip_prefix("||") {
+            rest = or;
+            continue;
+        }
+        if t.starts_with(['|', '>']) {
+            return true;
+        }
+        // The next command is another one.
+        if t.starts_with([';', '&']) {
+            return false;
+        }
+        rest = &t[1..];
+    }
+    false
+}
+
+/// Which lines of a bash text sit in a block whose output is taken:
+/// `{ … } > file`, `done | sort`, `x=$(` … `)`. The block starts at the line
+/// above its end with the same indentation; with none, all lines above count.
+fn taken_blocks(lines: &[&str], literal: &[bool]) -> Vec<bool> {
+    static END: LazyLock<Regex> = LazyLock::new(|| re(r"^(\}|\)|(?:done|fi|esac)\b)(.*)$"));
+    static MIDDLE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:then|do|else|elif)\b|^#"));
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut out = vec![false; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        if literal[i] {
+            continue;
+        }
+        let Some(m) = END.captures(line.trim_start()) else {
+            continue;
+        };
+        let start = (0..i).rev().find(|&j| {
+            let t = lines[j].trim_start();
+            !literal[j] && !t.is_empty() && !MIDDLE.is_match(t) && indent(lines[j]) == indent(line)
+        });
+        let substituted = &m[1] == ")"
+            && start.is_none_or(|j| {
+                let t = lines[j].trim_end();
+                t.ends_with("$(") || t.ends_with("<(")
+            });
+        if substituted || takes_output(&m[2]) {
+            out[start.unwrap_or(0)..i].fill(true);
+        }
+    }
+    out
+}
+
+/// The commands a bash line runs, each with the byte its name ends at. The
+/// value of a variable, an argument and quoted text are no command.
+fn commands(line: &str) -> Vec<(usize, String)> {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        re(
+            r"(?:^|[;&|({])\s*(?:(?:if|elif|then|else|do|while|until|time|!|\{)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\+?=\S*\s+)*([A-Za-z_][A-Za-z0-9_]*)(?:[\s;&|)<>]|$)",
+        )
+    });
+    let (mut sq, mut dq, mut esc) = (false, false, false);
+    let mut bare = String::with_capacity(line.len());
+    for c in line.chars() {
+        let quoted = sq || dq || esc;
+        match c {
+            _ if esc => esc = false,
+            '\\' if !sq => esc = true,
+            '\'' if !dq => sq = !sq,
+            '"' if !sq => dq = !dq,
+            '#' if !quoted && bare.chars().last().is_none_or(char::is_whitespace) => break,
+            _ => {}
+        }
+        if quoted || matches!(c, '\\' | '\'' | '"') {
+            // Of the same length, so the bytes are those of the line.
+            bare.extend(std::iter::repeat_n('"', c.len_utf8()));
+        } else {
+            bare.push(c);
+        }
+    }
+    // The pattern of a `case` arm is no command: `a|b) run`.
+    let mut from = bare
+        .find(')')
+        .filter(|end| !bare[..*end].contains('('))
+        .map_or(0, |end| end + 1);
+    let mut out = Vec::new();
+    if from > 0 {
+        bare.replace_range(from - 1..from, ";");
+        from -= 1;
+    }
+    while let Some(m) = NAME.captures_at(&bare, from) {
+        let name = m.get(1).expect("the group always matches");
+        out.push((name.end(), name.as_str().to_owned()));
+        from = name.end();
+    }
+    out
+}
+
+/// The functions whose output some script takes: named after `$(`, `<(` or a
+/// backtick, called with a pipe or a file after it, or called in a block whose
+/// output is taken. A function that such a one calls prints into the same place.
+fn taken_functions(texts: &[String]) -> BTreeSet<String> {
+    static INSIDE: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?:\$\(|<\(|`)\s*([A-Za-z_][A-Za-z0-9_]*)"));
+    let mut names = BTreeSet::new();
+    let mut calls: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut out = BTreeSet::new();
+    for text in texts {
+        let lines: Vec<&str> = text.lines().collect();
+        names.extend(
+            lines
+                .iter()
+                .filter_map(|l| BASH_FN.captures(l).map(|m| m[1].to_owned())),
+        );
+    }
+    for text in texts {
+        let lines: Vec<&str> = text.lines().collect();
+        let literal = lexical(&lines).literal;
+        let taken = taken_blocks(&lines, &literal);
+        let funcs = functions(Lang::Bash, &lines);
+        for (i, line) in lines.iter().enumerate() {
+            if literal[i] || is_comment(Lang::Bash, line) {
+                continue;
+            }
+            out.extend(
+                INSIDE
+                    .captures_iter(line)
+                    .map(|m| m[1].to_owned())
+                    .filter(|n| names.contains(n)),
+            );
+            for (end, name) in commands(line) {
+                if !names.contains(&name) {
+                    continue;
+                }
+                if taken[i] || takes_output(&line[end..]) {
+                    out.insert(name.clone());
+                }
+                calls.entry(funcs[i].clone()).or_default().insert(name);
+            }
+        }
+    }
+    let mut todo: Vec<String> = out.iter().cloned().collect();
+    while let Some(f) = todo.pop() {
+        for n in calls.get(&f).into_iter().flatten() {
+            if out.insert(n.clone()) {
+                todo.push(n.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Where what a text prints goes.
+#[derive(Clone, Copy)]
+enum Prints<'a> {
+    /// A step or library: to the log, but for the functions whose output is
+    /// taken.
+    Log(&'a BTreeSet<String>),
+    /// A `bin/` helper: to the step that runs it.
+    Output,
+}
+
 /// The lines of a step or library that can change its output: no blank
 /// line, comment, message or line that only sets `CACHE_RECIPE` to a number.
-pub fn significant(text: &str) -> Vec<String> {
-    significant_lines(text)
+fn significant(text: &str, prints: Prints) -> Vec<String> {
+    significant_lines(text, prints)
         .into_iter()
         .map(|(_, l)| l)
         .collect()
@@ -1178,10 +1366,13 @@ pub fn significant(text: &str) -> Vec<String> {
 /// [`significant`], each with its line's index. A line of a here-document or
 /// of a quote that spans lines is data, whatever it looks like, and is kept
 /// as it stands. A command over several lines is no message: its redirection
-/// may come on a later line.
-fn significant_lines(text: &str) -> Vec<(usize, String)> {
+/// may come on a later line. Nor is one whose words something reads: only
+/// stderr is always the log.
+fn significant_lines(text: &str, prints: Prints) -> Vec<(usize, String)> {
     let lines: Vec<&str> = text.lines().collect();
     let lexed = lexical(&lines);
+    let block = taken_blocks(&lines, &lexed.literal);
+    let funcs = functions(Lang::Bash, &lines);
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         if lexed.literal[i] {
@@ -1193,7 +1384,12 @@ fn significant_lines(text: &str) -> Vec<(usize, String)> {
             continue;
         }
         let alone = !lexed.goes_on[i] && (i == 0 || !lexed.goes_on[i - 1]);
-        if !(alone && (is_message(t) || NUMBER.is_match(t))) {
+        let read = match prints {
+            Prints::Log(taken) => block[i] || taken.contains(&funcs[i]),
+            Prints::Output => true,
+        };
+        let message = is_message(t) && (!read || to_stderr(t));
+        if !(alone && (message || NUMBER.is_match(t))) {
             out.push((i, t.to_owned()));
         }
     }
@@ -1231,12 +1427,12 @@ fn recipe_of(text: &str) -> Result<Option<u64>, String> {
 }
 
 /// A library's functions (name → significant body lines) and its top-level lines.
-fn lib_parts(text: &str) -> (BTreeMap<String, Vec<String>>, Vec<String>) {
+fn lib_parts(text: &str, prints: Prints) -> (BTreeMap<String, Vec<String>>, Vec<String>) {
     let lines: Vec<&str> = text.lines().collect();
     let funcs = functions(Lang::Bash, &lines);
     let mut by: BTreeMap<String, Vec<String>> =
         funcs.iter().map(|f| (f.clone(), Vec::new())).collect();
-    for (i, l) in significant_lines(text) {
+    for (i, l) in significant_lines(text, prints) {
         by.entry(funcs[i].clone()).or_default().push(l);
     }
     let top = by.remove("main").unwrap_or_default();
@@ -1332,7 +1528,9 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
             let then = at(root, base, rel);
             match (now, then) {
                 (None, None) => false,
-                (Some(a), Some(b)) => significant(&a) != significant(&b),
+                (Some(a), Some(b)) => {
+                    significant(&a, Prints::Output) != significant(&b, Prints::Output)
+                }
                 _ => true,
             }
         })
@@ -1351,10 +1549,28 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         })
         .unwrap_or_default();
     libs.sort();
+    let mut steps: Vec<String> = files(root)
+        .into_iter()
+        .filter(|f| script_step(f).is_some())
+        .collect();
+    steps.sort();
+    // A call that takes the output now and did not at base is itself a
+    // changed line, so the scripts of now say it for both sides.
+    let texts: Vec<String> = libs
+        .iter()
+        .map(|l| lib_dir.join(l))
+        .chain(steps.iter().map(|s| root.join(s)))
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .collect();
+    let taken = taken_functions(&texts);
+    let log = Prints::Log(&taken);
     for lib in &libs {
         let rel = format!("scripts/lib/{lib}");
-        let now = lib_parts(&fs::read_to_string(root.join(&rel)).unwrap_or_default());
-        let then = lib_parts(&at(root, base, &rel).unwrap_or_default());
+        let now = lib_parts(
+            &fs::read_to_string(root.join(&rel)).unwrap_or_default(),
+            log,
+        );
+        let then = lib_parts(&at(root, base, &rel).unwrap_or_default(), log);
         for (name, body) in &now.0 {
             if then.0.get(name) != Some(body) {
                 changed_fns
@@ -1393,11 +1609,6 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         out
     };
     let mut problems = Vec::new();
-    let mut steps: Vec<String> = files(root)
-        .into_iter()
-        .filter(|f| script_step(f).is_some())
-        .collect();
-    steps.sort();
     for rel in steps {
         let now = fs::read_to_string(root.join(&rel)).unwrap_or_default();
         // Asked of every step, a new one too, so no base ever holds a number
@@ -1438,7 +1649,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         let name = rel.trim_start_matches("scripts/").to_owned();
         let mut paths = BTreeSet::new();
         let mut why = Vec::new();
-        if significant(&now) != significant(&then) {
+        if significant(&now, log) != significant(&then, log) {
             paths.insert(rel.clone());
             why.push("its command lines changed".to_owned());
         }
@@ -1447,7 +1658,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
         // nothing.
         let function = |w: &String| all_fns.contains_key(w) || changed_fns.contains_key(w);
         let mut called = BTreeSet::new();
-        let mut todo: Vec<String> = significant(&now)
+        let mut todo: Vec<String> = significant(&now, log)
             .iter()
             .flat_map(|l| {
                 WORD.find_iter(l)
@@ -1481,7 +1692,7 @@ pub fn recipe_check(root: &Path, base: &str) -> Result<Vec<String>, String> {
             ));
         }
         // The helpers it names, itself or in a library function it calls.
-        let mut text_of = significant(&now);
+        let mut text_of = significant(&now, log);
         for f in &called {
             text_of.extend(all_fns.get(f).into_iter().flatten().cloned());
         }
