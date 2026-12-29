@@ -33,11 +33,11 @@
 ---
   Symptoms searched: Seizure (HP:0001250), HP:0000001
   1. GENE1 (AD) score 0.9 (symptom match 0.8)
-       chr1-1-A-G 0/1 missense p.X ACMG LP; D1
-       chr1-2-A-G 0/1 stop p.Y ACMG P; D1
+       chr1-1-A-G 0/1 missense p.X Exomiser ACMG-style class LP; D1
+       chr1-2-A-G 0/1 stop p.Y Exomiser ACMG-style class P; D1
   2. GENE2 (AR) score 0.5 (symptom match 0.4)
-       chr2-1-A-G 1/1 splice c.1 ACMG VUS; D2
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the gene ranks high on these symptoms together with its variants' scores, not that its variant is damaging or causes them (judge the variant by its ACMG class: the variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only: deep-intronic splice changes are removed before scoring, unless Exomiser's ClinVar data lists them as pathogenic or likely pathogenic with 1 star or more (docs/48-exomiser.md). A recessive rank on two heterozygous variants does not show that they are on different copies of the gene. In words: exomiser/S_exomiser.txt
+       chr2-1-A-G 1/1 splice c.1 Exomiser ACMG-style class VUS; D2
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the gene ranks high on these symptoms together with its variants' scores, not that its variant is damaging or causes them (judge the variant by its ACMG class: the variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only: deep-intronic splice changes are removed before scoring, unless Exomiser's ClinVar data lists them as pathogenic or likely pathogenic with 1 star or more (docs/48-exomiser.md). A recessive rank on two heterozygous variants does not show that they are on different copies of the gene. The ACMG-style class beside each variant is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so the class changes with the terms. The criteria it applied are in brackets. In words: exomiser/S_exomiser.txt
 
 ## Structural Variants (Manta)
 ---
@@ -339,7 +339,7 @@
   Path SNPs: 30 derived, . ancestral, . no call; 400 SNPs called at depth . or more
     1  A0-T                     1D    A     N
     2  R                      2.0D    A     N
-  A second placement, on a public tree release newer than the one Yleaf carries, walked from the reads by og y tree-place. The two can differ in depth and in name: branches get renamed and split between releases, and the position tables differ. A branch is taken when it has more derived than ancestral SNPs, and an ancestral call above it blocks the branches below unless the SNPs below outvote that one site. Every level is in y_haplogroup/<sample>_y_tree_path.tsv; docs/37-y-haplogroup.md says how the walk works.
+  A second placement, on a public tree release newer than the one Yleaf carries, walked from the reads by og y tree-place. The two can differ in depth and in name: branches get renamed and split between releases, and the position tables differ. They should not differ in lineage: when Yleaf's branch is neither above nor below this one, the report says so, and at least one of the two placements is wrong. A branch is taken when it has more derived than ancestral SNPs, and an ancestral call above it blocks the branches below unless the SNPs below outvote that one site. Every level is in y_haplogroup/<sample>_y_tree_path.tsv; docs/37-y-haplogroup.md says how the walk works.
 
 ## Y-STR Markers (HipSTR)
 ---

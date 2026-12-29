@@ -426,3 +426,24 @@ fn live_mt_card_marks_the_haplogroup_when_haplocheck_finds_two_lineages() {
     assert!(!card.contains("unreliable"), "{card}");
     assert!(card.contains("mtdna/H1a"), "{card}");
 }
+
+/// Red first: the live Y card showed both placements with no word when
+/// Yleaf's branch is on another lineage of the current tree.
+#[test]
+fn live_y_chromosome_card_says_when_yleaf_is_on_another_lineage() {
+    let y = r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {
+            "haplogroup": "R-Y672703", "level": "14", "tree": "YFull YTree v14.06.0",
+            "path_derived": "40", "path_ancestral": "1", "path_no_call": "5",
+            "ancestral_in_terminal": ".", "outvoted_ancestral": ".",
+            "snps_called": "6108", "min_depth": "10",
+            "yleaf_relation": "RELATION", "explore": [],
+            "path": [{"Level": "14", "Branch": "R-Y672703", "Derived": "4", "Ancestral": "0", "No_call": "0", "Ancestral_SNPs": "."}]
+        }}"#;
+    let card = card_json(&y.replace("RELATION", "other lineage"), "y-chromosome");
+    assert!(
+        card.contains("the two placements disagree on the lineage"),
+        "missing lineage check in {card}"
+    );
+    let card = card_json(&y.replace("RELATION", "descendant"), "y-chromosome");
+    assert!(!card.contains("Lineage check"), "{card}");
+}
