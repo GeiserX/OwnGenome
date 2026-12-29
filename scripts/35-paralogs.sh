@@ -40,9 +40,9 @@
 # Beside the SMN1 psCN the step reads SMN1 g.27134T>G (rs143838139; Luo et
 # al. 2014), a marker of SMN1 duplication alleles: samtools mpileup at its
 # SMN1 and SMN2 copies (the reads cannot tell them apart there), read as a
-# fraction of copies by og cn marker-read SMN1_27134. With two
-# SMN1 copies it raises or lowers the chance of a silent 2+0 carrier; it
-# never proves 2+0, and the table's message says so;
+# fraction of copies by og cn marker-read SMN1_27134. The pooled
+# reads cannot say whether SMN1 carries it, so they do not change the chance
+# of a silent 2+0 carrier; it never proves 2+0, and the table's message says so;
 # ${SAMPLE}_smn1_marker.tsv.
 #
 # The interval rows of that catalog (ClinGen's recurrent CNV regions such as

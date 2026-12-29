@@ -196,6 +196,20 @@ pub fn assess(m: &Marker, counts: Option<Counts>) -> Reading {
     }
 }
 
+/// Whether stored counts can belong to `status`: a reading other than
+/// `not assessed` has both counts, no more reads with the marker than
+/// reads, and at least one read unless it is `too little depth`.
+pub fn counts_fit(status: Status, alt_reads: &str, depth: &str) -> bool {
+    if status == Status::NotAssessed {
+        return true;
+    }
+    let n = |v: &str| v.parse::<u64>().ok();
+    match (n(alt_reads), n(depth)) {
+        (Some(a), Some(d)) => a <= d && (d > 0 || status == Status::TooLittleDepth),
+        _ => false,
+    }
+}
+
 /// The printed fraction times `copies`, at one decimal (the reading of a
 /// present or uncertain marker; `.` otherwise).
 fn copies_of(a: &Reading, copies: Option<f64>) -> String {
@@ -288,6 +302,16 @@ pub fn mapq0_why_not(share: f64, floor: f64) -> Option<String> {
 /// SMN1's marker never proves 2+0, and its absence never rules it out.
 pub const SMN1_NOT_PROOF: &str =
     "This marker does not prove 2+0, and its absence does not rule 2+0 out.";
+
+/// The message of a stored SMN1 marker reading whose counts are missing or
+/// cannot belong to its status ([`counts_fit`]).
+pub fn smn1_no_counts_message() -> String {
+    let m = &SMN1_27134;
+    format!(
+        "{} ({}): not assessed, the stored reading has no usable read counts; run step 35 again. {SMN1_NOT_PROOF}",
+        m.name, m.dbsnp.0
+    )
+}
 
 /// SMN1 and SMN2 copies taken for the marker's depth rule when the agCN is
 /// not resolved: the high end of the usual 2 to 6.

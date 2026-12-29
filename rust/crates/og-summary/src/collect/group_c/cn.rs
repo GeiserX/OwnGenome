@@ -345,6 +345,10 @@ pub(super) fn read_marker_table(
     // from the pooled reads, reads with today's wording.
     if key == "SMN1_27134" {
         let field = |k: &str| kv.get(k).map_or("", String::as_str);
+        // Counts that cannot belong to the status leave no reading.
+        if !marker_counts_fit(field("status"), field("alt_reads"), field("depth")) {
+            out.insert("status", Status::NotAssessed.as_str().to_owned());
+        }
         if let Some(msg) = smn1_marker_message(
             field("status"),
             field("alt_reads"),
@@ -359,11 +363,18 @@ pub(super) fn read_marker_table(
     done(out)
 }
 
+/// Whether a stored marker reading's counts can belong to its status
+/// ([`og_cn::markers::counts_fit`]); true for a status no step writes.
+pub fn marker_counts_fit(status: &str, alt_reads: &str, depth: &str) -> bool {
+    Status::parse(status).is_none_or(|st| og_cn::markers::counts_fit(st, alt_reads, depth))
+}
+
 /// The message of a stored SMN1 marker reading, built as step 35 builds it
 /// today ([`og_cn::markers::smn1_message`]) from its status, counts, agCN
 /// and SMN1 psCN text; `None` for a status step 35 does not write. A reading
 /// stored by an older version, whose message gave a risk direction the
-/// pooled reads cannot give, reads with today's wording.
+/// pooled reads cannot give, reads with today's wording. Counts that are
+/// missing or cannot belong to the status read as not assessed.
 pub fn smn1_marker_message(
     status: &str,
     alt_reads: &str,
@@ -373,6 +384,9 @@ pub fn smn1_marker_message(
     smn1_pscn: &str,
 ) -> Option<String> {
     let status = Status::parse(status)?;
+    if !og_cn::markers::counts_fit(status, alt_reads, depth) {
+        return Some(og_cn::markers::smn1_no_counts_message());
+    }
     let or_dot = |v: &str| if v.is_empty() { "." } else { v }.to_owned();
     let pscn_text = if smn1_pscn.is_empty() || smn1_pscn == "." {
         "not recorded with the marker reading"
@@ -1254,6 +1268,53 @@ mod tests {
             "D-F\tD-F region\tchr22\t100\t200\tcalled\t1\t2\tdeletion\t1.00\t.\n",
         );
         assert_eq!(key(&v, "nested"), None);
+    }
+}
+
+#[cfg(test)]
+mod smn1_marker_counts_tests {
+    use super::{marker_counts_fit, smn1_marker_message};
+
+    /// A stored reading whose counts are missing, zero or impossible is not
+    /// worded as a reading of ". of . reads" or "0 of 0 reads".
+    #[test]
+    fn a_stored_reading_without_usable_counts_is_not_assessed() {
+        let two = "2 (quality 33, filter PASS)";
+        for (status, alt, depth) in [
+            ("present", "", ""),
+            ("present", ".", "."),
+            ("present", "5", ""),
+            ("present", "0", "0"),
+            ("present", "9", "4"),
+            ("not seen", "", ""),
+            ("not seen", "0", "0"),
+            ("uncertain", ".", "40"),
+            ("too little depth", "", ""),
+        ] {
+            let msg = smn1_marker_message(status, alt, depth, "0.5", "4", two).unwrap();
+            assert!(
+                msg.contains("not assessed, the stored reading has no usable read counts")
+                    && msg.contains("does not prove 2+0")
+                    && !msg.contains("reads carry G"),
+                "{status} {alt}/{depth}: {msg}"
+            );
+            assert!(!marker_counts_fit(status, alt, depth), "{status}");
+        }
+        // Control: counts that belong to the status are worded as before. No
+        // read at all is a true `too little depth`.
+        for (status, alt, depth) in [
+            ("present", "5", "40"),
+            ("not seen", "0", "31"),
+            ("too little depth", "0", "0"),
+        ] {
+            let msg = smn1_marker_message(status, alt, depth, ".", "4", two).unwrap();
+            assert!(
+                msg.contains(&format!("{status}, {alt} of {depth} reads carry G")),
+                "{msg}"
+            );
+            assert!(marker_counts_fit(status, alt, depth), "{status}");
+        }
+        assert_eq!(smn1_marker_message("maybe", "5", "40", ".", "4", two), None);
     }
 }
 

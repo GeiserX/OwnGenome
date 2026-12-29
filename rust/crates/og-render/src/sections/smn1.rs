@@ -14,7 +14,8 @@ pub const SMN1_MARKER_CAVEAT: &str = "Found on SMN1 by a test specific to SMN1, 
 
 /// A copy-aware marker's state in a few words: present or uncertain with
 /// the reads and the copies that carry it, not seen with the reads, too
-/// little depth, or not assessed.
+/// little depth, or not assessed. A stored reading whose counts are missing
+/// or cannot belong to its status reads as not assessed.
 pub fn marker_state(m: &Value) -> Result<String, Malformed> {
     let at = |k: &str| get(m, k, "the marker");
     let st = match at("status")?.filter(|v| truthy(v)) {
@@ -25,11 +26,11 @@ pub fn marker_state(m: &Value) -> Result<String, Malformed> {
         return Ok(st);
     }
     let dot = |k: &str| at(k).and_then(|v| v.map_or(Ok(".".to_owned()), py));
-    let mut out = format!(
-        "{st}, {} of {} reads carry it",
-        dot("alt_reads")?,
-        dot("depth")?
-    );
+    let (alt_reads, depth) = (dot("alt_reads")?, dot("depth")?);
+    if !og_summary::collect::group_c::marker_counts_fit(&st, &alt_reads, &depth) {
+        return Ok("not assessed".to_owned());
+    }
+    let mut out = format!("{st}, {alt_reads} of {depth} reads carry it");
     if let Some(c) = at("copies")?
         && !matches!(c, Value::Null)
         && !is_str(Some(c), "")
