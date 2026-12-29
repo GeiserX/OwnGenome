@@ -6,6 +6,7 @@ use crate::findings::{Cdna, DEPTH_MIN, Finding, SV_MIN_SIZE};
 use crate::list::{CarrierList, Dominant, Gene, Inheritance};
 use og_summary::collect::acmg::words;
 use og_summary::collect::genes::{CarrierEligibility, OneCopy};
+use og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
@@ -36,6 +37,9 @@ pub enum Outcome {
     XLinked,
     /// Only one partner has a finding.
     OnePartner,
+    /// A partner's only evidence in the gene is unresolved (no change it
+    /// supports): listed for review, not counted as carrying a change.
+    Unresolved,
 }
 
 impl Outcome {
@@ -44,6 +48,7 @@ impl Outcome {
             Outcome::Shared => "shared",
             Outcome::XLinked => "x_linked",
             Outcome::OnePartner => "one_partner",
+            Outcome::Unresolved => "unresolved",
         }
     }
 }
@@ -628,10 +633,20 @@ pub fn screen_couple(
                 .collect()
         };
         let (fa, fb) = (pick(a, &full_b), pick(b, &full_a));
-        let shared = !fa.is_empty() && !fb.is_empty();
+        // Unresolved-only evidence is no change: it never makes a gene shared
+        // or a one-partner result, it is listed for review.
+        let confirmed = |f: &[&Finding]| f.iter().any(|x| !x.unconfirmed);
+        let shared = confirmed(&fa) && confirmed(&fb);
+        let unclear: Vec<&str> = [(a, &fa), (b, &fb)]
+            .into_iter()
+            .filter(|(_, f)| !f.is_empty() && !confirmed(f))
+            .map(|(who, _)| who)
+            .collect();
         let x_linked = g.inheritance.x_linked();
         let outcome = if x_linked {
             Outcome::XLinked
+        } else if !unclear.is_empty() {
+            Outcome::Unresolved
         } else if shared {
             Outcome::Shared
         } else {
@@ -718,7 +733,7 @@ pub fn screen_couple(
                 }
             }
             (risk, why)
-        } else if supported && !x_linked {
+        } else if supported && !x_linked && unclear.is_empty() {
             let (who, f) = if fa.is_empty() { (b, &fb) } else { (a, &fa) };
             let own = if two_copies(f) {
                 format!(
@@ -818,6 +833,14 @@ pub fn screen_couple(
                     }
                 }
             }
+            if !x_linked && !unclear.is_empty() {
+                why.push_str(&format!(
+                    " The {} call of {} is unresolved: no allele has the evidence to count as changed, so it \
+                     is neither counted as a change nor ruled out; a clinical test resolves it.",
+                    g.name,
+                    unclear.join(" and ")
+                ));
+            }
             ("condition-specific review".to_owned(), why)
         };
         // A modelled finding can still be the reason for a condition of the
@@ -871,6 +894,46 @@ pub fn screen_couple(
     }
     rows.sort_by(|x, y| (x.outcome, &x.gene).cmp(&(y.outcome, &y.gene)));
     rows
+}
+
+/// Qualifies each one-partner row of `gene` whose partner without a finding
+/// has a gap there (`gaps` by sample): that partner was not fully assessed,
+/// so the row cannot say only one partner carries a change. The risk ends
+/// with [`ONE_PARTNER_NOT_ASSESSED`] and the explanation names the gap. An
+/// unresolved row beside a partner with no finding and such a gap is
+/// qualified the same way: its empty partner cell is no assessed negative.
+/// Returns, for the step's own output, one line per row so qualified: the
+/// gene, the condition, the partner by role ("the first partner" for
+/// `partner_a`, "the second partner" for `partner_b`, never the sample ID)
+/// and the gap.
+pub fn note_partner_gaps(
+    rows: &mut [Row],
+    gene: &str,
+    gaps: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for r in rows.iter_mut().filter(|r| {
+        matches!(r.outcome, Outcome::OnePartner | Outcome::Unresolved) && r.gene == gene
+    }) {
+        let (other, role) = match (r.findings_a.as_str(), r.findings_b.as_str()) {
+            (".", _) => (r.partner_a.clone(), "the first partner"),
+            (_, ".") => (r.partner_b.clone(), "the second partner"),
+            _ => continue,
+        };
+        let Some(gap) = gaps.get(&other) else {
+            continue;
+        };
+        r.risk.push_str(ONE_PARTNER_NOT_ASSESSED);
+        r.explanation.push_str(&format!(
+            " {gene} was not fully assessed for {other}: {gap}. This is not evidence that {other} carries no \
+             {gene} change; a change there could make this a shared gene."
+        ));
+        said.push(format!(
+            "{} ({}): {role} not fully assessed: {gap}",
+            r.gene, r.condition
+        ));
+    }
+    said
 }
 
 /// The couple table as text: a header, then a line per row. A tab or a
@@ -1113,6 +1176,14 @@ impl Report<'_> {
             Outcome::OnePartner,
             "None.",
         );
+        if self.rows.iter().any(|r| r.outcome == Outcome::Unresolved) {
+            self.section(
+                &mut out,
+                "Unresolved findings, not counted as a change",
+                Outcome::Unresolved,
+                "None.",
+            );
+        }
         if !self.cn.is_empty() {
             out.push(
                 "## Carrier deletion alleles and AZF regions (read depth, step 35)".to_owned(),

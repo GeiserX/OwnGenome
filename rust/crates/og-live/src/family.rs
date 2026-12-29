@@ -142,7 +142,7 @@ const IBD_KEYS: [&str; 9] = [
     "relatedness",
     "degree",
 ];
-const COUPLE_KEYS: [&str; 13] = [
+const COUPLE_KEYS: [&str; 14] = [
     "gene",
     "inheritance",
     "condition",
@@ -156,6 +156,8 @@ const COUPLE_KEYS: [&str; 13] = [
     "genotype_model",
     "cdna_check_a",
     "cdna_check_b",
+    // set by `couple_rows`: "yes" when the other partner was not fully assessed
+    "partner_not_assessed",
 ];
 /// GRCh38's chr1 to chr22 and chrX, which the painting of each child's
 /// stretches scales by (UCSC hg38 chrom.sizes).
@@ -737,7 +739,7 @@ fn couple_table(
         let pb = cell(&r, "partner_b").unwrap_or("");
         let res = cell(&r, "result").unwrap_or("");
         let matches_slot = a != b && ((pa == a && pb == b) || (pa == b && pb == a));
-        let valid_res = matches!(res, "shared" | "x_linked" | "one_partner");
+        let valid_res = matches!(res, "shared" | "x_linked" | "one_partner" | "unresolved");
         if !matches_slot || !valid_res {
             return Ok(None);
         }
@@ -750,6 +752,17 @@ fn couple_table(
     }
     if hide {
         rows.retain(|row| !cell(row, "gene").is_some_and(og_summary::secondary_findings::hides));
+    }
+    // A one-partner row whose other partner was not fully assessed (step
+    // 39 ends its risk so): the page counts and labels it on its own.
+    for row in &mut rows {
+        if cell(row, "result") == Some("one_partner")
+            && cell(row, "offspring_risk").is_some_and(|r| {
+                r.ends_with(og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED)
+            })
+        {
+            row.insert("partner_not_assessed".to_owned(), "yes".to_owned());
+        }
     }
     Ok(Some(rows))
 }
@@ -1069,6 +1082,7 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ("held", Value::Bool(held)),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
+            ("unresolved", Value::Int(count("unresolved"))),
         ]));
     }
     let plan = plan_rows(d, &people)?
@@ -1220,8 +1234,9 @@ pub fn family_page(name: &str, d: &Path) -> Result<Value, Unreadable> {
         rs.sort_by_key(|r| match cell(r, "result") {
             Some("shared") => 0,
             Some("x_linked") => 1,
-            Some("one_partner") => 2,
-            _ => 3,
+            Some("unresolved") => 2,
+            Some("one_partner") => 3,
+            _ => 4,
         });
         couples.insert(
             format!("{a} {b}"),

@@ -18,7 +18,7 @@
 //! For every two samples the pedigree marks as partners, and that both have
 //! a ClinVar screen (step 06's `<id>_clinvar_hits.vcf`), it writes
 //! `D/couple_A_B.tsv` (one row per gene where either partner has a finding:
-//! shared, x_linked or one_partner), `D/couple_A_B.md` (the same in words,
+//! shared, x_linked, one_partner or unresolved), `D/couple_A_B.md` (the same in words,
 //! what was not assessed, and the residual risk) and a copy of the table for
 //! each partner's own report, `D/A_couple_carrier.tsv` and
 //! `D/B_couple_carrier.tsv`.
@@ -51,6 +51,7 @@ use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
 use crate::related::{Relationships, declared_degree};
 use og_pedigree::{Die, Kinship};
+use og_summary::collect::group_c::ONE_PARTNER_NOT_ASSESSED;
 use pycompat::num::py_strip;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -449,6 +450,7 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
         let mut intermediate: Vec<(String, bool)> = Vec::new();
         let related = relationships.couple(x, y, declared_degree(&mut kinship, x, y));
         gaps.extend(related.gap);
+        let mut fxn_gaps: HashMap<String, String> = HashMap::new();
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         // Partners whose ClinVar screen read genotyping array data.
@@ -705,7 +707,10 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
                     intermediate: middle,
                     missing,
                 } = findings::repeats(p, s, &list)?;
-                let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
+                // An allele the interval places in the expanded range on a
+                // passing call counts also beside an unresolved copy; the
+                // finding stays unresolved, unmodelled.
+                let expanded = r.iter().filter(|f| f.repeat_expanded > 0).count();
                 let unresolved = r.iter().filter(|f| f.low).count();
                 if middle.is_empty() {
                     info.eh = if unresolved == 0 {
@@ -716,11 +721,11 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
                 } else {
                     let fmr1_exp = r
                         .iter()
-                        .filter(|f| f.gene == "FMR1" && f.copies > 0 && !f.low)
+                        .filter(|f| f.gene == "FMR1" && f.repeat_expanded > 0)
                         .count();
                     let fxn_exp = r
                         .iter()
-                        .filter(|f| f.gene == "FXN" && f.copies > 0 && !f.low)
+                        .filter(|f| f.gene == "FXN" && f.repeat_expanded > 0)
                         .count();
                     let exp = format!(
                         "{expanded} expanded ({fmr1_exp} FMR1 at 55 CGG or more, {fxn_exp} FXN at 66 GAA or more)"
@@ -735,6 +740,12 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
                     } else {
                         format!("{exp}, {unresolved} unresolved; {mid_note}")
                     };
+                }
+                if missing.contains(&"FXN") {
+                    fxn_gaps.insert(
+                        s.clone(),
+                        "no FXN record in the ExpansionHunter VCF (step 09)".to_owned(),
+                    );
                 }
                 if !missing.is_empty() {
                     let why = |loci: &str| {
@@ -766,6 +777,7 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();
                 info.fmr1.clone_from(&info.eh);
+                fxn_gaps.insert(s.clone(), "no ExpansionHunter (step 09)".to_owned());
                 gaps.push(format!(
                     "FMR1 and FXN repeats of {s}: no ExpansionHunter (step 09)."
                 ));
@@ -809,6 +821,9 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
                 ));
             }
         }
+        // A partner with no FXN estimate may carry an expansion this screen
+        // did not see, so a one-partner FXN row says so in every partner's copy.
+        let partial = prose::note_partner_gaps(&mut rows, "FXN", &fxn_gaps);
         let shared_cn = cn::shared(x, y, &ivs, &found, &list);
         let base = Path::new(out_dir)
             .join(format!("couple_{x}_{y}"))
@@ -832,17 +847,49 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();
         let shared = count(Outcome::Shared);
-        let mut lines = vec![format!(
-            "{x} and {y}: {shared} shared gene{}, {} X-linked, {} with one partner only ({base}.tsv)",
+        // A one-partner row whose other partner was not fully assessed is not
+        // a "one partner only" result: it is counted and named on its own.
+        let partial_one = rows
+            .iter()
+            .filter(|r| {
+                r.outcome == Outcome::OnePartner && r.risk.ends_with(ONE_PARTNER_NOT_ASSESSED)
+            })
+            .count();
+        let only = count(Outcome::OnePartner) - partial_one;
+        let mut head = format!(
+            "{x} and {y}: {shared} shared gene{}, {} X-linked, {only} with one partner only",
             if shared == 1 { "" } else { "s" },
             count(Outcome::XLinked),
-            count(Outcome::OnePartner)
-        )];
+        );
+        if partial_one > 0 {
+            head += &format!(", {partial_one} with one partner and the other not fully assessed");
+        }
+        match count(Outcome::Unresolved) {
+            0 => {}
+            n => head += &format!(", {n} unresolved"),
+        }
+        let mut lines = vec![format!("{head} ({base}.tsv)")];
         lines.extend([x, y].into_iter().filter_map(|s| {
             unresolved
                 .get(s)
                 .map(|why| format!("  WARNING: X-linked transmission from {s} unresolved: {why}"))
         }));
+        // Each unresolved gene by name, and each gap by gene and partner.
+        lines.extend(
+            rows.iter()
+                .filter(|r| r.outcome == Outcome::Unresolved)
+                .map(|r| {
+                    format!(
+                        "  unresolved, not counted as a change: {} ({})",
+                        r.gene, r.condition
+                    )
+                }),
+        );
+        lines.extend(
+            partial
+                .iter()
+                .map(|l| format!("  the other partner not fully assessed: {l}")),
+        );
         lines.extend(
             rows.iter()
                 .filter(|r| r.outcome == Outcome::Shared)

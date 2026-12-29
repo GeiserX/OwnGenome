@@ -1,0 +1,6 @@
+couple-screen	x-linked-female-hom	out/couple_A_B.md	FXN reads FILTER, GT and REPCI: a call without a called genotype and a usable interval for both copies is unresolved, listed for review and not counted as a shared gene
+couple-screen	x-linked-repeats	out/A_couple_carrier.tsv	FXN reads FILTER, GT and REPCI: a call without a called genotype and a usable interval for both copies is unresolved, listed for review and not counted as a shared gene
+couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	FXN reads FILTER, GT and REPCI: a call without a called genotype and a usable interval for both copies is unresolved, listed for review and not counted as a shared gene
+couple-screen	x-linked-repeats	out/couple_A_B.md	FXN reads FILTER, GT and REPCI: a call without a called genotype and a usable interval for both copies is unresolved, listed for review and not counted as a shared gene
+couple-screen	x-linked-repeats	out/couple_A_B.tsv	FXN reads FILTER, GT and REPCI: a call without a called genotype and a usable interval for both copies is unresolved, listed for review and not counted as a shared gene
+couple-screen	x-linked-repeats	stdout	FXN reads FILTER, GT and REPCI: a call without a called genotype and a usable interval for both copies is unresolved, listed for review and not counted as a shared gene

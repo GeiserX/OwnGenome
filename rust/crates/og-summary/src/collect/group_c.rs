@@ -24,6 +24,7 @@ pub use hla::{hla_typed_genes, kir_typed_genes, quality as t1k_quality, saved_t1
 mod optin;
 mod repeats;
 pub use repeats::{catalog_entries, fragment_limited};
+pub use repeats::{in_repeat_allele, repeat_calls};
 pub mod roh;
 mod sv;
 mod tables;
@@ -38,6 +39,7 @@ pub use sv::{
     annotsv_screen, annotsv_status, annotsv_unavailable, annotsv_unclassified, prune_saved_annotsv,
     saved_annotsv_has_withheld_spans,
 };
+pub use tables::ONE_PARTNER_NOT_ASSESSED;
 
 use super::model::{Spec, State};
 
