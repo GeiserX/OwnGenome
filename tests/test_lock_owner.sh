@@ -6,7 +6,8 @@
 #   - a lock that cannot be signed in full is no lock: whichever of its files
 #     cannot be written, the run stops, and nothing is left that names a
 #     process without its computer;
-#   - a claim that cannot be written goes, and the error names the disk.
+#   - a claim that cannot be written goes, and the error names the disk;
+#   - a run whose claim another run took over leaves the claim of that run.
 #
 #   bash tests/test_lock_owner.sh    No Docker, no og. The cases with a second
 # user need a process of another user: as root the test starts one and gives up
@@ -173,6 +174,20 @@ lib "$FULL"'n=0; eval "real_$(declare -f make_new_dir)"; make_new_dir() { [ "$((
 check "it stops at the first folder" exits 1
 check "the error names the disk" said "Is the disk full"
 check "the file stays, and nothing is left beside it" test "$(cat "${DIR}/a.txt") $(ls -A "${DIR}/previous")" = "old "
+
+# --- a claim that another run took over -------------------------------------
+# A run that stalls for a minute loses its claim to another run. Here that happens while it writes its PID, which then
+# fails, and while it makes the folder.
+TAKEN='taken() { rm "${LOCK}.claim"; builtin echo 99999999 > "${LOCK}.claim"; }
+'
+new taken-in-write
+lib "$TAKEN"'echo() { taken; return 1; }; if make_new_dir "$LOCK"; then exit 9; fi'
+check "no folder is made" exits 0
+check "the claim of the other run stays, alone" test "$(cat "${LOCK}.claim") $(ls -A "$DIR")" = "99999999 .run-all.lock.claim"
+new taken-in-mkdir
+lib "$TAKEN"'mkdir() { taken; command mkdir "$@"; }; make_new_dir "$LOCK"'
+check "the folder is made" exits 0
+check "the claim of the other run stays" test "$(cat "${LOCK}.claim")" = 99999999
 
 [ "$FAILS" -eq 0 ] || { echo "${FAILS} check(s) failed"; exit 1; }
 echo "A lock says whose it is, or nobody has it."
