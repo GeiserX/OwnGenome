@@ -666,13 +666,14 @@ fn number_row(r: &Region, gene: &str, field: &str) -> Result<GeneRow, Error> {
     } else {
         "Paraphase could not resolve the copy number".to_owned()
     };
-    // Two or more SMN1 copies rule out a carrier by copy number only: a 2+0
+    // Two or more SMN1 copies lower the carrier risk by copy number; they do
+    // not make a non-carrier, as step 35 says for the short reads: a 2+0
     // carrier (both copies on one chromosome) and an intragenic variant read
     // the same. Paraphase counts identical haplotypes twice, and that does
     // not say which chromosome carries each copy.
     if field == "smn1_cn" && cn.some && cn.text.parse::<f64>().is_ok_and(|n| n >= 2.0) {
-        detail = "not a carrier by copy number; a 2+0 carrier (both SMN1 copies on one chromosome) or an \
-                  intragenic SMN1 variant is not ruled out"
+        detail = "reduced carrier risk by copy number, not a non-carrier result; a 2+0 carrier (both SMN1 \
+                  copies on one chromosome) or an intragenic SMN1 variant is not ruled out"
             .to_owned();
         let twice = match r.truthy("two_copy_haplotypes") {
             Some(Value::Array(a)) => a
@@ -1339,7 +1340,9 @@ mod tests {
         );
         let rows = cn_table(&data, &genes()).unwrap();
         assert_eq!(rows[0][..4], ["smn1", "SMN1", "2", "called"]);
-        assert!(rows[0][4].starts_with("not a carrier by copy number; a 2+0 carrier"));
+        assert!(rows[0][4].starts_with(
+            "reduced carrier risk by copy number, not a non-carrier result; a 2+0 carrier"
+        ));
         assert_eq!(rows[1][2..4], [".", "no call"]);
         assert_eq!(rows[2][1..3], ["GBA1", "2"]);
         assert_eq!(rows[2][5..], ["4", "31.5", "30"]);

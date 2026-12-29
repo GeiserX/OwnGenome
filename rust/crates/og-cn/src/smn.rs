@@ -89,7 +89,7 @@ fn value(row: &[(&str, &str)], kind: &str, idx: usize) -> (Option<i64>, f64, Str
     (n, quality, text)
 }
 
-/// The resolved psCN in a psCN text that [`value`] wrote (`2 (quality 40,
+/// The resolved psCN in a psCN text that `value` wrote (`2 (quality 40,
 /// filter PASS)`), or `None` for one that is not resolved or not a count.
 pub fn pscn_of_text(text: &str) -> Option<i64> {
     let (v, rest) = text.split_once(' ')?;

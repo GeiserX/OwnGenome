@@ -1766,6 +1766,64 @@ fn an_older_summary_with_a_non_carrier_smn1_reading_is_read_again() {
 }
 
 #[test]
+fn an_older_marker_reading_without_usable_counts_is_not_assessed() {
+    // Reworded from its stored counts, an older summary's marker reading
+    // with no counts printed ". of . reads", and one with zeros "0 of 0
+    // reads". Both the state and the reading say not assessed.
+    let d = Sample::new("report-legacy-marker-counts", "S");
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    put_parascopy(&d);
+    let fresh = d.collect();
+    let with = |alt: Value, depth: Value| {
+        let mut summary = fresh.clone();
+        let mut v = &mut summary;
+        for k in ["sections", "parascopy", "data", "smn1_marker"] {
+            let Value::Object(o) = v else { panic!("{k}") };
+            v = o.get_mut(k).expect(k);
+        }
+        let Value::Object(o) = v else {
+            panic!("the marker")
+        };
+        o.insert("alt_reads".into(), alt);
+        o.insert("depth".into(), depth);
+        o.insert(
+            "message".into(),
+            Value::Str("with two SMN1 copies this marker goes with a higher chance of 2+0".into()),
+        );
+        summary
+    };
+    let text = |v: &str| Value::Str(v.to_owned());
+    for summary in [
+        with(Value::Null, Value::Null),
+        with(text("."), text(".")),
+        with(text("0"), text("0")),
+    ] {
+        render_value(&d, &summary, |txt, html| {
+            for report in [txt, html] {
+                has(
+                    report,
+                    &["not assessed, the stored reading has no usable read counts"],
+                );
+                for old in [". of . reads", "0 of 0 reads", "goes with a higher chance"] {
+                    assert!(!report.contains(old), "{old}: {report}");
+                }
+            }
+            has(
+                txt,
+                &["silent-carrier marker (rs143838139): not assessed\n"],
+            );
+        });
+    }
+    // Control: with its counts, the same old message is worded from them.
+    render_value(&d, &with(text("5"), text("40")), |txt, _| {
+        has(
+            txt,
+            &["present, 5 of 40 reads carry it", "5 of 40 reads carry G"],
+        );
+    });
+}
+
+#[test]
 fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
     let only = Sample::new("report-dosage-only", "S");
     put_dosage_only(&only);
