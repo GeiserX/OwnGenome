@@ -1198,20 +1198,64 @@ fn takes_output(tail: &str) -> bool {
     }
     let mut rest: &str = &tail;
     while let Some(t) = unquoted_tail(rest) {
-        if let Some(or) = t.strip_prefix("||") {
-            rest = or;
-            continue;
+        // The next command is another one.
+        if t.starts_with("||") || t.starts_with([';', '&']) {
+            return false;
         }
         if t.starts_with(['|', '>']) {
             return true;
         }
-        // The next command is another one.
-        if t.starts_with([';', '&']) {
-            return false;
-        }
         rest = &t[1..];
     }
     false
+}
+
+/// Whether the command before TAIL sends its own output to stderr or to
+/// `/dev/null`. A form this does not know (a `$(`, a `#`) says no.
+fn drops_output(tail: &str) -> bool {
+    static DROPS: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r#"^(?:\s+(?:[^\s;|&()<>#`"'\\]|"[^"\\`(]*"|'[^']*')+|\s+2>&1|\s+2>>?\s*[^\s;|&()<>]+)*"#,
+            r"\s+(?:1?>>?\s*(?:&2|/dev/(?:stderr|null))|&>>?\s*/dev/null)(?:[\s;|&)]|$)",
+        ))
+    });
+    DROPS.is_match(tail)
+}
+
+/// `line` without the text in which bash runs nothing: what is in single
+/// quotes, escaped or in a comment. A `$(` starts with quotes of its own.
+fn without_plain_text(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    // Whether each open `(` is inside double quotes.
+    let mut quoted = vec![false];
+    let mut rest = line.chars();
+    while let Some(c) = rest.next() {
+        let level = quoted.len() - 1;
+        let dq = quoted[level];
+        match c {
+            '\\' => {
+                rest.next();
+                out.push('_');
+                continue;
+            }
+            '\'' if !dq => {
+                if let Some((_, after)) = rest.as_str().split_once('\'') {
+                    rest = after.chars();
+                    out.push('_');
+                    continue;
+                }
+            }
+            '"' => quoted[level] = !dq,
+            '#' if !dq && (out.is_empty() || out.ends_with(char::is_whitespace)) => break,
+            '(' if !dq || out.ends_with('$') => quoted.push(false),
+            ')' if !dq && level > 0 => {
+                quoted.pop();
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Which lines of a bash text sit in a block whose output is taken:
@@ -1292,7 +1336,8 @@ fn commands(line: &str) -> Vec<(usize, String)> {
 
 /// The functions whose output some script takes: named after `$(`, `<(` or a
 /// backtick, called with a pipe or a file after it, or called in a block whose
-/// output is taken. A function that such a one calls prints into the same place.
+/// output is taken. A function that such a one calls prints into the same place,
+/// unless that call sends its output to stderr or `/dev/null`.
 fn taken_functions(texts: &[String]) -> BTreeSet<String> {
     static INSIDE: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?:\$\(|<\(|`)\s*([A-Za-z_][A-Za-z0-9_]*)"));
@@ -1318,7 +1363,7 @@ fn taken_functions(texts: &[String]) -> BTreeSet<String> {
             }
             out.extend(
                 INSIDE
-                    .captures_iter(line)
+                    .captures_iter(&without_plain_text(line))
                     .map(|m| m[1].to_owned())
                     .filter(|n| names.contains(n)),
             );
@@ -1326,7 +1371,12 @@ fn taken_functions(texts: &[String]) -> BTreeSet<String> {
                 if !names.contains(&name) {
                     continue;
                 }
-                if taken[i] || takes_output(&line[end..]) {
+                let tail = &line[end..];
+                if takes_output(tail) {
+                    out.insert(name.clone());
+                } else if drops_output(tail) {
+                    continue;
+                } else if taken[i] {
                     out.insert(name.clone());
                 }
                 calls.entry(funcs[i].clone()).or_default().insert(name);

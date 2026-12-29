@@ -1339,12 +1339,42 @@ fn a_change_to_printed_text_that_something_reads_needs_a_raise() {
         ("say() {\n  echo OLD\n}\nif ! say | grep -q x; then\n  tool\nfi", true),
         ("say() {\n  echo OLD\n}\nA=1 say > out.txt", true),
         ("say() {\n  echo OLD\n}\ncase x in\n  a|b) say > out.txt ;;\nesac", true),
+        // An apostrophe in double quotes, and quotes inside a `$(`.
+        ("say() {\n  echo OLD\n}\nX=\"it's $(say)\"", true),
+        ("say() {\n  echo OLD\n}\nX=\"$(tool \"a # it's\") $(say)\"", true),
+        ("say() {\n  echo OLD\n}\ntool 'a' $(say) 'b'", true),
+        // The output of the call goes on, whatever else is sent away.
+        ("say() {\n  echo OLD\n}\nboth() {\n  say 2>/dev/null\n}\nX=$(both)", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say $(tool >&2)\n}\nX=$(both)", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say \"a >&2\"\n}\nX=$(both)", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say; tool >&2\n}\nX=$(both)", true),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say >&2\n  say\n}\nX=$(both)", true),
+        ("say() {\n  echo OLD\n}\nsay >&2 | sort > out.txt", true),
+        (
+            "say() {\n  echo OLD\n}\nboth() { say; }\nX=$(both)",
+            true,
+        ),
         // Controls: the log alone.
         ("say() {\n  echo OLD\n}\nsay", false),
         ("say() {\n  echo OLD\n}\nsay a || exit 1", false),
         ("say() {\n  echo OLD\n}\nsay 2>/dev/null", false),
         ("say() {\n  echo OLD\n}\nsay >&2", false),
         ("say() {\n  echo OLD\n}\nsay; tool > out.txt", false),
+        ("say() {\n  echo OLD\n}\nsay || tool > out.txt", false),
+        ("say() {\n  echo OLD\n}\nsay || tool | sort > out.txt", false),
+        // Text that names a substitution runs none.
+        ("say() {\n  echo OLD\n}\ntool '$(say)'\nsay", false),
+        ("say() {\n  echo OLD\n}\ntool \"\\$(say) \\`say\\`\"\nsay", false),
+        ("say() {\n  echo OLD\n}\ntool  # not $(say)\nsay", false),
+        // The call itself sends its output away.
+        (
+            "say() {\n  echo OLD\n}\nboth() { say >&2; }\nX=$(both)",
+            false,
+        ),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say >&2\n}\nX=$(both)", false),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say a \"b c\" 2>/dev/null 1>&2\n}\nX=$(both)", false),
+        ("say() {\n  echo OLD\n}\nboth() {\n  say > /dev/null || true\n}\nX=$(both)", false),
+        ("say() {\n  echo OLD\n}\n{\n  tool\n  say >&2\n} > out.txt", false),
         // The name of the function as a variable, an argument, a pattern or
         // a word of a text is no call.
         (
