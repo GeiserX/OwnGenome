@@ -1012,13 +1012,17 @@ pub fn phenoconversion(
         if hits.is_empty() {
             continue;
         }
+        // The FDA classes CYP3A inhibitors by the pathway (CYP3A4 and
+        // CYP3A5 together), not by isozyme.
         let on = hits
             .iter()
             .map(|(n, st, _)| {
-                if gene.starts_with("CYP3A") && BOOSTED_PARTNERS.contains(n) {
-                    format!("{n} ({st} CYP3A inhibitor {BOOSTED})")
-                } else {
+                if !gene.starts_with("CYP3A") {
                     format!("{n} ({st} {gene} inhibitor)")
+                } else if BOOSTED_PARTNERS.contains(n) {
+                    format!("{n} ({st} CYP3A inhibitor {BOOSTED}, FDA class)")
+                } else {
+                    format!("{n} ({st} CYP3A inhibitor, FDA class)")
                 }
             })
             .collect::<Vec<_>>()

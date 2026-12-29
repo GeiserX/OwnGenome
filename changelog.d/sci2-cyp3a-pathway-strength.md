@@ -1,0 +1,1 @@
+- Step 27's medication screen now names a CYP3A inhibitor's strength as the FDA's pathway class, `strong CYP3A inhibitor, FDA class`, on the CYP3A4 and CYP3A5 lines, not as a strong CYP3A4 or CYP3A5 inhibitor. The FDA classes these drugs by the CYP3A pathway, not by isozyme.
