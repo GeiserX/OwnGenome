@@ -48,7 +48,7 @@ DIR=changelog.d
 # Paths whose change needs no fragment, as one extended regular expression.
 NOT_USER_FACING='^(\.github/|scripts/ci/|tests/|rust/crates/[^/]+/tests/|changelog\.d/|\.beads/|\.agents/|\.claude/|\.codex/)|^(CHANGELOG\.md|AGENTS\.md|CLAUDE\.md|ROADMAP\.md|renovate\.json|\.coderabbit\.yaml|\.ghost-portfolio\.yml|\.gitattributes|\.gitignore|\.gitleaksignore|\.nf-core\.yml|\.shellcheckrc)$'
 
-RELEASE_METADATA='^(UPGRADING[.]md|nextflow[.]config|rust/Cargo[.](toml|lock))$'
+RELEASE_METADATA='^(UPGRADING[.]md|bin/og|nextflow[.]config|rust/Cargo[.](toml|lock))$'
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 g() { git -C "$ROOT" "$@"; }

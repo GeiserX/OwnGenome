@@ -7,6 +7,10 @@
 # site's map) it runs the native macOS build, og-darwin-arm64 or
 # og-darwin-x86_64, which has every tool except the ones that read BAMs.
 #
+# Nextflow keys a task on this file and not on the binary, so the next line is
+# what makes -resume run the og steps again after an upgrade. It changes only
+# in a release, with manifest.version (scripts/ci/check-release.sh holds both).
+# og release: 1.0.1
 here=$(cd "$(dirname "$0")" && pwd)
 case $(uname -s) in
   Linux)
