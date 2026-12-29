@@ -123,7 +123,10 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         object_row(h)?;
         let hit = D::new(h, "ClinVar hit");
         table.push(vec![
-            cell(val(h, "gene")),
+            match val(h, "gene_note") {
+                Value::Str(note) => format!("{} ({note})", cell(val(h, "gene"))),
+                _ => cell(val(h, "gene")),
+            },
             variant(h),
             cell(val(h, "genotype")),
             cell(val(h, "significance")),
@@ -188,9 +191,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
             let pair = super::clinical::pair_gene(summary, &pairs, h);
+            // The title leaves out a named gene that the variant does not
+            // change; the note below says why.
+            let names = og_summary::gene_place::genes_here(h).unwrap_or_else(|| text(gene));
             let (heading, mut detail) = if let Some(reason) = d.opt("call_evidence")? {
                 (
-                    format!("Unconfirmed ClinVar match in {}", text(gene)),
+                    format!("Unconfirmed ClinVar match in {names}"),
                     format!(
                         "ClinVar classifies this variant as {}. {}.",
                         text_or(significance, "").to_lowercase(),
@@ -203,13 +209,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 let flagged_only = !d.flag("low_confidence")?;
                 (
                     format!(
-                        "{} ClinVar match in {}",
+                        "{} ClinVar match in {names}",
                         if flagged_only {
                             "Possible cDNA contamination:"
                         } else {
                             "Low-confidence"
-                        },
-                        text(gene)
+                        }
                     ),
                     format!(
                         "ClinVar classifies this variant as {}. The caller's tentative call is {copies}, but {caveat}. Confirm it with clinical testing before acting on it.",
@@ -218,11 +223,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 )
             } else {
                 (
-                    format!(
-                        "{} change in {}",
-                        text_or(significance, "Pathogenic"),
-                        text(gene)
-                    ),
+                    format!("{} change in {names}", text_or(significance, "Pathogenic")),
                     if pair.is_some() {
                         format!(
                             "ClinVar lists this variant as {}.",
@@ -230,8 +231,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         )
                     } else {
                         format!(
-                            "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
-                            text(gene),
+                            "ClinVar lists this change in {names} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
                             text_or(significance, "").to_lowercase()
                         )
                     },
@@ -244,6 +244,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let allele = clinvar::allele_note(&d)?;
             if !allele.is_empty() {
                 detail = format!("{detail} {allele}");
+            }
+            if let Value::Str(note) = val(h, "gene_note") {
+                detail.push_str(&format!(" ClinVar also names another gene: {note}."));
             }
             let mut finding = Finding::new(
                 Level::Review,
@@ -646,6 +649,48 @@ mod tests {
         let checked = look(r#","cdna_flagged":0"#, clear);
         // The state changes no title and no level.
         assert_eq!(checked, (false, false, title, level));
+    }
+
+    #[test]
+    fn a_title_names_the_gene_the_variant_is_in() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":2, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":30,"DP":10},
+              "hits":[
+                {"chrom":"chr2","pos":47808144,"ref":"C","alt":"A","genotype":"het",
+                 "gene":"MSH6,FBXO11","genes_elsewhere":["MSH6"],"gene_note":"the variant is not in MSH6",
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false},
+                {"chrom":"chr2","pos":47806800,"ref":"C","alt":"A","genotype":"het","gene":"MSH6,FBXO11",
+                 "significance":"Pathogenic","stars":1,"gq":60,"dp":35,"low_confidence":false}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, true, &mut found);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].title, "Pathogenic change in FBXO11");
+        assert!(
+            found[0]
+                .text
+                .contains("ClinVar lists this change in FBXO11 as")
+        );
+        assert!(
+            found[0]
+                .text
+                .ends_with("ClinVar also names another gene: the variant is not in MSH6.")
+        );
+        assert_eq!(found[1].title, "Pathogenic change in MSH6,FBXO11");
+        // The card's table gives the reason too.
+        let table = card(&summary).unwrap().table.unwrap();
+        let genes: Vec<String> = rows(val(&table, "rows"))
+            .iter()
+            .map(|r| text(&list(r)[0]))
+            .collect();
+        assert_eq!(
+            genes,
+            ["MSH6,FBXO11 (the variant is not in MSH6)", "MSH6,FBXO11"]
+        );
+        assert!(!found[1].text.contains("another gene"));
     }
 
     #[test]

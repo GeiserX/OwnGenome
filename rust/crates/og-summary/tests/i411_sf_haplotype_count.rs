@@ -575,3 +575,60 @@ fn a_high_impact_partial_call_keeps_the_variant_without_a_second_copy() {
     assert_eq!(fields.get("high_impact_partial"), Some(&Value::Int(1)));
     assert_eq!(fields.get("high_impact_rare"), Some(&Value::Int(0)));
 }
+
+/// A predicted loss of function beside a ClinVar hit that lies in TOE1: the
+/// hit is no second allele of MUTYH, so the call does not count as one of two.
+#[test]
+fn a_hit_of_an_overlapping_gene_is_no_partner_of_a_high_impact_call() {
+    let key = (
+        "chr1".to_owned(),
+        45_331_500,
+        "C".to_owned(),
+        "T".to_owned(),
+    );
+    let call = HighRecord {
+        genotype: "0/1".into(),
+        ps: None,
+        genes: IndexMap::from([("MUTYH".to_owned(), "stop_gained".to_owned())]),
+        last_exon: Vec::new(),
+        transcript_id: IndexMap::new(),
+        transcript: IndexMap::from([("MUTYH".to_owned(), "MANE")]),
+        frequency: "rare",
+        weak: false,
+        why: Vec::new(),
+        gq: Some(60),
+        dp: Some(30),
+        ad: Some("15,15".into()),
+    };
+    let checked = DeletionInputs {
+        annotsv: Ok(Some(Vec::new())),
+        ..no_deletions()
+    };
+    for (genes, site, partner) in [
+        ("MUTYH", (45_331_300, "C", "T"), true),
+        ("MUTYH:4595|TOE1", (45_340_280, "G", "GT"), false),
+    ] {
+        let h: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![hit(site, genes, "0/1", None, ";CLNDN=not_provided")],
+        ));
+        let c: Result<ClinicalVcf, String> = Ok(ClinicalVcf {
+            records: 1,
+            high: Ok(IndexMap::from([(key.clone(), call.clone())])),
+            held: Default::default(),
+            splice: Default::default(),
+        });
+        let v = acmg_sf(&Inputs {
+            assets: ASSETS,
+            hits: Some(&h),
+            clinical: Some(&c),
+            deletions: &checked,
+        })
+        .unwrap();
+        assert_eq!(rows(&v, "high_impact").len(), usize::from(partner), "{v:?}");
+        let apart = rows(&v, "not_reported")
+            .into_iter()
+            .any(|m| s(m, "reason").contains("no other candidate allele"));
+        assert_eq!(apart, !partner, "{v:?}");
+    }
+}

@@ -239,19 +239,20 @@ PGS_MD5=${E2E_PGS_MD5-"PGS002257 bb1b2b11a499c5930e8c835647e48296
 PGS000065 90ac7aabbbde9bdaa681dbdb66c0ebd8
 PGS000064 43b39c4450f423f0772bbd8779dd640f
 PGS000066 b34f31b8b3a7dbbbb58882a70e14649d"}
-# CATALOGS: the builders of the committed tables four cases rebuild and
+# CATALOGS: the builders of the committed tables five cases rebuild and
 # compare, as "FOLDER COMMAND...": each lists its pinned downloads with
 # --list ("NAME URL SHA256"), and entry catalogs holds them in FOLDER under
 # NAME, where the builder's cache reads them (callability-1-catalog,
 # cn-intervals-1-catalog, followups-ci-3-sv-rule-regions,
-# i411-sf-mechanism-1-acmg-lof). build-acmg-lof.sh's two come from the
+# gene-overlap-1-catalog, i411-sf-mechanism-1-acmg-lof). build-acmg-lof.sh's two come from the
 # Internet Archive (web.archive.org). GENCODE's GTFs come from
 # EBI's FTP server, which refused every connection on 2026-11-06 (run
 # 42259432681).
 CATALOGS="callability bash ${REPO}/scripts/ci/build-callability.sh
 cn-intervals bash ${REPO}/scripts/ci/build-cn-intervals.sh
 sv-rule-regions bash ${REPO}/scripts/ci/build-sv-rule-regions.sh
-acmg-lof bash ${REPO}/scripts/ci/build-acmg-lof.sh"
+acmg-lof bash ${REPO}/scripts/ci/build-acmg-lof.sh
+gene-overlap bash ${REPO}/scripts/ci/build-gene-overlap.sh"
 # catalog_files: "FOLDER NAME URL SHA256" of every download of CATALOGS.
 catalog_files() {
   local dir interp builder out
@@ -527,7 +528,7 @@ data_fill() {
 #     finds them and downloads nothing.
 #   prs-scores-and-run-options-1: the four real PGS Catalog score files
 #     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
-#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof,
+#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, gene-overlap-1-catalog, i411-sf-mechanism-1-acmg-lof,
 #     i411-callability-exons-2-catalog: the pinned downloads of their builders (CATALOGS above); each case
 #     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>. A case that reads an entry
 #     needs its row here: the entry goes after the last case with a row, and a case without one
@@ -542,7 +543,7 @@ data_name() {
     archaic-ancestry-1.sh) echo "archaic ${GENOME_DIR}/downloads/archaic-$(. "${REPO}/versions.env" && echo "$ARCHAIC_DATA_VERSION")" ;;
     bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
     prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
-    callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
+    callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|gene-overlap-1-catalog.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
     i411-callability-exons-2-catalog.sh) echo "catalogs - - callability" ;;
   esac
 }

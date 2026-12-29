@@ -1414,6 +1414,9 @@ pub fn multiple_hit_genes<'a>(
         for gene in super::genes::symbols(names) {
             let eligible = !excluded
                 && field(row, "carrier_condition_mismatch") != Some(&Value::Bool(true))
+                && field(row, "carrier_gene_elsewhere") != Some(&Value::Bool(true))
+                && field(row, "gene_elsewhere") != Some(&Value::Bool(true))
+                && !crate::gene_place::held_for(row, gene)
                 && eligible_for_panel(gene, hit_text(row, "clinvar_condition"), &key);
             *alleles
                 .entry(gene)

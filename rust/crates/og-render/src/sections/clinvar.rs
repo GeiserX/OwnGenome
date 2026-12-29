@@ -341,6 +341,24 @@ pub fn conflicting_count(c: &D<'_>) -> Result<String, Malformed> {
     }
 }
 
+/// Which of the named genes the variant does not change, and why.
+fn gene_note(h: &D<'_>) -> Result<String, Malformed> {
+    match h.opt("gene_note")? {
+        Some(note) => note.text(),
+        None => Ok(String::new()),
+    }
+}
+
+/// The gene column: every gene ClinVar names, then [`gene_note`].
+fn gene_cell(h: &D<'_>) -> Result<Cell, Malformed> {
+    let (gene, note) = (h.at("gene")?.string()?.to_owned(), gene_note(h)?);
+    Ok(Cell::Text(if note.is_empty() {
+        gene
+    } else {
+        format!("{gene} ({note})")
+    }))
+}
+
 /// `1 star`, `2 stars`.
 fn stars_text(h: &D<'_>) -> Result<String, Malformed> {
     let n = h.s_or("stars", "0")?;
@@ -584,6 +602,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if !call.is_empty() {
                 w.push(format!("               call: {call}"));
             }
+            let genes = gene_note(h)?;
+            if !genes.is_empty() {
+                w.push(format!("               gene: {genes}"));
+            }
             if h.has("cdna") {
                 w.push(format!("               reads: {}", cdna::cdna_text(h)?));
             }
@@ -790,7 +812,7 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             st("ref")?,
             st("alt")?,
             st("genotype")?,
-            st("gene")?,
+            gene_cell(h)?,
             Cell::Text(format!(
                 "{}{}",
                 h.at("significance")?.string()?,

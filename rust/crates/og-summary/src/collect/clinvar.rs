@@ -582,6 +582,12 @@ impl Hit {
         for (key, value) in super::acmg::origin_fields(&self.gene, self.ad.as_deref()) {
             put(&mut m, key, value);
         }
+        // A named gene that the position rules out, and why.
+        if let Some((genes, note)) = self.elsewhere() {
+            let genes = genes.into_iter().map(|g| Value::Str(g.to_owned()));
+            put(&mut m, "genes_elsewhere", Value::Array(genes.collect()));
+            put(&mut m, "gene_note", Value::Str(note));
+        }
         put(
             &mut m,
             "significance",

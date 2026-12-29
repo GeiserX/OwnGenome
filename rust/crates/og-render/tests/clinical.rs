@@ -1868,3 +1868,157 @@ fn an_exome_clinvar_screen_without_its_sample_vcf_shows_the_capture_scope_in_bot
     assert!(!text.contains(mark), "{text}");
     assert!(!html.contains(mark), "{html}");
 }
+
+/// The rows of an FBXO11 variant that ClinVar also lists under MSH6, on the
+/// card and the carrier list of the reports: shown, not counted for MSH6,
+/// with ClinVar's class and the gene the variant is in.
+#[test]
+fn a_variant_of_an_overlapping_gene_is_shown_with_the_reason() {
+    use og_summary::collect::acmg::{Inputs, acmg_sf};
+    use og_summary::collect::carrier::Carrier;
+    use og_summary::collect::clinvar::{Floor, HitRecords};
+    use og_summary::collect::two_hits::DeletionInputs;
+    const HELD: &str = "ClinVar calls this variant pathogenic, but it lies in a coding exon or splice site of FBXO11 and in none of MSH6, so it is not counted for MSH6";
+    let record = |pos: &str, genes: &str| {
+        let info = format!(
+            "GENEINFO={genes};CLNSIG=Pathogenic;\
+             CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided"
+        );
+        let chrom = if genes.contains("NDE1") {
+            "chr16"
+        } else {
+            "chr2"
+        };
+        [
+            chrom,
+            pos,
+            ".",
+            "C",
+            "A",
+            ".",
+            "PASS",
+            &info,
+            "GT:GQ:DP:AD",
+            "0/1:60:35:17,18",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    };
+    let hits: Result<HitRecords, String> = Ok((
+        Floor::default(),
+        vec![
+            record("47808144", "MSH6:2956|FBXO11:80204"),
+            record("15724200", "MYH11:4629|NDE1:54820"),
+        ],
+    ));
+    let deletions = DeletionInputs {
+        annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
+        step35: Ok(None),
+    };
+    let assets = format!("{REPO}/assets");
+    let c = Carrier::read(&assets, &hits, &deletions).unwrap().to_json();
+    let lines = carrier::lines(&D::new(&c, "carrier"), &[]).unwrap();
+    let row = |gene: &str| {
+        lines
+            .iter()
+            .find(|l| l.starts_with(&format!("{gene} (")))
+            .unwrap_or_else(|| panic!("{gene}: {lines:?}"))
+    };
+    assert!(row("MSH6").contains(HELD), "{}", row("MSH6"));
+    assert!(row("MSH6").contains(carrier::GENE_ELSEWHERE));
+    assert!(!row("MSH6").contains("could not be matched"));
+    assert!(!row("FBXO11").contains("splice site"), "{}", row("FBXO11"));
+
+    let sf = acmg_sf(&Inputs {
+        assets: &assets,
+        hits: Some(&hits),
+        clinical: None,
+        deletions: &deletions,
+    })
+    .unwrap();
+    let disp = D::new(&sf, "acmg_sf");
+    assert_eq!(
+        og_render::sections::acmg_sf::apart_lines(&disp).unwrap(),
+        [format!(
+            "MSH6 chr2:47808144 C>A het (ClinVar): not reported, {HELD}"
+        )]
+    );
+    // A base of both genes counts, and the row names the other gene.
+    let shared = "The variant also lies in a coding exon or splice site of NDE1, and ClinVar does not say which gene its classification is for";
+    let counted = og_render::sections::acmg_sf::rows(&disp, false).unwrap();
+    assert!(
+        counted
+            .iter()
+            .any(|r| r.0 == "MYH11" && r.3.contains(shared)),
+        "{counted:?}"
+    );
+}
+
+/// A variant of TOE1 that ClinVar also lists under MUTYH, a gene in which one
+/// changed copy can matter: TOE1's row is a carrier finding and says nothing
+/// of MUTYH, also in a summary whose rows are older than the rule.
+#[test]
+fn a_gene_the_variant_is_not_in_says_nothing_of_the_other_genes_row() {
+    use og_render::sections::carrier::one_copy_gene;
+    use og_summary::collect::carrier::Carrier;
+    use og_summary::collect::clinvar::{Floor, HitRecords};
+    use og_summary::collect::two_hits::DeletionInputs;
+    use pycompat::json::loads;
+    let hits: Result<HitRecords, String> = Ok((
+        Floor::default(),
+        vec![
+            [
+                "chr1",
+                "45340280",
+                ".",
+                "G",
+                "GT",
+                ".",
+                "PASS",
+                "GENEINFO=MUTYH:4595|TOE1:114034;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided",
+                "GT:GQ:DP:AD",
+                "0/1:60:35:17,18",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ],
+    ));
+    let deletions = DeletionInputs {
+        annotsv: Ok(None),
+        annotsv_unclassified: None,
+        annotsv_doubt: None,
+        step35: Ok(None),
+    };
+    let c = Carrier::read(&format!("{REPO}/assets"), &hits, &deletions)
+        .unwrap()
+        .to_json();
+    let lines = carrier::lines(&D::new(&c, "carrier"), &[]).unwrap();
+    let row = |gene: &str| {
+        lines
+            .iter()
+            .find(|l| l.starts_with(&format!("{gene} (")))
+            .unwrap_or_else(|| panic!("{gene}: {lines:?}"))
+    };
+    assert!(!row("TOE1").contains("MUTYH"), "{}", row("TOE1"));
+    assert!(!row("TOE1").contains("not a carrier"), "{}", row("TOE1"));
+    assert!(row("MUTYH").contains(carrier::GENE_ELSEWHERE));
+
+    let old = loads(
+        r#"{"gene":"TOE1","variant":"chr1:45340280 G>GT","genotype":"het","inheritance":"AR"}"#,
+    )
+    .unwrap();
+    for (more, other) in [
+        ("", Some("MUTYH")),
+        (r#","genes_elsewhere":["MUTYH"]"#, None),
+    ] {
+        let hit = loads(&format!(
+            r#"{{"gene":"MUTYH,TOE1","chrom":"chr1","pos":45340280,"ref":"G","alt":"GT"{more}}}"#
+        ))
+        .unwrap();
+        let hits = [hit];
+        assert_eq!(one_copy_gene(&old, &hits).map(|(g, _)| g), other);
+    }
+}

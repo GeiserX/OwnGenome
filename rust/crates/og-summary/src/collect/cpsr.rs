@@ -11,6 +11,7 @@ use super::clinvar::{
 use super::genes::{self, CarrierEligibility, OneCopy};
 use super::model::opt_s;
 use super::text::{self, cell, digits, stripped};
+use crate::gene_place::held_for;
 use indexmap::IndexMap;
 use og_bam::cdna::{cpsr_variant, norm_class};
 use pycompat::csv::DictRow;
@@ -177,7 +178,8 @@ fn hit_reasons(gene: &str, hit: &Value) -> Vec<String> {
 
 /// Another gene ClinVar gives the hit to in which one changed copy can matter,
 /// and how. ClinVar naming only the condition of a gene of the row settles
-/// that the change is known for that one, as the carrier list reads it.
+/// that the change is known for that one, as the carrier list reads it. A gene
+/// the variant does not lie in is not read.
 fn other_gene<'a>(row: &str, hit: &'a Value) -> Option<(&'a str, OneCopy)> {
     let own: Vec<&str> = genes::symbols(row).collect();
     let labels = || hit_text(hit, "clinvar_condition").split(" / ");
@@ -189,7 +191,7 @@ fn other_gene<'a>(row: &str, hit: &'a Value) -> Option<(&'a str, OneCopy)> {
         genes::condition(gene).is_some_and(|panel| names_only_own_condition(gene, panel, labels()))
     });
     genes::symbols(hit_text(hit, "gene"))
-        .filter(|gene| !own.contains(gene))
+        .filter(|gene| !own.contains(gene) && !held_for(hit, gene))
         .find_map(|gene| {
             genes::one_copy(gene)
                 .filter(|_| !only_own || names(gene))

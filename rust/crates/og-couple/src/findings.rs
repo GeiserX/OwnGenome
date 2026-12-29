@@ -3,16 +3,17 @@
 //! SMN1 copy number and CYP21A2 table.
 
 use crate::files::{each_line, info_get, int, is_digits, sample_vcf};
-use crate::list::{CarrierList, GeneIndex};
+use crate::list::{CarrierList, GeneIndex, Inheritance};
 use og_io::Utf8;
 use og_pedigree::{Die, Par};
 use og_steps::sv::{
     DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, contig_lengths, delly_par, depth_contradicts,
     sample_call_holds,
 };
-use og_summary::collect::carrier::gjb2_arg75trp;
-use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
+use og_summary::collect::carrier::{gjb2_arg75trp, matches_condition};
+use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values, names_dominant_condition};
 use og_summary::collect::group_c::in_repeat_allele;
+use og_summary::gene_place::Verdict;
 use pycompat::json::Value;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -470,7 +471,18 @@ pub fn clinvar(
         let cdna = if flagged { CDNA_FLAG } else { "" };
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
-            if h.call_evidence.is_some() {
+            // GENEINFO can name genes that only overlap the one the variant
+            // changes (FBXO11 variants also carry MSH6): as in the carrier
+            // list of the reports, no risk is drawn from it for this gene.
+            let dominant = gene.inheritance == Inheritance::Ar
+                && h.conditions
+                    .iter()
+                    .flatten()
+                    .any(|c| names_dominant_condition(&c.name));
+            let verdict = h.verdict(g, |c| {
+                !dominant && matches_condition(g, &gene.condition, &c.name)
+            });
+            if h.call_evidence.is_some() && !matches!(verdict, Verdict::Held(_)) {
                 held_genes.insert(gene.name.as_str());
             }
             // A ClinVar classification describes the sequence change. Short
@@ -489,8 +501,14 @@ pub fn clinvar(
                 continue;
             }
             if let Some(reason) = h.call_evidence {
-                out.aside
-                    .push(format!("{variant} {} in {g}: {reason}{cdna}", z.word()));
+                let place = match &verdict {
+                    Verdict::Held(note) => format!("{note}. "),
+                    Verdict::Counts(_) => String::new(),
+                };
+                out.aside.push(format!(
+                    "{variant} {} in {g}: {place}{reason}{cdna}",
+                    z.word()
+                ));
                 continue;
             }
             if let Some(sev) = gene.alleles.get(&h.key()) {
@@ -520,6 +538,14 @@ pub fn clinvar(
                 }
                 continue;
             }
+            let shared = match verdict {
+                Verdict::Counts(note) => note,
+                Verdict::Held(note) => {
+                    out.aside
+                        .push(format!("{variant} {} in {g}: {note}{cdna}", z.word()));
+                    continue;
+                }
+            };
             let ident = match r[2] {
                 "." | "" => String::new(),
                 id => format!(", ClinVar {id}"),
@@ -554,6 +580,10 @@ pub fn clinvar(
             if g == "CYP21A2" && cyp21a2_v281l(&h) {
                 text.push_str("; ");
                 text.push_str(V281L_NOTE);
+            }
+            if let Some(note) = shared {
+                text.push_str("; ");
+                text.push_str(&note);
             }
             let mut f = Finding::new(g, text, z.copies());
             f.low = h.low_confidence || flagged;

@@ -728,6 +728,9 @@ pub(crate) struct Finding {
     /// one of them that no other source read folds into it.
     absorbs: Vec<VariantKey>,
     merge_only: bool,
+    /// The variant lies in another gene than this row's: the row says so
+    /// and never stands before the row of the gene it is in.
+    elsewhere: bool,
     carrier_context: Option<String>,
     /// ClinVar names a dominant condition for this allele.
     dominant_condition: bool,
@@ -801,6 +804,7 @@ impl Finding {
             key: None,
             absorbs: Vec::new(),
             merge_only: false,
+            elsewhere: false,
             carrier_context: None,
             dominant_condition: false,
             close_with_act: false,
@@ -885,6 +889,11 @@ impl Finding {
 
     fn merge_only(mut self, merge_only: bool) -> Self {
         self.merge_only = merge_only;
+        self
+    }
+
+    fn elsewhere(mut self, elsewhere: &Value) -> Self {
+        self.elsewhere = truthy(elsewhere);
         self
     }
 
@@ -1281,6 +1290,20 @@ fn merge_secondary(winner: &mut Finding, mut other: Finding) {
         }
     }
     match other.card {
+        // The list's disease of a gene the variant is not in says nothing of
+        // this finding; the reason it does not count does.
+        "carrier-list" if other.elsewhere => {
+            for item in &other.evidence {
+                if let Some(("Gene", v)) = evidence_label_value(item)
+                    && !winner
+                        .evidence
+                        .iter()
+                        .any(|e| evidence_label_value(e).is_some_and(|(_, said)| said == v))
+                {
+                    push_evidence_unique(&mut winner.evidence, "Gene", v);
+                }
+            }
+        }
         "carrier-list" => {
             if let Some(ctx) = &other.carrier_context {
                 push_evidence_unique(&mut winner.evidence, "Carrier list", ctx);
@@ -1472,8 +1495,9 @@ fn merged_af(members: &[Finding], shown: &Finding) -> Value {
 /// One finding for the sources that read one variant or event, under the id
 /// of that variant or event. The carrier list can set the level for a
 /// ClinVar row only when it reads the same allele in every gene the row
-/// names. A row that may only merge (a dominant gene's single carrier row)
-/// never sets the level, and alone it shows nothing.
+/// names, or the variant is not in the gene. A row that may only merge (a
+/// dominant gene's single carrier row) never sets the level, and alone it
+/// shows nothing. A row of a gene the variant is not in folds into the others.
 ///
 /// One rule picks the source that presents it: the highest level among the
 /// sources whose card the page shows now (by the run's step states), then
@@ -1508,7 +1532,7 @@ fn resolve_group(
     // carrier list's recessive reading, so ClinVar keeps its level then.
     let carrier_genes: HashSet<_> = members
         .iter()
-        .filter(|f| f.card == "carrier-list" && !f.merge_only)
+        .filter(|f| f.elsewhere || (f.card == "carrier-list" && !f.merge_only))
         .map(|f| str_val(&f.gene))
         .filter(|gene| !gene.is_empty())
         .collect();
@@ -1522,9 +1546,12 @@ fn resolve_group(
                     .all(|gene| carrier_genes.contains(gene.trim())))
     };
     let shows = |f: &Finding| steps.is_none_or(|st| card_shows(summary, f.card, st));
-    let eligible: Vec<usize> = (0..members.len())
+    let mut eligible: Vec<usize> = (0..members.len())
         .filter(|&i| sets_level(&members[i]))
         .collect();
+    if eligible.iter().any(|&i| !members[i].elsewhere) {
+        eligible.retain(|&i| !members[i].elsewhere);
+    }
     if eligible.is_empty() {
         // Only rows that may merge, held back on purpose: their card is
         // read, so it adds no "the report flags this section" finding.

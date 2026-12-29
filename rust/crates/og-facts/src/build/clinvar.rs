@@ -546,11 +546,23 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         }
         let is_sf = |g: &str| !hide && sf.contains_key(&(at.as_str(), g));
         let is_primary = |g: &str| primary.contains(&(at.as_str(), g));
+        // GENEINFO names every gene the variant falls in. One the summary
+        // says it does not change takes the hit only where step 23 reports it
+        // or the carrier list counts it.
+        let attributed = |g: &str| {
+            !og_summary::gene_place::held_for(h, g)
+                || is_sf(g)
+                || is_primary(g)
+                || carrier_by_gene
+                    .get(g)
+                    .and_then(|rows| rows.get(at.as_str()))
+                    .is_some_and(|row| get(row, &["carrier_gene_elsewhere"]).is_none())
+        };
         let gene = genes
             .iter()
             .find(|g| is_sf(g) || is_primary(g))
             .or_else(|| {
-                genes.iter().find(|g| {
+                genes.iter().filter(|g| attributed(g)).find(|g| {
                     ctx.panels.carrier_gene(g).is_some_and(|c| {
                         matches!(
                             carrier_condition(c, named_condition),
@@ -559,7 +571,12 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                     })
                 })
             })
-            .or_else(|| genes.iter().find(|g| ctx.panels.carrier_gene(g).is_some()))
+            .or_else(|| {
+                genes
+                    .iter()
+                    .find(|g| attributed(g) && ctx.panels.carrier_gene(g).is_some())
+            })
+            .or_else(|| genes.iter().find(|g| attributed(g)))
             .or(genes.first())
             .copied()
             .unwrap_or_default()
@@ -582,6 +599,12 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 "carrier status requires CYP21A2 copy assignment: Q318X often sits on a chromosome with a duplicated, working CYP21A2 copy, and short reads cannot place it on one copy",
             );
             continue;
+        }
+        // The other genes keep it as a call left out, with the reason.
+        for g in genes.iter().filter(|g| !attributed(g) && gene_ok(g)) {
+            ctx.sv.add_sequence_call(g, false);
+            let why = text(h, &["gene_note"]).unwrap_or("the variant lies in another gene");
+            ctx.leave_out(g, &format!("{sig} {g} {at}"), why);
         }
         if condition_mismatch(h) || mismatches.contains(&(at.as_str(), gene.as_str())) {
             ctx.sv.add_sequence_call(&gene, false);
@@ -614,9 +637,11 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         let carrier_row = carrier_by_gene
             .get_key_value(gene.as_str())
             .and_then(|(&gene, rows)| Some((gene, *rows.get(at.as_str())?)));
-        let carrier_mismatch = carrier_row
-            .and_then(|(_, row)| get(row, &["carrier_condition_mismatch"]))
-            == Some(&Value::Bool(true));
+        let carrier_mismatch = carrier_row.is_some_and(|(_, row)| {
+            ["carrier_condition_mismatch", "carrier_gene_elsewhere"]
+                .iter()
+                .any(|k| get(row, &[k]) == Some(&Value::Bool(true)))
+        });
         let key = format!("{chrom}:{pos}:{r}:{a}");
         let clinvar_id = variation.get(&key).map(i128::to_string).unwrap_or_default();
         let rsids: Vec<&str> = list(h, &["rsids"])
@@ -695,11 +720,15 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
             None
         };
         let other_one_copy = if ar_het || x_het {
-            genes.iter().copied().filter(|g| *g != gene).find_map(|g| {
-                one_copy(g)
-                    .filter(|_| !only_own_condition || names_other(g))
-                    .map(|why| (g, why))
-            })
+            genes
+                .iter()
+                .copied()
+                .filter(|g| *g != gene && attributed(g))
+                .find_map(|g| {
+                    one_copy(g)
+                        .filter(|_| !only_own_condition || names_other(g))
+                        .map(|why| (g, why))
+                })
         } else {
             None
         };
@@ -931,7 +960,9 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
                 || (unverified_dosage
                     && recessive_panel
                     && !is_primary(&gene)
-                    && genes.iter().all(|g| one_copy(g).is_none())));
+                    && genes
+                        .iter()
+                        .all(|g| !attributed(g) || one_copy(g).is_none())));
         let mutyh_row = gene == "MUTYH"
             && ar_het
             && !counted_sf

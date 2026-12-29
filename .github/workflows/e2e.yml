@@ -1066,10 +1066,11 @@ jobs:
       # of two IPD-IMGT/HLA releases and GENCODE's genes and exons
       # (bash-step-08-hla, which then runs with the network blocked), and the
       # four real PGS Catalog score files of prs-scores-and-run-options-1.
-      # A third keyed the same way: the pinned downloads of the four table
+      # A third keyed the same way: the pinned downloads of the five table
       # builders (GENCODE's GTF from EBI and two Internet Archive copies among
       # them) that callability-1-catalog, cn-intervals-1-catalog,
-      # followups-ci-3-sv-rule-regions and i411-sf-mechanism-1-acmg-lof
+      # followups-ci-3-sv-rule-regions, gene-overlap-1-catalog and
+      # i411-sf-mechanism-1-acmg-lof
       # rebuild their tables from.
       - name: Data cache keys
         id: data-keys

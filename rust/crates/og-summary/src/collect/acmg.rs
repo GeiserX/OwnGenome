@@ -44,6 +44,7 @@ use super::model::{obj, opt_s};
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{DeletionInputs, locus_records};
+use crate::gene_place::Verdict;
 use indexmap::IndexMap;
 use og_vcf::{Balance, Gt};
 use pycompat::json::Value;
@@ -1286,7 +1287,7 @@ const UMBRELLA_TAILS: [&str; 5] = [
 /// RYR1 hit. Like a panel term it says nothing for or against the ACMG
 /// disease. Another gene's such name ("FBXO11-related disorders" on an
 /// MSH6 hit) is not this.
-fn umbrella(gene: &str, name: &str) -> bool {
+pub(crate) fn umbrella(gene: &str, name: &str) -> bool {
     let (g, n) = (words(gene), words(name));
     !g.is_empty()
         && n.strip_prefix(g.as_str())
@@ -1503,7 +1504,7 @@ fn matches_phrase<'a>(name: &str, phrases: impl Iterator<Item = &'a str>) -> boo
 impl Phenotype {
     /// Reads one row's two cells; `None` when the row has no keys (an
     /// `acmg_sf.tsv` without the columns, or a `.` cell).
-    fn of(name: Option<&str>, keys: Option<&str>) -> Option<Phenotype> {
+    pub(crate) fn of(name: Option<&str>, keys: Option<&str>) -> Option<Phenotype> {
         let mut p = Phenotype {
             name: name
                 .filter(|n| !matches!(*n, "" | "."))
@@ -1733,6 +1734,23 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 let review = phenotype
                     .filter(|_| AGGREGATE_REVIEW.contains(&g))
                     .and_then(|p| p.aggregate_review(g, conditions));
+                // GENEINFO can name genes that only overlap the one the variant
+                // changes (FBXO11 variants also carry MSH6). That reason comes
+                // before the condition's: the hit is not this gene's.
+                let mut elsewhere = false;
+                let review = match row.verdict(g, |c| phenotype.is_some_and(|p| p.matches(c))) {
+                    Verdict::Held(note) => {
+                        elsewhere = true;
+                        f.insert("gene_elsewhere".into(), Value::Bool(true));
+                        Some(note)
+                    }
+                    Verdict::Counts(note) => {
+                        if let Some(note) = note {
+                            f.insert("gene_note".into(), Value::Str(note));
+                        }
+                        review
+                    }
+                };
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }
@@ -1756,6 +1774,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         if conditions.iter().any(|c| p.matches(c)) {
                             disease.name_also(g, &p.name);
                         }
+                        // The rules below that clear a mismatch are for
+                        // variants of this gene.
+                        disease.mismatch &= !elsewhere;
                         disease
                     }),
                     recessive_condition: phenotype
@@ -2081,10 +2102,12 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         }
     }
     // Each gene's candidate alleles with an alternate copy called, so a
-    // lone predicted loss-of-function call can be told from one of two.
+    // lone predicted loss-of-function call can be told from one of two. A
+    // variant that lies in another gene is no second one of this gene.
     let mut alleles = HashMap::<String, Vec<Key>>::new();
     for x in clinvar.iter().chain(&high) {
         if phase::has_alt(&x.gt)
+            && !x.fields.contains_key("gene_elsewhere")
             && let Some(k) = &x.key
         {
             alleles.entry(x.gene.clone()).or_default().push(k.clone());

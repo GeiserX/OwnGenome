@@ -17,6 +17,8 @@
 //! - `og dev build acmg-lof` ([`acmg_lof`]): the `clingen_hi`, `lof` and
 //!   TTN `limit` cells of `assets/acmg_sf.tsv`
 //!   (`scripts/ci/build-acmg-lof.sh`).
+//! - `og dev build gene-overlap` ([`gene_overlap`]):
+//!   `assets/gene_overlap_exons.tsv` (`scripts/ci/build-gene-overlap.sh`).
 //!
 //! Exit 0 when the file was written (or `--check` found it right); 1 when
 //! `--check` found it different, or when the callability or SV rule
@@ -30,6 +32,7 @@
 pub mod acmg_lof;
 pub mod callability;
 pub mod cn_intervals;
+pub mod gene_overlap;
 mod gtf;
 pub mod roh_af;
 pub mod sv_rules;
@@ -39,7 +42,7 @@ use std::fmt;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: og dev build cn-intervals --clingen BED --segdups BED --gaps BED --satellites BED --parascopy TXT (--catalog FILE [--check] | --stdout)\n       og dev build callability --work DIR --repo DIR --out FILE\n       og dev build sv-rule-regions --work DIR --out FILE\n       og dev build roh-af (rows --vcf FILE [--out FILE] [--threads N] | panel --rows FILE... --out FILE [--check])\n       og dev build acmg-lof --clingen FILE --overrides FILE --ttn-exons FILE --table FILE [--check]\n";
+const USAGE: &str = "usage: og dev build cn-intervals --clingen BED --segdups BED --gaps BED --satellites BED --parascopy TXT (--catalog FILE [--check] | --stdout)\n       og dev build callability --work DIR --repo DIR --out FILE\n       og dev build sv-rule-regions --work DIR --out FILE\n       og dev build roh-af (rows --vcf FILE [--out FILE] [--threads N] | panel --rows FILE... --out FILE [--check])\n       og dev build acmg-lof --clingen FILE --overrides FILE --ttn-exons FILE --table FILE [--check]\n       og dev build gene-overlap --mane FILE --gencode FILE --refseq FILE --repo DIR --out FILE [--check]\n";
 
 /// GRCh38's primary chromosomes in their sort order: chr1-22, X, Y.
 pub(crate) const CHROMS: [&str; 24] = [
@@ -204,6 +207,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         Some("cn-intervals") => cn_intervals::cli(&args[1..], out, err),
         Some("callability") => callability::cli(&args[1..], err),
         Some("sv-rule-regions") => sv_rules::cli(&args[1..], err),
+        Some("gene-overlap") => gene_overlap::cli(&args[1..], err),
         Some("roh-af") => Ok(roh_af::cli(&args[1..], out, err)),
         Some("acmg-lof") => Ok(acmg_lof::cli(&args[1..], out, err)),
         Some("-h" | "--help") => {
