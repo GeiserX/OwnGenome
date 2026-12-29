@@ -13,7 +13,8 @@ fn vcf(samples: &str, records: &str) -> String {
 
 /// An ExpansionHunter record of a call that settles a normal size.
 fn normal_repeat(locus: &str) -> String {
-    format!("chr9\t1\t.\tG\t<STR>\t.\tPASS\tVARID={locus}\tREPCN:REPCI\t9/9:9-9/9-9\n")
+    let call = "0/0:9/9:9-9/9-9";
+    format!("chr9\t1\t.\tG\t<STR>\t.\tPASS\tVARID={locus}\tGT:REPCN:REPCI\t{call}\n")
 }
 
 fn run(t: &Dir, a: &str, b: &str, opts: &[&str]) -> (u8, String) {
@@ -1065,7 +1066,8 @@ fn an_unspanned_fmr1_allele_on_a_plain_catalog_is_unresolved() {
                 !why.contains("usually stays in the premutation range"),
                 "{why}"
             );
-            assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+            // The whole interval is at 55 or more: expanded, its full size open.
+            assert!(report.contains("1 expanded, 1 unresolved"), "{report}");
         } else {
             assert!(
                 risk.contains("A: expanded allele transmission, conditional"),
@@ -1137,10 +1139,19 @@ fn an_unspanned_fmr1_allele_on_an_unknown_catalog_is_unresolved() {
         ("A_eh.vcf", Some(RARE), false),
         ("A_eh.vcf", None, false),
     ] {
-        for (call, spanned) in [
-            ("30/40:29-31/35-45:SPANNING/FLANKING", false),
-            ("30/150:29-31/140-160:SPANNING/INREPEAT", false),
-            ("30/40:29-31/40-40:SPANNING/SPANNING", true),
+        for (call, spanned, counts) in [
+            (
+                "30/40:29-31/35-45:SPANNING/FLANKING",
+                false,
+                "0 expanded, 1 unresolved",
+            ),
+            // The whole interval is at 55 or more: expanded, its full size open.
+            (
+                "30/150:29-31/140-160:SPANNING/INREPEAT",
+                false,
+                "1 expanded, 1 unresolved",
+            ),
+            ("30/40:29-31/40-40:SPANNING/SPANNING", true, "0 expanded"),
         ] {
             let t = Dir::new("gate-fmr1-unknown-catalog");
             if let Some(c) = catalog {
@@ -1157,10 +1168,7 @@ fn an_unspanned_fmr1_allele_on_an_unknown_catalog_is_unresolved() {
             let held = unknown && !spanned;
             assert_eq!(report.contains(NOTE), held, "{at}: {report}");
             if held {
-                assert!(
-                    report.contains("0 expanded, 1 unresolved"),
-                    "{at}: {report}"
-                );
+                assert!(report.contains(counts), "{at}: {report}");
                 let rows = by_gene(&t.path("out/couple_A_B.tsv"));
                 let risk = cell(&rows, "FMR1", "offspring_risk");
                 assert!(risk.contains("A: transmission unresolved"), "{at}: {risk}");
@@ -1258,40 +1266,94 @@ fn an_fmr1_call_that_failed_its_filter_is_unresolved() {
 }
 
 /// An FXN call without a size, or one that did not pass its filter, is shown
-/// as unresolved. A call that settles the size reads as before.
+/// as unresolved. A call that settles both sizes reads as before, and one
+/// allele that is surely expanded still counts beside an unread copy.
 #[test]
 fn an_fxn_call_that_settles_nothing_is_unresolved() {
-    const OPEN: &str = "unresolved: an expansion cannot be excluded";
+    const SIZED: &str = "GT:REPCN:REPCI";
     let (a, b) = (vcf("A", ""), vcf("B", ""));
     let one = "0 expanded, 1 unresolved";
-    let expanded = "one allele expanded (66 or more) (ExpansionHunter estimate)";
-    // An empty call is a record without a repeat field.
-    for (filter, call, want, finding) in [
-        ("PASS", "./.", one, OPEN),
-        ("PASS", ".", one, OPEN),
-        ("PASS", "", one, OPEN),
-        ("PASS", "30/.", one, OPEN),
-        ("PASS", "120/.", one, OPEN),
-        ("LowDepth", "9/12", one, "FILTER LowDepth"),
-        ("LowDepth", "9/120", one, "FILTER LowDepth"),
-        ("PASS", "9/12", "0 expanded", ""),
-        (".", "9/12", "0 expanded", ""),
-        ("PASS", "9/120", "1 expanded", expanded),
+    let expanded = "120 GAA (100–140, expanded range)";
+    for (filter, columns, call, want, finding) in [
+        (
+            "PASS",
+            SIZED,
+            "1/1:./.:./.",
+            one,
+            "unresolved repeat estimate / unresolved repeat estimate",
+        ),
+        (
+            "PASS",
+            SIZED,
+            "1:.:.",
+            one,
+            "unresolved repeat estimate / second copy not reported",
+        ),
+        // A record without a repeat field, and sizes without a genotype.
+        ("PASS", "GT", "./.", one, "genotype not called"),
+        (
+            "PASS",
+            SIZED,
+            "./.:9/12:9-9/12-12",
+            one,
+            "genotype not called",
+        ),
+        (
+            "PASS",
+            SIZED,
+            "1/1:30/.:29-31/.",
+            one,
+            "30 GAA (29–31, under the expanded range) / unresolved repeat estimate",
+        ),
+        // Without an interval the size supports nothing.
+        (
+            "PASS",
+            "GT:REPCN",
+            "1/1:120/.",
+            one,
+            "120 GAA (expanded range, no usable interval) / unresolved repeat estimate",
+        ),
+        (
+            "PASS",
+            SIZED,
+            "1/1:120/.:100-140/.",
+            "1 expanded, 1 unresolved",
+            expanded,
+        ),
+        (
+            "LowDepth",
+            SIZED,
+            "1/1:9/12:9-9/12-12",
+            one,
+            "FILTER LowDepth",
+        ),
+        (
+            "LowDepth",
+            SIZED,
+            "1/1:9/120:9-9/100-140",
+            one,
+            "FILTER LowDepth",
+        ),
+        ("PASS", SIZED, "1/1:9/12:9-9/12-12", "0 expanded", ""),
+        (".", SIZED, "1/1:9/12:9-9/12-12", "0 expanded", ""),
+        (
+            "PASS",
+            SIZED,
+            "0/1:9/120:9-9/100-140",
+            "1 expanded",
+            expanded,
+        ),
     ] {
         let t = Dir::new("gate-fxn-open");
-        let columns = if call.is_empty() {
-            "GT\t./.".to_owned()
-        } else {
-            format!("REPCN\t{call}")
-        };
-        let record = format!("chr9\t69037286\t.\tG\t<STR>\t.\t{filter}\tVARID=FXN\t{columns}\n");
+        let record =
+            format!("chr9\t69037286\t.\tG\t<STR>\t.\t{filter}\tVARID=FXN\t{columns}\t{call}\n");
         let am = format!(
             "A={}",
             t.put("A_eh.vcf", &vcf("A", &(record + &normal_repeat("FMR1"))))
         );
         let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
         assert_eq!(rc, 0, "{log}");
-        let at = format!("{filter} {call}");
+        let at = format!("{filter} {columns} {call}");
         let rows = by_gene(&t.path("out/couple_A_B.tsv"));
         assert_eq!(
             rows.contains_key("FXN"),
@@ -1301,10 +1363,21 @@ fn an_fxn_call_that_settles_nothing_is_unresolved() {
         if !finding.is_empty() {
             let found = cell(&rows, "FXN", "findings_a");
             assert!(found.contains(finding), "{at}: {found}");
+            // Only a supported expansion counts as a finding of the partner.
             assert_eq!(
-                found.contains(OPEN),
-                want.contains("unresolved"),
-                "{at}: {found}"
+                cell(&rows, "FXN", "result"),
+                if want == one {
+                    "unresolved"
+                } else {
+                    "one_partner"
+                },
+                "{at}: {rows:?}"
+            );
+            // No risk is modelled from a repeat estimate, settled or open.
+            let risk = cell(&rows, "FXN", "offspring_risk");
+            assert!(
+                risk.starts_with("condition-specific review"),
+                "{at}: {risk}"
             );
         }
         let report = read(&t.path("out/couple_A_B.md"));
@@ -1318,20 +1391,31 @@ fn an_fxn_call_that_settles_nothing_is_unresolved() {
 }
 
 /// An FXN allele estimated below 66 GAA whose interval reaches 66 is shown as
-/// unresolved. An interval that ends below 66 changes nothing.
+/// unresolved, and an expanded allele beside it still counts. An interval
+/// that ends below 66 changes nothing.
 #[test]
 fn an_fxn_interval_that_reaches_the_expanded_range_is_unresolved() {
     let (a, b) = (vcf("A", ""), vcf("B", ""));
-    for (sizes, intervals, want) in [
-        ("9/60", "9-9/50-66", "0 expanded, 1 unresolved"),
-        ("9/60", "9-9/50-65", "0 expanded"),
-        ("40/120", "35-70/100-140", "0 expanded, 1 unresolved"),
-        ("9/120", "9-9/100-140", "1 expanded"),
+    for (sizes, intervals, want, open) in [
+        (
+            "9/60",
+            "9-9/50-66",
+            "0 expanded, 1 unresolved",
+            "60 GAA (50–66, interval crosses 66)",
+        ),
+        ("9/60", "9-9/50-65", "0 expanded", ""),
+        (
+            "40/120",
+            "35-70/100-140",
+            "1 expanded, 1 unresolved",
+            "40 GAA (35–70, interval crosses 66)",
+        ),
+        ("9/120", "9-9/100-140", "1 expanded", ""),
     ] {
         let t = Dir::new("gate-fxn-interval");
-        let record = format!(
-            "chr9\t69037286\t.\tG\t<STR>\t.\tPASS\tVARID=FXN\tREPCN:REPCI\t{sizes}:{intervals}\n"
-        );
+        let call = format!("1/1:{sizes}:{intervals}");
+        let record =
+            format!("chr9\t69037286\t.\tG\t<STR>\t.\tPASS\tVARID=FXN\tGT:REPCN:REPCI\t{call}\n");
         let am = format!(
             "A={}",
             t.put("A_eh.vcf", &vcf("A", &(record + &normal_repeat("FMR1"))))
@@ -1341,10 +1425,19 @@ fn an_fxn_interval_that_reaches_the_expanded_range_is_unresolved() {
         let at = format!("{sizes} {intervals}");
         let rows = by_gene(&t.path("out/couple_A_B.tsv"));
         assert_eq!(rows.contains_key("FXN"), want != "0 expanded", "{at}");
-        if want.contains("unresolved") {
+        if rows.contains_key("FXN") {
             let found = cell(&rows, "FXN", "findings_a");
-            let why = format!("an interval that reaches 66 or more ({intervals}), unresolved");
-            assert!(found.contains(&why), "{at}: {found}");
+            assert_eq!(
+                found.contains("interval crosses 66"),
+                !open.is_empty(),
+                "{at}: {found}"
+            );
+            assert!(found.contains(open), "{at}: {found}");
+            let risk = cell(&rows, "FXN", "offspring_risk");
+            assert!(
+                risk.starts_with("condition-specific review"),
+                "{at}: {risk}"
+            );
         }
         let report = read(&t.path("out/couple_A_B.md"));
         assert!(

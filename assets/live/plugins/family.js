@@ -87,7 +87,8 @@
       } else {
         // A count of zero is not an all-clear: the screen sees only what it lists as assessed.
         p.textContent = c.a + ' and ' + c.b + ': ' + c.shared + ' gene(s) where both carry a finding, ' + c.x_linked +
-          ' X-linked. Read the report for what the screen does not see. ';
+          ' X-linked' + (c.unresolved ? ', ' + c.unresolved + ' unresolved, not counted as a change' : '') +
+          '. Read the report for what the screen does not see. ';
         if (c.report) { p.appendChild(link(c.report, 'Report')); }
       }
       box.appendChild(p);
