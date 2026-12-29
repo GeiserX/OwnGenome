@@ -12,6 +12,8 @@
 #             the tagged commit on main or on the tag.
 #   declared: a declared X.Y.0 needs no notes page; a manifest with no
 #             version, or one not of the form MAJOR.MINOR.PATCH, fails.
+#   bin/og:   under tag and declared, its "# og release:" line must name the
+#             same version; an old line, no line or two lines fail.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,6 +50,8 @@ manifest {
     version         = '$1'
 }
 NF
+  mkdir -p "${T}/bin"
+  printf '#!/bin/sh\n# og release: %s\n' "${2:-$1}" > "${T}/bin/og"
 }
 g init -q
 config 0.8.2
@@ -70,6 +74,22 @@ g tag -f v1.0.0 >/dev/null
 expect 0 "v1.0.0 with matching manifest.version passes, with no notes page" --repo "$T" tag v1.0.0
 g tag -f -a -m "OwnGenome 1.0.0" v1.0.0 >/dev/null
 expect 0 "an annotated v1.0.0 tag with matching manifest.version passes" --repo "$T" tag v1.0.0
+cp "${T}/bin/og" "${T}/og.keep"
+old_line() { printf '#!/bin/sh\n# og release: 0.8.2\n'; }
+no_line() { printf '#!/bin/sh\n'; }
+two_lines() { cat "${T}/og.keep"; echo '# og release: 1.0.0'; }
+for c in "old_line|says '# og release: 0.8.2', and manifest.version is 1.0.0" "no_line|has no '# og release:' line" "two_lines|more than one '# og release:' line"; do
+  "${c%%|*}" > "${T}/bin/og"
+  expect 1 "declared refuses bin/og with ${c%%|*}" --repo "$T" declared
+  cause "${c#*|}"
+  g commit -qm "chore: bin/og with ${c%%|*}" bin/og && g tag -f v1.0.0 >/dev/null
+  expect 1 "tag refuses bin/og with ${c%%|*}" --repo "$T" tag v1.0.0
+  cause "${c#*|}"
+done
+cp "${T}/og.keep" "${T}/bin/og" && rm "${T}/og.keep"
+expect 0 "declared passes when bin/og names manifest.version" --repo "$T" declared
+g commit -qm "chore: bin/og names 1.0.0" bin/og && g tag -f v1.0.0 >/dev/null
+expect 0 "tag passes when bin/og names manifest.version" --repo "$T" tag v1.0.0
 g tag -a -m "OwnGenome 1.1.0" v1.1.0
 expect 1 "an annotated v1.1.0 tag on a commit that declares 1.0.0 is refused" --repo "$T" tag v1.1.0
 cause "does not match the version"
@@ -1363,6 +1383,9 @@ manifest {
     version = '1.0.0'
 }
 NF
+expect 1 "declared refuses a checkout without bin/og" --repo "$D" declared
+cause "there is no bin/og"
+mkdir "${D}/bin" && echo '# og release: 1.0.0' > "${D}/bin/og"
 expect 0 "declared 1.0.0 with no notes page passes" --repo "$D" declared
 sed -i.bak "s/'1.0.0'/'1.0'/" "${D}/nextflow.config"
 expect 1 "a declared version not of the form MAJOR.MINOR.PATCH is refused" --repo "$D" declared

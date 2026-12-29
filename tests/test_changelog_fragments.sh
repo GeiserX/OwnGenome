@@ -40,6 +40,11 @@ g() { git -C "$T" -c user.name=t -c user.email=t@example.invalid -c commit.gpgSi
 bot() { git -C "$T" -c user.name='renovate[bot]' -c user.email='29139614+renovate[bot]@users.noreply.github.com' -c commit.gpgSign=false -c core.hooksPath=/dev/null "$@"; }
 # put PATH TEXT: write a file in the planted tree and stage it.
 put() { mkdir -p "$(dirname "${T}/$1")"; printf '%s\n' "$2" > "${T}/$1"; g add -- "$1"; }
+# release VERSION: the two files that name the release (check-release.sh declared).
+release() {
+  put nextflow.config $'manifest {\n    version = "'"$1"$'"\n}'
+  put bin/og $'#!/bin/sh\n# og release: '"$1"
+}
 
 g init -q -b main
 cat > "${T}/CHANGELOG.md" <<'CL'
@@ -144,14 +149,14 @@ g commit -q -m 'chore: join the changelog fragments'
 expect 0 "check: the release pull request that joins fragments may add bullets" check "$JBASE"
 
 start c5
-put nextflow.config $'manifest {\n    version = "0.8.2"\n}'
+release 0.8.2
 put changelog.d/joined.md '- Joined at release.'
 g commit -q -m 'main with a pending fragment'
 JBASE=$(g rev-parse HEAD)
 bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not plant the release join"
 perl -0pi -e 's/^## Unreleased\n/## Unreleased\n\n## 1.0.0\n/m' "${T}/CHANGELOG.md"
 g add CHANGELOG.md
-put nextflow.config $'manifest {\n    version = "1.0.0"\n}'
+release 1.0.0
 put UPGRADING.md 'Upgrade to 1.0.'
 g commit -q -m 'chore: prepare the 1.0.0 release'
 expect 0 "check: release notes and version files can join existing fragments" check "$JBASE"
@@ -161,7 +166,7 @@ expect 1 "check: unrelated code still needs a fragment on a release branch" chec
 cause "add a fragment"
 
 start c6
-put nextflow.config $'manifest {\n    version = "0.8.2"\n}'
+release 0.8.2
 put changelog.d/on-main.md '- An earlier change.'
 g commit -q -m 'main with a pending fragment'
 JBASE=$(g rev-parse HEAD)
@@ -171,7 +176,7 @@ g commit -q -m 'fix: responsive report'
 bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not plant feature notes in the release join"
 perl -0pi -e 's/^## Unreleased\n/## Unreleased\n\n## 1.0.0\n/m' "${T}/CHANGELOG.md"
 g add CHANGELOG.md
-put nextflow.config $'manifest {\n    version = "1.0.0"\n}'
+release 1.0.0
 g commit -q -m 'chore: prepare the 1.0.0 release'
 expect 0 "check: a release may join a fragment introduced by the same branch" check "$JBASE"
 JOIN=$(g rev-parse HEAD)
@@ -202,7 +207,7 @@ expect 1 "check: a partial feature fragment in the release is refused" check "$J
 cause "add a fragment"
 
 start c7
-put nextflow.config $'manifest {\n    version = "0.8.2"\n}'
+release 0.8.2
 put changelog.d/on-main.md '- An earlier change.'
 g commit -q -m 'main with a pending fragment'
 JBASE=$(g rev-parse HEAD)
@@ -220,7 +225,7 @@ g commit -q -m 'merge: include a fragment'
 bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not join the merge-added fragment"
 perl -0pi -e 's/^## Unreleased\n/## Unreleased\n\n## 1.0.0\n/m' "${T}/CHANGELOG.md"
 g add CHANGELOG.md
-put nextflow.config $'manifest {\n    version = "1.0.0"\n}'
+release 1.0.0
 g commit -q -m 'chore: prepare the 1.0.0 release'
 expect 0 "check: a complete merge-added fragment passes" check "$JBASE"
 perl -0pi -e 's/^  - The merge-specific detail\.\n//m' "${T}/CHANGELOG.md"
@@ -230,7 +235,7 @@ expect 1 "check: a partial merge-added fragment fails" check "$JBASE"
 cause "add a fragment"
 
 start c8
-put nextflow.config $'manifest {\n    version = "0.8.2"\n}'
+release 0.8.2
 put changelog.d/on-main.md '- An earlier change.'
 g commit -q -m 'main with a pending fragment'
 JBASE=$(g rev-parse HEAD)
@@ -239,7 +244,7 @@ g commit -q -m 'docs: add a release fragment'
 bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not join the metadata release note"
 perl -0pi -e 's/^## Unreleased\n/## Unreleased\n\n## 1.0.0\n/m' "${T}/CHANGELOG.md"
 g add CHANGELOG.md
-put nextflow.config $'manifest {\n    version = "1.0.0"\n}'
+release 1.0.0
 g commit -q -m 'chore: prepare the 1.0.0 release'
 expect 0 "check: metadata release with a complete branch note passes" check "$JBASE"
 perl -0pi -e 's/^  - Its required detail\.\n//m' "${T}/CHANGELOG.md"
