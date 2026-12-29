@@ -61,7 +61,7 @@ GRIDSS requires a **classic BWA index** (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`) 
 
 `setup.sh --everything` builds this index too. Expect about an hour, 5 GB of disk space, and 5.4 GB of RAM for the build.
 
-GRIDSS also opens the reference's sequence dictionary under the name `<reference>.fasta.dict`. Setup writes it as `<reference>.dict`, so the step makes a copy with the second name. Before it starts GRIDSS, the step checks that both files list the contigs and lengths of the reference's `.fai`, and it stops when one does not.
+GRIDSS also opens the reference's sequence dictionary under the name `<reference>.fasta.dict`. Setup writes it as `<reference>.dict`, so the step makes a copy with the second name. Before it starts GRIDSS, the step checks that both files list the contigs and lengths of the reference's `.fai`, and it stops when one does not. It also stops when both files give a sequence an `M5` value (the digest of the sequence) and the values differ: then the two dictionaries are of different references.
 
 ## Output
 
