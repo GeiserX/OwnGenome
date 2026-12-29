@@ -11,7 +11,8 @@
 //!                  [--cyp21a2 ID=CYP21A2_PSV.tsv ...] [--smn1-marker ID=SMN1_MARKER.tsv ...]
 //!                  [--par-bed PAR.bed]
 //!                  [--sample-qc ID=SAMPLE_QC.tsv ...] [--sex-check ID=INDEXCOV.ped ...]
-//!                  [--declared-sex ID={male,female,} ...] --out-dir D
+//!                  [--declared-sex ID={male,female,} ...]
+//!                  [--relationships RELATIONSHIPS.tsv --members MEMBERS.tsv] --out-dir D
 //! ```
 //!
 //! For every two samples the pedigree marks as partners, and that both have
@@ -32,6 +33,13 @@
 //! the autosomal results stay. Without either table the report says the sex
 //! was not checked.
 //!
+//! Partners the pedigree declares related, or whom somalier measures third
+//! degree or closer, get a note at the top of their report: a shared
+//! ancestor raises the chance that both carry the same recessive variant,
+//! often one this screen cannot see. The measured value is from step 38's
+//! `relationships.tsv` (`--relationships`). It counts only when the table is
+//! of the run that wrote `--members` and that run did not refuse the family.
+//!
 //! A rerun discards prior outputs for the named pairs before checking the
 //! screen inputs. Every couple is computed before any new report is written.
 //! Exits 1 when no couple could be screened, 2 on an input problem.
@@ -41,7 +49,8 @@ use crate::cn::{self, Intervals};
 use crate::findings::{self, Benign, DEPTH_MIN, Exons, Finding, Pars, SV_MIN_SIZE};
 use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
-use og_pedigree::Die;
+use crate::related::{Relationships, declared_degree};
+use og_pedigree::{Die, Kinship};
 use pycompat::num::py_strip;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -54,7 +63,8 @@ const USAGE: &str =
                         [--smn1-marker ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
                         [--sample-qc ID=TSV] [--sex-check ID=PED]
-                        [--declared-sex ID={male,female,}] --out-dir OUT_DIR
+                        [--declared-sex ID={male,female,}]
+                        [--relationships TSV --members TSV] --out-dir OUT_DIR
 ";
 
 const SPEC: Spec = Spec {
@@ -78,6 +88,8 @@ const SPEC: Spec = Spec {
         ("--benign-sv", Kind::One),
         ("--par-bed", Kind::One),
         ("--declared-sex", Kind::Append),
+        ("--relationships", Kind::One),
+        ("--members", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &["--pedigree", "--genes", "--out-dir"],
@@ -395,6 +407,23 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
         }
     }
     let par = Pars::read(a.one("--par-bed"))?;
+    let relationships = match (a.one("--relationships"), a.one("--members")) {
+        (Some(table), Some(of_run)) => {
+            for (k, p) in [("--relationships", table), ("--members", of_run)] {
+                if !Path::new(p).is_file() {
+                    return Err(Die::one(format!("{k}: no file {p}")));
+                }
+            }
+            Relationships::read(table, of_run)?
+        }
+        (None, None) => Relationships::none(),
+        _ => {
+            return Err(Die::one(
+                "--relationships and --members go together: members.tsv says which run the table is of",
+            ));
+        }
+    };
+    let mut kinship = Kinship::new(&members);
     std::fs::create_dir_all(out_dir)
         .map_err(|e| Die::one(format!("cannot create {out_dir}: {e}")))?;
     let mut done: Vec<Written> = Vec::new();
@@ -418,6 +447,8 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
         let mut assessed: HashMap<String, Assessed> = HashMap::new();
         let mut gaps: Vec<String> = Vec::new();
         let mut intermediate: Vec<(String, bool)> = Vec::new();
+        let related = relationships.couple(x, y, declared_degree(&mut kinship, x, y));
+        gaps.extend(related.gap);
         let mut cn_lines: Vec<String> = Vec::new();
         let mut ivs: HashMap<String, Intervals> = HashMap::new();
         // Partners whose ClinVar screen read genotyping array data.
@@ -795,6 +826,8 @@ fn run(a: &args::Args, said: &mut Vec<String>, err: &mut dyn Write) -> Result<()
             cn: &cn_lines,
             shared_cn: &shared_cn,
             fmr1_intermediate: &intermediate,
+            ancestry: related.note.as_deref(),
+            relatedness: related.measured.as_ref(),
         }
         .markdown();
         let count = |k: Outcome| rows.iter().filter(|r| r.outcome == k).count();

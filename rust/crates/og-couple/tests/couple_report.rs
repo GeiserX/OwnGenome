@@ -4262,3 +4262,252 @@ fn a_sex_check_file_with_several_samples_is_refused() {
         );
     }
 }
+
+/// The members.tsv of one run of step 38. Only its bytes count here.
+const MEMBERS: &str = "sample\tsex\tfather\tmother\tpartner\tin_pedigree\tsequenced\n\
+                       A\tfemale\t\t\tB\tyes\tyes\nB\tmale\t\t\tA\tyes\tyes\n";
+
+/// step 38's folder: members.tsv, and relationships.tsv with one row for A
+/// and B under the run mark `run` (`None`: the mark of that members.tsv).
+fn step_38(t: &Dir, name: &str, run: Option<&str>, row: [&str; 3]) -> [String; 2] {
+    std::fs::create_dir_all(t.path(name)).unwrap();
+    let members = t.put(&format!("{name}/members.tsv"), MEMBERS);
+    let own = og_pedigree::run_mark::of_members(&members).unwrap();
+    let [rel, verdict, reason] = row;
+    let table = t.put(
+        &format!("{name}/relationships.tsv"),
+        &format!(
+            "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0\tibs0_rate\tibs2\tsites\tverdict\treason\trun\n\
+             A\tB\tpartners\t0.000\t{rel}\t10\t0.0010\t5000\t10000\t{verdict}\t{reason}\t{}\n",
+            run.unwrap_or(&own)
+        ),
+    );
+    [table, members]
+}
+
+/// The report of the couple A and B of `ped`, with step 38's two files.
+fn related_screen(
+    f: &Fixture,
+    t: &Dir,
+    name: &str,
+    ped: &str,
+    files: Option<&[String; 2]>,
+) -> String {
+    let ped = t.put(&format!("{name}.ped.tsv"), ped);
+    let none = t.put("none.vcf", HEAD);
+    let (ca, cb) = (format!("A={none}"), format!("B={none}"));
+    let out = t.path(&format!("{name}.out"));
+    let mut args = vec![
+        "--pedigree",
+        &ped,
+        "--genes",
+        &f.genes,
+        "--par-bed",
+        &f.par,
+        "--clinvar",
+        &ca,
+        "--clinvar",
+        &cb,
+    ];
+    if let Some([table, members]) = files {
+        args.extend(["--relationships", table, "--members", members]);
+    }
+    args.extend(["--out-dir", &out]);
+    let (rc, log) = og("screen", &args);
+    assert_eq!(rc, 0, "{log}");
+    read(&format!("{out}/couple_A_B.md"))
+}
+
+const RELATED: &str = "**The partners are related.**";
+/// A and B are the children of two sisters.
+const COUSINS: &str = "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\tM1\tB\nB\tmale\t.\tM2\tA\n\
+                       M1\tfemale\tGF\tGM\t.\nM2\tfemale\tGF\tGM\t.\n";
+/// A and B are the grandchildren of two sisters: second cousins.
+const SECOND_COUSINS: &str = "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\tN1\tB\nB\tmale\t.\tN2\tA\n\
+                              N1\tfemale\t.\tM1\t.\nN2\tfemale\t.\tM2\t.\n\
+                              M1\tfemale\tGF\tGM\t.\nM2\tfemale\tGF\tGM\t.\n";
+
+#[test]
+fn related_partners_are_told_their_added_risk() {
+    let f = Fixture::new();
+    let t = Dir::new("related");
+    let measured =
+        |name: &str, rel, verdict, reason| step_38(&t, name, None, [rel, verdict, reason]);
+    // somalier measures first cousins, the pedigree says nothing.
+    let files = measured("m-cousins", "0.125", "ok", "third degree");
+    let md = related_screen(&f, &t, "cousins", PED, Some(&files));
+    assert!(
+        md.contains(&format!(
+            "{RELATED} A and B: somalier measures relatedness 0.125 (third degree), though the pedigree does \
+             not declare them related."
+        )),
+        "{md}"
+    );
+    assert!(md.contains("Genetic counselling is advised whatever the screen finds."));
+    assert!(
+        md.contains(
+            "## Shared findings in non-X-linked genes (related partners: relatedness 0.125, third degree)\n\n\
+             Measured relatedness of A and B (somalier, step 38): 0.125 (third degree).\n"
+        ),
+        "{md}"
+    );
+    assert!(!md.contains("Relatedness of A and B"), "{md}");
+    // The bin's lower edge is related; just below it is not.
+    for (rel, related) in [("0.0884", true), ("0.0883", false), ("0.010", false)] {
+        let files = measured(&format!("m-{rel}"), rel, "ok", "");
+        let md = related_screen(&f, &t, rel, PED, Some(&files));
+        assert_eq!(md.contains(RELATED), related, "{rel}: {md}");
+        assert_eq!(
+            md.contains("genes (related partners: "),
+            related,
+            "{rel}: {md}"
+        );
+        let how = if related {
+            "third degree"
+        } else {
+            "below third degree; somalier does not tell more distant relatives, such as second cousins, apart \
+             from unrelated partners"
+        };
+        assert!(
+            md.contains(&format!("(somalier, step 38): {rel} ({how}).\n")),
+            "{rel}: {md}"
+        );
+        assert!(!md.contains("Relatedness of A and B"), "{rel}: {md}");
+    }
+    // Both say so.
+    let files = measured("m-both", "0.130", "ok", "third degree, as declared");
+    let md = related_screen(&f, &t, "both", COUSINS, Some(&files));
+    assert!(
+        md.contains(&format!(
+            "{RELATED} A and B: the pedigree declares them related (third degree) and somalier measures \
+             relatedness 0.130 (third degree)."
+        )),
+        "{md}"
+    );
+    // Too few sites: not measured, and the report says so.
+    let files = measured("m-few", "0.300", "not_checked", "compared at 40 sites");
+    let md = related_screen(&f, &t, "few", PED, Some(&files));
+    assert!(!md.contains(RELATED), "{md}");
+    assert!(
+        md.contains(
+            "- Relatedness of A and B: not measured (compared at 40 sites). A couple related in a way the \
+             pedigree does not say is not flagged."
+        ),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_declared_related_couple_needs_no_step_38() {
+    let f = Fixture::new();
+    let t = Dir::new("related-declared");
+    for (name, ped, degree) in [
+        ("cousins", COUSINS, "third degree"),
+        ("second", SECOND_COUSINS, "fourth degree or more distant"),
+    ] {
+        let md = related_screen(&f, &t, name, ped, None);
+        assert!(
+            md.contains(&format!(
+                "{RELATED} A and B: the pedigree declares them related ({degree}). Related partners"
+            )),
+            "{md}"
+        );
+        assert!(
+            md.contains("- Relatedness of A and B: not measured (there is no relationships.tsv from step 38).\n"),
+            "{md}"
+        );
+    }
+    // Unrelated in the pedigree, no table: only the gap and the residual line.
+    let md = related_screen(&f, &t, "none", PED, None);
+    assert!(!md.contains(RELATED), "{md}");
+    assert!(
+        md.contains("- Relatedness of A and B: not measured (there is no relationships.tsv from step 38). A couple"),
+        "{md}"
+    );
+    assert!(!md.contains("Measured relatedness"), "{md}");
+    assert!(
+        md.contains(
+            "- A variant both partners inherited from a common ancestor: partners who are related, or who come \
+             from the same small community, can share one that is rare, private to the family or of uncertain \
+             significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count \
+             here. For partners who are second cousins or closer, ACMG suggests broader carrier testing (its \
+             tier 4, near the whole exome) than this screen of listed genes."
+        ),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_table_of_another_run_or_a_refused_family_measures_nothing() {
+    let f = Fixture::new();
+    let t = Dir::new("related-stale");
+    let cousins = ["0.125", "ok", "third degree"];
+    let stale = step_38(&t, "stale", Some(&"0".repeat(64)), cousins);
+    let refused = step_38(
+        &t,
+        "refused",
+        None,
+        ["0.125", "mismatch", "declared partners"],
+    );
+    // The pair agrees, but step 38 refused the family for a sex.
+    let sex = step_38(&t, "sex", None, cousins);
+    let mark = og_pedigree::run_mark::of_members(&sex[1]).unwrap();
+    t.put(
+        "sex/sex_check.tsv",
+        &format!("sample\tverdict\trun\nA\tok\t{mark}\nB\tmismatch\t{mark}\n"),
+    );
+    for (name, files, why) in [
+        (
+            "of-stale",
+            &stale,
+            "relationships.tsv is not of the last run of step 38",
+        ),
+        (
+            "of-refused",
+            &refused,
+            "step 38's check refused this family",
+        ),
+        ("of-sex", &sex, "step 38's check refused this family"),
+    ] {
+        let md = related_screen(&f, &t, name, PED, Some(files));
+        assert!(!md.contains(RELATED), "{name}: {md}");
+        assert!(!md.contains("0.125"), "{name}: {md}");
+        assert!(
+            md.contains(&format!("- Relatedness of A and B: not measured ({why}")),
+            "{name}: {md}"
+        );
+        // What the pedigree declares still counts.
+        let md = related_screen(&f, &t, &format!("{name}-declared"), COUSINS, Some(files));
+        assert!(
+            md.contains(&format!(
+                "{RELATED} A and B: the pedigree declares them related (third degree). Related"
+            )),
+            "{name}: {md}"
+        );
+    }
+    // One of the two files alone cannot say which run it is of.
+    let ped = t.put("alone.tsv", PED);
+    for (k, p) in [("--relationships", &stale[0]), ("--members", &stale[1])] {
+        let out = t.path("alone");
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                k,
+                p,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_ne!(rc, 0, "{log}");
+        assert!(
+            log.contains("--relationships and --members go together"),
+            "{log}"
+        );
+    }
+}
