@@ -10,7 +10,7 @@ The mitochondrial haplogroup (step 12) traces the maternal line only. The Y chro
 
 ## Tool
 
-- **Yleaf** 4.1.7 (Ralf et al., Mol Biol Evol 2018; GPL-3.0), Erasmus MC. It reads the BAM's pileup at its Y markers and predicts the haplogroup they support on its default tree, YFull v14.01 (about 183,000 marker positions on GRCh38).
+- **Yleaf** 4.1.9 (Ralf et al., Mol Biol Evol 2018; GPL-3.0), Erasmus MC. It reads the BAM's pileup at its Y markers and predicts the haplogroup they support on its default tree, YFull v14.01 (about 183,000 marker positions on GRCh38).
 
 - **The YFull YTree** (release 14.06.0 of 22 September 2026, pinned in `versions.env`, so the tree YFull shows online can be newer; CC BY 4.0, [github.com/YFullTeam/YTree](https://github.com/YFullTeam/YTree)), walked by `og y tree-place` (`rust/crates/og-reports/src/ytree.rs`). It is newer than Yleaf's v14.01, and the second position table below places SNPs Yleaf's own table does not have, so the branch it reports can sit below the one Yleaf reports. It also writes the path from the root with the calls of every level. The SNPs on YFull's tree have names only; their GRCh38 positions and bases come from two tables of Yleaf 4.1.6 (GPL-3.0): `ftdna_positions_hg38.txt` (made for FamilyTreeDNA's tree, the widest of its tables) first, then `new_positions.txt` (the one Yleaf 4 uses for its YFull v14 tree). SNP names are shared between the trees, so a name is looked up as it stands. Together they place 85% of the tree's 459,468 SNPs (76% from the first table alone), counted on 2026-10-25.
 
@@ -35,11 +35,11 @@ In the Nextflow pipeline (`y_haplogroup` in `--tools`) the process runs for the 
 ## Command
 
 ```bash
-./scripts/setup.sh --yleaf-data /path/to/genome_dir   # once: Yleaf's marker tables and trees, and the current tree (about 210 MB to download)
+./scripts/setup.sh --yleaf-data /path/to/genome_dir   # once: Yleaf's marker tables and trees, and the current tree (about 220 MB to download)
 ./scripts/37-y-haplogroup.sh your_name
 ```
 
-`setup.sh --yleaf-data` takes Yleaf's data folder (the GRCh38 marker positions in `hg38/` and the haplogroup trees in `hg_prediction_tables/`, the same files the image ships) from GitHub's archive of the same release, tag `v<version>`, checked against `YLEAF_DATA_SHA256` in `versions.env`, into `reference/yleaf-<version>/data`; the pipeline takes it as `--yleaf_data`. The other builds in the archive (hg19, T2T) are left out. The same command then puts the current tree in `data/ytree`: YFull's `current_tree.json` at its release commit, and the two Yleaf 4.1.6 position tables at the commit of that tag, each checked against its sha256 in `versions.env` (`YTREE_*`). An install made before the current tree existed is completed by running the command again. If the current tree cannot be downloaded, the command warns and still exits 0, because Yleaf's own data is in place. Without `data/ytree` the step prints `Current tree: not installed` and writes Yleaf's result only.
+`setup.sh --yleaf-data` takes Yleaf's data folder (the GRCh38 marker positions in `hg38/` and the haplogroup trees in `hg_prediction_tables/`, the same files the image ships) from GitHub's archive of the same release, tag `v<version>`, checked against `YLEAF_DATA_SHA256` in `versions.env`, into `reference/yleaf-<version>/data`; the pipeline takes it as `--yleaf_data`. The other builds in the archive (hg19, T2T) are left out. After an update that pins a newer Yleaf, run the command once more. When an older `reference/yleaf-<version>` holds the same marker positions and the same tree (`YLEAF_POSITIONS_SHA256` and `YLEAF_TREE_SHA256`), the command links those files into the new folder and downloads nothing. The older folder stays usable, and you can delete it when no checkout names it any more. The same command then puts the current tree in `data/ytree`: YFull's `current_tree.json` at its release commit, and the two Yleaf 4.1.6 position tables at the commit of that tag, each checked against its sha256 in `versions.env` (`YTREE_*`). An install made before the current tree existed is completed by running the command again. If the current tree cannot be downloaded, the command warns and still exits 0, because Yleaf's own data is in place. Without `data/ytree` the step prints `Current tree: not installed` and writes Yleaf's result only.
 
 With `run-all.sh`: `TOOLS=...,y_haplogroup` (it is opt-in, so a default run lists it as skipped; without the data it is skipped with the reason).
 

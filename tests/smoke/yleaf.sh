@@ -1,12 +1,13 @@
 # shellcheck shell=sh
-# shellcheck disable=SC2154  # YLEAF_DATA_VERSION and YLEAF_DATA_SHA256 come from versions.env, set by image-smoke.sh
+# shellcheck disable=SC2154  # the YLEAF_*_VERSION and YLEAF_*_SHA256 values come from versions.env, set by image-smoke.sh
 # YLEAF_IMAGE row. Steps 37 and Y_HAPLOGROUP make Yleaf's pileup in
 # SAMTOOLS_IMAGE at the marker positions of the data folder setup.sh
 # --yleaf-data installs, and run Yleaf's own command line on it (-rp); the
 # e2e case sv-mito-telomere-steps-3-y-haplogroup runs that on the fixture's
 # chrY slice. This row reads that archive (tag v<version>), checks its
 # sha256 (YLEAF_DATA_SHA256), and checks what the steps rely on: the marker
-# table and the tree in the archive are the ones this Yleaf predicts with,
+# table and the tree in the archive are the ones this Yleaf predicts with
+# and the ones YLEAF_POSITIONS_SHA256 and YLEAF_TREE_SHA256 name,
 # and this Yleaf still has the options, the pileup file and the samtools
 # flags the steps use.
 set -eu
@@ -32,6 +33,8 @@ missing=""
 for f in hg38/new_positions.txt hg_prediction_tables/tree.json; do
   cmp -s "$t/${d}/$f" "${pkg}/data/$f" || missing="${missing} data/${f} (differs from the archive)"
 done
+printf '%s  %s\n' "$YLEAF_POSITIONS_SHA256" "$t/${d}/hg38/new_positions.txt" | sha256sum -c - >/dev/null 2>&1 || missing="${missing} YLEAF_POSITIONS_SHA256"
+printf '%s  %s\n' "$YLEAF_TREE_SHA256" "$t/${d}/hg_prediction_tables/tree.json" | sha256sum -c - >/dev/null 2>&1 || missing="${missing} YLEAF_TREE_SHA256"
 help=$(Yleaf -h 2>&1 || true)
 for o in -rp --reuse_pileup --ref-fasta --no-update-check -rg -tree -force; do
   printf '%s\n' "$help" | grep -q -e " ${o}[ ,]" -e " ${o}\$" || missing="${missing} option ${o}"
