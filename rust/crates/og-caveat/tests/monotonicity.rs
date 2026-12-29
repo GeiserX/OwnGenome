@@ -229,7 +229,14 @@ fn bundled_registry_surfaces_and_active_kinds_are_complete() {
 
 #[test]
 fn state_matches_across_core_crates_have_no_wildcard_fallback() {
-    let crates = ["og-summary", "og-render", "og-live", "og-facts", "og-mcp"];
+    let crates = [
+        "og-summary",
+        "og-render",
+        "og-live",
+        "og-facts",
+        "og-lookup",
+        "og-mcp",
+    ];
     if let Err(violations) =
         og_caveat::conformance::check_state_matches_exhaustive(repo_root(), &crates)
     {
