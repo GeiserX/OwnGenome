@@ -624,8 +624,75 @@ fn parascopy_data_with(
 
 // --- --yleaf-data -------------------------------------------------------------------
 
+/// An installed Yleaf data folder of another release whose marker positions
+/// and tree are the pinned ones of this release, the newest name first.
+fn same_yleaf_data(r: &Run, dest: &str) -> Option<PathBuf> {
+    let pins = [
+        (
+            "hg38/new_positions.txt",
+            r.version("YLEAF_POSITIONS_SHA256"),
+        ),
+        (
+            "hg_prediction_tables/tree.json",
+            r.version("YLEAF_TREE_SHA256"),
+        ),
+    ];
+    starting_with(&p(&format!("{}/reference", r.genome)), "yleaf-")
+        .into_iter()
+        .rev()
+        .filter(|d| *d != p(dest) && d.extension().is_none_or(|x| x != "part"))
+        .find(|d| {
+            pins.iter().all(|(file, pin)| {
+                let f = d.join("data").join(file);
+                nonempty_file(&f) && sha256(&f) == *pin
+            })
+        })
+}
+
+/// Make DEST from the data folder of OLD, through PART. The older install
+/// stays whole for a checkout that still names it. False, with the reason on
+/// ERR, when it cannot be done: the caller then downloads.
+fn take_over(
+    old: &Path,
+    part: &Path,
+    dest: &Path,
+    link: fn(&Path, &Path) -> std::io::Result<()>,
+    err: &mut dyn Write,
+) -> bool {
+    if !rm_rf(part, err) {
+        return false;
+    }
+    if let Err(e) = link_tree(&old.join("data"), &part.join("data"), link) {
+        let _ = writeln!(err, "[WARN] Could not reuse {}: {}", show(old), os(&e));
+        rm_rf(part, err);
+        return false;
+    }
+    rm_rf(dest, err) && mv(part, dest, err)
+}
+
+/// `cp -rlL FROM TO`: the folders new, each file a hard link, or a copy when
+/// it is a symlink or cannot be linked (another file system).
+fn link_tree(
+    from: &Path,
+    to: &Path,
+    link: fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        if std::fs::metadata(&src)?.is_dir() {
+            link_tree(&src, &dst, link)?;
+        } else if entry.file_type()?.is_symlink() || link(&src, &dst).is_err() {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
 /// install_yleaf_data: the hg38 and hg_prediction_tables folders of
-/// yleaf/data in Yleaf YLEAF_DATA_VERSION's tag archive (step 37), then the
+/// yleaf/data in Yleaf YLEAF_DATA_VERSION's tag archive (step 37), or of an
+/// older install with the same tables (`same_yleaf_data`), then the
 /// current Y tree beside them in data/ytree: YFull's tree, Yleaf's two SNP
 /// tables and the chrY strict mask, each at its pin. A failed download of
 /// the current tree is a warning, not a failure. version.txt names every
@@ -643,6 +710,20 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = writeln!(
             out,
             "[OK] Yleaf {v} marker tables (step 37) already present."
+        );
+    } else if let Some(old) = same_yleaf_data(r, &dest).filter(|old| {
+        take_over(
+            old,
+            &p(&part),
+            &p(&dest),
+            |a, b| std::fs::hard_link(a, b),
+            err,
+        )
+    }) {
+        let _ = writeln!(
+            out,
+            "[OK] Yleaf {v} marker tables and trees (step 37): {dest}/data, the same tables as {}, so nothing was downloaded",
+            show(&old)
         );
     } else {
         let Some(url) = source_part(r, "yleaf_data", None, "url", err) else {
@@ -2573,5 +2654,160 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn yleaf_data_takes_over_an_older_install_with_the_same_tables() {
+        use std::os::unix::fs::MetadataExt;
+        let d = std::env::temp_dir().join(format!("og-tools-yleaf-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let sr = d.join("root");
+        std::fs::create_dir_all(sr.join("assets")).unwrap();
+        let (positions, tree, mask) = (b"positions\n", b"{}\n", b"mask\n");
+        // The release archive is there to download; the current tree's
+        // sources are not.
+        let top = d.join("Yleaf-9.0.1/yleaf/data");
+        for sub in ["hg38", "hg_prediction_tables"] {
+            std::fs::create_dir_all(top.join(sub)).unwrap();
+        }
+        std::fs::write(top.join("hg38/new_positions.txt"), positions).unwrap();
+        std::fs::write(top.join("hg_prediction_tables/tree.json"), tree).unwrap();
+        let tgz = d.join("v9.0.1.tar.gz");
+        let packed = Command::new("tar")
+            .arg("-czf")
+            .arg(&tgz)
+            .arg("-C")
+            .arg(&d)
+            .arg("Yleaf-9.0.1")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+        let sources = std::fs::read_to_string(repo_root().join("assets/data-sources.tsv")).unwrap();
+        std::fs::write(
+            sr.join("assets/data-sources.tsv"),
+            sources
+                .replace(
+                    "https://github.com/genid/Yleaf/archive/refs/tags/",
+                    &format!("file://{}/", d.display()),
+                )
+                .replace("https://", &format!("file://{}/none/", d.display())),
+        )
+        .unwrap();
+        let versions: String = std::fs::read_to_string(repo_root().join("versions.env"))
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let key = l.split('=').next().unwrap_or("");
+                let value = match key {
+                    "YLEAF_DATA_VERSION" => "9.0.1".to_owned(),
+                    "YLEAF_DATA_SHA256" => sha256(&tgz),
+                    "YLEAF_POSITIONS_SHA256" => sha256_of(positions),
+                    "YLEAF_TREE_SHA256" => sha256_of(tree),
+                    "YCALLABLE_MASK_SHA256" => sha256_of(mask),
+                    _ => return format!("{l}\n"),
+                };
+                format!("{key}=\"{value}\"\n")
+            })
+            .collect();
+        std::fs::write(sr.join("versions.env"), versions).unwrap();
+
+        let older = |name: &str, folder: &str, positions_now: &[u8], tree_now: &[u8]| {
+            let old = d.join(name).join("reference").join(folder);
+            let data = old.join("data");
+            for sub in ["hg38", "hg_prediction_tables/major_tables", "ytree"] {
+                std::fs::create_dir_all(data.join(sub)).unwrap();
+            }
+            std::fs::write(data.join("hg38/new_positions.txt"), positions_now).unwrap();
+            std::fs::write(data.join("hg_prediction_tables/tree.json"), tree_now).unwrap();
+            std::fs::write(data.join("hg_prediction_tables/major_tables/A.txt"), "A\n").unwrap();
+            std::fs::write(data.join("mask-target"), mask).unwrap();
+            std::os::unix::fs::symlink(
+                "../mask-target",
+                data.join("ytree/callable_mask_chrY.fasta.gz"),
+            )
+            .unwrap();
+            old
+        };
+        let install = |name: &str| {
+            let genome = d.join(name);
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let env = std::collections::BTreeMap::from([("FETCH_TRIES".into(), "1".into())]);
+            let vars = crate::install::Vars::from_map(env);
+            let run = Run::new(&sr, vars, "setup.sh", &show(&genome), true, &mut err).unwrap();
+            let rc = yleaf_data(&run, &mut out, &mut err);
+            let text = String::from_utf8_lossy(&[out, err].concat()).into_owned();
+            assert_eq!(rc, 0, "{name}: {text}");
+            (text, genome.join("reference/yleaf-9.0.1"))
+        };
+        let files = [
+            "data/hg38/new_positions.txt",
+            "data/hg_prediction_tables/tree.json",
+            "data/hg_prediction_tables/major_tables/A.txt",
+        ];
+        let inodes =
+            |folder: &Path| files.map(|f| std::fs::metadata(folder.join(f)).unwrap().ino());
+
+        let old = older("same", "yleaf-9.0.0", positions, tree);
+        let (text, new) = install("same");
+        assert!(text.contains("so nothing was downloaded"), "{text}");
+        assert_eq!(inodes(&old), inodes(&new), "one file in both folders");
+        // The chrY mask came along too, as a file of its own.
+        let new_mask = new.join("data/ytree/callable_mask_chrY.fasta.gz");
+        assert!(std::fs::symlink_metadata(&new_mask).unwrap().is_file());
+        assert_eq!(std::fs::read(&new_mask).unwrap(), mask);
+
+        // A second run finds the new folder and leaves it as it is.
+        let (text, _) = install("same");
+        assert!(
+            text.contains("Yleaf 9.0.1 marker tables (step 37) already present"),
+            "{text}"
+        );
+        assert_eq!(inodes(&old), inodes(&new));
+
+        // One different file, or a folder an install left half done: the
+        // archive is downloaded and nothing of the older folder is linked.
+        for (name, folder, positions_now, tree_now) in [
+            (
+                "tree",
+                "yleaf-9.0.0",
+                &positions[..],
+                &b"{\"other\":1}\n"[..],
+            ),
+            ("positions", "yleaf-9.0.0", &b"other\n"[..], &tree[..]),
+            ("half", "yleaf-9.0.0.part", &positions[..], &tree[..]),
+        ] {
+            let old = older(name, folder, positions_now, tree_now);
+            let (text, new) = install(name);
+            assert!(!text.contains("nothing was downloaded"), "{name}: {text}");
+            for (file, want) in [(files[0], &positions[..]), (files[1], &tree[..])] {
+                assert_eq!(std::fs::read(new.join(file)).unwrap(), want, "{name}");
+                let [a, b] = [&old, &new].map(|x| std::fs::metadata(x.join(file)).unwrap().ino());
+                assert_ne!(a, b, "{name}: {file} must not be linked");
+            }
+            assert!(!new.join(files[2]).exists(), "{name}");
+        }
+
+        // On another file system a hard link fails: the files are copied.
+        let old = older("far", "yleaf-9.0.0", positions, tree);
+        let (part, new) = (d.join("far/new.part"), d.join("far/new"));
+        let mut err = Vec::new();
+        let refuse = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+        assert!(take_over(&old, &part, &new, refuse, &mut err));
+        for (i, file) in files.iter().enumerate() {
+            let [a, b] = [&old, &new].map(|x| std::fs::read(x.join(file)).unwrap());
+            assert_eq!(a, b, "{file}");
+            assert_ne!(inodes(&old)[i], inodes(&new)[i], "{file} is a copy");
+        }
+        assert!(err.is_empty() && !part.exists());
+
+        // A folder that can be neither linked nor copied is not an error
+        // for the install: it downloads.
+        let old = older("broken", "yleaf-9.0.0", positions, tree);
+        std::os::unix::fs::symlink("nowhere", old.join("data/hg38/dangling")).unwrap();
+        let (text, new) = install("broken");
+        assert!(text.contains("[WARN] Could not reuse"), "{text}");
+        assert!(!text.contains("nothing was downloaded"), "{text}");
+        assert_eq!(std::fs::read(new.join(files[1])).unwrap(), tree);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

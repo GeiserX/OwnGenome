@@ -190,7 +190,7 @@ const USAGE: &[&str] = &[
     "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB download, kept in",
     "                the downloads folder; the installed panel takes 1.7 GB; hours on a home connection), and its",
     "                images; then exit.",
-    "  --yleaf-data  Install Yleaf ${YLEAF_DATA_VERSION:-}'s Y marker tables and trees and the current YFull tree (step 37, about 210 MB to download, 220 MB on disk), pull its image and exit.",
+    "  --yleaf-data  Install Yleaf ${YLEAF_DATA_VERSION:-}'s Y marker tables and trees and the current YFull tree (step 37, about 220 MB to download, 220 MB on disk), pull its image and exit.",
     "  --consumer-sites",
     "                Build the site table of the raw-data export (step 40): the 23andMe v5 site list joined with",
     "                dbSNP ${CONSUMER_DBSNP_BUILD:-}'s GRCh38 VCF (~30 GB download, kept in the downloads folder), with UCSC's",
