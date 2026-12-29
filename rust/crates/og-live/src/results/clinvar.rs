@@ -132,6 +132,11 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
             call(&hit)?,
         ]);
         viewer.push(locus(h));
+        let note = clinvar::allele_note(&hit)?;
+        if !note.is_empty() {
+            out.lines
+                .push(format!("{} {}: {note}", text(val(h, "gene")), variant(h)));
+        }
     }
     out.table(
         &[
@@ -507,6 +512,15 @@ mod tests {
               ]}}}}"#,
         )
         .unwrap();
+        // The card says it once, on the hit it belongs to.
+        let card = card(&summary).expect("ClinVar card");
+        let notes: Vec<_> = card.lines.iter().filter(|l| l.contains("5T")).collect();
+        assert_eq!(notes.len(), 1, "{:?}", card.lines);
+        assert!(
+            notes[0].starts_with("CFTR ")
+                && notes[0].ends_with("the TG on this copy is not known."),
+            "{notes:?}"
+        );
         let mut found = Vec::new();
         findings(&summary, true, &mut found);
         assert_eq!(found.len(), 2);

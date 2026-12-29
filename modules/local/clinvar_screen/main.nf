@@ -378,6 +378,11 @@ process CLINVAR_SCREEN {
             echo "Low-confidence calls among them (GQ below ${min_gq} or DP below ${min_dp}): \${BELOW}"
         fi
     fi
+    # CFTR 5T (c.1210-12T[5], ClinVar 242535) is variable-penetrance (as scripts/06): its effect
+    # depends on the TG repeat on the same copy and on the other copy.
+    if awk -F'\\t' 'NR > 1 && \$7 ~ /(^|\\|)CFTR:/ { n = split(\$6, id, ";"); for (i = 1; i <= n; i++) if (id[i] == "242535") f = 1 } END { exit !f }' ${meta.id}_clinvar_hits.tsv; then
+      echo "NOTE: a hit is CFTR 5T (c.1210-12T[5], ClinVar 242535), a variable-penetrance allele: its effect depends on the TG repeat on the same copy (TG12 or TG13 raise the risk, TG11 less) and on what the other copy carries. Step 09's CFTR TG and poly-T row says which TG sits on the 5T copy when it can be read (STR_EXTRA_LOCI=yes at setup adds the tract)."
+    fi
     echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"
     if [ "\${REF_MISMATCH}" -gt 0 ]; then
         echo "NOTICE: \${REF_MISMATCH} sample records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they stay as written and match only a ClinVar allele with the same wrong REF, so a finding there can be missed. Check that the VCF was called on this reference."
