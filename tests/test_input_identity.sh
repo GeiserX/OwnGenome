@@ -22,8 +22,8 @@ vcf() {
 }
 VEP="${S}/vep/p1_vep.vcf.gz" ANN="${S}/vep/p1_annotated.vcf.gz"
 MANTA="${S}/manta/results/variants/diploidSV.vcf.gz" DUP="${S}/duphold/p1_sv_filtered.vcf.gz"
-# docker: every container call succeeds and does nothing
-printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/docker"
+# docker: every container call succeeds and does nothing; an index of the VEP file goes to stdout
+printf '#!/bin/sh\ncase "$*" in *"bcftools index"*) echo index ;; esac\n' > "${WORK}/bin/docker"
 chmod +x "${WORK}/bin/docker"
 export PATH="${WORK}/bin:${PATH}"
 
