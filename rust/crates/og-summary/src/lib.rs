@@ -7,6 +7,8 @@
 //!   table from pgsc_calc's output (`prs/<id>_prs_summary.tsv`,
 //!   `ancestry/<id>_ancestry.tsv`).
 //! - [`mito`]: `og mito annotate|deletions|copies`, step 20's chrM tables.
+//! - [`gene_place`]: which of several overlapping genes a ClinVar hit changes,
+//!   by its position.
 //! - [`collect`]: `og summary collect`, the whole summary.json, or one
 //!   group with `--only a|b|c` (`og report render` runs it before each
 //!   report); it also holds step 11's `og roh summary|af-file`.
@@ -24,6 +26,7 @@
 
 pub mod callability;
 pub mod collect;
+pub mod gene_place;
 pub mod lpa;
 pub mod mito;
 pub mod pgx_disagreement;

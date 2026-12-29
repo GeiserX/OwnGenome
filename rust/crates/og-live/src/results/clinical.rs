@@ -309,6 +309,14 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                             }
                             (_, held) => held.to_owned(),
                         };
+                        // The other gene the variant lies in.
+                        if let Value::Str(note) = val(c, "gene_note") {
+                            result = if result == "." {
+                                note.clone()
+                            } else {
+                                format!("{}. {note}", result.trim_end_matches('.'))
+                            };
+                        }
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
@@ -659,7 +667,12 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             .variant(VariantKey::parse(&variant))
             .event_if_none(EventKey::parse(&variant))
             .evidence("Variant", &s(&variant))
-            .evidence("Evidence gaps", val(row, "evidence_notes"));
+            // The list that set it aside and why, which a finding merged
+            // by variant keeps (the genes ClinVar lists a hit under).
+            .evidence("Reporting list", &s(&sf_list))
+            .evidence("Not reported", &s(meaning.trim_end_matches('.')))
+            .evidence("Evidence gaps", val(row, "evidence_notes"))
+            .elsewhere(val(row, "gene_elsewhere"));
             if let Some(held) = held {
                 finding = finding.evidence("Call", &s(held));
             }
@@ -1256,6 +1269,11 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 }
             };
+            // The other gene the variant lies in.
+            let lede = match val(c, "gene_note") {
+                Value::Str(note) => format!("{lede} {note}."),
+                _ => lede,
+            };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
                 .evidence("Genotype", &s(&gt));
@@ -1299,10 +1317,12 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .gene(gene)
                     .variant(variant_key)
                     .merge_only(dom_carrier_only)
+                    .elsewhere(val(c, "carrier_gene_elsewhere"))
                     .carrier_context(ctx)
                     .dominant_condition(val(c, "clinvar_condition"))
                     .evidence_fields(c, &evidence)
                     .evidence("ClinVar condition", val(c, "clinvar_condition"))
+                    .evidence("Gene", val(c, "gene_note"))
                     .evidence("Call", &call)
                     .evidence(
                         "Read check",
@@ -2918,5 +2938,336 @@ mod tests {
             clinical_findings(&parse(clinical), &mut found);
             assert!(found.is_empty(), "{clinical}");
         }
+    }
+
+    /// An FBXO11 variant that ClinVar also lists under MSH6: the live page
+    /// shows MSH6's rows with the reason and does not call it a condition
+    /// mismatch.
+    #[test]
+    fn a_variant_of_an_overlapping_gene_is_shown_with_the_reason() {
+        use og_summary::collect::acmg::{Inputs, acmg_sf};
+        use og_summary::collect::carrier::Carrier;
+        use og_summary::collect::clinvar::{Floor, HitRecords};
+        use og_summary::collect::two_hits::DeletionInputs;
+        use pycompat::json::{Dump, dumps};
+        const NOTE: &str = "ClinVar calls this variant pathogenic, but it lies in a coding exon or splice site of FBXO11 and in none of MSH6, so it is not counted for MSH6";
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let hits: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![
+                [
+                    "chr2",
+                    "47808144",
+                    ".",
+                    "C",
+                    "A",
+                    ".",
+                    "PASS",
+                    "GENEINFO=MSH6:2956|FBXO11:80204;CLNSIG=Pathogenic;\
+                     CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided",
+                    "GT:GQ:DP:AD",
+                    "0/1:60:35:17,18",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            ],
+        ));
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
+            step35: Ok(None),
+        };
+        let sf = acmg_sf(&Inputs {
+            assets,
+            hits: Some(&hits),
+            clinical: None,
+            deletions: &deletions,
+        })
+        .unwrap();
+        let car = Carrier::read(assets, &hits, &deletions).unwrap().to_json();
+        let json = |v: &Value| dumps(v, &Dump::default()).unwrap();
+        let summary = parse(&format!(
+            r#""clinical":{{"state":"ok","data":{{"acmg_sf":{}}}}},
+               "carrier":{{"state":"ok","data":{}}}"#,
+            json(&sf),
+            json(&car)
+        ));
+
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert!(
+            !found
+                .iter()
+                .any(|f| f.title.starts_with("Secondary finding")),
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+        let held = found
+            .iter()
+            .find(|f| f.gene == s("MSH6"))
+            .expect("the MSH6 review row reaches the live page");
+        assert!(held.level == Level::Review);
+        assert!(held.text.contains(NOTE), "{:?}", held.text);
+
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        let row = |gene: &str| found.iter().find(|f| f.gene == s(gene)).expect("a row");
+        let msh6 = row("MSH6");
+        assert!(msh6.level == Level::Review);
+        assert!(msh6.text.contains(NOTE), "{:?}", msh6.text);
+        assert!(
+            !msh6.text.contains("could not be matched"),
+            "{:?}",
+            msh6.text
+        );
+        assert!(evidence_of(msh6).contains(&format!("Gene: {NOTE}")));
+        assert!(!row("FBXO11").text.contains("splice site"));
+
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let results: Vec<String> = rows(val(&table, "rows"))
+            .iter()
+            .filter(|r| str_val(&list(r)[0]) == "MSH6")
+            .map(|r| str_val(&list(r)[7]).to_owned())
+            .collect();
+        assert_eq!(results, [format!("{}. {NOTE}", carrier::GENE_ELSEWHERE)]);
+    }
+
+    /// The summary of step 06 `hits`, as the collectors write it.
+    fn of_hits(hits: &[(&str, &str, &str, &str, &str)]) -> Summary {
+        parse(&sections_of(hits))
+    }
+
+    fn sections_of(hits: &[(&str, &str, &str, &str, &str)]) -> String {
+        use og_summary::collect::acmg::{Inputs, acmg_sf};
+        use og_summary::collect::carrier::Carrier;
+        use og_summary::collect::clinvar::{ClinVar, Floor, HitsVcf};
+        use og_summary::collect::two_hits::DeletionInputs;
+        use pycompat::json::{Dump, dumps};
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let records = hits
+            .iter()
+            .map(|(chrom, pos, r, a, genes)| {
+                let info = format!(
+                    "GENEINFO={genes};CLNSIG=Pathogenic;\
+                     CLNREVSTAT=criteria_provided,_single_submitter;CLNDN=not_provided"
+                );
+                [
+                    chrom,
+                    pos,
+                    ".",
+                    r,
+                    a,
+                    ".",
+                    "PASS",
+                    &info,
+                    "GT:GQ:DP:AD",
+                    "0/1:60:35:17,18",
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            })
+            .collect();
+        let vcf = HitsVcf {
+            path: "hits.vcf".into(),
+            rel: "clinvar/S_clinvar_hits.vcf".into(),
+            read: Ok((Floor::default(), records)),
+        };
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            annotsv_unclassified: None,
+            annotsv_doubt: None,
+            step35: Ok(None),
+        };
+        let sf = acmg_sf(&Inputs {
+            assets,
+            hits: Some(&vcf.read),
+            clinical: None,
+            deletions: &deletions,
+        })
+        .unwrap();
+        let car = Carrier::read(assets, &vcf.read, &deletions)
+            .unwrap()
+            .to_json();
+        let none = |_: &str| -> Option<(String, String)> { None };
+        let cv = ClinVar::read(&vcf, "", &none, "S").unwrap().to_json();
+        let json = |v: &Value| dumps(v, &Dump::default()).unwrap();
+        format!(
+            r#""clinical":{{"state":"ok","data":{{"acmg_sf":{}}}}},
+               "carrier":{{"state":"ok","data":{}}},"clinvar":{{"state":"ok","data":{}}}"#,
+            json(&sf),
+            json(&car),
+            json(&cv)
+        )
+    }
+
+    /// One variant is one finding of the page: that of the gene it is in, and
+    /// the evidence says why it does not count for the other gene ClinVar
+    /// names.
+    #[test]
+    fn the_gene_a_variant_is_in_gives_its_finding() {
+        for (hit, level, title, note) in [
+            // ClinVar 579792: HADHA is a carrier finding, HADHB is held.
+            (
+                (
+                    "chr2",
+                    "26244572",
+                    "T",
+                    "TGCCAATCGCCCGGCAGGCC",
+                    "HADHA:3030|HADHB:3032",
+                ),
+                Level::Carrier,
+                "heterozygous carrier finding in HADHA.",
+                "of HADHA and in none of HADHB, so it is not counted for HADHB",
+            ),
+            // 3690402: MUTYH, on both lists, is held.
+            (
+                ("chr1", "45340280", "G", "GT", "MUTYH:4595|TOE1:114034"),
+                Level::Carrier,
+                "heterozygous carrier finding in TOE1.",
+                "of TOE1 and in none of MUTYH, so it is not counted for MUTYH",
+            ),
+            // 872795: FBXO11's condition is dominant, so ClinVar's row leads.
+            (
+                ("chr2", "47808144", "C", "A", "MSH6:2956|FBXO11:80204"),
+                Level::Review,
+                "Pathogenic change in FBXO11",
+                "of FBXO11 and in none of MSH6, so it is not counted for MSH6",
+            ),
+            // 1458646: no list has PET100.
+            (
+                ("chr19", "7629834", "A", "T", "STXBP2:6813|PET100:100131801"),
+                Level::Review,
+                "Pathogenic change in PET100",
+                "This report does not assess PET100: ask a genetic counsellor what the variant means there",
+            ),
+        ] {
+            let found = crate::results::finding_rows(&of_hits(&[hit]));
+            let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
+            assert_eq!(found.len(), 1, "{titles:?}");
+            let f = &found[0];
+            assert!(f.level == level, "{titles:?}");
+            let said = format!("{}. {}", f.title, f.text);
+            assert!(said.contains(title), "{said}");
+            let evidence = evidence_of(f);
+            assert_eq!(
+                evidence.iter().filter(|e| e.contains(note)).count(),
+                1,
+                "{title}: {evidence:?}"
+            );
+            // The held gene's own disease and reading are not this finding's.
+            assert!(
+                !evidence.iter().any(|e| e.contains(carrier::GENE_ELSEWHERE)),
+                "{evidence:?}"
+            );
+        }
+    }
+
+    /// The live page says nothing of CDKL5's X-linked condition for a variant
+    /// of RS1 that ClinVar also lists under CDKL5: not in the list's table, not
+    /// in the finding, for any sex and genotype. RS1's own row keeps its text.
+    #[test]
+    fn a_held_row_says_nothing_of_its_own_genes_x_linked_condition() {
+        for (held, own, hit) in [
+            (
+                "CDKL5",
+                "RS1",
+                ("chrX", "18647309", "C", "G", "CDKL5:6792|RS1:6247"),
+            ),
+            (
+                "OFD1",
+                "TRAPPC2",
+                ("chrX", "13714506", "C", "G", "OFD1:8481|TRAPPC2:6399"),
+            ),
+            (
+                "IKBKG",
+                "G6PD",
+                ("chrX", "154546061", "T", "C", "IKBKG:8517|G6PD:2539"),
+            ),
+        ] {
+            let sections = sections_of(&[hit]);
+            for (sex, genotype, own_text) in [
+                ("female", "het", Some(carrier::X_LINKED_CARRIER)),
+                ("male", "het", Some(carrier::X_LINKED_HET_MALE)),
+                ("male", "hemi", None),
+                ("male", "unknown", Some(carrier::X_LINKED_UNREAD)),
+            ] {
+                let sections = sections.replace(
+                    r#""genotype": "het""#,
+                    &format!(r#""genotype": "{genotype}""#),
+                );
+                let summary = Summary::parse(&format!(
+                    r#"{{"run": {{"declared_sex": "{sex}"}}, "sections": {{{sections}}}}}"#
+                ))
+                .unwrap();
+                let mut found = Vec::new();
+                family_findings(&summary, &mut found);
+                let finding = |gene: &str| {
+                    let f = found.iter().find(|f| f.gene == s(gene)).expect("a row");
+                    format!("{}. {} {}", f.title, f.text, evidence_of(f).join("; "))
+                };
+                let table = card("carrier-list", &summary).unwrap().table.unwrap();
+                let cell = |gene: &str| {
+                    rows(val(&table, "rows"))
+                        .iter()
+                        .find(|r| str_val(&list(r)[0]) == gene)
+                        .map(|r| str_val(&list(r)[7]).to_owned())
+                        .expect("a table row")
+                };
+                for said in [finding(held), cell(held)] {
+                    assert!(
+                        said.contains(carrier::GENE_ELSEWHERE),
+                        "{sex} {genotype}: {said}"
+                    );
+                    for word in [
+                        "X-linked",
+                        "changed copy",
+                        "carrier status",
+                        "dominant",
+                        "passes",
+                    ] {
+                        assert!(!said.contains(word), "{sex} {genotype}, {word}: {said}");
+                    }
+                }
+                if let Some(own_text) = own_text {
+                    // For an unknown genotype the finding says that the result is
+                    // unclear, and the table gives the X-linked text.
+                    assert!(
+                        genotype == "unknown" || finding(own).contains(own_text),
+                        "{sex} {genotype}: {}",
+                        finding(own)
+                    );
+                    assert!(
+                        cell(own).contains(own_text),
+                        "{sex} {genotype}: {}",
+                        cell(own)
+                    );
+                }
+                // The one finding of the page is that of the gene it is in.
+                for f in crate::results::finding_rows(&summary) {
+                    let said = format!("{}. {} {}", f.title, f.text, evidence_of(&f).join("; "));
+                    assert!(
+                        !said.contains("X-linked dominant"),
+                        "{sex} {genotype}: {said}"
+                    );
+                    assert!(!said.contains(carrier::GENE_ELSEWHERE), "{said}");
+                }
+            }
+        }
+    }
+
+    /// A row that is held in both of ClinVar's genes' lists still shows when
+    /// the page has no other row of the variant.
+    #[test]
+    fn a_held_row_alone_is_shown() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"carriers":[],"uncertain":[
+                {"gene":"MSH6","variant":"chr2:47808144 C>A","genotype":"het","inheritance":"AR",
+                 "carrier_gene_elsewhere":true,"gene_note":"it lies in FBXO11"}]}}"#,
+        );
+        let found = crate::results::finding_rows(&summary);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].level == Level::Review);
+        assert!(found[0].text.contains("it lies in FBXO11"));
     }
 }

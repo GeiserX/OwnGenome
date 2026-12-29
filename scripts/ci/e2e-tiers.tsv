@@ -83,6 +83,7 @@ followups-ci-3-sv-rule-regions	scheduled	Rebuild SV rule regions from four upstr
 followups-clinvar-traits-1-rules-html	scheduled	Check APOL1 and SERPINA1 orientation and HTML rows beyond the core trait tests.
 followups-cn-1-couple-report	scheduled	Test interval and CNVpytor tables in the extended partner and report workflows.
 followups-nf-1-nf-wiring	scheduled	Exercise extra Nextflow table wiring and incomplete optional Locityper installs.
+gene-overlap-1-catalog	scheduled	Rebuild the overlapping-gene exon table from its three upstream annotations.
 genome-lookup-1	scheduled	Verify the optional rsID lookup interface against already checked base calls.
 genotype-rule-rows-1-str-extra	scheduled	Test opt-in repeat catalog additions and removal during extended setup coverage.
 genotype-rules-1-phase	scheduled	Exercise trait phasing and online allele checks in the full rules suite.

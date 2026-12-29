@@ -10,6 +10,7 @@ use super::model::obj;
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
 use super::two_hits::{DeletionInputs, locus_records};
+use crate::gene_place::Verdict;
 use indexmap::IndexMap;
 /// Whether a hit's combined-allele note is the one of a combined allele, and
 /// whether no phase supports it, for the readers of the summary.
@@ -27,6 +28,8 @@ struct Raw {
     gq: Option<i128>,
     dp: Option<i128>,
     disease: Disease,
+    /// The variant lies in another gene and not in this one.
+    elsewhere: bool,
     aside: bool,
     unverified: bool,
     /// The caller failed the genotype, or its reads do not fit it.
@@ -318,6 +321,7 @@ impl Carrier {
                     None => CarrierEligibility::of_gene(g, None).one_copy(),
                 }
             };
+            let elsewhere = row.elsewhere().map_or_else(Vec::new, |(held, _)| held);
             for g in symbols.iter().copied() {
                 let Some(x) = genes.get(g) else { continue };
                 let mut item = IndexMap::new();
@@ -374,7 +378,8 @@ impl Carrier {
                 let labels = || conditions.iter().map(|c| c.name.as_str());
                 // Genes can overlap. A gene of this record in which one changed
                 // copy can matter counts for each of the others, unless ClinVar
-                // names only the condition of this gene.
+                // names only the condition of this gene, or the variant lies
+                // in another gene than that one.
                 let names_other = |other: &str| {
                     genes.get(other).is_some_and(|o| {
                         labels().any(|name| matches_condition(other, &o.condition, name))
@@ -382,7 +387,10 @@ impl Carrier {
                 };
                 let only_own = names_only_own_condition(g, &x.condition, labels());
                 let other = symbols.iter().copied().find(|other| {
-                    *other != g && matters(other).is_some() && (!only_own || names_other(other))
+                    *other != g
+                        && !elsewhere.contains(other)
+                        && matters(other).is_some()
+                        && (!only_own || names_other(other))
                 });
                 if let Some(other) = other {
                     item.insert("dominant_gene".into(), Value::Str(other.to_owned()));
@@ -399,10 +407,25 @@ impl Carrier {
                 );
                 // The disease the ACMG list gives the gene is not read here: it
                 // can be another one, or another type of the listed one.
-                let mut disease = Disease::of(g, conditions, |condition| {
+                let matches = |condition: &super::clinvar::Condition| {
                     !dominant && matches_condition(g, &x.condition, &condition.name)
-                });
+                };
+                let mut disease = Disease::of(g, conditions, matches);
                 disease.mismatch |= arg75trp;
+                let mut elsewhere = false;
+                // A variant of an overlapping gene is held for review like a
+                // condition mismatch, and marked apart from one: ClinVar may
+                // have named no condition.
+                match row.verdict(g, matches) {
+                    Verdict::Counts(None) => {}
+                    Verdict::Counts(Some(note)) => {
+                        item.insert("gene_note".into(), Value::Str(note));
+                    }
+                    Verdict::Held(note) => {
+                        (disease.mismatch, elsewhere) = (true, true);
+                        item.insert("gene_note".into(), Value::Str(note));
+                    }
+                }
                 groups.entry(g.to_owned()).or_default().push(items.len());
                 items.push(Raw {
                     key: key.clone(),
@@ -411,6 +434,7 @@ impl Carrier {
                     gq: row.gq,
                     dp: row.dp,
                     disease,
+                    elsewhere,
                     aside: sev.is_some(),
                     unverified: row.call_evidence.is_some(),
                     doubted: row.call_doubt.is_some(),
@@ -499,7 +523,12 @@ impl Carrier {
             }
             let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
             if mismatch {
-                item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
+                let flag = if raw.elsewhere {
+                    "carrier_gene_elsewhere"
+                } else {
+                    "carrier_condition_mismatch"
+                };
+                item.insert(flag.into(), Value::Bool(true));
             }
             let dominant_x = x_dominant_gene(&item);
             let item = Value::Object(item);

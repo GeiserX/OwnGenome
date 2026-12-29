@@ -1001,3 +1001,295 @@ fn ryr1_competing_condition_holds_across_review_levels() {
         }
     }
 }
+
+/// GENEINFO names every gene a variant falls in. ClinVar lists the FBXO11
+/// variants at the 3' end of MSH6 under both genes: this one is in a coding
+/// exon of FBXO11 and in none of MSH6.
+const MSH6_FBXO11: &str = "MSH6:2956|FBXO11";
+const FBXO11_POS: i128 = 47_808_144;
+const NOT_PROVIDED: &str = ";CLNDN=not_provided;CLNDISDB=MedGen:CN517202";
+const HELD: &str = "ClinVar calls this variant pathogenic, but it lies in a coding exon or splice site of FBXO11 and in none of MSH6, so it is not counted for MSH6";
+
+/// `hit` with another REF and ALT.
+fn change(mut h: Vec<String>, reference: &str, alt: &str) -> Vec<String> {
+    (h[3], h[4]) = (reference.into(), alt.into());
+    h
+}
+
+fn carriers(hits: Vec<Vec<String>>) -> Value {
+    let h: Result<HitRecords, String> = Ok((Floor::default(), hits));
+    Carrier::read(ASSETS, &h, &no_deletions())
+        .unwrap()
+        .to_json()
+}
+
+#[test]
+fn a_variant_of_an_overlapping_gene_is_shown_and_not_counted() {
+    for info in [
+        NOT_PROVIDED,
+        "",
+        // A panel term names no disease, and FBXO11's own condition is not
+        // MSH6's.
+        ";CLNDN=Inborn_genetic_diseases;CLNDISDB=MeSH:D030342,MedGen:C0950123",
+        ";CLNDN=Non-specific_syndromic_intellectual_disability;CLNDISDB=OMIM:618089",
+    ] {
+        let hits = vec![hit("chr2", FBXO11_POS, MSH6_FBXO11, info)];
+        let v = tier(ASSETS, hits.clone());
+        assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+        let m = sf_row(&v, FBXO11_POS);
+        assert_eq!(s(m, "gene"), "MSH6");
+        // The reports and the live page read both cells.
+        assert_eq!(s(m, "reason"), HELD);
+        assert_eq!(s(m, "rule_condition"), HELD);
+
+        let c = carriers(hits);
+        assert!(
+            rows(&c, "carriers").iter().all(|m| s(m, "gene") != "MSH6"),
+            "{c:?}"
+        );
+        let held = rows(&c, "uncertain");
+        let m = held.iter().find(|m| s(m, "gene") == "MSH6").expect("MSH6");
+        assert_eq!(m.get("carrier_gene_elsewhere"), Some(&Value::Bool(true)));
+        assert!(!m.contains_key("carrier_condition_mismatch"), "{m:?}");
+        assert_eq!(s(m, "gene_note"), HELD);
+        for k in ["carriers", "uncertain", "hom_or_hemizygous"] {
+            for m in rows(&c, k).iter().filter(|m| s(m, "gene") == "FBXO11") {
+                assert!(!m.contains_key("gene_note"), "{m:?}");
+                assert!(!m.contains_key("carrier_gene_elsewhere"), "{m:?}");
+            }
+        }
+    }
+}
+
+/// ClinVar's condition can say that the variant is this gene's, wherever it
+/// lies; not when it also names the other gene's disease.
+#[test]
+fn a_condition_that_is_only_this_genes_disease_counts() {
+    let lynch = ";CLNDN=Lynch_syndrome_5;CLNDISDB=OMIM:614350";
+    let v = tier(ASSETS, vec![hit("chr2", FBXO11_POS, MSH6_FBXO11, lynch)]);
+    let reported = rows(&v, "clinvar_hits");
+    assert_eq!(reported.len(), 1, "{v:?}");
+    assert_eq!(s(reported[0], "gene"), "MSH6");
+
+    let both = ";CLNDN=Lynch_syndrome_5|Non-specific_syndromic_intellectual_disability\
+                ;CLNDISDB=OMIM:614350|OMIM:618089";
+    let v = tier(ASSETS, vec![hit("chr2", FBXO11_POS, MSH6_FBXO11, both)]);
+    assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+    assert_eq!(s(sf_row(&v, FBXO11_POS), "reason"), HELD);
+}
+
+/// A second name in GENEINFO changes nothing when the variant is not in
+/// coding sequence of that gene, or the table has no such pair.
+#[test]
+fn a_hit_in_this_genes_own_exons_counts_as_with_one_gene() {
+    for (gene, other, chrom, pos, r, a) in [
+        ("TTN", "TTN-AS1", "chr2", 178_589_395, "C", "T"),
+        ("GLA", "RPL36A-HNRNPH2", "chrX", 101_398_911, "G", "T"),
+        ("ATM", "C11orf65", "chr11", 108_335_104, "G", "T"),
+        // An uncharacterised gene, and a made-up BRCA1 row.
+        ("MSH6", "LOC106721785", "chr2", FBXO11_POS, "C", "A"),
+        ("BRCA1", "MADEUP1", "chr17", 43_057_100, "C", "T"),
+    ] {
+        let one = |genes: &str| {
+            let h = change(hit(chrom, pos, genes, NOT_PROVIDED), r, a);
+            (tier(ASSETS, vec![h.clone()]), carriers(vec![h]))
+        };
+        let (alone, listed) = (one(gene), one(&format!("{gene}:1|{other}")));
+        assert_eq!(format!("{listed:?}"), format!("{alone:?}"), "{gene}");
+        let shown = format!("{alone:?}");
+        assert!(shown.contains(&pos.to_string()), "{gene}: {shown}");
+    }
+}
+
+/// A coding base of both genes, and a deletion that starts in MSH6's last
+/// coding exon and ends in FBXO11's: each counts, and the row says so.
+#[test]
+fn a_change_in_both_genes_counts_with_a_note() {
+    let deleted = format!("C{}", "AG".repeat(700));
+    for (gene, other, chrom, pos, r, a) in [
+        ("MYH11", "NDE1", "chr16", 15_724_200, "C", "T"),
+        ("MSH6", "FBXO11", "chr2", 47_806_850, deleted.as_str(), "C"),
+    ] {
+        let h = change(
+            hit(chrom, pos, &format!("{gene}:1|{other}"), NOT_PROVIDED),
+            r,
+            a,
+        );
+        let v = tier(ASSETS, vec![h]);
+        let reported = rows(&v, "clinvar_hits");
+        assert_eq!(reported.len(), 1, "{gene}: {v:?}");
+        assert_eq!(
+            s(reported[0], "gene_note"),
+            format!(
+                "The variant also lies in a coding exon or splice site of {other}, and ClinVar does not say which gene its classification is for"
+            )
+        );
+    }
+}
+
+#[test]
+fn the_clinvar_section_names_the_gene_that_the_position_rules_out() {
+    let hits = HitsVcf {
+        path: "hits.vcf".into(),
+        rel: "clinvar/S_clinvar_hits.vcf".into(),
+        read: Ok((
+            Floor::default(),
+            vec![
+                hit("chr2", FBXO11_POS, MSH6_FBXO11, ""),
+                hit("chr2", 47_806_800, MSH6_FBXO11, ""),
+                hit("chr2", 47_807_500, MSH6_FBXO11, ""),
+            ],
+        )),
+    };
+    let none = |_: &str| -> Option<(String, String)> { None };
+    let cv = ClinVar::read(&hits, "", &none, "S").unwrap().to_json();
+    let at = |pos: i128| {
+        *rows(&cv, "hits")
+            .iter()
+            .find(|m| m.get("pos") == Some(&Value::Int(pos)))
+            .unwrap()
+    };
+    let m = at(FBXO11_POS);
+    assert_eq!(s(m, "gene"), "MSH6,FBXO11");
+    assert_eq!(
+        m.get("genes_elsewhere"),
+        Some(&Value::Array(vec![Value::Str("MSH6".into())]))
+    );
+    assert_eq!(
+        s(m, "gene_note"),
+        "the variant lies in a coding exon or splice site of FBXO11 and in none of MSH6"
+    );
+    // An exon of MSH6 is none of FBXO11, and a base in no exon of either says nothing.
+    let m = at(47_806_800);
+    assert_eq!(
+        m.get("genes_elsewhere"),
+        Some(&Value::Array(vec![Value::Str("FBXO11".into())]))
+    );
+    let m = at(47_807_500);
+    assert_eq!(s(m, "gene"), "MSH6,FBXO11");
+    assert!(
+        !m.contains_key("genes_elsewhere") && !m.contains_key("gene_note"),
+        "{m:?}"
+    );
+}
+
+/// ClinVar's 3690402 lies in TOE1 and in no coding sequence of MUTYH, a gene
+/// in which one changed copy can matter.
+const TOE1_POS: i128 = 45_340_280;
+
+/// `h` with read counts that make its genotype a sure one.
+fn sure(mut h: Vec<String>) -> Vec<String> {
+    (h[8], h[9]) = ("GT:GQ:DP:AD".into(), "0/1:60:35:17,18".into());
+    h
+}
+
+fn toe1() -> Vec<String> {
+    sure(change(
+        hit("chr1", TOE1_POS, "MUTYH:4595|TOE1", NOT_PROVIDED),
+        "G",
+        "GT",
+    ))
+}
+
+/// The rows of `gene` in every group of the carrier list, with the group.
+fn carrier_rows_of<'a>(
+    c: &'a Value,
+    gene: &str,
+) -> Vec<(&'static str, &'a IndexMap<String, Value>)> {
+    [
+        "carriers",
+        "uncertain",
+        "hom_or_hemizygous",
+        "x_dominant_het",
+    ]
+    .into_iter()
+    .filter(|k| matches!(c, Value::Object(m) if m.contains_key(*k)))
+    .flat_map(|k| rows(c, k).into_iter().map(move |m| (k, m)))
+    .filter(|(_, m)| s(m, "gene") == gene)
+    .collect()
+}
+
+#[test]
+fn a_held_dominant_gene_leaves_the_other_genes_row_a_carrier_finding() {
+    for (h, held, real) in [
+        (toe1(), "MUTYH", "TOE1"),
+        // RS1 is X-linked and lies in CDKL5, X-linked dominant.
+        (
+            sure(hit("chrX", 18_644_500, "CDKL5:6792|RS1", NOT_PROVIDED)),
+            "CDKL5",
+            "RS1",
+        ),
+    ] {
+        let c = carriers(vec![h]);
+        let row = carrier_rows_of(&c, real);
+        assert_eq!(row.len(), 1, "{c:?}");
+        // A call on X stays apart while nothing says how many X there are.
+        let group = if real == "RS1" {
+            "uncertain"
+        } else {
+            "carriers"
+        };
+        assert_eq!(row[0].0, group, "{c:?}");
+        assert!(!row[0].1.contains_key("dominant_gene"), "{c:?}");
+        let row = carrier_rows_of(&c, held);
+        assert_eq!(row.len(), 1, "{c:?}");
+        assert_eq!(
+            row[0].1.get("carrier_gene_elsewhere"),
+            Some(&Value::Bool(true))
+        );
+    }
+    // Control: ClinVar names both genes for a base that is in neither, and the
+    // dominant one still sets the row apart.
+    let c = carriers(vec![sure(hit(
+        "chr1",
+        45_340_500,
+        "MUTYH:4595|TOE1",
+        NOT_PROVIDED,
+    ))]);
+    let row = carrier_rows_of(&c, "TOE1");
+    assert_eq!(row[0].0, "uncertain", "{c:?}");
+    assert_eq!(s(row[0].1, "dominant_gene"), "MUTYH");
+}
+
+/// A variant in the other gene is no second hit of this one, on any list and
+/// in the saved ClinVar rows alone.
+#[test]
+fn a_held_hit_makes_no_pair_with_a_real_one() {
+    use og_summary::collect::phase::multiple_hit_genes;
+    let real = |pos| sure(hit("chr1", pos, "MUTYH", NOT_PROVIDED));
+    let (first, second) = (real(45_331_300), real(45_331_500));
+    let section = |hits: Vec<Vec<String>>| {
+        let hits = HitsVcf {
+            path: "hits.vcf".into(),
+            rel: "clinvar/S_clinvar_hits.vcf".into(),
+            read: Ok((Floor::default(), hits)),
+        };
+        let none = |_: &str| -> Option<(String, String)> { None };
+        ClinVar::read(&hits, "", &none, "S").unwrap().to_json()
+    };
+    for (other, pair) in [(second, true), (toe1(), false)] {
+        let hits = vec![first.clone(), other];
+        let cv = section(hits.clone());
+        let Value::Object(m) = &cv else { panic!() };
+        let Some(Value::Array(saved)) = m.get("hits") else {
+            panic!("{cv:?}")
+        };
+        assert_eq!(saved.len(), 2);
+        let sf = tier(ASSETS, hits.clone());
+        for card in [None, Some(&sf)] {
+            let found = multiple_hit_genes(saved, None, card, false, |_, _, _| true);
+            assert_eq!(found.contains("MUTYH"), pair, "{saved:?}");
+        }
+        // Two hits read as an unphased pair on both lists, and one does not.
+        let paired = |m: &IndexMap<String, Value>| {
+            m.contains_key("clinical_assessment") || m.contains_key("interpretation")
+        };
+        let c = carriers(hits);
+        let row = carrier_rows_of(&c, "MUTYH");
+        let at_first = |m: &IndexMap<String, Value>| s(m, "variant").contains("45331300");
+        let one = row.iter().find(|(_, m)| at_first(m)).unwrap().1;
+        assert_eq!(paired(one), pair, "{one:?}");
+        let one = sf_row(&sf, 45_331_300);
+        assert_eq!(paired(one), pair, "{one:?}");
+    }
+}

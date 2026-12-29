@@ -1247,3 +1247,33 @@ fn a_called_sv_genotype_in_the_genome_tooltip_carries_its_caveat() {
         );
     }
 }
+
+/// The genome chart's mark names the gene the variant changes, not one that
+/// only overlaps it, and says why.
+#[test]
+fn a_genome_hit_names_the_gene_the_variant_changes() {
+    let note = "the variant lies in a coding exon or splice site of FBXO11 and in none of MSH6";
+    let hit = |more: &str| {
+        let mut s = fixture();
+        set(
+            &mut s,
+            &["sections", "clinvar", "data", "hits"],
+            &format!(
+                r#"[{{"stars": 1, "chrom": "chr2", "pos": 47808144, "ref": "C", "alt": "A", "genotype": "het",
+                    "gene": "MSH6,FBXO11", {more} "significance": "Pathogenic", "low_confidence": false}}]"#
+            ),
+        );
+        let g = chart(&s, "genome");
+        let m = g.marks.iter().find(|m| m.id == "hit-0").cloned();
+        (m.expect("the hit mark"), g.svg)
+    };
+    let (m, svg) = hit(&format!(
+        r#""genes_elsewhere": ["MSH6"], "gene_note": "{note}","#
+    ));
+    assert_eq!(m.label, "FBXO11 chr2:47808144 C>A");
+    assert!(m.detail.ends_with(&format!("; {note}")), "{}", m.detail);
+    assert!(svg.contains(note), "the tooltip");
+    let (m, svg) = hit("");
+    assert_eq!(m.label, "MSH6,FBXO11 chr2:47808144 C>A");
+    assert!(!m.detail.contains("splice site") && !svg.contains("splice site"));
+}

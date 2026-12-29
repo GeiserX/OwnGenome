@@ -105,6 +105,7 @@ followups-ci-3-sv-rule-regions	shard	25	-
 followups-clinvar-traits-1-rules-html	shard	2	-
 followups-cn-1-couple-report	shard	67	-
 followups-nf-1-nf-wiring	shard	99	-
+gene-overlap-1-catalog	shard	40	-
 genome-lookup-1	shard	5	-
 genotype-rule-rows-1-str-extra	shard	5	-
 genotype-rules-1-phase	shard	46	-
