@@ -1210,52 +1210,56 @@ fn takes_output(tail: &str) -> bool {
     false
 }
 
-/// Whether the command before TAIL sends its own output to stderr or to
-/// `/dev/null`. A form this does not know (a `$(`, a `#`) says no.
-fn drops_output(tail: &str) -> bool {
+/// Whether the command before TAIL sends its own output to `/dev/null`, or
+/// to stderr when no script reads that (MERGED). A form this does not know
+/// (a `$(`, a `#`, stderr in a file) says no.
+fn drops_output(tail: &str, merged: bool) -> bool {
     static DROPS: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r#"^(?:\s+(?:[^\s;|&()<>#`"'\\]|"[^"\\`(]*"|'[^']*')+|\s+2>&1|\s+2>>?\s*[^\s;|&()<>]+)*"#,
-            r"\s+(?:1?>>?\s*(?:&2|/dev/(?:stderr|null))|&>>?\s*/dev/null)(?:[\s;|&)]|$)",
+            r#"^(?:\s+(?:[^\s;|&()<>#`"'\\]|"[^"\\`(]*"|'[^']*')+|\s+2>&1|\s+2>>?\s*/dev/null)*"#,
+            r"\s+(?:1?>>?\s*(?:(&2|/dev/stderr)|/dev/null)|&>>?\s*/dev/null)(?:[\s;|&)]|$)",
         ))
     });
-    DROPS.is_match(tail)
+    DROPS
+        .captures(tail)
+        .is_some_and(|m| !merged || m.get(1).is_none())
 }
 
 /// `line` without the text in which bash runs nothing: what is in single
-/// quotes, escaped or in a comment. A `$(` starts with quotes of its own.
+/// quotes, escaped or in a comment. From the first `$(`, `${`, `$'` or
+/// backtick on, where other rules hold, the line stays as it is.
 fn without_plain_text(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
-    // Whether each open `(` is inside double quotes.
-    let mut quoted = vec![false];
-    let mut rest = line.chars();
-    while let Some(c) = rest.next() {
-        let level = quoted.len() - 1;
-        let dq = quoted[level];
+    let mut dq = false;
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        if c == '`' || ["$(", "${", "$'"].iter().any(|s| rest.starts_with(s)) {
+            break;
+        }
+        let after = &rest[c.len_utf8()..];
         match c {
             '\\' => {
-                rest.next();
                 out.push('_');
+                let mut chars = after.chars();
+                chars.next();
+                rest = chars.as_str();
                 continue;
             }
             '\'' if !dq => {
-                if let Some((_, after)) = rest.as_str().split_once('\'') {
-                    rest = after.chars();
+                if let Some((_, after)) = after.split_once('\'') {
                     out.push('_');
+                    rest = after;
                     continue;
                 }
             }
-            '"' => quoted[level] = !dq,
-            '#' if !dq && (out.is_empty() || out.ends_with(char::is_whitespace)) => break,
-            '(' if !dq || out.ends_with('$') => quoted.push(false),
-            ')' if !dq && level > 0 => {
-                quoted.pop();
-            }
+            '"' => dq = !dq,
+            '#' if !dq && (out.is_empty() || out.ends_with(char::is_whitespace)) => return out,
             _ => {}
         }
         out.push(c);
+        rest = after;
     }
-    out
+    out + rest
 }
 
 /// Which lines of a bash text sit in a block whose output is taken:
@@ -1337,10 +1341,14 @@ fn commands(line: &str) -> Vec<(usize, String)> {
 /// The functions whose output some script takes: named after `$(`, `<(` or a
 /// backtick, called with a pipe or a file after it, or called in a block whose
 /// output is taken. A function that such a one calls prints into the same place,
-/// unless that call sends its output to stderr or `/dev/null`.
+/// unless that call sends its output to `/dev/null`, or to stderr and no script
+/// sends stderr where stdout goes.
 fn taken_functions(texts: &[String]) -> BTreeSet<String> {
     static INSIDE: LazyLock<Regex> =
         LazyLock::new(|| re(r"(?:\$\(|<\(|`)\s*([A-Za-z_][A-Za-z0-9_]*)"));
+    // Stderr sent where stdout goes, to another stream or, with it, to a file.
+    static MERGE: LazyLock<Regex> = LazyLock::new(|| re(r"2>&\s*[^\s2-]|\|&|&>|>&\s*[^\s0-9-]"));
+    let mut merged = false;
     let mut names = BTreeSet::new();
     let mut calls: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut out = BTreeSet::new();
@@ -1351,6 +1359,9 @@ fn taken_functions(texts: &[String]) -> BTreeSet<String> {
                 .iter()
                 .filter_map(|l| BASH_FN.captures(l).map(|m| m[1].to_owned())),
         );
+        merged |= lines
+            .iter()
+            .any(|l| !is_comment(Lang::Bash, l) && MERGE.is_match(l));
     }
     for text in texts {
         let lines: Vec<&str> = text.lines().collect();
@@ -1374,7 +1385,7 @@ fn taken_functions(texts: &[String]) -> BTreeSet<String> {
                 let tail = &line[end..];
                 if takes_output(tail) {
                     out.insert(name.clone());
-                } else if drops_output(tail) {
+                } else if drops_output(tail, merged) {
                     continue;
                 } else if taken[i] {
                     out.insert(name.clone());
