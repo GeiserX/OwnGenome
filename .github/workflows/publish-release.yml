@@ -372,6 +372,24 @@ jobs:
 
           newest_dispatch hg002-accuracy.yml | ensure_current hg002-accuracy.yml "$ACCURACY_RUN" "$ACCURACY_ATTEMPT"
 
+      # A release that is already published can have notes corrected by hand,
+      # and the next step writes the whole body. So a re-run writes back what
+      # is there. A draft is not found by its tag: it gets the notes above.
+      - name: Keep the notes of a published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          rc=0
+          release=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2> "${RUNNER_TEMP}/release.err") || rc=$?
+          if [ "$rc" != 0 ]; then
+            grep -qF '(HTTP 404)' "${RUNNER_TEMP}/release.err" || { cat "${RUNNER_TEMP}/release.err" >&2; exit 1; }
+          elif jq -e '.body // "" | length > 0' <<< "$release" > /dev/null; then
+            jq -j .body <<< "$release" > "${RUNNER_TEMP}/approved/notes.md"
+            echo "::notice::${TAG} is already published: this run keeps its notes and replaces only its files."
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
