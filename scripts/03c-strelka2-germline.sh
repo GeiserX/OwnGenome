@@ -77,8 +77,8 @@ if BAM=$(cache_path BAM) keep_without_bam 03c-strelka2-germline.sh "$SEX" "$RUN_
 # A finished VCF is reused only when it was called the way this run would call
 # it, by content (scripts/lib/cache.sh): the same BAM, reference (with .fai),
 # images, sex (male, or not) and, for an exome, capture regions. An interrupted
-# run is resumed only when its workspace was configured from the same. Else the
-# old run is removed and the BAM is called again. A female sample and one of no
+# run is resumed only when its workspace was configured from the same, at the same
+# paths in the container. Else the old run is removed and the BAM is called again. A female sample and one of no
 # sex are called the same way, so they share a result.
 # shellcheck disable=SC2034  # cache_step reads it
 CACHE_RECIPE=1
@@ -130,10 +130,15 @@ if $EXOME; then og_setup capture-bed "$KIT_BED" "${PGP_ROOT}/assets/callability_
 # run of these inputs can be resumed). The workflow keeps a list of its finished
 # tasks, so a finished one writes nothing again: FINISHED says that it ended.
 FINISHED="${OUTPUT_DIR}/workflow.finished"
+# The workflow opens its files at the paths it was configured with, and the
+# receipt of the workspace knows only their content. READS_FILE holds those paths,
+# so with the same BAM in another ALIGN_DIR the workflow is configured again.
+READS_FILE="${OUTPUT_DIR}/workflow.reads"
 # shellcheck disable=SC2034  # cache_step reads it
 CACHE_MARK=   # Strelka2 runs from here, so the BAM is read whole
 strelka_run configure
-if [ ! -e "$FINISHED" ] && cache_hit; then
+READS="bam=$(cpath "$BAM") reference=${REF_FASTA_C}"
+if [ ! -e "$FINISHED" ] && [ "$(cat "$READS_FILE" 2> /dev/null)" = "$READS" ] && cache_hit; then
   record_start
   echo "[1/2] Found an unfinished Strelka2 run in ${OUTPUT_DIR}/; resuming it."
 else
@@ -230,6 +235,7 @@ else
       ${PLOIDY_ARGS[@]+"${PLOIDY_ARGS[@]}"} \
       ${EXOME_ARGS[@]+"${EXOME_ARGS[@]}"} \
       --runDir "/genome/${SAMPLE}/vcf_strelka2"
+  printf '%s\n' "$READS" > "$READS_FILE"
   cache_take WORKFLOW
   cache_seal
 fi

@@ -93,7 +93,7 @@ What we assume, and do not detect:
 - *Host-side bash reads are not proven.* The undeclared-read check only warns, and it knows an input by its variable, so a read through `eval`, indirect expansion (`${!v}`), a path built in another variable or a helper whose call does not show the name is not seen at all.
 - *A raw seal names its workspace.* A run that resumes a workspace calls `cache_continue`; an `og cache seal` called by hand without `--continues` is not compared with any workspace.
 - *Indexes beside the named path.* An index counts beside the path a step names; one beside a link's target (a BAM linked in from elsewhere) is not keyed.
-- *A workspace's own files.* The state files beside a workspace's launcher (Strelka2's and Manta's) are the ones its configure wrote; only the launcher is keyed.
+- *A workspace's own files.* The state files beside a workspace's launcher (Strelka2's and Manta's) are the ones its configure wrote; only the launcher is keyed. They name the BAM, the reference and the call regions by path, so the step writes those container paths to `workflow.reads` and resumes only a run that reads the same ones.
 - *GRIDSS's BWA index.* The `.amb`, `.ann`, `.bwt`, `.pac` and `.sa` files GRIDSS opens beside the reference are not keyed until -3b.
 - *Step 06's screen-only inputs.* The sample VCF and the other files only the screen reads are keyed with -5; until then step 06's token covers its normalised copy.
 - *Nextflow consumers.* Until -6, a Nextflow task other than `CLINVAR_NORM` and the prechecks keys its files as Nextflow does. So does `CLINVAR_NORM` for a file given as a URL: the launch host does not download it for a digest, so the task keys it on its address, size and time and `og cache verify` leaves it out.
