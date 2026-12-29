@@ -2343,6 +2343,67 @@ fn why_does_not_deny_a_finding_for_an_indel_annotated_elsewhere() {
     assert!(out.contains(none) && !out.contains(moved), "{out}");
 }
 
+/// Step 13 leaves some called variants out of the annotated VCF, for example
+/// one that fails the caller's filter. With no rsID from a table either, the
+/// answer must not say that no step reports a finding: no step that reads that
+/// file has looked at the variant.
+#[test]
+fn why_says_that_a_called_variant_is_not_in_the_annotated_vcf() {
+    let line = |id: &str, alleles: &str, filter: &str| {
+        format!("chr7\t117559590\t{id}\t{alleles}\t50\t{filter}\t.\tGT:GQ:DP\t0/1:60:35\n")
+    };
+    let none = "\n  No step of this run reports a finding for it.\n";
+    let absent = "\n  Not matched to the reports: the genotype file calls a variant here that the \
+                  annotated VCF does not have, ";
+    let ask = |tag: &str, calls: &str, ann: &str| {
+        let site = open_site(tag, calls, ann);
+        site.put("summary.json", OPEN);
+        why_at(&site, "chr7:117559590")
+    };
+    for (tag, filter) in [("dropped", "LowQual"), ("not-annotated", "PASS")] {
+        let out = ask(&format!("og-lookup-{tag}"), &line(".", "A\tC", filter), "");
+        assert!(!out.contains(none) && out.contains(absent), "{out}");
+        // The FILTER of the gVCF does not prove why step 13 left it out.
+        assert!(!out.contains("step 13"), "{out}");
+    }
+    // Another variant of the same base is annotated: only that one is denied.
+    let both = format!(
+        "{}{}",
+        line(".", "A\tC", "PASS"),
+        line(".", "A\tG", "LowQual")
+    );
+    let annotated = line("rs900001", "A\tC", "PASS");
+    let out = ask("og-lookup-one-dropped", &both, &annotated);
+    assert!(!out.contains(none) && out.contains(absent), "{out}");
+
+    // Controls: an annotated variant, a reference base, and a variant beside the
+    // position in one record keep the sentence.
+    let block = "chr7\t117559580\t.\tC\t<*>\t0\t.\tEND=117559600\tGT:GQ:MIN_DP\t0/0:50:30\n";
+    for (tag, calls, ann) in [
+        ("annotated", line(".", "A\tC", "PASS"), annotated.as_str()),
+        ("reference", block.to_owned(), ""),
+        ("beside", line(".", "AT\tAC", "PASS"), ""),
+    ] {
+        let out = ask(&format!("og-lookup-control-{tag}"), &calls, ann);
+        assert!(out.contains(none) && !out.contains(absent), "{tag}: {out}");
+    }
+    // With secondary findings off, the answer does not tell what the annotated
+    // VCF has.
+    let site = open_site("og-lookup-dropped-off", &line(".", "A\tC", "LowQual"), "");
+    site.put("summary.json", FILTERED);
+    let out = why_at(&site, "chr7:117559590");
+    assert!(
+        !out.contains(none) && !out.contains("annotated VCF does"),
+        "{out}"
+    );
+    // At an APOE site the line would tell the genotype.
+    let apoe = "chr19\t44908684\t.\tT\tC\t50\tPASS\t.\tGT:GQ:DP\t0/1:60:35\n";
+    let site = open_site("og-lookup-dropped-apoe", apoe, "");
+    site.put("summary.json", OPEN);
+    let out = why_at(&site, "chr19:44908684");
+    assert!(!out.contains("calls a variant here"), "{out}");
+}
+
 /// The queries of one command line are placed together, and each has the
 /// answer that it has alone.
 #[test]

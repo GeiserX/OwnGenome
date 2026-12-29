@@ -678,20 +678,21 @@ const BESIDE_GENE_BP: u64 = 5_000;
 
 /// The rsIDs of a position, from the tables (`row`) and the sample's annotated
 /// variants there, and whether these are all: not when an annotated variant
-/// has no rsID, or when no file could say. Then whether an indel is called
-/// there that no annotated record read here has: step 13 can write it at
-/// another position, under an rsID that is not in the list. With secondary
+/// has no rsID, or when no file could say. Then a line for a variant called
+/// there that no annotated record read here has: step 13 can write an indel at
+/// another position, under an rsID that is not in the list, and can leave any
+/// variant out. With secondary
 /// findings off the annotated VCF is not read, so the answer never depends on
 /// it.
 fn position_rsids(
     row: Option<&resolve::Row>,
     inp: &Inputs,
     hide: bool,
-) -> Result<(Vec<String>, bool, bool), Error> {
+) -> Result<(Vec<String>, bool, Vec<&'static str>), Error> {
     let mut ids: Vec<String> = row.and_then(|row| row.rsid.clone()).into_iter().collect();
     let mut all = !ids.is_empty();
     let Some(row) = row else {
-        return Ok((ids, all, false));
+        return Ok((ids, all, Vec::new()));
     };
     let chrom = query::norm_chrom(&row.chrom);
     let span = Span {
@@ -724,8 +725,16 @@ fn position_rsids(
         ann = Some(region);
     }
     let gvcf = read(inp.gvcf.as_deref().unwrap_or_default(), &inp.gvcf_name)?;
-    let moved = report::unmatched_indel(&gvcf, ann.as_ref())?;
-    Ok((ids, all, moved))
+    let (indel, other) = report::unmatched(&gvcf, ann.as_ref(), &chrom, row.start)?;
+    let mut unmatched = Vec::new();
+    if indel {
+        unmatched.push(why::MOVED);
+    }
+    // A table's rsID names a single base here, annotated or not.
+    if other && ann.is_some() && row.rsid.is_none() {
+        unmatched.push(why::NOT_ANNOTATED);
+    }
+    Ok((ids, all, unmatched))
 }
 
 /// The lines for one query, which the tables resolved to `found`. With
@@ -780,8 +789,8 @@ fn why_not(
         (Some(why), Query::Gene(gene)) => why.gene(gene),
         (Some(why), Query::Rsid(rsid)) => why.rsid(rsid, true),
         (Some(why), Query::Site(..)) => {
-            let (rsids, all, moved) = position_rsids(rows.first(), inp, hide)?;
-            why.position(&rsids, all, moved)
+            let (rsids, all, unmatched) = position_rsids(rows.first(), inp, hide)?;
+            why.position(&rsids, all, &unmatched)
         }
     };
     if let (Err(e), Query::Rsid(_)) = (&found, &parsed) {
