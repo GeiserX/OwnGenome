@@ -466,7 +466,7 @@ fn a_woman_reads_from_depth_and_from_allele_fractions() {
 #[test]
 fn an_allele_shift_without_a_depth_loss_leaves_the_copy_state_unresolved() {
     let d = Dir::new("cnloh");
-    let reg = d.put("f.bed", &x3_regions([Some(30.0); 3]));
+    let reg = d.put("f.bed", &x5_regions([Some(30.0); 5]));
     // One X lost and the other copied in 20% of the cells, at two-copy
     // depth: the allele fraction moves by d = f / 2 = 0.10. Read as one X
     // lost that is 33%; the call is no loss, only a shift whose copy state
@@ -474,7 +474,7 @@ fn an_allele_shift_without_a_depth_loss_leaves_the_copy_state_unresolved() {
     let r = run(
         &table("female", "female"),
         Some(&reg),
-        Some(&d.put("cn20.vcf", &x3_vcf([Some(0.10); 3]))),
+        Some(&d.put("cn20.vcf", &x5_vcf([Some(0.10); 5]))),
     );
     assert!(r.near("mosaic_loss_depth", 0.0, 0.05), "{r:?}");
     assert!(r.near("mosaic_loss_af", 1.0 / 3.0, 0.06), "{r:?}");
@@ -502,7 +502,7 @@ fn an_allele_shift_without_a_depth_loss_leaves_the_copy_state_unresolved() {
     let r = run(
         &table("female", "female"),
         None,
-        Some(&d.put("xxx.vcf", &x3_vcf([Some(1.0 / 6.0); 3]))),
+        Some(&d.put("xxx.vcf", &x5_vcf([Some(1.0 / 6.0); 5]))),
     );
     assert!(r.near("mosaic_loss_af", 0.5, 0.05), "{r:?}");
     assert_eq!(r.get("mosaic_call"), "imbalance", "{r:?}");
@@ -894,8 +894,8 @@ fn contamination_leaves_a_shift_of_the_allele_fractions_alone_inconclusive() {
     // call this is), is not called an imbalance of her own cells when step
     // 33 flags contamination or cannot settle it. The numbers stay.
     let d = Dir::new("contam-af");
-    let vcf = d.put("shift.vcf", &x3_vcf([Some(0.10); 3]));
-    let reg = d.put("f.bed", &x3_regions([Some(30.0); 3]));
+    let vcf = d.put("shift.vcf", &x5_vcf([Some(0.10); 5]));
+    let reg = d.put("f.bed", &x5_regions([Some(30.0); 5]));
     let shifted = |rows: &[(&str, &str)], reg: Option<&str>| {
         let mut t = table("female", "female");
         t.extend(rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
@@ -941,7 +941,7 @@ fn depth_against_af(name: &str, loss: f64, af: f64, x: u64) -> Row {
     let shift = af / (2.0 * (2.0 - af));
     run(
         &table("female", "female"),
-        Some(&d.put("f.bed", &x3_regions([Some(30.0 * (1.0 - loss / 2.0)); 3]))),
+        Some(&d.put("f.bed", &x5_regions([Some(30.0 * (1.0 - loss / 2.0)); 5]))),
         Some(&d.put("f.vcf", &vcf_sites(shift, 0.0, 3, 10_000, x))),
     )
 }
@@ -1017,15 +1017,14 @@ fn het_accepts_omitted_trailing_format_fields() {
 /// A woman's windows with chrX read in one stretch of each of
 /// [`X_BINS`] (Xp 20.0-21.3 Mb, proximal Xq 73.2-74.5 Mb, distal Xq
 /// 130.0-131.3 Mb), each at its own depth; `None` leaves the stretch out.
-fn x3_regions(depths: [Option<f64>; 3]) -> String {
+const X5_STARTS: [u64; 5] = [20_000_000, 40_000_000, 73_200_000, 110_000_000, 145_000_000];
+
+fn x5_regions(depths: [Option<f64>; 5]) -> String {
     let mut rng = Rng(11);
     let mut o = String::new();
     windows(&mut o, "chr1", 1_000_000, 4_000_000, 30.0, &mut rng);
     windows(&mut o, "chr2", 5_000_000, 6_000_000, 30.0, &mut rng);
-    for (start, depth) in [20_000_000, 73_200_000, 130_000_000]
-        .into_iter()
-        .zip(depths)
-    {
+    for (start, depth) in X5_STARTS.into_iter().zip(depths) {
         if let Some(depth) = depth {
             windows(&mut o, "chrX", start, start + 1_300_000, depth, &mut rng);
         }
@@ -1034,9 +1033,9 @@ fn x3_regions(depths: [Option<f64>; 3]) -> String {
 }
 
 /// Heterozygous SNVs: 20,000 on chr1 at 0.5, and 3,000 in each of the
-/// three chrX stretches of [`x3_regions`] at 0.5 ± that stretch's `d`;
+/// five chrX stretches of [`x5_regions`] at 0.5 ± that stretch's `d`;
 /// `None` leaves the stretch out.
-fn x3_vcf(ds: [Option<f64>; 3]) -> String {
+fn x5_vcf(ds: [Option<f64>; 5]) -> String {
     let mut rng = Rng(12);
     let mut side = Rng(13);
     let mut o = String::from(
@@ -1054,7 +1053,7 @@ fn x3_vcf(ds: [Option<f64>; 3]) -> String {
     for i in 0..20_000 {
         site(&mut o, "chr1", 1_000_000 + 100 * i, 0.5);
     }
-    for (start, d) in [20_000_000, 73_200_000, 130_000_000].into_iter().zip(ds) {
+    for (start, d) in X5_STARTS.into_iter().zip(ds) {
         let Some(d) = d else { continue };
         for i in 0..3000 {
             let p = if side.uniform() < 0.5 {
@@ -1076,8 +1075,8 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
     let d30 = 0.3 / (2.0 * (2.0 - 0.3));
     let whole = run(
         &table("female", "female"),
-        Some(&d.put("whole.bed", &x3_regions([Some(25.5); 3]))),
-        Some(&d.put("whole.vcf", &x3_vcf([Some(d30); 3]))),
+        Some(&d.put("whole.bed", &x5_regions([Some(25.5); 5]))),
+        Some(&d.put("whole.vcf", &x5_vcf([Some(d30); 5]))),
     );
     assert_eq!(whole.get("mosaic_call"), "detected", "{whole:?}");
     assert!(whole.near("mosaic_loss_depth", 0.30, 0.05), "{whole:?}");
@@ -1088,8 +1087,8 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
     // Copy-neutral along all of chrX: depth flat, allele fractions shifted.
     let neutral = run(
         &table("female", "female"),
-        Some(&d.put("neutral.bed", &x3_regions([Some(30.0); 3]))),
-        Some(&d.put("neutral.vcf", &x3_vcf([Some(d30); 3]))),
+        Some(&d.put("neutral.bed", &x5_regions([Some(30.0); 5]))),
+        Some(&d.put("neutral.vcf", &x5_vcf([Some(d30); 5]))),
     );
     assert_eq!(neutral.get("mosaic_call"), "imbalance", "{neutral:?}");
     assert!(
@@ -1103,13 +1102,19 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
         &table("female", "female"),
         Some(&d.put(
             "part.bed",
-            &x3_regions([Some(30.0), Some(30.0), Some(25.5)]),
+            &x5_regions([Some(30.0), Some(30.0), Some(30.0), Some(30.0), Some(25.5)]),
         )),
-        Some(&d.put("part.vcf", &x3_vcf([Some(0.0), Some(0.0), Some(d30)]))),
+        Some(&d.put(
+            "part.vcf",
+            &x5_vcf([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(d30)]),
+        )),
     );
     assert_eq!(part.get("mosaic_call"), "regional", "{part:?}");
     let why = part.get("mosaic_reason");
-    assert!(why.contains("not a loss of a whole X"), "{why}");
+    assert!(
+        why.contains("not a whole-X shift") || why.contains("not a loss of a whole X"),
+        "{why}"
+    );
     assert!(why.contains("distal Xq"), "{why}");
     for k in [
         "mosaic_loss_af",
@@ -1119,9 +1124,12 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
         assert_eq!(part.get(k), "", "{k}: {part:?}");
     }
     // Control: the pooled estimate alone reads a loss above the floor.
-    let pooled = af_estimate(&d.put("p.vcf", &x3_vcf([Some(0.0), Some(0.0), Some(d30)])))
-        .unwrap()
-        .unwrap();
+    let pooled = af_estimate(&d.put(
+        "p.vcf",
+        &x5_vcf([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(d30)]),
+    ))
+    .unwrap()
+    .unwrap();
     assert!(pooled.low > FLOOR, "{pooled:?}");
 }
 
@@ -1134,12 +1142,12 @@ fn chrx_read_in_one_stretch_only_does_not_resolve_a_whole_x_loss() {
     let d30 = 0.3 / (2.0 * (2.0 - 0.3));
     let r = run(
         &table("female", "female"),
-        Some(&d.put("one.bed", &x3_regions([None, None, Some(25.5)]))),
-        Some(&d.put("one.vcf", &x3_vcf([None, None, Some(d30)]))),
+        Some(&d.put("one.bed", &x5_regions([None, None, None, None, Some(25.5)]))),
+        Some(&d.put("one.vcf", &x5_vcf([None, None, None, None, Some(d30)]))),
     );
     assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
     let why = r.get("mosaic_reason");
-    assert!(why.contains("Xp too little data"), "{why}");
+    assert!(why.contains("distal Xp too little data"), "{why}");
     assert!(why.contains("proximal Xq too little data"), "{why}");
     assert!(!why.contains("lost one X"), "{why}");
     assert!(!why.contains("not a loss of a whole X"), "{why}");
@@ -1158,10 +1166,19 @@ fn shifts_of_different_sizes_along_chrx_leave_the_extent_open() {
     let dd = |f: f64| f / (2.0 * (2.0 - f));
     let r = run(
         &table("female", "female"),
-        Some(&d.put("t.bed", &x3_regions([Some(25.5), Some(25.5), Some(21.0)]))),
+        Some(&d.put(
+            "t.bed",
+            &x5_regions([Some(25.5), Some(25.5), Some(25.5), Some(25.5), Some(21.0)]),
+        )),
         Some(&d.put(
             "t.vcf",
-            &x3_vcf([Some(dd(0.3)), Some(dd(0.3)), Some(dd(0.6))]),
+            &x5_vcf([
+                Some(dd(0.3)),
+                Some(dd(0.3)),
+                Some(dd(0.3)),
+                Some(dd(0.3)),
+                Some(dd(0.6)),
+            ]),
         )),
     );
     assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
@@ -1181,21 +1198,25 @@ fn imprecise_stretches_that_read_no_shift_do_not_make_a_whole_x_loss() {
     let pooled = (0.12, 0.33);
     let wide = Some((0.0, -0.17, 0.17));
     let distal = Some((0.29, 0.21, 0.37));
-    let e = extent(&[wide, wide, distal], pooled.0, pooled.1);
+    let e = extent(&[wide, wide, wide, wide, distal], pooled.0, pooled.1);
     let Extent::Unresolved(each) = e else {
         panic!("{e:?}")
     };
-    assert!(each.contains("Xp 0% (-17% to 17%)"), "{each}");
+    assert!(each.contains("distal Xp 0% (-17% to 17%)"), "{each}");
     assert!(each.contains("distal Xq 29% (21% to 37%)"), "{each}");
     // A stretch whose low end only touches zero shows no shift either.
     let zero = Some((0.2, 0.0, 0.4));
     assert!(matches!(
-        extent(&[zero, distal, distal], pooled.0, pooled.1),
+        extent(&[zero, distal, distal, distal, distal], pooled.0, pooled.1),
         Extent::Unresolved(_)
     ));
     // Control: every stretch shifted, each inside the pooled range.
     assert!(matches!(
-        extent(&[distal, distal, distal], pooled.0, pooled.1),
+        extent(
+            &[distal, distal, distal, distal, distal],
+            pooled.0,
+            pooled.1
+        ),
         Extent::Whole
     ));
 }
@@ -1217,8 +1238,10 @@ fn disjoint_depth_shifts_can_each_overlap_the_pooled_range() {
         );
     }
     stretch("chrX", 20_000_000, 27.3);
+    stretch("chrX", 40_000_000, 26.4);
     stretch("chrX", 73_200_000, 25.5);
-    stretch("chrX", 130_000_000, 23.7);
+    stretch("chrX", 110_000_000, 24.6);
+    stretch("chrX", 145_000_000, 23.7);
     let dir = Dir::new("disjoint");
     let path = dir.put("depth.bed", &bed);
     let (pooled, bins) = depth_estimate_bins(&path, Sex::Female).unwrap().unwrap();
@@ -1233,11 +1256,85 @@ fn disjoint_depth_shifts_can_each_overlap_the_pooled_range() {
     assert_eq!(result.get("mosaic_call"), "extent_unresolved");
     assert_eq!(result.get("mosaic_loss_depth"), "0.300");
     for shift in [
-        "Xp 18%",
+        "distal Xp 18%",
         "proximal Xq 30%",
         "distal Xq 42%",
         "if it were a loss of a whole X",
     ] {
         assert!(result.get("mosaic_reason").contains(shift));
     }
+}
+
+#[test]
+fn an_interstitial_deletion_with_intact_ends_is_regional() {
+    // 25.5x from 20 Mb to 140 Mb, 30x on both ends (3-20 Mb and 140-155 Mb).
+    // Three coarse bins would put the median at 25.5x in every bin; five
+    // stretches catch both intact ends and report regional, never detected.
+    let mut bed = String::new();
+    let mut stretch = |chrom: &str, start: u64, end: u64, depth: f64| {
+        for s in (start..end).step_by(500) {
+            writeln!(bed, "{chrom}\t{s}\t{}\t{depth}", s + 500).unwrap();
+        }
+    };
+    for i in 0..20 {
+        stretch(
+            "chr1",
+            1_000_000 + i * 200_000,
+            1_100_000 + i * 200_000,
+            if i % 2 == 0 { 29.8 } else { 30.2 },
+        );
+    }
+    // Intact distal Xp (3-20 Mb sampled cleanly), deleted 20-140 Mb, intact distal Xq (140-155 Mb).
+    for mb in [4, 8, 12, 16, 18] {
+        stretch("chrX", mb * 1_000_000, mb * 1_000_000 + 100_000, 30.0);
+    }
+    for mb in [22, 30, 40, 50, 65, 80, 105, 120, 137] {
+        stretch("chrX", mb * 1_000_000, mb * 1_000_000 + 100_000, 25.5);
+    }
+    for mb in [141, 145, 149, 152, 154] {
+        stretch("chrX", mb * 1_000_000, mb * 1_000_000 + 100_000, 30.0);
+    }
+    let dir = Dir::new("interstitial-x");
+    let path = dir.put("depth.bed", &bed);
+    let r = run(&table("female", "female"), Some(&path), None);
+    assert_eq!(r.get("mosaic_call"), "regional", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("distal Xp 0%"), "{why}");
+    assert!(why.contains("distal Xq 0%"), "{why}");
+    assert!(why.contains("proximal Xp 30%"), "{why}");
+}
+
+#[test]
+fn a_regional_shift_is_inconclusive_under_contamination() {
+    let d = Dir::new("regional-contam");
+    let d30 = 0.3 / (2.0 * (2.0 - 0.3));
+    let bed = d.put(
+        "part.bed",
+        &x5_regions([Some(30.0), Some(30.0), Some(30.0), Some(30.0), Some(25.5)]),
+    );
+    let vcf = d.put(
+        "part.vcf",
+        &x5_vcf([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(d30)]),
+    );
+    let mut t = table("female", "female");
+    t.push(("contamination".into(), "warn".into()));
+    t.push(("freemix".into(), "0.0800".into()));
+    let r = run(&t, Some(&bed), Some(&vcf));
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    assert!(
+        r.get("mosaic_reason").contains("possible contamination"),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn allele_only_unresolved_extent_keeps_copy_neutral_and_extra_x_alternatives() {
+    let d = Dir::new("af-unresolved-copy-state");
+    let d30 = 0.3 / (2.0 * (2.0 - 0.3));
+    let vcf = d.put("slice.vcf", &x5_vcf([None, None, Some(d30), None, None]));
+    let r = run(&table("female", "female"), None, Some(&vcf));
+    assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
+    let why = r.get("mosaic_reason");
+    assert!(why.contains("copy-neutral"), "{why}");
+    assert!(why.contains("extra X"), "{why}");
 }
