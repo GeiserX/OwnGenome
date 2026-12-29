@@ -354,7 +354,15 @@ fn every_report_section_has_a_named_caveat() {
 #[test]
 fn cards_keep_the_report_order_and_caveats_word_for_word() {
     let work = Work::new("journal-caveats");
-    let doc = results(&summary(&work, JOURNAL), &[]);
+    // The two haplogroup notes show only beside a called haplogroup, so this sample has both.
+    let called = JOURNAL.replacen(
+        r#""sections":{"#,
+        r#""sections":{
+    "haplogroup":{"state":"ok","data":{"haplogroup":"H1","contamination_status":"NO","explore":[]}},
+    "y_haplogroup":{"state":"ok","data":{"haplogroup":"R-M269","explore":[]}},"#,
+        1,
+    );
+    let doc = results(&summary(&work, &called), &[]);
     let chapters = list(field(&doc, "chapters"));
     assert_eq!(chapters.len(), CHAPTERS.len());
     for (chapter, expected) in chapters.iter().zip(CHAPTERS) {

@@ -541,6 +541,11 @@
     if (sb.caveat && sb.rows.some(function (r) { return r.group === 'Blood groups'; })) {
       add(s, el('p', { 'class': 'dim', 'data-caveat': 'bloodtype' }, 'Blood groups: ' + sb.caveat));
     }
+    // The note a row carries (a haplogroup follows one line of ancestry only), once each, under the table, and
+    // only when a member of the row has a called haplogroup.
+    var notes = [];
+    sb.rows.forEach(function (r) { if (r.note && (r.called || []).some(Boolean) && notes.indexOf(r.note) < 0) { notes.push(r.note); } });
+    notes.forEach(function (n) { add(s, el('p', { 'class': 'caveat-lead' }, n)); });
     if (old) {
       add(s, el('p', { 'class': 'dim', 'data-stale': String(old) }, 'Marked' + STALE + ': the member’s result file is from an ' +
         'earlier run, and the latest run did not write it again; that member’s page says why.'));

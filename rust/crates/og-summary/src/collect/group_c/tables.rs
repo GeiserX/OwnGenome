@@ -604,15 +604,22 @@ fn quote(x: &str) -> String {
     out
 }
 
+/// Whether a haplogroup value of the summary (`haplogroup`, `y_haplogroup`
+/// or `y_tree`) names a haplogroup, and not why there is none: the reports'
+/// one-line note and the links go with a called haplogroup only.
+pub fn haplogroup_called(hg: &str) -> bool {
+    !matches!(
+        hg,
+        "" | "." | "NA" | "insufficient markers" | YLEAF_QC_REJECTED
+    ) && !Y_TREE_UNPLACED.iter().any(|(_, why)| *why == hg)
+}
+
 fn explore(kind: &str, hg: &str) -> Value {
     let mut hg = pycompat::num::py_strip(hg);
     if kind == "y" {
         hg = hg.split('*').next().unwrap_or("");
     }
-    if matches!(
-        hg,
-        "" | "." | "NA" | "insufficient markers" | YLEAF_QC_REJECTED
-    ) {
+    if !haplogroup_called(hg) {
         return Value::Array(Vec::new());
     }
     let q = quote(hg);
@@ -744,6 +751,19 @@ pub(super) fn haplocheck(path: &str) -> Result<(String, String), String> {
 /// quality checks.
 const YLEAF_QC_REJECTED: &str = "no placement passed Yleaf's quality checks";
 
+/// The y_tree section's `haplogroup` when `og y tree-place` placed the
+/// sample on no branch, by the Placement column; the last one is for a file
+/// without that column.
+const Y_TREE_UNPLACED: [(&str, &str); 4] = [
+    ("no_snps_called", "no SNP called"),
+    ("no_derived_call", "no branch has a derived call"),
+    (
+        "no_supported_path",
+        "no supported placement: derived calls, but ancestral calls rule out every branch",
+    ),
+    ("", "no supported placement"),
+];
+
 pub fn y_haplogroup(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("y_haplogroup/{}_y_haplogroup.txt", c.s())) else {
         return Ok(None);
@@ -798,14 +818,11 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
     let hg = pycompat::num::py_strip(r.get("Hg").flatten().unwrap_or("")).to_owned();
     // Why there is no placement, from step 37's Placement column. A file
     // without it cannot tell blocked derived calls from none.
-    let unplaced = match r.get("Placement").flatten() {
-        Some("no_snps_called") => "no SNP called",
-        Some("no_derived_call") => "no branch has a derived call",
-        Some("no_supported_path") => {
-            "no supported placement: derived calls, but ancestral calls rule out every branch"
-        }
-        _ => "no supported placement",
-    };
+    let placement = r.get("Placement").flatten().unwrap_or("");
+    let unplaced = Y_TREE_UNPLACED
+        .iter()
+        .find(|(k, _)| *k == placement)
+        .map_or(Y_TREE_UNPLACED[3].1, |(_, why)| *why);
     let mut out = Obj::new().set(
         "haplogroup",
         s(if hg.is_empty() || hg == "NA" {

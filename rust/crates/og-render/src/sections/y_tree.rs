@@ -3,10 +3,11 @@
 //! it, and one row per level of the walk.
 
 use crate::model::{Card, Cell, Inline, Layout, Line, Malformed, State, Summary, Table};
-use crate::notes::{EXPLORE_NOTE, Y_TREE_NOTE};
+use crate::notes::{EXPLORE_NOTE, Y_HAPLOGROUP_NOTE, Y_TREE_NOTE};
 use crate::sections::ancestry::{
     Align, explore_html, get_text, list, need_align, need_text, py_or, shown,
 };
+use crate::sections::haplogroups;
 use crate::{html, text};
 
 const PATH: &str = "sections.y_tree.data";
@@ -102,7 +103,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if !head.ran {
         return Ok(w);
     }
-    let d = s.section("y_tree").data;
+    let sec = s.section("y_tree");
+    let d = sec.data;
     let n = |k: &str| need_text(d, k, PATH);
     w.push(format!(
         "  Branch: {} (level {}, {})",
@@ -144,6 +146,13 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         ));
     }
     w.push(format!("  {Y_TREE_NOTE}"));
+    // A placement without a Yleaf call above (no block, or a no-call) is the
+    // only Y haplogroup the reader sees, so it carries the
+    // one-line note itself.
+    let yleaf = s.section("y_haplogroup");
+    if haplogroups::called(&sec)? && !(yleaf.state.ran() && haplogroups::called(&yleaf)?) {
+        w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+    }
     w.push(String::new());
     Ok(w)
 }
@@ -237,6 +246,12 @@ pub fn card(s: &Summary) -> Result<Option<Card>, Malformed> {
             c.caveats.push(EXPLORE_NOTE);
         }
         c.caveats.push(Y_TREE_NOTE);
+        let yleaf = s.section("y_haplogroup");
+        if haplogroups::called(&sec)?
+            && !(haplogroups::shows_body(&yleaf) && haplogroups::called(&yleaf)?)
+        {
+            c.caveats.push(Y_HAPLOGROUP_NOTE);
+        }
     }
     Ok(Some(html::card(&sec, c)?))
 }
