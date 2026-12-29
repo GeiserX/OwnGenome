@@ -15,7 +15,7 @@
 //! 3. Fine-grained ancestry: the groups are the ones the report lists, and
 //!    each dot lies inside its range line.
 //! 4. Genome: an unreadable run of homozygosity stops the chart; a run under
-//!    5 MB is not drawn; hits on chrM and on alt contigs, SVs and MoChA calls
+//!    5 Mb is not drawn; hits on chrM and on alt contigs, SVs and MoChA calls
 //!    with no place are counted in not_drawn; every mark is drawn inside its
 //!    chromosome's outline.
 //! 5. Mito: one dot per heteroplasmic site, the poly-C call marked apart.
@@ -542,7 +542,7 @@ fn genome_draws_runs_of_5_mb_and_counts_what_has_no_place() {
         .collect();
     assert_eq!(roh, ["chr3:10000000-22300000", "chr15:40000000-46100000"]);
     let nd = |what: &str| g.not_drawn.iter().find(|x| x.what == what).map(|x| x.count);
-    assert_eq!(nd("runs of homozygosity under 5 MB"), Some(1));
+    assert_eq!(nd("runs of homozygosity under 5 Mb"), Some(1));
     assert_eq!(nd("ClinVar hits on chrM"), Some(1));
     assert_eq!(nd("ClinVar hits on other contigs (alt, unplaced)"), Some(1));
     assert!(g.svg.contains("Not drawn:"));
@@ -552,7 +552,7 @@ fn genome_draws_runs_of_5_mb_and_counts_what_has_no_place() {
             .any(|m| matches!(m.chrom.as_deref(), Some("chrM" | "chr22_KI270879v1_alt")))
     );
     assert!(!g.svg.contains("AnnotSV class 4 or 5 SV") && !g.svg.contains("MoChA"));
-    // The floor is the roh section's, the 5 MB the docs promise.
+    // The floor is the roh section's, the 5 Mb the docs promise.
     assert_eq!(charts::ROH_MIN_MB, 5.0);
     // No genome chart when ROH did not run, even with ClinVar hits.
     let mut nr = s.clone();
