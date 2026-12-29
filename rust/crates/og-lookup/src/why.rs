@@ -42,6 +42,13 @@ const NOT_MATCHED: &str = "Not matched to the reports: neither a table nor an an
     answer reads gives an rsID here, so it does not say whether a step reports a finding at this \
     position. Ask for the gene.";
 
+/// For a position with a called indel whose own annotated record was not
+/// found there.
+const MOVED: &str = "Not matched to the reports: the genotype file calls an insertion or a \
+    deletion here, and no annotation that this answer reads has it at this position. The annotated \
+    VCF can hold it at another position, so this answer does not say whether a step reports a \
+    finding for it. Ask for the gene.";
+
 const LIMITS: &str = "This is not a negative clinical test. The reports do not list variants of \
     uncertain significance, likely benign variants or benign variants.";
 
@@ -875,16 +882,18 @@ impl<'a> Why<'a> {
 
     /// The answer for a position that no closed gene holds, from the rsIDs
     /// found there. `all` says that every variant known there has its rsID in
-    /// the list: only then does no match mean that no step reports one.
-    pub fn position(&self, rsids: &[String], all: bool) -> Vec<String> {
+    /// the list: only then does no match mean that no step reports one. `moved`
+    /// says that an indel is called there and its annotated record was not found.
+    pub fn position(&self, rsids: &[String], all: bool, moved: bool) -> Vec<String> {
         let known: Vec<&String> = rsids
             .iter()
             .filter(|rsid| self.seen.contains_key(*rsid))
             .collect();
-        self.finish(match known.as_slice() {
+        let mut out = match known.as_slice() {
+            [] if moved => Vec::new(),
             [] if all => vec![NO_FINDING.to_owned()],
             [] => vec![NOT_MATCHED.to_owned()],
-            [rsid] => self.named(rsid),
+            [rsid] if !moved => self.named(rsid),
             _ => known
                 .iter()
                 .flat_map(|rsid| {
@@ -892,7 +901,11 @@ impl<'a> Why<'a> {
                     lines.into_iter().map(move |line| format!("{rsid}: {line}"))
                 })
                 .collect(),
-        })
+        };
+        if moved {
+            out.push(MOVED.to_owned());
+        }
+        self.finish(out)
     }
 
     /// Why the called regions of the run give no evidence at a position.

@@ -2262,6 +2262,87 @@ fn why_looks_a_position_up_under_the_annotations_rsid() {
     }
 }
 
+/// Step 13 writes an indel of a repeat further left than the caller does. At
+/// the caller's position the annotated VCF then has no record, so its rsID,
+/// which a report can name, is not seen: the answer must not say that no step
+/// reports a finding.
+#[test]
+fn why_does_not_deny_a_finding_for_an_indel_annotated_elsewhere() {
+    let call = |at: u32, alleles: &str, filter: &str| {
+        format!("chr7\t{at}\t.\t{alleles}\t50\t{filter}\t.\tGT:GQ:DP\t0/1:60:35\n")
+    };
+    let annotated = |at: u32, alleles: &str| {
+        format!(
+            "chr7\t{at}\trs900001\t{alleles}\t50\tPASS\t\
+             CSQ=-|frameshift_variant|HIGH|CFTR|pathogenic|rs900001\tGT:GQ:DP\t0/1:60:35\n"
+        )
+    };
+    let reported = r#"{"sections":{"clinvar":{"state":"ok","data":{"hits":[{"gene":"CFTR","rsid":"rs900001"}]}}}}"#;
+    let none = "No step of this run reports a finding";
+    let moved = "\n  Not matched to the reports: the genotype file calls an insertion or a deletion \
+                 here, ";
+    let has = "\n  The reports have a result for it: ClinVar screen (step 06).\n";
+    let ask = |tag: &str, calls: &str, ann: &str, summary: &str| {
+        let site = open_site(tag, calls, ann);
+        site.put("summary.json", summary);
+        why_at(&site, "chr7:117559590")
+    };
+
+    for (tag, alleles, left) in [
+        ("og-lookup-moved-del", "CAG\tC", "TCA\tT"),
+        ("og-lookup-moved-ins", "C\tCAG", "T\tTCA"),
+    ] {
+        let out = ask(
+            tag,
+            &call(117_559_590, alleles, "PASS"),
+            &annotated(117_559_583, left),
+            reported,
+        );
+        assert!(!out.contains(none) && out.contains(moved), "{out}");
+    }
+    // Without the annotated VCF, or with secondary findings off, no rsID of the
+    // indel is read either. The answer with them off does not depend on the file.
+    let deletion = call(117_559_590, "CAG\tC", "PASS");
+    let site = open_site("og-lookup-moved-alone", &deletion, "");
+    site.put(
+        "sites.tsv",
+        "#rsid\tchrom\tpos38\tref38\nrs900002\t7\t117559590\tC\n",
+    );
+    let sites = site.path("sites.tsv");
+    for summary in [OPEN, FILTERED] {
+        site.put("summary.json", summary);
+        let out = site.ask("why", "chr7:117559590", &["--sites", &sites]);
+        assert!(!out.contains(none) && out.contains(moved), "{out}");
+    }
+
+    // Controls: an indel annotated where it is called, also when the caller
+    // wrote it with more bases, is matched by its rsID.
+    for (tag, alleles) in [
+        ("og-lookup-unmoved", "CAG\tC"),
+        ("og-lookup-unmoved-padded", "CAGT\tCT"),
+    ] {
+        let ann = annotated(117_559_590, "CAG\tC");
+        let calls = call(117_559_590, alleles, "PASS");
+        let out = ask(tag, &calls, &ann, reported);
+        assert!(out.contains(has) && !out.contains(moved), "{out}");
+        let out = ask(tag, &calls, &ann, OPEN);
+        assert!(out.contains(none) && !out.contains(moved), "{out}");
+    }
+    // A single base has one position: no annotated record moved away from it.
+    let site = open_site(
+        "og-lookup-moved-snv",
+        &call(117_559_590, "C\tT", "PASS"),
+        "",
+    );
+    site.put("summary.json", OPEN);
+    site.put(
+        "sites.tsv",
+        "#rsid\tchrom\tpos38\tref38\nrs900002\t7\t117559590\tC\n",
+    );
+    let out = site.ask("why", "chr7:117559590", &["--sites", &sites]);
+    assert!(out.contains(none) && !out.contains(moved), "{out}");
+}
+
 /// The queries of one command line are placed together, and each has the
 /// answer that it has alone.
 #[test]
