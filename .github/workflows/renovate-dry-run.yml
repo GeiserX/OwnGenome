@@ -127,8 +127,14 @@ jobs:
         with:
           node-version: '24'
 
+      # Renovate's dependencies have version ranges. --before resolves them as
+      # they were when this version was published, so a later npm release never
+      # changes this job. The date comes from npm: RENOVATE_VERSION is the
+      # only pin, and Renovate updates it. jq -e stops on a missing date.
       - name: Install Renovate
-        run: npm install --global --no-audit --no-fund "renovate@${RENOVATE_VERSION}"
+        run: |
+          published=$(npm view renovate time --json | jq -er --arg v "$RENOVATE_VERSION" '.[$v]')
+          npm install --global --no-audit --no-fund --before "$published" "renovate@${RENOVATE_VERSION}"
 
       - name: Validate renovate.json (strict, so a config that needs migration fails)
         id: validate
