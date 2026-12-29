@@ -750,12 +750,17 @@ pub fn undeclared_reads(
             t.replace_range(whole.range(), &arg);
         }
         let reads = commands(&t).into_iter().any(|c| {
-            let Some((n, _)) = name_args(&c) else {
+            let Some((n, args)) = name_args(&c) else {
                 return false;
             };
             // The step's own function: what its call names (arguments, or
             // `X="$Y" helper`) is what it reads.
             if NO_READ.contains(&n.as_str()) && !own.contains(&n) {
+                return false;
+            }
+            // `cache_at VAR FILE` only names the file of a row's variable; the
+            // token reads it as that row says.
+            if n == "cache_at" && args.first().is_some_and(|v| any_run.contains(v)) {
                 return false;
             }
             vars(&c)
