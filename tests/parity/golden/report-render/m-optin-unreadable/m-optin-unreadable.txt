@@ -70,7 +70,7 @@
 ---
   [could not be read: why <locityper>]
 ################################################################################
-#  5. ANCESTRY: Which reference groups do I resemble? Which lineages do I carry?
+#  5. ANCESTRY: Which reference groups and lineages do I match?
 ################################################################################
 
 ## Runs of Homozygosity
