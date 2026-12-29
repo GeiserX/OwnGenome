@@ -1249,8 +1249,8 @@ mod tests {
 
     /// Step 27 puts what the converted phenotype is not for (the inhibitor
     /// itself) on the warning line, so the summary, which keeps only the
-    /// warnings, keeps it with the converted phenotype; the drug list under
-    /// it is not a warning.
+    /// warnings, keeps it with the converted phenotype. The indented lines
+    /// under a warning, its drug list too, are part of it.
     #[test]
     fn a_phenoconversion_warning_keeps_its_own_inhibitor_qualification() {
         let note = "Not for paroxetine itself: CPIC's SSRI guideline allows for paroxetine's own CYP2D6 inhibition, so read its guidance with the genotype phenotype.";
