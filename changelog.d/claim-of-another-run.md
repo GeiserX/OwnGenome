@@ -1,0 +1,1 @@
+- A run that stalls for more than a minute while it takes a lock can lose its claim on that lock to another run. It then removed the claim of the other run, so a third run could take the same lock. It now removes only its own claim.
