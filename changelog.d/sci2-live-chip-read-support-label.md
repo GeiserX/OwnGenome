@@ -1,0 +1,1 @@
+- The live CHIP chart calls each gene's limit a read-support limit, not a detection limit, and no longer says that a clone below it "is not seen": such a clone can still be called at a well-covered site, and the caller can miss a larger one.
