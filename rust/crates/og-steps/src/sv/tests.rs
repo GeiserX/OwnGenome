@@ -1948,6 +1948,7 @@ fn member(kind: &str, strands: &str, start: i64, end: i64, len: i64) -> Member {
         alt: format!("<{kind}>"),
         qual: ".".to_owned(),
         gt: "0/1".to_owned(),
+        rows: 1,
     }
 }
 
@@ -2442,12 +2443,277 @@ fn cc_review_malformed_votes() {
 fn cc_ambiguous_join_drops_only_that_members_vote() {
     let mut sources = cc_sources();
     sources[0].push_str(
-        "chr20\t2000000\tduplicate\tN\t<DEL>\t80\tPASS\tSVTYPE=DEL;END=2000500;SVLEN=-500\tGT\t0/1\n",
+        "chr20\t2000000\tduplicate\tN\t<DEL>\t80\tPASS\tSVTYPE=DEL;END=2000500;SVLEN=-400\tGT\t0/1\n",
     );
     let (out, counts) = cc_text_from(&[CC_AGREE], &sources.each_ref().map(String::as_str));
     assert_eq!((counts.unresolved, counts.written()), (1, 1));
     assert!(out.contains("SUPP=2;SUPP_VEC=011"), "{out}");
     assert!(!out.contains("duplicate"), "{out}");
+}
+
+/// Step 22 on Manta's one deletion and `rows` of Delly, as the pinned merge
+/// writes it: one CO entry for each of Delly's rows.
+fn cc_repeat(rows: &[&str]) -> (String, consensus_check::Counts) {
+    let sources = [
+        format!("{CC_REPEAT_HEAD}manta\n{CC_REPEAT_MANTA}\n"),
+        format!("{CC_REPEAT_HEAD}delly\n{}\n", rows.join("\n")),
+        format!("{CC_REPEAT_HEAD}cnvpytor\n"),
+    ];
+    let list = |s: &str| vec![s; rows.len()].join(",");
+    let record = format!(
+        "chr20\t2000100\td2\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN=-500;SVTYPE=DEL;SVMETHOD=SURVIVOR1.0.7;CHR2=chr20;END=2000600;CIPOS=-100,0;CIEND=-100,0;STRANDS=+-\t{CC_FORMAT}\t0/1:NA:500:0,0:+-:60:DEL:m2:NA:NA:chr20_2000000-chr20_2000500\t0/1:NA:500:0,0:+-:{}:{}:d2:NA:NA:{}\t{CC_EMPTY}",
+        list("60"),
+        list("DEL"),
+        list("chr20_2000100-chr20_2000600"),
+    );
+    cc_text_from(&[&record], &sources.each_ref().map(String::as_str))
+}
+const CC_REPEAT_HEAD: &str =
+    "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t";
+const CC_REPEAT_MANTA: &str =
+    "chr20\t2000000\tm2\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=2000500;SVLEN=-500\tGT\t0/1";
+const CC_REPEAT_ROW: &str =
+    "chr20\t2000100\td2\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=2000600;SVLEN=-500\tGT\t0/1";
+
+/// The one record of `out`, as (ID, REF, ALT, Delly's column).
+fn cc_repeat_vote(rows: &[&str]) -> [String; 4] {
+    let (out, counts) = cc_repeat(rows);
+    let records = cc_records(&out);
+    assert_eq!(records.len(), 1, "{rows:?}\n{out}");
+    assert_eq!((counts.unresolved, counts.written()), (0, 1), "{rows:?}");
+    let f: Vec<_> = records[0].split('\t').collect();
+    assert!(f[7].starts_with("SUPP=2;SUPP_VEC=110;"), "{out}");
+    assert_eq!(f[10].matches("chr20_2000100-").count(), 1, "{out}");
+    [f[2], f[3], f[4], f[10]].map(str::to_owned)
+}
+
+#[test]
+fn cc_repeated_rows_of_one_caller_are_one_vote() {
+    // Red before: the second row cancelled the first, and the event of two
+    // callers was gone from the consensus.
+    let once = cc_repeat_vote(&[CC_REPEAT_ROW]);
+    for n in [2, 3] {
+        let repeated = cc_repeat_vote(&vec![CC_REPEAT_ROW; n]);
+        assert_eq!(
+            repeated[3],
+            "0/1:NA:500:.,.:+-:60:DEL:d2:N:NA:chr20_2000100-chr20_2000600"
+        );
+        assert_eq!(repeated[1..3], once[1..3]);
+    }
+}
+
+#[test]
+fn cc_a_repeat_is_not_a_second_caller() {
+    // Without Manta's row the record holds Delly's call alone, twice.
+    let sources = [
+        format!("{CC_REPEAT_HEAD}manta\n"),
+        format!("{CC_REPEAT_HEAD}delly\n{CC_REPEAT_ROW}\n{CC_REPEAT_ROW}\n"),
+        format!("{CC_REPEAT_HEAD}cnvpytor\n"),
+    ];
+    let both = "chr20_2000100-chr20_2000600,chr20_2000100-chr20_2000600";
+    let record = format!(
+        "chr20\t2000100\td2\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN=-500;SVTYPE=DEL;CHR2=chr20;END=2000600;STRANDS=+-\t{CC_FORMAT}\t0/1:NA:500:0,0:+-:60:DEL:m2:NA:NA:chr20_2000000-chr20_2000500\t0/1:NA:500:0,0:+-:60,60:DEL,DEL:d2:NA:NA:{both}\t{CC_EMPTY}"
+    );
+    let (out, counts) = cc_text_from(&[&record], &sources.each_ref().map(String::as_str));
+    assert!(cc_records(&out).is_empty(), "{out}");
+    assert_eq!((counts.unresolved, counts.dropped), (1, 1));
+}
+
+#[test]
+fn cc_rows_that_disagree_stay_ambiguous() {
+    let no_vote = |rows: &[&str]| {
+        let (out, counts) = cc_repeat(rows);
+        assert!(cc_records(&out).is_empty(), "{rows:?}\n{out}");
+        assert_eq!(counts.unresolved, rows.len(), "{rows:?}");
+    };
+    let unlike = [
+        // The orientation, the declared length, the second contig, and a
+        // row no vote can be read from.
+        CC_REPEAT_ROW.replace("SVLEN=-500", "SVLEN=-500;STRANDS=++"),
+        CC_REPEAT_ROW.replace("SVLEN=-500", "SVLEN=-499"),
+        CC_REPEAT_ROW.replace("SVLEN=-500", "SVLEN=-500;CHR2=chr21"),
+        CC_REPEAT_ROW.replace("SVLEN=-500", "SVLEN=-500;CT=unknown"),
+    ];
+    for other in &unlike {
+        let (a, b) = (CC_REPEAT_ROW, other.as_str());
+        for rows in [&[a, b][..], &[b, a], &[a, a, b], &[a, b, a], &[b, a, a]] {
+            no_vote(rows);
+        }
+    }
+}
+
+#[test]
+fn cc_another_start_end_or_type_is_another_call() {
+    // These have their own key, so they cannot touch the first row's vote.
+    for other in [
+        CC_REPEAT_ROW.replace("\t2000100\t", "\t2000101\t"),
+        CC_REPEAT_ROW.replace("END=2000600", "END=2000601"),
+        CC_REPEAT_ROW.replace("DEL", "DUP"),
+    ] {
+        let sources = [
+            format!("{CC_REPEAT_HEAD}manta\n{CC_REPEAT_MANTA}\n"),
+            format!("{CC_REPEAT_HEAD}delly\n{CC_REPEAT_ROW}\n{other}\n"),
+            format!("{CC_REPEAT_HEAD}cnvpytor\n"),
+        ];
+        let record = format!(
+            "chr20\t2000100\td2\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN=-500;SVTYPE=DEL;CHR2=chr20;END=2000600;STRANDS=+-\t{CC_FORMAT}\t0/1:NA:500:0,0:+-:60:DEL:m2:NA:NA:chr20_2000000-chr20_2000500\t0/1:NA:500:0,0:+-:60:DEL:d2:NA:NA:chr20_2000100-chr20_2000600\t{CC_EMPTY}"
+        );
+        let (out, _) = cc_text_from(&[&record], &sources.each_ref().map(String::as_str));
+        assert_eq!(cc_records(&out), [record.as_str()], "{other}");
+    }
+}
+
+#[test]
+fn cc_insertions_and_translocations_repeat_by_the_same_rule() {
+    let run = |manta: &str, delly: &[&str], co: [&str; 2], kind: &str| {
+        let sources = [
+            format!("{CC_REPEAT_HEAD}manta\n{manta}\n"),
+            format!("{CC_REPEAT_HEAD}delly\n{}\n", delly.join("\n")),
+            format!("{CC_REPEAT_HEAD}cnvpytor\n"),
+        ];
+        let record = format!(
+            "chr20\t100\tx\tN\t<{kind}>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVTYPE={kind};CHR2=chr20;END=101\t{CC_FORMAT}\t0/1:NA:300:0,0:+-:60:{kind}:m:NA:NA:{}\t0/1:NA:300:0,0:+-:60,60:{kind},{kind}:d:NA:NA:{},{}\t{CC_EMPTY}",
+            co[0], co[1], co[1]
+        );
+        cc_text_from(&[&record], &sources.each_ref().map(String::as_str))
+            .1
+            .written()
+    };
+    let ins = |len: u32| {
+        format!("chr20\t100\td\tN\t<INS>\t60\tPASS\tSVTYPE=INS;END=101;SVLEN={len}\tGT\t0/1")
+    };
+    let co = ["chr20_100-chr20_101"; 2];
+    assert_eq!(run(&ins(300), &[&ins(300), &ins(300)], co, "INS"), 1);
+    assert_eq!(run(&ins(300), &[&ins(300), &ins(301)], co, "INS"), 0);
+    let tra =
+        |mate: &str| format!("chr20\t100\td\tN\tN[{mate}:900[\t60\tPASS\tSVTYPE=BND\tGT\t0/1");
+    let co = ["chr20_100-chr21_900"; 2];
+    let (a, b) = (tra("chr21"), tra("chr22"));
+    assert_eq!(run(&a, &[&a, &a], co, "TRA"), 1);
+    assert_eq!(run(&a, &[&a, &b], co, "TRA"), 0);
+    assert_eq!(run(&a, &[&b, &a], co, "TRA"), 0);
+}
+
+#[test]
+fn cc_repeats_that_differ_in_other_fields_give_one_answer_in_any_order() {
+    let row = |id: &str, reference: &str, alt: &str, qual: &str, gt: &str| {
+        format!(
+            "chr20\t2000100\t{id}\t{reference}\t{alt}\t{qual}\tPASS\tSVTYPE=DEL;END=2000600;SVLEN=-500\tGT\t{gt}"
+        )
+    };
+    let bases = format!("A{}", "C".repeat(500));
+    // rows, then ID, QUAL and GT of the one vote.
+    let cases = [
+        // Two genotypes: open, also when a third row sides with one.
+        (
+            [
+                row("a", "N", "<DEL>", "30", "0/1"),
+                row("a", "N", "<DEL>", "30", "1/1"),
+                row("a", "N", "<DEL>", "30", "1/1"),
+            ],
+            "a",
+            "30",
+            "./.",
+        ),
+        (
+            [
+                row("a", "N", "<DEL>", "30", "./."),
+                row("a", "N", "<DEL>", "30", "0/1"),
+                row("a", "N", "<DEL>", "30", "0/1"),
+            ],
+            "a",
+            "30",
+            "./.",
+        ),
+        // The higher QUAL gives the ID, as a number and not as text.
+        (
+            [
+                row("a", "N", "<DEL>", "90", "0/1"),
+                row("b", "N", "<DEL>", "100", "0/1"),
+                row("c", "N", "<DEL>", ".", "0/1"),
+            ],
+            "b",
+            "100",
+            "0/1",
+        ),
+        // A stated allele goes before a symbolic one.
+        (
+            [
+                row("a", "N", "<DEL>", "90", "0/1"),
+                row("b", &bases, "A", "10", "0/1"),
+                row("c", "N", "<DEL>", "99", "0/1"),
+            ],
+            "b",
+            "10",
+            "0/1",
+        ),
+        // Nothing else to choose by: the first ID as text.
+        (
+            [
+                row("c", "N", "<DEL>", "30", "0/1"),
+                row("b", "N", "<DEL>", "30", "0/1"),
+                row("a", "N", "<DEL>", "30", "0/1"),
+            ],
+            "a",
+            "30",
+            "0/1",
+        ),
+    ];
+    for (rows, id, qual, gt) in &cases {
+        let mut seen = std::collections::HashSet::new();
+        for [i, j, k] in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            seen.insert(cc_repeat_vote(&[&rows[i], &rows[j], &rows[k]]));
+        }
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        let vote = seen.into_iter().next().unwrap();
+        let column: Vec<_> = vote[3].split(':').collect();
+        assert_eq!(
+            (column[0], column[5], column[7]),
+            (*gt, *qual, *id),
+            "{vote:?}"
+        );
+    }
+}
+
+#[test]
+fn cc_a_repeat_the_merge_lists_once_does_not_keep_one_rows_genotype() {
+    let sources = [
+        format!("{CC_REPEAT_HEAD}manta\n{CC_REPEAT_MANTA}\n"),
+        format!(
+            "{CC_REPEAT_HEAD}delly\n{CC_REPEAT_ROW}\n{}\n",
+            CC_REPEAT_ROW.replace("0/1", "1/1")
+        ),
+        format!("{CC_REPEAT_HEAD}cnvpytor\n"),
+    ];
+    let record = format!(
+        "chr20\t2000100\td2\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN=-500;SVTYPE=DEL;CHR2=chr20;END=2000600;STRANDS=+-\t{CC_FORMAT}\t0/1:NA:500:0,0:+-:60:DEL:m2:NA:NA:chr20_2000000-chr20_2000500\t1/1:NA:500:0,0:+-:60:DEL:d2:NA:NA:chr20_2000100-chr20_2000600\t{CC_EMPTY}"
+    );
+    let (out, counts) = cc_text_from(&[&record], &sources.each_ref().map(String::as_str));
+    assert_eq!((counts.unresolved, counts.written()), (0, 1));
+    assert!(out.contains("\t./.:NA:500:.,.:+-:60:DEL:d2:"), "{out}");
+}
+
+#[test]
+fn cc_more_entries_than_rows_do_not_vote_unseen() {
+    // SURVIVOR names Delly's one row twice: the second entry has no row.
+    let sources = [
+        format!("{CC_REPEAT_HEAD}manta\n{CC_REPEAT_MANTA}\n"),
+        format!("{CC_REPEAT_HEAD}delly\n{CC_REPEAT_ROW}\n"),
+        format!("{CC_REPEAT_HEAD}cnvpytor\n"),
+    ];
+    let co = "chr20_2000100-chr20_2000600";
+    let record = format!(
+        "chr20\t2000100\td2\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVLEN=-500;SVTYPE=DEL;CHR2=chr20;END=2000600;STRANDS=+-\t{CC_FORMAT}\t0/1:NA:500:0,0:+-:60:DEL:m2:NA:NA:chr20_2000000-chr20_2000500\t0/1:NA:500:0,0:+-:60,60:DEL,DEL:d2:NA:NA:{co},{co}\t{CC_EMPTY}"
+    );
+    let (out, counts) = cc_text_from(&[&record], &sources.each_ref().map(String::as_str));
+    assert_eq!((counts.unresolved, counts.written()), (1, 1), "{out}");
 }
 
 #[test]

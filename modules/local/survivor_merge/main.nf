@@ -92,7 +92,8 @@ process SURVIVOR_MERGE {
         || { echo "ERROR: SURVIVOR wrote no VCF" >&2; exit 1; }
     # SURVIVOR's 1 kb rule alone merges disjoint events; og (bin/, a static
     # binary) keeps each record only when its calls are one event, as
-    # scripts/22-survivor-merge.sh does.
+    # scripts/22-survivor-merge.sh does. Rows in which a caller repeats one
+    # event are one vote.
     og sv consensus-check --callers sv_files.txt ${meta.id}_sv_survivor.vcf ${meta.id}_sv_merged.vcf
 
     cat <<-END_VERSIONS > versions.yml

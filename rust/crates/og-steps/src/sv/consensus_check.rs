@@ -1,6 +1,8 @@
 //! Verify SURVIVOR clusters against the exact VCFs passed to the merge.
 //! See docs/22-survivor-merge.md for the event and output rules.
 
+use std::cmp::Ordering;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{self, BufRead, BufWriter, Write};
@@ -49,6 +51,57 @@ pub(super) struct Member {
     pub alt: String,
     pub qual: String,
     pub gt: String,
+    /// How many source rows state this one call.
+    pub rows: usize,
+}
+
+impl Member {
+    /// Whether two rows of one caller state the same event. They are then
+    /// one vote. TIDDIT writes a call its reads and its local assembly both
+    /// support as two rows.
+    fn repeats(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.strands == other.strands
+            && self.chrom == other.chrom
+            && self.chrom2 == other.chrom2
+            && self.start == other.start
+            && self.end == other.end
+            && self.len == other.len
+            && self.declared == other.declared
+    }
+
+    /// The order that picks which repeat gives ID, REF, ALT and QUAL: an
+    /// allele in bases or brackets before a symbolic one, then the higher
+    /// QUAL, then the text, so the order of the rows cannot matter.
+    fn preferred(&self, other: &Self) -> Ordering {
+        let stated = |m: &Self| breakend(&m.alt).is_some() || allele_len(&m.alt).is_some();
+        let qual = |m: &Self| numeric_qual(&m.qual).unwrap_or(f64::NEG_INFINITY);
+        let text = |m: &Self| [&m.id, &m.reference, &m.alt, &m.qual].map(String::clone);
+        stated(self)
+            .cmp(&stated(other))
+            .then_with(|| qual(self).total_cmp(&qual(other)))
+            .then_with(|| text(other).cmp(&text(self)))
+    }
+
+    /// One vote from two rows that repeat one event, or none when they
+    /// disagree. Rows with different genotypes leave the genotype open.
+    fn join(self, other: Self) -> Option<Self> {
+        if !self.repeats(&other) {
+            return None;
+        }
+        let rows = self.rows + other.rows;
+        let gt = if self.gt == other.gt {
+            self.gt.clone()
+        } else {
+            "./.".to_owned()
+        };
+        let kept = if self.preferred(&other).is_ge() {
+            self
+        } else {
+            other
+        };
+        Some(Self { gt, rows, ..kept })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,7 +249,8 @@ fn groups(members: &[&Member], caller_count: usize, counts: &mut Counts) -> Vec<
 /// The pinned merge writes these numeric coordinates and a type for every
 /// member. It prints the cluster's second contig even for a member with a
 /// different mate. Use only the caller, first contig, numeric coordinates
-/// and type to locate the input row. Every collision is ambiguous.
+/// and type to locate the input row. Rows that share a key are one vote when
+/// they state the same event, and ambiguous (`None`) when they do not.
 type Key = (String, i64, i64, String);
 
 struct Caller {
@@ -399,6 +453,7 @@ fn source_member(line: &str, caller: usize) -> Option<(Key, Option<Member>)> {
                 alt: alt.to_owned(),
                 qual: qual.to_owned(),
                 gt: gt.unwrap_or("./.").to_owned(),
+                rows: 1,
             })
         });
     Some((key, member))
@@ -430,10 +485,19 @@ impl Caller {
             } else if !line.starts_with('#')
                 && let Some((key, member)) = source_member(&line, caller)
             {
-                members
-                    .entry(key)
-                    .and_modify(|value| *value = None)
-                    .or_insert(member);
+                match members.entry(key) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(member);
+                    }
+                    // Once ambiguous, no later row brings the vote back.
+                    Entry::Occupied(mut slot) => {
+                        let earlier = slot.get_mut();
+                        *earlier = earlier
+                            .take()
+                            .zip(member)
+                            .and_then(|(a, b): (Member, Member)| a.join(b));
+                    }
+                }
             }
         }
         Ok(Self {
@@ -466,6 +530,8 @@ fn join_key(entry: &str, chrom: &str, kind: &str) -> Option<Key> {
 struct Record<'a> {
     members: Vec<&'a Member>,
     unresolved: usize,
+    /// A caller wrote one of the calls in more than one row.
+    repeated: bool,
 }
 
 impl<'a> Record<'a> {
@@ -489,6 +555,7 @@ impl<'a> Record<'a> {
         let ln = at("LN");
         let mut members = Vec::new();
         let mut unresolved = 0;
+        let mut repeated = false;
         for ((caller, column), &bit) in callers.iter().zip(columns).zip(bits) {
             let vals: Vec<_> = column.split(':').collect();
             let value = |i| vals.get(i).copied().unwrap_or(".");
@@ -510,16 +577,26 @@ impl<'a> Record<'a> {
                 continue;
             }
             let insertion_vote_ok = ln.and_then(|i| position(value(i))).is_some();
-            let mut seen = HashSet::new();
+            // The entries of this column that name each call.
+            let mut seen: HashMap<_, usize> = HashMap::new();
             for (entry, kind) in coords.into_iter().zip(kinds) {
                 let member = join_key(entry, chrom, kind)
                     .filter(|_| kind != "INS" || insertion_vote_ok)
                     .and_then(|key| caller.members.get(&key))
-                    .and_then(Option::as_ref)
-                    .filter(|member| seen.insert((member.start, member.end, member.kind.as_str())));
-                if let Some(member) = member {
+                    .and_then(Option::as_ref);
+                let Some(member) = member else {
+                    unresolved += 1;
+                    continue;
+                };
+                let entries = seen
+                    .entry((member.start, member.end, member.kind.as_str()))
+                    .or_default();
+                *entries += 1;
+                // SURVIVOR lists each row of a repeated call. It is one vote.
+                if *entries == 1 {
+                    repeated |= member.rows > 1;
                     members.push(member);
-                } else {
+                } else if *entries > member.rows {
                     unresolved += 1;
                 }
             }
@@ -527,6 +604,7 @@ impl<'a> Record<'a> {
         Some(Self {
             members,
             unresolved,
+            repeated,
         })
     }
 }
@@ -693,6 +771,7 @@ fn check_line(line: &str, callers: &[Caller], counts: &mut Counts) -> Vec<String
     let groups = groups(&record.members, callers.len(), counts);
     if let [group] = groups.as_slice()
         && record.unresolved == 0
+        && !record.repeated
         && group.len() == record.members.len()
     {
         counts.kept += 1;
