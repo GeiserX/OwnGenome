@@ -1176,7 +1176,9 @@ impl<'a> Why<'a> {
                 Some(why) => format!("Not assessed: {}.", why.trim_end_matches('.')),
                 None => "Not assessed: nothing shows that its reads were there.".to_owned(),
             },
-            other => format!("Not assessed: {} {}.", title("clinvar"), state_words(other)),
+            state @ (State::Missing | State::Stale | State::Failed | State::Unreadable) => {
+                format!("Not assessed: {} {}.", title("clinvar"), state_words(state))
+            }
         }
     }
 }
@@ -1204,7 +1206,9 @@ fn unread(summary: &Value, local: bool) -> Vec<String> {
                         "gave no result".to_owned()
                     }
                 }
-                other => state_words(other).to_owned(),
+                state @ (State::Missing | State::Stale | State::Failed | State::Unreadable) => {
+                    state_words(state).to_owned()
+                }
             };
             Some(format!("{}: {words}", title(key)))
         })
