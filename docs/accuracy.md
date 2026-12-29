@@ -175,7 +175,8 @@ score and binary source. Before publication, Release confirms that the
 approved CI and HG002 attempts are still current. Choose **Re-run all jobs**
 in Release to refresh approval after a publisher-only retry. A re-run of
 Release for a published tag replaces its files and keeps its notes, so
-corrections made to them by hand stay. Pull requests
+corrections made to them by hand stay. Only if the published notes are empty
+does it write the tagged ones again. Pull requests
 that change benchmark paths run the accuracy dry run once they carry the
 `hg002-accuracy` label.
 
