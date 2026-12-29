@@ -427,6 +427,8 @@ for i in stubborn:range-0-0 stubborn-stopped:interrupted-ranges; do
   download "${i%:*}" "${i#*:}"
   (( SECONDS - t0 < 25 ))
   grep -q '^panel download: measured 4 bytes ' "$T/log"
+  # Without this, a download that never sends KILL would pass here.
+  [[ $(< "$T/log") != *"did not end after KILL"* ]]
 done
 # In bash 5.3 a bare "wait" that runs from a trap can loop for ever. It depends
 # on when a child ends, so no case above shows it on every run.
