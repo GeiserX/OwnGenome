@@ -6,6 +6,7 @@ use og_runlog::lock::{Owner, RUN_LOCK, run_owner};
 use og_runlog::state::{RunFiles, RunState, Sources};
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::ops::Deref;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -52,9 +53,28 @@ fn goes_on(sample: &Path) -> bool {
     }
 }
 
-/// A sample whose run has started and has no end record.
-fn sample(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lock-{name}"));
+/// A sample's folder, removed with its test.
+struct Sample(PathBuf);
+
+impl Deref for Sample {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Sample {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A sample whose run has started and has no end record. Its folder has the
+/// process in its name: two test runs can share a target folder.
+fn sample(name: &str) -> Sample {
+    let d =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lock-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(d.join("logs")).unwrap();
     fs::write(
@@ -62,7 +82,7 @@ fn sample(name: &str) -> PathBuf {
         "meta\tstarted_epoch\t1000\nstep\t06\tplanned\n",
     )
     .unwrap();
-    d
+    Sample(d)
 }
 
 /// A shell that takes the run lock as run-all.sh does, and keeps it.
