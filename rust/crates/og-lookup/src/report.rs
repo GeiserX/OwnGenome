@@ -314,9 +314,16 @@ fn site_why(a: &Ask, chrom: &str, pos: u64, out: &mut String) -> Result<(), Erro
 }
 
 /// Whether `gvcf` calls an insertion or a deletion that no record of `ann` has
-/// at the same position, both read for one site. A call that is held back
-/// counts too: a step can still name it.
-pub fn unmatched_indel(gvcf: &Region, ann: Option<&Region>) -> Result<bool, Error> {
+/// at the same position, and whether it calls another variant of the base at
+/// `pos` that `ann` does not have. Both are read for that one site. A call that
+/// is held back counts too: a step can still name it. The second is never said
+/// of an APOE site, because it would tell the genotype.
+pub fn unmatched(
+    gvcf: &Region,
+    ann: Option<&Region>,
+    chrom: &str,
+    pos: u64,
+) -> Result<(bool, bool), Error> {
     let annotated: BTreeSet<_> = ann
         .iter()
         .flat_map(|ann| &ann.records)
@@ -325,6 +332,7 @@ pub fn unmatched_indel(gvcf: &Region, ann: Option<&Region>) -> Result<bool, Erro
             alts.map(|alt| trimmed(r.pos, &r.ref_, alt))
         })
         .collect();
+    let (mut indel, mut other) = (false, false);
     for r in &gvcf.records {
         if r.is_block() {
             continue;
@@ -333,13 +341,19 @@ pub fn unmatched_indel(gvcf: &Region, ann: Option<&Region>) -> Result<bool, Erro
         for (n, alt) in (1..).zip(&r.alts) {
             if genotype.contains(&Some(n)) && real.contains(&alt.as_str()) {
                 let allele = trimmed(r.pos, &r.ref_, alt);
-                if allele.1.len() != allele.2.len() && !annotated.contains(&allele) {
-                    return Ok(true);
+                if annotated.contains(&allele) {
+                    continue;
+                }
+                let (at, ref_, alt) = &allele;
+                if ref_.len() != alt.len() {
+                    indel = true;
+                } else if (*at..*at + ref_.len() as u64).contains(&pos) {
+                    other |= !apoe_site(chrom, pos);
                 }
             }
         }
     }
-    Ok(false)
+    Ok((indel, other))
 }
 
 /// The class of each annotated variant over a site. "Its class" is only said

@@ -44,10 +44,18 @@ const NOT_MATCHED: &str = "Not matched to the reports: neither a table nor an an
 
 /// For a position with a called indel whose own annotated record was not
 /// found there.
-const MOVED: &str = "Not matched to the reports: the genotype file calls an insertion or a \
+pub const MOVED: &str = "Not matched to the reports: the genotype file calls an insertion or a \
     deletion here, and no annotation that this answer reads has it at this position. The annotated \
     VCF can hold it at another position, so this answer does not say whether a step reports a \
     finding for it. Ask for the gene.";
+
+/// For a position with a called variant that the annotated VCF does not have
+/// and no table names. It gives no reason: step 13 reads the FILTER of the
+/// variant VCF, and this answer reads the gVCF.
+pub const NOT_ANNOTATED: &str = "Not matched to the reports: the genotype file calls a variant here \
+    that the annotated VCF does not have, so the steps that read the annotated VCF did not look at \
+    it. The ClinVar screen reads the calls themselves, and this answer does not say whether it \
+    reports a finding for this variant. Ask for the gene.";
 
 const LIMITS: &str = "This is not a negative clinical test. The reports do not list variants of \
     uncertain significance, likely benign variants or benign variants.";
@@ -882,18 +890,19 @@ impl<'a> Why<'a> {
 
     /// The answer for a position that no closed gene holds, from the rsIDs
     /// found there. `all` says that every variant known there has its rsID in
-    /// the list: only then does no match mean that no step reports one. `moved`
-    /// says that an indel is called there and its annotated record was not found.
-    pub fn position(&self, rsids: &[String], all: bool, moved: bool) -> Vec<String> {
+    /// the list: only then does no match mean that no step reports one. `unmatched`
+    /// has [`MOVED`] or [`NOT_ANNOTATED`] when a variant is called there and its
+    /// annotated record was not found.
+    pub fn position(&self, rsids: &[String], all: bool, unmatched: &[&str]) -> Vec<String> {
         let known: Vec<&String> = rsids
             .iter()
             .filter(|rsid| self.seen.contains_key(*rsid))
             .collect();
         let mut out = match known.as_slice() {
-            [] if moved => Vec::new(),
+            [] if !unmatched.is_empty() => Vec::new(),
             [] if all => vec![NO_FINDING.to_owned()],
             [] => vec![NOT_MATCHED.to_owned()],
-            [rsid] if !moved => self.named(rsid),
+            [rsid] if unmatched.is_empty() => self.named(rsid),
             _ => known
                 .iter()
                 .flat_map(|rsid| {
@@ -902,9 +911,7 @@ impl<'a> Why<'a> {
                 })
                 .collect(),
         };
-        if moved {
-            out.push(MOVED.to_owned());
-        }
+        out.extend(unmatched.iter().map(|&line| line.to_owned()));
         self.finish(out)
     }
 
