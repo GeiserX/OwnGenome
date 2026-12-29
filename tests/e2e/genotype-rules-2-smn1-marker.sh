@@ -129,12 +129,19 @@ check "planted: the fraction ($(col "$L" fraction)) is about a quarter of the T 
   awk -v f="$(col "$L" fraction)" 'BEGIN {exit !(f >= 0.15 && f <= 0.45)}'
 check "planted: copies = fraction x agCN" \
   awk -v f="$(col "$L" fraction)" -v c="$(col "$L" copies)" 'BEGIN {d = f * 4 - c; exit !(c > 0 && d < 0.06 && d > -0.06)}'
-check "planted: with two SMN1 copies it raises the chance of 2+0" has "higher chance" "$(col "$L" message)"
+check "planted: with two SMN1 copies the message says that the pooled reads do not place the marker on SMN1" \
+  has "these pooled reads do not resolve whether SMN1 carries the marker: a G on SMN2 alone gives this reading" "$(col "$L" message)"
+check "planted: and that the reading gives no direction for 2+0" \
+  has "does not say whether the chance of 2\+0 is higher or lower" "$(col "$L" message)"
+# shellcheck disable=SC2016  # the positional arguments of bash -c
+check "planted: no higher chance of 2+0 from the pooled reads" \
+  bash -c '! grep -qF "this marker goes with a higher chance" <<< "$1"' _ "$(col "$L" message)"
 check_eq "reference: not seen" "$(col "$R" status)" "not seen"
 check_eq "reference: no read with G" "$(col "$R" alt_reads)" 0
 for v in U L R; do
   check "${v}: the message says the marker does not prove 2+0" has "does not prove 2\+0" "$(col "${!v}" message)"
 done
+# shellcheck disable=SC2016  # the positional arguments of bash -c
 check "control: the planted and the reference tables differ" bash -c '! cmp -s "$1" "$2"' _ "$L" "$R"
 echo "genotype-rules-2-smn1-marker: HG002 SMN1 g.27134T>G $(col "$U" status), $(col "$U" alt_reads) of" \
   "$(col "$U" depth) reads (fraction $(col "$U" fraction)); planted $(col "$L" fraction)" >> "$E2E_NOTES"
@@ -162,11 +169,14 @@ for v in planted reference; do
 done
 check "planted: the HTML report prints the marker as present, with its reads, under the SMN1 copies" \
   grep -qF "SMN1 g.27134T&gt;G silent-carrier marker (rs143838139)</span><span class=\"value\">present, $(col "$L" alt_reads) of $(col "$L" depth) reads carry it" "${CASE_TMP}/planted.html"
+# shellcheck disable=SC2016  # the positional arguments of bash -c
 check "planted: the text report prints it right under the SMN1 copies" \
   bash -c 'grep -A1 "SMN1 copies: " "$1" | grep -qF "SMN1 g.27134T>G silent-carrier marker (rs143838139): present"' _ "${CASE_TMP}/planted.txt"
+# shellcheck disable=SC2016  # the positional arguments of bash -c
 check "planted: both reports carry the caveat" \
-  bash -c 'grep -qF "it does not prove 2+0, and a carrier test in a clinical laboratory confirms it" "$1" && grep -qF "it does not prove 2+0, and a carrier test in a clinical laboratory confirms it" "$2"' _ \
+  bash -c 'c="these reads pool SMN1 and SMN2, so they cannot say whether SMN1 carries it. The marker does not prove 2+0, and a carrier test in a clinical laboratory confirms it."; grep -qF "$c" "$1" && grep -qF "$c" "$2"' _ \
   "${CASE_TMP}/planted.html" "${CASE_TMP}/planted.txt"
+# shellcheck disable=SC2016  # the positional arguments of bash -c
 check "reference: both reports print not seen (control: the line follows the table)" \
   bash -c 'grep -qF "SMN1 g.27134T&gt;G silent-carrier marker (rs143838139)</span><span class=\"value\">not seen, 0 of" "$1" && grep -qF "SMN1 g.27134T>G silent-carrier marker (rs143838139): not seen, 0 of" "$2"' _ \
   "${CASE_TMP}/reference.html" "${CASE_TMP}/reference.txt"
