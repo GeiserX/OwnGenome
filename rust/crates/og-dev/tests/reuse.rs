@@ -926,6 +926,12 @@ fn a_read_of_an_input_the_run_does_not_declare_is_reported() {
             true,
         ),
         (
+            "a cache_at of another name for a row's variable",
+            "29",
+            format!("{head}ALIAS=\"$BAM\"\ncache_at ALIAS \"$PON_USED\"\n"),
+            true,
+        ),
+        (
             "a presence test",
             "29",
             format!("{head}[ -f \"$CLINVAR\" ] || exit 1\n"),
