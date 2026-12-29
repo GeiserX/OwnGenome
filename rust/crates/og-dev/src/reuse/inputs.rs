@@ -707,7 +707,8 @@ pub fn undeclared_reads(
         close(&mut set, &all);
         set
     };
-    let any_run = closed(table.declared(&step));
+    let rows = table.declared(&step);
+    let any_run = closed(rows.clone());
     let mut by_run: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
     // The run each function is in: its last `cache_step` with a run named
     // in the text.
@@ -759,8 +760,8 @@ pub fn undeclared_reads(
                 return false;
             }
             // `cache_at VAR FILE` only names the file of a row's variable; the
-            // token reads it as that row says.
-            if n == "cache_at" && args.first().is_some_and(|v| any_run.contains(v)) {
+            // token reads it as that row says. Another name for it has no row.
+            if n == "cache_at" && args.first().is_some_and(|v| rows.contains(v)) {
                 return false;
             }
             vars(&c)
