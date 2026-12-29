@@ -36,12 +36,11 @@ if [ -n "${SERVER:-}" ]; then
   : > "$E2E_WORK/running/$$"
   find "$E2E_WORK/running" -type f | wc -l >> "$E2E_WORK/at-once"
   # Stopped, it stops the real curl too: nothing may write to the folder then.
-  child=
-  trap 'kill ${child:-} 2>/dev/null || true; wait || true; exit 143' TERM
+  # It waits for that pid: a bare "wait" in a trap can loop for ever in bash 5.3.
+  trap 'if [ -n "${!:-}" ]; then kill "$!" 2>/dev/null || true; wait "$!" || true; fi; exit 143' TERM
   "$REAL_CURL" "${@/https:\/\/ftp.ebi.ac.uk\/pub\/databases\/spot\/pgs\/resources/$SERVER}" &
-  child=$!
   rc=0
-  wait "$child" || rc=$?
+  wait "$!" || rc=$?
   rm -f "$E2E_WORK/running/$$"
   exit "$rc"
 fi
@@ -197,6 +196,18 @@ case $kind in
       corrupt) body=X ;;
       ignored) code=200 ;;
       interrupt) : > "$E2E_WORK/started"; exec /bin/sleep 10 ;;
+      # Range 1 brings 4 bytes, then ignores TERM. Range 0 fails, or waits too.
+      stubborn*)
+        if (( start == 1 )); then
+          trap '' TERM
+          printf part > "$out"
+          : > "$E2E_WORK/started"
+          exec /bin/sleep 40
+        fi
+        while [ ! -e "$E2E_WORK/started" ]; do /bin/sleep 0.02; done
+        if [[ $scenario == stubborn-stopped ]]; then exec /bin/sleep 40; fi
+        exit 22
+        ;;
     esac
     printf 'HTTP/1.1 302 Found\r\n\r\nHTTP/2 %s\r\ncOntent-Range: bytes %s/%s\r\n\r\n' "$code" "$range" "$total" > "$headers"
     printf '%s' "$body" > "$out"
@@ -212,13 +223,13 @@ download() {
   case $scenario in
     refused-*|cut-*|tls-long|*-refused-long|recover|backoff|slow-ebi|healthy-capped|run-49410236348|range-final-28|range-final-mixed|range-low-rate)
       payload=abcdefghi ;;
-    mixed-only) payload=ab ;;
+    mixed-only|stubborn*) payload=ab ;;
     slow-*) payload=$(seq 400 | tr -d '\n' | cut -c 1-1024) ;;
     blip-healthy-capped) payload=$(printf '%040d' 0) ;;
   esac
   digest=$(printf '%s' "$payload" | md5sum | cut -d' ' -f1)
   local rc=0 pid
-  rm -f "$status" "$T/calls" "$T/max-times" "$T/sleeps" "$T/bad-curl-args"
+  rm -f "$status" "$T/started" "$T/calls" "$T/max-times" "$T/sleeps" "$T/bad-curl-args"
   : > "$T/sleeps"
   printf '0\n' > "$T/clock"
   bash "$script" --download > "$T/log" 2>&1 &
@@ -226,6 +237,12 @@ download() {
   bg_pid=$pid
   if [[ $scenario == interrupt ]]; then
     for ((i=0; i<200; i++)); do [[ ! -e $T/started ]] || break; /bin/sleep 0.02; done
+    kill -TERM "$pid"
+  elif [[ $scenario == stubborn-stopped ]]; then
+    for ((i=0; i<200; i++)); do [[ ! -e $T/started ]] || break; /bin/sleep 0.02; done
+    # The second signal comes while the first one stops the requests.
+    kill -TERM "$pid"
+    /bin/sleep 1
     kill -TERM "$pid"
   fi
   wait "$pid" || rc=$?
@@ -403,6 +420,17 @@ download head-final-28 size
 PANEL_MIN_RATE_BPS=4000000 download range-low-rate range-8-8
 [[ $(grep -cx 8-8 "$T/calls") == 6 ]]
 download interrupt interrupted-ranges
+# A request that ignores TERM is killed after 5 s, and what it had brought
+# counts. The status is written, also when the download itself gets two TERMs.
+for i in stubborn:range-0-0 stubborn-stopped:interrupted-ranges; do
+  t0=$SECONDS
+  download "${i%:*}" "${i#*:}"
+  (( SECONDS - t0 < 25 ))
+  grep -q '^panel download: measured 4 bytes ' "$T/log"
+done
+# In bash 5.3 a bare "wait" that runs from a trap can loop for ever. It depends
+# on when a child ends, so no case above shows it on every run.
+if grep -nE '(^|[;{(&|]) *wait *($|[;})&|]|[0-9]*>)' "$script"; then exit 1; fi
 
 # The real curl against a server on this computer. SERVER sends the fake curl
 # there. The server writes each range it was asked for to $T/www/requests.
@@ -480,7 +508,7 @@ served() { # SCENARIO OUTCOME [STAGE]: a download from the server in that mode
   perl "$T/server.pl" "$T/www" "$mode" 2> "$T/server.log" &
   server_pid=$!
   for ((i=0; i<500; i++)); do [[ ! -e $T/www/port ]] || break; /bin/sleep 0.02; done
-  SERVER="http://127.0.0.1:$(cat "$T/www/port")" bash "$script" --download > "$T/log" 2>&1 || rc=$?
+  SERVER="http://127.0.0.1:$(cat "$T/www/port")" timeout -k 10 300 bash "$script" --download > "$T/log" 2>&1 || rc=$?
   kill "$server_pid" 2>/dev/null || true
   wait "$server_pid" 2>/dev/null || true
   server_pid=

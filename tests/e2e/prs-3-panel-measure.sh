@@ -85,13 +85,32 @@ if [ "${1:-}" = --download ]; then
       *) return 1 ;;
     esac
   }
+  # Stop the requests and waits that still run: TERM, then KILL for what is
+  # left after 5 s, so a request that does not stop cannot hold the job. No
+  # bare "wait" here: run from a trap, it can loop for ever in bash 5.3, when a
+  # child ends at that moment. A pid is gone once bash has collected it.
+  stop_jobs() {
+    local pids signal i
+    mapfile -t pids <<< "$(jobs -p)"
+    for signal in TERM KILL; do
+      kill -s "$signal" "${pids[@]}" 2>/dev/null || return 0
+      for ((i=0; i<100; i++)); do
+        /bin/sleep 0.05
+        kill -0 "${pids[@]}" 2>/dev/null || return 0
+      done
+    done
+    echo "panel download: a request did not end after KILL"
+  }
   finish_download() {
     local rc=$1 new result elapsed rate_secs rate_bps rate_mb out_rc=$1
-    trap - EXIT TERM INT
-    if (( ${#job[@]} )); then
-      kill "${!job[@]}" 2>/dev/null || true
-      wait || true
-    fi
+    # A second signal must not end this before the status is written: timeout
+    # sends one to the script and one to its process group.
+    trap '' TERM INT
+    trap - EXIT
+    # A child that gets the signal before it has become curl can run this trap
+    # too. Only the script itself cleans up and writes the status.
+    [ "$BASHPID" = "$$" ] || exit 143
+    stop_jobs
     # What the stopped requests had brought counts for the rate.
     if [ -n "$scratch" ]; then
       for new in "$scratch"/*.new; do
@@ -137,7 +156,7 @@ if [ "${1:-}" = --download ]; then
     exit "$out_rc"
   }
   trap 'finish_download "$?"' EXIT
-  trap 'stage="interrupted-$stage"; exit 1' TERM INT
+  trap 'trap "" TERM INT; stage="interrupted-$stage"; finish_download 1' TERM INT
   [[ "$max_seconds" =~ ^[1-9][0-9]*$ ]] || exit 1
   [[ "$reserve_seconds" =~ ^(0|[1-9][0-9]*)$ ]] || exit 1
   [[ "$min_rate_bps" =~ ^[1-9][0-9]*$ ]] || exit 1
