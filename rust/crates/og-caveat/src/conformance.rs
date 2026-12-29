@@ -539,8 +539,19 @@ fn tokenize(src: &str) -> Vec<Tok> {
         // `<` and `>` are read as parentheses. Those of `{ 1 < 2 }` are not its.
         if bytes[i..].starts_with(b"::<") {
             i += 2;
-            let (mut angles, mut nested) = (0usize, 0usize);
+            let (mut angles, mut nested, mut braces) = (0usize, 0usize, 0usize);
             for k in i..bytes.len() {
+                let part =
+                    |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+                match bytes[k] {
+                    b'{' => braces += 1,
+                    b'}' => braces = braces.saturating_sub(1),
+                    // A type left to the compiler is no pattern.
+                    b'_' if braces == 0 && !part(bytes.get(k - 1)) && !part(bytes.get(k + 1)) => {
+                        bytes[k] = b' ';
+                    }
+                    _ => {}
+                }
                 match bytes[k] {
                     b'(' | b'[' | b'{' => nested += 1,
                     b')' | b']' | b'}' => nested = nested.saturating_sub(1),
@@ -863,14 +874,17 @@ fn extract_match_arm_patterns(body: &[Tok]) -> (Vec<(&[Tok], usize)>, Vec<usize>
 fn pattern_matches_section_state(pat: &[Tok], glob_imported: bool) -> bool {
     for (idx, tok) in pat.iter().enumerate() {
         if let TokKind::Ident(ref name) = tok.kind {
+            // After the type arguments, if it has any: `State::<>::Ok`.
+            let next = match pat.get(idx + 1).map(|t| &t.kind) {
+                Some(TokKind::LParen) => find_matching(pat, idx + 1).unwrap_or(idx) + 1,
+                _ => idx + 1,
+            };
             if name == "State"
-                && pat
-                    .get(idx + 1)
-                    .is_some_and(|t| t.kind == TokKind::ColonColon)
+                && pat.get(next).is_some_and(|t| t.kind == TokKind::ColonColon)
                 && let Some(Tok {
                     kind: TokKind::Ident(var),
                     ..
-                }) = pat.get(idx + 2)
+                }) = pat.get(next + 1)
                 && SECTION_STATE_VARIANTS.contains(&var.as_str())
             {
                 let prev_excluded = idx >= 2
@@ -1334,9 +1348,20 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
             "f::<{ matches!(st, State::Ok | _) }>();",
             "f::<{ 1 < 2 }>(); match st { State::Ok => 1, _ => 0 }",
             "f::<{ 2 > 1 }>(); match st { State::Ok => 1, _ => 0 }",
+            "matches!(st, State::<>::Ok | _)",
+            "match st { State::<>::Ok => 1, _ => 0 }",
+            "matches!(st, Some::<_>(State::Ok) | _)",
         ] {
             let got = find_wildcard_state_matches("arg.rs", source);
             assert_eq!(got.len(), 1, "{source}: {got:?}");
+        }
+        // A type left to the compiler is no catch-all.
+        for source in [
+            "matches!(Some(st), Some::<_>(State::Ok))",
+            "match st { Ok::<Vec<_>, (_, u8)>(State::Ok) => 1, Err(State::Stale) => 0 }",
+        ] {
+            let got = find_wildcard_state_matches("arg.rs", source);
+            assert!(got.is_empty(), "{source}: {got:?}");
         }
         // Conditions it cannot read: the arm they hide is reported.
         for value in [
