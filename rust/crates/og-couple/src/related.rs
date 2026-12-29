@@ -42,16 +42,18 @@ pub struct Relationships(Result<HashMap<BTreeSet<String>, Pair>, &'static str>);
 
 /// Whether the same run refused the family for a sex: `sex_check.tsv`, which
 /// step 38 writes beside `relationships.tsv`. The pipeline does not stage it:
-/// there a refused family never reaches this screen.
-fn sexes_refused(relationships: &str, mark: &str) -> bool {
+/// there a refused family never reaches this screen. `None` when the file is
+/// there and gives no answer: unreadable, empty, or of another run.
+fn sexes_refused(relationships: &str, mark: &str) -> Option<bool> {
     let sexes = Path::new(relationships).with_file_name("sex_check.tsv");
-    let rows = sexes
-        .is_file()
-        .then(|| read_table(&sexes.to_string_lossy(), false).ok())
-        .flatten()
-        .unwrap_or_default();
+    if !sexes.is_file() {
+        return Some(false);
+    }
+    let rows = read_table(&sexes.to_string_lossy(), false)
+        .ok()
+        .filter(|rows| !rows.is_empty())?;
     let get = |k: &'static str| rows.iter().map(move |r| r.get(k).map(String::as_str));
-    run_mark::refused_rows(mark, get(run_mark::COLUMN).zip(get("verdict"))) == Some(true)
+    run_mark::refused_rows(mark, get(run_mark::COLUMN).zip(get("verdict")))
 }
 
 /// The relatedness somalier measured for a couple.
@@ -82,14 +84,21 @@ impl Relationships {
         let mark = run_mark::of_members(members).map_err(|e| Die::io(members, &e))?;
         let rows = read_table(path, false)?;
         let get = |k: &'static str| rows.iter().map(move |r| r.get(k).map(String::as_str));
-        match run_mark::refused_rows(&mark, get(run_mark::COLUMN).zip(get("verdict"))) {
-            Some(false) if !sexes_refused(path, &mark) => {}
-            Some(_) => {
+        let pairs = run_mark::refused_rows(&mark, get(run_mark::COLUMN).zip(get("verdict")));
+        let sexes = sexes_refused(path, &mark);
+        match (pairs, sexes) {
+            (Some(false), Some(false)) => {}
+            (Some(false), None) => {
+                return Ok(Relationships(Err(
+                    "sex_check.tsv of step 38 cannot be read or is of another run, so a swapped sample cannot be ruled out: run step 38 again",
+                )));
+            }
+            (Some(_), _) => {
                 return Ok(Relationships(Err(
                     "step 38's check refused this family, so a sample may be another person's",
                 )));
             }
-            None => {
+            (None, _) => {
                 return Ok(Relationships(Err(
                     "relationships.tsv is not of the last run of step 38: run it again",
                 )));

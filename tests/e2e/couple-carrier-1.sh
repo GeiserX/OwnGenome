@@ -160,6 +160,9 @@ MD="${C}/couple/couple_HG002_PARTNER.md"
 check "the report names what was not assessed and points to a genetic counsellor" \
   sh -c "grep -q 'Deletions of HG002: no Delly calls' '$MD' && grep -q 'SMN1 copy number of PARTNER: no Parascopy' '$MD' && grep -q 'genetic counsellor' '$MD'"
 
+check "without step 38 the report says the partners' relatedness is not measured" \
+  grep -q 'Relatedness of HG002 and PARTNER: not measured (there is no relationships.tsv from step 38)' "$MD"
+
 # Red controls: no exon list, then an emptied gene list
 cp "$T" "${CASE_TMP}/with_exons.tsv"
 CARRIER_EXONS="${C}/reference/none.bed" run_step 39-couple.sh couple "${C}/pedigree.tsv"
@@ -199,12 +202,6 @@ for f in HG002_sorted.bam HG002_sorted.bam.bai; do
 done
 run_step 06-clinvar-screen.sh HG002
 check_step_exit 06-clinvar-screen.sh
-run_step 39-couple.sh couple_nf "${C}/pedigree.tsv"
-check_step_exit 39-couple.sh
-mv "${CASE_TMP}/partner_delly" "${C}/PARTNER/delly"
-B="${C}/couple_nf"
-# The slices are no whole genome, so step 16 reads no sex from them.
-check "step 39 says why indexcov did not check HG002's sex" has 'Genetic sex of HG002: not checked \(step 16 \(indexcov\) could not read it: ' "$(cat "${B}/couple_HG002_PARTNER.md" 2>/dev/null)"
 SITES="${CASE_TMP}/sites.vcf"
 {
   printf '##fileformat=VCFv4.2\n'
@@ -239,6 +236,23 @@ check "the pipeline says why indexcov did not check HG002's sex" has 'Genetic se
 check_eq "the pipeline's shared gene: NAGA" "$(genes_of "$NT" shared)" NAGA
 check "the pipeline says why each partner's NAGA hit was not checked" \
   has "not checked by step 06's cDNA read check: HG002 \\(no exon BED\\) and PARTNER \\(no BAM\\)" "$(col "$NT" NAGA offspring_risk)"
+# Step 39 on the same inputs as the pipeline's screen, with the relationship
+# table and the members of the pipeline's own check in its folder, as step 38
+# leaves them there: both reports then read the partners' relatedness from one table.
+B="${C}/couple_nf"
+mkdir -p "$B"
+for f in relationships.tsv members.tsv; do
+  check "the pipeline published ${f}" cp -f "${OUT}/family/${f}" "${B}/${f}"
+done
+run_step 39-couple.sh couple_nf "${C}/pedigree.tsv"
+check_step_exit 39-couple.sh
+mv "${CASE_TMP}/partner_delly" "${C}/PARTNER/delly"
+# The slices are no whole genome, so step 16 reads no sex from them.
+check "step 39 says why indexcov did not check HG002's sex" has 'Genetic sex of HG002: not checked \(step 16 \(indexcov\) could not read it: ' "$(cat "${B}/couple_HG002_PARTNER.md" 2>/dev/null)"
+for r in "$B" "${OUT}/family"; do
+  check "the report in ${r##*/} read the relationship table" \
+    sh -c "grep -qi 'relatedness of HG002 and PARTNER' '${r}/couple_HG002_PARTNER.md' && ! grep -q 'there is no relationships.tsv' '${r}/couple_HG002_PARTNER.md'"
+done
 for f in couple_HG002_PARTNER.tsv couple_HG002_PARTNER.md; do
   check "parity: ${f} of step 39 and of the pipeline are the same bytes" cmp -s "${B}/${f}" "${OUT}/family/${f}"
 done

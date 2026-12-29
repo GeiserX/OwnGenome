@@ -85,7 +85,8 @@ process COUPLE_CARRIER {
     def sx = [ids, sexes].transpose().findAll { p -> p[1] }.collect { p -> "--declared-sex ${p[0]}=${p[1]}" }.join(' ')
     def ex = exons ? "--exons ${exons}" : ''
     def bn = benign_sv ? "--benign-sv ${benign_sv}" : ''
-    def rel = relationships ? "--relationships ${relationships} --members ${members}" : ''
+    // The two files are of one run: without either, the report says not measured
+    def rel = relationships && members ? "--relationships ${relationships} --members ${members}" : ''
     """
     og couple screen --pedigree pedigree.tsv --genes carrier_genes.tsv --par-bed ${par_bed} \\
         ${args} ${ex} ${bn} ${sx} ${rel} --out-dir .
