@@ -20,7 +20,7 @@
 | **Polygenic Risk** | Scores for 11 common conditions and traits by default (CAD, cancers, blood pressure, lipids, etc.; 4 more, including type 2 diabetes and atrial fibrillation, as an academic-research opt-in) with pgsc_calc; a percentile among the most similar ancestry group with the panel installed | 25 |
 | **Quality Control** | Adapter trimming, coverage statistics, aggregated QC report, sex check, sample identity and contamination, SV filtering | 1b, 15, 16, 16b, 28, 33 |
 | **Storage** | Alignments kept as a checked CRAM, about half the size of the BAM | 34 |
-| **Clonal Haematopoiesis** | Acquired low-VAF mutations of the blood in DNMT3A, TET2, ASXL1, JAK2 and 9 other CHIP genes, with the detection limit at the sample's depth (opt-in) | 49 |
+| **Clonal Haematopoiesis** | Acquired low-VAF mutations of the blood in DNMT3A, TET2, ASXL1, JAK2 and 9 other CHIP genes, with the read-support limit at the sample's depth (opt-in) | 49 |
 | **Traits** | Lactase persistence, caffeine, alcohol flush, bitter taste, earwax, pigmentation, APOE and other replicated variants, each row citing its primary paper | 42 |
 | **Archaic Ancestry** | The Neanderthal and Denisovan shares and the segments carried, with IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan (opt-in) | 43 |
 | **Viral DNA** | Inherited integrated HHV-6 and the DNA of 23 human viruses (herpesviruses, HPV, HBV, HIV-1, polyomaviruses and others) in the reads that do not map to the human genome, with phiX as the lab control (opt-in) | 47 |
