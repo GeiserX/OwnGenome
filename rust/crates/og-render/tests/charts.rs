@@ -906,13 +906,14 @@ fn frozen() -> Vec<(&'static str, Value)> {
 /// the reference group", not "risk".
 /// Changed on purpose: the chrM plot says "length-variable tract", which the
 /// AC repeat is too, not "poly-C tract".
+/// Changed on purpose: the lengths of long homozygous runs read Mb, not MB.
 const ORACLE: [(&str, u64); 6] = [
-    ("fixture", 0x2cb6_ecce_6cd4_04f2),
-    ("no-hit", 0x1028_575b_ae33_5151),
-    ("no-panel", 0x2365_0e33_c673_bcbd),
-    ("no-sites", 0x87cc_e096_2305_53ac),
-    ("sv-mca", 0xfc6b_6e42_64fa_c447),
-    ("edge", 0xa1ca_9568_3160_fa93),
+    ("fixture", 0x30ed_3972_a724_9e12),
+    ("no-hit", 0x3286_ab12_2dd3_a7b1),
+    ("no-panel", 0xa3d8_c2d7_b862_f01d),
+    ("no-sites", 0xa342_1d0e_4fe0_e68c),
+    ("sv-mca", 0xa26e_02c8_0e09_a0a7),
+    ("edge", 0x6765_6d95_32a9_8b33),
 ];
 
 #[test]

@@ -182,12 +182,14 @@ About 12 s of one CPU for the 4 million records of HG002's benchmark VCF, most o
 # macOS
 open ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html
 
-# Linux
+# Linux with a desktop
 xdg-open ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html
 
 # Windows (WSL)
-start ${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html
+explorer.exe "$(wslpath -w "${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html")"
 ```
+
+A server with no desktop has no browser to open, and `xdg-open` is often missing there (`command not found`). Copy the report to your own computer and open it there, for example `scp server:${GENOME_DIR}/${SAMPLE}/${SAMPLE}_report.html .`. The report is one file. Or reach it through the [live site](live-site.md).
 
 ## Notes
 

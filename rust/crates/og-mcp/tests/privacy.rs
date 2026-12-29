@@ -2663,3 +2663,52 @@ fn additional_score_measurements_stay_out_of_findings() {
     assert_eq!(answers(&server(&a, &open)), answers(&server(&b, &open)));
     assert!(NOT_COVERED.contains("PCA-adjusted percentiles and weight coverage"));
 }
+
+/// The list of steps not run gives a skipped step's reason from a fixed list,
+/// in the summary, both reports and og_findings.
+#[test]
+fn a_skipped_steps_reason_is_one_of_a_few_fixed_sentences() {
+    use og_summary::collect::{Group, Input, post};
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("og-mcp-privacy-skip-reasons-in");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("logs")).unwrap();
+    std::fs::write(
+        dir.join("logs/run_status.tsv"),
+        "meta\tstarted_epoch\t1577836800\nstep\t08\tskipped (no BAM)\n\
+         step\t16b\tskipped (data not installed: /srv/planted-folder/panel.bed)\n\
+         step\t07\tskipped (no gVCF: Planted-Sample/vcf/Planted-Sample.g.vcf.gz)\n\
+         step\t25\tskipped (waiting: Planted-Partner has no ClinVar hits)\n\
+         step\t41\tskipped (Planted-Aunt is not in the family file)\n",
+    )
+    .unwrap();
+    let collected = post::collect(&Input {
+        sample: "S1".into(),
+        sample_dir: dir.display().to_string(),
+        declared_sex: None,
+        assets: repo().join("assets").display().to_string(),
+        group: Group::All,
+        tables: repo().join("bin").display().to_string(),
+    })
+    .unwrap();
+    let text = pycompat::json::dumps(&collected, &pycompat::json::Dump::default()).unwrap();
+    let rendered = og_render::model::Summary::parse(&text).unwrap();
+    let g = genome("skip-reasons", &serde_json::from_str(&text).unwrap(), SHOWN);
+    let shown = [
+        text,
+        og_render::text::report(&rendered).unwrap(),
+        og_render::html::report(&rendered).unwrap(),
+        call(&server(&g, &[]), "og_findings", json!({})).0,
+    ];
+    for x in &shown {
+        for word in [
+            "HLA typing (T1K) (skipped: no BAM)",
+            "Coverage (mosdepth) (skipped: data not installed)",
+            "(skipped: no gVCF)",
+            "Polygenic risk scores (skipped: waiting for another person",
+            "Blood groups (predicted) (skipped)",
+        ] {
+            assert!(x.contains(word), "{word}: {x}");
+        }
+        assert!(!x.to_lowercase().contains("planted-"), "{x}");
+    }
+}

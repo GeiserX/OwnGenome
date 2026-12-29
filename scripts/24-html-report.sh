@@ -60,6 +60,9 @@ echo "  Size: ${REPORT_KB} KB"
 echo "============================================"
 echo ""
 echo "Open in your browser:"
-echo "  open ${OUTPUT}          # macOS"
-echo "  xdg-open ${OUTPUT}     # Linux"
-echo "  start ${OUTPUT}         # Windows (WSL)"
+# Quoted for the shell, so a path with a space or a quote pastes as it is.
+OUTPUT_Q=$(printf '%q' "$OUTPUT")
+echo "  open ${OUTPUT_Q}          # macOS"
+echo "  xdg-open ${OUTPUT_Q}     # Linux with a desktop"
+echo "  explorer.exe \"\$(wslpath -w ${OUTPUT_Q})\"   # Windows (WSL)"
+echo "On a server with no desktop, copy the file to your computer (scp) and open it there."
