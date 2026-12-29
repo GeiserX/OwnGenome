@@ -484,17 +484,21 @@ fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
         (true, Some(n)) if n == size => {
             let kept = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
                 .and_then(|()| fs::rename(&tmp, out));
-            if kept.is_ok() {
-                let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-                match built.iter_mut().find(|(p, _)| p == reads) {
-                    Some(b) => b.1 += 1,
-                    None => built.push((reads.clone(), 1)),
+            match kept {
+                Ok(()) => {
+                    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+                    match built.iter_mut().find(|(p, _)| p == reads) {
+                        Some(b) => b.1 += 1,
+                        None => built.push((reads.clone(), 1)),
+                    }
+                    drop(built);
+                    evict(dir, out, CACHE_CAP);
+                    Ended::Built
                 }
-                drop(built);
-                evict(dir, out, CACHE_CAP);
-                Ended::Built
-            } else {
-                Ended::Refused(NOT_WRITTEN)
+                // Another viewer's eviction removed our stale .tmp while this
+                // builder was suspended: let the next request build again.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ended::Changed,
+                Err(_) => Ended::Refused(NOT_WRITTEN),
             }
         }
         _ => Ended::Refused(NOT_INDEXABLE),
@@ -908,5 +912,38 @@ mod tests {
         let mut bam = b"BAM\x01".to_vec();
         bam.extend(BGZF_EOF);
         assert!(at("e.bam", &bam));
+    }
+
+    #[test]
+    fn evict_removes_stale_tmp_files_and_keeps_fresh_tmp_and_oversized_keep() {
+        let (_, dir) = folders("evict-tmp-and-cap");
+        let stale_tmp = dir.join(".0123456789abcdef0123456789abcdef.bai.1.tmp");
+        let fresh_tmp = dir.join(".fedcba9876543210fedcba9876543210.bai.2.tmp");
+        let old_entry = dir.join("00000000000000000000000000000001.bai");
+        let big_keep = dir.join("00000000000000000000000000000002.bai");
+        fs::write(&stale_tmp, b"stale").unwrap();
+        fs::write(&fresh_tmp, b"fresh").unwrap();
+        fs::write(&old_entry, vec![0u8; 64]).unwrap();
+        fs::write(&big_keep, vec![0u8; 256]).unwrap();
+        let two_hours_ago = SystemTime::now() - Duration::from_secs(7200);
+        File::options()
+            .write(true)
+            .open(&stale_tmp)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap();
+        File::options()
+            .write(true)
+            .open(&old_entry)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap();
+        // Cap is smaller than big_keep alone: old_entry and stale_tmp are removed,
+        // while fresh_tmp and big_keep stay.
+        evict(&dir, &big_keep, 100);
+        assert!(!stale_tmp.exists(), "stale .tmp removed");
+        assert!(fresh_tmp.exists(), "fresh .tmp kept");
+        assert!(!old_entry.exists(), "older cache entry evicted");
+        assert!(big_keep.exists(), "oversized keep entry stays alone");
     }
 }
