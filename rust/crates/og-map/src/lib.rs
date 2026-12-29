@@ -204,7 +204,7 @@ fn build_with_stamp(req: &Request<'_>, stamp: String) -> Result<Model, BuildErro
     let facts = facts::parse(req.stdin).map_err(BuildError::Usage)?;
     let sex = facts::sex_file(req.root, req.run).unwrap_or(facts.sex);
     let reference = Reference::load(req.assets).map_err(|e| BuildError::Internal(e.to_string()))?;
-    let findings = findings::read(&facts, req.root, req.run, &reference);
+    let findings = findings::read(&facts, req.root, req.run, &reference, sex);
     let gencode = genes::locate(req.root).ok().map(|i| i.release);
     let mut roh = roh::read(req.root, req.run, &reference, sex);
     match facts.roh_scope {
