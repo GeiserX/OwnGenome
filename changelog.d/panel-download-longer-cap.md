@@ -1,0 +1,1 @@
+- Docs: the PRS guide gives the measured 1000 Genomes panel download 90 minutes instead of 31, with a floor of 1.4 MB/s instead of 4.0 MB/s. The check adds up to 150 minutes to an E2E run dispatched on a branch.
