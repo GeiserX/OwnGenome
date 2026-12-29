@@ -531,6 +531,15 @@ fn a_couple_carries_the_partners_measured_relatedness() {
     assert_eq!(couple("no-value", "nan", "ok", true), none);
     assert_eq!(couple("refused", "0.13", "mismatch", true), none);
     assert_eq!(couple("stale", "0.13", "warn", false), none);
+    // Without a readable sex check, a refusal cannot be ruled out: no value.
+    let d = root.join("cousins");
+    let related = || {
+        let page = family_state("cousins", &d).unwrap();
+        at(&list(at(&page, &["couples"]))[0], &["relatedness"]).clone()
+    };
+    assert_eq!(related(), j(r#""0.13""#));
+    fs::write(d.join("sex_check.tsv"), "").unwrap();
+    assert_eq!(related(), Value::Null);
 }
 
 /// `sex_check.tsv` or a report of step 38 that cannot be read leaves out only

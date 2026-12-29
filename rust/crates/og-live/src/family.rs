@@ -1037,11 +1037,12 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
         // The relatedness somalier measured, and its degree at third degree or closer: related partners can
-        // share a variant from a common ancestor that the screen does not count, so the page says so.
+        // share a variant from a common ancestor that the screen does not count, so the page says so. Only a check
+        // that passed gives it: with an unreadable sex check the samples may still be swapped.
         let measured = verdict
             .pairs
             .iter()
-            .filter(|_| !held)
+            .filter(|_| verdict.check == Check::Passed)
             .find(|r| {
                 let pair = (cell(r, "sample_a"), cell(r, "sample_b"));
                 pair == (Some(a.as_str()), Some(b.as_str()))

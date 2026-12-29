@@ -4456,7 +4456,36 @@ fn a_table_of_another_run_or_a_refused_family_measures_nothing() {
         "sex/sex_check.tsv",
         &format!("sample\tverdict\trun\nA\tok\t{mark}\nB\tmismatch\t{mark}\n"),
     );
+    // A sex check that is there and gives no answer: a swap is not ruled out.
+    let empty = step_38(&t, "empty-sex", None, cousins);
+    t.put("empty-sex/sex_check.tsv", "");
+    let other = step_38(&t, "other-sex", None, cousins);
+    t.put(
+        "other-sex/sex_check.tsv",
+        &format!(
+            "sample\tverdict\trun\nA\tok\t{0}\nB\tok\t{0}\n",
+            "0".repeat(64)
+        ),
+    );
+    // Control: a sex check of the same run that agrees leaves the value.
+    let agrees = step_38(&t, "ok-sex", None, cousins);
+    t.put(
+        "ok-sex/sex_check.tsv",
+        &format!("sample\tverdict\trun\nA\tok\t{mark}\nB\tok\t{mark}\n"),
+    );
+    let md = related_screen(&f, &t, "of-ok-sex", PED, Some(&agrees));
+    assert!(md.contains("0.125"), "{md}");
     for (name, files, why) in [
+        (
+            "of-empty-sex",
+            &empty,
+            "sex_check.tsv of step 38 cannot be read or is of another run",
+        ),
+        (
+            "of-other-sex",
+            &other,
+            "sex_check.tsv of step 38 cannot be read or is of another run",
+        ),
         (
             "of-stale",
             &stale,
