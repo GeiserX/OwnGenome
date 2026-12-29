@@ -1,10 +1,10 @@
 //! The three annotation installers og runs: `--annotsv-data`,
 //! `--exomiser-data` and `--annotation-scores`. Each does what its bash
-//! function in scripts/setup.sh does (install_annotsv_data,
+//! function in scripts/setup.sh did (install_annotsv_data,
 //! install_exomiser_data, install_annotation_scores), with the same
 //! downloads (through [`Run::fetch`]), the same files, the same messages
-//! and the same exit status; tests/setup/ab.sh compares the trees they
-//! leave with bash's.
+//! and the same exit status; tests/setup/ab.sh compares the tree an
+//! install leaves with a reference manifest.
 //!
 //! What moved into og's process, and what stays a container:
 //!
@@ -18,7 +18,7 @@
 //! - REVEL's table is written by og setup revel in process; bgzip and tabix
 //!   stay in GATK_IMAGE, so the files a user keeps are written as before.
 //!
-//! The AnnotSV bundle is unpacked by the host's `tar`, as setup.sh does.
+//! The AnnotSV bundle is unpacked by the host's `tar`, as setup.sh did.
 //!
 //! The kept downloads, `mv`, `rm -rf` and `mkdir -p` go through
 //! [`super::keep`], as in every other installer og runs.
@@ -48,9 +48,7 @@ pub const PORTED: &[Ported] = &[
     Ported::made("annotation-scores", "tests/annotation.rs"),
 ];
 
-/// AnnotSV's bundle and the two files setup adds to it. setup.sh holds the
-/// same URLs while it has its bash installer (tests/annotation.rs compares
-/// them), spelled out there for `og dev links`.
+/// AnnotSV's bundle and the two files setup adds to it.
 pub const ANNOTSV_URL_BASE: &str = "https://www.lbgi.fr/~geoffroy/Annotations";
 pub const GNOMAD_SV_URL_BASE: &str =
     "https://storage.googleapis.com/gcp-public-data--gnomad/release";

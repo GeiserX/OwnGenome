@@ -1,6 +1,7 @@
-//! Copy number from short-read depth (replaces `bin/hba_copy_number.py`,
-//! `bin/lpa_kiv2.py`, the commands of `bin/copy_number.py` and the
-//! copy-aware markers of `bin/traits_report.py`).
+//! Copy number from short-read depth (it replaced the Python
+//! `bin/hba_copy_number.py`, `bin/lpa_kiv2.py`, the commands of
+//! `bin/copy_number.py` and the copy-aware markers of
+//! `bin/traits_report.py`).
 //!
 //! One method, one catalog row per locus (`bin/cn_loci.tsv`,
 //! `docs/cn-loci.md`): the depth over the row's target segments against the

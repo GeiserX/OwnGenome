@@ -8,9 +8,9 @@
 //! og report charts --summary IN.json [--charts-json OUT.json]
 //! ```
 //!
-//! It writes what `bin/render_report.py --summary IN.json --charts-json
-//! OUT.json` writes, and prints the same last line (the summary's sections
-//! counted by state), so the two run with the same arguments.
+//! It writes what the former `bin/render_report.py --summary IN.json
+//! --charts-json OUT.json` wrote, and prints the same last line as `og
+//! report render` (the summary's sections counted by state).
 //!
 //! The five charts, each drawn only when its section ran:
 //!
