@@ -1,0 +1,1 @@
+- Step 35 and the PARASCOPY module now run every `samtools bedcov` pass (HBA1/HBA2, the gene-dosage rows, CYP21A2 and the interval rows) with `-j`, so a read aligned across a deletion with a CIGAR D no longer adds depth inside the deletion and hides a copy loss. `bin/cn_loci.tsv` records `-j` in the passes of those rows, as it already did for LPA KIV-2 and RHD.
