@@ -126,4 +126,54 @@ check_eq "explicit INV and TRA cannot agree" "$(review 6)" ""
 check_eq "the split translocation keeps the retained mate, QUAL, and callers" \
   "$(cut -f1,2,3,4,5 <<<"$(review 7)")" $'7000000\tkept-bnd\tN]chr21:7005000]\t55\t110'
 check_eq "consensus records across the review probes" "$(vcf_count "$VCF")" 5
+
+# One caller can write one event twice: TIDDIT does so when both its reads and
+# its local assembly support a call (classic BWA index beside the reference).
+# Four deletions of Delly and TIDDIT, first with one TIDDIT row each, then with
+# the first three written twice, as TIDDIT writes them (LTE=0,0 is the
+# assembly's row; the third also differs in GT). The same four events must
+# come out. A fifth deletion is TIDDIT's alone, written twice: never a
+# consensus. Red before the fix: only the fourth was left.
+T="${SAMPLE}svccd"
+rm -rf "${GENOME_DIR:?}/${T}"
+mkdir -p "${GENOME_DIR}/${T}/delly" "${GENOME_DIR}/${T}/sv_tiddit"
+grep '^##' "${FIX}/delly.vcf.in" > "${CASE_TMP}/in/head"
+for c in delly once twice; do
+  { cat "${CASE_TMP}/in/head"
+    printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$T"; } > "${CASE_TMP}/in/rep-${c}.vcf"
+done
+n=0
+for size in 60 80 300 1500 200; do
+  n=$((n + 1)) pos=$((12000000 + n * 100000))
+  [ "$n" -eq 5 ] || rec rep-delly.vcf "$((pos - 1))" "delly_r${n}" '<DEL>' "SVTYPE=DEL;END=$((pos - 1 + size));SVLEN=-${size};CT=3to5" 0/1
+  info="SVTYPE=DEL;SVLEN=${size};END=$((pos + size))"
+  rec rep-once.vcf "$pos" "SV_${n}_1" '<DEL>' "${info};LTE=0,18" 0/1
+  rec rep-twice.vcf "$pos" "SV_${n}_1" '<DEL>' "${info};LTE=0,18" 0/1
+  gt=0/1; [ "$n" -ne 3 ] || gt=1/1
+  [ "$n" -eq 4 ] || rec rep-twice.vcf "$pos" "SV_${n}0_1" '<DEL>' "${info};LTE=0,0" "$gt"
+done
+bgz rep-delly.vcf "${T}/delly/${T}_sv.vcf.gz"
+for c in once twice; do
+  bgz "rep-${c}.vcf" "${T}/sv_tiddit/${T}_sv.vcf.gz"
+  run_step 22-survivor-merge.sh "$T"
+  check_step_exit 22-survivor-merge.sh
+  bcf query -f '%POS\t%INFO/SUPP\t%INFO/SUPP_VEC\t%INFO/SVTYPE[\t%GT\t%CO]\n' \
+    "${T}/sv_merged/${T}_sv_consensus.vcf.gz" > "${CASE_TMP}/rep-${c}.tsv"
+  echo "TIDDIT's rows written ${c} (POS SUPP SUPP_VEC SVTYPE, GT and CO per caller):"
+  cat "${CASE_TMP}/rep-${c}.tsv"
+done
+printf '/genome/%s/sv_merged/inputs/%s.vcf\n' "$T" delly "$T" tiddit > "${GENOME_DIR}/${T}/sv_merged/rep_files.txt"
+docker run --rm --user "$(id -u):$(id -g)" -v "${GENOME_DIR}:/genome" "$SURVIVOR_IMAGE" \
+  SURVIVOR merge "/genome/${T}/sv_merged/rep_files.txt" 1000 2 1 1 0 50 "/genome/${T}/sv_merged/rep-raw.vcf" >/dev/null 2>&1 || true
+check_eq "SURVIVOR lists both rows of a repeated call" \
+  "$(grep -c 'DEL,DEL' "${GENOME_DIR}/${T}/sv_merged/rep-raw.vcf" || true)" 3
+four=$'12100000\t2\t11\tDEL\n12200000\t2\t11\tDEL\n12300000\t2\t11\tDEL\n12400000\t2\t11\tDEL'
+check_eq "TIDDIT's rows once: four events" "$(cut -f1-4 "${CASE_TMP}/rep-once.tsv")" "$four"
+# A rebuilt record takes the position of its lower middle call, here Delly's,
+# one base before TIDDIT's. The fourth has no repeat and stays as it was.
+check_eq "TIDDIT's rows twice: the same four events" "$(cut -f1-4 "${CASE_TMP}/rep-twice.tsv")" \
+  $'12099999\t2\t11\tDEL\n12199999\t2\t11\tDEL\n12299999\t2\t11\tDEL\n12400000\t2\t11\tDEL'
+check_eq "a repeated call is named once, and two genotypes leave it open" \
+  "$(cut -f7,8 "${CASE_TMP}/rep-twice.tsv")" \
+  $'0/1\tchr20_12100000-chr20_12100060\n0/1\tchr20_12200000-chr20_12200080\n./.\tchr20_12300000-chr20_12300300\n0/1\tchr20_12400000-chr20_12401500'
 finish

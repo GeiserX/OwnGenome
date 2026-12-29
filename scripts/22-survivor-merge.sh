@@ -16,7 +16,8 @@
 # strands and reciprocal overlap of at least 0.5. Insertions start within 1 kb and
 # the shorter is at least half the longer. A record that fails is split by
 # event, each with its POS, END, SVLEN, CIPOS and CIEND from its own calls,
-# and a part with fewer than 2 callers is dropped.
+# and a part with fewer than 2 callers is dropped. Rows in which one caller
+# repeats an event (TIDDIT, with its local assembly) are one vote.
 #
 # Inputs, each used when it exists (two or more are needed): Manta (step 04),
 # Delly (19), CNVpytor (18), TIDDIT (04a) and Sniffles2 (04c). GRIDSS (04b) is
