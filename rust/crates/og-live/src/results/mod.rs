@@ -306,6 +306,12 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
                 .flatten()
         })
         .flatten();
+    let names_haplogroup = |keys: &[&'static str]| {
+        keys.iter().any(|k| {
+            let sec = summary.section(k);
+            sec.state.ran() && og_render::sections::haplogroups::called(&sec) == Ok(true)
+        })
+    };
     let caveats: Vec<_> = notes::section_notes(section.id)
         .iter()
         .filter_map(|name| {
@@ -315,6 +321,12 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
                     return None;
                 }
                 "MEI_NOTE" => return Some(og_render::sections::mei::note()),
+                // The one-line note goes with a haplogroup: a no-call has none,
+                // and neither has a section that failed or could not be read.
+                "MT_HAPLOGROUP_NOTE" if !names_haplogroup(&["haplogroup"]) => return None,
+                "Y_HAPLOGROUP_NOTE" if !names_haplogroup(&["y_haplogroup", "y_tree"]) => {
+                    return None;
+                }
                 "ROH_NOTE" => notes::roh_note_key(get(summary.section("roh").data, "af_used")),
                 "COVERAGE_NOTE" => notes::coverage_note_key(
                     get(summary.section("coverage").data, "on_target"),

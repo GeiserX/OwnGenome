@@ -180,6 +180,54 @@ fn live_mt_haplogroup_card_says_it_follows_one_line_only() {
     );
 }
 
+/// A step that failed, or whose result cannot be read, shows no haplogroup:
+/// the note stays out even when the summary still holds an old value.
+#[test]
+fn live_failed_haplogroup_sections_carry_no_one_line_note() {
+    let note = "haplogroup follows one line only";
+    for (state, shown) in [("failed", false), ("unreadable", false), ("stale", true)] {
+        for (key, hg, card) in [
+            ("haplogroup", "H1a", "mt-haplogroup"),
+            ("y_haplogroup", "R-M269", "y-chromosome"),
+        ] {
+            let json = card_json(
+                &format!(
+                    r#""{key}": {{"state": "{state}", "source": "x.txt", "data": {{
+                        "haplogroup": "{hg}", "explore": []}}}}"#
+                ),
+                card,
+            );
+            assert_eq!(json.contains(note), shown, "{key} {state}: {json}");
+        }
+    }
+}
+
+/// A no-call names no haplogroup, so the live cards leave the one-line note
+/// out; a placement on the current tree beside Yleaf's no-call brings it back.
+#[test]
+fn live_haplogroup_no_calls_carry_no_one_line_note() {
+    let note = "haplogroup follows one line only";
+    let mt = card_json(
+        r#""haplogroup": {"state": "ok", "source": "mito/TEST_haplogroup.txt", "data": {
+            "haplogroup": ".", "explore": []}}"#,
+        "mt-haplogroup",
+    );
+    assert!(mt.contains("Haplogroup") && !mt.contains(note), "{mt}");
+    let yleaf = r#""y_haplogroup": {"state": "ok", "source": "y_haplogroup/TEST_y_haplogroup.txt", "data": {
+            "haplogroup": "insufficient markers", "valid_markers": "0", "qc_score": ".", "explore": []}}"#;
+    let y = card_json(yleaf, "y-chromosome");
+    assert!(
+        y.contains("insufficient markers") && !y.contains(note),
+        "{y}"
+    );
+    let placed = format!(
+        r#"{yleaf}, "y_tree": {{"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {{
+            "haplogroup": "R-FT12345", "tree": "YFull YTree v14.06.0", "explore": [], "path": []}}}}"#
+    );
+    let y = card_json(&placed, "y-chromosome");
+    assert!(y.contains("R-FT12345") && y.contains(note), "{y}");
+}
+
 /// The live ROH card of an array run keeps the band and carries the array
 /// mark, as both reports do.
 #[test]

@@ -22,6 +22,18 @@ pub fn shows_body(sec: &Section<'_>) -> bool {
     )
 }
 
+/// Whether the section names a haplogroup, and not why there is none. The Y
+/// one-line note goes with the Y haplogroup the reader sees: Yleaf's call,
+/// or else the current tree's placement ([`y_tree`]), so it shows once.
+pub fn called(sec: &Section<'_>) -> Result<bool, Malformed> {
+    Ok(og_summary::collect::group_c::haplogroup_called(&get_text(
+        sec.data,
+        "haplogroup",
+        ".",
+        &path(sec),
+    )?))
+}
+
 fn path(sec: &Section<'_>) -> String {
     format!("sections.{}.data", sec.key)
 }
@@ -131,7 +143,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             "  Contamination (haplocheck): {}",
             contamination_text(&sec)?
         ));
-        w.push(format!("  {MT_HAPLOGROUP_NOTE}"));
+        if called(&sec)? {
+            w.push(format!("  {MT_HAPLOGROUP_NOTE}"));
+        }
         if negative(&sec)? {
             w.push(format!("  {HAPLOCHECK_NOTE}"));
         }
@@ -176,7 +190,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Inline::Text(contamination_text(&sec)?),
             ),
         ];
-        c.caveats.push(MT_HAPLOGROUP_NOTE);
+        if called(&sec)? {
+            c.caveats.push(MT_HAPLOGROUP_NOTE);
+        }
         if negative(&sec)? {
             c.caveats.push(HAPLOCHECK_NOTE);
         }
@@ -210,7 +226,9 @@ fn y_text(s: &Summary) -> Result<Vec<String>, Malformed> {
             n("valid_markers")?,
             n("qc_score")?
         ));
-        w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+        if called(&sec)? {
+            w.push(format!("  {Y_HAPLOGROUP_NOTE}"));
+        }
         w.extend(
             explore_lines(sec.data, &p)?
                 .iter()
@@ -245,7 +263,9 @@ fn y_card(s: &Summary) -> Result<Option<Card>, Malformed> {
         }
         let (links, note) = explore_html(sec.data, &p)?;
         c.body.extend(links);
-        c.caveats.push(Y_HAPLOGROUP_NOTE);
+        if called(&sec)? {
+            c.caveats.push(Y_HAPLOGROUP_NOTE);
+        }
         if note {
             c.caveats.push(EXPLORE_NOTE);
         }

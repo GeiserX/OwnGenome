@@ -15,6 +15,9 @@
 //      the list of pairs and the table, and the summary sends the reader to chapter II.
 //   6. The side-by-side table's blood group caveat (family.json side_by_side.caveat) shows under a table with a
 //      blood group row, and not when the only blood group value is the closed child's.
+//   7. The side-by-side table prints the note its haplogroup rows carry (a haplogroup follows one line of
+//      ancestry only), and not the note of a row only the closed DEMO-003 has a value in. With nobody closed, a
+//      row of no-calls prints none either, and one called member brings the note once.
 // Controls: the same checks on a core.js with the trio rule cut out must fail, and the sibling checks on a
 // family-page.js that drops the reason from the list of pairs must fail.
 //
@@ -206,6 +209,45 @@ async function noActChecks(core) {
   ['open couple: its line names the measured relatedness, the degree and tier 4 testing',
     /Measured relatedness 0\.13 \(third degree\): related partners/.test(line) && /tier 4/.test(line), line]];
 }
+// The side-by-side table: each haplogroup row carries its note (og-live's family.rs); invented notes here.
+const NOTE_MT = 'Invented mitochondrial note: one line only.', NOTE_Y = 'Invented Y note: one line only.';
+const SIDE = { members: ['DEMO-001', 'DEMO-003'], rows: [
+  { group: 'Haplogroups', label: 'Mitochondrial', values: ['H1', 'U5'], stale: [false, false], note: NOTE_MT, called: [true, true] },
+  { group: 'Haplogroups', label: 'Y chromosome', values: ['.', 'I-M253'], stale: [false, false], note: NOTE_Y, called: [false, true] }] };
+const SIDE_NO_CALL = { members: SIDE.members, rows: [Object.assign({}, SIDE.rows[1], { values: ['insufficient markers', 'I-M253'] })] };
+// Two adults, so nothing is closed: no member is called, then one is. The first keeps its notes on purpose, as the
+// page must not rely on the server to leave them out.
+function openSide(called) {
+  return { members: ['DEMO-001', 'DEMO-002'], rows: [
+    { group: 'Haplogroups', label: 'Mitochondrial', values: [called ? 'H1' : '.', 'NA'], stale: [false, false], note: NOTE_MT, called: [called, false] },
+    { group: 'Haplogroups', label: 'Y chromosome', values: [called ? 'I-M253' : 'insufficient markers', '.'], stale: [false, false], note: NOTE_Y, called: [called, false] }] };
+}
+async function openNoteChecks(core, page) {
+  const out = [];
+  for (const called of [false, true]) {
+    const win = load(core, files(NONE, false, openSide(called)), page);
+    await settle(win);
+    const text = pageOf(win).text, want = called ? 1 : 0;
+    out.push(['side by side, nobody closed: ' + (called ? 'one called member brings each note once' : 'no-calls alone bring no note'),
+      text.indexOf(called ? 'I-M253' : 'insufficient markers') >= 0 && [NOTE_MT, NOTE_Y].every((n) => text.split(n).length - 1 === want), text.slice(-400)]);
+  }
+  return out;
+}
+async function sideChecks(core) {
+  const shut = load(core, files(NONE, true, SIDE));
+  await settle(shut);
+  const closed = pageOf(shut).text;
+  const open = load(core, files(NONE, false, SIDE));
+  await settle(open);
+  const all = pageOf(open).text;
+  const part = load(core, files(NONE, true, SIDE_NO_CALL));
+  await settle(part);
+  const noCall = pageOf(part).text;
+  return [['side by side: no note when the only open value is a no-call', noCall.indexOf('insufficient markers') >= 0 && noCall.indexOf(NOTE_Y) < 0, noCall.slice(-400)],
+    ['side by side: the mitochondrial row\'s note shows under the table', closed.indexOf(NOTE_MT) >= 0 && all.indexOf(NOTE_MT) >= 0],
+    ['side by side: the Y row\'s note shows when its row does', all.indexOf(NOTE_Y) >= 0],
+    ['side by side: no note of a row only the closed DEMO-003 has', closed.indexOf(NOTE_Y) < 0 && closed.indexOf('I-M253') < 0]];
+}
 
 // Step 38's reason for declared full siblings at 0 of 12,000 opposite homozygotes (og family check).
 const SIB_REASON = 'first degree, but opposite homozygotes at only 0.0% of sites, the pattern of a parent and child, who ' +
@@ -268,6 +310,12 @@ async function bloodChecks(core) {
   for (const c of await bloodChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await openedChecks(CORE)) { check(c[0], c[1], c[2]); }
   for (const c of await noActChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await sideChecks(CORE)) { check(c[0], c[1], c[2]); }
+  for (const c of await openNoteChecks(CORE)) { check(c[0], c[1], c[2]); }
+  const CALLED = ' && (r.called || []).some(Boolean)';
+  check('control: family-page.js holds the called rule the control cuts out, once', PAGE.split(CALLED).length === 2);
+  check('control: a page that prints a note without a called member fails the open checks',
+    (await openNoteChecks(CORE, PAGE.replace(CALLED, ''))).some((c) => !c[1]));
   // Controls: the trio rule cut out of core.js (rows kept whoever is gated) must fail the closed checks.
   const PARENT = 'function parentGated(s) { return parentsOf(s).some(function (p) { return p && gated(p); }); }';
   const CHILD = 'copy((raw[key] || []).filter(function (r) { return !gated(r.child); }))';

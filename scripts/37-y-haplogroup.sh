@@ -160,8 +160,10 @@ if $TREE; then
 fi
 
 cp "$PRED" "$OUT"
+# An empty Hg or "." is no call, as NA is (og-summary haplogroup_called). An empty one would also move the marker
+# count into HG here.
 read -r HG MARKERS QC < <(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
-  NR == 2 { print $c["Hg"], $c["Valid_markers"], $c["QC-score"] }' "$OUT")
+  NR == 2 { hg = $c["Hg"]; if (hg == "" || hg == ".") hg = "NA"; print hg, $c["Valid_markers"], $c["QC-score"] }' "$OUT")
 echo ""
 if [ "$HG" = NA ] && [[ "$MARKERS" =~ ^[0-9]+$ ]] && [ "$MARKERS" -gt 0 ]; then
   echo "Y haplogroup: no placement passed Yleaf's quality checks (Yleaf found ${MARKERS} Y markers with haplogroup information; none passes its quality threshold)"
@@ -172,6 +174,13 @@ else
 fi
 echo "  (Yleaf ${YLEAF_DATA_VERSION}, on its own tree, YFull v14.01)"
 echo "$TREE_LINE"
+# A Yleaf call gets the report's note (og-reports ytree.rs
+# Y_HAPLOGROUP_NOTE), word for word, unless og y tree-place printed it
+# already under a placement on the current tree, so it shows once.
+Y_NOTE="The Y haplogroup follows one line only, the direct paternal line (your father, his father and so on back): one line among the many ancestors you descend from. It does not give your ethnicity or your overall ancestry."
+if [ "$HG" != NA ] && [[ "$TREE_LINE" != *"$Y_NOTE"* ]]; then
+  echo "$Y_NOTE"
+fi
 echo "Results: ${OUT}"
 if $TREE; then echo "Current tree: ${OUTDIR}/${SAMPLE}_y_tree.txt, per level: ${OUTDIR}/${SAMPLE}_y_tree_path.tsv"; fi
 echo "$PRIVATE_LINE"

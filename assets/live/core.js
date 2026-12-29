@@ -655,6 +655,11 @@
         var out = { group: row.group, label: row.label,
           values: row.values.map(function (v, i) { return gated(sb.members[i]) ? 'closed' : v; }),
           stale: (row.stale || []).map(function (v, i) { return gated(sb.members[i]) ? false : v; }) };
+        // A haplogroup row's note (one line of ancestry only) shows with a haplogroup an open member has.
+        if (typeof row.note === 'string' && (row.called || []).some(function (c, i) { return c && !gated(sb.members[i]); })) {
+          out.note = row.note;
+          out.called = row.called.map(function (c, i) { return !!c && !gated(sb.members[i]); });
+        }
         var key = JSON.stringify(out);
         if (!seenRows[key]) { seenRows[key] = true; sb.rows.push(out); }
       });
