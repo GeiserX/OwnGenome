@@ -28,7 +28,7 @@ pub use repeats::{in_repeat_allele, repeat_calls};
 pub mod roh;
 mod sv;
 mod tables;
-pub use tables::{kiv2_estimated, rhd_determined};
+pub use tables::{haplogroup_called, kiv2_estimated, rhd_determined};
 mod traits;
 pub mod util;
 

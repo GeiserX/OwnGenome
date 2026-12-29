@@ -173,6 +173,10 @@ fn no_call_has_no_link() {
         txt.contains("no placement passed Yleaf's quality checks"),
         "the Y section still says why:\n{txt}"
     );
+    // The one-line note goes with a haplogroup: neither no-call has one.
+    for t in [&txt, &page] {
+        assert!(!t.contains("haplogroup follows one line only"), "{t}");
+    }
 }
 
 #[test]

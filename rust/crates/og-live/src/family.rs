@@ -1810,6 +1810,34 @@ fn older(summary: &Value, keys: &[&str]) -> Got<&'static str> {
     Ok("")
 }
 
+/// The section the Y haplogroup comes from, with its key: the placement on
+/// the pinned tree when there is one, else Yleaf's call.
+fn y_section(summary: &Value) -> Got<Option<(&'static str, Value)>> {
+    if let Some(tree) = section(summary, "y_tree")?
+        && truthy(&tree)
+    {
+        return Ok(Some(("y_tree", tree)));
+    }
+    Ok(section(summary, "y_haplogroup")?.map(|y| ("y_haplogroup", y)))
+}
+
+/// Whether the member's haplogroup in the row `label` was called. It reads
+/// the summary's own value: the cell can add to it that a file is from an
+/// earlier run, and a no-call with that text looks like a haplogroup.
+fn haplogroup_is_called(summary: &Value, label: &str) -> Got<bool> {
+    let sec = match label {
+        "Mitochondrial" => section(summary, "haplogroup")?,
+        "Y chromosome" => y_section(summary)?.map(|(_, y)| y),
+        _ => None,
+    };
+    Ok(match &sec {
+        Some(sec) => {
+            matches!(at(sec, "haplogroup")?, Value::Str(h) if og_summary::collect::group_c::haplogroup_called(h))
+        }
+        None => false,
+    })
+}
+
 /// One cell of the side-by-side table: group, label, value, stale.
 type Cell = (String, Value, Value, bool);
 
@@ -1922,17 +1950,7 @@ fn side_values(summary: Option<&Value>) -> Got<Vec<Cell>> {
             stale(summary, "haplogroup")?,
         ));
     }
-    let tree = section(summary, "y_tree")?;
-    let ykey = if tree.as_ref().is_some_and(truthy) {
-        "y_tree"
-    } else {
-        "y_haplogroup"
-    };
-    let y = match tree {
-        Some(t) if truthy(&t) => Some(t),
-        _ => section(summary, "y_haplogroup")?,
-    };
-    if let Some(y) = y {
+    if let Some((ykey, y)) = y_section(summary)? {
         out.push((
             "Haplogroups".into(),
             s("Y chromosome"),
@@ -2029,7 +2047,8 @@ pub fn step41_order() -> Vec<String> {
 
 /// The members' results in one table: `{members, rows: [{group, label,
 /// values, stale}]}`, plus `caveat`, the blood group report note, when a
-/// row is a blood group. A member with no summary.json yet says so in its
+/// row is a blood group. A haplogroup row also has `note`, the report's
+/// note, and `called`, per member. A member with no summary.json yet says so in its
 /// column; a row a member's summary does not have is `.`. `stale` holds,
 /// per member, whether that value comes from a section older than its
 /// input. A summary whose fields are not of the shape the report writes
@@ -2107,6 +2126,7 @@ pub fn side_by_side_in(
         .map(|(_, _, _, (g, label))| {
             let mut values = Vec::new();
             let mut stale = Vec::new();
+            let mut called = Vec::new();
             for n in names {
                 let (v, st) = if bad.contains(n.as_str()) {
                     (s("summary not readable"), false)
@@ -2121,15 +2141,42 @@ pub fn side_by_side_in(
                         None => (s("."), false),
                     }
                 };
+                // A summary the table could not read names no haplogroup.
+                called.push(Value::Bool(
+                    !bad.contains(n.as_str())
+                        && matches!(&label, Value::Str(l) if g == "Haplogroups"
+                            && summaries
+                                .get(n)
+                                .and_then(Option::as_ref)
+                                .is_some_and(|m| haplogroup_is_called(m, l).unwrap_or(false))),
+                ));
                 values.push(v);
                 stale.push(Value::Bool(st));
             }
-            obj([
+            // A haplogroup row says which members have a called haplogroup, and carries the report's note when one
+            // has: the page prints it when one of those is open.
+            let note = match (g.as_str(), &label) {
+                ("Haplogroups", Value::Str(l)) if l == "Mitochondrial" => {
+                    Some(og_render::notes::MT_HAPLOGROUP_NOTE)
+                }
+                ("Haplogroups", Value::Str(l)) if l == "Y chromosome" => {
+                    Some(og_render::notes::Y_HAPLOGROUP_NOTE)
+                }
+                _ => None,
+            };
+            let mut row = obj([
                 ("group", Value::Str(g)),
                 ("label", label),
                 ("values", Value::Array(values)),
                 ("stale", Value::Array(stale)),
-            ])
+            ]);
+            if let (Some(n), Value::Object(o)) = (note, &mut row) {
+                if called.contains(&Value::Bool(true)) {
+                    o.insert("note".into(), s(n));
+                }
+                o.insert("called".into(), Value::Array(called));
+            }
+            row
         })
         .collect();
     let mut table = obj([

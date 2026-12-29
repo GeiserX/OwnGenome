@@ -1298,6 +1298,128 @@ fn a_disagreement_of_an_earlier_comparison_stays_in_the_cell() {
 }
 
 #[test]
+fn the_haplogroup_rows_carry_the_one_line_note() {
+    use og_render::notes::{MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};
+    let sb = side_by_side(&names(&["A", "B", "C"]), &abc());
+    let note = |g: &str, l: &str| row(&sb, g, l).map(|r| at(r, &["note"]).clone());
+    assert_eq!(
+        note("Haplogroups", "Mitochondrial"),
+        Some(Value::Str(MT_HAPLOGROUP_NOTE.into())),
+        "the mitochondrial haplogroup row carries the report's note"
+    );
+    assert_eq!(
+        note("Haplogroups", "Y chromosome"),
+        Some(Value::Str(Y_HAPLOGROUP_NOTE.into())),
+        "the Y haplogroup row carries the report's note"
+    );
+    // Which members have a called haplogroup: never one whose cell says why there is none.
+    for (label, key) in [
+        ("Mitochondrial", "haplogroup"),
+        ("Y chromosome", "y_haplogroup"),
+    ] {
+        let r = row(&sb, "Haplogroups", label).expect("the row");
+        let (Value::Array(values), Value::Array(called)) = (at(r, &["values"]), at(r, &["called"]))
+        else {
+            panic!("{key}: values and called are lists");
+        };
+        assert_eq!(values.len(), called.len());
+        for (v, c) in values.iter().zip(called) {
+            let none = matches!(v, Value::Str(x) if [".", "insufficient markers", "no summary yet"].contains(&x.as_str()));
+            assert_eq!(*c, Value::Bool(!none), "{key}: {}", show(v));
+        }
+        assert!(called.contains(&Value::Bool(true)), "{key}");
+    }
+    // control: a row that is no haplogroup carries no note
+    assert_eq!(note("Blood groups", "ABO"), Some(Value::Null));
+}
+
+/// A section with a file of an earlier run adds that to its cell. A no-call
+/// stays a no-call then, and a haplogroup stays called.
+#[test]
+fn an_older_no_call_is_no_called_haplogroup() {
+    let person = |mt: &str, y: &str| {
+        let sec = |hg: &str| {
+            format!(r#"{{"state":"ok","older_files":["x.txt"],"data":{{"haplogroup":"{hg}"}}}}"#)
+        };
+        j(&format!(
+            r#"{{"sections":{{"haplogroup":{},"y_haplogroup":{}}}}}"#,
+            sec(mt),
+            sec(y)
+        ))
+    };
+    let summaries = sums(&[
+        ("A", Some(person("H1a", "R-M269"))),
+        ("B", Some(person(".", "insufficient markers"))),
+        ("C", Some(person("NA", "NA"))),
+    ]);
+    let sb = side_by_side(&names(&["A", "B", "C"]), &summaries);
+    for label in ["Mitochondrial", "Y chromosome"] {
+        let r = row(&sb, "Haplogroups", label).expect("the row");
+        let Value::Array(values) = at(r, &["values"]) else {
+            panic!("{label}: values is a list");
+        };
+        assert!(
+            values
+                .iter()
+                .all(|v| show(v).contains("in part from an earlier run")),
+            "{label}: the case is about cells with that text"
+        );
+        assert_eq!(
+            *at(r, &["called"]),
+            Value::Array(vec![
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Bool(false)
+            ]),
+            "{label}"
+        );
+    }
+}
+
+/// The one-line note goes with a haplogroup: a row of no-calls has none,
+/// whether each says why or the member has no such section.
+#[test]
+fn a_row_without_a_called_haplogroup_carries_no_note() {
+    use og_render::notes::{MT_HAPLOGROUP_NOTE, Y_HAPLOGROUP_NOTE};
+    let person = |mt: &str, y: &str| {
+        let sec = |hg: &str| format!(r#"{{"state":"ok","data":{{"haplogroup":"{hg}"}}}}"#);
+        Some(j(&format!(
+            r#"{{"sections":{{"haplogroup":{},"y_haplogroup":{}}}}}"#,
+            sec(mt),
+            sec(y)
+        )))
+    };
+    let people = names(&["A", "B", "C"]);
+    let notes = |a: Option<Value>| {
+        let sb = side_by_side(
+            &people,
+            &sums(&[
+                ("A", a),
+                ("B", person(".", "insufficient markers")),
+                (
+                    "C",
+                    person("NA", "no placement passed Yleaf's quality checks"),
+                ),
+            ]),
+        );
+        ["Mitochondrial", "Y chromosome"].map(|label| {
+            let r = row(&sb, "Haplogroups", label).expect("the row stays");
+            at(r, &["note"]).clone()
+        })
+    };
+    assert_eq!(notes(person("NA", "NA")), [Value::Null, Value::Null]);
+    assert_eq!(notes(None), [Value::Null, Value::Null]);
+    // control: one called member brings the note back
+    assert_eq!(
+        notes(person("H1a", "R-M269")),
+        [
+            Value::Str(MT_HAPLOGROUP_NOTE.into()),
+            Value::Str(Y_HAPLOGROUP_NOTE.into())
+        ]
+    );
+}
+
+#[test]
 fn a_summary_linking_out_of_its_run_is_never_read() {
     let root = tmp("root");
     let run = root.join("A");
