@@ -657,6 +657,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "gain" => "an extra copy, not a loss",
                 "imbalance" => "chrX allele fractions shifted, copy state unresolved",
                 "inconclusive" => sex_loss::INCONCLUSIVE_LABEL,
+                "regional" => "a change in part of chrX, not a whole-X loss",
+                "extent_unresolved" => "a chrX change whose extent is not known",
                 "not_estimated" => "not estimated",
                 _ => call,
             };
@@ -666,7 +668,15 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             );
             out.lines.push(text_or(val(d, "reason"), ""));
             out.lines.extend(sex_loss::lines(&sec)?);
-            out.attention = matches!(call, "detected" | "gain" | "imbalance" | "inconclusive");
+            out.attention = matches!(
+                call,
+                "detected"
+                    | "gain"
+                    | "imbalance"
+                    | "inconclusive"
+                    | "regional"
+                    | "extent_unresolved"
+            );
         }
         "mosaic-mca" => {
             let sec = summary.section("mosaic");
