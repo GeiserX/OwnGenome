@@ -622,8 +622,7 @@ fn long_read_skips(
 
 /// The steps whose section has no result, each with why: " (step N failed)",
 /// " (selected, no result)" for one the run selected (`selected`, section
-/// keys), and " (skipped: why)" for one the last run skipped, with the
-/// reason `run_status.tsv` gives.
+/// keys), and " (skipped: why)" for one the last run skipped ([`skipped`]).
 ///
 /// Unreadable results are gaps even on derived sections without a step.
 /// Never copy the file diagnostic into the list (it can contain a path).
@@ -642,8 +641,8 @@ fn not_run(sections: &[Section], selected: &[&str], run: Option<&RunStatus>) -> 
                         format!("{title} ({why})")
                     } else if selected.contains(&s.spec.key) {
                         format!("{title} ({})", super::sections::SELECTED_NO_RESULT)
-                    } else if let Some(why) = skip_reason(run, s.spec.step) {
-                        format!("{title} (skipped: {why})")
+                    } else if let Some(why) = skipped(run, s.spec.step) {
+                        format!("{title} ({why})")
                     } else {
                         title.to_owned()
                     },
@@ -653,14 +652,36 @@ fn not_run(sections: &[Section], selected: &[&str], run: Option<&RunStatus>) -> 
         .collect()
 }
 
-/// Why the last run skipped `step`: the text in brackets of its
-/// `skipped (...)` row in `run_status.tsv`.
-fn skip_reason<'a>(run: Option<&'a RunStatus>, step: &str) -> Option<&'a str> {
-    run?.steps
-        .get(step)?
-        .strip_prefix("skipped (")?
-        .strip_suffix(')')
-        .filter(|why| !why.is_empty())
+/// How a skipped step reads in the list: "skipped", with a known kind of
+/// reason after it. `None` when the last run did not skip `step`. The reasons
+/// are a fixed list: one of no known kind reads "skipped" alone.
+fn skipped(run: Option<&RunStatus>, step: &str) -> Option<&'static str> {
+    let state = run?.steps.get(step)?.strip_prefix("skipped")?;
+    let why = state.trim_start().trim_start_matches('(');
+    let why = why.strip_suffix(')').unwrap_or(why);
+    let kind = |k: &str| {
+        why.strip_prefix(k)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', ',', ' ']))
+    };
+    Some(if kind("no BAM") {
+        "skipped: no BAM"
+    } else if kind("no gVCF") {
+        "skipped: no gVCF"
+    } else if kind("data not installed") {
+        "skipped: data not installed"
+    } else if kind("not run: exome") {
+        "skipped: not run on an exome"
+    } else if kind("not in TOOLS") {
+        "skipped: not in TOOLS"
+    } else if kind("opt-in") {
+        "skipped: opt-in, not selected"
+    } else if kind("genotyping array VCF") {
+        "skipped: genotyping array VCF"
+    } else if kind("waiting") {
+        "skipped: waiting for another person's results"
+    } else {
+        "skipped"
+    })
 }
 
 /// What no step assessed for this sample; `array` when the sample VCF is a

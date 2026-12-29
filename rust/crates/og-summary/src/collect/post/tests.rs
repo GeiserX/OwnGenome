@@ -210,7 +210,7 @@ fn a_skipped_step_says_why_under_not_run() {
     d.put(
         "S/logs/run_status.tsv",
         "meta\tstarted_epoch\t1577836800\nstep\t08\tskipped (no BAM)\n\
-         step\t16b\tskipped (data not installed: reference/x)\nstep\t18\tskipped ()\n",
+         step\t16b\tskipped (data not installed: reference/x)\nstep\t07\tskipped ()\n",
     );
     let v = summary(&d);
     let not_run = texts(at(&v, &["not_run"]));
@@ -219,16 +219,59 @@ fn a_skipped_step_says_why_under_not_run() {
         "{not_run:?}"
     );
     assert!(
-        not_run
-            .contains(&"Coverage (mosdepth) (skipped: data not installed: reference/x)".to_owned()),
+        not_run.contains(&"Coverage (mosdepth) (skipped: data not installed)".to_owned()),
         "{not_run:?}"
     );
-    // Control: a step with no row, or a row with no reason, stays a bare title.
-    assert!(not_run.iter().any(|x| x == "ClinVar screen"), "{not_run:?}");
+    // A row with no reason says skipped; a step with no row stays a bare title.
     assert!(
-        !not_run.iter().any(|x| x.contains("skipped: )")),
+        not_run.iter().any(|x| x.ends_with(" (skipped)")),
         "{not_run:?}"
     );
+    assert!(not_run.iter().any(|x| x == "ClinVar screen"), "{not_run:?}");
+}
+
+/// A reason is one of the fixed sentences or none.
+#[test]
+fn a_skip_reason_is_one_of_the_fixed_sentences() {
+    let why = |state: &str| {
+        let run = RunStatus {
+            steps: [("39".to_owned(), state.to_owned())].into(),
+            ..RunStatus::default()
+        };
+        skipped(Some(&run), "39")
+    };
+    for (state, want) in [
+        ("skipped (no BAM)", "skipped: no BAM"),
+        ("skipped (no BAM, old result kept)", "skipped: no BAM"),
+        ("skipped (no gVCF: P1/vcf/P1.g.vcf.gz)", "skipped: no gVCF"),
+        (
+            "skipped (data not installed: /srv/p1/panel.bed)",
+            "skipped: data not installed",
+        ),
+        ("skipped (not run: exome)", "skipped: not run on an exome"),
+        ("skipped (not in TOOLS)", "skipped: not in TOOLS"),
+        (
+            "skipped (opt-in: add mocha to TOOLS)",
+            "skipped: opt-in, not selected",
+        ),
+        (
+            "skipped (genotyping array VCF: runs only with --allow_unfiltered true)",
+            "skipped: genotyping array VCF",
+        ),
+        (
+            "skipped (waiting: P2 has no ClinVar hits)",
+            "skipped: waiting for another person's results",
+        ),
+        ("skipped (P2 is not in the family file)", "skipped"),
+        ("skipped (no BAMBOO)", "skipped"),
+        ("skipped ()", "skipped"),
+        ("skipped", "skipped"),
+    ] {
+        assert_eq!(why(state), Some(want), "{state}");
+    }
+    for state in ["ok", "planned", "failed (exit 1)"] {
+        assert_eq!(why(state), None, "{state}");
+    }
 }
 
 #[test]
