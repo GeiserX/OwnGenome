@@ -76,7 +76,7 @@
   [FAILED: why <locityper>]
 
 ################################################################################
-#  5. ANCESTRY: Where do my ancestors come from?
+#  5. ANCESTRY: Which reference groups and lineages do I match?
 ################################################################################
 
 ## Runs of Homozygosity
