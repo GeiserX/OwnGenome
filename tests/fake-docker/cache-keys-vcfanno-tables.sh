@@ -13,6 +13,7 @@
 #   read it;
 # - without any table the result is the VEP output, and the first table annotates.
 # When og keeps the digest of only some tables, the record decides for all of them.
+# So it does when nothing can be written in og's cache folder (OG_CACHE_DIR).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -195,8 +196,18 @@ for disk in "${DISKS[@]}"; do
   no_notes
 done
 
-# og keeps the digest of CADD and not of AlphaMissense.
 if [ "${#DISKS[@]}" -gt 1 ]; then
+  # Nobody can make a folder below a file, not even root.
+  : > "${CASE_WORK}/file"
+  export OG_CACHE_DIR="${CASE_WORK}/file/cache"
+  install "$CADD" blocked
+  step 30-blocked-replaced 1 "a table was replaced"
+  [ ! -e "${OUT}.ogkey" ] || fail "a receipt where og cannot keep a digest"
+  step 30-blocked-again 0 "nothing changed"
+  output_has 30-blocked-again "$NOT_READ"
+  unset OG_CACHE_DIR
+
+  # og keeps the digest of CADD and not of AlphaMissense.
   cat > "${CASE_WORK}/og-some" <<OG
 #!/usr/bin/env bash
 case "\${1:-} \${2:-} \${3:-}" in "cache memo "*AlphaMissense*) exit 1 ;; esac

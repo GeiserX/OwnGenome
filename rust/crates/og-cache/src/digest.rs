@@ -131,9 +131,11 @@ impl Memo {
         self.dir.as_deref().filter(|_| ctime_reliable(path))
     }
 
-    /// Whether the digest of the file at `path` is kept from run to run.
+    /// Whether the digest of the file at `path` is kept from run to run: its
+    /// file system keeps a real ctime, and an entry can be written. It writes
+    /// a probe, so `get` and `put`, which run for every file, do not ask it.
     pub fn keeps(&self, path: &Path) -> bool {
-        self.dir_for(path).is_some()
+        self.dir_for(path).is_some_and(writable_dir)
     }
 
     fn get(&self, path: &Path, s: &Stamp) -> Option<String> {

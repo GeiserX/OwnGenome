@@ -3081,6 +3081,26 @@ fn where_the_memo_works_no_mark_is_recorded_or_used() {
     assert!(is_miss(&marked(&kept()).0));
 }
 
+/// `OG_CACHE_DIR` can name a folder that nobody can write. No digest is kept
+/// there, so the skip rests on the mark, as on a disk without a memo.
+#[test]
+fn a_memo_that_cannot_be_written_keeps_nothing() {
+    let g = bam_sample("mark-memo-blocked", "a.bam");
+    let bam = g.join("S1/a.bam");
+    // Nobody can make a folder below a file, not even root.
+    write(&g.join("file"), b"");
+    let blocked = || Memo::at(g.join("file/memo"));
+    assert!(!blocked().keeps(&bam));
+    assert_eq!(
+        Memo::at(g.join("memo")).keeps(&bam),
+        og_cache::digest::ctime_reliable(&bam)
+    );
+    settle();
+    let act = || step03a(&g, "a.bam").memo(Some(blocked()));
+    assert_eq!(act().seal_now(false), Ok(Sealed::Sealed));
+    assert_eq!(marked(&act()), (Hit::Hit, vec!["alignment".to_owned()]));
+}
+
 #[test]
 fn only_a_settled_bam_or_cram_input_of_a_plain_run_has_a_mark() {
     let fresh = bam_sample("mark-fresh", "a.bam");
