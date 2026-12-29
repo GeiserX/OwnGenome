@@ -73,7 +73,7 @@ cache_at CONFLICTING "${GENOME_DIR}/clinvar/clinvar_conflicting_plp_chr.vcf.gz"
 # Raise it when this step's command or the meaning of what it writes changes
 # (docs/design/cache-keys.md); og dev reuse check fails a change without it.
 # shellcheck disable=SC2034  # read by cache_step (scripts/lib/cache.sh)
-CACHE_RECIPE=1
+CACHE_RECIPE=2
 OUTPUT_DIR="${GENOME_DIR}/${SAMPLE}/clinvar"
 HITS="${OUTPUT_DIR}/${SAMPLE}_clinvar_hits.vcf"
 HITS_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_hits.tsv"
