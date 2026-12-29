@@ -25,7 +25,9 @@
 #        GENCODE's exons (setup.sh: reference/gencode.v<release>.basic.exons.bed)
 #        and AnnotSV's benign loss set (setup.sh --annotsv-data, with gnomAD-SV's
 #        common deletions): a Delly deletion matching a common one is set aside.
-#        Step 38 does not have to run first.
+#        Step 38 does not have to run first; when it has, its relationships.tsv
+#        and members.tsv ($GENOME_DIR/<family_name>/) give the relatedness
+#        somalier measured, and the report says what a related couple adds.
 # Output: $GENOME_DIR/<family_name>/, the family's folder, for each couple A and B:
 #   couple_A_B.tsv   one row per gene of assets/carrier_genes.tsv where either
 #                    partner has a finding: shared (both carry a change in one
@@ -176,6 +178,13 @@ if [ -f "$BENIGN" ]; then
   echo "Common deletions: ${BENIGN}"
 else
   echo "No benign SV set at ${BENIGN}: common deletions are not filtered (./scripts/setup.sh --annotsv-data installs it)."
+fi
+
+if [ -f "${OUT}/relationships.tsv" ] && [ -f "${OUT}/members.tsv" ]; then
+  ARGS+=(--relationships "${OUT_C}/relationships.tsv" --members "${OUT_C}/members.tsv")
+  echo "Relatedness: ${OUT}/relationships.tsv (step 38)"
+else
+  echo "No relationships.tsv in ${OUT}: the partners' relatedness is not measured (run step 38 first)."
 fi
 
 mkdir -p "$OUT"

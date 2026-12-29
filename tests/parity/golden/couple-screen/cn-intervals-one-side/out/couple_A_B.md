@@ -49,6 +49,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 
 ## What this screen does not see
 
+- Relatedness of A and B: not measured (there is no relationships.tsv from step 38). A couple related in a way the pedigree does not say is not flagged.
 - Genetic sex of A: not checked (no step 33 sample QC table, --sample-qc, and no step 16 sex check, --sex-check): the X-linked lines take the pedigree's sex on trust.
 - ClinVar hits of A: 1 not checked by step 06's cDNA read check (no read-check table: the check failed, or an older step 06 made the hits); a chance for a child from it holds only if the variant is confirmed.
 - Deletions of A: no Delly calls (step 19).
@@ -71,5 +72,6 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - Delly deletions shorter than 50 bp: they count only when the small-variant caller also calls them and ClinVar lists them, so one it misses is missed here.
 - With AnnotSV's benign set, a deletion that matches a common one there (1% or more, 50% reciprocal overlap) is not counted. A pathogenic deletion at the same place as a common one is missed, also a common one. Deletions over HBA1 and HBA2 are kept. Step 35 counts the alpha-globin genes.
 - Low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.
+- A variant both partners inherited from a common ancestor: partners who are related, or who come from the same small community, can share one that is rare, private to the family or of uncertain significance, and only ClinVar's pathogenic and likely pathogenic changes in the listed genes count here. For partners who are second cousins or closer, ACMG suggests broader carrier testing (its tier 4, near the whole exome) than this screen of listed genes.
 
 A result without shared findings leaves residual risk for the screened conditions.

@@ -158,6 +158,7 @@ workflow FAMILY {
     COUPLE_CARRIER(
         ch_family_ped.combine(ch_checked).map { ped, _checked -> ped },
         ch_ids, ch_sexes, ch_couple_outputs.collect(sort: true),
+        FAMILY_CHECK_VERDICT.out.relationships, FAMILY_PREPARE.out.members,
         ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
     )
 
