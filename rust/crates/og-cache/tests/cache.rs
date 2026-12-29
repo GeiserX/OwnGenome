@@ -3042,6 +3042,10 @@ fn another_size_time_first_or_last_mib_reads_the_whole_file() {
 #[test]
 fn where_the_memo_works_no_mark_is_recorded_or_used() {
     let g = bam_sample("mark-memo", "a.bam");
+    if !og_cache::digest::ctime_reliable(&g.join("S1/a.bam")) {
+        eprintln!("SKIP: this disk has no real ctime (overlayfs, NFS), so no memo works here");
+        return;
+    }
     settle();
     let out = g.join("S1/S1.vcf.gz");
     let kept = || step03a(&g, "a.bam").memo(Some(Memo::at(g.join("memo"))));
