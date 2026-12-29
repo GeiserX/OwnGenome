@@ -86,14 +86,14 @@ fn one_chrx_slice_detects_a_loss_in_60_percent_of_the_cells_and_not_in_30() {
     // 30%: the depth range of one slice holds zero.
     let w = woman(&dir, "0.3");
     assert!(num(w("loss_depth_low")) < 0.0, "{}", w("loss_depth_low"));
-    assert_eq!(w("call"), "imbalance", "{}", w("reason"));
+    assert_eq!(w("call"), "extent_unresolved", "{}", w("reason"));
 
     // 60%: it does not, and both signals size the loss.
     let w = woman(&dir, "0.6");
     let low = num(w("loss_depth_low"));
     assert!(low > 0.10, "{low}");
-    assert_eq!(w("call"), "detected", "{}", w("reason"));
-    assert!(w("reason").contains("a share of the cells lost one X"));
+    assert_eq!(w("call"), "extent_unresolved", "{}", w("reason"));
+    assert!(w("reason").contains("do not show that it runs along all of chrX"));
     let (depth, af) = (num(w("loss_depth")), num(w("loss_af")));
     assert!((0.50..=0.65).contains(&depth), "depth {depth}");
     assert!((0.50..=0.70).contains(&af), "allele fractions {af}");

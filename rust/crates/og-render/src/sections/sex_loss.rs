@@ -22,6 +22,11 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
             Colour::Yellow,
         )),
         "inconclusive" => Some((INCONCLUSIVE_LABEL, Colour::Gray)),
+        "regional" => Some((
+            "a change in part of chrX, not a whole-X loss",
+            Colour::Yellow,
+        )),
+        "extent_unresolved" => Some(("a chrX change whose extent is not known", Colour::Yellow)),
         "not_estimated" => Some(("not estimated", Colour::Gray)),
         _ => None,
     }
@@ -85,12 +90,17 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         "one X"
     };
     // A `not_estimated` call that keeps its numbers was withheld (possible
-    // contamination): they are shifts, read as the share of the cells only
-    // if the shift is a loss, not an estimate of one.
+    // contamination), and `extent_unresolved` could not tell whole-X from
+    // regional: they are shifts, not an estimate of a whole-X loss.
     let (depth_head, af_if) = if crate::model::is_str(d.get("call")?, "not_estimated") {
         (
             format!("From depth, if it is a loss of {what}: share of the cells"),
             ", if the shift is a loss",
+        )
+    } else if crate::model::is_str(d.get("call")?, "extent_unresolved") {
+        (
+            format!("From depth, if it is a loss of {what}: share of the cells"),
+            ", if it is a loss of one X",
         )
     } else {
         (
