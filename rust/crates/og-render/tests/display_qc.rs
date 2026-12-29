@@ -379,13 +379,13 @@ fn a_regional_chrx_change_is_not_shown_as_a_whole_x_loss() {
     );
     assert!(
         text.contains(&format!(
-            "  chrX: a change in part of chrX, not a whole-X loss ({why})"
+            "  chrX: regional shift in chrX (does not show a whole-X loss) ({why})"
         )),
         "{text}"
     );
     assert!(
         html.contains(
-            r#"class="badge badge-yellow">a change in part of chrX, not a whole-X loss<"#
+            r#"class="badge badge-yellow">regional shift in chrX (does not show a whole-X loss)<"#
         ),
         "{html}"
     );

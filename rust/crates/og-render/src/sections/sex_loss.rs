@@ -23,7 +23,7 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
         )),
         "inconclusive" => Some((INCONCLUSIVE_LABEL, Colour::Gray)),
         "regional" => Some((
-            "a change in part of chrX, not a whole-X loss",
+            "regional shift in chrX (does not show a whole-X loss)",
             Colour::Yellow,
         )),
         "extent_unresolved" => Some(("a chrX change whose extent is not known", Colour::Yellow)),

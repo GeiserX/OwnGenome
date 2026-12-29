@@ -1112,7 +1112,8 @@ fn a_shift_in_part_of_chrx_is_not_a_whole_x_loss() {
     assert_eq!(part.get("mosaic_call"), "regional", "{part:?}");
     let why = part.get("mosaic_reason");
     assert!(
-        why.contains("not a whole-X shift") || why.contains("not a loss of a whole X"),
+        why.contains("do not show a shift along the whole X")
+            || why.contains("do not show a loss along the whole X"),
         "{why}"
     );
     assert!(why.contains("distal Xq"), "{why}");
@@ -1150,7 +1151,10 @@ fn chrx_read_in_one_stretch_only_does_not_resolve_a_whole_x_loss() {
     assert!(why.contains("distal Xp too little data"), "{why}");
     assert!(why.contains("proximal Xq too little data"), "{why}");
     assert!(!why.contains("lost one X"), "{why}");
-    assert!(!why.contains("not a loss of a whole X"), "{why}");
+    assert!(
+        !why.contains("do not show a loss along the whole X"),
+        "{why}"
+    );
     // The measured shifts stay.
     assert!(r.near("mosaic_loss_depth", 0.30, 0.05), "{r:?}");
     assert!(r.near("mosaic_loss_af", 0.30, 0.08), "{r:?}");
@@ -1183,7 +1187,8 @@ fn shifts_of_different_sizes_along_chrx_leave_the_extent_open() {
     );
     assert_eq!(r.get("mosaic_call"), "extent_unresolved", "{r:?}");
     assert!(
-        !r.get("mosaic_reason").contains("not a loss of a whole X"),
+        !r.get("mosaic_reason")
+            .contains("do not show a loss along the whole X"),
         "{r:?}"
     );
     assert!(r.num("mosaic_loss_depth_low") > FLOOR, "{r:?}");
@@ -1237,11 +1242,22 @@ fn disjoint_depth_shifts_can_each_overlap_the_pooled_range() {
             if i % 2 == 0 { 29.7 } else { 30.3 },
         );
     }
-    stretch("chrX", 20_000_000, 27.3);
-    stretch("chrX", 40_000_000, 26.4);
+    // Hand-worked 95% CIs (autosomal median = 30.0, 200 blocks, drift = 1.4826 * 0.01 = 0.014826):
+    //   pooled (50 blocks, median 25.5 => r=0.85, f=0.300):
+    //     se_f = 2 * 0.85 * 0.014826 * sqrt(20/50 + 20/200) = 0.01782 => CI [0.2651, 0.3349]
+    //   distal Xp (10 blocks, 26.4 => r=0.88, f=0.240):
+    //     se_f = 2 * 0.88 * 0.014826 * sqrt(1 + 20/200) = 0.02737 => CI [0.1864, 0.2936] (overlaps pooled)
+    //   proximal Xp, proximal Xq, mid Xq (10 blocks each, 25.5 => r=0.85, f=0.300):
+    //     se_f = 2 * 0.85 * 0.014826 * sqrt(1.1) = 0.02644 => CI [0.2482, 0.3518] (overlaps pooled)
+    //   distal Xq (10 blocks, 24.6 => r=0.82, f=0.360):
+    //     se_f = 2 * 0.82 * 0.014826 * sqrt(1.1) = 0.02550 => CI [0.3100, 0.4100] (overlaps pooled)
+    // Every stretch overlaps pooled [0.2651, 0.3349], yet distal Xp high (0.2936) < distal Xq low (0.3100),
+    // so common_low > common_high and the five stretches share no common value.
+    stretch("chrX", 20_000_000, 26.4);
+    stretch("chrX", 40_000_000, 25.5);
     stretch("chrX", 73_200_000, 25.5);
-    stretch("chrX", 110_000_000, 24.6);
-    stretch("chrX", 145_000_000, 23.7);
+    stretch("chrX", 110_000_000, 25.5);
+    stretch("chrX", 145_000_000, 24.6);
     let dir = Dir::new("disjoint");
     let path = dir.put("depth.bed", &bed);
     let (pooled, bins) = depth_estimate_bins(&path, Sex::Female).unwrap().unwrap();
@@ -1251,14 +1267,14 @@ fn disjoint_depth_shifts_can_each_overlap_the_pooled_range() {
             .iter()
             .all(|&(_, lo, hi)| lo > FLOOR && lo <= pooled.high && hi >= pooled.low)
     );
-    assert!(ranges.windows(2).all(|pair| pair[0].2 < pair[1].1));
+    assert!(ranges[0].2 < ranges[4].1);
     let result = run(&table("female", "female"), Some(&path), None);
     assert_eq!(result.get("mosaic_call"), "extent_unresolved");
     assert_eq!(result.get("mosaic_loss_depth"), "0.300");
     for shift in [
-        "distal Xp 18%",
+        "distal Xp 24%",
         "proximal Xq 30%",
-        "distal Xq 42%",
+        "distal Xq 36%",
         "if it were a loss of a whole X",
     ] {
         assert!(result.get("mosaic_reason").contains(shift));
@@ -1284,14 +1300,22 @@ fn an_interstitial_deletion_with_intact_ends_is_regional() {
             if i % 2 == 0 { 29.8 } else { 30.2 },
         );
     }
-    // Intact distal Xp (3-20 Mb sampled cleanly), deleted 20-140 Mb, intact distal Xq (140-155 Mb).
-    for mb in [4, 8, 12, 16, 18] {
+    // Hand-worked block counts (10 blocks per 100 kb stretch):
+    //   distal Xp (0-25 Mb): 30 intact (6, 12, 18 Mb) vs 10 deleted (22 Mb) => median 30.0x (0%, flat)
+    //   proximal Xp (25-58.1 Mb): 50 deleted (28, 34, 40, 46, 52 Mb) => median 25.5x (30%, shifted)
+    //   proximal Xq (61-98 Mb): 40 deleted (65, 75, 85, 95 Mb) => median 25.5x (30%, shifted)
+    //   mid Xq (98-135 Mb): 40 deleted (105, 115, 125, 132 Mb) => median 25.5x (30%, shifted)
+    //   distal Xq (135+ Mb): 10 deleted (137 Mb) vs 30 intact (142, 148, 153 Mb) => median 30.0x (0%, flat)
+    //   pooled: 150 deleted vs 60 intact (210 total) => median 25.5x (30%, lo ~28% > 10%)
+    for mb in [6, 12, 18] {
         stretch("chrX", mb * 1_000_000, mb * 1_000_000 + 100_000, 30.0);
     }
-    for mb in [22, 30, 40, 50, 65, 80, 105, 120, 137] {
+    for mb in [
+        22, 28, 34, 40, 46, 52, 65, 75, 85, 95, 105, 115, 125, 132, 137,
+    ] {
         stretch("chrX", mb * 1_000_000, mb * 1_000_000 + 100_000, 25.5);
     }
-    for mb in [141, 145, 149, 152, 154] {
+    for mb in [142, 148, 153] {
         stretch("chrX", mb * 1_000_000, mb * 1_000_000 + 100_000, 30.0);
     }
     let dir = Dir::new("interstitial-x");

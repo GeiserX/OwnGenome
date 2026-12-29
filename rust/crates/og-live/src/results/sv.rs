@@ -657,7 +657,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "gain" => "an extra copy, not a loss",
                 "imbalance" => "chrX allele fractions shifted, copy state unresolved",
                 "inconclusive" => sex_loss::INCONCLUSIVE_LABEL,
-                "regional" => "a change in part of chrX, not a whole-X loss",
+                "regional" => "regional shift in chrX (does not show a whole-X loss)",
                 "extent_unresolved" => "a chrX change whose extent is not known",
                 "not_estimated" => "not estimated",
                 _ => call,
