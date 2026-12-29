@@ -91,8 +91,10 @@ if [ "${1:-}" = --download ]; then
   # child ends at that moment. A pid is gone once bash has collected it.
   stop_jobs() {
     local pids signal i
-    mapfile -t pids <<< "$(jobs -p)"
     for signal in TERM KILL; do
+      # Read again before KILL: a pid that ended after TERM can be another
+      # process by then.
+      mapfile -t pids <<< "$(jobs -p)"
       kill -s "$signal" "${pids[@]}" 2>/dev/null || return 0
       for ((i=0; i<100; i++)); do
         /bin/sleep 0.05
