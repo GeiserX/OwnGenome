@@ -520,7 +520,7 @@ const EXCLUDED_STATE_ENUMS: [&str; 5] = [
 
 fn tokenize(src: &str) -> Vec<Tok> {
     let cleaned = strip_comments_and_strings(src);
-    let bytes = cleaned.as_bytes();
+    let mut bytes = cleaned.clone().into_bytes();
     let mut toks = Vec::new();
     let mut i = 0;
     let mut line = 1usize;
@@ -535,19 +535,22 @@ fn tokenize(src: &str) -> Vec<Tok> {
             i += 1;
             continue;
         }
-        // The commas of `collect::<Result<_, _>>()` separate no arms.
+        // The commas of `collect::<Result<_, _>>()` separate no arms, so its
+        // `<` and `>` are read as parentheses. Those of `{ 1 < 2 }` are not its.
         if bytes[i..].starts_with(b"::<") {
             i += 2;
-            let mut depth = 0usize;
-            while i < bytes.len() {
-                match bytes[i] {
-                    b'\n' => line += 1,
-                    b'<' => depth += 1,
-                    b'>' if bytes[i - 1] != b'-' => depth -= 1,
+            let (mut angles, mut nested) = (0usize, 0usize);
+            for k in i..bytes.len() {
+                match bytes[k] {
+                    b'(' | b'[' | b'{' => nested += 1,
+                    b')' | b']' | b'}' => nested = nested.saturating_sub(1),
+                    b'<' if nested == 0 => angles += 1,
+                    b'>' if nested == 0 && bytes[k - 1] != b'-' => angles -= 1,
                     _ => {}
                 }
-                i += 1;
-                if depth == 0 {
+                if angles == 0 {
+                    bytes[i] = b'(';
+                    bytes[k] = b')';
                     break;
                 }
             }
@@ -1319,11 +1322,21 @@ fn label(st: State, extra: Option<u32>) -> &'static str {
             // The commas between type arguments.
             "rows.collect::<Result<_, fn(u8) -> u8>>()?,",
             "if n == size::<Row<u8, u8>> { 1 } else { 2 }",
+            "if f::<{ 1 < 2 }, [u8; 1 << 3]>() { 1 } else { 2 }",
         ] {
             for next in ["_", "other", "State::Stale | _"] {
                 assert_eq!(found(value, next), 1, "{value} then {next}");
             }
             assert_eq!(found(value, "State::Stale"), 0, "{value}");
+        }
+        // A check inside a type argument, and one after it.
+        for source in [
+            "f::<{ matches!(st, State::Ok | _) }>();",
+            "f::<{ 1 < 2 }>(); match st { State::Ok => 1, _ => 0 }",
+            "f::<{ 2 > 1 }>(); match st { State::Ok => 1, _ => 0 }",
+        ] {
+            let got = find_wildcard_state_matches("arg.rs", source);
+            assert_eq!(got.len(), 1, "{source}: {got:?}");
         }
         // Conditions it cannot read: the arm they hide is reported.
         for value in [
