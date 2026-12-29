@@ -7,6 +7,7 @@ use super::util::{
     opt_s, or_dot, ragged, s, table,
 };
 use super::{Ctx, Others, Out};
+use crate::collect::pgx::cyrius_no_call;
 use crate::collect::sections::py_error;
 use indexmap::IndexMap;
 use pycompat::json::Value;
@@ -204,11 +205,9 @@ pub fn locityper_post(v: &mut Value, hla_state: State, hla: Option<&Value>, othe
                     .unwrap_or("missing")
             )
         };
-        cyp.push(format!(
-            "Cyrius (step 21): {}{usable}{}",
-            genotype.as_deref().unwrap_or("none"),
-            old(*st)
-        ));
+        let call = cyrius_no_call(filter.as_deref())
+            .unwrap_or_else(|| format!("{}{usable}", genotype.as_deref().unwrap_or("none")));
+        cyp.push(format!("Cyrius (step 21): {call}{}", old(*st)));
     }
     primary.insert(
         "CYP2D6",

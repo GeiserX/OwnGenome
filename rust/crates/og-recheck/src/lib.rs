@@ -72,6 +72,7 @@ pub const OPT_IN_SETUP: &[(&str, Option<&str>)] = &[
     ("MOCHA_IMAGE", Some("--mocha-data")),
     ("LOCITYPER_PANEL_VERSION", Some("--locityper-data")),
     ("LOCITYPER_IMAGE", Some("--locityper-data")),
+    ("CYRIUS_VERSION", Some("--cyrius")),
     ("VNTYPER_IMAGE", None),
 ];
 

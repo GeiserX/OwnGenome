@@ -357,7 +357,6 @@ scripts/run-all.sh	main	index-guard	MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -
 scripts/run-all.sh	main	index-guard	if [ -s "$RAF" ] && [ -s "${RAF}.tbi" ]; then
 scripts/run-all.sh	main	index-guard	if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ] && [ -s "${GV}.pair.tsv" ]; then
 scripts/run-all.sh	main	marker	elif [ -e "${AR}/DONE" ] && [ -n "$fv" ] && [ -z "$GROW" ]; then echo "$NOGV"; else need "${AR}/DONE"; fi)" \
-scripts/run-all.sh	main	marker	plan "21 Cyrius CYP2D6" cyrius "$([ -n "$CYOK" ] || if [ -e "${CY}/INSTALLED" ] || [[ ",${T// /}," == *",cyrius,"* ]]; then
 scripts/run-all.sh	old_result	presence-skip	while IFS= read -r p; do [ ! -s "${2:-$G}/${p//\{sample\}/$SAMPLE}" ] || return 0; done < <(awk -F'\t' -v s="$1" \
 workflows/family.nf	FAMILY	exists	ch_carrier_genes, ch_exons, Channel.value(benign && benign.exists() ? benign : []), ch_par_bed
 workflows/family.nf	FAMILY	exists	def earlier = folder.exists() && !workflow.preview ? folder.listFiles().findAll { f -> f.name ==~ results } : []

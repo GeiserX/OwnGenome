@@ -11,11 +11,11 @@ use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
 pub use og_steps::pgx_rules::{CYP2D6_GT_DOSAGE_OK, CYP2D6_GT_PRESENT, CYP2D6_GT_VERIFIED};
 use og_steps::pgx_rules::{
-    Columns, GeneRows, depth_check_table, gene_depth_verdicts, gene_name, is_cyp2d6_call,
-    is_gene_call, pypgx_columns, pypgx_gene_rows, pypgx_status_counts, pypgx_uncalled_status,
-    same_diplotype,
+    CYRIUS_NOT_INSTALLED, Columns, GeneRows, depth_check_table, gene_depth_verdicts, gene_name,
+    is_cyp2d6_call, is_gene_call, pypgx_columns, pypgx_gene_rows, pypgx_status_counts,
+    pypgx_uncalled_status, same_diplotype,
 };
-use og_steps::pypgx_summary::{DEPTH_STATUS, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
+use og_steps::pypgx_summary::{DEPTH_STATUS, LONG_READ, LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use pycompat::text::{lower, strip, upper};
@@ -832,6 +832,8 @@ impl Pypgx {
                 lower(status).contains("depth check") || lower(v).contains("depth check");
             let call = if unconfirmed.contains(&gene) {
                 DEPTH_CHECK_UNCONFIRMED.to_owned()
+            } else if status == LONG_READ {
+                "not called: long reads (pypgx's copy-number model is for short reads)".to_owned()
             } else if lower(status) == "failed" || upper(columns.cell(r, "Diplotype")) == "FAILED" {
                 "not called: pypgx failed".to_owned()
             } else if depth_withheld && gene == "CYP2D6" {
@@ -1236,6 +1238,15 @@ fn read_consensus(
     }))
 }
 
+/// Why Cyrius gave no call, when its Filter says that it did not run.
+pub(super) fn cyrius_no_call(filter: Option<&str>) -> Option<String> {
+    match filter? {
+        "not_run_long_reads" => Some("not called: unsupported platform (long reads)".to_owned()),
+        "not_installed" => Some(format!("not called: {CYRIUS_NOT_INSTALLED}")),
+        _ => None,
+    }
+}
+
 impl Cyp2d6 {
     /// `cyp2d6_block` over the three caller sections.
     pub fn new(
@@ -1274,6 +1285,9 @@ impl Cyp2d6 {
         let cy_ok =
             cy.is_some_and(|c| is_cyp2d6_call(&c.genotype) && c.filter.as_deref() == Some("PASS"));
         let cy_txt = cy.map(|c| {
+            if let Some(why) = cyrius_no_call(c.filter.as_deref()) {
+                return why;
+            }
             let mut t = c.genotype.clone();
             if is_cyp2d6_call(&t) && !cy_ok {
                 let f = c
@@ -1884,5 +1898,31 @@ mod tests {
             Some("not called: its depth check failed")
         );
         assert_eq!(pypgx.gene_depth_check, None);
+    }
+
+    /// A long-read run: step 32 types no gene from the BAM, and the summary
+    /// says why instead of "pypgx gave no copy-number call".
+    #[test]
+    fn a_long_read_gene_says_why_it_has_no_copy_number_call() {
+        let dir = std::env::temp_dir().join(format!("og-summary-pgx-long-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let summary = dir.join("S_pypgx_summary.tsv");
+        std::fs::write(
+            &summary,
+            format!(
+                "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\tStatus\n\
+                 CYP2D6\tN/A\tN/A\tN/A (long reads: pypgx's copy-number model is for short reads)\tBAM\t{LONG_READ}\n"
+            ),
+        )
+        .unwrap();
+        let pypgx = Pypgx::read(summary.to_str().unwrap(), "S");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let pypgx = pypgx.unwrap();
+        assert_eq!(
+            pypgx.cnv_call.get("CYP2D6").map(String::as_str),
+            Some("not called: long reads (pypgx's copy-number model is for short reads)"),
+            "{:?}",
+            pypgx.cnv_call
+        );
     }
 }
