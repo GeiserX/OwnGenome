@@ -210,13 +210,6 @@ scripts/28-multiqc.sh	main	input-stamp	FLAGSTAT_KEY=$(input_stamp "$BAM") || FLA
 scripts/29-mutect2-somatic.sh	has_vcf	index-guard	has_vcf() { if [ -f "$1" ] && [ -f "${1}.tbi" ]; then echo yes; else echo no; fi; }
 scripts/29-mutect2-somatic.sh	main	run-file	RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
 scripts/30-vcfanno.sh	_spliceai_file	index-guard	[ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
-scripts/30-vcfanno.sh	main	contract-read:13	CURRENT_VCF="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-scripts/30-vcfanno.sh	main	contract-read:13	bash -c "bcftools view -Oz -o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp \
-scripts/30-vcfanno.sh	main	contract-read:13	bcftools index -f -t "/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-scripts/30-vcfanno.sh	main	contract-read:13	mv /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"
-scripts/30-vcfanno.sh	main	index-guard	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
-scripts/30-vcfanno.sh	main	nt	if [ ! -f "${VEP_VCF}.tbi" ] || [ "$VEP_VCF" -nt "${VEP_VCF}.tbi" ]; then
-scripts/30-vcfanno.sh	main	nt	if [ -s "$VEP_VCF_GZ" ] && { [ ! -f "$VEP_VCF_PLAIN" ] || [ ! "$VEP_VCF_PLAIN" -nt "$VEP_VCF_GZ" ]; }; then
 scripts/31-slivar.sh	main	contract-read:06	CLINVAR_HITS="${SAMPLE_DIR}/clinvar/${SAMPLE}_clinvar_hits.vcf"
 scripts/31-slivar.sh	main	contract-read:13	-o /genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz.tmp && \
 scripts/31-slivar.sh	main	contract-read:13	CONTAINER_INPUT="/genome/${SAMPLE}/vep/${SAMPLE}_vep.vcf.gz"

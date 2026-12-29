@@ -8,6 +8,10 @@
 #   annotate again. A table changed only in the middle, with its size and time put
 #   back, is seen by the receipt and not by the record;
 # - other calls annotate again, and a VEP file with only another time does not;
+# - of a plain and a compressed VEP file no time says which one counts: with the
+#   same calls the compressed one is read, with other calls the step stops and
+#   changes nothing;
+# - an index that is not of the VEP file is made again, whatever its time;
 # - a result without a receipt and without a record stays. Each run says that nobody
 #   knows its tables and gives the command that makes it again, with the steps that
 #   read it;
@@ -47,8 +51,15 @@ case " $* " in
     used=$(sed -n 's/^file=".*\/\([^/]*\)"$/\1/p' "$(host_path "$4")" | tr '\n' ',')
     in=$(host_path "$5")
     case "$in" in *.gz) gzip -cd "$in" ;; *) cat "$in" ;; esac | awk -F'\t' -v OFS='\t' -v u="$used" '!/^#/ { $8 = $8 ";" u } { print }' ;;
-  *"/sample1_vep.vcf.gz.tmp"*) gzip -c "${v}/sample1_vep.vcf" > "${v}/sample1_vep.vcf.gz" ;;
-  *" index -f -t "*) echo "index of $(cksum < "${v}/sample1_vep.vcf.gz")" > "${v}/sample1_vep.vcf.gz.tbi" ;;
+  # bcftools writes a number in its shortest form.
+  *"/sample1_vep.vcf.gz.tmp"*)
+    [ -z "${FAKE_FAIL_PACK:-}" ] || exit 1
+    case " $* " in *" mv "*) to=vcf.gz ;; *) to=vcf.gz.tmp ;; esac
+    sed 's/0\.50/0.5/' "${v}/sample1_vep.vcf" | gzip -c > "${v}/sample1_vep.${to}" ;;
+  *" index -f -t "*)
+    [ -z "${FAKE_FAIL_INDEX:-}" ] || exit 1
+    index="index of $(cksum < "${v}/sample1_vep.vcf.gz")"
+    case " $* " in *" cat "*) echo "$index" ;; *) echo "$index" > "${v}/sample1_vep.vcf.gz.tbi" ;; esac ;;
   *"/strip_chr.txt"*) cp "${v}/sample1_vep.vcf.gz" "${w}/nochr_input.vcf.gz" ;;
   *"/add_chr.txt"*) gzip -c "${w}/nochr_annotated.vcf" > "${w}/pass1_output.vcf.gz" ;;
   *"/final.vcf.gz"*) gzip -c "${w}/pass2_output.vcf" > "${w}/final.vcf.gz"; echo index > "${w}/final.vcf.gz.tbi" ;;
@@ -84,6 +95,18 @@ in_place() {
   touch -r "$1" "${CASE_WORK}/time"
   printf '%s' "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc 2> /dev/null
   touch -r "${CASE_WORK}/time" "$1"
+}
+# indexed NAME: the index beside the VEP file is of that file.
+indexed() { [ "$(cat "${VEP}.tbi")" = "index of $(cksum < "$VEP")" ] || fail "$1: the index is not of ${VEP##*/}"; }
+# differ NAME: the step stops on two VEP files with other calls and leaves every file as it is.
+differ() {
+  local was
+  was=$(cksum "${S}"/vep/*)
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$1" env ${NO_MEMO:+OG_CACHE_MEMO=off} "${SCRIPTS}/30-vcfanno.sh" sample1
+  output_has "$1" 'ERROR: .*_vep\.vcf and .*_vep\.vcf\.gz do not hold the same '
+  [ "$(runs)" = 0 ] || fail "$1: annotated one of two different VEP files"
+  [ "$(cksum "${S}"/vep/*)" = "$was" ] || fail "$1: a file in vep/ changed"
 }
 settle() { /bin/sleep 2.2; }   # og keeps a digest only of a file nothing touched for 2 s
 no_notes() {
@@ -145,11 +168,37 @@ for disk in "${DISKS[@]}"; do
   step "${t}-plain-time" 0 "the plain VEP output has another time"
   ! grep -q 'vep\.vcf\.gz\.tmp' "$FAKE_DOCKER_LOG" || fail "${t}: the same VEP output was compressed again"
   vep 200 > "${VEP%.gz}"
-  touch -t 203001010000 "${VEP%.gz}"
+  for time in 200001010000 203001010000; do
+    touch -t "$time" "${VEP%.gz}"
+    differ "${t}-differ-${time}"
+  done
+  rm "$VEP" "${VEP}.tbi"
   step "${t}-calls" 2 "the VEP output has other calls"
+  indexed "${t}-calls"
   grep -q $'^chr20\t200\t' <<< "$(gzip -cd "$OUT")" || fail "${t}: the result does not hold the new calls"
   rm "${VEP%.gz}"
   step "${t}-calls-again" 0 "nothing changed"
+  # A pipeline run publishes a VEP file and leaves the index of the one before, with a later time.
+  vep 250 | gzip -c > "$VEP"
+  touch -t 203001010000 "${VEP}.tbi"
+  step "${t}-other-index" 2 "the VEP output has other calls"
+  indexed "${t}-other-index"
+  # The right index stays the same file, also when it is older than the VEP file.
+  touch -t 200001010000 "${VEP}.tbi"
+  step "${t}-index-time" 0 "the index has another time"
+  [ -n "$(find "${VEP}.tbi" ! -newermt 2001-01-01)" ] || fail "${t}: the right index was written again"
+  # Copies of one plain file have the same calls, also when bcftools writes a number in another way.
+  rm "$VEP" "${VEP}.tbi"
+  vep 260 | sed 's/GT\t0\/1/GT:AF\t0\/1:0.50/' > "${VEP%.gz}"
+  grep -q '0\.50$' "${VEP%.gz}" || fail "the plain VEP file has no 0.50"
+  step "${t}-number" 2 "the VEP output has other calls"
+  step "${t}-number-again" 0 "the compressed file is the copy of the plain one"
+  [ ! -e "${VEP}.tmp" ] || fail "${t}: the copy to compare with stays"
+  rm "${VEP%.gz}"
+  rm "${VEP}.tbi"
+  FAKE_FAIL_INDEX=yes run_rc "${t}-index-fails" env ${NO_MEMO:+OG_CACHE_MEMO=off} "${SCRIPTS}/30-vcfanno.sh" sample1
+  [ "$RC" -ne 0 ] && [ ! -e "${VEP}.tbi" ] || fail "${t}: a failed index did not stop the step, or left an index"
+  step "${t}-index-made" 0 "the index is there again"
   rm "${OUT}.tbi"
   step "${t}-no-index" 2 "the index of the result is gone"
 
