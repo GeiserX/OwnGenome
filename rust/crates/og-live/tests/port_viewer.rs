@@ -3269,7 +3269,6 @@ fn live_viewer_route_refuses_swapped_reads_link_and_outside_bai_link() {
     let (fa, _) = make_sample(&gd);
     let igv = fake_igv(scratch.path());
 
-
     let bam = gd.join("S/aligned/S_sorted.bam");
     let bai = gd.join("S/aligned/S_sorted.bam.bai");
     let original_bam = fs::read(&bam).unwrap();
@@ -3351,13 +3350,28 @@ fn live_viewer_route_refuses_swapped_reads_link_and_outside_bai_link() {
         matches!(confined, Err((404, _))),
         "open_slot_within must refuse swapped BAM symlink with 404"
     );
-    // And vcf_index_within must refuse a VCF symlink pointing outside the root.
+    // And build_config_within (viewer.rs:1066) must refuse an outside VCF
+    // symlink through vcf_index_within, leaving the VCF track out with a note.
+    let outside_vcf = out.join("outside.vcf.gz");
+    fs::copy(gd.join("S/vcf/S.vcf.gz"), &outside_vcf).unwrap();
     let vcf_link = gd.join("S/vcf/outside.vcf.gz");
-    symlink(&secret, &vcf_link).unwrap();
-    let vcf_confined = og_live::viewer::vcf_index_within(&vcf_link, &[&gd, &run_dir]);
+    symlink(&outside_vcf, &vcf_link).unwrap();
+    let cfg_confined = og_live::viewer::build_config_within(
+        "S",
+        &fa,
+        None,
+        Some(&vcf_link),
+        None,
+        None,
+        true,
+        &[&gd, &run_dir],
+    )
+    .unwrap();
+    let cfg_text =
+        pycompat::json::dumps(&cfg_confined.json, &pycompat::json::Dump::default()).unwrap();
     assert!(
-        vcf_confined.is_err(),
-        "vcf_index_within must refuse an outside VCF symlink"
+        !cfg_text.contains(r#""type":"variant""#),
+        "build_config_within must not add a track for an outside VCF symlink: {cfg_text}"
     );
 
     // Restore the BAM, and place a stale `.bai` symlink pointing outside the root.

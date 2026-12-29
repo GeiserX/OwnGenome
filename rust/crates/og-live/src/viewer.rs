@@ -411,6 +411,7 @@ fn open_confined(path: &Path, roots: &[&Path]) -> io::Result<(File, fs::Metadata
     }
 }
 
+#[cfg(test)]
 fn open_vcf(vcf: &Path) -> io::Result<Opened> {
     open_vcf_within(vcf, &[])
 }
