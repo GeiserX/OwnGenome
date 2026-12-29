@@ -156,6 +156,20 @@ check "woman, one X lost in 30%: the depth loss reads ${WANTW} ($(tval "$TW" mos
 check "woman, one X lost in 30%: the allele-fraction loss reads about 0.30 ($(tval "$TW" mosaic_loss_af))" \
   within "$(tval "$TW" mosaic_loss_af)" 0.20 0.40
 check_eq "woman, one X lost in 30%, chrX read in one stretch: extent_unresolved" "$(tval "$TW" mosaic_call)" extent_unresolved
+check "woman, one X lost in 30%: the reason keeps copy state unresolved" \
+  has 'copy state unresolved' "$(tval "$TW" mosaic_reason)"
+woman 0.6
+F60=$(tval "$TW" mosaic_loss_depth) LO60=$(tval "$TW" mosaic_loss_depth_low) HI60=$(tval "$TW" mosaic_loss_depth_high)
+AF60=$(tval "$TW" mosaic_loss_af)
+WANT60=$(awk -v f="${FW0:-0}" 'BEGIN { printf "%.3f", 2 - 2 * (1 - f / 2) * 0.7 }')
+check "woman, one X lost in 60%: the depth loss reads ${WANT60} (${F60})" \
+  within "$F60" "$(awk -v w="$WANT60" 'BEGIN { print w - 0.05 }')" "$(awk -v w="$WANT60" 'BEGIN { print w + 0.05 }')"
+check "woman, one X lost in 60%: the whole depth range is above the 10% floor (${LO60} to ${HI60})" within "$LO60" 0.1001 1
+check "woman, one X lost in 60%: the allele-fraction loss reads about 0.60 (${AF60})" within "$AF60" 0.50 0.70
+check_eq "woman, one X lost in 60%, chrX read in one stretch: extent_unresolved" "$(tval "$TW" mosaic_call)" extent_unresolved
+check "woman, one X lost in 60%: the reason says the stretches do not show whole-X extent" \
+  has 'do not show that it runs along all of chrX' "$(tval "$TW" mosaic_reason)"
+echo "mosaic loss of one X in 60% (one stretch): depth ${F60} (95% range ${LO60} to ${HI60}), allele fractions ${AF60}" >> "$E2E_NOTES"
 rm -rf "${G:?}/${W}" "${G}/reference/mosaic_fixture"
 
 finish
