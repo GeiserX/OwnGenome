@@ -3268,9 +3268,7 @@ fn live_viewer_route_refuses_swapped_reads_link_and_outside_bai_link() {
     fs::create_dir_all(&out).unwrap();
     let (fa, _) = make_sample(&gd);
     let igv = fake_igv(scratch.path());
-    let cache = scratch.path().join("cache");
-    fs::create_dir_all(&cache).unwrap();
-    og_live::viewer::reads::set_cache_dir(&cache);
+
 
     let bam = gd.join("S/aligned/S_sorted.bam");
     let bai = gd.join("S/aligned/S_sorted.bam.bai");
@@ -3338,6 +3336,28 @@ fn live_viewer_route_refuses_swapped_reads_link_and_outside_bai_link() {
         404,
         "swapped BAM link index must answer 404, got {code}: {}",
         String::from_utf8_lossy(&body)
+    );
+    // Also prove open_slot_within refuses the swapped BAM even when the
+    // generation matches the outside target (post-config TOCTOU swap).
+    let secret_gen = og_live::viewer::reads::version(&secret).unwrap();
+    let run_dir = gd.join("S");
+    let confined = og_live::viewer::open_slot_within(
+        &og_live::viewer::Served::Reads(bam.clone()),
+        Some(&secret_gen),
+        None,
+        &[&gd, &run_dir],
+    );
+    assert!(
+        matches!(confined, Err((404, _))),
+        "open_slot_within must refuse swapped BAM symlink with 404"
+    );
+    // And vcf_index_within must refuse a VCF symlink pointing outside the root.
+    let vcf_link = gd.join("S/vcf/outside.vcf.gz");
+    symlink(&secret, &vcf_link).unwrap();
+    let vcf_confined = og_live::viewer::vcf_index_within(&vcf_link, &[&gd, &run_dir]);
+    assert!(
+        vcf_confined.is_err(),
+        "vcf_index_within must refuse an outside VCF symlink"
     );
 
     // Restore the BAM, and place a stale `.bai` symlink pointing outside the root.

@@ -435,6 +435,9 @@ fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
         out.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id()
     ));
+    if File::create(&tmp).is_err() {
+        return Ended::Refused(NOT_WRITTEN);
+    }
     let stopped = AtomicBool::new(false);
     let stop = &stopped;
     let fed = thread::scope(|s| {
@@ -500,20 +503,34 @@ fn build(job: &Job, dir: &Path, out: &Path) -> Ended {
     ended
 }
 
-/// Removes the least recently used indexes until the cache folder holds at
-/// most `cap` bytes; never `keep`.
+/// Removes stale `.tmp` files left by crashed builds (older than 1 hour) and
+/// then removes the least recently used indexes until the cache folder holds
+/// at most `cap` bytes; never removes `keep` (a single index larger than
+/// `cap` is kept alone).
 fn evict(dir: &Path, keep: &Path, cap: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut all: Vec<(SystemTime, u64, PathBuf)> = entries
-        .flatten()
-        .filter(|e| is_entry(&e.file_name().to_string_lossy()))
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            Some((m.modified().ok()?, m.len(), e.path()))
-        })
-        .collect();
+    let now = SystemTime::now();
+    let mut all: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        let Ok(m) = e.metadata() else { continue };
+        let Ok(mt) = m.modified() else { continue };
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            if now
+                .duration_since(mt)
+                .is_ok_and(|age| age >= Duration::from_secs(3600))
+            {
+                let _ = fs::remove_file(e.path());
+            }
+            continue;
+        }
+        if is_entry(&name) {
+            all.push((mt, m.len(), e.path()));
+        }
+    }
     let mut total: u64 = all.iter().map(|e| e.1).sum();
     all.sort();
     for (_, len, p) in all {
