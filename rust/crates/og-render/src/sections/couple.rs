@@ -1,5 +1,7 @@
 //! Step 39's couple carrier screen: the counts, then each shared and
-//! X-linked gene with the chance for a child and both partners' findings.
+//! X-linked gene with the chance for a child and both partners' findings,
+//! each one-partner gene whose other partner was not fully assessed, and
+//! each gene with unresolved evidence only.
 
 use crate::model::{Card, HtmlPart, Line, Malformed, State, Summary};
 use crate::notes::COUPLE_NOTE;
@@ -94,13 +96,16 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         None => "the partner".to_owned(),
     };
     let count = |k: &str| -> Result<usize, Malformed> { d.get(k)?.map_or(Ok(0), |v| v.len()) };
-    let one = d.s_or("one_partner", "0")?;
-    // Null or missing, but not 0: the table does not say.
+    let partial = count("one_partner_not_assessed")?;
+    let one = one_partner_only(&d.s_or("one_partner", "0")?, partial);
+    // Null or missing, but not 0: the table does not say. The number counts
+    // every one-partner row, as `one_partner` does.
+    let partial_doubtful = doubtful(d, "one_partner_not_assessed")?;
     let one_doubtful = match d.s_or_none("one_partner_unconfirmed")? {
         m if m == "None" => one.clone(),
-        m => m,
+        m => one_partner_only(&m, partial_doubtful),
     };
-    let mut out = vec![format!(
+    let mut head = format!(
         "Partner: {partner}. Genes where both carry a change: {}{}; X-linked findings: {}{}; genes where only \
          one partner carries a change: {one}{}",
         count("shared")?,
@@ -108,8 +113,27 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         count("x_linked")?,
         rest_on(&doubtful(d, "x_linked")?.to_string()),
         rest_on(&one_doubtful)
-    )];
-    for (label, key) in [("Shared", "shared"), ("X-linked", "x_linked")] {
+    );
+    if partial > 0 {
+        head += &format!(
+            "; genes where one partner carries a change and the other was not fully assessed: {partial}{}",
+            rest_on(&partial_doubtful.to_string())
+        );
+    }
+    let unresolved = count("unresolved")?;
+    if unresolved > 0 {
+        head += &format!("; genes with unresolved findings, not counted as a change: {unresolved}");
+    }
+    let mut out = vec![head];
+    for (label, key) in [
+        ("Shared", "shared"),
+        ("X-linked", "x_linked"),
+        (
+            "One partner, the other not fully assessed",
+            "one_partner_not_assessed",
+        ),
+        ("Unresolved, not counted as a change", "unresolved"),
+    ] {
         let Some(list) = d.get(key)? else { continue };
         for x in list.items()? {
             let current = !x.s_or("genotype_model", "")?.is_empty();
@@ -152,6 +176,16 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     }
     out.push(COUPLE_NOTE.to_owned());
     Ok(out)
+}
+
+/// The one-partner-only count: `one_partner` counts every one-partner row
+/// (in every summary version), and `partial` of them have a partner not
+/// fully assessed. A count that is not a number is shown as it is.
+pub fn one_partner_only(one_partner: &str, partial: usize) -> String {
+    one_partner.parse::<usize>().map_or_else(
+        |_| one_partner.to_owned(),
+        |n| n.saturating_sub(partial).to_string(),
+    )
 }
 
 /// The text report's block.
@@ -236,6 +270,32 @@ mod tests {
     fn with(n: usize, m: usize) -> String {
         assert!(m <= n);
         format!("{n} ({m} of these rest on a change that was flagged or not checked)")
+    }
+
+    /// `one_partner_unconfirmed` counts the rows whose partner was not fully
+    /// assessed too; each doubt is said beside the count its row is in.
+    #[test]
+    fn a_row_not_fully_assessed_takes_its_doubt_with_it() {
+        let partial = |check: &str, one: usize, unconfirmed: usize| {
+            counts(
+                &[],
+                &[],
+                one,
+                &format!(
+                    r#","one_partner_unconfirmed":{unconfirmed},"one_partner_not_assessed":[{{"gene":"FXN","condition":"c","genotype_model":".","risk":"r","own":"a","partner_findings":"b","explanation":"e","own_cdna_check":"{check}","partner_cdna_check":"."}}]"#
+                ),
+            )
+        };
+        let said = |one: &str, partial: &str| {
+            format!(
+                "{}; genes where one partner carries a change and the other was not fully assessed: {partial}",
+                line("0", "0", one)
+            )
+        };
+        assert_eq!(partial("flagged", 2, 1), said("1", &with(1, 1)));
+        assert_eq!(partial("flagged", 2, 2), said(&with(1, 1), &with(1, 1)));
+        assert_eq!(partial("clear", 2, 1), said(&with(1, 1), "1"));
+        assert_eq!(partial("flagged", 1, 1), said("0", &with(1, 1)));
     }
 
     #[test]

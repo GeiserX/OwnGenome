@@ -364,8 +364,8 @@ fn family_a_state_is_what_the_steps_wrote() {
         *at(&s, &["couples"]),
         j(
             r#"[{"a": "father_a", "b": "mother_a", "relatedness": null, "related_degree": null, "report": "/family/family_a/couple_father_a_mother_a.md",
-               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "held": false, "shared": 1, "x_linked": 1},
-              {"a": "gf_a", "b": "gm_a", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
+               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "held": false, "shared": 1, "x_linked": 1, "unresolved": 0},
+              {"a": "gf_a", "b": "gm_a", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0, "unresolved": 0}]"#
         ),
         "the couple screen counted from step 39's table, the grandparents not screened"
     );
@@ -384,7 +384,7 @@ fn family_a_state_is_what_the_steps_wrote() {
     assert_eq!(
         *at(&b, &["couples"]),
         j(
-            r#"[{"a": "partner_x", "b": "partner_y", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0}]"#
+            r#"[{"a": "partner_x", "b": "partner_y", "relatedness": null, "related_degree": null, "report": null, "table": null, "screened": false, "held": false, "shared": 0, "x_linked": 0, "unresolved": 0}]"#
         ),
         "family_b (pedigree.tsv only): a couple not screened yet"
     );
@@ -2470,6 +2470,71 @@ fn couple_screened_requires_valid_tsv_not_md_alone_and_validates_partners() {
         rows.is_empty(),
         "wrong-partner rows must not be attributed: {rows:?}"
     );
+}
+
+/// An unresolved row is a row of a valid table: beside shared and one-partner
+/// rows it keeps the couple screened, is counted apart and reaches the page.
+/// A result the screen never writes still refuses the table.
+#[test]
+fn an_unresolved_row_keeps_the_couple_table_and_is_counted_apart() {
+    let root = genome();
+    let fam = root.join("family_a");
+    let tsv = fam.join("couple_father_a_mother_a.tsv");
+    let table = |third: &str| {
+        let row = |gene: &str, result: &str, risk: &str, fb: &str| {
+            format!(
+                "{gene}\t{gene} disease\t{result}\t{risk}\tfather_a\tfound\tmother_a\t{fb}\twhy\n"
+            )
+        };
+        format!(
+            "gene\tcondition\tresult\toffspring_risk\tpartner_a\tfindings_a\tpartner_b\tfindings_b\texplanation\n{}{}{}",
+            row("GJB2", "one_partner", "one partner with a finding", "."),
+            row("FXN", third, "condition-specific review", "."),
+            row("CFTR", "shared", "each child 1 in 4", "found"),
+        )
+    };
+    let read = || {
+        let state = family_state("family_a", &fam).unwrap();
+        let couple = list(at(&state, &["couples"]))
+            .iter()
+            .find(|c| st(at(c, &["a"])) == "father_a" && st(at(c, &["b"])) == "mother_a")
+            .unwrap()
+            .clone();
+        let page = family_page("family_a", &fam).unwrap();
+        let rows: Vec<(String, String)> = list(at(&page, &["couples", "father_a mother_a"]))
+            .iter()
+            .map(|r| {
+                (
+                    st(at(r, &["gene"])).to_owned(),
+                    st(at(r, &["result"])).to_owned(),
+                )
+            })
+            .collect();
+        (couple, rows)
+    };
+    fs::write(&tsv, table("unresolved")).unwrap();
+    let (couple, rows) = read();
+    assert_eq!(at(&couple, &["screened"]), &Value::Bool(true), "{couple:?}");
+    for (key, n) in [("shared", 1), ("x_linked", 0), ("unresolved", 1)] {
+        assert_eq!(at(&couple, &[key]), &Value::Int(n), "{key}: {couple:?}");
+    }
+    let row = |gene: &str, result: &str| (gene.to_owned(), result.to_owned());
+    assert_eq!(
+        rows,
+        [
+            row("CFTR", "shared"),
+            row("FXN", "unresolved"),
+            row("GJB2", "one_partner")
+        ]
+    );
+    fs::write(&tsv, table("unheard_of")).unwrap();
+    let (couple, rows) = read();
+    assert_eq!(
+        at(&couple, &["screened"]),
+        &Value::Bool(false),
+        "{couple:?}"
+    );
+    assert!(rows.is_empty(), "{rows:?}");
 }
 
 #[test]
