@@ -162,7 +162,22 @@ const OUTPUT_GENES: i128 = 50;
 
 pub const ARRAY_NOTE: &str = "These variants come from a genotyping array (a consumer chip), not from sequencing reads. Exomiser has no read evidence to check them against, and a rare variant called on a chip is often a false positive: confirm any variant here with clinical testing before acting on it.";
 
-pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means the gene ranks high on the symptoms given together with its variants' scores, not that its variant is damaging or causes them: judge the variant by Exomiser's ACMG class. The variant score shown (variant_score, Exomiser's EXOMISER_GENE_VARIANT_SCORE) is the gene's: it repeats on each of the gene's variant rows. One variant's own score is EXOMISER_VARIANT_SCORE in Exomiser's variants file. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given. Variants with an intronic effect (including deep-intronic splice changes, whatever their SpliceAI score), in UTRs and between genes are removed before scoring, unless Exomiser's ClinVar data lists the variant as pathogenic or likely pathogenic with 1 star or more; those at the canonical splice sites, such as c.10+1G>A, stay. Structural variants, repeat expansions and mitochondrial heteroplasmy are not read.";
+pub const NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis. A high score means the gene ranks high on the symptoms given together with its variants' scores, not that its variant is damaging or causes them. Neither its scores nor its class decides that: a clinical geneticist or laboratory classifies the variant. The variant score shown (variant_score, Exomiser's EXOMISER_GENE_VARIANT_SCORE) is the gene's: it repeats on each of the gene's variant rows. One variant's own score is EXOMISER_VARIANT_SCORE in Exomiser's variants file. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given. Variants with an intronic effect (including deep-intronic splice changes, whatever their SpliceAI score), in UTRs and between genes are removed before scoring, unless Exomiser's ClinVar data lists the variant as pathogenic or likely pathogenic with 1 star or more; those at the canonical splice sites, such as c.10+1G>A, stay. Structural variants, repeat expansions and mitochondrial heteroplasmy are not read. The ACMG-style class beside each variant is Exomiser's automatic one, not an independent classification of the variant: it adds PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to Strong) from ClinVar, so the class changes with the terms. The letters in brackets are the criteria it applied.";
+
+/// Exomiser's class in words, with the criteria it applied in brackets;
+/// `not given` when its table holds no class.
+fn class_words(class: &str, criteria: &str) -> String {
+    let class = if class == "." {
+        "not given".to_owned()
+    } else {
+        pycompat::text::lower(&class.replace('_', " "))
+    };
+    if criteria == "." {
+        class
+    } else {
+        format!("{class} ({criteria})")
+    }
+}
 
 /// `re.split(r"[,\s]+", text)` without the empty items.
 fn split_list(text: &str) -> Vec<&str> {
@@ -1004,16 +1019,13 @@ fn words(
                     String::new()
                 };
                 let mut p = format!(
-                    "{} {}{mark}, {} {}, ACMG {}",
+                    "{} {}{mark}, {} {}, Exomiser's automated ACMG-style class {}",
                     v[7],
                     genotype_text(&v[8], members),
                     v[9],
                     v[10],
-                    pycompat::text::lower(&v[11].replace('_', " "))
+                    class_words(&v[11], &v[12])
                 );
-                if v[12] != "." {
-                    p.push_str(&format!(" ({})", v[12]));
-                }
                 if v[13] != "." {
                     p.push_str(&format!(", linked disease {}", v[13]));
                 }
@@ -1253,7 +1265,7 @@ mod tests {
         );
         assert_eq!(ranks, 2);
         assert_eq!(text[0], "Symptoms searched: Seizure (HP:0001250).");
-        assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, ACMG likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) GNOMAD_E_NFE 0.01%; 1:20"));
+        assert!(text[1].starts_with("1. A (autosomal dominant): Exomiser score 0.900 (symptom match 0.800, variant 0.700). 1:10 A>G heterozygous, missense_variant A:c.1A>G, Exomiser's automated ACMG-style class likely pathogenic (PM2), linked disease A disease (OMIM:1), ClinVar pathogenic (2 stars), highest frequency in the populations searched (UK10K; gnomAD AFR, AMR, EAS, NFE, SAS) GNOMAD_E_NFE 0.01%; 1:20"));
         assert_eq!(text.len(), 4);
     }
 
@@ -1386,6 +1398,61 @@ mod tests {
         assert!(pair(["0/1:0/0:0/0", "0/0:0|1:0/0"], 2, "S"));
         assert!(!pair(["0/1:0/0:0/0", "1/1:0/0:0/0"], 3, "ELSE"));
         assert!(pair(["0/1", "1|0"], 0, "S"));
+    }
+
+    /// Exomiser's class takes PP4 from the terms given and PP5 from
+    /// ClinVar: the text names it as Exomiser's automatic class, keeps its
+    /// criteria, and the note says where the two criteria come from.
+    #[test]
+    fn the_acmg_class_is_named_exomisers_and_the_note_says_it_uses_the_terms() {
+        let d = Dir::new("exo-acmg");
+        let p = d.put("v.tsv", &format!("{VHEAD}{}", v(1, "A", "1", 10)));
+        let rows = top_rows(&read_variants(&p).unwrap(), None, 10).unwrap();
+        let (text, _) = words(&rows, &[("HP:0001250".into(), None)], &[], false, "S1");
+        assert!(
+            text[1].contains("Exomiser's automated ACMG-style class likely pathogenic (PM2)"),
+            "{}",
+            text[1]
+        );
+        assert!(!text[1].contains(", ACMG likely"), "{}", text[1]);
+        let note = text.last().unwrap();
+        for want in [
+            "not an independent classification",
+            "PP4 at Moderate strength",
+            "symptom terms given",
+            "PP5 (up to Strong) from ClinVar",
+            "changes with the terms",
+        ] {
+            assert!(note.contains(want), "{want} not in {note}");
+        }
+        // The note does not send the reader to the class it warns about.
+        assert!(!note.contains("judge the variant"), "{note}");
+    }
+
+    #[test]
+    fn a_variant_without_a_class_keeps_its_criteria_in_words() {
+        assert_eq!(
+            class_words("LIKELY_PATHOGENIC", "PM2,PP4"),
+            "likely pathogenic (PM2,PP4)"
+        );
+        assert_eq!(class_words("BENIGN", "."), "benign");
+        assert_eq!(class_words(".", "PM2"), "not given (PM2)");
+        assert_eq!(class_words(".", "."), "not given");
+    }
+
+    /// The demo writes this note by hand (og-dev does not link og-reports).
+    #[test]
+    fn the_demo_shows_this_note_and_the_name_of_the_class() {
+        let demo = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../og-dev/src/demo/clinical.rs"
+        );
+        let demo = std::fs::read_to_string(demo).unwrap();
+        assert!(demo.contains(NOTE), "the demo's Exomiser note is another");
+        assert!(
+            demo.contains("Exomiser's automated ACMG-style class uncertain significance"),
+            "the demo names the class another way"
+        );
     }
 
     #[test]

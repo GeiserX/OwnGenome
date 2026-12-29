@@ -699,8 +699,9 @@ fn the_report_says_what_a_high_score_ranks() {
     assert!(
         words.contains(
             "A high score means the gene ranks high on the symptoms given together with its \
-             variants' scores, not that its variant is damaging or causes them: judge the variant \
-             by Exomiser's ACMG class. The variant score shown (variant_score, Exomiser's \
+             variants' scores, not that its variant is damaging or causes them. Neither its \
+             scores nor its class decides that: a clinical geneticist or laboratory classifies \
+             the variant. The variant score shown (variant_score, Exomiser's \
              EXOMISER_GENE_VARIANT_SCORE) is the gene's: it repeats on each of the gene's variant \
              rows."
         ),
@@ -767,7 +768,8 @@ fn the_report_keeps_the_top_ranks_and_their_contributing_variants() {
         "Symptoms searched: Brachydactyly (HP:0001156).",
         "1. GENEA (autosomal dominant): Exomiser score 0.998 (symptom match 0.800, variant 0.950).",
         "chr10:123256215 T>G heterozygous, missense_variant",
-        "ACMG likely pathogenic (PM2,PP3_Strong,PP4)",
+        "Exomiser's automated ACMG-style class likely pathogenic (PM2,PP3_Strong,PP4)",
+        "adds PP4 at Moderate strength",
         "chr6:1000 G>A heterozygous",
         "chr6:2000 C>T heterozygous",
         "chrX:5000 A>G hemizygous",

@@ -36,12 +36,17 @@ pub const TRAITS_NOTE: &str = "Each reading is what the cited studies found on a
     says how.";
 pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the \
     gene ranks high on these symptoms together with its variants' scores, not that its \
-    variant is damaging or causes them (judge the variant by its ACMG class: the \
+    variant is damaging or causes them. Neither its scores nor its class decides that: a \
+    clinical geneticist or laboratory classifies the variant (the \
     variant_score column is the gene's EXOMISER_GENE_VARIANT_SCORE, repeated on each of its \
     variants), and an empty or low list does not rule a genetic cause out. Coding and splice variants only: \
     deep-intronic splice changes are removed before scoring, unless Exomiser's ClinVar data lists them as \
     pathogenic or likely pathogenic with 1 star or more (docs/48-exomiser.md). A recessive rank on two \
-    heterozygous variants does not show that they are on different copies of the gene.";
+    heterozygous variants does not show that they are on different copies of the gene. The ACMG-style class \
+    beside each variant is Exomiser's automatic one, not an independent classification of the variant: it adds \
+    PP4 at Moderate strength when the gene matches the symptom terms given, and PP5 (up to \
+    Strong) from ClinVar, so the class changes with the terms. The criteria it applied are \
+    in brackets.";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
     group resembles it on these axes, which neither shows nor rules out that you descend from \
     those people, and two very different histories can land on the same spot. The axes \
@@ -232,7 +237,9 @@ pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this samp
     FMR1 expansion) need their own sections or a clinical test.";
 pub const Y_TREE_NOTE: &str = "A second placement, on a public tree release newer than the one Yleaf carries, walked \
     from the reads by og y tree-place. The two can differ in depth and in name: branches \
-    get renamed and split between releases, and the position tables differ. A branch is \
+    get renamed and split between releases, and the position tables differ. They should \
+    not differ in lineage: when Yleaf's branch is neither above nor below this one, the \
+    report says so, and at least one of the two placements is wrong. A branch is \
     taken when it has more derived than ancestral SNPs, and an ancestral call above it \
     blocks the branches below unless the SNPs below outvote that one site. Every level is \
     in y_haplogroup/<sample>_y_tree_path.tsv; docs/37-y-haplogroup.md says how the walk \
